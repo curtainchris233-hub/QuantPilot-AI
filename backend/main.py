@@ -1,0 +1,86 @@
+import logging
+from contextlib import asynccontextmanager
+from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
+from config import settings
+from database import init_db
+from data_gateway.scheduler import start_scheduler, stop_scheduler
+from api import (
+    market_router,
+    scoring_router,
+    signals_router,
+    backtest_router,
+    screener_router,
+    settings_router
+)
+
+# Configure logging
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s [%(levelname)s] %(name)s: %(message)s"
+)
+logger = logging.getLogger("QuantPilot")
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    # Startup:
+    logger.info(f"Starting {settings.APP_NAME} v{settings.APP_VERSION}...")
+    init_db()
+    try:
+        start_scheduler()
+    except Exception as e:
+        logger.warning(f"Background scheduler start skipped: {e}")
+    yield
+    # Shutdown:
+    logger.info("Shutting down QuantPilot AI...")
+    try:
+        stop_scheduler()
+    except Exception:
+        pass
+
+app = FastAPI(
+    title=settings.APP_NAME,
+    version=settings.APP_VERSION,
+    description="Professional AI Research and Quantitative Investment Decision Platform",
+    lifespan=lifespan
+)
+
+# CORS Setup
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],  # Open for development and frontend integration
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+# Mount all Routers
+app.include_router(market_router)
+app.include_router(scoring_router)
+app.include_router(signals_router)
+app.include_router(backtest_router)
+app.include_router(screener_router)
+app.include_router(settings_router)
+
+@app.get("/")
+def root():
+    return {
+        "name": settings.APP_NAME,
+        "version": settings.APP_VERSION,
+        "status": "ONLINE",
+        "docs_url": "/docs",
+        "endpoints": [
+            "/api/market/overview",
+            "/api/market/quotes",
+            "/api/scoring/evaluate/{symbol}",
+            "/api/signals/active",
+            "/api/signals/daily-brief",
+            "/api/backtest/strategies",
+            "/api/screener/scan",
+            "/api/settings/health"
+        ]
+    }
+
+if __name__ == "__main__":
+    import uvicorn
+    uvicorn.run("main:app", host=settings.HOST, port=settings.PORT, reload=settings.DEBUG)

@@ -1,0 +1,15 @@
+from api.market import router as market_router
+from api.scoring import router as scoring_router
+from api.signals import router as signals_router
+from api.backtest import router as backtest_router
+from api.screener import router as screener_router
+from api.settings import router as settings_router
+
+__all__ = [
+    "market_router",
+    "scoring_router",
+    "signals_router",
+    "backtest_router",
+    "screener_router",
+    "settings_router"
+]

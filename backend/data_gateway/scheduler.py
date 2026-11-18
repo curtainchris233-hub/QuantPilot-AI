@@ -1,0 +1,39 @@
+import logging
+from apscheduler.schedulers.background import BackgroundScheduler
+from config import settings
+from data_gateway.gateway import gateway
+
+logger = logging.getLogger(__name__)
+
+scheduler = BackgroundScheduler()
+
+def sync_market_data_job():
+    logger.info("Executing scheduled market data sync job...")
+    try:
+        # Sync top indices and universe
+        for symbol in settings.DEFAULT_UNIVERSE:
+            try:
+                gateway.get_quote(symbol, force_refresh=True)
+                gateway.get_historical_bars(symbol, period="3mo")
+            except Exception as e:
+                logger.warning(f"Error syncing {symbol} in background: {e}")
+        logger.info("Scheduled market data sync completed successfully.")
+    except Exception as e:
+        logger.error(f"Error in background sync job: {e}")
+
+def start_scheduler():
+    if not scheduler.running:
+        scheduler.add_job(
+            sync_market_data_job,
+            "interval",
+            minutes=settings.DATA_CACHE_TTL_MINUTES,
+            id="market_data_sync",
+            replace_existing=True
+        )
+        scheduler.start()
+        logger.info("Market data background scheduler started.")
+
+def stop_scheduler():
+    if scheduler.running:
+        scheduler.shutdown()
+        logger.info("Market data scheduler stopped.")
