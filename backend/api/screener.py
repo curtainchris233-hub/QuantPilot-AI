@@ -1,8 +1,13 @@
-from fastapi import APIRouter, Body
+import logging
+from datetime import datetime, timezone
 from typing import Dict, Any, List, Optional
-from config import settings
+
+from fastapi import APIRouter, Body
+
 from scoring.fusion import ScoreFusionEngine
 from data_gateway.gateway import gateway
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/screener", tags=["Stock Screener"])
 
@@ -10,65 +15,140 @@ router = APIRouter(prefix="/api/screener", tags=["Stock Screener"])
 SCREENER_UNIVERSE = [
     "NVDA", "AAPL", "MSFT", "AMZN", "GOOGL", "META", "TSLA",
     "AMD", "AVGO", "COST", "NFLX", "PLTR", "QCOM", "TXN",
-    "CRM", "INTC", "MU", "SMCI", "UBER", "PANW", "COIN"
+    "CRM", "INTC", "MU", "SMCI", "UBER", "PANW", "COIN",
 ]
+
+SORTABLE_FIELDS = {
+    "composite_score",
+    "investment_score",
+    "timing_score",
+    "risk_score",
+    "price",
+    "change_percent",
+    "market_cap",
+    "pe_ratio",
+}
+
+
+@router.get("/universe")
+def get_universe():
+    """The fixed symbol universe this screener scans."""
+    return {"symbols": SCREENER_UNIVERSE, "count": len(SCREENER_UNIVERSE)}
+
 
 @router.post("/scan")
 def scan_stocks(filters: Optional[Dict[str, Any]] = Body(default={})):
     """
-    Multi-factor scanner filtering by 3D score, PE ratio, market cap, and momentum.
-    """
-    min_inv = float(filters.get("min_investment_score", 0.0))
-    min_tim = float(filters.get("min_timing_score", 0.0))
-    max_risk = float(filters.get("max_risk_score", 100.0))
-    min_comp = float(filters.get("min_composite_score", 0.0))
-    max_pe = float(filters.get("max_pe", 999.0))
-    sort_by = filters.get("sort_by", "composite_score")
-    sort_desc = filters.get("sort_desc", True)
+    Filters the fixed universe by 3D score, PE and sort order.
 
-    results = []
+    Failures are never swallowed: each symbol that could not be evaluated is
+    returned in `errors` with a reason so the UI can say "scan partially failed"
+    instead of "no matches".
+    """
+    filters = filters or {}
+    min_inv = float(filters.get("min_investment_score", 0.0) or 0.0)
+    min_tim = float(filters.get("min_timing_score", 0.0) or 0.0)
+    max_risk = float(filters.get("max_risk_score", 100.0) or 100.0)
+    min_comp = float(filters.get("min_composite_score", 0.0) or 0.0)
+    max_pe = float(filters.get("max_pe", 999.0) or 999.0)
+    sort_by = filters.get("sort_by", "composite_score")
+    sort_desc = bool(filters.get("sort_desc", True))
+    if sort_by not in SORTABLE_FIELDS:
+        sort_by = "composite_score"
+
+    results: List[Dict[str, Any]] = []
+    errors: List[Dict[str, str]] = []
+    excluded: Dict[str, int] = {
+        "investment": 0,
+        "timing": 0,
+        "risk": 0,
+        "composite": 0,
+        "pe": 0,
+        "no_price": 0,
+    }
 
     for sym in SCREENER_UNIVERSE:
         try:
             scores = ScoreFusionEngine.evaluate_symbol(sym, save_to_db=False)
             quote = gateway.get_quote(sym)
-            pe = quote.get("pe_ratio") or 0.0
+            quality = quote.get("quality_status")
+
+            price = quote.get("price") or 0.0
+            if not price:
+                errors.append({"symbol": sym, "message": "行情不可用，已排除"})
+                excluded["no_price"] += 1
+                continue
+
+            pe_raw = quote.get("pe_ratio")
+            pe = float(pe_raw) if pe_raw else 0.0
             mkt_cap = quote.get("market_cap") or 0.0
 
-            # Filter checks
             if scores["investment_score"] < min_inv:
+                excluded["investment"] += 1
                 continue
             if scores["timing_score"] < min_tim:
+                excluded["timing"] += 1
                 continue
             if scores["risk_score"] > max_risk:
+                excluded["risk"] += 1
                 continue
             if scores["composite_score"] < min_comp:
+                excluded["composite"] += 1
                 continue
             if max_pe < 900 and pe > max_pe and pe > 0:
+                excluded["pe"] += 1
                 continue
 
-            results.append({
-                "symbol": sym,
-                "name": quote.get("name", sym),
-                "price": quote.get("price", 0.0),
-                "change_percent": quote.get("change_percent", 0.0),
-                "market_cap": mkt_cap,
-                "pe_ratio": round(pe, 1) if pe else None,
-                "pb_ratio": round(quote.get("pb_ratio", 0), 1) if quote.get("pb_ratio") else None,
-                "investment_score": scores["investment_score"],
-                "timing_score": scores["timing_score"],
-                "risk_score": scores["risk_score"],
-                "composite_score": scores["composite_score"]
-            })
-        except Exception:
-            continue
+            results.append(
+                {
+                    "symbol": sym,
+                    "name": quote.get("name", sym),
+                    "price": price,
+                    "change_percent": quote.get("change_percent", 0.0),
+                    "price_as_of": quote.get("updated_at"),
+                    "price_quality": quality,
+                    "market_cap": mkt_cap,
+                    "pe_ratio": round(pe, 1) if pe else None,
+                    "pb_ratio": round(quote["pb_ratio"], 1) if quote.get("pb_ratio") else None,
+                    "investment_score": scores["investment_score"],
+                    "timing_score": scores["timing_score"],
+                    "risk_score": scores["risk_score"],
+                    "composite_score": scores["composite_score"],
+                    "score_status": scores.get("data_quality", {}).get("score_status"),
+                    "score_method": "heuristic_v1",
+                }
+            )
+        except Exception as e:  # noqa: BLE001 - surfaced to the client
+            logger.warning("Screener evaluation failed for %s: %s", sym, e)
+            errors.append({"symbol": sym, "message": f"评估失败：{type(e).__name__}"})
 
     # Sort results
-    if sort_by in ["composite_score", "investment_score", "timing_score", "risk_score", "price", "change_percent", "market_cap"]:
-        results.sort(key=lambda x: (x.get(sort_by) is not None, x.get(sort_by) or 0.0), reverse=sort_desc)
+    results.sort(
+        key=lambda x: (x.get(sort_by) is not None, x.get(sort_by) or 0.0),
+        reverse=sort_desc,
+    )
+
+    failed_count = len(errors)
+    scanned_ok = len(SCREENER_UNIVERSE) - failed_count
 
     return {
+        "status": "PARTIAL" if failed_count else "OK",
         "total_scanned": len(SCREENER_UNIVERSE),
+        "evaluated_count": scanned_ok,
+        "failed_count": failed_count,
         "matches_count": len(results),
-        "items": results
+        "excluded": excluded,
+        "filters_applied": {
+            "min_investment_score": min_inv,
+            "min_timing_score": min_tim,
+            "max_risk_score": max_risk,
+            "min_composite_score": min_comp,
+            "max_pe": max_pe,
+            "sort_by": sort_by,
+            "sort_desc": sort_desc,
+        },
+        "errors": errors,
+        "items": results,
+        "score_note": "投资评分中的成长性/盈利能力/财务健康度/现金流质量为启发式代理值（heuristic_v1），非财报实测；仅用作筛选排序。",
+        "as_of": datetime.now(timezone.utc).isoformat(),
     }

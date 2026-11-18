@@ -30,11 +30,15 @@ class DailyBriefGenerator:
         l1_signals = []
         l2_signals = []
         l3_signals = []
+        failed = []
 
         # 2. Evaluate all symbols in universe
         for sym in test_universe:
             try:
                 scores = ScoreFusionEngine.evaluate_symbol(sym, save_to_db=False)
+                if scores.get("data_quality", {}).get("score_status") == "UNAVAILABLE":
+                    failed.append({"symbol": sym, "reason": "行情不可用"})
+                    continue
                 decision = DecisionMatrixEngine.evaluate(sym, scores)
                 item = {
                     "symbol": sym,
@@ -55,17 +59,36 @@ class DailyBriefGenerator:
                 else:
                     l3_signals.append(item)
             except Exception as e:
+                failed.append({"symbol": sym, "reason": type(e).__name__})
                 continue
 
-        # 3. Assemble Markdown Report
+        # 3. Assemble Markdown Report.
+        # INDEX LINE RULE: never fall back to 0 / 18.0. If the index quote is
+        # missing we must print an explicit unavailable line, because a printed
+        # "$0.00" or fabricated VIX would read as real market data.
+        def index_line(label: str, quote: Dict[str, Any]) -> str:
+            price = quote.get("price")
+            chg = quote.get("change_percent")
+            if price is None or not isinstance(price, (int, float)) or price <= 0:
+                return f"- **{label}**: 行情不可用（本次未取得有效报价，请勿据此判断市场）"
+            if chg is None or not isinstance(chg, (int, float)):
+                return f"- **{label}**: ${price:.2f}（涨跌幅不可用）"
+            return f"- **{label}**: ${price:.2f} ({chg:+.2f}%)"
+
+        regime = overview.get("market_regime")
         md_lines = [
             f"# QuantPilot AI · 每日投研与量化晨报 ({date_str})",
             "",
             "## 📊 1. 全球市场概览与情绪基调",
-            f"- **标普500 (SPY)**: ${spy.get('price', 0):.2f} ({spy.get('change_percent', 0):+.2f}%)",
-            f"- **纳斯达克100 (QQQ)**: ${qqq.get('price', 0):.2f} ({qqq.get('change_percent', 0):+.2f}%)",
-            f"- **道琼斯 (DIA)**: ${dia.get('price', 0):.2f} ({dia.get('change_percent', 0):+.2f}%)",
-            f"- **恐慌指数 (VIX)**: {vix.get('price', 18.0):.2f} | 市场情绪状态: `{overview.get('market_regime', 'NORMAL')}`",
+            index_line("标普500 (SPY)", spy),
+            index_line("纳斯达克100 (QQQ)", qqq),
+            index_line("道琼斯 (DIA)", dia),
+            index_line("恐慌指数 (VIX)", vix),
+            (
+                f"- 市场情绪状态: `{regime}`"
+                if regime
+                else "- 市场情绪状态: 不可用（未取得波动率数据）"
+            ),
             "",
             f"## 🔴 2. L1 风险预警与止损退出 ({len(l1_signals)} 条)",
         ]
@@ -73,17 +96,24 @@ class DailyBriefGenerator:
             for s in l1_signals:
                 md_lines.append(f"- **{s['symbol']}**: ${s['price']:.2f} ({s['change_pct']:+.2f}%) · 风险评分: `{s['risk_score']}` · **{s['rationale']}**")
         else:
-            md_lines.append("- 当前核心股票池未触发 L1 强制止损/高风险退出警报。")
+            if failed:
+                md_lines.append(f"- 本次检查有 {len(failed)} 只标的数据缺失/评估失败，因此不构成「无风险」结论。失败标的: {', '.join(f['symbol'] for f in failed)}")
+            else:
+                md_lines.append("- 本次检查覆盖全部标的且全部评估成功，未发现触发 L1 规则的标的。")
 
         md_lines.extend([
             "",
-            f"## 🟢 3. L2 正式量化交易机会 ({len(l2_signals)} 条)",
+            f"## 🟠 3. L2 待复核交易计划 ({len(l2_signals)} 条)",
         ])
         if l2_signals:
             for s in l2_signals:
-                md_lines.append(f"- **{s['symbol']}**: ${s['price']:.2f} ({s['change_pct']:+.2f}%) | 价值:`{s['investment_score']}` 时机:`{s['timing_score']}` 风险:`{s['risk_score']}` → **建议生成入场计划**。")
+                md_lines.append(
+                    f"- **{s['symbol']}**: ${s['price']:.2f} ({s['change_pct']:+.2f}%) | "
+                    f"价值:`{s['investment_score']}` 时机:`{s['timing_score']}` 风险:`{s['risk_score']}` "
+                    f"→ 规则已触发，需人工复核价格、仓位与风险预算后再决定是否生成计划。"
+                )
         else:
-            md_lines.append("- 今日未触发强信号 L2 买入机会，维持纪律等待右侧结构。")
+            md_lines.append("- 今日没有标的满足 L2 触发条件。这只代表规则未触发，不代表建议买入任何标的。")
 
         md_lines.extend([
             "",
@@ -96,11 +126,14 @@ class DailyBriefGenerator:
             "",
             "## 📋 5. 今日行动指南与风控纪律",
             "1. 严格遵守单笔交易风险预算上限 (1.5% 账户权益)，禁止主观重仓。",
-            "2. 所有 L2 信号订单需在交易中心经人工复核风险收益比 (≥ 2.0:1) 后执行模拟下单。",
+            "2. L2 只是「需要人工复核」的候选，不是买入指令；须先核对价格、仓位与风险收益比 (≥ 2.0:1) 才可模拟下单。",
             "3. 关注盘前宏观利率与重点财报日程发布。",
             "",
             "---",
-            "*QuantPilot AI 自动生成 · 数据来源: 统一金融数据网关 · 严禁使用虚假/合成数据*"
+            (
+                "*QuantPilot AI 规则化生成（非 AI 研报结论，非投资建议）· 数据来源: 统一金融数据网关 · "
+                "所有数值均来自实时行情接口，缺失项已显式标注为不可用*"
+            ),
         ])
 
         full_md = "\n".join(md_lines)
@@ -114,7 +147,10 @@ class DailyBriefGenerator:
             "l1_signals": l1_signals,
             "l2_signals": l2_signals,
             "l3_signals": l3_signals,
-            "markdown": full_md
+            "failed_signals": failed,
+            "failed_count": len(failed),
+            "markdown": full_md,
+            "data_note": "评分中的成长性/财务健康度/现金流质量为启发式代理值，非财报实测值；仅供筛选排序参考。",
         }
 
         # Persist to database

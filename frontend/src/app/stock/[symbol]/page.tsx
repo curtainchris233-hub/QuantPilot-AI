@@ -1,336 +1,731 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
-import { useParams, useRouter } from "next/navigation";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { useParams } from "next/navigation";
 import Link from "next/link";
+import { ArrowLeft, ClipboardCheck, LineChart, RefreshCw } from "lucide-react";
 import {
-  TrendingUp,
-  Search,
-  Sliders,
-  Shield,
-  Activity,
-  ArrowUpRight,
-  Database,
-  Layers,
-  FileCheck
-} from "lucide-react";
-import { fetchQuote, fetchBars, fetchScore } from "@/lib/api";
-import StockChart from "@/components/StockChart";
-import ScoreGauge from "@/components/ScoreGauge";
+  ApiError,
+  fetchBars,
+  fetchQuote,
+  fetchScore,
+  generateTradePlan,
+  type Bar,
+  type Quote,
+  type ScoreProvenance,
+  type ScoreResult,
+  type TradePlan,
+} from "@/lib/api";
+import { rememberSymbol } from "@/components/Navbar";
 import TradePlanModal from "@/components/TradePlanModal";
+import {
+  Badge,
+  Button,
+  Card,
+  CardHeader,
+  DeltaText,
+  EmptyBlock,
+  ErrorBlock,
+  LoadingBlock,
+  Metric,
+  Notice,
+  PageHead,
+  QualityBadge,
+  fmtCompact,
+  fmtMoney,
+  fmtNumber,
+  formatDateTime,
+} from "@/components/ui";
 
-export default function StockDetailPage() {
-  const params = useParams();
-  const router = useRouter();
-  const rawSymbol = (params?.symbol as string) || "NVDA";
-  const symbol = rawSymbol.toUpperCase();
+type LoadState<T> =
+  | { state: "loading" }
+  | { state: "ready"; data: T }
+  | { state: "error"; error: string; code?: string };
 
-  const [searchInput, setSearchInput] = useState(symbol);
-  const [quote, setQuote] = useState<any>(null);
-  const [bars, setBars] = useState<any[]>([]);
-  const [scoreData, setScoreData] = useState<any>(null);
-  const [period, setPeriod] = useState("1y");
-  const [activeTab, setActiveTab] = useState<"breakdown" | "trace" | "thesis">("breakdown");
-  const [selectedPlan, setSelectedPlan] = useState<any>(null);
-  const [loading, setLoading] = useState(true);
+const PERIODS = [
+  { value: "3mo", label: "3 月" },
+  { value: "6mo", label: "6 月" },
+  { value: "1y", label: "1 年" },
+  { value: "2y", label: "2 年" },
+];
+
+const TABS = [
+  { id: "evidence", label: "评分依据" },
+  { id: "plan", label: "交易计划" },
+  { id: "chart", label: "行情图" },
+] as const;
+
+export default function StockPage() {
+  const params = useParams<{ symbol: string }>();
+  const symbol = (params?.symbol || "").toUpperCase();
+
+  const [quote, setQuote] = useState<LoadState<Quote>>({ state: "loading" });
+  const [score, setScore] = useState<LoadState<ScoreResult>>({ state: "loading" });
+  const [bars, setBars] = useState<LoadState<Bar[]>>({ state: "loading" });
+  const [period, setPeriod] = useState("6mo");
+  const [tab, setTab] = useState<(typeof TABS)[number]["id"]>("evidence");
+  const [plan, setPlan] = useState<TradePlan | null>(null);
+  const [planError, setPlanError] = useState<string | null>(null);
+  const [planLoading, setPlanLoading] = useState(false);
+  const [planOpen, setPlanOpen] = useState(false);
 
   useEffect(() => {
-    setLoading(true);
-    Promise.all([
-      fetchQuote(symbol).catch(() => null),
-      fetchBars(symbol, period).catch(() => []),
-      fetchScore(symbol).catch(() => null),
-    ]).then(([qData, bData, sData]) => {
-      setQuote(qData);
-      setBars(bData);
-      setScoreData(sData);
-      setLoading(false);
-    });
-  }, [symbol, period]);
+    if (symbol) rememberSymbol(symbol);
+  }, [symbol]);
 
-  const handleSearch = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (searchInput.trim()) {
-      router.push(`/stock/${searchInput.trim().toUpperCase()}`);
+  const loadQuote = useCallback(async () => {
+    if (!symbol) return;
+    setQuote({ state: "loading" });
+    try {
+      setQuote({ state: "ready", data: await fetchQuote(symbol) });
+    } catch (e) {
+      const err = e as ApiError;
+      setQuote({ state: "error", error: err.message, code: err.code });
+    }
+  }, [symbol]);
+
+  const loadScore = useCallback(async () => {
+    if (!symbol) return;
+    setScore({ state: "loading" });
+    try {
+      setScore({ state: "ready", data: await fetchScore(symbol) });
+    } catch (e) {
+      const err = e as ApiError;
+      setScore({ state: "error", error: err.message, code: err.code });
+    }
+  }, [symbol]);
+
+  const loadBars = useCallback(
+    async (p: string) => {
+      if (!symbol) return;
+      setBars({ state: "loading" });
+      try {
+        setBars({ state: "ready", data: await fetchBars(symbol, p) });
+      } catch (e) {
+        const err = e as ApiError;
+        setBars({ state: "error", error: err.message, code: err.code });
+      }
+    },
+    [symbol],
+  );
+
+  useEffect(() => {
+    loadQuote();
+    loadScore();
+  }, [loadQuote, loadScore]);
+
+  useEffect(() => {
+    loadBars(period);
+  }, [loadBars, period]);
+
+  const makePlan = async () => {
+    setPlanLoading(true);
+    setPlanError(null);
+    try {
+      const p = await generateTradePlan(symbol);
+      setPlan(p);
+      if (p.status === "PENDING") {
+        setPlanOpen(true);
+      }
+    } catch (e) {
+      const err = e as ApiError;
+      setPlanError(`${err.message}${err.code ? `（${err.code}）` : ""}`);
+    } finally {
+      setPlanLoading(false);
     }
   };
 
-  const handleOpenPlan = () => {
-    if (!scoreData || !quote) return;
-    const price = quote.price || 100.0;
-    const plan = {
-      symbol,
-      side: "BUY",
-      entry_price: price,
-      stop_loss: Number((price * 0.945).toFixed(2)),
-      target_1: Number((price * 1.11).toFixed(2)),
-      target_2: Number((price * 1.19).toFixed(2)),
-      risk_reward_ratio: 2.0,
-      suggested_shares: Math.max(1, Math.floor(1500 / (price * 0.055))),
-      estimated_allocation: Number((price * Math.max(1, Math.floor(1500 / (price * 0.055)))).toFixed(2)),
-      max_risk_dollars: 1500.0,
-      thesis: `${symbol} 投资价值评分 ${scoreData.investment_score}，时机评分 ${scoreData.timing_score}。均线处于右侧上行通道，基本面与技术突破共振。`,
-      invalidation_condition: `日线收盘价跌破防守止损位 $${(price * 0.945).toFixed(2)}，或大盘系统性风险激增，该多头计划作废。`
-    };
-    setSelectedPlan(plan);
-  };
+  const q = quote.state === "ready" ? quote.data : null;
+  const s = score.state === "ready" ? score.data : null;
+  const scoreUnavailable = s?.data_quality?.score_status === "UNAVAILABLE";
 
   return (
-    <div className="space-y-6">
-      {/* Symbol Search & Header Ribbon */}
-      <div className="flex flex-col md:flex-row items-start md:items-center justify-between bg-surface border border-borderDark rounded-2xl p-5 shadow-xl gap-4">
-        <div className="flex flex-wrap items-center gap-4">
-          <div>
-            <div className="flex items-center space-x-2">
-              <h1 className="text-2xl font-bold text-white font-mono">{symbol}</h1>
-              <span className="text-xs bg-surfaceLight border border-borderDark px-2 py-0.5 rounded text-slate-300">
-                {quote?.exchange || "US"}
-              </span>
-              <span className="text-xs font-mono px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-400">
-                {quote?.quality_status || "REALTIME"}
-              </span>
-            </div>
-            <p className="text-xs text-slate-400 font-sans mt-0.5">{quote?.name || symbol}</p>
-          </div>
-
-          <div className="border-l border-borderDark pl-4 flex items-baseline space-x-3 font-mono">
-            <span className="text-3xl font-bold text-white">
-              ${quote?.price ? quote.price.toFixed(2) : "---"}
-            </span>
-            <span
-              className={`text-sm font-bold ${
-                (quote?.change_percent || 0) >= 0 ? "text-bullish" : "text-bearish"
-              }`}
-            >
-              {(quote?.change_percent || 0) >= 0 ? "+" : ""}{quote?.change_percent?.toFixed(2)}%
-            </span>
-          </div>
-        </div>
-
-        {/* Quick Actions & Ticker Switcher */}
-        <div className="flex items-center space-x-3 w-full md:w-auto">
-          <form onSubmit={handleSearch} className="relative flex-1 md:w-48">
-            <input
-              type="text"
-              value={searchInput}
-              onChange={(e) => setSearchInput(e.target.value)}
-              placeholder="搜索股票代码..."
-              className="w-full bg-background border border-borderDark rounded-xl pl-8 pr-3 py-1.5 text-xs font-mono text-white placeholder-slate-500 focus:outline-none focus:border-accent"
-            />
-            <Search className="w-3.5 h-3.5 text-slate-500 absolute left-2.5 top-2.5" />
-          </form>
-
-          <button
-            onClick={handleOpenPlan}
-            className="bg-gradient-to-r from-accent to-emerald-500 hover:opacity-95 text-black font-bold text-xs px-3.5 py-2 rounded-xl flex items-center space-x-1.5 font-mono shadow-lg shadow-accent/20"
-          >
-            <Shield className="w-4 h-4" />
-            <span>生成交易计划</span>
-          </button>
-
-          <Link
-            href={`/strategy?symbol=${symbol}`}
-            className="bg-surfaceLight hover:bg-slate-700 border border-borderDark text-slate-200 text-xs px-3 py-2 rounded-xl flex items-center space-x-1 font-mono"
-          >
-            <Sliders className="w-4 h-4" />
-            <span>回测</span>
-          </Link>
-        </div>
+    <div className="space-y-5">
+      <div>
+        <Link
+          href="/screener"
+          className="inline-flex items-center gap-1 text-label text-muted hover:text-ink"
+        >
+          <ArrowLeft className="h-3.5 w-3.5" aria-hidden />
+          返回筛选
+        </Link>
       </div>
 
-      {/* Main Grid: Chart on Left, 3D Gauges on Right */}
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-        {/* Left Column: Interactive K-Line Chart */}
-        <div className="lg:col-span-2 space-y-6">
-          <StockChart
-            bars={bars}
-            symbol={symbol}
-            activePeriod={period}
-            onPeriodChange={(p) => setPeriod(p)}
+      <PageHead
+        title={symbol || "个股研究"}
+        subtitle={q?.name || (quote.state === "loading" ? "读取中…" : "标的名称不可用")}
+        meta={
+          q ? (
+            <span className="flex flex-wrap items-center gap-2 text-label text-muted">
+              <span className="num text-lead font-semibold text-ink">{fmtMoney(q.price)}</span>
+              <DeltaText value={q.change_percent} />
+              <QualityBadge quality={q.quality_status} asOf={q.updated_at} />
+              {q.source ? <span>来源 {q.source}</span> : null}
+            </span>
+          ) : null
+        }
+        action={
+          <>
+            <Button variant="secondary" size="sm" onClick={() => { loadQuote(); loadScore(); loadBars(period); }}>
+              <RefreshCw className="h-3.5 w-3.5" aria-hidden />
+              刷新
+            </Button>
+            <Button variant="primary" size="sm" onClick={makePlan} loading={planLoading}>
+              <ClipboardCheck className="h-3.5 w-3.5" aria-hidden />
+              生成交易计划
+            </Button>
+          </>
+        }
+      />
+
+      {quote.state === "error" ? (
+        <Card>
+          <ErrorBlock
+            title="行情不可用"
+            message={`${quote.error}。没有实时价格时不生成任何仓位或计划数字。`}
+            onRetry={loadQuote}
           />
+        </Card>
+      ) : null}
 
-          {/* Key Fundamentals Card */}
-          <div className="bg-surface border border-borderDark rounded-2xl p-5 shadow-xl">
-            <h3 className="font-bold text-xs text-slate-400 font-mono uppercase tracking-wider mb-3">
-              基本面与核心财务指标
-            </h3>
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs font-mono">
-              <div className="bg-background/60 p-3 rounded-lg border border-borderDark/40">
-                <span className="text-slate-400 block mb-1">总市值 (Market Cap)</span>
-                <span className="text-white font-bold">
-                  {quote?.market_cap ? `$${(quote.market_cap / 1e9).toFixed(2)}B` : "---"}
-                </span>
-              </div>
-              <div className="bg-background/60 p-3 rounded-lg border border-borderDark/40">
-                <span className="text-slate-400 block mb-1">市盈率 (P/E TTM)</span>
-                <span className="text-white font-bold">{quote?.pe_ratio?.toFixed(1) || "---"}</span>
-              </div>
-              <div className="bg-background/60 p-3 rounded-lg border border-borderDark/40">
-                <span className="text-slate-400 block mb-1">市净率 (P/B)</span>
-                <span className="text-white font-bold">{quote?.pb_ratio?.toFixed(2) || "---"}</span>
-              </div>
-              <div className="bg-background/60 p-3 rounded-lg border border-borderDark/40">
-                <span className="text-slate-400 block mb-1">成交量 (Volume)</span>
-                <span className="text-white font-bold">
-                  {quote?.volume ? `${(quote.volume / 1e6).toFixed(2)}M` : "---"}
-                </span>
-              </div>
-            </div>
-          </div>
-        </div>
+      {planError ? (
+        <Notice tone="warn" title="无法生成交易计划">
+          {planError}
+        </Notice>
+      ) : null}
 
-        {/* Right Column: 3D Score Dashboard & Deep Dive Tabs */}
-        <div className="lg:col-span-1 space-y-6">
-          {/* 3D Score Gauges */}
-          <div className="bg-surface border border-borderDark rounded-2xl p-5 shadow-xl space-y-4">
-            <div className="flex items-center justify-between border-b border-borderDark/60 pb-3">
-              <h2 className="font-bold text-sm text-white font-mono flex items-center space-x-2">
-                <Activity className="w-4 h-4 text-accent" />
-                <span>三维多因子量化评分</span>
-              </h2>
-              <span className="text-xs font-bold text-accent font-mono">
-                综合: {scoreData?.composite_score?.toFixed(1) || "---"}
-              </span>
-            </div>
+      {plan && plan.status !== "PENDING" ? (
+        <Notice tone="warn" title="交易计划未生成">
+          {plan.reason || "该标的当前不满足生成条件。"}
+          {plan.missing_fields?.length ? ` 缺少字段：${plan.missing_fields.join("、")}。` : ""}
+        </Notice>
+      ) : null}
 
-            <div className="grid grid-cols-3 gap-2">
-              <ScoreGauge
-                title="投资价值"
-                score={scoreData?.investment_score || 0}
-                type="investment"
-                subtext="基本面质量"
-              />
-              <ScoreGauge
-                title="技术时机"
-                score={scoreData?.timing_score || 0}
-                type="timing"
-                subtext="动量与趋势"
-              />
-              <ScoreGauge
-                title="风险控制"
-                score={scoreData?.risk_score || 0}
-                type="risk"
-                subtext="波动与回撤"
-              />
-            </div>
-          </div>
-
-          {/* Deep Dive Sub-tabs */}
-          <div className="bg-surface border border-borderDark rounded-2xl p-5 shadow-xl space-y-4">
-            {/* Tab navigation */}
-            <div className="flex border-b border-borderDark/60 text-xs font-mono">
-              <button
-                onClick={() => setActiveTab("breakdown")}
-                className={`flex-1 py-2 text-center border-b-2 transition-all ${
-                  activeTab === "breakdown" ? "border-accent text-accent font-bold" : "border-transparent text-slate-400"
-                }`}
-              >
-                细项得分
-              </button>
-              <button
-                onClick={() => setActiveTab("trace")}
-                className={`flex-1 py-2 text-center border-b-2 transition-all ${
-                  activeTab === "trace" ? "border-accent text-accent font-bold" : "border-transparent text-slate-400"
-                }`}
-              >
-                计算溯源
-              </button>
-              <button
-                onClick={() => setActiveTab("thesis")}
-                className={`flex-1 py-2 text-center border-b-2 transition-all ${
-                  activeTab === "thesis" ? "border-accent text-accent font-bold" : "border-transparent text-slate-400"
-                }`}
-              >
-                AI 研报论点
-              </button>
-            </div>
-
-            {/* Tab Contents */}
-            {activeTab === "breakdown" && (
-              <div className="space-y-3 text-xs font-mono">
-                {scoreData?.breakdown?.investment && (
-                  <div>
-                    <span className="text-[11px] text-emerald-400 font-semibold block mb-1.5">
-                      投资价值子项 (Investment):
-                    </span>
-                    <div className="space-y-1 bg-background/50 p-2.5 rounded-lg">
-                      {Object.entries(scoreData.breakdown.investment).map(([k, v]: any) => (
-                        <div key={k} className="flex justify-between text-slate-300">
-                          <span className="capitalize">{k}:</span>
-                          <span className="text-white font-bold">{v}</span>
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-                )}
-
-                {scoreData?.breakdown?.timing && (
-                  <div>
-                    <span className="text-[11px] text-cyan-400 font-semibold block mb-1.5">
-                      技术时机子项 (Timing):
-                    </span>
-                    <div className="space-y-1 bg-background/50 p-2.5 rounded-lg">
-                      {Object.entries(scoreData.breakdown.timing).map(([k, v]: any) => (
-                        <div key={k} className="flex justify-between text-slate-300">
-                          <span className="capitalize">{k}:</span>
-                          <span className="text-white font-bold">{v}</span>
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-                )}
-              </div>
-            )}
-
-            {activeTab === "trace" && (
-              <div className="text-xs font-mono space-y-2 text-slate-300 bg-background/60 p-3 rounded-xl border border-borderDark/40">
-                <span className="text-slate-400 block font-semibold mb-1">综合评分公式:</span>
-                <code className="text-accent text-[11px] block bg-surface p-2 rounded">
-                  {scoreData?.calculation_trace?.composite_formula || "(Inv * 0.5 + Tim * 0.5) * Risk_Factor"}
-                </code>
-                <div className="pt-2 text-[11px] space-y-1">
-                  <div>RSI-14: <strong className="text-white">{scoreData?.calculation_trace?.timing_trace?.rsi14}</strong></div>
-                  <div>20D 成交量放大倍数: <strong className="text-white">{scoreData?.calculation_trace?.timing_trace?.volume_ratio_20d}x</strong></div>
-                  <div>年化历史波动率: <strong className="text-white">{scoreData?.calculation_trace?.risk_trace?.annualized_volatility}%</strong></div>
-                  <div>观测最大回撤: <strong className="text-rose-400">{scoreData?.calculation_trace?.risk_trace?.max_drawdown_observed}%</strong></div>
-                </div>
-              </div>
-            )}
-
-            {activeTab === "thesis" && (
-              <div className="text-xs space-y-3 font-sans text-slate-300 leading-relaxed">
-                <div className="p-3 bg-surfaceLight/40 rounded-xl border border-borderDark/40">
-                  <span className="font-semibold text-emerald-400 block mb-1 font-mono">1. 护城河与竞争格局</span>
-                  <p className="text-slate-300 text-[11px]">
-                    {symbol} 在核心业务领域保持显著的规模优势与技术研发壁垒，自由现金流充沛。
-                  </p>
-                </div>
-                <div className="p-3 bg-surfaceLight/40 rounded-xl border border-borderDark/40">
-                  <span className="font-semibold text-cyan-400 block mb-1 font-mono">2. 业绩预期差与催化剂</span>
-                  <p className="text-slate-300 text-[11px]">
-                    市场普遍预期下季度营业收入维持稳健增长，机构一致预期上修动量良好。
-                  </p>
-                </div>
-                <div className="p-3 bg-surfaceLight/40 rounded-xl border border-rose-950/40">
-                  <span className="font-semibold text-rose-400 block mb-1 font-mono">3. 投资逻辑证伪条件</span>
-                  <p className="text-slate-300 text-[11px]">
-                    若核心业务单季毛利率出现持续两个季度滑坡，或日线收盘价跌破重要均线支撑，多头逻辑证伪。
-                  </p>
-                </div>
-              </div>
-            )}
-          </div>
-        </div>
+      <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+        <MiniStat label="市值" value={fmtCompact(q?.market_cap)} />
+        <MiniStat label="PE（TTM）" value={q?.pe_ratio ? fmtNumber(q.pe_ratio, 2) : "—"} />
+        <MiniStat label="PB" value={q?.pb_ratio ? fmtNumber(q.pb_ratio, 2) : "—"} />
+        <MiniStat label="成交量" value={q?.volume ? fmtCompact(q.volume) : "—"} />
       </div>
 
-      {/* Trade Plan Modal */}
-      {selectedPlan && (
+      <div role="tablist" aria-label="个股视图" className="flex gap-1 border-b border-line">
+        {TABS.map((t) => (
+          <button
+            key={t.id}
+            role="tab"
+            aria-selected={tab === t.id}
+            onClick={() => setTab(t.id)}
+            className={
+              "border-b-2 px-3 py-2.5 text-label font-medium transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus " +
+              (tab === t.id ? "border-accent text-accent" : "border-transparent text-muted hover:text-inkSoft")
+            }
+          >
+            {t.label}
+          </button>
+        ))}
+      </div>
+
+      {tab === "evidence" ? (
+        <>
+          {score.state === "loading" ? (
+            <Card>
+              <LoadingBlock label={`正在计算 ${symbol} 的三维评分…`} rows={4} />
+            </Card>
+          ) : null}
+
+          {score.state === "error" ? (
+            <Card>
+              <ErrorBlock title="评分不可用" message={score.error} onRetry={loadScore} />
+            </Card>
+          ) : null}
+
+          {s ? (
+            <>
+              {scoreUnavailable ? (
+                <Notice tone="danger" title="评分不可用">
+                  缺少有效价格数据，所有评分均已停算。下方不显示任何分数，以免被误读为真实结论。
+                </Notice>
+              ) : null}
+
+              <div className="grid gap-3 sm:grid-cols-3">
+                <ScoreCard label="投资价值" value={s.investment_score} hint="越高越好" disabled={scoreUnavailable} />
+                <ScoreCard label="交易时机" value={s.timing_score} hint="越高越好" disabled={scoreUnavailable} />
+                <ScoreCard
+                  label="风险"
+                  value={s.risk_score}
+                  hint="越高越危险"
+                  disabled={scoreUnavailable}
+                  invert
+                />
+              </div>
+
+              <Card>
+                <CardHeader
+                  title="评分口径与数据来源"
+                  description="评分混合了真实估值数据与经验代理值。请按下面标注解读，不要当作财报结论。"
+                  aside={
+                    <Badge tone={statusTone(s.data_quality?.score_status)}>
+                      {statusLabel(s.data_quality?.score_status)}
+                    </Badge>
+                  }
+                />
+                <div className="grid grid-cols-2 divide-x divide-line border-y border-line sm:grid-cols-4">
+                  <Metric label="综合评分" value={fmtNumber(s.composite_score, 1)} sub="投资与时机加权后按风险扣减" />
+                  <Metric label="价格时间" value={formatDateTime(s.price_as_of) || "—"} sub={`行情质量 ${s.data_quality?.quote_quality || "未知"}`} />
+                  <Metric
+                    label="历史K线"
+                    value={
+                      s.data_quality?.bars_count == null
+                        ? "不可用"
+                        : `${s.data_quality.bars_count} 根`
+                    }
+                    sub="用于时机与波动率计算"
+                  />
+                  <Metric
+                    label="VIX"
+                    value={s.data_quality?.vix_level == null ? "—" : fmtNumber(s.data_quality.vix_level, 1)}
+                    sub={s.data_quality?.vix_available ? "真实指数读数" : "未取到，使用中性假设"}
+                  />
+                </div>
+
+                <div className="space-y-4 px-5 py-4">
+                  <ProvenanceBlock title="投资价值评分" provenance={s.provenance?.investment} />
+                  <ProvenanceBlock title="交易时机评分" provenance={s.provenance?.timing} />
+                  <ProvenanceBlock title="风险评分" provenance={s.provenance?.risk} />
+                </div>
+              </Card>
+
+              <Card>
+                <CardHeader title="分项明细" description="点击标题可查看该项的原始计算值。" />
+                <div className="grid gap-4 px-5 py-4 sm:grid-cols-3">
+                  <Breakdown title="投资价值" data={s.breakdown?.investment} />
+                  <Breakdown title="交易时机" data={s.breakdown?.timing} />
+                  <Breakdown title="风险" data={s.breakdown?.risk} />
+                </div>
+              </Card>
+            </>
+          ) : null}
+        </>
+      ) : null}
+
+      {tab === "plan" ? (
+        <Card>
+          <CardHeader
+            title="交易计划"
+            description="由固定规则生成，非 AI 研报结论。生成后用真实账户权益计算仓位与止损。"
+            aside={
+              <Button variant="primary" size="sm" onClick={makePlan} loading={planLoading}>
+                重新生成
+              </Button>
+            }
+          />
+          {!plan ? (
+            <EmptyBlock
+              title="尚未生成交易计划"
+              description="点击「生成交易计划」。若缺少有效价格，系统会直接说明原因而不会填入假价格。"
+              action={
+                <Button variant="secondary" size="sm" onClick={makePlan} loading={planLoading}>
+                  立即生成
+                </Button>
+              }
+            />
+          ) : (
+            <div className="space-y-3 px-5 py-4">
+              <div className="flex flex-wrap items-center gap-2">
+                <Badge tone={plan.status === "PENDING" ? "accent" : "caution"}>{plan.status}</Badge>
+                <Badge tone="neutral">{plan.horizon}</Badge>
+                <Badge tone="neutral">{plan.method || "rule_v1"}</Badge>
+                {plan.price_quality ? <QualityBadge quality={plan.price_quality} asOf={plan.price_as_of} /> : null}
+              </div>
+              {plan.reason ? <Notice tone="warn">{plan.reason}</Notice> : null}
+              {plan.status === "PENDING" ? (
+                <>
+                  <dl className="grid gap-x-6 gap-y-1.5 text-label sm:grid-cols-2 lg:grid-cols-3">
+                    <PlanRow label="入场参考价" value={fmtMoney(plan.entry_price)} />
+                    <PlanRow label="止损价" value={fmtMoney(plan.stop_loss)} />
+                    <PlanRow label="第一目标价" value={fmtMoney(plan.target_1)} />
+                    <PlanRow label="第二目标价" value={fmtMoney(plan.target_2)} />
+                    <PlanRow label="风险收益比" value={plan.risk_reward_ratio == null ? "—" : `${fmtNumber(plan.risk_reward_ratio, 2)} : 1`} />
+                    <PlanRow label="建议股数" value={plan.suggested_shares == null ? "—" : `${plan.suggested_shares} 股`} />
+                    <PlanRow label="预计占用资金" value={fmtMoney(plan.estimated_allocation)} />
+                    <PlanRow label="单笔风险预算" value={fmtMoney(plan.max_risk_dollars)} />
+                    <PlanRow label="账户权益" value={fmtMoney(plan.account_equity)} />
+                    <PlanRow label="可用现金" value={fmtMoney(plan.cash_available)} />
+                    <PlanRow label="计划有效期" value={plan.expiry_date || "—"} />
+                  </dl>
+                  {plan.thesis ? (
+                    <Notice tone="info" title="计划说明（规则生成）">
+                      {plan.thesis}
+                    </Notice>
+                  ) : null}
+                  {plan.invalidation_condition ? (
+                    <Notice tone="warn" title="失效条件">
+                      {plan.invalidation_condition}
+                    </Notice>
+                  ) : null}
+                  <Button variant="primary" size="sm" onClick={() => setPlanOpen(true)}>
+                    复核并模拟下单
+                  </Button>
+                </>
+              ) : null}
+            </div>
+          )}
+        </Card>
+      ) : null}
+
+      {tab === "chart" ? (
+        <Card>
+          <CardHeader
+            title="日线走势"
+            description="收盘价与 20 日均线。数据来自真实历史日线，缺失时不绘制。"
+            aside={
+              <div className="flex gap-1 rounded-control border border-line p-0.5">
+                {PERIODS.map((p) => (
+                  <button
+                    key={p.value}
+                    onClick={() => setPeriod(p.value)}
+                    className={
+                      "rounded px-2 py-1 text-label transition-colors " +
+                      (period === p.value ? "bg-accentSoft font-medium text-accent" : "text-muted hover:text-ink")
+                    }
+                  >
+                    {p.label}
+                  </button>
+                ))}
+              </div>
+            }
+          />
+          {bars.state === "loading" ? <LoadingBlock label="拉取历史行情…" rows={4} /> : null}
+          {bars.state === "error" ? (
+            <ErrorBlock title="历史行情不可用" message={bars.error} onRetry={() => loadBars(period)} />
+          ) : null}
+          {bars.state === "ready" ? (
+            bars.data.length === 0 ? (
+              <EmptyBlock title="没有可绘制的行情" description="数据源未返回该区间的日线。" />
+            ) : (
+              <div className="px-3 pb-4 pt-3">
+                <PriceChart bars={bars.data} />
+              </div>
+            )
+          ) : null}
+        </Card>
+      ) : null}
+
+      {plan && planOpen ? (
         <TradePlanModal
-          plan={selectedPlan}
-          isOpen={!!selectedPlan}
-          onClose={() => setSelectedPlan(null)}
+          plan={plan}
+          open={planOpen}
+          onClose={() => setPlanOpen(false)}
+          onExecuted={() => {
+            loadQuote();
+            loadScore();
+          }}
         />
+      ) : null}
+    </div>
+  );
+}
+
+function MiniStat({ label, value }: { label: string; value: string }) {
+  return (
+    <div className="rounded-card border border-line bg-panel px-4 py-3 shadow-card">
+      <div className="text-label text-muted">{label}</div>
+      <div className="num mt-0.5 text-lead font-semibold text-ink">{value}</div>
+    </div>
+  );
+}
+
+function ScoreCard({
+  label,
+  value,
+  hint,
+  disabled,
+  invert,
+}: {
+  label: string;
+  value: number;
+  hint: string;
+  disabled?: boolean;
+  invert?: boolean;
+}) {
+  const pct = Math.max(0, Math.min(100, value || 0));
+  const r = 34;
+  const c = 2 * Math.PI * r;
+  const danger = invert && pct >= 65;
+  const stroke = disabled ? "#cbd5e1" : danger ? "#b91c1c" : invert && pct >= 45 ? "#b45309" : "#0e7490";
+  return (
+    <div className="rounded-card border border-line bg-panel px-4 py-4 text-center shadow-card">
+      <div className="text-label font-medium text-muted">{label}</div>
+      <div className="relative mx-auto mt-2 h-24 w-24">
+        <svg viewBox="0 0 100 100" className="h-full w-full -rotate-90" aria-hidden>
+          <circle cx="50" cy="50" r={r} fill="none" stroke="#e3e8ef" strokeWidth="8" />
+          <circle
+            cx="50"
+            cy="50"
+            r={r}
+            fill="none"
+            stroke={stroke}
+            strokeWidth="8"
+            strokeLinecap="round"
+            strokeDasharray={c}
+            strokeDashoffset={c - (pct / 100) * c}
+          />
+        </svg>
+        <div className="absolute inset-0 flex flex-col items-center justify-center">
+          <span className="num text-h2 font-semibold text-ink">{disabled ? "—" : fmtNumber(value, 0)}</span>
+          <span className="text-micro text-muted">/ 100</span>
+        </div>
+      </div>
+      <div className="mt-1 text-micro text-muted">{hint}</div>
+    </div>
+  );
+}
+
+function ProvenanceBlock({ title, provenance }: { title: string; provenance?: ScoreProvenance | null }) {
+  if (!provenance) {
+    return (
+      <div className="rounded-control border border-line bg-panelAlt px-3 py-2.5 text-label text-muted">
+        {title}：后端未返回该模块的来源说明。
+      </div>
+    );
+  }
+  const measured = provenance.measured_inputs || {};
+  const heuristic = provenance.heuristic_components || [];
+  const unavailable = provenance.unavailable_inputs || [];
+  const assumptions = provenance.assumptions || [];
+
+  return (
+    <div className="rounded-control border border-line">
+      <div className="flex flex-wrap items-center gap-2 border-b border-line bg-panelAlt px-3 py-2">
+        <span className="text-label font-medium text-ink">{title}</span>
+        {provenance.method ? <Badge tone="neutral">口径 {provenance.method}</Badge> : null}
+        {provenance.status ? <Badge tone={provenance.status === "OK" ? "positive" : "caution"}>{provenance.status}</Badge> : null}
+      </div>
+      <div className="space-y-2 px-3 py-2.5 text-label">
+        {Object.keys(measured).length > 0 ? (
+          <div>
+            <span className="text-muted">实测输入：</span>
+            <span className="num text-inkSoft">
+              {Object.entries(measured)
+                .map(([k, v]) => `${k}=${v === null || v === undefined ? "缺失" : String(v)}`)
+                .join("、")}
+            </span>
+          </div>
+        ) : null}
+        {heuristic.length > 0 ? (
+          <div>
+            <span className="text-muted">经验代理项：</span>
+            <span className="text-caution">{heuristic.join("、")}</span>
+            <span className="text-muted">（非财报实测值）</span>
+          </div>
+        ) : null}
+        {unavailable.length > 0 ? (
+          <div>
+            <span className="text-muted">未接入数据：</span>
+            <span className="text-inkSoft">{unavailable.join("、")}</span>
+          </div>
+        ) : null}
+        {assumptions.length > 0 ? (
+          <ul className="list-disc space-y-0.5 pl-5 text-muted">
+            {assumptions.map((a, i) => (
+              <li key={i}>{a}</li>
+            ))}
+          </ul>
+        ) : null}
+        {provenance.limitations ? (
+          <div className="rounded border border-caution/20 bg-cautionSoft px-2.5 py-2 text-inkSoft">
+            <span className="font-medium">局限：</span>
+            {provenance.limitations}
+          </div>
+        ) : null}
+      </div>
+    </div>
+  );
+}
+
+function Breakdown({ title, data }: { title: string; data?: Record<string, number> }) {
+  const entries = Object.entries(data || {});
+  return (
+    <div>
+      <div className="mb-1.5 text-label font-medium text-inkSoft">{title}</div>
+      {entries.length === 0 ? (
+        <div className="text-label text-muted">无分项数据</div>
+      ) : (
+        <ul className="space-y-1">
+          {entries.map(([k, v]) => (
+            <li key={k} className="flex items-center justify-between gap-2 text-label">
+              <span className="truncate text-muted">{COMPONENT_LABEL[k] || k}</span>
+              <span className="num shrink-0 text-ink">{fmtNumber(v, 1)}</span>
+            </li>
+          ))}
+        </ul>
       )}
+    </div>
+  );
+}
+
+const COMPONENT_LABEL: Record<string, string> = {
+  quality: "质量（市值代理）",
+  profitability: "盈利能力（PE 代理）",
+  growth: "成长性（无财报数据）",
+  health: "财务健康（无财报数据）",
+  valuation: "估值合理性",
+  cash_flow: "现金流质量（无数据）",
+  trend: "趋势",
+  momentum: "动量",
+  rsi: "RSI",
+  macd: "MACD",
+  volume: "成交量",
+  volatility: "波动率",
+  max_drawdown: "最大回撤",
+  valuation_risk: "估值风险",
+  event_risk: "事件风险（未接入）",
+  systemic: "系统性风险",
+  relative_strength: "相对强弱",
+};
+
+function PlanRow({ label, value }: { label: string; value: string }) {
+  return (
+    <div className="flex items-baseline justify-between gap-3">
+      <dt className="text-muted">{label}</dt>
+      <dd className="num font-medium text-ink">{value}</dd>
+    </div>
+  );
+}
+
+function statusLabel(status?: string) {
+  if (status === "OK") return "数据完整";
+  if (status === "PARTIAL") return "数据部分缺失";
+  if (status === "STALE_INPUT") return "使用缓存行情";
+  if (status === "UNAVAILABLE") return "无法计算";
+  return "状态未知";
+}
+
+function statusTone(status?: string): "positive" | "caution" | "negative" | "neutral" {
+  if (status === "OK") return "positive";
+  if (status === "PARTIAL" || status === "STALE_INPUT") return "caution";
+  if (status === "UNAVAILABLE") return "negative";
+  return "neutral";
+}
+
+/* --------------------------------- chart --------------------------------- */
+
+function PriceChart({ bars }: { bars: Bar[] }) {
+  const W = 880;
+  const H = 300;
+  const PAD = { top: 14, right: 58, bottom: 24, left: 8 };
+  const plotW = W - PAD.left - PAD.right;
+  const plotH = H - PAD.top - PAD.bottom;
+
+  const geom = useMemo(() => {
+    if (!bars.length) return null;
+    const closes = bars.map((b) => b.close);
+    const min = Math.min(...closes);
+    const max = Math.max(...closes);
+    const span = max - min || Math.abs(max) || 1;
+    const lo = min - span * 0.06;
+    const hi = max + span * 0.06;
+    const range = hi - lo || 1;
+
+    const x = (i: number) => PAD.left + (i / Math.max(1, bars.length - 1)) * plotW;
+    const y = (v: number) => PAD.top + (1 - (v - lo) / range) * plotH;
+
+    const path = bars
+      .map((b, i) => `${i === 0 ? "M" : "L"}${x(i).toFixed(1)},${y(b.close).toFixed(1)}`)
+      .join(" ");
+
+    const ma = bars
+      .map((b, i) => {
+        if (i < 19) return null;
+        const slice = bars.slice(i - 19, i + 1);
+        const avg = slice.reduce((acc, c) => acc + c.close, 0) / 20;
+        return { x: x(i), y: y(avg) };
+      })
+      .filter((p): p is { x: number; y: number } => p !== null);
+
+    const maPath = ma.map((p, i) => `${i === 0 ? "M" : "L"}${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(" ");
+
+    const ticks = [0, 0.25, 0.5, 0.75, 1].map((r) => ({ y: PAD.top + r * plotH, value: hi - r * range }));
+
+    const areaPath = `${path} L${x(bars.length - 1).toFixed(1)},${(PAD.top + plotH).toFixed(1)} L${PAD.left},${(PAD.top + plotH).toFixed(1)} Z`;
+
+    return { x, y, path, maPath, ticks, areaPath };
+  }, [bars]);
+
+  if (!geom) return null;
+
+  const first = bars[0];
+  const last = bars[bars.length - 1];
+  const up = last.close >= first.close;
+
+  return (
+    <div>
+      <div className="mb-2 flex flex-wrap items-center gap-4 px-2 text-label text-muted">
+        <span className="flex items-center gap-1.5">
+          <span className="inline-block h-0.5 w-5 bg-accent" aria-hidden />
+          收盘价
+        </span>
+        <span className="flex items-center gap-1.5">
+          <span className="inline-block h-0.5 w-5 bg-caution" aria-hidden />
+          MA20
+        </span>
+        <span className="ml-auto num">
+          {first.date} → {last.date}
+        </span>
+      </div>
+      <svg
+        viewBox={`0 0 ${W} ${H}`}
+        className="h-auto w-full select-none"
+        role="img"
+        aria-label={`${last.date} 收盘价 ${last.close.toFixed(2)} 美元`}
+      >
+        <defs>
+          <linearGradient id="priceFill" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stopColor={up ? "#0e7490" : "#b91c1c"} stopOpacity="0.14" />
+            <stop offset="100%" stopColor={up ? "#0e7490" : "#b91c1c"} stopOpacity="0.01" />
+          </linearGradient>
+        </defs>
+
+        {geom.ticks.map((t, i) => (
+          <g key={i}>
+            <line
+              x1={PAD.left}
+              y1={t.y}
+              x2={W - PAD.right}
+              y2={t.y}
+              stroke="#e3e8ef"
+              strokeDasharray="3 3"
+            />
+            <text
+              x={W - PAD.right + 6}
+              y={t.y + 3.5}
+              fill="#64748b"
+              fontSize="10"
+              fontFamily="ui-monospace, monospace"
+            >
+              {t.value.toFixed(0)}
+            </text>
+          </g>
+        ))}
+
+        <path d={geom.areaPath} fill="url(#priceFill)" />
+        <path d={geom.path} fill="none" stroke={up ? "#0e7490" : "#b91c1c"} strokeWidth="1.6" />
+        {geom.maPath ? <path d={geom.maPath} fill="none" stroke="#b45309" strokeWidth="1.2" opacity="0.85" /> : null}
+
+        <text x={PAD.left} y={H - 6} fill="#64748b" fontSize="10" fontFamily="ui-monospace, monospace">
+          {first.date}
+        </text>
+        <text
+          x={W - PAD.right}
+          y={H - 6}
+          fill="#64748b"
+          fontSize="10"
+          fontFamily="ui-monospace, monospace"
+          textAnchor="end"
+        >
+          {last.date}
+        </text>
+      </svg>
     </div>
   );
 }

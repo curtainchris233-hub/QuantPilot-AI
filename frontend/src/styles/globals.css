@@ -3,29 +3,107 @@
 @tailwind utilities;
 
 :root {
-  --background: #080c14;
-  --foreground: #f8fafc;
+  --canvas: #f4f6f9;
+  --ink: #0f172a;
+  --focus: #0891b2;
+}
+
+html,
+body {
+  padding: 0;
+  margin: 0;
 }
 
 body {
-  color: var(--foreground);
-  background: var(--background);
-  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Oxygen, Ubuntu, Cantarell, sans-serif;
+  color: var(--ink);
+  background: var(--canvas);
+  -webkit-font-smoothing: antialiased;
   overflow-x: hidden;
 }
 
-/* Custom terminal scrollbars */
+/* Numbers align in tables and metric blocks */
+.tabular {
+  font-variant-numeric: tabular-nums;
+  font-feature-settings: "tnum";
+}
+
+/* Visible keyboard focus everywhere */
+:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+
+/* Thin scrollbars */
 ::-webkit-scrollbar {
-  width: 6px;
-  height: 6px;
+  width: 8px;
+  height: 8px;
 }
 ::-webkit-scrollbar-track {
-  background: #0f172a;
+  background: transparent;
 }
 ::-webkit-scrollbar-thumb {
-  background: #334155;
-  border-radius: 3px;
+  background: #cbd5e1;
+  border-radius: 4px;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: #475569;
+  background: #94a3b8;
+}
+
+/* Skip link */
+.skip-link {
+  position: absolute;
+  left: -9999px;
+  top: 0;
+  z-index: 100;
+}
+.skip-link:focus {
+  left: 12px;
+  top: 12px;
+  padding: 8px 12px;
+  background: #fff;
+  border: 1px solid #cbd5e1;
+  border-radius: 8px;
+  font-size: 13px;
+}
+
+@layer components {
+  .card {
+    @apply bg-panel border border-line rounded-card shadow-card;
+  }
+  .section-title {
+    @apply text-h3 font-semibold text-ink;
+  }
+  .hint {
+    @apply text-label text-muted;
+  }
+  .num {
+    @apply tabular font-mono;
+  }
+}
+
+/* Markdown rendering for the daily brief */
+.brief-md h1 {
+  @apply text-h2 font-semibold mt-1 mb-3;
+}
+.brief-md h2 {
+  @apply text-h3 font-semibold mt-5 mb-2;
+}
+.brief-md ul {
+  @apply list-disc pl-5 my-2 space-y-1;
+}
+.brief-md li {
+  @apply text-body text-inkSoft;
+}
+.brief-md p {
+  @apply text-body text-inkSoft my-2;
+}
+.brief-md strong {
+  @apply text-ink font-semibold;
+}
+.brief-md hr {
+  @apply border-line my-4;
+}
+.brief-md code {
+  @apply font-mono text-label bg-canvas px-1 py-0.5 rounded;
 }

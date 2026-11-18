@@ -22,7 +22,13 @@ class TimingScorer:
             return {
                 "score": 50.0,
                 "breakdown": {k: 50.0 for k in weights},
-                "trace": {"reason": "Insufficient bars (<20), neutral score returned"}
+                "trace": {"reason": "Insufficient bars (<20), neutral score returned"},
+                "provenance": {
+                    "method": "rule_v1",
+                    "status": "INSUFFICIENT_DATA",
+                    "bars_count": len(bars) if bars else 0,
+                    "limitations": "历史日线不足 20 根，技术指标按中性 50 分处理。",
+                },
             }
 
         df = pd.DataFrame(bars)
@@ -133,5 +139,18 @@ class TimingScorer:
         return {
             "score": round(final_score, 1),
             "breakdown": sub_scores,
-            "trace": trace
+            "trace": trace,
+            "provenance": {
+                "method": "rule_v1",
+                "status": "OK",
+                "bars_count": len(bars),
+                "measured_inputs": {
+                    "ma20": round(ma20, 2),
+                    "ma50": round(ma50, 2),
+                    "rsi14": round(rsi, 1),
+                    "volume_ratio_20d": round(vol_ratio, 2),
+                },
+                "as_of": df["date"].iloc[-1] if "date" in df.columns else None,
+                "limitations": "技术指标基于日线收盘价计算；MACD 以 RSI 分项近似，未单独计算。",
+            },
         }

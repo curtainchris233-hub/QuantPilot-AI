@@ -1,6 +1,25 @@
-from sqlalchemy import Column, Integer, String, Float, DateTime
+from sqlalchemy import Column, Integer, String, Float, DateTime, Boolean
 from datetime import datetime
 from database import Base
+
+
+class SimulatedAccount(Base):
+    """Single-row simulated brokerage account.
+
+    Cash is a persisted ledger value, never derived from a hard-coded number
+    at read time. Every confirmed order writes the resulting cash back here
+    inside the same transaction.
+    """
+
+    __tablename__ = "simulated_account"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    base_currency = Column(String(8), default="USD", nullable=False)
+    starting_cash = Column(Float, default=100000.0, nullable=False)
+    cash = Column(Float, default=100000.0, nullable=False)
+    created_at = Column(DateTime, default=datetime.utcnow)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+
 
 class SimulatedOrder(Base):
     __tablename__ = "simulated_orders"
@@ -16,7 +35,12 @@ class SimulatedOrder(Base):
     status = Column(String(32), default="FILLED")  # PENDING, FILLED, REJECTED, CANCELLED
     commission = Column(Float, default=0.0)
     slippage = Column(Float, default=0.0)
+    notional = Column(Float, default=0.0)
+    cash_after = Column(Float, nullable=True)
+    idempotency_key = Column(String(96), unique=True, nullable=True)
+    note = Column(String(255), nullable=True)
     executed_at = Column(DateTime, default=datetime.utcnow)
+
 
 class PortfolioHolding(Base):
     __tablename__ = "portfolio_holdings"
@@ -29,4 +53,5 @@ class PortfolioHolding(Base):
     market_value = Column(Float, default=0.0)
     unrealized_pnl = Column(Float, default=0.0)
     pnl_percent = Column(Float, default=0.0)
+    price_updated_at = Column(DateTime, nullable=True)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)

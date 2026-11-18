@@ -1,386 +1,504 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import {
-  TrendingUp,
   AlertTriangle,
-  ArrowUpRight,
-  ShieldCheck,
+  ArrowRight,
+  ClipboardCheck,
   FileText,
+  RefreshCw,
   Wallet,
-  Compass,
-  Play
 } from "lucide-react";
-import { fetchActiveSignals, fetchBatchQuotes, fetchPortfolio, fetchDailyBrief } from "@/lib/api";
+import {
+  ApiError,
+  fetchActiveSignals,
+  fetchBatchQuotes,
+  fetchDailyBrief,
+  fetchMarketOverview,
+  fetchPortfolio,
+  type ActiveSignals,
+  type DailyBrief,
+  type Portfolio,
+  type Quote,
+  type SignalItem,
+} from "@/lib/api";
 import TradePlanModal from "@/components/TradePlanModal";
+import { BriefPreview } from "@/components/BriefMarkdown";
+import {
+  Badge,
+  Button,
+  Card,
+  CardHeader,
+  DeltaText,
+  EmptyBlock,
+  ErrorBlock,
+  LoadingBlock,
+  Metric,
+  Notice,
+  PageHead,
+  QualityBadge,
+  TableWrap,
+  Td,
+  Th,
+  fmtMoney,
+  fmtNumber,
+  fmtPct,
+  formatDateTime,
+} from "@/components/ui";
 
-export default function DashboardPage() {
-  const [signals, setSignals] = useState<any>(null);
-  const [quotes, setQuotes] = useState<any[]>([]);
-  const [portfolio, setPortfolio] = useState<any>(null);
-  const [brief, setBrief] = useState<any>(null);
-  const [selectedPlan, setSelectedPlan] = useState<any>(null);
-  const [showBriefModal, setShowBriefModal] = useState(false);
-  const [loading, setLoading] = useState(true);
+type LoadState<T> =
+  | { state: "loading" }
+  | { state: "ready"; data: T }
+  | { state: "error"; error: string; code?: string };
 
-  const loadData = async () => {
+const DEFAULT_WATCHLIST = "NVDA,AAPL,MSFT,GOOGL,META,TSLA";
+
+export default function WorkspacePage() {
+  const [signals, setSignals] = useState<LoadState<ActiveSignals>>({ state: "loading" });
+  const [quotes, setQuotes] = useState<LoadState<Quote[]>>({ state: "loading" });
+  const [brief, setBrief] = useState<LoadState<DailyBrief>>({ state: "loading" });
+  const [portfolio, setPortfolio] = useState<LoadState<Portfolio>>({ state: "loading" });
+  const [overview, setOverview] = useState<{ regime?: string; vix?: number } | null>(null);
+  const [activePlan, setActivePlan] = useState<SignalItem | null>(null);
+  const [refreshing, setRefreshing] = useState(false);
+
+  const loadSignals = useCallback(async () => {
+    setSignals({ state: "loading" });
     try {
-      const [sigData, quoteData, portData, briefData] = await Promise.all([
-        fetchActiveSignals().catch(() => null),
-        fetchBatchQuotes().catch(() => []),
-        fetchPortfolio().catch(() => null),
-        fetchDailyBrief().catch(() => null),
-      ]);
-      setSignals(sigData);
-      setQuotes(quoteData);
-      setPortfolio(portData);
-      setBrief(briefData);
+      const data = await fetchActiveSignals();
+      setSignals({ state: "ready", data });
     } catch (e) {
-      console.error(e);
-    } finally {
-      setLoading(false);
+      const err = e as ApiError;
+      setSignals({ state: "error", error: err.message, code: err.code });
     }
-  };
-
-  useEffect(() => {
-    loadData();
-    const interval = setInterval(loadData, 30000);
-    return () => clearInterval(interval);
   }, []);
 
-  const l1Count = signals?.l1_risk_exits?.length || 0;
-  const l2Count = signals?.l2_trade_opportunities?.length || 0;
-  const l3Count = signals?.l3_watchlist?.length || 0;
+  const loadQuotes = useCallback(async () => {
+    setQuotes({ state: "loading" });
+    try {
+      const data = await fetchBatchQuotes(DEFAULT_WATCHLIST);
+      setQuotes({ state: "ready", data: data.filter((q) => q && q.symbol) });
+    } catch (e) {
+      const err = e as ApiError;
+      setQuotes({ state: "error", error: err.message, code: err.code });
+    }
+  }, []);
+
+  const loadBrief = useCallback(async () => {
+    setBrief({ state: "loading" });
+    try {
+      const data = await fetchDailyBrief(false);
+      setBrief({ state: "ready", data });
+    } catch (e) {
+      const err = e as ApiError;
+      setBrief({ state: "error", error: err.message, code: err.code });
+    }
+  }, []);
+
+  const loadPortfolio = useCallback(async () => {
+    setPortfolio({ state: "loading" });
+    try {
+      const data = await fetchPortfolio();
+      setPortfolio({ state: "ready", data });
+    } catch (e) {
+      const err = e as ApiError;
+      setPortfolio({ state: "error", error: err.message, code: err.code });
+    }
+  }, []);
+
+  useEffect(() => {
+    loadSignals();
+    loadQuotes();
+    loadBrief();
+    loadPortfolio();
+    fetchMarketOverview()
+      .then((d: any) =>
+        setOverview({ regime: d?.market_regime, vix: d?.vix_level })
+      )
+      .catch(() => setOverview(null));
+  }, [loadSignals, loadQuotes, loadBrief, loadPortfolio]);
+
+  const refreshAll = async () => {
+    setRefreshing(true);
+    await Promise.all([loadSignals(), loadQuotes(), loadBrief(), loadPortfolio()]);
+    setRefreshing(false);
+  };
+
+  const reviewItems = useMemo(() => {
+    if (signals.state !== "ready") return [];
+    const l1 = signals.data.l1_risk_exits || [];
+    const l2 = signals.data.l2_trade_opportunities || [];
+    return [...l1, ...l2];
+  }, [signals]);
+
+  const lastUpdated =
+    signals.state === "ready" ? formatDateTime(signals.data.as_of) : null;
 
   return (
-    <div className="space-y-6">
-      {/* Top Banner: Closed-loop status */}
-      <div className="flex flex-col md:flex-row items-start md:items-center justify-between bg-surface border border-borderDark rounded-2xl p-5 shadow-xl gap-4">
-        <div>
-          <div className="flex items-center space-x-2">
-            <span className="w-2.5 h-2.5 rounded-full bg-emerald-500 animate-ping"></span>
-            <h1 className="text-xl font-bold text-white font-mono">QuantPilot AI 智能投资总览</h1>
-          </div>
-          <p className="text-xs text-slate-400 mt-1">
-            端到端决策闭环：真实数据接入 → 三维多因子评分 → 决策矩阵信号 → 模拟交易与复盘
-          </p>
-        </div>
-
-        <div className="flex items-center space-x-3">
-          <button
-            onClick={() => setShowBriefModal(true)}
-            className="flex items-center space-x-2 bg-surfaceLight hover:bg-slate-700/60 border border-borderDark px-3.5 py-2 rounded-xl text-xs font-mono text-slate-200 transition-all"
-          >
-            <FileText className="w-4 h-4 text-cyan-400" />
-            <span>查看今日投研晨报</span>
-          </button>
-          <Link
-            href="/strategy"
-            className="flex items-center space-x-2 bg-gradient-to-r from-accent to-emerald-500 hover:opacity-95 px-3.5 py-2 rounded-xl text-xs font-mono font-bold text-black transition-all shadow-lg shadow-accent/20"
-          >
-            <Play className="w-4 h-4" />
-            <span>启动策略回测</span>
-          </Link>
-        </div>
-      </div>
-
-      {/* Triaged Signals Status Row */}
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-        {/* L1 Risk Exit Card */}
-        <div className="bg-surface/80 border border-borderDark rounded-xl p-4 flex items-center justify-between">
-          <div>
-            <span className="text-xs font-mono text-slate-400 block mb-1">L1 风险预警 / 止损退出</span>
-            <div className="flex items-baseline space-x-2">
-              <span className={`text-2xl font-bold font-mono ${l1Count > 0 ? "text-rose-500" : "text-slate-400"}`}>
-                {l1Count}
-              </span>
-              <span className="text-xs text-slate-500">条待处理</span>
-            </div>
-            <p className="text-[11px] text-slate-400 mt-1">
-              {l1Count > 0 ? "部分持仓突破风险警戒线，请速复核" : "当前核心池无极端风险告警"}
-            </p>
-          </div>
-          <div className="w-12 h-12 rounded-xl bg-rose-500/10 flex items-center justify-center text-rose-500">
-            <AlertTriangle className="w-6 h-6" />
-          </div>
-        </div>
-
-        {/* L2 Trade Opportunity Card */}
-        <div className="bg-surface/80 border border-borderDark rounded-xl p-4 flex items-center justify-between">
-          <div>
-            <span className="text-xs font-mono text-slate-400 block mb-1">L2 正式量化交易机会</span>
-            <div className="flex items-baseline space-x-2">
-              <span className="text-2xl font-bold font-mono text-emerald-400">{l2Count}</span>
-              <span className="text-xs text-slate-500">条已就绪</span>
-            </div>
-            <p className="text-[11px] text-slate-400 mt-1">
-              {l2Count > 0 ? "三维评分满足买入条件，已生成交易计划" : "今日暂无满足入场门槛的强信号"}
-            </p>
-          </div>
-          <div className="w-12 h-12 rounded-xl bg-emerald-500/10 flex items-center justify-center text-emerald-400">
-            <TrendingUp className="w-6 h-6" />
-          </div>
-        </div>
-
-        {/* L3 Watchlist Card */}
-        <div className="bg-surface/80 border border-borderDark rounded-xl p-4 flex items-center justify-between">
-          <div>
-            <span className="text-xs font-mono text-slate-400 block mb-1">L3 观察池异动与跟踪</span>
-            <div className="flex items-baseline space-x-2">
-              <span className="text-2xl font-bold font-mono text-cyan-400">{l3Count}</span>
-              <span className="text-xs text-slate-500">只标的</span>
-            </div>
-            <p className="text-[11px] text-slate-400 mt-1">动量盘整中，等待右侧买点突破确认</p>
-          </div>
-          <div className="w-12 h-12 rounded-xl bg-cyan-500/10 flex items-center justify-center text-cyan-400">
-            <Compass className="w-6 h-6" />
-          </div>
-        </div>
-      </div>
-
-      {/* Portfolio Snapshot & Active Setups */}
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-        {/* Left Column: Simulated Portfolio Card */}
-        <div className="lg:col-span-1 bg-surface border border-borderDark rounded-2xl p-5 shadow-xl space-y-4">
-          <div className="flex items-center justify-between border-b border-borderDark/60 pb-3">
-            <div className="flex items-center space-x-2">
-              <Wallet className="w-5 h-5 text-accent" />
-              <h2 className="font-bold text-sm text-white font-mono">模拟投资组合 (Paper Trading)</h2>
-            </div>
-            <span className="text-[10px] font-mono bg-accent/20 text-accent px-2 py-0.5 rounded">
-              IBKR 适配器
+    <div className="space-y-5">
+      <PageHead
+        title="今日工作台"
+        subtitle="先看需要你决策的事项，再看行情与账户。"
+        meta={
+          signals.state === "ready" ? (
+            <span className="text-label text-muted">
+              规则评估 {signals.data.evaluated_count}/{signals.data.total_count} 只
+              {lastUpdated ? ` · ${lastUpdated}` : ""}
+              {overview?.regime ? ` · 市场状态 ${regimeLabel(overview.regime)}` : ""}
             </span>
-          </div>
+          ) : null
+        }
+        action={
+          <Button variant="secondary" size="sm" onClick={refreshAll} loading={refreshing}>
+            <RefreshCw className="h-3.5 w-3.5" aria-hidden />
+            刷新全部
+          </Button>
+        }
+      />
 
-          <div className="space-y-3 font-mono">
-            <div className="flex justify-between items-baseline">
-              <span className="text-xs text-slate-400">总账户净值 (NAV):</span>
-              <span className="text-xl font-bold text-white">
-                ${portfolio?.total_nav ? portfolio.total_nav.toLocaleString() : "100,000.00"}
-              </span>
-            </div>
-            <div className="flex justify-between items-center text-xs">
-              <span className="text-slate-400">可用现金:</span>
-              <span className="text-slate-200">
-                ${portfolio?.cash ? portfolio.cash.toLocaleString() : "100,000.00"}
-              </span>
-            </div>
-            <div className="flex justify-between items-center text-xs">
-              <span className="text-slate-400">持仓市值:</span>
-              <span className="text-slate-200">
-                ${portfolio?.holdings_value ? portfolio.holdings_value.toLocaleString() : "0.00"}
-              </span>
-            </div>
-            <div className="flex justify-between items-center text-xs">
-              <span className="text-slate-400">浮动未实现盈亏:</span>
-              <span
-                className={
-                  (portfolio?.total_unrealized_pnl || 0) >= 0 ? "text-bullish font-bold" : "text-bearish font-bold"
+      {/* 1. 待复核事项 */}
+      <Card>
+        <CardHeader
+          title={
+            <span className="flex items-center gap-2">
+              <ClipboardCheck className="h-4 w-4 text-accent" aria-hidden />
+              待复核事项
+            </span>
+          }
+          description="L1 风险提醒需优先处理；L2 仅代表规则触发，需人工复核后才能模拟下单。"
+          aside={
+            signals.state === "ready" ? (
+              <div className="flex gap-1.5">
+                <Badge tone={signals.data.l1_risk_exits.length ? "negative" : "neutral"}>
+                  L1 风险 {signals.data.l1_risk_exits.length}
+                </Badge>
+                <Badge tone={signals.data.l2_trade_opportunities.length ? "accent" : "neutral"}>
+                  L2 待复核 {signals.data.l2_trade_opportunities.length}
+                </Badge>
+              </div>
+            ) : null
+          }
+        />
+
+        {signals.state === "loading" ? <LoadingBlock label="正在按规则评估核心股票池…" rows={3} /> : null}
+
+        {signals.state === "error" ? (
+          <ErrorBlock
+            title="无法获取今日提醒"
+            message={`${signals.error}${signals.code ? `（${signals.code}）` : ""}。此时不能认为「今日无风险提醒」。`}
+            onRetry={loadSignals}
+          />
+        ) : null}
+
+        {signals.state === "ready" ? (
+          <>
+            {signals.data.failed_count > 0 ? (
+              <div className="px-5 pb-3">
+                <Notice tone="warn" title={`${signals.data.failed_count} 只标的数据缺失，评估未完整覆盖`}>
+                  {signals.data.errors.map((e) => e.symbol).join("、")} 未参与本次规则评估，因此下方结论不覆盖这些标的。
+                </Notice>
+              </div>
+            ) : null}
+
+            {reviewItems.length === 0 ? (
+              <EmptyBlock
+                title="本次检查未发现符合规则的风险提醒或待复核计划"
+                description={
+                  signals.data.failed_count > 0
+                    ? `注意：有 ${signals.data.failed_count} 只标的数据缺失未参与评估，上述结论不代表它们无风险。`
+                    : `已完整评估 ${signals.data.evaluated_count} 只标的。规则阈值可在「数据与设置」中查看。`
                 }
-              >
-                {(portfolio?.total_unrealized_pnl || 0) >= 0 ? "+" : ""}$
-                {portfolio?.total_unrealized_pnl?.toFixed(2) || "0.00"}
-              </span>
-            </div>
-          </div>
-
-          {/* Holdings List */}
-          <div className="pt-2 border-t border-borderDark/60">
-            <span className="text-xs font-semibold text-slate-400 block mb-2 font-mono">当前持仓标的:</span>
-            {portfolio?.holdings && portfolio.holdings.length > 0 ? (
-              <div className="space-y-2">
-                {portfolio.holdings.map((h: any) => (
-                  <div
-                    key={h.symbol}
-                    className="flex items-center justify-between p-2 rounded-lg bg-background/60 text-xs font-mono"
-                  >
-                    <div>
-                      <span className="font-bold text-white">{h.symbol}</span>
-                      <span className="text-slate-400 text-[10px] ml-2">{h.shares}股</span>
-                    </div>
-                    <div className="text-right">
-                      <div className="text-white">${h.current_price?.toFixed(2)}</div>
-                      <div className={h.unrealized_pnl >= 0 ? "text-bullish text-[10px]" : "text-bearish text-[10px]"}>
-                        {h.unrealized_pnl >= 0 ? "+" : ""}${h.unrealized_pnl?.toFixed(2)} ({h.pnl_percent?.toFixed(2)}%)
-                      </div>
-                    </div>
-                  </div>
-                ))}
-              </div>
+                action={
+                  <Button href="/screener" size="sm" variant="secondary">
+                    去筛选股票
+                  </Button>
+                }
+              />
             ) : (
-              <div className="text-center py-6 text-xs text-slate-500">
-                暂无持仓 · 可在下方 L2 交易机会中确认模拟买入
-              </div>
-            )}
-          </div>
-        </div>
-
-        {/* Right 2 Columns: Core Watchlist & Active Opportunities */}
-        <div className="lg:col-span-2 space-y-6">
-          {/* L2 Active Trade Opportunities Card */}
-          {signals?.l2_trade_opportunities && signals.l2_trade_opportunities.length > 0 && (
-            <div className="bg-surface border border-emerald-900/60 rounded-2xl p-5 shadow-xl">
-              <div className="flex items-center justify-between mb-3">
-                <div className="flex items-center space-x-2">
-                  <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span>
-                  <h2 className="font-bold text-sm text-emerald-400 font-mono">
-                    L2 推荐建仓计划 · 人工复核区
-                  </h2>
-                </div>
-                <span className="text-[10px] text-slate-400 font-mono">严禁自动实盘 · 模拟下单先行</span>
-              </div>
-
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                {signals.l2_trade_opportunities.map((opp: any) => (
-                  <div
-                    key={opp.symbol}
-                    className="bg-background/80 border border-borderDark rounded-xl p-3.5 space-y-2.5 text-xs font-mono"
-                  >
-                    <div className="flex justify-between items-start">
-                      <div>
-                        <span className="font-bold text-white text-sm">{opp.symbol}</span>
-                        <span className="text-slate-400 text-[11px] ml-2">${opp.price?.toFixed(2)}</span>
-                      </div>
-                      <span className="text-[10px] bg-emerald-500/20 text-emerald-400 px-2 py-0.5 rounded">
-                        综合评分 {opp.scores?.composite}
-                      </span>
-                    </div>
-
-                    <div className="grid grid-cols-3 gap-1 py-1 text-[10px] text-center border-y border-borderDark/40">
-                      <div>
-                        <span className="text-slate-400 block">入场参考</span>
-                        <span className="text-white font-bold">${opp.trade_plan?.entry_price}</span>
-                      </div>
-                      <div>
-                        <span className="text-rose-400 block">止损位</span>
-                        <span className="text-rose-400 font-bold">${opp.trade_plan?.stop_loss}</span>
-                      </div>
-                      <div>
-                        <span className="text-emerald-400 block">目标位</span>
-                        <span className="text-emerald-400 font-bold">${opp.trade_plan?.target_1}</span>
-                      </div>
-                    </div>
-
-                    <p className="text-[11px] text-slate-300 line-clamp-2 leading-relaxed font-sans">
-                      {opp.decision?.rationale}
-                    </p>
-
-                    <div className="flex items-center space-x-2 pt-1">
-                      <Link
-                        href={`/stock/${opp.symbol}`}
-                        className="flex-1 py-1.5 rounded bg-surfaceLight hover:bg-slate-700 text-center text-slate-300 text-[11px]"
-                      >
-                        深度图表
-                      </Link>
-                      <button
-                        onClick={() => setSelectedPlan(opp.trade_plan)}
-                        className="flex-1 py-1.5 rounded bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-300 font-bold text-center text-[11px]"
-                      >
-                        查看/确认计划
-                      </button>
-                    </div>
-                  </div>
+              <ul className="divide-y divide-line border-t border-line">
+                {reviewItems.map((item) => (
+                  <ReviewRow
+                    key={`${item.decision.level}-${item.symbol}`}
+                    item={item}
+                    onOpenPlan={() => setActivePlan(item)}
+                  />
                 ))}
-              </div>
-            </div>
-          )}
+              </ul>
+            )}
+          </>
+        ) : null}
+      </Card>
 
-          {/* Core Watchlist Table */}
-          <div className="bg-surface border border-borderDark rounded-2xl p-5 shadow-xl">
-            <div className="flex items-center justify-between mb-4">
-              <div className="flex items-center space-x-2">
-                <ShieldCheck className="w-5 h-5 text-accent" />
-                <h2 className="font-bold text-sm text-white font-mono">核心自选股与三维量化评分</h2>
-              </div>
-              <Link href="/screener" className="text-xs text-accent hover:underline flex items-center space-x-1 font-mono">
-                <span>进入全功能选股雷达</span>
-                <ArrowUpRight className="w-3.5 h-3.5" />
+      <div className="grid gap-5 lg:grid-cols-5">
+        {/* 2. 自选股 */}
+        <Card className="lg:col-span-3">
+          <CardHeader
+            title="自选股"
+            description="默认观察列表。价格为最近一次抓取价格，是否实时以状态标签为准。"
+            aside={
+              <Link href="/screener" className="text-label font-medium text-accent hover:underline">
+                全部筛选
               </Link>
-            </div>
-
-            <div className="overflow-x-auto">
-              <table className="w-full text-left text-xs font-mono">
-                <thead className="bg-background/80 text-slate-400 border-b border-borderDark">
+            }
+          />
+          {quotes.state === "loading" ? <LoadingBlock label="正在获取行情…" rows={4} /> : null}
+          {quotes.state === "error" ? (
+            <ErrorBlock title="行情加载失败" message={quotes.error} onRetry={loadQuotes} />
+          ) : null}
+          {quotes.state === "ready" ? (
+            quotes.data.length === 0 ? (
+              <EmptyBlock title="暂无可显示的行情" description="数据源未返回任何标的。" />
+            ) : (
+              <TableWrap>
+                <thead>
                   <tr>
-                    <th className="py-2.5 px-3">代码 / 名称</th>
-                    <th className="py-2.5 px-3">实时价格</th>
-                    <th className="py-2.5 px-3">涨跌幅</th>
-                    <th className="py-2.5 px-3">投资价值</th>
-                    <th className="py-2.5 px-3">技术时机</th>
-                    <th className="py-2.5 px-3">风险控制</th>
-                    <th className="py-2.5 px-3">综合评分</th>
-                    <th className="py-2.5 px-3 text-right">操作</th>
+                    <Th>标的</Th>
+                    <Th align="right">最近价格</Th>
+                    <Th align="right">涨跌</Th>
+                    <Th align="right">PE</Th>
+                    <Th align="right">数据状态</Th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-borderDark/40">
-                  {quotes.map((q) => (
-                    <tr key={q.symbol} className="hover:bg-surfaceLight/50 transition-colors">
-                      <td className="py-2.5 px-3">
-                        <Link href={`/stock/${q.symbol}`} className="font-bold text-white hover:text-accent">
-                          {q.symbol}
+                <tbody>
+                  {quotes.data.map((q) => (
+                    <tr key={q.symbol} className="hover:bg-panelAlt">
+                      <Td>
+                        <Link href={`/stock/${q.symbol}`} className="group inline-flex items-baseline gap-2">
+                          <span className="num font-semibold text-ink group-hover:text-accent">{q.symbol}</span>
+                          <span className="truncate text-label text-muted">{q.name}</span>
                         </Link>
-                        <span className="block text-[10px] text-slate-400 font-sans">{q.name}</span>
-                      </td>
-                      <td className="py-2.5 px-3 font-bold text-white">${q.price?.toFixed(2)}</td>
-                      <td className="py-2.5 px-3">
-                        <span
-                          className={`px-1.5 py-0.5 rounded text-[11px] ${
-                            q.change_percent >= 0 ? "bg-emerald-500/20 text-bullish" : "bg-rose-500/20 text-bearish"
-                          }`}
-                        >
-                          {q.change_percent >= 0 ? "+" : ""}{q.change_percent?.toFixed(2)}%
-                        </span>
-                      </td>
-                      <td className="py-2.5 px-3 text-emerald-400">78.0</td>
-                      <td className="py-2.5 px-3 text-cyan-400">72.0</td>
-                      <td className="py-2.5 px-3 text-amber-400">38.0</td>
-                      <td className="py-2.5 px-3 font-bold text-accent">74.5</td>
-                      <td className="py-2.5 px-3 text-right">
-                        <Link
-                          href={`/stock/${q.symbol}`}
-                          className="text-xs text-slate-300 hover:text-white bg-surfaceLight px-2 py-1 rounded"
-                        >
-                          详情
-                        </Link>
-                      </td>
+                      </Td>
+                      <Td align="right" className="num font-medium text-ink">
+                        {q.price ? fmtMoney(q.price) : "—"}
+                      </Td>
+                      <Td align="right">
+                        <DeltaText value={q.price ? q.change_percent : null} />
+                      </Td>
+                      <Td align="right" className="num">
+                        {q.pe_ratio ? fmtNumber(q.pe_ratio, 1) : "—"}
+                      </Td>
+                      <Td align="right">
+                        <QualityBadge quality={q.quality_status} asOf={q.updated_at} />
+                      </Td>
                     </tr>
                   ))}
                 </tbody>
-              </table>
-            </div>
-          </div>
-        </div>
+              </TableWrap>
+            )
+          ) : null}
+        </Card>
+
+        {/* 4. 模拟账户 */}
+        <Card className="lg:col-span-2">
+          <CardHeader
+            title={
+              <span className="flex items-center gap-2">
+                <Wallet className="h-4 w-4 text-accent" aria-hidden />
+                模拟账户
+              </span>
+            }
+            description="资金来自模拟账户台账，非估算值。"
+            aside={
+              <Link href="/signals" className="text-label font-medium text-accent hover:underline">
+                明细
+              </Link>
+            }
+          />
+          {portfolio.state === "loading" ? <LoadingBlock label="读取账户…" rows={3} /> : null}
+          {portfolio.state === "error" ? (
+            <ErrorBlock title="账户读取失败" message={portfolio.error} onRetry={loadPortfolio} />
+          ) : null}
+          {portfolio.state === "ready" ? (
+            !portfolio.data.account_available ? (
+              <EmptyBlock
+                title="模拟账户尚未初始化"
+                description={portfolio.data.message || "后端未返回账户记录，因此不显示任何资金数字。"}
+                action={
+                  <Button size="sm" variant="secondary" onClick={loadPortfolio}>
+                    重新读取
+                  </Button>
+                }
+              />
+            ) : (
+              <>
+                <div className="grid grid-cols-2 divide-x divide-line border-y border-line">
+                  <Metric label="总净值" value={fmtMoney(portfolio.data.total_nav)} sub="现金 + 持仓市值" />
+                  <Metric
+                    label="未实现盈亏"
+                    value={fmtMoney(portfolio.data.total_unrealized_pnl)}
+                    tone={
+                      (portfolio.data.total_unrealized_pnl ?? 0) > 0
+                        ? "positive"
+                        : (portfolio.data.total_unrealized_pnl ?? 0) < 0
+                          ? "negative"
+                          : "neutral"
+                    }
+                    sub={`起始资金 ${fmtMoney(portfolio.data.starting_cash)}`}
+                  />
+                </div>
+                <dl className="space-y-1.5 px-5 py-3 text-label">
+                  <div className="flex justify-between">
+                    <dt className="text-muted">可用现金</dt>
+                    <dd className="num font-medium text-ink">{fmtMoney(portfolio.data.cash)}</dd>
+                  </div>
+                  <div className="flex justify-between">
+                    <dt className="text-muted">持仓市值</dt>
+                    <dd className="num text-ink">{fmtMoney(portfolio.data.holdings_value)}</dd>
+                  </div>
+                  <div className="flex justify-between">
+                    <dt className="text-muted">账户收益率</dt>
+                    <dd>
+                      <DeltaText value={portfolio.data.realized_return_pct ?? null} />
+                    </dd>
+                  </div>
+                </dl>
+                {portfolio.data.holdings.length > 0 ? (
+                  <ul className="divide-y divide-line border-t border-line">
+                    {portfolio.data.holdings.map((h) => (
+                      <li key={h.symbol} className="flex items-center justify-between px-5 py-2 text-label">
+                        <Link href={`/stock/${h.symbol}`} className="num font-medium text-ink hover:text-accent">
+                          {h.symbol}
+                          <span className="ml-2 font-normal text-muted">{h.shares} 股</span>
+                        </Link>
+                        <span className="flex items-center gap-2">
+                          <span className="num text-inkSoft">{fmtMoney(h.market_value)}</span>
+                          <DeltaText value={h.pnl_percent} />
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                ) : (
+                  <div className="border-t border-line px-5 py-3 text-label text-muted">
+                    当前无持仓。可从「待复核事项」生成交易计划并模拟买入。
+                  </div>
+                )}
+                {portfolio.data.price_errors.length > 0 ? (
+                  <div className="px-5 pb-3">
+                    <Notice tone="warn" title="部分持仓缺少最新报价">
+                      {portfolio.data.price_errors.map((e) => e.symbol).join("、")} 按成本价估值。
+                    </Notice>
+                  </div>
+                ) : null}
+              </>
+            )
+          ) : null}
+        </Card>
       </div>
 
-      {/* Trade Plan Confirmation Modal */}
-      {selectedPlan && (
-        <TradePlanModal
-          plan={selectedPlan}
-          isOpen={!!selectedPlan}
-          onClose={() => setSelectedPlan(null)}
-          onSuccess={loadData}
+      {/* 3. 研究摘要 */}
+      <Card>
+        <CardHeader
+          title={
+            <span className="flex items-center gap-2">
+              <FileText className="h-4 w-4 text-accent" aria-hidden />
+              研究摘要
+            </span>
+          }
+          description="每个交易日的投研日报。仅展示已生成内容，缺失时明确说明。"
+          aside={
+            <Button size="sm" variant="secondary" href="/signals?tab=brief">
+              完整日报
+            </Button>
+          }
         />
-      )}
+        {brief.state === "loading" ? <LoadingBlock label="读取投研日报…" rows={3} /> : null}
+        {brief.state === "error" ? (
+          <ErrorBlock title="日报读取失败" message={brief.error} onRetry={loadBrief} />
+        ) : null}
+        {brief.state === "ready" ? (
+          brief.data.markdown ? (
+            <div className="px-5 pb-5">
+              <div className="mb-2 flex flex-wrap items-center gap-2 text-label text-muted">
+                <Badge tone="neutral">{brief.data.date || "日期未知"}</Badge>
+                {brief.data.status === "CACHED" ? <span>历史生成内容</span> : null}
+                {typeof brief.data.failed_count === "number" && brief.data.failed_count > 0 ? (
+                  <Badge tone="caution">{brief.data.failed_count} 只标的数据缺失</Badge>
+                ) : null}
+              </div>
+              <BriefPreview markdown={brief.data.markdown} />
+              <div className="mt-3 text-label">
+                <Link href="/signals?tab=brief" className="font-medium text-accent hover:underline">
+                  查看完整日报 <ArrowRight className="inline h-3.5 w-3.5" aria-hidden />
+                </Link>
+              </div>
+            </div>
+          ) : (
+            <EmptyBlock
+              title="今日日报尚未生成"
+              description={brief.data.message || "可在提醒中心生成。"}
+              action={<Button href="/signals?tab=brief" size="sm" variant="secondary">前往生成</Button>}
+            />
+          )
+        ) : null}
+      </Card>
 
-      {/* Daily Brief Full Markdown Modal */}
-      {showBriefModal && brief && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-sm p-4">
-          <div className="bg-surface border border-borderDark rounded-2xl max-w-3xl w-full max-h-[85vh] flex flex-col p-6 shadow-2xl">
-            <div className="flex justify-between items-center pb-3 border-b border-borderDark mb-4">
-              <h3 className="font-bold text-base text-white font-mono">
-                QuantPilot AI · 08:00 AM 投研与量化晨报
-              </h3>
-              <button onClick={() => setShowBriefModal(false)} className="text-slate-400 hover:text-white">
-                关闭
-              </button>
-            </div>
-            <div className="flex-1 overflow-y-auto font-mono text-xs text-slate-200 whitespace-pre-wrap leading-relaxed pr-2">
-              {brief.markdown}
-            </div>
-          </div>
-        </div>
-      )}
+      {activePlan?.trade_plan ? (
+        <TradePlanModal
+          plan={activePlan.trade_plan}
+          open={!!activePlan}
+          onClose={() => setActivePlan(null)}
+          onExecuted={() => {
+            loadPortfolio();
+            loadSignals();
+          }}
+        />
+      ) : null}
     </div>
   );
+}
+
+function ReviewRow({ item, onOpenPlan }: { item: SignalItem; onOpenPlan: () => void }) {
+  const isL1 = item.decision.level === "L1";
+  return (
+    <li className="px-5 py-3.5">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div className="min-w-0 flex-1">
+          <div className="flex flex-wrap items-center gap-2">
+            <Badge tone={isL1 ? "negative" : "accent"}>{isL1 ? "L1 风险提醒" : "L2 待复核"}</Badge>
+            <Link href={`/stock/${item.symbol}`} className="num text-lead font-semibold text-ink hover:text-accent">
+              {item.symbol}
+            </Link>
+            <span className="num text-label text-muted">{fmtMoney(item.price)}</span>
+            <DeltaText value={item.change_percent} />
+            {item.data_quality?.quote_quality ? (
+              <QualityBadge quality={item.data_quality.quote_quality} asOf={item.price_as_of} />
+            ) : null}
+          </div>
+          <p className="mt-1.5 max-w-2xl text-label text-inkSoft">{item.decision.rationale}</p>
+          <div className="mt-1.5 flex flex-wrap gap-3 text-micro text-muted">
+            <span>投资 {item.scores.investment}</span>
+            <span>时机 {item.scores.timing}</span>
+            <span>风险 {item.scores.risk}</span>
+            <span>综合 {item.scores.composite}</span>
+          </div>
+        </div>
+        <div className="flex shrink-0 items-center gap-2">
+          <Button size="sm" variant="secondary" href={`/stock/${item.symbol}`}>
+            查看研究
+          </Button>
+          {!isL1 && item.trade_plan ? (
+            <Button size="sm" variant="primary" onClick={onOpenPlan}>
+              复核计划
+            </Button>
+          ) : null}
+          {isL1 ? (
+            <Button size="sm" variant="secondary" href="/signals?tab=risk">
+              <AlertTriangle className="h-3.5 w-3.5" aria-hidden />
+              风险明细
+            </Button>
+          ) : null}
+        </div>
+      </div>
+    </li>
+  );
+}
+
+function regimeLabel(regime: string) {
+  const map: Record<string, string> = {
+    NORMAL: "常态",
+    HIGH_VOLATILITY: "高波动",
+    COMPLACENT: "低波动",
+  };
+  return map[regime] || regime;
 }

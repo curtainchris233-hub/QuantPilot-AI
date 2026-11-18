@@ -1,9 +1,17 @@
 from typing import Dict, Any, Tuple
+from datetime import datetime, timezone
+
 
 class DecisionMatrixEngine:
     """
-    Evaluates 3D Scores (Investment, Timing, Risk) against configurable threshold matrix
-    to categorize into L1 (Risk Exit), L2 (Formal Trade Opportunity), or L3 (Watchlist Alert).
+    Evaluates 3D Scores (Investment, Timing, Risk) against a configurable
+    threshold matrix and categorizes each symbol into:
+      L1 风险提醒  (risk exit / thesis weakened)
+      L2 待复核交易计划 (candidate for manual review)
+      L3 观察      (watchlist / neutral)
+
+    L2 means "worth a human review", not "buy signal": the investment score is
+    built partly from heuristic proxies, so the wording must stay provisional.
     """
 
     DEFAULT_THRESHOLDS = {
@@ -12,7 +20,7 @@ class DecisionMatrixEngine:
         "l2_max_risk": 45.0,
         "l1_max_risk_trigger": 75.0,
         "l1_weak_investment_trigger": 55.0,
-        "l1_moderate_risk_trigger": 60.0
+        "l1_moderate_risk_trigger": 60.0,
     }
 
     @classmethod
@@ -22,54 +30,78 @@ class DecisionMatrixEngine:
         tim = scores.get("timing_score", 50.0)
         rsk = scores.get("risk_score", 50.0)
 
-        # 1. Check L1 Risk Exit conditions first
-        if rsk >= t["l1_max_risk_trigger"]:
+        def payload(level, type_, title, rationale, action, urgency, reasons):
             return {
-                "level": "L1",
-                "type": "RISK_EXIT",
-                "title": f"L1 极高风险警报 · {symbol}",
-                "rationale": f"标的风险评分 ({rsk:.1f}) 突破警戒阈值 ({t['l1_max_risk_trigger']})，触发强制减仓或防御性止损规则。",
-                "action_required": "REDUCE_OR_EXIT",
-                "urgency": "IMMEDIATE"
+                "level": level,
+                "type": type_,
+                "title": title,
+                "rationale": rationale,
+                "action_required": action,
+                "urgency": urgency,
+                "thresholds": t,
+                "rationale_inputs": reasons,
+                "evaluated_at": datetime.now(timezone.utc).isoformat(),
             }
+
+        reasons = {
+            "investment_score": inv,
+            "timing_score": tim,
+            "risk_score": rsk,
+        }
+
+        # 1. L1 risk exit
+        if rsk >= t["l1_max_risk_trigger"]:
+            return payload(
+                "L1",
+                "RISK_EXIT",
+                f"风险提醒 · {symbol}",
+                f"风险评分 {rsk:.1f} 高于警戒阈值 {t['l1_max_risk_trigger']:.0f}，规则要求检查减仓或防御性止损。",
+                "REVIEW_REDUCE_OR_EXIT",
+                "IMMEDIATE",
+                reasons,
+            )
 
         if inv < t["l1_weak_investment_trigger"] and rsk >= t["l1_moderate_risk_trigger"]:
-            return {
-                "level": "L1",
-                "type": "LOGIC_INVALIDATED",
-                "title": f"L1 投资逻辑弱化 · {symbol}",
-                "rationale": f"基本面价值评分 ({inv:.1f}) 低于 {t['l1_weak_investment_trigger']} 且风险评分 ({rsk:.1f}) 偏高，原投资论点失效。",
-                "action_required": "EXIT_DEFENSIVE",
-                "urgency": "NEXT_SESSION"
-            }
+            return payload(
+                "L1",
+                "LOGIC_INVALIDATED",
+                f"风险提醒 · {symbol}",
+                f"投资评分 {inv:.1f} 低于 {t['l1_weak_investment_trigger']:.0f}，且风险评分 {rsk:.1f} 偏高，原有投资逻辑需要重新评估。",
+                "REVIEW_EXIT_DEFENSIVE",
+                "NEXT_SESSION",
+                reasons,
+            )
 
-        # 2. Check L2 Formal Trade Opportunity
+        # 2. L2 review candidate
         if inv >= t["l2_min_investment"] and tim >= t["l2_min_timing"] and rsk <= t["l2_max_risk"]:
-            return {
-                "level": "L2",
-                "type": "BUY_OPPORTUNITY",
-                "title": f"L2 交易机会确认 · {symbol}",
-                "rationale": f"价值评分 ({inv:.1f}) 优良、技术时机评分 ({tim:.1f}) 确认突破、风险评分 ({rsk:.1f}) 受控，符合量化入场标准。",
-                "action_required": "GENERATE_PLAN",
-                "urgency": "ACTIVE_SETUP"
-            }
+            return payload(
+                "L2",
+                "REVIEW_CANDIDATE",
+                f"待复核交易计划 · {symbol}",
+                f"投资评分 {inv:.1f} ≥ {t['l2_min_investment']:.0f}、时机评分 {tim:.1f} ≥ {t['l2_min_timing']:.0f}、风险评分 {rsk:.1f} ≤ {t['l2_max_risk']:.0f}，符合规则触发条件，请人工复核价格、仓位与风险预算。",
+                "GENERATE_PLAN",
+                "ACTIVE_SETUP",
+                reasons,
+            )
 
-        # 3. L3 Watchlist Alert
+        # 3. L3 watchlist
         if inv >= t["l2_min_investment"] and tim < t["l2_min_timing"]:
-            return {
-                "level": "L3",
-                "type": "WATCHLIST_AWAITING_TIMING",
-                "title": f"L3 价值观察（等待时机）· {symbol}",
-                "rationale": f"投资价值 ({inv:.1f}) 符合长线标的，但技术走势处于盘整/回踩阶段 ({tim:.1f})，建议列入重点观察池等待右侧入场信号。",
-                "action_required": "WATCH",
-                "urgency": "ROUTINE"
-            }
+            return payload(
+                "L3",
+                "WATCHLIST_AWAITING_TIMING",
+                f"观察 · {symbol}",
+                f"投资评分 {inv:.1f} 达标，但时机评分 {tim:.1f} 仍低于 {t['l2_min_timing']:.0f}，列入观察池等待趋势确认。",
+                "WATCH",
+                "ROUTINE",
+                reasons,
+            )
 
-        return {
-            "level": "L3",
-            "type": "DAILY_OBSERVATION",
-            "title": f"L3 日常走势观察 · {symbol}",
-            "rationale": f"当前三维评分处于中性平衡区 (Inv:{inv:.1f}, Tim:{tim:.1f}, Risk:{rsk:.1f})，无紧急信号。",
-            "action_required": "HOLD_OR_OBSERVE",
-            "urgency": "LOW"
-        }
+        return payload(
+            "L3",
+            "DAILY_OBSERVATION",
+            f"观察 · {symbol}",
+            f"三维评分处于中性区间（投资 {inv:.1f} / 时机 {tim:.1f} / 风险 {rsk:.1f}），本次检查未触发 L1/L2 规则。",
+            "HOLD_OR_OBSERVE",
+            "LOW",
+            reasons,
+        )

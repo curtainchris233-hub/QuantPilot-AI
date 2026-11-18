@@ -10,13 +10,25 @@ router = APIRouter(prefix="/api/scoring", tags=["3D Scoring"])
 @router.get("/evaluate/{symbol}")
 def evaluate_symbol(symbol: str):
     """
-    Computes 3D Scores (Investment Value, Timing, Risk, Composite) with full calculation trace.
+    Computes 3D Scores (Investment Value, Timing, Risk, Composite) with full
+    calculation trace, input provenance and data-quality flags.
     """
     try:
         result = ScoreFusionEngine.evaluate_symbol(symbol)
-        return result
     except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Scoring computation failed for {symbol}: {str(e)}")
+        raise HTTPException(
+            status_code=500,
+            detail={"code": "SCORE_FAILED", "message": f"{symbol} 评分计算失败：{type(e).__name__}"},
+        )
+    if result.get("data_quality", {}).get("score_status") == "UNAVAILABLE":
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "code": "NO_PRICE_DATA",
+                "message": f"未取得 {symbol.upper()} 的有效行情，无法评分。",
+            },
+        )
+    return result
 
 @router.post("/custom-evaluate")
 def custom_evaluate(payload: Dict[str, Any] = Body(...)):

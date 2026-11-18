@@ -19,9 +19,12 @@ def test_adapters_status():
     response = client.get("/api/settings/adapters")
     assert response.status_code == 200
     data = response.json()
-    assert "vibe_research" in data
-    assert "vibe_trading" in data
-    assert "uzi_skill" in data
+    # The endpoint reports a snapshot: {"checked_at": ..., "adapters": {...}}
+    assert "checked_at" in data
+    adapters = data["adapters"]
+    assert "vibe_research" in adapters
+    for name, info in adapters.items():
+        assert info["status"] in {"MOUNTED", "STANDALONE_FALLBACK"}
 
 def test_backtest_strategies_list():
     response = client.get("/api/backtest/strategies")
