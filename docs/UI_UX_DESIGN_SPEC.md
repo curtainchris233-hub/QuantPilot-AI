@@ -640,12 +640,27 @@ React / Next.js · TypeScript · Tailwind CSS · shadcn/ui · Lucide Icons · Tr
 
 ## A.9 已知未修
 
+### ⚠️ 已知缺陷 · 本轮不修（排期原因，非设计取舍）
+
+| 项 | 说明 | 修复方式 |
+|---|---|---|
+| `Navbar.tsx:270` | `aria-controls="mobile-nav"` 无条件，但目标元素 `:311` 在 `:303 {drawerOpen ? (` 内条件挂载 → 抽屉关闭时 idref 悬空 | `aria-controls={drawerOpen ? "mobile-nav" : undefined}`，一行 |
+
+> **下一个动 `Navbar` 的人请顺手改掉，不要当作正确写法参照。**
+> 判定规则（无例外）：**`aria-controls` 的 idref 必须指向当前必然存在的元素；目标条件挂载时，引用必须同样条件化。**
+> `aria-expanded` 已表达开合状态，屏幕阅读器不依赖 `aria-controls`。
+
+### 其余低风险项（设计取舍或既有行为，可接受）
+
 | 项 | 说明 | 影响 |
 |---|---|---|
 | `gateway.py:215` | `vix.get("price", 18.0)` —— VIX 缺失时用编造的 18.0 推导 `market_regime` | **后端缺陷**。前端已做临时防线（VIX 不可用时连市场状态一起不显示），但源头未修 |
+| `plan_generator.py` | `:58/:95` 用 `None` 表示「无值」，`:125` 用 `0` —— 同一概念两种表示法相隔 30 行 | 前端已用 `!= null && > 0` 兜住，但根因在后端。建议统一为 `None`，否则每个新消费者都要各自记得防哨兵 |
 | `Pill` 缺 `whitespace-nowrap` | 极窄容器下中文胶囊可能折成两行 | 视觉小瑕疵 |
-| `QualityBadge` 数据列宽跳变 | screener 表格该列随数据宽度变化约 22px | 列抖动，非破版 |
-| 状态块对比度 | `QualityBadge` 时间戳 `opacity-90` 在 caution/accent/neutral 三档为 3.66–3.94，未达 WCAG AA 4.5:1 | 可读但非理想，已在代码注释中记录 |
+| screener 10 列表 `md`~`lg` 横向滚动 | `overflow-x-auto` 设计内行为 | 非破版 |
+| `QualityBadge` 数据列宽跳变 | 该列随数据宽度变化约 22px | 列抖动，`nowrap` 已防折行 |
+| 两个 tablist 无方向键切换 | 改造前既有，APG 建议项非必须 | 键盘可用性小缺口 |
+| 状态块对比度 | `QualityBadge` 时间戳 `opacity-90` 在 caution/accent/neutral 三档为 3.66–3.94，未达 WCAG AA 4.5:1 | 可读但非理想。已在代码注释中记录测量数据与决策依据（`opacity-70` 会让五档全部低于原值，方向是反的） |
 
 ---
 
@@ -655,3 +670,6 @@ React / Next.js · TypeScript · Tailwind CSS · shadcn/ui · Lucide Icons · Tr
 2. **新增页面前先核对 A.1**：避免重复实现规范已列但未建的页面。
 3. **修改颜色前先解决 A.3**：blue / teal 两套体系并存期间，改动任何色彩 token 都会加剧不一致。
 4. **数据诚实性优先于视觉**：若规范的某条视觉要求与「不编造数据」冲突（例如需要填充一个没有数据源的模块），**永远选择诚实**，并在 A.8 记录该偏离。
+5. **缺陷与取舍必须分开记**：A.9 里「已知缺陷」和「设计取舍」是两类完全不同的东西。取舍可以保留，缺陷不能因为「这次不修」就被写成「可接受」——否则后来者会把它当正确模式复制。
+   > 判据一旦有例外，就不再是判据。
+6. **记录计算过程，不只是结论**：凡是因为可读性/对比度等可度量因素做的取舍（如 `opacity-90`），把测量数据和为什么另一个值更差写进代码注释。否则下一个人会凭直觉"优化"成更差的值。

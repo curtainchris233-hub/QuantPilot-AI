@@ -267,7 +267,7 @@ export function NavBar() {
             className="rounded-control p-1.5 text-white/80 hover:bg-navHover hover:text-white"
             aria-label="打开导航菜单"
             aria-expanded={drawerOpen}
-            aria-controls="mobile-nav"
+            aria-controls={drawerOpen ? "mobile-nav" : undefined}
           >
             <Menu className="h-5 w-5" aria-hidden />
           </button>
