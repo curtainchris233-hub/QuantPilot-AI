@@ -18,11 +18,21 @@ export default function RootLayout({
         <a href="#main" className="skip-link">
           跳到主要内容
         </a>
+        {/* NavBar renders the desktop icon rail (md+, fixed) or the mobile top bar (< md) */}
         <NavBar />
-        <main id="main" className="mx-auto w-full max-w-7xl flex-1 px-4 py-5 md:px-6 md:py-7">
-          {children}
-        </main>
-        <FooterNote />
+        {/*
+          The rail is `fixed`, so it is out of flow and never squeezes this column;
+          `md:pl-16` reserves its 64px instead. Centering happens on the *inner* wrapper
+          (inside the already-padded <main>), never on <main> itself: `mx-auto` on <main>
+          would center it in the full body width and then the rail offset would push the
+          content block visually right of centre.
+        */}
+        <div className="flex min-w-0 flex-1 flex-col md:pl-16">
+          <main id="main" className="w-full flex-1 px-4 py-4 md:px-5 md:py-5">
+            <div className="mx-auto w-full max-w-[1600px]">{children}</div>
+          </main>
+          <FooterNote />
+        </div>
       </body>
     </html>
   );

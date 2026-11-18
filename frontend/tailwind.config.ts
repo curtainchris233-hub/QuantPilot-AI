@@ -59,6 +59,7 @@ const config: Config = {
         mono: ["ui-monospace", "SFMono-Regular", "Consolas", "Menlo", "monospace"],
       },
       fontSize: {
+        nano: ["10px", { lineHeight: "14px" }],
         micro: ["11px", { lineHeight: "16px" }],
         label: ["12px", { lineHeight: "18px" }],
         body: ["14px", { lineHeight: "22px" }],
@@ -71,6 +72,7 @@ const config: Config = {
       borderRadius: {
         card: "10px",
         control: "8px",
+        pill: "9999px",
       },
       boxShadow: {
         card: "0 1px 2px rgba(15,23,42,0.05), 0 1px 3px rgba(15,23,42,0.04)",

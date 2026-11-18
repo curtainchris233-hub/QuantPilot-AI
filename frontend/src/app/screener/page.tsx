@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import Link from "next/link";
 import { AlertTriangle, Filter, RefreshCw } from "lucide-react";
 import {
@@ -12,7 +12,6 @@ import {
   type ScreenerResult,
 } from "@/lib/api";
 import {
-  Badge,
   Button,
   Card,
   CardHeader,
@@ -22,6 +21,7 @@ import {
   LoadingBlock,
   Notice,
   PageHead,
+  Pill,
   QualityBadge,
   TableWrap,
   Td,
@@ -31,6 +31,10 @@ import {
   fmtNumber,
   formatDateTime,
 } from "@/components/ui";
+
+/* 共享 Td/Th 默认已是 px-3 py-1.5（组件负责行高），这里只把表头 py 再压到 1，
+   让 10 列表格的数据区占比更高。不需要 !important。 */
+const DENSE_TABLE = "[&_th]:py-1";
 
 type LoadState =
   | { state: "idle" }
@@ -76,18 +80,22 @@ const DEFAULT_FORM: FormState = {
 };
 
 const INPUT =
-  "num w-full rounded-control border border-lineStrong bg-white px-2.5 py-1.5 text-body text-ink outline-none focus-visible:ring-2 focus-visible:ring-focus/30";
+  "num w-full rounded-control border border-lineStrong bg-white px-2 py-1 text-label text-ink outline-none focus-visible:ring-2 focus-visible:ring-focus/30";
 
 export default function ScreenerPage() {
   const [form, setForm] = useState<FormState>(DEFAULT_FORM);
   const [universe, setUniverse] = useState<{ symbols: string[]; count: number } | null>(null);
+  // 股票池元信息本身也可能拉不到；此时必须说「不可用」，不能什么都不显示（那会被读成 0 只）。
+  const [universeFailed, setUniverseFailed] = useState(false);
   const [result, setResult] = useState<LoadState>({ state: "idle" });
 
   const loadUniverse = useCallback(async () => {
     try {
       setUniverse(await fetchScreenerUniverse());
+      setUniverseFailed(false);
     } catch {
       setUniverse(null);
+      setUniverseFailed(true);
     }
   }, []);
 
@@ -132,15 +140,27 @@ export default function ScreenerPage() {
   const busy = result.state === "loading";
 
   return (
-    <div className="space-y-5">
+    <div className={`space-y-3 ${DENSE_TABLE}`}>
       <PageHead
         title="股票筛选"
         subtitle="按投资价值、交易时机与风险三个独立维度筛选，不构成买入建议。"
         meta={
           universe ? (
-            <span className="text-label text-muted">
-              股票池 {universe.count} 只 · {universe.symbols.slice(0, 8).join("、")}
+            <span className="text-micro text-muted">
+              股票池 <span className="num text-inkSoft">{universe.count}</span> 只 ·{" "}
+              {universe.symbols.slice(0, 8).join("、")}
               {universe.count > 8 ? " 等" : ""}
+            </span>
+          ) : universeFailed ? (
+            <span className="text-micro text-muted">
+              股票池元信息不可用
+              <button
+                type="button"
+                onClick={loadUniverse}
+                className="ml-1.5 text-accent underline-offset-2 hover:underline"
+              >
+                重试
+              </button>
             </span>
           ) : null
         }
@@ -155,20 +175,25 @@ export default function ScreenerPage() {
       <Card>
         <CardHeader
           title={
-            <span className="flex items-center gap-2">
-              <Filter className="h-4 w-4 text-accent" aria-hidden />
+            <span className="flex items-center gap-1.5 text-body">
+              <Filter className="h-3.5 w-3.5 text-accent" aria-hidden />
               筛选条件
             </span>
           }
-          description="留空表示不限制。数值门槛会直接排除不满足条件的标的，排除数量在结果中逐项列出。"
+          description={
+            <span className="text-micro text-muted">
+              留空表示不限制。数值门槛会直接排除不满足条件的标的，排除数量在结果中逐项列出。
+            </span>
+          }
         />
         <form
-          className="grid gap-4 border-t border-line px-5 py-4 sm:grid-cols-2 lg:grid-cols-4"
+          className="grid gap-2 border-t border-line px-3 py-2.5 sm:grid-cols-2 lg:grid-cols-4"
           onSubmit={(e) => {
             e.preventDefault();
             scan(form);
           }}
         >
+          <GroupLabel>评分门槛</GroupLabel>
           <Field label="最低投资价值评分" hint="0–100">
             <input
               className={INPUT}
@@ -185,7 +210,7 @@ export default function ScreenerPage() {
               onChange={(e) => patch({ min_timing_score: e.target.value })}
             />
           </Field>
-          <Field label="最高风险评分" hint="风险分越高越危险">
+          <Field label="最高风险评分" hint="越高越危险">
             <input
               className={INPUT}
               inputMode="decimal"
@@ -201,6 +226,8 @@ export default function ScreenerPage() {
               onChange={(e) => patch({ min_composite_score: e.target.value })}
             />
           </Field>
+
+          <GroupLabel>估值与排序</GroupLabel>
           <Field label="最高市盈率 PE" hint="留空不限制">
             <input
               className={INPUT}
@@ -244,14 +271,27 @@ export default function ScreenerPage() {
       <Card>
         <CardHeader
           title="筛选结果"
-          description="列表仅代表符合条件，请到个股研究页核对证据后再决定是否行动。"
+          description={
+            <span className="text-micro text-muted">
+              列表仅代表符合条件，请到个股研究页核对证据后再决定是否行动；结果是筛选结果，不构成买入建议。
+            </span>
+          }
           aside={
             result.state === "ready" ? (
-              <div className="flex flex-wrap gap-1.5">
-                <Badge tone={result.data.status === "OK" ? "positive" : "caution"}>
-                  {result.data.status === "OK" ? "评估完整" : "部分标的评估失败"}
-                </Badge>
-                <Badge tone="neutral">命中 {result.data.matches_count}</Badge>
+              <div className="flex flex-wrap items-center gap-1.5">
+                <Pill
+                  tone={result.data.status === "OK" ? "positive" : "caution"}
+                  title={
+                    result.data.status === "OK"
+                      ? "股票池内全部标的都完成了评估"
+                      : "部分标的评分失败，结论不覆盖它们"
+                  }
+                >
+                  {result.data.status === "OK" ? "评估完整" : "评估不完整"}
+                </Pill>
+                <span className="text-micro text-muted">
+                  命中 <span className="num text-ink">{result.data.matches_count}</span>
+                </span>
               </div>
             ) : null
           }
@@ -272,43 +312,45 @@ export default function ScreenerPage() {
         {result.state === "ready" ? (
           <>
             {result.data.status === "PARTIAL" ? (
-              <div className="px-5 pb-3">
+              <div className="px-3 pb-2">
                 <Notice
                   tone="warn"
-                  title={`${result.data.failed_count} 只标的评分失败，未纳入筛选`}
+                  title={`${result.data.failed_count} 只标的评分失败，未纳入本次筛选`}
                 >
-                  {(result.data.errors || []).slice(0, 6).map((e) => e.symbol).join("、")}
-                  {(result.data.errors?.length ?? 0) > 6 ? " 等" : ""}：
-                  {(result.data.errors || [])[0]?.message || "数据源未返回有效行情"}
-                  <div className="mt-1 text-muted">
-                    因此本次「命中 {result.data.matches_count} 只」只覆盖评估成功的{" "}
-                    {result.data.evaluated_count} 只。
+                  <div className="text-micro">
+                    <span className="num text-inkSoft">
+                      {(result.data.errors || []).slice(0, 8).map((e) => e.symbol).join("、")}
+                    </span>
+                    {(result.data.errors?.length ?? 0) > 8
+                      ? ` 等共 ${result.data.errors?.length ?? 0} 只`
+                      : ""}
+                    ：{(result.data.errors || [])[0]?.message || "数据源未返回有效行情"}
+                  </div>
+                  <div className="mt-1 text-micro text-muted">
+                    因此「命中 {result.data.matches_count} 只」只覆盖评估成功的{" "}
+                    <span className="num">{result.data.evaluated_count}</span> 只，
+                    <span className="text-caution">
+                      上述结论不覆盖这 {result.data.failed_count} 只标的
+                    </span>
+                    。
                   </div>
                 </Notice>
               </div>
             ) : null}
 
-            <div className="flex flex-wrap items-center gap-x-5 gap-y-1.5 border-t border-line px-5 py-2.5 text-label text-muted">
-              <span>
-                股票池 <strong className="num text-ink">{result.data.total_scanned}</strong>
-              </span>
-              <span>
-                已评估 <strong className="num text-ink">{result.data.evaluated_count}</strong>
-              </span>
-              <span>
-                失败 <strong className="num text-ink">{result.data.failed_count}</strong>
-              </span>
-              <span>
-                命中 <strong className="num text-ink">{result.data.matches_count}</strong>
-              </span>
-              <span className="ml-auto">更新于 {formatDateTime(result.data.as_of) || "—"}</span>
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-1 border-t border-line px-3 py-1.5 text-micro text-muted">
+              <Stat label="股票池" value={result.data.total_scanned} />
+              <Stat label="已评估" value={result.data.evaluated_count} />
+              <Stat label="失败" value={result.data.failed_count} />
+              <Stat label="命中" value={result.data.matches_count} />
+              <span className="num ml-auto">更新于 {formatDateTime(result.data.as_of) || "—"}</span>
             </div>
 
             {excludedRows.length > 0 ? (
-              <div className="border-t border-line px-5 py-2.5 text-label text-muted">
-                <span className="mr-2">被排除：</span>
+              <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1 border-t border-line px-3 py-1.5 text-micro text-muted">
+                <span className="text-inkSoft">被排除</span>
                 {excludedRows.map((r) => (
-                  <span key={r.key} className="mr-3 inline-block">
+                  <span key={r.key}>
                     {r.label} <span className="num text-inkSoft">{r.count}</span>
                   </span>
                 ))}
@@ -361,9 +403,9 @@ export default function ScreenerPage() {
             )}
 
             {result.data.score_note ? (
-              <div className="border-t border-line px-5 py-2.5">
+              <div className="border-t border-line px-3 py-2">
                 <Notice tone="info" title="评分口径说明">
-                  {result.data.score_note}
+                  <span className="text-micro">{result.data.score_note}</span>
                 </Notice>
               </div>
             ) : null}
@@ -375,18 +417,23 @@ export default function ScreenerPage() {
 }
 
 function ScreenerRow({ item }: { item: ScreenerItem }) {
+  // 评分不可用的行：后端字段可能带 0，但 0 分不是真实结论，必须显示为「—」。
   const unavailable = item.score_status === "UNAVAILABLE";
+  const scoreTitle = unavailable ? "数据源未返回足够输入，该标的没有可用评分" : undefined;
+
   return (
-    <tr className="hover:bg-panelAlt">
+    <tr className="group transition-colors hover:bg-panelAlt">
       <Td>
-        <Link href={`/stock/${item.symbol}`} className="group inline-flex items-baseline gap-2">
-          <span className="num font-semibold text-ink group-hover:text-accent">{item.symbol}</span>
-          <span className="max-w-[16rem] truncate text-label text-muted">{item.name}</span>
+        <Link href={`/stock/${item.symbol}`} className="inline-flex items-baseline gap-1.5">
+          <span className="num text-label font-semibold text-ink group-hover:text-accent">
+            {item.symbol}
+          </span>
+          <span className="max-w-[14rem] truncate text-micro text-muted">{item.name}</span>
           {unavailable ? (
-            <Badge tone="negative" title="该标的评分不可用">
-              <AlertTriangle className="h-3 w-3" aria-hidden />
+            <Pill tone="negative" title={scoreTitle}>
+              <AlertTriangle className="h-2.5 w-2.5" aria-hidden />
               无评分
-            </Badge>
+            </Pill>
           ) : null}
         </Link>
       </Td>
@@ -396,28 +443,64 @@ function ScreenerRow({ item }: { item: ScreenerItem }) {
       <Td align="right">
         <DeltaText value={item.price ? item.change_percent : null} />
       </Td>
-      <Td align="right" className="num text-inkSoft">
+      <Td align="right" className="num text-muted">
         {fmtCompact(item.market_cap)}
       </Td>
-      <Td align="right" className="num text-inkSoft">
+      <Td align="right" className="num text-muted">
         {item.pe_ratio ? fmtNumber(item.pe_ratio, 1) : "—"}
       </Td>
-      <Td align="right" className="num text-ink">
-        {fmtNumber(item.investment_score, 0)}
+      <Td align="right" className="num text-inkSoft">
+        <Score value={item.investment_score} unavailable={unavailable} title={scoreTitle} />
       </Td>
-      <Td align="right" className="num text-ink">
-        {fmtNumber(item.timing_score, 0)}
+      <Td align="right" className="num text-inkSoft">
+        <Score value={item.timing_score} unavailable={unavailable} title={scoreTitle} />
       </Td>
-      <Td align="right" className="num text-ink">
-        {fmtNumber(item.risk_score, 0)}
+      <Td align="right" className="num text-inkSoft">
+        <Score value={item.risk_score} unavailable={unavailable} title={scoreTitle} />
       </Td>
       <Td align="right" className="num font-semibold text-ink">
-        {fmtNumber(item.composite_score, 0)}
+        <Score value={item.composite_score} unavailable={unavailable} title={scoreTitle} />
       </Td>
       <Td align="right">
         <QualityBadge quality={item.price_quality} asOf={item.price_as_of} />
       </Td>
     </tr>
+  );
+}
+
+/** 评分不可用的标的绝不渲染 0 分——0 是「没有评分」，不是「评分为 0」。 */
+function Score({
+  value,
+  unavailable,
+  title,
+}: {
+  value: number;
+  unavailable: boolean;
+  title?: string;
+}) {
+  if (unavailable) {
+    return (
+      <span className="text-muted" title={title}>
+        —
+      </span>
+    );
+  }
+  return <>{fmtNumber(value, 0)}</>;
+}
+
+function Stat({ label, value }: { label: string; value: number }) {
+  return (
+    <span>
+      {label} <span className="num text-label font-semibold text-ink">{value}</span>
+    </span>
+  );
+}
+
+function GroupLabel({ children }: { children: ReactNode }) {
+  return (
+    <div className="col-span-full mt-1 flex items-center gap-2 text-label font-medium text-inkSoft first:mt-0">
+      {children}
+    </div>
   );
 }
 
@@ -428,13 +511,15 @@ function Field({
 }: {
   label: string;
   hint?: string;
-  children: React.ReactNode;
+  children: ReactNode;
 }) {
   return (
     <label className="block">
-      <span className="text-label font-medium text-inkSoft">{label}</span>
-      {hint ? <span className="ml-1 text-micro text-muted">（{hint}）</span> : null}
-      <div className="mt-1">{children}</div>
+      <span className="flex items-baseline justify-between gap-1">
+        <span className="text-label font-medium text-inkSoft">{label}</span>
+        {hint ? <span className="text-micro text-muted">{hint}</span> : null}
+      </span>
+      <div className="mt-0.5">{children}</div>
     </label>
   );
 }

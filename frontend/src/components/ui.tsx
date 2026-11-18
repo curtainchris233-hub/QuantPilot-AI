@@ -2,7 +2,7 @@
 
 import clsx from "clsx";
 import Link from "next/link";
-import { ReactNode } from "react";
+import { ReactNode, useId } from "react";
 import { AlertCircle, Loader2, RefreshCw } from "lucide-react";
 
 /* ------------------------------- layout ------------------------------- */
@@ -31,7 +31,7 @@ export function CardHeader({
   className?: string;
 }) {
   return (
-    <div className={clsx("flex flex-wrap items-start justify-between gap-3 px-5 pt-4 pb-3", className)}>
+    <div className={clsx("flex flex-wrap items-start justify-between gap-3 px-3 pt-3 pb-2", className)}>
       <div className="min-w-0">
         <h2 className="text-lead font-semibold text-ink">{title}</h2>
         {description ? <p className="mt-1 text-label text-muted">{description}</p> : null}
@@ -127,12 +127,13 @@ export function Badge({
   className?: string;
   title?: string;
 }) {
+  // Pill is borderless; Badge keeps a faint border so the two read as one language.
   const tones: Record<string, string> = {
-    neutral: "bg-canvas text-muted border-line",
-    positive: "bg-positiveSoft text-positive border-positive/20",
-    negative: "bg-negativeSoft text-negative border-negative/20",
-    caution: "bg-cautionSoft text-caution border-caution/20",
-    accent: "bg-accentSoft text-accent border-accent/20",
+    neutral: "bg-canvas text-muted border-line/60",
+    positive: "bg-positiveSoft text-positive border-line/60",
+    negative: "bg-negativeSoft text-negative border-line/60",
+    caution: "bg-cautionSoft text-caution border-line/60",
+    accent: "bg-accentSoft text-accent border-line/60",
   };
   return (
     <span
@@ -164,11 +165,17 @@ export function QualityBadge({
 }) {
   const meta = QUALITY_LABEL[quality || ""] || { text: "状态未知", tone: "neutral" as const };
   const time = formatDateTime(asOf);
+  // Status, not a category -> Pill (matches the "Pill for status, Badge for labels" rule).
+  // Timestamp inherits the Pill tone and is de-emphasised with opacity only.
+  // 11px on *Soft sits near the AA edge: opacity-70 drops all five tones BELOW their
+  // original contrast (2.60-3.53), while opacity-90 improves all of them (3.66-4.94).
+  // Still short of 4.5:1 for caution/accent/neutral; accepted because this is secondary
+  // time metadata, not a value the user must read precisely. Do not lower it to 70.
   return (
-    <Badge tone={meta.tone} title={asOf ? `数据时间 ${time}` : "后端未返回数据时间"}>
+    <Pill tone={meta.tone} title={asOf ? `数据时间 ${time}` : "后端未返回数据时间"}>
       {meta.text}
-      {time ? <span className="text-mutedSoft">· {time}</span> : null}
-    </Badge>
+      {time ? <span className="opacity-90">· {time}</span> : null}
+    </Pill>
   );
 }
 
@@ -220,19 +227,21 @@ export function Metric({
   sub,
   hint,
   tone,
+  className,
 }: {
   label: string;
   value: ReactNode;
   sub?: ReactNode;
   hint?: string;
   tone?: "positive" | "negative" | "neutral";
+  className?: string;
 }) {
   return (
-    <div className="px-5 py-4" title={hint}>
+    <div className={clsx("px-3 py-2.5", className)} title={hint}>
       <div className="text-label text-muted">{label}</div>
       <div
         className={clsx(
-          "num mt-1 text-metric font-semibold tracking-tight",
+          "num mt-1 text-h2 font-semibold tracking-tight",
           tone === "positive" ? "text-positive" : tone === "negative" ? "text-negative" : "text-ink",
         )}
       >
@@ -247,7 +256,7 @@ export function Metric({
 
 export function LoadingBlock({ label = "加载中…", rows = 3 }: { label?: string; rows?: number }) {
   return (
-    <div className="space-y-2 px-5 py-4" role="status" aria-live="polite">
+    <div className="space-y-2 px-3 py-3" role="status" aria-live="polite">
       <div className="flex items-center gap-2 text-label text-muted">
         <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden />
         {label}
@@ -271,7 +280,7 @@ export function ErrorBlock({
   retryLabel?: string;
 }) {
   return (
-    <div className="px-5 py-4" role="alert">
+    <div className="px-3 py-3" role="alert">
       <div className="flex items-start gap-2.5 rounded-control border border-negative/25 bg-negativeSoft px-3 py-2.5">
         <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-negative" aria-hidden />
         <div className="min-w-0 flex-1">
@@ -299,7 +308,7 @@ export function EmptyBlock({
   action?: ReactNode;
 }) {
   return (
-    <div className="px-5 py-8 text-center">
+    <div className="px-3 py-6 text-center">
       <div className="text-body font-medium text-inkSoft">{title}</div>
       {description ? <div className="mx-auto mt-1 max-w-md text-label text-muted">{description}</div> : null}
       {action ? <div className="mt-3 flex justify-center">{action}</div> : null}
@@ -378,7 +387,7 @@ export function Th({
     <th
       scope="col"
       className={clsx(
-        "whitespace-nowrap border-b border-line bg-panelAlt px-4 py-2 text-micro font-medium uppercase tracking-wide text-muted",
+        "whitespace-nowrap border-b border-line bg-panelAlt px-3 py-1.5 text-micro font-medium uppercase tracking-wide text-muted",
         align === "right" && "text-right",
         align === "center" && "text-center",
         align === "left" && "text-left",
@@ -402,7 +411,7 @@ export function Td({
   return (
     <td
       className={clsx(
-        "border-b border-line/70 px-4 py-2.5 align-middle text-inkSoft",
+        "border-b border-line/70 px-3 py-1.5 align-middle text-inkSoft",
         align === "right" && "text-right",
         align === "center" && "text-center",
         className,
@@ -410,5 +419,209 @@ export function Td({
     >
       {children}
     </td>
+  );
+}
+
+/* --------------------------------- pills ------------------------------ */
+
+export type PillTone = "positive" | "negative" | "caution" | "accent" | "neutral";
+
+const PILL_TONES: Record<PillTone, string> = {
+  positive: "bg-positiveSoft text-positive",
+  negative: "bg-negativeSoft text-negative",
+  caution: "bg-cautionSoft text-caution",
+  accent: "bg-accentSoft text-accent",
+  neutral: "bg-canvas text-muted",
+};
+
+export function Pill({
+  tone = "neutral",
+  children,
+  className,
+  title,
+}: {
+  tone?: PillTone;
+  children: ReactNode;
+  className?: string;
+  title?: string;
+}) {
+  return (
+    <span
+      title={title}
+      className={
+        "inline-flex items-center gap-1 whitespace-nowrap rounded-pill px-1.5 py-0.5 text-micro font-medium " +
+        PILL_TONES[tone] +
+        (className ? " " + className : "")
+      }
+    >
+      {children}
+    </span>
+  );
+}
+
+/* ------------------------------- sparkline ---------------------------- */
+
+/** Only allowed raw hex in this file: SVG stops can't be Tailwind classes. */
+const SPARK_TONES = {
+  positive: "#047857",
+  negative: "#b91c1c",
+  accent: "#0e7490",
+} as const;
+
+const NOT_ENOUGH_DATA = "数据不足，无法绘制走势";
+
+export function Sparkline({
+  data,
+  width = 96,
+  height = 28,
+  tone,
+  showArea = true,
+  label,
+  className,
+}: {
+  data: (number | null)[];
+  width?: number;
+  height?: number;
+  tone?: "positive" | "negative" | "accent";
+  showArea?: boolean;
+  label?: string;
+  className?: string;
+}) {
+  // useId() keeps gradient ids unique; strip the ":" React uses so url(#id) resolves.
+  const gradientId = `spark-area-${useId().replace(/[^a-zA-Z0-9_-]/g, "")}`;
+
+  const n = data.length;
+  const pts: (number | null)[] = data.map((v) =>
+    v === null || !Number.isFinite(v) ? null : (v as number),
+  );
+  const defined = pts.filter((v): v is number => v !== null);
+  const hasEnough = defined.length >= 2;
+
+  const w = Number.isFinite(width) && width > 0 ? width : 0;
+  const h = Number.isFinite(height) && height > 0 ? height : 0;
+  const pad = Math.min(1.5, w / 4, h / 4);
+  const left = pad;
+  const right = Math.max(pad, w - pad);
+  const top = pad;
+  const bottom = Math.max(pad, h - pad);
+
+  // Tone is explicit, else inferred from first vs last real value.
+  const first = hasEnough ? defined[0] : null;
+  const last = hasEnough ? defined[defined.length - 1] : null;
+  const resolvedTone: "positive" | "negative" | "accent" = tone
+    ? tone
+    : first !== null && last !== null
+      ? last > first
+        ? "positive"
+        : last < first
+          ? "negative"
+          : "accent"
+      : "accent";
+  const stroke = SPARK_TONES[resolvedTone];
+
+  // Break the series into contiguous runs: a null ends a run, never interpolates.
+  const segments: { x: number; y: number }[][] = [];
+  if (hasEnough) {
+    // Loop rather than Math.min(...defined) so very long series can't blow the stack.
+    let min = defined[0];
+    let max = defined[0];
+    for (const v of defined) {
+      if (v < min) min = v;
+      if (v > max) max = v;
+    }
+    const span = max - min;
+    const stepX = n > 1 ? (right - left) / (n - 1) : 0;
+    let run: { x: number; y: number }[] = [];
+    for (let i = 0; i < n; i += 1) {
+      const v = pts[i];
+      if (v === null) {
+        if (run.length) segments.push(run);
+        run = [];
+        continue;
+      }
+      const x = n > 1 ? left + i * stepX : (left + right) / 2;
+      // flat series sits on the vertical centre line instead of dividing by zero
+      const y = span === 0 ? (top + bottom) / 2 : bottom - ((v - min) / span) * (bottom - top);
+      run.push({ x, y });
+    }
+    if (run.length) segments.push(run);
+  }
+
+  const round = (v: number) => Math.round(v * 100) / 100;
+  const linePath = segments
+    .map((seg) =>
+      seg.map((p, i) => `${i === 0 ? "M" : "L"}${round(p.x)} ${round(p.y)}`).join(" "),
+    )
+    .join(" ");
+  // Each run closes against the baseline on its own, so gaps stay unfilled.
+  const areaPath = segments
+    .filter((seg) => seg.length >= 2)
+    .map((seg) => {
+      const start = seg[0];
+      const end = seg[seg.length - 1];
+      const body = seg
+        .slice(1)
+        .map((p) => `L${round(p.x)} ${round(p.y)}`)
+        .join(" ");
+      return `M${round(start.x)} ${round(bottom)} L${round(start.x)} ${round(start.y)}${body ? ` ${body}` : ""} L${round(end.x)} ${round(bottom)} Z`;
+    })
+    .join(" ");
+
+  const usesGradient = showArea && hasEnough && areaPath !== "";
+  // A run of one point can't be stroked or filled, but the value is real: dot it
+  // rather than let a genuine datapoint render as blank space.
+  const isolatedPoints = segments.filter((seg) => seg.length === 1).map((seg) => seg[0]);
+  // 无 label 时纯装饰（aria-hidden）；有 label 时是 <img>。数据不足也必须可读。
+  const showAsImage = !hasEnough || Boolean(label);
+  const ariaLabel = hasEnough ? label : label ? `${label}（${NOT_ENOUGH_DATA}）` : NOT_ENOUGH_DATA;
+
+  return (
+    <svg
+      role={showAsImage ? "img" : undefined}
+      aria-label={showAsImage ? ariaLabel : undefined}
+      aria-hidden={showAsImage ? undefined : true}
+      className={clsx("block shrink-0", className)}
+      width={w}
+      height={h}
+      viewBox={`0 0 ${w} ${h}`}
+      preserveAspectRatio="none"
+      focusable="false"
+    >
+      {usesGradient ? (
+        <defs>
+          <linearGradient id={gradientId} x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stopColor={stroke} stopOpacity={0.22} />
+            <stop offset="100%" stopColor={stroke} stopOpacity={0} />
+          </linearGradient>
+        </defs>
+      ) : null}
+      {hasEnough ? (
+        <>
+          {usesGradient ? <path d={areaPath} fill={`url(#${gradientId})`} stroke="none" /> : null}
+          <path
+            d={linePath}
+            fill="none"
+            stroke={stroke}
+            strokeWidth={1.5}
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+          {isolatedPoints.map((p, i) => (
+            <circle key={i} cx={round(p.x)} cy={round(p.y)} r={1.25} fill={stroke} stroke="none" />
+          ))}
+        </>
+      ) : (
+        <line
+          x1={0}
+          y1={Math.round(h / 2)}
+          x2={w}
+          y2={Math.round(h / 2)}
+          stroke="currentColor"
+          strokeWidth={1}
+          strokeDasharray="3 3"
+          className="text-line"
+        />
+      )}
+    </svg>
   );
 }
