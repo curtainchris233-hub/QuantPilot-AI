@@ -65,7 +65,7 @@ def _migrate_columns():
 
 
 def init_db():
-    from models import market, score, signal, trade  # noqa: F401
+    from models import market, score, setting, signal, trade  # noqa: F401
     Base.metadata.create_all(bind=engine)
     _migrate_columns()
     ensure_default_account()

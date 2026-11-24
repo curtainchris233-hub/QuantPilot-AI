@@ -7,33 +7,49 @@ from fastapi import APIRouter, Body, HTTPException
 from adapters.detector import AdaptersDetector
 from config import settings
 from database import engine
+from runtime_config import (
+    ConfigValidationError,
+    load_runtime_config,
+    update_runtime_config,
+)
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/settings", tags=["System Settings"])
 
-# In-memory config overrides. These are NOT persisted: they reset on restart.
-# The API says so explicitly via `persisted: false` so the UI cannot claim
-# "已生效并保存".
-CONFIG_STORE: Dict[str, Any] = {
-    "default_universe": list(settings.DEFAULT_UNIVERSE),
-    "benchmark": settings.DEFAULT_BENCHMARK,
-    "scoring_weights": {
-        "investment_weight": 0.50,
-        "timing_weight": 0.50,
-        "risk_penalty": 0.40,
-    },
-    "decision_thresholds": {
-        "l2_min_investment": 75.0,
-        "l2_min_timing": 68.0,
-        "l2_max_risk": 45.0,
-        "l1_max_risk_trigger": 75.0,
-    },
-    "updated_at": None,
-}
 
-WEIGHT_KEYS = set(CONFIG_STORE["scoring_weights"].keys())
-THRESHOLD_KEYS = set(CONFIG_STORE["decision_thresholds"].keys())
+def _probe_redis() -> Dict[str, Any]:
+    if not settings.USE_REDIS:
+        return {
+            "redis_configured": False,
+            "redis_connected": None,
+            "redis_error": None,
+            "cache_type": "进程内缓存（非持久）",
+        }
+    try:
+        import redis as redis_lib
+
+        client = redis_lib.from_url(
+            settings.REDIS_URL,
+            socket_connect_timeout=1.0,
+            socket_timeout=1.0,
+        )
+        client.ping()
+        return {
+            "redis_configured": True,
+            "redis_connected": True,
+            "redis_error": None,
+            # Gateway currently uses an in-process quote cache dict; do not
+            # claim market quotes are served from Redis until wired up.
+            "cache_type": "进程内缓存（Redis 已连通，网关尚未接入）",
+        }
+    except Exception as exc:  # noqa: BLE001
+        return {
+            "redis_configured": True,
+            "redis_connected": False,
+            "redis_error": type(exc).__name__,
+            "cache_type": "进程内缓存（Redis 不可达）",
+        }
 
 
 @router.get("/adapters")
@@ -63,6 +79,8 @@ def get_system_health():
         db_ok = False
         db_error = type(e).__name__
 
+    redis_info = _probe_redis()
+
     return {
         "app_name": settings.APP_NAME,
         "version": settings.APP_VERSION,
@@ -70,7 +88,10 @@ def get_system_health():
         "database_connected": db_ok,
         "database_error": db_error,
         "database_url_masked": settings.DATABASE_URL.split("@")[-1] if "@" in settings.DATABASE_URL else "sqlite_local",
-        "cache_type": "Redis" if settings.USE_REDIS else "进程内缓存（非持久）",
+        "cache_type": redis_info["cache_type"],
+        "redis_configured": redis_info["redis_configured"],
+        "redis_connected": redis_info["redis_connected"],
+        "redis_error": redis_info["redis_error"],
         "status": "HEALTHY" if db_ok else "DEGRADED",
         "checked_at": datetime.now(timezone.utc).isoformat(),
     }
@@ -79,63 +100,45 @@ def get_system_health():
 @router.get("/config")
 def get_app_config():
     """
-    Current runtime configuration overrides.
+    Current persisted runtime configuration overrides.
     """
-    return {"persisted": False, "config": CONFIG_STORE}
+    cfg, persisted = load_runtime_config()
+    return {"persisted": persisted, "config": cfg}
 
 
 @router.post("/config")
 def update_app_config(payload: Dict[str, Any] = Body(...)):
     """
-    Update weights or thresholds for this running process only.
+    Validate, persist, and immediately apply weights or decision thresholds.
     Unknown keys are rejected instead of silently ignored.
     """
-    unknown: Dict[str, list] = {}
+    try:
+        status, cfg, unknown, persisted = update_runtime_config(payload)
+    except ConfigValidationError as exc:
+        raise HTTPException(
+            status_code=400,
+            detail={"code": exc.code, "message": exc.message},
+        )
+    except Exception as exc:  # noqa: BLE001
+        logger.error("Failed to persist config update: %s", exc)
+        raise HTTPException(
+            status_code=500,
+            detail={"code": "CONFIG_SAVE_FAILED", "message": f"配置写入数据库失败：{type(exc).__name__}"},
+        )
 
-    if "scoring_weights" in payload:
-        incoming = payload["scoring_weights"] or {}
-        bad = [k for k in incoming if k not in WEIGHT_KEYS]
-        if bad:
-            unknown["scoring_weights"] = bad
-        for k, v in incoming.items():
-            if k in WEIGHT_KEYS:
-                try:
-                    CONFIG_STORE["scoring_weights"][k] = float(v)
-                except (TypeError, ValueError):
-                    raise HTTPException(
-                        status_code=400,
-                        detail={"code": "INVALID_VALUE", "message": f"{k} 必须为数字。"},
-                    )
-
-    if "decision_thresholds" in payload:
-        incoming = payload["decision_thresholds"] or {}
-        bad = [k for k in incoming if k not in THRESHOLD_KEYS]
-        if bad:
-            unknown["decision_thresholds"] = bad
-        for k, v in incoming.items():
-            if k in THRESHOLD_KEYS:
-                try:
-                    CONFIG_STORE["decision_thresholds"][k] = float(v)
-                except (TypeError, ValueError):
-                    raise HTTPException(
-                        status_code=400,
-                        detail={"code": "INVALID_VALUE", "message": f"{k} 必须为数字。"},
-                    )
-
-    if unknown and not (set(payload) - {"scoring_weights", "decision_thresholds"}):
+    if status == "NO_CHANGE":
         return {
             "status": "NO_CHANGE",
-            "persisted": False,
-            "config": CONFIG_STORE,
-            "rejected_keys": unknown,
-            "message": "存在未识别的配置项，未做任何修改。",
+            "persisted": persisted,
+            "config": cfg,
+            "rejected_keys": unknown or None,
+            "message": "存在未识别的配置项或无有效变更，未做任何修改。",
         }
 
-    CONFIG_STORE["updated_at"] = datetime.now(timezone.utc).isoformat()
     return {
         "status": "UPDATED",
-        "persisted": False,
-        "config": CONFIG_STORE,
+        "persisted": persisted,
+        "config": cfg,
         "rejected_keys": unknown or None,
-        "message": "已更新本次运行的内存配置；服务重启后恢复默认值。",
+        "message": "配置已写入数据库并立即在评分与信号评估中生效。",
     }

@@ -5,6 +5,7 @@ from typing import Dict, Any, Optional
 from database import SessionLocal
 from models.score import ScoreRecord
 from data_gateway.gateway import gateway
+from runtime_config import get_runtime_config
 from scoring.investment import InvestmentScorer
 from scoring.timing import TimingScorer
 from scoring.risk import RiskScorer
@@ -33,8 +34,18 @@ class ScoreFusionEngine:
         quote = gateway.get_quote(symbol)
         bars = gateway.get_historical_bars(symbol, period="6mo")
         overview = gateway.get_market_overview()
-        vix = overview.get("vix_level", 18.0)
-        vix_available = bool(overview.get("indices", {}).get("^VIX", {}).get("price"))
+
+        vix_quote = overview.get("indices", {}).get("^VIX", {})
+        raw_vix = overview.get("vix_level")
+        if "vix_available" in overview:
+            vix_available = bool(overview.get("vix_available")) and isinstance(raw_vix, (int, float)) and float(raw_vix) > 0
+        else:
+            vix_available = (
+                vix_quote.get("quality_status") != "UNAVAILABLE"
+                and isinstance(raw_vix, (int, float))
+                and float(raw_vix) > 0
+            )
+        vix: Optional[float] = float(raw_vix) if vix_available else None
 
         inv = InvestmentScorer.evaluate(
             symbol, quote, custom_weights.get("investment") if custom_weights else None
@@ -54,9 +65,27 @@ class ScoreFusionEngine:
         tim_score = tim["score"]
         rsk_score = rsk["score"]
 
-        raw_opportunity = inv_score * 0.50 + tim_score * 0.50
+        # Read active composite weights from persisted runtime config unless
+        # explicitly overridden by caller.
+        runtime_sw = get_runtime_config().get("scoring_weights", {})
+        override_sw = (custom_weights or {}).get("composite") if isinstance(custom_weights, dict) else None
+        sw = {**runtime_sw, **(override_sw or {})}
+
+        inv_w = float(sw.get("investment_weight", 0.50))
+        tim_w = float(sw.get("timing_weight", 0.50))
+        risk_pen = max(0.0, min(1.0, float(sw.get("risk_penalty", 0.40))))
+        opp_sum = inv_w + tim_w
+        if opp_sum <= 0:
+            inv_w, tim_w, opp_sum = 0.50, 0.50, 1.0
+        norm_inv_w = inv_w / opp_sum
+        norm_tim_w = tim_w / opp_sum
+
+        raw_opportunity = inv_score * norm_inv_w + tim_score * norm_tim_w
         risk_penalty_factor = max(0.2, (100.0 - rsk_score) / 100.0)
-        composite_score = round(raw_opportunity * (0.6 + 0.4 * risk_penalty_factor), 1)
+        composite_score = round(
+            raw_opportunity * ((1.0 - risk_pen) + risk_pen * risk_penalty_factor),
+            1,
+        )
 
         quote_quality = quote.get("quality_status", "UNAVAILABLE")
         price = quote.get("price", 0.0) or 0.0
@@ -96,7 +125,15 @@ class ScoreFusionEngine:
                 "investment_trace": inv["trace"],
                 "timing_trace": tim["trace"],
                 "risk_trace": rsk["trace"],
-                "composite_formula": "(Inv * 0.5 + Tim * 0.5) * (0.6 + 0.4 * (100 - Risk)/100)",
+                "composite_weights": {
+                    "investment_weight": round(norm_inv_w, 4),
+                    "timing_weight": round(norm_tim_w, 4),
+                    "risk_penalty": round(risk_pen, 4),
+                },
+                "composite_formula": (
+                    f"(Inv * {norm_inv_w:.2f} + Tim * {norm_tim_w:.2f}) * "
+                    f"({1.0 - risk_pen:.2f} + {risk_pen:.2f} * max(0.2, (100 - Risk)/100))"
+                ),
             },
         }
 

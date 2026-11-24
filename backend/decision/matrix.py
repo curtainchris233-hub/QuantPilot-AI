@@ -1,5 +1,6 @@
-from typing import Dict, Any, Tuple
+from typing import Dict, Any, Optional
 from datetime import datetime, timezone
+from runtime_config import get_runtime_config
 
 
 class DecisionMatrixEngine:
@@ -24,8 +25,17 @@ class DecisionMatrixEngine:
     }
 
     @classmethod
-    def evaluate(cls, symbol: str, scores: Dict[str, Any], thresholds: Dict[str, float] = None) -> Dict[str, Any]:
-        t = thresholds or cls.DEFAULT_THRESHOLDS
+    def evaluate(
+        cls,
+        symbol: str,
+        scores: Dict[str, Any],
+        thresholds: Optional[Dict[str, float]] = None,
+    ) -> Dict[str, Any]:
+        if thresholds is not None:
+            t = {**cls.DEFAULT_THRESHOLDS, **thresholds}
+        else:
+            runtime_t = get_runtime_config().get("decision_thresholds", {})
+            t = {**cls.DEFAULT_THRESHOLDS, **runtime_t}
         inv = scores.get("investment_score", 50.0)
         tim = scores.get("timing_score", 50.0)
         rsk = scores.get("risk_score", 50.0)

@@ -1,4 +1,4 @@
-from typing import Dict, Any, List
+from typing import Dict, Any, List, Optional
 import numpy as np
 
 
@@ -21,6 +21,7 @@ class RiskScorer:
     }
 
     NEUTRAL_EVENT_RISK = 50.0
+    NEUTRAL_SYSTEMIC_RISK = 50.0
 
     @classmethod
     def evaluate(
@@ -28,7 +29,7 @@ class RiskScorer:
         symbol: str,
         quote: Dict[str, Any],
         bars: List[Dict[str, Any]],
-        market_vix: float = 18.0,
+        market_vix: Optional[float] = None,
         custom_weights: Dict[str, float] = None,
     ) -> Dict[str, Any]:
         weights = custom_weights or cls.DEFAULT_WEIGHTS
@@ -67,7 +68,18 @@ class RiskScorer:
         # Earnings calendar is not integrated.
         event_risk = cls.NEUTRAL_EVENT_RISK
 
-        sys_risk = min(98.0, max(15.0, (market_vix / 35.0) * 100.0))
+        vix_available = (
+            isinstance(market_vix, (int, float))
+            and not np.isnan(market_vix)
+            and not np.isinf(market_vix)
+            and float(market_vix) > 0
+        )
+        vix_used = float(market_vix) if vix_available else None
+        sys_risk = (
+            min(98.0, max(15.0, (vix_used / 35.0) * 100.0))
+            if vix_used is not None
+            else cls.NEUTRAL_SYSTEMIC_RISK
+        )
 
         sub_scores = {
             "volatility": vol_risk,
@@ -88,12 +100,16 @@ class RiskScorer:
         if not pe_raw:
             unavailable.append("PE 估值风险（PE 缺失，按 25 倍中性处理）")
         unavailable.append("财报事件风险（未接入财报日历，按中性 50 分处理）")
+        if not vix_available:
+            unavailable.append("系统性风险（VIX 报价缺失，按中性 50 分处理）")
+
+        heuristic_components = ["event_risk"] + ([] if vix_available else ["systemic_risk"])
 
         trace = {
             "annualized_volatility": round(ann_vol * 100, 2) if vol_available else None,
             "max_drawdown_observed": round(max_dd * 100, 2) if dd_available else None,
             "pe_ratio": pe,
-            "vix_benchmark": market_vix,
+            "vix_benchmark": vix_used,
             "components": sub_scores,
             "weights": weights,
         }
@@ -107,9 +123,9 @@ class RiskScorer:
                 "measured_inputs": {
                     "bars_count": len(bars) if bars else 0,
                     "pe_ratio": pe_raw,
-                    "vix": market_vix,
+                    "vix": vix_used,
                 },
-                "heuristic_components": ["event_risk"],
+                "heuristic_components": heuristic_components,
                 "unavailable_inputs": unavailable,
                 "limitations": "财报事件风险与行业集中度未接入；波动率与最大回撤基于最近 6 个月日线，样本较短。",
             },

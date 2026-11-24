@@ -47,8 +47,8 @@ export default function TradePlanModal({ plan, open, onClose, onExecuted }: Prop
   const idemRef = useRef<string>("");
 
   const reset = useCallback(() => {
-    // 后端在 TOO_SMALL 时返回 suggested_shares: 0，那是「算不出可行股数」的哨兵值，
-    // 不是 0 股的建议。绝不能把它预填进输入框，否则用户会看到一个 0 并以为该改它。
+    // 后端在 UNAVAILABLE / NO_EQUITY / TOO_SMALL 时均返回 suggested_shares: null，
+    // 这里仍保留 > 0 防线，绝不把 0 或缺失值预填进股数输入框。
     const sharesSeed =
       plan.suggested_shares != null && plan.suggested_shares > 0 ? String(plan.suggested_shares) : "";
     setShares(sharesSeed);
