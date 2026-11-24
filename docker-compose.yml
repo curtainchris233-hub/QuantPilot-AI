@@ -45,6 +45,8 @@ services:
       dockerfile: Dockerfile
     container_name: quantpilot_frontend
     restart: always
+    environment:
+      - BACKEND_URL=http://backend:8000
     ports:
       - "3000:3000"
     depends_on:
