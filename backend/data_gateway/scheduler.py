@@ -19,6 +19,11 @@ def sync_market_data_job():
                 gateway.get_historical_bars(symbol, period="3mo")
             except Exception as e:
                 logger.warning(f"Error syncing {symbol} in background: {e}")
+        try:
+            from trend.monitor import scan_watchlist_trends
+            scan_watchlist_trends(trigger_alerts=True, force_refresh=False)
+        except Exception as e:
+            logger.warning(f"Error scanning watchlist trend deltas: {e}")
         logger.info("Scheduled market data sync completed successfully.")
     except Exception as e:
         logger.error(f"Error in background sync job: {e}")

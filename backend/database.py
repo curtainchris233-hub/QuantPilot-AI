@@ -175,15 +175,43 @@ def ensure_intelligence_tables(target_engine=None) -> None:
             _intelligence_tables_ready_engine_id = id(eng)
 
 
+_trend_tables_ready_engine_id: Optional[int] = None
+
+
+def ensure_trend_tables(target_engine=None) -> None:
+    """Idempotently create trend monitoring tables when FastAPI lifespan has not run."""
+    global _trend_tables_ready_engine_id
+    eng = target_engine or engine
+    if target_engine is None and _trend_tables_ready_engine_id == id(eng):
+        return
+    with _schema_lock:
+        if target_engine is None and _trend_tables_ready_engine_id == id(eng):
+            return
+        from models.trend import TrendMonitorState, TrendAlertEvent
+        from models.setting import AppSetting
+
+        Base.metadata.create_all(
+            bind=eng,
+            tables=[
+                TrendMonitorState.__table__,
+                TrendAlertEvent.__table__,
+                AppSetting.__table__,
+            ],
+        )
+        if target_engine is None:
+            _trend_tables_ready_engine_id = id(eng)
+
+
 def init_db():
-    global _market_tables_ready_engine_id, _intelligence_tables_ready_engine_id
-    from models import market, score, setting, signal, trade, intelligence  # noqa: F401
+    global _market_tables_ready_engine_id, _intelligence_tables_ready_engine_id, _trend_tables_ready_engine_id
+    from models import market, score, setting, signal, trade, intelligence, trend  # noqa: F401
 
     with _schema_lock:
         Base.metadata.create_all(bind=engine)
         _migrate_columns(engine)
         _market_tables_ready_engine_id = id(engine)
         _intelligence_tables_ready_engine_id = id(engine)
+        _trend_tables_ready_engine_id = id(engine)
     ensure_default_account()
     logger.info("Database tables initialized successfully.")
 

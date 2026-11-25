@@ -309,3 +309,56 @@ def test_llm_connection(payload: Dict[str, Any] = Body(default={})):
             "latency_ms": elapsed_ms,
             "message": f"连接失败：{err_text}",
         }
+
+
+@router.get("/webhook")
+def get_webhook_settings():
+    """Return masked server-side Webhook configuration for trend delta alerts (INV-07)."""
+    from trend.monitor import get_webhook_settings_public
+
+    return get_webhook_settings_public()
+
+
+@router.post("/webhook")
+def update_webhook_settings(payload: Dict[str, Any] = Body(...)):
+    """Persist server-side Webhook push configuration (Feishu/DingTalk/Bark/Telegram/JSON)."""
+    from trend.monitor import save_webhook_settings
+
+    try:
+        public_cfg = save_webhook_settings(payload)
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=400,
+            detail={"code": "INVALID_WEBHOOK_CONFIG", "message": str(exc)},
+        )
+    return {
+        "status": "UPDATED",
+        "webhook": public_cfg,
+        "message": (
+            "Webhook 推送已保存并开启：仅当自选股出现新的缠论买卖点、中枢突破或共振翻转时才会推送。"
+            if public_cfg.get("enabled")
+            else "Webhook 配置已更新（当前未开启外部推送，仅保留站内未读提醒）。"
+        ),
+    }
+
+
+@router.post("/webhook/test")
+def test_webhook_push(payload: Dict[str, Any] = Body(default={})):
+    """Send a test notification to verify Webhook reachability."""
+    from trend.monitor import dispatch_webhook_message
+
+    override: Dict[str, Any] = {}
+    if payload.get("provider"):
+        override["provider"] = payload["provider"]
+    if payload.get("url"):
+        override["url"] = payload["url"]
+    if payload.get("telegram_chat_id") is not None:
+        override["telegram_chat_id"] = payload["telegram_chat_id"]
+
+    return dispatch_webhook_message(
+        title="Webhook 连通性测试",
+        summary="这是一条来自 QuantPilot AI K线趋势工作台的测试推送（实际运行仅在出现新结构变化时触发）。",
+        symbol="TEST",
+        change_type="TEST_PING",
+        override_cfg=override or None,
+    )
