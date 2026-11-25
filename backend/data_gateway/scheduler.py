@@ -29,6 +29,11 @@ def sync_market_data_job():
             step_all_running_shadow_sessions(force_refresh=False)
         except Exception as e:
             logger.warning(f"Error stepping running shadow sessions: {e}")
+        try:
+            from trading.bot_runner import run_all_active_bots
+            run_all_active_bots(force_refresh=False)
+        except Exception as e:
+            logger.warning(f"Error running active autonomous bots: {e}")
         logger.info("Scheduled market data sync completed successfully.")
     except Exception as e:
         logger.error(f"Error in background sync job: {e}")

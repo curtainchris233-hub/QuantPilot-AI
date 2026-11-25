@@ -1822,7 +1822,7 @@ export function toggleKillSwitch(payload: {
   active: boolean;
   reason?: string;
   cancel_open_orders?: boolean;
-}): Promise<{ policy: RiskPolicyData; cancelled_orders: number }> {
+}): Promise<{ policy: RiskPolicyData; cancelled_orders: number; halted_bots?: number }> {
   return request("/api/trading/kill-switch", {
     method: "POST",
     body: JSON.stringify(payload),
@@ -2172,5 +2172,422 @@ export function updateShadowSessionStatus(
 export function deleteShadowSession(sessionId: number): Promise<{ deleted: boolean; session_id: number }> {
   return request(`/api/trading/shadow/sessions/${sessionId}`, { method: "DELETE" });
 }
+
+/* ------------------------------------------- Phase C: AI Veto, Bots, Journal & Stress-Test */
+
+export type TradeVetoRule = {
+  rule: string;
+  severity: "CRITICAL" | "HIGH" | string;
+  decision: "ALLOW" | "REDUCE_HALF" | "VETO_BLOCK" | string;
+  label: string;
+  keyword?: string;
+  evidence_ref?: string;
+  detail: string;
+};
+
+export type TradeVetoResult = {
+  symbol: string;
+  market?: string;
+  side: "BUY" | "SELL" | string;
+  strategy_id: string;
+  decision: "ALLOW" | "REDUCE_HALF" | "VETO_BLOCK" | string;
+  risk_score: number;
+  reason: string;
+  deterministic_decision: string;
+  triggered_rules: TradeVetoRule[];
+  devils_advocate: string[];
+  news_checked_count: number;
+  next_earnings_days: number | null;
+  llm_status: string;
+  llm_veto_degraded: boolean;
+  llm_error: string | null;
+  llm_review: {
+    decision: string;
+    risk_score: number;
+    reason: string;
+    devils_advocate: string[];
+    evidence_refs: string[];
+    provider: string;
+    model: string;
+  } | null;
+  force_human_confirm: boolean;
+  fail_safe_mode?: string;
+  evaluated_at: string;
+};
+
+export type BotStrategyOption = {
+  id: string;
+  name: string;
+  description: string;
+};
+
+export type BotRunDetailItem = {
+  symbol: string;
+  bar_label?: string;
+  signal?: number;
+  side?: string;
+  quantity?: number;
+  price?: number;
+  stop_loss_price?: number;
+  take_profit_price?: number;
+  close_reason?: string;
+  order_id?: number;
+  order_status?: string;
+  duplicate?: boolean;
+  risk_allowed?: boolean;
+  requires_human_confirm?: boolean;
+  veto?: TradeVetoResult | null;
+  status: string;
+  message: string;
+};
+
+export type BotRunLogItem = {
+  id: number;
+  bot_id: number;
+  dry_run: boolean;
+  status: "COMPLETED" | "HALTED" | "SKIPPED" | "ERROR" | string;
+  symbols_scanned: number;
+  signals_detected: number;
+  veto_blocked: number;
+  orders_submitted: number;
+  summary: string | null;
+  details: BotRunDetailItem[];
+  created_at: string;
+};
+
+export type TradingBotItem = {
+  id: number;
+  name: string;
+  account_id: number;
+  account_name: string;
+  broker: string | null;
+  environment: string | null;
+  access_mode: string | null;
+  strategy_id: string;
+  strategy_name: string;
+  symbols: string[];
+  interval: string;
+  risk_per_trade_pct: number;
+  stop_loss_pct: number;
+  take_profit_pct: number;
+  cooldown_bars: number;
+  closed_bars_only: boolean;
+  enable_ai_veto: boolean;
+  veto_fail_safe_mode: "DETERMINISTIC_ONLY" | "FORCE_SEMI_AUTO" | string;
+  status: "PAUSED" | "RUNNING" | "HALTED_BY_RISK" | string;
+  halt_reason: string | null;
+  total_runs: number;
+  total_signals: number;
+  total_orders: number;
+  total_veto_blocks: number;
+  last_run_at: string | null;
+  last_run_summary: string | null;
+  created_at: string;
+  updated_at: string;
+  recent_logs?: BotRunLogItem[];
+};
+
+export type TradingBotsListResponse = {
+  count: number;
+  running_count: number;
+  halted_count: number;
+  total_veto_blocks: number;
+  total_signals: number;
+  strategies: BotStrategyOption[];
+  bots: TradingBotItem[];
+};
+
+export type TradeJournalSummary = {
+  total_orders: number;
+  filled_orders: number;
+  closed_roundtrips: number;
+  open_lots_count: number;
+  winning_trades: number;
+  losing_trades: number;
+  win_rate_pct: number | null;
+  profit_factor: number | null;
+  expectancy_pnl: number | null;
+  total_realized_pnl: number;
+  total_fees: number;
+  avg_slippage_bps: number | null;
+  veto_blocked_count: number;
+  risk_rejected_count: number;
+};
+
+export type TradeJournalGroupRow = {
+  strategy_id?: string;
+  symbol?: string;
+  trades: number;
+  wins: number;
+  losses: number;
+  win_rate_pct: number | null;
+  total_pnl: number;
+  avg_pnl_pct: number | null;
+  profit_factor: number | null;
+  avg_slippage_bps: number | null;
+};
+
+export type TradeJournalAttributionRow = {
+  attribution: string;
+  label: string;
+  count: number;
+  total_pnl: number;
+};
+
+export type TradeJournalPnlPoint = {
+  timestamp: string | null;
+  symbol: string;
+  strategy_id: string;
+  trade_pnl: number;
+  cumulative_pnl: number;
+};
+
+export type TradeJournalRoundtrip = {
+  entry_order_id: number;
+  exit_order_id: number;
+  account_id: number;
+  account_name: string;
+  symbol: string;
+  currency: string;
+  strategy_id: string;
+  bot_id: number | null;
+  quantity: number;
+  entry_price: number;
+  exit_price: number;
+  stop_loss_price: number | null;
+  take_profit_price: number | null;
+  realized_pnl: number;
+  pnl_pct: number;
+  fees: number;
+  entry_slippage_bps: number | null;
+  exit_slippage_bps: number | null;
+  avg_slippage_bps: number | null;
+  hold_hours: number;
+  attribution: string;
+  attribution_label: string;
+  entry_at: string | null;
+  exit_at: string | null;
+  entry_snapshot: Record<string, unknown> | null;
+  veto: TradeVetoResult | null;
+};
+
+export type TradeJournalExecutionItem = {
+  order_id: number;
+  client_order_id: string;
+  account_id: number;
+  account_name: string;
+  symbol: string;
+  side: string;
+  strategy_id: string;
+  bot_id: number | null;
+  source: string;
+  status: string;
+  quantity: number;
+  reference_price: number;
+  filled_avg_price: number | null;
+  slippage_bps: number | null;
+  fee: number;
+  currency: string;
+  close_reason: string | null;
+  reject_reason: string | null;
+  veto: TradeVetoResult | null;
+  entry_snapshot: Record<string, unknown> | null;
+  created_at: string | null;
+};
+
+export type TradeJournalResponse = {
+  generated_at: string;
+  summary: TradeJournalSummary;
+  by_strategy: TradeJournalGroupRow[];
+  by_symbol: TradeJournalGroupRow[];
+  by_attribution: TradeJournalAttributionRow[];
+  pnl_curve: TradeJournalPnlPoint[];
+  roundtrips: TradeJournalRoundtrip[];
+  recent_executions: TradeJournalExecutionItem[];
+};
+
+export type TradeJournalReviewResponse = {
+  generated_at: string;
+  summary: TradeJournalSummary;
+  findings: string[];
+  recommendations: string[];
+  llm_status: string;
+  llm_error: string | null;
+  ai_coach: {
+    type: string;
+    provider: string;
+    model: string;
+    content: string;
+  } | null;
+};
+
+export type ResearchStressTestResponse = {
+  symbol: string;
+  canonical_symbol: string;
+  name: string;
+  market: string;
+  generated_at: string;
+  vulnerability_score: number;
+  verdict: "LOW_VULNERABILITY" | "MODERATE_VULNERABILITY" | "HIGH_VULNERABILITY" | string;
+  verdict_label: string;
+  bull_case: {
+    title: string;
+    point: string;
+    evidence_refs: string[];
+  }[];
+  devils_advocate: {
+    category: string;
+    severity: "CRITICAL" | "HIGH" | "MEDIUM" | string;
+    challenge: string;
+    evidence_refs: string[];
+  }[];
+  pre_mortem_scenarios: {
+    title: string;
+    failure_path: string;
+    early_warning_trigger: string;
+    falsification_threshold: string;
+    probability_tier: string;
+  }[];
+  veto_snapshot: TradeVetoResult;
+  llm_status: string;
+  llm_error: string | null;
+  ai_adversarial_debate: {
+    type: string;
+    provider: string;
+    model: string;
+    content: string;
+    evidence_refs: string[];
+  } | null;
+};
+
+export function evaluateTradeVeto(payload: {
+  symbol: string;
+  side?: "BUY" | "SELL";
+  strategy_id?: string;
+  entry_price?: number | null;
+  stop_loss_price?: number | null;
+  take_profit_price?: number | null;
+  fail_safe_mode?: string;
+  enable_llm?: boolean;
+}): Promise<TradeVetoResult> {
+  return request("/api/trading/veto/evaluate", {
+    method: "POST",
+    body: JSON.stringify(payload),
+    timeoutMs: 30_000,
+  });
+}
+
+export function fetchTradingBots(): Promise<TradingBotsListResponse> {
+  return request("/api/trading/bots");
+}
+
+export function createTradingBot(payload: {
+  name?: string;
+  account_id?: number;
+  strategy_id: string;
+  symbols: string[] | string;
+  interval?: string;
+  risk_per_trade_pct?: number;
+  stop_loss_pct?: number;
+  take_profit_pct?: number;
+  cooldown_bars?: number;
+  closed_bars_only?: boolean;
+  enable_ai_veto?: boolean;
+  veto_fail_safe_mode?: string;
+  status?: "PAUSED" | "RUNNING";
+}): Promise<{ status: string; bot: TradingBotItem }> {
+  return request("/api/trading/bots", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export function fetchTradingBotDetail(botId: number): Promise<TradingBotItem> {
+  return request(`/api/trading/bots/${botId}`);
+}
+
+export function updateTradingBot(
+  botId: number,
+  payload: {
+    name?: string;
+    status?: "PAUSED" | "RUNNING";
+    symbols?: string[] | string;
+    enable_ai_veto?: boolean;
+    veto_fail_safe_mode?: string;
+    risk_per_trade_pct?: number;
+  },
+): Promise<{ status: string; bot: TradingBotItem }> {
+  return request(`/api/trading/bots/${botId}`, {
+    method: "PATCH",
+    body: JSON.stringify(payload),
+  });
+}
+
+export function deleteTradingBot(botId: number): Promise<{ deleted: boolean; bot_id: number }> {
+  return request(`/api/trading/bots/${botId}`, { method: "DELETE" });
+}
+
+export function runTradingBot(
+  botId: number,
+  opts?: { dry_run?: boolean; force_refresh?: boolean },
+): Promise<{ bot: TradingBotItem; run_log: BotRunLogItem }> {
+  const qs = new URLSearchParams();
+  if (opts?.dry_run) qs.set("dry_run", "true");
+  if (opts?.force_refresh) qs.set("force_refresh", "true");
+  const suffix = qs.toString() ? `?${qs.toString()}` : "";
+  return request(`/api/trading/bots/${botId}/run${suffix}`, {
+    method: "POST",
+    timeoutMs: 60_000,
+  });
+}
+
+export function runAllTradingBots(
+  forceRefresh = false,
+): Promise<{ processed: number; results: { bot_id: number; ok: boolean; status?: string; orders_submitted?: number; veto_blocked?: number }[] }> {
+  const qs = forceRefresh ? "?force_refresh=true" : "";
+  return request(`/api/trading/bots/run-all${qs}`, {
+    method: "POST",
+    timeoutMs: 90_000,
+  });
+}
+
+export function fetchTradeJournal(params?: {
+  account_id?: number;
+  strategy_id?: string;
+  symbol?: string;
+  limit?: number;
+}): Promise<TradeJournalResponse> {
+  const qs = new URLSearchParams();
+  if (params?.account_id !== undefined) qs.set("account_id", String(params.account_id));
+  if (params?.strategy_id) qs.set("strategy_id", params.strategy_id);
+  if (params?.symbol) qs.set("symbol", params.symbol.trim().toUpperCase());
+  if (params?.limit) qs.set("limit", String(params.limit));
+  const suffix = qs.toString() ? `?${qs.toString()}` : "";
+  return request(`/api/trading/journal${suffix}`);
+}
+
+export function generateTradeJournalReview(payload?: {
+  account_id?: number;
+  strategy_id?: string;
+}): Promise<TradeJournalReviewResponse> {
+  return request("/api/trading/journal/review", {
+    method: "POST",
+    body: JSON.stringify(payload || {}),
+    timeoutMs: 45_000,
+  });
+}
+
+export function runResearchStressTest(
+  symbol: string,
+  refresh = false,
+): Promise<ResearchStressTestResponse> {
+  const sym = encodeURIComponent(symbol.trim().toUpperCase());
+  const qs = refresh ? "?refresh=true" : "";
+  return request(`/api/research/${sym}/stress-test${qs}`, {
+    method: "POST",
+    timeoutMs: 60_000,
+  });
+}
+
 
 

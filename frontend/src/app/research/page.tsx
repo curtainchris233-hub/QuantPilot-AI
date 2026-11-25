@@ -11,6 +11,7 @@ import {
   FileSpreadsheet,
   RefreshCw,
   Search,
+  ShieldAlert,
   ShieldCheck,
   Sparkles,
 } from "lucide-react";
@@ -19,9 +20,11 @@ import {
   fetchFundamentals,
   fetchResearch,
   fetchWatchlist,
+  runResearchStressTest,
   type FundamentalSnapshot,
   type ResearchBrief,
   type ResearchDimension,
+  type ResearchStressTestResponse,
   type WatchlistItem,
 } from "@/lib/api";
 import { rememberSymbol } from "@/components/Navbar";
@@ -79,6 +82,9 @@ function ResearchWorkbenchInner() {
 
   const [dimFilter, setDimFilter] = useState<DimFilter>("all");
   const [activeEvidence, setActiveEvidence] = useState<string | null>(null);
+  const [stressTest, setStressTest] = useState<ResearchStressTestResponse | null>(null);
+  const [stressLoading, setStressLoading] = useState(false);
+  const [stressError, setStressError] = useState<string | null>(null);
 
   useEffect(() => {
     setInputSym(paramSym);
@@ -98,6 +104,8 @@ function ResearchWorkbenchInner() {
       else setLoading(true);
       setError(null);
       setActiveEvidence(null);
+      setStressTest(null);
+      setStressError(null);
       try {
         const [resBrief, resFund] = await Promise.all([
           fetchResearch(sym, force),
@@ -117,6 +125,20 @@ function ResearchWorkbenchInner() {
     },
     [],
   );
+
+  const handleStressTest = useCallback(async () => {
+    if (!paramSym) return;
+    setStressLoading(true);
+    setStressError(null);
+    try {
+      const res = await runResearchStressTest(paramSym, false);
+      setStressTest(res);
+    } catch (e) {
+      setStressError((e as ApiError).message || "魔鬼代言人压力测试失败");
+    } finally {
+      setStressLoading(false);
+    }
+  }, [paramSym]);
 
   useEffect(() => {
     loadAll(paramSym, false);
@@ -183,6 +205,16 @@ function ResearchWorkbenchInner() {
         subtitle="严格分离【实盘事实】【量化推断】【证伪条件】与【AI 解读】，每条核心论断均可回溯至 [E1]..[En] 实盘证据。"
         action={
           <div className="flex flex-wrap items-center gap-1.5">
+            <Button
+              size="sm"
+              variant="secondary"
+              onClick={handleStressTest}
+              loading={stressLoading}
+              disabled={!brief}
+            >
+              <ShieldAlert className="h-3.5 w-3.5 text-caution" aria-hidden />
+              魔鬼代言人压测
+            </Button>
             <Button
               size="sm"
               variant="secondary"
@@ -309,6 +341,118 @@ function ResearchWorkbenchInner() {
                 </div>
               ) : null}
             </Card>
+
+            {/* 0. Devil's Advocate & 6-Month Pre-Mortem Stress-Test Panel (TradingAgents-inspired) */}
+            {stressError ? <Notice tone="danger">{stressError}</Notice> : null}
+            {stressTest ? (
+              <Card className="border-caution/45 bg-cautionSoft/20">
+                <CardHeader
+                  title={
+                    <span className="flex items-center gap-1.5 text-body text-ink">
+                      <ShieldAlert className="h-4 w-4 text-caution" aria-hidden />
+                      魔鬼代言人（Devil&apos;s Advocate）与 6 个月事前验尸压力测试
+                    </span>
+                  }
+                  aside={
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <Pill
+                        tone={
+                          stressTest.verdict === "HIGH_VULNERABILITY"
+                            ? "negative"
+                            : stressTest.verdict === "MODERATE_VULNERABILITY"
+                              ? "caution"
+                              : "positive"
+                        }
+                      >
+                        {stressTest.verdict_label}
+                      </Pill>
+                      <span className="num text-micro font-semibold text-ink">
+                        脆弱度 {stressTest.vulnerability_score}/100
+                      </span>
+                    </div>
+                  }
+                />
+                <div className="space-y-3 border-t border-caution/25 p-3">
+                  {/* Bull vs Devil's Advocate */}
+                  <div className="grid gap-3 md:grid-cols-2">
+                    <div className="rounded-control border border-line bg-white p-2.5">
+                      <div className="mb-1.5 text-micro font-semibold text-positive">正方多头核心依据</div>
+                      <ul className="space-y-1.5 text-micro text-inkSoft">
+                        {stressTest.bull_case.map((b, i) => (
+                          <li key={i}>
+                            <span className="font-semibold text-ink">{b.title}：</span>
+                            {b.point}
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+
+                    <div className="rounded-control border border-negative/30 bg-white p-2.5">
+                      <div className="mb-1.5 text-micro font-semibold text-negative">反方魔鬼代言人质询</div>
+                      <ul className="space-y-1.5 text-micro text-inkSoft">
+                        {stressTest.devils_advocate.map((d, i) => (
+                          <li key={i}>
+                            <Badge
+                              tone={
+                                d.severity === "CRITICAL" || d.severity === "HIGH"
+                                  ? "negative"
+                                  : "caution"
+                              }
+                              className="mr-1.5"
+                            >
+                              {d.category}
+                            </Badge>
+                            {d.challenge}
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  </div>
+
+                  {/* 6-Month Pre-Mortem Scenarios */}
+                  <div>
+                    <div className="mb-1.5 text-micro font-semibold text-ink">
+                      事前验尸（Pre-Mortem）：假设 6 个月后亏损 30%，最可能死于哪些路径？
+                    </div>
+                    <div className="grid gap-2 md:grid-cols-3">
+                      {stressTest.pre_mortem_scenarios.map((pm, idx) => (
+                        <div key={idx} className="rounded-control border border-line bg-white p-2.5 text-nano">
+                          <div className="flex items-center justify-between gap-1">
+                            <span className="text-micro font-semibold text-ink">{pm.title}</span>
+                            <Badge tone="neutral">{pm.probability_tier}</Badge>
+                          </div>
+                          <p className="mt-1 leading-relaxed text-inkSoft">{pm.failure_path}</p>
+                          <div className="mt-1.5 border-t border-line pt-1 text-caution">
+                            <strong>早期预警：</strong>
+                            {pm.early_warning_trigger}
+                          </div>
+                          <div className="mt-0.5 text-negative">
+                            <strong>证伪红线：</strong>
+                            {pm.falsification_threshold}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+
+                  {/* Optional Separated LLM Adversarial Debate */}
+                  {stressTest.ai_adversarial_debate ? (
+                    <div className="rounded-control border border-accent/35 bg-white p-2.5">
+                      <div className="mb-1 flex items-center justify-between">
+                        <span className="inline-flex items-center gap-1 text-micro font-semibold text-accent">
+                          <Sparkles className="h-3.5 w-3.5" aria-hidden />
+                          AI 投委会对抗辩论总结（{stressTest.ai_adversarial_debate.provider} / {stressTest.ai_adversarial_debate.model}）
+                        </span>
+                        <Badge tone="accent">可选 AI 对抗合成</Badge>
+                      </div>
+                      <p className="whitespace-pre-line text-micro leading-relaxed text-inkSoft">
+                        {stressTest.ai_adversarial_debate.content}
+                      </p>
+                    </div>
+                  ) : null}
+                </div>
+              </Card>
+            ) : null}
 
             {/* 1. AI Interpretation Block (strictly separated, shown ONLY when present) */}
             {brief.ai_interpretation ? (

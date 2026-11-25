@@ -478,8 +478,8 @@ export default function ShadowTradingPanel() {
                     <>
                       <option value="chanlun_structure">缠论结构买卖点 (Chanlun Structure)</option>
                       <option value="rsi_ema_confluence">RSI + EMA 共振计分卡 (Confluence)</option>
-                      <option value="ma_crossover">双均线交叉 (MA Crossover)</option>
-                      <option value="rsi_mean_reversion">RSI 均值回归 (RSI Mean Reversion)</option>
+                      <option value="ma_trend_cross">MA Trend Cross (均线趋势策略)</option>
+                      <option value="rsi_reversion">RSI Mean Reversion (超买超卖均值回归)</option>
                     </>
                   )}
                 </select>

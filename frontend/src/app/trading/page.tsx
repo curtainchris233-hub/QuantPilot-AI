@@ -5,6 +5,8 @@ import Link from "next/link";
 import clsx from "clsx";
 import {
   AlertOctagon,
+  BookOpenCheck,
+  Bot,
   CheckCircle2,
   ChevronDown,
   ChevronUp,
@@ -68,8 +70,10 @@ import {
   formatDateTime,
 } from "@/components/ui";
 import ShadowTradingPanel from "@/components/ShadowTradingPanel";
+import TradingBotsPanel from "@/components/TradingBotsPanel";
+import TradeJournalPanel from "@/components/TradeJournalPanel";
 
-type TradingTab = "accounts" | "risk" | "orders" | "shadow";
+type TradingTab = "accounts" | "risk" | "orders" | "shadow" | "bots" | "journal";
 
 const INPUT =
   "w-full rounded-control border border-lineStrong bg-white px-2.5 py-1.5 text-label text-ink outline-none focus:border-accent focus-visible:ring-2 focus-visible:ring-focus/30";
@@ -234,7 +238,14 @@ export default function TradingHubPage() {
   useEffect(() => {
     if (typeof window === "undefined") return;
     const t = new URLSearchParams(window.location.search).get("tab");
-    if (t === "accounts" || t === "risk" || t === "orders" || t === "shadow") {
+    if (
+      t === "accounts" ||
+      t === "risk" ||
+      t === "orders" ||
+      t === "shadow" ||
+      t === "bots" ||
+      t === "journal"
+    ) {
       setTab(t);
     }
   }, []);
@@ -433,7 +444,7 @@ export default function TradingHubPage() {
       setPolicyMsg({
         tone: activate ? "danger" : "success",
         text: activate
-          ? `全局急停已锁定！自动撤销/中止 ${res.cancelled_orders} 笔挂单，所有新开仓已被阻止（仍允许卖出平仓降险）。`
+          ? `全局急停已锁定！自动撤销/中止 ${res.cancelled_orders} 笔挂单${res.halted_bots ? `，并安全暂停 ${res.halted_bots} 个运行中的自动机器人` : ""}，所有新开仓已被阻止（仍允许卖出平仓降险）。`
           : "全局 Kill-Switch 已人工解除，系统恢复按当前安全模式运行。",
       });
       await loadAll(true);
@@ -603,6 +614,8 @@ export default function TradingHubPage() {
               { id: "risk", label: "硬风控闸门与急停", icon: SlidersHorizontal },
               { id: "orders", label: `委托队列与审计${pendingCount > 0 ? ` (${pendingCount})` : ""}`, icon: ShieldCheck },
               { id: "shadow", label: "影子盘与淘汰榜", icon: FlaskConical },
+              { id: "bots", label: "自动机器人 & Veto", icon: Bot },
+              { id: "journal", label: "交易复盘日志", icon: BookOpenCheck },
             ] as const
           ).map((t) => {
             const Icon = t.icon;
@@ -633,15 +646,15 @@ export default function TradingHubPage() {
           >
             策略实验室 & 样本外检验 →
           </Link>
-          <Badge tone="neutral">Phase C 预告：自动机器人 & AI 魔鬼代言人 Veto</Badge>
+          <Badge tone="positive">AI 自动化交易闭环就绪</Badge>
         </div>
       </div>
 
-      {tab !== "shadow" && loading && !overview ? (
+      {(tab === "accounts" || tab === "risk" || tab === "orders") && loading && !overview ? (
         <Card>
           <LoadingBlock label="正在加载多账户快照与风控策略…" rows={6} />
         </Card>
-      ) : tab !== "shadow" && error ? (
+      ) : (tab === "accounts" || tab === "risk" || tab === "orders") && error ? (
         <Card>
           <ErrorBlock title="加载交易中心失败" message={error} onRetry={() => loadAll(false)} />
         </Card>
@@ -1623,6 +1636,14 @@ export default function TradingHubPage() {
 
       {/* ================================================= TAB 4: SHADOW TRADING & MORTALITY */}
       {tab === "shadow" ? <ShadowTradingPanel /> : null}
+
+      {/* ================================================= TAB 5: AUTONOMOUS BOTS & AI VETO */}
+      {tab === "bots" ? (
+        <TradingBotsPanel accounts={accounts} onOrdersChanged={() => loadAll(true)} />
+      ) : null}
+
+      {/* ================================================= TAB 6: TRADE JOURNAL & REVIEW */}
+      {tab === "journal" ? <TradeJournalPanel accounts={accounts} /> : null}
     </div>
   );
 }

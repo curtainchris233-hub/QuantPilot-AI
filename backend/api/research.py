@@ -33,3 +33,28 @@ def get_research_brief(symbol: str, refresh: bool = False):
             status_code=500,
             detail={"code": "RESEARCH_FAILED", "message": f"投研简报生成失败：{type(exc).__name__}"},
         )
+
+
+@router.post("/{symbol}/stress-test")
+def post_research_stress_test(symbol: str, refresh: bool = False):
+    """Run TradingAgents-inspired Devil's Advocate & 6-Month Pre-Mortem thesis stress test."""
+    from trading.ai_veto import run_thesis_stress_test
+
+    try:
+        return run_thesis_stress_test(symbol, force_refresh=refresh)
+    except InvalidSymbolError as exc:
+        raise HTTPException(
+            status_code=400,
+            detail={"code": "INVALID_SYMBOL", "message": str(exc)},
+        )
+    except ResearchDataUnavailableError as exc:
+        raise HTTPException(
+            status_code=422,
+            detail={"code": "NO_PRICE_DATA", "message": str(exc)},
+        )
+    except Exception as exc:
+        raise HTTPException(
+            status_code=500,
+            detail={"code": "STRESS_TEST_FAILED", "message": f"论点压力测试失败：{type(exc).__name__}"},
+        )
+
