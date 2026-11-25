@@ -1,178 +1,277 @@
-# QuantPilot AI (v2.1)
+# QuantPilot AI (v3.0)
 
 <div align="center">
 
-**AI 智能投研平台与量化投资决策闭环系统**  
-*Professional AI Research, Multi-Factor Scoring, Backtesting Lab & Algorithmic Trading Execution System*
+**跨市场 AI 智能投研、缠论趋势工作台与生产级量化交易闭环系统**  
+*End-to-End Multi-Market AI Research, Chanlun Technical Workbench, Zero-Lookahead Backtesting Lab & Production-Hardened Algorithmic Trading Terminal*
 
+[![CI](https://github.com/curtainchris233-hub/QuantPilot-AI/actions/workflows/ci.yml/badge.svg)](https://github.com/curtainchris233-hub/QuantPilot-AI/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
-[![Python: 3.11+](https://img.shields.io/badge/Python-3.11%2B-blue.svg)](https://python.org)
+[![Python: 3.12+](https://img.shields.io/badge/Python-3.12%2B-3776AB.svg)](https://python.org)
 [![FastAPI](https://img.shields.io/badge/Backend-FastAPI-009688.svg)](https://fastapi.tiangolo.com)
-[![Next.js: 15](https://img.shields.io/badge/Frontend-Next.js%2015-black.svg)](https://nextjs.org)
-[![Tailwind CSS](https://img.shields.io/badge/UI-Tailwind%20CSS-38bdf8.svg)](https://tailwindcss.com)
-[![Docker Support](https://img.shields.io/badge/Deploy-Docker%20Compose-2496ED.svg)](docker-compose.yml)
+[![Next.js: 15](https://img.shields.io/badge/Frontend-Next.js%2015-000000.svg)](https://nextjs.org)
+[![Tests: 351 Passed](https://img.shields.io/badge/Pytest-351%20Passed-16a34a.svg)](#自动化测试与质量保障)
+[![Markets](https://img.shields.io/badge/Markets-US%20%7C%20HK%20%7C%20A--Share%20%7C%20Crypto-0e7490.svg)](#全站核心页面与能力矩阵)
 
 </div>
 
 ---
 
-## 🌟 核心理念与定位 (Philosophy & Positioning)
+> **核心定位**：AI 负责理解市场、构建可回溯证据链并执行反方质疑（Devil's Advocate）；确定性量化与缠论几何引擎负责信号生成、样本外验证与风险平价配仓；生产级硬风控、保护锁与多券商执行层负责不可逾越的资金安全底线；FIFO 复盘记分卡负责实盘归因与动态配权。
 
-> **"AI 负责理解市场、研究公司和解释投资逻辑；量化模型负责数据计算、因子分析和策略预测；风险管理模块负责控制仓位和投资风险；交易系统负责连接券商并辅助执行；编排层将以上四者串联为闭环。"**
+<p align="center">
+  <img src="docs/screenshots/01-dashboard.png" alt="QuantPilot AI 个人跨市场投资工作台" width="100%" />
+</p>
+<p align="center"><em>个人跨市场投资工作台（<code>/</code>）：美股 / 港股 / A 股 / 宏观跨资产实时脉搏、关联快讯与持仓影响分析、多币种自选池</em></p>
 
-QuantPilot AI 是一个面向开发者社区的开源 AI 投研与量化投资平台。它整合三大成熟开源引擎——**Vibe-Research**（投研工作台）、**Vibe-Trading**（交易代理）与 **UZI-Skill**（多视角分析引擎），补齐核心编排总线、三维评分融合、严格回测闸口与自动复盘，打造真正可运行、具备数据分析和策略验证能力的个人金融终端。
+---
 
-### 完整端到端投资决策闭环
-```
-市场数据获取 (真实美股/港股/A股) 
-       ↓
-数据清洗、时区转换与质量状态校验 (Realtime / Delayed / EOD)
-       ↓
-三维多因子量化评分 (投资价值 0-100 · 技术时机 0-100 · 风险控制 0-100)
-       ↓
-决策矩阵分流 (L1 风险防守退出 · L2 待复核候选 · L3 动量观察)
-       ↓
-纪律性交易计划生成 (Entry · Stop-Loss · Target 1 & 2 · 盈亏比 ≥ 2:1 · 1.5% 风险预算)
-       ↓
-前置闸口校验与策略历史回测 (MA Trend Cross · RSI Reversion · 3D Multi-Factor)
-       ↓
-人工审核与模拟交易执行 (Paper Trading Account · 订单与持仓追踪)
-       ↓
-08:00 AM 每日投研晨报与自动复盘
+## ✨ 端到端量化决策与执行闭环
+
+```mermaid
+flowchart LR
+    A["跨市场行情网关\n美股 · 港股 · A股 · 加密现货\n多源降级 + WAL 缓存 + 质量标记"] --> B["多维研究与信号引擎\n三维实测评分 measured_v2\n缠论分型/笔/线段/中枢/1B-3S\nAI 证据链 & 6个月事前验尸"]
+    B --> C["策略验证实验室\n零未来函数逐根回测\n95% VaR/CVaR · Walk-Forward\nLedoit-Wolf 风险平价配仓"]
+    C --> D["零资金影子盘\n闭合K线前向推演\nMortality Engineering\n回撤红线永久淘汰墓碑"]
+    D --> E["生产级自动交易中心\n5大券商Hub · Decimal量化/T+1\n三档安全模式 · 硬风控/分级回撤\n保护锁 · AI黑天鹅Veto · 权威对账"]
+    E --> F["FIFO 复盘记分卡\n实测成交滑点 bps\n止盈/止损归因曲线\n策略 t-stat 动态资金乘数"]
+    F -.-> B
 ```
 
 ---
 
-## 🏛️ 系统架构 (Architecture)
+## 🖼️ 核心功能页面实拍展示
 
-采用**四层整合架构**，既支持零配置自包含运行，也支持自动挂载同级上游引擎。
+> 以下截图均来自本地运行中的 QuantPilot AI 真实界面（接入真实行情网关与 `LocalPaper` 模拟演示账户），无任何静态效果图伪造。
 
+### 1. K 线趋势工作台：缠论自动画线、多周期共振与零未来函数回放（`/trend`）
+
+基于 TradingView Lightweight Charts 与 HiDPI Canvas 叠加层，自动绘制**顶底分型、确认笔/当下生长笔、特征序列线段、`[ZD, ZG]` 中枢框与 `1B~3S` 买卖点**；右侧实时输出**周线 / 日线 / 60 分钟多空阶段共振**与双模结构交易计划（入场区间、止损防守位、T1/T2 目标位），并支持一键推入风控审批队列与零未来函数历史回放。
+
+<p align="center">
+  <img src="docs/screenshots/02-trend-chanlun.png" alt="缠论 K 线趋势工作台" width="100%" />
+</p>
+
+### 2. 策略验证实验室：零未来函数回测、95% VaR/CVaR、Walk-Forward 与风险平价（`/strategy`）
+
+内置 6 套确定性策略（含零未来函数 `Chanlun Structure` 缠论 1B/2B/3B 策略与 `RSI + EMA Confluence` 共振计分卡），原生支持**冷静期防接飞刀、追踪止损、T1 分批止盈保本、95% VaR/CVaR 与回撤修复期统计**，并拆分为「单标深度回测」「Walk-Forward 样本外检验」「多标的扫描 & Ledoit-Wolf 风险平价配仓」三个工作区。
+
+<p align="center">
+  <img src="docs/screenshots/05-strategy-lab.png" alt="策略实验室与样本外验证" width="100%" />
+</p>
+
+### 3. 自动交易中心：硬风控闸门、分级回撤减速与一键 Kill-Switch（`/trading?tab=risk`）
+
+代码级强制实施三档渐进资金安全模式（`只读/模拟` → `半自动人工确认` → `受控全自动实盘`），内置**单笔风险硬天花板、总仓位敞口、20 日均量流动性 ADV 限制、分级回撤（先 `-5%` 半仓减速、再 `-10%` 全线熔断）、待审单 TTL 自动过期、可组合保护锁**与红色一键急停 `Kill-Switch`。
+
+<p align="center">
+  <img src="docs/screenshots/06-trading-risk-protections.png" alt="自动交易中心硬风控闸门与 Kill-Switch" width="100%" />
+</p>
+
+### 4. FIFO 交易复盘日志与实时 Scorecard 动态配权（`/trading?tab=journal`）
+
+对全量实盘/模拟成交执行严格 FIFO 闭环配对，量化**实测成交滑点（有符号 bps）**与**平仓归因分布（T1/T2 止盈 vs 结构止损 vs 反向信号）**，按策略维度计算**实盘收益 `t-stat` 与贝叶斯先验收缩资金乘数（`0.25x ~ 1.25x`）**，并可一键生成周期复盘报告。
+
+<p align="center">
+  <img src="docs/screenshots/08-trading-journal.png" alt="FIFO 交易复盘日志与实时 Scorecard 动态配权" width="100%" />
+</p>
+
+<details open>
+<summary><strong>展开更多核心功能页面（AI 证据链研报 · 个股三维评分 · 零资金影子盘墓碑 · 自主机器人 &amp; AI Veto）</strong></summary>
+
+<br />
+
+#### 5. AI 证据链深度研报与 6 个月事前验尸压力测试（`/research`）
+严格区分【实盘事实】【量化推断】【证伪条件】与【AI 深度解读】，每条论断附带可点击核对的 `[E1]..[En]` 实盘财报与行情证据，并内置「魔鬼代言人（Devil's Advocate）与 6 个月事前验尸」压力测试；未配置 LLM API Key 时自动运行免费的确定性 10 维证据简报。
+
+<p align="center">
+  <img src="docs/screenshots/04-research-premortem.png" alt="AI 证据链深度研报与魔鬼代言人压测" width="100%" />
+</p>
+
+#### 6. 个股深挖与 `measured_v2` 三维实测评分（`/stock/[symbol]`）
+交互式 OHLC K 线 + 成交量 + MA5/20/60 均线，配合 `measured_v2` 真实财报三维评分（投资价值 / 交易时机 / 风险控制）与完整因子溯源（`measured_inputs` / `heuristic_components` / `unavailable_inputs`）。
+
+<p align="center">
+  <img src="docs/screenshots/03-stock-detail.png" alt="个股深挖与三维实测评分" width="100%" />
+</p>
+
+#### 7. 零资金影子盘与 Mortality Engineering 淘汰墓碑（`/trading?tab=shadow`）
+任何策略在动用真实资金前，必须先经闭合 K 线零资金前向推演；一旦最大回撤击穿设定的死亡红线，系统自动虚拟平仓、永久封存（不可原地复活）并写入结构化「策略墓碑（Mortality Obituary）」留存教训。
+
+<p align="center">
+  <img src="docs/screenshots/09-trading-shadow.png" alt="零资金影子盘与 Mortality Engineering 淘汰墓碑" width="100%" />
+</p>
+
+#### 8. 自主交易机器人 Runner 与 AI 黑天鹅 Veto 试测器（`/trading?tab=bots`）
+支持多标的自主扫描运行、Dry-Run 试跑演练、止损后冷静期防报复性交易，以及基于 48h 财报黑窗 + 退市/黑客/监管立案双语黑天鹅快讯 + 魔鬼代言人质疑的 `ALLOW / HALF / BLOCK` 实时拦截审计。
+
+<p align="center">
+  <img src="docs/screenshots/07-trading-bots.png" alt="自主交易机器人与 AI 黑天鹅 Veto" width="100%" />
+</p>
+
+</details>
+
+---
+
+## 🧭 全站核心页面与能力矩阵
+
+| 页面 | 路由 | 核心能力 |
+|---|---|---|
+| **个人投资工作台** | `/` | 美/港/A 股与跨资产（SPY/QQQ/VIX/恒指/沪深300/US10Y/GLD）实时脉搏、实时快讯与持仓影响分析抽屉、多币种自选池 Sparkline、模拟组合监控 |
+| **K 线趋势工作台** | `/trend` | 缠论分型/笔/线段/中枢与 `1B~3S` 自动画线、双窗格同步 MACD、周/日/60m 多周期共振、结构化交易计划一键送入审批队列、零未来函数历史回放、自选结构新变化监测 |
+| **自动交易中心** | `/trading` | **6 大 Tab 闭环**：① 多券商账户 Hub（LocalPaper/OKX/Binance/Longbridge/IBKR） ② 硬风控闸门、分级回撤、保护锁与 Kill-Switch ③ 委托审批、交易所权威对账与 TTL 清理 ④ 零资金影子盘与淘汰墓碑 ⑤ 自主机器人 Runner & AI Veto ⑥ FIFO 复盘日志与 Scorecard `t-stat` 配权 |
+| **AI 证据链研报** | `/research` | 10 维度结构化证据简报（事实/推断/证伪分离 + `[E1]..[En]` 溯源）、魔鬼代言人 & 6 个月事前验尸压力测试、可选 OpenAI/DeepSeek/Anthropic 兼容 LLM 深度解读 |
+| **个股深挖** | `/stock/[symbol]` | 交互式 OHLC + 成交量 + MA5/20/60 K 线、`measured_v2` 三维评分因子拆解、真实财报溯源、规范化交易计划弹窗 |
+| **多因子选股雷达** | `/screener` | 横截面多因子筛选（投资/时机/风险阈值、P/E、动态口径披露）、排序与一键跳转深挖 |
+| **策略验证实验室** | `/strategy` | **3 大 Tab**：单标深度回测（6 策略 + 95% VaR/CVaR + 冷静期/追踪止损/T1分批）、Walk-Forward 样本外滚动检验、多标的扫描 + Ledoit-Wolf 风险平价/最小方差配仓、一键部署影子盘 |
+| **提醒与晨报中心** | `/signals` | L1 风险防守退出告警、L2 待复核机会、L3 动量观察、每日 08:00 AM 结构化投研晨报 |
+| **数据与系统设置** | `/settings` | 多源数据延迟与健康探针、LLM 与 Webhook 异动推送配置（脱敏存储）、三维评分权重调节、SQLite/PostgreSQL/Redis 运行态诊断 |
+
+---
+
+## 🛡️ 生产级风控与工程加固体系
+
+借鉴并吸收了 [Freqtrade](https://github.com/freqtrade/freqtrade)、[TradingAgents](https://github.com/TauricResearch/TradingAgents)、[ai-hedge-fund](https://github.com/virattt/ai-hedge-fund)、[NautilusTrader](https://github.com/nautechsystems/nautilus_trader)、[vn.py](https://github.com/vnpy/vnpy) 与 [Hummingbot](https://github.com/hummingbot/hummingbot) 等成熟开源项目的工程实践，构建了以下不可绕过的底层防线：
+
+1. **多券商统一抽象与静态加密金库**：统一 `BrokerAdapter` 接口接入 LocalPaper、OKX、Binance、Longbridge（长桥）与 IBKR；所有 API Secret 使用 `cryptography.fernet.Fernet`（AES-128-CBC + HMAC-SHA256）加密存储，密钥通过环境变量 `QUANTPILOT_MASTER_KEY` 或 `0600` 权限本地密钥文件管理，接口永不回显明文。
+2. **`Decimal` 跨市场精准量化器与交易规则守护**（`backend/trading/quantizer.py`）：
+   - **A 股**：强制 100 股整数手买入向下取整、0.01 元价差，并在 `RiskGuard` 中拦截 **T+1 当日买入当日卖出** 违规委托。
+   - **港股**：严格按 HKEX Part A 阶梯价差表对齐挂单价格与标准每手股数。
+   - **美股 / 加密现货**：自动按价位量化 tick（`$1+` 0.01 / `< $1` 0.0001），加密现货校验最小名义金额 `MIN_NOTIONAL >= $10`。
+3. **分级回撤减速与组合级硬风控**（`backend/trading/risk_guard.py`）：
+   - 单笔风险上限（硬天花板 5%）、单标仓位上限、账户总仓位敞口上限（默认 95%）、20 日均量流动性 ADV 占比上限（默认 2%）、单日亏损熔断（-4%）。
+   - **分级回撤控制**：组合回撤达到 `-5%` 时自动将所有新开仓规模减半（`0.5x`，不把削减资金再分配给其他标的）；触及 `-10%` 总回撤线直接触发熔断急停。
+4. **可组合交易保护锁（Protections）**（`backend/trading/protections.py`）：
+   - `StoplossGuard`：24 小时内累计触发 ≥ 3 次止损平仓，自动全局锁定新开仓 6 小时。
+   - `LowProfitSymbolGuard`：单个标的近 7 天已平仓 ≥ 3 笔且累计收益率低于 `-3%`，自动将该标的隔离冷静 24 小时。
+5. **交易所权威对账与待审单 TTL 过期**（`backend/trading/execution_service.py`）：
+   - 定时调度器与手动按钮双重执行未结委托对账，兼顾合约 `positions` 与加密现货 `balances` 推导实际成交状态；
+   - `SEMI_AUTO` 待人工确认委托超时（默认 60 分钟）自动转为 `EXPIRED`，杜绝过期陈旧信号被误点追单；
+   - 只读网络查询统一走指数退避重试 `retry_readonly()`，**下单/撤单写操作绝不盲目重试**防止重复成交。
+6. **数据诚实性与零未来函数铁律**：
+   - 所有行情与财报均标注数据源、时区与质量状态（`REALTIME / DELAYED / EOD / STALE / UNAVAILABLE`），**绝不用 `0` 或假平线冒充缺失数据**；
+   - `/trend` 历史回放与 `/strategy` 策略回测严格按当前闭合 K 线切片计算，彻底杜绝未来函数偷看。
+
+---
+
+## 🏛️ 技术架构与目录结构
+
+| 层级 | 技术栈 |
+|---|---|
+| **前端金融终端** | Next.js 15 (App Router) · React 19 · TypeScript · Tailwind CSS · TradingView `lightweight-charts` · Recharts · Lucide Icons |
+| **后端决策编排** | Python 3.12 · FastAPI · SQLAlchemy 2 · APScheduler · NumPy / Pandas / SciPy · `cryptography` (Fernet) |
+| **存储与缓存（双模）** | 默认零配置：**SQLite (WAL 模式) + 内存 LRU**；生产扩展：**PostgreSQL 16 + TimescaleDB + Redis 7** |
+| **质量保障** | Pytest（351 项离线自动化测试）· `tsc --noEmit` · Next.js 生产构建 · GitHub Actions CI |
+
+```text
+QuantPilot-AI/
+├── backend/
+│   ├── api/                 # FastAPI 路由（market/scoring/research/trend/backtest/signals/trading/settings）
+│   ├── backtest/            # 零未来函数回测引擎、6 大内置策略、VaR/CVaR、Walk-Forward 与风险平价
+│   ├── data_gateway/        # 美/港/A股/加密跨市场多源网关、增量入库与定时调度器
+│   ├── intelligence/        # 多市场快讯聚合、事件影响分析、LLM 客户端与证据链服务
+│   ├── research/            # 10 维确定性证据简报与 6 个月事前验尸（Pre-Mortem）引擎
+│   ├── scoring/             # measured_v2 三维实测评分（投资价值 / 交易时机 / 风险控制）
+│   ├── trend/               # 缠论几何引擎（分型/笔/线段/中枢/背驰/1B-3S）、多周期共振与结构监测
+│   ├── trading/             # 多券商 Broker Hub、Fernet 金库、Decimal 量化器、硬风控、保护锁、影子盘、机器人、AI Veto、FIFO 复盘
+│   └── tests/               # 351 项自动化单元测试与端到端回归测试
+├── frontend/
+│   └── src/
+│       ├── app/             # 9 大核心交互页面（/, /trend, /trading, /research, /stock/[symbol], /screener, /strategy, /signals, /settings）
+│       ├── components/      # ChanlunChart, CandlestickChart, ShadowTradingPanel, TradingBotsPanel, TradeJournalPanel 等
+│       └── lib/             # 类型安全的统一 API 客户端与多币种格式化工具
+├── docs/
+│   ├── UI_UX_DESIGN_SPEC.md # 产品视觉与信息架构规范及附录 A 实现对照表
+│   └── screenshots/         # 真实运行界面截图
+└── docker-compose.yml       # TimescaleDB + Redis + FastAPI + Next.js 一键编排
 ```
-┌────────────────────────────────────────────────────────────────────────┐
-│                   Layer 1: 统一金融终端前端 (Next.js 15)                  │
-│   Dashboard · Stock Detail · Screener · Strategy Lab · Signals · Settings│
-└───────────────────────────────────┬────────────────────────────────────┘
-                                    │ REST / JSON
-┌───────────────────────────────────▼────────────────────────────────────┐
-│                  Layer 2: 决策闭环编排层 (FastAPI Backend)              │
-│  - 跨市场多源数据网关 (US/HK/CN 归一 + 多源降级 + 真实财报 + 双模缓存)  │
-│  - 三维多因子实测评分引擎 (measured_v2: Investment / Timing / Risk)    │
-│  - 证据链投研服务 (/api/research/{symbol}: [E1]..[En] + 事实/推断分离) │
-│  - 决策矩阵与计划生成器 (DecisionMatrixEngine, TradePlanGenerator)     │
-│  - 08:00 AM 每日投研晨报生成器 (DailyBriefGenerator)                    │
-│  - 策略回测前置闸口与事件引擎 (BacktestGate, BacktestEngine)            │
-└───────────────────────────────────┬────────────────────────────────────┘
-                                    │
-        ┌───────────────────────────┼───────────────────────────┐
-        ▼                           ▼                           ▼
-┌───────────────┐           ┌───────────────┐           ┌───────────────┐
-│ Vibe-Research │           │ Vibe-Trading  │           │   UZI-Skill   │
-│ 估值消化/规则 │           │ 多源路由/券商 │           │ 多流派共识修正│
-└───────────────┘           └───────────────┘           └───────────────┘
-                                    │
-┌───────────────────────────────────▼────────────────────────────────────┐
-│                     Layer 4: 双模数据与基础设施层                       │
-│     默认: SQLite (零配置直跑)  |  企业级: TimescaleDB + PostgreSQL 16  │
-│     缓存: 线程安全内存 LRU     |  高并发: Redis 7-Alpine (自动降级恢复) │
-└────────────────────────────────────────────────────────────────────────┘
-```
 
 ---
 
-## 🖥️ 6 个核心交互页面 (Core Pages)
+## 🚀 快速启动指南
 
-| 页面 | 路由 | 核心功能 |
-|------|------|---------|
-| **总览看板** | `/` | 全球市场指数走势（SPY/QQQ/DIA/VIX）、三级信号分流看板、模拟投资组合 NAV 监控、数据质量分布（实时/延迟/收盘/缓存/不可用） |
-| **个股深挖** | `/stock/[symbol]` | 收盘价走势图（含 MA20，手写 SVG，暂无量价 K 线）、三维评分环形图、`measured_v2` 真实财报溯源（measured / partial / unavailable）、规范化交易计划 |
-| **选股雷达** | `/screener` | 横截面多因子筛选器（投资/时机/风险阈值、P/E、动态 `measured_v2` 口径披露）、排序、一键跳转深挖 |
-| **策略实验室**| `/strategy` | 4 种内置策略参数调优、前置闸口检验拦截无效回测、夏普/回撤/胜率等 15+ 绩效指标、资金曲线对比真实指数基准 |
-| **信号中心** | `/signals` | L1 极高风险退出告警、L2 待复核候选（需人工复核，非买入指令）、规范化交易计划弹窗、08:00 AM 晨报全文查看 |
-| **系统配置** | `/settings` | 数据源实时延迟监控、VR/VT/UZI 适配器检测、持久化 3D 评分权重与决策阈值调节、SQLite/PostgreSQL/Redis 实时健康探针 |
+### 方式一：本地零配置极速启动（推荐开发体验）
 
-> 页面的**目标设计**远多于上表：完整规格见 [docs/UI_UX_DESIGN_SPEC.md](docs/UI_UX_DESIGN_SPEC.md)（12 个页面的信息架构、设计系统与验收标准）。
-> 该文档区分「规范要求」与「实现状态」，当前实际覆盖 6 / 12 页，差距逐项列在其附录 A。
+默认采用 **SQLite（自动开启 WAL 并发模式）+ 内存 LRU 缓存**，无需安装 Docker 或外部数据库即可直接运行。
 
----
-
-## 🎨 设计规范 (UI/UX Design Spec)
-
-完整的产品视觉与信息架构规范位于 **[docs/UI_UX_DESIGN_SPEC.md](docs/UI_UX_DESIGN_SPEC.md)**。
-
-内容包括：产品定位与设计原则、三栏式终端布局、12 个核心页面的详细设计、设计系统（色彩/字体/卡片/图表）、交互规范、信息可信度与可追溯性要求、以及设计验收标准。
-
-⚠️ **阅读时请先看文档开头的说明**：该文件是**目标规范**，不是实现状态报告。代码实现到哪一步、与规范有哪些已知差距（含配色体系未统一、图表库未引入、6/12 页覆盖），全部记录在文档的 **附录 A** 中。
-
----
-
-## 🚀 快速启动指南 (Quick Start)
-
-### 方式一：本地极速启动 (Zero-config Dual Mode)
-
-系统默认采用 **SQLite 本地数据库 + 内存 LRU 缓存**，无需预装 Docker 或大型数据库即可直接运行！
-
-#### 1. 克隆代码
+#### 1. 克隆项目
 ```bash
-git clone https://github.com/<your-username>/QuantPilot-AI.git
+git clone https://github.com/curtainchris233-hub/QuantPilot-AI.git
 cd QuantPilot-AI
 ```
 
-#### 2. 启动后端 (FastAPI)
+#### 2. 启动后端服务（FastAPI）
 ```bash
 cd backend
+python3 -m venv .venv
+source .venv/bin/activate        # Windows: .venv\Scripts\activate
 pip install -r requirements.txt
+cp .env.example .env             # 可选：配置 LLM API Key 或 QUANTPILOT_MASTER_KEY
 python main.py
 ```
-> 后端服务运行于 `http://127.0.0.1:8000`，交互式 API 文档位于 `http://127.0.0.1:8000/docs`。
+> 后端运行于 `http://127.0.0.1:8000`，Swagger 交互式 API 文档位于 `http://127.0.0.1:8000/docs`。
 
-#### 3. 启动前端 (Next.js)
+#### 3. 启动前端终端（Next.js 15）
 ```bash
-cd ../frontend
+cd frontend
 npm install
 npm run dev
 ```
-> 浏览器打开 `http://localhost:3000` 即可开始使用！
+> 浏览器访问 `http://localhost:3000` 即可进入工作台。
 
 ---
 
-### 方式二：Docker Compose 生产级启动 (PostgreSQL + TimescaleDB + Redis)
+### 方式二：Docker Compose 生产级部署（TimescaleDB + Redis）
 
 ```bash
 docker-compose up --build -d
 ```
-服务端口：
-- **Web UI**: `http://localhost:3000`
-- **REST API**: `http://localhost:8000`
-- **TimescaleDB**: `localhost:5432`
-- **Redis**: `localhost:6379`
+
+服务端口一览：
+- **Web 金融终端**：`http://localhost:3000`
+- **FastAPI 后端**：`http://localhost:8000`
+- **TimescaleDB (PostgreSQL 16)**：`localhost:5432`
+- **Redis 7**：`localhost:6379`
+
+### 关键环境变量说明（`backend/.env`）
+
+| 变量名 | 默认值 | 说明 |
+|---|---|---|
+| `DATABASE_URL` | `sqlite:///./data/quantpilot.db` | 数据库连接串，支持 SQLite（WAL）或 PostgreSQL/TimescaleDB |
+| `USE_REDIS` / `REDIS_URL` | `false` / `redis://localhost:6379/0` | 设为 `true` 启用 Redis 缓存，断连时自动降级至内存 LRU |
+| `QUANTPILOT_MASTER_KEY` | 自动生成本地 `0600` 密钥文件 | Fernet 券商凭证金库主密钥，生产/Docker 部署强烈建议通过环境变量注入 |
+| `DEFAULT_LLM_PROVIDER` / `LLM_API_KEY` | `deepseek` / 留空 | 可选 OpenAI / DeepSeek / Anthropic 兼容大模型配置；留空时系统免费运行确定性证据链模式 |
 
 ---
 
-## 🧪 自动化测试套件 (Automated Tests)
+## 🧪 自动化测试与质量保障
 
-后端内置针对跨市场数据网关、双模缓存、真实财报 `measured_v2` 3D 评分、三引擎适配器、证据链 AI 投研、决策矩阵、回测闸口与全链路 E2E 的完整离线自动化测试：
+所有后端测试均在离线隔离环境下运行，无需外部 API Key：
 
 ```bash
+# 后端全量测试（351 passed）
 cd backend
 python -m pytest -v
-```
-前端类型检查与生产构建：
-```bash
+
+# 前端 TypeScript 类型检查与生产构建
 cd frontend
 npx tsc --noEmit && npm run build
 ```
 
 ---
 
-## 🔒 数据安全与风控原则 (Security & Discipline)
+## 🗺️ 迭代进度与路线图
 
-1. **真实数据合规**：所有金融数据标记来源、时间戳、市场时区与质量状态；异常时明确显示不可用，**严禁使用假数据冒充真实行情**。
-2. **凭据安全隔离**：券商连接密钥与 LLM API Key 统一存放于服务端环境变量或 OS Keyring，**严禁前端明文暴露**。
-3. **前置闸口拦截**：回测系统内置样本量、未来函数与参数防守闸口，杜绝"带警告勉强跑出好看数字"的过度拟合现象。
-4. **人工确认机制**：默认禁止未经授权的直接自动实盘下单，所有 L2 机会均生成带止损与风险预算的交易计划，需由人工确认后方可模拟执行。
+- [x] **Phase 0–2**：跨市场行情网关（美/港/A 股）、双模存储与缓存、`measured_v2` 三维实测评分与证据链研报
+- [x] **Phase 3**：个人多市场工作台、快讯影响分析抽屉与 **缠论 K 线趋势工作台（`/trend`）**
+- [x] **AI Trading Phase A–C**：多券商 Hub（LocalPaper/OKX/Binance/Longbridge/IBKR）、Fernet 加密金库、硬风控与 Kill-Switch、零未来函数回测 + WFO + Ledoit-Wolf 风险平价、零资金影子盘与 Mortality 墓碑、自主机器人 + AI 黑天鹅 Veto、6 个月事前验尸、FIFO 交易复盘记分卡
+- [x] **生产级工程加固（PR #8）**：`Decimal` 跨市场手数/价差与 A 股 T+1 防线、分级回撤减速、总仓位/ADV 上限、交易所权威对账与待审单 TTL 过期、可组合保护锁（`StoplossGuard` / `LowProfitSymbolGuard`）、实盘 `t-stat` 动态资金乘数、SQLite WAL 并发优化
+- [ ] **Next — UI / UX 深度视觉打磨**：统一字体与色彩 Token（引入 Inter / 精细化数字排版）、缠论图元智能防重叠与缩放自适应、个股基础估值与财报卡片补齐、高频交易与风控操作动线减负、暗黑/浅色双主题专业终端体验
 
 ---
 
-## 📄 开源许可证 (License)
+## ⚠️ 风险提示与开源协议
 
-本项目采用 [MIT License](LICENSE) 开源协议。
+> **免责声明**：QuantPilot AI 仅面向个人学习、量化策略研究、历史验证与模拟盘演练，**不构成任何证券、期货或加密资产的投资建议**。任何实盘交易均伴随本金亏损风险，开启 `LIVE_AUTO` 或连接真实资金账户前请务必充分验证并独立承担交易责任。
+
+本项目基于 [MIT License](LICENSE) 开源协议发布。

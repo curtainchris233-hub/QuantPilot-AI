@@ -552,7 +552,7 @@ React / Next.js · TypeScript · Tailwind CSS · shadcn/ui · Lucide Icons · Tr
 # 附录 A：实现状态对照
 
 > **这一节是诚实的进度说明，不是承诺。** 规范描述目标，本节描述现状。
-> 核对时间：2026-11-25 · 代码基线 `feat/glacier-glass-ui-redesign`（Glacier Glass 冰川玻璃全站视觉与交互重构）
+> 核对时间：2026-11-25 · 代码基线 `main`（Glacier Glass 冰川玻璃全站视觉重构 + PR #8 生产级风控与对账加固）
 
 ## A.1 页面覆盖：10 / 12（全链路 AI 投研 → 策略验证 → 影子盘 → 自动交易机器人 → 复盘闭环）
 
