@@ -15,6 +15,7 @@ from api import (
     research_router,
     intelligence_router,
     trend_router,
+    trading_router,
 )
 
 # Configure logging
@@ -67,6 +68,7 @@ app.include_router(settings_router)
 app.include_router(research_router)
 app.include_router(intelligence_router)
 app.include_router(trend_router)
+app.include_router(trading_router)
 
 @app.get("/")
 def root():
@@ -83,6 +85,11 @@ def root():
             "/api/trend/analyze/{symbol}",
             "/api/trend/watchlist/summary",
             "/api/trend/alerts",
+            "/api/trading/accounts",
+            "/api/trading/portfolio/overview",
+            "/api/trading/risk-policy",
+            "/api/trading/kill-switch",
+            "/api/trading/orders/intent",
             "/api/market/overview",
             "/api/market/quotes",
             "/api/market/fundamentals/{symbol}",

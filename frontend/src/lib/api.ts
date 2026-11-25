@@ -1536,3 +1536,332 @@ export function testWebhookPush(payload?: {
     timeoutMs: 15_000,
   });
 }
+
+/* ------------------------------------------- AI Trading & Broker Hub API */
+
+export type BrokerCatalogItem = {
+  broker: "local_paper" | "okx" | "binance" | "longbridge" | "ibkr" | string;
+  name: string;
+  category: "SIMULATOR" | "CRYPTO" | "EQUITY" | string;
+  supported_markets: string[];
+  environments: string[];
+  credential_fields: { key: string; label: string; required?: boolean }[];
+  config_fields: { key: string; label: string; placeholder?: string }[];
+  security_note: string;
+};
+
+export type BrokerBalanceItem = {
+  currency: string;
+  total: number;
+  available: number;
+  frozen: number;
+  usd_equivalent: number | null;
+};
+
+export type BrokerPositionItem = {
+  symbol: string;
+  market: string;
+  currency: string;
+  quantity: number;
+  avg_cost: number;
+  market_price: number;
+  market_value: number;
+  unrealized_pnl: number;
+  pnl_percent: number;
+  account_id?: number;
+  account_name?: string;
+  broker?: string;
+  environment?: string;
+};
+
+export type AccountSnapshotData = {
+  id: number;
+  account_id: number;
+  base_currency: string;
+  total_equity: number;
+  available_cash: number;
+  holdings_value: number;
+  unrealized_pnl: number;
+  balances: BrokerBalanceItem[];
+  positions: BrokerPositionItem[];
+  synced_at: string;
+};
+
+export type BrokerAccountItem = {
+  id: number;
+  name: string;
+  broker: string;
+  environment: "PAPER" | "TESTNET" | "LIVE" | string;
+  access_mode: "READ_ONLY" | "TRADE_ENABLED" | string;
+  status: "ACTIVE" | "ERROR" | "DISABLED" | string;
+  is_default: boolean;
+  credentials_masked: Record<string, string>;
+  has_credentials: boolean;
+  config: Record<string, string>;
+  last_sync_at: string | null;
+  last_error: string | null;
+  latest_snapshot: AccountSnapshotData | null;
+  created_at: string;
+  updated_at: string;
+};
+
+export type BrokerHealthResult = {
+  ok: boolean;
+  broker: string;
+  environment: string;
+  latency_ms: number;
+  message: string;
+  account_summary?: Record<string, unknown> | null;
+};
+
+export type RiskPolicyData = {
+  execution_mode: "READ_ONLY_PAPER" | "SEMI_AUTO" | "LIVE_AUTO" | string;
+  kill_switch_active: boolean;
+  kill_switch_reason: string | null;
+  kill_switch_triggered_at: string | null;
+  max_risk_per_trade_pct: number;
+  max_position_pct: number;
+  max_daily_loss_pct: number;
+  max_total_drawdown_pct: number;
+  max_daily_orders: number;
+  require_stop_loss: boolean;
+  symbol_whitelist: string[];
+  live_unlocked: boolean;
+  live_unlocked_at: string | null;
+  hard_limit_bounds: Record<string, [number, number]>;
+  updated_at: string | null;
+};
+
+export type RiskCheckItemData = {
+  rule: string;
+  label: string;
+  passed: boolean;
+  detail: string;
+  severity: "HARD" | "INFO" | string;
+};
+
+export type RiskEvaluationData = {
+  allowed: boolean;
+  is_closing_order: boolean;
+  requires_human_confirmation: boolean;
+  auto_trigger_kill_switch: boolean;
+  kill_switch_reason: string | null;
+  summary: string;
+  checks: RiskCheckItemData[];
+};
+
+export type ExecutionOrderItem = {
+  id: number;
+  client_order_id: string;
+  broker_order_id: string | null;
+  account_id: number;
+  broker: string;
+  environment: string;
+  strategy_id: string | null;
+  source: string;
+  symbol: string;
+  market: string;
+  side: "BUY" | "SELL" | string;
+  order_type: "LIMIT" | "MARKET" | string;
+  quantity: number;
+  limit_price: number | null;
+  reference_price: number;
+  stop_loss_price: number | null;
+  take_profit_price: number | null;
+  filled_qty: number;
+  filled_avg_price: number | null;
+  fee: number;
+  currency: string;
+  status:
+    | "PENDING_CONFIRM"
+    | "RISK_REJECTED"
+    | "VETO_BLOCKED"
+    | "SUBMITTED"
+    | "FILLED"
+    | "CANCELLED"
+    | "FAILED"
+    | string;
+  reject_reason: string | null;
+  risk_check: RiskEvaluationData | null;
+  veto: Record<string, unknown> | null;
+  note: string | null;
+  created_at: string;
+  updated_at: string;
+};
+
+export type AggregatedPortfolioResponse = {
+  as_of: string;
+  accounts_count: number;
+  totals_by_currency: Record<
+    string,
+    {
+      total_equity: number;
+      available_cash: number;
+      holdings_value: number;
+      unrealized_pnl: number;
+    }
+  >;
+  positions: BrokerPositionItem[];
+  accounts: BrokerAccountItem[];
+  pending_confirm_count: number;
+  risk_policy: RiskPolicyData | null;
+};
+
+export function fetchBrokerAccounts(): Promise<{
+  count: number;
+  accounts: BrokerAccountItem[];
+  catalog: BrokerCatalogItem[];
+}> {
+  return request("/api/trading/accounts");
+}
+
+export function createBrokerAccount(payload: {
+  name: string;
+  broker: string;
+  environment: string;
+  access_mode: string;
+  credentials?: Record<string, string>;
+  config?: Record<string, string>;
+}): Promise<{ status: string; account: BrokerAccountItem }> {
+  return request("/api/trading/accounts", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export function updateBrokerAccount(
+  accountId: number,
+  payload: {
+    name?: string;
+    environment?: string;
+    access_mode?: string;
+    credentials?: Record<string, string>;
+    config?: Record<string, string>;
+  },
+): Promise<{ status: string; account: BrokerAccountItem }> {
+  return request(`/api/trading/accounts/${accountId}`, {
+    method: "PATCH",
+    body: JSON.stringify(payload),
+  });
+}
+
+export function deleteBrokerAccount(accountId: number): Promise<{ deleted: boolean; account_id: number }> {
+  return request(`/api/trading/accounts/${accountId}`, { method: "DELETE" });
+}
+
+export function testBrokerAccount(accountId: number): Promise<BrokerHealthResult> {
+  return request(`/api/trading/accounts/${accountId}/test`, {
+    method: "POST",
+    timeoutMs: 15_000,
+  });
+}
+
+export function syncBrokerAccount(accountId: number): Promise<{
+  ok: boolean;
+  account: BrokerAccountItem;
+  snapshot: AccountSnapshotData;
+}> {
+  return request(`/api/trading/accounts/${accountId}/sync`, {
+    method: "POST",
+    timeoutMs: 20_000,
+  });
+}
+
+export function fetchTradingPortfolioOverview(): Promise<AggregatedPortfolioResponse> {
+  return request("/api/trading/portfolio/overview");
+}
+
+export function fetchRiskPolicy(): Promise<RiskPolicyData> {
+  return request("/api/trading/risk-policy");
+}
+
+export function updateRiskPolicy(payload: {
+  execution_mode?: string;
+  max_risk_per_trade_pct?: number;
+  max_position_pct?: number;
+  max_daily_loss_pct?: number;
+  max_total_drawdown_pct?: number;
+  max_daily_orders?: number;
+  require_stop_loss?: boolean;
+  symbol_whitelist?: string[] | string;
+}): Promise<{ status: string; policy: RiskPolicyData }> {
+  return request("/api/trading/risk-policy", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export function unlockLiveAutoTrading(
+  confirmationPhrase: string,
+): Promise<{ status: string; policy: RiskPolicyData }> {
+  return request("/api/trading/unlock-live", {
+    method: "POST",
+    body: JSON.stringify({ confirmation_phrase: confirmationPhrase }),
+  });
+}
+
+export function toggleKillSwitch(payload: {
+  active: boolean;
+  reason?: string;
+  cancel_open_orders?: boolean;
+}): Promise<{ policy: RiskPolicyData; cancelled_orders: number }> {
+  return request("/api/trading/kill-switch", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export function fetchExecutionOrders(params?: {
+  account_id?: number;
+  status?: string;
+  limit?: number;
+}): Promise<{
+  count: number;
+  pending_confirm_count: number;
+  orders: ExecutionOrderItem[];
+}> {
+  const qs = new URLSearchParams();
+  if (params?.account_id !== undefined) qs.set("account_id", String(params.account_id));
+  if (params?.status) qs.set("status", params.status);
+  if (params?.limit) qs.set("limit", String(params.limit));
+  const suffix = qs.toString() ? `?${qs.toString()}` : "";
+  return request(`/api/trading/orders${suffix}`);
+}
+
+export function submitOrderIntent(payload: {
+  account_id?: number;
+  symbol: string;
+  side: "BUY" | "SELL";
+  order_type?: "LIMIT" | "MARKET";
+  quantity: number;
+  limit_price?: number | null;
+  reference_price?: number | null;
+  stop_loss_price?: number | null;
+  take_profit_price?: number | null;
+  currency?: string;
+  client_order_id?: string;
+  source?: string;
+  strategy_id?: string;
+  note?: string;
+}): Promise<{
+  duplicate: boolean;
+  order: ExecutionOrderItem;
+  risk_evaluation: RiskEvaluationData | null;
+}> {
+  return request("/api/trading/orders/intent", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export function confirmExecutionOrder(orderId: number): Promise<{
+  order: ExecutionOrderItem;
+  risk_evaluation: RiskEvaluationData | null;
+}> {
+  return request(`/api/trading/orders/${orderId}/confirm`, { method: "POST" });
+}
+
+export function cancelExecutionOrder(orderId: number): Promise<{ order: ExecutionOrderItem }> {
+  return request(`/api/trading/orders/${orderId}/cancel`, { method: "POST" });
+}
+

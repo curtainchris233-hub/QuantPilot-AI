@@ -21,6 +21,7 @@ import {
   Radar,
   RefreshCw,
   Search,
+  Send,
   Settings2,
   ShieldAlert,
   SkipBack,
@@ -31,11 +32,14 @@ import {
 import {
   ApiError,
   addWatchlistItem,
+  fetchBrokerAccounts,
   fetchTrendAlerts,
   fetchTrendAnalysis,
   fetchWatchlistTrendSummary,
   markTrendAlertsRead,
   scanWatchlistTrends,
+  submitOrderIntent,
+  type BrokerAccountItem,
   type ChanlunSignal,
   type ReplayOutcome,
   type TimeframeStage,
@@ -179,7 +183,105 @@ function TrendWorkbenchInner() {
   const [watchAdding, setWatchAdding] = useState<boolean>(false);
   const [watchAddMsg, setWatchAddMsg] = useState<string | null>(null);
 
+  // Quick-send Structural Plan -> Trading Hub RiskGuard Queue
+  const [brokerAccounts, setBrokerAccounts] = useState<BrokerAccountItem[]>([]);
+  const [sendPanelOpen, setSendPanelOpen] = useState<boolean>(false);
+  const [sendAccountId, setSendAccountId] = useState<string>("");
+  const [sendQty, setSendQty] = useState<string>("10");
+  const [sendingIntent, setSendingIntent] = useState<boolean>(false);
+  const [sendFeedback, setSendFeedback] = useState<{
+    tone: "success" | "warn" | "danger" | "info";
+    text: string;
+  } | null>(null);
+
   const reqSeqRef = useRef(0);
+
+  useEffect(() => {
+    fetchBrokerAccounts()
+      .then((res) => {
+        setBrokerAccounts(res.accounts || []);
+        if (res.accounts.length) {
+          setSendAccountId((prev) => prev || String(res.accounts[0].id));
+        }
+      })
+      .catch(() => {
+        /* ignore offline */
+      });
+  }, []);
+
+  const handleOpenSendPlan = () => {
+    if (!analysis) return;
+    setSendFeedback(null);
+    const isCrypto = analysis.market === "crypto";
+    const entryMid = analysis.plan.entry_zone
+      ? (analysis.plan.entry_zone[0] + analysis.plan.entry_zone[1]) / 2
+      : analysis.replay.cutoff_close;
+    // Suggest a sensible conservative default quantity (~1% risk on $100k reference or 0.05 crypto)
+    if (isCrypto) {
+      const approx = entryMid > 0 ? Math.max(0.001, Number((5000 / entryMid).toFixed(4))) : 0.05;
+      setSendQty(String(approx));
+    } else {
+      const sl = analysis.plan.stop_loss;
+      const riskPerShare = sl && Math.abs(entryMid - sl) > 0 ? Math.abs(entryMid - sl) : entryMid * 0.05;
+      const suggested = Math.max(1, Math.min(100, Math.floor(1000 / Math.max(riskPerShare, 0.01))));
+      setSendQty(String(suggested));
+    }
+    setSendPanelOpen((o) => !o);
+  };
+
+  const handleSendPlanToRiskQueue = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!analysis) return;
+    setSendingIntent(true);
+    setSendFeedback(null);
+    const side = analysis.plan.direction === "SHORT" ? "SELL" : "BUY";
+    const limitPx = analysis.plan.entry_zone
+      ? Number(((analysis.plan.entry_zone[0] + analysis.plan.entry_zone[1]) / 2).toFixed(4))
+      : analysis.replay.cutoff_close;
+    try {
+      const res = await submitOrderIntent({
+        account_id: sendAccountId ? Number(sendAccountId) : undefined,
+        symbol: analysis.canonical_symbol,
+        side,
+        order_type: "LIMIT",
+        quantity: Number(sendQty),
+        limit_price: limitPx,
+        reference_price: analysis.replay.cutoff_close,
+        stop_loss_price: analysis.plan.stop_loss,
+        take_profit_price: analysis.plan.target_1,
+        currency: analysis.currency,
+        source: "TREND_PLAN",
+        strategy_id: `chanlun_${analysis.effective_interval}`,
+        note: `${analysis.resonance.verdict_label} · ${analysis.plan.action_label}`,
+      });
+      const st = res.order.status;
+      if (st === "RISK_REJECTED") {
+        setSendFeedback({
+          tone: "danger",
+          text: `硬风控已拦截：${res.risk_evaluation?.summary || res.order.reject_reason}`,
+        });
+      } else if (st === "PENDING_CONFIRM") {
+        setSendFeedback({
+          tone: "warn",
+          text: "已通过硬风控初审，并进入「自动交易中心 → 待人工确认队列」。",
+        });
+      } else if (st === "FILLED" || st === "SUBMITTED") {
+        setSendFeedback({
+          tone: "success",
+          text: `硬风控通过并已路由（状态：${st}，委托号：${res.order.broker_order_id || res.order.client_order_id}）。`,
+        });
+      } else {
+        setSendFeedback({
+          tone: "danger",
+          text: `执行状态 ${st}：${res.order.reject_reason || "请前往自动交易中心查看审计详情。"}`,
+        });
+      }
+    } catch (err) {
+      setSendFeedback({ tone: "danger", text: (err as ApiError).message || "送入交易队列失败" });
+    } finally {
+      setSendingIntent(false);
+    }
+  };
 
   // Sync URL ?symbol= changes
   useEffect(() => {
@@ -533,7 +635,7 @@ function TrendWorkbenchInner() {
                   setSearchInput(e.target.value);
                   if (searchErr) setSearchErr(null);
                 }}
-                placeholder="输入代码看缠论结构（NVDA / 0700.HK / 600519.SH）"
+                placeholder="输入代码看缠论结构（NVDA / 0700.HK / 600519.SH / BTC-USDT）"
                 autoComplete="off"
                 spellCheck={false}
                 className="h-9 w-full rounded-control border border-lineStrong bg-white pl-8 pr-3 text-label uppercase text-ink placeholder:normal-case placeholder:text-mutedSoft focus:border-accent focus:outline-none focus:ring-2 focus:ring-focus/30"
@@ -1331,6 +1433,90 @@ function TrendWorkbenchInner() {
                 ) : null}
 
                 <p className="text-nano leading-relaxed text-muted">{analysis.plan.rationale}</p>
+
+                {/* One-click bridge to /trading RiskGuard Queue (live view only) */}
+                {!isReplayActive && analysis.plan.entry_zone && analysis.plan.stop_loss !== null ? (
+                  <div className="space-y-2 border-t border-line pt-2.5">
+                    <Button
+                      size="sm"
+                      variant={sendPanelOpen ? "secondary" : "primary"}
+                      className="w-full"
+                      onClick={handleOpenSendPlan}
+                    >
+                      <Send className="h-3.5 w-3.5" aria-hidden />
+                      {sendPanelOpen ? "收起风控发单面板" : "一键送入风控交易队列"}
+                    </Button>
+
+                    {sendPanelOpen ? (
+                      <form
+                        onSubmit={handleSendPlanToRiskQueue}
+                        className="space-y-2 rounded-control border border-lineStrong bg-panelAlt p-2.5 text-micro"
+                      >
+                        <div>
+                          <label className="mb-1 block text-nano font-medium text-inkSoft">
+                            目标账户（受三档模式与硬风控保护）
+                          </label>
+                          <select
+                            value={sendAccountId}
+                            onChange={(e) => setSendAccountId(e.target.value)}
+                            className="w-full rounded-control border border-lineStrong bg-white px-2 py-1 text-micro text-ink outline-none focus:border-accent"
+                          >
+                            {brokerAccounts.map((a) => (
+                              <option key={a.id} value={a.id}>
+                                {a.name} ({a.environment} · {a.access_mode === "READ_ONLY" ? "只读" : "可交易"})
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                        <div className="grid grid-cols-2 gap-2">
+                          <div>
+                            <label className="mb-1 block text-nano font-medium text-inkSoft">
+                              委托数量
+                            </label>
+                            <input
+                              type="number"
+                              step="any"
+                              min="0.000001"
+                              value={sendQty}
+                              onChange={(e) => setSendQty(e.target.value)}
+                              className="num w-full rounded-control border border-lineStrong bg-white px-2 py-1 text-micro text-ink outline-none focus:border-accent"
+                              required
+                            />
+                          </div>
+                          <div>
+                            <div className="mb-1 text-nano font-medium text-inkSoft">附带风控止损 / T1</div>
+                            <div className="num rounded bg-white px-2 py-1 text-nano text-inkSoft">
+                              SL {fmtMoney(analysis.plan.stop_loss, 2, ccy)} / T1{" "}
+                              {analysis.plan.target_1 !== null
+                                ? fmtMoney(analysis.plan.target_1, 2, ccy)
+                                : "—"}
+                            </div>
+                          </div>
+                        </div>
+                        <div className="flex items-center justify-between gap-2">
+                          <Link
+                            href="/trading"
+                            className="text-nano font-medium text-accent hover:underline"
+                          >
+                            打开自动交易中心 →
+                          </Link>
+                          <Button type="submit" size="sm" variant="primary" loading={sendingIntent}>
+                            提交风控校验
+                          </Button>
+                        </div>
+                      </form>
+                    ) : null}
+
+                    {sendFeedback ? (
+                      <Notice tone={sendFeedback.tone}>
+                        {sendFeedback.text}{" "}
+                        <Link href="/trading" className="font-medium text-accent underline">
+                          前往交易中心查看
+                        </Link>
+                      </Notice>
+                    ) : null}
+                  </div>
+                ) : null}
               </div>
             ) : null}
           </Card>
