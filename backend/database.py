@@ -202,9 +202,40 @@ def ensure_trend_tables(target_engine=None) -> None:
             _trend_tables_ready_engine_id = id(eng)
 
 
+_trading_tables_ready_engine_id: Optional[int] = None
+
+
+def ensure_trading_tables(target_engine=None) -> None:
+    """Idempotently create broker/risk/execution tables when FastAPI lifespan has not run."""
+    global _trading_tables_ready_engine_id
+    eng = target_engine or engine
+    if target_engine is None and _trading_tables_ready_engine_id == id(eng):
+        return
+    with _schema_lock:
+        if target_engine is None and _trading_tables_ready_engine_id == id(eng):
+            return
+        from models.trading import BrokerAccount, AccountSnapshot, RiskPolicy, ExecutionOrder
+        from models.trade import SimulatedAccount, SimulatedOrder, PortfolioHolding
+
+        Base.metadata.create_all(
+            bind=eng,
+            tables=[
+                BrokerAccount.__table__,
+                AccountSnapshot.__table__,
+                RiskPolicy.__table__,
+                ExecutionOrder.__table__,
+                SimulatedAccount.__table__,
+                SimulatedOrder.__table__,
+                PortfolioHolding.__table__,
+            ],
+        )
+        if target_engine is None:
+            _trading_tables_ready_engine_id = id(eng)
+
+
 def init_db():
-    global _market_tables_ready_engine_id, _intelligence_tables_ready_engine_id, _trend_tables_ready_engine_id
-    from models import market, score, setting, signal, trade, intelligence, trend  # noqa: F401
+    global _market_tables_ready_engine_id, _intelligence_tables_ready_engine_id, _trend_tables_ready_engine_id, _trading_tables_ready_engine_id
+    from models import market, score, setting, signal, trade, intelligence, trend, trading  # noqa: F401
 
     with _schema_lock:
         Base.metadata.create_all(bind=engine)
@@ -212,6 +243,7 @@ def init_db():
         _market_tables_ready_engine_id = id(engine)
         _intelligence_tables_ready_engine_id = id(engine)
         _trend_tables_ready_engine_id = id(engine)
+        _trading_tables_ready_engine_id = id(engine)
     ensure_default_account()
     logger.info("Database tables initialized successfully.")
 

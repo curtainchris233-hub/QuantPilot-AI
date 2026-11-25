@@ -191,6 +191,7 @@ export function currencySymbol(currency?: string | null): string {
   const c = (currency || "USD").trim().toUpperCase();
   if (c === "CNY" || c === "RMB") return "¥";
   if (c === "HKD") return "HK$";
+  if (c === "USDT" || c === "USDC") return `${c} `;
   if (c === "EUR") return "€";
   if (c === "GBP") return "£";
   if (c === "JPY") return "¥";

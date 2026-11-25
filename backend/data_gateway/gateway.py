@@ -23,6 +23,10 @@ from data_gateway.providers import (
     BarFetchResult,
     MARKET_BAR_PROVIDERS,
     MARKET_QUOTE_PROVIDERS,
+    fetch_binance_public_bars,
+    fetch_binance_public_quote,
+    fetch_okx_public_bars,
+    fetch_okx_public_quote,
     fetch_stooq_bars,
     fetch_tencent_bars,
     fetch_tencent_rt_quote,
@@ -401,11 +405,20 @@ class MarketDataGateway:
     def __init__(self, cache: Optional[DualModeCache] = None):
         self.cache: DualModeCache = cache if cache is not None else DualModeCache()
         # Only actually implemented providers are listed here (MD-8 honesty).
-        self.sources: List[str] = ["yahoo_v8", "yfinance", "tencent", "tencent_rt", "stooq"]
+        self.sources: List[str] = [
+            "yahoo_v8",
+            "yfinance",
+            "tencent",
+            "tencent_rt",
+            "stooq",
+            "okx_public",
+            "binance_public",
+        ]
         self.fallback_chains: Dict[str, List[str]] = {
             "us_equity": ["yahoo_v8", "yfinance", "tencent", "stooq", "local_db_cache"],
             "hk_equity": ["yahoo_v8", "tencent", "yfinance", "local_db_cache"],
             "a_share": ["tencent", "yahoo_v8", "yfinance", "local_db_cache"],
+            "crypto": ["okx_public", "binance_public", "yahoo_v8", "yfinance", "local_db_cache"],
         }
         self.health_registry = ProviderHealthRegistry()
 
@@ -434,6 +447,22 @@ class MarketDataGateway:
 
     def _fetch_tencent_rt_quote(self, ident: Dict[str, str]) -> Dict[str, Any]:
         return fetch_tencent_rt_quote(ident)
+
+    def _fetch_okx_public_quote(self, ident: Dict[str, str]) -> Dict[str, Any]:
+        return fetch_okx_public_quote(ident)
+
+    def _fetch_binance_public_quote(self, ident: Dict[str, str]) -> Dict[str, Any]:
+        return fetch_binance_public_quote(ident)
+
+    def _fetch_okx_public_bars(
+        self, ident: Dict[str, str], interval: str = "1d", limit: int = 300
+    ) -> BarFetchResult:
+        return fetch_okx_public_bars(ident, interval=interval, limit=limit)
+
+    def _fetch_binance_public_bars(
+        self, ident: Dict[str, str], interval: str = "1d", limit: int = 365
+    ) -> BarFetchResult:
+        return fetch_binance_public_bars(ident, interval=interval, limit=limit)
 
     def _fetch_yfinance_info(self, ident: Dict[str, str]) -> Dict[str, Any]:
         return fetch_yfinance_info(ident)
@@ -466,6 +495,10 @@ class MarketDataGateway:
             return self._fetch_tencent_bars(ident, count=tencent_count)
         if prov_name == "stooq":
             return self._fetch_stooq_bars(ident)
+        if prov_name == "okx_public":
+            return self._fetch_okx_public_bars(ident, interval="1d", limit=min(300, max(60, tencent_count)))
+        if prov_name == "binance_public":
+            return self._fetch_binance_public_bars(ident, interval="1d", limit=min(1000, max(60, tencent_count)))
         raise ValueError(f"Unknown bar provider: {prov_name}")
 
     def _dispatch_quote_provider(self, prov_name: str, ident: Dict[str, str]) -> Dict[str, Any]:
@@ -475,6 +508,10 @@ class MarketDataGateway:
             return self._fetch_yfinance_quote(ident)
         if prov_name == "tencent_rt":
             return self._fetch_tencent_rt_quote(ident)
+        if prov_name == "okx_public":
+            return self._fetch_okx_public_quote(ident)
+        if prov_name == "binance_public":
+            return self._fetch_binance_public_quote(ident)
         raise ValueError(f"Unknown quote provider: {prov_name}")
 
     def _provider_supports_symbol(self, prov_name: str, ident: Dict[str, str]) -> bool:
@@ -482,6 +519,8 @@ class MarketDataGateway:
             return bool(ident.get("tencent"))
         if prov_name == "stooq":
             return bool(ident.get("stooq"))
+        if prov_name in ("okx_public", "binance_public"):
+            return ident.get("market") == "crypto"
         if prov_name in ("yahoo_v8", "yfinance"):
             return bool(ident.get("yahoo"))
         return False
@@ -1133,12 +1172,23 @@ class MarketDataGateway:
                     return list(cached["bars"]), prov
 
             tried: List[str] = []
-            for prov_name, fn in (
-                ("yahoo_v8", lambda: self._fetch_yahoo_v8_intraday_bars(ident, range_str=range_str, interval="60m")),
-                ("yfinance", lambda: self._fetch_yfinance_intraday_bars(ident, period=range_str, interval="60m")),
-            ):
-                if not ident.get("yahoo"):
-                    continue
+            intraday_candidates: List[Tuple[str, Any]] = []
+            if ident["market"] == "crypto":
+                intraday_candidates.extend(
+                    [
+                        ("okx_public", lambda: self._fetch_okx_public_bars(ident, interval="60m", limit=300)),
+                        ("binance_public", lambda: self._fetch_binance_public_bars(ident, interval="60m", limit=500)),
+                    ]
+                )
+            if ident.get("yahoo"):
+                intraday_candidates.extend(
+                    [
+                        ("yahoo_v8", lambda: self._fetch_yahoo_v8_intraday_bars(ident, range_str=range_str, interval="60m")),
+                        ("yfinance", lambda: self._fetch_yfinance_intraday_bars(ident, period=range_str, interval="60m")),
+                    ]
+                )
+
+            for prov_name, fn in intraday_candidates:
                 tried.append(prov_name)
                 t0 = time.perf_counter()
                 try:
@@ -1148,7 +1198,11 @@ class MarketDataGateway:
                         self._record_health(prov_name, elapsed_ms, True)
                         prov = {
                             "source": res.source,
-                            "quality_status": QualityStatus.DELAYED,
+                            "quality_status": (
+                                QualityStatus.REALTIME
+                                if prov_name in ("okx_public", "binance_public")
+                                else QualityStatus.DELAYED
+                            ),
                             "fetched_at": datetime.now(timezone.utc).isoformat(),
                             "fallback_chain_tried": tried,
                             "cache_hit": False,

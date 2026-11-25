@@ -1,0 +1,1041 @@
+"""Unified Multi-Broker Portfolio Sync, Risk Policy Management & Order Execution Service."""
+
+from __future__ import annotations
+
+import json
+import logging
+import uuid
+from datetime import datetime, timezone
+from typing import Any, Callable, Dict, List, Optional
+
+import httpx
+
+from data_gateway.gateway import gateway
+from data_gateway.symbols import resolve_symbol_identity
+from database import SessionLocal, ensure_default_account, ensure_trading_tables
+from models.trading import AccountSnapshot, BrokerAccount, ExecutionOrder, RiskPolicy
+from trading.brokers.base import (
+    BaseBrokerAdapter,
+    BrokerAdapterError,
+    BrokerBalance,
+    BrokerPosition,
+    OrderRequest,
+)
+from trading.brokers.registry import BROKER_CATALOG, create_broker_adapter
+from trading.risk_guard import (
+    HARD_LIMIT_BOUNDS,
+    LIVE_UNLOCK_PHRASE,
+    VALID_EXECUTION_MODES,
+    RiskGuard,
+    parse_whitelist,
+)
+from trading.vault import mask_credentials_map, sanitize_broker_error, vault
+
+logger = logging.getLogger(__name__)
+
+# Optional test-injection hook for custom httpx.Client per broker
+_ADAPTER_HTTP_CLIENT_FACTORY: Optional[Callable[[BrokerAccount], Optional[httpx.Client]]] = None
+
+
+def set_adapter_http_client_factory(
+    factory: Optional[Callable[[BrokerAccount], Optional[httpx.Client]]],
+) -> None:
+    """Test seam allowing deterministic offline httpx.MockTransport injection."""
+    global _ADAPTER_HTTP_CLIENT_FACTORY
+    _ADAPTER_HTTP_CLIENT_FACTORY = factory
+
+
+def _utcnow_naive() -> datetime:
+    return datetime.now(timezone.utc).replace(tzinfo=None)
+
+
+def _iso_utc(dt: Optional[datetime]) -> Optional[str]:
+    if dt is None:
+        return None
+    return dt.replace(tzinfo=timezone.utc).isoformat()
+
+
+def _parse_json(raw: Optional[str], fallback: Any) -> Any:
+    if not raw:
+        return fallback
+    try:
+        return json.loads(raw)
+    except Exception:
+        return fallback
+
+
+def _ensure_defaults(db) -> tuple[BrokerAccount, RiskPolicy]:
+    """Ensure built-in Local Paper account and singleton RiskPolicy row exist."""
+    policy = db.query(RiskPolicy).order_by(RiskPolicy.id.asc()).first()
+    if policy is None:
+        policy = RiskPolicy()
+        db.add(policy)
+        db.flush()
+
+    local_acct = db.query(BrokerAccount).filter_by(broker="local_paper").first()
+    if local_acct is None:
+        ensure_default_account(db)
+        local_acct = BrokerAccount(
+            name="QuantPilot 本地模拟盘",
+            broker="local_paper",
+            environment="PAPER",
+            access_mode="TRADE_ENABLED",
+            credentials_encrypted=None,
+            config_json="{}",
+            status="ACTIVE",
+            is_default=True,
+        )
+        db.add(local_acct)
+        db.flush()
+
+    db.commit()
+    db.refresh(local_acct)
+    db.refresh(policy)
+    return local_acct, policy
+
+
+def _build_adapter(account: BrokerAccount) -> BaseBrokerAdapter:
+    creds = vault.decrypt_dict(account.credentials_encrypted) if account.credentials_encrypted else {}
+    cfg = _parse_json(account.config_json, {})
+    http_client = _ADAPTER_HTTP_CLIENT_FACTORY(account) if _ADAPTER_HTTP_CLIENT_FACTORY else None
+    return create_broker_adapter(
+        account.broker,
+        environment=account.environment,
+        credentials=creds,
+        config=cfg if isinstance(cfg, dict) else {},
+        http_client=http_client,
+    )
+
+
+def _serialize_account(account: BrokerAccount, latest_snap: Optional[AccountSnapshot] = None) -> Dict[str, Any]:
+    creds_masked: Dict[str, str] = {}
+    if account.credentials_encrypted:
+        try:
+            creds_masked = mask_credentials_map(vault.decrypt_dict(account.credentials_encrypted))
+        except Exception:
+            creds_masked = {"status": "encrypted_unreadable"}
+
+    cfg = _parse_json(account.config_json, {})
+    return {
+        "id": account.id,
+        "name": account.name,
+        "broker": account.broker,
+        "environment": account.environment,
+        "access_mode": account.access_mode,
+        "status": account.status,
+        "is_default": bool(account.is_default),
+        "credentials_masked": creds_masked,
+        "has_credentials": bool(account.credentials_encrypted),
+        "config": cfg if isinstance(cfg, dict) else {},
+        "last_sync_at": _iso_utc(account.last_sync_at),
+        "last_error": account.last_error,
+        "latest_snapshot": _serialize_snapshot(latest_snap) if latest_snap else None,
+        "created_at": _iso_utc(account.created_at),
+        "updated_at": _iso_utc(account.updated_at),
+    }
+
+
+def _serialize_snapshot(snap: AccountSnapshot) -> Dict[str, Any]:
+    return {
+        "id": snap.id,
+        "account_id": snap.account_id,
+        "base_currency": snap.base_currency,
+        "total_equity": round(float(snap.total_equity), 4),
+        "available_cash": round(float(snap.available_cash), 4),
+        "holdings_value": round(float(snap.holdings_value), 4),
+        "unrealized_pnl": round(float(snap.unrealized_pnl), 4),
+        "balances": _parse_json(snap.balances_json, []),
+        "positions": _parse_json(snap.positions_json, []),
+        "synced_at": _iso_utc(snap.synced_at),
+    }
+
+
+def _serialize_policy(policy: RiskPolicy) -> Dict[str, Any]:
+    return {
+        "execution_mode": policy.execution_mode,
+        "kill_switch_active": bool(policy.kill_switch_active),
+        "kill_switch_reason": policy.kill_switch_reason,
+        "kill_switch_triggered_at": _iso_utc(policy.kill_switch_triggered_at),
+        "max_risk_per_trade_pct": float(policy.max_risk_per_trade_pct),
+        "max_position_pct": float(policy.max_position_pct),
+        "max_daily_loss_pct": float(policy.max_daily_loss_pct),
+        "max_total_drawdown_pct": float(policy.max_total_drawdown_pct),
+        "max_daily_orders": int(policy.max_daily_orders),
+        "require_stop_loss": bool(policy.require_stop_loss),
+        "symbol_whitelist": parse_whitelist(policy.symbol_whitelist_json),
+        "live_unlocked": policy.live_unlocked_at is not None,
+        "live_unlocked_at": _iso_utc(policy.live_unlocked_at),
+        "hard_limit_bounds": HARD_LIMIT_BOUNDS,
+        "updated_at": _iso_utc(policy.updated_at),
+    }
+
+
+def _serialize_order(order: ExecutionOrder) -> Dict[str, Any]:
+    return {
+        "id": order.id,
+        "client_order_id": order.client_order_id,
+        "broker_order_id": order.broker_order_id,
+        "account_id": order.account_id,
+        "broker": order.broker,
+        "environment": order.environment,
+        "strategy_id": order.strategy_id,
+        "source": order.source,
+        "symbol": order.symbol,
+        "market": order.market,
+        "side": order.side,
+        "order_type": order.order_type,
+        "quantity": float(order.quantity),
+        "limit_price": float(order.limit_price) if order.limit_price is not None else None,
+        "reference_price": float(order.reference_price),
+        "stop_loss_price": float(order.stop_loss_price) if order.stop_loss_price is not None else None,
+        "take_profit_price": float(order.take_profit_price) if order.take_profit_price is not None else None,
+        "filled_qty": float(order.filled_qty),
+        "filled_avg_price": float(order.filled_avg_price) if order.filled_avg_price is not None else None,
+        "fee": float(order.fee),
+        "currency": order.currency,
+        "status": order.status,
+        "reject_reason": order.reject_reason,
+        "risk_check": _parse_json(order.risk_check_json, None),
+        "veto": _parse_json(order.veto_json, None),
+        "note": order.note,
+        "created_at": _iso_utc(order.created_at),
+        "updated_at": _iso_utc(order.updated_at),
+    }
+
+
+def _compute_snapshot_totals(
+    balances: List[BrokerBalance],
+    positions: List[BrokerPosition],
+) -> tuple[str, float, float, float, float]:
+    """Compute honest account equity totals without fabricating cross-currency FX rates."""
+    base_ccy = "USD"
+    if balances:
+        # Prefer USD / USDT / HKD / CNY if present
+        preferred = ("USD", "USDT", "USDC", "HKD", "CNY")
+        found = next((b.currency for b in balances if b.currency in preferred), None)
+        base_ccy = found or balances[0].currency
+
+    # Sum holdings value & unrealized pnl
+    holdings_val = sum(float(p.market_value) for p in positions)
+    unrealized_pnl = sum(float(p.unrealized_pnl) for p in positions)
+
+    # Cash & total equity calculation
+    usd_eq_sum = sum(float(b.usd_equivalent) for b in balances if b.usd_equivalent is not None)
+    stable_cash = sum(float(b.available) for b in balances if b.currency in ("USD", "USDT", "USDC", base_ccy))
+
+    if any(b.usd_equivalent is not None for b in balances) and base_ccy in ("USD", "USDT", "USDC"):
+        # Note: For crypto exchanges (OKX), balance `eqUsd` already includes spot token equity,
+        # while for local_paper/equities `balances` holds cash separately from `positions`.
+        has_non_stable_bal = any(b.currency not in ("USD", "USDT", "USDC", "HKD", "CNY") for b in balances)
+        if has_non_stable_bal:
+            total_equity = max(usd_eq_sum, stable_cash + holdings_val)
+        else:
+            total_equity = usd_eq_sum + holdings_val
+    else:
+        primary_cash = sum(float(b.total) for b in balances if b.currency == base_ccy)
+        total_equity = primary_cash + holdings_val
+
+    return (
+        base_ccy,
+        round(total_equity, 4),
+        round(stable_cash, 4),
+        round(holdings_val, 4),
+        round(unrealized_pnl, 4),
+    )
+
+
+def _persist_snapshot(
+    db,
+    account: BrokerAccount,
+    balances: List[BrokerBalance],
+    positions: List[BrokerPosition],
+) -> AccountSnapshot:
+    base_ccy, total_eq, avail_cash, holdings_val, upnl = _compute_snapshot_totals(balances, positions)
+    now = _utcnow_naive()
+    snap = AccountSnapshot(
+        account_id=account.id,
+        base_currency=base_ccy,
+        total_equity=total_eq,
+        available_cash=avail_cash,
+        holdings_value=holdings_val,
+        unrealized_pnl=upnl,
+        balances_json=json.dumps([b.to_dict() for b in balances], ensure_ascii=False),
+        positions_json=json.dumps([p.to_dict() for p in positions], ensure_ascii=False),
+        synced_at=now,
+    )
+    db.add(snap)
+    account.last_sync_at = now
+    account.last_error = None
+    account.status = "ACTIVE"
+    db.commit()
+    db.refresh(snap)
+    return snap
+
+
+# ------------------------------------------------------------------
+# Public Service Functions
+# ------------------------------------------------------------------
+
+
+def list_broker_accounts() -> Dict[str, Any]:
+    ensure_trading_tables()
+    db = SessionLocal()
+    try:
+        _ensure_defaults(db)
+        accounts = db.query(BrokerAccount).order_by(BrokerAccount.is_default.desc(), BrokerAccount.id.asc()).all()
+        items = []
+        for acct in accounts:
+            snap = (
+                db.query(AccountSnapshot)
+                .filter_by(account_id=acct.id)
+                .order_by(AccountSnapshot.synced_at.desc(), AccountSnapshot.id.desc())
+                .first()
+            )
+            if snap is None and acct.broker == "local_paper":
+                adapter = _build_adapter(acct)
+                snap = _persist_snapshot(db, acct, adapter.fetch_balances(), adapter.fetch_positions())
+            items.append(_serialize_account(acct, snap))
+        return {"count": len(items), "accounts": items, "catalog": BROKER_CATALOG}
+    finally:
+        db.close()
+
+
+def create_broker_account(payload: Dict[str, Any]) -> Dict[str, Any]:
+    ensure_trading_tables()
+    broker = str(payload.get("broker") or "").strip().lower()
+    valid_brokers = {c["broker"] for c in BROKER_CATALOG}
+    if broker not in valid_brokers:
+        raise ValueError(f"不支持的账户类型：{broker}")
+    if broker == "local_paper":
+        raise ValueError("内置本地模拟盘已存在，无需重复创建。")
+
+    name = str(payload.get("name") or "").strip()
+    if not name:
+        cat = next(c for c in BROKER_CATALOG if c["broker"] == broker)
+        name = f"{cat['name']} 账户"
+
+    env = str(payload.get("environment") or "TESTNET").strip().upper()
+    if env not in ("PAPER", "TESTNET", "LIVE"):
+        raise ValueError("environment 必须为 PAPER、TESTNET 或 LIVE。")
+
+    access_mode = str(payload.get("access_mode") or "READ_ONLY").strip().upper()
+    if access_mode not in ("READ_ONLY", "TRADE_ENABLED"):
+        raise ValueError("access_mode 必须为 READ_ONLY 或 TRADE_ENABLED。")
+
+    creds_in = payload.get("credentials") or {}
+    if not isinstance(creds_in, dict):
+        raise ValueError("credentials 必须为对象。")
+    clean_creds = {str(k): str(v).strip() for k, v in creds_in.items() if v is not None and str(v).strip()}
+    encrypted = vault.encrypt_dict(clean_creds) if clean_creds else None
+
+    cfg_in = payload.get("config") or {}
+    if not isinstance(cfg_in, dict):
+        cfg_in = {}
+    clean_cfg = {str(k): str(v).strip() for k, v in cfg_in.items() if v is not None and str(v).strip()}
+
+    db = SessionLocal()
+    try:
+        _ensure_defaults(db)
+        acct = BrokerAccount(
+            name=name[:96],
+            broker=broker,
+            environment=env,
+            access_mode=access_mode,
+            credentials_encrypted=encrypted,
+            config_json=json.dumps(clean_cfg, ensure_ascii=False),
+            status="ACTIVE",
+            is_default=False,
+        )
+        db.add(acct)
+        db.commit()
+        db.refresh(acct)
+        return _serialize_account(acct, None)
+    except Exception:
+        db.rollback()
+        raise
+    finally:
+        db.close()
+
+
+def update_broker_account(account_id: int, payload: Dict[str, Any]) -> Dict[str, Any]:
+    ensure_trading_tables()
+    db = SessionLocal()
+    try:
+        acct = db.query(BrokerAccount).filter_by(id=account_id).first()
+        if acct is None:
+            raise LookupError("账户不存在。")
+        if payload.get("name") is not None and str(payload["name"]).strip():
+            acct.name = str(payload["name"]).strip()[:96]
+        if payload.get("access_mode") is not None:
+            am = str(payload["access_mode"]).strip().upper()
+            if am not in ("READ_ONLY", "TRADE_ENABLED"):
+                raise ValueError("access_mode 必须为 READ_ONLY 或 TRADE_ENABLED。")
+            acct.access_mode = am
+        if payload.get("environment") is not None and acct.broker != "local_paper":
+            ev = str(payload["environment"]).strip().upper()
+            if ev not in ("PAPER", "TESTNET", "LIVE"):
+                raise ValueError("environment 必须为 PAPER、TESTNET 或 LIVE。")
+            acct.environment = ev
+        if isinstance(payload.get("credentials"), dict):
+            existing_creds = vault.decrypt_dict(acct.credentials_encrypted) if acct.credentials_encrypted else {}
+            merged = dict(existing_creds)
+            for k, v in payload["credentials"].items():
+                if v is not None and str(v).strip():
+                    merged[str(k)] = str(v).strip()
+            acct.credentials_encrypted = vault.encrypt_dict(merged) if merged else None
+        if isinstance(payload.get("config"), dict):
+            existing_cfg = _parse_json(acct.config_json, {})
+            merged_cfg = dict(existing_cfg) if isinstance(existing_cfg, dict) else {}
+            for k, v in payload["config"].items():
+                if v is not None:
+                    merged_cfg[str(k)] = str(v).strip()
+            acct.config_json = json.dumps(merged_cfg, ensure_ascii=False)
+        db.commit()
+        db.refresh(acct)
+        snap = (
+            db.query(AccountSnapshot)
+            .filter_by(account_id=acct.id)
+            .order_by(AccountSnapshot.synced_at.desc(), AccountSnapshot.id.desc())
+            .first()
+        )
+        return _serialize_account(acct, snap)
+    except Exception:
+        db.rollback()
+        raise
+    finally:
+        db.close()
+
+
+def delete_broker_account(account_id: int) -> Dict[str, Any]:
+    ensure_trading_tables()
+    db = SessionLocal()
+    try:
+        acct = db.query(BrokerAccount).filter_by(id=account_id).first()
+        if acct is None:
+            raise LookupError("账户不存在。")
+        if acct.broker == "local_paper" or acct.is_default:
+            raise ValueError("内置本地模拟盘不可删除。")
+        db.query(AccountSnapshot).filter_by(account_id=acct.id).delete()
+        db.delete(acct)
+        db.commit()
+        return {"deleted": True, "account_id": account_id}
+    except Exception:
+        db.rollback()
+        raise
+    finally:
+        db.close()
+
+
+def test_broker_account(account_id: int) -> Dict[str, Any]:
+    ensure_trading_tables()
+    db = SessionLocal()
+    try:
+        acct = db.query(BrokerAccount).filter_by(id=account_id).first()
+        if acct is None:
+            raise LookupError("账户不存在。")
+        adapter = _build_adapter(acct)
+        health = adapter.test_connection()
+        acct.status = "ACTIVE" if health.ok else "ERROR"
+        acct.last_error = None if health.ok else health.message[:300]
+        db.commit()
+        return health.to_dict()
+    finally:
+        db.close()
+
+
+def sync_broker_account(account_id: int) -> Dict[str, Any]:
+    ensure_trading_tables()
+    db = SessionLocal()
+    try:
+        acct = db.query(BrokerAccount).filter_by(id=account_id).first()
+        if acct is None:
+            raise LookupError("账户不存在。")
+        adapter = _build_adapter(acct)
+        creds = vault.decrypt_dict(acct.credentials_encrypted) if acct.credentials_encrypted else {}
+        try:
+            balances = adapter.fetch_balances()
+            positions = adapter.fetch_positions()
+            snap = _persist_snapshot(db, acct, balances, positions)
+            return {
+                "ok": True,
+                "account": _serialize_account(acct, snap),
+                "snapshot": _serialize_snapshot(snap),
+            }
+        except BrokerAdapterError as exc:
+            safe_err = sanitize_broker_error(str(exc), creds.values())
+            acct.status = "ERROR"
+            acct.last_error = safe_err[:300]
+            db.commit()
+            raise BrokerAdapterError(safe_err, code=exc.code) from exc
+    finally:
+        db.close()
+
+
+def get_aggregated_portfolio() -> Dict[str, Any]:
+    ensure_trading_tables()
+    db = SessionLocal()
+    try:
+        _ensure_defaults(db)
+        accounts = db.query(BrokerAccount).order_by(BrokerAccount.is_default.desc(), BrokerAccount.id.asc()).all()
+        totals_by_currency: Dict[str, Dict[str, float]] = {}
+        all_positions: List[Dict[str, Any]] = []
+        account_cards: List[Dict[str, Any]] = []
+
+        for acct in accounts:
+            snap = (
+                db.query(AccountSnapshot)
+                .filter_by(account_id=acct.id)
+                .order_by(AccountSnapshot.synced_at.desc(), AccountSnapshot.id.desc())
+                .first()
+            )
+            if snap is None and acct.broker == "local_paper":
+                adapter = _build_adapter(acct)
+                snap = _persist_snapshot(db, acct, adapter.fetch_balances(), adapter.fetch_positions())
+            account_cards.append(_serialize_account(acct, snap))
+
+            if snap is None:
+                continue
+            ccy = snap.base_currency or "USD"
+            bucket = totals_by_currency.setdefault(
+                ccy,
+                {"total_equity": 0.0, "available_cash": 0.0, "holdings_value": 0.0, "unrealized_pnl": 0.0},
+            )
+            bucket["total_equity"] = round(bucket["total_equity"] + float(snap.total_equity), 4)
+            bucket["available_cash"] = round(bucket["available_cash"] + float(snap.available_cash), 4)
+            bucket["holdings_value"] = round(bucket["holdings_value"] + float(snap.holdings_value), 4)
+            bucket["unrealized_pnl"] = round(bucket["unrealized_pnl"] + float(snap.unrealized_pnl), 4)
+
+            for pos in _parse_json(snap.positions_json, []):
+                all_positions.append(
+                    {
+                        **pos,
+                        "account_id": acct.id,
+                        "account_name": acct.name,
+                        "broker": acct.broker,
+                        "environment": acct.environment,
+                    }
+                )
+
+        pending_confirm_count = db.query(ExecutionOrder).filter_by(status="PENDING_CONFIRM").count()
+        policy = db.query(RiskPolicy).order_by(RiskPolicy.id.asc()).first()
+
+        return {
+            "as_of": datetime.now(timezone.utc).isoformat(),
+            "accounts_count": len(account_cards),
+            "totals_by_currency": totals_by_currency,
+            "positions": all_positions,
+            "accounts": account_cards,
+            "pending_confirm_count": pending_confirm_count,
+            "risk_policy": _serialize_policy(policy) if policy else None,
+        }
+    finally:
+        db.close()
+
+
+def get_risk_policy() -> Dict[str, Any]:
+    ensure_trading_tables()
+    db = SessionLocal()
+    try:
+        _, policy = _ensure_defaults(db)
+        return _serialize_policy(policy)
+    finally:
+        db.close()
+
+
+def update_risk_policy(payload: Dict[str, Any]) -> Dict[str, Any]:
+    ensure_trading_tables()
+    db = SessionLocal()
+    try:
+        _, policy = _ensure_defaults(db)
+
+        if "execution_mode" in payload and payload["execution_mode"] is not None:
+            mode = str(payload["execution_mode"]).strip().upper()
+            if mode not in VALID_EXECUTION_MODES:
+                raise ValueError(f"execution_mode 必须为 {', '.join(VALID_EXECUTION_MODES)} 之一。")
+            if mode == "LIVE_AUTO" and policy.live_unlocked_at is None:
+                raise ValueError("切换至全自动实盘模式（LIVE_AUTO）前，必须先通过实盘确认短语完成显式解锁。")
+            policy.execution_mode = mode
+
+        for field_name, (lo, hi) in HARD_LIMIT_BOUNDS.items():
+            if field_name in payload and payload[field_name] is not None:
+                raw_val = payload[field_name]
+                val = int(raw_val) if field_name == "max_daily_orders" else float(raw_val)
+                if not (lo <= val <= hi):
+                    raise ValueError(f"{field_name} 超出安全硬范围 [{lo}, {hi}]。")
+                setattr(policy, field_name, val)
+
+        if "require_stop_loss" in payload and payload["require_stop_loss"] is not None:
+            policy.require_stop_loss = bool(payload["require_stop_loss"])
+
+        if "symbol_whitelist" in payload and payload["symbol_whitelist"] is not None:
+            wl = payload["symbol_whitelist"]
+            if isinstance(wl, str):
+                items = [x.strip().upper() for x in wl.replace("，", ",").split(",") if x.strip()]
+            elif isinstance(wl, list):
+                items = [str(x).strip().upper() for x in wl if str(x).strip()]
+            else:
+                raise ValueError("symbol_whitelist 必须为代码数组或逗号分隔字符串。")
+            policy.symbol_whitelist_json = json.dumps(list(dict.fromkeys(items)), ensure_ascii=False)
+
+        db.commit()
+        db.refresh(policy)
+        return _serialize_policy(policy)
+    except Exception:
+        db.rollback()
+        raise
+    finally:
+        db.close()
+
+
+def unlock_live_auto(confirmation_phrase: str) -> Dict[str, Any]:
+    ensure_trading_tables()
+    cleaned = (confirmation_phrase or "").strip().upper()
+    if cleaned != LIVE_UNLOCK_PHRASE:
+        raise ValueError(f"确认短语不匹配，请精确输入：{LIVE_UNLOCK_PHRASE}")
+    db = SessionLocal()
+    try:
+        _, policy = _ensure_defaults(db)
+        policy.live_unlocked_at = _utcnow_naive()
+        policy.execution_mode = "LIVE_AUTO"
+        db.commit()
+        db.refresh(policy)
+        return _serialize_policy(policy)
+    except Exception:
+        db.rollback()
+        raise
+    finally:
+        db.close()
+
+
+def set_kill_switch(
+    *,
+    active: bool,
+    reason: str = "",
+    cancel_open_orders: bool = True,
+) -> Dict[str, Any]:
+    ensure_trading_tables()
+    db = SessionLocal()
+    cancelled_count = 0
+    try:
+        _, policy = _ensure_defaults(db)
+        policy.kill_switch_active = bool(active)
+        if active:
+            policy.kill_switch_reason = (reason or "用户手动触发一键急停（Kill-Switch）")[:250]
+            policy.kill_switch_triggered_at = _utcnow_naive()
+            # Also downgrade LIVE_AUTO -> SEMI_AUTO immediately for safety
+            if policy.execution_mode == "LIVE_AUTO":
+                policy.execution_mode = "SEMI_AUTO"
+            if cancel_open_orders:
+                pending = (
+                    db.query(ExecutionOrder)
+                    .filter(ExecutionOrder.status.in_(["PENDING_CONFIRM", "SUBMITTED"]))
+                    .all()
+                )
+                for ord_row in pending:
+                    if ord_row.status == "SUBMITTED" and ord_row.broker_order_id:
+                        acct = db.query(BrokerAccount).filter_by(id=ord_row.account_id).first()
+                        if acct is not None:
+                            try:
+                                adapter = _build_adapter(acct)
+                                adapter.cancel_order(ord_row.broker_order_id, symbol=ord_row.symbol)
+                            except Exception as exc:
+                                logger.warning("Kill-switch remote cancel failed for %s: %s", ord_row.id, exc)
+                    ord_row.status = "CANCELLED"
+                    ord_row.reject_reason = f"Kill-Switch 急停自动撤单：{policy.kill_switch_reason}"
+                    cancelled_count += 1
+        else:
+            policy.kill_switch_reason = None
+            policy.kill_switch_triggered_at = None
+
+        db.commit()
+        db.refresh(policy)
+
+        if active:
+            try:
+                from trend.monitor import dispatch_webhook_message, get_webhook_settings_public
+
+                wh = get_webhook_settings_public()
+                if wh.get("enabled") and wh.get("configured"):
+                    dispatch_webhook_message(
+                        title="全局 Kill-Switch 急停已触发",
+                        summary=f"原因：{policy.kill_switch_reason}；已撤销/中止 {cancelled_count} 笔挂单。",
+                        symbol="RISK",
+                        change_type="KILL_SWITCH",
+                    )
+            except Exception:
+                pass
+
+        return {
+            "policy": _serialize_policy(policy),
+            "cancelled_orders": cancelled_count,
+        }
+    except Exception:
+        db.rollback()
+        raise
+    finally:
+        db.close()
+
+
+def _load_account_risk_context(
+    db,
+    account: BrokerAccount,
+    symbol: str,
+) -> Dict[str, Any]:
+    """Gather current equity, existing symbol exposure, day-start equity, peak equity & today's orders."""
+    snap = (
+        db.query(AccountSnapshot)
+        .filter_by(account_id=account.id)
+        .order_by(AccountSnapshot.synced_at.desc(), AccountSnapshot.id.desc())
+        .first()
+    )
+    if snap is None and account.broker == "local_paper":
+        adapter = _build_adapter(account)
+        snap = _persist_snapshot(db, account, adapter.fetch_balances(), adapter.fetch_positions())
+
+    current_equity = float(snap.total_equity) if snap is not None else 0.0
+    existing_qty = 0.0
+    existing_val = 0.0
+    if snap is not None:
+        for p in _parse_json(snap.positions_json, []):
+            if str(p.get("symbol") or "").upper() == symbol.upper():
+                existing_qty += float(p.get("quantity") or 0.0)
+                existing_val += float(p.get("market_value") or 0.0)
+
+    now = _utcnow_naive()
+    day_start = now.replace(hour=0, minute=0, second=0, microsecond=0)
+    first_today_snap = (
+        db.query(AccountSnapshot)
+        .filter(AccountSnapshot.account_id == account.id, AccountSnapshot.synced_at >= day_start)
+        .order_by(AccountSnapshot.synced_at.asc(), AccountSnapshot.id.asc())
+        .first()
+    )
+    day_start_equity = float(first_today_snap.total_equity) if first_today_snap else current_equity
+
+    all_snaps = (
+        db.query(AccountSnapshot.total_equity)
+        .filter(AccountSnapshot.account_id == account.id)
+        .all()
+    )
+    peak_equity = max([current_equity, *[float(r[0] or 0.0) for r in all_snaps]])
+
+    today_orders = (
+        db.query(ExecutionOrder)
+        .filter(
+            ExecutionOrder.account_id == account.id,
+            ExecutionOrder.created_at >= day_start,
+            ExecutionOrder.status.in_(["SUBMITTED", "FILLED", "PENDING_CONFIRM"]),
+        )
+        .count()
+    )
+
+    return {
+        "current_equity": current_equity,
+        "existing_qty": existing_qty,
+        "existing_val": existing_val,
+        "day_start_equity": day_start_equity,
+        "peak_equity": peak_equity,
+        "today_order_count": today_orders,
+    }
+
+
+def submit_order_intent(payload: Dict[str, Any]) -> Dict[str, Any]:
+    """Validate, risk-check, and route a trade order intent according to the 3-tier safety policy."""
+    ensure_trading_tables()
+    raw_sym = str(payload.get("symbol") or "").strip().upper()
+    if not raw_sym:
+        raise ValueError("缺少交易标的代码（symbol）。")
+    ident = resolve_symbol_identity(raw_sym)
+    canonical = ident["canonical"]
+    market = ident["market"]
+    currency = str(payload.get("currency") or ident["currency"]).upper()
+
+    side = str(payload.get("side") or "BUY").strip().upper()
+    if side not in ("BUY", "SELL"):
+        raise ValueError("交易方向必须为 BUY 或 SELL。")
+
+    order_type = str(payload.get("order_type") or "LIMIT").strip().upper()
+    if order_type not in ("LIMIT", "MARKET"):
+        raise ValueError("委托类型必须为 LIMIT 或 MARKET。")
+
+    try:
+        quantity = float(payload.get("quantity"))
+    except (TypeError, ValueError) as exc:
+        raise ValueError("quantity 必须为有效数字。") from exc
+
+    limit_price_raw = payload.get("limit_price")
+    limit_price = float(limit_price_raw) if limit_price_raw not in (None, "") else None
+
+    ref_price_raw = payload.get("reference_price")
+    ref_price = float(ref_price_raw) if ref_price_raw not in (None, "") else (limit_price or 0.0)
+    if ref_price <= 0:
+        try:
+            q = gateway.get_quote(canonical)
+            if q and (q.get("price") or 0) > 0:
+                ref_price = float(q["price"])
+        except Exception:
+            pass
+
+    sl_raw = payload.get("stop_loss_price")
+    stop_loss = float(sl_raw) if sl_raw not in (None, "") else None
+    tp_raw = payload.get("take_profit_price")
+    take_profit = float(tp_raw) if tp_raw not in (None, "") else None
+
+    client_order_id = str(payload.get("client_order_id") or f"QP-{uuid.uuid4().hex[:14].upper()}").strip()[:96]
+    source = str(payload.get("source") or "MANUAL").strip().upper()[:32]
+    strategy_id = str(payload.get("strategy_id") or "").strip()[:64] or None
+    note = str(payload.get("note") or "").strip()[:250] or None
+
+    db = SessionLocal()
+    try:
+        default_acct, policy = _ensure_defaults(db)
+
+        # Idempotency check
+        existing = db.query(ExecutionOrder).filter_by(client_order_id=client_order_id).first()
+        if existing is not None:
+            return {
+                "duplicate": True,
+                "order": _serialize_order(existing),
+                "risk_evaluation": _parse_json(existing.risk_check_json, None),
+            }
+
+        account_id = payload.get("account_id")
+        if account_id is not None:
+            acct = db.query(BrokerAccount).filter_by(id=int(account_id)).first()
+            if acct is None:
+                raise LookupError("指定的交易账户不存在。")
+        else:
+            acct = default_acct
+
+        req = OrderRequest(
+            client_order_id=client_order_id,
+            symbol=canonical,
+            market=market,
+            side=side,
+            order_type=order_type,
+            quantity=quantity,
+            reference_price=ref_price,
+            limit_price=limit_price,
+            stop_loss_price=stop_loss,
+            take_profit_price=take_profit,
+            currency=currency,
+            note=note or "",
+        )
+
+        ctx = _load_account_risk_context(db, acct, canonical)
+        policy_dict = _serialize_policy(policy)
+        risk_eval = RiskGuard.evaluate(
+            order_req=req,
+            account_broker=acct.broker,
+            account_environment=acct.environment,
+            account_access_mode=acct.access_mode,
+            policy=policy_dict,
+            current_equity=ctx["current_equity"],
+            existing_symbol_qty=ctx["existing_qty"],
+            existing_symbol_value=ctx["existing_val"],
+            day_start_equity=ctx["day_start_equity"],
+            peak_equity=ctx["peak_equity"],
+            today_order_count=ctx["today_order_count"],
+            already_confirmed=False,
+        )
+
+        # Auto-trip global Kill-Switch if total drawdown breached
+        if risk_eval.auto_trigger_kill_switch:
+            policy.kill_switch_active = True
+            policy.kill_switch_reason = (risk_eval.kill_switch_reason or "总回撤自动熔断")[:250]
+            policy.kill_switch_triggered_at = _utcnow_naive()
+            if policy.execution_mode == "LIVE_AUTO":
+                policy.execution_mode = "SEMI_AUTO"
+
+        order_row = ExecutionOrder(
+            client_order_id=client_order_id,
+            account_id=acct.id,
+            broker=acct.broker,
+            environment=acct.environment,
+            strategy_id=strategy_id,
+            source=source,
+            symbol=canonical,
+            market=market,
+            side=side,
+            order_type=order_type,
+            quantity=quantity,
+            limit_price=limit_price,
+            reference_price=ref_price,
+            stop_loss_price=stop_loss,
+            take_profit_price=take_profit,
+            currency=currency,
+            status="RISK_REJECTED" if not risk_eval.allowed else ("PENDING_CONFIRM" if risk_eval.requires_human_confirmation else "SUBMITTED"),
+            reject_reason=None if risk_eval.allowed else risk_eval.summary[:300],
+            risk_check_json=json.dumps(risk_eval.to_dict(), ensure_ascii=False),
+            note=note,
+        )
+        db.add(order_row)
+        db.commit()
+        db.refresh(order_row)
+
+        if not risk_eval.allowed:
+            return {
+                "duplicate": False,
+                "order": _serialize_order(order_row),
+                "risk_evaluation": risk_eval.to_dict(),
+            }
+
+        if risk_eval.requires_human_confirmation:
+            return {
+                "duplicate": False,
+                "order": _serialize_order(order_row),
+                "risk_evaluation": risk_eval.to_dict(),
+            }
+
+        # Direct dispatch to broker adapter
+        return _execute_order_row(db, order_row, acct, req, risk_eval.to_dict())
+    except Exception:
+        db.rollback()
+        raise
+    finally:
+        db.close()
+
+
+def _execute_order_row(
+    db,
+    order_row: ExecutionOrder,
+    acct: BrokerAccount,
+    req: OrderRequest,
+    risk_dict: Dict[str, Any],
+) -> Dict[str, Any]:
+    creds = vault.decrypt_dict(acct.credentials_encrypted) if acct.credentials_encrypted else {}
+    try:
+        adapter = _build_adapter(acct)
+        ack = adapter.place_order(req)
+        order_row.broker_order_id = ack.broker_order_id
+        order_row.status = ack.status
+        order_row.filled_qty = float(ack.filled_qty or 0.0)
+        order_row.filled_avg_price = ack.filled_avg_price
+        order_row.fee = float(ack.fee or 0.0)
+        order_row.reject_reason = None
+        db.commit()
+        db.refresh(order_row)
+
+        # Refresh local_paper snapshot immediately so RiskGuard sees updated positions/cash
+        if acct.broker == "local_paper":
+            _persist_snapshot(db, acct, adapter.fetch_balances(), adapter.fetch_positions())
+    except BrokerAdapterError as exc:
+        safe_err = sanitize_broker_error(str(exc), creds.values())
+        order_row.status = "FAILED"
+        order_row.reject_reason = safe_err[:300]
+        db.commit()
+        db.refresh(order_row)
+
+    return {
+        "duplicate": False,
+        "order": _serialize_order(order_row),
+        "risk_evaluation": risk_dict,
+    }
+
+
+def confirm_pending_order(order_id: int) -> Dict[str, Any]:
+    """Human confirmation of a `PENDING_CONFIRM` order (re-checks RiskGuard right before dispatch)."""
+    ensure_trading_tables()
+    db = SessionLocal()
+    try:
+        _, policy = _ensure_defaults(db)
+        order_row = db.query(ExecutionOrder).filter_by(id=order_id).first()
+        if order_row is None:
+            raise LookupError("委托单不存在。")
+        if order_row.status != "PENDING_CONFIRM":
+            raise ValueError(f"当前订单状态为 {order_row.status}，无法重复确认。")
+
+        acct = db.query(BrokerAccount).filter_by(id=order_row.account_id).first()
+        if acct is None:
+            raise LookupError("订单所属账户不存在。")
+
+        req = OrderRequest(
+            client_order_id=order_row.client_order_id,
+            symbol=order_row.symbol,
+            market=order_row.market,
+            side=order_row.side,
+            order_type=order_row.order_type,
+            quantity=float(order_row.quantity),
+            reference_price=float(order_row.reference_price),
+            limit_price=float(order_row.limit_price) if order_row.limit_price is not None else None,
+            stop_loss_price=float(order_row.stop_loss_price) if order_row.stop_loss_price is not None else None,
+            take_profit_price=float(order_row.take_profit_price) if order_row.take_profit_price is not None else None,
+            currency=order_row.currency,
+            note=order_row.note or "",
+        )
+        ctx = _load_account_risk_context(db, acct, order_row.symbol)
+        risk_eval = RiskGuard.evaluate(
+            order_req=req,
+            account_broker=acct.broker,
+            account_environment=acct.environment,
+            account_access_mode=acct.access_mode,
+            policy=_serialize_policy(policy),
+            current_equity=ctx["current_equity"],
+            existing_symbol_qty=ctx["existing_qty"],
+            existing_symbol_value=ctx["existing_val"],
+            day_start_equity=ctx["day_start_equity"],
+            peak_equity=ctx["peak_equity"],
+            today_order_count=ctx["today_order_count"],
+            already_confirmed=True,
+        )
+        order_row.risk_check_json = json.dumps(risk_eval.to_dict(), ensure_ascii=False)
+        if not risk_eval.allowed:
+            order_row.status = "RISK_REJECTED"
+            order_row.reject_reason = risk_eval.summary[:300]
+            db.commit()
+            db.refresh(order_row)
+            return {"order": _serialize_order(order_row), "risk_evaluation": risk_eval.to_dict()}
+
+        return _execute_order_row(db, order_row, acct, req, risk_eval.to_dict())
+    finally:
+        db.close()
+
+
+def cancel_execution_order(order_id: int) -> Dict[str, Any]:
+    ensure_trading_tables()
+    db = SessionLocal()
+    try:
+        order_row = db.query(ExecutionOrder).filter_by(id=order_id).first()
+        if order_row is None:
+            raise LookupError("委托单不存在。")
+        if order_row.status in ("FILLED", "CANCELLED", "RISK_REJECTED"):
+            raise ValueError(f"订单当前状态为 {order_row.status}，不可撤销。")
+
+        if order_row.status == "SUBMITTED" and order_row.broker_order_id:
+            acct = db.query(BrokerAccount).filter_by(id=order_row.account_id).first()
+            if acct is not None:
+                adapter = _build_adapter(acct)
+                adapter.cancel_order(order_row.broker_order_id, symbol=order_row.symbol)
+
+        order_row.status = "CANCELLED"
+        order_row.reject_reason = "用户主动撤销"
+        db.commit()
+        db.refresh(order_row)
+        return {"order": _serialize_order(order_row)}
+    finally:
+        db.close()
+
+
+def list_execution_orders(
+    *,
+    account_id: Optional[int] = None,
+    status: Optional[str] = None,
+    limit: int = 50,
+) -> Dict[str, Any]:
+    ensure_trading_tables()
+    db = SessionLocal()
+    try:
+        _ensure_defaults(db)
+        q = db.query(ExecutionOrder)
+        if account_id is not None:
+            q = q.filter(ExecutionOrder.account_id == int(account_id))
+        if status:
+            q = q.filter(ExecutionOrder.status == status.strip().upper())
+        rows = q.order_by(ExecutionOrder.created_at.desc(), ExecutionOrder.id.desc()).limit(max(1, min(limit, 200))).all()
+        pending_count = db.query(ExecutionOrder).filter_by(status="PENDING_CONFIRM").count()
+        return {
+            "count": len(rows),
+            "pending_confirm_count": pending_count,
+            "orders": [_serialize_order(r) for r in rows],
+        }
+    finally:
+        db.close()

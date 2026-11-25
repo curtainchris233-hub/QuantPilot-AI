@@ -1,0 +1,112 @@
+"""SQLAlchemy models for multi-broker accounts, portfolio snapshots, hard risk policy, and execution audit."""
+
+from datetime import datetime, timezone
+
+from sqlalchemy import Boolean, Column, DateTime, Float, Integer, String, Text
+
+from database import Base
+
+
+def _utcnow() -> datetime:
+    return datetime.now(timezone.utc).replace(tzinfo=None)
+
+
+class BrokerAccount(Base):
+    """Configured broker or exchange account (local paper, OKX, Binance, Longbridge, IBKR)."""
+
+    __tablename__ = "broker_accounts"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    name = Column(String(96), nullable=False)
+    broker = Column(String(32), index=True, nullable=False)  # local_paper | okx | binance | longbridge | ibkr
+    environment = Column(String(16), default="PAPER", nullable=False)  # PAPER | TESTNET | LIVE
+    access_mode = Column(String(24), default="READ_ONLY", nullable=False)  # READ_ONLY | TRADE_ENABLED
+    credentials_encrypted = Column(Text, nullable=True)  # Fernet ciphertext JSON
+    config_json = Column(Text, nullable=True)  # Non-secret broker config (e.g. gateway_url, account_code)
+    status = Column(String(24), default="ACTIVE", nullable=False)  # ACTIVE | ERROR | DISABLED
+    last_sync_at = Column(DateTime, nullable=True)
+    last_error = Column(String(320), nullable=True)
+    is_default = Column(Boolean, default=False, nullable=False)
+    created_at = Column(DateTime, default=_utcnow, nullable=False)
+    updated_at = Column(DateTime, default=_utcnow, onupdate=_utcnow, nullable=False)
+
+
+class AccountSnapshot(Base):
+    """Point-in-time balance and position snapshot for each synced broker account."""
+
+    __tablename__ = "account_snapshots"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    account_id = Column(Integer, index=True, nullable=False)
+    base_currency = Column(String(16), default="USD", nullable=False)
+    total_equity = Column(Float, default=0.0, nullable=False)
+    available_cash = Column(Float, default=0.0, nullable=False)
+    holdings_value = Column(Float, default=0.0, nullable=False)
+    unrealized_pnl = Column(Float, default=0.0, nullable=False)
+    balances_json = Column(Text, nullable=True)
+    positions_json = Column(Text, nullable=True)
+    synced_at = Column(DateTime, default=_utcnow, index=True, nullable=False)
+
+
+class RiskPolicy(Base):
+    """Single-row global hard risk guardrail policy and 3-tier execution mode state."""
+
+    __tablename__ = "risk_policies"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    execution_mode = Column(
+        String(32),
+        default="READ_ONLY_PAPER",
+        nullable=False,
+    )  # READ_ONLY_PAPER | SEMI_AUTO | LIVE_AUTO
+    kill_switch_active = Column(Boolean, default=False, nullable=False)
+    kill_switch_reason = Column(String(255), nullable=True)
+    kill_switch_triggered_at = Column(DateTime, nullable=True)
+
+    # Hard quantitative risk thresholds
+    max_risk_per_trade_pct = Column(Float, default=1.5, nullable=False)  # hard cap 5.0%
+    max_position_pct = Column(Float, default=20.0, nullable=False)  # max single-symbol exposure %
+    max_daily_loss_pct = Column(Float, default=4.0, nullable=False)  # daily circuit breaker
+    max_total_drawdown_pct = Column(Float, default=10.0, nullable=False)  # peak-to-trough circuit breaker
+    max_daily_orders = Column(Integer, default=15, nullable=False)
+    require_stop_loss = Column(Boolean, default=True, nullable=False)
+    symbol_whitelist_json = Column(Text, default="[]", nullable=False)  # empty => all allowed
+    live_unlocked_at = Column(DateTime, nullable=True)
+    updated_at = Column(DateTime, default=_utcnow, onupdate=_utcnow, nullable=False)
+
+
+class ExecutionOrder(Base):
+    """Unified multi-broker order intent, risk-check audit trail, and execution status ledger."""
+
+    __tablename__ = "execution_orders"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    client_order_id = Column(String(96), unique=True, index=True, nullable=False)
+    broker_order_id = Column(String(128), index=True, nullable=True)
+    account_id = Column(Integer, index=True, nullable=False)
+    broker = Column(String(32), nullable=False)
+    environment = Column(String(16), nullable=False)
+    strategy_id = Column(String(64), nullable=True)
+    source = Column(String(32), default="MANUAL", nullable=False)  # MANUAL | TREND_PLAN | BOT
+    symbol = Column(String(32), index=True, nullable=False)
+    market = Column(String(24), default="us_equity", nullable=False)
+    side = Column(String(16), nullable=False)  # BUY | SELL
+    order_type = Column(String(16), default="LIMIT", nullable=False)  # LIMIT | MARKET
+    quantity = Column(Float, nullable=False)
+    limit_price = Column(Float, nullable=True)
+    reference_price = Column(Float, nullable=False)
+    stop_loss_price = Column(Float, nullable=True)
+    take_profit_price = Column(Float, nullable=True)
+    filled_qty = Column(Float, default=0.0, nullable=False)
+    filled_avg_price = Column(Float, nullable=True)
+    fee = Column(Float, default=0.0, nullable=False)
+    currency = Column(String(16), default="USD", nullable=False)
+    status = Column(String(32), index=True, nullable=False)
+    # Status values: PENDING_CONFIRM | RISK_REJECTED | VETO_BLOCKED | SUBMITTED | FILLED | CANCELLED | FAILED
+    reject_reason = Column(String(320), nullable=True)
+    risk_check_json = Column(Text, nullable=True)
+    veto_json = Column(Text, nullable=True)
+    entry_snapshot_json = Column(Text, nullable=True)
+    note = Column(String(255), nullable=True)
+    created_at = Column(DateTime, default=_utcnow, index=True, nullable=False)
+    updated_at = Column(DateTime, default=_utcnow, onupdate=_utcnow, nullable=False)

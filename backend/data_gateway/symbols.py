@@ -144,6 +144,22 @@ def resolve_symbol_identity(raw_symbol: str) -> Dict[str, str]:
             "currency": "USD",
         }
 
+    # Rule E2: Crypto spot pairs (BTC-USDT, ETH-USDT, SOL-USDC, ...)
+    # Keeps the exact 8-key contract used across equities & indices.
+    if "-" in s and s.endswith(("-USDT", "-USDC")):
+        base, quote = s.rsplit("-", 1)
+        if re.match(r"^[A-Z][A-Z0-9]{1,9}$", base):
+            return {
+                "input": s,
+                "canonical": f"{base}-{quote}",
+                "yahoo": f"{base}-USD",
+                "tencent": "",
+                "stooq": "",
+                "market": "crypto",
+                "timezone": "UTC",
+                "currency": quote,
+            }
+
     # Rule F: US Equity / ETF / Futures (AAPL, NVDA, BRK.B, BRK-B, AAPL.US, GC=F)
     if s.endswith(".US"):
         clean_us = s[:-3]
@@ -168,9 +184,27 @@ def resolve_symbol_identity(raw_symbol: str) -> Dict[str, str]:
     }
 
 
+def crypto_okx_inst_id(canonical_symbol: str) -> str:
+    """Return OKX spot instrument id (e.g. 'BTC-USDT')."""
+    s = canonical_symbol.strip().upper().replace("/", "-")
+    if s.endswith(("-USDT", "-USDC")):
+        return s
+    if s.endswith(("USDT", "USDC")) and len(s) > 5:
+        quote = s[-4:]
+        return f"{s[:-4]}-{quote}"
+    return s
+
+
+def crypto_binance_symbol(canonical_symbol: str) -> str:
+    """Return Binance spot symbol (e.g. 'BTCUSDT')."""
+    return crypto_okx_inst_id(canonical_symbol).replace("-", "")
+
+
 def default_exchange_for(ident: Dict[str, str]) -> str:
     """Return a clean default exchange label from a normalized symbol identity dict."""
     market = ident.get("market")
+    if market == "crypto":
+        return "CRYPTO"
     if market == "hk_equity":
         return "HKEX"
     if market == "a_share":

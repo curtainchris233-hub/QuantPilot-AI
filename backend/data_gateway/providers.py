@@ -10,7 +10,11 @@ import requests
 import yfinance as yf
 
 from data_gateway.quality import QualityStatus, assess_bar_series_quality, assess_data_quality
-from data_gateway.symbols import default_exchange_for
+from data_gateway.symbols import (
+    crypto_binance_symbol,
+    crypto_okx_inst_id,
+    default_exchange_for,
+)
 
 HTTP_HEADERS: Dict[str, str] = {
     "User-Agent": (
@@ -25,12 +29,14 @@ MARKET_BAR_PROVIDERS: Dict[str, List[str]] = {
     "us_equity": ["yahoo_v8", "yfinance", "tencent", "stooq"],
     "hk_equity": ["yahoo_v8", "tencent", "yfinance"],
     "a_share": ["tencent", "yahoo_v8", "yfinance"],
+    "crypto": ["okx_public", "binance_public", "yahoo_v8", "yfinance"],
 }
 
 MARKET_QUOTE_PROVIDERS: Dict[str, List[str]] = {
     "us_equity": ["yahoo_v8", "yfinance", "tencent_rt"],
     "hk_equity": ["yahoo_v8", "tencent_rt", "yfinance"],
     "a_share": ["tencent_rt", "yahoo_v8", "yfinance"],
+    "crypto": ["okx_public", "binance_public", "yahoo_v8", "yfinance"],
 }
 
 _TENCENT_US_SUFFIXES = (".OQ", ".N", ".AM")
@@ -986,3 +992,211 @@ def fetch_yfinance_intraday_bars(
         raise RuntimeError(f"yfinance intraday produced zero valid bars for {ident['yahoo']}")
 
     return BarFetchResult(bars=bars, source="yfinance", adjustment_mode="adjusted")
+
+
+# ------------------------------------------------------------------
+# Public Unauthenticated Crypto Spot Data (OKX & Binance)
+# ------------------------------------------------------------------
+
+
+def fetch_okx_public_quote(
+    ident: Dict[str, str],
+    timeout: float = 6.0,
+) -> Dict[str, Any]:
+    """Fetch live 24h crypto spot ticker from OKX public REST API."""
+    inst_id = crypto_okx_inst_id(ident["canonical"])
+    resp = requests.get(
+        "https://www.okx.com/api/v5/market/ticker",
+        params={"instId": inst_id},
+        headers=HTTP_HEADERS,
+        timeout=timeout,
+    )
+    if resp.status_code != 200:
+        raise RuntimeError(f"OKX public ticker HTTP {resp.status_code}")
+    payload = resp.json()
+    data = payload.get("data") if isinstance(payload, dict) else None
+    if not isinstance(data, list) or not data:
+        raise RuntimeError(f"OKX public ticker empty for {inst_id}")
+    row = data[0]
+    price = safe_float(row.get("last"))
+    open24 = safe_float(row.get("open24h")) or safe_float(row.get("sodUtc0"))
+    if price is None or price <= 0:
+        raise RuntimeError(f"OKX public ticker invalid price for {inst_id}")
+    prev_close = open24 if (open24 is not None and open24 > 0) else price
+    change = round(price - prev_close, 6)
+    change_pct = round(((price - prev_close) / prev_close) * 100.0, 2) if prev_close > 0 else 0.0
+    ts_ms = safe_float(row.get("ts"))
+    updated_dt = (
+        datetime.fromtimestamp(ts_ms / 1000.0, tz=timezone.utc)
+        if ts_ms and ts_ms > 0
+        else datetime.now(timezone.utc)
+    )
+    return {
+        "symbol": ident["input"],
+        "canonical_symbol": ident["canonical"],
+        "name": f"{ident['canonical']} Spot",
+        "exchange": "OKX",
+        "market": "crypto",
+        "currency": ident["currency"],
+        "price": round(price, 6),
+        "change": change,
+        "change_percent": change_pct,
+        "volume": int(safe_float(row.get("vol24h")) or 0),
+        "open": safe_float(row.get("open24h")),
+        "high": safe_float(row.get("high24h")),
+        "low": safe_float(row.get("low24h")),
+        "prev_close": prev_close,
+        "source": "okx_public",
+        "quality_status": QualityStatus.REALTIME,
+        "updated_at": updated_dt.isoformat(),
+    }
+
+
+def fetch_binance_public_quote(
+    ident: Dict[str, str],
+    timeout: float = 6.0,
+) -> Dict[str, Any]:
+    """Fetch live 24h crypto spot ticker from Binance public REST API."""
+    pair = crypto_binance_symbol(ident["canonical"])
+    resp = requests.get(
+        "https://api.binance.com/api/v3/ticker/24hr",
+        params={"symbol": pair},
+        headers=HTTP_HEADERS,
+        timeout=timeout,
+    )
+    if resp.status_code != 200:
+        raise RuntimeError(f"Binance public ticker HTTP {resp.status_code}")
+    row = resp.json()
+    if not isinstance(row, dict):
+        raise RuntimeError(f"Binance public ticker malformed for {pair}")
+    price = safe_float(row.get("lastPrice"))
+    if price is None or price <= 0:
+        raise RuntimeError(f"Binance public ticker invalid price for {pair}")
+    prev_close = safe_float(row.get("prevClosePrice")) or safe_float(row.get("openPrice")) or price
+    change = safe_float(row.get("priceChange"))
+    if change is None:
+        change = round(price - prev_close, 6)
+    change_pct = safe_float(row.get("priceChangePercent"))
+    if change_pct is None:
+        change_pct = round(((price - prev_close) / prev_close) * 100.0, 2) if prev_close > 0 else 0.0
+    ts_ms = safe_float(row.get("closeTime"))
+    updated_dt = (
+        datetime.fromtimestamp(ts_ms / 1000.0, tz=timezone.utc)
+        if ts_ms and ts_ms > 0
+        else datetime.now(timezone.utc)
+    )
+    return {
+        "symbol": ident["input"],
+        "canonical_symbol": ident["canonical"],
+        "name": f"{ident['canonical']} Spot",
+        "exchange": "BINANCE",
+        "market": "crypto",
+        "currency": ident["currency"],
+        "price": round(price, 6),
+        "change": round(change, 6),
+        "change_percent": round(change_pct, 2),
+        "volume": int(safe_float(row.get("volume")) or 0),
+        "open": safe_float(row.get("openPrice")),
+        "high": safe_float(row.get("highPrice")),
+        "low": safe_float(row.get("lowPrice")),
+        "prev_close": prev_close,
+        "source": "binance_public",
+        "quality_status": QualityStatus.REALTIME,
+        "updated_at": updated_dt.isoformat(),
+    }
+
+
+def fetch_okx_public_bars(
+    ident: Dict[str, str],
+    interval: str = "1d",
+    limit: int = 300,
+    timeout: float = 8.0,
+) -> BarFetchResult:
+    """Fetch crypto spot OHLCV candles from OKX public REST API (supports 1d and 60m)."""
+    inst_id = crypto_okx_inst_id(ident["canonical"])
+    bar_param = "1H" if interval in ("60m", "1h") else "1Dutc"
+    req_limit = max(30, min(int(limit), 300))
+    resp = requests.get(
+        "https://www.okx.com/api/v5/market/candles",
+        params={"instId": inst_id, "bar": bar_param, "limit": str(req_limit)},
+        headers=HTTP_HEADERS,
+        timeout=timeout,
+    )
+    if resp.status_code != 200:
+        raise RuntimeError(f"OKX public candles HTTP {resp.status_code}")
+    payload = resp.json()
+    rows = payload.get("data") if isinstance(payload, dict) else None
+    if not isinstance(rows, list) or not rows:
+        raise RuntimeError(f"OKX public candles empty for {inst_id}")
+
+    is_intraday = interval in ("60m", "1h")
+    by_key: Dict[Any, Dict[str, Any]] = {}
+    for item in rows:
+        if not isinstance(item, list) or len(item) < 6:
+            continue
+        ts_ms = safe_float(item[0])
+        if ts_ms is None or ts_ms <= 0:
+            continue
+        ts_sec = int(ts_ms // 1000)
+        if is_intraday:
+            bar = sanitize_intraday_bar(ts_sec, "UTC", item[1], item[2], item[3], item[4], item[5])
+            if bar is not None:
+                by_key[bar["time"]] = bar
+        else:
+            d_str = datetime.fromtimestamp(ts_sec, tz=timezone.utc).strftime("%Y-%m-%d")
+            bar = sanitize_ohlcv_bar(d_str, item[1], item[2], item[3], item[4], item[5])
+            if bar is not None:
+                by_key[bar["date"]] = bar
+
+    bars = [by_key[k] for k in sorted(by_key.keys())]
+    if not bars:
+        raise RuntimeError(f"OKX public candles produced zero valid bars for {inst_id}")
+    return BarFetchResult(bars=bars, source="okx_public", adjustment_mode="unadjusted")
+
+
+def fetch_binance_public_bars(
+    ident: Dict[str, str],
+    interval: str = "1d",
+    limit: int = 365,
+    timeout: float = 8.0,
+) -> BarFetchResult:
+    """Fetch crypto spot OHLCV klines from Binance public REST API (supports 1d and 60m)."""
+    pair = crypto_binance_symbol(ident["canonical"])
+    iv_param = "1h" if interval in ("60m", "1h") else "1d"
+    req_limit = max(30, min(int(limit), 1000))
+    resp = requests.get(
+        "https://api.binance.com/api/v3/klines",
+        params={"symbol": pair, "interval": iv_param, "limit": str(req_limit)},
+        headers=HTTP_HEADERS,
+        timeout=timeout,
+    )
+    if resp.status_code != 200:
+        raise RuntimeError(f"Binance public klines HTTP {resp.status_code}")
+    rows = resp.json()
+    if not isinstance(rows, list) or not rows:
+        raise RuntimeError(f"Binance public klines empty for {pair}")
+
+    is_intraday = interval in ("60m", "1h")
+    by_key: Dict[Any, Dict[str, Any]] = {}
+    for item in rows:
+        if not isinstance(item, list) or len(item) < 6:
+            continue
+        ts_ms = safe_float(item[0])
+        if ts_ms is None or ts_ms <= 0:
+            continue
+        ts_sec = int(ts_ms // 1000)
+        if is_intraday:
+            bar = sanitize_intraday_bar(ts_sec, "UTC", item[1], item[2], item[3], item[4], item[5])
+            if bar is not None:
+                by_key[bar["time"]] = bar
+        else:
+            d_str = datetime.fromtimestamp(ts_sec, tz=timezone.utc).strftime("%Y-%m-%d")
+            bar = sanitize_ohlcv_bar(d_str, item[1], item[2], item[3], item[4], item[5])
+            if bar is not None:
+                by_key[bar["date"]] = bar
+
+    bars = [by_key[k] for k in sorted(by_key.keys())]
+    if not bars:
+        raise RuntimeError(f"Binance public klines produced zero valid bars for {pair}")
+    return BarFetchResult(bars=bars, source="binance_public", adjustment_mode="unadjusted")
+

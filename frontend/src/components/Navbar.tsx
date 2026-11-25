@@ -15,14 +15,16 @@ import {
   PanelLeftOpen,
   Search,
   Settings2,
+  ShieldCheck,
   TrendingUp,
   X,
 } from "lucide-react";
-import { fetchTrendAlerts } from "@/lib/api";
+import { fetchExecutionOrders, fetchTrendAlerts } from "@/lib/api";
 
 const NAV = [
   { href: "/", label: "投资工作台", shortLabel: "工作台", desc: "动态 · 异动 · 决策", icon: LayoutDashboard },
   { href: "/trend", label: "K 线趋势", shortLabel: "趋势", desc: "缠论 · 共振 · 回放", icon: TrendingUp },
+  { href: "/trading", label: "自动交易", shortLabel: "交易", desc: "账户 · 风控 · 执行", icon: ShieldCheck },
   { href: "/research", label: "AI 研报", shortLabel: "研报", desc: "证据链十维分析", icon: BookOpenText },
   { href: "/screener", label: "股票筛选", shortLabel: "筛选", desc: "多因子扫描", icon: Search },
   { href: "/strategy", label: "策略回测", shortLabel: "回测", desc: "历史验证", icon: ChartCandlestick },
@@ -85,6 +87,7 @@ export function NavBar({
   const [query, setQuery] = useState("");
   const [recent, setRecent] = useState<string[]>([]);
   const [trendUnread, setTrendUnread] = useState<number>(0);
+  const [pendingOrders, setPendingOrders] = useState<number>(0);
   const drawerRef = useRef<HTMLDivElement | null>(null);
   const menuButtonRef = useRef<HTMLButtonElement | null>(null);
   const mobileSearchRef = useRef<HTMLInputElement | null>(null);
@@ -99,6 +102,13 @@ export function NavBar({
     fetchTrendAlerts(true, 1)
       .then((res) => {
         if (!cancelled) setTrendUnread(res.unread_count || 0);
+      })
+      .catch(() => {
+        /* ignore offline/startup */
+      });
+    fetchExecutionOrders({ status: "PENDING_CONFIRM", limit: 1 })
+      .then((res) => {
+        if (!cancelled) setPendingOrders(res.pending_confirm_count || 0);
       })
       .catch(() => {
         /* ignore offline/startup */
@@ -283,7 +293,12 @@ export function NavBar({
             {NAV.map((item) => {
               const active = isActive(pathname, item.href);
               const Icon = item.icon;
-              const badge = item.href === "/trend" && trendUnread > 0 ? trendUnread : 0;
+              const badge =
+                item.href === "/trend"
+                  ? trendUnread
+                  : item.href === "/trading"
+                    ? pendingOrders
+                    : 0;
               return (
                 <li key={item.href}>
                   <Link
@@ -463,7 +478,12 @@ export function NavBar({
                   {NAV.map((item) => {
                     const active = isActive(pathname, item.href);
                     const Icon = item.icon;
-                    const badge = item.href === "/trend" && trendUnread > 0 ? trendUnread : 0;
+                    const badge =
+                      item.href === "/trend"
+                        ? trendUnread
+                        : item.href === "/trading"
+                          ? pendingOrders
+                          : 0;
                     return (
                       <li key={item.href}>
                         <Link

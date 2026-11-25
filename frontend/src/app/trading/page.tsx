@@ -1,0 +1,1609 @@
+"use client";
+
+import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
+import Link from "next/link";
+import clsx from "clsx";
+import {
+  AlertOctagon,
+  CheckCircle2,
+  ChevronDown,
+  ChevronUp,
+  KeyRound,
+  Lock,
+  PlugZap,
+  Plus,
+  RefreshCw,
+  Save,
+  Send,
+  ShieldAlert,
+  ShieldCheck,
+  SlidersHorizontal,
+  Trash2,
+  Unlock,
+  Wallet,
+  XCircle,
+} from "lucide-react";
+import {
+  ApiError,
+  cancelExecutionOrder,
+  confirmExecutionOrder,
+  createBrokerAccount,
+  deleteBrokerAccount,
+  fetchBrokerAccounts,
+  fetchExecutionOrders,
+  fetchTradingPortfolioOverview,
+  submitOrderIntent,
+  syncBrokerAccount,
+  testBrokerAccount,
+  toggleKillSwitch,
+  unlockLiveAutoTrading,
+  updateBrokerAccount,
+  updateRiskPolicy,
+  type AggregatedPortfolioResponse,
+  type BrokerAccountItem,
+  type BrokerCatalogItem,
+  type ExecutionOrderItem,
+  type RiskEvaluationData,
+  type RiskPolicyData,
+} from "@/lib/api";
+import {
+  Badge,
+  Button,
+  Card,
+  CardHeader,
+  DeltaText,
+  EmptyBlock,
+  ErrorBlock,
+  LoadingBlock,
+  Notice,
+  PageHead,
+  Pill,
+  TableWrap,
+  Td,
+  Th,
+  type PillTone,
+  fmtMoney,
+  fmtNumber,
+  formatDateTime,
+} from "@/components/ui";
+
+type TradingTab = "accounts" | "risk" | "orders";
+
+const INPUT =
+  "w-full rounded-control border border-lineStrong bg-white px-2.5 py-1.5 text-label text-ink outline-none focus:border-accent focus-visible:ring-2 focus-visible:ring-focus/30";
+
+const MODE_META: Record<
+  string,
+  { label: string; short: string; tone: PillTone; desc: string }
+> = {
+  READ_ONLY_PAPER: {
+    label: "档位 1 · 只读 + 模拟/测试网",
+    short: "只读 + 模拟盘",
+    tone: "accent",
+    desc: "真实账户仅允许同步持仓；策略与试单仅允许路由至本地模拟盘 / OKX Demo / 币安 Testnet / IBKR Paper，代码层硬拦截任何 LIVE 实盘下单。",
+  },
+  SEMI_AUTO: {
+    label: "档位 2 · 半自动人工确认",
+    short: "半自动确认",
+    tone: "caution",
+    desc: "所有通过硬风控的委托先进入「待人工确认」队列，必须由你核对价位、止损与风险敞口后点击「批准执行」才发往交易所/券商。",
+  },
+  LIVE_AUTO: {
+    label: "档位 3 · 受控全自动实盘",
+    short: "受控全自动",
+    tone: "negative",
+    desc: "需通过显式确认短语解锁；通过全部硬风控闸门（含强制止损、单笔风险上限、单日/总回撤熔断）的委托将自动发往目标账户。",
+  },
+};
+
+function envTone(env: string): PillTone {
+  if (env === "LIVE") return "negative";
+  if (env === "TESTNET") return "caution";
+  return "accent";
+}
+
+function orderStatusMeta(status: string): { label: string; tone: PillTone } {
+  switch (status) {
+    case "FILLED":
+      return { label: "已成交", tone: "positive" };
+    case "SUBMITTED":
+      return { label: "已报单", tone: "accent" };
+    case "PENDING_CONFIRM":
+      return { label: "待人工确认", tone: "caution" };
+    case "RISK_REJECTED":
+      return { label: "风控拦截", tone: "negative" };
+    case "VETO_BLOCKED":
+      return { label: "AI 黑天鹅拦截", tone: "negative" };
+    case "CANCELLED":
+      return { label: "已撤销", tone: "neutral" };
+    case "FAILED":
+      return { label: "执行失败", tone: "negative" };
+    default:
+      return { label: status, tone: "neutral" };
+  }
+}
+
+export default function TradingHubPage() {
+  const [tab, setTab] = useState<TradingTab>("accounts");
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+
+  const [overview, setOverview] = useState<AggregatedPortfolioResponse | null>(null);
+  const [catalog, setCatalog] = useState<BrokerCatalogItem[]>([]);
+  const [orders, setOrders] = useState<ExecutionOrderItem[]>([]);
+  const [pendingCount, setPendingCount] = useState<number>(0);
+
+  // Add account drawer state
+  const [showAddForm, setShowAddForm] = useState(false);
+  const [newBroker, setNewBroker] = useState("okx");
+  const [newName, setNewName] = useState("");
+  const [newEnv, setNewEnv] = useState("TESTNET");
+  const [newAccess, setNewAccess] = useState("READ_ONLY");
+  const [newCreds, setNewCreds] = useState<Record<string, string>>({});
+  const [newCfg, setNewCfg] = useState<Record<string, string>>({});
+  const [creatingAcct, setCreatingAcct] = useState(false);
+  const [acctToast, setAcctToast] = useState<{ tone: "success" | "warn" | "danger" | "info"; text: string } | null>(
+    null,
+  );
+  const [busyAcctId, setBusyAcctId] = useState<number | null>(null);
+
+  // Risk policy draft state
+  const [policyDraft, setPolicyDraft] = useState({
+    max_risk_per_trade_pct: "1.5",
+    max_position_pct: "20",
+    max_daily_loss_pct: "4",
+    max_total_drawdown_pct: "10",
+    max_daily_orders: "15",
+    require_stop_loss: true,
+    symbol_whitelist: "",
+  });
+  const [savingPolicy, setSavingPolicy] = useState(false);
+  const [policyMsg, setPolicyMsg] = useState<{ tone: "success" | "warn" | "danger" | "info"; text: string } | null>(
+    null,
+  );
+  const [showUnlockBox, setShowUnlockBox] = useState(false);
+  const [unlockPhrase, setUnlockPhrase] = useState("");
+  const [unlocking, setUnlocking] = useState(false);
+  const [killReason, setKillReason] = useState("");
+  const [togglingKill, setTogglingKill] = useState(false);
+
+  // Quick manual order / RiskGuard test ticket
+  const [orderForm, setOrderForm] = useState({
+    account_id: "",
+    symbol: "BTC-USDT",
+    side: "BUY" as "BUY" | "SELL",
+    order_type: "LIMIT" as "LIMIT" | "MARKET",
+    quantity: "0.05",
+    limit_price: "90000",
+    stop_loss_price: "86000",
+    take_profit_price: "98000",
+    note: "",
+  });
+  const [submittingOrder, setSubmittingOrder] = useState(false);
+  const [lastOrderEval, setLastOrderEval] = useState<{
+    order: ExecutionOrderItem;
+    risk: RiskEvaluationData | null;
+  } | null>(null);
+  const [orderErr, setOrderErr] = useState<string | null>(null);
+  const [expandedOrderId, setExpandedOrderId] = useState<number | null>(null);
+  const [busyOrderId, setBusyOrderId] = useState<number | null>(null);
+
+  const loadAll = useCallback(async (silent = false) => {
+    if (!silent) setLoading(true);
+    setError(null);
+    try {
+      const [ov, acctsRes, ordRes] = await Promise.all([
+        fetchTradingPortfolioOverview(),
+        fetchBrokerAccounts(),
+        fetchExecutionOrders({ limit: 80 }),
+      ]);
+      setOverview(ov);
+      setCatalog(acctsRes.catalog || []);
+      setOrders(ordRes.orders || []);
+      setPendingCount(ordRes.pending_confirm_count || 0);
+
+      if (ov.risk_policy) {
+        const p = ov.risk_policy;
+        setPolicyDraft({
+          max_risk_per_trade_pct: String(p.max_risk_per_trade_pct),
+          max_position_pct: String(p.max_position_pct),
+          max_daily_loss_pct: String(p.max_daily_loss_pct),
+          max_total_drawdown_pct: String(p.max_total_drawdown_pct),
+          max_daily_orders: String(p.max_daily_orders),
+          require_stop_loss: p.require_stop_loss,
+          symbol_whitelist: (p.symbol_whitelist || []).join(", "),
+        });
+      }
+      setOrderForm((prev) => {
+        if (prev.account_id || !ov.accounts.length) return prev;
+        return { ...prev, account_id: String(ov.accounts[0].id) };
+      });
+    } catch (e) {
+      setError((e as ApiError).message || "加载交易中心数据失败");
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    loadAll(false);
+  }, [loadAll]);
+
+  const policy: RiskPolicyData | null = overview?.risk_policy ?? null;
+  const accounts: BrokerAccountItem[] = useMemo(() => overview?.accounts ?? [], [overview]);
+  const pendingOrders = useMemo(
+    () => orders.filter((o) => o.status === "PENDING_CONFIRM"),
+    [orders],
+  );
+  const selectedCatalog = useMemo(
+    () => catalog.find((c) => c.broker === newBroker) || null,
+    [catalog, newBroker],
+  );
+
+  const handleBrokerSelect = (brokerId: string) => {
+    setNewBroker(brokerId);
+    const meta = catalog.find((c) => c.broker === brokerId);
+    setNewEnv(meta?.environments[0] || "TESTNET");
+    setNewAccess("READ_ONLY");
+    setNewCreds({});
+    setNewCfg({});
+  };
+
+  const handleCreateAccount = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setCreatingAcct(true);
+    setAcctToast(null);
+    try {
+      const res = await createBrokerAccount({
+        name: newName.trim() || `${selectedCatalog?.name || newBroker} (${newEnv})`,
+        broker: newBroker,
+        environment: newEnv,
+        access_mode: newAccess,
+        credentials: newCreds,
+        config: newCfg,
+      });
+      setAcctToast({
+        tone: "success",
+        text: `已安全加密保存账户「${res.account.name}」，可点击「测试连通」校验 API 权限。`,
+      });
+      setShowAddForm(false);
+      setNewName("");
+      setNewCreds({});
+      setNewCfg({});
+      await loadAll(true);
+    } catch (err) {
+      setAcctToast({ tone: "danger", text: (err as ApiError).message || "创建账户失败" });
+    } finally {
+      setCreatingAcct(false);
+    }
+  };
+
+  const handleTestAccount = async (acct: BrokerAccountItem) => {
+    setBusyAcctId(acct.id);
+    setAcctToast(null);
+    try {
+      const res = await testBrokerAccount(acct.id);
+      setAcctToast({
+        tone: res.ok ? "success" : "danger",
+        text: `${acct.name}：${res.message}（${res.latency_ms}ms）`,
+      });
+      await loadAll(true);
+    } catch (err) {
+      setAcctToast({ tone: "danger", text: (err as ApiError).message || "连通测试失败" });
+    } finally {
+      setBusyAcctId(null);
+    }
+  };
+
+  const handleSyncAccount = async (acct: BrokerAccountItem) => {
+    setBusyAcctId(acct.id);
+    setAcctToast(null);
+    try {
+      const res = await syncBrokerAccount(acct.id);
+      setAcctToast({
+        tone: "success",
+        text: `已同步「${acct.name}」最新快照：净值 ${fmtMoney(res.snapshot.total_equity, 2, res.snapshot.base_currency)}，持仓 ${res.snapshot.positions.length} 项。`,
+      });
+      await loadAll(true);
+    } catch (err) {
+      setAcctToast({ tone: "danger", text: (err as ApiError).message || "资产同步失败" });
+    } finally {
+      setBusyAcctId(null);
+    }
+  };
+
+  const handleToggleAccountAccess = async (acct: BrokerAccountItem) => {
+    setBusyAcctId(acct.id);
+    setAcctToast(null);
+    const nextMode = acct.access_mode === "READ_ONLY" ? "TRADE_ENABLED" : "READ_ONLY";
+    try {
+      await updateBrokerAccount(acct.id, { access_mode: nextMode });
+      setAcctToast({
+        tone: "info",
+        text: `已将「${acct.name}」切换为 ${nextMode === "READ_ONLY" ? "仅只读同步" : "允许交易（仍受全局三档模式与硬风控约束）"}。`,
+      });
+      await loadAll(true);
+    } catch (err) {
+      setAcctToast({ tone: "danger", text: (err as ApiError).message || "更新权限失败" });
+    } finally {
+      setBusyAcctId(null);
+    }
+  };
+
+  const handleDeleteAccount = async (acct: BrokerAccountItem) => {
+    setBusyAcctId(acct.id);
+    setAcctToast(null);
+    try {
+      await deleteBrokerAccount(acct.id);
+      setAcctToast({ tone: "warn", text: `已移除账户「${acct.name}」及其加密凭证。` });
+      await loadAll(true);
+    } catch (err) {
+      setAcctToast({ tone: "danger", text: (err as ApiError).message || "删除账户失败" });
+    } finally {
+      setBusyAcctId(null);
+    }
+  };
+
+  const handleModeSwitch = async (nextMode: string) => {
+    if (nextMode === "LIVE_AUTO" && !policy?.live_unlocked) {
+      setShowUnlockBox(true);
+      setPolicyMsg({
+        tone: "warn",
+        text: "切换至「受控全自动实盘」前，请在下方输入确认短语 ENABLE LIVE AUTO 完成二次解锁。",
+      });
+      return;
+    }
+    setSavingPolicy(true);
+    setPolicyMsg(null);
+    try {
+      await updateRiskPolicy({ execution_mode: nextMode });
+      setShowUnlockBox(false);
+      setPolicyMsg({ tone: "success", text: `全局执行安全模式已切换为：${MODE_META[nextMode]?.label || nextMode}` });
+      await loadAll(true);
+    } catch (err) {
+      setPolicyMsg({ tone: "danger", text: (err as ApiError).message || "切换执行模式失败" });
+    } finally {
+      setSavingPolicy(false);
+    }
+  };
+
+  const handleUnlockLive = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setUnlocking(true);
+    setPolicyMsg(null);
+    try {
+      await unlockLiveAutoTrading(unlockPhrase);
+      setUnlockPhrase("");
+      setShowUnlockBox(false);
+      setPolicyMsg({
+        tone: "warn",
+        text: "已解锁并切换为「受控全自动实盘（LIVE_AUTO）」。所有实盘单仍将强制经过硬风控闸门与 Kill-Switch 保护。",
+      });
+      await loadAll(true);
+    } catch (err) {
+      setPolicyMsg({ tone: "danger", text: (err as ApiError).message || "解锁失败" });
+    } finally {
+      setUnlocking(false);
+    }
+  };
+
+  const handleSavePolicy = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSavingPolicy(true);
+    setPolicyMsg(null);
+    try {
+      await updateRiskPolicy({
+        max_risk_per_trade_pct: Number(policyDraft.max_risk_per_trade_pct),
+        max_position_pct: Number(policyDraft.max_position_pct),
+        max_daily_loss_pct: Number(policyDraft.max_daily_loss_pct),
+        max_total_drawdown_pct: Number(policyDraft.max_total_drawdown_pct),
+        max_daily_orders: Number(policyDraft.max_daily_orders),
+        require_stop_loss: policyDraft.require_stop_loss,
+        symbol_whitelist: policyDraft.symbol_whitelist,
+      });
+      setPolicyMsg({ tone: "success", text: "硬风控参数已保存并实时生效。" });
+      await loadAll(true);
+    } catch (err) {
+      setPolicyMsg({ tone: "danger", text: (err as ApiError).message || "保存风控参数失败" });
+    } finally {
+      setSavingPolicy(false);
+    }
+  };
+
+  const handleKillSwitch = async (activate: boolean) => {
+    setTogglingKill(true);
+    setPolicyMsg(null);
+    try {
+      const res = await toggleKillSwitch({
+        active: activate,
+        reason: activate ? killReason.trim() || "用户点击一键急停（Kill-Switch）" : "",
+        cancel_open_orders: true,
+      });
+      setKillReason("");
+      setPolicyMsg({
+        tone: activate ? "danger" : "success",
+        text: activate
+          ? `全局急停已锁定！自动撤销/中止 ${res.cancelled_orders} 笔挂单，所有新开仓已被阻止（仍允许卖出平仓降险）。`
+          : "全局 Kill-Switch 已人工解除，系统恢复按当前安全模式运行。",
+      });
+      await loadAll(true);
+    } catch (err) {
+      setPolicyMsg({ tone: "danger", text: (err as ApiError).message || "操作 Kill-Switch 失败" });
+    } finally {
+      setTogglingKill(false);
+    }
+  };
+
+  const handleSubmitOrderIntent = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSubmittingOrder(true);
+    setOrderErr(null);
+    setLastOrderEval(null);
+    try {
+      const res = await submitOrderIntent({
+        account_id: orderForm.account_id ? Number(orderForm.account_id) : undefined,
+        symbol: orderForm.symbol.trim().toUpperCase(),
+        side: orderForm.side,
+        order_type: orderForm.order_type,
+        quantity: Number(orderForm.quantity),
+        limit_price: orderForm.limit_price ? Number(orderForm.limit_price) : null,
+        reference_price: orderForm.limit_price ? Number(orderForm.limit_price) : null,
+        stop_loss_price: orderForm.stop_loss_price ? Number(orderForm.stop_loss_price) : null,
+        take_profit_price: orderForm.take_profit_price ? Number(orderForm.take_profit_price) : null,
+        source: "MANUAL",
+        note: orderForm.note.trim() || undefined,
+      });
+      setLastOrderEval({ order: res.order, risk: res.risk_evaluation });
+      await loadAll(true);
+    } catch (err) {
+      setOrderErr((err as ApiError).message || "提交委托意图失败");
+    } finally {
+      setSubmittingOrder(false);
+    }
+  };
+
+  const handleConfirmOrder = async (orderId: number) => {
+    setBusyOrderId(orderId);
+    setOrderErr(null);
+    try {
+      const res = await confirmExecutionOrder(orderId);
+      setLastOrderEval({ order: res.order, risk: res.risk_evaluation });
+      await loadAll(true);
+    } catch (err) {
+      setOrderErr((err as ApiError).message || "确认委托失败");
+    } finally {
+      setBusyOrderId(null);
+    }
+  };
+
+  const handleCancelOrder = async (orderId: number) => {
+    setBusyOrderId(orderId);
+    setOrderErr(null);
+    try {
+      await cancelExecutionOrder(orderId);
+      await loadAll(true);
+    } catch (err) {
+      setOrderErr((err as ApiError).message || "撤销委托失败");
+    } finally {
+      setBusyOrderId(null);
+    }
+  };
+
+  const modeInfo = MODE_META[policy?.execution_mode || "READ_ONLY_PAPER"] || MODE_META.READ_ONLY_PAPER;
+  const currencyTotals = Object.entries(overview?.totals_by_currency || {});
+
+  return (
+    <div className="space-y-3">
+      <PageHead
+        title="自动交易中心"
+        subtitle="多券商/交易所统一接入（本地模拟 · OKX · 币安 · 长桥 · IBKR）· Fernet 静态加密凭证 · 三档安全模式与硬风控熔断"
+        action={
+          <div className="flex flex-wrap items-center gap-1.5">
+            <Button variant="secondary" size="sm" onClick={() => loadAll(false)} loading={loading}>
+              <RefreshCw className="h-3.5 w-3.5" aria-hidden />
+              刷新总览
+            </Button>
+            {policy?.kill_switch_active ? (
+              <Button
+                variant="secondary"
+                size="sm"
+                onClick={() => handleKillSwitch(false)}
+                loading={togglingKill}
+              >
+                <Unlock className="h-3.5 w-3.5 text-positive" aria-hidden />
+                解除急停锁定
+              </Button>
+            ) : (
+              <Button
+                variant="danger"
+                size="sm"
+                onClick={() => handleKillSwitch(true)}
+                loading={togglingKill}
+              >
+                <AlertOctagon className="h-3.5 w-3.5" aria-hidden />
+                一键急停 Kill-Switch
+              </Button>
+            )}
+          </div>
+        }
+      />
+
+      {/* Global Safety Mode & Kill-Switch Banner */}
+      {policy ? (
+        <Card
+          className={clsx(
+            policy.kill_switch_active && "border-negative/50 bg-negativeSoft/30",
+          )}
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2.5">
+            <div className="flex flex-wrap items-center gap-2">
+              {policy.kill_switch_active ? (
+                <Pill tone="negative">
+                  <AlertOctagon className="h-3 w-3" aria-hidden />
+                  Kill-Switch 急停锁定中
+                </Pill>
+              ) : (
+                <Pill tone="positive">
+                  <ShieldCheck className="h-3 w-3" aria-hidden />
+                  硬风控在线保护中
+                </Pill>
+              )}
+              <Pill tone={modeInfo.tone}>{modeInfo.label}</Pill>
+              <span className="num text-micro text-muted">
+                单笔风险 ≤ {policy.max_risk_per_trade_pct}% · 单标仓位 ≤ {policy.max_position_pct}% · 单日熔断 -{policy.max_daily_loss_pct}% · 总回撤 -{policy.max_total_drawdown_pct}%
+              </span>
+            </div>
+            <div className="flex items-center gap-2 text-micro">
+              {pendingCount > 0 ? (
+                <button
+                  type="button"
+                  onClick={() => setTab("orders")}
+                  className="inline-flex items-center gap-1 rounded-pill bg-cautionSoft px-2 py-0.5 font-medium text-caution hover:underline"
+                >
+                  待人工确认 <span className="num font-semibold">{pendingCount}</span> 笔 →
+                </button>
+              ) : null}
+              <button
+                type="button"
+                onClick={() => setTab("risk")}
+                className="text-micro font-medium text-accent hover:underline"
+              >
+                调整风控与模式
+              </button>
+            </div>
+          </div>
+          {policy.kill_switch_active && policy.kill_switch_reason ? (
+            <div className="border-t border-negative/25 px-3 py-1.5 text-micro text-negative">
+              急停原因：{policy.kill_switch_reason}（新开仓已全面锁定，卖出平仓降险仍予放行）
+            </div>
+          ) : null}
+        </Card>
+      ) : null}
+
+      {/* Primary Section Tabs */}
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div
+          className="inline-flex rounded-control border border-lineStrong bg-white p-0.5"
+          role="tablist"
+          aria-label="自动交易中心导航"
+        >
+          {(
+            [
+              { id: "accounts", label: "账户与跨平台资产", icon: Wallet },
+              { id: "risk", label: "硬风控闸门与急停", icon: SlidersHorizontal },
+              { id: "orders", label: `委托队列与审计${pendingCount > 0 ? ` (${pendingCount})` : ""}`, icon: ShieldCheck },
+            ] as const
+          ).map((t) => {
+            const Icon = t.icon;
+            const active = tab === t.id;
+            return (
+              <button
+                key={t.id}
+                type="button"
+                role="tab"
+                aria-selected={active}
+                onClick={() => setTab(t.id)}
+                className={clsx(
+                  "inline-flex items-center gap-1.5 rounded px-3 py-1.5 text-label font-medium transition-colors",
+                  active ? "bg-accent text-white shadow-sm" : "text-inkSoft hover:bg-canvas hover:text-ink",
+                )}
+              >
+                <Icon className="h-3.5 w-3.5" aria-hidden />
+                {t.label}
+              </button>
+            );
+          })}
+        </div>
+
+        <div className="flex items-center gap-1.5 text-nano text-muted">
+          <Badge tone="neutral">Phase B 预告：缠论样本外回测 & 影子盘</Badge>
+          <Badge tone="neutral">Phase C 预告：自动机器人 & AI 黑天鹅 Veto</Badge>
+        </div>
+      </div>
+
+      {loading && !overview ? (
+        <Card>
+          <LoadingBlock label="正在加载多账户快照与风控策略…" rows={6} />
+        </Card>
+      ) : error ? (
+        <Card>
+          <ErrorBlock title="加载交易中心失败" message={error} onRetry={() => loadAll(false)} />
+        </Card>
+      ) : null}
+
+      {/* ================================================= TAB 1: ACCOUNTS & ASSETS */}
+      {tab === "accounts" && overview ? (
+        <div className="space-y-3">
+          {/* Currency-honest aggregated totals */}
+          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+            {currencyTotals.length === 0 ? (
+              <Card className="sm:col-span-2 lg:col-span-4">
+                <EmptyBlock
+                  title="尚无已同步的账户资产快照"
+                  description="点击账户卡片的「同步资产」拉取余额与持仓。"
+                />
+              </Card>
+            ) : (
+              currencyTotals.map(([ccy, tot]) => (
+                <Card key={ccy} className="p-3">
+                  <div className="flex items-center justify-between">
+                    <span className="text-micro font-medium text-muted">汇总净值（{ccy}）</span>
+                    <Badge tone="accent">{ccy}</Badge>
+                  </div>
+                  <div className="num mt-1 text-h2 font-semibold text-ink">
+                    {fmtMoney(tot.total_equity, 2, ccy)}
+                  </div>
+                  <div className="mt-1.5 flex flex-wrap items-center justify-between gap-1 text-nano text-muted">
+                    <span className="num">可用 {fmtMoney(tot.available_cash, 2, ccy)}</span>
+                    <span className="num">持仓 {fmtMoney(tot.holdings_value, 2, ccy)}</span>
+                  </div>
+                </Card>
+              ))
+            )}
+          </div>
+
+          {/* Connected Broker Accounts */}
+          <Card>
+            <CardHeader
+              title="已接入账户（加密凭证隔离存储）"
+              description="所有 API Key / Secret / Passphrase 均通过 Fernet（AES-128-CBC + HMAC-SHA256）服务端静态加密存储，页面仅展示脱敏摘要。"
+              aside={
+                <Button
+                  size="sm"
+                  variant="primary"
+                  onClick={() => setShowAddForm((s) => !s)}
+                >
+                  <Plus className="h-3.5 w-3.5" aria-hidden />
+                  {showAddForm ? "收起接入表单" : "接入券商 / 交易所"}
+                </Button>
+              }
+            />
+
+            {acctToast ? (
+              <div className="px-3 pb-2">
+                <Notice tone={acctToast.tone}>{acctToast.text}</Notice>
+              </div>
+            ) : null}
+
+            {/* Add New Broker Form */}
+            {showAddForm ? (
+              <form
+                onSubmit={handleCreateAccount}
+                className="mx-3 mb-3 space-y-3 rounded-control border border-accent/35 bg-panelAlt p-3"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5 text-body font-semibold text-ink">
+                    <KeyRound className="h-4 w-4 text-accent" aria-hidden />
+                    绑定外部交易账户（OKX / 币安 / 长桥 / IBKR）
+                  </div>
+                  <span className="text-nano text-muted">默认开启「仅只读同步」与测试/模拟环境</span>
+                </div>
+
+                {/* Broker selector pills */}
+                <div className="flex flex-wrap gap-1.5">
+                  {catalog
+                    .filter((c) => c.broker !== "local_paper")
+                    .map((c) => (
+                      <button
+                        key={c.broker}
+                        type="button"
+                        onClick={() => handleBrokerSelect(c.broker)}
+                        className={clsx(
+                          "rounded-control border px-3 py-1.5 text-label font-medium transition-colors",
+                          newBroker === c.broker
+                            ? "border-accent bg-accent text-white"
+                            : "border-lineStrong bg-white text-inkSoft hover:border-accent",
+                        )}
+                      >
+                        {c.name}
+                      </button>
+                    ))}
+                </div>
+
+                {selectedCatalog ? (
+                  <Notice tone="info">{selectedCatalog.security_note}</Notice>
+                ) : null}
+
+                <div className="grid gap-3 md:grid-cols-3">
+                  <div>
+                    <label className="mb-1 block text-micro font-medium text-inkSoft">账户备注名</label>
+                    <input
+                      value={newName}
+                      onChange={(e) => setNewName(e.target.value)}
+                      placeholder={`例如：我的 ${selectedCatalog?.name || newBroker} 模拟盘`}
+                      className={INPUT}
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-micro font-medium text-inkSoft">运行环境</label>
+                    <select
+                      value={newEnv}
+                      onChange={(e) => setNewEnv(e.target.value)}
+                      className={INPUT}
+                    >
+                      {(selectedCatalog?.environments || ["TESTNET", "LIVE"]).map((ev) => (
+                        <option key={ev} value={ev}>
+                          {ev === "LIVE" ? "LIVE（实盘账户）" : `${ev}（模拟 / 测试网）`}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-micro font-medium text-inkSoft">账户权限</label>
+                    <select
+                      value={newAccess}
+                      onChange={(e) => setNewAccess(e.target.value)}
+                      className={INPUT}
+                    >
+                      <option value="READ_ONLY">仅只读同步（推荐先核对资产）</option>
+                      <option value="TRADE_ENABLED">允许路由下单（仍受全局三档模式与硬风控保护）</option>
+                    </select>
+                  </div>
+                </div>
+
+                {selectedCatalog && selectedCatalog.credential_fields.length > 0 ? (
+                  <div className="grid gap-3 md:grid-cols-3">
+                    {selectedCatalog.credential_fields.map((f) => (
+                      <div key={f.key}>
+                        <label className="mb-1 block text-micro font-medium text-inkSoft">
+                          {f.label} {f.required ? <span className="text-negative">*</span> : null}
+                        </label>
+                        <input
+                          type="password"
+                          autoComplete="new-password"
+                          value={newCreds[f.key] || ""}
+                          onChange={(e) => setNewCreds((prev) => ({ ...prev, [f.key]: e.target.value }))}
+                          required={Boolean(f.required)}
+                          placeholder={`输入 ${f.label}（加密保存，永不明文回显）`}
+                          className={INPUT}
+                        />
+                      </div>
+                    ))}
+                  </div>
+                ) : null}
+
+                {selectedCatalog && selectedCatalog.config_fields.length > 0 ? (
+                  <div className="grid gap-3 md:grid-cols-2">
+                    {selectedCatalog.config_fields.map((f) => (
+                      <div key={f.key}>
+                        <label className="mb-1 block text-micro font-medium text-inkSoft">{f.label}</label>
+                        <input
+                          value={newCfg[f.key] || ""}
+                          onChange={(e) => setNewCfg((prev) => ({ ...prev, [f.key]: e.target.value }))}
+                          placeholder={f.placeholder || ""}
+                          className={INPUT}
+                        />
+                      </div>
+                    ))}
+                  </div>
+                ) : null}
+
+                <div className="flex justify-end gap-2">
+                  <Button type="button" size="sm" variant="secondary" onClick={() => setShowAddForm(false)}>
+                    取消
+                  </Button>
+                  <Button type="submit" size="sm" variant="primary" loading={creatingAcct}>
+                    <Lock className="h-3.5 w-3.5" aria-hidden />
+                    加密保存账户
+                  </Button>
+                </div>
+              </form>
+            ) : null}
+
+            {/* Account Cards Grid */}
+            <div className="grid gap-3 p-3 md:grid-cols-2">
+              {accounts.map((acct) => {
+                const snap = acct.latest_snapshot;
+                const busy = busyAcctId === acct.id;
+                return (
+                  <div
+                    key={acct.id}
+                    className="flex flex-col justify-between rounded-control border border-line bg-white p-3"
+                  >
+                    <div>
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex items-center gap-1.5">
+                          <span className="text-body font-semibold text-ink">{acct.name}</span>
+                          <Badge tone="neutral">{acct.broker.toUpperCase()}</Badge>
+                        </div>
+                        <div className="flex items-center gap-1">
+                          <Pill tone={envTone(acct.environment)}>{acct.environment}</Pill>
+                          <Pill tone={acct.access_mode === "READ_ONLY" ? "neutral" : "positive"}>
+                            {acct.access_mode === "READ_ONLY" ? "仅只读" : "可交易"}
+                          </Pill>
+                        </div>
+                      </div>
+
+                      {snap ? (
+                        <div className="mt-2.5 grid grid-cols-3 gap-2 rounded-control bg-panelAlt p-2 text-micro">
+                          <div>
+                            <div className="text-nano text-muted">账户净值</div>
+                            <div className="num font-semibold text-ink">
+                              {fmtMoney(snap.total_equity, 2, snap.base_currency)}
+                            </div>
+                          </div>
+                          <div>
+                            <div className="text-nano text-muted">可用现金</div>
+                            <div className="num font-medium text-inkSoft">
+                              {fmtMoney(snap.available_cash, 2, snap.base_currency)}
+                            </div>
+                          </div>
+                          <div>
+                            <div className="text-nano text-muted">持仓市值</div>
+                            <div className="num font-medium text-inkSoft">
+                              {fmtMoney(snap.holdings_value, 2, snap.base_currency)}
+                            </div>
+                          </div>
+                        </div>
+                      ) : (
+                        <div className="mt-2 rounded-control bg-panelAlt px-2.5 py-2 text-nano text-muted">
+                          尚未同步资产快照，请点击下方「测试连通」或「同步资产」。
+                        </div>
+                      )}
+
+                      {Object.keys(acct.credentials_masked || {}).length > 0 ? (
+                        <div className="mt-2 flex flex-wrap gap-1.5 text-nano text-muted">
+                          {Object.entries(acct.credentials_masked).map(([k, v]) => (
+                            <span key={k} className="num rounded bg-canvas px-1.5 py-0.5">
+                              {k}: {v}
+                            </span>
+                          ))}
+                        </div>
+                      ) : null}
+
+                      {acct.last_error ? (
+                        <div className="mt-2 rounded border border-negative/25 bg-negativeSoft/50 px-2 py-1 text-nano text-negative">
+                          最近错误：{acct.last_error}
+                        </div>
+                      ) : null}
+                    </div>
+
+                    <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-line pt-2.5">
+                      <span className="num text-nano text-muted">
+                        {acct.last_sync_at ? `同步于 ${formatDateTime(acct.last_sync_at)}` : "待同步"}
+                      </span>
+                      <div className="flex flex-wrap items-center gap-1">
+                        <Button
+                          size="sm"
+                          variant="secondary"
+                          onClick={() => handleTestAccount(acct)}
+                          loading={busy}
+                        >
+                          <PlugZap className="h-3 w-3" aria-hidden />
+                          测试连通
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="secondary"
+                          onClick={() => handleSyncAccount(acct)}
+                          loading={busy}
+                        >
+                          <RefreshCw className="h-3 w-3" aria-hidden />
+                          同步资产
+                        </Button>
+                        {!acct.is_default ? (
+                          <>
+                            <Button
+                              size="sm"
+                              variant="ghost"
+                              onClick={() => handleToggleAccountAccess(acct)}
+                              disabled={busy}
+                              title="切换该账户只读/允许交易权限"
+                            >
+                              {acct.access_mode === "READ_ONLY" ? "开启交易" : "切回只读"}
+                            </Button>
+                            <Button
+                              size="sm"
+                              variant="ghost"
+                              onClick={() => handleDeleteAccount(acct)}
+                              disabled={busy}
+                              ariaLabel="删除账户"
+                            >
+                              <Trash2 className="h-3.5 w-3.5 text-negative" aria-hidden />
+                            </Button>
+                          </>
+                        ) : null}
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </Card>
+
+          {/* Aggregated Cross-Broker Positions Table */}
+          <Card>
+            <CardHeader
+              title={`跨账户持仓明细（${overview.positions.length}）`}
+              description="自动聚合所有已同步账户的股票与加密现货持仓，点击代码可直达缠论趋势工作台检查离场/加仓结构。"
+            />
+            {overview.positions.length === 0 ? (
+              <EmptyBlock
+                title="暂无持仓记录"
+                description="可在「委托队列与审计」或 /trend 缠论页面向模拟盘/测试网提交合规委托。"
+              />
+            ) : (
+              <TableWrap>
+                <thead>
+                  <tr>
+                    <Th>标的</Th>
+                    <Th>所属账户</Th>
+                    <Th align="right">持有数量</Th>
+                    <Th align="right">持仓均价</Th>
+                    <Th align="right">最新现价</Th>
+                    <Th align="right">市值</Th>
+                    <Th align="right">未实现盈亏</Th>
+                    <Th align="right">操作</Th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {overview.positions.map((pos, idx) => (
+                    <tr key={`${pos.account_id}-${pos.symbol}-${idx}`} className="hover:bg-panelAlt">
+                      <Td>
+                        <span className="num font-semibold text-ink">{pos.symbol}</span>
+                        <span className="ml-1.5 text-nano text-muted">{pos.market}</span>
+                      </Td>
+                      <Td>
+                        <span className="text-label">{pos.account_name}</span>
+                        <Pill tone={envTone(pos.environment || "PAPER")} className="ml-1.5">
+                          {pos.environment}
+                        </Pill>
+                      </Td>
+                      <Td align="right" className="num">
+                        {fmtNumber(pos.quantity, pos.market === "crypto" ? 4 : 0)}
+                      </Td>
+                      <Td align="right" className="num">
+                        {fmtMoney(pos.avg_cost, 2, pos.currency)}
+                      </Td>
+                      <Td align="right" className="num">
+                        {fmtMoney(pos.market_price, 2, pos.currency)}
+                      </Td>
+                      <Td align="right" className="num font-medium text-ink">
+                        {fmtMoney(pos.market_value, 2, pos.currency)}
+                      </Td>
+                      <Td align="right">
+                        <div className="num">{fmtMoney(pos.unrealized_pnl, 2, pos.currency)}</div>
+                        <DeltaText value={pos.pnl_percent} />
+                      </Td>
+                      <Td align="right">
+                        <Link
+                          href={`/trend?symbol=${encodeURIComponent(pos.symbol)}`}
+                          className="text-micro font-medium text-accent hover:underline"
+                        >
+                          看缠论结构 →
+                        </Link>
+                      </Td>
+                    </tr>
+                  ))}
+                </tbody>
+              </TableWrap>
+            )}
+          </Card>
+        </div>
+      ) : null}
+
+      {/* ================================================= TAB 2: RISK GUARD & KILL-SWITCH */}
+      {tab === "risk" && policy ? (
+        <div className="space-y-3">
+          {policyMsg ? <Notice tone={policyMsg.tone}>{policyMsg.text}</Notice> : null}
+
+          {/* Three-Tier Execution Safety Mode Selector */}
+          <Card>
+            <CardHeader
+              title="三档渐进资金安全模式"
+              description="代码层严格执行权限分级：任何模式下的订单均不可绕过硬风控闸门。"
+            />
+            <div className="grid gap-3 p-3 lg:grid-cols-3">
+              {(["READ_ONLY_PAPER", "SEMI_AUTO", "LIVE_AUTO"] as const).map((m) => {
+                const meta = MODE_META[m];
+                const active = policy.execution_mode === m;
+                return (
+                  <button
+                    key={m}
+                    type="button"
+                    disabled={savingPolicy}
+                    onClick={() => handleModeSwitch(m)}
+                    className={clsx(
+                      "flex flex-col justify-between rounded-control border p-3 text-left transition-colors",
+                      active
+                        ? "border-accent bg-accentSoft/35 ring-1 ring-accent"
+                        : "border-line bg-white hover:border-lineStrong hover:bg-panelAlt",
+                    )}
+                  >
+                    <div>
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-body font-semibold text-ink">{meta.label}</span>
+                        {active ? <Pill tone={meta.tone}>当前生效</Pill> : null}
+                      </div>
+                      <p className="mt-1.5 text-micro leading-relaxed text-inkSoft">{meta.desc}</p>
+                    </div>
+                    {m === "LIVE_AUTO" ? (
+                      <div className="mt-2.5 text-nano font-medium text-negative">
+                        {policy.live_unlocked
+                          ? `已于 ${formatDateTime(policy.live_unlocked_at)} 解锁`
+                          : "🔒 未解锁：点击后需输入显式确认短语"}
+                      </div>
+                    ) : null}
+                  </button>
+                );
+              })}
+            </div>
+
+            {showUnlockBox ? (
+              <form
+                onSubmit={handleUnlockLive}
+                className="mx-3 mb-3 space-y-2 rounded-control border border-negative/35 bg-negativeSoft/45 p-3"
+              >
+                <div className="flex items-center gap-1.5 text-label font-semibold text-negative">
+                  <ShieldAlert className="h-4 w-4" aria-hidden />
+                  显式实盘全自动解锁确认
+                </div>
+                <p className="text-micro text-inkSoft">
+                  请确认你已核验硬风控阈值并理解实盘自动交易风险。输入以下短语精确解锁：
+                  <code className="mx-1 rounded bg-white px-1.5 py-0.5 font-mono font-semibold text-negative">
+                    ENABLE LIVE AUTO
+                  </code>
+                </p>
+                <div className="flex flex-wrap items-center gap-2">
+                  <input
+                    value={unlockPhrase}
+                    onChange={(e) => setUnlockPhrase(e.target.value)}
+                    placeholder="输入 ENABLE LIVE AUTO"
+                    className={clsx(INPUT, "max-w-xs")}
+                  />
+                  <Button type="submit" size="sm" variant="danger" loading={unlocking}>
+                    确认解锁实盘全自动
+                  </Button>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="secondary"
+                    onClick={() => setShowUnlockBox(false)}
+                  >
+                    取消
+                  </Button>
+                </div>
+              </form>
+            ) : null}
+          </Card>
+
+          <div className="grid gap-3 lg:grid-cols-3">
+            {/* Hard Risk Guardrail Parameters */}
+            <Card className="lg:col-span-2">
+              <CardHeader
+                title="硬风控参数（带不可突破安全天花板）"
+                description="所有阈值均在后端强制校验边界，防止误填导致失控仓位。"
+              />
+              <form onSubmit={handleSavePolicy} className="space-y-3 px-3 pb-3">
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <div>
+                    <label className="mb-1 block text-micro font-medium text-inkSoft">
+                      单笔最大风险敞口（%，范围 0.1 ~ 5.0）
+                    </label>
+                    <input
+                      type="number"
+                      step="0.1"
+                      min="0.1"
+                      max="5"
+                      value={policyDraft.max_risk_per_trade_pct}
+                      onChange={(e) =>
+                        setPolicyDraft((p) => ({ ...p, max_risk_per_trade_pct: e.target.value }))
+                      }
+                      className={clsx(INPUT, "num")}
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-micro font-medium text-inkSoft">
+                      单一标的最高仓位（%，范围 1 ~ 50）
+                    </label>
+                    <input
+                      type="number"
+                      step="1"
+                      min="1"
+                      max="50"
+                      value={policyDraft.max_position_pct}
+                      onChange={(e) =>
+                        setPolicyDraft((p) => ({ ...p, max_position_pct: e.target.value }))
+                      }
+                      className={clsx(INPUT, "num")}
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-micro font-medium text-inkSoft">
+                      单日最大亏损熔断（%，范围 0.5 ~ 15）
+                    </label>
+                    <input
+                      type="number"
+                      step="0.5"
+                      min="0.5"
+                      max="15"
+                      value={policyDraft.max_daily_loss_pct}
+                      onChange={(e) =>
+                        setPolicyDraft((p) => ({ ...p, max_daily_loss_pct: e.target.value }))
+                      }
+                      className={clsx(INPUT, "num")}
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-micro font-medium text-inkSoft">
+                      总回撤熔断自动急停（%，范围 2 ~ 30）
+                    </label>
+                    <input
+                      type="number"
+                      step="0.5"
+                      min="2"
+                      max="30"
+                      value={policyDraft.max_total_drawdown_pct}
+                      onChange={(e) =>
+                        setPolicyDraft((p) => ({ ...p, max_total_drawdown_pct: e.target.value }))
+                      }
+                      className={clsx(INPUT, "num")}
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-micro font-medium text-inkSoft">
+                      单日最大委托笔数上限（1 ~ 100）
+                    </label>
+                    <input
+                      type="number"
+                      step="1"
+                      min="1"
+                      max="100"
+                      value={policyDraft.max_daily_orders}
+                      onChange={(e) =>
+                        setPolicyDraft((p) => ({ ...p, max_daily_orders: e.target.value }))
+                      }
+                      className={clsx(INPUT, "num")}
+                    />
+                  </div>
+                  <div className="flex items-end pb-1">
+                    <label className="inline-flex cursor-pointer items-center gap-2 text-label font-medium text-ink">
+                      <input
+                        type="checkbox"
+                        checked={policyDraft.require_stop_loss}
+                        onChange={(e) =>
+                          setPolicyDraft((p) => ({ ...p, require_stop_loss: e.target.checked }))
+                        }
+                        className="h-4 w-4 accent-accent"
+                      />
+                      强制开仓必须附带有效止损价
+                    </label>
+                  </div>
+                </div>
+
+                <div>
+                  <label className="mb-1 block text-micro font-medium text-inkSoft">
+                    允许交易白名单（留空代表不限制，逗号分隔如 BTC-USDT, ETH-USDT, NVDA, 0700.HK）
+                  </label>
+                  <input
+                    value={policyDraft.symbol_whitelist}
+                    onChange={(e) =>
+                      setPolicyDraft((p) => ({ ...p, symbol_whitelist: e.target.value }))
+                    }
+                    placeholder="留空不限，或输入 BTC-USDT, NVDA"
+                    className={clsx(INPUT, "uppercase placeholder:normal-case")}
+                  />
+                </div>
+
+                <div className="flex justify-end">
+                  <Button type="submit" size="sm" variant="primary" loading={savingPolicy}>
+                    <Save className="h-3.5 w-3.5" aria-hidden />
+                    保存硬风控配置
+                  </Button>
+                </div>
+              </form>
+            </Card>
+
+            {/* Kill-Switch Dedicated Control */}
+            <Card className={clsx(policy.kill_switch_active && "border-negative/50")}>
+              <CardHeader
+                title={
+                  <span className="flex items-center gap-1.5 text-negative">
+                    <AlertOctagon className="h-4 w-4" aria-hidden />
+                    紧急熔断 Kill-Switch
+                  </span>
+                }
+                description="触发后将立即：① 阻止一切新开仓；② 自动撤销待确认/未成交挂单；③ 实盘全自动降级回半自动；④ 若已配 Webhook 自动发紧急通知。"
+              />
+              <div className="space-y-3 px-3 pb-3">
+                <div>
+                  <label className="mb-1 block text-micro font-medium text-inkSoft">急停备注原因（可选）</label>
+                  <input
+                    value={killReason}
+                    onChange={(e) => setKillReason(e.target.value)}
+                    placeholder="例如：突发宏观黑天鹅 / 暂停排查策略"
+                    className={INPUT}
+                  />
+                </div>
+                {policy.kill_switch_active ? (
+                  <Button
+                    variant="secondary"
+                    className="w-full"
+                    onClick={() => handleKillSwitch(false)}
+                    loading={togglingKill}
+                  >
+                    <Unlock className="h-4 w-4 text-positive" aria-hidden />
+                    确认风险已排查 · 解除急停锁定
+                  </Button>
+                ) : (
+                  <Button
+                    variant="danger"
+                    className="w-full"
+                    onClick={() => handleKillSwitch(true)}
+                    loading={togglingKill}
+                  >
+                    <AlertOctagon className="h-4 w-4" aria-hidden />
+                    立即触发全局 Kill-Switch
+                  </Button>
+                )}
+              </div>
+            </Card>
+          </div>
+        </div>
+      ) : null}
+
+      {/* ================================================= TAB 3: ORDERS & RISK AUDIT */}
+      {tab === "orders" ? (
+        <div className="space-y-3">
+          {/* Pending Human Confirmation Queue */}
+          {pendingOrders.length > 0 ? (
+            <Card className="border-caution/40">
+              <CardHeader
+                title={`待人工确认队列（${pendingOrders.length} 笔）`}
+                description="半自动模式下，以下委托已通过硬风控初审，点击「批准执行」后将二次复核风控并路由至目标账户。"
+              />
+              <div className="divide-y divide-line border-t border-line">
+                {pendingOrders.map((ord) => (
+                  <div
+                    key={ord.id}
+                    className="flex flex-wrap items-center justify-between gap-3 px-3 py-2.5"
+                  >
+                    <div className="min-w-0 space-y-0.5">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <Pill tone={ord.side === "BUY" ? "positive" : "negative"}>{ord.side}</Pill>
+                        <span className="num text-body font-semibold text-ink">{ord.symbol}</span>
+                        <Badge tone="neutral">
+                          {ord.broker.toUpperCase()} · {ord.environment}
+                        </Badge>
+                        <span className="num text-label text-inkSoft">
+                          数量 {ord.quantity} @ {fmtMoney(ord.limit_price || ord.reference_price, 2, ord.currency)}
+                        </span>
+                      </div>
+                      <div className="num text-nano text-muted">
+                        止损 {ord.stop_loss_price ? fmtMoney(ord.stop_loss_price, 2, ord.currency) : "—"} · 止盈{" "}
+                        {ord.take_profit_price ? fmtMoney(ord.take_profit_price, 2, ord.currency) : "—"} · 来源{" "}
+                        {ord.source} · {formatDateTime(ord.created_at)}
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-1.5">
+                      <Button
+                        size="sm"
+                        variant="secondary"
+                        onClick={() => handleCancelOrder(ord.id)}
+                        loading={busyOrderId === ord.id}
+                      >
+                        <XCircle className="h-3.5 w-3.5 text-negative" aria-hidden />
+                        驳回撤销
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="primary"
+                        onClick={() => handleConfirmOrder(ord.id)}
+                        loading={busyOrderId === ord.id}
+                      >
+                        <CheckCircle2 className="h-3.5 w-3.5" aria-hidden />
+                        批准执行
+                      </Button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </Card>
+          ) : null}
+
+          {/* Quick Order Intent & RiskGuard Tester */}
+          <Card>
+            <CardHeader
+              title="提交委托意图（全程经过硬风控闸门）"
+              description="可直接向本地模拟盘或测试网发起合规试单，实时检验单笔风险、仓位上限与止损规则拦截效果。"
+            />
+            <form onSubmit={handleSubmitOrderIntent} className="space-y-3 px-3 pb-3">
+              <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
+                <div>
+                  <label className="mb-1 block text-micro font-medium text-inkSoft">目标账户</label>
+                  <select
+                    value={orderForm.account_id}
+                    onChange={(e) => setOrderForm((f) => ({ ...f, account_id: e.target.value }))}
+                    className={INPUT}
+                  >
+                    {accounts.map((a) => (
+                      <option key={a.id} value={a.id}>
+                        {a.name} ({a.environment} · {a.access_mode === "READ_ONLY" ? "只读" : "可交易"})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="mb-1 block text-micro font-medium text-inkSoft">标的代码</label>
+                  <input
+                    value={orderForm.symbol}
+                    onChange={(e) => setOrderForm((f) => ({ ...f, symbol: e.target.value }))}
+                    placeholder="BTC-USDT / NVDA / 0700.HK"
+                    className={clsx(INPUT, "uppercase")}
+                    required
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-micro font-medium text-inkSoft">方向 & 类型</label>
+                  <div className="grid grid-cols-2 gap-1.5">
+                    <select
+                      value={orderForm.side}
+                      onChange={(e) =>
+                        setOrderForm((f) => ({ ...f, side: e.target.value as "BUY" | "SELL" }))
+                      }
+                      className={INPUT}
+                    >
+                      <option value="BUY">BUY 买入</option>
+                      <option value="SELL">SELL 卖出</option>
+                    </select>
+                    <select
+                      value={orderForm.order_type}
+                      onChange={(e) =>
+                        setOrderForm((f) => ({
+                          ...f,
+                          order_type: e.target.value as "LIMIT" | "MARKET",
+                        }))
+                      }
+                      className={INPUT}
+                    >
+                      <option value="LIMIT">限价</option>
+                      <option value="MARKET">市价</option>
+                    </select>
+                  </div>
+                </div>
+                <div>
+                  <label className="mb-1 block text-micro font-medium text-inkSoft">数量（加密支持小数）</label>
+                  <input
+                    type="number"
+                    step="any"
+                    min="0.000001"
+                    value={orderForm.quantity}
+                    onChange={(e) => setOrderForm((f) => ({ ...f, quantity: e.target.value }))}
+                    className={clsx(INPUT, "num")}
+                    required
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-micro font-medium text-inkSoft">限价 / 参考价</label>
+                  <input
+                    type="number"
+                    step="any"
+                    value={orderForm.limit_price}
+                    onChange={(e) => setOrderForm((f) => ({ ...f, limit_price: e.target.value }))}
+                    placeholder="留空自动拉取最新价"
+                    className={clsx(INPUT, "num")}
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-micro font-medium text-inkSoft">止损防守价（强制）</label>
+                  <input
+                    type="number"
+                    step="any"
+                    value={orderForm.stop_loss_price}
+                    onChange={(e) =>
+                      setOrderForm((f) => ({ ...f, stop_loss_price: e.target.value }))
+                    }
+                    className={clsx(INPUT, "num")}
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-micro font-medium text-inkSoft">止盈目标价（可选）</label>
+                  <input
+                    type="number"
+                    step="any"
+                    value={orderForm.take_profit_price}
+                    onChange={(e) =>
+                      setOrderForm((f) => ({ ...f, take_profit_price: e.target.value }))
+                    }
+                    className={clsx(INPUT, "num")}
+                  />
+                </div>
+                <div className="flex items-end">
+                  <Button
+                    type="submit"
+                    size="md"
+                    variant="primary"
+                    className="w-full"
+                    loading={submittingOrder}
+                  >
+                    <Send className="h-3.5 w-3.5" aria-hidden />
+                    提交并执行风控校验
+                  </Button>
+                </div>
+              </div>
+
+              {orderErr ? <Notice tone="danger">{orderErr}</Notice> : null}
+
+              {lastOrderEval ? (
+                <div className="rounded-control border border-lineStrong bg-panelAlt p-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <Pill tone={orderStatusMeta(lastOrderEval.order.status).tone}>
+                        {orderStatusMeta(lastOrderEval.order.status).label}
+                      </Pill>
+                      <span className="text-label font-medium text-ink">
+                        {lastOrderEval.risk?.summary || lastOrderEval.order.reject_reason || "已处理"}
+                      </span>
+                    </div>
+                    <span className="num text-nano text-muted">
+                      clientOrderId: {lastOrderEval.order.client_order_id}
+                    </span>
+                  </div>
+                  {lastOrderEval.risk?.checks ? (
+                    <div className="mt-2 grid gap-1.5 sm:grid-cols-2 lg:grid-cols-3">
+                      {lastOrderEval.risk.checks.map((ck) => (
+                        <div
+                          key={ck.rule}
+                          className={clsx(
+                            "rounded border px-2 py-1 text-nano",
+                            ck.passed
+                              ? "border-positive/25 bg-white text-inkSoft"
+                              : "border-negative/35 bg-negativeSoft text-negative",
+                          )}
+                        >
+                          <div className="font-medium">
+                            {ck.passed ? "✓" : "✕"} {ck.label}
+                          </div>
+                          <div className="mt-0.5 opacity-90">{ck.detail}</div>
+                        </div>
+                      ))}
+                    </div>
+                  ) : null}
+                </div>
+              ) : null}
+            </form>
+          </Card>
+
+          {/* Unified Order Audit Table */}
+          <Card>
+            <CardHeader
+              title={`全渠道委托与风控审计记录（${orders.length}）`}
+              description="记录每一笔触发、拦截、待审与成交单的完整硬风控校验链，点击任意行可展开逐条风控明细。"
+            />
+            {orders.length === 0 ? (
+              <EmptyBlock
+                title="暂无委托审计记录"
+                description="可通过上方试单面板或在 /trend 缠论趋势工作台点击「送入风控交易队列」发起首笔模拟委托。"
+              />
+            ) : (
+              <TableWrap>
+                <thead>
+                  <tr>
+                    <Th>时间</Th>
+                    <Th>标的 / 方向</Th>
+                    <Th>账户</Th>
+                    <Th align="right">数量 / 价位</Th>
+                    <Th align="right">止损 / 止盈</Th>
+                    <Th>状态</Th>
+                    <Th align="right">风控审计</Th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {orders.map((ord) => {
+                    const sm = orderStatusMeta(ord.status);
+                    const expanded = expandedOrderId === ord.id;
+                    return (
+                      <Fragment key={ord.id}>
+                        <tr className="hover:bg-panelAlt">
+                          <Td className="num text-nano">{formatDateTime(ord.created_at)}</Td>
+                          <Td>
+                            <div className="flex items-center gap-1.5">
+                              <Pill tone={ord.side === "BUY" ? "positive" : "negative"}>
+                                {ord.side}
+                              </Pill>
+                              <span className="num font-semibold text-ink">{ord.symbol}</span>
+                              <span className="text-nano text-muted">{ord.source}</span>
+                            </div>
+                          </Td>
+                          <Td>
+                            <span className="text-micro">{ord.broker.toUpperCase()}</span>
+                            <Pill tone={envTone(ord.environment)} className="ml-1">
+                              {ord.environment}
+                            </Pill>
+                          </Td>
+                          <Td align="right" className="num">
+                            <div>{ord.quantity}</div>
+                            <div className="text-nano text-muted">
+                              {fmtMoney(ord.filled_avg_price || ord.limit_price || ord.reference_price, 2, ord.currency)}
+                            </div>
+                          </Td>
+                          <Td align="right" className="num text-nano">
+                            <div className="text-negative">
+                              SL {ord.stop_loss_price ? fmtMoney(ord.stop_loss_price, 2, ord.currency) : "—"}
+                            </div>
+                            <div className="text-positive">
+                              TP {ord.take_profit_price ? fmtMoney(ord.take_profit_price, 2, ord.currency) : "—"}
+                            </div>
+                          </Td>
+                          <Td>
+                            <Pill tone={sm.tone}>{sm.label}</Pill>
+                            {ord.reject_reason ? (
+                              <div className="mt-0.5 max-w-[220px] truncate text-nano text-negative" title={ord.reject_reason}>
+                                {ord.reject_reason}
+                              </div>
+                            ) : null}
+                          </Td>
+                          <Td align="right">
+                            <button
+                              type="button"
+                              onClick={() => setExpandedOrderId(expanded ? null : ord.id)}
+                              className="inline-flex items-center gap-0.5 text-micro font-medium text-accent hover:underline"
+                            >
+                              明细
+                              {expanded ? (
+                                <ChevronUp className="h-3.5 w-3.5" aria-hidden />
+                              ) : (
+                                <ChevronDown className="h-3.5 w-3.5" aria-hidden />
+                              )}
+                            </button>
+                          </Td>
+                        </tr>
+                        {expanded && ord.risk_check ? (
+                          <tr>
+                            <td colSpan={7} className="border-b border-line bg-panelAlt px-3 py-2.5">
+                              <div className="text-micro font-medium text-ink">
+                                硬风控逐项审计（{ord.client_order_id}）
+                              </div>
+                              <div className="mt-1.5 grid gap-1.5 sm:grid-cols-2 lg:grid-cols-3">
+                                {ord.risk_check.checks.map((ck) => (
+                                  <div
+                                    key={ck.rule}
+                                    className={clsx(
+                                      "rounded border px-2 py-1 text-nano",
+                                      ck.passed
+                                        ? "border-positive/25 bg-white text-inkSoft"
+                                        : "border-negative/35 bg-negativeSoft text-negative",
+                                    )}
+                                  >
+                                    <span className="font-semibold">
+                                      {ck.passed ? "✓" : "✕"} {ck.label}：
+                                    </span>
+                                    {ck.detail}
+                                  </div>
+                                ))}
+                              </div>
+                            </td>
+                          </tr>
+                        ) : null}
+                      </Fragment>
+                    );
+                  })}
+                </tbody>
+              </TableWrap>
+            )}
+          </Card>
+        </div>
+      ) : null}
+    </div>
+  );
+}
