@@ -44,7 +44,7 @@ QuantPilot AI 是一个可以在自己电脑上运行的投资研究工具，支
 
 ![K 线趋势工作台，展示价格走势、缠论标注与多周期分析](docs/screenshots/02-trend-chanlun.png)
 
-![个股研报的投资假设与反方分析](docs/screenshots/04-research-premortem.png)
+![个股研报列出事实、推断和引用证据，右上角可进入反方压力测试](docs/screenshots/04-research-premortem.png)
 
 </details>
 
@@ -186,7 +186,7 @@ flowchart TD
 
 服务端测试在 `backend` 目录运行。macOS 和 Linux 使用 `.venv/bin/python -m pytest`，Windows 使用 `.\.venv\Scripts\python.exe -m pytest`。网页端在 `frontend` 目录依次运行 `npx tsc --noEmit` 和 `npm run build`，检查类型并构建网页。
 
-提交问题时，请附上所在页面、标的代码、数据时间，以及实际看到的结果。这些信息有助于区分数据来源、计算和页面显示的问题。
+反馈行情或信号问题时，请附上所在页面、标的代码、数据时间，以及实际看到的结果。这些信息有助于区分数据来源、计算和页面显示的问题。
 
 [自动检查记录](https://github.com/curtainchris233-hub/QuantPilot-AI/actions/workflows/ci.yml) · [问题反馈](https://github.com/curtainchris233-hub/QuantPilot-AI/issues) · [界面设计说明](docs/UI_UX_DESIGN_SPEC.md)
 
