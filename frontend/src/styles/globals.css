@@ -3,19 +3,19 @@
 @tailwind utilities;
 
 :root {
-  --glacier-bg-base: #e9f2fc;
+  --glacier-bg-base: #eaf3fc;
   --glacier-bg-mid: #eaf5fc;
   --glacier-bg-top: #f5f9fd;
   --glacier-glow-cyan: rgba(208, 242, 241, 0.72);
   --glacier-glow-blue: rgba(188, 220, 252, 0.56);
   --glacier-glow-violet: rgba(214, 224, 255, 0.38);
 
-  --glacier-surface: rgba(255, 255, 255, 0.76);
-  --glacier-surface-dense: rgba(255, 255, 255, 0.89);
-  --glacier-surface-subtle: rgba(244, 249, 255, 0.74);
+  --glacier-surface: rgba(255, 255, 255, 0.78);
+  --glacier-surface-dense: rgba(255, 255, 255, 0.90);
+  --glacier-surface-subtle: rgba(240, 247, 254, 0.78);
   --glacier-surface-solid: #ffffff;
   --glacier-rim: rgba(255, 255, 255, 0.88);
-  --glacier-divider: rgba(98, 132, 169, 0.14);
+  --glacier-divider: rgba(98, 132, 169, 0.16);
   --glacier-shadow: 0 6px 24px rgba(50, 96, 150, 0.095), 0 1px 2px rgba(17, 36, 64, 0.035);
   --glacier-sheen: inset 0 1px 0 rgba(255, 255, 255, 0.86);
   --glacier-blur: blur(20px) saturate(116%);
@@ -27,7 +27,7 @@
   --brand-cyan-deep: #18a99f;
 
   --ink: #112440;
-  --ink-soft: #465e7c;
+  --ink-soft: #354f70;
   --ink-muted: #536c8a;
   --focus: #2486ec;
 
