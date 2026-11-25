@@ -10,6 +10,7 @@ import {
   RefreshCw,
   Search,
   Sparkles,
+  X,
 } from "lucide-react";
 import {
   ApiError,
@@ -32,8 +33,10 @@ import {
   LoadingBlock,
   Pill,
   QualityBadge,
+  SegmentedTabs,
   formatDateTime,
 } from "@/components/ui";
+import { MotionPanel } from "@/components/motion";
 
 type ScopeKey = "all" | "watchlist" | "us" | "hk" | "cn" | "macro";
 
@@ -192,31 +195,21 @@ export function NewsFeedPanel({
           }
           aside={
             compact && !symbol ? (
-              <div className="flex items-center gap-1 rounded-pill border border-white/80 bg-[#E6F1FC]/80 p-0.5">
-                {scopeOptions.map((tab) => (
-                  <button
-                    key={tab.id}
-                    type="button"
-                    onClick={() => setScope(tab.id)}
-                    className={clsx(
-                      "rounded-pill px-2 py-0.5 text-[10.5px] font-medium transition-all",
-                      scope === tab.id
-                        ? "bg-gradient-to-r from-[#45B9F5] to-[#2474E9] text-white shadow-sm"
-                        : "text-inkSoft hover:bg-white/70 hover:text-ink",
-                    )}
-                  >
-                    {tab.label}
-                  </button>
-                ))}
-              </div>
+              <SegmentedTabs
+                ariaLabel="资讯分类"
+                size="xs"
+                value={scope}
+                onChange={setScope}
+                items={scopeOptions.map((t) => ({ id: t.id, label: t.label }))}
+              />
             ) : (
               <Button
                 size="sm"
                 variant="secondary"
                 onClick={() => loadNews(true)}
                 loading={refreshing}
+                icon={<RefreshCw className="h-3.5 w-3.5" />}
               >
-                <RefreshCw className="h-3.5 w-3.5" aria-hidden />
                 拉取最新
               </Button>
             )
@@ -227,25 +220,13 @@ export function NewsFeedPanel({
         {!compact ? (
           <div className="flex flex-wrap items-center justify-between gap-2 border-y border-line bg-[#EEF5FD]/75 px-4 py-2">
             {!symbol ? (
-              <div className="flex flex-wrap items-center gap-1" role="tablist" aria-label="资讯分类">
-                {SCOPES.map((tab) => (
-                  <button
-                    key={tab.id}
-                    type="button"
-                    role="tab"
-                    aria-selected={scope === tab.id}
-                    onClick={() => setScope(tab.id)}
-                    className={clsx(
-                      "rounded-pill px-2.5 py-1 text-micro font-medium transition-all",
-                      scope === tab.id
-                        ? "bg-gradient-to-r from-[#45B9F5] to-[#2474E9] text-white shadow-sm"
-                        : "text-inkSoft hover:bg-white/75 hover:text-ink",
-                    )}
-                  >
-                    {tab.label}
-                  </button>
-                ))}
-              </div>
+              <SegmentedTabs
+                ariaLabel="资讯分类"
+                size="sm"
+                value={scope}
+                onChange={setScope}
+                items={SCOPES.map((t) => ({ id: t.id, label: t.label }))}
+              />
             ) : (
               <span className="text-micro text-muted">
                 已按标的 <strong className="num text-ink">{symbol}</strong> 过滤相关快讯
@@ -261,8 +242,18 @@ export function NewsFeedPanel({
                 value={filterText}
                 onChange={(e) => setFilterText(e.target.value)}
                 placeholder="筛选关键词 / 代码…"
-                className="w-full rounded-pill border border-lineStrong bg-white/90 py-1 pl-8 pr-3 text-micro text-ink placeholder:text-mutedSoft focus:border-accent focus:outline-none focus:ring-2 focus:ring-focus/25"
+                className="w-full rounded-pill border border-lineStrong bg-white/90 py-1 pl-8 pr-7 text-micro text-ink placeholder:text-mutedSoft focus:border-accent focus:outline-none focus:ring-2 focus:ring-focus/25"
               />
+              {filterText ? (
+                <button
+                  type="button"
+                  aria-label="清空筛选关键词"
+                  onClick={() => setFilterText("")}
+                  className="pressable absolute right-2 top-1/2 -translate-y-1/2 rounded-full p-0.5 text-muted hover:bg-panelAlt hover:text-ink"
+                >
+                  <X className="h-3 w-3" aria-hidden />
+                </button>
+              ) : null}
             </div>
           </div>
         ) : null}
@@ -274,6 +265,7 @@ export function NewsFeedPanel({
           <ErrorBlock
             title="市场动态暂不可用"
             message={`${error.message}${error.code ? `（${error.code}）` : ""}`}
+            retrying={refreshing}
             onRetry={() => loadNews(true)}
           />
         ) : visibleItems.length === 0 ? (
@@ -281,88 +273,101 @@ export function NewsFeedPanel({
             title={
               feed?.quality_status === "UNAVAILABLE"
                 ? "当前上游资讯源暂不可达"
-                : "当前筛选条件下暂无动态"
+                : filterText.trim()
+                  ? `未找到包含「${filterText.trim()}」的快讯`
+                  : "当前分类下暂无动态"
             }
             description={
               feed?.source_errors?.length
                 ? `未伪造占位快讯。上游状态：${feed.source_errors.slice(0, 2).join("；")}`
-                : "可以切换「全部」或点击重试。"
+                : filterText.trim()
+                  ? "可以清空筛选关键词或切换「全部」查看最新快讯。"
+                  : "可以切换「全部」或点击重试。"
             }
             action={
-              <Button size="sm" variant="secondary" onClick={() => loadNews(true)}>
-                重试拉取
-              </Button>
+              filterText.trim() ? (
+                <Button size="sm" variant="secondary" onClick={() => setFilterText("")}>
+                  清空筛选关键词
+                </Button>
+              ) : (
+                <Button size="sm" variant="secondary" onClick={() => loadNews(true)} loading={refreshing}>
+                  重试拉取
+                </Button>
+              )
             }
           />
         ) : compact ? (
-          <ul className="flex-1 divide-y divide-line/70 px-4">
-            {visibleItems.map((item) => (
-              <li
-                key={item.news_id}
-                className="group flex items-start justify-between gap-2.5 py-2.5 transition-colors"
-              >
-                <div className="min-w-0 flex-1">
-                  <div className="flex items-start gap-2">
-                    <BookOpenText className="mt-0.5 h-3.5 w-3.5 shrink-0 text-accent" aria-hidden />
-                    {item.url ? (
-                      <a
-                        href={item.url}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="line-clamp-1 text-label font-medium text-ink hover:text-accentStrong"
-                        title={item.title}
-                      >
-                        {item.title}
-                      </a>
-                    ) : (
-                      <span className="line-clamp-1 text-label font-medium text-ink" title={item.title}>
-                        {item.title}
-                      </span>
-                    )}
-                  </div>
-                  <div className="mt-1 flex flex-wrap items-center gap-1.5 pl-5 text-[10.5px] text-muted">
-                    <span>{MARKET_LABEL[item.market] || item.market}</span>
-                    <span>·</span>
-                    <span className="truncate">{item.source}</span>
-                    {item.in_portfolio ? <Pill tone="accent">持仓</Pill> : null}
-                    {item.affected_symbols.slice(0, 2).map((sym) => (
-                      <Link
-                        key={sym}
-                        href={`/research?symbol=${encodeURIComponent(sym)}`}
-                        className="num font-semibold text-accentStrong hover:underline"
-                      >
-                        {sym}
-                      </Link>
-                    ))}
-                  </div>
-                </div>
-                <div className="flex shrink-0 flex-col items-end gap-1">
-                  <span className="num text-[10.5px] text-muted" title={formatDateTime(item.published_at)}>
-                    {formatDateTime(item.published_at).slice(0, 5) || relativeTime(item.published_at)}
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => runAnalyze(item, false)}
-                    className="inline-flex items-center gap-1 rounded-pill bg-accentSoft/80 px-2 py-0.5 text-[10.5px] font-medium text-accentStrong transition-colors hover:bg-accent hover:text-white"
-                  >
-                    <Sparkles className="h-2.5 w-2.5" aria-hidden />
-                    分析
-                  </button>
-                </div>
-              </li>
-            ))}
-          </ul>
-        ) : (
-          <ul className="divide-y divide-line">
-            {visibleItems.map((item) => (
-              <li
-                key={item.news_id}
-                className="group px-4 py-3 transition-colors hover:bg-accent/[0.035]"
-              >
-                <div className="flex flex-col gap-1.5 sm:flex-row sm:items-start sm:justify-between">
+          <MotionPanel panelKey={scope} className="flex flex-1 flex-col">
+            <ul className="flex-1 divide-y divide-line/70 px-4">
+              {visibleItems.map((item) => (
+                <li
+                  key={item.news_id}
+                  className="group flex items-start justify-between gap-2.5 py-2.5 transition-colors duration-fast"
+                >
                   <div className="min-w-0 flex-1">
-                    <div className="flex flex-wrap items-center gap-1.5 text-nano text-muted">
-                      <Badge tone={item.category === "风险监管" ? "negative" : item.category === "财报业绩" ? "accent" : "neutral"}>
+                    <div className="flex items-start gap-2">
+                      <BookOpenText className="mt-0.5 h-3.5 w-3.5 shrink-0 text-accent" aria-hidden />
+                      {item.url ? (
+                        <a
+                          href={item.url}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="line-clamp-1 text-label font-medium text-ink hover:text-accentStrong"
+                          title={item.title}
+                        >
+                          {item.title}
+                        </a>
+                      ) : (
+                        <span className="line-clamp-1 text-label font-medium text-ink" title={item.title}>
+                          {item.title}
+                        </span>
+                      )}
+                    </div>
+                    <div className="mt-1 flex flex-wrap items-center gap-1.5 pl-5 text-[10.5px] text-muted">
+                      <span>{MARKET_LABEL[item.market] || item.market}</span>
+                      <span>·</span>
+                      <span className="truncate">{item.source}</span>
+                      {item.in_portfolio ? <Pill tone="accent">持仓</Pill> : null}
+                      {item.affected_symbols.slice(0, 2).map((sym) => (
+                        <Link
+                          key={sym}
+                          href={`/research?symbol=${encodeURIComponent(sym)}`}
+                          className="num font-semibold text-accentStrong hover:underline"
+                        >
+                          {sym}
+                        </Link>
+                      ))}
+                    </div>
+                  </div>
+                  <div className="flex shrink-0 flex-col items-end gap-1">
+                    <span className="num text-[10.5px] text-muted" title={formatDateTime(item.published_at)}>
+                      {relativeTime(item.published_at)}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => runAnalyze(item, false)}
+                      className="pressable inline-flex items-center gap-1 rounded-pill bg-accentSoft/80 px-2 py-0.5 text-[10.5px] font-medium text-accentStrong hover:bg-accent hover:text-white"
+                    >
+                      <Sparkles className="h-2.5 w-2.5" aria-hidden />
+                      分析
+                    </button>
+                  </div>
+                </li>
+              ))}
+            </ul>
+          </MotionPanel>
+        ) : (
+          <MotionPanel panelKey={scope}>
+            <ul className="divide-y divide-line">
+              {visibleItems.map((item) => (
+                <li
+                  key={item.news_id}
+                  className="group px-4 py-3 transition-colors duration-fast hover:bg-accent/[0.04]"
+                >
+                  <div className="flex flex-col gap-1.5 sm:flex-row sm:items-start sm:justify-between">
+                    <div className="min-w-0 flex-1">
+                      <div className="flex flex-wrap items-center gap-1.5 text-nano text-muted">
+                        <Badge tone={item.category === "风险监管" ? "negative" : item.category === "财报业绩" ? "accent" : "neutral"}>
                         {item.category}
                       </Badge>
                       <span>{MARKET_LABEL[item.market] || item.market}</span>
@@ -445,6 +450,7 @@ export function NewsFeedPanel({
               </li>
             ))}
           </ul>
+          </MotionPanel>
         )}
 
         {/* Footer provenance bar */}

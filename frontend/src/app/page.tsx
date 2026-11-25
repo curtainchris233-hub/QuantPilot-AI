@@ -52,6 +52,15 @@ import { PortfolioPerformanceCard } from "@/components/PortfolioPerformanceCard"
 import { SectorHeatmapCard } from "@/components/SectorHeatmapCard";
 import TradePlanModal from "@/components/TradePlanModal";
 import {
+  AnimatedNumber,
+  Collapsible,
+  InfoTip,
+  MotionBar,
+  MotionPanel,
+  useToast,
+} from "@/components/motion";
+import { inferCurrencyFromSymbol, normalizeSymbolInput } from "@/lib/format";
+import {
   Button,
   Card,
   CardHeader,
@@ -173,50 +182,83 @@ export default function GlacierWorkbenchPage() {
   const [watchErr, setWatchErr] = useState<string | null>(null);
   const [activePlan, setActivePlan] = useState<SignalItem | null>(null);
 
+  const { toast } = useToast();
   const barsLoadedRef = useRef<Set<string>>(new Set());
 
   /* --------------------------------------------------------- data loaders */
 
   const loadPulse = useCallback(async (force = false) => {
-    setPulse((prev) => (prev.state === "ready" && force ? prev : { state: "loading" }));
+    setPulse((prev) => (prev.state === "ready" ? prev : { state: "loading" }));
     try {
       setPulse({ state: "ready", data: await fetchWorkbenchPulse(force) });
     } catch (e) {
       const err = e as ApiError;
-      setPulse({ state: "error", error: err?.message || "获取跨市场脉搏失败", code: err?.code });
+      setPulse((prev) =>
+        prev.state === "ready" && force
+          ? prev
+          : { state: "error", error: err?.message || "获取跨市场脉搏失败", code: err?.code },
+      );
     }
   }, []);
 
   const loadSignals = useCallback(async () => {
-    setSignals({ state: "loading" });
+    setSignals((prev) => (prev.state === "ready" ? prev : { state: "loading" }));
     try {
       setSignals({ state: "ready", data: await fetchActiveSignals() });
     } catch (e) {
       const err = e as ApiError;
-      setSignals({ state: "error", error: err?.message || "获取量化信号失败", code: err?.code });
+      setSignals((prev) =>
+        prev.state === "ready"
+          ? prev
+          : { state: "error", error: err?.message || "获取量化信号失败", code: err?.code },
+      );
     }
   }, []);
 
-  const loadBrief = useCallback(async (force = false) => {
-    if (force) setGeneratingBrief(true);
-    else setBrief({ state: "loading" });
-    try {
-      setBrief({ state: "ready", data: await fetchDailyBrief(force) });
-    } catch (e) {
-      const err = e as ApiError;
-      setBrief({ state: "error", error: err?.message || "获取投研晨报失败", code: err?.code });
-    } finally {
-      setGeneratingBrief(false);
-    }
-  }, []);
+  const loadBrief = useCallback(
+    async (force = false) => {
+      if (force) setGeneratingBrief(true);
+      else setBrief((prev) => (prev.state === "ready" ? prev : { state: "loading" }));
+      try {
+        const data = await fetchDailyBrief(force);
+        setBrief({ state: "ready", data });
+        if (force) {
+          toast({
+            tone: "success",
+            title: "今日投研晨报已更新",
+            description: data.date ? `基线日期 ${data.date}，可点击查看完整结构化晨报。` : "已按最新行情重新生成。",
+            action: { label: "查看完整晨报 →", href: "/signals?tab=brief" },
+          });
+        }
+      } catch (e) {
+        const err = e as ApiError;
+        if (force) {
+          toast({
+            tone: "danger",
+            title: "生成今日晨报失败",
+            description: err?.message || "请稍后重试。",
+          });
+        } else {
+          setBrief({ state: "error", error: err?.message || "获取投研晨报失败", code: err?.code });
+        }
+      } finally {
+        setGeneratingBrief(false);
+      }
+    },
+    [toast],
+  );
 
   const loadPortfolio = useCallback(async () => {
-    setPortfolio({ state: "loading" });
+    setPortfolio((prev) => (prev.state === "ready" ? prev : { state: "loading" }));
     try {
       setPortfolio({ state: "ready", data: await fetchPortfolio() });
     } catch (e) {
       const err = e as ApiError;
-      setPortfolio({ state: "error", error: err?.message || "读取模拟账户失败", code: err?.code });
+      setPortfolio((prev) =>
+        prev.state === "ready"
+          ? prev
+          : { state: "error", error: err?.message || "读取模拟账户失败", code: err?.code },
+      );
     }
   }, []);
 
@@ -278,19 +320,21 @@ export default function GlacierWorkbenchPage() {
     loadBarsFor(fresh);
   }, [pulse, loadBarsFor]);
 
-  // Controlled auto-refresh (pauses when tab is hidden)
+  // Controlled auto-refresh (pauses when tab is hidden; pure state updates without StrictMode double-fire)
   useEffect(() => {
     if (rhythm === 0) return;
-    setCountdown(rhythm);
+    let remaining = rhythm;
+    setCountdown(remaining);
     const id = window.setInterval(() => {
       if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
-      setCountdown((prev) => {
-        if (prev <= 1) {
-          loadPulse(true);
-          return rhythm;
-        }
-        return prev - 1;
-      });
+      remaining -= 1;
+      if (remaining <= 0) {
+        remaining = rhythm;
+        setCountdown(rhythm);
+        void loadPulse(true);
+      } else {
+        setCountdown(remaining);
+      }
     }, 1000);
     return () => window.clearInterval(id);
   }, [rhythm, loadPulse]);
@@ -306,7 +350,7 @@ export default function GlacierWorkbenchPage() {
 
   const handleAddWatch = async (e: React.FormEvent) => {
     e.preventDefault();
-    const sym = newWatchSym.trim().toUpperCase();
+    const sym = normalizeSymbolInput(newWatchSym);
     if (!sym) return;
     setWatchBusy(true);
     setWatchErr(null);
@@ -314,6 +358,7 @@ export default function GlacierWorkbenchPage() {
       await addWatchlistItem({ symbol: sym });
       setNewWatchSym("");
       await loadPulse(true);
+      toast({ tone: "success", title: `已加入自选：${sym}`, durationMs: 2600 });
     } catch (err) {
       setWatchErr((err as ApiError)?.message || "添加自选失败");
     } finally {
@@ -327,6 +372,24 @@ export default function GlacierWorkbenchPage() {
     try {
       await removeWatchlistItem(symbol);
       await loadPulse(true);
+      toast({
+        tone: "info",
+        title: `已从自选移除 ${symbol}`,
+        description: "如需恢复可点击右侧撤销。",
+        durationMs: 5500,
+        action: {
+          label: "撤销移除",
+          onClick: async () => {
+            try {
+              await addWatchlistItem({ symbol });
+              await loadPulse(true);
+              toast({ tone: "success", title: `已恢复自选：${symbol}`, durationMs: 2200 });
+            } catch {
+              toast({ tone: "danger", title: `恢复 ${symbol} 失败` });
+            }
+          },
+        },
+      });
     } catch (err) {
       setWatchErr((err as ApiError)?.message || "移除自选失败");
     } finally {
@@ -475,21 +538,23 @@ export default function GlacierWorkbenchPage() {
 
   return (
     <div className="space-y-3.5">
-      {/* L1 / Kill-Switch Above-the-Fold Urgent Banner (when triggered) */}
-      {policy?.kill_switch_active ? (
-        <div
-          role="alert"
-          className="glass-card flex flex-wrap items-center justify-between gap-2 border-negative/40 bg-negativeSoft/90 px-4 py-2.5"
-        >
-          <div className="flex items-center gap-2 text-body font-semibold text-negative">
-            <ShieldAlert className="h-4 w-4 shrink-0" aria-hidden />
-            <span>全局 Kill-Switch 急停已激活：{policy.kill_switch_reason || "新开仓已锁定"}</span>
+      {/* L1 / Kill-Switch Above-the-Fold Urgent Banner (smooth collapsible entrance/exit) */}
+      <Collapsible open={Boolean(policy?.kill_switch_active)}>
+        {policy?.kill_switch_active ? (
+          <div
+            role="alert"
+            className="glass-card flex flex-wrap items-center justify-between gap-2 border-negative/40 bg-negativeSoft/90 px-4 py-2.5"
+          >
+            <div className="flex items-center gap-2 text-body font-semibold text-negative">
+              <ShieldAlert className="h-4 w-4 shrink-0" aria-hidden />
+              <span>全局 Kill-Switch 急停已激活：{policy.kill_switch_reason || "新开仓已锁定"}</span>
+            </div>
+            <Button size="sm" variant="danger" href="/trading?tab=risk">
+              前往风控中心排查
+            </Button>
           </div>
-          <Button size="sm" variant="danger" href="/trading?tab=risk">
-            前往风控中心排查
-          </Button>
-        </div>
-      ) : null}
+        ) : null}
+      </Collapsible>
 
       {/* ================================================================ ROW 1: Hero (7 cols) + Market Overview (5 cols) */}
       <div className="grid grid-cols-1 gap-3.5 xl:grid-cols-12">
@@ -514,7 +579,11 @@ export default function GlacierWorkbenchPage() {
               洞察结构性机会，把握下一轮产业趋势。
             </h1>
             <p className="mt-1 text-body text-inkSoft">
-              AI 证据链研报 × <code className="font-mono text-micro text-accentStrong">measured_v2</code>{" "}
+              AI 证据链研报 ×{" "}
+              <span className="inline-flex items-center gap-0.5">
+                <code className="font-mono text-micro text-accentStrong">measured_v2</code>
+                <InfoTip text="全部基于真实财报、K 线与 VIX 波动率计算的实测评分口径，缺数显式披露、绝不伪造。" />
+              </span>{" "}
               多因子评分 × 生产级硬风控，构建从投研到交易的完整决策闭环。
             </p>
           </div>
@@ -546,32 +615,33 @@ export default function GlacierWorkbenchPage() {
               </Button>
             </div>
 
-            {/* Refresh Rhythm Pill */}
+            {/* Refresh Rhythm Pill (sliding capsule + jitter-free fixed-width countdown) */}
             <div className="inline-flex items-center gap-1 rounded-pill border border-white/85 bg-white/80 p-0.5 text-nano shadow-sm">
               <Clock className="ml-1.5 h-3 w-3 text-muted" aria-hidden />
-              {([0, 60, 300] as RefreshRhythm[]).map((sec) => (
-                <button
-                  key={sec}
-                  type="button"
-                  onClick={() => setRhythm(sec)}
-                  className={clsx(
-                    "rounded-pill px-2 py-0.5 font-medium transition-colors",
-                    rhythm === sec ? "bg-accent text-white" : "text-muted hover:text-ink",
-                  )}
-                >
-                  {sec === 0 ? "手动" : sec === 60 ? "60s" : "5m"}
-                </button>
-              ))}
-              {rhythm > 0 ? <span className="num px-1 text-[10px] text-muted">{countdown}s</span> : null}
+              <SegmentedTabs
+                ariaLabel="自动刷新频率"
+                size="xs"
+                value={String(rhythm) as "0" | "60" | "300"}
+                onChange={(v) => setRhythm(Number(v) as RefreshRhythm)}
+                className="border-0 bg-transparent p-0 shadow-none"
+                items={[
+                  { id: "0", label: "手动" },
+                  { id: "60", label: "60s" },
+                  { id: "300", label: "5m" },
+                ]}
+              />
+              {rhythm > 0 ? (
+                <span className="num min-w-[26px] text-center text-[10px] text-muted">{countdown}s</span>
+              ) : null}
               <button
                 type="button"
                 onClick={refreshAll}
                 disabled={refreshing}
                 aria-label="立即刷新全部"
                 title="立即刷新全部行情与信号"
-                className="flex h-6 w-6 items-center justify-center rounded-pill text-inkSoft hover:bg-accentSoft hover:text-accentStrong"
+                className="pressable flex h-6 w-6 items-center justify-center rounded-pill text-inkSoft hover:bg-accentSoft hover:text-accentStrong"
               >
-                <RefreshCw className={clsx("h-3 w-3", refreshing && "animate-spin")} aria-hidden />
+                <RefreshCw className={clsx("h-3 w-3", refreshing && "qp-spinner")} aria-hidden />
               </button>
             </div>
           </div>
@@ -602,9 +672,14 @@ export default function GlacierWorkbenchPage() {
           {pulse.state === "loading" ? (
             <LoadingBlock label="正在加载全球主要市场风向标…" rows={2} />
           ) : pulse.state === "error" ? (
-            <ErrorBlock title="市场概览加载失败" message={pulse.error} onRetry={() => loadPulse(true)} />
+            <ErrorBlock
+              title="市场概览加载失败"
+              message={pulse.error}
+              retrying={refreshing}
+              onRetry={() => loadPulse(true)}
+            />
           ) : (
-            <div className="px-4 pb-3.5">
+            <MotionPanel panelKey={marketTab} className="px-4 pb-3.5">
               <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
                 {overviewCards.map((card) => {
                   const qm = qualityMeta(card.quality_status);
@@ -620,7 +695,7 @@ export default function GlacierWorkbenchPage() {
                         : "accent";
                   const clickable = !card.symbol.startsWith("^");
                   const tile = (
-                    <div className="glass-subcard flex h-full flex-col justify-between p-3 transition-all duration-150 hover:-translate-y-[1px] hover:border-accent/35">
+                    <div className="glass-subcard pressable-tile flex h-full flex-col justify-between p-3 hover:border-accent/35">
                       <div className="flex items-center justify-between gap-1">
                         <span className="truncate text-micro font-medium text-inkSoft" title={card.name}>
                           {card.name}
@@ -684,7 +759,7 @@ export default function GlacierWorkbenchPage() {
                   <span className="num">更新 {formatDateTime(pulse.data.as_of)}</span>
                 ) : null}
               </div>
-            </div>
+            </MotionPanel>
           )}
         </Card>
       </div>
@@ -723,47 +798,47 @@ export default function GlacierWorkbenchPage() {
               <ErrorBlock title="评分暂不可用" message={signals.error} onRetry={loadSignals} />
             ) : (
               <div className="px-4 pb-3.5">
-                <div className="flex flex-col items-center gap-4 sm:flex-row">
+                <div className="flex flex-col items-center gap-4 sm:flex-row sm:items-center">
                   <ScoreGauge
                     score={aggregateScores?.composite ?? null}
                     label="三维综合分"
-                    size={122}
+                    size={112}
                   />
-                  <div className="w-full min-w-0 flex-1 space-y-2.5">
+                  <div className="w-full min-w-0 flex-1 space-y-2">
                     {[
                       {
                         label: "投资价值",
+                        tip: "基于真实毛利率、ROE、营收增速、现金流与估值计算，越高越优。",
                         value: aggregateScores?.investment ?? null,
-                        gradient: "from-[#35C9C1] to-[#2486EC]",
+                        gradient: "bg-gradient-to-r from-[#35C9C1] to-[#2486EC]",
                       },
                       {
                         label: "技术时机",
+                        tip: "基于趋势均线排列、RSI/MACD 动能与突破结构计算，越高越佳。",
                         value: aggregateScores?.timing ?? null,
-                        gradient: "from-[#45B9F5] to-[#2474E9]",
+                        gradient: "bg-gradient-to-r from-[#45B9F5] to-[#2474E9]",
                       },
                       {
-                        label: "风险控制",
+                        label: "风控安全分",
+                        tip: "由 100 减去风险指数换算（越高越稳健），与右侧「风险指数（越高越险）」互为镜像。",
                         value: aggregateScores?.riskControl ?? null,
-                        gradient: "from-[#26C9BF] to-[#13834F]",
+                        gradient: "bg-gradient-to-r from-[#26C9BF] to-[#13834F]",
                       },
                     ].map((dim) => (
-                      <div key={dim.label} className="flex items-center gap-2.5">
-                        <span className="w-16 shrink-0 text-micro font-medium text-inkSoft">
-                          {dim.label}
+                      <div key={dim.label} className="flex items-center gap-2">
+                        <span className="inline-flex w-[74px] shrink-0 items-center gap-0.5 text-micro font-medium text-inkSoft">
+                          <span className="truncate">{dim.label}</span>
+                          <InfoTip text={dim.tip} />
                         </span>
-                        <div className="h-2 flex-1 overflow-hidden rounded-full bg-[#DCEBF9]">
-                          <div
-                            className={clsx(
-                              "h-full rounded-full bg-gradient-to-r transition-all duration-500",
-                              dim.gradient,
-                            )}
-                            style={{
-                              width: `${dim.value !== null ? Math.max(4, Math.min(100, dim.value)) : 0}%`,
-                            }}
-                          />
+                        <div className="flex-1">
+                          <MotionBar percent={dim.value} barClassName={dim.gradient} />
                         </div>
-                        <span className="num w-8 shrink-0 text-right text-micro font-semibold text-ink">
-                          {dim.value !== null ? Math.round(dim.value) : "—"}
+                        <span className="w-7 shrink-0 text-right text-micro font-semibold text-ink">
+                          <AnimatedNumber
+                            value={dim.value}
+                            format={(n) => String(Math.round(n))}
+                            duration={440}
+                          />
                         </span>
                       </div>
                     ))}
@@ -804,141 +879,154 @@ export default function GlacierWorkbenchPage() {
               }
             />
 
-            {oppTab === "watch" ? (
-              <div className="flex flex-1 flex-col px-4 pb-3.5">
-                <form onSubmit={handleAddWatch} className="mb-2.5 flex items-center gap-1.5">
-                  <input
-                    value={newWatchSym}
-                    onChange={(e) => {
-                      setNewWatchSym(e.target.value);
-                      if (watchErr) setWatchErr(null);
-                    }}
-                    placeholder="添加代码（TSLA / 0700.HK / 600519.SH）"
-                    autoComplete="off"
-                    spellCheck={false}
-                    className="h-8 min-w-0 flex-1 rounded-control border border-lineStrong bg-white/90 px-2.5 text-micro uppercase text-ink placeholder:normal-case placeholder:text-mutedSoft focus:border-accent focus:outline-none"
-                  />
-                  <Button type="submit" size="sm" variant="primary" loading={watchBusy} className="h-8 px-2.5">
-                    <Plus className="h-3.5 w-3.5" aria-hidden />
-                    添加
-                  </Button>
-                </form>
-                {watchErr ? <p className="mb-1.5 text-nano text-negative">{watchErr}</p> : null}
+            <MotionPanel panelKey={oppTab} className="flex flex-1 flex-col">
+              {oppTab === "watch" ? (
+                <div className="flex flex-1 flex-col px-4 pb-3.5">
+                  <form onSubmit={handleAddWatch} className="mb-2.5 flex items-center gap-1.5">
+                    <input
+                      value={newWatchSym}
+                      onChange={(e) => {
+                        setNewWatchSym(e.target.value);
+                        if (watchErr) setWatchErr(null);
+                      }}
+                      placeholder="输入代码或名称（TSLA / 腾讯 / 600519）"
+                      autoComplete="off"
+                      spellCheck={false}
+                      className="h-8 min-w-0 flex-1 rounded-control border border-lineStrong bg-white/90 px-2.5 text-micro text-ink placeholder:text-mutedSoft focus:border-accent focus:outline-none"
+                    />
+                    <Button
+                      type="submit"
+                      size="sm"
+                      variant="primary"
+                      loading={watchBusy}
+                      icon={<Plus className="h-3.5 w-3.5" />}
+                      className="h-8 px-2.5"
+                    >
+                      添加
+                    </Button>
+                  </form>
+                  {watchErr ? <p className="animate-qp-shake mb-1.5 text-nano text-negative">{watchErr}</p> : null}
 
-                {watchItems.length === 0 ? (
-                  <EmptyBlock title="暂无自选标的" description="可在上方输入代码添加美/港/A 股。" />
-                ) : (
-                  <div className="max-h-[225px] overflow-y-auto">
-                    <table className="w-full border-collapse text-micro">
-                      <tbody className="divide-y divide-line/70">
-                        {watchItems.map((it) => (
-                          <tr key={it.canonical_symbol} className="group hover:bg-accent/[0.04]">
-                            <td className="py-1.5 pr-2">
+                  {watchItems.length === 0 ? (
+                    <EmptyBlock title="暂无自选标的" description="可在上方输入代码或中文名添加美/港/A 股。" />
+                  ) : (
+                    <div className="max-h-[225px] overflow-y-auto">
+                      <table className="w-full border-collapse text-micro">
+                        <tbody className="divide-y divide-line/70">
+                          {watchItems.map((it) => {
+                            const wCcy = inferCurrencyFromSymbol(it.canonical_symbol, it.currency);
+                            return (
+                              <tr key={it.canonical_symbol} className="group transition-colors duration-fast hover:bg-accent/[0.04]">
+                                <td className="py-1.5 pr-2">
+                                  <Link
+                                    href={`/stock/${encodeURIComponent(it.canonical_symbol)}`}
+                                    onClick={() => rememberSymbol(it.canonical_symbol)}
+                                    className="num font-semibold text-ink hover:text-accentStrong"
+                                  >
+                                    {it.canonical_symbol}
+                                  </Link>
+                                  <span className="ml-1.5 text-[10.5px] text-muted">{it.name}</span>
+                                </td>
+                                <td className="num py-1.5 text-right font-medium text-ink">
+                                  {it.price !== null ? fmtMoney(it.price, 2, wCcy) : "不可用"}
+                                </td>
+                                <td className="py-1.5 pl-2 text-right">
+                                  {it.price !== null ? <DeltaText value={it.change_percent} /> : "—"}
+                                </td>
+                                <td className="py-1.5 pl-1.5 text-right">
+                                  <button
+                                    type="button"
+                                    onClick={() => handleRemoveWatch(it.canonical_symbol)}
+                                    aria-label={`移除 ${it.canonical_symbol}`}
+                                    title="移除自选（支持 5 秒撤销）"
+                                    className="pressable rounded p-1 text-mutedSoft opacity-75 transition-opacity hover:bg-negativeSoft hover:text-negative sm:opacity-0 sm:group-hover:opacity-100 focus:opacity-100"
+                                  >
+                                    <Trash2 className="h-3 w-3" aria-hidden />
+                                  </button>
+                                </td>
+                              </tr>
+                            );
+                          })}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
+                </div>
+              ) : signals.state === "loading" ? (
+                <LoadingBlock label="正在扫描机会排行…" rows={3} />
+              ) : signals.state === "error" ? (
+                <ErrorBlock title="机会列表加载失败" message={signals.error} onRetry={loadSignals} />
+              ) : filteredOpps.length === 0 ? (
+                <EmptyBlock
+                  title={oppTab === "l2" ? "当前无满足 L2 阈值的标的" : "暂无可展示标的"}
+                  description="L2 为严苛量化初筛待复核候选（非买入指令），可前往「选股雷达」扩展扫描范围。"
+                />
+              ) : (
+                <div className="overflow-x-auto px-2 pb-3">
+                  <table className="w-full border-collapse text-micro">
+                    <thead>
+                      <tr className="border-b border-line text-[10.5px] text-muted">
+                        <th className="px-1.5 py-1.5 text-left font-semibold">代码</th>
+                        <th className="px-1.5 py-1.5 text-center font-semibold">评分</th>
+                        <th className="px-1.5 py-1.5 text-right font-semibold">最新价</th>
+                        <th className="px-1.5 py-1.5 text-right font-semibold">涨跌幅</th>
+                        <th className="px-1.5 py-1.5 text-right font-semibold">等级</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-line/65">
+                      {filteredOpps.map((item) => {
+                        const p = usablePrice(item);
+                        const itemCcy = inferCurrencyFromSymbol(item.symbol);
+                        const lv = signalLevelMeta(item.decision?.level);
+                        const shortLv =
+                          item.decision?.level === "L1"
+                            ? "L1 风险"
+                            : item.decision?.level === "L2"
+                              ? "L2 复核"
+                              : "L3 观察";
+                        return (
+                          <tr key={item.symbol} className="transition-colors duration-fast hover:bg-accent/[0.04]">
+                            <td className="px-1.5 py-2">
                               <Link
-                                href={`/stock/${encodeURIComponent(it.canonical_symbol)}`}
-                                onClick={() => rememberSymbol(it.canonical_symbol)}
-                                className="num font-semibold text-ink hover:text-accentStrong"
+                                href={`/stock/${encodeURIComponent(item.symbol)}`}
+                                onClick={() => rememberSymbol(item.symbol)}
+                                title={`${item.symbol} · ${item.name}`}
+                                className="flex items-center gap-1"
                               >
-                                {it.canonical_symbol}
+                                <span className="num font-bold text-ink hover:text-accentStrong">
+                                  {item.symbol}
+                                </span>
+                                <span className="hidden max-w-[68px] truncate text-[10.5px] text-muted 2xl:inline">
+                                  {item.name}
+                                </span>
                               </Link>
-                              <span className="ml-1.5 text-[10.5px] text-muted">{it.name}</span>
                             </td>
-                            <td className="num py-1.5 text-right font-medium text-ink">
-                              {it.price !== null ? fmtMoney(it.price, 2, it.currency) : "不可用"}
+                            <td className="px-1.5 py-2 text-center">
+                              <Pill tone={scoreBadgeTone(item.scores?.composite)}>
+                                <span className="num font-semibold">
+                                  {item.scores?.composite !== undefined ? Math.round(item.scores.composite) : "—"}
+                                </span>
+                              </Pill>
                             </td>
-                            <td className="py-1.5 pl-2 text-right">
-                              {it.price !== null ? <DeltaText value={it.change_percent} /> : "—"}
+                            <td className="num whitespace-nowrap px-1.5 py-2 text-right font-semibold text-ink">
+                              {p !== null ? fmtMoney(p, 2, itemCcy) : "不可用"}
                             </td>
-                            <td className="py-1.5 pl-1.5 text-right">
-                              <button
-                                type="button"
-                                onClick={() => handleRemoveWatch(it.canonical_symbol)}
-                                aria-label={`移除 ${it.canonical_symbol}`}
-                                className="rounded p-1 text-mutedSoft opacity-0 transition-opacity hover:bg-negativeSoft hover:text-negative group-hover:opacity-100 focus:opacity-100"
-                              >
-                                <Trash2 className="h-3 w-3" aria-hidden />
-                              </button>
+                            <td className="whitespace-nowrap px-1.5 py-2 text-right">
+                              {p !== null ? <DeltaText value={item.change_percent} /> : "—"}
+                            </td>
+                            <td className="px-1.5 py-2 text-right">
+                              <Pill tone={lv.tone} title={lv.text}>
+                                {shortLv}
+                              </Pill>
                             </td>
                           </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
-                )}
-              </div>
-            ) : signals.state === "loading" ? (
-              <LoadingBlock label="正在扫描机会排行…" rows={3} />
-            ) : signals.state === "error" ? (
-              <ErrorBlock title="机会列表加载失败" message={signals.error} onRetry={loadSignals} />
-            ) : filteredOpps.length === 0 ? (
-              <EmptyBlock
-                title={oppTab === "l2" ? "当前无满足 L2 阈值的标的" : "暂无可展示标的"}
-                description="L2 为严苛量化初筛待复核候选，可前往「选股雷达」扩展扫描范围。"
-              />
-            ) : (
-              <div className="overflow-x-auto px-2 pb-3">
-                <table className="w-full border-collapse text-micro">
-                  <thead>
-                    <tr className="border-b border-line text-[10.5px] text-muted">
-                      <th className="px-1.5 py-1.5 text-left font-semibold">代码</th>
-                      <th className="px-1.5 py-1.5 text-center font-semibold">评分</th>
-                      <th className="px-1.5 py-1.5 text-right font-semibold">最新价</th>
-                      <th className="px-1.5 py-1.5 text-right font-semibold">涨跌幅</th>
-                      <th className="px-1.5 py-1.5 text-right font-semibold">等级</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-line/65">
-                    {filteredOpps.map((item) => {
-                      const p = usablePrice(item);
-                      const lv = signalLevelMeta(item.decision?.level);
-                      const shortLv =
-                        item.decision?.level === "L1"
-                          ? "L1 风险"
-                          : item.decision?.level === "L2"
-                            ? "L2 复核"
-                            : "L3 观察";
-                      return (
-                        <tr key={item.symbol} className="transition-colors hover:bg-accent/[0.045]">
-                          <td className="px-1.5 py-2">
-                            <Link
-                              href={`/stock/${encodeURIComponent(item.symbol)}`}
-                              onClick={() => rememberSymbol(item.symbol)}
-                              title={`${item.symbol} · ${item.name}`}
-                              className="flex items-center gap-1"
-                            >
-                              <span className="num font-bold text-ink hover:text-accentStrong">
-                                {item.symbol}
-                              </span>
-                              <span className="hidden max-w-[68px] truncate text-[10.5px] text-muted 2xl:inline">
-                                {item.name}
-                              </span>
-                            </Link>
-                          </td>
-                          <td className="px-1.5 py-2 text-center">
-                            <Pill tone={scoreBadgeTone(item.scores?.composite)}>
-                              <span className="num font-semibold">
-                                {item.scores?.composite !== undefined ? Math.round(item.scores.composite) : "—"}
-                              </span>
-                            </Pill>
-                          </td>
-                          <td className="num whitespace-nowrap px-1.5 py-2 text-right font-semibold text-ink">
-                            {p !== null ? fmtMoney(p) : "不可用"}
-                          </td>
-                          <td className="whitespace-nowrap px-1.5 py-2 text-right">
-                            {p !== null ? <DeltaText value={item.change_percent} /> : "—"}
-                          </td>
-                          <td className="px-1.5 py-2 text-right">
-                            <Pill tone={lv.tone} title={lv.text}>
-                              {shortLv}
-                            </Pill>
-                          </td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
-              </div>
-            )}
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </MotionPanel>
           </Card>
         </div>
 
@@ -947,14 +1035,19 @@ export default function GlacierWorkbenchPage() {
           {/* Risk Monitoring Card */}
           <Card>
             <CardHeader
-              title="风险监控"
+              title={
+                <span className="inline-flex items-center gap-1">
+                  <span>风险监控</span>
+                  <InfoTip text="风险指数越高代表波动、回撤或事件风险越大（≥70 属高风险警戒）；L1 风险标的需优先复核防守止损。" />
+                </span>
+              }
               aside={<Pill tone={riskBadge.tone}>{riskBadge.text}</Pill>}
             />
             <div className="px-4 pb-3.5">
               <div className="flex items-center gap-2.5">
                 <RiskGauge
                   riskScore={aggregateScores?.risk ?? null}
-                  label="风险均分"
+                  label="风险指数"
                   size={98}
                 />
                 <div className="min-w-0 flex-1 space-y-1.5 text-micro">
@@ -1034,9 +1127,9 @@ export default function GlacierWorkbenchPage() {
             aside={
               <Link
                 href="/signals"
-                className="inline-flex items-center gap-0.5 text-micro font-medium text-accentStrong hover:underline"
+                className="group inline-flex items-center gap-0.5 text-micro font-medium text-accentStrong hover:underline"
               >
-                信号中心 <ChevronRight className="h-3.5 w-3.5" aria-hidden />
+                信号中心 <ChevronRight className="qp-icon-nudge-r h-3.5 w-3.5" aria-hidden />
               </Link>
             }
           />
@@ -1145,7 +1238,7 @@ export default function GlacierWorkbenchPage() {
                       <Link
                         key={e.symbol}
                         href={`/research?symbol=${encodeURIComponent(e.symbol)}`}
-                        className="inline-flex items-center gap-1 rounded-pill border border-white/85 bg-white/80 px-2 py-0.5 text-nano font-medium text-ink hover:border-accent/40"
+                        className="pressable inline-flex items-center gap-1 rounded-pill border border-white/85 bg-white/80 px-2 py-0.5 text-nano font-medium text-ink hover:border-accent/40"
                       >
                         <span className="num font-semibold">{e.symbol}</span>
                         <span className="text-caution">
@@ -1176,9 +1269,9 @@ export default function GlacierWorkbenchPage() {
               aside={
                 <Link
                   href="/research"
-                  className="inline-flex items-center gap-0.5 text-micro font-medium text-accentStrong hover:underline"
+                  className="group inline-flex items-center gap-0.5 text-micro font-medium text-accentStrong hover:underline"
                 >
-                  深度研报 <ChevronRight className="h-3.5 w-3.5" aria-hidden />
+                  深度研报 <ChevronRight className="qp-icon-nudge-r h-3.5 w-3.5" aria-hidden />
                 </Link>
               }
             />
@@ -1212,19 +1305,20 @@ export default function GlacierWorkbenchPage() {
               )}
             </div>
             <div className="flex items-center gap-2">
-              <button
-                type="button"
+              <Button
+                size="sm"
+                variant="ghost"
+                loading={generatingBrief}
                 onClick={() => loadBrief(true)}
-                disabled={generatingBrief}
-                className="text-micro font-medium text-accentStrong hover:underline disabled:opacity-50"
+                className="h-7 px-2 text-micro text-accentStrong"
               >
-                {generatingBrief ? "生成中…" : "生成今日晨报"}
-              </button>
+                生成今日晨报
+              </Button>
               <Link
-                href="/signals"
-                className="inline-flex items-center gap-0.5 text-micro font-medium text-inkSoft hover:text-accentStrong"
+                href="/signals?tab=brief"
+                className="group inline-flex items-center gap-0.5 text-micro font-medium text-inkSoft hover:text-accentStrong"
               >
-                全文 <ArrowRight className="h-3 w-3" aria-hidden />
+                全文 <ArrowRight className="qp-icon-nudge-r h-3 w-3" aria-hidden />
               </Link>
             </div>
           </div>
@@ -1246,20 +1340,18 @@ export default function GlacierWorkbenchPage() {
         }
       />
 
-      {/* Trade Plan Confirmation Modal (preserves mandatory human confirmation) */}
-      {activePlan?.trade_plan ? (
-        <TradePlanModal
-          plan={activePlan.trade_plan}
-          open={Boolean(activePlan?.trade_plan)}
-          onClose={() => setActivePlan(null)}
-          onExecuted={() => {
-            setActivePlan(null);
-            loadPortfolio();
-            loadSignals();
-            loadTradingMeta();
-          }}
-        />
-      ) : null}
+      {/* Trade Plan Confirmation Modal (kept mounted so exit transition plays smoothly) */}
+      <TradePlanModal
+        plan={activePlan?.trade_plan ?? null}
+        open={Boolean(activePlan?.trade_plan)}
+        onClose={() => setActivePlan(null)}
+        onExecuted={() => {
+          setActivePlan(null);
+          loadPortfolio();
+          loadSignals();
+          loadTradingMeta();
+        }}
+      />
     </div>
   );
 }

@@ -1,14 +1,13 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { CheckCircle2, KeyRound, Save, Sparkles, Trash2, Wifi } from "lucide-react";
+import { KeyRound, Save, Sparkles, Trash2, Wifi } from "lucide-react";
 import {
   ApiError,
   fetchLlmSettings,
   testLlmConnection,
   updateLlmSettings,
   type LlmSettingsPublic,
-  type LlmTestResult,
 } from "@/lib/api";
 import {
   Button,
@@ -16,10 +15,15 @@ import {
   CardHeader,
   ErrorBlock,
   LoadingBlock,
-  Notice,
   Pill,
   formatDateTime,
 } from "@/components/ui";
+import {
+  ChevronToggle,
+  Collapsible,
+  ConfirmDialog,
+  useToast,
+} from "@/components/motion";
 
 const PROVIDER_LABELS: Record<string, string> = {
   deepseek: "DeepSeek（推荐，性价比高）",
@@ -32,6 +36,7 @@ const INPUT =
   "w-full rounded-control border border-lineStrong bg-white px-2.5 py-1.5 text-label text-ink outline-none focus:border-accent focus-visible:ring-2 focus-visible:ring-focus/30";
 
 export function LlmSettingsCard() {
+  const { toast } = useToast();
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [llm, setLlm] = useState<LlmSettingsPublic | null>(null);
@@ -41,14 +46,12 @@ export function LlmSettingsCard() {
   const [model, setModel] = useState("");
   const [apiKey, setApiKey] = useState("");
   const [timeoutSec, setTimeoutSec] = useState("15");
+  const [showAdvanced, setShowAdvanced] = useState(false);
 
   const [saving, setSaving] = useState(false);
+  const [savedTick, setSavedTick] = useState(false);
   const [testing, setTesting] = useState(false);
-  const [feedback, setFeedback] = useState<{
-    tone: "success" | "warn" | "danger";
-    text: string;
-  } | null>(null);
-  const [testResult, setTestResult] = useState<LlmTestResult | null>(null);
+  const [confirmClear, setConfirmClear] = useState(false);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -56,11 +59,13 @@ export function LlmSettingsCard() {
     try {
       const data = await fetchLlmSettings();
       setLlm(data);
-      setProvider(data.provider || "deepseek");
+      const nextProvider = data.provider || "deepseek";
+      setProvider(nextProvider);
       setBaseUrl(data.base_url || "");
       setModel(data.model || "");
       setTimeoutSec(String(data.timeout_seconds ?? 15));
       setApiKey("");
+      if (nextProvider === "openai_compatible") setShowAdvanced(true);
     } catch (e) {
       const err = e as ApiError;
       setError(err.message || "读取大模型配置失败");
@@ -80,12 +85,13 @@ export function LlmSettingsCard() {
       setBaseUrl(defaults.base_url);
       setModel(defaults.model);
     }
+    if (nextProvider === "openai_compatible") {
+      setShowAdvanced(true);
+    }
   };
 
   const handleSave = async () => {
     setSaving(true);
-    setFeedback(null);
-    setTestResult(null);
     try {
       const res = await updateLlmSettings({
         provider,
@@ -96,15 +102,19 @@ export function LlmSettingsCard() {
       });
       setLlm(res.llm);
       setApiKey("");
-      setFeedback({
+      setSavedTick(true);
+      window.setTimeout(() => setSavedTick(false), 1400);
+      toast({
         tone: res.llm.configured ? "success" : "warn",
-        text: res.message,
+        title: res.llm.configured ? "大模型配置已保存" : "配置已保存（未填密钥）",
+        description: res.message,
       });
     } catch (e) {
       const err = e as ApiError;
-      setFeedback({
+      toast({
         tone: "danger",
-        text: `${err.message}${err.code ? `（${err.code}）` : ""}`,
+        title: "保存大模型配置失败",
+        description: `${err.message}${err.code ? `（${err.code}）` : ""}`,
       });
     } finally {
       setSaving(false);
@@ -113,16 +123,19 @@ export function LlmSettingsCard() {
 
   const handleClearKey = async () => {
     setSaving(true);
-    setFeedback(null);
-    setTestResult(null);
     try {
       const res = await updateLlmSettings({ clear_api_key: true });
       setLlm(res.llm);
       setApiKey("");
-      setFeedback({ tone: "warn", text: res.message });
+      setConfirmClear(false);
+      toast({
+        tone: "warn",
+        title: "已清除保存的 API Key",
+        description: "系统已切回免费本地规则化证据简报模式。",
+      });
     } catch (e) {
       const err = e as ApiError;
-      setFeedback({ tone: "danger", text: err.message });
+      toast({ tone: "danger", title: "清除密钥失败", description: err.message });
     } finally {
       setSaving(false);
     }
@@ -130,7 +143,6 @@ export function LlmSettingsCard() {
 
   const handleTest = async () => {
     setTesting(true);
-    setTestResult(null);
     try {
       const res = await testLlmConnection({
         provider,
@@ -138,20 +150,25 @@ export function LlmSettingsCard() {
         model: model.trim(),
         ...(apiKey.trim() ? { api_key: apiKey.trim() } : {}),
       });
-      setTestResult(res);
+      toast({
+        tone: res.ok ? "success" : "danger",
+        title: res.ok ? `大模型接口连通正常（${res.latency_ms} ms）` : "连通性测试未通过",
+        description: res.message,
+      });
     } catch (e) {
       const err = e as ApiError;
-      setTestResult({
-        ok: false,
-        provider,
-        model,
-        latency_ms: 0,
-        message: err.message || "连通性测试异常",
+      toast({
+        tone: "danger",
+        title: "连通性测试异常",
+        description: err.message || "请检查接口地址与 API Key 是否正确。",
       });
     } finally {
       setTesting(false);
     }
   };
+
+  const canTest = Boolean(llm?.configured || apiKey.trim());
+  const advancedExpanded = showAdvanced || provider === "openai_compatible";
 
   return (
     <Card>
@@ -173,17 +190,30 @@ export function LlmSettingsCard() {
         }
         description={
           <span className="text-micro text-muted">
-            用于「AI 研报」与「快讯影响分析」的深度解读。未配置 Key 时所有功能均可免费运行（规则化证据简报）；密钥仅存服务端数据库，永不回传明文。
+            用于「AI 研报」与「快讯影响分析」的深度解读。未配置 Key 时所有功能均可免费运行；密钥仅存服务端数据库，永不回传明文。
           </span>
         }
         aside={
           <div className="flex items-center gap-1.5">
-            <Button size="sm" variant="secondary" onClick={handleTest} loading={testing}>
-              <Wifi className="h-3.5 w-3.5" aria-hidden />
+            <Button
+              size="sm"
+              variant="secondary"
+              onClick={handleTest}
+              loading={testing}
+              disabled={!canTest}
+              icon={<Wifi className="h-3.5 w-3.5" />}
+              title={canTest ? "发起一次轻量探测请求" : "请先粘贴 API Key 或配置环境变量后再测试"}
+            >
               测试连通性
             </Button>
-            <Button size="sm" variant="primary" onClick={handleSave} loading={saving}>
-              <Save className="h-3.5 w-3.5" aria-hidden />
+            <Button
+              size="sm"
+              variant="primary"
+              onClick={handleSave}
+              loading={saving}
+              success={savedTick}
+              icon={<Save className="h-3.5 w-3.5" />}
+            >
               保存配置
             </Button>
           </div>
@@ -194,29 +224,8 @@ export function LlmSettingsCard() {
       {error ? <ErrorBlock title="读取 LLM 配置失败" message={error} onRetry={load} /> : null}
 
       {!loading && llm ? (
-        <div className="space-y-3 border-t border-line px-3 py-3">
-          {feedback ? (
-            <Notice
-              tone={feedback.tone === "success" ? "info" : feedback.tone === "warn" ? "warn" : "danger"}
-              title={feedback.tone === "success" ? "配置已生效" : feedback.tone === "warn" ? "提示" : "保存失败"}
-            >
-              {feedback.text}
-            </Notice>
-          ) : null}
-
-          {testResult ? (
-            <Notice
-              tone={testResult.ok ? "info" : "danger"}
-              title={testResult.ok ? "大模型接口连通正常" : "连通性测试未通过"}
-            >
-              <span className="inline-flex items-center gap-1.5">
-                {testResult.ok ? <CheckCircle2 className="h-3.5 w-3.5 text-positive" aria-hidden /> : null}
-                {testResult.message}
-              </span>
-            </Notice>
-          ) : null}
-
-          <div className="grid gap-3 md:grid-cols-2">
+        <div className="space-y-3 border-t border-line px-4 py-3.5">
+          <div className="grid gap-3 md:grid-cols-3">
             <label className="block space-y-1">
               <span className="text-micro font-medium text-inkSoft">模型服务商</span>
               <select
@@ -245,25 +254,13 @@ export function LlmSettingsCard() {
             </label>
 
             <label className="block space-y-1">
-              <span className="text-micro font-medium text-inkSoft">接口地址（Base URL）</span>
-              <input
-                value={baseUrl}
-                onChange={(e) => setBaseUrl(e.target.value)}
-                placeholder="https://api.deepseek.com/v1"
-                className={`${INPUT} font-mono`}
-              />
-            </label>
-
-            <label className="block space-y-1">
               <span className="flex items-center justify-between text-micro font-medium text-inkSoft">
                 <span className="inline-flex items-center gap-1">
                   <KeyRound className="h-3 w-3 text-muted" aria-hidden />
-                  API Key（留空保留当前密钥）
+                  API Key（留空保持不变）
                 </span>
                 {llm.api_key_masked ? (
-                  <span className="num text-nano text-positive">
-                    当前已存：{llm.api_key_masked}
-                  </span>
+                  <span className="num text-nano text-positive">已存：{llm.api_key_masked}</span>
                 ) : (
                   <span className="text-nano text-muted">尚未设置</span>
                 )}
@@ -279,23 +276,55 @@ export function LlmSettingsCard() {
             </label>
           </div>
 
-          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-line/70 pt-2.5 text-micro text-muted">
-            <div className="flex items-center gap-3">
-              <label className="inline-flex items-center gap-1.5">
-                <span>超时（秒）</span>
+          {/* Progressive disclosure: Base URL & timeout stay tucked unless custom provider or expanded */}
+          <Collapsible open={advancedExpanded}>
+            <div className="grid gap-3 rounded-subcard border border-line bg-panelAlt/70 p-3 md:grid-cols-3">
+              <label className="block space-y-1 md:col-span-2">
+                <span className="text-micro font-medium text-inkSoft">自定义接口地址（Base URL）</span>
+                <input
+                  value={baseUrl}
+                  onChange={(e) => setBaseUrl(e.target.value)}
+                  placeholder="https://api.deepseek.com/v1"
+                  className={`${INPUT} font-mono`}
+                />
+              </label>
+              <label className="block space-y-1">
+                <span className="text-micro font-medium text-inkSoft">请求超时（秒）</span>
                 <input
                   value={timeoutSec}
                   onChange={(e) => setTimeoutSec(e.target.value)}
                   inputMode="decimal"
-                  className="num w-16 rounded-control border border-lineStrong bg-white px-2 py-0.5 text-right text-micro text-ink"
+                  className={`${INPUT} num text-right`}
                 />
               </label>
+            </div>
+          </Collapsible>
+
+          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-line/70 pt-2.5 text-micro text-muted">
+            <div className="flex flex-wrap items-center gap-3">
+              {provider !== "openai_compatible" ? (
+                <button
+                  type="button"
+                  onClick={() => setShowAdvanced((v) => !v)}
+                  className="pressable inline-flex items-center gap-1 font-medium text-inkSoft hover:text-accentStrong"
+                >
+                  <ChevronToggle open={showAdvanced} />
+                  <span>
+                    {showAdvanced ? "收起接口高级选项" : `高级选项（默认接口 · 超时 ${timeoutSec}s）`}
+                  </span>
+                </button>
+              ) : null}
               {llm.updated_at ? (
                 <span className="num text-nano">更新于 {formatDateTime(llm.updated_at)}</span>
               ) : null}
             </div>
             {llm.key_source === "saved" ? (
-              <Button size="sm" variant="ghost" onClick={handleClearKey} disabled={saving}>
+              <Button
+                size="sm"
+                variant="ghost"
+                onClick={() => setConfirmClear(true)}
+                disabled={saving}
+              >
                 <Trash2 className="h-3.5 w-3.5 text-negative" aria-hidden />
                 <span className="text-negative">清除已保存密钥</span>
               </Button>
@@ -303,6 +332,17 @@ export function LlmSettingsCard() {
           </div>
         </div>
       ) : null}
+
+      <ConfirmDialog
+        open={confirmClear}
+        tone="danger"
+        title="清除已保存的大模型 API Key？"
+        description="清除后将永久删除服务端保存的密钥，AI 研报与事件影响分析将自动退化为免费规则化证据简报（仍可正常使用）。"
+        confirmLabel="确认清除"
+        loading={saving}
+        onCancel={() => setConfirmClear(false)}
+        onConfirm={handleClearKey}
+      />
     </Card>
   );
 }

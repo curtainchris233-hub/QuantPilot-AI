@@ -1,5 +1,16 @@
 "use client";
 
+import {
+  AnimatedNumber,
+  InfoTip,
+  MotionPanel,
+} from "@/components/motion";
+import {
+  inferCurrencyFromSymbol,
+  labelOrderSide,
+  labelOrderStatus,
+} from "@/lib/format";
+
 import { useMemo, useState } from "react";
 import Link from "next/link";
 import clsx from "clsx";
@@ -146,8 +157,12 @@ export function PortfolioPerformanceCard({
           {/* Headline NAV + 3 Compact KPIs */}
           <div className="flex flex-wrap items-end justify-between gap-3 border-b border-line pb-3">
             <div>
-              <div className="num text-[28px] font-bold leading-tight tracking-tight text-ink sm:text-[31px]">
-                {fmtMoney(portfolioState.data.total_nav, 2, "USD")}
+              <div className="text-[28px] font-bold leading-tight tracking-tight text-ink sm:text-[31px]">
+                <AnimatedNumber
+                  value={portfolioState.data.total_nav}
+                  format={(n) => fmtMoney(n, 2, "USD")}
+                  duration={480}
+                />
               </div>
               <div className="mt-0.5 flex flex-wrap items-center gap-2 text-label">
                 <DeltaText value={portfolioState.data.realized_return_pct} />
@@ -161,38 +176,49 @@ export function PortfolioPerformanceCard({
 
             <div className="grid grid-cols-3 gap-2">
               <div className="glass-subcard px-2.5 py-1.5 text-right">
-                <div className="num text-body font-semibold text-positive">
-                  {journal?.summary?.win_rate_pct !== null && journal?.summary?.win_rate_pct !== undefined
-                    ? `${journal.summary.win_rate_pct.toFixed(1)}%`
-                    : "—"}
+                <div className="text-body font-semibold text-positive">
+                  <AnimatedNumber
+                    value={journal?.summary?.win_rate_pct}
+                    format={(n) => `${n.toFixed(1)}%`}
+                    duration={420}
+                  />
                 </div>
                 <div className="text-[10.5px] text-muted">实测胜率</div>
               </div>
               <div className="glass-subcard px-2.5 py-1.5 text-right">
                 <div
                   className={clsx(
-                    "num text-body font-semibold",
+                    "text-body font-semibold",
                     maxDrawdownPct !== null && maxDrawdownPct < 0 ? "text-negative" : "text-ink",
                   )}
                 >
-                  {maxDrawdownPct !== null ? `${maxDrawdownPct.toFixed(2)}%` : "—"}
+                  <AnimatedNumber
+                    value={maxDrawdownPct}
+                    format={(n) => `${n.toFixed(2)}%`}
+                    duration={420}
+                  />
                 </div>
                 <div className="text-[10.5px] text-muted">已实现回撤</div>
               </div>
               <div className="glass-subcard px-2.5 py-1.5 text-right">
-                <div className="num text-body font-semibold text-ink">
-                  {journal?.summary?.profit_factor !== null && journal?.summary?.profit_factor !== undefined
-                    ? fmtNumber(journal.summary.profit_factor, 2)
-                    : "—"}
+                <div className="text-body font-semibold text-ink">
+                  <AnimatedNumber
+                    value={journal?.summary?.profit_factor}
+                    format={(n) => fmtNumber(n, 2)}
+                    duration={420}
+                  />
                 </div>
-                <div className="text-[10.5px] text-muted">盈亏比</div>
+                <div className="inline-flex items-center justify-end gap-0.5 text-[10.5px] text-muted">
+                  <span>总盈亏比</span>
+                  <InfoTip text="盈利总额除以亏损总额（Profit Factor），大于 1.5 通常代表策略具备正期望优势。" />
+                </div>
               </div>
             </div>
           </div>
 
           {/* Tab 1: Real NAV / Realized Equity Curve */}
           {tab === "nav" ? (
-            <div className="mt-3 flex flex-1 flex-col justify-between">
+            <MotionPanel panelKey="nav" className="mt-3 flex flex-1 flex-col justify-between">
               {navSeries.length >= 2 ? (
                 <>
                   <div className="relative h-[220px] w-full">
@@ -271,37 +297,29 @@ export function PortfolioPerformanceCard({
                     </ResponsiveContainer>
                   </div>
 
-                  {/* Range selector & honest basis footer */}
+                  {/* Range selector (hidden when <= 6 closed points so useless duplicate controls don't appear) */}
                   <div className="mt-2 flex flex-wrap items-center justify-between gap-2 pt-1">
-                    <div className="inline-flex items-center gap-1">
-                      {(
-                        [
+                    {(journal?.pnl_curve?.length || 0) > 6 ? (
+                      <SegmentedTabs
+                        ariaLabel="闭环交易区间"
+                        size="xs"
+                        value={range}
+                        onChange={setRange}
+                        items={[
                           { id: "5", label: "近5笔" },
                           { id: "10", label: "近10笔" },
                           { id: "ALL", label: "全部闭环" },
-                        ] as { id: RangeKey; label: string }[]
-                      ).map((r) => (
-                        <button
-                          key={r.id}
-                          type="button"
-                          onClick={() => setRange(r.id)}
-                          className={clsx(
-                            "rounded-pill px-2.5 py-0.5 text-nano font-medium transition-all",
-                            range === r.id
-                              ? "bg-gradient-to-r from-[#45B9F5] to-[#2474E9] text-white shadow-sm"
-                              : "bg-white/75 text-muted hover:bg-white hover:text-ink",
-                          )}
-                        >
-                          {r.label}
-                        </button>
-                      ))}
-                    </div>
+                        ]}
+                      />
+                    ) : (
+                      <span className="text-nano text-muted">基于先买先卖闭环实测轨迹</span>
+                    )}
                     <Link
                       href="/trading?tab=journal"
-                      className="inline-flex items-center gap-1 text-micro font-medium text-accentStrong hover:underline"
+                      className="group inline-flex items-center gap-1 text-micro font-medium text-accentStrong hover:underline"
                     >
-                      FIFO 复盘详情
-                      <ArrowUpRight className="h-3.5 w-3.5" aria-hidden />
+                      闭环复盘详情
+                      <ArrowUpRight className="qp-icon-nudge-ur h-3.5 w-3.5" aria-hidden />
                     </Link>
                   </div>
                 </>
@@ -321,12 +339,12 @@ export function PortfolioPerformanceCard({
                   />
                 </div>
               )}
-            </div>
+            </MotionPanel>
           ) : null}
 
           {/* Tab 2: Real Holdings Breakdown */}
           {tab === "holdings" ? (
-            <div className="mt-3 flex-1 overflow-x-auto">
+            <MotionPanel panelKey="holdings" className="mt-3 flex-1 overflow-x-auto">
               {portfolioState.data.holdings.length === 0 ? (
                 <EmptyBlock
                   title="当前无模拟持仓"
@@ -344,74 +362,110 @@ export function PortfolioPerformanceCard({
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-line/70">
-                    {portfolioState.data.holdings.map((h) => (
-                      <tr key={h.symbol} className="transition-colors hover:bg-accent/[0.04]">
-                        <td className="py-2 font-semibold">
-                          <Link
-                            href={`/stock/${encodeURIComponent(h.symbol)}`}
-                            className="num text-ink hover:text-accentStrong"
-                          >
-                            {h.symbol}
-                          </Link>
-                        </td>
-                        <td className="num py-2 text-right text-inkSoft">{fmtNumber(h.shares, 0)}</td>
-                        <td className="num py-2 text-right text-inkSoft">{fmtMoney(h.current_price)}</td>
-                        <td className="num py-2 text-right font-medium text-ink">
-                          {fmtMoney(h.market_value, 0)}
-                        </td>
-                        <td className="py-2 text-right">
-                          <DeltaText value={h.pnl_percent} />
-                        </td>
-                      </tr>
-                    ))}
+                    {portfolioState.data.holdings.map((h) => {
+                      const hCcy = inferCurrencyFromSymbol(h.symbol);
+                      return (
+                        <tr key={h.symbol} className="transition-colors duration-fast hover:bg-accent/[0.04]">
+                          <td className="py-2 font-semibold">
+                            <Link
+                              href={`/stock/${encodeURIComponent(h.symbol)}`}
+                              className="num text-ink hover:text-accentStrong"
+                            >
+                              {h.symbol}
+                            </Link>
+                          </td>
+                          <td className="num py-2 text-right text-inkSoft">{fmtNumber(h.shares, 0)}</td>
+                          <td className="num py-2 text-right text-inkSoft">
+                            {fmtMoney(h.current_price, 2, hCcy)}
+                          </td>
+                          <td className="num py-2 text-right font-medium text-ink">
+                            {fmtMoney(h.market_value, 0, hCcy)}
+                          </td>
+                          <td className="py-2 text-right">
+                            <DeltaText value={h.pnl_percent} />
+                          </td>
+                        </tr>
+                      );
+                    })}
                   </tbody>
                 </table>
               )}
-            </div>
+            </MotionPanel>
           ) : null}
 
-          {/* Tab 3: Recent Orders */}
+          {/* Tab 3: Recent Orders (unified fallback between execution journal & paper recent_orders) */}
           {tab === "orders" ? (
-            <div className="mt-3 flex-1 overflow-x-auto">
-              {portfolioState.data.recent_orders.length === 0 &&
-              (!journal?.recent_executions || journal.recent_executions.length === 0) ? (
-                <EmptyBlock title="暂无成交记录" description="人工确认或机器人触发模拟委托后，将实时记录于此。" />
-              ) : (
-                <table className="w-full border-collapse text-label">
-                  <thead>
-                    <tr className="border-b border-line text-nano text-muted">
-                      <th className="py-1.5 text-left font-semibold">标的</th>
-                      <th className="py-1.5 text-left font-semibold">方向</th>
-                      <th className="py-1.5 text-right font-semibold">数量</th>
-                      <th className="py-1.5 text-right font-semibold">成交价</th>
-                      <th className="py-1.5 text-right font-semibold">状态</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-line/70">
-                    {(journal?.recent_executions?.slice(0, 7) || []).map((ex) => (
-                      <tr key={ex.order_id} className="transition-colors hover:bg-accent/[0.04]">
-                        <td className="py-1.5 font-semibold">
-                          <Link
-                            href={`/stock/${encodeURIComponent(ex.symbol)}`}
-                            className="num text-ink hover:text-accentStrong"
-                          >
-                            {ex.symbol}
-                          </Link>
-                        </td>
-                        <td className="py-1.5">
-                          <Pill tone={ex.side === "BUY" ? "positive" : "negative"}>{ex.side}</Pill>
-                        </td>
-                        <td className="num py-1.5 text-right text-inkSoft">{fmtNumber(ex.quantity, 2)}</td>
-                        <td className="num py-1.5 text-right text-ink">
-                          {fmtMoney(ex.filled_avg_price ?? ex.reference_price, 2, ex.currency)}
-                        </td>
-                        <td className="py-1.5 text-right text-nano text-muted">{ex.status}</td>
+            <MotionPanel panelKey="orders" className="mt-3 flex-1 overflow-x-auto">
+              {(() => {
+                const execRows =
+                  journal?.recent_executions && journal.recent_executions.length > 0
+                    ? journal.recent_executions.slice(0, 7).map((ex) => ({
+                        id: String(ex.order_id),
+                        symbol: ex.symbol,
+                        side: ex.side,
+                        quantity: ex.quantity,
+                        price: ex.filled_avg_price ?? ex.reference_price,
+                        currency: inferCurrencyFromSymbol(ex.symbol, ex.currency),
+                        status: ex.status,
+                      }))
+                    : portfolioState.data.recent_orders.slice(0, 7).map((o) => ({
+                        id: String(o.order_id),
+                        symbol: o.symbol,
+                        side: o.side,
+                        quantity: o.shares,
+                        price: o.filled_price,
+                        currency: inferCurrencyFromSymbol(o.symbol),
+                        status: o.status || "FILLED",
+                      }));
+                if (execRows.length === 0) {
+                  return (
+                    <EmptyBlock
+                      title="暂无成交记录"
+                      description="人工确认或机器人触发模拟委托后，将实时记录于此。"
+                    />
+                  );
+                }
+                return (
+                  <table className="w-full border-collapse text-label">
+                    <thead>
+                      <tr className="border-b border-line text-nano text-muted">
+                        <th className="py-1.5 text-left font-semibold">标的</th>
+                        <th className="py-1.5 text-left font-semibold">方向</th>
+                        <th className="py-1.5 text-right font-semibold">数量</th>
+                        <th className="py-1.5 text-right font-semibold">成交价</th>
+                        <th className="py-1.5 text-right font-semibold">状态</th>
                       </tr>
-                    ))}
-                  </tbody>
-                </table>
-              )}
-            </div>
+                    </thead>
+                    <tbody className="divide-y divide-line/70">
+                      {execRows.map((ex) => (
+                        <tr key={ex.id} className="transition-colors duration-fast hover:bg-accent/[0.04]">
+                          <td className="py-1.5 font-semibold">
+                            <Link
+                              href={`/stock/${encodeURIComponent(ex.symbol)}`}
+                              className="num text-ink hover:text-accentStrong"
+                            >
+                              {ex.symbol}
+                            </Link>
+                          </td>
+                          <td className="py-1.5">
+                            <Pill tone={ex.side.toUpperCase() === "BUY" ? "positive" : "negative"}>
+                              {labelOrderSide(ex.side)}
+                            </Pill>
+                          </td>
+                          <td className="num py-1.5 text-right text-inkSoft">{fmtNumber(ex.quantity, 2)}</td>
+                          <td className="num py-1.5 text-right text-ink">
+                            {fmtMoney(ex.price, 2, ex.currency)}
+                          </td>
+                          <td className="py-1.5 text-right text-nano text-muted">
+                            {labelOrderStatus(ex.status)}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                );
+              })()}
+            </MotionPanel>
           ) : null}
         </div>
       )}

@@ -17,7 +17,6 @@ import {
   Layers,
   Pause,
   Play,
-  Plus,
   Radar,
   RefreshCw,
   Search,
@@ -26,8 +25,10 @@ import {
   ShieldAlert,
   SkipBack,
   SkipForward,
+  Star,
   Target,
   TrendingUp,
+  X,
 } from "lucide-react";
 import {
   ApiError,
@@ -37,6 +38,7 @@ import {
   fetchTrendAnalysis,
   fetchWatchlistTrendSummary,
   markTrendAlertsRead,
+  removeWatchlistItem,
   scanWatchlistTrends,
   submitOrderIntent,
   type BrokerAccountItem,
@@ -49,8 +51,26 @@ import {
   type WatchlistTrendRadarItem,
   type WatchlistTrendSummary,
 } from "@/lib/api";
+import {
+  fmtRiskReward,
+  getLastSymbol,
+  inferCurrencyFromSymbol,
+  labelOrderStatus,
+  labelTrendChange,
+  normalizeSymbolInput,
+  relativeTimeZh,
+} from "@/lib/format";
 import { ChanlunChart, type ChanlunLayerToggles } from "@/components/ChanlunChart";
 import { rememberSymbol } from "@/components/Navbar";
+import {
+  AnimatedNumber,
+  Collapsible,
+  ConfirmDialog,
+  IconSwap,
+  InfoTip,
+  MotionPanel,
+  useToast,
+} from "@/components/motion";
 import {
   Badge,
   Button,
@@ -64,10 +84,10 @@ import {
   PageHead,
   Pill,
   QualityBadge,
+  SegmentedTabs,
   type PillTone,
   fmtMoney,
   fmtPct,
-  formatDateTime,
 } from "@/components/ui";
 
 type LeftTab = "radar" | "alerts";
@@ -138,11 +158,16 @@ function severityTone(sev?: string | null): PillTone {
 
 function TrendWorkbenchInner() {
   const router = useRouter();
+  const { toast } = useToast();
   const searchParams = useSearchParams();
-  const urlSym = (searchParams.get("symbol") || "NVDA").trim().toUpperCase();
+  const rawQuerySym = searchParams.get("symbol")?.trim() || "";
 
-  const [symbol, setSymbol] = useState<string>(urlSym || "NVDA");
-  const [searchInput, setSearchInput] = useState<string>(urlSym || "NVDA");
+  const [symbol, setSymbol] = useState<string>(() =>
+    rawQuerySym ? normalizeSymbolInput(rawQuerySym) : "NVDA",
+  );
+  const [searchInput, setSearchInput] = useState<string>(() =>
+    rawQuerySym ? normalizeSymbolInput(rawQuerySym) : "NVDA",
+  );
   const [searchErr, setSearchErr] = useState<string | null>(null);
 
   const [interval, setIntervalState] = useState<string>("1d");
@@ -176,12 +201,10 @@ function TrendWorkbenchInner() {
   const [radarLoading, setRadarLoading] = useState<boolean>(true);
   const [radarErr, setRadarErr] = useState<string | null>(null);
   const [scanning, setScanning] = useState<boolean>(false);
-  const [scanToast, setScanToast] = useState<string | null>(null);
 
   const [alertsData, setAlertsData] = useState<TrendAlertsResponse | null>(null);
   const [alertsLoading, setAlertsLoading] = useState<boolean>(false);
-  const [watchAdding, setWatchAdding] = useState<boolean>(false);
-  const [watchAddMsg, setWatchAddMsg] = useState<string | null>(null);
+  const [watchPending, setWatchPending] = useState<boolean>(false);
 
   // Quick-send Structural Plan -> Trading Hub RiskGuard Queue
   const [brokerAccounts, setBrokerAccounts] = useState<BrokerAccountItem[]>([]);
@@ -189,6 +212,7 @@ function TrendWorkbenchInner() {
   const [sendAccountId, setSendAccountId] = useState<string>("");
   const [sendQty, setSendQty] = useState<string>("10");
   const [sendingIntent, setSendingIntent] = useState<boolean>(false);
+  const [liveConfirmOpen, setLiveConfirmOpen] = useState<boolean>(false);
   const [sendFeedback, setSendFeedback] = useState<{
     tone: "success" | "warn" | "danger" | "info";
     text: string;
@@ -196,12 +220,33 @@ function TrendWorkbenchInner() {
 
   const reqSeqRef = useRef(0);
 
+  // Resolve URL ?symbol= or fallback to last visited symbol cleanly on mount
+  useEffect(() => {
+    const resolved = rawQuerySym ? normalizeSymbolInput(rawQuerySym) : getLastSymbol("NVDA");
+    if (resolved && resolved !== symbol) {
+      setSymbol(resolved);
+      setSearchInput(resolved);
+      setCutoffIndex(null);
+      setSliderDraft(null);
+      setPlaying(false);
+      setRevealOutcome(false);
+      setSendPanelOpen(false);
+      setSendFeedback(null);
+      setLiveConfirmOpen(false);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [rawQuerySym]);
+
   useEffect(() => {
     fetchBrokerAccounts()
       .then((res) => {
-        setBrokerAccounts(res.accounts || []);
-        if (res.accounts.length) {
-          setSendAccountId((prev) => prev || String(res.accounts[0].id));
+        const list = res.accounts || [];
+        setBrokerAccounts(list);
+        const firstTradable = list.find((a) => a.access_mode !== "READ_ONLY");
+        if (firstTradable) {
+          setSendAccountId((prev) => prev || String(firstTradable.id));
+        } else if (list.length) {
+          setSendAccountId((prev) => prev || String(list[0].id));
         }
       })
       .catch(() => {
@@ -209,31 +254,47 @@ function TrendWorkbenchInner() {
       });
   }, []);
 
+  const selectedSendAccount = useMemo(
+    () => brokerAccounts.find((a) => String(a.id) === sendAccountId) || null,
+    [brokerAccounts, sendAccountId],
+  );
+  const hasTradableAccount = useMemo(
+    () => brokerAccounts.some((a) => a.access_mode !== "READ_ONLY"),
+    [brokerAccounts],
+  );
+
   const handleOpenSendPlan = () => {
     if (!analysis) return;
     setSendFeedback(null);
     const isCrypto = analysis.market === "crypto";
+    const isAShare = /\.(SH|SS|SZ|BJ)$/i.test(analysis.canonical_symbol);
     const entryMid = analysis.plan.entry_zone
       ? (analysis.plan.entry_zone[0] + analysis.plan.entry_zone[1]) / 2
       : analysis.replay.cutoff_close;
-    // Suggest a sensible conservative default quantity (~1% risk on $100k reference or 0.05 crypto)
     if (isCrypto) {
       const approx = entryMid > 0 ? Math.max(0.001, Number((5000 / entryMid).toFixed(4))) : 0.05;
       setSendQty(String(approx));
     } else {
       const sl = analysis.plan.stop_loss;
       const riskPerShare = sl && Math.abs(entryMid - sl) > 0 ? Math.abs(entryMid - sl) : entryMid * 0.05;
-      const suggested = Math.max(1, Math.min(100, Math.floor(1000 / Math.max(riskPerShare, 0.01))));
+      let suggested = Math.max(1, Math.min(500, Math.floor(1000 / Math.max(riskPerShare, 0.01))));
+      if (isAShare) {
+        suggested = Math.max(100, Math.round(suggested / 100) * 100);
+      }
       setSendQty(String(suggested));
     }
     setSendPanelOpen((o) => !o);
   };
 
-  const handleSendPlanToRiskQueue = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const executeSendPlanToRiskQueue = async () => {
     if (!analysis) return;
+    if (selectedSendAccount?.access_mode === "READ_ONLY") {
+      toast({ tone: "warn", title: "该账户为只读模式", description: "请切换为可交易账户后再提交风控校验。" });
+      return;
+    }
     setSendingIntent(true);
     setSendFeedback(null);
+    setLiveConfirmOpen(false);
     const side = analysis.plan.direction === "SHORT" ? "SELL" : "BUY";
     const limitPx = analysis.plan.entry_zone
       ? Number(((analysis.plan.entry_zone[0] + analysis.plan.entry_zone[1]) / 2).toFixed(4))
@@ -249,52 +310,65 @@ function TrendWorkbenchInner() {
         reference_price: analysis.replay.cutoff_close,
         stop_loss_price: analysis.plan.stop_loss,
         take_profit_price: analysis.plan.target_1,
-        currency: analysis.currency,
+        currency: inferCurrencyFromSymbol(analysis.canonical_symbol, analysis.currency),
         source: "TREND_PLAN",
         strategy_id: `chanlun_${analysis.effective_interval}`,
         note: `${analysis.resonance.verdict_label} · ${analysis.plan.action_label}`,
       });
       const st = res.order.status;
       if (st === "RISK_REJECTED") {
-        setSendFeedback({
-          tone: "danger",
-          text: `硬风控已拦截：${res.risk_evaluation?.summary || res.order.reject_reason}`,
-        });
+        const txt = `硬风控已拦截：${res.risk_evaluation?.summary || res.order.reject_reason}`;
+        setSendFeedback({ tone: "danger", text: txt });
+        toast({ tone: "danger", title: "硬风控已拦截", description: res.risk_evaluation?.summary || res.order.reject_reason || undefined });
       } else if (st === "PENDING_CONFIRM") {
         setSendFeedback({
           tone: "warn",
-          text: "已通过硬风控初审，并进入「自动交易中心 → 待人工确认队列」。",
+          text: "已通过硬风控初审，已进入「自动交易 → 待人工确认队列」。",
+        });
+        toast({
+          tone: "warn",
+          title: "已送入待人工确认队列",
+          description: `${analysis.canonical_symbol} 需人工复核后才会报单。`,
+          action: { label: "前往复核 →", href: "/trading?tab=orders" },
         });
       } else if (st === "FILLED" || st === "SUBMITTED") {
         setSendFeedback({
           tone: "success",
-          text: `硬风控通过并已路由（状态：${st}，委托号：${res.order.broker_order_id || res.order.client_order_id}）。`,
+          text: `硬风控通过并已路由（状态：${labelOrderStatus(st)}，委托号：${res.order.broker_order_id || res.order.client_order_id}）。`,
+        });
+        toast({
+          tone: "success",
+          title: `结构计划已提交（${labelOrderStatus(st)}）`,
+          action: { label: "查看委托记录 →", href: "/trading?tab=orders" },
         });
       } else {
         setSendFeedback({
           tone: "danger",
-          text: `执行状态 ${st}：${res.order.reject_reason || "请前往自动交易中心查看审计详情。"}`,
+          text: `执行状态 ${labelOrderStatus(st)}：${res.order.reject_reason || "请前往自动交易查看审计详情。"}`,
         });
       }
     } catch (err) {
-      setSendFeedback({ tone: "danger", text: (err as ApiError).message || "送入交易队列失败" });
+      const msg = (err as ApiError).message || "送入交易队列失败";
+      setSendFeedback({ tone: "danger", text: msg });
+      toast({ tone: "danger", title: "提交失败", description: msg });
     } finally {
       setSendingIntent(false);
     }
   };
 
-  // Sync URL ?symbol= changes
-  useEffect(() => {
-    if (urlSym && urlSym !== symbol) {
-      setSymbol(urlSym);
-      setSearchInput(urlSym);
-      setCutoffIndex(null);
-      setSliderDraft(null);
-      setPlaying(false);
-      setRevealOutcome(false);
+  const handleSendFormSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!analysis) return;
+    if (selectedSendAccount?.access_mode === "READ_ONLY") {
+      toast({ tone: "warn", title: "所选账户为只读状态，不能下单" });
+      return;
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [urlSym]);
+    if (selectedSendAccount?.environment === "LIVE") {
+      setLiveConfirmOpen(true);
+      return;
+    }
+    executeSendPlanToRiskQueue();
+  };
 
   const activePeriod = useMemo(
     () => INTERVAL_OPTIONS.find((o) => o.id === interval)?.period || "1y",
@@ -325,6 +399,9 @@ function TrendWorkbenchInner() {
         if (cutoffIndex !== null) {
           setSliderDraft(res.replay.cutoff_index);
         }
+        if (opts?.forceRefresh) {
+          toast({ tone: "success", title: `${res.canonical_symbol} 缠论结构已刷新` });
+        }
       } catch (e) {
         if (seq !== reqSeqRef.current) return;
         setError((e as ApiError).message || "加载 K 线趋势结构失败");
@@ -335,7 +412,7 @@ function TrendWorkbenchInner() {
         }
       }
     },
-    [symbol, interval, activePeriod, cutoffIndex, allowShort, revealOutcome],
+    [symbol, interval, activePeriod, cutoffIndex, allowShort, revealOutcome, toast],
   );
 
   useEffect(() => {
@@ -366,7 +443,7 @@ function TrendWorkbenchInner() {
     loadRadarAndAlerts(false);
   }, [loadRadarAndAlerts]);
 
-  // Auto-play timer for Historical Replay
+  // Auto-play timer for Historical Replay (pure step via timeout so React StrictMode never double-fires)
   const totalBars = analysis?.replay.total_bars ?? 0;
   useEffect(() => {
     if (!playing || cutoffIndex === null || totalBars <= 10) return;
@@ -374,17 +451,12 @@ function TrendWorkbenchInner() {
       setPlaying(false);
       return;
     }
-    const id = window.setInterval(() => {
-      setCutoffIndex((prev) => {
-        if (prev === null) return null;
-        if (prev + 1 >= totalBars - 1) {
-          setPlaying(false);
-          return totalBars - 1;
-        }
-        return prev + 1;
-      });
+    const id = window.setTimeout(() => {
+      const next = Math.min(totalBars - 1, cutoffIndex + 1);
+      setCutoffIndex(next);
+      if (next >= totalBars - 1) setPlaying(false);
     }, 950);
-    return () => window.clearInterval(id);
+    return () => window.clearTimeout(id);
   }, [playing, cutoffIndex, totalBars]);
 
   // Debounce slider drag commits so dragging feels fluid
@@ -398,13 +470,16 @@ function TrendWorkbenchInner() {
 
   const selectSymbol = useCallback(
     (nextSym: string) => {
-      const clean = nextSym.trim().toUpperCase();
+      const clean = normalizeSymbolInput(nextSym);
       if (!clean) return;
       setPlaying(false);
       setCutoffIndex(null);
       setSliderDraft(null);
       setRevealOutcome(false);
-      setWatchAddMsg(null);
+      // P0 Safety: always close & reset Send-to-Queue panel when switching symbols
+      setSendPanelOpen(false);
+      setSendFeedback(null);
+      setLiveConfirmOpen(false);
       setSymbol(clean);
       setSearchInput(clean);
       rememberSymbol(clean);
@@ -415,13 +490,13 @@ function TrendWorkbenchInner() {
 
   const handleSearchSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    const clean = searchInput.trim().toUpperCase();
+    const clean = normalizeSymbolInput(searchInput);
     if (!clean) {
-      setSearchErr("请输入股票代码（如 NVDA / 0700.HK / 600519.SH）");
+      setSearchErr("请输入代码或中文简称（如 NVDA / 腾讯 / 600519 / BTC-USDT）");
       return;
     }
     if (!/^[A-Z0-9.^-]{1,16}$/.test(clean)) {
-      setSearchErr("代码格式不正确，支持美股、港股（.HK）与 A 股（6 位代码/.SH/.SZ/.BJ）");
+      setSearchErr("代码格式不正确，支持美股、港股（.HK）、A 股（6 位代码）与加密交易对");
       return;
     }
     setSearchErr(null);
@@ -440,39 +515,78 @@ function TrendWorkbenchInner() {
     setLayers((prev) => ({ ...prev, [key]: !prev[key] }));
   };
 
-  const enterReplay = (targetIdx?: number) => {
-    if (!analysis) return;
-    const total = analysis.replay.total_bars;
-    if (total < 12) return;
-    const bookmarks = analysis.replay.signal_bookmarks;
-    let initial = targetIdx;
-    if (initial === undefined) {
-      const candidate = [...bookmarks].reverse().find((b) => b.bar_idx <= total - 8 && b.bar_idx >= 10);
-      initial = candidate ? candidate.bar_idx : Math.max(10, total - 30);
-    }
-    const clamped = Math.max(10, Math.min(initial, total - 2));
-    setPlaying(false);
-    setRevealOutcome(false);
-    setSliderDraft(clamped);
-    setCutoffIndex(clamped);
-  };
+  const enterReplay = useCallback(
+    (targetIdx?: number) => {
+      if (!analysis) return;
+      const total = analysis.replay.total_bars;
+      if (total < 12) return;
+      const bookmarks = analysis.replay.signal_bookmarks;
+      let initial = targetIdx;
+      if (initial === undefined) {
+        const candidate = [...bookmarks].reverse().find((b) => b.bar_idx <= total - 8 && b.bar_idx >= 10);
+        initial = candidate ? candidate.bar_idx : Math.max(10, total - 30);
+      }
+      const clamped = Math.max(10, Math.min(initial, total - 2));
+      setPlaying(false);
+      setRevealOutcome(false);
+      setSliderDraft(clamped);
+      setCutoffIndex(clamped);
+    },
+    [analysis],
+  );
 
-  const exitReplay = () => {
+  const exitReplay = useCallback(() => {
     setPlaying(false);
     setRevealOutcome(false);
     setSliderDraft(null);
     setCutoffIndex(null);
-  };
+  }, []);
 
-  const stepReplay = (delta: number) => {
-    if (!analysis) return;
-    const total = analysis.replay.total_bars;
-    const base = cutoffIndex ?? total - 1;
-    const next = Math.max(10, Math.min(base + delta, total - 1));
-    setPlaying(false);
-    setSliderDraft(next);
-    setCutoffIndex(next);
-  };
+  const stepReplay = useCallback(
+    (delta: number) => {
+      if (!analysis) return;
+      const total = analysis.replay.total_bars;
+      const base = cutoffIndex ?? total - 1;
+      const next = Math.max(10, Math.min(base + delta, total - 1));
+      setPlaying(false);
+      setSliderDraft(next);
+      setCutoffIndex(next);
+    },
+    [analysis, cutoffIndex],
+  );
+
+  // Keyboard shortcuts during Historical Replay (ArrowLeft/Right, Space, Escape)
+  const isReplayActive = Boolean(analysis?.replay.is_replay && cutoffIndex !== null);
+  useEffect(() => {
+    if (!isReplayActive) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === "INPUT" ||
+          target.tagName === "TEXTAREA" ||
+          target.tagName === "SELECT" ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+      if (e.key === "ArrowLeft") {
+        e.preventDefault();
+        stepReplay(-1);
+      } else if (e.key === "ArrowRight") {
+        e.preventDefault();
+        stepReplay(1);
+      } else if (e.key === " ") {
+        e.preventDefault();
+        setPlaying((p) => !p);
+      } else if (e.key === "Escape") {
+        e.preventDefault();
+        exitReplay();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [isReplayActive, stepReplay, exitReplay]);
 
   const jumpBookmark = (dir: -1 | 1) => {
     if (!analysis) return;
@@ -496,20 +610,27 @@ function TrendWorkbenchInner() {
 
   const handleScanWatchlist = async () => {
     setScanning(true);
-    setScanToast(null);
     try {
       const res = await scanWatchlistTrends(true);
       setRadar(res);
       const al = await fetchTrendAlerts(false, 40);
       setAlertsData(al);
       if (res.new_alerts_count > 0) {
-        setScanToast(`发现 ${res.new_alerts_count} 条新结构变化提醒！`);
+        toast({
+          tone: "warn",
+          title: `发现 ${res.new_alerts_count} 条新结构变化提醒`,
+          description: "已自动切换至「新变化」时间线。",
+        });
         setLeftTab("alerts");
       } else {
-        setScanToast("监测完成：自选结构暂无新变化，保持安静不打扰。");
+        toast({
+          tone: "info",
+          title: "自选监测完成，暂无新结构变化",
+          description: "仅在出现新买卖点或中枢突破时提醒。",
+        });
       }
     } catch (e) {
-      setScanToast((e as ApiError).message || "扫描自选失败");
+      toast({ tone: "danger", title: "扫描自选失败", description: (e as ApiError).message });
     } finally {
       setScanning(false);
     }
@@ -521,6 +642,7 @@ function TrendWorkbenchInner() {
       const al = await fetchTrendAlerts(false, 40);
       setAlertsData(al);
       setRadar((prev) => (prev ? { ...prev, unread_alerts_count: 0 } : prev));
+      toast({ tone: "success", title: "全部结构异动已标为已读" });
     } catch {
       /* ignore */
     }
@@ -551,24 +673,48 @@ function TrendWorkbenchInner() {
     return radar.items.some((i) => i.symbol === analysis.canonical_symbol);
   }, [radar, analysis]);
 
-  const handleQuickAddWatch = async () => {
+  const handleToggleWatch = async () => {
     const target = analysis?.canonical_symbol || symbol;
-    setWatchAdding(true);
-    setWatchAddMsg(null);
+    if (!target || watchPending) return;
+    setWatchPending(true);
+    const wasIn = inWatchlist;
     try {
-      await addWatchlistItem({ symbol: target });
-      setWatchAddMsg(`已将 ${target} 加入自选监测`);
+      if (wasIn) {
+        await removeWatchlistItem(target);
+        toast({
+          tone: "info",
+          title: `已将 ${target} 移出自选监测`,
+          action: {
+            label: "撤销",
+            onClick: async () => {
+              try {
+                await addWatchlistItem({ symbol: target });
+                await loadRadarAndAlerts(false);
+                toast({ tone: "success", title: `已恢复 ${target} 自选监测` });
+              } catch {
+                /* ignore */
+              }
+            },
+          },
+        });
+      } else {
+        await addWatchlistItem({ symbol: target });
+        toast({ tone: "success", title: `已将 ${target} 加入自选监测` });
+      }
       await loadRadarAndAlerts(false);
     } catch (e) {
-      setWatchAddMsg((e as ApiError).message || "加入自选失败");
+      toast({
+        tone: "danger",
+        title: wasIn ? "移出自选失败" : "加入自选失败",
+        description: (e as ApiError).message,
+      });
     } finally {
-      setWatchAdding(false);
+      setWatchPending(false);
     }
   };
 
   const unreadCount = alertsData?.unread_count ?? radar?.unread_alerts_count ?? 0;
-  const ccy = analysis?.currency || "USD";
-  const isReplayActive = Boolean(analysis?.replay.is_replay && cutoffIndex !== null);
+  const ccy = inferCurrencyFromSymbol(analysis?.canonical_symbol || symbol, analysis?.currency);
   const confirmedStrokeCount = useMemo(
     () => (analysis ? analysis.chanlun.strokes.filter((s) => s.confirmed).length : 0),
     [analysis],
@@ -582,33 +728,33 @@ function TrendWorkbenchInner() {
     <div className="space-y-3">
       {/* ------------------------------------------------ Page Header */}
       <PageHead
-        title="K 线趋势工作台"
-        subtitle="缠论分型/笔/线段/中枢自动画线 · 三周期多空阶段共振 · 入场触发与止损止盈 · 零未来函数历史回放 · 自选新变化提醒"
+        title="K 线趋势"
+        subtitle="缠论分型/笔/线段/中枢自动画线 · 三周期多空阶段共振 · 入场触发与止损止盈 · 零未来函数历史回放"
         action={
           <div className="flex flex-wrap items-center gap-1.5">
             <Button
               variant="secondary"
               size="sm"
               href={`/stock/${encodeURIComponent(analysis?.canonical_symbol || symbol)}`}
+              icon={<TrendingUp className="h-3.5 w-3.5 text-accent" aria-hidden />}
             >
-              <TrendingUp className="h-3.5 w-3.5 text-accent" aria-hidden />
               个股与三维评分
             </Button>
             <Button
               variant="secondary"
               size="sm"
               href={`/research?symbol=${encodeURIComponent(analysis?.canonical_symbol || symbol)}`}
+              icon={<BookOpenText className="h-3.5 w-3.5 text-accent" aria-hidden />}
             >
-              <BookOpenText className="h-3.5 w-3.5 text-accent" aria-hidden />
-              AI 证据链研报
+              AI 研报
             </Button>
             <Button
               variant="secondary"
               size="sm"
               onClick={() => loadAnalysis({ forceRefresh: true })}
               loading={refreshing}
+              icon={<RefreshCw className="h-3.5 w-3.5" aria-hidden />}
             >
-              <RefreshCw className="h-3.5 w-3.5" aria-hidden />
               刷新结构
             </Button>
           </div>
@@ -620,10 +766,10 @@ function TrendWorkbenchInner() {
         <div className="flex flex-col gap-2.5 p-3 lg:flex-row lg:items-center lg:justify-between">
           <form
             onSubmit={handleSearchSubmit}
-            className="flex min-w-0 flex-1 items-center gap-2 lg:max-w-md"
+            className="flex min-w-0 flex-1 flex-wrap items-center gap-2 sm:flex-nowrap lg:max-w-lg"
             role="search"
           >
-            <div className="relative min-w-0 flex-1">
+            <div className="relative min-w-[160px] flex-1">
               <Search
                 className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted"
                 aria-hidden
@@ -635,26 +781,44 @@ function TrendWorkbenchInner() {
                   setSearchInput(e.target.value);
                   if (searchErr) setSearchErr(null);
                 }}
-                placeholder="输入代码看缠论结构（NVDA / 0700.HK / 600519.SH / BTC-USDT）"
+                placeholder="输入代码或中文名（如 NVDA / 腾讯 / 600519 / BTC-USDT）"
                 autoComplete="off"
                 spellCheck={false}
-                className="h-9 w-full rounded-control border border-lineStrong bg-white pl-8 pr-3 text-label uppercase text-ink placeholder:normal-case placeholder:text-mutedSoft focus:border-accent focus:outline-none focus:ring-2 focus:ring-focus/30"
+                className="h-9 w-full rounded-control border border-lineStrong bg-white pl-8 pr-8 text-label text-ink placeholder:text-mutedSoft focus:border-accent focus:outline-none focus:ring-2 focus:ring-focus/30"
               />
+              {searchInput ? (
+                <button
+                  type="button"
+                  onClick={() => setSearchInput("")}
+                  aria-label="清空输入"
+                  className="pressable absolute right-2 top-1/2 -translate-y-1/2 rounded-full p-0.5 text-muted hover:text-ink"
+                >
+                  <X className="h-3.5 w-3.5" aria-hidden />
+                </button>
+              ) : null}
             </div>
             <Button type="submit" variant="primary" size="sm">
               切换标的
             </Button>
-            {!inWatchlist && analysis ? (
+            {analysis ? (
               <Button
                 type="button"
-                variant="secondary"
+                variant={inWatchlist ? "primary" : "secondary"}
                 size="sm"
-                onClick={handleQuickAddWatch}
-                loading={watchAdding}
-                title="加入自选监测池，后续出现新买卖点或中枢突破才提醒"
+                onClick={handleToggleWatch}
+                loading={watchPending}
+                aria-pressed={inWatchlist}
+                title={inWatchlist ? "已在自选监测池中，点击可移出" : "加入自选监测池，出现新买卖点或中枢突破才提醒"}
+                icon={
+                  <IconSwap
+                    active={inWatchlist}
+                    className="h-3.5 w-3.5"
+                    onIcon={<Star className="h-3.5 w-3.5 fill-current" />}
+                    offIcon={<Star className="h-3.5 w-3.5" />}
+                  />
+                }
               >
-                <Plus className="h-3.5 w-3.5" aria-hidden />
-                自选监测
+                {inWatchlist ? "已监测" : "自选监测"}
               </Button>
             ) : null}
           </form>
@@ -671,7 +835,11 @@ function TrendWorkbenchInner() {
               </div>
               <div className="flex items-baseline gap-1.5">
                 <span className="num text-h3 font-semibold text-ink">
-                  {fmtMoney(analysis.replay.cutoff_close, 2, ccy)}
+                  <AnimatedNumber
+                    value={analysis.replay.cutoff_close}
+                    format={(v) => fmtMoney(v, 2, ccy)}
+                    duration={340}
+                  />
                 </span>
                 <DeltaText value={analysis.replay.cutoff_change_pct} />
               </div>
@@ -692,65 +860,41 @@ function TrendWorkbenchInner() {
           ) : null}
         </div>
         {searchErr ? (
-          <div className="border-t border-line px-3 py-1.5 text-micro text-negative" role="alert">
+          <div className="animate-qp-shake border-t border-line px-3 py-1.5 text-micro text-negative" role="alert">
             {searchErr}
-          </div>
-        ) : null}
-        {watchAddMsg ? (
-          <div className="border-t border-line bg-panelAlt px-3 py-1.5 text-micro text-accent">
-            {watchAddMsg}
           </div>
         ) : null}
       </Card>
 
       {/* ------------------------------------------------ 3-Column Workbench */}
-      <div className="grid gap-3 xl:grid-cols-[288px_minmax(0,1fr)_336px] xl:items-start">
+      <div className="grid grid-cols-1 gap-3 xl:grid-cols-[288px_minmax(0,1fr)_336px] xl:items-start">
         {/* ======================== LEFT COLUMN: Watchlist Radar & Delta Alerts */}
-        <aside className="order-3 space-y-3 xl:order-1 xl:sticky xl:top-4">
+        <aside className="order-3 min-w-0 space-y-3 xl:order-1 xl:sticky xl:top-[76px]">
           <Card>
-            <div className="flex items-center justify-between gap-1 border-b border-line p-2">
-              <div
-                className="grid flex-1 grid-cols-2 gap-1 rounded-control bg-canvas p-0.5"
-                role="tablist"
-                aria-label="自选趋势监测与提醒"
-              >
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={leftTab === "radar"}
-                  onClick={() => setLeftTab("radar")}
-                  className={clsx(
-                    "flex items-center justify-center gap-1 rounded px-2 py-1 text-micro font-medium transition-colors",
-                    leftTab === "radar"
-                      ? "bg-white text-ink shadow-sm"
-                      : "text-muted hover:text-ink",
-                  )}
-                >
-                  <Radar className="h-3.5 w-3.5 text-accent" aria-hidden />
-                  自选雷达
-                  {radar ? <span className="num text-nano text-muted">({radar.count})</span> : null}
-                </button>
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={leftTab === "alerts"}
-                  onClick={() => setLeftTab("alerts")}
-                  className={clsx(
-                    "flex items-center justify-center gap-1 rounded px-2 py-1 text-micro font-medium transition-colors",
-                    leftTab === "alerts"
-                      ? "bg-white text-ink shadow-sm"
-                      : "text-muted hover:text-ink",
-                  )}
-                >
-                  <BellRing className="h-3.5 w-3.5 text-accent" aria-hidden />
-                  新变化
-                  {unreadCount > 0 ? (
-                    <span className="num rounded-full bg-negative px-1.5 py-0 text-nano font-semibold text-white">
-                      {unreadCount}
-                    </span>
-                  ) : null}
-                </button>
-              </div>
+            <div className="border-b border-line p-2">
+              <SegmentedTabs
+                ariaLabel="自选趋势监测与提醒"
+                size="xs"
+                variant="frosted"
+                className="w-full"
+                value={leftTab}
+                onChange={setLeftTab}
+                items={[
+                  {
+                    id: "radar" as LeftTab,
+                    label: "自选雷达",
+                    icon: <Radar className="h-3.5 w-3.5" aria-hidden />,
+                    badge: radar ? radar.count : undefined,
+                  },
+                  {
+                    id: "alerts" as LeftTab,
+                    label: "新变化",
+                    icon: <BellRing className="h-3.5 w-3.5" aria-hidden />,
+                    badge: unreadCount > 0 ? unreadCount : undefined,
+                    badgeTone: unreadCount > 0 ? "danger" : "neutral",
+                  },
+                ]}
+              />
             </div>
 
             {/* Action bar inside Left Column */}
@@ -761,7 +905,7 @@ function TrendWorkbenchInner() {
                   <button
                     type="button"
                     onClick={handleMarkAllRead}
-                    className="inline-flex items-center gap-0.5 rounded px-1.5 py-0.5 text-nano font-medium text-inkSoft hover:bg-canvas hover:text-ink"
+                    className="pressable inline-flex items-center gap-0.5 rounded px-1.5 py-0.5 text-nano font-medium text-inkSoft hover:bg-canvas hover:text-ink"
                   >
                     <CheckCheck className="h-3 w-3" aria-hidden />
                     全已读
@@ -779,146 +923,144 @@ function TrendWorkbenchInner() {
               </div>
             </div>
 
-            {scanToast ? (
-              <div className="border-b border-line bg-accentSoft/45 px-2.5 py-1.5 text-nano text-inkSoft">
-                {scanToast}
-              </div>
-            ) : null}
+            <MotionPanel panelKey={leftTab}>
+              {leftTab === "radar" ? (
+                radarLoading ? (
+                  <LoadingBlock label="正在扫描自选多周期结构…" rows={5} />
+                ) : radarErr ? (
+                  <ErrorBlock
+                    title="自选雷达加载失败"
+                    message={radarErr}
+                    onRetry={() => loadRadarAndAlerts(true)}
+                  />
+                ) : !radar || radar.items.length === 0 ? (
+                  <EmptyBlock
+                    title="自选池为空"
+                    description="在顶部搜索代码并点击「自选监测」，系统将持续比对结构指纹。"
+                  />
+                ) : (
+                  <ul className="max-h-[560px] divide-y divide-line overflow-y-auto">
+                    {radar.items.map((item: WatchlistTrendRadarItem) => {
+                      const active = item.symbol === (analysis?.canonical_symbol || symbol);
+                      const sig = item.latest_signal;
+                      return (
+                        <li key={item.symbol}>
+                          <button
+                            type="button"
+                            onClick={() => selectSymbol(item.symbol)}
+                            className={clsx(
+                              "pressable w-full px-3 py-2.5 text-left transition-colors duration-fast",
+                              active
+                                ? "border-l-2 border-accent bg-accentSoft/35"
+                                : "hover:bg-panelAlt",
+                            )}
+                          >
+                            <div className="flex items-center justify-between gap-1.5">
+                              <div className="flex min-w-0 items-center gap-1.5">
+                                <span className="num text-label font-semibold text-ink">
+                                  {item.symbol}
+                                </span>
+                                <span className="truncate text-nano text-muted">{item.name}</span>
+                              </div>
+                              <Pill tone={stanceTone(item.stance)}>{item.verdict_label}</Pill>
+                            </div>
 
-            {leftTab === "radar" ? (
-              radarLoading ? (
-                <LoadingBlock label="正在扫描自选多周期结构…" rows={5} />
-              ) : radarErr ? (
-                <ErrorBlock
-                  title="自选雷达加载失败"
-                  message={radarErr}
-                  onRetry={() => loadRadarAndAlerts(true)}
-                />
-              ) : !radar || radar.items.length === 0 ? (
+                            <div className="mt-1 flex flex-wrap items-center justify-between gap-1 text-nano">
+                              <span className="truncate text-muted">
+                                {item.levels_summary || item.daily_stage_label || "—"}
+                              </span>
+                              {sig ? (
+                                <Badge tone={sig.side === "BUY" ? "positive" : "negative"}>
+                                  {sig.code}
+                                </Badge>
+                              ) : null}
+                            </div>
+
+                            <div className="mt-1 flex items-center justify-between text-nano text-muted">
+                              <span>{item.plan_action_label || "观察结构"}</span>
+                              <span className="num font-medium text-inkSoft">
+                                {item.last_close !== null && item.last_close !== undefined
+                                  ? fmtMoney(item.last_close, 2, inferCurrencyFromSymbol(item.symbol, item.currency))
+                                  : "—"}
+                              </span>
+                            </div>
+                          </button>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                )
+              ) : alertsLoading ? (
+                <LoadingBlock label="读取结构异动时间线…" rows={4} />
+              ) : !alertsData || alertsData.items.length === 0 ? (
                 <EmptyBlock
-                  title="自选池为空"
-                  description="在顶部搜索代码并点击「自选监测」，系统将持续比对结构指纹。"
+                  title="暂无结构新变化"
+                  description="首次建立基准指纹后，只有出现新 1/2/3 类买卖点、中枢突破/跌破或多空共振反转时才会产生提醒。"
+                  action={
+                    <Link
+                      href="/settings"
+                      className="inline-flex items-center gap-1 text-micro font-medium text-accent hover:underline"
+                    >
+                      <Settings2 className="h-3.5 w-3.5" aria-hidden />
+                      配置飞书/钉钉/Telegram 推送
+                    </Link>
+                  }
                 />
               ) : (
-                <ul className="max-h-[560px] divide-y divide-line overflow-y-auto">
-                  {radar.items.map((item: WatchlistTrendRadarItem) => {
-                    const active = item.symbol === (analysis?.canonical_symbol || symbol);
-                    const sig = item.latest_signal;
-                    return (
-                      <li key={item.symbol}>
+                <div>
+                  <ul className="max-h-[520px] divide-y divide-line overflow-y-auto">
+                    {alertsData.items.map((al) => (
+                      <li key={al.id}>
                         <button
                           type="button"
-                          onClick={() => selectSymbol(item.symbol)}
+                          onClick={() => handleAlertClick(al)}
                           className={clsx(
-                            "w-full px-3 py-2.5 text-left transition-colors",
-                            active
-                              ? "border-l-2 border-accent bg-accentSoft/35"
-                              : "hover:bg-panelAlt",
+                            "pressable w-full px-3 py-2.5 text-left transition-colors duration-fast hover:bg-panelAlt",
+                            !al.is_read && "bg-accentSoft/25",
                           )}
                         >
                           <div className="flex items-center justify-between gap-1.5">
-                            <div className="flex min-w-0 items-center gap-1.5">
+                            <div className="flex items-center gap-1.5">
+                              {!al.is_read ? (
+                                <span
+                                  className="h-2 w-2 shrink-0 rounded-full bg-accent"
+                                  aria-label="未读"
+                                />
+                              ) : null}
                               <span className="num text-label font-semibold text-ink">
-                                {item.symbol}
+                                {al.symbol}
                               </span>
-                              <span className="truncate text-nano text-muted">{item.name}</span>
+                              <Pill tone={severityTone(al.severity)}>
+                                {labelTrendChange(al.change_type)}
+                              </Pill>
                             </div>
-                            <Pill tone={stanceTone(item.stance)}>{item.verdict_label}</Pill>
-                          </div>
-
-                          <div className="mt-1 flex flex-wrap items-center justify-between gap-1 text-nano">
-                            <span className="truncate text-muted">
-                              {item.levels_summary || item.daily_stage_label || "—"}
-                            </span>
-                            {sig ? (
-                              <Badge tone={sig.side === "BUY" ? "positive" : "negative"}>
-                                {sig.code}
-                              </Badge>
-                            ) : null}
-                          </div>
-
-                          <div className="mt-1 flex items-center justify-between text-nano text-muted">
-                            <span>{item.plan_action_label || "观察结构"}</span>
-                            <span className="num font-medium text-inkSoft">
-                              {item.last_close !== null && item.last_close !== undefined
-                                ? fmtMoney(item.last_close, 2, item.currency)
-                                : "—"}
+                            <span className="num text-nano text-muted">
+                              {relativeTimeZh(al.created_at)}
                             </span>
                           </div>
+                          <div className="mt-1 text-label font-medium text-ink">{al.title}</div>
+                          <p className="mt-0.5 line-clamp-2 text-nano text-muted">{al.summary}</p>
+                          {al.prev_state_label ? (
+                            <div className="mt-1 text-nano text-inkSoft">
+                              {al.prev_state_label} → <span className="font-medium">{al.new_state_label}</span>
+                            </div>
+                          ) : null}
                         </button>
                       </li>
-                    );
-                  })}
-                </ul>
-              )
-            ) : alertsLoading ? (
-              <LoadingBlock label="读取结构异动时间线…" rows={4} />
-            ) : !alertsData || alertsData.items.length === 0 ? (
-              <EmptyBlock
-                title="暂无结构新变化"
-                description="首次建立基准指纹后，只有出现新 1/2/3 类买卖点、中枢突破/跌破或多空共振反转时才会产生提醒。"
-                action={
-                  <Link
-                    href="/settings"
-                    className="inline-flex items-center gap-1 text-micro font-medium text-accent hover:underline"
-                  >
-                    <Settings2 className="h-3.5 w-3.5" aria-hidden />
-                    配置飞书/钉钉/Telegram 推送
-                  </Link>
-                }
-              />
-            ) : (
-              <div>
-                <ul className="max-h-[520px] divide-y divide-line overflow-y-auto">
-                  {alertsData.items.map((al) => (
-                    <li key={al.id}>
-                      <button
-                        type="button"
-                        onClick={() => handleAlertClick(al)}
-                        className={clsx(
-                          "w-full px-3 py-2.5 text-left transition-colors hover:bg-panelAlt",
-                          !al.is_read && "bg-accentSoft/25",
-                        )}
-                      >
-                        <div className="flex items-center justify-between gap-1.5">
-                          <div className="flex items-center gap-1.5">
-                            {!al.is_read ? (
-                              <span
-                                className="h-2 w-2 shrink-0 rounded-full bg-accent"
-                                aria-label="未读"
-                              />
-                            ) : null}
-                            <span className="num text-label font-semibold text-ink">
-                              {al.symbol}
-                            </span>
-                            <Pill tone={severityTone(al.severity)}>{al.change_type}</Pill>
-                          </div>
-                          <span className="num text-nano text-muted">
-                            {formatDateTime(al.created_at)}
-                          </span>
-                        </div>
-                        <div className="mt-1 text-label font-medium text-ink">{al.title}</div>
-                        <p className="mt-0.5 line-clamp-2 text-nano text-muted">{al.summary}</p>
-                        {al.prev_state_label ? (
-                          <div className="mt-1 text-nano text-inkSoft">
-                            {al.prev_state_label} → <span className="font-medium">{al.new_state_label}</span>
-                          </div>
-                        ) : null}
-                      </button>
-                    </li>
-                  ))}
-                </ul>
-                <div className="border-t border-line px-3 py-2 text-right">
-                  <Link
-                    href="/settings"
-                    className="inline-flex items-center gap-1 text-nano font-medium text-accent hover:underline"
-                  >
-                    <Settings2 className="h-3 w-3" aria-hidden />
-                    Webhook 外部推送设置
-                  </Link>
+                    ))}
+                  </ul>
+                  <div className="border-t border-line px-3 py-2 text-right">
+                    <Link
+                      href="/settings"
+                      className="inline-flex items-center gap-1 text-nano font-medium text-accent hover:underline"
+                    >
+                      <Settings2 className="h-3 w-3" aria-hidden />
+                      Webhook 外部推送设置
+                    </Link>
+                  </div>
                 </div>
-              </div>
-            )}
+              )}
+            </MotionPanel>
           </Card>
         </aside>
 
@@ -927,38 +1069,22 @@ function TrendWorkbenchInner() {
           <Card>
             {/* Chart Toolbar: Timeframes + Layer Toggles */}
             <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line px-3 py-2">
-              <div className="flex flex-wrap items-center gap-1.5">
-                <div
-                  className="inline-flex items-center rounded-control border border-lineStrong bg-canvas p-0.5"
-                  role="tablist"
-                  aria-label="K 线周期切换"
-                >
-                  {INTERVAL_OPTIONS.map((opt) => {
-                    const active = interval === opt.id;
-                    return (
-                      <button
-                        key={opt.id}
-                        type="button"
-                        role="tab"
-                        aria-selected={active}
-                        onClick={() => handleIntervalChange(opt.id)}
-                        className={clsx(
-                          "rounded px-2.5 py-1 text-micro font-medium transition-colors",
-                          active
-                            ? "bg-accent text-white shadow-sm"
-                            : "text-inkSoft hover:bg-white hover:text-ink",
-                        )}
-                      >
-                        {opt.label}
-                      </button>
-                    );
-                  })}
-                </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <SegmentedTabs
+                  ariaLabel="K 线周期切换"
+                  size="xs"
+                  value={interval}
+                  onChange={handleIntervalChange}
+                  items={INTERVAL_OPTIONS.map((opt) => ({ id: opt.id, label: opt.label }))}
+                />
 
                 {analysis ? (
-                  <span className="num text-nano text-muted">
-                    确认笔 {confirmedStrokeCount} · 中枢 {analysis.chanlun.zhongshu.length} · 信号{" "}
-                    {analysis.chanlun.signals.length}
+                  <span className="num inline-flex items-center gap-1 text-nano text-muted">
+                    <span>
+                      确认笔 {confirmedStrokeCount} · 中枢 {analysis.chanlun.zhongshu.length} · 信号{" "}
+                      {analysis.chanlun.signals.length}
+                    </span>
+                    <InfoTip text="中枢是连续三笔价格重叠形成的多空筹码密集区 [ZD, ZG]。向上离开中枢且回踩不破 ZG 常构成第三类买点（3B）。" />
                   </span>
                 ) : null}
               </div>
@@ -975,7 +1101,7 @@ function TrendWorkbenchInner() {
                       aria-pressed={on}
                       onClick={() => toggleLayer(l.key)}
                       className={clsx(
-                        "rounded-pill border px-2 py-0.5 text-nano font-medium transition-colors",
+                        "pressable rounded-pill border px-2 py-0.5 text-nano font-medium transition-colors duration-fast",
                         on
                           ? "border-accent/40 bg-accentSoft text-accentStrong"
                           : "border-line bg-white text-muted hover:text-ink",
@@ -1003,7 +1129,7 @@ function TrendWorkbenchInner() {
                 onRetry={() => loadAnalysis({ forceRefresh: true })}
               />
             ) : analysis ? (
-              <div className="p-2.5">
+              <div className={clsx("p-2.5 transition-opacity duration-fast", refreshing && "opacity-75")}>
                 <ChanlunChart
                   bars={analysis.chanlun.bars}
                   ghostFutureBars={analysis.replay.ghost_future_bars}
@@ -1032,7 +1158,7 @@ function TrendWorkbenchInner() {
                     历史回放检验台 · 「当时到底能不能看出来？」
                   </span>
                 }
-                description="严格以截断切片 bars[:cutoff+1] 重算缠论笔/中枢、高周期共振与入场风控计划，杜绝任何事后诸葛亮重绘。"
+                description="严格以截断切片重算笔/中枢、共振与风控计划，杜绝事后重绘；支持键盘 ← / → 单步、Space 播放、Esc 退出。"
                 aside={
                   isReplayActive ? (
                     <Button size="sm" variant="secondary" onClick={exitReplay}>
@@ -1044,15 +1170,15 @@ function TrendWorkbenchInner() {
                       variant="primary"
                       onClick={() => enterReplay()}
                       disabled={analysis.replay.total_bars < 15}
+                      icon={<History className="h-3.5 w-3.5" aria-hidden />}
                     >
-                      <History className="h-3.5 w-3.5" aria-hidden />
                       进入历史回放
                     </Button>
                   )
                 }
               />
 
-              {/* Quick Signal Bookmarks */}
+              {/* Quick Signal Bookmarks (re-clicking active bookmark exits replay cleanly) */}
               {analysis.replay.signal_bookmarks.length > 0 ? (
                 <div className="flex flex-wrap items-center gap-1.5 border-t border-line px-3 py-2 text-nano">
                   <span className="text-muted">一键穿越至历史买卖点：</span>
@@ -1062,9 +1188,11 @@ function TrendWorkbenchInner() {
                       <button
                         key={`${bm.code}-${bm.bar_idx}`}
                         type="button"
-                        onClick={() => enterReplay(bm.bar_idx)}
+                        aria-pressed={selected}
+                        title={selected ? "再次点击退出回放" : `穿越至 ${bm.label} ${bm.code}`}
+                        onClick={() => (selected ? exitReplay() : enterReplay(bm.bar_idx))}
                         className={clsx(
-                          "num inline-flex items-center gap-1 rounded border px-2 py-0.5 font-medium transition-colors",
+                          "pressable num inline-flex items-center gap-1 rounded border px-2 py-0.5 font-medium transition-colors duration-fast",
                           selected
                             ? "border-accent bg-accent text-white"
                             : bm.side === "BUY"
@@ -1080,7 +1208,7 @@ function TrendWorkbenchInner() {
                 </div>
               ) : null}
 
-              {isReplayActive ? (
+              <Collapsible open={isReplayActive}>
                 <div className="space-y-2.5 border-t border-line bg-panelAlt/60 px-3 py-3">
                   {/* Readout + Slider */}
                   <div className="flex flex-wrap items-center justify-between gap-2 text-micro">
@@ -1126,30 +1254,32 @@ function TrendWorkbenchInner() {
                         variant="secondary"
                         onClick={() => jumpBookmark(-1)}
                         title="跳至前一个缠论买卖点"
+                        icon={<SkipBack className="h-3.5 w-3.5" aria-hidden />}
                       >
-                        <SkipBack className="h-3.5 w-3.5" aria-hidden />
                         上一信号
                       </Button>
-                      <Button size="sm" variant="secondary" onClick={() => stepReplay(-1)}>
-                        <ChevronLeft className="h-3.5 w-3.5" aria-hidden />
+                      <Button
+                        size="sm"
+                        variant="secondary"
+                        onClick={() => stepReplay(-1)}
+                        icon={<ChevronLeft className="h-3.5 w-3.5" aria-hidden />}
+                      >
                         退一根
                       </Button>
                       <Button
                         size="sm"
-                        variant={playing ? "caution" === "caution" ? "secondary" : "primary" : "primary"}
+                        variant={playing ? "secondary" : "primary"}
                         onClick={() => setPlaying((p) => !p)}
+                        icon={
+                          <IconSwap
+                            active={playing}
+                            className="h-3.5 w-3.5"
+                            onIcon={<Pause className="h-3.5 w-3.5" />}
+                            offIcon={<Play className="h-3.5 w-3.5" />}
+                          />
+                        }
                       >
-                        {playing ? (
-                          <>
-                            <Pause className="h-3.5 w-3.5" aria-hidden />
-                            暂停推演
-                          </>
-                        ) : (
-                          <>
-                            <Play className="h-3.5 w-3.5" aria-hidden />
-                            逐根推演
-                          </>
-                        )}
+                        {playing ? "暂停推演" : "逐根推演"}
                       </Button>
                       <Button size="sm" variant="secondary" onClick={() => stepReplay(1)}>
                         进一根
@@ -1170,66 +1300,67 @@ function TrendWorkbenchInner() {
                       size="sm"
                       variant={revealOutcome ? "primary" : "secondary"}
                       onClick={() => setRevealOutcome((r) => !r)}
+                      icon={
+                        <IconSwap
+                          active={revealOutcome}
+                          className="h-3.5 w-3.5"
+                          onIcon={<EyeOff className="h-3.5 w-3.5" />}
+                          offIcon={<Eye className="h-3.5 w-3.5" />}
+                        />
+                      }
                     >
-                      {revealOutcome ? (
-                        <>
-                          <EyeOff className="h-3.5 w-3.5" aria-hidden />
-                          隐藏后续走势
-                        </>
-                      ) : (
-                        <>
-                          <Eye className="h-3.5 w-3.5" aria-hidden />
-                          揭晓后续走势与胜负
-                        </>
-                      )}
+                      {revealOutcome ? "隐藏后续走势" : "揭晓后续走势与胜负"}
                     </Button>
                   </div>
 
-                  {/* Post-cutoff Outcome Scorecard */}
-                  {revealOutcome && analysis.replay.outcome ? (
-                    <div className="rounded-control border border-lineStrong bg-white p-2.5">
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <div className="flex items-center gap-2">
-                          <Pill tone={outcomeMeta(analysis.replay.outcome).tone}>
-                            {outcomeMeta(analysis.replay.outcome).label}
-                          </Pill>
-                          {analysis.replay.outcome.outcome_label ? (
-                            <span className="num text-nano text-muted">
-                              结果发生于 {analysis.replay.outcome.outcome_label}
-                            </span>
-                          ) : null}
+                  {/* Post-cutoff Outcome Scorecard (smooth Collapsible reveal) */}
+                  <Collapsible open={Boolean(revealOutcome && analysis.replay.outcome)}>
+                    {analysis.replay.outcome ? (
+                      <div className="rounded-control border border-lineStrong bg-white p-2.5">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex items-center gap-2">
+                            <Pill tone={outcomeMeta(analysis.replay.outcome).tone}>
+                              {outcomeMeta(analysis.replay.outcome).label}
+                            </Pill>
+                            {analysis.replay.outcome.outcome_label ? (
+                              <span className="num text-nano text-muted">
+                                结果发生于 {analysis.replay.outcome.outcome_label}
+                              </span>
+                            ) : null}
+                          </div>
+                          <div className="flex flex-wrap items-center gap-3 text-nano">
+                            {analysis.replay.outcome.mfe_pct !== undefined ? (
+                              <span className="num inline-flex items-center gap-1 text-positive">
+                                <span>最大顺向 MFE {fmtPct(analysis.replay.outcome.mfe_pct)}</span>
+                                <InfoTip text="MFE（最大顺向浮盈）为入场后曾经达到过的最高有利涨幅；MAE（最大逆向浮亏）为曾经承受过的最大不利回撤。" />
+                              </span>
+                            ) : null}
+                            {analysis.replay.outcome.mae_pct !== undefined ? (
+                              <span className="num text-negative">
+                                最大逆向 MAE -{Math.abs(analysis.replay.outcome.mae_pct).toFixed(2)}%
+                              </span>
+                            ) : null}
+                            {analysis.replay.outcome.forward_return_pct !== undefined ? (
+                              <span className="num text-inkSoft">
+                                后续区间涨跌 {fmtPct(analysis.replay.outcome.forward_return_pct)}
+                              </span>
+                            ) : null}
+                          </div>
                         </div>
-                        <div className="flex flex-wrap items-center gap-3 text-nano">
-                          {analysis.replay.outcome.mfe_pct !== undefined ? (
-                            <span className="num text-positive">
-                              最大顺向 MFE {fmtPct(analysis.replay.outcome.mfe_pct)}
-                            </span>
-                          ) : null}
-                          {analysis.replay.outcome.mae_pct !== undefined ? (
-                            <span className="num text-negative">
-                              最大逆向 MAE -{Math.abs(analysis.replay.outcome.mae_pct).toFixed(2)}%
-                            </span>
-                          ) : null}
-                          {analysis.replay.outcome.forward_return_pct !== undefined ? (
-                            <span className="num text-inkSoft">
-                              后续区间涨跌 {fmtPct(analysis.replay.outcome.forward_return_pct)}
-                            </span>
-                          ) : null}
-                        </div>
+                        <p className="mt-1.5 text-label text-inkSoft">
+                          {analysis.replay.outcome.summary}
+                        </p>
                       </div>
-                      <p className="mt-1.5 text-label text-inkSoft">
-                        {analysis.replay.outcome.summary}
-                      </p>
-                    </div>
-                  ) : null}
+                    ) : null}
+                  </Collapsible>
                 </div>
-              ) : null}
+              </Collapsible>
             </Card>
           ) : null}
         </div>
 
         {/* ======================== RIGHT COLUMN: Multi-TF Verdict & Structural Plan */}
-        <aside className="order-2 space-y-3 xl:order-3 xl:sticky xl:top-4">
+        <aside className="order-2 min-w-0 space-y-3 xl:order-3 xl:sticky xl:top-[76px]">
           {/* Card 1: Multi-Timeframe Resonance Verdict */}
           <Card>
             <CardHeader
@@ -1323,32 +1454,16 @@ function TrendWorkbenchInner() {
                 </span>
               }
               aside={
-                <div
-                  className="inline-flex rounded-control border border-lineStrong bg-canvas p-0.5 text-nano"
-                  role="group"
-                  aria-label="计划多空模式"
-                >
-                  <button
-                    type="button"
-                    onClick={() => setAllowShort(false)}
-                    className={clsx(
-                      "rounded px-1.5 py-0.5 font-medium transition-colors",
-                      !allowShort ? "bg-accent text-white" : "text-muted hover:text-ink",
-                    )}
-                  >
-                    多头优先
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setAllowShort(true)}
-                    className={clsx(
-                      "rounded px-1.5 py-0.5 font-medium transition-colors",
-                      allowShort ? "bg-accent text-white" : "text-muted hover:text-ink",
-                    )}
-                  >
-                    允许做空
-                  </button>
-                </div>
+                <SegmentedTabs
+                  ariaLabel="计划多空模式"
+                  size="xs"
+                  value={allowShort ? "short" : "long"}
+                  onChange={(v) => setAllowShort(v === "short")}
+                  items={[
+                    { id: "long", label: "多头优先" },
+                    { id: "short", label: "允许做空" },
+                  ]}
+                />
               }
             />
 
@@ -1370,10 +1485,7 @@ function TrendWorkbenchInner() {
                     </span>
                   </div>
                   <span className="num text-micro font-semibold text-ink">
-                    盈亏比{" "}
-                    {analysis.plan.risk_reward_ratio !== null
-                      ? `${analysis.plan.risk_reward_ratio.toFixed(2)} : 1`
-                      : "—"}
+                    盈亏比 {fmtRiskReward(analysis.plan.risk_reward_ratio)}
                   </span>
                 </div>
 
@@ -1442,15 +1554,15 @@ function TrendWorkbenchInner() {
                       variant={sendPanelOpen ? "secondary" : "primary"}
                       className="w-full"
                       onClick={handleOpenSendPlan}
+                      icon={<Send className="h-3.5 w-3.5" aria-hidden />}
                     >
-                      <Send className="h-3.5 w-3.5" aria-hidden />
                       {sendPanelOpen ? "收起风控发单面板" : "一键送入风控交易队列"}
                     </Button>
 
-                    {sendPanelOpen ? (
+                    <Collapsible open={sendPanelOpen}>
                       <form
-                        onSubmit={handleSendPlanToRiskQueue}
-                        className="space-y-2 rounded-control border border-lineStrong bg-panelAlt p-2.5 text-micro"
+                        onSubmit={handleSendFormSubmit}
+                        className="mt-1 space-y-2 rounded-control border border-lineStrong bg-panelAlt p-2.5 text-micro"
                       >
                         <div>
                           <label className="mb-1 block text-nano font-medium text-inkSoft">
@@ -1462,11 +1574,25 @@ function TrendWorkbenchInner() {
                             className="w-full rounded-control border border-lineStrong bg-white px-2 py-1 text-micro text-ink outline-none focus:border-accent"
                           >
                             {brokerAccounts.map((a) => (
-                              <option key={a.id} value={a.id}>
-                                {a.name} ({a.environment} · {a.access_mode === "READ_ONLY" ? "只读" : "可交易"})
+                              <option
+                                key={a.id}
+                                value={a.id}
+                                disabled={a.access_mode === "READ_ONLY"}
+                              >
+                                {a.name} ({a.environment === "LIVE" ? "实盘 LIVE" : a.environment} ·{" "}
+                                {a.access_mode === "READ_ONLY" ? "只读不可下单" : "可交易"})
                               </option>
                             ))}
                           </select>
+                          {!hasTradableAccount ? (
+                            <p className="mt-1 text-nano text-caution">
+                              当前所有账户均为只读模式，请前往「自动交易」开启可交易权限。
+                            </p>
+                          ) : selectedSendAccount?.environment === "LIVE" ? (
+                            <p className="mt-1 text-nano font-medium text-negative">
+                              注意：已选择实盘账户（LIVE），提交前将进行二次确认。
+                            </p>
+                          ) : null}
                         </div>
                         <div className="grid grid-cols-2 gap-2">
                           <div>
@@ -1495,23 +1621,29 @@ function TrendWorkbenchInner() {
                         </div>
                         <div className="flex items-center justify-between gap-2">
                           <Link
-                            href="/trading"
+                            href="/trading?tab=orders"
                             className="text-nano font-medium text-accent hover:underline"
                           >
-                            打开自动交易中心 →
+                            打开自动交易队列 →
                           </Link>
-                          <Button type="submit" size="sm" variant="primary" loading={sendingIntent}>
+                          <Button
+                            type="submit"
+                            size="sm"
+                            variant={selectedSendAccount?.environment === "LIVE" ? "danger" : "primary"}
+                            loading={sendingIntent}
+                            disabled={!hasTradableAccount || selectedSendAccount?.access_mode === "READ_ONLY"}
+                          >
                             提交风控校验
                           </Button>
                         </div>
                       </form>
-                    ) : null}
+                    </Collapsible>
 
                     {sendFeedback ? (
                       <Notice tone={sendFeedback.tone}>
                         {sendFeedback.text}{" "}
-                        <Link href="/trading" className="font-medium text-accent underline">
-                          前往交易中心查看
+                        <Link href="/trading?tab=orders" className="font-medium text-accent underline">
+                          前往交易队列查看
                         </Link>
                       </Notice>
                     ) : null}
@@ -1554,7 +1686,7 @@ function TrendWorkbenchInner() {
                           <button
                             type="button"
                             onClick={() => enterReplay(sig.bar_idx)}
-                            className="text-nano font-medium text-accent hover:underline"
+                            className="pressable text-nano font-medium text-accent hover:underline"
                           >
                             回放至当刻验证 →
                           </button>
@@ -1568,6 +1700,36 @@ function TrendWorkbenchInner() {
           ) : null}
         </aside>
       </div>
+
+      {/* Anti-misclick Confirmation when routing a trend plan to a LIVE account */}
+      <ConfirmDialog
+        open={liveConfirmOpen}
+        tone="danger"
+        title="确认将结构计划提交至实盘账户（LIVE）？"
+        description={
+          analysis ? (
+            <div className="space-y-1.5">
+              <p>
+                目标账户：<strong>{selectedSendAccount?.name}</strong>（实盘环境）。
+              </p>
+              <p className="num">
+                {analysis.plan.direction === "SHORT" ? "卖出" : "买入"} {analysis.canonical_symbol} · 数量{" "}
+                {sendQty} · 止损 {analysis.plan.stop_loss != null ? fmtMoney(analysis.plan.stop_loss, 2, ccy) : "—"}
+              </p>
+              <p className="text-micro text-muted">
+                系统仍会强制执行硬风控校验；若当前处于「半自动模式」，该单将先进入待人工确认队列。
+              </p>
+            </div>
+          ) : (
+            ""
+          )
+        }
+        confirmLabel="确认提交实盘校验"
+        cancelLabel="取消"
+        loading={sendingIntent}
+        onConfirm={executeSendPlanToRiskQueue}
+        onCancel={() => setLiveConfirmOpen(false)}
+      />
     </div>
   );
 }

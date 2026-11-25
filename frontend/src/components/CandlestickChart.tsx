@@ -110,6 +110,11 @@ export function CandlestickChart({
     };
   }, [cleanBars]);
 
+  const chartRef = useRef<IChartApi | null>(null);
+  const ma5Ref = useRef<ReturnType<IChartApi["addLineSeries"]> | null>(null);
+  const ma20Ref = useRef<ReturnType<IChartApi["addLineSeries"]> | null>(null);
+  const ma60Ref = useRef<ReturnType<IChartApi["addLineSeries"]> | null>(null);
+
   useEffect(() => {
     const el = containerRef.current;
     if (!el || cleanBars.length < 2) return;
@@ -142,6 +147,7 @@ export function CandlestickChart({
         rightOffset: 4,
       },
     });
+    chartRef.current = chart;
 
     const candleSeries = chart.addCandlestickSeries({
       upColor: "#13834F",
@@ -176,35 +182,48 @@ export function CandlestickChart({
     }));
     volSeries.setData(volData);
 
-    if (showMa5 && cleanBars.length >= 5) {
+    // Mount MA series once and toggle visibility in place so zoom/pan is NEVER lost
+    if (cleanBars.length >= 5) {
       const ma5 = chart.addLineSeries({
         color: "#2486EC",
         lineWidth: 1,
         priceLineVisible: false,
         lastValueVisible: false,
+        visible: showMa5,
       });
       ma5.setData(computeSma(cleanBars, 5));
+      ma5Ref.current = ma5;
+    } else {
+      ma5Ref.current = null;
     }
 
-    if (showMa20 && cleanBars.length >= 20) {
+    if (cleanBars.length >= 20) {
       const ma20 = chart.addLineSeries({
         color: "#d97706",
         lineWidth: 2,
         priceLineVisible: false,
         lastValueVisible: false,
+        visible: showMa20,
       });
       ma20.setData(computeSma(cleanBars, 20));
+      ma20Ref.current = ma20;
+    } else {
+      ma20Ref.current = null;
     }
 
-    if (showMa60 && cleanBars.length >= 60) {
+    if (cleanBars.length >= 60) {
       const ma60 = chart.addLineSeries({
         color: "#475569",
         lineWidth: 1,
         lineStyle: LineStyle.Dotted,
         priceLineVisible: false,
         lastValueVisible: false,
+        visible: showMa60,
       });
       ma60.setData(computeSma(cleanBars, 60));
+      ma60Ref.current = ma60;
+    } else {
+      ma60Ref.current = null;
     }
 
     chart.timeScale().fitContent();
@@ -237,20 +256,39 @@ export function CandlestickChart({
       });
     });
 
+    let resizeRaf = 0;
     const ro = new ResizeObserver((entries) => {
-      for (const entry of entries) {
-        if (entry.contentRect.width > 0) {
-          chart.applyOptions({ width: Math.floor(entry.contentRect.width) });
-        }
-      }
+      const width = entries[0]?.contentRect?.width;
+      if (!width || width <= 0) return;
+      if (resizeRaf) window.cancelAnimationFrame(resizeRaf);
+      resizeRaf = window.requestAnimationFrame(() => {
+        chart.applyOptions({ width: Math.floor(width) });
+      });
     });
     ro.observe(el);
 
     return () => {
+      if (resizeRaf) window.cancelAnimationFrame(resizeRaf);
       ro.disconnect();
+      chartRef.current = null;
+      ma5Ref.current = null;
+      ma20Ref.current = null;
+      ma60Ref.current = null;
       chart.remove();
     };
-  }, [cleanBars, height, showMa5, showMa20, showMa60]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [cleanBars, height]);
+
+  // Toggle MA series visibility instantaneously without tearing down canvas or losing zoom
+  useEffect(() => {
+    ma5Ref.current?.applyOptions({ visible: showMa5 });
+  }, [showMa5]);
+  useEffect(() => {
+    ma20Ref.current?.applyOptions({ visible: showMa20 });
+  }, [showMa20]);
+  useEffect(() => {
+    ma60Ref.current?.applyOptions({ visible: showMa60 });
+  }, [showMa60]);
 
   if (cleanBars.length < 2) {
     return (
@@ -307,18 +345,27 @@ export function CandlestickChart({
             <button
               key={m.label}
               type="button"
+              aria-pressed={m.active}
               onClick={m.toggle}
               className={clsx(
-                "inline-flex items-center gap-1 rounded border px-1.5 py-0.5 text-nano font-medium transition-colors",
+                "pressable inline-flex items-center gap-1 rounded-pill border px-2 py-0.5 text-nano font-medium",
                 m.active
-                  ? "border-lineStrong bg-white text-ink"
-                  : "border-transparent bg-canvas text-mutedSoft",
+                  ? "border-lineStrong bg-white text-ink shadow-sm"
+                  : "border-transparent bg-canvas text-mutedSoft hover:text-inkSoft",
               )}
             >
               <span className={clsx("h-1.5 w-1.5 rounded-full", m.color)} aria-hidden />
               {m.label}
             </button>
           ))}
+          <button
+            type="button"
+            onClick={() => chartRef.current?.timeScale().fitContent()}
+            className="pressable rounded-pill border border-line bg-white/85 px-2 py-0.5 text-nano font-medium text-inkSoft hover:border-accent/40 hover:text-accentStrong"
+            title="恢复默认缩放视野"
+          >
+            重置视野
+          </button>
         </div>
       </div>
 

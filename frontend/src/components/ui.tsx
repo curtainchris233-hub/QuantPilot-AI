@@ -2,8 +2,16 @@
 
 import clsx from "clsx";
 import Link from "next/link";
-import { ReactNode, useId } from "react";
-import { AlertCircle, Loader2, RefreshCw } from "lucide-react";
+import { ReactNode, useEffect, useId, useState } from "react";
+import { AlertCircle, Check, Loader2, RefreshCw } from "lucide-react";
+import { AnimatedNumber, MotionTabs, type MotionTabItem } from "@/components/motion";
+export {
+  fmtRate,
+  fmtRiskReward,
+  inferCurrencyFromSymbol,
+  inferMarketLabel,
+  relativeTimeZh,
+} from "@/lib/format";
 
 /* ------------------------------- layout ------------------------------- */
 
@@ -73,6 +81,8 @@ type ButtonProps = {
   size?: "sm" | "md";
   disabled?: boolean;
   loading?: boolean;
+  success?: boolean;
+  icon?: ReactNode;
   type?: "button" | "submit";
   className?: string;
   title?: string;
@@ -83,9 +93,9 @@ const VARIANTS: Record<string, string> = {
   primary: "btn-glacier-primary disabled:opacity-55 disabled:shadow-none",
   secondary: "btn-glacier-secondary disabled:opacity-55",
   ghost:
-    "bg-transparent text-inkSoft hover:bg-accent/8 hover:text-ink border border-transparent transition-colors",
+    "pressable bg-transparent text-inkSoft hover:bg-accent/8 hover:text-ink border border-transparent",
   danger:
-    "bg-negative text-white hover:bg-[#AE243A] border border-white/25 shadow-[0_4px_14px_rgba(199,50,73,0.26)] transition-all hover:-translate-y-[1px]",
+    "pressable bg-negative text-white hover:bg-[#AE243A] border border-white/25 shadow-[0_4px_14px_rgba(199,50,73,0.26)] hover:-translate-y-[1px]",
 };
 
 export function Button({
@@ -96,28 +106,68 @@ export function Button({
   size = "md",
   disabled,
   loading,
+  success,
+  icon,
   type = "button",
   className,
   title,
   ariaLabel,
 }: ButtonProps) {
   const classes = clsx(
-    "inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-control font-medium",
+    "relative inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-control font-medium",
     "focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus",
     size === "sm" ? "px-3 py-1.5 text-label" : "px-4 py-2 text-body",
     VARIANTS[variant],
     (disabled || loading) && "cursor-not-allowed opacity-65",
     className,
   );
-  const content = (
+  // Zero-width-jump loading/success morph:
+  // - If `icon` prop is provided, crossfade inside a fixed 14x14 slot.
+  // - Otherwise overlay centered spinner/check while dimming label text so button width changes by 0.0px.
+  const content = icon ? (
     <>
-      {loading ? <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden /> : null}
+      <span className="relative inline-flex h-3.5 w-3.5 shrink-0 items-center justify-center" aria-hidden>
+        <span
+          className={clsx(
+            "absolute inset-0 flex items-center justify-center transition-[transform,opacity] duration-fast ease-snappy",
+            loading || success ? "scale-75 opacity-0" : "scale-100 opacity-100",
+          )}
+        >
+          {icon}
+        </span>
+        {loading ? (
+          <Loader2 className="qp-spinner h-3.5 w-3.5" />
+        ) : success ? (
+          <Check className="h-3.5 w-3.5 animate-qp-check-pop" />
+        ) : null}
+      </span>
       {children}
     </>
+  ) : (
+    <>
+      <span
+        className={clsx(
+          "inline-flex items-center justify-center gap-1.5 transition-opacity duration-instant ease-snappy",
+          (loading || success) && "opacity-0",
+        )}
+      >
+        {children}
+      </span>
+      {loading ? (
+        <span className="pointer-events-none absolute inset-0 flex items-center justify-center" aria-hidden>
+          <Loader2 className="qp-spinner h-3.5 w-3.5" />
+        </span>
+      ) : success ? (
+        <span className="pointer-events-none absolute inset-0 flex items-center justify-center" aria-hidden>
+          <Check className="h-4 w-4 animate-qp-check-pop" />
+        </span>
+      ) : null}
+    </>
   );
+
   if (href && !disabled) {
     return (
-      <Link href={href} className={classes} title={title} aria-label={ariaLabel}>
+      <Link href={href} onClick={onClick} className={classes} title={title} aria-label={ariaLabel}>
         {content}
       </Link>
     );
@@ -127,6 +177,7 @@ export function Button({
       type={type}
       onClick={onClick}
       disabled={disabled || loading}
+      aria-busy={loading || undefined}
       className={classes}
       title={title}
       aria-label={ariaLabel}
@@ -146,46 +197,27 @@ export function SegmentedTabs<T extends string>({
   onChange,
   ariaLabel,
   size = "sm",
+  variant = "pill",
   className,
 }: {
-  items: { id: T; label: ReactNode }[];
+  items: MotionTabItem<T>[];
   value: T;
   onChange: (next: T) => void;
   ariaLabel: string;
-  size?: "xs" | "sm";
+  size?: "xs" | "sm" | "md";
+  variant?: "pill" | "frosted" | "underline";
   className?: string;
 }) {
   return (
-    <div
-      role="tablist"
-      aria-label={ariaLabel}
-      className={clsx(
-        "inline-flex flex-wrap items-center gap-0.5 rounded-pill border border-white/80 bg-[#E6F1FC]/80 p-0.5 shadow-inner",
-        className,
-      )}
-    >
-      {items.map((item) => {
-        const active = item.id === value;
-        return (
-          <button
-            key={item.id}
-            type="button"
-            role="tab"
-            aria-selected={active}
-            onClick={() => onChange(item.id)}
-            className={clsx(
-              "whitespace-nowrap rounded-pill font-medium transition-all duration-150",
-              size === "xs" ? "px-2 py-0.5 text-nano" : "px-2.5 py-1 text-micro",
-              active
-                ? "bg-gradient-to-r from-[#45B9F5] to-[#2474E9] text-white shadow-[0_3px_10px_rgba(36,116,233,0.28)]"
-                : "text-inkSoft hover:bg-white/65 hover:text-ink",
-            )}
-          >
-            {item.label}
-          </button>
-        );
-      })}
-    </div>
+    <MotionTabs
+      items={items}
+      value={value}
+      onChange={onChange}
+      ariaLabel={ariaLabel}
+      size={size}
+      variant={variant}
+      className={className}
+    />
   );
 }
 
@@ -274,7 +306,8 @@ export function fmtMoney(
   currency?: string | null,
 ): string {
   if (value === null || value === undefined || Number.isNaN(value)) return "—";
-  return `${currencySymbol(currency)}${value.toLocaleString("en-US", {
+  const sign = value < 0 ? "-" : "";
+  return `${sign}${currencySymbol(currency)}${Math.abs(value).toLocaleString("en-US", {
     minimumFractionDigits: digits,
     maximumFractionDigits: digits,
   })}`;
@@ -289,7 +322,7 @@ export function fmtCompact(
   value: number | null | undefined,
   currency?: string | null,
 ): string {
-  if (value === null || value === undefined || !value) return "—";
+  if (value === null || value === undefined || Number.isNaN(value)) return "—";
   const prefix = currencySymbol(currency);
   const abs = Math.abs(value);
   if (abs >= 1e12) return `${prefix}${(value / 1e12).toFixed(2)}T`;
@@ -322,7 +355,7 @@ export function Metric({
   tone,
   className,
 }: {
-  label: string;
+  label: ReactNode;
   value: ReactNode;
   sub?: ReactNode;
   hint?: string;
@@ -350,8 +383,8 @@ export const MetricCard = Metric;
 /* ------------------------------- gauges ------------------------------- */
 
 /**
- * Glacier Glass semi-ring gauge (220° arc) for AI Composite Score (0–100, higher is better).
- * Renders honest "—" when score is null/undefined.
+ * Glacier Glass semi-ring gauge (225° arc) for AI Composite Score (0–100, higher is better).
+ * Always renders the active arc path so data arrival sweeps smoothly via stroke-dashoffset.
  */
 export function ScoreGauge({
   score,
@@ -367,13 +400,20 @@ export function ScoreGauge({
   const gradId = `score-gauge-${useId().replace(/[^a-zA-Z0-9_-]/g, "")}`;
   const valid = typeof score === "number" && Number.isFinite(score);
   const clamped = valid ? Math.max(0, Math.min(100, score)) : 0;
+  const [armed, setArmed] = useState(false);
+
+  useEffect(() => {
+    const id = window.requestAnimationFrame(() => setArmed(true));
+    return () => window.cancelAnimationFrame(id);
+  }, []);
+
   const cx = 60;
   const cy = 60;
   const r = 46;
   const circumference = 2 * Math.PI * r;
-  // 225-degree arc spanning bottom-left to bottom-right
   const arcSpan = circumference * (225 / 360);
-  const filled = valid ? (clamped / 100) * arcSpan : 0;
+  const filled = valid && armed ? (clamped / 100) * arcSpan : 0;
+  const dashOffset = arcSpan - filled;
   const computedGrade =
     gradeLabel ??
     (!valid
@@ -424,26 +464,29 @@ export function ScoreGauge({
             strokeLinecap="round"
             strokeDasharray={`${arcSpan} ${circumference}`}
           />
-          {valid ? (
-            <circle
-              cx={cx}
-              cy={cy}
-              r={r}
-              fill="none"
-              stroke={`url(#${gradId})`}
-              strokeWidth="10"
-              strokeLinecap="round"
-              strokeDasharray={`${filled} ${circumference}`}
-              className="transition-all duration-500"
-            />
-          ) : null}
+          <circle
+            cx={cx}
+            cy={cy}
+            r={r}
+            fill="none"
+            stroke={`url(#${gradId})`}
+            strokeWidth="10"
+            strokeLinecap="round"
+            strokeDasharray={`${arcSpan} ${circumference}`}
+            strokeDashoffset={dashOffset}
+            style={{ opacity: valid ? 1 : 0 }}
+            className="transition-[stroke-dashoffset,opacity] duration-data ease-out-expo"
+          />
         </g>
       </svg>
       <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center pt-3">
         <div className="flex items-baseline gap-0.5">
-          <span className="num text-[26px] font-bold leading-none tracking-tight text-accentStrong">
-            {valid ? Math.round(clamped) : "—"}
-          </span>
+          <AnimatedNumber
+            value={valid ? clamped : null}
+            format={(n) => String(Math.round(n))}
+            duration={480}
+            className="text-[26px] font-bold leading-none tracking-tight text-accentStrong"
+          />
           <span className="num text-nano font-medium text-muted">/100</span>
         </div>
         <span className="mt-1 text-nano text-muted">{label}</span>
@@ -460,7 +503,7 @@ export function ScoreGauge({
  */
 export function RiskGauge({
   riskScore,
-  label = "综合风险分",
+  label = "风险指数",
   size = 112,
 }: {
   riskScore: number | null | undefined;
@@ -470,12 +513,20 @@ export function RiskGauge({
   const gradId = `risk-gauge-${useId().replace(/[^a-zA-Z0-9_-]/g, "")}`;
   const valid = typeof riskScore === "number" && Number.isFinite(riskScore);
   const clamped = valid ? Math.max(0, Math.min(100, riskScore)) : 0;
+  const [armed, setArmed] = useState(false);
+
+  useEffect(() => {
+    const id = window.requestAnimationFrame(() => setArmed(true));
+    return () => window.cancelAnimationFrame(id);
+  }, []);
+
   const cx = 60;
   const cy = 60;
   const r = 46;
   const circumference = 2 * Math.PI * r;
   const arcSpan = circumference * (225 / 360);
-  const filled = valid ? (clamped / 100) * arcSpan : 0;
+  const filled = valid && armed ? (clamped / 100) * arcSpan : 0;
+  const dashOffset = arcSpan - filled;
 
   const isHigh = valid && clamped >= 70;
   const isMid = valid && clamped >= 45 && clamped < 70;
@@ -517,26 +568,29 @@ export function RiskGauge({
             strokeLinecap="round"
             strokeDasharray={`${arcSpan} ${circumference}`}
           />
-          {valid ? (
-            <circle
-              cx={cx}
-              cy={cy}
-              r={r}
-              fill="none"
-              stroke={`url(#${gradId})`}
-              strokeWidth="10"
-              strokeLinecap="round"
-              strokeDasharray={`${filled} ${circumference}`}
-              className="transition-all duration-500"
-            />
-          ) : null}
+          <circle
+            cx={cx}
+            cy={cy}
+            r={r}
+            fill="none"
+            stroke={`url(#${gradId})`}
+            strokeWidth="10"
+            strokeLinecap="round"
+            strokeDasharray={`${arcSpan} ${circumference}`}
+            strokeDashoffset={dashOffset}
+            style={{ opacity: valid ? 1 : 0 }}
+            className="transition-[stroke-dashoffset,opacity] duration-data ease-out-expo"
+          />
         </g>
       </svg>
       <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center pt-3">
         <div className="flex items-baseline gap-0.5">
-          <span className={clsx("num text-[24px] font-bold leading-none tracking-tight", textTone)}>
-            {valid ? Math.round(clamped) : "—"}
-          </span>
+          <AnimatedNumber
+            value={valid ? clamped : null}
+            format={(n) => String(Math.round(n))}
+            duration={480}
+            className={clsx("text-[24px] font-bold leading-none tracking-tight", textTone)}
+          />
           <span className="num text-nano font-medium text-muted">/100</span>
         </div>
         <span className="mt-1 text-nano text-muted">{label}</span>
@@ -547,18 +601,27 @@ export function RiskGauge({
 
 /* ------------------------------ data state ---------------------------- */
 
+export function InlineSkeleton({ className }: { className?: string }) {
+  return (
+    <span
+      aria-hidden
+      className={clsx("glacier-skeleton inline-block h-3.5 w-16 rounded-pill align-middle", className)}
+    />
+  );
+}
+
 export function LoadingBlock({ label = "加载中…", rows = 3 }: { label?: string; rows?: number }) {
   return (
     <div className="space-y-2.5 px-4 py-3.5" role="status" aria-live="polite">
       <div className="flex items-center gap-2 text-label text-muted">
-        <Loader2 className="h-3.5 w-3.5 animate-spin text-accent" aria-hidden />
+        <Loader2 className="qp-spinner h-3.5 w-3.5 text-accent" aria-hidden />
         {label}
       </div>
       {Array.from({ length: rows }).map((_, i) => (
         <div
           key={i}
-          className="h-3 animate-pulse rounded-full bg-[#D8E9FA]/80"
-          style={{ width: `${90 - i * 12}%` }}
+          className="glacier-skeleton h-3 rounded-full"
+          style={{ width: `${Math.max(42, 92 - i * 11)}%` }}
         />
       ))}
     </div>
@@ -571,15 +634,17 @@ export function ErrorBlock({
   title = "加载失败",
   message,
   onRetry,
+  retrying = false,
   retryLabel = "重试",
 }: {
   title?: string;
   message?: string;
   onRetry?: () => void;
+  retrying?: boolean;
   retryLabel?: string;
 }) {
   return (
-    <div className="px-4 py-3" role="alert">
+    <div className="animate-qp-fade-up px-4 py-3" role="alert">
       <div className="flex items-start gap-2.5 rounded-subcard border border-negative/25 bg-negativeSoft/90 px-3.5 py-2.5">
         <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-negative" aria-hidden />
         <div className="min-w-0 flex-1">
@@ -587,8 +652,13 @@ export function ErrorBlock({
           {message ? <div className="mt-0.5 break-words text-label text-inkSoft">{message}</div> : null}
         </div>
         {onRetry ? (
-          <Button size="sm" variant="secondary" onClick={onRetry}>
-            <RefreshCw className="h-3 w-3" aria-hidden />
+          <Button
+            size="sm"
+            variant="secondary"
+            loading={retrying}
+            icon={<RefreshCw className="h-3 w-3" />}
+            onClick={onRetry}
+          >
             {retryLabel}
           </Button>
         ) : null}
@@ -609,7 +679,7 @@ export function EmptyBlock({
   action?: ReactNode;
 }) {
   return (
-    <div className="px-4 py-6 text-center">
+    <div className="animate-qp-fade-up px-4 py-6 text-center">
       <div className="text-body font-medium text-inkSoft">{title}</div>
       {description ? <div className="mx-auto mt-1 max-w-md text-label text-muted">{description}</div> : null}
       {action ? <div className="mt-3 flex justify-center">{action}</div> : null}
@@ -622,10 +692,12 @@ export const EmptyState = EmptyBlock;
 export function Notice({
   tone = "info",
   title,
+  shake = false,
   children,
 }: {
   tone?: "info" | "warn" | "danger" | "success";
   title?: string;
+  shake?: boolean;
   children?: ReactNode;
 }) {
   const tones = {
@@ -635,7 +707,13 @@ export function Notice({
     success: "border-positive/25 bg-positiveSoft/90 text-inkSoft",
   } as const;
   return (
-    <div className={clsx("rounded-subcard border px-3.5 py-2.5 text-label", tones[tone])}>
+    <div
+      className={clsx(
+        "rounded-subcard border px-3.5 py-2.5 text-label",
+        shake ? "animate-qp-shake" : "animate-qp-fade-up",
+        tones[tone],
+      )}
+    >
       {title ? <div className="font-semibold text-ink">{title}</div> : null}
       {children ? <div className={clsx(title && "mt-0.5")}>{children}</div> : null}
     </div>

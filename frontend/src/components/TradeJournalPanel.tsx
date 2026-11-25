@@ -1,6 +1,6 @@
 "use client";
 
-import { Fragment, useCallback, useEffect, useState } from "react";
+import { Fragment, useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import clsx from "clsx";
 import {
@@ -14,12 +14,11 @@ import {
 } from "recharts";
 import {
   BookOpenCheck,
-  ChevronDown,
-  ChevronUp,
   RefreshCw,
   ShieldAlert,
   Sparkles,
   TrendingUp,
+  X,
 } from "lucide-react";
 import {
   ApiError,
@@ -29,6 +28,22 @@ import {
   type TradeJournalResponse,
   type TradeJournalReviewResponse,
 } from "@/lib/api";
+import {
+  VETO_ACTION_ZH,
+  inferCurrencyFromSymbol,
+  labelOrderSide,
+  labelOrderStatus,
+  normalizeSymbolInput,
+} from "@/lib/format";
+import { usePrefersReducedMotion } from "@/lib/motion";
+import {
+  AnimatedNumber,
+  ChevronToggle,
+  Collapsible,
+  InfoTip,
+  MotionPanel,
+  useToast,
+} from "@/components/motion";
 import {
   Badge,
   Button,
@@ -40,6 +55,7 @@ import {
   LoadingBlock,
   Notice,
   Pill,
+  SegmentedTabs,
   TableWrap,
   Td,
   Th,
@@ -50,7 +66,27 @@ import {
 } from "@/components/ui";
 
 const INPUT =
-  "rounded-control border border-lineStrong bg-white px-2.5 py-1.5 text-label text-ink outline-none focus:border-accent focus-visible:ring-2 focus-visible:ring-focus/30";
+  "rounded-control border border-lineStrong bg-white px-2.5 py-1.5 text-label text-ink outline-none transition-colors duration-fast focus:border-accent focus-visible:ring-2 focus-visible:ring-focus/30";
+
+const SNAPSHOT_KEY_ZH: Record<string, string> = {
+  symbol: "标的",
+  interval: "周期",
+  stage: "趋势阶段",
+  stage_label: "趋势阶段",
+  stance: "多空倾向",
+  resonance: "多周期共振",
+  verdict_label: "共振结论",
+  signal: "触发信号",
+  signal_code: "触发信号",
+  action: "计划动作",
+  action_label: "计划动作",
+  entry_price: "参考入场价",
+  stop_loss: "止损位",
+  target_1: "第一止盈",
+  confidence: "置信度",
+  bar_label: "K线时间",
+  reason: "触发说明",
+};
 
 function attributionTone(attr: string): PillTone {
   switch (attr) {
@@ -67,40 +103,103 @@ function attributionTone(attr: string): PillTone {
   }
 }
 
-export default function TradeJournalPanel({ accounts }: { accounts: BrokerAccountItem[] }) {
+function SnapshotSummary({ snapshot }: { snapshot: Record<string, unknown> }) {
+  const entries = Object.entries(snapshot).filter(
+    ([, v]) => v !== null && v !== undefined && typeof v !== "object",
+  );
+  return (
+    <div className="mt-1 space-y-2">
+      {entries.length > 0 ? (
+        <dl className="grid grid-cols-2 gap-x-3 gap-y-1 rounded border border-line bg-white p-2 text-nano sm:grid-cols-3">
+          {entries.slice(0, 9).map(([k, v]) => (
+            <div key={k} className="min-w-0">
+              <dt className="truncate text-muted">{SNAPSHOT_KEY_ZH[k] || k}</dt>
+              <dd className="num truncate font-medium text-ink">{String(v)}</dd>
+            </div>
+          ))}
+        </dl>
+      ) : null}
+      <details className="text-nano text-muted">
+        <summary className="cursor-pointer font-medium text-accent hover:underline">
+          查看原始 JSON 快照
+        </summary>
+        <pre className="mt-1 max-h-40 overflow-auto rounded border border-line bg-white p-2 text-nano text-inkSoft">
+          {JSON.stringify(snapshot, null, 2)}
+        </pre>
+      </details>
+    </div>
+  );
+}
+
+export default function TradeJournalPanel({
+  accounts,
+  refreshSignal = 0,
+}: {
+  accounts: BrokerAccountItem[];
+  refreshSignal?: number;
+}) {
+  const { toast } = useToast();
+  const reducedMotion = usePrefersReducedMotion();
+
   const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [journal, setJournal] = useState<TradeJournalResponse | null>(null);
 
   const [accountFilter, setAccountFilter] = useState<string>("");
-  const [symbolFilter, setSymbolFilter] = useState<string>("");
+  const [symbolInput, setSymbolInput] = useState<string>("");
+  const [debouncedSymbol, setDebouncedSymbol] = useState<string>("");
   const [ledgerTab, setLedgerTab] = useState<"roundtrips" | "executions">("roundtrips");
   const [expandedKey, setExpandedKey] = useState<string | null>(null);
 
   const [generatingReview, setGeneratingReview] = useState(false);
   const [review, setReview] = useState<TradeJournalReviewResponse | null>(null);
+  const [reviewOpen, setReviewOpen] = useState(false);
   const [reviewErr, setReviewErr] = useState<string | null>(null);
 
-  const loadJournal = useCallback(async () => {
-    setLoading(true);
-    setError(null);
-    try {
-      const res = await fetchTradeJournal({
-        account_id: accountFilter ? Number(accountFilter) : undefined,
-        symbol: symbolFilter.trim() || undefined,
-        limit: 120,
-      });
-      setJournal(res);
-    } catch (err) {
-      setError((err as ApiError).message || "加载交易复盘日志失败");
-    } finally {
-      setLoading(false);
-    }
-  }, [accountFilter, symbolFilter]);
+  // P0 Fix: 350ms debounce on symbolFilter so typing "BTC-USDT" makes 1 clean request instead of 8
+  useEffect(() => {
+    const t = window.setTimeout(() => {
+      const trimmed = symbolInput.trim();
+      setDebouncedSymbol(trimmed ? normalizeSymbolInput(trimmed) : "");
+    }, 350);
+    return () => window.clearTimeout(t);
+  }, [symbolInput]);
+
+  const loadJournal = useCallback(
+    async (silent = false) => {
+      if (silent) setRefreshing(true);
+      else setLoading(true);
+      setError(null);
+      try {
+        const res = await fetchTradeJournal({
+          account_id: accountFilter ? Number(accountFilter) : undefined,
+          symbol: debouncedSymbol || undefined,
+          limit: 120,
+        });
+        setJournal(res);
+      } catch (err) {
+        setError((err as ApiError).message || "加载交易复盘日志失败");
+      } finally {
+        setLoading(false);
+        setRefreshing(false);
+      }
+    },
+    [accountFilter, debouncedSymbol],
+  );
 
   useEffect(() => {
-    loadJournal();
+    loadJournal(journal !== null);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [loadJournal]);
+
+  const prevSignalRef = useRef(refreshSignal);
+  useEffect(() => {
+    if (refreshSignal !== prevSignalRef.current) {
+      prevSignalRef.current = refreshSignal;
+      loadJournal(true);
+    }
+  }, [refreshSignal, loadJournal]);
 
   const handleGenerateReview = async () => {
     setGeneratingReview(true);
@@ -110,8 +209,12 @@ export default function TradeJournalPanel({ accounts }: { accounts: BrokerAccoun
         account_id: accountFilter ? Number(accountFilter) : undefined,
       });
       setReview(res);
+      setReviewOpen(true);
+      toast({ tone: "success", title: "周期量化复盘报告已生成" });
     } catch (err) {
-      setReviewErr((err as ApiError).message || "生成周期复盘报告失败");
+      const msg = (err as ApiError).message || "生成周期复盘报告失败";
+      setReviewErr(msg);
+      toast({ tone: "danger", title: "生成复盘失败", description: msg });
     } finally {
       setGeneratingReview(false);
     }
@@ -120,7 +223,7 @@ export default function TradeJournalPanel({ accounts }: { accounts: BrokerAccoun
   if (loading && !journal) {
     return (
       <Card>
-        <LoadingBlock label="正在聚合 FIFO 交易回合、滑点与归因日志…" rows={5} />
+        <LoadingBlock label="正在聚合交易回合、滑点与归因日志…" rows={5} />
       </Card>
     );
   }
@@ -128,7 +231,7 @@ export default function TradeJournalPanel({ accounts }: { accounts: BrokerAccoun
   if (error) {
     return (
       <Card>
-        <ErrorBlock title="加载交易复盘日志失败" message={error} onRetry={loadJournal} />
+        <ErrorBlock title="加载交易复盘日志失败" message={error} onRetry={() => loadJournal(false)} />
       </Card>
     );
   }
@@ -137,7 +240,7 @@ export default function TradeJournalPanel({ accounts }: { accounts: BrokerAccoun
   const pnlCurve = journal?.pnl_curve ?? [];
 
   return (
-    <div className="space-y-3">
+    <div className={clsx("space-y-3 transition-opacity duration-fast", refreshing && "opacity-75")}>
       {/* Filter & Actions Bar */}
       <div className="flex flex-wrap items-center justify-between gap-2 rounded-control border border-line bg-white px-3 py-2">
         <div className="flex flex-wrap items-center gap-2">
@@ -150,24 +253,46 @@ export default function TradeJournalPanel({ accounts }: { accounts: BrokerAccoun
             <option value="">全部交易账户</option>
             {accounts.map((a) => (
               <option key={a.id} value={String(a.id)}>
-                {a.name} ({a.environment})
+                {a.name} ({a.environment === "LIVE" ? "实盘 LIVE" : a.environment})
               </option>
             ))}
           </select>
-          <input
-            value={symbolFilter}
-            onChange={(e) => setSymbolFilter(e.target.value)}
-            placeholder="按代码筛选（如 NVDA / BTC-USDT）"
-            className={clsx(INPUT, "w-56")}
-          />
-          <Button size="sm" variant="secondary" onClick={loadJournal} loading={loading}>
-            <RefreshCw className="h-3.5 w-3.5" aria-hidden />
+          <div className="relative">
+            <input
+              value={symbolInput}
+              onChange={(e) => setSymbolInput(e.target.value)}
+              placeholder="按代码或中文名筛选（如 腾讯 / BTC-USDT）"
+              className={clsx(INPUT, "w-64 pr-7")}
+            />
+            {symbolInput ? (
+              <button
+                type="button"
+                aria-label="清空筛选代码"
+                onClick={() => setSymbolInput("")}
+                className="pressable absolute right-1.5 top-1/2 -translate-y-1/2 rounded-full p-0.5 text-muted hover:text-ink"
+              >
+                <X className="h-3.5 w-3.5" aria-hidden />
+              </button>
+            ) : null}
+          </div>
+          <Button
+            size="sm"
+            variant="secondary"
+            onClick={() => loadJournal(true)}
+            loading={refreshing}
+            icon={<RefreshCw className="h-3.5 w-3.5" aria-hidden />}
+          >
             刷新日志
           </Button>
         </div>
 
-        <Button size="sm" variant="primary" onClick={handleGenerateReview} loading={generatingReview}>
-          <Sparkles className="h-3.5 w-3.5" aria-hidden />
+        <Button
+          size="sm"
+          variant="primary"
+          onClick={handleGenerateReview}
+          loading={generatingReview}
+          icon={<Sparkles className="h-3.5 w-3.5" aria-hidden />}
+        >
           生成周期量化复盘报告
         </Button>
       </div>
@@ -177,7 +302,10 @@ export default function TradeJournalPanel({ accounts }: { accounts: BrokerAccoun
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
           <Card className="p-3">
             <div className="flex items-center justify-between">
-              <span className="text-micro font-medium text-muted">累计已实现净盈亏</span>
+              <span className="inline-flex items-center gap-1 text-micro font-medium text-muted">
+                <span>累计已实现净盈亏</span>
+                <InfoTip text="按先进先出（FIFO，先买先卖）规则自动配对每笔买入与卖出成交，已扣除手续费。" />
+              </span>
               <TrendingUp className="h-3.5 w-3.5 text-accent" aria-hidden />
             </div>
             <div
@@ -190,8 +318,10 @@ export default function TradeJournalPanel({ accounts }: { accounts: BrokerAccoun
                     : "text-ink",
               )}
             >
-              {s.total_realized_pnl >= 0 ? "+" : ""}
-              {fmtNumber(s.total_realized_pnl, 2)}
+              <AnimatedNumber
+                value={s.total_realized_pnl}
+                format={(v) => `${v >= 0 ? "+" : ""}${fmtNumber(v, 2)}`}
+              />
             </div>
             <div className="num mt-1 text-nano text-muted">
               已平仓 {s.closed_roundtrips} 回合 · 持仓中批次 {s.open_lots_count} · 累计手续费 {fmtNumber(s.total_fees, 2)}
@@ -200,7 +330,7 @@ export default function TradeJournalPanel({ accounts }: { accounts: BrokerAccoun
 
           <Card className="p-3">
             <div className="flex items-center justify-between">
-              <span className="text-micro font-medium text-muted">实盘/模拟胜率与盈亏比</span>
+              <span className="text-micro font-medium text-muted">胜率与总盈亏比</span>
               <BookOpenCheck className="h-3.5 w-3.5 text-positive" aria-hidden />
             </div>
             <div className="num mt-1 text-h2 font-semibold text-ink">
@@ -216,7 +346,10 @@ export default function TradeJournalPanel({ accounts }: { accounts: BrokerAccoun
 
           <Card className="p-3">
             <div className="flex items-center justify-between">
-              <span className="text-micro font-medium text-muted">平均实测成交滑点</span>
+              <span className="inline-flex items-center gap-1 text-micro font-medium text-muted">
+                <span>平均实测成交滑点</span>
+                <InfoTip text="1 bps = 0.01%（万分之一）。正值代表实际成交价比参考价不利，负值代表成交价优于参考价。" />
+              </span>
               <Badge tone="neutral">bps</Badge>
             </div>
             <div
@@ -231,7 +364,7 @@ export default function TradeJournalPanel({ accounts }: { accounts: BrokerAccoun
             >
               {s.avg_slippage_bps !== null ? `${s.avg_slippage_bps > 0 ? "+" : ""}${s.avg_slippage_bps.toFixed(1)} bps` : "—"}
             </div>
-            <div className="mt-1 text-nano text-muted">正值代表不利滑点，负值代表成交价优于参考价</div>
+            <div className="mt-1 text-nano text-muted">正值代表不利滑点，负值代表优于参考价</div>
           </Card>
 
           <Card className="p-3">
@@ -240,7 +373,10 @@ export default function TradeJournalPanel({ accounts }: { accounts: BrokerAccoun
               <ShieldAlert className="h-3.5 w-3.5 text-caution" aria-hidden />
             </div>
             <div className="num mt-1 text-h2 font-semibold text-ink">
-              {s.veto_blocked_count + s.risk_rejected_count}
+              <AnimatedNumber
+                value={s.veto_blocked_count + s.risk_rejected_count}
+                format={(v) => String(Math.round(v))}
+              />
             </div>
             <div className="num mt-1 text-nano text-muted">
               AI 黑天鹅拦截 {s.veto_blocked_count} · 硬风控拒单 {s.risk_rejected_count}
@@ -249,55 +385,76 @@ export default function TradeJournalPanel({ accounts }: { accounts: BrokerAccoun
         </div>
       ) : null}
 
-      {/* Periodic Coaching Review Card */}
-      {reviewErr ? <Notice tone="danger">{reviewErr}</Notice> : null}
-      {review ? (
-        <Card className="border-accent/40">
-          <CardHeader
-            title="周期量化复盘与行为纠偏报告"
-            description={`生成于 ${formatDateTime(review.generated_at)} · 严格基于真实 FIFO 成交与归因统计（确定性指标 + 可选 LLM 教练分离展示）`}
-          />
-          <div className="grid gap-3 p-3 lg:grid-cols-2">
-            <div className="space-y-2 rounded-control bg-panelAlt p-3">
-              <div className="text-micro font-semibold text-ink">确定性核心诊断（事实统计）</div>
-              <ul className="list-disc space-y-1 pl-4 text-micro text-inkSoft">
-                {review.findings.map((f, i) => (
-                  <li key={i}>{f}</li>
-                ))}
-              </ul>
-            </div>
-            <div className="space-y-2 rounded-control bg-accentSoft/35 p-3">
-              <div className="text-micro font-semibold text-accent">下阶段量化纠偏建议</div>
-              <ul className="list-disc space-y-1 pl-4 text-micro text-inkSoft">
-                {review.recommendations.map((r, i) => (
-                  <li key={i}>{r}</li>
-                ))}
-              </ul>
-            </div>
-          </div>
-
-          {review.ai_coach ? (
-            <div className="mx-3 mb-3 rounded-control border border-accent/30 bg-white p-3">
-              <div className="mb-1 flex items-center justify-between">
-                <span className="inline-flex items-center gap-1.5 text-micro font-semibold text-accent">
-                  <Sparkles className="h-3.5 w-3.5" aria-hidden />
-                  AI 复盘教练深度解读（{review.ai_coach.provider} / {review.ai_coach.model}）
-                </span>
-                <Badge tone="accent">可选 AI 解读</Badge>
-              </div>
-              <p className="whitespace-pre-wrap text-micro leading-relaxed text-inkSoft">{review.ai_coach.content}</p>
-            </div>
-          ) : (
-            <div className="mx-3 mb-3 text-nano text-muted">
-              {review.llm_status === "not_configured"
-                ? "未配置 LLM Key，当前展示 100% 免费确定性统计复盘（可在 /settings 配置任意 OpenAI 兼容模型解锁 AI 深度复盘教练）。"
-                : review.llm_error
-                  ? `AI 深度教练暂不可用（${review.llm_error}），已自动降级为确定性复盘。`
-                  : null}
-            </div>
-          )}
-        </Card>
+      {/* Closable Collapsible Coaching Review Card */}
+      {reviewErr ? (
+        <Notice tone="danger" shake>
+          {reviewErr}
+        </Notice>
       ) : null}
+      <Collapsible open={Boolean(review) && reviewOpen}>
+        {review ? (
+          <Card className="border-accent/40">
+            <CardHeader
+              title="周期量化复盘与行为纠偏报告"
+              description={`生成于 ${formatDateTime(review.generated_at)} · 基于真实先买先卖成交与归因统计（确定性指标与可选 AI 教练分离展示）`}
+              aside={
+                <button
+                  type="button"
+                  aria-label="收起复盘报告"
+                  onClick={() => setReviewOpen(false)}
+                  className="pressable rounded-full p-1 text-muted hover:bg-panelAlt hover:text-ink"
+                >
+                  <X className="h-4 w-4" aria-hidden />
+                </button>
+              }
+            />
+            <div className="grid gap-3 p-3 lg:grid-cols-2">
+              <div className="space-y-2 rounded-control bg-panelAlt p-3">
+                <div className="text-micro font-semibold text-ink">确定性核心诊断（事实统计）</div>
+                <ul className="list-disc space-y-1 pl-4 text-micro text-inkSoft">
+                  {review.findings.map((f, i) => (
+                    <li key={i}>{f}</li>
+                  ))}
+                </ul>
+              </div>
+              <div className="space-y-2 rounded-control bg-accentSoft/35 p-3">
+                <div className="text-micro font-semibold text-accent">下阶段量化纠偏建议</div>
+                <ul className="list-disc space-y-1 pl-4 text-micro text-inkSoft">
+                  {review.recommendations.map((r, i) => (
+                    <li key={i}>{r}</li>
+                  ))}
+                </ul>
+              </div>
+            </div>
+
+            {review.ai_coach ? (
+              <div className="mx-3 mb-3 rounded-control border border-accent/30 bg-white p-3">
+                <div className="mb-1 flex items-center justify-between">
+                  <span className="inline-flex items-center gap-1.5 text-micro font-semibold text-accent">
+                    <Sparkles className="h-3.5 w-3.5" aria-hidden />
+                    AI 复盘教练深度解读（{review.ai_coach.provider} / {review.ai_coach.model}）
+                  </span>
+                  <Badge tone="accent">可选 AI 解读</Badge>
+                </div>
+                <p className="whitespace-pre-wrap text-micro leading-relaxed text-inkSoft">{review.ai_coach.content}</p>
+              </div>
+            ) : (
+              <div className="mx-3 mb-3 text-nano text-muted">
+                {review.llm_status === "not_configured" ? (
+                  <span>
+                    未配置大模型密钥，当前展示 100% 免费确定性统计复盘。{" "}
+                    <Link href="/settings" className="font-medium text-accent hover:underline">
+                      前往系统配置解锁 AI 深度教练 →
+                    </Link>
+                  </span>
+                ) : review.llm_error ? (
+                  `AI 深度教练暂不可用（${review.llm_error}），已自动降级为确定性复盘。`
+                ) : null}
+              </div>
+            )}
+          </Card>
+        ) : null}
+      </Collapsible>
 
       {/* Cumulative PnL Curve + Attribution Breakdown */}
       <div className="grid gap-3 lg:grid-cols-3">
@@ -349,6 +506,9 @@ export default function TradeJournalPanel({ accounts }: { accounts: BrokerAccoun
                     strokeWidth={2.4}
                     fill="url(#journalPnlFill)"
                     connectNulls={false}
+                    isAnimationActive={!reducedMotion}
+                    animationDuration={360}
+                    animationEasing="ease-out"
                   />
                 </AreaChart>
               </ResponsiveContainer>
@@ -391,8 +551,13 @@ export default function TradeJournalPanel({ accounts }: { accounts: BrokerAccoun
       {journal && journal.by_strategy.length > 0 ? (
         <Card>
           <CardHeader
-            title="分策略绩效贡献榜 & 实时 Scorecard 动态配权"
-            description="基于实盘收益率序列计算 t-stat 并按样本量向 1.00x 先验收缩，输出建议资金乘数（0.25x ~ 1.25x，样本不足 5 笔维持基准）。"
+            title={
+              <span className="inline-flex items-center gap-1.5">
+                <span>分策略绩效贡献榜 & 动态配权</span>
+                <InfoTip text="t-stat 衡量实盘收益的统计显著性（>2 通常显著优于随机）。系统据此输出 0.25x ~ 1.25x 建议资金乘数，样本不足 5 笔时维持 1.00x 基准。" />
+              </span>
+            }
+            description="基于实盘收益率序列计算统计显著性并向 1.00x 先验收缩，输出建议资金乘数。"
           />
           <TableWrap>
             <thead>
@@ -401,7 +566,7 @@ export default function TradeJournalPanel({ accounts }: { accounts: BrokerAccoun
                 <Th align="right">回合数</Th>
                 <Th align="right">胜 / 负</Th>
                 <Th align="right">胜率</Th>
-                <Th align="right">盈亏比</Th>
+                <Th align="right">总盈亏比</Th>
                 <Th align="right">平均滑点</Th>
                 <Th align="right">实盘 t-stat</Th>
                 <Th align="right">建议资金乘数</Th>
@@ -457,198 +622,202 @@ export default function TradeJournalPanel({ accounts }: { accounts: BrokerAccoun
       <Card>
         <CardHeader
           title="交易复盘明细台账"
-          description="点击「快照」可展开入场当刻的缠论结构、三周期共振与 AI 黑天鹅 Veto 审查证据。"
+          description="点击任意回合行可展开入场当刻的结构快照与 AI 黑天鹅 Veto 审查证据。"
           aside={
-            <div className="inline-flex rounded-control border border-lineStrong bg-white p-0.5">
-              <button
-                type="button"
-                onClick={() => setLedgerTab("roundtrips")}
-                className={clsx(
-                  "rounded px-2.5 py-1 text-micro font-medium transition-colors",
-                  ledgerTab === "roundtrips" ? "bg-accent text-white" : "text-inkSoft hover:text-ink",
-                )}
-              >
-                闭环回合 ({journal?.roundtrips.length ?? 0})
-              </button>
-              <button
-                type="button"
-                onClick={() => setLedgerTab("executions")}
-                className={clsx(
-                  "rounded px-2.5 py-1 text-micro font-medium transition-colors",
-                  ledgerTab === "executions" ? "bg-accent text-white" : "text-inkSoft hover:text-ink",
-                )}
-              >
-                全量成交与拦截 ({journal?.recent_executions.length ?? 0})
-              </button>
-            </div>
+            <SegmentedTabs
+              ariaLabel="台账视图切换"
+              size="xs"
+              value={ledgerTab}
+              onChange={setLedgerTab}
+              items={[
+                { id: "roundtrips", label: `闭环回合 (${journal?.roundtrips.length ?? 0})` },
+                { id: "executions", label: `全量成交与拦截 (${journal?.recent_executions.length ?? 0})` },
+              ]}
+            />
           }
         />
 
-        {ledgerTab === "roundtrips" ? (
-          !journal || journal.roundtrips.length === 0 ? (
-            <EmptyBlock
-              title="暂无已平仓交易回合"
-              description="完成一笔买入并卖出平仓后，系统将自动配对计算实测滑点、持仓时长与归因。"
-            />
+        <MotionPanel panelKey={ledgerTab}>
+          {ledgerTab === "roundtrips" ? (
+            !journal || journal.roundtrips.length === 0 ? (
+              <EmptyBlock
+                title="暂无已平仓交易回合"
+                description="完成一笔买入并卖出平仓后，系统将自动配对计算实测滑点、持仓时长与归因。"
+              />
+            ) : (
+              <TableWrap>
+                <thead>
+                  <tr>
+                    <Th>标的 / 策略</Th>
+                    <Th align="right">数量</Th>
+                    <Th align="right">入场 → 离场价</Th>
+                    <Th align="right">净盈亏 / 收益率</Th>
+                    <Th align="right">平均滑点</Th>
+                    <Th>平仓归因</Th>
+                    <Th align="right">快照</Th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {journal.roundtrips.map((rt) => {
+                    const rowKey = `rt-${rt.entry_order_id}-${rt.exit_order_id}`;
+                    const open = expandedKey === rowKey;
+                    const ccy = inferCurrencyFromSymbol(rt.symbol, rt.currency);
+                    return (
+                      <Fragment key={rowKey}>
+                        <tr
+                          onClick={() => setExpandedKey(open ? null : rowKey)}
+                          className="cursor-pointer transition-colors duration-fast hover:bg-panelAlt"
+                        >
+                          <Td>
+                            <Link
+                              href={`/trend?symbol=${encodeURIComponent(rt.symbol)}`}
+                              onClick={(e) => e.stopPropagation()}
+                              className="num font-semibold text-accent hover:underline"
+                            >
+                              {rt.symbol}
+                            </Link>
+                            <div className="text-nano text-muted">
+                              {rt.strategy_id} · {rt.account_name}
+                            </div>
+                          </Td>
+                          <Td align="right" className="num">{fmtNumber(rt.quantity, 4)}</Td>
+                          <Td align="right" className="num text-micro">
+                            {fmtMoney(rt.entry_price, 2, ccy)} → {fmtMoney(rt.exit_price, 2, ccy)}
+                            <div className="text-nano text-muted">持仓 {rt.hold_hours.toFixed(1)}h</div>
+                          </Td>
+                          <Td align="right">
+                            <div
+                              className={clsx(
+                                "num font-semibold",
+                                rt.realized_pnl >= 0 ? "text-positive" : "text-negative",
+                              )}
+                            >
+                              {rt.realized_pnl >= 0 ? "+" : ""}
+                              {fmtMoney(rt.realized_pnl, 2, ccy)}
+                            </div>
+                            <DeltaText value={rt.pnl_pct} />
+                          </Td>
+                          <Td align="right" className="num text-micro">
+                            {rt.avg_slippage_bps !== null ? `${rt.avg_slippage_bps > 0 ? "+" : ""}${rt.avg_slippage_bps.toFixed(1)} bps` : "—"}
+                          </Td>
+                          <Td>
+                            <Pill tone={attributionTone(rt.attribution)}>{rt.attribution_label}</Pill>
+                          </Td>
+                          <Td align="right">
+                            <button
+                              type="button"
+                              aria-expanded={open}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setExpandedKey(open ? null : rowKey);
+                              }}
+                              className="inline-flex items-center gap-0.5 text-micro font-medium text-accent hover:underline"
+                            >
+                              快照
+                              <ChevronToggle open={open} />
+                            </button>
+                          </Td>
+                        </tr>
+                        {open ? (
+                          <tr>
+                            <td colSpan={7} className="border-b border-line bg-panelAlt px-3 py-2.5 text-nano">
+                              <div className="grid gap-3 md:grid-cols-2">
+                                <div>
+                                  <div className="font-semibold text-ink">入场当刻结构快照</div>
+                                  {rt.entry_snapshot ? (
+                                    <SnapshotSummary snapshot={rt.entry_snapshot as Record<string, unknown>} />
+                                  ) : (
+                                    <div className="mt-1 text-muted">无结构快照记录（人工直接下单）。</div>
+                                  )}
+                                </div>
+                                <div>
+                                  <div className="font-semibold text-ink">AI 黑天鹅 Veto 审计</div>
+                                  {rt.veto ? (
+                                    <div className="mt-1 rounded border border-line bg-white p-2 text-inkSoft">
+                                      <div>
+                                        决策：
+                                        <span className="font-semibold">
+                                          {VETO_ACTION_ZH[rt.veto.decision] || rt.veto.decision}
+                                        </span>
+                                        （风险分 {rt.veto.risk_score}）
+                                      </div>
+                                      <div className="mt-0.5">{rt.veto.reason}</div>
+                                    </div>
+                                  ) : (
+                                    <div className="mt-1 text-muted">该笔未经过 AI Veto 过滤。</div>
+                                  )}
+                                </div>
+                              </div>
+                            </td>
+                          </tr>
+                        ) : null}
+                      </Fragment>
+                    );
+                  })}
+                </tbody>
+              </TableWrap>
+            )
+          ) : !journal || journal.recent_executions.length === 0 ? (
+            <EmptyBlock title="暂无成交或风控拦截记录" description="机器人与人工委托审计记录将汇集于此。" />
           ) : (
             <TableWrap>
               <thead>
                 <tr>
-                  <Th>标的 / 策略</Th>
-                  <Th align="right">数量</Th>
-                  <Th align="right">入场 → 离场价</Th>
-                  <Th align="right">净盈亏 / 收益率</Th>
-                  <Th align="right">平均滑点</Th>
-                  <Th>平仓归因</Th>
-                  <Th align="right">快照</Th>
+                  <Th>时间</Th>
+                  <Th>标的 / 方向</Th>
+                  <Th>来源 / 策略</Th>
+                  <Th align="right">参考价 / 成交价</Th>
+                  <Th align="right">滑点 (bps)</Th>
+                  <Th>状态 / 拦截说明</Th>
                 </tr>
               </thead>
               <tbody>
-                {journal.roundtrips.map((rt) => {
-                  const rowKey = `rt-${rt.entry_order_id}-${rt.exit_order_id}`;
-                  const open = expandedKey === rowKey;
+                {journal.recent_executions.map((ex) => {
+                  const ccy = inferCurrencyFromSymbol(ex.symbol, ex.currency);
                   return (
-                    <Fragment key={rowKey}>
-                      <tr className="hover:bg-panelAlt">
-                        <Td>
-                          <Link
-                            href={`/trend?symbol=${encodeURIComponent(rt.symbol)}`}
-                            className="num font-semibold text-accent hover:underline"
-                          >
-                            {rt.symbol}
-                          </Link>
-                          <div className="text-nano text-muted">
-                            {rt.strategy_id} · {rt.account_name}
+                    <tr key={ex.order_id} className="hover:bg-panelAlt">
+                      <Td className="num text-nano">{formatDateTime(ex.created_at)}</Td>
+                      <Td>
+                        <span className="num font-semibold text-ink">{ex.symbol}</span>
+                        <Badge tone={ex.side === "BUY" ? "positive" : "negative"} className="ml-1.5">
+                          {labelOrderSide(ex.side)}
+                        </Badge>
+                      </Td>
+                      <Td className="text-nano text-inkSoft">
+                        {ex.source} · {ex.strategy_id}
+                      </Td>
+                      <Td align="right" className="num text-micro">
+                        {fmtMoney(ex.reference_price, 2, ccy)}
+                        {ex.filled_avg_price !== null ? ` / ${fmtMoney(ex.filled_avg_price, 2, ccy)}` : ""}
+                      </Td>
+                      <Td align="right" className="num text-micro">
+                        {ex.slippage_bps !== null ? `${ex.slippage_bps > 0 ? "+" : ""}${ex.slippage_bps.toFixed(1)}` : "—"}
+                      </Td>
+                      <Td>
+                        <Pill
+                          tone={
+                            ex.status === "FILLED"
+                              ? "positive"
+                              : ex.status === "VETO_BLOCKED" || ex.status === "RISK_REJECTED"
+                                ? "negative"
+                                : "neutral"
+                          }
+                        >
+                          {labelOrderStatus(ex.status)}
+                        </Pill>
+                        {ex.reject_reason ? (
+                          <div className="mt-0.5 max-w-[260px] truncate text-nano text-negative" title={ex.reject_reason}>
+                            {ex.reject_reason}
                           </div>
-                        </Td>
-                        <Td align="right" className="num">{fmtNumber(rt.quantity, 4)}</Td>
-                        <Td align="right" className="num text-micro">
-                          {fmtMoney(rt.entry_price, 2, rt.currency)} → {fmtMoney(rt.exit_price, 2, rt.currency)}
-                          <div className="text-nano text-muted">持仓 {rt.hold_hours.toFixed(1)}h</div>
-                        </Td>
-                        <Td align="right">
-                          <div
-                            className={clsx(
-                              "num font-semibold",
-                              rt.realized_pnl >= 0 ? "text-positive" : "text-negative",
-                            )}
-                          >
-                            {rt.realized_pnl >= 0 ? "+" : ""}
-                            {fmtMoney(rt.realized_pnl, 2, rt.currency)}
-                          </div>
-                          <DeltaText value={rt.pnl_pct} />
-                        </Td>
-                        <Td align="right" className="num text-micro">
-                          {rt.avg_slippage_bps !== null ? `${rt.avg_slippage_bps > 0 ? "+" : ""}${rt.avg_slippage_bps.toFixed(1)} bps` : "—"}
-                        </Td>
-                        <Td>
-                          <Pill tone={attributionTone(rt.attribution)}>{rt.attribution_label}</Pill>
-                        </Td>
-                        <Td align="right">
-                          <button
-                            type="button"
-                            onClick={() => setExpandedKey(open ? null : rowKey)}
-                            className="inline-flex items-center gap-0.5 text-micro font-medium text-accent hover:underline"
-                          >
-                            快照
-                            {open ? <ChevronUp className="h-3.5 w-3.5" aria-hidden /> : <ChevronDown className="h-3.5 w-3.5" aria-hidden />}
-                          </button>
-                        </Td>
-                      </tr>
-                      {open ? (
-                        <tr>
-                          <td colSpan={7} className="border-b border-line bg-panelAlt px-3 py-2.5 text-nano">
-                            <div className="grid gap-2 md:grid-cols-2">
-                              <div>
-                                <div className="font-semibold text-ink">入场当刻结构快照</div>
-                                {rt.entry_snapshot ? (
-                                  <pre className="mt-1 overflow-x-auto rounded border border-line bg-white p-2 text-nano text-inkSoft">
-                                    {JSON.stringify(rt.entry_snapshot, null, 2)}
-                                  </pre>
-                                ) : (
-                                  <div className="mt-1 text-muted">无结构快照记录（人工直接下单）。</div>
-                                )}
-                              </div>
-                              <div>
-                                <div className="font-semibold text-ink">AI 黑天鹅 Veto 审计</div>
-                                {rt.veto ? (
-                                  <div className="mt-1 rounded border border-line bg-white p-2 text-inkSoft">
-                                    <div>
-                                      决策：<span className="font-semibold">{rt.veto.decision}</span>（风险分 {rt.veto.risk_score}）
-                                    </div>
-                                    <div className="mt-0.5">{rt.veto.reason}</div>
-                                  </div>
-                                ) : (
-                                  <div className="mt-1 text-muted">该笔未经过 AI Veto 过滤。</div>
-                                )}
-                              </div>
-                            </div>
-                          </td>
-                        </tr>
-                      ) : null}
-                    </Fragment>
+                        ) : null}
+                      </Td>
+                    </tr>
                   );
                 })}
               </tbody>
             </TableWrap>
-          )
-        ) : !journal || journal.recent_executions.length === 0 ? (
-          <EmptyBlock title="暂无成交或风控拦截记录" description="机器人与人工委托审计记录将汇集于此。" />
-        ) : (
-          <TableWrap>
-            <thead>
-              <tr>
-                <Th>时间</Th>
-                <Th>标的 / 方向</Th>
-                <Th>来源 / 策略</Th>
-                <Th align="right">参考价 / 成交价</Th>
-                <Th align="right">滑点 (bps)</Th>
-                <Th>状态 / 拦截说明</Th>
-              </tr>
-            </thead>
-            <tbody>
-              {journal.recent_executions.map((ex) => (
-                <tr key={ex.order_id} className="hover:bg-panelAlt">
-                  <Td className="num text-nano">{formatDateTime(ex.created_at)}</Td>
-                  <Td>
-                    <span className="num font-semibold text-ink">{ex.symbol}</span>
-                    <Badge tone={ex.side === "BUY" ? "positive" : "negative"} className="ml-1.5">
-                      {ex.side}
-                    </Badge>
-                  </Td>
-                  <Td className="text-nano text-inkSoft">
-                    {ex.source} · {ex.strategy_id}
-                  </Td>
-                  <Td align="right" className="num text-micro">
-                    {fmtMoney(ex.reference_price, 2, ex.currency)}
-                    {ex.filled_avg_price !== null ? ` / ${fmtMoney(ex.filled_avg_price, 2, ex.currency)}` : ""}
-                  </Td>
-                  <Td align="right" className="num text-micro">
-                    {ex.slippage_bps !== null ? `${ex.slippage_bps > 0 ? "+" : ""}${ex.slippage_bps.toFixed(1)}` : "—"}
-                  </Td>
-                  <Td>
-                    <Pill
-                      tone={
-                        ex.status === "FILLED"
-                          ? "positive"
-                          : ex.status === "VETO_BLOCKED" || ex.status === "RISK_REJECTED"
-                            ? "negative"
-                            : "neutral"
-                      }
-                    >
-                      {ex.status}
-                    </Pill>
-                    {ex.reject_reason ? (
-                      <div className="mt-0.5 max-w-[260px] truncate text-nano text-negative" title={ex.reject_reason}>
-                        {ex.reject_reason}
-                      </div>
-                    ) : null}
-                  </Td>
-                </tr>
-              ))}
-            </tbody>
-          </TableWrap>
-        )}
+          )}
+        </MotionPanel>
       </Card>
     </div>
   );

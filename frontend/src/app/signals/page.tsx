@@ -1,7 +1,8 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { Suspense, useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
+import { useRouter, useSearchParams } from "next/navigation";
 import {
   AlertTriangle,
   ClipboardCheck,
@@ -34,28 +35,24 @@ import {
   PageHead,
   Pill,
   QualityBadge,
+  SegmentedTabs,
   fmtMoney,
   fmtNumber,
   formatDateTime,
+  inferCurrencyFromSymbol,
 } from "@/components/ui";
+import {
+  ChevronToggle,
+  Collapsible,
+  InfoTip,
+  MotionPanel,
+  useToast,
+} from "@/components/motion";
 
-/* 共享 CardHeader 现在的默认值已是 px-3 pt-3 pb-2。这里用 ! 覆盖只因本页密度更紧：
-   把 pt-3 再压到 2.5（标题离卡片顶边只留 10px）。px/pb 与默认值一致，! 在这里冗余但无害。 */
-const CARD_HEAD = "!px-3 !pb-2 !pt-2.5";
+const CARD_HEAD = "!px-4 !pb-2.5 !pt-3";
 
 type Tab = "risk" | "plans" | "watch" | "brief";
-const TABS: { id: Tab; label: string; icon: typeof ShieldAlert }[] = [
-  { id: "risk", label: "风险提醒", icon: ShieldAlert },
-  { id: "plans", label: "待复核计划", icon: ClipboardCheck },
-  { id: "watch", label: "观察池", icon: Compass },
-  { id: "brief", label: "投研日报", icon: FileText },
-];
-
-function readTab(): Tab {
-  if (typeof window === "undefined") return "plans";
-  const t = new URLSearchParams(window.location.search).get("tab");
-  return t === "risk" || t === "plans" || t === "watch" || t === "brief" ? t : "plans";
-}
+const VALID_TABS = new Set<Tab>(["risk", "plans", "watch", "brief"]);
 
 type LoadState<T> =
   | { state: "loading" }
@@ -63,7 +60,7 @@ type LoadState<T> =
   | { state: "error"; error: string; code?: string };
 
 const LEVEL_LABEL: Record<SignalItem["decision"]["level"], string> = {
-  L1: "L1 风险",
+  L1: "L1 风险退出",
   L2: "L2 待复核",
   L3: "L3 观察",
 };
@@ -74,9 +71,6 @@ const LEVEL_TONE: Record<SignalItem["decision"]["level"], "negative" | "caution"
   L3: "neutral",
 };
 
-/* 后端 decision/matrix.py 的 action_required / urgency 是枚举 token。
-   这里只做展示层的中文标注，映射表没命中时原样显示 token —— 宁可露出原始枚举，
-   也不能因为「不认识」就把它藏起来。 */
 const ACTION_LABEL: Record<string, string> = {
   REVIEW_REDUCE_OR_EXIT: "复核减仓或退出",
   REVIEW_EXIT_DEFENSIVE: "复核防御性退出",
@@ -87,68 +81,123 @@ const ACTION_LABEL: Record<string, string> = {
 };
 
 const URGENCY_LABEL: Record<string, string> = {
-  IMMEDIATE: "立即",
+  IMMEDIATE: "立即核查",
   NEXT_SESSION: "下一交易时段",
   ACTIVE_SETUP: "近期可行动",
   ROUTINE: "常规",
   LOW: "低",
 };
 
-function labelOrRaw(map: Record<string, string>, raw?: string) {
+function labelClean(map: Record<string, string>, raw?: string) {
   if (!raw) return "";
-  return map[raw] ? `${map[raw]}（${raw}）` : raw;
+  return map[raw] || raw;
 }
 
-export default function SignalCenterPage() {
-  const [tab, setTab] = useState<Tab>("plans");
+function SignalCenterContent() {
+  const router = useRouter();
+  const searchParams = useSearchParams();
+  const { toast } = useToast();
+
+  const urlTabRaw = searchParams.get("tab") as Tab | null;
+  const hasExplicitTab = Boolean(urlTabRaw && VALID_TABS.has(urlTabRaw));
+  const [tab, setTab] = useState<Tab>(hasExplicitTab && urlTabRaw ? urlTabRaw : "plans");
+  const autoSwitchedRef = useRef(hasExplicitTab);
+
   const [signals, setSignals] = useState<LoadState<ActiveSignals>>({ state: "loading" });
+  const [refreshing, setRefreshing] = useState(false);
   const [brief, setBrief] = useState<LoadState<DailyBrief>>({ state: "loading" });
   const [activePlan, setActivePlan] = useState<SignalItem | null>(null);
   const [generating, setGenerating] = useState(false);
 
-  useEffect(() => {
-    setTab(readTab());
-  }, []);
+  const lastPushedTabRef = useRef<Tab | null>(null);
 
-  const loadSignals = useCallback(async () => {
-    setSignals({ state: "loading" });
+  // React to URL ?tab= changes (ignores stale echoes from our own router.replace; resets cleanly on base URL)
+  useEffect(() => {
+    if (lastPushedTabRef.current && urlTabRaw === lastPushedTabRef.current) {
+      lastPushedTabRef.current = null;
+      return;
+    }
+    if (urlTabRaw && VALID_TABS.has(urlTabRaw)) {
+      setTab(urlTabRaw);
+      autoSwitchedRef.current = true;
+    } else if (!urlTabRaw && lastPushedTabRef.current === null && autoSwitchedRef.current) {
+      setTab("plans");
+    }
+  }, [urlTabRaw]);
+
+  const loadSignals = useCallback(async (silent = false) => {
+    if (silent) {
+      setRefreshing(true);
+    } else {
+      setSignals((prev) => (prev.state === "ready" ? prev : { state: "loading" }));
+    }
     try {
-      setSignals({ state: "ready", data: await fetchActiveSignals() });
+      const data = await fetchActiveSignals();
+      setSignals({ state: "ready", data });
+      // Smart risk-first default: if no explicit ?tab= was requested and L1 risks exist, land straight on L1!
+      if (!autoSwitchedRef.current && data.l1_risk_exits.length > 0) {
+        autoSwitchedRef.current = true;
+        setTab("risk");
+      }
+      if (silent) {
+        toast({
+          tone: "success",
+          title: "信号评估已更新",
+          description: `L1 风险 ${data.l1_risk_exits.length} 项 · L2 待复核 ${data.l2_trade_opportunities.length} 项`,
+          durationMs: 2600,
+        });
+      }
     } catch (e) {
       const err = e as ApiError;
-      setSignals({ state: "error", error: err.message, code: err.code });
+      setSignals((prev) =>
+        prev.state === "ready" && silent
+          ? prev
+          : { state: "error", error: err.message, code: err.code },
+      );
+      if (silent) {
+        toast({ tone: "danger", title: "重新评估失败", description: err.message });
+      }
+    } finally {
+      setRefreshing(false);
     }
-  }, []);
+  }, [toast]);
 
   const loadBrief = useCallback(async (force = false) => {
-    setBrief({ state: "loading" });
+    if (!force) {
+      setBrief((prev) => (prev.state === "ready" ? prev : { state: "loading" }));
+    }
     try {
-      setBrief({ state: "ready", data: await fetchDailyBrief(force) });
+      const data = await fetchDailyBrief(force);
+      setBrief({ state: "ready", data });
+      if (force) {
+        toast({ tone: "success", title: "投研日报已重新生成", durationMs: 2600 });
+      }
     } catch (e) {
       const err = e as ApiError;
-      setBrief({ state: "error", error: err.message, code: err.code });
+      if (force) {
+        toast({ tone: "danger", title: "生成日报失败", description: err.message });
+      } else {
+        setBrief({ state: "error", error: err.message, code: err.code });
+      }
     }
-  }, []);
+  }, [toast]);
 
   useEffect(() => {
-    loadSignals();
+    loadSignals(false);
     loadBrief(false);
   }, [loadSignals, loadBrief]);
 
   const switchTab = (next: Tab) => {
+    lastPushedTabRef.current = next;
     setTab(next);
-    if (typeof window !== "undefined") {
-      const url = new URL(window.location.href);
-      url.searchParams.set("tab", next);
-      window.history.replaceState(null, "", url.toString());
-    }
+    autoSwitchedRef.current = true;
+    router.replace(`/signals?tab=${next}`, { scroll: false });
   };
 
   const l1 = signals.state === "ready" ? signals.data.l1_risk_exits : [];
   const l2 = signals.state === "ready" ? signals.data.l2_trade_opportunities : [];
   const l3 = signals.state === "ready" ? signals.data.l3_watchlist : [];
 
-  // 只有拿到真实评估结果时才显示计数；加载中/失败时显示 0 会被误读为「本次没有触发」。
   const counts =
     signals.state === "ready" ? { risk: l1.length, plans: l2.length, watch: l3.length } : null;
 
@@ -161,8 +210,13 @@ export default function SignalCenterPage() {
   return (
     <div className="space-y-4">
       <PageHead
-        title="提醒中心"
-        subtitle="按处置紧急度分层。L2 只是规则触发的待复核计划，不是买入指令。"
+        title="信号中心"
+        subtitle={
+          <span className="inline-flex flex-wrap items-center gap-1">
+            <span>按处置紧急度分层展示。L2 只是规则触发的待复核候选，绝非直接买入指令。</span>
+            <InfoTip text="L1=风险退出或止损预警（优先处置）；L2=满足严格量化阈值的待复核交易计划（需人工确认）；L3=持续跟踪观察池。" />
+          </span>
+        }
         meta={
           signals.state === "ready" ? (
             <span className="flex flex-wrap items-center gap-x-2 gap-y-1 text-micro text-muted">
@@ -179,7 +233,10 @@ export default function SignalCenterPage() {
                 <>
                   <span className="text-mutedSoft">·</span>
                   <span>
-                    账户权益 <span className="num text-inkSoft">{fmtMoney(signals.data.account_equity)}</span>
+                    账户权益{" "}
+                    <span className="num text-inkSoft">
+                      {fmtMoney(signals.data.account_equity, 2, "USD")}
+                    </span>
                   </span>
                 </>
               ) : null}
@@ -190,10 +247,10 @@ export default function SignalCenterPage() {
           <Button
             variant="secondary"
             size="sm"
-            onClick={loadSignals}
-            loading={signals.state === "loading"}
+            onClick={() => loadSignals(true)}
+            loading={signals.state === "loading" || refreshing}
+            icon={<RefreshCw className="h-3.5 w-3.5" />}
           >
-            <RefreshCw className="h-3.5 w-3.5" aria-hidden />
             重新评估
           </Button>
         }
@@ -202,9 +259,10 @@ export default function SignalCenterPage() {
       {signals.state === "error" ? (
         <Card>
           <ErrorBlock
-            title="无法获取提醒"
+            title="无法获取信号提醒"
             message={`${signals.error}${signals.code ? `（${signals.code}）` : ""}。此时不能认为「今日无风险提醒」。`}
-            onRetry={loadSignals}
+            retrying={refreshing}
+            onRetry={() => loadSignals(true)}
           />
         </Card>
       ) : null}
@@ -219,208 +277,216 @@ export default function SignalCenterPage() {
         </Notice>
       ) : null}
 
-      <div role="tablist" aria-label="提醒分类" className="flex flex-wrap items-center gap-0.5 border-b border-line">
-        {TABS.map((t) => {
-          const active = tab === t.id;
-          const count =
-            !counts ? null : t.id === "risk" ? counts.risk : t.id === "plans" ? counts.plans : t.id === "watch" ? counts.watch : null;
-          const Icon = t.icon;
-          return (
-            <button
-              key={t.id}
-              role="tab"
-              aria-selected={active}
-              aria-controls={active ? `panel-${t.id}` : undefined}
-              id={`tab-${t.id}`}
-              onClick={() => switchTab(t.id)}
-              className={
-                "-mb-px flex items-center gap-1 border-b-2 px-2.5 py-1.5 text-micro font-medium transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus " +
-                (active
-                  ? "border-accent text-accent"
-                  : "border-transparent text-muted hover:text-inkSoft")
-              }
-            >
-              <Icon className="h-3.5 w-3.5" aria-hidden />
-              {t.label}
-              {count != null ? (
-                <span
-                  className={
-                    "num rounded-pill px-1.5 py-px text-nano " + (active ? "bg-accentSoft text-accent" : "bg-canvas text-muted")
-                  }
-                  aria-label={`${count} 条`}
-                >
-                  {count}
-                </span>
+      <SegmentedTabs
+        ariaLabel="信号中心分类"
+        variant="underline"
+        value={tab}
+        onChange={switchTab}
+        items={[
+          {
+            id: "risk",
+            label: "风险提醒",
+            icon: <ShieldAlert className="h-3.5 w-3.5" aria-hidden />,
+            badge: counts ? counts.risk : null,
+            badgeTone: counts && counts.risk > 0 ? "danger" : "neutral",
+          },
+          {
+            id: "plans",
+            label: "待复核计划",
+            icon: <ClipboardCheck className="h-3.5 w-3.5" aria-hidden />,
+            badge: counts ? counts.plans : null,
+          },
+          {
+            id: "watch",
+            label: "观察池",
+            icon: <Compass className="h-3.5 w-3.5" aria-hidden />,
+            badge: counts ? counts.watch : null,
+          },
+          {
+            id: "brief",
+            label: "投研日报",
+            icon: <FileText className="h-3.5 w-3.5" aria-hidden />,
+          },
+        ]}
+      />
+
+      <MotionPanel panelKey={tab}>
+        <div role="tabpanel" id={`panel-${tab}`} aria-labelledby={`tab-${tab}`}>
+          {tab === "risk" ? (
+            <Card>
+              <CardHeader
+                className={CARD_HEAD}
+                title="L1 风险提醒"
+                description="需要优先核查：止损条件、逻辑失效或持仓风险异常。"
+                aside={<Pill tone="negative">优先处置</Pill>}
+              />
+              {signals.state === "loading" ? <LoadingBlock label="正在评估风险条件…" rows={3} /> : null}
+              {signals.state === "ready" ? (
+                l1.length === 0 ? (
+                  <EmptyBlock
+                    title="本次评估没有触发 L1 风险提醒"
+                    description={
+                      signals.data.failed_count > 0
+                        ? `另有 ${signals.data.failed_count} 只标的数据缺失未参与评估，不代表它们无风险。`
+                        : "仅反映本次规则评估结果，仍需关注持仓与市场突发变化。"
+                    }
+                  />
+                ) : (
+                  <ul className="divide-y divide-line border-t border-line">
+                    {l1.map((item) => (
+                      <SignalRow key={item.symbol} item={item} />
+                    ))}
+                  </ul>
+                )
               ) : null}
-            </button>
-          );
-        })}
-      </div>
+            </Card>
+          ) : null}
 
-      <div role="tabpanel" id={`panel-${tab}`} aria-labelledby={`tab-${tab}`}>
-        {tab === "risk" ? (
-          <Card>
-            <CardHeader className={CARD_HEAD}
-              title="L1 风险提醒"
-              description="需要优先处理：止损条件、逻辑失效或持仓风险异常。"
-              aside={<Pill tone="negative">优先处置</Pill>}
-            />
-            {signals.state === "loading" ? <LoadingBlock label="正在评估风险条件…" rows={3} /> : null}
-            {signals.state === "ready" ? (
-              l1.length === 0 ? (
-                <EmptyBlock
-                  title="本次评估未触发 L1 风险提醒"
-                  description={
-                    signals.data.failed_count > 0
-                      ? `但 ${signals.data.failed_count} 只标的数据缺失未参与评估，不构成「无风险」结论。`
-                      : `已完整评估 ${signals.data.evaluated_count} 只标的。`
-                  }
-                />
-              ) : (
-                <ul className="divide-y divide-line border-t border-line">
-                  {l1.map((item) => (
-                    <SignalRow key={item.symbol} item={item} />
-                  ))}
-                </ul>
-              )
-            ) : null}
-          </Card>
-        ) : null}
+          {tab === "plans" ? (
+            <Card>
+              <CardHeader
+                className={CARD_HEAD}
+                title="L2 待复核交易计划"
+                description="规则触发了入场条件。请人工核对价格、仓位与风险预算后再决定是否模拟下单。"
+                aside={
+                  <div className="flex items-center gap-1.5">
+                    <Pill tone="caution">待复核</Pill>
+                    <span className="text-micro text-muted">非买入指令</span>
+                  </div>
+                }
+              />
+              {signals.state === "loading" ? <LoadingBlock label="正在生成候选交易计划…" rows={3} /> : null}
+              {signals.state === "ready" ? (
+                l2.length === 0 ? (
+                  <EmptyBlock
+                    title="本次评估没有标的满足 L2 条件"
+                    description="这代表没有触发严格规则阈值，不代表建议买入任何标的。可在「选股雷达」中放宽条件自行研究。"
+                    action={
+                      <Button href="/screener" size="sm" variant="secondary">
+                        前往选股雷达
+                      </Button>
+                    }
+                  />
+                ) : (
+                  <ul className="divide-y divide-line border-t border-line">
+                    {l2.map((item) => (
+                      <SignalRow
+                        key={item.symbol}
+                        item={item}
+                        onOpenPlan={item.trade_plan ? () => setActivePlan(item) : undefined}
+                      />
+                    ))}
+                  </ul>
+                )
+              ) : null}
+            </Card>
+          ) : null}
 
-        {tab === "plans" ? (
-          <Card>
-            <CardHeader className={CARD_HEAD}
-              title="L2 待复核交易计划"
-              description="规则触发了入场条件。请人工核对价格、仓位与风险预算后再决定是否模拟下单。"
-              aside={
-                <span className="flex items-center gap-1">
-                  <Pill tone="caution">待复核</Pill>
-                  <span className="text-nano text-muted">非买入指令</span>
-                </span>
-              }
-            />
-            {signals.state === "loading" ? (
-              <LoadingBlock label="正在按三维评分筛选候选…" rows={3} />
-            ) : null}
-            {signals.state === "ready" ? (
-              l2.length === 0 ? (
-                <EmptyBlock
-                  title="本次评估没有标的满足 L2 条件"
-                  description="这代表没有触发规则，不代表建议买入任何标的。可在「股票筛选」中放宽条件自行研究。"
-                  action={
-                    <Button href="/screener" size="sm" variant="secondary">
-                      去筛选股票
+          {tab === "watch" ? (
+            <Card>
+              <CardHeader
+                className={CARD_HEAD}
+                title="L3 观察池"
+                description="尚未满足入场条件，持续跟踪基本面与趋势变化。"
+                aside={<Pill tone="neutral">持续跟踪</Pill>}
+              />
+              {signals.state === "loading" ? <LoadingBlock rows={3} /> : null}
+              {signals.state === "ready" ? (
+                l3.length === 0 ? (
+                  <EmptyBlock title="当前观察池为空" description="可点击「选股雷达」扫描更多候选标的。" />
+                ) : (
+                  <ul className="divide-y divide-line border-t border-line">
+                    {l3.map((item) => (
+                      <SignalRow key={item.symbol} item={item} />
+                    ))}
+                  </ul>
+                )
+              ) : null}
+            </Card>
+          ) : null}
+
+          {tab === "brief" ? (
+            <Card>
+              <CardHeader
+                className={CARD_HEAD}
+                title="结构化投研日报"
+                description="由量化规则根据当前行情与信号汇总，不是主观预测。"
+                aside={
+                  <div className="flex items-center gap-2">
+                    {brief.state === "ready" && brief.data.date ? (
+                      <Badge tone="neutral">{brief.data.date}</Badge>
+                    ) : null}
+                    <Button
+                      size="sm"
+                      variant="primary"
+                      onClick={generateBrief}
+                      loading={generating}
+                      icon={<Sparkles className="h-3.5 w-3.5" />}
+                    >
+                      重新生成
                     </Button>
-                  }
-                />
-              ) : (
-                <ul className="divide-y divide-line border-t border-line">
-                  {l2.map((item) => (
-                    <SignalRow
-                      key={item.symbol}
-                      item={item}
-                      onOpenPlan={() => setActivePlan(item)}
-                    />
-                  ))}
-                </ul>
-              )
-            ) : null}
-          </Card>
-        ) : null}
-
-        {tab === "watch" ? (
-          <Card>
-            <CardHeader className={CARD_HEAD}
-              title="L3 观察池"
-              description="评分或趋势发生变化，仅作跟踪，无需立即行动。"
-              aside={<Pill tone="neutral">仅跟踪</Pill>}
-            />
-            {signals.state === "loading" ? <LoadingBlock label="读取观察池…" rows={3} /> : null}
-            {signals.state === "ready" ? (
-              l3.length === 0 ? (
-                <EmptyBlock title="观察池为空" description="本次评估没有产生需要跟踪的变化。" />
-              ) : (
-                <ul className="divide-y divide-line border-t border-line">
-                  {l3.map((item) => (
-                    <SignalRow key={item.symbol} item={item} />
-                  ))}
-                </ul>
-              )
-            ) : null}
-          </Card>
-        ) : null}
-
-        {tab === "brief" ? (
-          <Card>
-            <CardHeader className={CARD_HEAD}
-              title="投研日报"
-              description="每个美股交易日按规则生成并归档。仅展示已生成内容，不自动编造结论。"
-              aside={
-                <Button
-                  variant="primary"
-                  size="sm"
-                  onClick={generateBrief}
-                  loading={generating}
-                >
-                  <Sparkles className="h-3.5 w-3.5" aria-hidden />
-                  生成本期日报
-                </Button>
-              }
-            />
-            {brief.state === "loading" ? <LoadingBlock label="读取日报…" rows={4} /> : null}
-            {brief.state === "error" ? (
-              <ErrorBlock title="日报读取失败" message={brief.error} onRetry={() => loadBrief(false)} />
-            ) : null}
-            {brief.state === "ready" ? (
-              !brief.data.markdown ? (
-                <EmptyBlock
-                  title="今日日报尚未生成"
-                  description={brief.data.message || "点击右上角「生成本期日报」按当前数据生成。"}
-                />
-              ) : (
-                <>
-                  <div className="flex flex-wrap items-center gap-1.5 border-t border-line bg-panelAlt px-3 py-2 text-micro text-muted">
-                    <Badge tone="neutral">{brief.data.date || "日期未知"}</Badge>
-                    <Pill tone={brief.data.status === "CACHED" ? "neutral" : "accent"}>
-                      {brief.data.status === "CACHED" ? "已归档内容" : "本次生成"}
-                    </Pill>
-                    {(brief.data.failed_count ?? 0) > 0 ? (
-                      <Pill tone="caution">{brief.data.failed_count} 只标的数据缺失</Pill>
-                    ) : null}
-                    {brief.data.generated_at ? (
-                      <span className="num ml-auto">
-                        生成于 {formatDateTime(brief.data.generated_at)}
-                      </span>
-                    ) : null}
                   </div>
-                  {(brief.data.failed_count ?? 0) > 0 && brief.data.data_note ? (
-                    <div className="px-3 pt-2.5">
-                      <Notice tone="warn" title="数据完整性提示">
-                        {brief.data.data_note}
-                      </Notice>
+                }
+              />
+              {brief.state === "loading" ? <LoadingBlock label="正在拉取最新投研日报…" rows={5} /> : null}
+              {brief.state === "error" ? (
+                <ErrorBlock
+                  title="日报读取失败"
+                  message={`${brief.error}${brief.code ? `（${brief.code}）` : ""}`}
+                  retrying={generating}
+                  onRetry={() => loadBrief(true)}
+                />
+              ) : null}
+              {brief.state === "ready" ? (
+                !brief.data.markdown ? (
+                  <EmptyBlock
+                    title="今日尚未生成投研日报"
+                    description="点击右上角「重新生成」，系统将按最新跨市场行情与信号组装完整日报。"
+                    action={
+                      <Button size="sm" variant="primary" onClick={generateBrief} loading={generating}>
+                        立即生成今日日报
+                      </Button>
+                    }
+                  />
+                ) : (
+                  <>
+                    {brief.data.status === "CACHED" ? (
+                      <div className="px-4 pt-2">
+                        <Notice tone="info">
+                          当前展示的是今日已生成快照，如需按最新行情更新，可点击右上角「重新生成」。
+                        </Notice>
+                      </div>
+                    ) : null}
+                    <div className="px-4 py-3">
+                      <BriefMarkdown markdown={brief.data.markdown} />
                     </div>
-                  ) : null}
-                  <div className="px-3 py-3">
-                    <BriefMarkdown markdown={brief.data.markdown} />
-                  </div>
-                </>
-              )
-            ) : null}
-          </Card>
-        ) : null}
-      </div>
+                  </>
+                )
+              ) : null}
+            </Card>
+          ) : null}
+        </div>
+      </MotionPanel>
 
-      {activePlan?.trade_plan ? (
-        <TradePlanModal
-          plan={activePlan.trade_plan}
-          open={!!activePlan}
-          onClose={() => setActivePlan(null)}
-          onExecuted={() => {
-            loadSignals();
-          }}
-        />
-      ) : null}
+      {/* Kept mounted so Apple scale-fade exit transition completes cleanly */}
+      <TradePlanModal
+        plan={activePlan?.trade_plan ?? null}
+        open={Boolean(activePlan?.trade_plan)}
+        onClose={() => setActivePlan(null)}
+        onExecuted={() => {
+          setActivePlan(null);
+          loadSignals(true);
+        }}
+      />
     </div>
+  );
+}
+
+export default function SignalCenterPage() {
+  return (
+    <Suspense fallback={<LoadingBlock label="正在加载信号中心…" rows={4} />}>
+      <SignalCenterContent />
+    </Suspense>
   );
 }
 
@@ -433,16 +499,16 @@ function SignalRow({
 }) {
   const level = item.decision.level;
   const [showDetail, setShowDetail] = useState(false);
-  // 后端把报价标记为 UNAVAILABLE 时，价格与涨跌都不是真实读数，不能展示数字。
   const quoteOk = item.data_quality?.quote_quality !== "UNAVAILABLE";
+  const ccy = inferCurrencyFromSymbol(item.symbol);
   return (
-    <li className="flex flex-wrap items-start justify-between gap-x-3 gap-y-1 px-3 py-1.5 hover:bg-panelAlt">
+    <li className="flex flex-wrap items-start justify-between gap-x-3 gap-y-1.5 px-4 py-2.5 transition-colors duration-fast hover:bg-accent/[0.035]">
       <div className="min-w-0 flex-1">
         <div className="flex flex-wrap items-center gap-1.5">
           <Pill tone={LEVEL_TONE[level]}>{LEVEL_LABEL[level]}</Pill>
           <Link
-            href={`/stock/${item.symbol}`}
-            className="num text-body font-semibold leading-tight text-ink hover:text-accent"
+            href={`/stock/${encodeURIComponent(item.symbol)}`}
+            className="num text-body font-semibold leading-tight text-ink hover:text-accentStrong"
           >
             {item.symbol}
           </Link>
@@ -451,35 +517,36 @@ function SignalRow({
             <QualityBadge quality={item.data_quality.quote_quality} asOf={item.price_as_of} />
           ) : null}
         </div>
-        <div className="mt-0.5 text-label font-medium text-inkSoft">{item.decision.title}</div>
+        <div className="mt-1 text-label font-medium text-inkSoft">{item.decision.title}</div>
         <p className="mt-0.5 max-w-3xl text-micro text-muted">{item.decision.rationale}</p>
         {level === "L1" ? (
-          <div className="mt-1">
+          <div className="mt-1.5">
             <button
               type="button"
               onClick={() => setShowDetail((prev) => !prev)}
               aria-expanded={showDetail}
-              aria-controls={showDetail ? `risk-detail-${item.symbol}` : undefined}
-              className="inline-flex items-center gap-1 rounded-control px-1 py-0.5 text-nano font-medium text-negative hover:bg-negativeSoft"
+              aria-controls={`risk-detail-${item.symbol}`}
+              className="pressable inline-flex items-center gap-1 rounded-pill px-2 py-0.5 text-nano font-medium text-negative hover:bg-negativeSoft"
             >
               <AlertTriangle className="h-3 w-3" aria-hidden />
-              {showDetail ? "收起风险明细" : "风险明细"}
+              <span>{showDetail ? "收起风险明细" : "查看风险明细"}</span>
+              <ChevronToggle open={showDetail} />
             </button>
-            {showDetail ? (
+            <Collapsible open={showDetail}>
               <dl
                 id={`risk-detail-${item.symbol}`}
-                className="mt-1 space-y-0.5 rounded-control border border-line bg-panelAlt px-2 py-1.5 text-micro"
+                className="mt-1.5 space-y-1 rounded-subcard border border-negative/20 bg-negativeSoft/45 px-3 py-2 text-micro"
               >
                 <div className="flex gap-2">
                   <dt className="shrink-0 text-muted">处置要求</dt>
-                  <dd className="text-inkSoft">
-                    {labelOrRaw(ACTION_LABEL, item.decision.action_required) || "后端未返回处置要求"}
+                  <dd className="text-inkSoft" title={item.decision.action_required}>
+                    {labelClean(ACTION_LABEL, item.decision.action_required) || "后端未返回处置要求"}
                   </dd>
                 </div>
                 <div className="flex gap-2">
                   <dt className="shrink-0 text-muted">紧急度</dt>
-                  <dd className="text-inkSoft">
-                    {labelOrRaw(URGENCY_LABEL, item.decision.urgency) || "未标注"}
+                  <dd className="text-inkSoft" title={item.decision.urgency}>
+                    {labelClean(URGENCY_LABEL, item.decision.urgency) || "未标注"}
                   </dd>
                 </div>
                 <div className="flex gap-2">
@@ -487,10 +554,10 @@ function SignalRow({
                   <dd className="num text-inkSoft">{formatDateTime(item.decision.evaluated_at) || "—"}</dd>
                 </div>
               </dl>
-            ) : null}
+            </Collapsible>
           </div>
         ) : null}
-        <div className="mt-0.5 flex flex-wrap gap-x-3 gap-y-0.5 text-micro text-muted">
+        <div className="mt-1 flex flex-wrap gap-x-3 gap-y-0.5 text-micro text-muted">
           <span>
             投资 <span className="num text-inkSoft">{fmtNumber(item.scores.investment, 0)}</span>
           </span>
@@ -505,19 +572,19 @@ function SignalRow({
           </span>
         </div>
       </div>
-      <div className="flex shrink-0 flex-col items-end gap-1">
+      <div className="flex shrink-0 flex-col items-end gap-1.5">
         <div className="flex items-baseline justify-end gap-2">
           {quoteOk ? (
             <>
-              <span className="num text-body font-semibold text-ink">{fmtMoney(item.price)}</span>
+              <span className="num text-body font-semibold text-ink">{fmtMoney(item.price, 2, ccy)}</span>
               <DeltaText value={item.change_percent} />
             </>
           ) : (
             <span className="text-nano text-muted">价格不可用</span>
           )}
         </div>
-        <div className="flex flex-wrap items-center justify-end gap-1">
-          <Button href={`/stock/${item.symbol}`} size="sm" variant="secondary">
+        <div className="flex flex-wrap items-center justify-end gap-1.5">
+          <Button href={`/stock/${encodeURIComponent(item.symbol)}`} size="sm" variant="secondary">
             查看研究
           </Button>
           {onOpenPlan && item.trade_plan ? (

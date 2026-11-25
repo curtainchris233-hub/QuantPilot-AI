@@ -99,6 +99,45 @@ const config: Config = {
       ringColor: {
         focus: "#2486EC",
       },
+      transitionTimingFunction: {
+        spring: "cubic-bezier(0.22, 1.08, 0.36, 1)",
+        "out-expo": "cubic-bezier(0.16, 1, 0.3, 1)",
+        "in-out-apple": "cubic-bezier(0.4, 0, 0.2, 1)",
+        snappy: "cubic-bezier(0.2, 0.9, 0.3, 1)",
+      },
+      transitionDuration: {
+        instant: "120ms",
+        fast: "180ms",
+        normal: "240ms",
+        gentle: "320ms",
+        data: "520ms",
+      },
+      keyframes: {
+        "qp-fade-up": {
+          "0%": { opacity: "0", transform: "translate3d(0, 6px, 0)" },
+          "100%": { opacity: "1", transform: "translate3d(0, 0, 0)" },
+        },
+        "qp-shake": {
+          "0%, 100%": { transform: "translate3d(0, 0, 0)" },
+          "22%": { transform: "translate3d(-4px, 0, 0)" },
+          "48%": { transform: "translate3d(3.5px, 0, 0)" },
+          "74%": { transform: "translate3d(-2px, 0, 0)" },
+        },
+        "qp-check-pop": {
+          "0%": { opacity: "0", transform: "scale(0.65)" },
+          "100%": { opacity: "1", transform: "scale(1)" },
+        },
+        "qp-badge-pop": {
+          "0%": { opacity: "0", transform: "scale(0.72)" },
+          "100%": { opacity: "1", transform: "scale(1)" },
+        },
+      },
+      animation: {
+        "qp-fade-up": "qp-fade-up 220ms cubic-bezier(0.16, 1, 0.3, 1) backwards",
+        "qp-shake": "qp-shake 280ms cubic-bezier(0.2, 0.9, 0.3, 1) backwards",
+        "qp-check-pop": "qp-check-pop 220ms cubic-bezier(0.22, 1.08, 0.36, 1) backwards",
+        "qp-badge-pop": "qp-badge-pop 220ms cubic-bezier(0.22, 1.08, 0.36, 1) backwards",
+      },
     },
   },
   plugins: [],

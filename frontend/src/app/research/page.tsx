@@ -1,6 +1,6 @@
 "use client";
 
-import { Suspense, useCallback, useEffect, useMemo, useState } from "react";
+import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import clsx from "clsx";
@@ -14,6 +14,7 @@ import {
   ShieldAlert,
   ShieldCheck,
   Sparkles,
+  X,
 } from "lucide-react";
 import {
   ApiError,
@@ -27,8 +28,19 @@ import {
   type ResearchStressTestResponse,
   type WatchlistItem,
 } from "@/lib/api";
+import {
+  getLastSymbol,
+  inferMarketLabel,
+  labelMetricKey,
+  normalizeSymbolInput,
+} from "@/lib/format";
 import { rememberSymbol } from "@/components/Navbar";
 import { NewsFeedPanel } from "@/components/NewsFeedPanel";
+import {
+  Collapsible,
+  MotionPanel,
+  useToast,
+} from "@/components/motion";
 import {
   Badge,
   Button,
@@ -40,6 +52,7 @@ import {
   Notice,
   PageHead,
   Pill,
+  SegmentedTabs,
   fmtCompact,
   fmtNumber,
   formatDateTime,
@@ -69,10 +82,16 @@ function fmtOptNum(v: number | null | undefined, digits = 2, suffix = ""): strin
 
 function ResearchWorkbenchInner() {
   const router = useRouter();
+  const { toast } = useToast();
   const searchParams = useSearchParams();
-  const paramSym = (searchParams.get("symbol") || "NVDA").trim().toUpperCase();
+  const rawQuerySym = searchParams.get("symbol")?.trim() || "";
 
-  const [inputSym, setInputSym] = useState(paramSym);
+  const [activeSym, setActiveSym] = useState<string>(() =>
+    rawQuerySym ? normalizeSymbolInput(rawQuerySym) : "",
+  );
+  const [inputSym, setInputSym] = useState<string>(() =>
+    rawQuerySym ? normalizeSymbolInput(rawQuerySym) : "",
+  );
   const [watchlist, setWatchlist] = useState<WatchlistItem[]>([]);
   const [brief, setBrief] = useState<ResearchBrief | null>(null);
   const [fundamentals, setFundamentals] = useState<FundamentalSnapshot | null>(null);
@@ -82,14 +101,20 @@ function ResearchWorkbenchInner() {
 
   const [dimFilter, setDimFilter] = useState<DimFilter>("all");
   const [activeEvidence, setActiveEvidence] = useState<string | null>(null);
+  const [flashNonce, setFlashNonce] = useState(0);
   const [stressTest, setStressTest] = useState<ResearchStressTestResponse | null>(null);
+  const [stressOpen, setStressOpen] = useState(false);
   const [stressLoading, setStressLoading] = useState(false);
   const [stressError, setStressError] = useState<string | null>(null);
+  const reqSeqRef = useRef(0);
 
+  // Sync URL query param or fallback to last inspected symbol on client mount before fetching
   useEffect(() => {
-    setInputSym(paramSym);
-    if (paramSym) rememberSymbol(paramSym);
-  }, [paramSym]);
+    const resolved = rawQuerySym ? normalizeSymbolInput(rawQuerySym) : getLastSymbol("NVDA");
+    setActiveSym(resolved);
+    setInputSym(resolved);
+    if (resolved) rememberSymbol(resolved);
+  }, [rawQuerySym]);
 
   useEffect(() => {
     fetchWatchlist()
@@ -100,59 +125,83 @@ function ResearchWorkbenchInner() {
   const loadAll = useCallback(
     async (sym: string, force = false) => {
       if (!sym) return;
+      const reqId = ++reqSeqRef.current;
       if (force) setRefreshing(true);
       else setLoading(true);
       setError(null);
       setActiveEvidence(null);
       setStressTest(null);
+      setStressOpen(false);
       setStressError(null);
       try {
         const [resBrief, resFund] = await Promise.all([
           fetchResearch(sym, force),
           fetchFundamentals(sym, force).catch(() => null),
         ]);
+        if (reqId !== reqSeqRef.current) return;
         setBrief(resBrief);
         setFundamentals(resFund);
+        if (force) {
+          toast({ tone: "success", title: `${sym} 证据链研报已重新生成` });
+        }
       } catch (e) {
+        if (reqId !== reqSeqRef.current) return;
         const err = e as ApiError;
         setBrief(null);
         setFundamentals(null);
         setError({ message: err.message || "生成研报失败", code: err.code });
       } finally {
-        setLoading(false);
-        setRefreshing(false);
+        if (reqId === reqSeqRef.current) {
+          setLoading(false);
+          setRefreshing(false);
+        }
       }
     },
-    [],
+    [toast],
   );
 
   const handleStressTest = useCallback(async () => {
-    if (!paramSym) return;
+    if (!activeSym) return;
     setStressLoading(true);
     setStressError(null);
     try {
-      const res = await runResearchStressTest(paramSym, false);
+      const res = await runResearchStressTest(activeSym, false);
       setStressTest(res);
+      setStressOpen(true);
+      toast({
+        tone: res.verdict === "HIGH_VULNERABILITY" ? "warn" : "info",
+        title: `${activeSym} 反方压力测试完成`,
+        description: `评估结论：${res.verdict_label}（脆弱度 ${res.vulnerability_score}/100）`,
+      });
     } catch (e) {
-      setStressError((e as ApiError).message || "魔鬼代言人压力测试失败");
+      const msg = (e as ApiError).message || "魔鬼代言人压力测试失败";
+      setStressError(msg);
+      toast({ tone: "danger", title: "压力测试失败", description: msg });
     } finally {
       setStressLoading(false);
     }
-  }, [paramSym]);
+  }, [activeSym, toast]);
 
   useEffect(() => {
-    loadAll(paramSym, false);
-  }, [paramSym, loadAll]);
+    if (activeSym) loadAll(activeSym, false);
+  }, [activeSym, loadAll]);
 
   const submitSymbol = (e: React.FormEvent) => {
     e.preventDefault();
-    const sym = inputSym.trim().toUpperCase();
+    const sym = normalizeSymbolInput(inputSym);
     if (!sym) return;
+    setInputSym(sym);
+    rememberSymbol(sym);
     router.push(`/research?symbol=${encodeURIComponent(sym)}`);
   };
 
   const focusEvidence = (evId: string) => {
+    if (activeEvidence === evId) {
+      setActiveEvidence(null);
+      return;
+    }
     setActiveEvidence(evId);
+    setFlashNonce((n) => n + 1);
     const node = document.getElementById(`evidence-card-${evId}`);
     node?.scrollIntoView({ behavior: "smooth", block: "nearest" });
   };
@@ -211,25 +260,25 @@ function ResearchWorkbenchInner() {
               onClick={handleStressTest}
               loading={stressLoading}
               disabled={!brief}
+              icon={<ShieldAlert className="h-3.5 w-3.5 text-caution" aria-hidden />}
             >
-              <ShieldAlert className="h-3.5 w-3.5 text-caution" aria-hidden />
-              魔鬼代言人压测
+              反方压力测试
             </Button>
             <Button
               size="sm"
               variant="secondary"
-              href={`/stock/${encodeURIComponent(paramSym)}`}
+              href={`/stock/${encodeURIComponent(activeSym)}`}
+              icon={<ChartCandlestick className="h-3.5 w-3.5" aria-hidden />}
             >
-              <ChartCandlestick className="h-3.5 w-3.5" aria-hidden />
               打开 K 线与计划
             </Button>
             <Button
               size="sm"
               variant="primary"
-              onClick={() => loadAll(paramSym, true)}
+              onClick={() => loadAll(activeSym, true)}
               loading={refreshing}
+              icon={<RefreshCw className="h-3.5 w-3.5" aria-hidden />}
             >
-              <RefreshCw className="h-3.5 w-3.5" aria-hidden />
               重新生成
             </Button>
           </div>
@@ -248,11 +297,21 @@ function ResearchWorkbenchInner() {
               <input
                 value={inputSym}
                 onChange={(e) => setInputSym(e.target.value)}
-                placeholder="输入代码切换研报（如 NVDA / 0700.HK / 600519.SH）"
+                placeholder="输入代码或中文名（如 NVDA / 腾讯 / 600519）"
                 autoComplete="off"
                 spellCheck={false}
-                className="h-9 w-full rounded-control border border-lineStrong bg-white pl-9 pr-3 text-body uppercase text-ink placeholder:normal-case placeholder:text-mutedSoft focus:border-accent focus:outline-none focus:ring-2 focus:ring-focus/25"
+                className="h-9 w-full rounded-control border border-lineStrong bg-white pl-9 pr-8 text-body text-ink placeholder:text-mutedSoft focus:border-accent focus:outline-none focus:ring-2 focus:ring-focus/25"
               />
+              {inputSym ? (
+                <button
+                  type="button"
+                  onClick={() => setInputSym("")}
+                  aria-label="清空输入"
+                  className="pressable absolute right-2 top-1/2 -translate-y-1/2 rounded-full p-0.5 text-muted hover:bg-accentSoft/60 hover:text-ink"
+                >
+                  <X className="h-3.5 w-3.5" aria-hidden />
+                </button>
+              ) : null}
             </div>
             <Button type="submit" size="sm" variant="primary">
               生成研报
@@ -267,9 +326,9 @@ function ResearchWorkbenchInner() {
                   key={w.canonical_symbol}
                   href={`/research?symbol=${encodeURIComponent(w.canonical_symbol)}`}
                   className={clsx(
-                    "num rounded-pill px-2 py-0.5 text-micro font-medium transition-colors",
-                    w.canonical_symbol === paramSym
-                      ? "bg-accent text-white"
+                    "pressable num rounded-pill px-2.5 py-0.5 text-micro font-medium transition-colors duration-fast",
+                    w.canonical_symbol === activeSym
+                      ? "bg-accent text-white shadow-sm"
                       : "bg-canvas text-inkSoft hover:bg-accentSoft hover:text-accent",
                   )}
                 >
@@ -283,18 +342,23 @@ function ResearchWorkbenchInner() {
 
       {loading && !brief ? (
         <Card>
-          <LoadingBlock label={`正在单次拉取 ${paramSym} 实盘行情、22 项财报与证据链研报…`} rows={6} />
+          <LoadingBlock label={`正在单次拉取 ${activeSym} 实盘行情、22 项财报与证据链研报…`} rows={6} />
         </Card>
       ) : error ? (
         <Card>
           <ErrorBlock
-            title={`无法生成 ${paramSym} 研报`}
+            title={`无法生成 ${activeSym} 研报`}
             message={`${error.message}${error.code ? `（${error.code}）` : ""}`}
-            onRetry={() => loadAll(paramSym, true)}
+            onRetry={() => loadAll(activeSym, true)}
           />
         </Card>
       ) : brief ? (
-        <div className="lg:grid lg:grid-cols-[minmax(0,1fr)_360px] lg:items-start lg:gap-4">
+        <div
+          className={clsx(
+            "transition-opacity duration-fast lg:grid lg:grid-cols-[minmax(0,1fr)_360px] lg:items-start lg:gap-4",
+            refreshing && "opacity-70",
+          )}
+        >
           {/* Left: Report Content */}
           <div className="min-w-0 space-y-3">
             {/* Identity & Generation Mode Banner */}
@@ -306,12 +370,12 @@ function ResearchWorkbenchInner() {
                   </span>
                   <span className="text-body text-inkSoft">{brief.name}</span>
                   <Badge tone="neutral">{brief.currency}</Badge>
-                  <Badge tone="neutral">{brief.market}</Badge>
+                  <Badge tone="neutral">{inferMarketLabel(brief.market || brief.canonical_symbol)}</Badge>
                 </div>
                 <div className="flex flex-wrap items-center gap-1.5">
                   {brief.generation_mode === "llm_synthesized" ? (
                     <Pill tone="positive">
-                      LLM 证据解读 · {brief.llm_provider}/{brief.llm_model}
+                      AI 证据解读 · {brief.llm_provider}/{brief.llm_model}
                     </Pill>
                   ) : (
                     <Pill tone="neutral">确定性证据简报（免费本地模式）</Pill>
@@ -328,7 +392,7 @@ function ResearchWorkbenchInner() {
                     当前未配置大模型 API Key，系统已自动运行免费的「10 维度实盘证据链简报」。
                   </span>
                   <Link href="/settings" className="font-medium text-accent hover:underline">
-                    前往设置配置 DeepSeek / OpenAI Key →
+                    前往系统配置接入大模型 →
                   </Link>
                 </div>
               ) : null}
@@ -342,117 +406,130 @@ function ResearchWorkbenchInner() {
               ) : null}
             </Card>
 
-            {/* 0. Devil's Advocate & 6-Month Pre-Mortem Stress-Test Panel (TradingAgents-inspired) */}
-            {stressError ? <Notice tone="danger">{stressError}</Notice> : null}
-            {stressTest ? (
-              <Card className="border-caution/45 bg-cautionSoft/20">
-                <CardHeader
-                  title={
-                    <span className="flex items-center gap-1.5 text-body text-ink">
-                      <ShieldAlert className="h-4 w-4 text-caution" aria-hidden />
-                      魔鬼代言人（Devil&apos;s Advocate）与 6 个月事前验尸压力测试
-                    </span>
-                  }
-                  aside={
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      <Pill
-                        tone={
-                          stressTest.verdict === "HIGH_VULNERABILITY"
-                            ? "negative"
-                            : stressTest.verdict === "MODERATE_VULNERABILITY"
-                              ? "caution"
-                              : "positive"
-                        }
-                      >
-                        {stressTest.verdict_label}
-                      </Pill>
-                      <span className="num text-micro font-semibold text-ink">
-                        脆弱度 {stressTest.vulnerability_score}/100
-                      </span>
-                    </div>
-                  }
-                />
-                <div className="space-y-3 border-t border-caution/25 p-3">
-                  {/* Bull vs Devil's Advocate */}
-                  <div className="grid gap-3 md:grid-cols-2">
-                    <div className="rounded-control border border-line bg-white p-2.5">
-                      <div className="mb-1.5 text-micro font-semibold text-positive">正方多头核心依据</div>
-                      <ul className="space-y-1.5 text-micro text-inkSoft">
-                        {stressTest.bull_case.map((b, i) => (
-                          <li key={i}>
-                            <span className="font-semibold text-ink">{b.title}：</span>
-                            {b.point}
-                          </li>
-                        ))}
-                      </ul>
-                    </div>
-
-                    <div className="rounded-control border border-negative/30 bg-white p-2.5">
-                      <div className="mb-1.5 text-micro font-semibold text-negative">反方魔鬼代言人质询</div>
-                      <ul className="space-y-1.5 text-micro text-inkSoft">
-                        {stressTest.devils_advocate.map((d, i) => (
-                          <li key={i}>
-                            <Badge
-                              tone={
-                                d.severity === "CRITICAL" || d.severity === "HIGH"
-                                  ? "negative"
-                                  : "caution"
-                              }
-                              className="mr-1.5"
-                            >
-                              {d.category}
-                            </Badge>
-                            {d.challenge}
-                          </li>
-                        ))}
-                      </ul>
-                    </div>
-                  </div>
-
-                  {/* 6-Month Pre-Mortem Scenarios */}
-                  <div>
-                    <div className="mb-1.5 text-micro font-semibold text-ink">
-                      事前验尸（Pre-Mortem）：假设 6 个月后亏损 30%，最可能死于哪些路径？
-                    </div>
-                    <div className="grid gap-2 md:grid-cols-3">
-                      {stressTest.pre_mortem_scenarios.map((pm, idx) => (
-                        <div key={idx} className="rounded-control border border-line bg-white p-2.5 text-nano">
-                          <div className="flex items-center justify-between gap-1">
-                            <span className="text-micro font-semibold text-ink">{pm.title}</span>
-                            <Badge tone="neutral">{pm.probability_tier}</Badge>
-                          </div>
-                          <p className="mt-1 leading-relaxed text-inkSoft">{pm.failure_path}</p>
-                          <div className="mt-1.5 border-t border-line pt-1 text-caution">
-                            <strong>早期预警：</strong>
-                            {pm.early_warning_trigger}
-                          </div>
-                          <div className="mt-0.5 text-negative">
-                            <strong>证伪红线：</strong>
-                            {pm.falsification_threshold}
-                          </div>
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-
-                  {/* Optional Separated LLM Adversarial Debate */}
-                  {stressTest.ai_adversarial_debate ? (
-                    <div className="rounded-control border border-accent/35 bg-white p-2.5">
-                      <div className="mb-1 flex items-center justify-between">
-                        <span className="inline-flex items-center gap-1 text-micro font-semibold text-accent">
-                          <Sparkles className="h-3.5 w-3.5" aria-hidden />
-                          AI 投委会对抗辩论总结（{stressTest.ai_adversarial_debate.provider} / {stressTest.ai_adversarial_debate.model}）
-                        </span>
-                        <Badge tone="accent">可选 AI 对抗合成</Badge>
-                      </div>
-                      <p className="whitespace-pre-line text-micro leading-relaxed text-inkSoft">
-                        {stressTest.ai_adversarial_debate.content}
-                      </p>
-                    </div>
-                  ) : null}
-                </div>
-              </Card>
+            {/* 0. Devil's Advocate & 6-Month Pre-Mortem Stress-Test Panel (Collapsible + Dismissible) */}
+            {stressError ? (
+              <Notice tone="danger" shake>
+                {stressError}
+              </Notice>
             ) : null}
+
+            <Collapsible open={Boolean(stressTest) && stressOpen}>
+              {stressTest ? (
+                <Card className="border-caution/45 bg-cautionSoft/20">
+                  <CardHeader
+                    title={
+                      <span className="flex items-center gap-1.5 text-body text-ink">
+                        <ShieldAlert className="h-4 w-4 text-caution" aria-hidden />
+                        反方质询与 6 个月风险预演（Devil&apos;s Advocate）
+                      </span>
+                    }
+                    description="站在空头视角寻找核心逻辑漏洞，并推演最可能导致 30% 回撤的 3 条路径。"
+                    aside={
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <Pill
+                          tone={
+                            stressTest.verdict === "HIGH_VULNERABILITY"
+                              ? "negative"
+                              : stressTest.verdict === "MODERATE_VULNERABILITY"
+                                ? "caution"
+                                : "positive"
+                          }
+                        >
+                          {stressTest.verdict_label}
+                        </Pill>
+                        <span className="num text-micro font-semibold text-ink">
+                          脆弱度 {stressTest.vulnerability_score}/100
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => setStressOpen(false)}
+                          aria-label="收起反方压力测试"
+                          className="pressable rounded-full p-1 text-muted hover:bg-white/70 hover:text-ink"
+                        >
+                          <X className="h-3.5 w-3.5" aria-hidden />
+                        </button>
+                      </div>
+                    }
+                  />
+                  <div className="space-y-3 border-t border-caution/25 p-3">
+                    <div className="grid gap-3 md:grid-cols-2">
+                      <div className="rounded-control border border-line bg-white/90 p-2.5">
+                        <div className="mb-1.5 text-micro font-semibold text-positive">正方多头核心依据</div>
+                        <ul className="space-y-1.5 text-micro text-inkSoft">
+                          {stressTest.bull_case.map((b, i) => (
+                            <li key={i}>
+                              <span className="font-semibold text-ink">{b.title}：</span>
+                              {b.point}
+                            </li>
+                          ))}
+                        </ul>
+                      </div>
+
+                      <div className="rounded-control border border-negative/30 bg-white/90 p-2.5">
+                        <div className="mb-1.5 text-micro font-semibold text-negative">反方魔鬼代言人质询</div>
+                        <ul className="space-y-1.5 text-micro text-inkSoft">
+                          {stressTest.devils_advocate.map((d, i) => (
+                            <li key={i}>
+                              <Badge
+                                tone={
+                                  d.severity === "CRITICAL" || d.severity === "HIGH"
+                                    ? "negative"
+                                    : "caution"
+                                }
+                                className="mr-1.5"
+                              >
+                                {d.category}
+                              </Badge>
+                              {d.challenge}
+                            </li>
+                          ))}
+                        </ul>
+                      </div>
+                    </div>
+
+                    <div>
+                      <div className="mb-1.5 text-micro font-semibold text-ink">
+                        6 个月风险预演：假设未来半年亏损 30%，最可能来自哪些路径？
+                      </div>
+                      <div className="grid gap-2 md:grid-cols-3">
+                        {stressTest.pre_mortem_scenarios.map((pm, idx) => (
+                          <div key={idx} className="rounded-control border border-line bg-white/90 p-2.5 text-nano">
+                            <div className="flex items-center justify-between gap-1">
+                              <span className="text-micro font-semibold text-ink">{pm.title}</span>
+                              <Badge tone="neutral">{pm.probability_tier}</Badge>
+                            </div>
+                            <p className="mt-1 leading-relaxed text-inkSoft">{pm.failure_path}</p>
+                            <div className="mt-1.5 border-t border-line pt-1 text-caution">
+                              <strong>早期预警：</strong>
+                              {pm.early_warning_trigger}
+                            </div>
+                            <div className="mt-0.5 text-negative">
+                              <strong>证伪红线：</strong>
+                              {pm.falsification_threshold}
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+
+                    {stressTest.ai_adversarial_debate ? (
+                      <div className="rounded-control border border-accent/35 bg-white/90 p-2.5">
+                        <div className="mb-1 flex items-center justify-between">
+                          <span className="inline-flex items-center gap-1 text-micro font-semibold text-accent">
+                            <Sparkles className="h-3.5 w-3.5" aria-hidden />
+                            AI 投委会对抗辩论总结（{stressTest.ai_adversarial_debate.provider} / {stressTest.ai_adversarial_debate.model}）
+                          </span>
+                          <Badge tone="accent">可选 AI 对抗合成</Badge>
+                        </div>
+                        <p className="whitespace-pre-line text-micro leading-relaxed text-inkSoft">
+                          {stressTest.ai_adversarial_debate.content}
+                        </p>
+                      </div>
+                    ) : null}
+                  </div>
+                </Card>
+              ) : null}
+            </Collapsible>
 
             {/* 1. AI Interpretation Block (strictly separated, shown ONLY when present) */}
             {brief.ai_interpretation ? (
@@ -481,7 +558,13 @@ function ResearchWorkbenchInner() {
                         key={id}
                         type="button"
                         onClick={() => focusEvidence(id)}
-                        className="num rounded border border-accent/40 bg-white px-1.5 py-0.5 font-semibold text-accent hover:bg-accent hover:text-white"
+                        aria-pressed={activeEvidence === id}
+                        className={clsx(
+                          "pressable num rounded border px-1.5 py-0.5 font-semibold transition-colors duration-fast",
+                          activeEvidence === id
+                            ? "border-accent bg-accent text-white"
+                            : "border-accent/40 bg-white text-accent hover:bg-accent hover:text-white",
+                        )}
                       >
                         [{id}]
                       </button>
@@ -500,75 +583,64 @@ function ResearchWorkbenchInner() {
                     10 维度结构化研报
                   </span>
                 }
-                description="点击每条论断后的 [E#] 编号，可在右侧证据链抽屉中高亮核对原始数据与来源。"
+                description="点击论断后的 [E#] 编号高亮右侧原始证据；再次点击同一编号可取消高亮。"
                 aside={
-                  <div className="flex flex-wrap gap-1" role="tablist" aria-label="信息类型筛选">
-                    {(
-                      [
-                        { id: "all", label: `全部 (${brief.ten_dimensions.length})` },
-                        { id: "fact", label: `实盘事实 (${brief.facts.length})` },
-                        { id: "inference", label: `量化推断 (${brief.inferences.length})` },
-                        { id: "falsification", label: "证伪条件" },
-                      ] as { id: DimFilter; label: string }[]
-                    ).map((f) => (
-                      <button
-                        key={f.id}
-                        type="button"
-                        role="tab"
-                        aria-selected={dimFilter === f.id}
-                        onClick={() => setDimFilter(f.id)}
-                        className={clsx(
-                          "rounded-control px-2 py-0.5 text-micro font-medium transition-colors",
-                          dimFilter === f.id
-                            ? "bg-accent text-white"
-                            : "bg-canvas text-inkSoft hover:text-ink",
-                        )}
-                      >
-                        {f.label}
-                      </button>
-                    ))}
-                  </div>
+                  <SegmentedTabs
+                    ariaLabel="信息类型筛选"
+                    size="xs"
+                    value={dimFilter}
+                    onChange={setDimFilter}
+                    items={[
+                      { id: "all" as DimFilter, label: `全部 (${brief.ten_dimensions.length})` },
+                      { id: "fact" as DimFilter, label: `实盘事实 (${brief.facts.length})` },
+                      { id: "inference" as DimFilter, label: `量化推断 (${brief.inferences.length})` },
+                      { id: "falsification" as DimFilter, label: "证伪条件" },
+                    ]}
+                  />
                 }
               />
 
-              <ol className="divide-y divide-line border-t border-line">
-                {filteredDimensions.map((dim) => {
-                  const meta = DIM_TYPE_META[dim.type] || DIM_TYPE_META.fact;
-                  return (
-                    <li key={dim.index} className="px-3 py-2.5">
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <div className="flex items-center gap-2">
-                          <span className="num flex h-5 w-5 items-center justify-center rounded-full bg-canvas text-nano font-semibold text-muted">
-                            {dim.index}
-                          </span>
-                          <span className="text-label font-semibold text-ink">{dim.title}</span>
-                          <Badge tone={meta.tone}>{meta.label}</Badge>
+              <MotionPanel panelKey={`${brief.canonical_symbol}-${dimFilter}`}>
+                <ol className="divide-y divide-line border-t border-line">
+                  {filteredDimensions.map((dim) => {
+                    const meta = DIM_TYPE_META[dim.type] || DIM_TYPE_META.fact;
+                    return (
+                      <li key={dim.index} className="px-3 py-2.5">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex items-center gap-2">
+                            <span className="num flex h-5 w-5 items-center justify-center rounded-full bg-canvas text-nano font-semibold text-muted">
+                              {dim.index}
+                            </span>
+                            <span className="text-label font-semibold text-ink">{dim.title}</span>
+                            <Badge tone={meta.tone}>{meta.label}</Badge>
+                          </div>
+                          <div className="flex flex-wrap gap-1">
+                            {dim.evidence_refs.map((id) => (
+                              <button
+                                key={id}
+                                type="button"
+                                onClick={() => focusEvidence(id)}
+                                aria-pressed={activeEvidence === id}
+                                className={clsx(
+                                  "pressable num rounded border px-1.5 py-0.5 text-nano font-semibold transition-colors duration-fast",
+                                  activeEvidence === id
+                                    ? "border-accent bg-accent text-white"
+                                    : "border-lineStrong bg-panelAlt text-accent hover:border-accent",
+                                )}
+                              >
+                                [{id}]
+                              </button>
+                            ))}
+                          </div>
                         </div>
-                        <div className="flex flex-wrap gap-1">
-                          {dim.evidence_refs.map((id) => (
-                            <button
-                              key={id}
-                              type="button"
-                              onClick={() => focusEvidence(id)}
-                              className={clsx(
-                                "num rounded border px-1.5 py-0.5 text-nano font-semibold transition-colors",
-                                activeEvidence === id
-                                  ? "border-accent bg-accent text-white"
-                                  : "border-lineStrong bg-panelAlt text-accent hover:border-accent",
-                              )}
-                            >
-                              [{id}]
-                            </button>
-                          ))}
-                        </div>
-                      </div>
-                      <p className="mt-1.5 pl-7 text-body leading-relaxed text-inkSoft">
-                        {dim.content}
-                      </p>
-                    </li>
-                  );
-                })}
-              </ol>
+                        <p className="mt-1.5 pl-7 text-body leading-relaxed text-inkSoft">
+                          {dim.content}
+                        </p>
+                      </li>
+                    );
+                  })}
+                </ol>
+              </MotionPanel>
 
               {/* Falsification Callout */}
               {brief.falsification_conditions.length > 0 ? (
@@ -607,7 +679,7 @@ function ResearchWorkbenchInner() {
                       <dd
                         className={clsx(
                           "num mt-0.5 text-label font-semibold",
-                          row.value === "数据暂缺" ? "text-mutedSoft font-normal" : "text-ink",
+                          row.value === "数据暂缺" ? "font-normal text-mutedSoft" : "text-ink",
                         )}
                       >
                         {row.value}
@@ -626,8 +698,8 @@ function ResearchWorkbenchInner() {
             />
           </div>
 
-          {/* Right Rail: Evidence Chain Audit Drawer */}
-          <aside className="mt-3 space-y-3 lg:sticky lg:top-4 lg:mt-0">
+          {/* Right Rail: Evidence Chain Audit Drawer (sticky top-[76px] clears 60px topbar) */}
+          <aside className="mt-3 space-y-3 lg:sticky lg:top-[76px] lg:mt-0">
             <Card>
               <CardHeader
                 title={
@@ -637,17 +709,31 @@ function ResearchWorkbenchInner() {
                   </span>
                 }
                 description="每一项均保留数据源与采集时间，确保任何推断都可回溯审计。"
+                aside={
+                  activeEvidence ? (
+                    <button
+                      type="button"
+                      onClick={() => setActiveEvidence(null)}
+                      className="pressable text-nano font-medium text-accent hover:underline"
+                    >
+                      取消高亮
+                    </button>
+                  ) : null
+                }
               />
               <ul className="divide-y divide-line border-t border-line">
                 {brief.evidences.map((ev) => {
                   const isHighlighted = activeEvidence === ev.id;
                   return (
                     <li
-                      key={ev.id}
+                      key={isHighlighted ? `${ev.id}-${flashNonce}` : ev.id}
                       id={`evidence-card-${ev.id}`}
+                      onClick={() => setActiveEvidence(isHighlighted ? null : ev.id)}
                       className={clsx(
-                        "px-3 py-2.5 transition-colors",
-                        isHighlighted ? "bg-accentSoft/60 ring-1 ring-inset ring-accent" : "hover:bg-panelAlt",
+                        "cursor-pointer px-3 py-2.5 transition-colors duration-fast",
+                        isHighlighted
+                          ? "qp-evidence-flash bg-accentSoft/60 ring-1 ring-inset ring-accent"
+                          : "hover:bg-panelAlt",
                       )}
                     >
                       <div className="flex items-center justify-between gap-2 text-nano">
@@ -673,7 +759,7 @@ function ResearchWorkbenchInner() {
                 <div className="flex flex-wrap gap-1.5 border-t border-line px-3 py-2.5">
                   {brief.unavailable_metrics.map((m) => (
                     <Badge key={m} tone="caution">
-                      {m}
+                      {labelMetricKey(m)}
                     </Badge>
                   ))}
                 </div>

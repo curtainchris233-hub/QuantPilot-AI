@@ -3,6 +3,7 @@
 import { useEffect, useState, type ReactNode } from "react";
 import clsx from "clsx";
 import { FooterNote, NavBar } from "@/components/Navbar";
+import { ToastProvider } from "@/components/motion";
 
 const SIDEBAR_KEY = "qp.sidebarCollapsed";
 
@@ -36,11 +37,11 @@ export function WorkbenchShell({ children }: { children: ReactNode }) {
   };
 
   return (
-    <>
+    <ToastProvider>
       <NavBar collapsed={collapsed} onToggleCollapse={toggle} />
       <div
         className={clsx(
-          "flex min-w-0 flex-1 flex-col transition-[padding-left] duration-200",
+          "flex min-w-0 flex-1 flex-col transition-[padding-left] duration-gentle ease-in-out-apple",
           collapsed ? "md:pl-[68px]" : "md:pl-[220px]",
         )}
       >
@@ -49,6 +50,6 @@ export function WorkbenchShell({ children }: { children: ReactNode }) {
         </main>
         <FooterNote />
       </div>
-    </>
+    </ToastProvider>
   );
 }

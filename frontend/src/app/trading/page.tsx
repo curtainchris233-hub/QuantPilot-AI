@@ -1,15 +1,14 @@
 "use client";
 
-import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
+import { Fragment, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
+import { useRouter, useSearchParams } from "next/navigation";
 import clsx from "clsx";
 import {
   AlertOctagon,
   BookOpenCheck,
   Bot,
   CheckCircle2,
-  ChevronDown,
-  ChevronUp,
   FlaskConical,
   KeyRound,
   Lock,
@@ -35,6 +34,7 @@ import {
   fetchBrokerAccounts,
   fetchExecutionOrders,
   fetchProtectionsStatus,
+  fetchQuote,
   fetchTradingPortfolioOverview,
   reconcileExecutionOrders,
   submitOrderIntent,
@@ -53,6 +53,22 @@ import {
   type RiskPolicyData,
 } from "@/lib/api";
 import {
+  inferCurrencyFromSymbol,
+  labelOrderSide,
+  labelOrderStatus,
+  normalizeSymbolInput,
+  relativeTimeZh,
+} from "@/lib/format";
+import {
+  AnimatedNumber,
+  ChevronToggle,
+  Collapsible,
+  ConfirmDialog,
+  InfoTip,
+  MotionPanel,
+  useToast,
+} from "@/components/motion";
+import {
   Badge,
   Button,
   Card,
@@ -64,6 +80,7 @@ import {
   Notice,
   PageHead,
   Pill,
+  SegmentedTabs,
   TableWrap,
   Td,
   Th,
@@ -73,13 +90,15 @@ import {
   formatDateTime,
 } from "@/components/ui";
 import ShadowTradingPanel from "@/components/ShadowTradingPanel";
-import TradingBotsPanel from "@/components/TradingBotsPanel";
+import TradingBotsPanel, { type BotPrefillDraft } from "@/components/TradingBotsPanel";
 import TradeJournalPanel from "@/components/TradeJournalPanel";
 
 type TradingTab = "accounts" | "risk" | "orders" | "shadow" | "bots" | "journal";
 
+const VALID_TABS: TradingTab[] = ["accounts", "risk", "orders", "shadow", "bots", "journal"];
+
 const INPUT =
-  "w-full rounded-control border border-lineStrong bg-white px-2.5 py-1.5 text-label text-ink outline-none focus:border-accent focus-visible:ring-2 focus-visible:ring-focus/30";
+  "w-full rounded-control border border-lineStrong bg-white px-2.5 py-1.5 text-label text-ink outline-none transition-colors duration-fast focus:border-accent focus-visible:ring-2 focus-visible:ring-focus/30";
 
 const MODE_META: Record<
   string,
@@ -130,13 +149,31 @@ function orderStatusMeta(status: string): { label: string; tone: PillTone } {
     case "FAILED":
       return { label: "执行失败", tone: "negative" };
     default:
-      return { label: status, tone: "neutral" };
+      return { label: labelOrderStatus(status), tone: "neutral" };
   }
 }
 
-export default function TradingHubPage() {
-  const [tab, setTab] = useState<TradingTab>("accounts");
+type TradingConfirm =
+  | { kind: "delete_account"; acct: BrokerAccountItem }
+  | { kind: "enable_live_account"; acct: BrokerAccountItem }
+  | { kind: "unlock_kill" }
+  | { kind: "switch_live_auto" }
+  | { kind: "approve_order"; ord: ExecutionOrderItem }
+  | { kind: "cancel_order"; ord: ExecutionOrderItem }
+  | { kind: "submit_live_order" };
+
+function TradingHubInner() {
+  const router = useRouter();
+  const searchParams = useSearchParams();
+  const { toast } = useToast();
+
+  const rawTab = searchParams.get("tab") as TradingTab | null;
+  const initialTab: TradingTab = rawTab && VALID_TABS.includes(rawTab) ? rawTab : "accounts";
+
+  const [tab, setTabState] = useState<TradingTab>(initialTab);
   const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
+  const [refreshSignal, setRefreshSignal] = useState(0);
   const [error, setError] = useState<string | null>(null);
 
   const [overview, setOverview] = useState<AggregatedPortfolioResponse | null>(null);
@@ -145,7 +182,6 @@ export default function TradingHubPage() {
   const [pendingCount, setPendingCount] = useState<number>(0);
   const [protections, setProtections] = useState<ProtectionsStatusResponse | null>(null);
   const [reconciling, setReconciling] = useState(false);
-  const [reconcileMsg, setReconcileMsg] = useState<{ tone: "success" | "warn" | "danger" | "info"; text: string } | null>(null);
 
   // Add account drawer state
   const [showAddForm, setShowAddForm] = useState(false);
@@ -156,9 +192,6 @@ export default function TradingHubPage() {
   const [newCreds, setNewCreds] = useState<Record<string, string>>({});
   const [newCfg, setNewCfg] = useState<Record<string, string>>({});
   const [creatingAcct, setCreatingAcct] = useState(false);
-  const [acctToast, setAcctToast] = useState<{ tone: "success" | "warn" | "danger" | "info"; text: string } | null>(
-    null,
-  );
   const [busyAcctId, setBusyAcctId] = useState<number | null>(null);
 
   // Risk policy draft state
@@ -176,14 +209,13 @@ export default function TradingHubPage() {
     symbol_whitelist: "",
   });
   const [savingPolicy, setSavingPolicy] = useState(false);
-  const [policyMsg, setPolicyMsg] = useState<{ tone: "success" | "warn" | "danger" | "info"; text: string } | null>(
-    null,
-  );
   const [showUnlockBox, setShowUnlockBox] = useState(false);
   const [unlockPhrase, setUnlockPhrase] = useState("");
   const [unlocking, setUnlocking] = useState(false);
   const [killReason, setKillReason] = useState("");
   const [togglingKill, setTogglingKill] = useState(false);
+  // Fast 2-step inline countdown for activating Kill-Switch (zero fat-finger, <1s emergency)
+  const [killArmSeconds, setKillArmSeconds] = useState(0);
 
   // Quick manual order / RiskGuard test ticket
   const [orderForm, setOrderForm] = useState({
@@ -197,6 +229,7 @@ export default function TradingHubPage() {
     take_profit_price: "98000",
     note: "",
   });
+  const [fetchingOrderQuote, setFetchingOrderQuote] = useState(false);
   const [submittingOrder, setSubmittingOrder] = useState(false);
   const [lastOrderEval, setLastOrderEval] = useState<{
     order: ExecutionOrderItem;
@@ -206,8 +239,44 @@ export default function TradingHubPage() {
   const [expandedOrderId, setExpandedOrderId] = useState<number | null>(null);
   const [busyOrderId, setBusyOrderId] = useState<number | null>(null);
 
+  // Cross-tab Shadow -> Bot promotion prefill & Unified ConfirmDialog state
+  const [botPrefill, setBotPrefill] = useState<BotPrefillDraft | null>(null);
+  const [confirmState, setConfirmState] = useState<TradingConfirm | null>(null);
+
+  const lastPushedTabRef = useRef<TradingTab | null>(null);
+
+  // Sync URL ?tab= reactively (ignores stale echoes from rapid clicks; resets to default when returning to /trading)
+  useEffect(() => {
+    if (lastPushedTabRef.current && rawTab === lastPushedTabRef.current) {
+      lastPushedTabRef.current = null;
+      return;
+    }
+    if (rawTab && VALID_TABS.includes(rawTab)) {
+      setTabState(rawTab);
+    } else if (!rawTab && lastPushedTabRef.current === null) {
+      setTabState("accounts");
+    }
+  }, [rawTab]);
+
+  const setTab = useCallback(
+    (next: TradingTab) => {
+      lastPushedTabRef.current = next;
+      setTabState(next);
+      router.replace(`/trading?tab=${encodeURIComponent(next)}`, { scroll: false });
+    },
+    [router],
+  );
+
+  // Countdown timer for armed Kill-Switch trigger
+  useEffect(() => {
+    if (killArmSeconds <= 0) return;
+    const id = window.setTimeout(() => setKillArmSeconds((s) => Math.max(0, s - 1)), 1000);
+    return () => window.clearTimeout(id);
+  }, [killArmSeconds]);
+
   const loadAll = useCallback(async (silent = false) => {
-    if (!silent) setLoading(true);
+    if (silent) setRefreshing(true);
+    else setLoading(true);
     setError(null);
     try {
       const [ov, acctsRes, ordRes, protRes] = await Promise.all([
@@ -240,12 +309,14 @@ export default function TradingHubPage() {
       }
       setOrderForm((prev) => {
         if (prev.account_id || !ov.accounts.length) return prev;
-        return { ...prev, account_id: String(ov.accounts[0].id) };
+        const firstTradable = ov.accounts.find((a) => a.access_mode !== "READ_ONLY") || ov.accounts[0];
+        return { ...prev, account_id: String(firstTradable.id) };
       });
     } catch (e) {
       setError((e as ApiError).message || "加载交易中心数据失败");
     } finally {
       setLoading(false);
+      setRefreshing(false);
     }
   }, []);
 
@@ -253,20 +324,11 @@ export default function TradingHubPage() {
     loadAll(false);
   }, [loadAll]);
 
-  useEffect(() => {
-    if (typeof window === "undefined") return;
-    const t = new URLSearchParams(window.location.search).get("tab");
-    if (
-      t === "accounts" ||
-      t === "risk" ||
-      t === "orders" ||
-      t === "shadow" ||
-      t === "bots" ||
-      t === "journal"
-    ) {
-      setTab(t);
-    }
-  }, []);
+  const handleGlobalRefresh = async () => {
+    setRefreshSignal((s) => s + 1);
+    await loadAll(true);
+    toast({ tone: "success", title: "交易总览与当前面板已刷新" });
+  };
 
   const policy: RiskPolicyData | null = overview?.risk_policy ?? null;
   const accounts: BrokerAccountItem[] = useMemo(() => overview?.accounts ?? [], [overview]);
@@ -278,6 +340,29 @@ export default function TradingHubPage() {
     () => catalog.find((c) => c.broker === newBroker) || null,
     [catalog, newBroker],
   );
+  const selectedOrderAccount = useMemo(
+    () => accounts.find((a) => String(a.id) === orderForm.account_id) || null,
+    [accounts, orderForm.account_id],
+  );
+
+  // Live notional & stop-loss risk preview for manual order form
+  const orderPreview = useMemo(() => {
+    const qty = Number(orderForm.quantity);
+    const refPx = Number(orderForm.limit_price);
+    const slPx = Number(orderForm.stop_loss_price);
+    const ccy = inferCurrencyFromSymbol(orderForm.symbol);
+    const notional = Number.isFinite(qty) && qty > 0 && Number.isFinite(refPx) && refPx > 0 ? qty * refPx : null;
+    const stopLossAmt =
+      notional !== null && Number.isFinite(slPx) && slPx > 0
+        ? Math.abs(refPx - slPx) * qty
+        : null;
+    const acctEquity = selectedOrderAccount?.latest_snapshot?.total_equity ?? null;
+    const riskPct =
+      stopLossAmt !== null && acctEquity && acctEquity > 0
+        ? (stopLossAmt / acctEquity) * 100
+        : null;
+    return { ccy, notional, stopLossAmt, riskPct };
+  }, [orderForm.quantity, orderForm.limit_price, orderForm.stop_loss_price, orderForm.symbol, selectedOrderAccount]);
 
   const handleBrokerSelect = (brokerId: string) => {
     setNewBroker(brokerId);
@@ -291,7 +376,6 @@ export default function TradingHubPage() {
   const handleCreateAccount = async (e: React.FormEvent) => {
     e.preventDefault();
     setCreatingAcct(true);
-    setAcctToast(null);
     try {
       const res = await createBrokerAccount({
         name: newName.trim() || `${selectedCatalog?.name || newBroker} (${newEnv})`,
@@ -301,9 +385,10 @@ export default function TradingHubPage() {
         credentials: newCreds,
         config: newCfg,
       });
-      setAcctToast({
+      toast({
         tone: "success",
-        text: `已安全加密保存账户「${res.account.name}」，可点击「测试连通」校验 API 权限。`,
+        title: `已安全加密保存账户「${res.account.name}」`,
+        description: "可点击「测试连通」校验 API 权限。",
       });
       setShowAddForm(false);
       setNewName("");
@@ -311,7 +396,7 @@ export default function TradingHubPage() {
       setNewCfg({});
       await loadAll(true);
     } catch (err) {
-      setAcctToast({ tone: "danger", text: (err as ApiError).message || "创建账户失败" });
+      toast({ tone: "danger", title: "创建账户失败", description: (err as ApiError).message });
     } finally {
       setCreatingAcct(false);
     }
@@ -319,16 +404,16 @@ export default function TradingHubPage() {
 
   const handleTestAccount = async (acct: BrokerAccountItem) => {
     setBusyAcctId(acct.id);
-    setAcctToast(null);
     try {
       const res = await testBrokerAccount(acct.id);
-      setAcctToast({
+      toast({
         tone: res.ok ? "success" : "danger",
-        text: `${acct.name}：${res.message}（${res.latency_ms}ms）`,
+        title: `${acct.name}：${res.ok ? "连通正常" : "连通失败"}（${res.latency_ms}ms）`,
+        description: res.message,
       });
       await loadAll(true);
     } catch (err) {
-      setAcctToast({ tone: "danger", text: (err as ApiError).message || "连通测试失败" });
+      toast({ tone: "danger", title: "连通测试失败", description: (err as ApiError).message });
     } finally {
       setBusyAcctId(null);
     }
@@ -336,91 +421,114 @@ export default function TradingHubPage() {
 
   const handleSyncAccount = async (acct: BrokerAccountItem) => {
     setBusyAcctId(acct.id);
-    setAcctToast(null);
     try {
       const res = await syncBrokerAccount(acct.id);
-      setAcctToast({
+      toast({
         tone: "success",
-        text: `已同步「${acct.name}」最新快照：净值 ${fmtMoney(res.snapshot.total_equity, 2, res.snapshot.base_currency)}，持仓 ${res.snapshot.positions.length} 项。`,
+        title: `已同步「${acct.name}」资产快照`,
+        description: `净值 ${fmtMoney(res.snapshot.total_equity, 2, res.snapshot.base_currency)} · 持仓 ${res.snapshot.positions.length} 项`,
       });
       await loadAll(true);
     } catch (err) {
-      setAcctToast({ tone: "danger", text: (err as ApiError).message || "资产同步失败" });
+      toast({ tone: "danger", title: "资产同步失败", description: (err as ApiError).message });
     } finally {
       setBusyAcctId(null);
     }
   };
 
-  const handleToggleAccountAccess = async (acct: BrokerAccountItem) => {
+  const executeToggleAccountAccess = async (acct: BrokerAccountItem) => {
     setBusyAcctId(acct.id);
-    setAcctToast(null);
+    setConfirmState(null);
     const nextMode = acct.access_mode === "READ_ONLY" ? "TRADE_ENABLED" : "READ_ONLY";
     try {
       await updateBrokerAccount(acct.id, { access_mode: nextMode });
-      setAcctToast({
+      toast({
         tone: "info",
-        text: `已将「${acct.name}」切换为 ${nextMode === "READ_ONLY" ? "仅只读同步" : "允许交易（仍受全局三档模式与硬风控约束）"}。`,
+        title: `「${acct.name}」已切换为${nextMode === "READ_ONLY" ? "仅只读同步" : "可交易"}`,
+        description: nextMode === "TRADE_ENABLED" ? "仍受全局三档安全模式与硬风控闸门约束。" : undefined,
       });
       await loadAll(true);
     } catch (err) {
-      setAcctToast({ tone: "danger", text: (err as ApiError).message || "更新权限失败" });
+      toast({ tone: "danger", title: "更新权限失败", description: (err as ApiError).message });
     } finally {
       setBusyAcctId(null);
     }
   };
 
-  const handleDeleteAccount = async (acct: BrokerAccountItem) => {
-    setBusyAcctId(acct.id);
-    setAcctToast(null);
-    try {
-      await deleteBrokerAccount(acct.id);
-      setAcctToast({ tone: "warn", text: `已移除账户「${acct.name}」及其加密凭证。` });
-      await loadAll(true);
-    } catch (err) {
-      setAcctToast({ tone: "danger", text: (err as ApiError).message || "删除账户失败" });
-    } finally {
-      setBusyAcctId(null);
-    }
-  };
-
-  const handleModeSwitch = async (nextMode: string) => {
-    if (nextMode === "LIVE_AUTO" && !policy?.live_unlocked) {
-      setShowUnlockBox(true);
-      setPolicyMsg({
-        tone: "warn",
-        text: "切换至「受控全自动实盘」前，请在下方输入确认短语 ENABLE LIVE AUTO 完成二次解锁。",
-      });
+  const handleToggleAccountAccess = (acct: BrokerAccountItem) => {
+    if (acct.environment === "LIVE" && acct.access_mode === "READ_ONLY") {
+      setConfirmState({ kind: "enable_live_account", acct });
       return;
     }
+    void executeToggleAccountAccess(acct);
+  };
+
+  const executeDeleteAccount = async (acct: BrokerAccountItem) => {
+    setBusyAcctId(acct.id);
+    setConfirmState(null);
+    try {
+      await deleteBrokerAccount(acct.id);
+      toast({ tone: "warn", title: `已移除账户「${acct.name}」及其加密凭证` });
+      await loadAll(true);
+    } catch (err) {
+      toast({ tone: "danger", title: "删除账户失败", description: (err as ApiError).message });
+    } finally {
+      setBusyAcctId(null);
+    }
+  };
+
+  const executeModeSwitch = async (nextMode: string) => {
     setSavingPolicy(true);
-    setPolicyMsg(null);
+    setConfirmState(null);
     try {
       await updateRiskPolicy({ execution_mode: nextMode });
       setShowUnlockBox(false);
-      setPolicyMsg({ tone: "success", text: `全局执行安全模式已切换为：${MODE_META[nextMode]?.label || nextMode}` });
+      toast({
+        tone: nextMode === "LIVE_AUTO" ? "warn" : "success",
+        title: `执行模式已切换：${MODE_META[nextMode]?.short || nextMode}`,
+      });
       await loadAll(true);
     } catch (err) {
-      setPolicyMsg({ tone: "danger", text: (err as ApiError).message || "切换执行模式失败" });
+      toast({ tone: "danger", title: "切换执行模式失败", description: (err as ApiError).message });
     } finally {
       setSavingPolicy(false);
     }
   };
 
+  const handleModeClick = (nextMode: string) => {
+    if (nextMode === policy?.execution_mode) return;
+    if (nextMode === "LIVE_AUTO") {
+      if (!policy?.live_unlocked) {
+        setShowUnlockBox(true);
+        toast({
+          tone: "warn",
+          title: "需输入确认短语解锁实盘全自动",
+          description: "请在下方输入 ENABLE LIVE AUTO 完成首次解锁。",
+        });
+        return;
+      }
+      // Anti-misclick guard: always confirm switching back into LIVE_AUTO even when previously unlocked!
+      setConfirmState({ kind: "switch_live_auto" });
+      return;
+    }
+    executeModeSwitch(nextMode);
+  };
+
   const handleUnlockLive = async (e: React.FormEvent) => {
     e.preventDefault();
     setUnlocking(true);
-    setPolicyMsg(null);
     try {
       await unlockLiveAutoTrading(unlockPhrase);
       setUnlockPhrase("");
       setShowUnlockBox(false);
-      setPolicyMsg({
+      toast({
         tone: "warn",
-        text: "已解锁并切换为「受控全自动实盘（LIVE_AUTO）」。所有实盘单仍将强制经过硬风控闸门与 Kill-Switch 保护。",
+        title: "已切换至「受控全自动实盘」",
+        description: "所有实盘单仍强制经过硬风控闸门与 Kill-Switch 保护。",
       });
       await loadAll(true);
     } catch (err) {
-      setPolicyMsg({ tone: "danger", text: (err as ApiError).message || "解锁失败" });
+      toast({ tone: "danger", title: "解锁失败", description: (err as ApiError).message });
     } finally {
       setUnlocking(false);
     }
@@ -429,7 +537,6 @@ export default function TradingHubPage() {
   const handleSavePolicy = async (e: React.FormEvent) => {
     e.preventDefault();
     setSavingPolicy(true);
-    setPolicyMsg(null);
     try {
       await updateRiskPolicy({
         max_risk_per_trade_pct: Number(policyDraft.max_risk_per_trade_pct),
@@ -444,10 +551,10 @@ export default function TradingHubPage() {
         require_stop_loss: policyDraft.require_stop_loss,
         symbol_whitelist: policyDraft.symbol_whitelist,
       });
-      setPolicyMsg({ tone: "success", text: "硬风控参数已保存并实时生效。" });
+      toast({ tone: "success", title: "硬风控参数已保存并实时生效" });
       await loadAll(true);
     } catch (err) {
-      setPolicyMsg({ tone: "danger", text: (err as ApiError).message || "保存风控参数失败" });
+      toast({ tone: "danger", title: "保存风控参数失败", description: (err as ApiError).message });
     } finally {
       setSavingPolicy(false);
     }
@@ -455,59 +562,109 @@ export default function TradingHubPage() {
 
   const handleReconcileOrders = async () => {
     setReconciling(true);
-    setReconcileMsg(null);
     try {
       const res = await reconcileExecutionOrders({ expire_pending: true });
-      const errNote = res.errors.length > 0 ? `（部分账户异常：${res.errors[0]}）` : "";
-      setReconcileMsg({
+      const errNote = res.errors.length > 0 ? `（部分异常：${res.errors[0]}）` : "";
+      toast({
         tone: res.errors.length > 0 ? "warn" : "success",
-        text: `对账完成：清理过期等待单 ${res.expired_pending_count} 笔 · 核对已报单 ${res.checked_submitted_count} 笔（回写成交 ${res.reconciled_filled_count} · 撤销 ${res.reconciled_cancelled_count} · 仍在挂单 ${res.still_open_count}）${errNote}`,
+        title: "订单对账与过期清理完成",
+        description: `清理过期 ${res.expired_pending_count} 笔 · 核对已报单 ${res.checked_submitted_count} 笔（成交 ${res.reconciled_filled_count} · 撤单 ${res.reconciled_cancelled_count}）${errNote}`,
       });
       await loadAll(true);
     } catch (err) {
-      setReconcileMsg({ tone: "danger", text: (err as ApiError).message || "执行订单对账失败" });
+      toast({ tone: "danger", title: "订单对账失败", description: (err as ApiError).message });
     } finally {
       setReconciling(false);
     }
   };
 
-  const handleKillSwitch = async (activate: boolean) => {
+  const executeKillSwitch = async (activate: boolean) => {
     setTogglingKill(true);
-    setPolicyMsg(null);
+    setKillArmSeconds(0);
+    setConfirmState(null);
     try {
       const res = await toggleKillSwitch({
         active: activate,
-        reason: activate ? killReason.trim() || "用户点击一键急停（Kill-Switch）" : "",
+        reason: activate ? killReason.trim() || "用户触发一键急停（Kill-Switch）" : "",
         cancel_open_orders: true,
       });
       setKillReason("");
-      setPolicyMsg({
+      toast({
         tone: activate ? "danger" : "success",
-        text: activate
-          ? `全局急停已锁定！自动撤销/中止 ${res.cancelled_orders} 笔挂单${res.halted_bots ? `，并安全暂停 ${res.halted_bots} 个运行中的自动机器人` : ""}，所有新开仓已被阻止（仍允许卖出平仓降险）。`
-          : "全局 Kill-Switch 已人工解除，系统恢复按当前安全模式运行。",
+        title: activate ? "全局急停 Kill-Switch 已锁定" : "全局急停已人工解除",
+        description: activate
+          ? `自动撤销 ${res.cancelled_orders} 笔挂单${res.halted_bots ? `，并暂停 ${res.halted_bots} 个机器人` : ""}，所有新开仓已阻止。`
+          : "系统已恢复按当前安全模式运行。",
       });
       await loadAll(true);
     } catch (err) {
-      setPolicyMsg({ tone: "danger", text: (err as ApiError).message || "操作 Kill-Switch 失败" });
+      toast({ tone: "danger", title: "操作 Kill-Switch 失败", description: (err as ApiError).message });
     } finally {
       setTogglingKill(false);
     }
   };
 
-  const handleSubmitOrderIntent = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const handleKillButtonClick = () => {
+    if (policy?.kill_switch_active) {
+      setConfirmState({ kind: "unlock_kill" });
+      return;
+    }
+    if (killArmSeconds > 0) {
+      executeKillSwitch(true);
+    } else {
+      setKillArmSeconds(5);
+    }
+  };
+
+  const handleAutoQuoteOrder = async () => {
+    const cleanSym = normalizeSymbolInput(orderForm.symbol);
+    if (!cleanSym) return;
+    setFetchingOrderQuote(true);
+    setOrderErr(null);
+    try {
+      const q = await fetchQuote(cleanSym);
+      if (q.price && Number.isFinite(q.price) && q.price > 0) {
+        const px = q.price;
+        const dec = px >= 100 ? 2 : px >= 1 ? 3 : 4;
+        const sl = orderForm.side === "BUY" ? px * 0.95 : px * 1.05;
+        const tp = orderForm.side === "BUY" ? px * 1.12 : px * 0.88;
+        setOrderForm((prev) => ({
+          ...prev,
+          symbol: cleanSym,
+          limit_price: px.toFixed(dec),
+          stop_loss_price: sl.toFixed(dec),
+          take_profit_price: tp.toFixed(dec),
+        }));
+        toast({ tone: "success", title: `已取 ${cleanSym} 现价并测算止损/止盈` });
+      } else {
+        toast({ tone: "warn", title: `暂未取得 ${cleanSym} 有效报价` });
+      }
+    } catch (err) {
+      toast({ tone: "danger", title: "获取报价失败", description: (err as ApiError).message });
+    } finally {
+      setFetchingOrderQuote(false);
+    }
+  };
+
+  const executeSubmitOrderIntent = async () => {
+    const cleanSym = normalizeSymbolInput(orderForm.symbol);
+    if (!cleanSym) return;
+    if (cleanSym !== orderForm.symbol) {
+      setOrderForm((prev) => ({ ...prev, symbol: cleanSym }));
+    }
     setSubmittingOrder(true);
+    setConfirmState(null);
     setOrderErr(null);
     setLastOrderEval(null);
+    const isMarket = orderForm.order_type === "MARKET";
     try {
       const res = await submitOrderIntent({
         account_id: orderForm.account_id ? Number(orderForm.account_id) : undefined,
-        symbol: orderForm.symbol.trim().toUpperCase(),
+        symbol: cleanSym,
         side: orderForm.side,
         order_type: orderForm.order_type,
         quantity: Number(orderForm.quantity),
-        limit_price: orderForm.limit_price ? Number(orderForm.limit_price) : null,
+        limit_price: isMarket ? null : orderForm.limit_price ? Number(orderForm.limit_price) : null,
         reference_price: orderForm.limit_price ? Number(orderForm.limit_price) : null,
         stop_loss_price: orderForm.stop_loss_price ? Number(orderForm.stop_loss_price) : null,
         take_profit_price: orderForm.take_profit_price ? Number(orderForm.take_profit_price) : null,
@@ -515,40 +672,80 @@ export default function TradingHubPage() {
         note: orderForm.note.trim() || undefined,
       });
       setLastOrderEval({ order: res.order, risk: res.risk_evaluation });
+      const sm = orderStatusMeta(res.order.status);
+      toast({
+        tone: sm.tone === "positive" ? "success" : sm.tone === "negative" ? "danger" : "info",
+        title: `委托校验完成：${sm.label}`,
+        description: res.risk_evaluation?.summary || res.order.reject_reason || undefined,
+      });
       await loadAll(true);
     } catch (err) {
-      setOrderErr((err as ApiError).message || "提交委托意图失败");
+      const msg = (err as ApiError).message || "提交委托意图失败";
+      setOrderErr(msg);
+      toast({ tone: "danger", title: "提交委托失败", description: msg });
     } finally {
       setSubmittingOrder(false);
     }
   };
 
-  const handleConfirmOrder = async (orderId: number) => {
-    setBusyOrderId(orderId);
+  const handleOrderFormSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (selectedOrderAccount?.access_mode === "READ_ONLY") {
+      toast({ tone: "warn", title: "该账户为只读模式", description: "请切换为可交易账户后再提交。" });
+      return;
+    }
+    if (selectedOrderAccount?.environment === "LIVE") {
+      setConfirmState({ kind: "submit_live_order" });
+      return;
+    }
+    executeSubmitOrderIntent();
+  };
+
+  const executeConfirmOrder = async (ord: ExecutionOrderItem) => {
+    setBusyOrderId(ord.id);
+    setConfirmState(null);
     setOrderErr(null);
     try {
-      const res = await confirmExecutionOrder(orderId);
+      const res = await confirmExecutionOrder(ord.id);
       setLastOrderEval({ order: res.order, risk: res.risk_evaluation });
+      toast({
+        tone: "success",
+        title: `已批准执行 ${ord.symbol}（${orderStatusMeta(res.order.status).label}）`,
+      });
       await loadAll(true);
     } catch (err) {
-      setOrderErr((err as ApiError).message || "确认委托失败");
+      const msg = (err as ApiError).message || "确认委托失败";
+      setOrderErr(msg);
+      toast({ tone: "danger", title: "批准委托失败", description: msg });
     } finally {
       setBusyOrderId(null);
     }
   };
 
-  const handleCancelOrder = async (orderId: number) => {
-    setBusyOrderId(orderId);
+  const executeCancelOrder = async (ord: ExecutionOrderItem) => {
+    setBusyOrderId(ord.id);
+    setConfirmState(null);
     setOrderErr(null);
     try {
-      await cancelExecutionOrder(orderId);
+      await cancelExecutionOrder(ord.id);
+      toast({ tone: "info", title: `已驳回撤销 ${ord.symbol} 待审委托` });
       await loadAll(true);
     } catch (err) {
-      setOrderErr((err as ApiError).message || "撤销委托失败");
+      const msg = (err as ApiError).message || "撤销委托失败";
+      setOrderErr(msg);
+      toast({ tone: "danger", title: "撤销委托失败", description: msg });
     } finally {
       setBusyOrderId(null);
     }
   };
+
+  const handlePromoteShadowToBot = useCallback(
+    (draft: BotPrefillDraft) => {
+      setBotPrefill(draft);
+      setTab("bots");
+    },
+    [setTab],
+  );
 
   const modeInfo = MODE_META[policy?.execution_mode || "READ_ONLY_PAPER"] || MODE_META.READ_ONLY_PAPER;
   const currencyTotals = Object.entries(overview?.totals_by_currency || {});
@@ -556,35 +753,63 @@ export default function TradingHubPage() {
   return (
     <div className="space-y-3">
       <PageHead
-        title="自动交易中心"
-        subtitle="多券商/交易所统一接入（本地模拟 · OKX · 币安 · 长桥 · IBKR）· Fernet 静态加密凭证 · 三档安全模式与硬风控熔断"
+        title="自动交易"
+        subtitle="多券商/交易所统一接入（本地模拟 · OKX · 币安 · 长桥 · IBKR）· 静态加密凭证 · 三档安全模式与硬风控熔断"
         action={
-          <div className="flex flex-wrap items-center gap-1.5">
-            <Button variant="secondary" size="sm" onClick={() => loadAll(false)} loading={loading}>
-              <RefreshCw className="h-3.5 w-3.5" aria-hidden />
+          <div className="flex flex-wrap items-center gap-2">
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={handleGlobalRefresh}
+              loading={refreshing}
+              icon={<RefreshCw className="h-3.5 w-3.5" aria-hidden />}
+            >
               刷新总览
             </Button>
-            {policy?.kill_switch_active ? (
-              <Button
-                variant="secondary"
-                size="sm"
-                onClick={() => handleKillSwitch(false)}
-                loading={togglingKill}
-              >
-                <Unlock className="h-3.5 w-3.5 text-positive" aria-hidden />
-                解除急停锁定
-              </Button>
-            ) : (
-              <Button
-                variant="danger"
-                size="sm"
-                onClick={() => handleKillSwitch(true)}
-                loading={togglingKill}
-              >
-                <AlertOctagon className="h-3.5 w-3.5" aria-hidden />
-                一键急停 Kill-Switch
-              </Button>
-            )}
+
+            {/* Visually separated Kill-Switch with 2-step arming anti-misclick guard */}
+            <div className="flex items-center gap-1.5 border-l border-line pl-2.5">
+              {policy?.kill_switch_active ? (
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  onClick={handleKillButtonClick}
+                  loading={togglingKill}
+                  icon={<Unlock className="h-3.5 w-3.5 text-positive" aria-hidden />}
+                >
+                  解除急停锁定
+                </Button>
+              ) : killArmSeconds > 0 ? (
+                <>
+                  <Button
+                    variant="danger"
+                    size="sm"
+                    onClick={handleKillButtonClick}
+                    loading={togglingKill}
+                    icon={<AlertOctagon className="h-3.5 w-3.5" aria-hidden />}
+                  >
+                    再次点击确认急停 ({killArmSeconds}s)
+                  </Button>
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    onClick={() => setKillArmSeconds(0)}
+                  >
+                    取消
+                  </Button>
+                </>
+              ) : (
+                <Button
+                  variant="danger"
+                  size="sm"
+                  onClick={handleKillButtonClick}
+                  loading={togglingKill}
+                  icon={<AlertOctagon className="h-3.5 w-3.5" aria-hidden />}
+                >
+                  紧急急停 Kill-Switch
+                </Button>
+              )}
+            </div>
           </div>
         }
       />
@@ -593,6 +818,7 @@ export default function TradingHubPage() {
       {policy ? (
         <Card
           className={clsx(
+            "transition-colors duration-normal",
             policy.kill_switch_active && "border-negative/50 bg-negativeSoft/30",
           )}
         >
@@ -619,7 +845,7 @@ export default function TradingHubPage() {
                 <button
                   type="button"
                   onClick={() => setTab("orders")}
-                  className="inline-flex items-center gap-1 rounded-pill bg-cautionSoft px-2 py-0.5 font-medium text-caution hover:underline"
+                  className="pressable inline-flex items-center gap-1 rounded-pill bg-cautionSoft px-2 py-0.5 font-medium text-caution hover:underline"
                 >
                   待人工确认 <span className="num font-semibold">{pendingCount}</span> 笔 →
                 </button>
@@ -627,68 +853,70 @@ export default function TradingHubPage() {
               <button
                 type="button"
                 onClick={() => setTab("risk")}
-                className="text-micro font-medium text-accent hover:underline"
+                className="pressable text-micro font-medium text-accent hover:underline"
               >
                 调整风控与模式
               </button>
             </div>
           </div>
-          {policy.kill_switch_active && policy.kill_switch_reason ? (
+          <Collapsible open={Boolean(policy.kill_switch_active && policy.kill_switch_reason)}>
             <div className="border-t border-negative/25 px-3 py-1.5 text-micro text-negative">
               急停原因：{policy.kill_switch_reason}（新开仓已全面锁定，卖出平仓降险仍予放行）
             </div>
-          ) : null}
+          </Collapsible>
         </Card>
       ) : null}
 
-      {/* Primary Section Tabs */}
+      {/* Primary Section Tabs (GPU measured sliding pill — zero transition-all) */}
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <div
-          className="inline-flex flex-wrap items-center gap-1 rounded-[15px] border border-white/85 bg-[#E6F1FC]/80 p-1 shadow-inner backdrop-blur-md"
-          role="tablist"
-          aria-label="自动交易中心导航"
-        >
-          {(
-            [
-              { id: "accounts", label: "账户与跨平台资产", icon: Wallet },
-              { id: "risk", label: "硬风控闸门与急停", icon: SlidersHorizontal },
-              { id: "orders", label: `委托队列与审计${pendingCount > 0 ? ` (${pendingCount})` : ""}`, icon: ShieldCheck },
-              { id: "shadow", label: "影子盘与淘汰榜", icon: FlaskConical },
-              { id: "bots", label: "自动机器人 & Veto", icon: Bot },
-              { id: "journal", label: "交易复盘日志", icon: BookOpenCheck },
-            ] as const
-          ).map((t) => {
-            const Icon = t.icon;
-            const active = tab === t.id;
-            return (
-              <button
-                key={t.id}
-                type="button"
-                role="tab"
-                aria-selected={active}
-                onClick={() => setTab(t.id)}
-                className={clsx(
-                  "inline-flex items-center gap-1.5 whitespace-nowrap rounded-[11px] px-3 py-1.5 text-label font-medium transition-all duration-150",
-                  active
-                    ? "bg-gradient-to-r from-[#45B9F5] to-[#2474E9] text-white shadow-[0_4px_12px_rgba(36,116,233,0.28)]"
-                    : "text-inkSoft hover:bg-white/75 hover:text-ink",
-                )}
-              >
-                <Icon className="h-3.5 w-3.5" aria-hidden />
-                {t.label}
-              </button>
-            );
-          })}
-        </div>
+        <SegmentedTabs
+          ariaLabel="自动交易导航"
+          size="md"
+          value={tab}
+          onChange={setTab}
+          items={[
+            {
+              id: "accounts" as TradingTab,
+              label: "账户与资产",
+              icon: <Wallet className="h-3.5 w-3.5" aria-hidden />,
+            },
+            {
+              id: "risk" as TradingTab,
+              label: "硬风控与急停",
+              icon: <SlidersHorizontal className="h-3.5 w-3.5" aria-hidden />,
+            },
+            {
+              id: "orders" as TradingTab,
+              label: "委托与审计",
+              icon: <ShieldCheck className="h-3.5 w-3.5" aria-hidden />,
+              badge: pendingCount > 0 ? pendingCount : undefined,
+              badgeTone: pendingCount > 0 ? "danger" : "neutral",
+            },
+            {
+              id: "shadow" as TradingTab,
+              label: "影子盘与淘汰榜",
+              icon: <FlaskConical className="h-3.5 w-3.5" aria-hidden />,
+            },
+            {
+              id: "bots" as TradingTab,
+              label: "自动机器人",
+              icon: <Bot className="h-3.5 w-3.5" aria-hidden />,
+            },
+            {
+              id: "journal" as TradingTab,
+              label: "复盘日志",
+              icon: <BookOpenCheck className="h-3.5 w-3.5" aria-hidden />,
+            },
+          ]}
+        />
 
         <div className="flex flex-wrap items-center gap-1.5 text-nano text-muted">
           <Link
             href="/strategy"
-            className="rounded-pill border border-accent/35 bg-accentSoft/60 px-2.5 py-0.5 font-medium text-accent hover:underline"
+            className="pressable rounded-pill border border-accent/35 bg-accentSoft/60 px-2.5 py-0.5 font-medium text-accent hover:underline"
           >
             策略实验室 & 样本外检验 →
           </Link>
-          <Badge tone="positive">AI 自动化交易闭环就绪</Badge>
         </div>
       </div>
 
@@ -701,6 +929,8 @@ export default function TradingHubPage() {
           <ErrorBlock title="加载交易中心失败" message={error} onRetry={() => loadAll(false)} />
         </Card>
       ) : null}
+
+      <MotionPanel panelKey={tab} className={clsx(refreshing && "opacity-80 transition-opacity duration-fast")}>
 
       {/* ================================================= TAB 1: ACCOUNTS & ASSETS */}
       {tab === "accounts" && overview ? (
@@ -722,7 +952,7 @@ export default function TradingHubPage() {
                     <Badge tone="accent">{ccy}</Badge>
                   </div>
                   <div className="num mt-1 text-h2 font-semibold text-ink">
-                    {fmtMoney(tot.total_equity, 2, ccy)}
+                    <AnimatedNumber value={tot.total_equity} format={(v) => fmtMoney(v, 2, ccy)} />
                   </div>
                   <div className="mt-1.5 flex flex-wrap items-center justify-between gap-1 text-nano text-muted">
                     <span className="num">可用 {fmtMoney(tot.available_cash, 2, ccy)}</span>
@@ -737,27 +967,29 @@ export default function TradingHubPage() {
           <Card>
             <CardHeader
               title="已接入账户（加密凭证隔离存储）"
-              description="所有 API Key / Secret / Passphrase 均通过 Fernet（AES-128-CBC + HMAC-SHA256）服务端静态加密存储，页面仅展示脱敏摘要。"
+              description="所有 API Key / Secret / Passphrase 均通过服务端静态加密存储，页面仅展示脱敏摘要。"
               aside={
                 <Button
                   size="sm"
                   variant="primary"
                   onClick={() => setShowAddForm((s) => !s)}
+                  icon={
+                    <Plus
+                      className={clsx(
+                        "h-3.5 w-3.5 transition-transform duration-fast ease-snappy",
+                        showAddForm && "rotate-45",
+                      )}
+                      aria-hidden
+                    />
+                  }
                 >
-                  <Plus className="h-3.5 w-3.5" aria-hidden />
                   {showAddForm ? "收起接入表单" : "接入券商 / 交易所"}
                 </Button>
               }
             />
 
-            {acctToast ? (
-              <div className="px-3 pb-2">
-                <Notice tone={acctToast.tone}>{acctToast.text}</Notice>
-              </div>
-            ) : null}
-
-            {/* Add New Broker Form */}
-            {showAddForm ? (
+            {/* Collapsible Add New Broker Form */}
+            <Collapsible open={showAddForm}>
               <form
                 onSubmit={handleCreateAccount}
                 className="mx-3 mb-3 space-y-3 rounded-control border border-accent/35 bg-panelAlt p-3"
@@ -780,7 +1012,7 @@ export default function TradingHubPage() {
                         type="button"
                         onClick={() => handleBrokerSelect(c.broker)}
                         className={clsx(
-                          "rounded-control border px-3 py-1.5 text-label font-medium transition-colors",
+                          "pressable rounded-control border px-3 py-1.5 text-label font-medium transition-colors duration-fast",
                           newBroker === c.broker
                             ? "border-accent bg-accent text-white"
                             : "border-lineStrong bg-white text-inkSoft hover:border-accent",
@@ -873,13 +1105,18 @@ export default function TradingHubPage() {
                   <Button type="button" size="sm" variant="secondary" onClick={() => setShowAddForm(false)}>
                     取消
                   </Button>
-                  <Button type="submit" size="sm" variant="primary" loading={creatingAcct}>
-                    <Lock className="h-3.5 w-3.5" aria-hidden />
+                  <Button
+                    type="submit"
+                    size="sm"
+                    variant="primary"
+                    loading={creatingAcct}
+                    icon={<Lock className="h-3.5 w-3.5" aria-hidden />}
+                  >
                     加密保存账户
                   </Button>
                 </div>
               </form>
-            ) : null}
+            </Collapsible>
 
             {/* Account Cards Grid */}
             <div className="grid gap-3 p-3 md:grid-cols-2">
@@ -898,7 +1135,9 @@ export default function TradingHubPage() {
                           <Badge tone="neutral">{acct.broker.toUpperCase()}</Badge>
                         </div>
                         <div className="flex items-center gap-1">
-                          <Pill tone={envTone(acct.environment)}>{acct.environment}</Pill>
+                          <Pill tone={envTone(acct.environment)}>
+                            {acct.environment === "LIVE" ? "实盘 LIVE" : acct.environment}
+                          </Pill>
                           <Pill tone={acct.access_mode === "READ_ONLY" ? "neutral" : "positive"}>
                             {acct.access_mode === "READ_ONLY" ? "仅只读" : "可交易"}
                           </Pill>
@@ -951,7 +1190,7 @@ export default function TradingHubPage() {
 
                     <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-line pt-2.5">
                       <span className="num text-nano text-muted">
-                        {acct.last_sync_at ? `同步于 ${formatDateTime(acct.last_sync_at)}` : "待同步"}
+                        {acct.last_sync_at ? `同步于 ${relativeTimeZh(acct.last_sync_at)}` : "待同步"}
                       </span>
                       <div className="flex flex-wrap items-center gap-1">
                         <Button
@@ -959,8 +1198,8 @@ export default function TradingHubPage() {
                           variant="secondary"
                           onClick={() => handleTestAccount(acct)}
                           loading={busy}
+                          icon={<PlugZap className="h-3 w-3" aria-hidden />}
                         >
-                          <PlugZap className="h-3 w-3" aria-hidden />
                           测试连通
                         </Button>
                         <Button
@@ -968,8 +1207,8 @@ export default function TradingHubPage() {
                           variant="secondary"
                           onClick={() => handleSyncAccount(acct)}
                           loading={busy}
+                          icon={<RefreshCw className="h-3 w-3" aria-hidden />}
                         >
-                          <RefreshCw className="h-3 w-3" aria-hidden />
                           同步资产
                         </Button>
                         {!acct.is_default ? (
@@ -986,7 +1225,7 @@ export default function TradingHubPage() {
                             <Button
                               size="sm"
                               variant="ghost"
-                              onClick={() => handleDeleteAccount(acct)}
+                              onClick={() => setConfirmState({ kind: "delete_account", acct })}
                               disabled={busy}
                               ariaLabel="删除账户"
                             >
@@ -1006,12 +1245,12 @@ export default function TradingHubPage() {
           <Card>
             <CardHeader
               title={`跨账户持仓明细（${overview.positions.length}）`}
-              description="自动聚合所有已同步账户的股票与加密现货持仓，点击代码可直达缠论趋势工作台检查离场/加仓结构。"
+              description="自动聚合所有已同步账户的股票与加密现货持仓，点击代码可直达 K 线趋势页检查离场/加仓结构。"
             />
             {overview.positions.length === 0 ? (
               <EmptyBlock
                 title="暂无持仓记录"
-                description="可在「委托队列与审计」或 /trend 缠论页面向模拟盘/测试网提交合规委托。"
+                description="可在「委托与审计」或 K 线趋势页向模拟盘/测试网提交合规委托。"
               />
             ) : (
               <TableWrap>
@@ -1028,44 +1267,47 @@ export default function TradingHubPage() {
                   </tr>
                 </thead>
                 <tbody>
-                  {overview.positions.map((pos, idx) => (
-                    <tr key={`${pos.account_id}-${pos.symbol}-${idx}`} className="hover:bg-panelAlt">
-                      <Td>
-                        <span className="num font-semibold text-ink">{pos.symbol}</span>
-                        <span className="ml-1.5 text-nano text-muted">{pos.market}</span>
-                      </Td>
-                      <Td>
-                        <span className="text-label">{pos.account_name}</span>
-                        <Pill tone={envTone(pos.environment || "PAPER")} className="ml-1.5">
-                          {pos.environment}
-                        </Pill>
-                      </Td>
-                      <Td align="right" className="num">
-                        {fmtNumber(pos.quantity, pos.market === "crypto" ? 4 : 0)}
-                      </Td>
-                      <Td align="right" className="num">
-                        {fmtMoney(pos.avg_cost, 2, pos.currency)}
-                      </Td>
-                      <Td align="right" className="num">
-                        {fmtMoney(pos.market_price, 2, pos.currency)}
-                      </Td>
-                      <Td align="right" className="num font-medium text-ink">
-                        {fmtMoney(pos.market_value, 2, pos.currency)}
-                      </Td>
-                      <Td align="right">
-                        <div className="num">{fmtMoney(pos.unrealized_pnl, 2, pos.currency)}</div>
-                        <DeltaText value={pos.pnl_percent} />
-                      </Td>
-                      <Td align="right">
-                        <Link
-                          href={`/trend?symbol=${encodeURIComponent(pos.symbol)}`}
-                          className="text-micro font-medium text-accent hover:underline"
-                        >
-                          看缠论结构 →
-                        </Link>
-                      </Td>
-                    </tr>
-                  ))}
+                  {overview.positions.map((pos, idx) => {
+                    const ccy = inferCurrencyFromSymbol(pos.symbol, pos.currency);
+                    return (
+                      <tr key={`${pos.account_id}-${pos.symbol}-${idx}`} className="hover:bg-panelAlt">
+                        <Td>
+                          <span className="num font-semibold text-ink">{pos.symbol}</span>
+                          <span className="ml-1.5 text-nano text-muted">{pos.market}</span>
+                        </Td>
+                        <Td>
+                          <span className="text-label">{pos.account_name}</span>
+                          <Pill tone={envTone(pos.environment || "PAPER")} className="ml-1.5">
+                            {pos.environment}
+                          </Pill>
+                        </Td>
+                        <Td align="right" className="num">
+                          {fmtNumber(pos.quantity, pos.market === "crypto" ? 4 : 0)}
+                        </Td>
+                        <Td align="right" className="num">
+                          {fmtMoney(pos.avg_cost, 2, ccy)}
+                        </Td>
+                        <Td align="right" className="num">
+                          {fmtMoney(pos.market_price, 2, ccy)}
+                        </Td>
+                        <Td align="right" className="num font-medium text-ink">
+                          {fmtMoney(pos.market_value, 2, ccy)}
+                        </Td>
+                        <Td align="right">
+                          <div className="num">{fmtMoney(pos.unrealized_pnl, 2, ccy)}</div>
+                          <DeltaText value={pos.pnl_percent} />
+                        </Td>
+                        <Td align="right">
+                          <Link
+                            href={`/trend?symbol=${encodeURIComponent(pos.symbol)}`}
+                            className="text-micro font-medium text-accent hover:underline"
+                          >
+                            看缠论结构 →
+                          </Link>
+                        </Td>
+                      </tr>
+                    );
+                  })}
                 </tbody>
               </TableWrap>
             )}
@@ -1076,8 +1318,6 @@ export default function TradingHubPage() {
       {/* ================================================= TAB 2: RISK GUARD & KILL-SWITCH */}
       {tab === "risk" && policy ? (
         <div className="space-y-3">
-          {policyMsg ? <Notice tone={policyMsg.tone}>{policyMsg.text}</Notice> : null}
-
           {/* Three-Tier Execution Safety Mode Selector */}
           <Card>
             <CardHeader
@@ -1093,9 +1333,9 @@ export default function TradingHubPage() {
                     key={m}
                     type="button"
                     disabled={savingPolicy}
-                    onClick={() => handleModeSwitch(m)}
+                    onClick={() => handleModeClick(m)}
                     className={clsx(
-                      "flex flex-col justify-between rounded-control border p-3 text-left transition-colors",
+                      "pressable-tile flex flex-col justify-between rounded-control border p-3 text-left transition-colors duration-fast",
                       active
                         ? "border-accent bg-accentSoft/35 ring-1 ring-accent"
                         : "border-line bg-white hover:border-lineStrong hover:bg-panelAlt",
@@ -1111,7 +1351,7 @@ export default function TradingHubPage() {
                     {m === "LIVE_AUTO" ? (
                       <div className="mt-2.5 text-nano font-medium text-negative">
                         {policy.live_unlocked
-                          ? `已于 ${formatDateTime(policy.live_unlocked_at)} 解锁`
+                          ? `已于 ${formatDateTime(policy.live_unlocked_at)} 解锁（切入仍需二次确认）`
                           : "🔒 未解锁：点击后需输入显式确认短语"}
                       </div>
                     ) : null}
@@ -1120,7 +1360,7 @@ export default function TradingHubPage() {
               })}
             </div>
 
-            {showUnlockBox ? (
+            <Collapsible open={showUnlockBox}>
               <form
                 onSubmit={handleUnlockLive}
                 className="mx-3 mb-3 space-y-2 rounded-control border border-negative/35 bg-negativeSoft/45 p-3"
@@ -1155,7 +1395,7 @@ export default function TradingHubPage() {
                   </Button>
                 </div>
               </form>
-            ) : null}
+            </Collapsible>
           </Card>
 
           <div className="grid gap-3 lg:grid-cols-3">
@@ -1248,8 +1488,9 @@ export default function TradingHubPage() {
                     />
                   </div>
                   <div>
-                    <label className="mb-1 block text-micro font-medium text-inkSoft">
-                      分级回撤半仓减速线（%，必须 &lt; 总回撤线）
+                    <label className="mb-1 flex items-center gap-1 text-micro font-medium text-inkSoft">
+                      <span>分级回撤半仓减速线（%，需 &lt; 总回撤线）</span>
+                      <InfoTip text="账户累计回撤触及此线但尚未触发总熔断时，系统自动把新开仓单笔风险预算减半，防止连亏扩大。" />
                     </label>
                     <input
                       type="number"
@@ -1280,8 +1521,9 @@ export default function TradingHubPage() {
                     />
                   </div>
                   <div>
-                    <label className="mb-1 block text-micro font-medium text-inkSoft">
-                      单笔流动性 ADV 上限（%，范围 0.1 ~ 20）
+                    <label className="mb-1 flex items-center gap-1 text-micro font-medium text-inkSoft">
+                      <span>单笔流动性 ADV 上限（%，0.1 ~ 20）</span>
+                      <InfoTip text="ADV 为近 20 日日均成交额。限制单笔委托不超过日均成交额的一定比例，防止在流动性不足的小盘股上产生巨大冲击成本。" />
                     </label>
                     <input
                       type="number"
@@ -1296,8 +1538,9 @@ export default function TradingHubPage() {
                     />
                   </div>
                   <div>
-                    <label className="mb-1 block text-micro font-medium text-inkSoft">
-                      待人工确认委托有效期 TTL（分钟，5 ~ 1440）
+                    <label className="mb-1 flex items-center gap-1 text-micro font-medium text-inkSoft">
+                      <span>待审委托有效期 TTL（分钟，5 ~ 1440）</span>
+                      <InfoTip text="半自动模式下进入待人工确认队列的委托，若超过此时长仍未处理将自动作废，避免以过时价格追单。" />
                     </label>
                     <input
                       type="number"
@@ -1341,8 +1584,13 @@ export default function TradingHubPage() {
                 </div>
 
                 <div className="flex justify-end">
-                  <Button type="submit" size="sm" variant="primary" loading={savingPolicy}>
-                    <Save className="h-3.5 w-3.5" aria-hidden />
+                  <Button
+                    type="submit"
+                    size="sm"
+                    variant="primary"
+                    loading={savingPolicy}
+                    icon={<Save className="h-3.5 w-3.5" aria-hidden />}
+                  >
                     保存硬风控配置
                   </Button>
                 </div>
@@ -1375,27 +1623,42 @@ export default function TradingHubPage() {
                     <Button
                       variant="secondary"
                       className="w-full"
-                      onClick={() => handleKillSwitch(false)}
+                      onClick={() => setConfirmState({ kind: "unlock_kill" })}
                       loading={togglingKill}
+                      icon={<Unlock className="h-4 w-4 text-positive" aria-hidden />}
                     >
-                      <Unlock className="h-4 w-4 text-positive" aria-hidden />
                       确认风险已排查 · 解除急停锁定
                     </Button>
+                  ) : killArmSeconds > 0 ? (
+                    <div className="flex items-center gap-2">
+                      <Button
+                        variant="danger"
+                        className="flex-1"
+                        onClick={() => executeKillSwitch(true)}
+                        loading={togglingKill}
+                        icon={<AlertOctagon className="h-4 w-4" aria-hidden />}
+                      >
+                        再次点击立即急停 ({killArmSeconds}s)
+                      </Button>
+                      <Button variant="secondary" onClick={() => setKillArmSeconds(0)}>
+                        取消
+                      </Button>
+                    </div>
                   ) : (
                     <Button
                       variant="danger"
                       className="w-full"
-                      onClick={() => handleKillSwitch(true)}
+                      onClick={() => setKillArmSeconds(5)}
                       loading={togglingKill}
+                      icon={<AlertOctagon className="h-4 w-4" aria-hidden />}
                     >
-                      <AlertOctagon className="h-4 w-4" aria-hidden />
-                      立即触发全局 Kill-Switch
+                      触发全局 Kill-Switch（需二次点击）
                     </Button>
                   )}
                 </div>
               </Card>
 
-              {/* Composable Trading Protections Status (Freqtrade-inspired) */}
+              {/* Composable Trading Protections Status */}
               <Card>
                 <CardHeader
                   title="可组合交易保护插件"
@@ -1443,7 +1706,6 @@ export default function TradingHubPage() {
                         <div className="flex flex-wrap items-center gap-1.5 font-semibold text-ink">
                           <ShieldCheck className="h-3.5 w-3.5 text-accent" aria-hidden />
                           <span>{rule.label}</span>
-                          <Badge tone="neutral">{rule.plugin}</Badge>
                         </div>
                         <p className="mt-1 text-nano text-inkSoft">{rule.description}</p>
                       </div>
@@ -1467,50 +1729,55 @@ export default function TradingHubPage() {
                 description="半自动模式下，以下委托已通过硬风控初审，点击「批准执行」后将二次复核风控并路由至目标账户。"
               />
               <div className="divide-y divide-line border-t border-line">
-                {pendingOrders.map((ord) => (
-                  <div
-                    key={ord.id}
-                    className="flex flex-wrap items-center justify-between gap-3 px-3 py-2.5"
-                  >
-                    <div className="min-w-0 space-y-0.5">
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        <Pill tone={ord.side === "BUY" ? "positive" : "negative"}>{ord.side}</Pill>
-                        <span className="num text-body font-semibold text-ink">{ord.symbol}</span>
-                        <Badge tone="neutral">
-                          {ord.broker.toUpperCase()} · {ord.environment}
-                        </Badge>
-                        <span className="num text-label text-inkSoft">
-                          数量 {ord.quantity} @ {fmtMoney(ord.limit_price || ord.reference_price, 2, ord.currency)}
-                        </span>
+                {pendingOrders.map((ord) => {
+                  const ccy = inferCurrencyFromSymbol(ord.symbol, ord.currency);
+                  return (
+                    <div
+                      key={ord.id}
+                      className="flex flex-wrap items-center justify-between gap-3 px-3 py-2.5"
+                    >
+                      <div className="min-w-0 space-y-0.5">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <Pill tone={ord.side === "BUY" ? "positive" : "negative"}>
+                            {labelOrderSide(ord.side)}
+                          </Pill>
+                          <span className="num text-body font-semibold text-ink">{ord.symbol}</span>
+                          <Badge tone={ord.environment === "LIVE" ? "negative" : "neutral"}>
+                            {ord.broker.toUpperCase()} · {ord.environment === "LIVE" ? "实盘 LIVE" : ord.environment}
+                          </Badge>
+                          <span className="num text-label text-inkSoft">
+                            数量 {ord.quantity} @ {fmtMoney(ord.limit_price || ord.reference_price, 2, ccy)}
+                          </span>
+                        </div>
+                        <div className="num text-nano text-muted">
+                          止损 {ord.stop_loss_price ? fmtMoney(ord.stop_loss_price, 2, ccy) : "—"} · 止盈{" "}
+                          {ord.take_profit_price ? fmtMoney(ord.take_profit_price, 2, ccy) : "—"} · 来源{" "}
+                          {ord.source} · {formatDateTime(ord.created_at)}
+                        </div>
                       </div>
-                      <div className="num text-nano text-muted">
-                        止损 {ord.stop_loss_price ? fmtMoney(ord.stop_loss_price, 2, ord.currency) : "—"} · 止盈{" "}
-                        {ord.take_profit_price ? fmtMoney(ord.take_profit_price, 2, ord.currency) : "—"} · 来源{" "}
-                        {ord.source} · {formatDateTime(ord.created_at)}
+                      <div className="flex items-center gap-1.5">
+                        <Button
+                          size="sm"
+                          variant="secondary"
+                          onClick={() => setConfirmState({ kind: "cancel_order", ord })}
+                          loading={busyOrderId === ord.id}
+                          icon={<XCircle className="h-3.5 w-3.5 text-negative" aria-hidden />}
+                        >
+                          驳回撤销
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant={ord.environment === "LIVE" ? "danger" : "primary"}
+                          onClick={() => setConfirmState({ kind: "approve_order", ord })}
+                          loading={busyOrderId === ord.id}
+                          icon={<CheckCircle2 className="h-3.5 w-3.5" aria-hidden />}
+                        >
+                          批准执行
+                        </Button>
                       </div>
                     </div>
-                    <div className="flex items-center gap-1.5">
-                      <Button
-                        size="sm"
-                        variant="secondary"
-                        onClick={() => handleCancelOrder(ord.id)}
-                        loading={busyOrderId === ord.id}
-                      >
-                        <XCircle className="h-3.5 w-3.5 text-negative" aria-hidden />
-                        驳回撤销
-                      </Button>
-                      <Button
-                        size="sm"
-                        variant="primary"
-                        onClick={() => handleConfirmOrder(ord.id)}
-                        loading={busyOrderId === ord.id}
-                      >
-                        <CheckCircle2 className="h-3.5 w-3.5" aria-hidden />
-                        批准执行
-                      </Button>
-                    </div>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             </Card>
           ) : null}
@@ -1519,9 +1786,9 @@ export default function TradingHubPage() {
           <Card>
             <CardHeader
               title="提交委托意图（全程经过硬风控闸门）"
-              description="可直接向本地模拟盘或测试网发起合规试单，实时检验单笔风险、仓位上限与止损规则拦截效果。"
+              description="支持一键「取现价」自动测算止损/止盈，并在提交前实时预估委托金额与止损风险占比。"
             />
-            <form onSubmit={handleSubmitOrderIntent} className="space-y-3 px-3 pb-3">
+            <form onSubmit={handleOrderFormSubmit} className="space-y-3 px-3 pb-3">
               <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
                 <div>
                   <label className="mb-1 block text-micro font-medium text-inkSoft">目标账户</label>
@@ -1531,19 +1798,35 @@ export default function TradingHubPage() {
                     className={INPUT}
                   >
                     {accounts.map((a) => (
-                      <option key={a.id} value={a.id}>
-                        {a.name} ({a.environment} · {a.access_mode === "READ_ONLY" ? "只读" : "可交易"})
+                      <option key={a.id} value={a.id} disabled={a.access_mode === "READ_ONLY"}>
+                        {a.name} ({a.environment === "LIVE" ? "实盘 LIVE" : a.environment} ·{" "}
+                        {a.access_mode === "READ_ONLY" ? "只读不可下单" : "可交易"})
                       </option>
                     ))}
                   </select>
+                  {selectedOrderAccount?.access_mode === "READ_ONLY" ? (
+                    <p className="mt-1 text-nano text-caution">当前账户为只读，请先切换为可交易账户。</p>
+                  ) : selectedOrderAccount?.environment === "LIVE" ? (
+                    <p className="mt-1 text-nano font-medium text-negative">实盘账户：提交前将弹窗二次确认。</p>
+                  ) : null}
                 </div>
                 <div>
-                  <label className="mb-1 block text-micro font-medium text-inkSoft">标的代码</label>
+                  <div className="mb-1 flex items-center justify-between">
+                    <label className="text-micro font-medium text-inkSoft">标的代码</label>
+                    <button
+                      type="button"
+                      onClick={handleAutoQuoteOrder}
+                      disabled={fetchingOrderQuote}
+                      className="pressable text-nano font-medium text-accent hover:underline disabled:opacity-50"
+                    >
+                      {fetchingOrderQuote ? "拉取中…" : "取现价"}
+                    </button>
+                  </div>
                   <input
                     value={orderForm.symbol}
                     onChange={(e) => setOrderForm((f) => ({ ...f, symbol: e.target.value }))}
-                    placeholder="BTC-USDT / NVDA / 0700.HK"
-                    className={clsx(INPUT, "uppercase")}
+                    placeholder="BTC-USDT / NVDA / 腾讯"
+                    className={INPUT}
                     required
                   />
                 </div>
@@ -1557,8 +1840,8 @@ export default function TradingHubPage() {
                       }
                       className={INPUT}
                     >
-                      <option value="BUY">BUY 买入</option>
-                      <option value="SELL">SELL 卖出</option>
+                      <option value="BUY">买入</option>
+                      <option value="SELL">卖出</option>
                     </select>
                     <select
                       value={orderForm.order_type}
@@ -1587,19 +1870,37 @@ export default function TradingHubPage() {
                     required
                   />
                 </div>
+                {orderForm.order_type === "LIMIT" ? (
+                  <div>
+                    <label className="mb-1 block text-micro font-medium text-inkSoft">限价委托价</label>
+                    <input
+                      type="number"
+                      step="any"
+                      value={orderForm.limit_price}
+                      onChange={(e) => setOrderForm((f) => ({ ...f, limit_price: e.target.value }))}
+                      placeholder="留空自动拉取最新价"
+                      className={clsx(INPUT, "num")}
+                    />
+                  </div>
+                ) : (
+                  <div>
+                    <label className="mb-1 block text-micro font-medium text-inkSoft">
+                      市价参考价（用于风控测算）
+                    </label>
+                    <input
+                      type="number"
+                      step="any"
+                      value={orderForm.limit_price}
+                      onChange={(e) => setOrderForm((f) => ({ ...f, limit_price: e.target.value }))}
+                      placeholder="留空自动拉取现价"
+                      className={clsx(INPUT, "num bg-panelAlt/50")}
+                    />
+                  </div>
+                )}
                 <div>
-                  <label className="mb-1 block text-micro font-medium text-inkSoft">限价 / 参考价</label>
-                  <input
-                    type="number"
-                    step="any"
-                    value={orderForm.limit_price}
-                    onChange={(e) => setOrderForm((f) => ({ ...f, limit_price: e.target.value }))}
-                    placeholder="留空自动拉取最新价"
-                    className={clsx(INPUT, "num")}
-                  />
-                </div>
-                <div>
-                  <label className="mb-1 block text-micro font-medium text-inkSoft">止损防守价（强制）</label>
+                  <label className="mb-1 block text-micro font-medium text-inkSoft">
+                    止损防守价{policy?.require_stop_loss ? "（必填）" : "（可选）"}
+                  </label>
                   <input
                     type="number"
                     step="any"
@@ -1626,55 +1927,99 @@ export default function TradingHubPage() {
                   <Button
                     type="submit"
                     size="md"
-                    variant="primary"
+                    variant={selectedOrderAccount?.environment === "LIVE" ? "danger" : "primary"}
                     className="w-full"
                     loading={submittingOrder}
+                    disabled={selectedOrderAccount?.access_mode === "READ_ONLY"}
+                    icon={<Send className="h-3.5 w-3.5" aria-hidden />}
                   >
-                    <Send className="h-3.5 w-3.5" aria-hidden />
                     提交并执行风控校验
                   </Button>
                 </div>
               </div>
 
-              {orderErr ? <Notice tone="danger">{orderErr}</Notice> : null}
-
-              {lastOrderEval ? (
-                <div className="rounded-control border border-lineStrong bg-panelAlt p-2.5">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div className="flex items-center gap-2">
-                      <Pill tone={orderStatusMeta(lastOrderEval.order.status).tone}>
-                        {orderStatusMeta(lastOrderEval.order.status).label}
-                      </Pill>
-                      <span className="text-label font-medium text-ink">
-                        {lastOrderEval.risk?.summary || lastOrderEval.order.reject_reason || "已处理"}
-                      </span>
-                    </div>
-                    <span className="num text-nano text-muted">
-                      clientOrderId: {lastOrderEval.order.client_order_id}
-                    </span>
-                  </div>
-                  {lastOrderEval.risk?.checks ? (
-                    <div className="mt-2 grid gap-1.5 sm:grid-cols-2 lg:grid-cols-3">
-                      {lastOrderEval.risk.checks.map((ck) => (
-                        <div
-                          key={ck.rule}
+              {/* Live Notional & Stop-Loss Risk Preview Strip */}
+              {orderPreview.notional !== null ? (
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-control border border-line bg-panelAlt/70 px-3 py-1.5 text-micro text-inkSoft">
+                  <span className="num">
+                    预计委托金额：
+                    <strong className="text-ink">
+                      {fmtMoney(orderPreview.notional, 2, orderPreview.ccy)}
+                    </strong>
+                    {orderForm.order_type === "MARKET" ? "（按参考价估算市价单）" : ""}
+                  </span>
+                  {orderPreview.stopLossAmt !== null ? (
+                    <span className="num">
+                      触发止损预计亏损：
+                      <strong className="text-negative">
+                        -{fmtMoney(orderPreview.stopLossAmt, 2, orderPreview.ccy)}
+                      </strong>
+                      {orderPreview.riskPct !== null ? (
+                        <span
                           className={clsx(
-                            "rounded border px-2 py-1 text-nano",
-                            ck.passed
-                              ? "border-positive/25 bg-white text-inkSoft"
-                              : "border-negative/35 bg-negativeSoft text-negative",
+                            "ml-1 font-medium",
+                            policy && orderPreview.riskPct > policy.max_risk_per_trade_pct
+                              ? "text-negative"
+                              : "text-muted",
                           )}
                         >
-                          <div className="font-medium">
-                            {ck.passed ? "✓" : "✕"} {ck.label}
-                          </div>
-                          <div className="mt-0.5 opacity-90">{ck.detail}</div>
-                        </div>
-                      ))}
-                    </div>
+                          （占该账户净值 {orderPreview.riskPct.toFixed(2)}%
+                          {policy && orderPreview.riskPct > policy.max_risk_per_trade_pct
+                            ? `，已超单笔上限 ${policy.max_risk_per_trade_pct}%`
+                            : ""}
+                          ）
+                        </span>
+                      ) : null}
+                    </span>
                   ) : null}
                 </div>
               ) : null}
+
+              {orderErr ? (
+                <Notice tone="danger" shake>
+                  {orderErr}
+                </Notice>
+              ) : null}
+
+              <Collapsible open={Boolean(lastOrderEval)}>
+                {lastOrderEval ? (
+                  <div className="rounded-control border border-lineStrong bg-panelAlt p-2.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-2">
+                        <Pill tone={orderStatusMeta(lastOrderEval.order.status).tone}>
+                          {orderStatusMeta(lastOrderEval.order.status).label}
+                        </Pill>
+                        <span className="text-label font-medium text-ink">
+                          {lastOrderEval.risk?.summary || lastOrderEval.order.reject_reason || "已处理"}
+                        </span>
+                      </div>
+                      <span className="num text-nano text-muted">
+                        委托号：{lastOrderEval.order.client_order_id}
+                      </span>
+                    </div>
+                    {lastOrderEval.risk?.checks ? (
+                      <div className="mt-2 grid gap-1.5 sm:grid-cols-2 lg:grid-cols-3">
+                        {lastOrderEval.risk.checks.map((ck) => (
+                          <div
+                            key={ck.rule}
+                            className={clsx(
+                              "rounded border px-2 py-1 text-nano",
+                              ck.passed
+                                ? "border-positive/25 bg-white text-inkSoft"
+                                : "border-negative/35 bg-negativeSoft text-negative",
+                            )}
+                          >
+                            <div className="font-medium">
+                              {ck.passed ? "✓" : "✕"} {ck.label}
+                            </div>
+                            <div className="mt-0.5 opacity-90">{ck.detail}</div>
+                          </div>
+                        ))}
+                      </div>
+                    ) : null}
+                  </div>
+                ) : null}
+              </Collapsible>
             </form>
           </Card>
 
@@ -1682,28 +2027,23 @@ export default function TradingHubPage() {
           <Card>
             <CardHeader
               title={`全渠道委托与风控审计记录（${orders.length}）`}
-              description="记录每一笔触发、拦截、待审与成交单的完整硬风控校验链，点击任意行可展开逐条风控明细。"
+              description="记录每一笔触发、拦截、待审与成交单的完整风控校验链，点击任意行可展开审计明细。"
               aside={
                 <Button
                   size="sm"
                   variant="secondary"
                   onClick={handleReconcileOrders}
                   loading={reconciling}
+                  icon={<RefreshCw className="h-3.5 w-3.5 text-accent" aria-hidden />}
                 >
-                  <RefreshCw className="h-3.5 w-3.5 text-accent" aria-hidden />
                   对账与清理过期委托
                 </Button>
               }
             />
-            {reconcileMsg ? (
-              <div className="px-3 pb-2">
-                <Notice tone={reconcileMsg.tone}>{reconcileMsg.text}</Notice>
-              </div>
-            ) : null}
             {orders.length === 0 ? (
               <EmptyBlock
                 title="暂无委托审计记录"
-                description="可通过上方试单面板或在 /trend 缠论趋势工作台点击「送入风控交易队列」发起首笔模拟委托。"
+                description="可通过上方试单面板或在 K 线趋势页点击「一键送入风控交易队列」发起首笔模拟委托。"
               />
             ) : (
               <TableWrap>
@@ -1722,14 +2062,18 @@ export default function TradingHubPage() {
                   {orders.map((ord) => {
                     const sm = orderStatusMeta(ord.status);
                     const expanded = expandedOrderId === ord.id;
+                    const ccy = inferCurrencyFromSymbol(ord.symbol, ord.currency);
                     return (
                       <Fragment key={ord.id}>
-                        <tr className="hover:bg-panelAlt">
+                        <tr
+                          onClick={() => setExpandedOrderId(expanded ? null : ord.id)}
+                          className="cursor-pointer transition-colors duration-fast hover:bg-panelAlt"
+                        >
                           <Td className="num text-nano">{formatDateTime(ord.created_at)}</Td>
                           <Td>
                             <div className="flex items-center gap-1.5">
                               <Pill tone={ord.side === "BUY" ? "positive" : "negative"}>
-                                {ord.side}
+                                {labelOrderSide(ord.side)}
                               </Pill>
                               <span className="num font-semibold text-ink">{ord.symbol}</span>
                               <span className="text-nano text-muted">{ord.source}</span>
@@ -1738,21 +2082,21 @@ export default function TradingHubPage() {
                           <Td>
                             <span className="text-micro">{ord.broker.toUpperCase()}</span>
                             <Pill tone={envTone(ord.environment)} className="ml-1">
-                              {ord.environment}
+                              {ord.environment === "LIVE" ? "实盘 LIVE" : ord.environment}
                             </Pill>
                           </Td>
                           <Td align="right" className="num">
                             <div>{ord.quantity}</div>
                             <div className="text-nano text-muted">
-                              {fmtMoney(ord.filled_avg_price || ord.limit_price || ord.reference_price, 2, ord.currency)}
+                              {fmtMoney(ord.filled_avg_price || ord.limit_price || ord.reference_price, 2, ccy)}
                             </div>
                           </Td>
                           <Td align="right" className="num text-nano">
                             <div className="text-negative">
-                              SL {ord.stop_loss_price ? fmtMoney(ord.stop_loss_price, 2, ord.currency) : "—"}
+                              SL {ord.stop_loss_price ? fmtMoney(ord.stop_loss_price, 2, ccy) : "—"}
                             </div>
                             <div className="text-positive">
-                              TP {ord.take_profit_price ? fmtMoney(ord.take_profit_price, 2, ord.currency) : "—"}
+                              TP {ord.take_profit_price ? fmtMoney(ord.take_profit_price, 2, ccy) : "—"}
                             </div>
                           </Td>
                           <Td>
@@ -1766,42 +2110,57 @@ export default function TradingHubPage() {
                           <Td align="right">
                             <button
                               type="button"
-                              onClick={() => setExpandedOrderId(expanded ? null : ord.id)}
+                              aria-expanded={expanded}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setExpandedOrderId(expanded ? null : ord.id);
+                              }}
                               className="inline-flex items-center gap-0.5 text-micro font-medium text-accent hover:underline"
                             >
                               明细
-                              {expanded ? (
-                                <ChevronUp className="h-3.5 w-3.5" aria-hidden />
-                              ) : (
-                                <ChevronDown className="h-3.5 w-3.5" aria-hidden />
-                              )}
+                              <ChevronToggle open={expanded} />
                             </button>
                           </Td>
                         </tr>
-                        {expanded && ord.risk_check ? (
+                        {expanded ? (
                           <tr>
                             <td colSpan={7} className="border-b border-line bg-panelAlt px-3 py-2.5">
-                              <div className="text-micro font-medium text-ink">
-                                硬风控逐项审计（{ord.client_order_id}）
+                              <div className="flex flex-wrap items-center justify-between gap-2 text-micro font-medium text-ink">
+                                <span>硬风控与委托审计（委托号 {ord.client_order_id}）</span>
+                                {ord.broker_order_id ? (
+                                  <span className="num text-nano font-normal text-muted">
+                                    外部单号：{ord.broker_order_id}
+                                  </span>
+                                ) : null}
                               </div>
-                              <div className="mt-1.5 grid gap-1.5 sm:grid-cols-2 lg:grid-cols-3">
-                                {ord.risk_check.checks.map((ck) => (
-                                  <div
-                                    key={ck.rule}
-                                    className={clsx(
-                                      "rounded border px-2 py-1 text-nano",
-                                      ck.passed
-                                        ? "border-positive/25 bg-white text-inkSoft"
-                                        : "border-negative/35 bg-negativeSoft text-negative",
-                                    )}
-                                  >
-                                    <span className="font-semibold">
-                                      {ck.passed ? "✓" : "✕"} {ck.label}：
-                                    </span>
-                                    {ck.detail}
-                                  </div>
-                                ))}
-                              </div>
+                              {ord.risk_check && ord.risk_check.checks.length > 0 ? (
+                                <div className="mt-1.5 grid gap-1.5 sm:grid-cols-2 lg:grid-cols-3">
+                                  {ord.risk_check.checks.map((ck) => (
+                                    <div
+                                      key={ck.rule}
+                                      className={clsx(
+                                        "rounded border px-2 py-1 text-nano",
+                                        ck.passed
+                                          ? "border-positive/25 bg-white text-inkSoft"
+                                          : "border-negative/35 bg-negativeSoft text-negative",
+                                      )}
+                                    >
+                                      <span className="font-semibold">
+                                        {ck.passed ? "✓" : "✕"} {ck.label}：
+                                      </span>
+                                      {ck.detail}
+                                    </div>
+                                  ))}
+                                </div>
+                              ) : (
+                                <div className="mt-1.5 rounded border border-line bg-white px-2.5 py-1.5 text-nano text-inkSoft">
+                                  {ord.reject_reason
+                                    ? `说明：${ord.reject_reason}`
+                                    : ord.note
+                                      ? `备注：${ord.note}`
+                                      : `当前状态：${sm.label}（该记录未附带逐项规则明细）。`}
+                                </div>
+                              )}
                             </td>
                           </tr>
                         ) : null}
@@ -1816,15 +2175,152 @@ export default function TradingHubPage() {
       ) : null}
 
       {/* ================================================= TAB 4: SHADOW TRADING & MORTALITY */}
-      {tab === "shadow" ? <ShadowTradingPanel /> : null}
+      {tab === "shadow" ? (
+        <ShadowTradingPanel
+          refreshSignal={refreshSignal}
+          onPromoteToBot={handlePromoteShadowToBot}
+        />
+      ) : null}
 
       {/* ================================================= TAB 5: AUTONOMOUS BOTS & AI VETO */}
       {tab === "bots" ? (
-        <TradingBotsPanel accounts={accounts} onOrdersChanged={() => loadAll(true)} />
+        <TradingBotsPanel
+          accounts={accounts}
+          onOrdersChanged={() => loadAll(true)}
+          refreshSignal={refreshSignal}
+          prefillBot={botPrefill}
+          onPrefillConsumed={() => setBotPrefill(null)}
+        />
       ) : null}
 
       {/* ================================================= TAB 6: TRADE JOURNAL & REVIEW */}
-      {tab === "journal" ? <TradeJournalPanel accounts={accounts} /> : null}
+      {tab === "journal" ? (
+        <TradeJournalPanel accounts={accounts} refreshSignal={refreshSignal} />
+      ) : null}
+
+      </MotionPanel>
+
+      {/* Unified Anti-Misclick ConfirmDialog for All Destructive & LIVE Operations */}
+      <ConfirmDialog
+        open={confirmState !== null}
+        tone={
+          confirmState?.kind === "delete_account" ||
+          confirmState?.kind === "enable_live_account" ||
+          confirmState?.kind === "switch_live_auto" ||
+          confirmState?.kind === "submit_live_order" ||
+          (confirmState?.kind === "approve_order" && confirmState.ord.environment === "LIVE")
+            ? "danger"
+            : confirmState?.kind === "unlock_kill" || confirmState?.kind === "cancel_order"
+              ? "warn"
+              : "primary"
+        }
+        title={
+          confirmState?.kind === "delete_account"
+            ? `确认移除账户「${confirmState.acct.name}」？`
+            : confirmState?.kind === "enable_live_account"
+              ? `确认为实盘账户「${confirmState.acct.name}」开启交易权限？`
+              : confirmState?.kind === "unlock_kill"
+                ? "确认解除全局 Kill-Switch 急停锁定？"
+                : confirmState?.kind === "switch_live_auto"
+                  ? "确认切回「受控全自动实盘（LIVE_AUTO）」？"
+                  : confirmState?.kind === "approve_order"
+                    ? `确认批准执行 ${labelOrderSide(confirmState.ord.side)} ${confirmState.ord.symbol}？`
+                    : confirmState?.kind === "cancel_order"
+                      ? `确认驳回撤销 ${confirmState.ord.symbol} 待审委托？`
+                      : "确认向实盘账户（LIVE）提交委托？"
+        }
+        description={
+          confirmState?.kind === "delete_account" ? (
+            `移除后该账户的加密 API 凭证将被永久清除，历史委托记录仍会保留用于审计。`
+          ) : confirmState?.kind === "enable_live_account" ? (
+            `开启后该实盘账户（${confirmState.acct.broker.toUpperCase()} · LIVE）将允许接收来自本终端的委托路由；下单仍受全局三档安全模式与硬风控闸门约束。`
+          ) : confirmState?.kind === "unlock_kill" ? (
+            <div className="space-y-1">
+              <p>
+                解除后系统将立即恢复运行模式：<strong>{modeInfo.label}</strong>。
+              </p>
+              <p className="text-micro text-muted">
+                请确认引发急停的市场风险或策略异常已排查完毕；已暂停的机器人需手动重新启动。
+              </p>
+            </div>
+          ) : confirmState?.kind === "switch_live_auto" ? (
+            "切入「受控全自动实盘」后，通过硬风控与 AI Veto 的委托将自动发往实盘券商/交易所，不再经过人工确认队列。"
+          ) : confirmState?.kind === "approve_order" ? (
+            <div className="space-y-1">
+              <p>
+                目标账户：<strong>{confirmState.ord.broker.toUpperCase()} · {confirmState.ord.environment === "LIVE" ? "实盘 LIVE" : confirmState.ord.environment}</strong>
+              </p>
+              <p className="num">
+                {labelOrderSide(confirmState.ord.side)} {confirmState.ord.symbol} · 数量 {confirmState.ord.quantity} @{" "}
+                {fmtMoney(
+                  confirmState.ord.limit_price || confirmState.ord.reference_price,
+                  2,
+                  inferCurrencyFromSymbol(confirmState.ord.symbol, confirmState.ord.currency),
+                )}
+                {confirmState.ord.stop_loss_price
+                  ? ` · 止损 ${fmtMoney(confirmState.ord.stop_loss_price, 2, inferCurrencyFromSymbol(confirmState.ord.symbol, confirmState.ord.currency))}`
+                  : ""}
+              </p>
+            </div>
+          ) : confirmState?.kind === "cancel_order" ? (
+            `撤销后该笔待确认委托将标记为已撤销，不会路由至券商或交易所。`
+          ) : (
+            <div className="space-y-1">
+              <p>
+                目标账户：<strong>{selectedOrderAccount?.name}</strong>（实盘 LIVE）。
+              </p>
+              <p className="num">
+                {labelOrderSide(orderForm.side)} {normalizeSymbolInput(orderForm.symbol)} · 数量 {orderForm.quantity}
+                {orderPreview.notional !== null
+                  ? ` · 预计 ${fmtMoney(orderPreview.notional, 2, orderPreview.ccy)}`
+                  : ""}
+              </p>
+            </div>
+          )
+        }
+        confirmLabel={
+          confirmState?.kind === "delete_account"
+            ? "确认移除账户"
+            : confirmState?.kind === "enable_live_account"
+              ? "确认开启实盘交易权限"
+              : confirmState?.kind === "unlock_kill"
+                ? "确认解除急停"
+                : confirmState?.kind === "switch_live_auto"
+                  ? "确认切入全自动实盘"
+                  : confirmState?.kind === "approve_order"
+                    ? "确认批准执行"
+                    : confirmState?.kind === "cancel_order"
+                      ? "确认驳回撤销"
+                      : "确认提交实盘校验"
+        }
+        cancelLabel="取消"
+        loading={
+          busyAcctId !== null ||
+          togglingKill ||
+          savingPolicy ||
+          busyOrderId !== null ||
+          submittingOrder
+        }
+        onConfirm={() => {
+          if (!confirmState) return;
+          if (confirmState.kind === "delete_account") executeDeleteAccount(confirmState.acct);
+          else if (confirmState.kind === "enable_live_account") executeToggleAccountAccess(confirmState.acct);
+          else if (confirmState.kind === "unlock_kill") executeKillSwitch(false);
+          else if (confirmState.kind === "switch_live_auto") executeModeSwitch("LIVE_AUTO");
+          else if (confirmState.kind === "approve_order") executeConfirmOrder(confirmState.ord);
+          else if (confirmState.kind === "cancel_order") executeCancelOrder(confirmState.ord);
+          else if (confirmState.kind === "submit_live_order") executeSubmitOrderIntent();
+        }}
+        onCancel={() => setConfirmState(null)}
+      />
     </div>
+  );
+}
+
+export default function TradingHubPage() {
+  return (
+    <Suspense fallback={<LoadingBlock label="正在初始化自动交易工作台…" rows={6} />}>
+      <TradingHubInner />
+    </Suspense>
   );
 }

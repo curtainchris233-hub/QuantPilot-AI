@@ -88,6 +88,10 @@ export function ChanlunChart({
   const mainContainerRef = useRef<HTMLDivElement | null>(null);
   const overlayCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const macdContainerRef = useRef<HTMLDivElement | null>(null);
+  const mainChartRef = useRef<IChartApi | null>(null);
+  const macdChartRef = useRef<IChartApi | null>(null);
+  const savedRangeRef = useRef<{ from: number; to: number } | null>(null);
+  const prevBarsSigRef = useRef<string>("");
 
   const [hover, setHover] = useState<HoverBarInfo | null>(null);
 
@@ -432,13 +436,25 @@ export function ChanlunChart({
     });
     deaSeries.setData(bars.map((b) => ({ time: toChartTime(b.time), value: b.dea })));
 
-    mainChart.timeScale().fitContent();
-    macdChart.timeScale().fitContent();
+    mainChartRef.current = mainChart;
+    macdChartRef.current = macdChart;
+
+    const barsSig = `${bars.length}:${bars[0]?.time ?? ""}:${bars[bars.length - 1]?.time ?? ""}:${ghostFutureBars?.length ?? 0}`;
+    if (barsSig === prevBarsSigRef.current && savedRangeRef.current) {
+      mainChart.timeScale().setVisibleLogicalRange(savedRangeRef.current);
+      macdChart.timeScale().setVisibleLogicalRange(savedRangeRef.current);
+    } else {
+      prevBarsSigRef.current = barsSig;
+      savedRangeRef.current = null;
+      mainChart.timeScale().fitContent();
+      macdChart.timeScale().fitContent();
+    }
 
     // Bidirectional Logical Range Lock between Main K-Line & MACD Sub-Chart
     let syncing = false;
     mainChart.timeScale().subscribeVisibleLogicalRangeChange((range) => {
       if (syncing || !range) return;
+      savedRangeRef.current = { from: range.from, to: range.to };
       syncing = true;
       macdChart.timeScale().setVisibleLogicalRange(range);
       syncing = false;
@@ -446,6 +462,7 @@ export function ChanlunChart({
     });
     macdChart.timeScale().subscribeVisibleLogicalRangeChange((range) => {
       if (syncing || !range) return;
+      savedRangeRef.current = { from: range.from, to: range.to };
       syncing = true;
       mainChart.timeScale().setVisibleLogicalRange(range);
       syncing = false;
@@ -632,21 +649,25 @@ export function ChanlunChart({
       });
     });
 
+    let resizeRaf = 0;
     const ro = new ResizeObserver((entries) => {
-      for (const entry of entries) {
-        const nextW = Math.floor(entry.contentRect.width);
-        if (nextW > 0) {
-          mainChart.applyOptions({ width: nextW });
-          macdChart.applyOptions({ width: nextW });
-          drawCanvasOverlay();
-        }
-      }
+      const nextW = Math.floor(entries[0]?.contentRect?.width || 0);
+      if (nextW <= 0) return;
+      if (resizeRaf) window.cancelAnimationFrame(resizeRaf);
+      resizeRaf = window.requestAnimationFrame(() => {
+        mainChart.applyOptions({ width: nextW });
+        macdChart.applyOptions({ width: nextW });
+        drawCanvasOverlay();
+      });
     });
     ro.observe(wrapEl);
 
     return () => {
       window.cancelAnimationFrame(raf);
+      if (resizeRaf) window.cancelAnimationFrame(resizeRaf);
       ro.disconnect();
+      mainChartRef.current = null;
+      macdChartRef.current = null;
       mainChart.remove();
       macdChart.remove();
     };
@@ -676,7 +697,7 @@ export function ChanlunChart({
   const active = hover || latestReadout;
 
   return (
-    <div ref={mainWrapRef} className="w-full select-none">
+    <div ref={mainWrapRef} className="w-full min-w-0 select-none">
       {/* Live OHLC + MACD Readout Bar */}
       {active ? (
         <div className="mb-2 flex flex-wrap items-center justify-between gap-2 border-b border-line/70 pb-1.5 text-micro">
@@ -705,7 +726,7 @@ export function ChanlunChart({
               </span>
             ) : null}
           </div>
-          <div className="flex items-center gap-2.5 text-nano">
+          <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-nano">
             <span className="text-accentStrong">
               DIF <strong className="num">{fmtNumber(active.dif, 3)}</strong>
             </span>
@@ -715,6 +736,18 @@ export function ChanlunChart({
             <span className={active.macd_hist >= 0 ? "text-positive" : "text-negative"}>
               MACD <strong className="num">{fmtNumber(active.macd_hist, 3)}</strong>
             </span>
+            <button
+              type="button"
+              onClick={() => {
+                savedRangeRef.current = null;
+                mainChartRef.current?.timeScale().fitContent();
+                macdChartRef.current?.timeScale().fitContent();
+              }}
+              className="pressable rounded-pill border border-line bg-white/85 px-2 py-0.5 text-nano font-medium text-inkSoft hover:border-accent/40 hover:text-accentStrong"
+              title="重置双图缩放视野"
+            >
+              重置视野
+            </button>
           </div>
         </div>
       ) : null}
@@ -731,7 +764,7 @@ export function ChanlunChart({
 
       {/* Synced MACD (12, 26, 9) Sub-Chart for Divergence Inspection */}
       <div className="w-full overflow-hidden rounded-b-control border-x border-b border-line bg-panelAlt">
-        <div className="flex items-center justify-between border-b border-line/60 px-2.5 py-0.5 text-nano text-muted">
+        <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5 border-b border-line/60 px-2.5 py-1 text-nano text-muted">
           <span>MACD (12, 26, 9) · 面积背驰辅助研判</span>
           <span>
             实线青=已确认笔 · 虚线橙=当下生长笔 · 深蓝粗线=线段 · 矩形框=笔中枢 [ZD, ZG]

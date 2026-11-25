@@ -1,26 +1,49 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
-import { useParams } from "next/navigation";
-import Link from "next/link";
-import { ArrowLeft, BookOpenText, ClipboardCheck, RefreshCw, TrendingUp } from "lucide-react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { useParams, useRouter } from "next/navigation";
+import clsx from "clsx";
+import {
+  ArrowLeft,
+  BookOpenText,
+  ClipboardCheck,
+  RefreshCw,
+  Star,
+  TrendingUp,
+} from "lucide-react";
 import {
   ApiError,
+  addWatchlistItem,
   fetchBars,
   fetchQuote,
   fetchScore,
+  fetchWatchlist,
   generateTradePlan,
+  removeWatchlistItem,
   type Bar,
   type Quote,
   type ScoreProvenance,
   type ScoreResult,
   type TradePlan,
 } from "@/lib/api";
+import {
+  fmtRiskReward,
+  inferCurrencyFromSymbol,
+  inferMarketLabel,
+  labelMetricKey,
+} from "@/lib/format";
 import { rememberSymbol } from "@/components/Navbar";
 import TradePlanModal from "@/components/TradePlanModal";
 import { CandlestickChart } from "@/components/CandlestickChart";
 import { ScoreBreakdownChart } from "@/components/ScoreBreakdownChart";
 import { NewsFeedPanel } from "@/components/NewsFeedPanel";
+import {
+  AnimatedNumber,
+  IconSwap,
+  InfoTip,
+  MotionPanel,
+  useToast,
+} from "@/components/motion";
 import {
   Button,
   Card,
@@ -28,11 +51,13 @@ import {
   DeltaText,
   EmptyBlock,
   ErrorBlock,
+  InlineSkeleton,
   LoadingBlock,
   Notice,
   PageHead,
   Pill,
   QualityBadge,
+  SegmentedTabs,
   fmtCompact,
   fmtMoney,
   fmtNumber,
@@ -47,17 +72,17 @@ type LoadState<T> =
 const CARD_HEAD = "!px-3 !pb-2 !pt-2.5";
 
 const PERIODS = [
-  { value: "1mo", label: "1 月" },
-  { value: "3mo", label: "3 月" },
-  { value: "6mo", label: "6 月" },
-  { value: "1y", label: "1 年" },
-  { value: "2y", label: "2 年" },
+  { id: "1mo", label: "1 月" },
+  { id: "3mo", label: "3 月" },
+  { id: "6mo", label: "6 月" },
+  { id: "1y", label: "1 年" },
+  { id: "2y", label: "2 年" },
 ];
 
 const INTERVALS = [
-  { value: "1d", label: "日线" },
-  { value: "1wk", label: "周线" },
-  { value: "1mo", label: "月线" },
+  { id: "1d", label: "日线" },
+  { id: "1wk", label: "周线" },
+  { id: "1mo", label: "月线" },
 ];
 
 const TABS = [
@@ -74,12 +99,19 @@ const PLAN_STATUS_LABEL: Record<string, string> = {
 };
 
 export default function StockPage() {
+  const router = useRouter();
+  const { toast } = useToast();
   const params = useParams<{ symbol: string }>();
   const symbol = decodeURIComponent(params?.symbol || "").toUpperCase();
 
   const [quote, setQuote] = useState<LoadState<Quote>>({ state: "loading" });
   const [score, setScore] = useState<LoadState<ScoreResult>>({ state: "loading" });
   const [bars, setBars] = useState<LoadState<Bar[]>>({ state: "loading" });
+  const [refreshing, setRefreshing] = useState(false);
+  const [barsRefreshing, setBarsRefreshing] = useState(false);
+  const [inWatchlist, setInWatchlist] = useState(false);
+  const [watchPending, setWatchPending] = useState(false);
+
   const [period, setPeriod] = useState("6mo");
   const [interval, setInterval] = useState("1d");
   const [tab, setTab] = useState<(typeof TABS)[number]["id"]>("evidence");
@@ -92,50 +124,147 @@ export default function StockPage() {
     if (symbol) rememberSymbol(symbol);
   }, [symbol]);
 
-  const loadQuote = useCallback(async () => {
+  useEffect(() => {
     if (!symbol) return;
-    setQuote({ state: "loading" });
-    try {
-      setQuote({ state: "ready", data: await fetchQuote(symbol) });
-    } catch (e) {
-      const err = e as ApiError;
-      setQuote({ state: "error", error: err.message, code: err.code });
-    }
+    let alive = true;
+    fetchWatchlist()
+      .then((res) => {
+        if (!alive) return;
+        const found = (res.items || []).some(
+          (w) => w.canonical_symbol.toUpperCase() === symbol || w.symbol.toUpperCase() === symbol,
+        );
+        setInWatchlist(found);
+      })
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
   }, [symbol]);
 
-  const loadScore = useCallback(async () => {
-    if (!symbol) return;
-    setScore({ state: "loading" });
-    try {
-      setScore({ state: "ready", data: await fetchScore(symbol) });
-    } catch (e) {
-      const err = e as ApiError;
-      setScore({ state: "error", error: err.message, code: err.code });
-    }
-  }, [symbol]);
-
-  const loadBars = useCallback(
-    async (p: string, iv: string) => {
+  const loadQuote = useCallback(
+    async (silent = false) => {
       if (!symbol) return;
-      setBars({ state: "loading" });
+      if (!silent) setQuote({ state: "loading" });
       try {
-        setBars({ state: "ready", data: await fetchBars(symbol, p, iv) });
+        setQuote({ state: "ready", data: await fetchQuote(symbol) });
       } catch (e) {
         const err = e as ApiError;
+        setQuote({ state: "error", error: err.message, code: err.code });
+      }
+    },
+    [symbol],
+  );
+
+  const loadScore = useCallback(
+    async (silent = false) => {
+      if (!symbol) return;
+      if (!silent) setScore({ state: "loading" });
+      try {
+        setScore({ state: "ready", data: await fetchScore(symbol) });
+      } catch (e) {
+        const err = e as ApiError;
+        setScore({ state: "error", error: err.message, code: err.code });
+      }
+    },
+    [symbol],
+  );
+
+  const barsReqSeqRef = useRef(0);
+
+  const loadBars = useCallback(
+    async (p: string, iv: string, silent = false) => {
+      if (!symbol) return;
+      const reqId = ++barsReqSeqRef.current;
+      if (silent) setBarsRefreshing(true);
+      else setBars((prev) => (prev.state === "ready" ? prev : { state: "loading" }));
+      if (!silent) setBarsRefreshing(true);
+      try {
+        const data = await fetchBars(symbol, p, iv);
+        if (reqId !== barsReqSeqRef.current) return;
+        setBars({ state: "ready", data });
+      } catch (e) {
+        if (reqId !== barsReqSeqRef.current) return;
+        const err = e as ApiError;
         setBars({ state: "error", error: err.message, code: err.code });
+      } finally {
+        if (reqId === barsReqSeqRef.current) {
+          setBarsRefreshing(false);
+        }
       }
     },
     [symbol],
   );
 
   useEffect(() => {
-    loadQuote();
-    loadScore();
+    loadQuote(false);
+    loadScore(false);
   }, [loadQuote, loadScore]);
 
   useEffect(() => {
-    loadBars(period, interval);
+    loadBars(period, interval, false);
   }, [loadBars, period, interval]);
+
+  const handleRefreshAll = async () => {
+    setRefreshing(true);
+    try {
+      await Promise.all([
+        loadQuote(true),
+        loadScore(true),
+        loadBars(period, interval, true),
+      ]);
+      toast({ tone: "success", title: `${symbol} 行情与评分已刷新` });
+    } finally {
+      setRefreshing(false);
+    }
+  };
+
+  const toggleWatchlist = async () => {
+    if (!symbol || watchPending) return;
+    setWatchPending(true);
+    const prev = inWatchlist;
+    setInWatchlist(!prev);
+    try {
+      if (prev) {
+        await removeWatchlistItem(symbol);
+        toast({
+          tone: "info",
+          title: `已将 ${symbol} 移出自选`,
+          action: {
+            label: "撤销",
+            onClick: async () => {
+              try {
+                await addWatchlistItem({ symbol });
+                setInWatchlist(true);
+                toast({ tone: "success", title: `已恢复 ${symbol} 至自选` });
+              } catch {
+                /* ignore */
+              }
+            },
+          },
+        });
+      } else {
+        await addWatchlistItem({ symbol });
+        toast({ tone: "success", title: `已将 ${symbol} 加入自选观察池` });
+      }
+    } catch (e) {
+      setInWatchlist(prev);
+      toast({
+        tone: "danger",
+        title: "更新自选失败",
+        description: (e as ApiError).message || "请稍后重试",
+      });
+    } finally {
+      setWatchPending(false);
+    }
+  };
+
+  const handleBack = () => {
+    if (typeof window !== "undefined" && window.history.length > 1) {
+      router.back();
+    } else {
+      router.push("/");
+    }
+  };
 
   const makePlan = async () => {
     setPlanLoading(true);
@@ -146,10 +275,18 @@ export default function StockPage() {
       setTab("plan");
       if (p.status === "PENDING") {
         setPlanOpen(true);
+      } else {
+        toast({
+          tone: "warn",
+          title: "交易计划暂无法执行",
+          description: p.reason || "已切换至计划页查看原因",
+        });
       }
     } catch (e) {
       const err = e as ApiError;
-      setPlanError(`${err.message}${err.code ? `（${err.code}）` : ""}`);
+      const msg = `${err.message}${err.code ? `（${err.code}）` : ""}`;
+      setPlanError(msg);
+      toast({ tone: "danger", title: "生成交易计划失败", description: msg });
     } finally {
       setPlanLoading(false);
     }
@@ -157,7 +294,7 @@ export default function StockPage() {
 
   const q = quote.state === "ready" ? quote.data : null;
   const s = score.state === "ready" ? score.data : null;
-  const ccy = q?.currency || "USD";
+  const ccy = inferCurrencyFromSymbol(symbol, q?.currency);
 
   // 行情不可用 = 请求失败，或后端明确标记报价质量 UNAVAILABLE。
   // 这两种情况下本页不得出现任何价格数字或价格图表。
@@ -172,44 +309,64 @@ export default function StockPage() {
   return (
     <div className="space-y-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <Link
-          href="/"
-          className="inline-flex items-center gap-1 text-micro text-muted hover:text-ink"
+        <button
+          type="button"
+          onClick={handleBack}
+          className="group pressable inline-flex items-center gap-1 text-micro font-medium text-muted transition-colors duration-fast hover:text-ink"
         >
-          <ArrowLeft className="h-3.5 w-3.5" aria-hidden />
-          返回工作台
-        </Link>
+          <ArrowLeft className="qp-icon-nudge-l h-3.5 w-3.5" aria-hidden />
+          返回上一页
+        </button>
         <div className="flex flex-wrap items-center gap-1.5">
+          <Button
+            variant={inWatchlist ? "primary" : "secondary"}
+            size="sm"
+            onClick={toggleWatchlist}
+            disabled={watchPending}
+            aria-pressed={inWatchlist}
+            icon={
+              <IconSwap
+                active={inWatchlist}
+                className="h-3.5 w-3.5"
+                onIcon={<Star className="h-3.5 w-3.5 fill-current" />}
+                offIcon={<Star className="h-3.5 w-3.5" />}
+              />
+            }
+          >
+            {inWatchlist ? "已在自选" : "加入自选"}
+          </Button>
           <Button
             variant="secondary"
             size="sm"
             href={`/trend?symbol=${encodeURIComponent(symbol)}`}
+            icon={<TrendingUp className="h-3.5 w-3.5 text-accent" aria-hidden />}
           >
-            <TrendingUp className="h-3.5 w-3.5 text-accent" aria-hidden />
             缠论趋势与回放
           </Button>
           <Button
             variant="secondary"
             size="sm"
             href={`/research?symbol=${encodeURIComponent(symbol)}`}
+            icon={<BookOpenText className="h-3.5 w-3.5 text-accent" aria-hidden />}
           >
-            <BookOpenText className="h-3.5 w-3.5 text-accent" aria-hidden />
-            AI 证据链研报
+            AI 研报
           </Button>
           <Button
             variant="secondary"
             size="sm"
-            onClick={() => {
-              loadQuote();
-              loadScore();
-              loadBars(period, interval);
-            }}
+            loading={refreshing}
+            onClick={handleRefreshAll}
+            icon={<RefreshCw className="h-3.5 w-3.5" aria-hidden />}
           >
-            <RefreshCw className="h-3.5 w-3.5" aria-hidden />
             刷新
           </Button>
-          <Button variant="primary" size="sm" onClick={makePlan} loading={planLoading}>
-            <ClipboardCheck className="h-3.5 w-3.5" aria-hidden />
+          <Button
+            variant="primary"
+            size="sm"
+            onClick={makePlan}
+            loading={planLoading}
+            icon={<ClipboardCheck className="h-3.5 w-3.5" aria-hidden />}
+          >
             生成交易计划
           </Button>
         </div>
@@ -218,9 +375,16 @@ export default function StockPage() {
       <PageHead
         title={symbol || "个股研究"}
         subtitle={
-          <span className="text-label text-muted">
-            {q?.name || (quote.state === "loading" ? "读取中…" : "标的名称不可用")}
-            {q?.currency ? ` · ${q.currency}` : ""}
+          <span className="inline-flex flex-wrap items-center gap-1.5 text-label text-muted">
+            {q?.name ? (
+              <span>{q.name}</span>
+            ) : quote.state === "loading" ? (
+              <InlineSkeleton className="h-4 w-28" />
+            ) : (
+              <span>标的名称不可用</span>
+            )}
+            <span>· {inferMarketLabel(symbol)}</span>
+            <span>· {ccy}</span>
           </span>
         }
         meta={
@@ -228,14 +392,19 @@ export default function StockPage() {
             {quoteData ? (
               <>
                 <span className="num text-h3 font-semibold leading-none tracking-tight text-ink">
-                  {fmtMoney(quoteData.price, 2, ccy)}
+                  <AnimatedNumber
+                    value={quoteData.price}
+                    format={(v) => fmtMoney(v, 2, ccy)}
+                    duration={360}
+                  />
                 </span>
                 <DeltaText value={quoteData.change_percent} />
                 {quoteData.quality_status ? (
                   <QualityBadge quality={quoteData.quality_status} asOf={quoteData.updated_at} />
-                ) : null}
+                ) : (
+                  <span className="num text-nano">{formatDateTime(quoteData.updated_at) || "时间不可用"}</span>
+                )}
                 {quoteData.source ? <span className="text-nano">来源 {quoteData.source}</span> : null}
-                <span className="num text-nano">{formatDateTime(quoteData.updated_at) || "时间不可用"}</span>
               </>
             ) : quoteUnavailable ? (
               <>
@@ -243,7 +412,7 @@ export default function StockPage() {
                 <span className="text-nano">未取得有效报价，本页不展示任何价格、涨跌或市值数字。</span>
               </>
             ) : (
-              <span className="text-nano">正在读取报价…</span>
+              <InlineSkeleton className="h-5 w-44" />
             )}
           </span>
         }
@@ -254,24 +423,24 @@ export default function StockPage() {
           <ErrorBlock
             title="行情不可用"
             message={`${quote.error}${quote.code ? `（${quote.code}）` : ""}。没有有效价格时不生成任何仓位或计划数字。`}
-            onRetry={loadQuote}
+            onRetry={() => loadQuote(false)}
           />
         </Card>
       ) : null}
 
       {q?.quality_status === "UNAVAILABLE" ? (
         <Notice tone="danger" title="行情质量标记为不可用">
-          后端已把该标的的报价标记为 UNAVAILABLE，本页因此不展示价格、涨跌与市值。请稍后刷新，或换一个数据源再判断。
+          后端已把该标的的报价标记为不可用，本页因此不展示价格、涨跌与市值。请稍后刷新，或换一个数据源再判断。
         </Notice>
       ) : null}
 
       {planError ? (
-        <Notice tone="warn" title="无法生成交易计划">
+        <Notice tone="warn" shake title="无法生成交易计划">
           {planError}
         </Notice>
       ) : null}
 
-      {plan && plan.status !== "PENDING" ? (
+      {plan && plan.status !== "PENDING" && tab !== "plan" ? (
         <Notice tone="warn" title="交易计划未生成">
           {plan.reason || "该标的当前不满足生成条件。"}
           {plan.missing_fields?.length ? ` 缺少字段：${plan.missing_fields.join("、")}。` : ""}
@@ -323,42 +492,21 @@ export default function StockPage() {
           description="来自统一多源行情网关的真实历史 K 线，支持缩放、拖拽与十字光标查价。"
           aside={
             <div className="flex flex-wrap items-center gap-1.5">
-              <div className="flex gap-0.5 rounded-control border border-line p-0.5">
-                {INTERVALS.map((iv) => (
-                  <button
-                    key={iv.value}
-                    type="button"
-                    onClick={() => setInterval(iv.value)}
-                    aria-pressed={interval === iv.value}
-                    className={
-                      "rounded-control px-1.5 py-0.5 text-nano transition-colors " +
-                      (interval === iv.value
-                        ? "bg-accent font-medium text-white"
-                        : "text-muted hover:text-ink")
-                    }
-                  >
-                    {iv.label}
-                  </button>
-                ))}
-              </div>
-              <div className="flex gap-0.5 rounded-control border border-line p-0.5">
-                {PERIODS.map((p) => (
-                  <button
-                    key={p.value}
-                    type="button"
-                    onClick={() => setPeriod(p.value)}
-                    aria-pressed={period === p.value}
-                    className={
-                      "rounded-control px-1.5 py-0.5 text-nano transition-colors " +
-                      (period === p.value
-                        ? "bg-accentSoft font-medium text-accent"
-                        : "text-muted hover:text-ink")
-                    }
-                  >
-                    {p.label}
-                  </button>
-                ))}
-              </div>
+              <SegmentedTabs
+                ariaLabel="K线周期"
+                size="xs"
+                value={interval}
+                onChange={setInterval}
+                items={INTERVALS}
+              />
+              <SegmentedTabs
+                ariaLabel="历史区间"
+                size="xs"
+                variant="frosted"
+                value={period}
+                onChange={setPeriod}
+                items={PERIODS}
+              />
             </div>
           }
         />
@@ -369,13 +517,18 @@ export default function StockPage() {
             </Notice>
           </div>
         ) : (
-          <div className="border-t border-line px-3 py-3">
+          <div
+            className={clsx(
+              "border-t border-line px-3 py-3 transition-opacity duration-fast",
+              barsRefreshing && bars.state === "ready" && "opacity-70",
+            )}
+          >
             {bars.state === "loading" ? <LoadingBlock label="拉取历史 K 线…" rows={4} /> : null}
             {bars.state === "error" ? (
               <ErrorBlock
                 title="历史行情不可用"
                 message={bars.error}
-                onRetry={() => loadBars(period, interval)}
+                onRetry={() => loadBars(period, interval, false)}
               />
             ) : null}
             {bars.state === "ready" ? (
@@ -385,33 +538,20 @@ export default function StockPage() {
         )}
       </Card>
 
-      {/* Detail Tabs */}
-      <div
-        role="tablist"
-        aria-label="个股分析视图"
-        className="inline-flex flex-wrap items-center gap-0.5 rounded-control border border-line bg-panel p-0.5 shadow-card"
-      >
-        {TABS.map((t) => (
-          <button
-            key={t.id}
-            role="tab"
-            id={`stock-tab-${t.id}`}
-            aria-selected={tab === t.id}
-            aria-controls={tab === t.id ? `stock-panel-${t.id}` : undefined}
-            onClick={() => setTab(t.id)}
-            className={
-              "rounded-control px-2.5 py-1 text-micro font-medium transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus " +
-              (tab === t.id
-                ? "bg-accentSoft text-accent"
-                : "text-muted hover:bg-canvas hover:text-inkSoft")
-            }
-          >
-            {t.label}
-          </button>
-        ))}
-      </div>
+      {/* Detail Tabs (GPU sliding indicator) */}
+      <SegmentedTabs
+        ariaLabel="个股分析视图"
+        size="sm"
+        variant="frosted"
+        value={tab}
+        onChange={setTab}
+        items={TABS.map((t) => ({ id: t.id, label: t.label }))}
+      />
 
-      <div role="tabpanel" id={`stock-panel-${tab}`} aria-labelledby={`stock-tab-${tab}`} className="space-y-2.5">
+      <MotionPanel
+        panelKey={tab}
+        className={clsx("space-y-2.5 transition-opacity duration-fast", refreshing && "opacity-75")}
+      >
         {tab === "evidence" ? (
           <>
             {score.state === "loading" ? (
@@ -422,7 +562,7 @@ export default function StockPage() {
 
             {score.state === "error" ? (
               <Card>
-                <ErrorBlock title="评分不可用" message={score.error} onRetry={loadScore} />
+                <ErrorBlock title="评分不可用" message={score.error} onRetry={() => loadScore(false)} />
               </Card>
             ) : null}
 
@@ -435,12 +575,23 @@ export default function StockPage() {
                 ) : null}
 
                 <div className="grid grid-cols-3 gap-2">
-                  <ScoreCard label="投资价值" value={s.investment_score} hint="越高越好" disabled={scoreUnavailable} />
-                  <ScoreCard label="交易时机" value={s.timing_score} hint="越高越好" disabled={scoreUnavailable} />
                   <ScoreCard
-                    label="风险"
+                    label="投资价值"
+                    value={s.investment_score}
+                    hint="越高越好"
+                    disabled={scoreUnavailable}
+                  />
+                  <ScoreCard
+                    label="交易时机"
+                    value={s.timing_score}
+                    hint="越高越好"
+                    disabled={scoreUnavailable}
+                  />
+                  <ScoreCard
+                    label="风险指数"
                     value={s.risk_score}
                     hint="越高越危险"
+                    tip="风险指数越高表示波动率、最大回撤或事件风险越大，与价值/时机分方向相反。"
                     disabled={scoreUnavailable}
                     invert
                   />
@@ -491,7 +642,7 @@ export default function StockPage() {
                       sub="用于时机与波动率计算"
                     />
                     <StatCell
-                      label="VIX"
+                      label="VIX 恐慌指数"
                       value={s.data_quality?.vix_level == null ? "—" : fmtNumber(s.data_quality.vix_level, 1)}
                       sub={s.data_quality?.vix_available ? "真实指数读数" : "未取到，使用中性假设"}
                     />
@@ -505,7 +656,7 @@ export default function StockPage() {
                 </Card>
 
                 <Card>
-                  <CardHeader title="分项数值明细" description="按实际评分方法（measured_v2 / heuristic）标注口径。" />
+                  <CardHeader title="分项数值明细" description="按实际评分方法（实测因子 / 经验代理）标注口径。" />
                   {scoreUnavailable ? (
                     <div className="border-t border-line px-3 py-2.5 text-micro text-muted">
                       评分整体不可用，因此不展示任何分项数值。
@@ -577,9 +728,8 @@ export default function StockPage() {
                   <Pill tone={plan.status === "PENDING" ? "accent" : "negative"}>
                     {PLAN_STATUS_LABEL[plan.status] || plan.status}
                   </Pill>
-                  <span className="num text-nano text-mutedSoft">{plan.status}</span>
                   <Pill tone="neutral">{plan.horizon}</Pill>
-                  <span className="num text-nano text-mutedSoft">{plan.method || "rule_v1"}</span>
+                  <Pill tone="neutral">固定风控规则</Pill>
                   {plan.price_quality ? (
                     <QualityBadge quality={plan.price_quality} asOf={plan.price_as_of} />
                   ) : null}
@@ -594,16 +744,16 @@ export default function StockPage() {
                       <PlanRow label="第二目标价" value={fmtMoney(plan.target_2, 2, ccy)} />
                       <PlanRow
                         label="风险收益比"
-                        value={plan.risk_reward_ratio == null ? "—" : `${fmtNumber(plan.risk_reward_ratio, 2)} : 1`}
+                        value={fmtRiskReward(plan.risk_reward_ratio)}
                       />
                       <PlanRow
                         label="建议股数"
                         value={plan.suggested_shares == null ? "—" : `${plan.suggested_shares} 股`}
                       />
-                      <PlanRow label="预计占用资金" value={fmtMoney(plan.estimated_allocation)} />
-                      <PlanRow label="单笔风险预算" value={fmtMoney(plan.max_risk_dollars)} />
-                      <PlanRow label="账户权益" value={fmtMoney(plan.account_equity)} />
-                      <PlanRow label="可用现金" value={fmtMoney(plan.cash_available)} />
+                      <PlanRow label="预计占用资金" value={fmtMoney(plan.estimated_allocation, 2, ccy)} />
+                      <PlanRow label="单笔风险预算" value={fmtMoney(plan.max_risk_dollars, 2, "USD")} />
+                      <PlanRow label="账户权益" value={fmtMoney(plan.account_equity, 2, "USD")} />
+                      <PlanRow label="可用现金" value={fmtMoney(plan.cash_available, 2, "USD")} />
                       <PlanRow label="计划有效期" value={plan.expiry_date || "—"} />
                     </dl>
                     {plan.thesis ? (
@@ -624,26 +774,24 @@ export default function StockPage() {
                   </>
                 ) : (
                   <p className="text-micro text-muted">
-                    计划状态为 {plan.status}，没有可执行的股数与价位，因此不提供下单入口。
+                    当前计划状态为「{PLAN_STATUS_LABEL[plan.status] || plan.status}」，没有可执行的股数与价位，因此不提供下单入口。
                   </p>
                 )}
               </div>
             )}
           </Card>
         ) : null}
-      </div>
+      </MotionPanel>
 
-      {plan && planOpen && !quoteUnavailable ? (
-        <TradePlanModal
-          plan={plan}
-          open={planOpen}
-          onClose={() => setPlanOpen(false)}
-          onExecuted={() => {
-            loadQuote();
-            loadScore();
-          }}
-        />
-      ) : null}
+      <TradePlanModal
+        plan={!quoteUnavailable ? plan : null}
+        open={Boolean(plan && planOpen && !quoteUnavailable)}
+        onClose={() => setPlanOpen(false)}
+        onExecuted={() => {
+          loadQuote(true);
+          loadScore(true);
+        }}
+      />
     </div>
   );
 }
@@ -671,12 +819,14 @@ function ScoreCard({
   label,
   value,
   hint,
+  tip,
   disabled,
   invert,
 }: {
   label: string;
   value: number;
   hint: string;
+  tip?: string;
   disabled?: boolean;
   invert?: boolean;
 }) {
@@ -688,27 +838,33 @@ function ScoreCard({
   const stroke = disabled ? "#C9DAEC" : danger ? "#D74459" : invert && pct >= 45 ? "#B86A15" : "#2486EC";
   return (
     <div className="glass-card px-3 py-3 text-center">
-      <div className="text-micro font-medium text-muted">{label}</div>
+      <div className="inline-flex items-center justify-center gap-1 text-micro font-medium text-muted">
+        <span>{label}</span>
+        {tip ? <InfoTip text={tip} /> : null}
+      </div>
       <div className="relative mx-auto mt-1.5 h-[80px] w-[80px]">
         <svg viewBox="0 0 100 100" className="h-full w-full -rotate-90" aria-hidden>
           <circle cx="50" cy="50" r={r} fill="none" stroke="rgba(98,132,169,0.16)" strokeWidth="9" />
-          {usable ? (
-            <circle
-              cx="50"
-              cy="50"
-              r={r}
-              fill="none"
-              stroke={stroke}
-              strokeWidth="9"
-              strokeLinecap="round"
-              strokeDasharray={c}
-              strokeDashoffset={c - (pct / 100) * c}
-            />
-          ) : null}
+          <circle
+            cx="50"
+            cy="50"
+            r={r}
+            fill="none"
+            stroke={stroke}
+            strokeWidth="9"
+            strokeLinecap="round"
+            strokeDasharray={c}
+            strokeDashoffset={usable ? c - (pct / 100) * c : c}
+            className="transition-[stroke-dashoffset,stroke] duration-data ease-out-expo"
+          />
         </svg>
         <div className="absolute inset-0 flex flex-col items-center justify-center">
           <span className="num text-h3 font-bold leading-none text-ink">
-            {disabled || !Number.isFinite(value) ? "—" : fmtNumber(value, 0)}
+            {usable ? (
+              <AnimatedNumber value={value} format={(v) => fmtNumber(v, 0)} duration={480} />
+            ) : (
+              "—"
+            )}
           </span>
           <span className="text-nano text-muted">{disabled ? "不可用" : "/ 100"}</span>
         </div>
@@ -734,7 +890,7 @@ function ProvenanceBlock({ title, provenance }: { title: string; provenance?: Sc
     <div className="rounded-control border border-line bg-panelAlt px-2.5 py-2 text-micro">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <span className="font-semibold text-ink">{title}</span>
-        <span className="num text-nano text-muted">方法 {provenance.method || "未标明"}</span>
+        <span className="num text-nano text-muted">口径 {provenance.method || "未标明"}</span>
       </div>
       {provenance.limitations ? <p className="mt-1 text-inkSoft">{provenance.limitations}</p> : null}
       <div className="mt-1.5 space-y-1">
@@ -743,7 +899,7 @@ function ProvenanceBlock({ title, provenance }: { title: string; provenance?: Sc
             <span className="text-muted">实测输入：</span>
             <span className="num text-inkSoft">
               {Object.entries(measured)
-                .map(([k, v]) => `${k}=${v == null ? "—" : v}`)
+                .map(([k, v]) => `${labelMetricKey(k)} ${v == null ? "—" : v}`)
                 .join(" · ")}
             </span>
           </div>
@@ -757,7 +913,7 @@ function ProvenanceBlock({ title, provenance }: { title: string; provenance?: Sc
         {unavailable.length > 0 ? (
           <div>
             <span className="text-muted">缺失项：</span>
-            <span className="text-muted">{unavailable.join("、")}</span>
+            <span className="text-muted">{unavailable.map((u) => labelMetricKey(u)).join("、")}</span>
           </div>
         ) : null}
         {assumptions.length > 0 ? (
