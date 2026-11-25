@@ -968,6 +968,19 @@ export type NewsItem = {
   in_watchlist: boolean;
   in_portfolio: boolean;
   published_at: string;
+  relevance_score?: number;
+  sentiment?: "BULLISH" | "BEARISH" | "NEUTRAL" | string;
+  sentiment_label_zh?: string;
+};
+
+export type NewsSentimentSummary = {
+  bullish_count: number;
+  bearish_count: number;
+  neutral_count: number;
+  alignment: "BULLISH" | "BEARISH" | "MIXED" | "NEUTRAL" | string;
+  alignment_label_zh: string;
+  avg_relevance: number;
+  scoring_method: string;
 };
 
 export type MarketNewsResponse = {
@@ -979,6 +992,7 @@ export type MarketNewsResponse = {
   source_errors: string[];
   cache_hit: boolean;
   count: number;
+  sentiment_summary?: NewsSentimentSummary;
   items: NewsItem[];
 };
 
@@ -2688,7 +2702,253 @@ export function fetchSectorHeatmap(
   return request(`/api/market/sectors?${qs.toString()}`, { timeoutMs: 25_000 });
 }
 
+/* ------------------------------------------- PR #12: OpenBB Sources, Alerts & Named Watchlists */
 
+export type MacroYieldPoint = {
+  tenor: string;
+  yield_pct: number;
+  change_bps: number | null;
+};
 
+export type MacroSofrInfo = {
+  rate: number;
+  change_bps: number | null;
+  effective_date: string | null;
+  volume_billions: number | null;
+  source: string;
+};
 
+export type MacroRatesResponse = {
+  available: boolean;
+  quality_status: QualityStatus;
+  as_of_date: string | null;
+  fetched_at: string;
+  cache_hit: boolean;
+  sources_used: string[];
+  errors: string[];
+  curve: MacroYieldPoint[];
+  yields: Record<string, number>;
+  spread_10y_2y: number | null;
+  spread_10y_3m: number | null;
+  inverted: boolean;
+  curve_signal: "NORMAL" | "FLAT" | "INVERTED" | "UNAVAILABLE" | string;
+  curve_label_zh: string;
+  sofr: MacroSofrInfo | null;
+};
 
+export type ProviderResilienceEntry = {
+  in_cooldown: boolean;
+  cooldown_remaining_s: number;
+  cooldown_reason: string | null;
+  consecutive_failures: number;
+  cooldown_triggers: number;
+  last_success_at: string | null;
+  last_failure_at: string | null;
+  max_concurrency: number;
+};
+
+export type ResilienceSnapshot = {
+  coalesced_hits: number;
+  cooldown_skips: number;
+  swr_refreshes: number;
+  inflight_keys: number;
+  failure_threshold: number;
+  cooldown_seconds: number;
+  providers: Record<string, ProviderResilienceEntry>;
+};
+
+export type ProviderCatalogItem = {
+  id: string;
+  name: string;
+  tier: "ZERO_KEY" | "OPTIONAL_KEY" | string;
+  configured: boolean;
+  markets: string[];
+  capabilities: string[];
+  origin: string;
+  description: string;
+  runtime_status: "HEALTHY" | "READY" | "DEGRADED" | "COOLDOWN" | "OPTIONAL_UNCONFIGURED" | string;
+  latency_ms: number | null;
+  error_count: number;
+  last_sync: string | null;
+  in_cooldown: boolean;
+  cooldown_remaining_s: number;
+  cooldown_reason: string | null;
+};
+
+export type ProviderCatalogResponse = {
+  providers: ProviderCatalogItem[];
+  fallback_chains: Record<string, string[]>;
+  resilience: ResilienceSnapshot;
+  as_of: string;
+};
+
+export type PriceAlertItem = {
+  id: number;
+  symbol: string;
+  market: string;
+  target_type: "PRICE" | "SMA" | string;
+  condition: "ABOVE" | "BELOW" | string;
+  target_price: number | null;
+  sma_period: number | null;
+  last_side: "ABOVE" | "BELOW" | null;
+  active: boolean;
+  triggered: boolean;
+  triggered_at: string | null;
+  triggered_price: number | null;
+  triggered_reference: number | null;
+  note: string;
+  notify_webhook: boolean;
+  expires_at: string | null;
+  created_at: string | null;
+  updated_at: string | null;
+  summary_zh: string;
+  current_price: number | null;
+  current_sma: number | null;
+  distance_pct: number | null;
+  already_met?: boolean;
+};
+
+export type PriceAlertsListResponse = {
+  items: PriceAlertItem[];
+  count: number;
+  active_count: number;
+  triggered_count: number;
+};
+
+export type PriceAlertCheckResponse = {
+  checked: number;
+  expired: number;
+  triggered_count: number;
+  triggered: PriceAlertItem[];
+  webhook_dispatches: Record<string, unknown>[];
+  checked_at: string;
+};
+
+export type WatchlistGroup = {
+  id: string;
+  name: string;
+  description: string;
+  symbols: string[];
+  count: number;
+  updated_at: string;
+};
+
+export type WatchlistGroupsResponse = {
+  groups: WatchlistGroup[];
+  count: number;
+  persisted: boolean;
+  updated_at: string | null;
+};
+
+export function fetchMacroRates(refresh = false): Promise<MacroRatesResponse> {
+  const qs = refresh ? "?refresh=true" : "";
+  return request(`/api/market/macro${qs}`, { timeoutMs: 20_000 });
+}
+
+export function fetchProviderCatalog(): Promise<ProviderCatalogResponse> {
+  return request("/api/market/providers/catalog");
+}
+
+export function fetchPriceAlerts(params?: {
+  symbol?: string;
+  active_only?: boolean;
+}): Promise<PriceAlertsListResponse> {
+  const qs = new URLSearchParams();
+  if (params?.symbol) qs.set("symbol", params.symbol.trim().toUpperCase());
+  if (params?.active_only) qs.set("active_only", "true");
+  const suffix = qs.toString() ? `?${qs.toString()}` : "";
+  return request(`/api/alerts${suffix}`);
+}
+
+export function createPriceAlert(payload: {
+  symbol: string;
+  target_type: "PRICE" | "SMA";
+  condition: "ABOVE" | "BELOW";
+  target_price?: number;
+  sma_period?: 20 | 50 | 100 | 200;
+  note?: string;
+  notify_webhook?: boolean;
+  expires_in_days?: number;
+}): Promise<{ status: string; alert: PriceAlertItem }> {
+  return request("/api/alerts", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export function updatePriceAlert(
+  alertId: number,
+  payload: {
+    active?: boolean;
+    target_price?: number;
+    note?: string;
+    notify_webhook?: boolean;
+    reset_trigger?: boolean;
+  },
+): Promise<{ status: string; alert: PriceAlertItem }> {
+  return request(`/api/alerts/${alertId}`, {
+    method: "PATCH",
+    body: JSON.stringify(payload),
+  });
+}
+
+export function deletePriceAlert(alertId: number): Promise<{ status: string; id: number }> {
+  return request(`/api/alerts/${alertId}`, { method: "DELETE" });
+}
+
+export function checkPriceAlerts(opts?: {
+  refresh?: boolean;
+  symbol?: string;
+}): Promise<PriceAlertCheckResponse> {
+  const qs = new URLSearchParams();
+  if (opts?.refresh) qs.set("refresh", "true");
+  if (opts?.symbol) qs.set("symbol", opts.symbol.trim().toUpperCase());
+  const suffix = qs.toString() ? `?${qs.toString()}` : "";
+  return request(`/api/alerts/check${suffix}`, {
+    method: "POST",
+    timeoutMs: 30_000,
+  });
+}
+
+export function fetchWatchlistGroups(): Promise<WatchlistGroupsResponse> {
+  return request("/api/workbench/watchlist/groups");
+}
+
+export function createWatchlistGroup(payload: {
+  name: string;
+  description?: string;
+  symbols?: string[];
+}): Promise<{ status: string; group: WatchlistGroup } & WatchlistGroupsResponse> {
+  return request("/api/workbench/watchlist/groups", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export function deleteWatchlistGroup(
+  groupId: string,
+): Promise<{ status: string } & WatchlistGroupsResponse> {
+  return request(`/api/workbench/watchlist/groups/${encodeURIComponent(groupId)}`, {
+    method: "DELETE",
+  });
+}
+
+export function addSymbolToWatchlistGroup(
+  groupId: string,
+  symbol: string,
+): Promise<{ status: string; group: WatchlistGroup } & WatchlistGroupsResponse> {
+  return request(`/api/workbench/watchlist/groups/${encodeURIComponent(groupId)}/items`, {
+    method: "POST",
+    body: JSON.stringify({ symbol }),
+  });
+}
+
+export function removeSymbolFromWatchlistGroup(
+  groupId: string,
+  symbol: string,
+): Promise<{ status: string; group: WatchlistGroup } & WatchlistGroupsResponse> {
+  return request(
+    `/api/workbench/watchlist/groups/${encodeURIComponent(groupId)}/items/${encodeURIComponent(symbol)}`,
+    { method: "DELETE" },
+  );
+}

@@ -429,14 +429,87 @@ def _load_recent_news_from_db(limit: int = 80) -> List[Dict[str, Any]]:
         db.close()
 
 
+_BULLISH_TERMS = (
+    "beat", "beats", "surge", "surges", "rally", "rallies", "jump", "soar", "upgrade",
+    "upgrades", "outperform", "buyback", "record revenue", "record profit", "breakthrough",
+    "rate cut", "raises guidance", "raised guidance", "strong demand", "partnership",
+    "approval", "dividend hike", "超预期", "大涨", "飙升", "上调", "突破", "回购",
+    "盈利增长", "净利增", "降息", "利好", "创历史新高", "签约", "大单", "放量上涨",
+)
+
+_BEARISH_TERMS = (
+    "miss", "misses", "plunge", "plunges", "slump", "tumble", "drop", "downgrade",
+    "downgrades", "underperform", "lawsuit", "antitrust", "probe", "investigation",
+    "fine", "penalty", "sanction", "ban", "recall", "warning", "cuts guidance",
+    "cut guidance", "layoff", "tariff", "default", "bankruptcy", "rate hike",
+    "下调", "暴跌", "大跌", "亏损", "诉讼", "处罚", "调查", "制裁", "减持",
+    "不及预期", "预警", "加息", "关税", "风险警示", "违约", "承压",
+)
+
+_HIGH_IMPACT_CATEGORIES = frozenset({"财报业绩", "宏观政策", "风险监管", "并购重组"})
+
+
+def score_news_item(
+    item: Dict[str, Any],
+    watchlist_set: Set[str],
+    holding_set: Set[str],
+    target_symbol: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Compute transparent deterministic 1..10 relevance score & directional sentiment."""
+    title = str(item.get("title") or "")
+    summary = str(item.get("summary") or "")
+    category = str(item.get("category") or "市场动态")
+    syms = list(dict.fromkeys(item.get("symbols") or []))
+    hay = f"{title} {summary}".lower()
+
+    score = 3
+    if target_symbol and (target_symbol in syms or target_symbol in title.upper()):
+        score += 3
+    if any(s in holding_set for s in syms):
+        score += 2
+    elif any(s in watchlist_set for s in syms):
+        score += 2
+    if category in _HIGH_IMPACT_CATEGORIES:
+        score += 2
+
+    pub = item.get("published_at")
+    if isinstance(pub, datetime):
+        pub_utc = pub.astimezone(timezone.utc) if pub.tzinfo else pub.replace(tzinfo=timezone.utc)
+        age_hours = (datetime.now(timezone.utc) - pub_utc).total_seconds() / 3600.0
+        if age_hours <= 6.0:
+            score += 1
+
+    bull_hits = sum(1 for kw in _BULLISH_TERMS if kw in hay)
+    bear_hits = sum(1 for kw in _BEARISH_TERMS if kw in hay)
+    if bull_hits > bear_hits:
+        sentiment = "BULLISH"
+        sentiment_label_zh = "偏多催化"
+        score += 1 if bull_hits >= 2 else 0
+    elif bear_hits > bull_hits:
+        sentiment = "BEARISH"
+        sentiment_label_zh = "偏空风险"
+        score += 1 if bear_hits >= 2 else 0
+    else:
+        sentiment = "NEUTRAL"
+        sentiment_label_zh = "中性动态"
+
+    return {
+        "relevance_score": max(1, min(10, int(score))),
+        "sentiment": sentiment,
+        "sentiment_label_zh": sentiment_label_zh,
+    }
+
+
 def _serialize_news_item(
     item: Dict[str, Any],
     watchlist_set: Set[str],
     holding_set: Set[str],
+    target_symbol: Optional[str] = None,
 ) -> Dict[str, Any]:
     syms = list(dict.fromkeys(item.get("symbols") or []))
     pub = item["published_at"]
     pub_iso = pub.astimezone(timezone.utc).isoformat() if isinstance(pub, datetime) else str(pub)
+    scored = score_news_item(item, watchlist_set, holding_set, target_symbol=target_symbol)
     return {
         "news_id": item["news_id"],
         "title": item["title"],
@@ -449,6 +522,41 @@ def _serialize_news_item(
         "in_watchlist": any(s in watchlist_set for s in syms),
         "in_portfolio": any(s in holding_set for s in syms),
         "published_at": pub_iso,
+        "relevance_score": scored["relevance_score"],
+        "sentiment": scored["sentiment"],
+        "sentiment_label_zh": scored["sentiment_label_zh"],
+    }
+
+
+def _summarize_feed_sentiment(serialized: List[Dict[str, Any]]) -> Dict[str, Any]:
+    bull = sum(1 for x in serialized if x.get("sentiment") == "BULLISH")
+    bear = sum(1 for x in serialized if x.get("sentiment") == "BEARISH")
+    neut = sum(1 for x in serialized if x.get("sentiment") == "NEUTRAL")
+    avg_rel = (
+        round(sum(int(x.get("relevance_score") or 5) for x in serialized) / len(serialized), 1)
+        if serialized
+        else 0.0
+    )
+    if bull == 0 and bear == 0:
+        alignment = "NEUTRAL"
+        alignment_label_zh = "舆情中性"
+    elif bull >= bear + 2 or (bull > 0 and bear == 0):
+        alignment = "BULLISH"
+        alignment_label_zh = "多头催化占优"
+    elif bear >= bull + 2 or (bear > 0 and bull == 0):
+        alignment = "BEARISH"
+        alignment_label_zh = "风险扰动偏多"
+    else:
+        alignment = "MIXED"
+        alignment_label_zh = "多空交织分化"
+    return {
+        "bullish_count": bull,
+        "bearish_count": bear,
+        "neutral_count": neut,
+        "alignment": alignment,
+        "alignment_label_zh": alignment_label_zh,
+        "avg_relevance": avg_rel,
+        "scoring_method": "deterministic_rules",
     }
 
 
@@ -573,17 +681,22 @@ def get_market_news(
         filtered.append(it)
 
     filtered.sort(key=lambda x: x["published_at"], reverse=True)
-    serialized = [_serialize_news_item(it, watchlist_set, holding_set) for it in filtered[:clamped_limit]]
+    target_canon = target_ident["canonical"] if target_ident else None
+    serialized = [
+        _serialize_news_item(it, watchlist_set, holding_set, target_symbol=target_canon)
+        for it in filtered[:clamped_limit]
+    ]
 
     payload = {
         "as_of": datetime.now(timezone.utc).isoformat(),
         "scope": norm_scope,
-        "symbol": target_ident["canonical"] if target_ident else None,
+        "symbol": target_canon,
         "quality_status": quality_status,
         "sources_used": sources_used,
         "source_errors": source_errors,
         "cache_hit": False,
         "count": len(serialized),
+        "sentiment_summary": _summarize_feed_sentiment(serialized),
         "items": serialized,
     }
     if serialized:

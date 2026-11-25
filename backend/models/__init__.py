@@ -13,6 +13,7 @@ from models.trend import TrendMonitorState, TrendAlertEvent
 from models.trading import BrokerAccount, AccountSnapshot, RiskPolicy, ExecutionOrder
 from models.shadow import ShadowSession, ShadowTrade
 from models.bot import TradingBot, BotRunLog
+from models.alerts import PriceAlert
 
 __all__ = [
     "StockQuote",
@@ -39,5 +40,6 @@ __all__ = [
     "ShadowTrade",
     "TradingBot",
     "BotRunLog",
+    "PriceAlert",
 ]
 

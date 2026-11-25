@@ -39,6 +39,11 @@ def sync_market_data_job():
             run_all_active_bots(force_refresh=False)
         except Exception as e:
             logger.warning(f"Error running active autonomous bots: {e}")
+        try:
+            from services.price_alerts import check_all_price_alerts
+            check_all_price_alerts(force_refresh=False)
+        except Exception as e:
+            logger.warning(f"Error checking price/SMA alerts: {e}")
         logger.info("Scheduled market data sync completed successfully.")
     except Exception as e:
         logger.error(f"Error in background sync job: {e}")

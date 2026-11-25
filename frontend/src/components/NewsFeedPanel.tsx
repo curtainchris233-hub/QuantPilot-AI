@@ -186,12 +186,28 @@ export function NewsFeedPanel({
               {!compact && feed ? (
                 <QualityBadge quality={feed.quality_status} asOf={feed.as_of} />
               ) : null}
+              {feed?.sentiment_summary && feed.items.length > 0 ? (
+                <Pill
+                  tone={
+                    feed.sentiment_summary.alignment === "BULLISH"
+                      ? "positive"
+                      : feed.sentiment_summary.alignment === "BEARISH"
+                        ? "negative"
+                        : "neutral"
+                  }
+                >
+                  {feed.sentiment_summary.alignment_label_zh}
+                  {!compact
+                    ? ` · 多${feed.sentiment_summary.bullish_count}/空${feed.sentiment_summary.bearish_count}`
+                    : ""}
+                </Pill>
+              ) : null}
             </span>
           }
           description={
             compact
               ? undefined
-              : "聚合免费财经快讯与自选股关联动态；点击任意条目的「影响分析」可基于实时行情、持仓敞口与证据链即时拆解。"
+              : "聚合免费财经快讯与自选股关联动态，内置规则化相关度（1~10）与多空催化识别；点击「影响分析」可基于实时行情与持仓敞口即时拆解。"
           }
           aside={
             compact && !symbol ? (
@@ -327,6 +343,16 @@ export function NewsFeedPanel({
                       <span>{MARKET_LABEL[item.market] || item.market}</span>
                       <span>·</span>
                       <span className="truncate">{item.source}</span>
+                      {item.sentiment && item.sentiment !== "NEUTRAL" ? (
+                        <Pill tone={item.sentiment === "BULLISH" ? "positive" : "negative"}>
+                          {item.sentiment_label_zh || (item.sentiment === "BULLISH" ? "偏多" : "偏空")}
+                        </Pill>
+                      ) : null}
+                      {typeof item.relevance_score === "number" && item.relevance_score >= 7 ? (
+                        <span className="num rounded-pill bg-accentSoft/70 px-1.5 py-0.5 text-[10px] font-semibold text-accentStrong">
+                          相关 {item.relevance_score}/10
+                        </span>
+                      ) : null}
                       {item.in_portfolio ? <Pill tone="accent">持仓</Pill> : null}
                       {item.affected_symbols.slice(0, 2).map((sym) => (
                         <Link
@@ -370,6 +396,31 @@ export function NewsFeedPanel({
                         <Badge tone={item.category === "风险监管" ? "negative" : item.category === "财报业绩" ? "accent" : "neutral"}>
                         {item.category}
                       </Badge>
+                      {item.sentiment ? (
+                        <Pill
+                          tone={
+                            item.sentiment === "BULLISH"
+                              ? "positive"
+                              : item.sentiment === "BEARISH"
+                                ? "negative"
+                                : "neutral"
+                          }
+                        >
+                          {item.sentiment_label_zh || item.sentiment}
+                        </Pill>
+                      ) : null}
+                      {typeof item.relevance_score === "number" ? (
+                        <span
+                          className={clsx(
+                            "num rounded-pill px-1.5 py-0.5 text-[10px] font-semibold",
+                            item.relevance_score >= 8
+                              ? "bg-accentSoft text-accentStrong"
+                              : "bg-panelAlt text-inkSoft",
+                          )}
+                        >
+                          相关度 {item.relevance_score}/10
+                        </span>
+                      ) : null}
                       <span>{MARKET_LABEL[item.market] || item.market}</span>
                       <span>·</span>
                       <span className="truncate font-medium text-inkSoft">{item.source}</span>

@@ -8,9 +8,14 @@ from data_gateway.symbols import InvalidSymbolError
 from intelligence.event_analyzer import analyze_market_event
 from intelligence.news_service import get_market_news
 from intelligence.workbench_service import (
+    add_symbol_to_group,
     add_watchlist_item,
+    create_watchlist_group,
+    delete_watchlist_group,
     get_watchlist,
     get_workbench_pulse,
+    list_watchlist_groups,
+    remove_symbol_from_group,
     remove_watchlist_item,
     replace_watchlist,
 )
@@ -94,6 +99,66 @@ def workbench_remove_watchlist_item(symbol: str):
         "status": "REMOVED" if removed else "NOT_FOUND",
         "watchlist": watchlist,
     }
+
+
+@router.get("/api/workbench/watchlist/groups")
+def workbench_list_watchlist_groups():
+    """List custom named watchlist groups."""
+    return list_watchlist_groups()
+
+
+@router.post("/api/workbench/watchlist/groups")
+def workbench_create_watchlist_group(payload: Dict[str, Any] = Body(...)):
+    """Create a new custom named watchlist group."""
+    try:
+        res = create_watchlist_group(
+            name=str(payload.get("name") or ""),
+            description=str(payload.get("description") or ""),
+            symbols=payload.get("symbols") if isinstance(payload.get("symbols"), list) else None,
+        )
+        return {"status": "CREATED", **res}
+    except InvalidSymbolError as exc:
+        raise _invalid_symbol_http(exc)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail={"code": "INVALID_GROUP", "message": str(exc)})
+
+
+@router.delete("/api/workbench/watchlist/groups/{group_id}")
+def workbench_delete_watchlist_group(group_id: str):
+    """Delete a custom named watchlist group."""
+    saved, removed = delete_watchlist_group(group_id)
+    if not removed:
+        raise HTTPException(status_code=404, detail={"code": "GROUP_NOT_FOUND", "message": "未找到该自选分组。"})
+    return {"status": "DELETED", **saved}
+
+
+@router.post("/api/workbench/watchlist/groups/{group_id}/items")
+def workbench_add_symbol_to_group(group_id: str, payload: Dict[str, Any] = Body(...)):
+    """Add a symbol to a custom named watchlist group."""
+    symbol = str(payload.get("symbol") or "").strip()
+    if not symbol:
+        raise HTTPException(status_code=400, detail={"code": "INVALID_SYMBOL", "message": "请输入股票代码。"})
+    try:
+        saved, group, already = add_symbol_to_group(group_id, symbol)
+        return {"status": "EXISTS" if already else "ADDED", "group": group, **saved}
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail={"code": "GROUP_NOT_FOUND", "message": str(exc)})
+    except InvalidSymbolError as exc:
+        raise _invalid_symbol_http(exc)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail={"code": "GROUP_LIMIT", "message": str(exc)})
+
+
+@router.delete("/api/workbench/watchlist/groups/{group_id}/items/{symbol}")
+def workbench_remove_symbol_from_group(group_id: str, symbol: str):
+    """Remove a symbol from a custom named watchlist group."""
+    try:
+        saved, group, removed = remove_symbol_from_group(group_id, symbol)
+        return {"status": "REMOVED" if removed else "NOT_FOUND", "group": group, **saved}
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail={"code": "GROUP_NOT_FOUND", "message": str(exc)})
+    except InvalidSymbolError as exc:
+        raise _invalid_symbol_http(exc)
 
 
 @router.get("/api/intelligence/news")

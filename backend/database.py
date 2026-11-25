@@ -308,9 +308,31 @@ def ensure_bot_tables(target_engine=None) -> None:
             _bot_tables_ready_engine_id = id(eng)
 
 
+_alert_tables_ready_engine_id: Optional[int] = None
+
+
+def ensure_alert_tables(target_engine=None) -> None:
+    """Idempotently create price alert tables when FastAPI lifespan has not run."""
+    global _alert_tables_ready_engine_id
+    eng = target_engine or engine
+    if target_engine is None and _alert_tables_ready_engine_id == id(eng):
+        return
+    with _schema_lock:
+        if target_engine is None and _alert_tables_ready_engine_id == id(eng):
+            return
+        from models.alerts import PriceAlert
+
+        Base.metadata.create_all(
+            bind=eng,
+            tables=[PriceAlert.__table__],
+        )
+        if target_engine is None:
+            _alert_tables_ready_engine_id = id(eng)
+
+
 def init_db():
-    global _market_tables_ready_engine_id, _intelligence_tables_ready_engine_id, _trend_tables_ready_engine_id, _trading_tables_ready_engine_id, _shadow_tables_ready_engine_id, _bot_tables_ready_engine_id
-    from models import market, score, setting, signal, trade, intelligence, trend, trading, shadow, bot  # noqa: F401
+    global _market_tables_ready_engine_id, _intelligence_tables_ready_engine_id, _trend_tables_ready_engine_id, _trading_tables_ready_engine_id, _shadow_tables_ready_engine_id, _bot_tables_ready_engine_id, _alert_tables_ready_engine_id
+    from models import market, score, setting, signal, trade, intelligence, trend, trading, shadow, bot, alerts  # noqa: F401
 
     with _schema_lock:
         Base.metadata.create_all(bind=engine)
@@ -321,6 +343,7 @@ def init_db():
         _trading_tables_ready_engine_id = id(engine)
         _shadow_tables_ready_engine_id = id(engine)
         _bot_tables_ready_engine_id = id(engine)
+        _alert_tables_ready_engine_id = id(engine)
     ensure_default_account()
     logger.info("Database tables initialized successfully.")
 

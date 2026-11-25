@@ -2,7 +2,7 @@
 
 <img src="frontend/public/images/quantpilot-logo-mark.png" alt="QuantPilot AI Logo" width="88" />
 
-# QuantPilot AI (v3.1)
+# QuantPilot AI (v3.2)
 
 **跨市场 AI 智能投研、缠论趋势工作台与生产级量化交易闭环系统**  
 *End-to-End Multi-Market AI Research, Chanlun Technical Workbench, Zero-Lookahead Backtesting Lab & Production-Hardened Algorithmic Trading Terminal*
@@ -12,7 +12,7 @@
 [![Python: 3.12+](https://img.shields.io/badge/Python-3.12%2B-3776AB.svg)](https://python.org)
 [![FastAPI](https://img.shields.io/badge/Backend-FastAPI-009688.svg)](https://fastapi.tiangolo.com)
 [![Next.js: 15](https://img.shields.io/badge/Frontend-Next.js%2015-000000.svg)](https://nextjs.org)
-[![Tests: 352 Passed](https://img.shields.io/badge/Pytest-352%20Passed-16a34a.svg)](#testing)
+[![Tests: 364 Passed](https://img.shields.io/badge/Pytest-364%20Passed-16a34a.svg)](#testing)
 [![UI: Glacier Glass](https://img.shields.io/badge/UI-Glacier%20Glass%20%C2%B7%20Apple%20Motion-2486EC.svg)](#glacier-ux-motion)
 [![Markets](https://img.shields.io/badge/Markets-US%20%7C%20HK%20%7C%20A--Share%20%7C%20Crypto-0e7490.svg)](#pages)
 
@@ -25,7 +25,7 @@
 <p align="center">
   <img src="docs/screenshots/01-dashboard.png" alt="QuantPilot AI Glacier Glass 个人跨市场投资工作台" width="100%" />
 </p>
-<p align="center"><em>Glacier Glass 冰川玻璃工作台（<code>/</code>）：美股 / 港股 / A 股 / 宏观跨资产实时脉搏、板块热度、持仓收益与多币种自选池（支持玻璃态 / 高清晰锐利视图一键切换）</em></p>
+<p align="center"><em>Glacier Glass 冰川玻璃工作台（<code>/</code>）：美 / 港 / A 股三市场实时开闭盘倒计时、宏观跨资产脉搏、板块热度、持仓收益、多分组命名自选池与 <code>PriceFlash</code> 跳动高亮（支持玻璃态 / 高清晰锐利视图一键切换）</em></p>
 
 ---
 
@@ -46,6 +46,36 @@ flowchart LR
 ## 🖼️ 核心功能页面实拍展示
 
 > 以下截图均来自本地运行中的 QuantPilot AI 真实界面（接入真实行情网关与 `LocalPaper` 模拟演示账户），无任何静态效果图伪造。
+
+### 🆕 v3.2 新增：OpenBB 机构级数据源 · 价格 / 均线穿越预警
+
+#### 价格与 MA20/50/100/200 均线穿越预警中心（`/signals?tab=alerts`）
+统一管理全部个性化预警：价格上穿 / 下破、均线金叉 / 跌破，创建时自动记录基线方向，**只在真正"穿越"那一刻触发一次**（不会每轮扫描重复轰炸），触发后联动已配置的 Webhook 通知；已触发 / 监控中 / 已暂停状态一目了然，可随时暂停、恢复或删除。
+
+<p align="center">
+  <img src="docs/screenshots/11-price-sma-alerts.png" alt="价格与均线穿越预警中心" width="100%" />
+</p>
+
+#### 个股页一键创建预警（`/stock/[symbol]`）
+在个股页点「创建预警」即可弹出预警面板，支持价格阈值与 MA20/50/100/200 均线穿越两种模式：系统自动带入当前参考价，并按方向预填 ±5% 的建议目标价、实时显示距现价涨跌幅，**默认值由系统推断、用户只需确认**。
+
+<p align="center">
+  <img src="docs/screenshots/12-price-alert-modal.png" alt="个股页一键创建价格 / 均线穿越预警" width="100%" />
+</p>
+
+#### OpenBB 机构数据源目录与 4 层韧性遥测（`/settings`）
+零 API Key 直连 CBOE CDN、Nasdaq API、SEC EDGAR XBRL 审计财报、美联储 H.15 收益率曲线与 NY Fed SOFR，可选 Finnhub 多 Key 轮换池；设置页实时展示各数据源健康状态、熔断跳过次数与逐源冷却剩余时间。
+
+<p align="center">
+  <img src="docs/screenshots/13-openbb-data-catalog.png" alt="OpenBB 机构数据源目录与 4 层韧性遥测" width="100%" />
+</p>
+
+#### 跨资产宏观：美联储 H.15 美债收益率曲线（`/` → 市场概览 · 跨资产）
+首页市场概览切到「跨资产」即可看到美债 10Y / 黄金 GLD / 波动率 VIX 实时快照，以及基于美联储 H.15 官方数据的 2Y / 10Y 收益率与 10Y-2Y 利差曲线形态（正向陡峭 / 平坦 / 倒挂）自动判读。
+
+<p align="center">
+  <img src="docs/screenshots/10-macro-yield-curve.png" alt="美联储 H.15 美债收益率曲线与跨资产概览" width="100%" />
+</p>
 
 ### 1. K 线趋势工作台：缠论自动画线、多周期共振与零未来函数回放（`/trend`）
 
@@ -122,21 +152,39 @@ flowchart LR
 
 | 页面 | 路由 | 核心能力 |
 |---|---|---|
-| **个人投资工作台** | `/` | 美/港/A 股与跨资产（SPY/QQQ/VIX/恒指/沪深300/US10Y/GLD）实时脉搏、实时快讯与持仓影响分析抽屉、多币种自选池 Sparkline、模拟组合监控 |
-| **K 线趋势工作台** | `/trend` | 缠论分型/笔/线段/中枢与 `1B~3S` 自动画线、双窗格同步 MACD、周/日/60m 多周期共振、结构化交易计划一键送入审批队列、零未来函数历史回放、自选结构新变化监测 |
+| **个人投资工作台** | `/` | 美/港/A 股三市场实时开闭盘倒计时、Fed H.15 美债收益率曲线与 NY Fed SOFR、快讯相关度（1~10）与多空催化汇总、多分组命名自选池连续归档、`PriceFlash` 跳动高亮、模拟组合监控 |
+| **K 线趋势工作台** | `/trend` | 浏览器式多标的快速工作标签、缠论分型/笔/线段/中枢与 `1B~3S` 自动画线、双窗格同步 MACD、周/日/60m 多周期共振、结构化交易计划一键送入审批队列、零未来函数历史回放 |
 | **自动交易中心** | `/trading` | **6 大 Tab 闭环**：① 多券商账户 Hub（LocalPaper/OKX/Binance/Longbridge/IBKR） ② 硬风控闸门、分级回撤、保护锁与 Kill-Switch ③ 委托审批、交易所权威对账与 TTL 清理 ④ 零资金影子盘与淘汰墓碑 ⑤ 自主机器人 Runner & AI Veto ⑥ FIFO 复盘日志与 Scorecard `t-stat` 配权 |
 | **AI 证据链研报** | `/research` | 10 维度结构化证据简报（事实/推断/证伪分离 + `[E1]..[En]` 溯源）、魔鬼代言人 & 6 个月事前验尸压力测试、可选 OpenAI/DeepSeek/Anthropic 兼容 LLM 深度解读 |
-| **个股深挖** | `/stock/[symbol]` | 交互式 OHLC + 成交量 + MA5/20/60 K 线、`measured_v2` 三维评分因子拆解、真实财报溯源、规范化交易计划弹窗 |
+| **个股深挖** | `/stock/[symbol]` | 多标的标签快速切换、一键创建价格/均线预警、可见性感知轮询 + `PriceFlash`、交互式 OHLC + MA5/20/60 K 线、`measured_v2` 三维评分因子拆解与 SEC EDGAR 财报兜底溯源 |
 | **多因子选股雷达** | `/screener` | 横截面多因子筛选（投资/时机/风险阈值、P/E、动态口径披露）、排序与一键跳转深挖 |
-| **策略验证实验室** | `/strategy` | **3 大 Tab**：单标深度回测（6 策略 + 95% VaR/CVaR + 冷静期/追踪止损/T1分批）、Walk-Forward 样本外滚动检验、多标的扫描 + Ledoit-Wolf 风险平价/最小方差配仓、一键部署影子盘 |
-| **提醒与晨报中心** | `/signals` | L1 风险防守退出告警、L2 待复核机会、L3 动量观察、每日 08:00 AM 结构化投研晨报 |
-| **数据与系统设置** | `/settings` | 多源数据延迟与健康探针、LLM 与 Webhook 异动推送配置（脱敏存储）、三维评分权重调节、SQLite/PostgreSQL/Redis 运行态诊断 |
+| **策略验证实验室** | `/strategy` | **3 大 Tab**：单标深度回测（6 策略 + 95% VaR/CVaR + 冷静期/追踪止损/T1分批）、Walk-Forward 样本外滚动检验、多标的扫描（支持自定义自选分组一键快填）+ Ledoit-Wolf 风险平价配仓 |
+| **提醒与晨报中心** | `/signals` | L1 风险退出、L2 待复核机会、L3 观察池、**个性化价格阈值 & MA20/50/100/200 均线真实穿越预警（联动 Webhook）**、每日 08:00 AM 结构化投研晨报 |
+| **数据与系统设置** | `/settings` | **OpenBB 机构级数据源目录与 4 层韧性引擎遥测（并发合并 / 熔断跳过 / 冷却倒计时）**、多源延迟探针、LLM 与 Webhook 脱敏配置、三维评分权重调节 |
+
+---
+
+## 🌐 OpenBB 机构级零 Key 数据源与 4 层韧性引擎
+
+参考 [OpenBB](https://github.com/openbq-org/OpenBB) 官方数据提供方体系与 [OpenStock](https://github.com/Open-Dev-Society/OpenStock) 高可用工程模式，重构跨市场数据网关（全部为 MIT 协议原创实现）：
+
+| 数据源 | 接入方式 | 覆盖范围与核心能力 |
+|---|---|---|
+| **Yahoo Finance v8 / yfinance** | 免费零 Key（主力） | 美/港/A 股/加密复权行情、原子化前复权校验日线、60 分钟线与基础财报 |
+| **CBOE Global Markets CDN** | 免费零 Key（OpenBB 机构源） | 美股与 `VIX / SPX / NDX` 权威延迟报价与历史日线兜底（`_VIX.json`） |
+| **Nasdaq Official Public API** | 免费零 Key（OpenBB 机构源） | 美股官方报价、历史日线、行业分类/远期 PE 概况与财报日历 |
+| **SEC EDGAR XBRL Company Facts** | 免费零 Key（OpenBB 机构源） | 美国证监会官方 10-K 审计财报库（合规 `User-Agent` + 24h CIK 缓存），自动补齐毛利率、ROE、自由现金流与营收/利润增速 |
+| **Federal Reserve H.15 & NY Fed SOFR** | 免费零 Key（OpenBB 机构源） | 美联储 H.15 美债期限结构（`3M–30Y`、`10Y-2Y` 倒挂利差）、纽约联储 `SOFR` 隔夜利率与 `^TNX` 权威备份 |
+| **腾讯行情 / OKX & Binance / Stooq** | 免费零 Key | A 股主力实时与前复权 K 线、港美股备用、加密货币 24/7 双交易所现货与长周期日线归档 |
+| **Finnhub Key Pool / FRED** | 可选免费 Key 增强 | 支持 `.env` 配置逗号分隔 `FINNHUB_API_KEYS` 多 Key 轮询与 HTTP 429 自动切换 |
+
+- **4 层韧性控制**（`backend/data_gateway/resilience.py`）：① 并发同标的请求合并（In-Flight Coalescing） ② Per-Provider 并发槽位限制（防突刺限流） ③ HTTP 429 与连续故障熔断冷却（含全链路故障后的半开恢复探测） ④ 可选多 Key 轮换池。
 
 ---
 
 ## 🛡️ 生产级风控与工程加固体系
 
-借鉴并吸收了 [Freqtrade](https://github.com/freqtrade/freqtrade)、[TradingAgents](https://github.com/TauricResearch/TradingAgents)、[ai-hedge-fund](https://github.com/virattt/ai-hedge-fund)、[NautilusTrader](https://github.com/nautechsystems/nautilus_trader)、[vn.py](https://github.com/vnpy/vnpy) 与 [Hummingbot](https://github.com/hummingbot/hummingbot) 等成熟开源项目的工程实践，构建了以下不可绕过的底层防线：
+借鉴并吸收了 [Freqtrade](https://github.com/freqtrade/freqtrade)、[TradingAgents](https://github.com/TauricResearch/TradingAgents)、[ai-hedge-fund](https://github.com/virattt/ai-hedge-fund)、[NautilusTrader](https://github.com/nautechsystems/nautilus_trader)、[vn.py](https://github.com/vnpy/vnpy)、[OpenBB](https://github.com/openbq-org/OpenBB) 与 [OpenStock](https://github.com/Open-Dev-Society/OpenStock) 等成熟开源项目的工程实践，构建了以下不可逾越的底层防线：
 
 1. **多券商统一抽象与静态加密金库**：统一 `BrokerAdapter` 接口接入 LocalPaper、OKX、Binance、Longbridge（长桥）与 IBKR；所有 API Secret 使用 `cryptography.fernet.Fernet`（AES-128-CBC + HMAC-SHA256）加密存储，密钥通过环境变量 `QUANTPILOT_MASTER_KEY` 或 `0600` 权限本地密钥文件管理，接口永不回显明文。
 2. **`Decimal` 跨市场精准量化器与交易规则守护**（`backend/trading/quantizer.py`）：
@@ -181,26 +229,28 @@ flowchart LR
 | **前端金融终端** | Next.js 15 (App Router) · React 19 · TypeScript · Tailwind CSS · TradingView `lightweight-charts` · Recharts · Lucide Icons |
 | **后端决策编排** | Python 3.12 · FastAPI · SQLAlchemy 2 · APScheduler · NumPy / Pandas / SciPy · `cryptography` (Fernet) |
 | **存储与缓存（双模）** | 默认零配置：**SQLite (WAL 模式) + 内存 LRU**；生产扩展：**PostgreSQL 16 + TimescaleDB + Redis 7** |
-| **质量保障** | Pytest（352 项离线自动化测试）· `tsc --noEmit` · Next.js 生产构建 · Playwright 实测 CLS/FPS 验收 · GitHub Actions CI |
+| **质量保障** | Pytest（364 项离线自动化测试）· `tsc --noEmit` · Next.js 生产构建 · Playwright 实测 CLS/FPS 验收 · GitHub Actions CI |
 
 ```text
 QuantPilot-AI/
 ├── backend/
-│   ├── api/                 # FastAPI 路由（market/scoring/research/trend/backtest/signals/trading/settings）
+│   ├── api/                 # FastAPI 路由（market/scoring/research/trend/backtest/signals/alerts/trading/settings）
 │   ├── backtest/            # 零未来函数回测引擎、6 大内置策略、VaR/CVaR、Walk-Forward 与风险平价
-│   ├── data_gateway/        # 美/港/A股/加密跨市场多源网关、增量入库与定时调度器
-│   ├── intelligence/        # 多市场快讯聚合、事件影响分析、LLM 客户端与证据链服务
+│   ├── data_gateway/        # 跨市场多源网关（OpenBB 机构零 Key 源 + 4 层韧性引擎）、增量入库与定时调度器
+│   ├── intelligence/        # 多市场快讯聚合（相关度 1~10 + 多空催化）、命名自选分组与事件影响分析
 │   ├── research/            # 10 维确定性证据简报与 6 个月事前验尸（Pre-Mortem）引擎
 │   ├── scoring/             # measured_v2 三维实测评分（投资价值 / 交易时机 / 风险控制）
+│   ├── services/            # 个性化价格阈值与 MA20/50/100/200 均线穿越预警引擎（联动 Webhook）
 │   ├── trend/               # 缠论几何引擎（分型/笔/线段/中枢/背驰/1B-3S）、多周期共振与结构监测
 │   ├── trading/             # 多券商 Broker Hub、Fernet 金库、Decimal 量化器、硬风控、保护锁、影子盘、机器人、AI Veto、FIFO 复盘
-│   └── tests/               # 352 项自动化单元测试与端到端回归测试
+│   └── tests/               # 364 项自动化单元测试与端到端回归测试
 ├── frontend/
 │   ├── public/images/       # 官方品牌 Logo、Glacier Glass 画布纹理与侧栏装饰资源
 │   └── src/
 │       ├── app/             # 9 大核心交互页面（/, /trend, /trading, /research, /stock/[symbol], /screener, /strategy, /signals, /settings）
-│       ├── components/      # motion.tsx 统一动效原语、ChanlunChart、CandlestickChart、Trading/Shadow/Journal 面板等
-│       └── lib/             # 类型安全 API 客户端、跨市场代码归一/格式化（format.ts）与可打断生命周期 Hooks（motion.ts）
+│       ├── components/      # motion.tsx (含 PriceFlash)、SymbolTabStrip、PriceAlertModal、ChanlunChart、Trading/Shadow/Journal 面板等
+│       ├── hooks/           # useLiveQuotes 可见性感知批量行情轮询
+│       └── lib/             # 类型安全 API 客户端、三市场实时开闭盘倒计时（marketSession.ts）、跨市场格式化与动效 Hooks
 ├── docs/
 │   ├── UI_UX_DESIGN_SPEC.md # 产品视觉与信息架构规范及附录 A 实现对照表
 │   └── screenshots/         # 最新 Glacier Glass 真实运行界面实拍截图
@@ -262,6 +312,8 @@ docker-compose up --build -d
 | `USE_REDIS` / `REDIS_URL` | `false` / `redis://localhost:6379/0` | 设为 `true` 启用 Redis 缓存，断连时自动降级至内存 LRU |
 | `QUANTPILOT_MASTER_KEY` | 自动生成本地 `0600` 密钥文件 | Fernet 券商凭证金库主密钥，生产/Docker 部署强烈建议通过环境变量注入 |
 | `DEFAULT_LLM_PROVIDER` / `LLM_API_KEY` | `deepseek` / 留空 | 可选 OpenAI / DeepSeek / Anthropic 兼容大模型配置；留空时系统免费运行确定性证据链模式 |
+| `SEC_EDGAR_USER_AGENT` | 合规默认 UA | SEC EDGAR XBRL 官方财报接口要求携带的标识头（无需 API Key） |
+| `FINNHUB_API_KEYS` / `FRED_API_KEY` | 留空（可选增强） | 可选：支持逗号分隔多 Finnhub Key 429 自动轮换；零 Key 时 CBOE/Nasdaq/SEC/Fed H.15 开箱即用 |
 
 ---
 
@@ -272,7 +324,7 @@ docker-compose up --build -d
 所有后端测试均在离线隔离环境下运行，无需外部 API Key：
 
 ```bash
-# 后端全量测试（352 passed）
+# 后端全量测试（364 passed）
 cd backend
 python -m pytest -v
 
@@ -290,6 +342,7 @@ npx tsc --noEmit && npm run build
 - [x] **AI Trading Phase A–C**：多券商 Hub（LocalPaper/OKX/Binance/Longbridge/IBKR）、Fernet 加密金库、硬风控与 Kill-Switch、零未来函数回测 + WFO + Ledoit-Wolf 风险平价、零资金影子盘与 Mortality 墓碑、自主机器人 + AI 黑天鹅 Veto、6 个月事前验尸、FIFO 交易复盘记分卡
 - [x] **生产级工程加固（PR #8–#9）**：`Decimal` 跨市场手数/价差与 A 股 T+1 防线、分级回撤减速、总仓位/ADV 上限、交易所权威对账与待审单 TTL 过期、可组合保护锁（`StoplossGuard` / `LowProfitSymbolGuard`）、实盘 `t-stat` 动态资金乘数、SQLite WAL 并发优化
 - [x] **Glacier Glass 视觉重塑、极简 UX 与 Apple 级动效工艺（PR #10–#11）**：Glacier Glass 冰川玻璃设计系统 + 官方品牌 Logo + 双清晰度视图（Glass / Crisp）；按 8 项「复杂留给系统」准则重构全站 9 页交互（中文/裸代码智能识别、防误碰确认层、5 秒撤销 Toast、Kill-Switch 两步倒计时、就地术语气泡）；建立 12 类状态变化统一动效体系并完成 Playwright CLS/FPS 实测验收
+- [x] **OpenBB 机构级数据源与 OpenStock 体验升级（PR #12，已合并）**：零 Key 接入 CBOE CDN、Nasdaq API、SEC EDGAR XBRL 审计财报、美联储 H.15 收益率曲线与 NY Fed SOFR + 4 层韧性引擎（并发去重/熔断冷却/多 Key 轮换）；上线个性化价格与 MA20/50/100/200 均线穿越预警（联动 Webhook）、多分组命名自选池、多标的快速标签栏、三市场开闭盘倒计时、`PriceFlash` 跳动高亮与快讯相关度/多空催化评分
 - [ ] **Next — 实时流与深色终端扩展**：WebSocket 盘中行情推送、Glacier Dark 夜间低眩光主题、多账户跨币种组合净值归因与移动端快捷审批体验
 
 ---

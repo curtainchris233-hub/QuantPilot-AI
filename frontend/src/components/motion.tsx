@@ -932,3 +932,50 @@ export function MotionPanel({
     </div>
   );
 }
+
+/* ────────────────────────────────────────────────────────────────────────── *
+ * 8. PriceFlash — Subtle 900ms Live Price Tick Tint (OpenStock-inspired)
+ * ────────────────────────────────────────────────────────────────────────── */
+
+export function PriceFlash({
+  value,
+  children,
+  className,
+}: {
+  value: number | null | undefined;
+  children: ReactNode;
+  className?: string;
+}) {
+  const reduced = usePrefersReducedMotion();
+  const prevRef = useRef<number | null>(
+    typeof value === "number" && Number.isFinite(value) ? value : null,
+  );
+  const [flash, setFlash] = useState<{ dir: "up" | "down"; tick: number } | null>(null);
+
+  useEffect(() => {
+    if (typeof value !== "number" || !Number.isFinite(value)) return;
+    const prev = prevRef.current;
+    prevRef.current = value;
+    if (reduced || prev === null || Math.abs(value - prev) < 1e-6) return;
+    const dir = value > prev ? "up" : "down";
+    setFlash((cur) => ({ dir, tick: (cur?.tick ?? 0) + 1 }));
+    const timer = window.setTimeout(() => setFlash(null), 920);
+    return () => window.clearTimeout(timer);
+  }, [value, reduced]);
+
+  return (
+    <span
+      key={flash ? `${flash.dir}-${flash.tick}` : "steady"}
+      style={
+        flash
+          ? {
+              animation: `${flash.dir === "up" ? "qp-flash-up" : "qp-flash-down"} 900ms var(--ease-out-expo) both`,
+            }
+          : undefined
+      }
+      className={clsx("inline-flex items-baseline rounded-[6px] px-0.5 -mx-0.5", className)}
+    >
+      {children}
+    </span>
+  );
+}

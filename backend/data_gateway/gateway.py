@@ -41,11 +41,30 @@ from data_gateway.providers import (
     safe_float,
     safe_str,
 )
+from data_gateway.openbb_providers import (
+    fetch_cboe_bars,
+    fetch_cboe_quote,
+    fetch_fed_treasury_yields,
+    fetch_fed_us10y_quote,
+    fetch_finnhub_quote,
+    fetch_nasdaq_bars,
+    fetch_nasdaq_fundamentals,
+    fetch_nasdaq_quote,
+    fetch_nyfed_sofr,
+    fetch_sec_edgar_fundamentals,
+    get_provider_catalog,
+    supports_cboe,
+    supports_federal_reserve,
+    supports_finnhub,
+    supports_nasdaq,
+    supports_sec_edgar,
+)
 from data_gateway.quality import (
     QualityStatus,
     assess_bar_series_quality,
     normalize_quality_status,
 )
+from data_gateway.resilience import ProviderResilienceController
 from data_gateway.symbols import default_exchange_for, resolve_symbol_identity
 from database import SessionLocal, engine, ensure_market_tables
 from models.market import (
@@ -408,6 +427,11 @@ class MarketDataGateway:
         self.sources: List[str] = [
             "yahoo_v8",
             "yfinance",
+            "cboe_cdn",
+            "nasdaq_api",
+            "sec_edgar",
+            "federal_reserve",
+            "finnhub",
             "tencent",
             "tencent_rt",
             "stooq",
@@ -415,15 +439,24 @@ class MarketDataGateway:
             "binance_public",
         ]
         self.fallback_chains: Dict[str, List[str]] = {
-            "us_equity": ["yahoo_v8", "yfinance", "tencent", "stooq", "local_db_cache"],
+            "us_equity": [
+                "yahoo_v8",
+                "yfinance",
+                "cboe_cdn",
+                "nasdaq_api",
+                "tencent",
+                "stooq",
+                "local_db_cache",
+            ],
             "hk_equity": ["yahoo_v8", "tencent", "yfinance", "local_db_cache"],
             "a_share": ["tencent", "yahoo_v8", "yfinance", "local_db_cache"],
             "crypto": ["okx_public", "binance_public", "yahoo_v8", "yfinance", "local_db_cache"],
         }
         self.health_registry = ProviderHealthRegistry()
+        self.resilience = ProviderResilienceController()
 
     # ------------------------------------------------------------------
-    # Thin mockable provider wrapper seams (all live HTTP/yfinance lives in providers.py)
+    # Thin mockable provider wrapper seams (all live HTTP/yfinance lives in providers.py / openbb_providers.py)
     # ------------------------------------------------------------------
     def _fetch_yahoo_v8_bars(
         self, ident: Dict[str, str], range_str: str = "2y", interval: str = "1d"
@@ -432,6 +465,12 @@ class MarketDataGateway:
 
     def _fetch_yfinance_bars(self, ident: Dict[str, str], period: str = "2y") -> BarFetchResult:
         return fetch_yfinance_bars(ident, period=period)
+
+    def _fetch_cboe_bars(self, ident: Dict[str, str]) -> BarFetchResult:
+        return fetch_cboe_bars(ident)
+
+    def _fetch_nasdaq_bars(self, ident: Dict[str, str], limit: int = 520) -> BarFetchResult:
+        return fetch_nasdaq_bars(ident, limit=limit)
 
     def _fetch_tencent_bars(self, ident: Dict[str, str], count: int = 520) -> BarFetchResult:
         return fetch_tencent_bars(ident, count=count)
@@ -444,6 +483,18 @@ class MarketDataGateway:
 
     def _fetch_yfinance_quote(self, ident: Dict[str, str]) -> Dict[str, Any]:
         return fetch_yfinance_quote(ident)
+
+    def _fetch_cboe_quote(self, ident: Dict[str, str]) -> Dict[str, Any]:
+        return fetch_cboe_quote(ident)
+
+    def _fetch_nasdaq_quote(self, ident: Dict[str, str]) -> Dict[str, Any]:
+        return fetch_nasdaq_quote(ident)
+
+    def _fetch_finnhub_quote(self, ident: Dict[str, str]) -> Dict[str, Any]:
+        return fetch_finnhub_quote(ident)
+
+    def _fetch_fed_us10y_quote(self, ident: Dict[str, str]) -> Dict[str, Any]:
+        return fetch_fed_us10y_quote(ident)
 
     def _fetch_tencent_rt_quote(self, ident: Dict[str, str]) -> Dict[str, Any]:
         return fetch_tencent_rt_quote(ident)
@@ -470,6 +521,18 @@ class MarketDataGateway:
     def _fetch_tencent_valuation(self, ident: Dict[str, str]) -> Dict[str, Any]:
         return fetch_tencent_valuation(ident)
 
+    def _fetch_sec_edgar_fundamentals(self, ident: Dict[str, str]) -> Dict[str, Any]:
+        return fetch_sec_edgar_fundamentals(ident)
+
+    def _fetch_nasdaq_fundamentals(self, ident: Dict[str, str]) -> Dict[str, Any]:
+        return fetch_nasdaq_fundamentals(ident)
+
+    def _fetch_fed_treasury_yields(self) -> Dict[str, Any]:
+        return fetch_fed_treasury_yields()
+
+    def _fetch_nyfed_sofr(self) -> Dict[str, Any]:
+        return fetch_nyfed_sofr()
+
     def _fetch_yahoo_v8_intraday_bars(
         self, ident: Dict[str, str], range_str: str = "3mo", interval: str = "60m"
     ) -> BarFetchResult:
@@ -491,6 +554,10 @@ class MarketDataGateway:
             return self._fetch_yahoo_v8_bars(ident, range_str=yahoo_range, interval="1d")
         if prov_name == "yfinance":
             return self._fetch_yfinance_bars(ident, period=yahoo_range)
+        if prov_name == "cboe_cdn":
+            return self._fetch_cboe_bars(ident)
+        if prov_name == "nasdaq_api":
+            return self._fetch_nasdaq_bars(ident, limit=max(60, tencent_count))
         if prov_name == "tencent":
             return self._fetch_tencent_bars(ident, count=tencent_count)
         if prov_name == "stooq":
@@ -506,6 +573,14 @@ class MarketDataGateway:
             return self._fetch_yahoo_v8_quote(ident)
         if prov_name == "yfinance":
             return self._fetch_yfinance_quote(ident)
+        if prov_name == "cboe_cdn":
+            return self._fetch_cboe_quote(ident)
+        if prov_name == "nasdaq_api":
+            return self._fetch_nasdaq_quote(ident)
+        if prov_name == "finnhub":
+            return self._fetch_finnhub_quote(ident)
+        if prov_name == "federal_reserve":
+            return self._fetch_fed_us10y_quote(ident)
         if prov_name == "tencent_rt":
             return self._fetch_tencent_rt_quote(ident)
         if prov_name == "okx_public":
@@ -515,6 +590,14 @@ class MarketDataGateway:
         raise ValueError(f"Unknown quote provider: {prov_name}")
 
     def _provider_supports_symbol(self, prov_name: str, ident: Dict[str, str]) -> bool:
+        if prov_name == "cboe_cdn":
+            return supports_cboe(ident)
+        if prov_name == "nasdaq_api":
+            return supports_nasdaq(ident)
+        if prov_name == "finnhub":
+            return supports_finnhub(ident)
+        if prov_name == "federal_reserve":
+            return supports_federal_reserve(ident)
         if prov_name in ("tencent", "tencent_rt"):
             return bool(ident.get("tencent"))
         if prov_name == "stooq":
@@ -618,33 +701,34 @@ class MarketDataGateway:
         yahoo_range: str,
         tencent_count: int,
         skip_providers: Optional[Set[str]] = None,
+        force_refresh: bool = False,
     ) -> Tuple[Optional[BarFetchResult], List[str]]:
         providers = MARKET_BAR_PROVIDERS.get(ident["market"], MARKET_BAR_PROVIDERS["us_equity"])
         skipped = skip_providers or set()
         tried: List[str] = []
+        deferred_cooldown: List[str] = []
 
-        for prov_name in providers:
-            if prov_name in skipped:
-                continue
-            if not self._provider_supports_symbol(prov_name, ident):
-                continue
+        def _try_provider(prov_name: str) -> Optional[BarFetchResult]:
             tried.append(prov_name)
             t0 = time.perf_counter()
             was_fallback = len(tried) > 1 or bool(skipped)
             try:
-                result = self._dispatch_bar_provider(
-                    prov_name,
-                    ident,
-                    yahoo_range=yahoo_range,
-                    tencent_count=tencent_count,
-                )
+                with self.resilience.acquire_slot(prov_name):
+                    result = self._dispatch_bar_provider(
+                        prov_name,
+                        ident,
+                        yahoo_range=yahoo_range,
+                        tencent_count=tencent_count,
+                    )
                 elapsed_ms = (time.perf_counter() - t0) * 1000.0
                 if result and result.bars:
+                    self.resilience.record_success(prov_name)
                     self._record_health(prov_name, elapsed_ms, True, was_fallback=was_fallback)
-                    return result, tried
+                    return result
                 raise RuntimeError(f"{prov_name} returned empty bars for {ident['canonical']}")
             except Exception as exc:  # noqa: BLE001
                 elapsed_ms = (time.perf_counter() - t0) * 1000.0
+                self.resilience.record_failure(prov_name, str(exc))
                 self._record_health(
                     prov_name,
                     elapsed_ms,
@@ -653,6 +737,25 @@ class MarketDataGateway:
                     was_fallback=was_fallback,
                 )
                 logger.warning("Bar fetch failed via %s for %s: %s", prov_name, ident["canonical"], exc)
+                return None
+
+        for prov_name in providers:
+            if prov_name in skipped:
+                continue
+            if not self._provider_supports_symbol(prov_name, ident):
+                continue
+            if not force_refresh and self.resilience.is_in_cooldown(prov_name):
+                deferred_cooldown.append(prov_name)
+                continue
+            result = _try_provider(prov_name)
+            if result is not None:
+                return result, tried
+
+        # Half-open recovery probe: if all non-cooled-down providers failed, probe deferred providers once
+        for prov_name in deferred_cooldown:
+            result = _try_provider(prov_name)
+            if result is not None:
+                return result, tried
 
         return None, tried
 
@@ -721,27 +824,44 @@ class MarketDataGateway:
                 out["latency_ms"] = 0.0
                 return out
 
+        def _compute_quote() -> Dict[str, Any]:
+            return self._fetch_quote_uncached(ident, cache_key, force_refresh=force_refresh)
+
+        quote_data, _ = self.resilience.run_coalesced(f"quote:{canonical}:{int(force_refresh)}", _compute_quote)
+        out = dict(quote_data)
+        out["symbol"] = ident["input"]
+        out["canonical_symbol"] = canonical
+        return out
+
+    def _fetch_quote_uncached(
+        self,
+        ident: Dict[str, str],
+        cache_key: str,
+        *,
+        force_refresh: bool = False,
+    ) -> Dict[str, Any]:
+        canonical = ident["canonical"]
         total_t0 = time.perf_counter()
         tried: List[str] = []
         failed_live: Set[str] = set()
+        deferred_cooldown: List[str] = []
         quote_providers = MARKET_QUOTE_PROVIDERS.get(
             ident["market"], MARKET_QUOTE_PROVIDERS["us_equity"]
         )
 
-        # Tier 1: Market-ordered live quote providers
-        for prov_name in quote_providers:
-            if not self._provider_supports_symbol(prov_name, ident):
-                continue
+        def _try_quote(prov_name: str) -> Optional[Dict[str, Any]]:
             tried.append(prov_name)
             t0 = time.perf_counter()
             was_fallback = len(tried) > 1
             try:
-                raw_quote = self._dispatch_quote_provider(prov_name, ident)
+                with self.resilience.acquire_slot(prov_name):
+                    raw_quote = self._dispatch_quote_provider(prov_name, ident)
                 elapsed_ms = (time.perf_counter() - t0) * 1000.0
                 price_val = safe_float(raw_quote.get("price")) if isinstance(raw_quote, dict) else None
                 if price_val is None or price_val <= 0:
                     raise RuntimeError(f"{prov_name} returned non-positive price for {canonical}")
 
+                self.resilience.record_success(prov_name)
                 self._record_health(prov_name, elapsed_ms, True, was_fallback=was_fallback)
                 total_ms = (time.perf_counter() - total_t0) * 1000.0
 
@@ -805,11 +925,30 @@ class MarketDataGateway:
                 return dict(quote_data)
             except Exception as exc:  # noqa: BLE001
                 elapsed_ms = (time.perf_counter() - t0) * 1000.0
+                self.resilience.record_failure(prov_name, str(exc))
                 self._record_health(
                     prov_name, elapsed_ms, False, str(exc), was_fallback=was_fallback
                 )
                 failed_live.add(prov_name)
                 logger.warning("Quote fetch failed via %s for %s: %s", prov_name, canonical, exc)
+                return None
+
+        # Tier 1: Market-ordered live quote providers
+        for prov_name in quote_providers:
+            if not self._provider_supports_symbol(prov_name, ident):
+                continue
+            if not force_refresh and self.resilience.is_in_cooldown(prov_name):
+                deferred_cooldown.append(prov_name)
+                continue
+            q_res = _try_quote(prov_name)
+            if q_res is not None:
+                return q_res
+
+        # Half-open recovery probe if all non-cooled-down quote providers failed
+        for prov_name in deferred_cooldown:
+            q_res = _try_quote(prov_name)
+            if q_res is not None:
+                return q_res
 
         # Tier 2: Remaining live bar providers (honest EOD/STALE status, preserving tencent_rt in tried — MD-4)
         bar_result, bar_tried = self._fetch_live_bars_chain(
@@ -967,6 +1106,7 @@ class MarketDataGateway:
             ident,
             yahoo_range=plan["yahoo_range"],
             tencent_count=plan["tencent_count"],
+            force_refresh=force_refresh,
         )
 
         if bar_result is not None and bar_result.bars:
@@ -1347,31 +1487,111 @@ class MarketDataGateway:
                 elapsed_ms = (time.perf_counter() - t1) * 1000.0
                 if isinstance(tc_raw, dict):
                     tc_fields = tc_raw
+                    self.resilience.record_success("tencent_rt")
                     self._record_health("tencent_rt", elapsed_ms, True, was_fallback=True)
                 else:
                     raise RuntimeError(f"Tencent valuation empty for {canonical}")
             except Exception as exc:  # noqa: BLE001
                 elapsed_ms = (time.perf_counter() - t1) * 1000.0
+                self.resilience.record_failure("tencent_rt", str(exc))
                 self._record_health(
                     "tencent_rt", elapsed_ms, False, str(exc), was_fallback=True
                 )
                 logger.warning("Tencent valuation failed for %s: %s", canonical, exc)
 
+        # Tier 2c: SEC EDGAR XBRL audited GAAP fallback/supplement for US equities (OpenBB institutional)
+        sec_fields: Dict[str, Any] = {}
+        needs_sec_gaap = any(
+            yf_raw_fields[k] is None
+            for k in ("total_revenue", "gross_margin", "operating_margin", "roe", "free_cash_flow")
+        )
+        if supports_sec_edgar(ident) and needs_sec_gaap and not self.resilience.is_in_cooldown("sec_edgar"):
+            tried.append("sec_edgar")
+            t2 = time.perf_counter()
+            try:
+                with self.resilience.acquire_slot("sec_edgar"):
+                    sec_raw = self._fetch_sec_edgar_fundamentals(ident)
+                elapsed_ms = (time.perf_counter() - t2) * 1000.0
+                if isinstance(sec_raw, dict) and any(
+                    v is not None for k, v in sec_raw.items() if k != "name"
+                ):
+                    sec_fields = sec_raw
+                    self.resilience.record_success("sec_edgar")
+                    self._record_health("sec_edgar", elapsed_ms, True, was_fallback=True)
+                else:
+                    raise RuntimeError(f"SEC EDGAR returned no GAAP fields for {canonical}")
+            except Exception as exc:  # noqa: BLE001
+                elapsed_ms = (time.perf_counter() - t2) * 1000.0
+                self.resilience.record_failure("sec_edgar", str(exc))
+                self._record_health("sec_edgar", elapsed_ms, False, str(exc), was_fallback=True)
+                logger.debug("SEC EDGAR fundamentals skipped/failed for %s: %s", canonical, exc)
+
+        # Tier 2d: Nasdaq Official Summary supplement for US sector / valuation gaps
+        ndq_fields: Dict[str, Any] = {}
+        pe_so_far = yf_pe if yf_pe is not None else safe_float(tc_fields.get("pe_ttm"))
+        mcap_so_far = yf_mcap if yf_mcap is not None else safe_float(tc_fields.get("market_cap"))
+        needs_nasdaq_profile = (
+            yf_raw_fields["sector"] is None
+            or yf_raw_fields["industry"] is None
+            or pe_so_far is None
+            or mcap_so_far is None
+        )
+        if supports_nasdaq(ident) and needs_nasdaq_profile and not self.resilience.is_in_cooldown("nasdaq_api"):
+            tried.append("nasdaq_api")
+            t3 = time.perf_counter()
+            try:
+                with self.resilience.acquire_slot("nasdaq_api"):
+                    ndq_raw = self._fetch_nasdaq_fundamentals(ident)
+                elapsed_ms = (time.perf_counter() - t3) * 1000.0
+                if isinstance(ndq_raw, dict) and any(v is not None for v in ndq_raw.values()):
+                    ndq_fields = ndq_raw
+                    self.resilience.record_success("nasdaq_api")
+                    self._record_health("nasdaq_api", elapsed_ms, True, was_fallback=True)
+                else:
+                    raise RuntimeError(f"Nasdaq summary empty for {canonical}")
+            except Exception as exc:  # noqa: BLE001
+                elapsed_ms = (time.perf_counter() - t3) * 1000.0
+                self.resilience.record_failure("nasdaq_api", str(exc))
+                self._record_health("nasdaq_api", elapsed_ms, False, str(exc), was_fallback=True)
+                logger.debug("Nasdaq fundamentals skipped/failed for %s: %s", canonical, exc)
+
         # Merge using explicit `is not None` so real 0.0 values are NEVER overwritten (MD-6b)
-        pe_ttm = yf_pe if yf_pe is not None else safe_float(tc_fields.get("pe_ttm"))
-        pb = yf_pb if yf_pb is not None else safe_float(tc_fields.get("pb"))
-        market_cap = yf_mcap if yf_mcap is not None else safe_float(tc_fields.get("market_cap"))
+        def _pick_float(*vals: Any) -> Optional[float]:
+            for v in vals:
+                f = safe_float(v)
+                if f is not None:
+                    return f
+            return None
+
+        pe_ttm = _pick_float(yf_pe, tc_fields.get("pe_ttm"), ndq_fields.get("pe_ttm"))
+        pb = _pick_float(yf_pb, tc_fields.get("pb"))
+        market_cap = _pick_float(yf_mcap, tc_fields.get("market_cap"), ndq_fields.get("market_cap"))
+        forward_pe = _pick_float(yf_raw_fields["forward_pe"], ndq_fields.get("forward_pe"))
+        dividend_yield = _pick_float(yf_raw_fields["dividend_yield"], ndq_fields.get("dividend_yield"))
+
+        roe = _pick_float(yf_raw_fields["roe"], sec_fields.get("roe"))
+        gross_margin = _pick_float(yf_raw_fields["gross_margin"], sec_fields.get("gross_margin"))
+        operating_margin = _pick_float(yf_raw_fields["operating_margin"], sec_fields.get("operating_margin"))
+        debt_to_equity = _pick_float(yf_raw_fields["debt_to_equity"], sec_fields.get("debt_to_equity"))
+        current_ratio = _pick_float(yf_raw_fields["current_ratio"], sec_fields.get("current_ratio"))
+        fcf_merged = _pick_float(fcf, sec_fields.get("free_cash_flow"))
+        tot_rev_merged = _pick_float(tot_rev, sec_fields.get("total_revenue"))
+        rev_growth_merged = _pick_float(rev_growth, sec_fields.get("revenue_growth_yoy"))
+        earn_growth_merged = _pick_float(earn_growth, sec_fields.get("earnings_growth_yoy"))
+
+        sector = yf_raw_fields["sector"] if yf_raw_fields["sector"] is not None else safe_str(ndq_fields.get("sector"))
+        industry = yf_raw_fields["industry"] if yf_raw_fields["industry"] is not None else safe_str(ndq_fields.get("industry"))
 
         fcf_to_rev = (
-            round(fcf / tot_rev, 4)
-            if (fcf is not None and tot_rev is not None and tot_rev > 0)
+            round(fcf_merged / tot_rev_merged, 4)
+            if (fcf_merged is not None and tot_rev_merged is not None and tot_rev_merged > 0)
             else None
         )
 
         # MD-6c: PEG computation preserving earnings_growth_yoy == 0.0 (never falling back on falsy 0.0!)
         peg_ratio = yf_raw_fields["peg_ratio"]
         if peg_ratio is None and pe_ttm is not None and pe_ttm > 0:
-            growth = earn_growth if earn_growth is not None else rev_growth
+            growth = earn_growth_merged if earn_growth_merged is not None else rev_growth_merged
             if growth is not None and growth > 0.01:
                 peg_ratio = round(pe_ttm / (growth * 100.0), 2)
 
@@ -1387,52 +1607,85 @@ class MarketDataGateway:
                 next_earnings_days = int(delta_sec // 86400.0)
 
         fields: Dict[str, Any] = {
-            "sector": yf_raw_fields["sector"],
-            "industry": yf_raw_fields["industry"],
+            "sector": sector,
+            "industry": industry,
             "market_cap": market_cap,
             "pe_ttm": pe_ttm,
-            "forward_pe": yf_raw_fields["forward_pe"],
+            "forward_pe": forward_pe,
             "pb": pb,
             "ps_ttm": yf_raw_fields["ps_ttm"],
             "ev_ebitda": yf_raw_fields["ev_ebitda"],
             "peg_ratio": peg_ratio,
-            "roe": yf_raw_fields["roe"],
-            "gross_margin": yf_raw_fields["gross_margin"],
-            "operating_margin": yf_raw_fields["operating_margin"],
-            "revenue_growth_yoy": rev_growth,
-            "earnings_growth_yoy": earn_growth,
-            "debt_to_equity": yf_raw_fields["debt_to_equity"],
-            "current_ratio": yf_raw_fields["current_ratio"],
-            "free_cash_flow": fcf,
-            "total_revenue": tot_rev,
+            "roe": roe,
+            "gross_margin": gross_margin,
+            "operating_margin": operating_margin,
+            "revenue_growth_yoy": rev_growth_merged,
+            "earnings_growth_yoy": earn_growth_merged,
+            "debt_to_equity": debt_to_equity,
+            "current_ratio": current_ratio,
+            "free_cash_flow": fcf_merged,
+            "total_revenue": tot_rev_merged,
             "fcf_to_revenue": fcf_to_rev,
-            "dividend_yield": yf_raw_fields["dividend_yield"],
+            "dividend_yield": dividend_yield,
             "beta": yf_raw_fields["beta"],
             "next_earnings_days": next_earnings_days,
         }
 
         has_any_real_metric = any(fields[k] is not None for k in FUNDAMENTAL_22_FIELDS)
         if has_any_real_metric:
+            contributors: List[str] = []
             yf_contributed = yf_succeeded and (
                 any(v is not None for v in yf_raw_fields.values())
                 or next_earnings_days is not None
             )
+            if yf_contributed:
+                contributors.append("yfinance")
             tc_contributed = bool(
                 (yf_pe is None and safe_float(tc_fields.get("pe_ttm")) is not None)
                 or (yf_pb is None and safe_float(tc_fields.get("pb")) is not None)
                 or (yf_mcap is None and safe_float(tc_fields.get("market_cap")) is not None)
             )
-            if yf_contributed and tc_contributed:
-                source = "yfinance+tencent_rt"
-            elif tc_contributed:
-                source = "tencent_rt"
-            else:
-                source = "yfinance"
+            if tc_contributed:
+                contributors.append("tencent_rt")
+            sec_contributed = bool(
+                sec_fields
+                and any(
+                    yf_raw_fields[k] is None and safe_float(sec_fields.get(k)) is not None
+                    for k in (
+                        "total_revenue",
+                        "gross_margin",
+                        "operating_margin",
+                        "roe",
+                        "debt_to_equity",
+                        "current_ratio",
+                        "free_cash_flow",
+                        "revenue_growth_yoy",
+                        "earnings_growth_yoy",
+                    )
+                )
+            )
+            if sec_contributed:
+                contributors.append("sec_edgar")
+            ndq_contributed = bool(
+                ndq_fields
+                and (
+                    (yf_raw_fields["sector"] is None and safe_str(ndq_fields.get("sector")) is not None)
+                    or (yf_raw_fields["industry"] is None and safe_str(ndq_fields.get("industry")) is not None)
+                    or (pe_so_far is None and safe_float(ndq_fields.get("pe_ttm")) is not None)
+                    or (mcap_so_far is None and safe_float(ndq_fields.get("market_cap")) is not None)
+                    or (yf_raw_fields["forward_pe"] is None and safe_float(ndq_fields.get("forward_pe")) is not None)
+                    or (yf_raw_fields["dividend_yield"] is None and safe_float(ndq_fields.get("dividend_yield")) is not None)
+                )
+            )
+            if ndq_contributed:
+                contributors.append("nasdaq_api")
+            source = "+".join(contributors) if contributors else "yfinance"
 
             name = (
                 safe_str(info.get("shortName"))
                 or safe_str(info.get("longName"))
                 or safe_str(tc_fields.get("name"))
+                or safe_str(sec_fields.get("name"))
                 or canonical
             )
             currency = (
@@ -1524,6 +1777,159 @@ class MarketDataGateway:
             "vix_level": vix_price,
             "vix_available": vix_available,
             "timestamp": datetime.now(timezone.utc).isoformat(),
+        }
+
+    # ------------------------------------------------------------------
+    # Authoritative Macro Rates: Fed H.15 Yield Curve + NY Fed SOFR (OpenBB)
+    # ------------------------------------------------------------------
+    def get_macro_rates(self, force_refresh: bool = False) -> Dict[str, Any]:
+        """Fetch US Treasury Yield Curve (Fed H.15) & NY Fed SOFR with 1h caching and honest degradation."""
+        cache_key = "macro:fed_yields_sofr"
+        if not force_refresh:
+            cached = self.cache.get(cache_key)
+            if isinstance(cached, dict):
+                out = dict(cached)
+                out["cache_hit"] = True
+                return out
+
+        yields_data: Optional[Dict[str, Any]] = None
+        sofr_data: Optional[Dict[str, Any]] = None
+        errors: List[str] = []
+        sources_used: List[str] = []
+
+        t0 = time.perf_counter()
+        try:
+            with self.resilience.acquire_slot("federal_reserve"):
+                yields_data = self._fetch_fed_treasury_yields()
+            elapsed = (time.perf_counter() - t0) * 1000.0
+            self.resilience.record_success("federal_reserve")
+            self._record_health("federal_reserve", elapsed, True)
+            sources_used.append("federal_reserve_h15")
+        except Exception as exc:  # noqa: BLE001
+            elapsed = (time.perf_counter() - t0) * 1000.0
+            self.resilience.record_failure("federal_reserve", str(exc))
+            self._record_health("federal_reserve", elapsed, False, str(exc))
+            errors.append(f"fed_h15: {exc}")
+
+        try:
+            sofr_data = self._fetch_nyfed_sofr()
+            sources_used.append("nyfed_sofr")
+        except Exception as exc:  # noqa: BLE001
+            errors.append(f"nyfed_sofr: {exc}")
+
+        has_data = bool(yields_data or sofr_data)
+        yields_map = yields_data.get("yields", {}) if yields_data else {}
+        prev_map = yields_data.get("prev_yields", {}) if yields_data else {}
+        curve_points = []
+        for tenor in ("3M", "1Y", "2Y", "5Y", "10Y", "30Y"):
+            val = yields_map.get(tenor)
+            prev_val = prev_map.get(tenor)
+            if val is not None:
+                curve_points.append(
+                    {
+                        "tenor": tenor,
+                        "yield_pct": val,
+                        "change_bps": round((val - prev_val) * 100.0, 1) if prev_val is not None else None,
+                    }
+                )
+
+        spread_10_2 = yields_data.get("spread_10y_2y") if yields_data else None
+        spread_10_3m = yields_data.get("spread_10y_3m") if yields_data else None
+        inverted = bool(yields_data.get("inverted")) if yields_data else False
+
+        curve_signal = "UNAVAILABLE"
+        curve_label_zh = "暂不可用"
+        if spread_10_2 is not None:
+            if spread_10_2 < 0:
+                curve_signal = "INVERTED"
+                curve_label_zh = "收益率倒挂（防御警惕）"
+            elif spread_10_2 < 0.25:
+                curve_signal = "FLAT"
+                curve_label_zh = "曲线平坦（周期过渡）"
+            else:
+                curve_signal = "NORMAL"
+                curve_label_zh = "正向陡峭（扩张常态）"
+
+        payload: Dict[str, Any] = {
+            "available": has_data,
+            "quality_status": QualityStatus.EOD if has_data else QualityStatus.UNAVAILABLE,
+            "as_of_date": (yields_data.get("as_of_date") if yields_data else None)
+            or (sofr_data.get("effective_date") if sofr_data else None),
+            "fetched_at": datetime.now(timezone.utc).isoformat(),
+            "cache_hit": False,
+            "sources_used": sources_used,
+            "errors": errors,
+            "curve": curve_points,
+            "yields": yields_map,
+            "spread_10y_2y": spread_10_2,
+            "spread_10y_3m": spread_10_3m,
+            "inverted": inverted,
+            "curve_signal": curve_signal,
+            "curve_label_zh": curve_label_zh,
+            "sofr": sofr_data,
+        }
+        if has_data:
+            self.cache.set(cache_key, payload, ttl_seconds=3600)
+        return payload
+
+    def get_provider_catalog_with_health(self) -> Dict[str, Any]:
+        """Combine static OpenBB/OpenStock provider catalog with live health & resilience metrics."""
+        catalog = get_provider_catalog()
+        resilience_snap = self.resilience.snapshot()
+        health_mem = self.health_registry.snapshot()
+
+        db_health_map: Dict[str, Dict[str, Any]] = {}
+        try:
+            ensure_market_tables()
+            db = SessionLocal()
+            try:
+                for row in db.query(DataSourceHealth).all():
+                    db_health_map[row.source_name] = {
+                        "status": row.status,
+                        "latency_ms": row.latency_ms,
+                        "success_rate": row.success_rate,
+                        "error_count": row.error_count,
+                        "last_sync": row.last_sync_at.isoformat() if row.last_sync_at else None,
+                        "details": row.details,
+                    }
+            finally:
+                db.close()
+        except Exception:  # noqa: BLE001
+            pass
+
+        enriched = []
+        for item in catalog:
+            pid = item["id"]
+            db_h = db_health_map.get(pid)
+            res_p = resilience_snap["providers"].get(pid)
+            mem_h = health_mem.get(pid)
+            runtime_status = "READY"
+            if not item["configured"]:
+                runtime_status = "OPTIONAL_UNCONFIGURED"
+            elif res_p and res_p.get("in_cooldown"):
+                runtime_status = "COOLDOWN"
+            elif db_h and db_h.get("status") == "DEGRADED":
+                runtime_status = "DEGRADED"
+            elif db_h and db_h.get("status") == "HEALTHY":
+                runtime_status = "HEALTHY"
+            enriched.append(
+                {
+                    **item,
+                    "runtime_status": runtime_status,
+                    "latency_ms": (db_h or {}).get("latency_ms") or (mem_h or {}).get("avg_latency_ms"),
+                    "error_count": (db_h or {}).get("error_count", 0),
+                    "last_sync": (db_h or {}).get("last_sync"),
+                    "in_cooldown": bool(res_p and res_p.get("in_cooldown")),
+                    "cooldown_remaining_s": (res_p or {}).get("cooldown_remaining_s", 0.0),
+                    "cooldown_reason": (res_p or {}).get("cooldown_reason"),
+                }
+            )
+
+        return {
+            "providers": enriched,
+            "fallback_chains": self.fallback_chains,
+            "resilience": resilience_snap,
+            "as_of": datetime.now(timezone.utc).isoformat(),
         }
 
     # ------------------------------------------------------------------

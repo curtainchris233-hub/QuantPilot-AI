@@ -156,6 +156,26 @@ body {
   }
 }
 
+@keyframes qp-flash-up {
+  0% {
+    background-color: rgba(15, 138, 108, 0.22);
+    color: #0d7a60;
+  }
+  100% {
+    background-color: transparent;
+  }
+}
+
+@keyframes qp-flash-down {
+  0% {
+    background-color: rgba(199, 50, 73, 0.2);
+    color: #b4263b;
+  }
+  100% {
+    background-color: transparent;
+  }
+}
+
 @layer components {
   .card,
   .glass-card {

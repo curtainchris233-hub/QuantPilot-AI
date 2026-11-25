@@ -5,22 +5,35 @@ import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import {
   AlertTriangle,
+  BellPlus,
+  BellRing,
   ClipboardCheck,
   Compass,
   FileText,
+  Pause,
+  Play,
   RefreshCw,
+  RotateCcw,
   ShieldAlert,
   Sparkles,
+  Trash2,
 } from "lucide-react";
 import {
   ApiError,
+  checkPriceAlerts,
+  deletePriceAlert,
   fetchActiveSignals,
   fetchDailyBrief,
+  fetchPriceAlerts,
+  updatePriceAlert,
   type ActiveSignals,
   type DailyBrief,
+  type PriceAlertItem,
+  type PriceAlertsListResponse,
   type SignalItem,
 } from "@/lib/api";
 import { BriefMarkdown } from "@/components/BriefMarkdown";
+import { PriceAlertModal } from "@/components/PriceAlertModal";
 import TradePlanModal from "@/components/TradePlanModal";
 import {
   Badge,
@@ -44,6 +57,7 @@ import {
 import {
   ChevronToggle,
   Collapsible,
+  ConfirmDialog,
   InfoTip,
   MotionPanel,
   useToast,
@@ -51,8 +65,8 @@ import {
 
 const CARD_HEAD = "!px-4 !pb-2.5 !pt-3";
 
-type Tab = "risk" | "plans" | "watch" | "brief";
-const VALID_TABS = new Set<Tab>(["risk", "plans", "watch", "brief"]);
+type Tab = "risk" | "plans" | "watch" | "alerts" | "brief";
+const VALID_TABS = new Set<Tab>(["risk", "plans", "watch", "alerts", "brief"]);
 
 type LoadState<T> =
   | { state: "loading" }
@@ -108,6 +122,15 @@ function SignalCenterContent() {
   const [brief, setBrief] = useState<LoadState<DailyBrief>>({ state: "loading" });
   const [activePlan, setActivePlan] = useState<SignalItem | null>(null);
   const [generating, setGenerating] = useState(false);
+
+  // Price & SMA-Crossing Alerts state
+  const [alertsState, setAlertsState] = useState<LoadState<PriceAlertsListResponse>>({
+    state: "loading",
+  });
+  const [alertModalOpen, setAlertModalOpen] = useState(false);
+  const [checkingAlerts, setCheckingAlerts] = useState(false);
+  const [deletingAlert, setDeletingAlert] = useState<PriceAlertItem | null>(null);
+  const [deleteBusy, setDeleteBusy] = useState(false);
 
   const lastPushedTabRef = useRef<Tab | null>(null);
 
@@ -182,10 +205,77 @@ function SignalCenterContent() {
     }
   }, [toast]);
 
+  const loadAlerts = useCallback(async () => {
+    try {
+      const res = await fetchPriceAlerts();
+      setAlertsState({ state: "ready", data: res });
+    } catch (e) {
+      const err = e as ApiError;
+      setAlertsState({ state: "error", error: err.message || "加载预警失败", code: err.code });
+    }
+  }, []);
+
   useEffect(() => {
     loadSignals(false);
     loadBrief(false);
-  }, [loadSignals, loadBrief]);
+    loadAlerts();
+  }, [loadSignals, loadBrief, loadAlerts]);
+
+  const handleCheckAlerts = async () => {
+    setCheckingAlerts(true);
+    try {
+      const res = await checkPriceAlerts({ refresh: true });
+      await loadAlerts();
+      toast({
+        tone: res.triggered_count > 0 ? "warn" : "success",
+        title:
+          res.triggered_count > 0
+            ? `检测完成：触发 ${res.triggered_count} 条价格/均线预警`
+            : `检测完成（已核查 ${res.checked} 条规则）`,
+        description:
+          res.triggered_count > 0
+            ? res.triggered.map((t) => t.summary_zh).slice(0, 2).join("；")
+            : "当前暂无新触发的阈值或均线穿越。",
+      });
+    } catch (e) {
+      const err = e as ApiError;
+      toast({ tone: "danger", title: "检测预警失败", description: err.message });
+    } finally {
+      setCheckingAlerts(false);
+    }
+  };
+
+  const handleToggleAlert = async (alert: PriceAlertItem) => {
+    try {
+      await updatePriceAlert(alert.id, alert.triggered ? { reset_trigger: true } : { active: !alert.active });
+      await loadAlerts();
+      toast({
+        tone: "success",
+        title: alert.triggered
+          ? `已重新激活：${alert.summary_zh}`
+          : alert.active
+            ? `已暂停监控：${alert.summary_zh}`
+            : `已恢复监控：${alert.summary_zh}`,
+      });
+    } catch (e) {
+      toast({ tone: "danger", title: "更新预警状态失败", description: (e as ApiError).message });
+    }
+  };
+
+  const confirmDeleteAlert = async () => {
+    if (!deletingAlert) return;
+    setDeleteBusy(true);
+    try {
+      await deletePriceAlert(deletingAlert.id);
+      toast({ tone: "info", title: `已删除预警：${deletingAlert.summary_zh}` });
+      setDeletingAlert(null);
+      await loadAlerts();
+    } catch (e) {
+      toast({ tone: "danger", title: "删除预警失败", description: (e as ApiError).message });
+    } finally {
+      setDeleteBusy(false);
+    }
+  };
 
   const switchTab = (next: Tab) => {
     lastPushedTabRef.current = next;
@@ -200,6 +290,8 @@ function SignalCenterContent() {
 
   const counts =
     signals.state === "ready" ? { risk: l1.length, plans: l2.length, watch: l3.length } : null;
+  const alertBadgeCount =
+    alertsState.state === "ready" ? alertsState.data.active_count + alertsState.data.triggered_count : null;
 
   const generateBrief = async () => {
     setGenerating(true);
@@ -301,6 +393,16 @@ function SignalCenterContent() {
             label: "观察池",
             icon: <Compass className="h-3.5 w-3.5" aria-hidden />,
             badge: counts ? counts.watch : null,
+          },
+          {
+            id: "alerts",
+            label: "价格/均线预警",
+            icon: <BellRing className="h-3.5 w-3.5" aria-hidden />,
+            badge: alertBadgeCount,
+            badgeTone:
+              alertsState.state === "ready" && alertsState.data.triggered_count > 0
+                ? "danger"
+                : "accent",
           },
           {
             id: "brief",
@@ -405,6 +507,157 @@ function SignalCenterContent() {
             </Card>
           ) : null}
 
+          {tab === "alerts" ? (
+            <Card>
+              <CardHeader
+                className={CARD_HEAD}
+                title={
+                  <span className="flex items-center gap-1.5">
+                    <span>个性化价格与均线穿越预警</span>
+                    <InfoTip text="支持设置目标价阈值（高于/低于）与 MA20/50/100/200 均线真实穿越预警，后台定时巡检并支持 Webhook 实时推送。" />
+                  </span>
+                }
+                description="由后台定时任务与手动检测双轨驱动，均线穿越严格记录初始相对位置，杜绝建单即误报。"
+                aside={
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      loading={checkingAlerts}
+                      onClick={handleCheckAlerts}
+                      icon={<RefreshCw className="h-3.5 w-3.5" />}
+                    >
+                      立即检测
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="primary"
+                      onClick={() => setAlertModalOpen(true)}
+                      icon={<BellPlus className="h-3.5 w-3.5" />}
+                    >
+                      新建预警
+                    </Button>
+                  </div>
+                }
+              />
+              {alertsState.state === "loading" ? (
+                <LoadingBlock label="正在加载价格与均线预警规则…" rows={3} />
+              ) : alertsState.state === "error" ? (
+                <ErrorBlock
+                  title="预警列表加载失败"
+                  message={alertsState.error}
+                  onRetry={loadAlerts}
+                />
+              ) : alertsState.data.items.length === 0 ? (
+                <EmptyBlock
+                  title="尚未创建自定义价格或均线预警"
+                  description="可针对任意美股、港股或 A 股标的设置目标价突破或 MA20/50/100/200 均线穿越提醒，触发后自动同步 Webhook。"
+                  action={
+                    <Button
+                      size="sm"
+                      variant="primary"
+                      onClick={() => setAlertModalOpen(true)}
+                      icon={<BellPlus className="h-3.5 w-3.5" />}
+                    >
+                      创建首条预警
+                    </Button>
+                  }
+                />
+              ) : (
+                <ul className="divide-y divide-line border-t border-line">
+                  {alertsState.data.items.map((al) => {
+                    const ccy = inferCurrencyFromSymbol(al.symbol);
+                    return (
+                      <li
+                        key={al.id}
+                        className="flex flex-col gap-2 px-4 py-3 transition-colors duration-fast hover:bg-accent/[0.03] sm:flex-row sm:items-center sm:justify-between"
+                      >
+                        <div className="min-w-0 flex-1 space-y-1">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <Link
+                              href={`/stock/${encodeURIComponent(al.symbol)}`}
+                              className="num text-body font-bold text-ink hover:text-accentStrong"
+                            >
+                              {al.symbol}
+                            </Link>
+                            <Pill tone={al.target_type === "SMA" ? "accent" : "neutral"}>
+                              {al.target_type === "SMA" ? `MA${al.sma_period} 穿越` : "价格阈值"}
+                            </Pill>
+                            <Pill
+                              tone={
+                                al.triggered
+                                  ? "negative"
+                                  : al.active
+                                    ? "positive"
+                                    : "neutral"
+                              }
+                            >
+                              {al.triggered ? "已触发" : al.active ? "监控中" : "已暂停"}
+                            </Pill>
+                            {al.notify_webhook ? (
+                              <span className="rounded-pill bg-accentSoft/70 px-2 py-0.5 text-[10.5px] font-medium text-accentStrong">
+                                Webhook 联动
+                              </span>
+                            ) : null}
+                          </div>
+
+                          <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-label text-inkSoft">
+                            <span className="font-medium text-ink">{al.summary_zh}</span>
+                            {al.current_price != null ? (
+                              <span className="num text-micro text-muted">
+                                现价 {fmtMoney(al.current_price, 2, ccy)}
+                                {al.distance_pct != null
+                                  ? `（距目标 ${al.distance_pct >= 0 ? "+" : ""}${al.distance_pct.toFixed(1)}%）`
+                                  : ""}
+                              </span>
+                            ) : null}
+                            {al.triggered && al.triggered_price != null ? (
+                              <span className="num text-micro text-negative">
+                                触发价 {fmtMoney(al.triggered_price, 2, ccy)} ·{" "}
+                                {formatDateTime(al.triggered_at) || ""}
+                              </span>
+                            ) : null}
+                          </div>
+                          {al.note ? (
+                            <p className="text-micro text-muted">备注：{al.note}</p>
+                          ) : null}
+                        </div>
+
+                        <div className="flex shrink-0 items-center gap-1.5">
+                          <Button
+                            size="sm"
+                            variant="secondary"
+                            onClick={() => handleToggleAlert(al)}
+                            icon={
+                              al.triggered ? (
+                                <RotateCcw className="h-3.5 w-3.5" />
+                              ) : al.active ? (
+                                <Pause className="h-3.5 w-3.5" />
+                              ) : (
+                                <Play className="h-3.5 w-3.5" />
+                              )
+                            }
+                          >
+                            {al.triggered ? "重新启用" : al.active ? "暂停" : "恢复"}
+                          </Button>
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            aria-label={`删除 ${al.summary_zh}`}
+                            onClick={() => setDeletingAlert(al)}
+                            icon={<Trash2 className="h-3.5 w-3.5 text-negative" />}
+                          >
+                            删除
+                          </Button>
+                        </div>
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
+            </Card>
+          ) : null}
+
           {tab === "brief" ? (
             <Card>
               <CardHeader
@@ -477,6 +730,30 @@ function SignalCenterContent() {
           setActivePlan(null);
           loadSignals(true);
         }}
+      />
+
+      <PriceAlertModal
+        open={alertModalOpen}
+        onClose={() => setAlertModalOpen(false)}
+        onCreated={() => {
+          void loadAlerts();
+          if (tab !== "alerts") switchTab("alerts");
+        }}
+      />
+
+      <ConfirmDialog
+        open={Boolean(deletingAlert)}
+        tone="danger"
+        title="确认删除该预警规则？"
+        description={
+          deletingAlert
+            ? `删除后系统将不再监控「${deletingAlert.summary_zh}」。该操作不可撤销。`
+            : ""
+        }
+        confirmLabel="确认删除"
+        loading={deleteBusy}
+        onConfirm={confirmDeleteAlert}
+        onCancel={() => setDeletingAlert(null)}
       />
     </div>
   );

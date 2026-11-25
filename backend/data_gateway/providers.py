@@ -26,14 +26,22 @@ HTTP_HEADERS: Dict[str, str] = {
 }
 
 MARKET_BAR_PROVIDERS: Dict[str, List[str]] = {
-    "us_equity": ["yahoo_v8", "yfinance", "tencent", "stooq"],
+    "us_equity": ["yahoo_v8", "yfinance", "cboe_cdn", "nasdaq_api", "tencent", "stooq"],
     "hk_equity": ["yahoo_v8", "tencent", "yfinance"],
     "a_share": ["tencent", "yahoo_v8", "yfinance"],
     "crypto": ["okx_public", "binance_public", "yahoo_v8", "yfinance"],
 }
 
 MARKET_QUOTE_PROVIDERS: Dict[str, List[str]] = {
-    "us_equity": ["yahoo_v8", "yfinance", "tencent_rt"],
+    "us_equity": [
+        "yahoo_v8",
+        "yfinance",
+        "cboe_cdn",
+        "nasdaq_api",
+        "finnhub",
+        "federal_reserve",
+        "tencent_rt",
+    ],
     "hk_equity": ["yahoo_v8", "tencent_rt", "yfinance"],
     "a_share": ["tencent_rt", "yahoo_v8", "yfinance"],
     "crypto": ["okx_public", "binance_public", "yahoo_v8", "yfinance"],

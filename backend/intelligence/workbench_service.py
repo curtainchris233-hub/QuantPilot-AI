@@ -235,6 +235,232 @@ def remove_watchlist_item(symbol: str) -> Tuple[Dict[str, Any], bool]:
     return saved, removed
 
 
+# ------------------------------------------------------------------
+# Multi-Group Named Watchlists (persisted in app_settings, 100% additive)
+# ------------------------------------------------------------------
+WATCHLIST_GROUPS_ROW_KEY = "personal_watchlist_groups"
+
+DEFAULT_STARTER_GROUPS: List[Dict[str, Any]] = [
+    {
+        "id": "ai-core",
+        "name": "AI 核心算力",
+        "description": "美股 AI 基础设施与科技龙头",
+        "symbols": ["NVDA", "MSFT", "AAPL", "QQQ"],
+    },
+    {
+        "id": "hk-cn-core",
+        "name": "港A 精选",
+        "description": "港股科技与 A 股核心蓝筹",
+        "symbols": ["0700.HK", "9988.HK", "600519.SH"],
+    },
+]
+
+
+def _slugify_group_id(name: str, existing_ids: set[str]) -> str:
+    import hashlib
+    import re
+
+    base = re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")
+    if not base:
+        base = "grp-" + hashlib.sha1(name.encode("utf-8")).hexdigest()[:6]
+    candidate = base[:24]
+    suffix = 2
+    while candidate in existing_ids or candidate == "all":
+        candidate = f"{base[:20]}-{suffix}"
+        suffix += 1
+    return candidate
+
+
+def _normalize_group_record(raw: Dict[str, Any], now_iso: Optional[str] = None) -> Optional[Dict[str, Any]]:
+    gid = str(raw.get("id") or "").strip()
+    name = str(raw.get("name") or "").strip()[:32]
+    if not gid or not name:
+        return None
+    desc = str(raw.get("description") or "").strip()[:120]
+    clean_syms: List[str] = []
+    seen = set()
+    for s in (raw.get("symbols") or []):
+        try:
+            canon = resolve_symbol_identity(str(s))["canonical"]
+            if canon not in seen:
+                seen.add(canon)
+                clean_syms.append(canon)
+        except InvalidSymbolError:
+            continue
+    return {
+        "id": gid,
+        "name": name,
+        "description": desc,
+        "symbols": clean_syms[:30],
+        "count": len(clean_syms[:30]),
+        "updated_at": str(raw.get("updated_at") or now_iso or datetime.now(timezone.utc).isoformat()),
+    }
+
+
+def _load_custom_groups_raw() -> Tuple[List[Dict[str, Any]], bool, Optional[str]]:
+    ensure_intelligence_tables()
+    db = SessionLocal()
+    try:
+        row = db.query(AppSetting).filter_by(key=WATCHLIST_GROUPS_ROW_KEY).first()
+        if row and row.value_json:
+            parsed = json.loads(row.value_json)
+            if isinstance(parsed, dict) and isinstance(parsed.get("groups"), list):
+                groups: List[Dict[str, Any]] = []
+                for g in parsed["groups"]:
+                    if isinstance(g, dict):
+                        norm = _normalize_group_record(g)
+                        if norm:
+                            groups.append(norm)
+                return groups, True, parsed.get("updated_at")
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("Failed to load personal_watchlist_groups: %s", exc)
+    finally:
+        db.close()
+
+    now_iso = datetime.now(timezone.utc).isoformat()
+    seeded = [g for g in (_normalize_group_record(raw, now_iso=now_iso) for raw in DEFAULT_STARTER_GROUPS) if g]
+    return seeded, False, None
+
+
+def _persist_custom_groups(groups: List[Dict[str, Any]]) -> Dict[str, Any]:
+    ensure_intelligence_tables()
+    now_iso = datetime.now(timezone.utc).isoformat()
+    payload = {"groups": groups, "updated_at": now_iso}
+    db = SessionLocal()
+    try:
+        row = db.query(AppSetting).filter_by(key=WATCHLIST_GROUPS_ROW_KEY).first()
+        serialized = json.dumps(payload, ensure_ascii=False)
+        if row is None:
+            db.add(AppSetting(key=WATCHLIST_GROUPS_ROW_KEY, value_json=serialized))
+        else:
+            row.value_json = serialized
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise
+    finally:
+        db.close()
+
+    return {
+        "groups": groups,
+        "count": len(groups),
+        "persisted": True,
+        "updated_at": now_iso,
+    }
+
+
+def list_watchlist_groups() -> Dict[str, Any]:
+    groups, persisted, updated_at = _load_custom_groups_raw()
+    return {
+        "groups": groups,
+        "count": len(groups),
+        "persisted": persisted,
+        "updated_at": updated_at,
+    }
+
+
+def create_watchlist_group(
+    *,
+    name: str,
+    description: str = "",
+    symbols: Optional[List[str]] = None,
+) -> Dict[str, Any]:
+    clean_name = str(name or "").strip()[:32]
+    if not clean_name:
+        raise ValueError("请输入自选分组名称。")
+    groups, _, _ = _load_custom_groups_raw()
+    if len(groups) >= 12:
+        raise ValueError("最多支持创建 12 个自定义自选分组。")
+    if any(g["name"].lower() == clean_name.lower() for g in groups):
+        raise ValueError(f"分组「{clean_name}」已存在。")
+
+    existing_ids = {g["id"] for g in groups}
+    now_iso = datetime.now(timezone.utc).isoformat()
+    norm_syms: List[str] = []
+    seen = set()
+    for raw_s in (symbols or []):
+        canon = resolve_symbol_identity(str(raw_s))["canonical"]
+        if canon not in seen:
+            seen.add(canon)
+            norm_syms.append(canon)
+
+    new_group = {
+        "id": _slugify_group_id(clean_name, existing_ids),
+        "name": clean_name,
+        "description": str(description or "").strip()[:120],
+        "symbols": norm_syms[:30],
+        "count": len(norm_syms[:30]),
+        "updated_at": now_iso,
+    }
+    saved = _persist_custom_groups([*groups, new_group])
+    return {"group": new_group, **saved}
+
+
+def delete_watchlist_group(group_id: str) -> Tuple[Dict[str, Any], bool]:
+    gid = str(group_id or "").strip()
+    groups, _, _ = _load_custom_groups_raw()
+    remaining = [g for g in groups if g["id"] != gid]
+    removed = len(remaining) != len(groups)
+    saved = _persist_custom_groups(remaining)
+    return saved, removed
+
+
+def add_symbol_to_group(group_id: str, symbol: str) -> Tuple[Dict[str, Any], Dict[str, Any], bool]:
+    """Add a canonical symbol to a named watchlist group (and ensure it exists in personal watchlist)."""
+    gid = str(group_id or "").strip()
+    ident = resolve_symbol_identity(symbol)
+    canonical = ident["canonical"]
+
+    groups, _, _ = _load_custom_groups_raw()
+    target: Optional[Dict[str, Any]] = None
+    for g in groups:
+        if g["id"] == gid:
+            target = g
+            break
+    if target is None:
+        raise KeyError(f"未找到分组 {gid!r}")
+
+    already = canonical in target["symbols"]
+    if not already:
+        if len(target["symbols"]) >= 30:
+            raise ValueError("单个分组最多支持 30 只标的。")
+        target["symbols"] = [canonical, *target["symbols"]]
+        target["count"] = len(target["symbols"])
+        target["updated_at"] = datetime.now(timezone.utc).isoformat()
+
+    saved = _persist_custom_groups(groups)
+
+    # Also ensure symbol is present in primary personal watchlist so quotes load automatically
+    try:
+        add_watchlist_item(canonical, group=target["name"])
+    except Exception:  # noqa: BLE001
+        pass
+
+    return saved, target, already
+
+
+def remove_symbol_from_group(group_id: str, symbol: str) -> Tuple[Dict[str, Any], Dict[str, Any], bool]:
+    gid = str(group_id or "").strip()
+    canonical = resolve_symbol_identity(symbol)["canonical"]
+    groups, _, _ = _load_custom_groups_raw()
+    target: Optional[Dict[str, Any]] = None
+    for g in groups:
+        if g["id"] == gid:
+            target = g
+            break
+    if target is None:
+        raise KeyError(f"未找到分组 {gid!r}")
+
+    before = len(target["symbols"])
+    target["symbols"] = [s for s in target["symbols"] if s != canonical]
+    target["count"] = len(target["symbols"])
+    removed = len(target["symbols"]) != before
+    if removed:
+        target["updated_at"] = datetime.now(timezone.utc).isoformat()
+    saved = _persist_custom_groups(groups)
+    return saved, target, removed
+
+
 def get_market_sessions(now_utc: Optional[datetime] = None) -> List[Dict[str, Any]]:
     """Compute real-time trading session state for US, HK, and A-Share markets using ZoneInfo."""
     now = now_utc if now_utc is not None else datetime.now(timezone.utc)

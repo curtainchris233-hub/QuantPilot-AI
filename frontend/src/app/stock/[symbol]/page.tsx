@@ -5,6 +5,7 @@ import { useParams, useRouter } from "next/navigation";
 import clsx from "clsx";
 import {
   ArrowLeft,
+  BellPlus,
   BookOpenText,
   ClipboardCheck,
   RefreshCw,
@@ -33,15 +34,19 @@ import {
   labelMetricKey,
 } from "@/lib/format";
 import { rememberSymbol } from "@/components/Navbar";
+import { PriceAlertModal } from "@/components/PriceAlertModal";
+import { SymbolTabStrip } from "@/components/SymbolTabStrip";
 import TradePlanModal from "@/components/TradePlanModal";
 import { CandlestickChart } from "@/components/CandlestickChart";
 import { ScoreBreakdownChart } from "@/components/ScoreBreakdownChart";
 import { NewsFeedPanel } from "@/components/NewsFeedPanel";
+import { useLiveQuotes } from "@/hooks/useLiveQuotes";
 import {
   AnimatedNumber,
   IconSwap,
   InfoTip,
   MotionPanel,
+  PriceFlash,
   useToast,
 } from "@/components/motion";
 import {
@@ -111,6 +116,7 @@ export default function StockPage() {
   const [barsRefreshing, setBarsRefreshing] = useState(false);
   const [inWatchlist, setInWatchlist] = useState(false);
   const [watchPending, setWatchPending] = useState(false);
+  const [alertModalOpen, setAlertModalOpen] = useState(false);
 
   const [period, setPeriod] = useState("6mo");
   const [interval, setInterval] = useState("1d");
@@ -119,6 +125,18 @@ export default function StockPage() {
   const [planError, setPlanError] = useState<string | null>(null);
   const [planLoading, setPlanLoading] = useState(false);
   const [planOpen, setPlanOpen] = useState(false);
+
+  const { quotes: liveQuoteMap } = useLiveQuotes(symbol ? [symbol] : [], {
+    intervalMs: 30_000,
+    enabled: Boolean(symbol),
+  });
+
+  useEffect(() => {
+    const fresh = symbol ? liveQuoteMap[symbol] : undefined;
+    if (fresh && fresh.quality_status !== "UNAVAILABLE" && fresh.price && fresh.price > 0) {
+      setQuote({ state: "ready", data: fresh });
+    }
+  }, [liveQuoteMap, symbol]);
 
   useEffect(() => {
     if (symbol) rememberSymbol(symbol);
@@ -308,6 +326,7 @@ export default function StockPage() {
 
   return (
     <div className="space-y-3">
+      {symbol ? <SymbolTabStrip activeSymbol={symbol} mode="stock" /> : null}
       <div className="flex flex-wrap items-center justify-between gap-2">
         <button
           type="button"
@@ -334,6 +353,14 @@ export default function StockPage() {
             }
           >
             {inWatchlist ? "已在自选" : "加入自选"}
+          </Button>
+          <Button
+            variant="secondary"
+            size="sm"
+            onClick={() => setAlertModalOpen(true)}
+            icon={<BellPlus className="h-3.5 w-3.5 text-accent" aria-hidden />}
+          >
+            创建预警
           </Button>
           <Button
             variant="secondary"
@@ -391,13 +418,15 @@ export default function StockPage() {
           <span className="flex flex-wrap items-baseline gap-x-2 gap-y-1 text-micro text-muted">
             {quoteData ? (
               <>
-                <span className="num text-h3 font-semibold leading-none tracking-tight text-ink">
-                  <AnimatedNumber
-                    value={quoteData.price}
-                    format={(v) => fmtMoney(v, 2, ccy)}
-                    duration={360}
-                  />
-                </span>
+                <PriceFlash value={quoteData.price}>
+                  <span className="num text-h3 font-semibold leading-none tracking-tight text-ink">
+                    <AnimatedNumber
+                      value={quoteData.price}
+                      format={(v) => fmtMoney(v, 2, ccy)}
+                      duration={360}
+                    />
+                  </span>
+                </PriceFlash>
                 <DeltaText value={quoteData.change_percent} />
                 {quoteData.quality_status ? (
                   <QualityBadge quality={quoteData.quality_status} asOf={quoteData.updated_at} />
@@ -791,6 +820,14 @@ export default function StockPage() {
           loadQuote(true);
           loadScore(true);
         }}
+      />
+
+      <PriceAlertModal
+        open={alertModalOpen}
+        defaultSymbol={symbol}
+        currentPrice={quoteData?.price ?? null}
+        currency={ccy}
+        onClose={() => setAlertModalOpen(false)}
       />
     </div>
   );

@@ -1722,6 +1722,8 @@ def reconfigure_gateway_cache(
                 for gw_attr in ("cache", "_cache"):
                     if hasattr(attr_val, gw_attr):
                         monkeypatch.setattr(attr_val, gw_attr, fresh_cache)
+                if hasattr(attr_val, "resilience") and hasattr(attr_val.resilience, "reset"):
+                    attr_val.resilience.reset()
                 try:
                     gw_vars = vars(attr_val)
                 except TypeError:
@@ -2182,6 +2184,14 @@ def isolated_db(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Dic
 @pytest.fixture(autouse=True)
 def provider_harness(monkeypatch: pytest.MonkeyPatch) -> ProviderHarness:
     """Strict offline network guard + configurable external provider boundary fakes."""
+    try:
+        from data_gateway.gateway import gateway as _gw
+
+        if hasattr(_gw, "resilience") and hasattr(_gw.resilience, "reset"):
+            _gw.resilience.reset()
+    except Exception:  # noqa: BLE001
+        pass
+
     harness = ProviderHarness()
     harness.register_default_market()
 
