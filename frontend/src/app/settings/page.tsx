@@ -1,16 +1,18 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { Database, Plug, RefreshCw, Save, Settings2 } from "lucide-react";
+import { Database, Layers, Plug, RefreshCw, Save, Settings2, ShieldCheck } from "lucide-react";
 import {
   ApiError,
   fetchAdaptersStatus,
   fetchConfig,
   fetchDataStatus,
   fetchHealth,
+  fetchProviderCatalog,
   updateConfig,
   type AdapterStatus,
   type AppConfig,
+  type ProviderCatalogResponse,
 } from "@/lib/api";
 import { LlmSettingsCard } from "@/components/LlmSettingsCard";
 import { WebhookSettingsCard } from "@/components/WebhookSettingsCard";
@@ -72,6 +74,7 @@ export default function SettingsPage() {
     state: "loading",
   });
   const [dataStatus, setDataStatus] = useState<LoadState<DataSource[]>>({ state: "loading" });
+  const [catalog, setCatalog] = useState<LoadState<ProviderCatalogResponse>>({ state: "loading" });
   const [config, setConfig] = useState<LoadState<AppConfig>>({ state: "loading" });
   // 后端 GET /api/settings/config 明确返回 persisted:false。这里照实读取而不是写死，
   // 以免将来后端真的落盘时页面还在说「不会持久化」。
@@ -100,14 +103,16 @@ export default function SettingsPage() {
       setHealth({ state: "loading" });
       setAdapters({ state: "loading" });
       setDataStatus({ state: "loading" });
+      setCatalog({ state: "loading" });
       setConfig({ state: "loading" });
     }
 
-    const [hRes, aRes, dRes, cRes] = await Promise.allSettled([
+    const [hRes, aRes, dRes, cRes, catRes] = await Promise.allSettled([
       fetchHealth(),
       fetchAdaptersStatus(),
       fetchDataStatus(),
       fetchConfig(),
+      fetchProviderCatalog(),
     ]);
 
     if (hRes.status === "fulfilled") {
@@ -129,6 +134,13 @@ export default function SettingsPage() {
     } else {
       const err = dRes.reason as ApiError;
       setDataStatus({ state: "error", error: err?.message || "读取数据源失败", code: err?.code });
+    }
+
+    if (catRes.status === "fulfilled") {
+      setCatalog({ state: "ready", data: catRes.value });
+    } else {
+      const err = catRes.reason as ApiError;
+      setCatalog({ state: "error", error: err?.message || "读取机构数据源目录失败", code: err?.code });
     }
 
     if (cRes.status === "fulfilled") {
@@ -252,7 +264,7 @@ export default function SettingsPage() {
       <WebhookSettingsCard />
 
       <div className="grid gap-3 lg:grid-cols-3">
-        <Card>
+        <Card className="min-w-0 overflow-hidden">
           <CardHeader
             title={
               <span className="flex items-center gap-1.5 text-body">
@@ -290,7 +302,7 @@ export default function SettingsPage() {
           ) : null}
         </Card>
 
-        <Card className="lg:col-span-2">
+        <Card className="min-w-0 overflow-hidden lg:col-span-2">
           <CardHeader
             title={
               <span className="flex items-center gap-1.5 text-body">
@@ -365,6 +377,109 @@ export default function SettingsPage() {
           ) : null}
         </Card>
       </div>
+
+      {/* OpenBB Institutional Data Source Catalog & 4-Layer Resilience Engine */}
+      <Card className="min-w-0 overflow-hidden">
+        <CardHeader
+          title={
+            <span className="flex items-center gap-1.5 text-body">
+              <Layers className="h-3.5 w-3.5 text-accent" aria-hidden />
+              OpenBB 机构级数据源目录与 4 层韧性引擎
+            </span>
+          }
+          description={
+            <span className="text-micro text-muted">
+              零 API Key 直连 CBOE、Nasdaq、SEC EDGAR XBRL 与美联储 H.15 / NY Fed SOFR，内置并发去重、限流熔断与多 Key 轮换。
+            </span>
+          }
+          aside={
+            catalog.state === "ready" ? (
+              <div className="flex flex-wrap items-center gap-1.5 text-micro">
+                <Pill tone="accent">
+                  并发合并 {catalog.data.resilience.coalesced_hits} 次
+                </Pill>
+                <Pill tone={catalog.data.resilience.cooldown_skips > 0 ? "caution" : "positive"}>
+                  熔断跳过 {catalog.data.resilience.cooldown_skips} 次
+                </Pill>
+                <Pill tone="neutral">
+                  <ShieldCheck className="mr-0.5 inline h-3 w-3" aria-hidden />
+                  冷却 {catalog.data.resilience.cooldown_seconds}s
+                </Pill>
+              </div>
+            ) : null
+          }
+        />
+        {catalog.state === "loading" ? (
+          <LoadingBlock label="正在读取机构级数据源目录…" rows={3} />
+        ) : catalog.state === "error" ? (
+          <ErrorBlock
+            title="机构数据源目录读取失败"
+            message={catalog.error}
+            retrying={refreshing}
+            onRetry={() => loadAll(true)}
+          />
+        ) : (
+          <div className="grid grid-cols-1 gap-2.5 px-4 pb-4 md:grid-cols-2 xl:grid-cols-3">
+            {catalog.data.providers.map((p) => {
+              const statusTone =
+                p.runtime_status === "HEALTHY"
+                  ? "positive"
+                  : p.runtime_status === "READY"
+                    ? "accent"
+                    : p.runtime_status === "COOLDOWN" || p.runtime_status === "DEGRADED"
+                      ? "caution"
+                      : "neutral";
+              const statusText =
+                p.runtime_status === "HEALTHY"
+                  ? "运行正常"
+                  : p.runtime_status === "READY"
+                    ? "零 Key 就绪"
+                    : p.runtime_status === "COOLDOWN"
+                      ? `冷却中 ${p.cooldown_remaining_s}s`
+                      : p.runtime_status === "DEGRADED"
+                        ? "降级重试"
+                        : "可选未配置";
+              return (
+                <div
+                  key={p.id}
+                  className="glass-subcard flex flex-col justify-between gap-2 p-3"
+                >
+                  <div className="space-y-1">
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="truncate text-label font-semibold text-ink">{p.name}</div>
+                        <div className="flex flex-wrap items-center gap-1 pt-0.5 text-[10.5px] text-muted">
+                          <span>{p.origin}</span>
+                          <span>·</span>
+                          <span>{p.tier === "ZERO_KEY" ? "免费零 Key" : "可选 Key 池"}</span>
+                        </div>
+                      </div>
+                      <Pill tone={statusTone}>{statusText}</Pill>
+                    </div>
+                    <p className="text-micro leading-relaxed text-inkSoft">{p.description}</p>
+                  </div>
+
+                  <div className="flex flex-wrap items-center justify-between gap-1.5 border-t border-line/60 pt-2">
+                    <div className="flex flex-wrap gap-1">
+                      {p.capabilities.slice(0, 3).map((cap) => (
+                        <span
+                          key={cap}
+                          className="rounded-pill bg-accentSoft/60 px-2 py-0.5 text-[10px] font-medium text-accentStrong"
+                        >
+                          {cap}
+                        </span>
+                      ))}
+                    </div>
+                    {p.latency_ms != null ? (
+                      <span className="num text-[10.5px] text-muted">{Math.round(p.latency_ms)} ms</span>
+                    ) : null}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </Card>
 
       <Card>
         <CardHeader

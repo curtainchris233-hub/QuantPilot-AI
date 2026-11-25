@@ -24,24 +24,32 @@ import {
 } from "lucide-react";
 import {
   ApiError,
+  addSymbolToWatchlistGroup,
   addWatchlistItem,
+  createWatchlistGroup,
+  deleteWatchlistGroup,
   fetchActiveSignals,
   fetchBars,
   fetchDailyBrief,
+  fetchMacroRates,
   fetchPortfolio,
   fetchRiskPolicy,
   fetchTradeJournal,
+  fetchWatchlistGroups,
   fetchWorkbenchPulse,
+  removeSymbolFromWatchlistGroup,
   removeWatchlistItem,
   type ActiveSignals,
   type Bar,
   type DailyBrief,
+  type MacroRatesResponse,
   type MarketSession,
   type Portfolio,
   type PulseCard,
   type RiskPolicyData,
   type SignalItem,
   type TradeJournalResponse,
+  type WatchlistGroup,
   type WatchlistQuote,
   type WorkbenchPulse,
 } from "@/lib/api";
@@ -54,12 +62,15 @@ import TradePlanModal from "@/components/TradePlanModal";
 import {
   AnimatedNumber,
   Collapsible,
+  ConfirmDialog,
   InfoTip,
   MotionBar,
   MotionPanel,
+  PriceFlash,
   useToast,
 } from "@/components/motion";
 import { inferCurrencyFromSymbol, normalizeSymbolInput } from "@/lib/format";
+import { getAllMarketSessionClocks, type MarketSessionClock } from "@/lib/marketSession";
 import {
   Button,
   Card,
@@ -182,8 +193,23 @@ export default function GlacierWorkbenchPage() {
   const [watchErr, setWatchErr] = useState<string | null>(null);
   const [activePlan, setActivePlan] = useState<SignalItem | null>(null);
 
+  // OpenBB Fed H.15 Macro Yield Curve + NY Fed SOFR
+  const [macroRates, setMacroRates] = useState<MacroRatesResponse | null>(null);
+
+  // Multi-Group Named Watchlists (OpenStock NamedListTabs pattern)
+  const [watchGroups, setWatchGroups] = useState<WatchlistGroup[]>([]);
+  const [activeGroupId, setActiveGroupId] = useState<string>("all");
+  const [creatingGroup, setCreatingGroup] = useState(false);
+  const [newGroupName, setNewGroupName] = useState("");
+  const [groupToDelete, setGroupToDelete] = useState<WatchlistGroup | null>(null);
+  const [deletingGroupBusy, setDeletingGroupBusy] = useState(false);
+
+  // Live Tri-Market Open/Close Countdown Clock
+  const [liveClocks, setLiveClocks] = useState<MarketSessionClock[]>([]);
+
   const { toast } = useToast();
   const barsLoadedRef = useRef<Set<string>>(new Set());
+  const watchInputRef = useRef<HTMLInputElement | null>(null);
 
   /* --------------------------------------------------------- data loaders */
 
@@ -269,6 +295,12 @@ export default function GlacierWorkbenchPage() {
     fetchRiskPolicy()
       .then((res) => setPolicy(res))
       .catch(() => {});
+    fetchWatchlistGroups()
+      .then((res) => setWatchGroups(res.groups || []))
+      .catch(() => {});
+    fetchMacroRates(false)
+      .then((res) => setMacroRates(res))
+      .catch(() => {});
   }, []);
 
   const loadBarsFor = useCallback(async (symbols: string[]) => {
@@ -299,6 +331,14 @@ export default function GlacierWorkbenchPage() {
     loadPortfolio();
     loadTradingMeta();
   }, [loadPulse, loadSignals, loadBrief, loadPortfolio, loadTradingMeta]);
+
+  useEffect(() => {
+    setLiveClocks(getAllMarketSessionClocks());
+    const id = window.setInterval(() => {
+      setLiveClocks(getAllMarketSessionClocks());
+    }, 30_000);
+    return () => window.clearInterval(id);
+  }, []);
 
   // Fetch sparkline bars for visible market overview ETFs + watchlist
   useEffect(() => {
@@ -355,10 +395,22 @@ export default function GlacierWorkbenchPage() {
     setWatchBusy(true);
     setWatchErr(null);
     try {
-      await addWatchlistItem({ symbol: sym });
+      if (activeGroupId !== "all") {
+        const res = await addSymbolToWatchlistGroup(activeGroupId, sym);
+        setWatchGroups(res.groups || []);
+        toast({
+          tone: "success",
+          title: `已归档 ${sym} 至「${res.group.name}」`,
+          durationMs: 2400,
+        });
+      } else {
+        await addWatchlistItem({ symbol: sym });
+        toast({ tone: "success", title: `已加入自选：${sym}`, durationMs: 2400 });
+      }
       setNewWatchSym("");
       await loadPulse(true);
-      toast({ tone: "success", title: `已加入自选：${sym}`, durationMs: 2600 });
+      // Continuous filing UX: keep cursor in input for adding the next symbol seamlessly
+      watchInputRef.current?.focus();
     } catch (err) {
       setWatchErr((err as ApiError)?.message || "添加自选失败");
     } finally {
@@ -370,26 +422,47 @@ export default function GlacierWorkbenchPage() {
     setWatchBusy(true);
     setWatchErr(null);
     try {
-      await removeWatchlistItem(symbol);
-      await loadPulse(true);
-      toast({
-        tone: "info",
-        title: `已从自选移除 ${symbol}`,
-        description: "如需恢复可点击右侧撤销。",
-        durationMs: 5500,
-        action: {
-          label: "撤销移除",
-          onClick: async () => {
-            try {
-              await addWatchlistItem({ symbol });
-              await loadPulse(true);
-              toast({ tone: "success", title: `已恢复自选：${symbol}`, durationMs: 2200 });
-            } catch {
-              toast({ tone: "danger", title: `恢复 ${symbol} 失败` });
-            }
+      if (activeGroupId !== "all") {
+        const res = await removeSymbolFromWatchlistGroup(activeGroupId, symbol);
+        setWatchGroups(res.groups || []);
+        toast({
+          tone: "info",
+          title: `已从「${res.group.name}」移出 ${symbol}`,
+          durationMs: 4200,
+          action: {
+            label: "撤销",
+            onClick: async () => {
+              try {
+                const back = await addSymbolToWatchlistGroup(activeGroupId, symbol);
+                setWatchGroups(back.groups || []);
+              } catch {
+                /* ignore */
+              }
+            },
           },
-        },
-      });
+        });
+      } else {
+        await removeWatchlistItem(symbol);
+        await loadPulse(true);
+        toast({
+          tone: "info",
+          title: `已从自选移除 ${symbol}`,
+          description: "如需恢复可点击右侧撤销。",
+          durationMs: 5500,
+          action: {
+            label: "撤销移除",
+            onClick: async () => {
+              try {
+                await addWatchlistItem({ symbol });
+                await loadPulse(true);
+                toast({ tone: "success", title: `已恢复自选：${symbol}`, durationMs: 2200 });
+              } catch {
+                toast({ tone: "danger", title: `恢复 ${symbol} 失败` });
+              }
+            },
+          },
+        });
+      }
     } catch (err) {
       setWatchErr((err as ApiError)?.message || "移除自选失败");
     } finally {
@@ -397,10 +470,79 @@ export default function GlacierWorkbenchPage() {
     }
   };
 
+  const handleCreateGroup = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const name = newGroupName.trim();
+    if (!name) return;
+    setWatchBusy(true);
+    setWatchErr(null);
+    try {
+      const res = await createWatchlistGroup({ name });
+      setWatchGroups(res.groups || []);
+      setActiveGroupId(res.group.id);
+      setNewGroupName("");
+      setCreatingGroup(false);
+      toast({ tone: "success", title: `已创建分组「${res.group.name}」` });
+    } catch (err) {
+      setWatchErr((err as ApiError)?.message || "创建分组失败");
+    } finally {
+      setWatchBusy(false);
+    }
+  };
+
+  const confirmDeleteGroup = async () => {
+    if (!groupToDelete) return;
+    setDeletingGroupBusy(true);
+    try {
+      const res = await deleteWatchlistGroup(groupToDelete.id);
+      setWatchGroups(res.groups || []);
+      if (activeGroupId === groupToDelete.id) setActiveGroupId("all");
+      toast({ tone: "info", title: `已删除自选分组「${groupToDelete.name}」` });
+      setGroupToDelete(null);
+    } catch (err) {
+      toast({ tone: "danger", title: "删除分组失败", description: (err as ApiError)?.message });
+    } finally {
+      setDeletingGroupBusy(false);
+    }
+  };
+
   /* ------------------------------------------------------ derived metrics */
 
   const sessions: MarketSession[] = pulse.state === "ready" ? pulse.data.sessions : [];
-  const watchItems: WatchlistQuote[] = pulse.state === "ready" ? pulse.data.watchlist.items : [];
+  const allWatchItems: WatchlistQuote[] = pulse.state === "ready" ? pulse.data.watchlist.items : [];
+  const activeCustomGroup = useMemo(
+    () => watchGroups.find((g) => g.id === activeGroupId) || null,
+    [watchGroups, activeGroupId],
+  );
+  const watchItems: WatchlistQuote[] = useMemo(() => {
+    if (!activeCustomGroup) return allWatchItems;
+    const bySym = new Map(allWatchItems.map((it) => [it.canonical_symbol.toUpperCase(), it]));
+    return activeCustomGroup.symbols.map(
+      (sym) =>
+        bySym.get(sym.toUpperCase()) || {
+          symbol: sym,
+          canonical_symbol: sym,
+          name: sym,
+          market: "us_equity",
+          market_timezone: "America/New_York",
+          currency: inferCurrencyFromSymbol(sym),
+          group: activeCustomGroup.name,
+          note: "",
+          added_at: "",
+          price: null,
+          change: null,
+          change_percent: null,
+          volume: null,
+          pe_ratio: null,
+          market_cap: null,
+          quality_status: "UNAVAILABLE",
+          source: "none",
+          updated_at: null,
+          in_portfolio: false,
+          holding_quantity: 0,
+        },
+    );
+  }, [activeCustomGroup, allWatchItems]);
   const vixLevel = pulse.state === "ready" && pulse.data.vix_available ? pulse.data.vix_level : null;
 
   const overviewCards = useMemo(() => {
@@ -567,12 +709,23 @@ export default function GlacierWorkbenchPage() {
               <span className="text-[11px] font-bold uppercase tracking-[0.11em] text-accentStrong">
                 AI DAILY INTELLIGENCE · 今日投研
               </span>
-              {sessions.map((s) => (
-                <Pill key={s.market} tone={sessionTone(s.status)} title={`${s.timezone} ${s.local_time}`}>
-                  {s.label} {s.status_label}
-                  <span className="num opacity-85">{s.local_time}</span>
-                </Pill>
-              ))}
+              {liveClocks.length > 0
+                ? liveClocks.map((clk) => (
+                    <Pill
+                      key={clk.code}
+                      tone={clk.tone}
+                      title={`${clk.label} 当地时间 ${clk.localTime} · ${clk.countdownText}`}
+                    >
+                      {clk.label} {clk.phaseLabel}
+                      <span className="num opacity-85">· {clk.countdownText}</span>
+                    </Pill>
+                  ))
+                : sessions.map((s) => (
+                    <Pill key={s.market} tone={sessionTone(s.status)} title={`${s.timezone} ${s.local_time}`}>
+                      {s.label} {s.status_label}
+                      <span className="num opacity-85">{s.local_time}</span>
+                    </Pill>
+                  ))}
             </div>
 
             <h1 className="mt-2 text-[22px] font-bold leading-snug tracking-tight text-ink sm:text-[26px]">
@@ -705,9 +858,11 @@ export default function GlacierWorkbenchPage() {
                         </Pill>
                       </div>
                       <div className="mt-1">
-                        <div className="num text-[20px] font-bold leading-tight tracking-tight text-ink">
-                          {formatPulsePrice(card)}
-                        </div>
+                        <PriceFlash value={card.price}>
+                          <div className="num text-[20px] font-bold leading-tight tracking-tight text-ink">
+                            {formatPulsePrice(card)}
+                          </div>
+                        </PriceFlash>
                         <div className="mt-0.5 flex items-center justify-between gap-1 text-micro">
                           {card.price !== null ? <DeltaText value={card.change_percent} /> : <span className="text-muted">—</span>}
                           <span className="num text-[10.5px] text-muted">{card.label}</span>
@@ -745,6 +900,43 @@ export default function GlacierWorkbenchPage() {
                 })}
               </div>
 
+              {marketTab === "macro" && macroRates?.available ? (
+                <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 rounded-[12px] border border-white/85 bg-white/70 px-3 py-2 text-[11px]">
+                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                    <span className="font-semibold text-accentStrong">Fed H.15 美债曲线</span>
+                    {macroRates.yields["2Y"] != null ? (
+                      <span className="num text-inkSoft">
+                        2Y <strong className="text-ink">{macroRates.yields["2Y"].toFixed(2)}%</strong>
+                      </span>
+                    ) : null}
+                    {macroRates.yields["10Y"] != null ? (
+                      <span className="num text-inkSoft">
+                        10Y <strong className="text-ink">{macroRates.yields["10Y"].toFixed(2)}%</strong>
+                      </span>
+                    ) : null}
+                    {macroRates.spread_10y_2y != null ? (
+                      <span
+                        className={clsx(
+                          "num font-semibold",
+                          macroRates.spread_10y_2y < 0 ? "text-negative" : "text-positive",
+                        )}
+                      >
+                        10Y-2Y {macroRates.spread_10y_2y >= 0 ? "+" : ""}
+                        {macroRates.spread_10y_2y.toFixed(2)}%
+                      </span>
+                    ) : null}
+                    {macroRates.sofr?.rate != null ? (
+                      <span className="num text-inkSoft">
+                        SOFR <strong className="text-ink">{macroRates.sofr.rate.toFixed(2)}%</strong>
+                      </span>
+                    ) : null}
+                  </div>
+                  <Pill tone={macroRates.inverted ? "negative" : macroRates.curve_signal === "FLAT" ? "caution" : "positive"}>
+                    {macroRates.curve_label_zh}
+                  </Pill>
+                </div>
+              ) : null}
+
               <div className="mt-2 flex items-center justify-between text-[10.5px] text-muted">
                 <span>
                   {marketTab === "us"
@@ -753,7 +945,7 @@ export default function GlacierWorkbenchPage() {
                       ? "港股核心 ETF：盈富基金 2800.HK · 恒生科技 3033.HK"
                       : marketTab === "cn"
                         ? "A 股核心指数：沪深 300 · 创业板指"
-                        : "跨资产：美债 10Y · 黄金 GLD · 波动率 VIX"}
+                        : "跨资产：美联储 H.15 利率曲线 · 黄金 GLD · 波动率 VIX"}
                 </span>
                 {pulse.data.as_of ? (
                   <span className="num">更新 {formatDateTime(pulse.data.as_of)}</span>
@@ -882,14 +1074,101 @@ export default function GlacierWorkbenchPage() {
             <MotionPanel panelKey={oppTab} className="flex flex-1 flex-col">
               {oppTab === "watch" ? (
                 <div className="flex flex-1 flex-col px-4 pb-3.5">
+                  {/* Multi-Group Named Watchlist Tabs */}
+                  <div className="mb-2 flex flex-wrap items-center gap-1">
+                    <button
+                      type="button"
+                      onClick={() => setActiveGroupId("all")}
+                      className={clsx(
+                        "pressable rounded-pill border px-2.5 py-0.5 text-[11px] font-medium",
+                        activeGroupId === "all"
+                          ? "border-accent/40 bg-accentSoft text-accentStrong"
+                          : "border-line bg-white/75 text-muted hover:text-ink",
+                      )}
+                    >
+                      全部 ({allWatchItems.length})
+                    </button>
+                    {watchGroups.map((g) => {
+                      const active = activeGroupId === g.id;
+                      return (
+                        <span
+                          key={g.id}
+                          className={clsx(
+                            "inline-flex items-center gap-1 rounded-pill border pl-2.5 pr-1.5 py-0.5 text-[11px] font-medium",
+                            active
+                              ? "border-accent/40 bg-accentSoft text-accentStrong"
+                              : "border-line bg-white/75 text-muted hover:text-ink",
+                          )}
+                        >
+                          <button
+                            type="button"
+                            onClick={() => setActiveGroupId(g.id)}
+                            className="pressable leading-none"
+                          >
+                            {g.name} ({g.count})
+                          </button>
+                          {active ? (
+                            <button
+                              type="button"
+                              aria-label={`删除分组 ${g.name}`}
+                              title="删除此分组"
+                              onClick={() => setGroupToDelete(g)}
+                              className="pressable rounded-full p-0.5 text-muted hover:bg-negativeSoft hover:text-negative"
+                            >
+                              <Trash2 className="h-2.5 w-2.5" aria-hidden />
+                            </button>
+                          ) : null}
+                        </span>
+                      );
+                    })}
+                    {creatingGroup ? (
+                      <form onSubmit={handleCreateGroup} className="inline-flex items-center gap-1">
+                        <input
+                          autoFocus
+                          value={newGroupName}
+                          onChange={(e) => setNewGroupName(e.target.value)}
+                          onKeyDown={(e) => {
+                            if (e.key === "Escape") {
+                              setCreatingGroup(false);
+                              setNewGroupName("");
+                            }
+                          }}
+                          placeholder="分组名如 半导体"
+                          className="h-6 w-24 rounded-pill border border-accent/50 bg-white px-2 text-[11px] text-ink focus:outline-none"
+                        />
+                        <button
+                          type="submit"
+                          disabled={watchBusy}
+                          className="pressable rounded-pill bg-accent px-2 py-0.5 text-[10.5px] font-medium text-white"
+                        >
+                          保存
+                        </button>
+                      </form>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => setCreatingGroup(true)}
+                        className="pressable inline-flex items-center gap-0.5 rounded-pill border border-dashed border-lineStrong px-2 py-0.5 text-[11px] text-muted hover:border-accent/40 hover:text-accentStrong"
+                      >
+                        <Plus className="h-2.5 w-2.5" aria-hidden />
+                        新分组
+                      </button>
+                    )}
+                  </div>
+
                   <form onSubmit={handleAddWatch} className="mb-2.5 flex items-center gap-1.5">
                     <input
+                      ref={watchInputRef}
                       value={newWatchSym}
                       onChange={(e) => {
                         setNewWatchSym(e.target.value);
                         if (watchErr) setWatchErr(null);
                       }}
-                      placeholder="输入代码或名称（TSLA / 腾讯 / 600519）"
+                      placeholder={
+                        activeCustomGroup
+                          ? `连续添加至「${activeCustomGroup.name}」（如 TSLA / 腾讯）`
+                          : "输入代码或名称（TSLA / 腾讯 / 600519）"
+                      }
                       autoComplete="off"
                       spellCheck={false}
                       className="h-8 min-w-0 flex-1 rounded-control border border-lineStrong bg-white/90 px-2.5 text-micro text-ink placeholder:text-mutedSoft focus:border-accent focus:outline-none"
@@ -908,9 +1187,12 @@ export default function GlacierWorkbenchPage() {
                   {watchErr ? <p className="animate-qp-shake mb-1.5 text-nano text-negative">{watchErr}</p> : null}
 
                   {watchItems.length === 0 ? (
-                    <EmptyBlock title="暂无自选标的" description="可在上方输入代码或中文名添加美/港/A 股。" />
+                    <EmptyBlock
+                      title={activeCustomGroup ? `分组「${activeCustomGroup.name}」暂无标的` : "暂无自选标的"}
+                      description="可在上方连续输入代码或中文名归档美/港/A 股。"
+                    />
                   ) : (
-                    <div className="max-h-[225px] overflow-y-auto">
+                    <div className="max-h-[210px] overflow-y-auto">
                       <table className="w-full border-collapse text-micro">
                         <tbody className="divide-y divide-line/70">
                           {watchItems.map((it) => {
@@ -928,7 +1210,9 @@ export default function GlacierWorkbenchPage() {
                                   <span className="ml-1.5 text-[10.5px] text-muted">{it.name}</span>
                                 </td>
                                 <td className="num py-1.5 text-right font-medium text-ink">
-                                  {it.price !== null ? fmtMoney(it.price, 2, wCcy) : "不可用"}
+                                  <PriceFlash value={it.price}>
+                                    {it.price !== null ? fmtMoney(it.price, 2, wCcy) : "不可用"}
+                                  </PriceFlash>
                                 </td>
                                 <td className="py-1.5 pl-2 text-right">
                                   {it.price !== null ? <DeltaText value={it.change_percent} /> : "—"}
@@ -938,7 +1222,7 @@ export default function GlacierWorkbenchPage() {
                                     type="button"
                                     onClick={() => handleRemoveWatch(it.canonical_symbol)}
                                     aria-label={`移除 ${it.canonical_symbol}`}
-                                    title="移除自选（支持 5 秒撤销）"
+                                    title={activeCustomGroup ? `从「${activeCustomGroup.name}」移出` : "移除自选（支持 5 秒撤销）"}
                                     className="pressable rounded p-1 text-mutedSoft opacity-75 transition-opacity hover:bg-negativeSoft hover:text-negative sm:opacity-0 sm:group-hover:opacity-100 focus:opacity-100"
                                   >
                                     <Trash2 className="h-3 w-3" aria-hidden />
@@ -1327,7 +1611,7 @@ export default function GlacierWorkbenchPage() {
 
       {/* Compact Glacier Glass Data Trust & Quality Provenance Strip */}
       <TrustPanel
-        watchItems={watchItems}
+        watchItems={allWatchItems}
         pulseCards={
           pulse.state === "ready"
             ? [
@@ -1351,6 +1635,21 @@ export default function GlacierWorkbenchPage() {
           loadSignals();
           loadTradingMeta();
         }}
+      />
+
+      <ConfirmDialog
+        open={Boolean(groupToDelete)}
+        tone="danger"
+        title="确认删除该自选分组？"
+        description={
+          groupToDelete
+            ? `将删除自定义分组「${groupToDelete.name}」（包含 ${groupToDelete.count} 只标的）。全部自选池中的标的记录不受影响。`
+            : ""
+        }
+        confirmLabel="确认删除分组"
+        loading={deletingGroupBusy}
+        onConfirm={confirmDeleteGroup}
+        onCancel={() => setGroupToDelete(null)}
       />
     </div>
   );

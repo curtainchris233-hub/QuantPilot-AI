@@ -16,6 +16,7 @@ from api import (
     intelligence_router,
     trend_router,
     trading_router,
+    alerts_router,
 )
 
 # Configure logging
@@ -69,6 +70,7 @@ app.include_router(research_router)
 app.include_router(intelligence_router)
 app.include_router(trend_router)
 app.include_router(trading_router)
+app.include_router(alerts_router)
 
 @app.get("/")
 def root():
@@ -80,6 +82,8 @@ def root():
         "endpoints": [
             "/api/workbench/pulse",
             "/api/workbench/watchlist",
+            "/api/workbench/watchlist/groups",
+            "/api/alerts",
             "/api/intelligence/news",
             "/api/intelligence/analyze-event",
             "/api/trend/analyze/{symbol}",
@@ -91,6 +95,8 @@ def root():
             "/api/trading/kill-switch",
             "/api/trading/orders/intent",
             "/api/market/overview",
+            "/api/market/macro",
+            "/api/market/providers/catalog",
             "/api/market/quotes",
             "/api/market/fundamentals/{symbol}",
             "/api/scoring/evaluate/{symbol}",

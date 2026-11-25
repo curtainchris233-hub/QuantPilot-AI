@@ -62,6 +62,7 @@ import {
 } from "@/lib/format";
 import { ChanlunChart, type ChanlunLayerToggles } from "@/components/ChanlunChart";
 import { rememberSymbol } from "@/components/Navbar";
+import { SymbolTabStrip } from "@/components/SymbolTabStrip";
 import {
   AnimatedNumber,
   Collapsible,
@@ -726,6 +727,11 @@ function TrendWorkbenchInner() {
 
   return (
     <div className="space-y-3">
+      <SymbolTabStrip
+        activeSymbol={analysis?.canonical_symbol || symbol}
+        mode="trend"
+        onSelectSymbol={selectSymbol}
+      />
       {/* ------------------------------------------------ Page Header */}
       <PageHead
         title="K 线趋势"

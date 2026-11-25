@@ -169,6 +169,24 @@ def get_data_health():
         db.close()
 
 
+@router.get("/macro")
+def get_macro_rates(refresh: bool = Query(False, description="Force refresh Fed H.15 yield curve & SOFR")):
+    """
+    Authoritative Federal Reserve H.15 US Treasury Yield Curve (3M-30Y, 10Y-2Y spread)
+    and NY Fed SOFR overnight rate (zero API key, OpenBB institutional sources).
+    """
+    return gateway.get_macro_rates(force_refresh=refresh)
+
+
+@router.get("/providers/catalog")
+def get_market_providers_catalog():
+    """
+    Full catalog of integrated zero-key & optional-key market data providers
+    (OpenBB institutional + OpenStock resilience telemetry + live cooldown status).
+    """
+    return gateway.get_provider_catalog_with_health()
+
+
 _SECTOR_BENCHMARKS = [
     {"symbol": "XLK", "name": "科技", "en_name": "Technology"},
     {"symbol": "XLC", "name": "通信", "en_name": "Communication"},

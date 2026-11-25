@@ -3,9 +3,11 @@ from data_gateway.quality import assess_data_quality, QualityStatus
 from data_gateway.gateway import gateway
 
 def test_assess_data_quality_valid():
+    from datetime import datetime, timedelta, timezone
+
     sample = {
         "price": 150.25,
-        "updated_at": "2026-11-18T10:00:00Z"
+        "updated_at": (datetime.now(timezone.utc) - timedelta(hours=1)).isoformat(),
     }
     status = assess_data_quality(sample)
     assert status in [QualityStatus.REALTIME, QualityStatus.DELAYED, QualityStatus.EOD]
@@ -410,10 +412,10 @@ def test_fallback_chain_order_by_market(monkeypatch):
     _cleanup_symbols(*test_syms)
     try:
         for raw_sym, expected_order in [
-            ("ZZUSX", ["yahoo_v8", "yfinance", "tencent", "stooq"]),
+            ("ZZUSX", ["yahoo_v8", "yfinance", "cboe_cdn", "nasdaq_api", "tencent", "stooq"]),
             ("9991.HK", ["yahoo_v8", "tencent", "yfinance"]),
             ("600991.SH", ["tencent", "yahoo_v8", "yfinance"]),
-            ("^ZZIX", ["yahoo_v8", "yfinance"]),  # skips unsupported tencent/stooq
+            ("^ZZIX", ["yahoo_v8", "yfinance"]),  # skips unsupported cboe/nasdaq/tencent/stooq
         ]:
             calls = []
 
@@ -426,6 +428,8 @@ def test_fallback_chain_order_by_market(monkeypatch):
 
             monkeypatch.setattr(gw, "_fetch_yahoo_v8_bars", _fail("yahoo_v8"))
             monkeypatch.setattr(gw, "_fetch_yfinance_bars", _fail("yfinance"))
+            monkeypatch.setattr(gw, "_fetch_cboe_bars", _fail("cboe_cdn"))
+            monkeypatch.setattr(gw, "_fetch_nasdaq_bars", _fail("nasdaq_api"))
             monkeypatch.setattr(gw, "_fetch_tencent_bars", _fail("tencent"))
             monkeypatch.setattr(gw, "_fetch_stooq_bars", _fail("stooq"))
 
@@ -724,9 +728,22 @@ def test_quote_contract_h1_h2_stale_and_unavailable_inv01(monkeypatch):
     _cleanup_symbols(test_sym)
     try:
         # 1) All providers fail on cold DB -> explicit UNAVAILABLE (never cached, never persisted)
-        for attr in ("_fetch_yahoo_v8_quote", "_fetch_yfinance_quote", "_fetch_tencent_rt_quote"):
+        for attr in (
+            "_fetch_yahoo_v8_quote",
+            "_fetch_yfinance_quote",
+            "_fetch_cboe_quote",
+            "_fetch_nasdaq_quote",
+            "_fetch_tencent_rt_quote",
+        ):
             monkeypatch.setattr(gw, attr, lambda ident: (_ for _ in ()).throw(RuntimeError("offline")))
-        for attr in ("_fetch_yahoo_v8_bars", "_fetch_yfinance_bars", "_fetch_tencent_bars", "_fetch_stooq_bars"):
+        for attr in (
+            "_fetch_yahoo_v8_bars",
+            "_fetch_yfinance_bars",
+            "_fetch_cboe_bars",
+            "_fetch_nasdaq_bars",
+            "_fetch_tencent_bars",
+            "_fetch_stooq_bars",
+        ):
             monkeypatch.setattr(gw, attr, lambda *a, **kw: (_ for _ in ()).throw(RuntimeError("offline")))
 
         unavail = gw.get_quote(test_sym)
@@ -1051,7 +1068,14 @@ def test_period_slicing_resampling_and_provenance_h3(monkeypatch):
         assert prov_2y["quality_status"] == QualityStatus.EOD
 
         # Force refresh when all live providers fail -> DB STALE fallback
-        for attr in ("_fetch_yahoo_v8_bars", "_fetch_yfinance_bars", "_fetch_tencent_bars", "_fetch_stooq_bars"):
+        for attr in (
+            "_fetch_yahoo_v8_bars",
+            "_fetch_yfinance_bars",
+            "_fetch_cboe_bars",
+            "_fetch_nasdaq_bars",
+            "_fetch_tencent_bars",
+            "_fetch_stooq_bars",
+        ):
             monkeypatch.setattr(gw, attr, lambda *a, **kw: (_ for _ in ()).throw(RuntimeError("offline")))
         stale_bars, stale_prov = gw.get_bars_with_provenance(sym, period="3mo", force_refresh=True)
         assert len(stale_bars) > 0
@@ -1357,6 +1381,8 @@ def test_fundamentals_db_stale_fallback_and_unavailable_inv02(monkeypatch):
         # Cold DB + live failure -> explicit UNAVAILABLE with all 22 fields strictly None
         monkeypatch.setattr(gw, "_fetch_yfinance_info", lambda ident: (_ for _ in ()).throw(RuntimeError("down")))
         monkeypatch.setattr(gw, "_fetch_tencent_valuation", lambda ident: (_ for _ in ()).throw(RuntimeError("down")))
+        monkeypatch.setattr(gw, "_fetch_sec_edgar_fundamentals", lambda ident: (_ for _ in ()).throw(RuntimeError("down")))
+        monkeypatch.setattr(gw, "_fetch_nasdaq_fundamentals", lambda ident: (_ for _ in ()).throw(RuntimeError("down")))
 
         unavail = gw.get_fundamentals(sym)
         assert unavail["provenance"]["quality_status"] == QualityStatus.UNAVAILABLE
@@ -1717,7 +1743,13 @@ def test_md1_incompatible_refetch_failure_does_not_poison_multiyear_cache_c1_bug
         db_seed = [b for b in all_bars if b["date"] <= cutoff_10d]
         gw._upsert_bars_to_db(sym, db_seed, source="yahoo_v8", adjustment_mode="adjusted")
 
-        for attr in ("_fetch_yahoo_v8_bars", "_fetch_yfinance_bars", "_fetch_stooq_bars"):
+        for attr in (
+            "_fetch_yahoo_v8_bars",
+            "_fetch_yfinance_bars",
+            "_fetch_cboe_bars",
+            "_fetch_nasdaq_bars",
+            "_fetch_stooq_bars",
+        ):
             monkeypatch.setattr(gw, attr, lambda *a, **kw: (_ for _ in ()).throw(RuntimeError("offline")))
 
         # Subcase A: secondary full refetch raises RuntimeError

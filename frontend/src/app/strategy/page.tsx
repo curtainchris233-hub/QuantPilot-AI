@@ -20,6 +20,7 @@ import {
   createShadowSession,
   fetchStrategies,
   fetchWatchlist,
+  fetchWatchlistGroups,
   runBacktest,
   runBatchStrategyScan,
   runWalkForwardValidation,
@@ -27,6 +28,7 @@ import {
   type BatchValidateResponse,
   type Strategy,
   type WalkForwardResponse,
+  type WatchlistGroup,
 } from "@/lib/api";
 import {
   fmtRate,
@@ -149,6 +151,7 @@ function StrategyLabInner() {
   const [batchSymbols, setBatchSymbols] = useState("NVDA, AAPL, MSFT, 0700.HK, BTC-USDT");
   const [batchState, setBatchState] = useState<LoadState<BatchValidateResponse>>({ state: "idle" });
   const [fillingWatchlist, setFillingWatchlist] = useState(false);
+  const [watchGroups, setWatchGroups] = useState<WatchlistGroup[]>([]);
 
   // One-click Deploy to Shadow Trading state
   const [deployingShadow, setDeployingShadow] = useState(false);
@@ -176,6 +179,9 @@ function StrategyLabInner() {
 
   useEffect(() => {
     loadStrategies();
+    fetchWatchlistGroups()
+      .then((res) => setWatchGroups(res.groups || []))
+      .catch(() => {});
   }, [loadStrategies]);
 
   const patch = (next: Partial<Form>) => setForm((prev) => ({ ...prev, ...next }));
@@ -519,6 +525,29 @@ function StrategyLabInner() {
                     </button>
                   ) : null}
                 </div>
+                {watchGroups.length > 0 ? (
+                  <div className="mt-1.5 flex flex-wrap items-center gap-1">
+                    <span className="text-[10.5px] text-muted">分组快填：</span>
+                    {watchGroups.map((g) => (
+                      <button
+                        key={g.id}
+                        type="button"
+                        onClick={() => {
+                          if (!g.symbols.length) return;
+                          setBatchSymbols(g.symbols.join(", "));
+                          toast({
+                            tone: "info",
+                            title: `已导入「${g.name}」分组（${g.symbols.length} 只标的）`,
+                            durationMs: 2200,
+                          });
+                        }}
+                        className="pressable rounded-pill border border-line bg-white/80 px-2 py-0.5 text-[10.5px] font-medium text-inkSoft hover:border-accent/40 hover:text-accentStrong"
+                      >
+                        {g.name} ({g.count})
+                      </button>
+                    ))}
+                  </div>
+                ) : null}
               </div>
             ) : (
               <Field label="标的代码" hint="支持代码或中文名">

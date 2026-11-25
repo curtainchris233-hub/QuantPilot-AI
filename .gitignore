@@ -41,6 +41,8 @@ backend/data/*.db
 backend/data/*.sqlite
 backend/data/*.sqlite3
 *.db
+*.db-wal
+*.db-shm
 *.sqlite
 *.sqlite3
 data_cache/

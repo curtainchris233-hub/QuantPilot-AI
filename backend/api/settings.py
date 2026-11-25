@@ -127,6 +127,7 @@ def get_system_health():
         "redis_connected": redis_info["redis_connected"],
         "redis_error": redis_info["redis_error"],
         "cache_stats": redis_info["cache_stats"],
+        "resilience": gateway.resilience.snapshot(),
         "status": "HEALTHY" if db_ok else "DEGRADED",
         "checked_at": datetime.now(timezone.utc).isoformat(),
     }

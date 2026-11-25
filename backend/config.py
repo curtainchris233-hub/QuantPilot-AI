@@ -42,6 +42,12 @@ class Settings(BaseSettings):
     OPENAI_API_KEY: str = ""
     ANTHROPIC_API_KEY: str = ""
 
+    # Institutional & Optional Market Data Providers (OpenBB / OpenStock inspired; zero-key works out of the box)
+    SEC_EDGAR_USER_AGENT: str = "QuantPilot-AI/2.2 (quantpilot-research@users.noreply.github.com)"
+    FINNHUB_API_KEY: str = ""
+    FINNHUB_API_KEYS: str = ""
+    FRED_API_KEY: str = ""
+
     # CORS
     CORS_ORIGINS: List[str] = [
         "http://localhost:3000",
