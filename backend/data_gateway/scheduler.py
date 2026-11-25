@@ -44,6 +44,11 @@ def sync_market_data_job():
             check_all_price_alerts(force_refresh=False)
         except Exception as e:
             logger.warning(f"Error checking price/SMA alerts: {e}")
+        try:
+            from services.signal_ledger import backfill_open_signals
+            backfill_open_signals()
+        except Exception as e:
+            logger.warning(f"Error backfilling signal ledger: {e}")
         logger.info("Scheduled market data sync completed successfully.")
     except Exception as e:
         logger.error(f"Error in background sync job: {e}")

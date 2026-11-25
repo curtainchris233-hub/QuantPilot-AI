@@ -450,6 +450,21 @@ def scan_watchlist_trends(
                                 "new_state_label": alert_obj.new_state_label,
                             }
                         )
+                        try:
+                            from services.signal_ledger import record_signal_event
+
+                            record_signal_event(
+                                dedupe_key=f"trend:{sym}:{alert_obj.change_type}:{fp[:12]}",
+                                source="TREND_ALERT",
+                                signal_type=alert_obj.change_type,
+                                direction="LONG" if is_buy else "BEAR_DEFENSE",
+                                symbol=sym,
+                                market=snapshot.get("market") or "us_equity",
+                                title=alert_obj.title,
+                                entry_price=float(snapshot.get("last_close") or 0.0),
+                            )
+                        except Exception:
+                            pass
                 elif prev_row.fingerprint != fp:
                     try:
                         prev_snap = json.loads(prev_row.state_json or "{}")
@@ -502,6 +517,25 @@ def scan_watchlist_trends(
                                 "new_state_label": alert_obj.new_state_label,
                             }
                         )
+                        try:
+                            from services.signal_ledger import record_signal_event
+
+                            ct = alert_obj.change_type
+                            is_long_delta = ct in ("NEW_BUY_POINT", "ZHONGSHU_BREAKOUT") or (
+                                ct == "RESONANCE_FLIP" and snapshot.get("stance") == "BULLISH"
+                            )
+                            record_signal_event(
+                                dedupe_key=f"trend:{sym}:{ct}:{fp[:12]}",
+                                source="TREND_ALERT",
+                                signal_type=ct,
+                                direction="LONG" if is_long_delta else "BEAR_DEFENSE",
+                                symbol=sym,
+                                market=snapshot.get("market") or "us_equity",
+                                title=alert_obj.title,
+                                entry_price=float(snapshot.get("last_close") or 0.0),
+                            )
+                        except Exception:
+                            pass
 
         db.commit()
         unread_total = db.query(TrendAlertEvent).filter_by(is_read=False).count()

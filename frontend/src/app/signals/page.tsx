@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import {
   AlertTriangle,
+  BarChart3,
   BellPlus,
   BellRing,
   ClipboardCheck,
@@ -20,17 +21,20 @@ import {
 } from "lucide-react";
 import {
   ApiError,
+  backfillSignalLedger,
   checkPriceAlerts,
   deletePriceAlert,
   fetchActiveSignals,
   fetchDailyBrief,
   fetchPriceAlerts,
+  fetchSignalLedger,
   updatePriceAlert,
   type ActiveSignals,
   type DailyBrief,
   type PriceAlertItem,
   type PriceAlertsListResponse,
   type SignalItem,
+  type SignalLedgerSummaryResponse,
 } from "@/lib/api";
 import { BriefMarkdown } from "@/components/BriefMarkdown";
 import { PriceAlertModal } from "@/components/PriceAlertModal";
@@ -65,8 +69,8 @@ import {
 
 const CARD_HEAD = "!px-4 !pb-2.5 !pt-3";
 
-type Tab = "risk" | "plans" | "watch" | "alerts" | "brief";
-const VALID_TABS = new Set<Tab>(["risk", "plans", "watch", "alerts", "brief"]);
+type Tab = "risk" | "plans" | "watch" | "alerts" | "ledger" | "brief";
+const VALID_TABS = new Set<Tab>(["risk", "plans", "watch", "alerts", "ledger", "brief"]);
 
 type LoadState<T> =
   | { state: "loading" }
@@ -131,6 +135,12 @@ function SignalCenterContent() {
   const [checkingAlerts, setCheckingAlerts] = useState(false);
   const [deletingAlert, setDeletingAlert] = useState<PriceAlertItem | null>(null);
   const [deleteBusy, setDeleteBusy] = useState(false);
+
+  // Zero-Lookahead Signal Verification Ledger state
+  const [ledgerState, setLedgerState] = useState<LoadState<SignalLedgerSummaryResponse>>({
+    state: "loading",
+  });
+  const [backfillingLedger, setBackfillingLedger] = useState(false);
 
   const lastPushedTabRef = useRef<Tab | null>(null);
 
@@ -215,17 +225,46 @@ function SignalCenterContent() {
     }
   }, []);
 
+  const loadLedger = useCallback(async () => {
+    try {
+      const res = await fetchSignalLedger(30, 50);
+      setLedgerState({ state: "ready", data: res });
+    } catch (e) {
+      const err = e as ApiError;
+      setLedgerState({ state: "error", error: err.message || "加载信号记账本失败", code: err.code });
+    }
+  }, []);
+
   useEffect(() => {
     loadSignals(false);
     loadBrief(false);
     loadAlerts();
-  }, [loadSignals, loadBrief, loadAlerts]);
+    loadLedger();
+  }, [loadSignals, loadBrief, loadAlerts, loadLedger]);
+
+  const handleBackfillLedger = async () => {
+    setBackfillingLedger(true);
+    try {
+      const res = await backfillSignalLedger();
+      setLedgerState({ state: "ready", data: res.ledger });
+      toast({
+        tone: "success",
+        title: `战绩回填完成（更新 ${res.backfill.updated} 条 · 已完结 ${res.backfill.completed} 条）`,
+        description: `严格按截至 ${res.backfill.max_settled_date} 已收盘日线零未来函数回填。`,
+      });
+    } catch (e) {
+      const err = e as ApiError;
+      toast({ tone: "danger", title: "战绩回填失败", description: err.message });
+    } finally {
+      setBackfillingLedger(false);
+    }
+  };
 
   const handleCheckAlerts = async () => {
     setCheckingAlerts(true);
     try {
       const res = await checkPriceAlerts({ refresh: true });
-      await loadAlerts();
+      await Promise.all([loadAlerts(), loadLedger()]);
       toast({
         tone: res.triggered_count > 0 ? "warn" : "success",
         title:
@@ -403,6 +442,15 @@ function SignalCenterContent() {
               alertsState.state === "ready" && alertsState.data.triggered_count > 0
                 ? "danger"
                 : "accent",
+          },
+          {
+            id: "ledger",
+            label: "信号战绩",
+            icon: <BarChart3 className="h-3.5 w-3.5" aria-hidden />,
+            badge:
+              ledgerState.state === "ready" && ledgerState.data.total_records > 0
+                ? ledgerState.data.total_records
+                : null,
           },
           {
             id: "brief",
@@ -654,6 +702,249 @@ function SignalCenterContent() {
                     );
                   })}
                 </ul>
+              )}
+            </Card>
+          ) : null}
+
+          {tab === "ledger" ? (
+            <Card>
+              <CardHeader
+                className={CARD_HEAD}
+                title={
+                  <span className="inline-flex items-center gap-1.5">
+                    <span>实盘预警与信号战绩记账本（近 30 日）</span>
+                    <InfoTip text="每条触发的价格/均线/缠论预警自动静默入账；严格按已收盘日线零未来函数回填 EOD / T+3 / T+5 / MAE / MFE，多头胜率与防守拦截有效率独立核算、永不混算。" />
+                  </span>
+                }
+                description="多头信号统计盈利胜率，防守/跌破信号独立统计拦截有效率（后续走弱或最大不利波动 ≤ -1%）。"
+                aside={
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    onClick={handleBackfillLedger}
+                    loading={backfillingLedger}
+                    icon={<RefreshCw className="h-3.5 w-3.5" />}
+                  >
+                    立即回填最新战绩
+                  </Button>
+                }
+              />
+
+              {ledgerState.state === "loading" ? (
+                <LoadingBlock label="正在读取历史信号记账本…" rows={4} />
+              ) : ledgerState.state === "error" ? (
+                <ErrorBlock
+                  title="信号记账本读取失败"
+                  message={ledgerState.error}
+                  onRetry={loadLedger}
+                />
+              ) : (
+                <div className="space-y-3 border-t border-line px-4 py-3.5">
+                  {/* Strictly separated LONG vs BEAR_DEFENSE KPI summary cards */}
+                  <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+                    <div className="rounded-subcard border border-line/70 bg-white/55 px-3.5 py-3">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-micro font-semibold text-ink">
+                          多头进攻信号（LONG）
+                        </span>
+                        <Pill
+                          tone={
+                            ledgerState.data.long_stats.win_rate_pct == null
+                              ? "neutral"
+                              : ledgerState.data.long_stats.win_rate_pct >= 50
+                                ? "positive"
+                                : "caution"
+                          }
+                        >
+                          胜率{" "}
+                          {ledgerState.data.long_stats.win_rate_pct != null
+                            ? `${ledgerState.data.long_stats.win_rate_pct.toFixed(1)}%`
+                            : "待结算"}
+                        </Pill>
+                      </div>
+                      <div className="num mt-2 grid grid-cols-3 gap-2 text-micro">
+                        <div>
+                          <div className="text-nano text-muted">已结算 / 总计</div>
+                          <div className="font-semibold text-ink">
+                            {ledgerState.data.long_stats.settled} / {ledgerState.data.long_stats.total}
+                          </div>
+                        </div>
+                        <div>
+                          <div className="text-nano text-muted">均值 T+3</div>
+                          <div className="font-semibold text-ink">
+                            {ledgerState.data.long_stats.avg_t3_pct != null ? (
+                              <DeltaText value={ledgerState.data.long_stats.avg_t3_pct} />
+                            ) : (
+                              "—"
+                            )}
+                          </div>
+                        </div>
+                        <div>
+                          <div className="text-nano text-muted">均值 T+5</div>
+                          <div className="font-semibold text-ink">
+                            {ledgerState.data.long_stats.avg_t5_pct != null ? (
+                              <DeltaText value={ledgerState.data.long_stats.avg_t5_pct} />
+                            ) : (
+                              "—"
+                            )}
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="rounded-subcard border border-line/70 bg-white/55 px-3.5 py-3">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-micro font-semibold text-ink">
+                          防守拦截信号（BEAR_DEFENSE）
+                        </span>
+                        <Pill
+                          tone={
+                            ledgerState.data.defense_stats.effectiveness_pct == null
+                              ? "neutral"
+                              : ledgerState.data.defense_stats.effectiveness_pct >= 50
+                                ? "positive"
+                                : "caution"
+                          }
+                        >
+                          有效率{" "}
+                          {ledgerState.data.defense_stats.effectiveness_pct != null
+                            ? `${ledgerState.data.defense_stats.effectiveness_pct.toFixed(1)}%`
+                            : "待结算"}
+                        </Pill>
+                      </div>
+                      <div className="num mt-2 grid grid-cols-3 gap-2 text-micro">
+                        <div>
+                          <div className="text-nano text-muted">有效 / 已结算</div>
+                          <div className="font-semibold text-ink">
+                            {ledgerState.data.defense_stats.effective_hits} /{" "}
+                            {ledgerState.data.defense_stats.settled}
+                          </div>
+                        </div>
+                        <div>
+                          <div className="text-nano text-muted">均值 EOD</div>
+                          <div className="font-semibold text-ink">
+                            {ledgerState.data.defense_stats.avg_eod_pct != null ? (
+                              <DeltaText value={ledgerState.data.defense_stats.avg_eod_pct} />
+                            ) : (
+                              "—"
+                            )}
+                          </div>
+                        </div>
+                        <div>
+                          <div className="text-nano text-muted">均值 MAE</div>
+                          <div className="font-semibold text-ink">
+                            {ledgerState.data.defense_stats.avg_mae_pct != null ? (
+                              <DeltaText value={ledgerState.data.defense_stats.avg_mae_pct} />
+                            ) : (
+                              "—"
+                            )}
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+
+                  {ledgerState.data.items.length === 0 ? (
+                    <EmptyBlock
+                      title="近 30 日暂无已触发的预警或趋势信号记录"
+                      description="当价格/均线穿越预警或缠论趋势异动触发时，系统会自动静默入账并按已收盘日线追踪后续收益。"
+                    />
+                  ) : (
+                    <div className="overflow-x-auto rounded-subcard border border-line/70">
+                      <table className="w-full min-w-[640px] border-collapse text-left text-micro">
+                        <thead>
+                          <tr className="border-b border-line bg-surfaceMuted/60 text-nano text-muted">
+                            <th className="px-3 py-2 font-medium">标的 / 信号</th>
+                            <th className="px-3 py-2 font-medium">方向</th>
+                            <th className="px-3 py-2 font-medium">触发价</th>
+                            <th className="px-3 py-2 font-medium">EOD</th>
+                            <th className="px-3 py-2 font-medium">T+3</th>
+                            <th className="px-3 py-2 font-medium">T+5</th>
+                            <th className="px-3 py-2 font-medium">MAE / MFE</th>
+                            <th className="px-3 py-2 font-medium">状态</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-line/60">
+                          {ledgerState.data.items.map((item) => {
+                            const ccy = inferCurrencyFromSymbol(item.symbol);
+                            return (
+                              <tr key={item.id} className="hover:bg-accentSoft/20">
+                                <td className="px-3 py-2">
+                                  <Link
+                                    href={`/stock/${encodeURIComponent(item.symbol)}`}
+                                    className="font-semibold text-ink hover:text-accent"
+                                  >
+                                    {item.symbol}
+                                  </Link>
+                                  <div className="text-nano text-muted">
+                                    {item.signal_label_zh} · {item.trigger_date}
+                                  </div>
+                                </td>
+                                <td className="px-3 py-2">
+                                  <Pill
+                                    tone={item.direction === "LONG" ? "positive" : "caution"}
+                                  >
+                                    {item.direction === "LONG" ? "多头" : "防守"}
+                                  </Pill>
+                                </td>
+                                <td className="num px-3 py-2 font-medium text-ink">
+                                  {fmtMoney(item.entry_price, 2, ccy)}
+                                </td>
+                                <td className="num px-3 py-2">
+                                  {item.ret_eod_pct != null ? (
+                                    <DeltaText value={item.ret_eod_pct} />
+                                  ) : (
+                                    <span className="text-muted">—</span>
+                                  )}
+                                </td>
+                                <td className="num px-3 py-2">
+                                  {item.ret_t3_pct != null ? (
+                                    <DeltaText value={item.ret_t3_pct} />
+                                  ) : (
+                                    <span className="text-muted">—</span>
+                                  )}
+                                </td>
+                                <td className="num px-3 py-2">
+                                  {item.ret_t5_pct != null ? (
+                                    <DeltaText value={item.ret_t5_pct} />
+                                  ) : (
+                                    <span className="text-muted">—</span>
+                                  )}
+                                </td>
+                                <td className="num px-3 py-2 text-nano">
+                                  <span className="text-negative">
+                                    {item.mae_pct != null ? `${item.mae_pct.toFixed(1)}%` : "—"}
+                                  </span>
+                                  <span className="mx-1 text-muted">/</span>
+                                  <span className="text-positive">
+                                    {item.mfe_pct != null
+                                      ? `${item.mfe_pct >= 0 ? "+" : ""}${item.mfe_pct.toFixed(1)}%`
+                                      : "—"}
+                                  </span>
+                                </td>
+                                <td className="px-3 py-2">
+                                  {item.settled ? (
+                                    <Pill tone={item.outcome_hit ? "positive" : "negative"}>
+                                      {item.direction === "LONG"
+                                        ? item.outcome_hit
+                                          ? "命中"
+                                          : "未达"
+                                        : item.outcome_hit
+                                          ? "有效拦截"
+                                          : "误报"}
+                                    </Pill>
+                                  ) : (
+                                    <Pill tone="neutral">待收盘结算</Pill>
+                                  )}
+                                </td>
+                              </tr>
+                            );
+                          })}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
+                </div>
               )}
             </Card>
           ) : null}
