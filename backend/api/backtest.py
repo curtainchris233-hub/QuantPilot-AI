@@ -1,4 +1,4 @@
-from fastapi import APIRouter, HTTPException, Body
+from fastapi import APIRouter, HTTPException, Body, Request
 from typing import Dict, Any, List, Optional
 from datetime import datetime, timezone
 from backtest.engine import BacktestEngine
@@ -183,7 +183,7 @@ def api_walk_forward(payload: Dict[str, Any] = Body(...)):
 
 
 @router.post("/batch-validate")
-def api_batch_validate(payload: Dict[str, Any] = Body(...)):
+def api_batch_validate(request: Request, payload: Dict[str, Any] = Body(...)):
     """Batch-run a strategy across multiple symbols and compute Ledoit-Wolf Risk-Parity portfolio weights."""
     raw_symbols = payload.get("symbols")
     symbols: List[str] = []
@@ -193,9 +193,12 @@ def api_batch_validate(payload: Dict[str, Any] = Body(...)):
         symbols = [str(x).strip().upper() for x in raw_symbols if str(x).strip()]
 
     if not symbols:
-        from intelligence.workbench_service import load_watchlist
-        wl = load_watchlist()
-        symbols = [it["canonical_symbol"] for it in wl.get("items", [])][:8]
+        if request.state.can_access_private_data:
+            from intelligence.workbench_service import get_watchlist
+
+            symbols = [item["canonical_symbol"] for item in get_watchlist()["items"]][:8]
+        else:
+            symbols = settings.DEFAULT_UNIVERSE[:8]
 
     cleaned_symbols: List[str] = []
     for sym in symbols[:10]:

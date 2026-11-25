@@ -19,19 +19,6 @@ const ALLOWED_PREFIXES = new Set([
   "settings",
 ]);
 
-// Stateless read-only compute POSTs allowed for public demo visitors (still rate-limited).
-const PUBLIC_READONLY_POST_PATHS = [
-  "screener/scan",
-  "backtest/run",
-  "scoring/custom-evaluate",
-];
-
-function isPublicReadonlyPost(pathStr: string): boolean {
-  if (PUBLIC_READONLY_POST_PATHS.includes(pathStr)) return true;
-  if (pathStr.startsWith("signals/generate-plan/")) return true;
-  return false;
-}
-
 function getClientIp(req: NextRequest): string {
   const fwd = req.headers.get("x-forwarded-for");
   if (fwd) {
@@ -70,35 +57,23 @@ async function proxyRequest(
     );
   }
 
-  const pathStr = path.join("/");
+  const pathStr = path.map(encodeURIComponent).join("/");
   const method = req.method.toUpperCase();
-  const scope = req.nextUrl.searchParams.get("scope")?.toUpperCase();
-  const forceRegen = req.nextUrl.searchParams.get("force_regenerate")?.toLowerCase() === "true";
-
-  const session = await getServerSession(req.headers);
+  const serviceSecret = process.env.INTERNAL_SERVICE_SECRET?.trim();
+  const session = serviceSecret ? await getServerSession(req.headers) : null;
   const admin = isAdminSession(session);
 
-  const requiresAdmin =
-    scope === "PRIVATE_OWNER" ||
-    (pathStr === "signals/daily-brief" && forceRegen) ||
-    method === "PUT" ||
-    method === "PATCH" ||
-    method === "DELETE" ||
-    (method === "POST" && !isPublicReadonlyPost(pathStr));
-
-  if (requiresAdmin && !admin) {
-    return NextResponse.json(
-      {
-        detail: {
-          code: "UNAUTHORIZED",
-          message: "该操作或私有账户视角需要管理员登录后才能执行。",
-        },
-      },
-      { status: 401 },
-    );
+  if (admin && method !== "GET" && method !== "HEAD") {
+    const site = process.env.BETTER_AUTH_URL?.trim() || req.nextUrl.origin;
+    if (req.headers.get("origin") !== new URL(site).origin) {
+      return NextResponse.json(
+        { detail: { code: "ORIGIN_REQUIRED", message: "请从 QuantPilot 网页提交操作。" } },
+        { status: 403 },
+      );
+    }
   }
 
-  if (!admin) {
+  if (serviceSecret && !admin) {
     const rl = await checkRateLimit(`ip:${getClientIp(req)}`, {
       prefix: "qp:bff:public",
       limit: 60,
@@ -138,7 +113,6 @@ async function proxyRequest(
 
   // Strip any client-supplied internal headers and attach authoritative BFF credentials.
   forwardHeaders.set("X-QuantPilot-User-Role", admin ? "admin" : "public");
-  const serviceSecret = process.env.INTERNAL_SERVICE_SECRET?.trim();
   if (serviceSecret) {
     forwardHeaders.set("X-QuantPilot-Service-Secret", serviceSecret);
   }
@@ -152,6 +126,7 @@ async function proxyRequest(
       headers: forwardHeaders,
       body: body && body.byteLength > 0 ? body : undefined,
       cache: "no-store",
+      redirect: "error",
       signal: AbortSignal.timeout(45_000),
     });
 
@@ -163,19 +138,16 @@ async function proxyRequest(
     }
     respHeaders.set("cache-control", "no-store");
 
-    return new NextResponse(respBody, {
+    return new NextResponse([204, 205, 304].includes(upstream.status) ? null : respBody, {
       status: upstream.status,
       headers: respHeaders,
     });
-  } catch (err) {
+  } catch {
     return NextResponse.json(
       {
         detail: {
           code: "BACKEND_UNREACHABLE",
-          message:
-            err instanceof Error
-              ? `量化引擎连接失败：${err.message}`
-              : "量化引擎服务不可达，请确认后端已启动。",
+          message: "量化引擎暂不可达，请稍后重试。",
         },
       },
       { status: 502 },

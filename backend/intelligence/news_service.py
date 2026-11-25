@@ -34,7 +34,7 @@ from data_gateway.gateway import gateway
 from data_gateway.quality import QualityStatus
 from data_gateway.symbols import InvalidSymbolError, resolve_symbol_identity
 from database import SessionLocal, ensure_intelligence_tables
-from intelligence.workbench_service import _load_holding_map, get_watchlist
+from intelligence.workbench_service import _load_holding_map, _seed_default_items, get_watchlist
 from models.intelligence import MarketNewsItem
 
 logger = logging.getLogger(__name__)
@@ -565,6 +565,8 @@ def get_market_news(
     symbol: Optional[str] = None,
     limit: int = 30,
     refresh: bool = False,
+    *,
+    public_only: bool = False,
 ) -> Dict[str, Any]:
     """Retrieve normalized, deduplicated market & watchlist news with honest provenance."""
     norm_scope = (scope or "all").strip().lower()
@@ -576,14 +578,15 @@ def get_market_news(
         target_ident = resolve_symbol_identity(symbol)
 
     clamped_limit = max(1, min(60, int(limit)))
-    wl_items = get_watchlist()["items"]
+    wl_items = _seed_default_items() if public_only else get_watchlist()["items"]
     watchlist_ordered = [it["canonical_symbol"] for it in wl_items]
     watchlist_set = set(watchlist_ordered)
-    holdings_map = _load_holding_map()
+    holdings_map = {} if public_only else _load_holding_map()
     holding_set = set(holdings_map.keys())
     known_symbols = watchlist_set | holding_set | {"SPY", "QQQ", "DIA", "2800.HK", "3033.HK", "000300.SH", "399006.SZ", "GLD"}
 
-    cache_key = f"market_news:{norm_scope}:{target_ident['canonical'] if target_ident else '*'}:{clamped_limit}"
+    audience = "public" if public_only else "owner"
+    cache_key = f"market_news:{audience}:{norm_scope}:{target_ident['canonical'] if target_ident else '*'}:{clamped_limit}"
     if not refresh:
         cached = gateway.cache.get(cache_key)
         if isinstance(cached, dict):

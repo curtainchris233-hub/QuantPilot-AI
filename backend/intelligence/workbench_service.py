@@ -627,12 +627,16 @@ def _load_earnings_radar(target_symbols: List[str], holdings: Dict[str, Dict[str
     }
 
 
-def get_workbench_pulse(refresh: bool = False) -> Dict[str, Any]:
+def get_workbench_pulse(refresh: bool = False, *, public_only: bool = False) -> Dict[str, Any]:
     """Aggregate cross-market benchmarks, sessions, watchlist quotes, movers, and earnings radar."""
-    wl_data = get_watchlist()
+    wl_data = (
+        {"items": _seed_default_items(), "persisted": False, "updated_at": None}
+        if public_only else get_watchlist()
+    )
     wl_items = wl_data["items"]
     wl_symbols = [it["canonical_symbol"] for it in wl_items]
-    cache_key = f"workbench_pulse:{','.join(wl_symbols)}"
+    scope = "public" if public_only else "owner"
+    cache_key = f"workbench_pulse:{scope}:{','.join(wl_symbols)}"
 
     if not refresh:
         cached = gateway.cache.get(cache_key)
@@ -642,7 +646,7 @@ def get_workbench_pulse(refresh: bool = False) -> Dict[str, Any]:
             out["cache_hit"] = True
             return out
 
-    holdings = _load_holding_map()
+    holdings = {} if public_only else _load_holding_map()
 
     # 1. Cross-market global pulse quotes (US / HK / CN / Macro)
     markets_pulse: Dict[str, List[Dict[str, Any]]] = {}

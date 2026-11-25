@@ -8,7 +8,7 @@ function unconfiguredResponse() {
   return NextResponse.json(
     {
       code: "AUTH_UNCONFIGURED",
-      message: "DATABASE_URL 未配置，Better Auth 登录与会话管理暂不可用；当前以公开只读模式运行。",
+      message: "账户登录暂不可用。访客仍可浏览公开行情与策略研究。",
     },
     { status: 503 },
   );

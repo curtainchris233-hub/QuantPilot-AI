@@ -4,18 +4,20 @@ import {
   index,
   integer,
   jsonb,
-  pgTable,
+  pgSchema,
   serial,
   text,
   timestamp,
   uniqueIndex,
 } from "drizzle-orm/pg-core";
 
+export const webSchema = pgSchema("quantpilot_web");
+
 /* -------------------------------------------------------------------------- */
 /* Better Auth Core + Admin Tables                                            */
 /* -------------------------------------------------------------------------- */
 
-export const user = pgTable("user", {
+export const user = webSchema.table("user", {
   id: text("id").primaryKey(),
   name: text("name").notNull(),
   email: text("email").notNull().unique(),
@@ -29,7 +31,7 @@ export const user = pgTable("user", {
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
 });
 
-export const session = pgTable(
+export const session = webSchema.table(
   "session",
   {
     id: text("id").primaryKey(),
@@ -47,7 +49,7 @@ export const session = pgTable(
   (table) => [index("session_user_id_idx").on(table.userId)],
 );
 
-export const account = pgTable(
+export const account = webSchema.table(
   "account",
   {
     id: text("id").primaryKey(),
@@ -69,7 +71,7 @@ export const account = pgTable(
   (table) => [index("account_user_id_idx").on(table.userId)],
 );
 
-export const verification = pgTable(
+export const verification = webSchema.table(
   "verification",
   {
     id: text("id").primaryKey(),
@@ -86,7 +88,7 @@ export const verification = pgTable(
 /* QuantPilot AI Application Tables                                           */
 /* -------------------------------------------------------------------------- */
 
-export const appConfigs = pgTable("app_configs", {
+export const appConfigs = webSchema.table("app_configs", {
   id: serial("id").primaryKey(),
   configKey: text("config_key").notNull().unique(),
   configJson: jsonb("config_json").$type<Record<string, unknown>>().notNull(),
@@ -95,7 +97,7 @@ export const appConfigs = pgTable("app_configs", {
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
 });
 
-export const simulatedAccount = pgTable("simulated_account", {
+export const simulatedAccount = webSchema.table("simulated_account", {
   id: serial("id").primaryKey(),
   accountScope: text("account_scope").notNull().default("PUBLIC_DEMO"),
   baseCurrency: text("base_currency").notNull().default("USD"),
@@ -105,7 +107,7 @@ export const simulatedAccount = pgTable("simulated_account", {
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
 });
 
-export const simulatedOrders = pgTable(
+export const simulatedOrders = webSchema.table(
   "simulated_orders",
   {
     id: serial("id").primaryKey(),
@@ -129,7 +131,7 @@ export const simulatedOrders = pgTable(
   (table) => [index("sim_orders_symbol_idx").on(table.symbol)],
 );
 
-export const portfolioHoldings = pgTable(
+export const portfolioHoldings = webSchema.table(
   "portfolio_holdings",
   {
     id: serial("id").primaryKey(),
@@ -147,7 +149,7 @@ export const portfolioHoldings = pgTable(
   (table) => [uniqueIndex("holdings_scope_symbol_idx").on(table.accountScope, table.symbol)],
 );
 
-export const alertLedger = pgTable(
+export const alertLedger = webSchema.table(
   "alert_ledger",
   {
     id: serial("id").primaryKey(),
@@ -171,7 +173,7 @@ export const alertLedger = pgTable(
   ],
 );
 
-export const researchReports = pgTable(
+export const researchReports = webSchema.table(
   "research_reports",
   {
     id: serial("id").primaryKey(),
@@ -194,7 +196,7 @@ export const researchReports = pgTable(
   (table) => [index("research_reports_symbol_idx").on(table.symbol, table.createdAt)],
 );
 
-export const mlPredictions = pgTable(
+export const mlPredictions = webSchema.table(
   "ml_predictions",
   {
     id: serial("id").primaryKey(),
@@ -213,7 +215,7 @@ export const mlPredictions = pgTable(
   (table) => [index("ml_predictions_symbol_idx").on(table.symbol, table.asOfDate)],
 );
 
-export const circuitBreakerStates = pgTable("circuit_breaker_states", {
+export const circuitBreakerStates = webSchema.table("circuit_breaker_states", {
   id: serial("id").primaryKey(),
   scopeKey: text("scope_key").notNull().unique(),
   state: text("state").notNull().default("NORMAL"),
@@ -224,7 +226,7 @@ export const circuitBreakerStates = pgTable("circuit_breaker_states", {
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
 });
 
-export const dailyBriefs = pgTable("daily_briefs", {
+export const dailyBriefs = webSchema.table("daily_briefs", {
   id: serial("id").primaryKey(),
   dateStr: text("date_str").notNull().unique(),
   marketOverviewJson: jsonb("market_overview_json").$type<Record<string, unknown>>(),
@@ -235,7 +237,7 @@ export const dailyBriefs = pgTable("daily_briefs", {
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 });
 
-export const adminAuditLogs = pgTable(
+export const adminAuditLogs = webSchema.table(
   "admin_audit_logs",
   {
     id: serial("id").primaryKey(),

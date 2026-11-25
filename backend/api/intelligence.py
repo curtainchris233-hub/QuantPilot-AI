@@ -2,7 +2,7 @@
 
 from typing import Any, Dict, List, Optional
 
-from fastapi import APIRouter, Body, HTTPException, Query
+from fastapi import APIRouter, Body, HTTPException, Query, Request
 
 from data_gateway.symbols import InvalidSymbolError
 from intelligence.event_analyzer import analyze_market_event
@@ -31,9 +31,9 @@ def _invalid_symbol_http(exc: InvalidSymbolError) -> HTTPException:
 
 
 @router.get("/api/workbench/pulse")
-def workbench_pulse(refresh: bool = Query(False, description="Force refresh live quotes")):
+def workbench_pulse(request: Request, refresh: bool = Query(False, description="Force refresh live quotes")):
     """Cross-market global pulse (US/HK/CN/Macro), session clocks, watchlist quotes, movers, and earnings radar."""
-    return get_workbench_pulse(refresh=refresh)
+    return get_workbench_pulse(refresh=refresh, public_only=not request.state.can_access_private_data)
 
 
 @router.get("/api/workbench/watchlist")
@@ -163,6 +163,7 @@ def workbench_remove_symbol_from_group(group_id: str, symbol: str):
 
 @router.get("/api/intelligence/news")
 def intelligence_market_news(
+    request: Request,
     scope: str = Query("all", description="all | watchlist | us | hk | cn | macro"),
     symbol: Optional[str] = Query(None, description="Optional single symbol filter"),
     limit: int = Query(30, ge=1, le=60),
@@ -170,7 +171,10 @@ def intelligence_market_news(
 ):
     """Multi-source market dynamics & watchlist-linked news feed with honest provenance."""
     try:
-        return get_market_news(scope=scope, symbol=symbol, limit=limit, refresh=refresh)
+        return get_market_news(
+            scope=scope, symbol=symbol, limit=limit, refresh=refresh,
+            public_only=not request.state.can_access_private_data,
+        )
     except InvalidSymbolError as exc:
         raise _invalid_symbol_http(exc)
     except ValueError as exc:
