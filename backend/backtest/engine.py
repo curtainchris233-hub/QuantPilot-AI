@@ -9,9 +9,15 @@ from backtest.metrics import BacktestMetricsCalculator
 logger = logging.getLogger(__name__)
 
 
+def _is_crypto_symbol(symbol: str) -> bool:
+    s = (symbol or "").strip().upper()
+    return s.endswith(("-USDT", "-USDC", "-USD")) and len(s) >= 7
+
+
 class BacktestEngine:
     """
-    Simulates trading orders, equity curves, transaction fees, and slippage.
+    Simulates trading orders, equity curves, transaction fees, slippage, cooldowns,
+    trailing stops, and partial take-profit (T1 lock + breakeven trail to T2).
     Enforces strict Gate checks beforehand.
 
     Benchmark honesty rule: the benchmark line is only labelled SPY when real
@@ -35,10 +41,16 @@ class BacktestEngine:
         take_profit_pct: Optional[float] = 0.15,  # 15% take profit
         benchmark_bars: Optional[List[Dict[str, Any]]] = None,
         benchmark_symbol: Optional[str] = None,
+        cooldown_bars: int = 0,
+        trailing_stop_pct: Optional[float] = None,
+        partial_tp_pct: Optional[float] = None,
+        partial_tp_ratio: float = 0.5,
+        closed_bars_only: bool = False,
     ) -> Dict[str, Any]:
+        eval_bars = list(bars[:-1]) if (closed_bars_only and len(bars) > 1) else list(bars)
 
         # 1. Gate Check
-        gate_res = BacktestGate.validate(symbol, bars, initial_capital, strategy_id)
+        gate_res = BacktestGate.validate(symbol, eval_bars, initial_capital, strategy_id)
         if not gate_res.passed:
             return {
                 "success": False,
@@ -55,26 +67,32 @@ class BacktestEngine:
         params = {**strat_meta["default_params"], **(strategy_params or {})}
         strategy: BaseStrategy = strat_cls(**params)
 
-        df = pd.DataFrame(bars)
+        df = pd.DataFrame(eval_bars)
         df["date"] = pd.to_datetime(df["date"])
         df = df.sort_values("date").reset_index(drop=True)
 
         signals = strategy.generate_signals(df)
+
+        is_crypto = _is_crypto_symbol(symbol)
+        periods_per_year = 365 if is_crypto else 252
+        cooldown_n = max(0, int(cooldown_bars or 0))
+        partial_ratio = min(0.8, max(0.1, float(partial_tp_ratio or 0.5)))
 
         # 3. Bar-by-bar execution loop
         cash = float(initial_capital)
         shares = 0.0
         entry_price = 0.0
         entry_date = None
+        peak_since_entry = 0.0
+        partial_taken = False
+        breakeven_stop_active = False
+        cooldown_left = 0
         trades: List[Dict[str, Any]] = []
         equity_series: List[Dict[str, Any]] = []
 
         initial_price = float(df.iloc[0]["close"])
 
         # --- Benchmark preparation -------------------------------------------------
-        # Map date -> close for the benchmark series, aligned to the backtest
-        # trading dates only. No forward fill across missing dates: a missing
-        # benchmark date simply leaves that bar without a benchmark value.
         bench_by_date: Dict[str, float] = {}
         if benchmark_bars:
             for b in benchmark_bars:
@@ -100,52 +118,113 @@ class BacktestEngine:
             row = df.iloc[i]
             cur_date = row["date"].strftime("%Y-%m-%d")
             close_p = float(row["close"])
-            sig = signals.iloc[i] if i < len(signals) else 0
+            high_p = float(row["high"])
+            sig = int(signals.iloc[i]) if i < len(signals) else 0
+            exit_reason: Optional[str] = None
 
-            # Position value and stop loss / take profit checks
+            if cooldown_left > 0 and shares <= 0:
+                cooldown_left -= 1
+
+            # Position risk management: trailing peak, partial T1 take-profit, stops & T2
             if shares > 0:
+                peak_since_entry = max(peak_since_entry, high_p, close_p)
                 current_unrealized_pct = (close_p - entry_price) / entry_price
+                dd_from_peak = (peak_since_entry - close_p) / max(peak_since_entry, 1e-9)
 
-                if stop_loss_pct and current_unrealized_pct <= -stop_loss_pct:
-                    sig = -1  # force sell on stop loss
+                # Partial T1 take-profit: lock partial profit & elevate stop to breakeven
+                if (
+                    partial_tp_pct
+                    and not partial_taken
+                    and current_unrealized_pct >= partial_tp_pct
+                    and (not take_profit_pct or partial_tp_pct < take_profit_pct)
+                ):
+                    sell_qty = round(shares * partial_ratio, 6) if is_crypto else float(int(shares * partial_ratio))
+                    if sell_qty > 0 and (shares - sell_qty) > (1e-6 if is_crypto else 0.99):
+                        fill_price = close_p * (1.0 - slippage_pct)
+                        revenue = sell_qty * fill_price
+                        fee = commission_per_trade
+                        pnl = revenue - (sell_qty * entry_price) - (fee * 2)
+                        pnl_pct = (pnl / max(sell_qty * entry_price, 1e-9)) * 100.0
+                        cash += revenue - fee
+                        shares = round(shares - sell_qty, 8) if is_crypto else float(int(shares - sell_qty))
+                        partial_taken = True
+                        breakeven_stop_active = True
+                        trades.append(
+                            {
+                                "symbol": symbol,
+                                "action": "SELL_PARTIAL",
+                                "side": "BUY_SELL",
+                                "exit_reason": "PARTIAL_TP_T1",
+                                "date": cur_date,
+                                "entry_date": entry_date,
+                                "exit_date": cur_date,
+                                "entry_price": round(entry_price, 4),
+                                "exit_price": round(fill_price, 4),
+                                "price": round(fill_price, 4),
+                                "shares": sell_qty if is_crypto else int(sell_qty),
+                                "amount": round(revenue, 2),
+                                "pnl": round(pnl, 2),
+                                "pnl_pct": round(pnl_pct, 2),
+                                "commission": round(fee, 2),
+                                "slippage": round(fill_price * slippage_pct * sell_qty, 2),
+                                "cash_after": round(cash, 2),
+                            }
+                        )
+
+                if breakeven_stop_active and close_p <= entry_price:
+                    sig = -1
+                    exit_reason = "BREAKEVEN_STOP"
+                elif stop_loss_pct and current_unrealized_pct <= -stop_loss_pct:
+                    sig = -1
+                    exit_reason = "STOP_LOSS"
+                elif trailing_stop_pct and dd_from_peak >= trailing_stop_pct:
+                    sig = -1
+                    exit_reason = "TRAILING_STOP"
                 elif take_profit_pct and current_unrealized_pct >= take_profit_pct:
-                    sig = -1  # force sell on take profit
+                    sig = -1
+                    exit_reason = "TAKE_PROFIT"
+                elif sig == -1:
+                    exit_reason = "SIGNAL_EXIT"
 
-            # BUY signal
-            if sig == 1 and shares == 0 and cash > 0:
+            # BUY signal (respecting post-exit cooldown)
+            if sig == 1 and shares == 0 and cash > 0 and cooldown_left == 0:
                 fill_price = close_p * (1.0 + slippage_pct)
                 target_alloc = cash * 0.95
-                qty = int(target_alloc / fill_price)
+                qty = round(target_alloc / fill_price, 6) if is_crypto else float(int(target_alloc / fill_price))
                 if qty > 0:
                     trade_cost = qty * fill_price
                     fee = commission_per_trade
-                    cash -= (trade_cost + fee)
-                    shares = float(qty)
-                    entry_price = fill_price
-                    entry_date = cur_date
-                    trades.append(
-                        {
-                            "symbol": symbol,
-                            "action": "BUY",
-                            "date": cur_date,
-                            "price": round(fill_price, 2),
-                            "shares": int(shares),
-                            "amount": round(trade_cost, 2),
-                            "commission": round(fee, 2),
-                            "slippage": round(close_p * slippage_pct * qty, 2),
-                            "cash_after": round(cash, 2),
-                            "pnl": None,
-                            "pnl_pct": None,
-                        }
-                    )
+                    if cash >= trade_cost + fee:
+                        cash -= (trade_cost + fee)
+                        shares = float(qty)
+                        entry_price = fill_price
+                        entry_date = cur_date
+                        peak_since_entry = fill_price
+                        partial_taken = False
+                        breakeven_stop_active = False
+                        trades.append(
+                            {
+                                "symbol": symbol,
+                                "action": "BUY",
+                                "date": cur_date,
+                                "price": round(fill_price, 4),
+                                "shares": round(shares, 6) if is_crypto else int(shares),
+                                "amount": round(trade_cost, 2),
+                                "commission": round(fee, 2),
+                                "slippage": round(close_p * slippage_pct * qty, 2),
+                                "cash_after": round(cash, 2),
+                                "pnl": None,
+                                "pnl_pct": None,
+                            }
+                        )
 
-            # SELL signal
+            # SELL full exit signal
             elif sig == -1 and shares > 0:
                 fill_price = close_p * (1.0 - slippage_pct)
                 revenue = shares * fill_price
                 fee = commission_per_trade
                 pnl = revenue - (shares * entry_price) - (fee * 2)
-                pnl_pct = (pnl / (shares * entry_price)) * 100.0
+                pnl_pct = (pnl / max(shares * entry_price, 1e-9)) * 100.0
 
                 cash += (revenue - fee)
                 trades.append(
@@ -153,13 +232,14 @@ class BacktestEngine:
                         "symbol": symbol,
                         "action": "SELL",
                         "side": "BUY_SELL",
+                        "exit_reason": exit_reason or "SIGNAL_EXIT",
                         "date": cur_date,
                         "entry_date": entry_date,
                         "exit_date": cur_date,
-                        "entry_price": round(entry_price, 2),
-                        "exit_price": round(fill_price, 2),
-                        "price": round(fill_price, 2),
-                        "shares": int(shares),
+                        "entry_price": round(entry_price, 4),
+                        "exit_price": round(fill_price, 4),
+                        "price": round(fill_price, 4),
+                        "shares": round(shares, 6) if is_crypto else int(shares),
                         "amount": round(revenue, 2),
                         "pnl": round(pnl, 2),
                         "pnl_pct": round(pnl_pct, 2),
@@ -170,6 +250,10 @@ class BacktestEngine:
                 )
                 shares = 0.0
                 entry_price = 0.0
+                peak_since_entry = 0.0
+                partial_taken = False
+                breakeven_stop_active = False
+                cooldown_left = cooldown_n
 
             # Track end-of-bar portfolio equity
             port_val = cash + (shares * close_p)
@@ -188,21 +272,24 @@ class BacktestEngine:
                 else:
                     point["benchmark"] = None
             else:
-                # Explicitly the traded symbol's own buy & hold, not SPY.
                 point["benchmark"] = round(initial_capital * (close_p / initial_price), 2)
 
             equity_series.append(point)
 
         # 4. Compute metrics
         metrics = BacktestMetricsCalculator.calculate(
-            equity_series, trades, initial_capital, benchmark_source=benchmark_source,
+            equity_series,
+            trades,
+            initial_capital,
+            benchmark_source=benchmark_source,
             benchmark_symbol=benchmark_label,
+            periods_per_year=periods_per_year,
         )
 
         # 5. Drawdown curve
         equities = np.array([e["equity"] for e in equity_series])
         peaks = np.maximum.accumulate(equities)
-        dds = (equities - peaks) / peaks * 100.0
+        dds = (equities - peaks) / np.maximum(peaks, 1e-9) * 100.0
         for idx, item in enumerate(equity_series):
             item["drawdown_pct"] = round(float(dds[idx]), 2)
 
@@ -214,6 +301,13 @@ class BacktestEngine:
                 "name": strat_meta["name"],
                 "description": strat_meta["description"],
                 "params": params,
+            },
+            "execution_rules": {
+                "cooldown_bars": cooldown_n,
+                "trailing_stop_pct": trailing_stop_pct,
+                "partial_tp_pct": partial_tp_pct,
+                "partial_tp_ratio": partial_ratio if partial_tp_pct else None,
+                "closed_bars_only": closed_bars_only,
             },
             "benchmark": {
                 "symbol": benchmark_label,

@@ -152,3 +152,68 @@ def api_cancel_order(order_id: int):
         raise HTTPException(status_code=404, detail={"code": "NOT_FOUND", "message": str(exc)}) from exc
     except (ValueError, BrokerAdapterError) as exc:
         raise HTTPException(status_code=400, detail={"code": "CANCEL_FAILED", "message": str(exc)}) from exc
+
+
+# ------------------------------------------------------------------
+# Zero-Capital Shadow Trading & Mortality Obituaries (Phase B)
+# ------------------------------------------------------------------
+
+
+@router.get("/shadow/sessions")
+def api_list_shadow_sessions():
+    from trading.shadow_engine import list_shadow_sessions
+    return list_shadow_sessions()
+
+
+@router.post("/shadow/sessions")
+def api_create_shadow_session(payload: Dict[str, Any] = Body(...)):
+    from trading.shadow_engine import create_shadow_session
+    try:
+        return {"status": "CREATED", "session": create_shadow_session(payload)}
+    except (InvalidSymbolError, ValueError) as exc:
+        raise HTTPException(status_code=400, detail={"code": "INVALID_SHADOW", "message": str(exc)}) from exc
+
+
+@router.get("/shadow/sessions/{session_id}")
+def api_get_shadow_session(session_id: int):
+    from trading.shadow_engine import get_shadow_session_detail
+    try:
+        return get_shadow_session_detail(session_id)
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail={"code": "NOT_FOUND", "message": str(exc)}) from exc
+
+
+@router.post("/shadow/sessions/{session_id}/step")
+def api_step_shadow_session(session_id: int, force_refresh: bool = Query(default=False)):
+    from trading.shadow_engine import step_shadow_session
+    try:
+        return step_shadow_session(session_id, force_refresh=force_refresh)
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail={"code": "NOT_FOUND", "message": str(exc)}) from exc
+
+
+@router.post("/shadow/sessions/step-all")
+def api_step_all_shadow_sessions(force_refresh: bool = Query(default=False)):
+    from trading.shadow_engine import step_all_running_shadow_sessions
+    return step_all_running_shadow_sessions(force_refresh=force_refresh)
+
+
+@router.patch("/shadow/sessions/{session_id}")
+def api_update_shadow_session(session_id: int, payload: Dict[str, Any] = Body(...)):
+    from trading.shadow_engine import update_shadow_session_status
+    try:
+        return {"status": "UPDATED", "session": update_shadow_session_status(session_id, str(payload.get("status") or ""))}
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail={"code": "NOT_FOUND", "message": str(exc)}) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail={"code": "INVALID_STATE", "message": str(exc)}) from exc
+
+
+@router.delete("/shadow/sessions/{session_id}")
+def api_delete_shadow_session(session_id: int):
+    from trading.shadow_engine import delete_shadow_session
+    try:
+        return delete_shadow_session(session_id)
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail={"code": "NOT_FOUND", "message": str(exc)}) from exc
+

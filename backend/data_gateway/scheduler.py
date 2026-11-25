@@ -24,6 +24,11 @@ def sync_market_data_job():
             scan_watchlist_trends(trigger_alerts=True, force_refresh=False)
         except Exception as e:
             logger.warning(f"Error scanning watchlist trend deltas: {e}")
+        try:
+            from trading.shadow_engine import step_all_running_shadow_sessions
+            step_all_running_shadow_sessions(force_refresh=False)
+        except Exception as e:
+            logger.warning(f"Error stepping running shadow sessions: {e}")
         logger.info("Scheduled market data sync completed successfully.")
     except Exception as e:
         logger.error(f"Error in background sync job: {e}")

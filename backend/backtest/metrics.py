@@ -4,15 +4,17 @@ import numpy as np
 
 class BacktestMetricsCalculator:
     """
-    Computes rigorous quantitative metrics: Sharpe, Sortino, MaxDD, Win Rate,
-    Profit Factor, Alpha vs Benchmark, and Gross vs Net Cost Drag.
+    Computes rigorous quantitative metrics: Sharpe, Sortino, Calmar, MaxDD (+ peak/trough/recovery),
+    Historical 1D 95% VaR & Expected Shortfall (CVaR), Win Rate, Profit Factor, Expectancy,
+    Alpha vs Benchmark, and Gross vs Net Cost Drag.
 
-    Benchmark rules:
-      * benchmark return is computed from the benchmark curve when it is
-        available; the hard-coded 12.5% baseline has been removed.
-      * if no benchmark curve is available, `benchmark_return_pct` and
-        `alpha_pct` are None, and `benchmark_source` says why.
+    Honesty rules:
+      * Annualizes by `periods_per_year` (252 for equities, 365 for 7x24 crypto).
+      * VaR / CVaR require at least 60 daily returns; otherwise return None rather than noisy guesses.
+      * Benchmark return is computed strictly from supplied real benchmark bars; never invented.
     """
+
+    MIN_RETURNS_FOR_TAIL_RISK = 60
 
     @classmethod
     def calculate(
@@ -24,19 +26,22 @@ class BacktestMetricsCalculator:
         risk_free_rate: float = 0.04,
         benchmark_source: str = "NONE",
         benchmark_symbol: Optional[str] = None,
+        periods_per_year: int = 252,
     ) -> Dict[str, Any]:
         if not equity_series or len(equity_series) < 2:
             return cls._empty_metrics(initial_capital, benchmark_source, benchmark_symbol)
 
-        equities = np.array([e["equity"] for e in equity_series])
+        per_year = 365 if int(periods_per_year) == 365 else 252
+        equities = np.array([float(e["equity"]) for e in equity_series], dtype=float)
+        dates = [str(e.get("date") or "") for e in equity_series]
 
         final_equity = float(equities[-1])
         total_return_pct = ((final_equity - initial_capital) / initial_capital) * 100.0
 
         # Daily returns
-        daily_returns = np.diff(equities) / equities[:-1]
+        daily_returns = np.diff(equities) / np.maximum(equities[:-1], 1e-9)
         num_days = len(daily_returns)
-        years = max(num_days / 252.0, 0.05)
+        years = max(num_days / float(per_year), 0.05)
 
         cagr_pct = (
             (((final_equity / initial_capital) ** (1.0 / years)) - 1.0) * 100.0
@@ -44,30 +49,55 @@ class BacktestMetricsCalculator:
             else -100.0
         )
 
-        # Maximum Drawdown
+        # Maximum Drawdown with exact peak, trough, and recovery date
         peaks = np.maximum.accumulate(equities)
-        drawdowns = (peaks - equities) / peaks
-        max_dd_pct = float(np.max(drawdowns)) * 100.0
+        drawdowns = (peaks - equities) / np.maximum(peaks, 1e-9)
+        trough_idx = int(np.argmax(drawdowns))
+        max_dd_pct = float(drawdowns[trough_idx]) * 100.0
+        peak_val = float(peaks[trough_idx])
+        peak_idx = int(np.argmax(equities[: trough_idx + 1])) if trough_idx >= 0 else 0
+        recovered_date: Optional[str] = None
+        if max_dd_pct > 1e-6:
+            for k in range(trough_idx + 1, len(equities)):
+                if equities[k] >= peak_val:
+                    recovered_date = dates[k]
+                    break
+        drawdown_detail = {
+            "depth_pct": round(max_dd_pct, 2),
+            "peak_date": dates[peak_idx] if dates else None,
+            "trough_date": dates[trough_idx] if dates else None,
+            "recovered_date": recovered_date,
+            "recovered": recovered_date is not None or max_dd_pct <= 1e-6,
+        }
+
+        # Historical 1-day 95% VaR & Expected Shortfall (CVaR), stated as positive loss %
+        var_95_1d_pct: Optional[float] = None
+        cvar_95_1d_pct: Optional[float] = None
+        if num_days >= cls.MIN_RETURNS_FOR_TAIL_RISK:
+            q05 = float(np.percentile(daily_returns, 5))
+            tail = daily_returns[daily_returns <= q05]
+            var_95_1d_pct = round(max(0.0, -q05 * 100.0), 2)
+            cvar_95_1d_pct = round(max(0.0, -float(np.mean(tail)) * 100.0), 2) if len(tail) > 0 else var_95_1d_pct
 
         # Annualized Volatility
         daily_std = float(np.std(daily_returns))
-        annual_vol_pct = daily_std * np.sqrt(252) * 100.0
+        annual_vol_pct = daily_std * np.sqrt(per_year) * 100.0
 
         # Sharpe Ratio (Rf = 4%). Undefined when returns do not vary.
-        daily_rf = (1.0 + risk_free_rate) ** (1.0 / 252.0) - 1.0
+        daily_rf = (1.0 + risk_free_rate) ** (1.0 / float(per_year)) - 1.0
         excess_returns = daily_returns - daily_rf
         mean_excess = float(np.mean(excess_returns))
-        sharpe = float((mean_excess / daily_std) * np.sqrt(252)) if daily_std > 1e-9 else None
+        sharpe = float((mean_excess / daily_std) * np.sqrt(per_year)) if daily_std > 1e-9 else None
 
         # Sortino Ratio (Downside deviation only). Undefined without downside days.
         downside_returns = daily_returns[daily_returns < 0]
         downside_std = float(np.std(downside_returns)) if len(downside_returns) > 1 else 0.0
-        sortino = float((mean_excess / downside_std) * np.sqrt(252)) if downside_std > 1e-9 else None
+        sortino = float((mean_excess / downside_std) * np.sqrt(per_year)) if downside_std > 1e-9 else None
 
         # Calmar Ratio
         calmar = round(cagr_pct / max_dd_pct, 2) if max_dd_pct > 1e-9 else None
 
-        # Trade analytics — only closed (SELL) legs are counted as completed trades.
+        # Trade analytics — only closed/partial-realized legs with non-None pnl count as closed legs.
         closed = [t for t in trades if t.get("pnl") is not None]
         trade_count = len(closed)
         winning_trades = [t for t in closed if t.get("pnl", 0) > 0]
@@ -79,14 +109,21 @@ class BacktestMetricsCalculator:
         gross_loss = abs(sum(t.get("pnl", 0) for t in losing_trades))
         if gross_loss > 1e-9:
             profit_factor = round(gross_profit / gross_loss, 2)
-        elif gross_profit > 0:
-            profit_factor = None  # undefined: no losing trades
         else:
             profit_factor = None
 
         avg_win = float(np.mean([t["pnl"] for t in winning_trades])) if winning_trades else None
         avg_loss = float(np.mean([t["pnl"] for t in losing_trades])) if losing_trades else None
         payoff_ratio = round(avg_win / abs(avg_loss), 2) if avg_win and avg_loss else None
+
+        # Mathematical Expectancy (in currency & R-multiple)
+        expectancy_amount: Optional[float] = None
+        expectancy_r: Optional[float] = None
+        if trade_count > 0:
+            avg_pnl = float(np.mean([float(t["pnl"]) for t in closed]))
+            expectancy_amount = round(avg_pnl, 2)
+            if avg_loss is not None and abs(avg_loss) > 1e-9:
+                expectancy_r = round(avg_pnl / abs(avg_loss), 3)
 
         # Average holding period in bars/days (exit - entry)
         holding_days = []
@@ -132,13 +169,18 @@ class BacktestMetricsCalculator:
             "total_return_pct": round(total_return_pct, 2),
             "annualized_return_pct": round(cagr_pct, 2),
             "max_drawdown_pct": round(max_dd_pct, 2),
+            "drawdown_detail": drawdown_detail,
             "annualized_volatility_pct": round(annual_vol_pct, 2),
+            "var_95_1d_pct": var_95_1d_pct,
+            "cvar_95_1d_pct": cvar_95_1d_pct,
             "sharpe_ratio": round(sharpe, 2) if sharpe is not None else None,
             "sortino_ratio": round(sortino, 2) if sortino is not None else None,
             "calmar_ratio": calmar,
             "win_rate_pct": round(win_rate, 2) if win_rate is not None else None,
             "profit_factor": profit_factor,
             "payoff_ratio": payoff_ratio,
+            "expectancy_amount": expectancy_amount,
+            "expectancy_r": expectancy_r,
             "trade_count": trade_count,
             "total_orders": len(trades),
             "winning_trades": len(winning_trades),
@@ -147,14 +189,17 @@ class BacktestMetricsCalculator:
             "total_fees_paid": round(total_cost, 2),
             "cost_drag_pct": cost_drag_pct,
             "gross_return_pct": gross_return_pct,
+            "periods_per_year": per_year,
             "benchmark_symbol": benchmark_symbol,
             "benchmark_source": benchmark_source,
             "benchmark_curve_used": benchmark_curve_used,
             "benchmark_return_pct": benchmark_return_pct,
             "alpha_pct": alpha_pct,
             "metric_notes": {
-                "sharpe_ratio": "无风险利率 4%，按日收益年化；收益无波动时为 null",
+                "sharpe_ratio": f"无风险利率 4%，按 {per_year} 交易周期年化；收益无波动时为 null",
                 "profit_factor": "无亏损交易时无法定义，返回 null",
+                "var_95_1d_pct": f"历史 1 日 95% 在险价值（正数表示亏损百分比），样本 < {cls.MIN_RETURNS_FOR_TAIL_RISK} 天时返回 null",
+                "cvar_95_1d_pct": "历史 95% 条件在险价值（Expected Shortfall，最差 5% 尾部均值亏损）",
                 "avg_holding_days": "按自然日计算（含周末）",
             },
         }
@@ -167,13 +212,18 @@ class BacktestMetricsCalculator:
             "total_return_pct": 0.0,
             "annualized_return_pct": 0.0,
             "max_drawdown_pct": 0.0,
+            "drawdown_detail": None,
             "annualized_volatility_pct": 0.0,
+            "var_95_1d_pct": None,
+            "cvar_95_1d_pct": None,
             "sharpe_ratio": None,
             "sortino_ratio": None,
             "calmar_ratio": None,
             "win_rate_pct": None,
             "profit_factor": None,
             "payoff_ratio": None,
+            "expectancy_amount": None,
+            "expectancy_r": None,
             "trade_count": 0,
             "total_orders": 0,
             "winning_trades": 0,
@@ -182,6 +232,7 @@ class BacktestMetricsCalculator:
             "total_fees_paid": 0.0,
             "cost_drag_pct": 0.0,
             "gross_return_pct": 0.0,
+            "periods_per_year": 252,
             "benchmark_symbol": benchmark_symbol,
             "benchmark_source": benchmark_source,
             "benchmark_curve_used": False,

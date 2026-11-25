@@ -303,6 +303,11 @@ export type BacktestRequest = {
   slippage_pct?: number;
   stop_loss_pct?: number | null;
   take_profit_pct?: number | null;
+  cooldown_bars?: number;
+  trailing_stop_pct?: number | null;
+  partial_tp_pct?: number | null;
+  partial_tp_ratio?: number;
+  closed_bars_only?: boolean;
 };
 
 export type BacktestMetrics = {
@@ -311,13 +316,24 @@ export type BacktestMetrics = {
   total_return_pct: number;
   annualized_return_pct: number;
   max_drawdown_pct: number;
+  drawdown_detail?: {
+    depth_pct: number;
+    peak_date: string | null;
+    trough_date: string | null;
+    recovered_date: string | null;
+    recovered: boolean;
+  } | null;
   annualized_volatility_pct: number;
+  var_95_1d_pct?: number | null;
+  cvar_95_1d_pct?: number | null;
   sharpe_ratio: number | null;
   sortino_ratio: number | null;
   calmar_ratio: number | null;
   win_rate_pct: number | null;
   profit_factor: number | null;
   payoff_ratio: number | null;
+  expectancy_amount?: number | null;
+  expectancy_r?: number | null;
   trade_count: number;
   total_orders: number | null;
   winning_trades: number;
@@ -326,6 +342,7 @@ export type BacktestMetrics = {
   total_fees_paid: number;
   cost_drag_pct: number;
   gross_return_pct: number;
+  periods_per_year?: number;
   benchmark_symbol: string | null;
   benchmark_source: string;
   benchmark_curve_used: boolean;
@@ -345,8 +362,9 @@ export type BacktestEquityPoint = {
 
 export type BacktestTrade = {
   symbol?: string;
-  action: "BUY" | "SELL" | string;
+  action: "BUY" | "SELL" | "SELL_PARTIAL" | string;
   side?: string;
+  exit_reason?: string;
   date: string;
   entry_date?: string | null;
   exit_date?: string | null;
@@ -1864,4 +1882,295 @@ export function confirmExecutionOrder(orderId: number): Promise<{
 export function cancelExecutionOrder(orderId: number): Promise<{ order: ExecutionOrderItem }> {
   return request(`/api/trading/orders/${orderId}/cancel`, { method: "POST" });
 }
+
+/* ------------------------------------------- Phase B: Validation & Shadow API */
+
+export type WalkForwardFold = {
+  fold: number;
+  is_range: string;
+  oos_range: string;
+  is_bars: number;
+  oos_bars: number;
+  is_return_pct: number;
+  oos_return_pct: number;
+  is_sharpe: number | null;
+  oos_sharpe: number | null;
+  oos_max_dd_pct: number;
+  oos_win_rate_pct: number | null;
+  oos_profit_factor: number | null;
+  oos_trades: number;
+  oos_var_95_1d_pct: number | null;
+};
+
+export type WalkForwardResponse = {
+  success: boolean;
+  symbol: string;
+  strategy_id: string;
+  period?: string;
+  verdict:
+    | "EXPECTANCY_PASS"
+    | "OVERFIT_WARN"
+    | "NEGATIVE_EXPECTANCY"
+    | "INSUFFICIENT_TRADES"
+    | "INSUFFICIENT_HISTORY"
+    | string;
+  verdict_label: string;
+  folds: WalkForwardFold[];
+  summary: {
+    folds_count: number;
+    positive_oos_folds: number;
+    avg_is_return_pct: number;
+    avg_oos_return_pct: number;
+    avg_oos_sharpe: number | null;
+    worst_oos_drawdown_pct: number;
+    total_oos_trades: number;
+    oos_retention_ratio: number | null;
+  } | null;
+};
+
+export type BatchLeaderboardRow = {
+  symbol: string;
+  success: boolean;
+  error?: string;
+  bars?: number;
+  total_return_pct?: number;
+  annualized_return_pct?: number;
+  max_drawdown_pct?: number;
+  sharpe_ratio?: number | null;
+  sortino_ratio?: number | null;
+  var_95_1d_pct?: number | null;
+  cvar_95_1d_pct?: number | null;
+  win_rate_pct?: number | null;
+  profit_factor?: number | null;
+  expectancy_r?: number | null;
+  trade_count?: number;
+};
+
+export type LedoitWolfAllocation = {
+  symbols: string[];
+  aligned_observations: number;
+  date_range: string;
+  ledoit_wolf_shrinkage: number;
+  risk_parity: {
+    weights: Record<string, number>;
+    risk_shares: Record<string, number>;
+    annualized_volatility_pct: number;
+  };
+  min_variance: {
+    weights: Record<string, number>;
+    risk_shares: Record<string, number>;
+    annualized_volatility_pct: number;
+  };
+  correlation_matrix: Record<string, Record<string, number>>;
+  note: string;
+};
+
+export type BatchValidateResponse = {
+  strategy_id: string;
+  period?: string;
+  count: number;
+  succeeded_count: number;
+  leaderboard: BatchLeaderboardRow[];
+  portfolio_allocation: LedoitWolfAllocation | null;
+};
+
+export type ShadowTradeItem = {
+  id: number;
+  session_id: number;
+  symbol: string;
+  action: "BUY" | "SELL_PARTIAL" | "SELL_EXIT" | "SELL_STOP" | "SELL_MORTALITY" | string;
+  bar_label: string;
+  price: number;
+  quantity: number;
+  fee: number;
+  notional: number;
+  pnl: number | null;
+  pnl_pct: number | null;
+  equity_after: number;
+  reason: string | null;
+  created_at: string;
+};
+
+export type ShadowObituary = {
+  died_at: string;
+  cause_of_death: string;
+  symbol: string;
+  strategy_id: string;
+  interval: string;
+  initial_capital: number;
+  final_equity: number;
+  total_return_pct: number;
+  max_drawdown_pct: number;
+  mortality_limit_pct: number;
+  trade_count: number;
+  win_rate_pct: number | null;
+  profit_factor: number | null;
+  worst_trade: ShadowTradeItem | null;
+  lessons: string[];
+};
+
+export type ShadowSessionItem = {
+  id: number;
+  name: string;
+  symbol: string;
+  market: string;
+  currency: string;
+  strategy_id: string;
+  strategy_params: Record<string, unknown>;
+  interval: string;
+  initial_capital: number;
+  cash: number;
+  position_qty: number;
+  avg_entry_price: number;
+  stop_loss_pct: number;
+  take_profit_pct: number;
+  trailing_stop_pct: number | null;
+  partial_tp_pct: number | null;
+  cooldown_bars: number;
+  cooldown_remaining: number;
+  closed_bars_only: boolean;
+  peak_equity: number;
+  current_equity: number;
+  max_drawdown_pct: number;
+  max_allowed_dd_pct: number;
+  min_graduation_trades: number;
+  status: "RUNNING" | "PAUSED" | "KILLED_BY_MORTALITY" | "GRADUATED" | string;
+  obituary: ShadowObituary | null;
+  last_bar_label: string | null;
+  last_signal: number;
+  last_note: string | null;
+  last_checked_at: string | null;
+  created_at: string;
+  updated_at: string;
+  stats: {
+    trade_count: number;
+    winning_trades: number;
+    losing_trades: number;
+    win_rate_pct: number | null;
+    profit_factor: number | null;
+    total_return_pct: number;
+    graduation_ready: boolean;
+  };
+  trades?: ShadowTradeItem[];
+};
+
+export type ShadowSessionsListResponse = {
+  count: number;
+  running_count: number;
+  killed_count: number;
+  graduation_ready_count: number;
+  sessions: ShadowSessionItem[];
+};
+
+export function runWalkForwardValidation(payload: {
+  symbol: string;
+  strategy_id: string;
+  period?: string;
+  n_splits?: number;
+  initial_capital?: number;
+  commission?: number;
+  slippage_pct?: number;
+  stop_loss_pct?: number | null;
+  take_profit_pct?: number | null;
+  cooldown_bars?: number;
+  trailing_stop_pct?: number | null;
+  partial_tp_pct?: number | null;
+}): Promise<WalkForwardResponse> {
+  return request("/api/backtest/walk-forward", {
+    method: "POST",
+    body: JSON.stringify(payload),
+    timeoutMs: 90_000,
+  });
+}
+
+export function runBatchStrategyScan(payload: {
+  symbols?: string[] | string;
+  strategy_id: string;
+  period?: string;
+  initial_capital?: number;
+  commission?: number;
+  slippage_pct?: number;
+  stop_loss_pct?: number | null;
+  take_profit_pct?: number | null;
+  cooldown_bars?: number;
+  trailing_stop_pct?: number | null;
+  partial_tp_pct?: number | null;
+}): Promise<BatchValidateResponse> {
+  return request("/api/backtest/batch-validate", {
+    method: "POST",
+    body: JSON.stringify(payload),
+    timeoutMs: 120_000,
+  });
+}
+
+export function fetchShadowSessions(): Promise<ShadowSessionsListResponse> {
+  return request("/api/trading/shadow/sessions");
+}
+
+export function createShadowSession(payload: {
+  name?: string;
+  symbol: string;
+  strategy_id: string;
+  interval?: string;
+  initial_capital?: number;
+  stop_loss_pct?: number;
+  take_profit_pct?: number;
+  trailing_stop_pct?: number | null;
+  partial_tp_pct?: number | null;
+  cooldown_bars?: number;
+  closed_bars_only?: boolean;
+  max_allowed_dd_pct?: number;
+  min_graduation_trades?: number;
+}): Promise<{ status: string; session: ShadowSessionItem }> {
+  return request("/api/trading/shadow/sessions", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export function fetchShadowSessionDetail(sessionId: number): Promise<ShadowSessionItem> {
+  return request(`/api/trading/shadow/sessions/${sessionId}`);
+}
+
+export function stepShadowSession(
+  sessionId: number,
+  forceRefresh = false,
+): Promise<{
+  stepped: boolean;
+  killed_by_mortality?: boolean;
+  event_note?: string;
+  reason?: string;
+  session: ShadowSessionItem;
+}> {
+  const qs = forceRefresh ? "?force_refresh=true" : "";
+  return request(`/api/trading/shadow/sessions/${sessionId}/step${qs}`, {
+    method: "POST",
+    timeoutMs: 45_000,
+  });
+}
+
+export function stepAllShadowSessions(
+  forceRefresh = false,
+): Promise<{ processed: number; results: { session_id: number; ok: boolean; killed?: boolean }[] }> {
+  const qs = forceRefresh ? "?force_refresh=true" : "";
+  return request(`/api/trading/shadow/sessions/step-all${qs}`, {
+    method: "POST",
+    timeoutMs: 90_000,
+  });
+}
+
+export function updateShadowSessionStatus(
+  sessionId: number,
+  status: "RUNNING" | "PAUSED" | "GRADUATED",
+): Promise<{ status: string; session: ShadowSessionItem }> {
+  return request(`/api/trading/shadow/sessions/${sessionId}`, {
+    method: "PATCH",
+    body: JSON.stringify({ status }),
+  });
+}
+
+export function deleteShadowSession(sessionId: number): Promise<{ deleted: boolean; session_id: number }> {
+  return request(`/api/trading/shadow/sessions/${sessionId}`, { method: "DELETE" });
+}
+
 

@@ -11,6 +11,7 @@ from models.setting import AppSetting
 from models.intelligence import MarketNewsItem, EventAnalysisCache
 from models.trend import TrendMonitorState, TrendAlertEvent
 from models.trading import BrokerAccount, AccountSnapshot, RiskPolicy, ExecutionOrder
+from models.shadow import ShadowSession, ShadowTrade
 
 __all__ = [
     "StockQuote",
@@ -33,5 +34,7 @@ __all__ = [
     "AccountSnapshot",
     "RiskPolicy",
     "ExecutionOrder",
+    "ShadowSession",
+    "ShadowTrade",
 ]
 

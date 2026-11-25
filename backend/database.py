@@ -233,9 +233,34 @@ def ensure_trading_tables(target_engine=None) -> None:
             _trading_tables_ready_engine_id = id(eng)
 
 
+_shadow_tables_ready_engine_id: Optional[int] = None
+
+
+def ensure_shadow_tables(target_engine=None) -> None:
+    """Idempotently create shadow trading tables when FastAPI lifespan has not run."""
+    global _shadow_tables_ready_engine_id
+    eng = target_engine or engine
+    if target_engine is None and _shadow_tables_ready_engine_id == id(eng):
+        return
+    with _schema_lock:
+        if target_engine is None and _shadow_tables_ready_engine_id == id(eng):
+            return
+        from models.shadow import ShadowSession, ShadowTrade
+
+        Base.metadata.create_all(
+            bind=eng,
+            tables=[
+                ShadowSession.__table__,
+                ShadowTrade.__table__,
+            ],
+        )
+        if target_engine is None:
+            _shadow_tables_ready_engine_id = id(eng)
+
+
 def init_db():
-    global _market_tables_ready_engine_id, _intelligence_tables_ready_engine_id, _trend_tables_ready_engine_id, _trading_tables_ready_engine_id
-    from models import market, score, setting, signal, trade, intelligence, trend, trading  # noqa: F401
+    global _market_tables_ready_engine_id, _intelligence_tables_ready_engine_id, _trend_tables_ready_engine_id, _trading_tables_ready_engine_id, _shadow_tables_ready_engine_id
+    from models import market, score, setting, signal, trade, intelligence, trend, trading, shadow  # noqa: F401
 
     with _schema_lock:
         Base.metadata.create_all(bind=engine)
@@ -244,6 +269,7 @@ def init_db():
         _intelligence_tables_ready_engine_id = id(engine)
         _trend_tables_ready_engine_id = id(engine)
         _trading_tables_ready_engine_id = id(engine)
+        _shadow_tables_ready_engine_id = id(engine)
     ensure_default_account()
     logger.info("Database tables initialized successfully.")
 
