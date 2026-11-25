@@ -1,0 +1,96 @@
+name: QuantPilot Scheduled Worker
+
+on:
+  schedule:
+    # 08:00 BJT (UTC+8) Daily Brief — every day at 00:00 UTC
+    - cron: "0 0 * * *"
+    # A-Share CST (UTC+8) 09:30 open & morning session (09:30-11:30 CST = 01:30-03:30 UTC)
+    - cron: "30 1 * * 1-5"
+    - cron: "0,30 2,3 * * 1-5"
+    # A-Share CST (UTC+8) afternoon session (13:00-15:00 CST = 05:00-07:00 UTC)
+    - cron: "0,30 5,6 * * 1-5"
+    - cron: "0 7 * * 1-5"
+    # US Market sessions covering EDT (13:30-20:00 UTC) & EST (14:30-21:00 UTC)
+    - cron: "30 13 * * 1-5"
+    - cron: "0,30 14-20 * * 1-5"
+    - cron: "0 21 * * 1-5"
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "Worker execution mode"
+        required: true
+        default: sync
+        type: choice
+        options:
+          - sync
+          - brief
+          - both
+
+permissions:
+  contents: read
+
+concurrency:
+  group: quant-worker
+  cancel-in-progress: false
+
+jobs:
+  run-quant-worker:
+    name: Quant Worker (${{ github.event.inputs.mode || 'scheduled' }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: backend/requirements.txt
+
+      - name: Install backend dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r backend/requirements.txt
+
+      - name: Execute QuantPilot worker
+        env:
+          PYTHONPATH: backend
+          ENVIRONMENT: production
+          ENABLE_SCHEDULER: "false"
+          DATABASE_URL: ${{ secrets.DATABASE_URL || 'sqlite:///./backend/data/quantpilot.db' }}
+          DIRECT_DATABASE_URL: ${{ secrets.DIRECT_DATABASE_URL }}
+          UPSTASH_REDIS_REST_URL: ${{ secrets.UPSTASH_REDIS_REST_URL }}
+          UPSTASH_REDIS_REST_TOKEN: ${{ secrets.UPSTASH_REDIS_REST_TOKEN }}
+          REDIS_URL: ${{ secrets.REDIS_URL }}
+          USE_REDIS: ${{ secrets.USE_REDIS || 'false' }}
+          FINNHUB_API_KEY: ${{ secrets.FINNHUB_API_KEY }}
+          R2_ENDPOINT: ${{ secrets.R2_ENDPOINT }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          R2_BUCKET: ${{ secrets.R2_BUCKET || 'quantpilot-archive' }}
+          RESEND_API_KEY: ${{ secrets.RESEND_API_KEY }}
+          ALERT_EMAIL_FROM: ${{ secrets.ALERT_EMAIL_FROM }}
+          ALERT_EMAIL_TO: ${{ secrets.ALERT_EMAIL_TO }}
+          PUSHPLUS_TOKEN: ${{ secrets.PUSHPLUS_TOKEN }}
+          DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
+          LLM_BASE_URL: ${{ secrets.LLM_BASE_URL }}
+          LLM_MODEL: ${{ secrets.LLM_MODEL }}
+          LLM_API_KEY: ${{ secrets.LLM_API_KEY }}
+        run: |
+          MODE="${{ github.event.inputs.mode }}"
+          if [ -z "${MODE}" ]; then
+            if [ "${{ github.event.schedule }}" = "0 0 * * *" ]; then
+              MODE="both"
+            else
+              MODE="sync"
+            fi
+          fi
+
+          if [ "${MODE}" = "both" ]; then
+            python backend/worker.py --mode sync
+            python backend/worker.py --mode brief
+          else
+            python backend/worker.py --mode "${MODE}"
+          fi

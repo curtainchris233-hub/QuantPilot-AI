@@ -332,7 +332,7 @@ def ensure_alert_tables(target_engine=None) -> None:
 
 def init_db():
     global _market_tables_ready_engine_id, _intelligence_tables_ready_engine_id, _trend_tables_ready_engine_id, _trading_tables_ready_engine_id, _shadow_tables_ready_engine_id, _bot_tables_ready_engine_id, _alert_tables_ready_engine_id
-    from models import market, score, setting, signal, trade, intelligence, trend, trading, shadow, bot, alerts  # noqa: F401
+    from models import market, score, setting, signal, trade, intelligence, trend, trading, shadow, bot, alerts, alert  # noqa: F401
 
     with _schema_lock:
         Base.metadata.create_all(bind=engine)

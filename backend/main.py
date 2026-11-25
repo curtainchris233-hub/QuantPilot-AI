@@ -31,10 +31,13 @@ async def lifespan(app: FastAPI):
     # Startup:
     logger.info(f"Starting {settings.APP_NAME} v{settings.APP_VERSION}...")
     init_db()
-    try:
-        start_scheduler()
-    except Exception as e:
-        logger.warning(f"Background scheduler start skipped: {e}")
+    if settings.ENABLE_SCHEDULER:
+        try:
+            start_scheduler()
+        except Exception as e:
+            logger.warning(f"Background scheduler start skipped: {e}")
+    else:
+        logger.info("Background scheduler disabled in API process (ENABLE_SCHEDULER=false).")
     yield
     # Shutdown:
     logger.info("Shutting down QuantPilot AI...")

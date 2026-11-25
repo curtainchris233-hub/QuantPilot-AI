@@ -178,7 +178,8 @@ body {
 
 @layer components {
   .card,
-  .glass-card {
+  .glass-card,
+  .glacier-card {
     background: var(--glacier-surface);
     border: 1px solid var(--glacier-rim);
     border-radius: 18px;
@@ -406,6 +407,7 @@ body {
 @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
   .card,
   .glass-card,
+  .glacier-card,
   .glass-card-dense,
   .glass-sidebar,
   .glass-topbar {

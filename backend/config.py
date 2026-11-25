@@ -26,6 +26,26 @@ class Settings(BaseSettings):
     DEFAULT_UNIVERSE: List[str] = [
         "NVDA", "AAPL", "MSFT", "AMZN", "GOOGL", "META", "TSLA", "SPY", "QQQ"
     ]
+    DEFAULT_CN_UNIVERSE: List[str] = [
+        "600519.SH", "000001.SZ", "300750.SZ", "510300.SH"
+    ]
+
+    # Scheduler & BFF Service Auth (disable in-process scheduler when running standalone worker)
+    ENABLE_SCHEDULER: bool = True
+    INTERNAL_SERVICE_SECRET: str = ""
+
+    # Free-Tier Cloud Integrations (Optional — local fallbacks used when unset)
+    UPSTASH_REDIS_REST_URL: str = ""
+    UPSTASH_REDIS_REST_TOKEN: str = ""
+    R2_ENDPOINT: str = ""
+    R2_ACCESS_KEY_ID: str = ""
+    R2_SECRET_ACCESS_KEY: str = ""
+    R2_BUCKET: str = ""
+    RESEND_API_KEY: str = ""
+    ALERT_EMAIL_FROM: str = ""
+    ALERT_EMAIL_TO: str = ""
+    PUSHPLUS_TOKEN: str = ""
+    DISCORD_WEBHOOK_URL: str = ""
 
     # Upstream Adapters
     ADAPTERS_VR_PATH: str = str(BASE_DIR.parent.parent / "Vibe-Research")

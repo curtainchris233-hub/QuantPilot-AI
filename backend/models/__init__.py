@@ -14,6 +14,7 @@ from models.trading import BrokerAccount, AccountSnapshot, RiskPolicy, Execution
 from models.shadow import ShadowSession, ShadowTrade
 from models.bot import TradingBot, BotRunLog
 from models.alerts import PriceAlert
+from models.alert import AlertLedger
 from models.signal_ledger import SignalLedgerEntry
 
 __all__ = [
@@ -42,6 +43,7 @@ __all__ = [
     "TradingBot",
     "BotRunLog",
     "PriceAlert",
+    "AlertLedger",
     "SignalLedgerEntry",
 ]
 
