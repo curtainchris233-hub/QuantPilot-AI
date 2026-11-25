@@ -999,21 +999,8 @@ export default function WorkspacePage() {
             )}
           </Card>
 
-          {/* Data Trust Mini Card */}
-          <Card>
-            <PanelHeader
-              icon={<ShieldCheck className="h-3.5 w-3.5 text-accent" aria-hidden />}
-              title="数据可信度"
-              aside={
-                <Link href="/settings" className="text-micro font-medium text-accent hover:underline">
-                  设置 <ArrowRight className="inline h-3 w-3" aria-hidden />
-                </Link>
-              }
-            />
-            <div className="border-t border-line px-3 py-2 text-micro text-muted">
-              所有报价、财报、快讯与研报均标注实盘来源与质量状态；缺失项显式展示「不可用」或「数据暂缺」，绝不使用哨兵值替代。
-            </div>
-          </Card>
+          {/* Data Trust Live Panel */}
+          <TrustPanel watchItems={watchItems} pulseCards={pulseCards} />
         </aside>
       </div>
 
@@ -1055,5 +1042,57 @@ function PanelHeader({
       </div>
       {aside ? <div className="shrink-0">{aside}</div> : null}
     </div>
+  );
+}
+
+function TrustPanel({
+  watchItems,
+  pulseCards,
+}: {
+  watchItems: WatchlistQuote[];
+  pulseCards: PulseCard[];
+}) {
+  const stats = { REALTIME: 0, DELAYED: 0, EOD: 0, STALE: 0, UNAVAILABLE: 0, UNKNOWN: 0 };
+  const all = [...watchItems, ...pulseCards];
+  for (const q of all) {
+    const k = q.quality_status;
+    if (k === "REALTIME" || k === "DELAYED" || k === "EOD" || k === "STALE" || k === "UNAVAILABLE") {
+      stats[k] += 1;
+    } else {
+      stats.UNKNOWN += 1;
+    }
+  }
+  const rows: { label: string; tone: PillTone; value: number }[] = [
+    { label: "实时", tone: "positive", value: stats.REALTIME },
+    { label: "延迟", tone: "caution", value: stats.DELAYED },
+    { label: "收盘", tone: "neutral", value: stats.EOD },
+    { label: "缓存", tone: "caution", value: stats.STALE },
+    { label: "不可用", tone: "negative", value: stats.UNAVAILABLE },
+  ];
+
+  return (
+    <Card>
+      <PanelHeader
+        icon={<ShieldCheck className="h-3.5 w-3.5 text-accent" aria-hidden />}
+        title="数据可信度"
+        aside={
+          <Link href="/settings" className="text-micro font-medium text-accent hover:underline">
+            设置 <ArrowRight className="inline h-3 w-3" aria-hidden />
+          </Link>
+        }
+      />
+      <div className="space-y-2 border-t border-line px-3 py-2.5">
+        <div className="flex flex-wrap gap-1.5">
+          {rows.map((r) => (
+            <Pill key={r.label} tone={r.value > 0 ? r.tone : "neutral"}>
+              {r.label} <span className="num">{r.value}</span>
+            </Pill>
+          ))}
+        </div>
+        <p className="text-nano text-muted">
+          统计当前自选与全球脉搏行情质量；缺失项显式展示「不可用」或「数据暂缺」，绝不使用哨兵值替代。
+        </p>
+      </div>
+    </Card>
   );
 }

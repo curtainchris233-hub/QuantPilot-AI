@@ -469,7 +469,8 @@ def get_market_news(
 
     clamped_limit = max(1, min(60, int(limit)))
     wl_items = get_watchlist()["items"]
-    watchlist_set = {it["canonical_symbol"] for it in wl_items}
+    watchlist_ordered = [it["canonical_symbol"] for it in wl_items]
+    watchlist_set = set(watchlist_ordered)
     holdings_map = _load_holding_map()
     holding_set = set(holdings_map.keys())
     known_symbols = watchlist_set | holding_set | {"SPY", "QQQ", "DIA", "2800.HK", "3033.HK", "000300.SH", "399006.SZ", "GLD"}
@@ -499,12 +500,13 @@ def get_market_news(
                 )[:8]
                 fetched_map[nid]["symbols"] = merged_syms
 
-    # 1. Target symbol or top watchlist symbols via yfinance
+    # 1. Target symbol or top holdings + ordered watchlist symbols via yfinance
     if target_ident is not None:
         idents_to_fetch = [target_ident]
     else:
         idents_to_fetch = []
-        for s in list(dict.fromkeys([*watchlist_set, *holding_set]))[:6]:
+        prioritized = list(dict.fromkeys([*sorted(holding_set), *watchlist_ordered]))[:6]
+        for s in prioritized:
             try:
                 idents_to_fetch.append(resolve_symbol_identity(s))
             except InvalidSymbolError:
