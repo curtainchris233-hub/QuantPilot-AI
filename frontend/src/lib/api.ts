@@ -731,3 +731,101 @@ export function updateConfig(payload: {
     body: JSON.stringify(payload),
   });
 }
+
+export type ResearchEvidence = {
+  id: string;
+  category: string;
+  fact: string;
+  source: string;
+  as_of: string;
+};
+
+export type ResearchDimension = {
+  index: number;
+  title: string;
+  type: "fact" | "inference" | "falsification";
+  content: string;
+  evidence_refs: string[];
+};
+
+export type AiInterpretation = {
+  type: "ai_interpretation";
+  provider: string;
+  model: string;
+  content: string;
+  evidence_refs: string[];
+};
+
+export type ResearchBrief = {
+  symbol: string;
+  canonical_symbol: string;
+  name: string;
+  market: string;
+  currency: string;
+  market_timezone: string;
+  generated_at: string;
+  generation_mode: "deterministic_evidence_brief" | "llm_synthesized" | string;
+  llm_configured: boolean;
+  llm_provider: string | null;
+  llm_model: string | null;
+  llm_status: "not_configured" | "ok" | "error_fallback" | string;
+  llm_error: string | null;
+  evidences: ResearchEvidence[];
+  ten_dimensions: ResearchDimension[];
+  facts: ResearchDimension[];
+  inferences: ResearchDimension[];
+  falsification_conditions: string[];
+  ai_interpretation: AiInterpretation | null;
+  data_quality: ScoreDataQuality;
+  provenance: Record<string, unknown>;
+  unavailable_metrics: string[];
+};
+
+export type FundamentalSnapshot = {
+  symbol: string;
+  canonical_symbol: string;
+  currency: string;
+  sector: string | null;
+  industry: string | null;
+  market_cap: number | null;
+  pe_ttm: number | null;
+  forward_pe: number | null;
+  pb: number | null;
+  ps_ttm: number | null;
+  ev_ebitda: number | null;
+  peg_ratio: number | null;
+  roe: number | null;
+  gross_margin: number | null;
+  operating_margin: number | null;
+  revenue_growth_yoy: number | null;
+  earnings_growth_yoy: number | null;
+  debt_to_equity: number | null;
+  current_ratio: number | null;
+  free_cash_flow: number | null;
+  total_revenue: number | null;
+  fcf_to_revenue: number | null;
+  dividend_yield: number | null;
+  beta: number | null;
+  next_earnings_days: number | null;
+  provenance: Record<string, unknown>;
+};
+
+export function fetchResearch(
+  symbol: string,
+  refresh = false,
+): Promise<ResearchBrief> {
+  const sym = encodeURIComponent(symbol.trim().toUpperCase());
+  const qs = refresh ? "?refresh=true" : "";
+  return request<ResearchBrief>(`/api/research/${sym}${qs}`, {
+    timeoutMs: 60_000,
+  });
+}
+
+export function fetchFundamentals(
+  symbol: string,
+  refresh = false,
+): Promise<FundamentalSnapshot> {
+  const sym = encodeURIComponent(symbol.trim().toUpperCase());
+  const qs = refresh ? "?refresh=true" : "";
+  return request<FundamentalSnapshot>(`/api/market/fundamentals/${sym}${qs}`);
+}

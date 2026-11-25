@@ -60,7 +60,8 @@ def get_batch_quotes(symbols: Optional[str] = Query(None, description="Comma-sep
     for valid symbols whose upstream providers are currently unreachable.
     """
     if symbols is None:
-        symbol_list = list(settings.DEFAULT_UNIVERSE)
+        from runtime_config import get_runtime_config
+        symbol_list = list(get_runtime_config().get("default_universe") or settings.DEFAULT_UNIVERSE)
     else:
         if has_disallowed_control_or_whitespace(symbols):
             raise _invalid_symbol_http(

@@ -76,8 +76,9 @@ def run_backtest(payload: Dict[str, Any] = Body(...)):
             detail={"code": "NO_BARS", "message": f"未取得 {symbol} 的历史行情，无法回测。"},
         )
 
-    # Benchmark: only real SPY bars are used for a SPY label.
-    benchmark_symbol = settings.DEFAULT_BENCHMARK
+    # Benchmark: only real index bars are used for a real benchmark label.
+    from runtime_config import get_runtime_config
+    benchmark_symbol = str(get_runtime_config().get("benchmark") or settings.DEFAULT_BENCHMARK).upper()
     benchmark_bars = []
     benchmark_error = None
     if symbol != benchmark_symbol:

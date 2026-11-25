@@ -360,9 +360,21 @@ export default function StockPage() {
                     </div>
                   ) : (
                     <div className="grid gap-3 border-t border-line px-3 py-3 sm:grid-cols-3">
-                      <Breakdown title="投资价值" data={s.breakdown?.investment} />
-                      <Breakdown title="交易时机" data={s.breakdown?.timing} />
-                      <Breakdown title="风险" data={s.breakdown?.risk} />
+                      <Breakdown
+                        title="投资价值"
+                        data={s.breakdown?.investment}
+                        method={s.provenance?.investment?.method}
+                      />
+                      <Breakdown
+                        title="交易时机"
+                        data={s.breakdown?.timing}
+                        method={s.provenance?.timing?.method}
+                      />
+                      <Breakdown
+                        title="风险"
+                        data={s.breakdown?.risk}
+                        method={s.provenance?.risk?.method}
+                      />
                     </div>
                   )}
                 </Card>
@@ -660,8 +672,17 @@ function ProvenanceBlock({ title, provenance }: { title: string; provenance?: Sc
   );
 }
 
-function Breakdown({ title, data }: { title: string; data?: Record<string, number> }) {
+function Breakdown({
+  title,
+  data,
+  method,
+}: {
+  title: string;
+  data?: Record<string, number>;
+  method?: string;
+}) {
   const entries = Object.entries(data || {});
+  const labels = method === "measured_v2" ? COMPONENT_LABEL_MEASURED_V2 : COMPONENT_LABEL;
   return (
     <div>
       <div className="mb-1 flex items-center justify-between gap-2 border-b border-line pb-1">
@@ -674,7 +695,7 @@ function Breakdown({ title, data }: { title: string; data?: Record<string, numbe
         <ul className="space-y-0.5">
           {entries.map(([k, v]) => (
             <li key={k} className="flex items-baseline justify-between gap-2 text-micro">
-              <span className="truncate text-muted">{COMPONENT_LABEL[k] || k}</span>
+              <span className="truncate text-muted">{labels[k] || COMPONENT_LABEL[k] || k}</span>
               <span className="num shrink-0 text-right text-ink">{fmtNumber(v, 1)}</span>
             </li>
           ))}
@@ -692,7 +713,11 @@ const COMPONENT_LABEL: Record<string, string> = {
   valuation: "估值合理性",
   cash_flow: "现金流质量（无数据）",
   trend: "趋势",
-  momentum: "动量",
+  ma_alignment: "均线排列",
+  rsi_macd: "RSI / MACD",
+  volume_surge: "成交量变化",
+  breakout: "突破与回踩",
+  momentum: "动量与相对强弱",
   rsi: "RSI",
   macd: "MACD",
   volume: "成交量",
@@ -703,6 +728,17 @@ const COMPONENT_LABEL: Record<string, string> = {
   systemic: "系统性风险",
   systemic_risk: "系统性风险",
   relative_strength: "相对强弱",
+};
+
+const COMPONENT_LABEL_MEASURED_V2: Record<string, string> = {
+  ...COMPONENT_LABEL,
+  quality: "基本面质量（毛利/营业利润率）",
+  profitability: "盈利能力（ROE）",
+  growth: "成长性（营收/利润同比）",
+  health: "财务健康（负债/流动比）",
+  valuation: "估值合理性（PE/PEG）",
+  cash_flow: "现金流质量（FCF/营收）",
+  event_risk: "事件风险（财报临近）",
 };
 
 function PlanRow({ label, value }: { label: string; value: string }) {

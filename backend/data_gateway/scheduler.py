@@ -10,8 +10,10 @@ scheduler = BackgroundScheduler()
 def sync_market_data_job():
     logger.info("Executing scheduled market data sync job...")
     try:
-        # Sync top indices and universe
-        for symbol in settings.DEFAULT_UNIVERSE:
+        # Sync top indices and configured universe
+        from runtime_config import get_runtime_config
+        universe = get_runtime_config().get("default_universe") or settings.DEFAULT_UNIVERSE
+        for symbol in universe:
             try:
                 gateway.get_quote(symbol, force_refresh=True)
                 gateway.get_historical_bars(symbol, period="3mo")

@@ -618,16 +618,16 @@ React / Next.js · TypeScript · Tailwind CSS · shadcn/ui · Lucide Icons · Tr
 - 当前是自研 `src/components/ui.tsx`（约 620 行）：`Card` / `CardHeader` / `Button` / `Badge` / `Pill` / `Sparkline` / `Metric` / `Notice` / `EmptyBlock` / `ErrorBlock` / `LoadingBlock` / `TableWrap` / `Th` / `Td` / `PageHead` / formatters
 - 已满足「统一设计 Token、统一颜色、统一间距、统一交互」的**要求**，只是实现路径与规范推荐的库不同
 
-## A.7 规范第 07 节（六类信息区分）：部分落实
+## A.7 规范第 07 节（六类信息区分）：后端已落实，前端研报页待 Phase 4A 接入
 
 | 要求 | 状态 |
 |---|---|
-| 区分历史事实 / 当前市场数据 | ✅ 每处数据带 `quality_status` 与 `asOf` 时间戳 |
-| 区分模型预测 | ⛔ 无 ML 引擎，无可区分内容 |
-| 区分 AI 解读 | ⛔ 无 LLM 引擎，日报是**规则拼装**，已明确标注「非 AI 研报结论」 |
+| 区分历史事实 / 当前市场数据 | ✅ 每处数据带 `quality_status`（含 `EOD`）与 `asOf` 时间戳 |
+| 区分模型预测 | ⛔ 无 ML 预测引擎，无可区分内容 |
+| 区分 AI 解读 | ✅ 后端已上线 `GET /api/research/{symbol}`：严格拆分 `evidences ([E1]..[En])` / `facts` / `inferences` / `falsification_conditions` 与可选 `ai_interpretation`（未配 Key 时显式退化为 `deterministic_evidence_brief`，`ai_interpretation=null`）；日报仍为规则拼装并明确标注「非 AI 研报结论」；前端独立 AI 研报页（`/research`）规划在 Phase 4A |
 | 区分交易信号 | ✅ L1/L2/L3 分级，且 L2 明确标注「待人工复核 · 非买入指令」 |
 | 区分用户决策 | ✅ 所有下单需在弹窗中人工确认，`UNAVAILABLE`/`NO_EQUITY`/`TOO_SMALL` 禁用提交 |
-| 评分可追溯 | ✅ `provenance` 展示 measured / heuristic / unavailable / assumptions / limitations |
+| 评分可追溯 | ✅ 投资评分已升级至 `measured_v2`（真实 22 项财报指标 + 确定性技术指标 + UZI 意见一致性与估值消化），`provenance` 动态展示 `factor_status` / `measured_inputs` / `heuristic_components` / `unavailable_inputs` / `assumptions` / `limitations` |
 
 ## A.8 已实现但规范未要求的
 

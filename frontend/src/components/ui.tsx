@@ -152,6 +152,7 @@ export function Badge({
 const QUALITY_LABEL: Record<string, { text: string; tone: "positive" | "caution" | "negative" | "neutral" }> = {
   REALTIME: { text: "实时", tone: "positive" },
   DELAYED: { text: "延迟", tone: "caution" },
+  EOD: { text: "收盘", tone: "neutral" },
   STALE: { text: "缓存数据", tone: "caution" },
   UNAVAILABLE: { text: "不可用", tone: "negative" },
 };

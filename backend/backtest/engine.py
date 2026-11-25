@@ -57,8 +57,7 @@ class BacktestEngine:
 
         df = pd.DataFrame(bars)
         df["date"] = pd.to_datetime(df["date"])
-        df.sort_values("date", inplace=True)
-        df.reset_index(drop=True, inplace=True)
+        df = df.sort_values("date").reset_index(drop=True)
 
         signals = strategy.generate_signals(df)
 
