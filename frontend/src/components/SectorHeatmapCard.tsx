@@ -3,8 +3,10 @@
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import clsx from "clsx";
+import { Loader2 } from "lucide-react";
 import { fetchSectorHeatmap, type SectorHeatmapItem, type SectorHeatmapResponse } from "@/lib/api";
 import { Card, CardHeader, ErrorBlock, LoadingBlock, SegmentedTabs, fmtPct } from "@/components/ui";
+import { AnimatedNumber } from "@/components/motion";
 
 type SectorPeriod = "1d" | "5d" | "1m";
 
@@ -65,6 +67,7 @@ function tileStyle(item: SectorHeatmapItem): {
 
 export function SectorHeatmapCard({ refreshSignal = 0 }: { refreshSignal?: number }) {
   const [period, setPeriod] = useState<SectorPeriod>("1d");
+  const [fetching, setFetching] = useState(false);
   const [state, setState] = useState<
     | { status: "loading" }
     | { status: "ready"; data: SectorHeatmapResponse }
@@ -72,15 +75,22 @@ export function SectorHeatmapCard({ refreshSignal = 0 }: { refreshSignal?: numbe
   >({ status: "loading" });
 
   const load = useCallback(async (p: SectorPeriod, force = false) => {
-    setState((prev) => (prev.status === "ready" && !force ? prev : { status: "loading" }));
+    setFetching(true);
+    setState((prev) => (prev.status === "ready" ? prev : { status: "loading" }));
     try {
       const data = await fetchSectorHeatmap(p, force);
       setState({ status: "ready", data });
     } catch (err) {
-      setState({
-        status: "error",
-        message: (err as { message?: string })?.message || "获取美股板块 ETF 失败",
-      });
+      setState((prev) =>
+        prev.status === "ready" && !force
+          ? prev
+          : {
+              status: "error",
+              message: (err as { message?: string })?.message || "获取美股板块 ETF 失败",
+            },
+      );
+    } finally {
+      setFetching(false);
     }
   }, []);
 
@@ -91,7 +101,14 @@ export function SectorHeatmapCard({ refreshSignal = 0 }: { refreshSignal?: numbe
   return (
     <Card className="flex flex-col overflow-hidden">
       <CardHeader
-        title="行业热力图"
+        title={
+          <span className="inline-flex items-center gap-1.5">
+            <span>行业热力图</span>
+            {fetching && state.status === "ready" ? (
+              <Loader2 className="qp-spinner h-3.5 w-3.5 text-accent" aria-label="正在更新板块周期" />
+            ) : null}
+          </span>
+        }
         aside={
           <SegmentedTabs
             ariaLabel="行业热力图周期"
@@ -110,9 +127,19 @@ export function SectorHeatmapCard({ refreshSignal = 0 }: { refreshSignal?: numbe
       {state.status === "loading" ? (
         <LoadingBlock label="正在读取美股行业 ETF…" rows={2} />
       ) : state.status === "error" ? (
-        <ErrorBlock title="板块行情暂不可用" message={state.message} onRetry={() => load(period, true)} />
+        <ErrorBlock
+          title="板块行情暂不可用"
+          message={state.message}
+          retrying={fetching}
+          onRetry={() => load(period, true)}
+        />
       ) : (
-        <div className="px-4 pb-3.5">
+        <div
+          className={clsx(
+            "px-4 pb-3.5 transition-opacity duration-fast ease-snappy",
+            fetching && "opacity-70",
+          )}
+        >
           {/* Equal-sized matrix (no fabricated market-cap area weights, zero duplicate labels) */}
           <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-4 xl:grid-cols-2">
             {state.data.items.map((item) => {
@@ -123,7 +150,7 @@ export function SectorHeatmapCard({ refreshSignal = 0 }: { refreshSignal?: numbe
                   href={`/stock/${encodeURIComponent(item.symbol)}`}
                   title={`${item.name} (${item.symbol}) · ${item.available ? fmtPct(item.change_percent) : "暂不可用"}`}
                   style={{ background: st.background, borderColor: st.borderColor }}
-                  className="group flex min-h-[58px] flex-col justify-between rounded-[11px] border px-2.5 py-2 shadow-[inset_0_1px_0_rgba(255,255,255,0.28)] transition-transform duration-150 hover:-translate-y-[1px]"
+                  className="pressable-tile group flex min-h-[58px] flex-col justify-between rounded-[11px] border px-2.5 py-2 shadow-[inset_0_1px_0_rgba(255,255,255,0.28)]"
                 >
                   <div className="flex items-center justify-between gap-1">
                     <span className={clsx("truncate text-micro font-semibold leading-tight", st.text)}>
@@ -133,8 +160,16 @@ export function SectorHeatmapCard({ refreshSignal = 0 }: { refreshSignal?: numbe
                       {item.symbol}
                     </span>
                   </div>
-                  <div className={clsx("num mt-1 text-body font-bold leading-none", st.text)}>
-                    {item.available ? fmtPct(item.change_percent) : "—"}
+                  <div className={clsx("mt-1 text-body font-bold leading-none", st.text)}>
+                    {item.available ? (
+                      <AnimatedNumber
+                        value={item.change_percent}
+                        format={(n) => fmtPct(n)}
+                        duration={360}
+                      />
+                    ) : (
+                      <span className="num">—</span>
+                    )}
                   </div>
                 </Link>
               );

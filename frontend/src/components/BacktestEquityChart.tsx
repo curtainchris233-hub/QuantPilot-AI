@@ -10,7 +10,7 @@ import {
   YAxis,
 } from "recharts";
 import { type BacktestResult } from "@/lib/api";
-import { EmptyBlock, fmtMoney } from "@/components/ui";
+import { EmptyBlock, fmtMoney, inferCurrencyFromSymbol } from "@/components/ui";
 
 function compactMoney(v: number): string {
   const abs = Math.abs(v);
@@ -21,6 +21,7 @@ function compactMoney(v: number): string {
 
 export function BacktestEquityChart({ result }: { result: BacktestResult }) {
   const points = result.equity_curve || [];
+  const ccy = inferCurrencyFromSymbol(result.request?.symbol);
   // 基准不可用或降级为 BUY_AND_HOLD_SELF 时，一个对比点都不画。
   const benchDegraded = result.benchmark.source === "BUY_AND_HOLD_SELF";
   const benchUsable =
@@ -79,7 +80,7 @@ export function BacktestEquityChart({ result }: { result: BacktestResult }) {
           </span>
         )}
         <span className="num ml-auto">
-          初始资金 {fmtMoney(result.metrics.initial_capital)}
+          初始资金 {fmtMoney(result.metrics.initial_capital, 2, ccy)}
         </span>
       </div>
 
@@ -105,7 +106,7 @@ export function BacktestEquityChart({ result }: { result: BacktestResult }) {
             />
             <Tooltip
               formatter={(value: unknown, name: unknown) => [
-                typeof value === "number" ? fmtMoney(value) : "—",
+                typeof value === "number" ? fmtMoney(value, 2, ccy) : "—",
                 name === "equity" ? "策略净值" : `基准 (${result.benchmark.label})`,
               ]}
               labelFormatter={(label) => `日期 ${label}`}

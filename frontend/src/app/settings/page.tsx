@@ -29,6 +29,8 @@ import {
   Th,
   formatDateTime,
 } from "@/components/ui";
+import { ChevronToggle, Collapsible, useToast } from "@/components/motion";
+import { labelHealthStatus } from "@/lib/format";
 
 /* 共享 Td/Th 默认已是 px-3 py-1.5（组件负责行高），这里只把表头 py 再压到 1。
    不需要 !important。 */
@@ -86,48 +88,92 @@ export default function SettingsPage() {
     null,
   );
 
-  const loadAll = useCallback(async () => {
-    setHealth({ state: "loading" });
-    setAdapters({ state: "loading" });
-    setDataStatus({ state: "loading" });
-    setConfig({ state: "loading" });
+  const { toast } = useToast();
+  const [refreshing, setRefreshing] = useState(false);
+  const [showDevDiag, setShowDevDiag] = useState(false);
+  const [savedTick, setSavedTick] = useState(false);
 
-    try {
-      setHealth({ state: "ready", data: await fetchHealth() });
-    } catch (e) {
-      const err = e as ApiError;
-      setHealth({ state: "error", error: err.message, code: err.code });
+  const loadAll = useCallback(async (silent = false) => {
+    if (silent) {
+      setRefreshing(true);
+    } else {
+      setHealth({ state: "loading" });
+      setAdapters({ state: "loading" });
+      setDataStatus({ state: "loading" });
+      setConfig({ state: "loading" });
     }
-    try {
-      const a = await fetchAdaptersStatus();
-      setAdapters({ state: "ready", data: a.adapters || {} });
-    } catch (e) {
-      const err = e as ApiError;
-      setAdapters({ state: "error", error: err.message, code: err.code });
+
+    const [hRes, aRes, dRes, cRes] = await Promise.allSettled([
+      fetchHealth(),
+      fetchAdaptersStatus(),
+      fetchDataStatus(),
+      fetchConfig(),
+    ]);
+
+    if (hRes.status === "fulfilled") {
+      setHealth({ state: "ready", data: hRes.value });
+    } else {
+      const err = hRes.reason as ApiError;
+      setHealth({ state: "error", error: err?.message || "健康检查失败", code: err?.code });
     }
-    try {
-      setDataStatus({ state: "ready", data: (await fetchDataStatus()) as DataSource[] });
-    } catch (e) {
-      const err = e as ApiError;
-      setDataStatus({ state: "error", error: err.message, code: err.code });
+
+    if (aRes.status === "fulfilled") {
+      setAdapters({ state: "ready", data: aRes.value.adapters || {} });
+    } else {
+      const err = aRes.reason as ApiError;
+      setAdapters({ state: "error", error: err?.message || "读取集成失败", code: err?.code });
     }
-    try {
-      const c = await fetchConfig();
-      setConfig({ state: "ready", data: c.config });
-      setPersisted(c.persisted);
+
+    if (dRes.status === "fulfilled") {
+      setDataStatus({ state: "ready", data: dRes.value as DataSource[] });
+    } else {
+      const err = dRes.reason as ApiError;
+      setDataStatus({ state: "error", error: err?.message || "读取数据源失败", code: err?.code });
+    }
+
+    if (cRes.status === "fulfilled") {
+      setConfig({ state: "ready", data: cRes.value.config });
+      setPersisted(cRes.value.persisted);
       setDraft({
-        weights: mapToStrings(c.config.scoring_weights),
-        thresholds: mapToStrings(c.config.decision_thresholds),
+        weights: mapToStrings(cRes.value.config.scoring_weights),
+        thresholds: mapToStrings(cRes.value.config.decision_thresholds),
       });
-    } catch (e) {
-      const err = e as ApiError;
-      setConfig({ state: "error", error: err.message, code: err.code });
+    } else {
+      const err = cRes.reason as ApiError;
+      setConfig({ state: "error", error: err?.message || "读取配置失败", code: err?.code });
     }
-  }, []);
+
+    if (silent) {
+      setRefreshing(false);
+      toast({ tone: "success", title: "系统状态与数据源已刷新", durationMs: 2400 });
+    }
+  }, [toast]);
 
   useEffect(() => {
-    loadAll();
+    loadAll(false);
   }, [loadAll]);
+
+  const isDirty = (() => {
+    if (config.state !== "ready") return false;
+    const origW = mapToStrings(config.data.scoring_weights);
+    const origT = mapToStrings(config.data.decision_thresholds);
+    for (const [k, v] of Object.entries(draft.weights)) {
+      if (origW[k] !== v) return true;
+    }
+    for (const [k, v] of Object.entries(draft.thresholds)) {
+      if (origT[k] !== v) return true;
+    }
+    return false;
+  })();
+
+  const resetDraft = () => {
+    if (config.state !== "ready") return;
+    setDraft({
+      weights: mapToStrings(config.data.scoring_weights),
+      thresholds: mapToStrings(config.data.decision_thresholds),
+    });
+    toast({ tone: "info", title: "已撤销未保存修改", durationMs: 2000 });
+  };
 
   const save = async () => {
     setSaving(true);
@@ -146,6 +192,10 @@ export default function SettingsPage() {
       const res = await updateConfig({ scoring_weights: weights, decision_thresholds: thresholds });
       setConfig({ state: "ready", data: res.config });
       setPersisted(res.persisted);
+      setDraft({
+        weights: mapToStrings(res.config.scoring_weights),
+        thresholds: mapToStrings(res.config.decision_thresholds),
+      });
       // rejected_keys 在 NO_CHANGE 与 UPDATED 两种响应里都可能出现，一律照实展示，绝不吞掉。
       const rejected = res.rejected_keys
         ? Object.entries(res.rejected_keys)
@@ -155,15 +205,18 @@ export default function SettingsPage() {
         : "";
       const text = `${res.message}${rejected ? ` 未识别的配置项未写入：${rejected}` : ""}`;
       if (res.status === "NO_CHANGE" || rejected) {
-        setSaveMsg({ tone: "warn", text });
+        toast({ tone: "warn", title: "配置提示", description: text });
       } else {
-        setSaveMsg({ tone: "success", text });
+        setSavedTick(true);
+        window.setTimeout(() => setSavedTick(false), 1400);
+        toast({ tone: "success", title: "权重与阈值已生效", description: text });
       }
     } catch (e) {
       const err = e as ApiError;
-      setSaveMsg({
+      toast({
         tone: "danger",
-        text: `${err.message}${err.code ? `（${err.code}）` : ""}`,
+        title: "保存失败",
+        description: `${err.message}${err.code ? `（${err.code}）` : ""}`,
       });
     } finally {
       setSaving(false);
@@ -175,15 +228,20 @@ export default function SettingsPage() {
   return (
     <div className={`space-y-3 ${DENSE_TABLE}`}>
       <PageHead
-        title="数据与设置"
+        title="系统配置"
         subtitle={
           persisted === true
-            ? "查看各数据源与集成的真实状态，并调整持久化生效的评分权重与决策阈值。"
-            : "查看各数据源与集成的真实状态。此处的权重设置只影响本次运行，重启后恢复默认。"
+            ? "管理 AI 大模型、异动推送、数据源健康及持久化评分权重。"
+            : "查看各数据源与集成状态。当前权重修改仅作用于本次进程，重启后恢复默认。"
         }
         action={
-          <Button variant="secondary" size="sm" onClick={loadAll}>
-            <RefreshCw className="h-3.5 w-3.5" aria-hidden />
+          <Button
+            variant="secondary"
+            size="sm"
+            loading={refreshing}
+            icon={<RefreshCw className="h-3.5 w-3.5" />}
+            onClick={() => loadAll(true)}
+          >
             重新检查
           </Button>
         }
@@ -208,11 +266,12 @@ export default function SettingsPage() {
             <ErrorBlock
               title="健康检查失败"
               message={`${health.error}${health.code ? `（${health.code}）` : ""}。此时无法判断服务与数据库是否正常。`}
-              onRetry={loadAll}
+              retrying={refreshing}
+              onRetry={() => loadAll(true)}
             />
           ) : null}
           {health.state === "ready" ? (
-            <dl className="px-3 pb-2.5 text-label">
+            <dl className="px-4 pb-3 text-label">
               <Row label="服务" value={health.data.app_name} />
               <Row label="版本" value={health.data.version} num />
               <Row label="环境" value={health.data.environment} />
@@ -250,7 +309,8 @@ export default function SettingsPage() {
             <ErrorBlock
               title="数据源状态读取失败"
               message={`${dataStatus.error}${dataStatus.code ? `（${dataStatus.code}）` : ""}。此时不能认为数据源正常。`}
-              onRetry={loadAll}
+              retrying={refreshing}
+              onRetry={() => loadAll(true)}
             />
           ) : null}
           {dataStatus.state === "ready" ? (
@@ -272,7 +332,7 @@ export default function SettingsPage() {
                 </thead>
                 <tbody>
                   {dataStatus.data.map((d) => (
-                    <tr key={d.source} className="hover:bg-panelAlt">
+                    <tr key={d.source} className="transition-colors duration-fast hover:bg-accent/[0.04]">
                       <Td className="num font-medium text-ink">{d.source}</Td>
                       <Td>
                         <Pill
@@ -283,9 +343,9 @@ export default function SettingsPage() {
                                 ? "caution"
                                 : "neutral"
                           }
-                          title={`后端返回的原始状态：${d.status}`}
+                          title={`原始状态：${d.status}`}
                         >
-                          {d.status}
+                          {labelHealthStatus(d.status)}
                         </Pill>
                       </Td>
                       <Td align="right" className="num text-inkSoft">
@@ -308,99 +368,56 @@ export default function SettingsPage() {
 
       <Card>
         <CardHeader
-          title="本地集成"
-          description={
-            <span className="text-micro text-muted">
-              检测规则：目录是否存在且可导入。MOUNTED 表示已挂载，STANDALONE_FALLBACK
-              表示使用内置降级实现。
-            </span>
-          }
-        />
-        {adapters.state === "loading" ? <LoadingBlock rows={3} /> : null}
-        {adapters.state === "error" ? (
-          <ErrorBlock
-            title="集成状态读取失败"
-            message={`${adapters.error}${adapters.code ? `（${adapters.code}）` : ""}。此时无法确认集成是否可用。`}
-            onRetry={loadAll}
-          />
-        ) : null}
-        {adapters.state === "ready" ? (
-          adapterEntries.length === 0 ? (
-            <EmptyBlock
-              title="未检测到任何集成"
-              description="后端没有返回集成列表，不代表这些集成可用。"
-            />
-          ) : (
-            <ul className="divide-y divide-line border-t border-line">
-              {adapterEntries.map(([name, info]) => (
-                <li
-                  key={name}
-                  className="flex flex-wrap items-center justify-between gap-2 px-3 py-1.5"
-                >
-                  <div className="min-w-0">
-                    <div className="num text-label font-medium text-ink">{name}</div>
-                    <div className="truncate text-micro text-muted">{info.path}</div>
-                    {info.features?.length ? (
-                      <div className="text-micro text-muted">能力：{info.features.join("、")}</div>
-                    ) : null}
-                  </div>
-                  <Pill
-                    tone={info.status === "MOUNTED" ? "positive" : "caution"}
-                    title={`后端返回的原始状态：${info.status}`}
-                  >
-                    {info.status === "MOUNTED" ? "已挂载" : "内置降级"}
-                  </Pill>
-                </li>
-              ))}
-            </ul>
-          )
-        ) : null}
-      </Card>
-
-      <Card>
-        <CardHeader
           title={
             <span className="flex items-center gap-1.5 text-body">
               <Settings2 className="h-3.5 w-3.5 text-accent" aria-hidden />
               评分权重与决策阈值
+              {isDirty ? <Pill tone="caution">有未保存修改</Pill> : null}
             </span>
           }
           description={
             <span className="text-micro text-muted">
               {persisted === true
-                ? "修改将持久化写入数据库，并立即在评分融合与信号分级中生效。"
+                ? "已开启数据库持久化，保存后立即影响三维评分融合与 L1/L2/L3 判定。"
                 : "修改只对当前进程生效，「保存」不会写入磁盘。"}
             </span>
           }
           aside={
-            <Button
-              variant="primary"
-              size="sm"
-              onClick={save}
-              loading={saving}
-              disabled={config.state !== "ready"}
-            >
-              <Save className="h-3.5 w-3.5" aria-hidden />
-              {persisted === true ? "保存配置" : "保存到本次运行"}
-            </Button>
+            <div className="flex items-center gap-1.5">
+              {isDirty ? (
+                <Button variant="ghost" size="sm" onClick={resetDraft} disabled={saving}>
+                  撤销修改
+                </Button>
+              ) : null}
+              <Button
+                variant="primary"
+                size="sm"
+                onClick={save}
+                loading={saving}
+                success={savedTick}
+                icon={<Save className="h-3.5 w-3.5" />}
+                disabled={config.state !== "ready" || !isDirty}
+                title={isDirty ? "保存当前修改" : "当前未作修改"}
+              >
+                {persisted === true ? "保存配置" : "保存到本次运行"}
+              </Button>
+            </div>
           }
         />
 
-        <div className="space-y-2 px-3 pt-2.5">
-          <Notice
-            tone={persisted === true ? "info" : "warn"}
-            title={persisted === true ? "配置已持久化" : "配置不会持久化"}
-          >
-            <span className="text-micro">
-              {persisted === true
-                ? "后端已将配置持久化到数据库，重启服务后保留，且修改后立即影响三维评分与 L1/L2/L3 判定。"
-                : `服务重启后所有修改恢复为默认值。此处也不提供「已永久保存」状态，以免误判。${
-                    persisted === null ? "（后端未返回 persisted 字段，按不持久化处理。）" : ""
-                  }`}
-            </span>
-          </Notice>
+        {persisted !== true ? (
+          <div className="px-4 pt-1">
+            <Notice tone="warn" title="配置不会持久化">
+              <span className="text-micro">
+                服务重启后所有修改恢复为默认值。
+                {persisted === null ? "（后端未返回 persisted 字段，按不持久化处理。）" : ""}
+              </span>
+            </Notice>
+          </div>
+        ) : null}
 
-          {saveMsg ? (
+        {saveMsg ? (
+          <div className="px-4 pt-2">
             <Notice
               tone={
                 saveMsg.tone === "success" ? "success" : saveMsg.tone === "warn" ? "warn" : "danger"
@@ -408,23 +425,27 @@ export default function SettingsPage() {
             >
               <span className="text-micro">{saveMsg.text}</span>
             </Notice>
-          ) : null}
-        </div>
+          </div>
+        ) : null}
 
         {config.state === "loading" ? <LoadingBlock rows={4} /> : null}
         {config.state === "error" ? (
           <ErrorBlock
             title="配置读取失败"
             message={`${config.error}${config.code ? `（${config.code}）` : ""}。此时下方不会显示任何权重或阈值，也不能保存。`}
-            onRetry={loadAll}
+            retrying={refreshing}
+            onRetry={() => loadAll(true)}
           />
         ) : null}
 
         {config.state === "ready" ? (
-          <div className="grid gap-3 px-3 py-2.5 lg:grid-cols-2">
+          <div className="grid gap-4 px-4 py-3 lg:grid-cols-2">
             <div>
-              <div className="mb-1 text-label font-medium text-inkSoft">评分权重</div>
-              <div className="space-y-1">
+              <div className="mb-1.5 flex items-center justify-between text-label font-medium text-inkSoft">
+                <span>评分权重</span>
+                <span className="text-nano text-muted">建议各项权重合计为 1.0</span>
+              </div>
+              <div className="space-y-1.5">
                 {Object.entries(draft.weights).map(([k, v]) => (
                   <label key={k} className="flex items-center justify-between gap-2">
                     <span className="text-micro text-muted">{WEIGHT_LABEL[k] || k}</span>
@@ -444,8 +465,11 @@ export default function SettingsPage() {
               </div>
             </div>
             <div>
-              <div className="mb-1 text-label font-medium text-inkSoft">决策阈值</div>
-              <div className="space-y-1">
+              <div className="mb-1.5 flex items-center justify-between text-label font-medium text-inkSoft">
+                <span>决策阈值</span>
+                <span className="text-nano text-muted">评分 0–100，高于阈值触发对应级别</span>
+              </div>
+              <div className="space-y-1.5">
                 {Object.entries(draft.thresholds).map(([k, v]) => (
                   <label key={k} className="flex items-center justify-between gap-2">
                     <span className="text-micro text-muted">{THRESHOLD_LABEL[k] || k}</span>
@@ -468,14 +492,80 @@ export default function SettingsPage() {
         ) : null}
 
         {config.state === "ready" ? (
-          <div className="border-t border-line px-3 py-1.5 text-micro text-muted">
+          <div className="border-t border-line px-4 py-2 text-micro text-muted">
             默认股票池 <span className="num text-inkSoft">{config.data.default_universe.length}</span>{" "}
             只 · 基准 <span className="num text-inkSoft">{config.data.benchmark}</span> ·
             {config.data.updated_at
               ? ` 最后修改 ${formatDateTime(config.data.updated_at)}`
-              : " 当前使用默认配置"}
+              : " 尚未修改"}
           </div>
         ) : null}
+      </Card>
+
+      {/* Progressive Disclosure: Local Adapter Paths tucked into Developer Diagnostics */}
+      <Card>
+        <div className="flex items-center justify-between gap-3 px-4 py-3">
+          <div>
+            <div className="flex items-center gap-2">
+              <span className="glacier-accent-bar" aria-hidden />
+              <h2 className="text-body font-semibold text-ink">开发者诊断 · 本地模块集成</h2>
+              {adapters.state === "ready" ? (
+                <Pill tone="neutral">{adapterEntries.length} 项</Pill>
+              ) : null}
+            </div>
+            <p className="mt-0.5 text-micro text-muted">
+              检测本地后端扩展包挂载与内置降级状态，日常使用无需调整。
+            </p>
+          </div>
+          <Button
+            size="sm"
+            variant="ghost"
+            onClick={() => setShowDevDiag((v) => !v)}
+          >
+            <ChevronToggle open={showDevDiag} />
+            {showDevDiag ? "收起诊断" : "展开诊断"}
+          </Button>
+        </div>
+        <Collapsible open={showDevDiag}>
+          <div className="border-t border-line">
+            {adapters.state === "loading" ? <LoadingBlock rows={2} /> : null}
+            {adapters.state === "error" ? (
+              <ErrorBlock
+                title="集成状态读取失败"
+                message={`${adapters.error}${adapters.code ? `（${adapters.code}）` : ""}`}
+                onRetry={() => loadAll(true)}
+              />
+            ) : null}
+            {adapters.state === "ready" ? (
+              adapterEntries.length === 0 ? (
+                <EmptyBlock title="未检测到任何本地扩展集成" />
+              ) : (
+                <ul className="divide-y divide-line">
+                  {adapterEntries.map(([name, info]) => (
+                    <li
+                      key={name}
+                      className="flex flex-wrap items-center justify-between gap-2 px-4 py-2"
+                    >
+                      <div className="min-w-0">
+                        <div className="num text-label font-medium text-ink">{name}</div>
+                        <div className="truncate text-nano text-muted">{info.path}</div>
+                        {info.features?.length ? (
+                          <div className="text-micro text-muted">能力：{info.features.join("、")}</div>
+                        ) : null}
+                      </div>
+                      <Pill
+                        tone={info.status === "MOUNTED" ? "positive" : "caution"}
+                        title={`原始状态：${info.status}`}
+                      >
+                        {info.status === "MOUNTED" ? "已挂载" : "内置降级"}
+                      </Pill>
+                    </li>
+                  ))}
+                </ul>
+              )
+            ) : null}
+          </div>
+        </Collapsible>
       </Card>
     </div>
   );

@@ -11,6 +11,7 @@ import {
   YAxis,
 } from "recharts";
 import { type ScoreResult } from "@/lib/api";
+import { usePrefersReducedMotion } from "@/lib/motion";
 
 const FACTOR_LABELS: Record<string, string> = {
   quality: "基本面质量",
@@ -45,6 +46,7 @@ function barColor(value: number, invertRisk: boolean): string {
 }
 
 export function ScoreBreakdownChart({ score }: { score: ScoreResult }) {
+  const reduced = usePrefersReducedMotion();
   const invData = Object.entries(score.breakdown?.investment || {}).map(([k, v]) => ({
     key: k,
     label: FACTOR_LABELS[k] || k,
@@ -72,7 +74,7 @@ export function ScoreBreakdownChart({ score }: { score: ScoreResult }) {
       {panels.map((p) => (
         <div
           key={p.title}
-          className="rounded-control border border-line bg-panelAlt p-2.5"
+          className="rounded-subcard border border-line bg-panelAlt/90 p-2.5"
         >
           <div className="mb-2 text-micro font-semibold text-inkSoft">{p.title}</div>
           <div className="h-44 w-full">
@@ -82,19 +84,19 @@ export function ScoreBreakdownChart({ score }: { score: ScoreResult }) {
                 layout="vertical"
                 margin={{ top: 2, right: 14, left: 4, bottom: 2 }}
               >
-                <CartesianGrid strokeDasharray="3 3" stroke="#e3e8ef" horizontal={false} />
+                <CartesianGrid strokeDasharray="3 3" stroke="rgba(98,132,169,0.16)" horizontal={false} />
                 <XAxis
                   type="number"
                   domain={[0, 100]}
-                  tick={{ fontSize: 10, fill: "#64748b" }}
-                  axisLine={{ stroke: "#e3e8ef" }}
+                  tick={{ fontSize: 10, fill: "#536C8A" }}
+                  axisLine={{ stroke: "rgba(98,132,169,0.18)" }}
                   tickLine={false}
                 />
                 <YAxis
                   type="category"
                   dataKey="label"
                   width={68}
-                  tick={{ fontSize: 11, fill: "#334155" }}
+                  tick={{ fontSize: 11, fill: "#354F70" }}
                   axisLine={false}
                   tickLine={false}
                 />
@@ -102,11 +104,20 @@ export function ScoreBreakdownChart({ score }: { score: ScoreResult }) {
                   formatter={(val: unknown) => [`${val} / 100`, "分项得分"]}
                   contentStyle={{
                     fontSize: 12,
-                    borderRadius: 8,
-                    borderColor: "#cbd5e1",
+                    borderRadius: 12,
+                    borderColor: "rgba(255,255,255,0.92)",
+                    background: "rgba(255,255,255,0.94)",
+                    boxShadow: "0 8px 24px rgba(50,96,150,0.12)",
                   }}
                 />
-                <Bar dataKey="score" radius={[0, 4, 4, 0]} barSize={14}>
+                <Bar
+                  dataKey="score"
+                  radius={[0, 4, 4, 0]}
+                  barSize={14}
+                  isAnimationActive={!reduced}
+                  animationDuration={360}
+                  animationEasing="ease-out"
+                >
                   {p.data.map((entry) => (
                     <Cell key={entry.key} fill={barColor(entry.score, p.invert)} />
                   ))}

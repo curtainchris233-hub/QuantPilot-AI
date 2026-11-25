@@ -1,10 +1,9 @@
 "use client";
 
-import { useCallback, useEffect, useState, type ReactNode } from "react";
-import Link from "next/link";
+import { Suspense, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { useSearchParams } from "next/navigation";
 import clsx from "clsx";
 import {
-  Activity,
   FlaskConical,
   Layers,
   LineChart,
@@ -12,11 +11,15 @@ import {
   Rocket,
   Scale,
   ShieldCheck,
+  SlidersHorizontal,
+  Sparkles,
+  X,
 } from "lucide-react";
 import {
   ApiError,
   createShadowSession,
   fetchStrategies,
+  fetchWatchlist,
   runBacktest,
   runBatchStrategyScan,
   runWalkForwardValidation,
@@ -25,7 +28,22 @@ import {
   type Strategy,
   type WalkForwardResponse,
 } from "@/lib/api";
+import {
+  fmtRate,
+  getLastSymbol,
+  inferCurrencyFromSymbol,
+  normalizeSymbolInput,
+  rememberSymbolGlobal,
+} from "@/lib/format";
 import { BacktestEquityChart } from "@/components/BacktestEquityChart";
+import {
+  ChevronToggle,
+  Collapsible,
+  InfoTip,
+  MotionBar,
+  MotionPanel,
+  useToast,
+} from "@/components/motion";
 import {
   Badge,
   Button,
@@ -38,6 +56,7 @@ import {
   Notice,
   PageHead,
   Pill,
+  SegmentedTabs,
   TableWrap,
   Td,
   Th,
@@ -60,7 +79,7 @@ type LoadState<T> =
   | { state: "error"; error: string; code?: string };
 
 const INPUT =
-  "num w-full rounded-control border border-lineStrong bg-white px-2 py-1 text-label text-ink outline-none focus:border-accent focus-visible:ring-2 focus-visible:ring-focus/30";
+  "num w-full rounded-control border border-lineStrong bg-white px-2.5 py-1.5 text-label text-ink outline-none transition-colors duration-fast focus:border-accent focus-visible:ring-2 focus-visible:ring-focus/30";
 
 const PERIODS = [
   { value: "6mo", label: "6 个月" },
@@ -106,10 +125,18 @@ function verdictTone(verdict: string): PillTone {
   return "neutral";
 }
 
-export default function StrategyPage() {
+function StrategyLabInner() {
+  const { toast } = useToast();
+  const searchParams = useSearchParams();
+  const querySym = searchParams.get("symbol")?.trim() || "";
+
   const [tab, setTab] = useState<LabTab>("single");
   const [strategies, setStrategies] = useState<LoadState<Strategy[]>>({ state: "loading" });
-  const [form, setForm] = useState<Form>(DEFAULT_FORM);
+  const [form, setForm] = useState<Form>(() => ({
+    ...DEFAULT_FORM,
+    symbol: querySym ? normalizeSymbolInput(querySym) : DEFAULT_FORM.symbol,
+  }));
+  const [showAdvanced, setShowAdvanced] = useState(false);
 
   const [result, setResult] = useState<LoadState<BacktestResult>>({ state: "idle" });
   const [filledDefaults, setFilledDefaults] = useState<string[]>([]);
@@ -121,13 +148,17 @@ export default function StrategyPage() {
   // Multi-Symbol Batch Scan + Ledoit-Wolf Risk Parity state
   const [batchSymbols, setBatchSymbols] = useState("NVDA, AAPL, MSFT, 0700.HK, BTC-USDT");
   const [batchState, setBatchState] = useState<LoadState<BatchValidateResponse>>({ state: "idle" });
+  const [fillingWatchlist, setFillingWatchlist] = useState(false);
 
   // One-click Deploy to Shadow Trading state
   const [deployingShadow, setDeployingShadow] = useState(false);
-  const [shadowToast, setShadowToast] = useState<{
-    tone: "success" | "danger";
-    text: string;
-  } | null>(null);
+  const autoRanRef = useRef(false);
+
+  // Adopt query param or last visited symbol on mount
+  useEffect(() => {
+    const resolved = querySym ? normalizeSymbolInput(querySym) : getLastSymbol(DEFAULT_FORM.symbol);
+    setForm((prev) => (prev.symbol === resolved ? prev : { ...prev, symbol: resolved }));
+  }, [querySym]);
 
   const loadStrategies = useCallback(async () => {
     setStrategies({ state: "loading" });
@@ -149,57 +180,85 @@ export default function StrategyPage() {
 
   const patch = (next: Partial<Form>) => setForm((prev) => ({ ...prev, ...next }));
 
-  const commonExecPayload = () => {
-    const sl = num(form.stop_loss_pct);
-    const tp = num(form.take_profit_pct);
-    const trail = num(form.trailing_stop_pct);
-    const partial = num(form.partial_tp_pct);
-    const cap = num(form.initial_capital);
-    const comm = num(form.commission);
-    const cd = num(form.cooldown_bars);
-    return {
-      initial_capital: cap ?? 100000,
-      commission: comm ?? 1,
-      slippage_pct: (num(form.slippage_pct) ?? 0) / 100,
-      stop_loss_pct: sl != null ? sl / 100 : null,
-      take_profit_pct: tp != null ? tp / 100 : null,
-      cooldown_bars: cd != null ? Math.max(0, Math.round(cd)) : 0,
-      trailing_stop_pct: trail != null ? trail / 100 : null,
-      partial_tp_pct: partial != null ? partial / 100 : null,
-      closed_bars_only: form.closed_bars_only,
-    };
-  };
+  const commonExecPayload = useCallback(
+    (f: Form = form) => {
+      const sl = num(f.stop_loss_pct);
+      const tp = num(f.take_profit_pct);
+      const trail = num(f.trailing_stop_pct);
+      const partial = num(f.partial_tp_pct);
+      const cap = num(f.initial_capital);
+      const comm = num(f.commission);
+      const cd = num(f.cooldown_bars);
+      return {
+        initial_capital: cap ?? 100000,
+        commission: comm ?? 1,
+        slippage_pct: (num(f.slippage_pct) ?? 0) / 100,
+        stop_loss_pct: sl != null ? sl / 100 : null,
+        take_profit_pct: tp != null ? tp / 100 : null,
+        cooldown_bars: cd != null ? Math.max(0, Math.round(cd)) : 0,
+        trailing_stop_pct: trail != null ? trail / 100 : null,
+        partial_tp_pct: partial != null ? partial / 100 : null,
+        closed_bars_only: f.closed_bars_only,
+      };
+    },
+    [form],
+  );
 
-  const runSingle = async () => {
-    setResult({ state: "loading" });
-    setShadowToast(null);
-    const cap = num(form.initial_capital);
-    const comm = num(form.commission);
-    setFilledDefaults([
-      ...(cap == null ? ["初始资金留空，本次按 $100,000.00 运行"] : []),
-      ...(comm == null ? ["手续费留空，本次按每笔 $1.00 计算"] : []),
-    ]);
-    try {
-      const data = await runBacktest({
-        symbol: form.symbol.trim().toUpperCase(),
-        strategy_id: form.strategy_id,
-        params: {},
-        period: form.period,
-        ...commonExecPayload(),
-      });
-      setResult({ state: "ready", data });
-    } catch (e) {
-      const err = e as ApiError;
-      setResult({ state: "error", error: err.message, code: err.code });
+  const runSingle = useCallback(
+    async (overrideForm?: Form) => {
+      const activeForm = overrideForm ?? form;
+      const cleanSym = normalizeSymbolInput(activeForm.symbol);
+      if (!cleanSym) return;
+      if (cleanSym !== activeForm.symbol) {
+        setForm((prev) => ({ ...prev, symbol: cleanSym }));
+      }
+      rememberSymbolGlobal(cleanSym);
+      const ccy = inferCurrencyFromSymbol(cleanSym);
+      setResult({ state: "loading" });
+      const cap = num(activeForm.initial_capital);
+      const comm = num(activeForm.commission);
+      setFilledDefaults([
+        ...(cap == null ? [`初始资金留空，本次按 ${fmtMoney(100000, 2, ccy)} 运行`] : []),
+        ...(comm == null ? [`手续费留空，本次按每笔 ${fmtMoney(1, 2, ccy)} 计算`] : []),
+      ]);
+      try {
+        const data = await runBacktest({
+          symbol: cleanSym,
+          strategy_id: activeForm.strategy_id,
+          params: {},
+          period: activeForm.period,
+          ...commonExecPayload(activeForm),
+        });
+        setResult({ state: "ready", data });
+      } catch (e) {
+        const err = e as ApiError;
+        setResult({ state: "error", error: err.message, code: err.code });
+      }
+    },
+    [form, commonExecPayload],
+  );
+
+  // Auto-run default backtest once strategies are loaded so user lands on live data
+  useEffect(() => {
+    if (strategies.state === "ready" && !autoRanRef.current) {
+      autoRanRef.current = true;
+      const chosenId = strategies.data.some((s) => s.id === form.strategy_id)
+        ? form.strategy_id
+        : strategies.data[0]?.id || form.strategy_id;
+      const sym = querySym ? normalizeSymbolInput(querySym) : getLastSymbol(DEFAULT_FORM.symbol);
+      runSingle({ ...form, symbol: sym, strategy_id: chosenId });
     }
-  };
+  }, [strategies, form, querySym, runSingle]);
 
   const runWalkForward = async () => {
+    const cleanSym = normalizeSymbolInput(form.symbol);
+    if (!cleanSym) return;
+    if (cleanSym !== form.symbol) patch({ symbol: cleanSym });
+    rememberSymbolGlobal(cleanSym);
     setWfState({ state: "loading" });
-    setShadowToast(null);
     try {
       const data = await runWalkForwardValidation({
-        symbol: form.symbol.trim().toUpperCase(),
+        symbol: cleanSym,
         strategy_id: form.strategy_id,
         period: form.period,
         n_splits: Number(wfSplits) || 3,
@@ -213,10 +272,18 @@ export default function StrategyPage() {
   };
 
   const runBatch = async () => {
+    const normalizedList = batchSymbols
+      .split(/[,，\s]+/)
+      .map((s) => normalizeSymbolInput(s))
+      .filter(Boolean)
+      .join(", ");
+    if (normalizedList && normalizedList !== batchSymbols) {
+      setBatchSymbols(normalizedList);
+    }
     setBatchState({ state: "loading" });
     try {
       const data = await runBatchStrategyScan({
-        symbols: batchSymbols,
+        symbols: normalizedList || batchSymbols,
         strategy_id: form.strategy_id,
         period: form.period,
         ...commonExecPayload(),
@@ -228,11 +295,35 @@ export default function StrategyPage() {
     }
   };
 
+  const fillBatchFromWatchlist = async () => {
+    setFillingWatchlist(true);
+    try {
+      const res = await fetchWatchlist();
+      const syms = (res.items || []).map((w) => w.canonical_symbol);
+      if (syms.length === 0) {
+        toast({ tone: "info", title: "自选观察池暂无标的" });
+      } else {
+        setBatchSymbols(syms.join(", "));
+        toast({ tone: "success", title: `已一键填入 ${syms.length} 只自选标的` });
+      }
+    } catch (e) {
+      toast({ tone: "danger", title: "读取自选失败", description: (e as ApiError).message });
+    } finally {
+      setFillingWatchlist(false);
+    }
+  };
+
+  const handleFormSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (tab === "single") runSingle();
+    else if (tab === "walk_forward") runWalkForward();
+    else runBatch();
+  };
+
   const deployToShadow = async (targetSymbol?: string) => {
-    const sym = (targetSymbol || form.symbol).trim().toUpperCase();
+    const sym = normalizeSymbolInput(targetSymbol || form.symbol);
     if (!sym) return;
     setDeployingShadow(true);
-    setShadowToast(null);
     const exec = commonExecPayload();
     try {
       const res = await createShadowSession({
@@ -248,12 +339,18 @@ export default function StrategyPage() {
         closed_bars_only: exec.closed_bars_only,
         max_allowed_dd_pct: 12.0,
       });
-      setShadowToast({
+      toast({
         tone: "success",
-        text: `已部署零资金影子盘「${res.session.name}」（淘汰最大回撤红线 12%），系统将按最新闭合 K 线持续实测前向胜率。`,
+        title: `已部署零资金影子盘「${res.session.name}」`,
+        description: "系统将按闭合 K 线持续实测前向胜率（淘汰回撤红线 12%）。",
+        action: { label: "查看影子盘 →", href: "/trading?tab=shadow" },
       });
     } catch (e) {
-      setShadowToast({ tone: "danger", text: (e as ApiError).message || "部署影子盘失败" });
+      toast({
+        tone: "danger",
+        title: "部署影子盘失败",
+        description: (e as ApiError).message || "请检查策略参数后重试",
+      });
     } finally {
       setDeployingShadow(false);
     }
@@ -264,614 +361,718 @@ export default function StrategyPage() {
       ? strategies.data.find((s) => s.id === form.strategy_id)
       : undefined;
 
+  const advancedSummary = [
+    form.stop_loss_pct ? `止损 ${form.stop_loss_pct}%` : "无硬止损",
+    form.take_profit_pct ? `止盈 ${form.take_profit_pct}%` : "无硬止盈",
+    form.trailing_stop_pct ? `追踪 ${form.trailing_stop_pct}%` : null,
+    form.partial_tp_pct ? `T1 分批 ${form.partial_tp_pct}%` : null,
+    `冷静期 ${form.cooldown_bars || 0} 根`,
+    form.closed_bars_only ? "闭合K线" : "含未闭合K线",
+  ]
+    .filter(Boolean)
+    .join(" · ");
+
   return (
     <div className={`space-y-3 ${DENSE_TABLE}`}>
       <PageHead
-        title="策略实验室与样本外验证"
-        subtitle="支持缠论零未来函数策略、RSI+EMA 共振计分卡、冷静期/追踪止损/T1分批止盈、Walk-Forward 样本外检验与 Ledoit-Wolf 风险平价配仓。"
+        title="策略实验室"
+        subtitle="支持缠论零未来函数策略、RSI+EMA 共振计分卡、冷静期/追踪止损/T1分批止盈、样本外滚动检验与风险平价配仓。"
         action={
-          <Button variant="secondary" size="sm" href="/trading?tab=shadow">
-            <Rocket className="h-3.5 w-3.5 text-accent" aria-hidden />
+          <Button
+            variant="secondary"
+            size="sm"
+            href="/trading?tab=shadow"
+            icon={<Rocket className="h-3.5 w-3.5 text-accent" aria-hidden />}
+          >
             查看运行中的影子盘
           </Button>
         }
       />
 
-      {/* Mode Switch Tabs */}
-      <div
-        className="inline-flex flex-wrap rounded-control border border-lineStrong bg-white p-0.5"
-        role="tablist"
-        aria-label="策略实验室模式"
-      >
-        {(
-          [
-            { id: "single", label: "单标深度回测", icon: LineChart },
-            { id: "walk_forward", label: "Walk-Forward 样本外检验", icon: FlaskConical },
-            { id: "batch", label: "多标的扫描 & 风险平价配仓", icon: Scale },
-          ] as const
-        ).map((t) => {
-          const Icon = t.icon;
-          const active = tab === t.id;
-          return (
-            <button
-              key={t.id}
-              type="button"
-              role="tab"
-              aria-selected={active}
-              onClick={() => setTab(t.id)}
-              className={clsx(
-                "inline-flex items-center gap-1.5 rounded px-3 py-1.5 text-label font-medium transition-colors",
-                active ? "bg-accent text-white shadow-sm" : "text-inkSoft hover:bg-canvas hover:text-ink",
-              )}
-            >
-              <Icon className="h-3.5 w-3.5" aria-hidden />
-              {t.label}
-            </button>
-          );
-        })}
-      </div>
+      {/* Mode Switch Tabs (GPU sliding indicator) */}
+      <SegmentedTabs
+        ariaLabel="策略实验室模式"
+        size="md"
+        variant="frosted"
+        value={tab}
+        onChange={setTab}
+        items={[
+          {
+            id: "single" as LabTab,
+            label: "单标深度回测",
+            icon: <LineChart className="h-3.5 w-3.5" aria-hidden />,
+          },
+          {
+            id: "walk_forward" as LabTab,
+            label: "样本外滚动检验 (WFO)",
+            icon: <FlaskConical className="h-3.5 w-3.5" aria-hidden />,
+          },
+          {
+            id: "batch" as LabTab,
+            label: "多标的扫描 & 风险平价",
+            icon: <Scale className="h-3.5 w-3.5" aria-hidden />,
+          },
+        ]}
+      />
 
-      {/* Shared Strategy & Practical Execution Rules Form */}
+      {/* Shared Strategy & Practical Execution Rules Form (Enter submits!) */}
       <Card>
-        <CardHeader
-          title={
-            <span className="flex items-center gap-1.5 text-body">
-              <Layers className="h-3.5 w-3.5 text-accent" aria-hidden />
-              策略与实战执行规则
-            </span>
-          }
-          description={
-            <span className="text-micro text-muted">
-              内置冷静期（防止损后立刻接飞刀）、追踪止损、T1 分批锁利+保本移动止损与闭合 K 线防闪烁；美/港/A 股按 252 日、加密货币（如 BTC-USDT）按 365 日年化。
-            </span>
-          }
-          aside={
-            <div className="flex flex-wrap items-center gap-1.5">
-              {tab === "single" ? (
-                <Button variant="primary" size="sm" onClick={runSingle} loading={result.state === "loading"}>
-                  <Play className="h-3.5 w-3.5" aria-hidden />
-                  运行单标回测
-                </Button>
-              ) : tab === "walk_forward" ? (
-                <Button variant="primary" size="sm" onClick={runWalkForward} loading={wfState.state === "loading"}>
-                  <FlaskConical className="h-3.5 w-3.5" aria-hidden />
-                  运行样本外检验
-                </Button>
-              ) : (
-                <Button variant="primary" size="sm" onClick={runBatch} loading={batchState.state === "loading"}>
-                  <Scale className="h-3.5 w-3.5" aria-hidden />
-                  扫描并计算风险平价
-                </Button>
-              )}
-            </div>
-          }
-        />
-
-        {strategies.state === "error" ? (
-          <ErrorBlock
-            title="策略列表加载失败"
-            message={`${strategies.error}${strategies.code ? `（${strategies.code}）` : ""}`}
-            onRetry={loadStrategies}
+        <form onSubmit={handleFormSubmit}>
+          <CardHeader
+            title={
+              <span className="flex items-center gap-1.5 text-body">
+                <Layers className="h-3.5 w-3.5 text-accent" aria-hidden />
+                策略与执行参数
+              </span>
+            }
+            description={
+              <span className="text-micro text-muted">
+                按 Enter 即可直接运行；美/港/A 股按 252 日、加密货币（如 BTC-USDT）按 365 日年化。
+              </span>
+            }
+            aside={
+              <div className="flex flex-wrap items-center gap-1.5">
+                {tab === "single" ? (
+                  <Button
+                    type="submit"
+                    variant="primary"
+                    size="sm"
+                    loading={result.state === "loading"}
+                    icon={<Play className="h-3.5 w-3.5" aria-hidden />}
+                  >
+                    运行单标回测
+                  </Button>
+                ) : tab === "walk_forward" ? (
+                  <Button
+                    type="submit"
+                    variant="primary"
+                    size="sm"
+                    loading={wfState.state === "loading"}
+                    icon={<FlaskConical className="h-3.5 w-3.5" aria-hidden />}
+                  >
+                    运行样本外检验
+                  </Button>
+                ) : (
+                  <Button
+                    type="submit"
+                    variant="primary"
+                    size="sm"
+                    loading={batchState.state === "loading"}
+                    icon={<Scale className="h-3.5 w-3.5" aria-hidden />}
+                  >
+                    扫描并计算风险平价
+                  </Button>
+                )}
+              </div>
+            }
           />
-        ) : null}
 
-        <div className="grid gap-2 border-t border-line px-3 py-2.5 sm:grid-cols-2 lg:grid-cols-4">
-          <GroupLabel>标的、策略与区间</GroupLabel>
-          {tab === "batch" ? (
-            <div className="sm:col-span-2">
-              <Field label="批量标的池（逗号分隔，留空自动用自选池）">
+          {strategies.state === "error" ? (
+            <ErrorBlock
+              title="策略列表加载失败"
+              message={`${strategies.error}${strategies.code ? `（${strategies.code}）` : ""}`}
+              onRetry={loadStrategies}
+            />
+          ) : null}
+
+          <div className="grid gap-2.5 border-t border-line px-3 py-2.5 sm:grid-cols-2 lg:grid-cols-4">
+            {tab === "batch" ? (
+              <div className="sm:col-span-2">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-label font-medium text-inkSoft">批量标的池（逗号分隔）</span>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={fillBatchFromWatchlist}
+                      disabled={fillingWatchlist}
+                      className="pressable inline-flex items-center gap-1 text-nano font-medium text-accent hover:underline disabled:opacity-50"
+                    >
+                      <Sparkles className="h-3 w-3" aria-hidden />
+                      一键填入自选池
+                    </button>
+                    {batchSymbols ? (
+                      <button
+                        type="button"
+                        onClick={() => setBatchSymbols("")}
+                        className="pressable text-nano text-muted hover:text-ink"
+                      >
+                        清空
+                      </button>
+                    ) : null}
+                  </div>
+                </div>
+                <div className="relative mt-0.5">
+                  <input
+                    className={`${INPUT} pr-7`}
+                    value={batchSymbols}
+                    onChange={(e) => setBatchSymbols(e.target.value)}
+                    placeholder="如 NVDA, 腾讯, 600519, BTC-USDT（留空自动用自选池）"
+                  />
+                  {batchSymbols ? (
+                    <button
+                      type="button"
+                      onClick={() => setBatchSymbols("")}
+                      aria-label="清空标的池"
+                      className="pressable absolute right-1.5 top-1/2 -translate-y-1/2 rounded-full p-0.5 text-muted hover:text-ink"
+                    >
+                      <X className="h-3.5 w-3.5" aria-hidden />
+                    </button>
+                  ) : null}
+                </div>
+              </div>
+            ) : (
+              <Field label="标的代码" hint="支持代码或中文名">
                 <input
-                  className={`${INPUT} uppercase`}
-                  value={batchSymbols}
-                  onChange={(e) => setBatchSymbols(e.target.value)}
-                  placeholder="NVDA, AAPL, MSFT, 0700.HK, BTC-USDT"
+                  className={INPUT}
+                  value={form.symbol}
+                  onChange={(e) => patch({ symbol: e.target.value })}
+                  placeholder="AAPL / 腾讯 / 600519 / BTC-USDT"
                 />
               </Field>
-            </div>
-          ) : (
-            <Field label="标的代码" hint="支持股/币">
-              <input
-                className={`${INPUT} uppercase`}
-                value={form.symbol}
-                onChange={(e) => patch({ symbol: e.target.value })}
-                placeholder="AAPL / NVDA / 0700.HK / BTC-USDT"
-              />
-            </Field>
-          )}
+            )}
 
-          <Field label="策略引擎">
-            <select
-              className={INPUT}
-              value={form.strategy_id}
-              onChange={(e) => patch({ strategy_id: e.target.value })}
-              disabled={strategies.state !== "ready"}
-            >
-              {strategies.state === "ready"
-                ? strategies.data.map((s) => (
-                    <option key={s.id} value={s.id}>
-                      {s.name}
-                    </option>
-                  ))
-                : null}
-            </select>
-          </Field>
-
-          <Field label="回测区间">
-            <select
-              className={INPUT}
-              value={form.period}
-              onChange={(e) => patch({ period: e.target.value })}
-            >
-              {PERIODS.map((p) => (
-                <option key={p.value} value={p.value}>
-                  {p.label}
-                </option>
-              ))}
-            </select>
-          </Field>
-
-          {tab === "walk_forward" ? (
-            <Field label="样本外折数（Folds）" hint="2 ~ 4 折">
+            <Field label="策略引擎">
               <select
                 className={INPUT}
-                value={wfSplits}
-                onChange={(e) => setWfSplits(e.target.value)}
+                value={form.strategy_id}
+                onChange={(e) => patch({ strategy_id: e.target.value })}
+                disabled={strategies.state !== "ready"}
               >
-                <option value="2">2 折滚动检验</option>
-                <option value="3">3 折滚动检验（推荐）</option>
-                <option value="4">4 折滚动检验</option>
+                {strategies.state === "ready"
+                  ? strategies.data.map((s) => (
+                      <option key={s.id} value={s.id}>
+                        {s.name}
+                      </option>
+                    ))
+                  : null}
               </select>
             </Field>
-          ) : tab === "single" ? (
-            <Field label="初始资金" hint="本币">
-              <input
+
+            <Field label="回测区间">
+              <select
                 className={INPUT}
-                inputMode="decimal"
-                value={form.initial_capital}
-                onChange={(e) => patch({ initial_capital: e.target.value })}
-              />
+                value={form.period}
+                onChange={(e) => patch({ period: e.target.value })}
+              >
+                {PERIODS.map((p) => (
+                  <option key={p.value} value={p.value}>
+                    {p.label}
+                  </option>
+                ))}
+              </select>
             </Field>
-          ) : null}
 
-          <GroupLabel>成本与实战风控规则（Cooldown · Trailing Stop · T1 Partial TP）</GroupLabel>
-          <Field label="手续费 / 滑点%" hint="每笔 / %">
-            <div className="grid grid-cols-2 gap-1">
-              <input
-                className={INPUT}
-                inputMode="decimal"
-                value={form.commission}
-                onChange={(e) => patch({ commission: e.target.value })}
-                title="每笔手续费"
-              />
-              <input
-                className={INPUT}
-                inputMode="decimal"
-                value={form.slippage_pct}
-                onChange={(e) => patch({ slippage_pct: e.target.value })}
-                title="滑点百分比 %"
-              />
-            </div>
-          </Field>
-          <Field label="硬止损 / T2 止盈%" hint="留空关闭">
-            <div className="grid grid-cols-2 gap-1">
-              <input
-                className={INPUT}
-                inputMode="decimal"
-                value={form.stop_loss_pct}
-                onChange={(e) => patch({ stop_loss_pct: e.target.value })}
-                placeholder="止损%"
-              />
-              <input
-                className={INPUT}
-                inputMode="decimal"
-                value={form.take_profit_pct}
-                onChange={(e) => patch({ take_profit_pct: e.target.value })}
-                placeholder="止盈%"
-              />
-            </div>
-          </Field>
-          <Field label="追踪止损% / T1分批%" hint="先平50%保本">
-            <div className="grid grid-cols-2 gap-1">
-              <input
-                className={INPUT}
-                inputMode="decimal"
-                value={form.trailing_stop_pct}
-                onChange={(e) => patch({ trailing_stop_pct: e.target.value })}
-                placeholder="追踪%"
-              />
-              <input
-                className={INPUT}
-                inputMode="decimal"
-                value={form.partial_tp_pct}
-                onChange={(e) => patch({ partial_tp_pct: e.target.value })}
-                placeholder="T1%"
-              />
-            </div>
-          </Field>
-          <Field label="卖出冷静期（根）" hint="防接飞刀">
-            <div className="grid grid-cols-[minmax(52px,1fr)_auto] items-center gap-1.5">
-              <input
-                className={INPUT}
-                type="number"
-                min="0"
-                max="30"
-                value={form.cooldown_bars}
-                onChange={(e) => patch({ cooldown_bars: e.target.value })}
-              />
-              <label className="inline-flex shrink-0 cursor-pointer items-center gap-1 whitespace-nowrap rounded-control border border-line bg-white/80 px-2 py-1.5 text-nano font-medium text-inkSoft hover:border-accent/40">
+            {tab === "walk_forward" ? (
+              <Field label="样本外折数（Folds）" hint="2 ~ 4 折">
+                <select
+                  className={INPUT}
+                  value={wfSplits}
+                  onChange={(e) => setWfSplits(e.target.value)}
+                >
+                  <option value="2">2 折滚动检验</option>
+                  <option value="3">3 折滚动检验（推荐）</option>
+                  <option value="4">4 折滚动检验</option>
+                </select>
+              </Field>
+            ) : tab === "single" ? (
+              <Field label="初始资金" hint={inferCurrencyFromSymbol(form.symbol)}>
                 <input
-                  type="checkbox"
-                  checked={form.closed_bars_only}
-                  onChange={(e) => patch({ closed_bars_only: e.target.checked })}
-                  className="accent-accent"
+                  className={INPUT}
+                  inputMode="decimal"
+                  value={form.initial_capital}
+                  onChange={(e) => patch({ initial_capital: e.target.value })}
                 />
-                闭合K线
-              </label>
-            </div>
-          </Field>
-        </div>
-
-        {selectedStrategy ? (
-          <div className="border-t border-line px-3 py-1.5 text-micro text-muted">
-            {selectedStrategy.description}
+              </Field>
+            ) : null}
           </div>
-        ) : null}
+
+          {/* Collapsible Advanced Execution & Risk Rules */}
+          <div className="border-t border-line/70 px-3 py-2">
+            <button
+              type="button"
+              onClick={() => setShowAdvanced((v) => !v)}
+              aria-expanded={showAdvanced}
+              className="pressable flex w-full flex-wrap items-center justify-between gap-2 text-left text-micro text-inkSoft hover:text-ink"
+            >
+              <span className="inline-flex items-center gap-1.5 font-medium">
+                <SlidersHorizontal className="h-3.5 w-3.5 text-accent" aria-hidden />
+                高级风控与交易成本
+                <span className="font-normal text-muted">（{advancedSummary}）</span>
+              </span>
+              <span className="inline-flex items-center gap-1 text-nano text-accent">
+                {showAdvanced ? "收起参数" : "展开微调"}
+                <ChevronToggle open={showAdvanced} />
+              </span>
+            </button>
+
+            <Collapsible open={showAdvanced}>
+              <div className="mt-2.5 grid gap-2.5 border-t border-line/60 pt-2.5 sm:grid-cols-2 lg:grid-cols-4">
+                <Field label="手续费 / 滑点%" hint="每笔 / %">
+                  <div className="grid grid-cols-2 gap-1">
+                    <input
+                      className={INPUT}
+                      inputMode="decimal"
+                      value={form.commission}
+                      onChange={(e) => patch({ commission: e.target.value })}
+                      title="每笔手续费"
+                    />
+                    <input
+                      className={INPUT}
+                      inputMode="decimal"
+                      value={form.slippage_pct}
+                      onChange={(e) => patch({ slippage_pct: e.target.value })}
+                      title="滑点百分比 %"
+                    />
+                  </div>
+                </Field>
+                <Field label="硬止损 / T2 止盈%" hint="留空关闭">
+                  <div className="grid grid-cols-2 gap-1">
+                    <input
+                      className={INPUT}
+                      inputMode="decimal"
+                      value={form.stop_loss_pct}
+                      onChange={(e) => patch({ stop_loss_pct: e.target.value })}
+                      placeholder="止损%"
+                    />
+                    <input
+                      className={INPUT}
+                      inputMode="decimal"
+                      value={form.take_profit_pct}
+                      onChange={(e) => patch({ take_profit_pct: e.target.value })}
+                      placeholder="止盈%"
+                    />
+                  </div>
+                </Field>
+                <Field label="追踪止损% / T1分批%" hint="先平50%保本">
+                  <div className="grid grid-cols-2 gap-1">
+                    <input
+                      className={INPUT}
+                      inputMode="decimal"
+                      value={form.trailing_stop_pct}
+                      onChange={(e) => patch({ trailing_stop_pct: e.target.value })}
+                      placeholder="追踪%"
+                    />
+                    <input
+                      className={INPUT}
+                      inputMode="decimal"
+                      value={form.partial_tp_pct}
+                      onChange={(e) => patch({ partial_tp_pct: e.target.value })}
+                      placeholder="T1%"
+                    />
+                  </div>
+                </Field>
+                <Field label="卖出冷静期（根）" hint="防损后接飞刀">
+                  <div className="grid grid-cols-[minmax(52px,1fr)_auto] items-center gap-1.5">
+                    <input
+                      className={INPUT}
+                      type="number"
+                      min="0"
+                      max="30"
+                      value={form.cooldown_bars}
+                      onChange={(e) => patch({ cooldown_bars: e.target.value })}
+                    />
+                    <label className="inline-flex shrink-0 cursor-pointer items-center gap-1 whitespace-nowrap rounded-control border border-line bg-white/80 px-2 py-1.5 text-nano font-medium text-inkSoft hover:border-accent/40">
+                      <input
+                        type="checkbox"
+                        checked={form.closed_bars_only}
+                        onChange={(e) => patch({ closed_bars_only: e.target.checked })}
+                        className="accent-accent"
+                      />
+                      闭合K线
+                    </label>
+                  </div>
+                </Field>
+              </div>
+            </Collapsible>
+          </div>
+
+          {selectedStrategy ? (
+            <div className="border-t border-line px-3 py-1.5 text-micro text-muted">
+              {selectedStrategy.description}
+            </div>
+          ) : null}
+        </form>
       </Card>
 
-      {shadowToast ? (
-        <Notice tone={shadowToast.tone === "success" ? "success" : "danger"}>
-          {shadowToast.text}{" "}
-          {shadowToast.tone === "success" ? (
-            <Link href="/trading" className="font-semibold text-accent underline">
-              前往自动交易中心 → 影子盘看板查看 →
-            </Link>
-          ) : null}
-        </Notice>
-      ) : null}
+      <MotionPanel panelKey={tab} className="space-y-3">
+        {/* ================================================= TAB 1: SINGLE BACKTEST */}
+        {tab === "single" ? (
+          <>
+            {result.state === "idle" ? (
+              <Card>
+                <EmptyBlock
+                  title="准备运行单标回测"
+                  description="推荐选择「缠论 1B/2B/3B 与中枢突破」或「RSI + EMA 共振计分卡」，查看含 95% VaR / CVaR 与回撤修复期的完整体检。"
+                  action={
+                    <Button variant="primary" size="sm" onClick={() => runSingle()}>
+                      立即运行回测
+                    </Button>
+                  }
+                />
+              </Card>
+            ) : null}
+            {result.state === "loading" ? (
+              <Card>
+                <LoadingBlock label={`正在拉取 ${form.symbol} 历史行情并严格零未来函数逐根回放…`} rows={5} />
+              </Card>
+            ) : null}
+            {result.state === "error" ? (
+              <Card>
+                <ErrorBlock
+                  title="回测未通过"
+                  message={`${result.error}${result.code ? `（${result.code}）` : ""}。没有产生任何指标，不要据此判断策略优劣。`}
+                  onRetry={() => runSingle()}
+                />
+              </Card>
+            ) : null}
+            {result.state === "ready" ? (
+              <>
+                {filledDefaults.length > 0 ? (
+                  <Notice tone="warn" title="本次使用了兜底参数">
+                    <ul className="list-disc pl-4 text-micro">
+                      {filledDefaults.map((m) => (
+                        <li key={m}>{m}</li>
+                      ))}
+                    </ul>
+                  </Notice>
+                ) : null}
+                <BacktestView
+                  result={result.data}
+                  onDeployShadow={() => deployToShadow(result.data.request.symbol)}
+                  deployingShadow={deployingShadow}
+                />
+              </>
+            ) : null}
+          </>
+        ) : null}
 
-      {/* ================================================= TAB 1: SINGLE BACKTEST */}
-      {tab === "single" ? (
-        <>
-          {result.state === "idle" ? (
-            <Card>
-              <EmptyBlock
-                title="尚未运行单标回测"
-                description="推荐选择「缠论 1B/2B/3B 与中枢突破」或「RSI + EMA 共振计分卡」，点击「运行单标回测」查看含 95% VaR / CVaR 与回撤修复期的完整体检。"
-              />
-            </Card>
-          ) : null}
-          {result.state === "loading" ? (
-            <Card>
-              <LoadingBlock label="正在拉取历史行情并严格零未来函数逐根回放…" rows={5} />
-            </Card>
-          ) : null}
-          {result.state === "error" ? (
-            <Card>
-              <ErrorBlock
-                title="回测未通过"
-                message={`${result.error}${result.code ? `（${result.code}）` : ""}。没有产生任何指标，不要据此判断策略优劣。`}
-                onRetry={runSingle}
-              />
-            </Card>
-          ) : null}
-          {result.state === "ready" ? (
-            <>
-              {filledDefaults.length > 0 ? (
-                <Notice tone="warn" title="本次使用了兜底参数">
-                  <ul className="list-disc pl-4 text-micro">
-                    {filledDefaults.map((m) => (
-                      <li key={m}>{m}</li>
-                    ))}
-                  </ul>
-                </Notice>
-              ) : null}
-              <BacktestView
-                result={result.data}
-                onDeployShadow={() => deployToShadow(result.data.request.symbol)}
-                deployingShadow={deployingShadow}
-              />
-            </>
-          ) : null}
-        </>
-      ) : null}
-
-      {/* ================================================= TAB 2: WALK-FORWARD OOS */}
-      {tab === "walk_forward" ? (
-        <>
-          {wfState.state === "idle" ? (
-            <Card>
-              <EmptyBlock
-                title="Walk-Forward 滚动样本外检验"
-                description="把历史数据切分为多段「样本内（IS）→ 样本外（OOS）」前向窗口，严防参数过拟合，验证策略在未知行情中是否仍保持正期望。"
-              />
-            </Card>
-          ) : null}
-          {wfState.state === "loading" ? (
-            <Card>
-              <LoadingBlock label="正在切分多折样本外窗口并滚动验证…" rows={5} />
-            </Card>
-          ) : null}
-          {wfState.state === "error" ? (
-            <Card>
-              <ErrorBlock title="样本外检验失败" message={wfState.error} onRetry={runWalkForward} />
-            </Card>
-          ) : null}
-          {wfState.state === "ready" ? (
-            <Card>
-              <CardHeader
-                title={
-                  <span className="flex flex-wrap items-center gap-2">
-                    <span>
-                      Walk-Forward 检验结论 · <span className="num">{wfState.data.symbol}</span>
-                    </span>
-                    <Pill tone={verdictTone(wfState.data.verdict)}>
-                      {wfState.data.verdict_label}
-                    </Pill>
-                  </span>
-                }
-                aside={
-                  <Button
-                    size="sm"
-                    variant="primary"
-                    onClick={() => deployToShadow(wfState.data.symbol)}
-                    loading={deployingShadow}
-                  >
-                    <Rocket className="h-3.5 w-3.5" aria-hidden />
-                    部署至零资金影子盘
-                  </Button>
-                }
-              />
-
-              {wfState.data.summary ? (
-                <div className={METRIC_GRID}>
-                  <Metric
-                    label="样本内平均收益 (IS)"
-                    value={fmtPct(wfState.data.summary.avg_is_return_pct)}
-                  />
-                  <Metric
-                    label="样本外平均收益 (OOS)"
-                    value={fmtPct(wfState.data.summary.avg_oos_return_pct)}
-                    tone={wfState.data.summary.avg_oos_return_pct > 0 ? "positive" : "negative"}
-                    sub={`盈利折数 ${wfState.data.summary.positive_oos_folds}/${wfState.data.summary.folds_count}`}
-                  />
-                  <Metric
-                    label="样本外均值夏普"
-                    value={
-                      wfState.data.summary.avg_oos_sharpe == null
-                        ? "—"
-                        : fmtNumber(wfState.data.summary.avg_oos_sharpe, 2)
-                    }
-                    sub={
-                      wfState.data.summary.oos_retention_ratio != null
-                        ? `收益留存率 ${(wfState.data.summary.oos_retention_ratio * 100).toFixed(0)}%`
-                        : "样本外成交 " + wfState.data.summary.total_oos_trades + " 笔"
-                    }
-                  />
-                  <Metric
-                    label="样本外最差回撤"
-                    value={fmtPct(-wfState.data.summary.worst_oos_drawdown_pct)}
-                    tone={wfState.data.summary.worst_oos_drawdown_pct > 20 ? "negative" : "neutral"}
-                  />
-                </div>
-              ) : null}
-
-              {wfState.data.folds.length > 0 ? (
-                <TableWrap>
-                  <thead>
-                    <tr>
-                      <Th>折次</Th>
-                      <Th>样本内区间 (IS)</Th>
-                      <Th>样本外区间 (OOS)</Th>
-                      <Th align="right">IS 收益</Th>
-                      <Th align="right">OOS 收益</Th>
-                      <Th align="right">OOS 夏普</Th>
-                      <Th align="right">OOS 最大回撤</Th>
-                      <Th align="right">OOS 胜率 / 笔数</Th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {wfState.data.folds.map((f) => (
-                      <tr key={f.fold} className="hover:bg-panelAlt">
-                        <Td className="num font-semibold">Fold #{f.fold}</Td>
-                        <Td className="num text-nano text-muted">{f.is_range}</Td>
-                        <Td className="num text-nano text-ink">{f.oos_range}</Td>
-                        <Td align="right" className="num">{fmtPct(f.is_return_pct)}</Td>
-                        <Td
-                          align="right"
-                          className={clsx(
-                            "num font-semibold",
-                            f.oos_return_pct > 0 ? "text-positive" : "text-negative",
-                          )}
-                        >
-                          {fmtPct(f.oos_return_pct)}
-                        </Td>
-                        <Td align="right" className="num">
-                          {f.oos_sharpe == null ? "—" : fmtNumber(f.oos_sharpe, 2)}
-                        </Td>
-                        <Td align="right" className="num text-negative">
-                          {fmtPct(-f.oos_max_dd_pct)}
-                        </Td>
-                        <Td align="right" className="num text-nano">
-                          {f.oos_win_rate_pct == null ? "—" : fmtPct(f.oos_win_rate_pct)} · {f.oos_trades} 笔
-                        </Td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </TableWrap>
-              ) : null}
-            </Card>
-          ) : null}
-        </>
-      ) : null}
-
-      {/* ================================================= TAB 3: BATCH & RISK PARITY */}
-      {tab === "batch" ? (
-        <>
-          {batchState.state === "idle" ? (
-            <Card>
-              <EmptyBlock
-                title="多标的批量扫描 & Ledoit-Wolf 风险平价配仓"
-                description="横向比较同一策略在多个股票/加密货币上的夏普、VaR 与盈亏比，并基于 Ledoit-Wolf 收缩协方差矩阵计算等风险贡献（Risk Parity）与最小方差仓位配比。"
-              />
-            </Card>
-          ) : null}
-          {batchState.state === "loading" ? (
-            <Card>
-              <LoadingBlock label="正在批量回测多标的并求解 Ledoit-Wolf 风险平价权重…" rows={6} />
-            </Card>
-          ) : null}
-          {batchState.state === "error" ? (
-            <Card>
-              <ErrorBlock title="批量扫描失败" message={batchState.error} onRetry={runBatch} />
-            </Card>
-          ) : null}
-          {batchState.state === "ready" ? (
-            <div className="space-y-3">
-              {/* Leaderboard */}
+        {/* ================================================= TAB 2: WALK-FORWARD OOS */}
+        {tab === "walk_forward" ? (
+          <>
+            {wfState.state === "idle" ? (
+              <Card>
+                <EmptyBlock
+                  title="Walk-Forward 滚动样本外检验"
+                  description="把历史数据切分为多段「样本内（IS）→ 样本外（OOS）」前向窗口，严防参数过拟合，验证策略在未知行情中是否仍保持正期望。"
+                  action={
+                    <Button
+                      variant="primary"
+                      size="sm"
+                      onClick={runWalkForward}
+                      icon={<FlaskConical className="h-3.5 w-3.5" aria-hidden />}
+                    >
+                      立即运行样本外检验
+                    </Button>
+                  }
+                />
+              </Card>
+            ) : null}
+            {wfState.state === "loading" ? (
+              <Card>
+                <LoadingBlock label="正在切分多折样本外窗口并滚动验证…" rows={5} />
+              </Card>
+            ) : null}
+            {wfState.state === "error" ? (
+              <Card>
+                <ErrorBlock title="样本外检验失败" message={wfState.error} onRetry={runWalkForward} />
+              </Card>
+            ) : null}
+            {wfState.state === "ready" ? (
               <Card>
                 <CardHeader
-                  title={`多标的策略表现排行榜（成功 ${batchState.data.succeeded_count}/${batchState.data.count}）`}
-                  description="按夏普比率与累计收益降序排列，支持将表现优异的标的直接部署至影子盘前向验证。"
+                  title={
+                    <span className="flex flex-wrap items-center gap-2">
+                      <span>
+                        样本外滚动检验结论 · <span className="num">{wfState.data.symbol}</span>
+                      </span>
+                      <InfoTip text="Walk-Forward（WFO）将历史切分为连续的训练段（IS）与未知验证段（OOS），避免只挑历史最高分参数导致的过拟合。" />
+                      <Pill tone={verdictTone(wfState.data.verdict)}>
+                        {wfState.data.verdict_label}
+                      </Pill>
+                    </span>
+                  }
+                  aside={
+                    <Button
+                      size="sm"
+                      variant="primary"
+                      onClick={() => deployToShadow(wfState.data.symbol)}
+                      loading={deployingShadow}
+                      icon={<Rocket className="h-3.5 w-3.5" aria-hidden />}
+                    >
+                      部署至零资金影子盘
+                    </Button>
+                  }
                 />
-                <TableWrap>
-                  <thead>
-                    <tr>
-                      <Th>标的</Th>
-                      <Th align="right">累计收益</Th>
-                      <Th align="right">最大回撤</Th>
-                      <Th align="right">夏普</Th>
-                      <Th align="right">95% VaR / CVaR</Th>
-                      <Th align="right">胜率 / 盈亏比</Th>
-                      <Th align="right">交易数</Th>
-                      <Th align="right">操作</Th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {batchState.data.leaderboard.map((row) => (
-                      <tr key={row.symbol} className="hover:bg-panelAlt">
-                        <Td className="num font-semibold text-ink">{row.symbol}</Td>
-                        {!row.success ? (
-                          <Td colSpan={7} className="text-micro text-negative">
-                            {row.error || "回测失败"}
-                          </Td>
-                        ) : (
-                          <>
-                            <Td
-                              align="right"
-                              className={clsx(
-                                "num font-semibold",
-                                (row.total_return_pct || 0) >= 0 ? "text-positive" : "text-negative",
-                              )}
-                            >
-                              {fmtPct(row.total_return_pct)}
-                            </Td>
-                            <Td align="right" className="num text-negative">
-                              {fmtPct(-(row.max_drawdown_pct || 0))}
-                            </Td>
-                            <Td align="right" className="num">
-                              {row.sharpe_ratio == null ? "—" : fmtNumber(row.sharpe_ratio, 2)}
-                            </Td>
-                            <Td align="right" className="num text-nano">
-                              {row.var_95_1d_pct == null ? "—" : `-${row.var_95_1d_pct}%`} /{" "}
-                              {row.cvar_95_1d_pct == null ? "—" : `-${row.cvar_95_1d_pct}%`}
-                            </Td>
-                            <Td align="right" className="num text-nano">
-                              {row.win_rate_pct == null ? "—" : fmtPct(row.win_rate_pct)} /{" "}
-                              {row.profit_factor == null ? "—" : fmtNumber(row.profit_factor, 2)}
-                            </Td>
-                            <Td align="right" className="num">{row.trade_count}</Td>
-                            <Td align="right">
-                              <button
-                                type="button"
-                                onClick={() => deployToShadow(row.symbol)}
-                                disabled={deployingShadow}
-                                className="text-micro font-medium text-accent hover:underline"
-                              >
-                                部署影子盘 →
-                              </button>
-                            </Td>
-                          </>
-                        )}
-                      </tr>
-                    ))}
-                  </tbody>
-                </TableWrap>
-              </Card>
 
-              {/* Ledoit-Wolf Risk Parity vs Min Variance Card */}
-              {batchState.data.portfolio_allocation ? (
+                {wfState.data.summary ? (
+                  <div className={METRIC_GRID}>
+                    <Metric
+                      label="样本内平均收益 (IS)"
+                      value={fmtPct(wfState.data.summary.avg_is_return_pct)}
+                    />
+                    <Metric
+                      label="样本外平均收益 (OOS)"
+                      value={fmtPct(wfState.data.summary.avg_oos_return_pct)}
+                      tone={wfState.data.summary.avg_oos_return_pct > 0 ? "positive" : "negative"}
+                      sub={`盈利折数 ${wfState.data.summary.positive_oos_folds}/${wfState.data.summary.folds_count}`}
+                    />
+                    <Metric
+                      label="样本外均值夏普"
+                      value={
+                        wfState.data.summary.avg_oos_sharpe == null
+                          ? "—"
+                          : fmtNumber(wfState.data.summary.avg_oos_sharpe, 2)
+                      }
+                      sub={
+                        wfState.data.summary.oos_retention_ratio != null
+                          ? `收益留存率 ${(wfState.data.summary.oos_retention_ratio * 100).toFixed(0)}%`
+                          : "样本外成交 " + wfState.data.summary.total_oos_trades + " 笔"
+                      }
+                    />
+                    <Metric
+                      label="样本外最差回撤"
+                      value={fmtPct(-wfState.data.summary.worst_oos_drawdown_pct)}
+                      tone={wfState.data.summary.worst_oos_drawdown_pct > 20 ? "negative" : "neutral"}
+                    />
+                  </div>
+                ) : null}
+
+                {wfState.data.folds.length > 0 ? (
+                  <TableWrap>
+                    <thead>
+                      <tr>
+                        <Th>折次</Th>
+                        <Th>样本内区间 (IS)</Th>
+                        <Th>样本外区间 (OOS)</Th>
+                        <Th align="right">IS 收益</Th>
+                        <Th align="right">OOS 收益</Th>
+                        <Th align="right">OOS 夏普</Th>
+                        <Th align="right">OOS 最大回撤</Th>
+                        <Th align="right">OOS 胜率 / 笔数</Th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {wfState.data.folds.map((f) => (
+                        <tr key={f.fold} className="hover:bg-panelAlt">
+                          <Td className="num font-semibold">第 {f.fold} 折</Td>
+                          <Td className="num text-nano text-muted">{f.is_range}</Td>
+                          <Td className="num text-nano text-ink">{f.oos_range}</Td>
+                          <Td align="right" className="num">{fmtPct(f.is_return_pct)}</Td>
+                          <Td
+                            align="right"
+                            className={clsx(
+                              "num font-semibold",
+                              f.oos_return_pct > 0 ? "text-positive" : "text-negative",
+                            )}
+                          >
+                            {fmtPct(f.oos_return_pct)}
+                          </Td>
+                          <Td align="right" className="num">
+                            {f.oos_sharpe == null ? "—" : fmtNumber(f.oos_sharpe, 2)}
+                          </Td>
+                          <Td align="right" className="num text-negative">
+                            {fmtPct(-f.oos_max_dd_pct)}
+                          </Td>
+                          <Td align="right" className="num text-nano">
+                            {f.oos_win_rate_pct == null ? "—" : fmtRate(f.oos_win_rate_pct)} · {f.oos_trades} 笔
+                          </Td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </TableWrap>
+                ) : null}
+              </Card>
+            ) : null}
+          </>
+        ) : null}
+
+        {/* ================================================= TAB 3: BATCH & RISK PARITY */}
+        {tab === "batch" ? (
+          <>
+            {batchState.state === "idle" ? (
+              <Card>
+                <EmptyBlock
+                  title="多标的批量扫描 & 风险平价配仓"
+                  description="横向比较同一策略在多个股票/加密货币上的夏普、VaR 与总盈亏比，并基于 Ledoit-Wolf 收缩协方差矩阵计算等风险贡献（风险平价）与最小方差配仓。"
+                  action={
+                    <Button
+                      variant="primary"
+                      size="sm"
+                      onClick={runBatch}
+                      icon={<Scale className="h-3.5 w-3.5" aria-hidden />}
+                    >
+                      开始扫描并计算配仓
+                    </Button>
+                  }
+                />
+              </Card>
+            ) : null}
+            {batchState.state === "loading" ? (
+              <Card>
+                <LoadingBlock label="正在批量回测多标的并求解 Ledoit-Wolf 风险平价权重…" rows={6} />
+              </Card>
+            ) : null}
+            {batchState.state === "error" ? (
+              <Card>
+                <ErrorBlock title="批量扫描失败" message={batchState.error} onRetry={runBatch} />
+              </Card>
+            ) : null}
+            {batchState.state === "ready" ? (
+              <div className="space-y-3">
+                {/* Leaderboard */}
                 <Card>
                   <CardHeader
-                    title={
-                      <span className="flex items-center gap-1.5">
-                        <ShieldCheck className="h-4 w-4 text-accent" aria-hidden />
-                        Ledoit-Wolf 收缩协方差 · 风险平价（Risk Parity）配仓建议
-                      </span>
-                    }
-                    description={batchState.data.portfolio_allocation.note}
-                    aside={
-                      <div className="flex items-center gap-1.5 text-nano">
-                        <Badge tone="accent">
-                          对齐样本 {batchState.data.portfolio_allocation.aligned_observations} 日
-                        </Badge>
-                        <Badge tone="neutral">
-                          收缩系数 λ={batchState.data.portfolio_allocation.ledoit_wolf_shrinkage}
-                        </Badge>
-                      </div>
-                    }
+                    title={`多标的策略表现排行榜（成功 ${batchState.data.succeeded_count}/${batchState.data.count}）`}
+                    description="按夏普比率与累计收益降序排列，支持将表现优异的标的直接部署至影子盘前向验证。"
                   />
-                  <div className="grid gap-3 p-3 md:grid-cols-2">
-                    {(
-                      [
-                        {
-                          title: "风险平价权重（Risk Parity · 推荐稳健型）",
-                          data: batchState.data.portfolio_allocation.risk_parity,
-                        },
-                        {
-                          title: "最小方差权重（Minimum Variance · 防守型）",
-                          data: batchState.data.portfolio_allocation.min_variance,
-                        },
-                      ] as const
-                    ).map((box) => (
-                      <div key={box.title} className="rounded-control border border-line bg-panelAlt p-3">
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="text-label font-semibold text-ink">{box.title}</span>
-                          <span className="num text-nano text-muted">
-                            组合年化波动 {box.data.annualized_volatility_pct}%
-                          </span>
+                  <TableWrap>
+                    <thead>
+                      <tr>
+                        <Th>标的</Th>
+                        <Th align="right">累计收益</Th>
+                        <Th align="right">最大回撤</Th>
+                        <Th align="right">夏普</Th>
+                        <Th align="right">95% VaR / CVaR</Th>
+                        <Th align="right">胜率 / 总盈亏比</Th>
+                        <Th align="right">交易数</Th>
+                        <Th align="right">操作</Th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {batchState.data.leaderboard.map((row) => (
+                        <tr key={row.symbol} className="hover:bg-panelAlt">
+                          <Td className="num font-semibold text-ink">{row.symbol}</Td>
+                          {!row.success ? (
+                            <Td colSpan={7} className="text-micro text-negative">
+                              {row.error || "回测失败"}
+                            </Td>
+                          ) : (
+                            <>
+                              <Td
+                                align="right"
+                                className={clsx(
+                                  "num font-semibold",
+                                  (row.total_return_pct || 0) >= 0 ? "text-positive" : "text-negative",
+                                )}
+                              >
+                                {fmtPct(row.total_return_pct)}
+                              </Td>
+                              <Td align="right" className="num text-negative">
+                                {fmtPct(-(row.max_drawdown_pct || 0))}
+                              </Td>
+                              <Td align="right" className="num">
+                                {row.sharpe_ratio == null ? "—" : fmtNumber(row.sharpe_ratio, 2)}
+                              </Td>
+                              <Td align="right" className="num text-nano">
+                                {row.var_95_1d_pct == null ? "—" : `-${row.var_95_1d_pct}%`} /{" "}
+                                {row.cvar_95_1d_pct == null ? "—" : `-${row.cvar_95_1d_pct}%`}
+                              </Td>
+                              <Td align="right" className="num text-nano">
+                                {row.win_rate_pct == null ? "—" : fmtRate(row.win_rate_pct)} /{" "}
+                                {row.profit_factor == null ? "—" : fmtNumber(row.profit_factor, 2)}
+                              </Td>
+                              <Td align="right" className="num">{row.trade_count}</Td>
+                              <Td align="right">
+                                <button
+                                  type="button"
+                                  onClick={() => deployToShadow(row.symbol)}
+                                  disabled={deployingShadow}
+                                  className="pressable text-micro font-medium text-accent hover:underline"
+                                >
+                                  部署影子盘 →
+                                </button>
+                              </Td>
+                            </>
+                          )}
+                        </tr>
+                      ))}
+                    </tbody>
+                  </TableWrap>
+                </Card>
+
+                {/* Ledoit-Wolf Risk Parity vs Min Variance Card */}
+                {batchState.data.portfolio_allocation ? (
+                  <Card>
+                    <CardHeader
+                      title={
+                        <span className="flex items-center gap-1.5">
+                          <ShieldCheck className="h-4 w-4 text-accent" aria-hidden />
+                          Ledoit-Wolf 收缩协方差 · 风险平价配仓建议
+                          <InfoTip text="风险平价（Risk Parity）让每只标的贡献相等的组合波动风险，避免高波动标的（如加密/高Beta科技股）主导整个账户回撤；Ledoit-Wolf 收缩用于减少样本噪声。" />
+                        </span>
+                      }
+                      description={batchState.data.portfolio_allocation.note}
+                      aside={
+                        <div className="flex items-center gap-1.5 text-nano">
+                          <Badge tone="accent">
+                            对齐样本 {batchState.data.portfolio_allocation.aligned_observations} 日
+                          </Badge>
+                          <Badge tone="neutral">
+                            收缩系数 λ={batchState.data.portfolio_allocation.ledoit_wolf_shrinkage}
+                          </Badge>
                         </div>
-                        <div className="mt-2.5 space-y-2">
-                          {Object.entries(box.data.weights).map(([sym, wPct]) => {
-                            const rcPct = box.data.risk_shares[sym] ?? 0;
-                            return (
-                              <div key={sym}>
-                                <div className="flex items-center justify-between text-micro">
-                                  <span className="num font-semibold text-ink">{sym}</span>
-                                  <span className="num text-inkSoft">
-                                    资金权重 <strong>{wPct.toFixed(1)}%</strong> · 风险贡献{" "}
-                                    {rcPct.toFixed(1)}%
-                                  </span>
-                                </div>
-                                <div className="mt-1 h-1.5 w-full overflow-hidden rounded-full bg-line">
-                                  <div
-                                    className="h-full rounded-full bg-accent"
-                                    style={{ width: `${Math.min(100, Math.max(2, wPct))}%` }}
+                      }
+                    />
+                    <div className="grid gap-3 p-3 md:grid-cols-2">
+                      {(
+                        [
+                          {
+                            title: "风险平价权重（推荐稳健型）",
+                            data: batchState.data.portfolio_allocation.risk_parity,
+                          },
+                          {
+                            title: "最小方差权重（防守型）",
+                            data: batchState.data.portfolio_allocation.min_variance,
+                          },
+                        ] as const
+                      ).map((box) => (
+                        <div key={box.title} className="rounded-control border border-line bg-panelAlt p-3">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-label font-semibold text-ink">{box.title}</span>
+                            <span className="num text-nano text-muted">
+                              组合年化波动 {fmtRate(box.data.annualized_volatility_pct, 2)}
+                            </span>
+                          </div>
+                          <div className="mt-2.5 space-y-2">
+                            {Object.entries(box.data.weights).map(([sym, wPct]) => {
+                              const rcPct = box.data.risk_shares[sym] ?? 0;
+                              return (
+                                <div key={sym}>
+                                  <div className="flex items-center justify-between text-micro">
+                                    <span className="num font-semibold text-ink">{sym}</span>
+                                    <span className="num text-inkSoft">
+                                      资金权重 <strong>{wPct.toFixed(1)}%</strong> · 风险贡献{" "}
+                                      {rcPct.toFixed(1)}%
+                                    </span>
+                                  </div>
+                                  <MotionBar
+                                    percent={Math.max(2, wPct)}
+                                    trackClassName="mt-1 h-1.5 bg-line"
+                                    barClassName="bg-gradient-to-r from-[#26C9BF] to-[#2486EC]"
                                   />
                                 </div>
-                              </div>
-                            );
-                          })}
+                              );
+                            })}
+                          </div>
                         </div>
-                      </div>
-                    ))}
-                  </div>
-                </Card>
-              ) : null}
-            </div>
-          ) : null}
-        </>
-      ) : null}
+                      ))}
+                    </div>
+                  </Card>
+                ) : null}
+              </div>
+            ) : null}
+          </>
+        ) : null}
+      </MotionPanel>
     </div>
+  );
+}
+
+export default function StrategyPage() {
+  return (
+    <Suspense fallback={<LoadingBlock label="正在初始化策略实验室…" rows={5} />}>
+      <StrategyLabInner />
+    </Suspense>
   );
 }
 
@@ -885,6 +1086,7 @@ function BacktestView({
   deployingShadow: boolean;
 }) {
   const { metrics, benchmark, request } = result;
+  const ccy = inferCurrencyFromSymbol(request.symbol);
   const degraded = benchmark.source === "BUY_AND_HOLD_SELF";
   const noBenchmark = benchmark.source === "NONE" || !benchmark.available;
   const dd = metrics.drawdown_detail;
@@ -906,8 +1108,13 @@ function BacktestView({
           aside={
             <div className="flex flex-wrap items-center gap-1.5">
               <Pill tone="neutral">历史回测 · 非预测</Pill>
-              <Button size="sm" variant="primary" onClick={onDeployShadow} loading={deployingShadow}>
-                <Rocket className="h-3.5 w-3.5" aria-hidden />
+              <Button
+                size="sm"
+                variant="primary"
+                onClick={onDeployShadow}
+                loading={deployingShadow}
+                icon={<Rocket className="h-3.5 w-3.5" aria-hidden />}
+              >
                 部署到零资金影子盘
               </Button>
             </div>
@@ -918,7 +1125,7 @@ function BacktestView({
           <Metric
             label="累计收益"
             value={fmtPct(metrics.total_return_pct)}
-            sub={`期末净值 ${fmtMoney(metrics.final_equity)}`}
+            sub={`期末净值 ${fmtMoney(metrics.final_equity, 2, ccy)}`}
             tone={
               metrics.total_return_pct > 0
                 ? "positive"
@@ -947,11 +1154,16 @@ function BacktestView({
                 ? dd.recovered
                   ? `已于 ${dd.recovered_date || "当期"} 修复`
                   : `谷底 ${dd.trough_date || "—"} · 尚未修复`
-                : `年化波动 ${fmtPct(metrics.annualized_volatility_pct)}`
+                : `年化波动 ${fmtRate(metrics.annualized_volatility_pct, 2)}`
             }
           />
           <Metric
-            label="1日 95% VaR / CVaR"
+            label={
+              <span className="inline-flex items-center gap-1">
+                <span>1日 95% VaR / CVaR</span>
+                <InfoTip text="VaR 表示 95% 置信水平下单日可能出现的最大跌幅；CVaR（期望亏空）是跌破 VaR 后的极端尾部平均亏损。" />
+              </span>
+            }
             value={
               metrics.var_95_1d_pct == null
                 ? "—"
@@ -967,7 +1179,12 @@ function BacktestView({
 
         <div className={METRIC_GRID}>
           <Metric
-            label="夏普 / Sortino"
+            label={
+              <span className="inline-flex items-center gap-1">
+                <span>夏普 / Sortino</span>
+                <InfoTip text="夏普衡量每单位总波动换取的超额收益（>1 较优）；Sortino 仅惩罚下行波动；Calmar = 年化收益 / 最大回撤。" />
+              </span>
+            }
             value={`${metrics.sharpe_ratio == null ? "—" : fmtNumber(metrics.sharpe_ratio, 2)} / ${
               metrics.sortino_ratio == null ? "—" : fmtNumber(metrics.sortino_ratio, 2)
             }`}
@@ -975,7 +1192,7 @@ function BacktestView({
           />
           <Metric
             label="胜率"
-            value={metrics.win_rate_pct == null ? "—" : fmtPct(metrics.win_rate_pct)}
+            value={metrics.win_rate_pct == null ? "—" : fmtRate(metrics.win_rate_pct)}
             sub={
               <span className="num">
                 {metrics.winning_trades} 胜 / {metrics.losing_trades} 负
@@ -983,21 +1200,26 @@ function BacktestView({
             }
           />
           <Metric
-            label="盈亏比（Profit Factor）"
+            label={
+              <span className="inline-flex items-center gap-1">
+                <span>总盈亏比</span>
+                <InfoTip text="总盈亏比（Profit Factor）= 总盈利金额 ÷ 总亏损金额，>1.5 通常具备正向优势；下方「单笔均盈/均亏」为平均每笔盈利与亏损之比。" />
+              </span>
+            }
             value={metrics.profit_factor == null ? "—" : fmtNumber(metrics.profit_factor, 2)}
             sub={
               metrics.payoff_ratio == null
                 ? undefined
-                : `平均盈亏比 ${fmtNumber(metrics.payoff_ratio, 2)}`
+                : `单笔均盈/均亏 ${fmtNumber(metrics.payoff_ratio, 2)}`
             }
           />
           <Metric
-            label="单笔数学期望 (Expectancy)"
+            label="单笔数学期望"
             value={
               metrics.expectancy_r == null
                 ? metrics.expectancy_amount == null
                   ? "—"
-                  : fmtMoney(metrics.expectancy_amount)
+                  : fmtMoney(metrics.expectancy_amount, 2, ccy)
                 : `${metrics.expectancy_r > 0 ? "+" : ""}${metrics.expectancy_r} R`
             }
             tone={
@@ -1009,7 +1231,7 @@ function BacktestView({
             }
             sub={
               metrics.expectancy_amount != null
-                ? `单笔均盈亏 ${fmtMoney(metrics.expectancy_amount)}`
+                ? `单笔均盈亏 ${fmtMoney(metrics.expectancy_amount, 2, ccy)}`
                 : "需产生已平仓交易"
             }
           />
@@ -1027,7 +1249,7 @@ function BacktestView({
           />
           <Row
             label="交易成本"
-            value={fmtMoney(metrics.total_fees_paid)}
+            value={fmtMoney(metrics.total_fees_paid, 2, ccy)}
             sub={`占初始资金 ${fmtPct(-metrics.cost_drag_pct)}`}
           />
         </dl>
@@ -1162,17 +1384,17 @@ function BacktestView({
                       ) : null}
                     </div>
                   </Td>
-                  <Td align="right" className="num text-inkSoft">{fmtMoney(t.price)}</Td>
+                  <Td align="right" className="num text-inkSoft">{fmtMoney(t.price, 2, ccy)}</Td>
                   <Td align="right" className="num text-inkSoft">{t.shares}</Td>
-                  <Td align="right" className="num text-inkSoft">{fmtMoney(t.amount ?? t.price * t.shares)}</Td>
-                  <Td align="right" className="num text-muted">{fmtMoney(t.commission)}</Td>
-                  <Td align="right" className="num text-muted">{fmtMoney(t.slippage)}</Td>
+                  <Td align="right" className="num text-inkSoft">{fmtMoney(t.amount ?? t.price * t.shares, 2, ccy)}</Td>
+                  <Td align="right" className="num text-muted">{fmtMoney(t.commission, 2, ccy)}</Td>
+                  <Td align="right" className="num text-muted">{fmtMoney(t.slippage, 2, ccy)}</Td>
                   <Td align="right" className="num">
                     {t.pnl == null ? (
                       <span className="text-muted">—</span>
                     ) : (
                       <span className={t.pnl >= 0 ? "text-positive" : "text-negative"}>
-                        {fmtMoney(t.pnl)}
+                        {fmtMoney(t.pnl, 2, ccy)}
                         {t.pnl_pct != null ? `（${fmtPct(t.pnl_pct)}）` : ""}
                       </span>
                     )}
@@ -1195,15 +1417,6 @@ function Row({ label, value, sub }: { label: string; value: string; sub?: string
         {value}
         {sub ? <span className="ml-1.5 font-normal text-micro text-muted">{sub}</span> : null}
       </dd>
-    </div>
-  );
-}
-
-function GroupLabel({ children }: { children: ReactNode }) {
-  return (
-    <div className="col-span-full mt-1 flex items-center gap-2 text-label font-medium text-inkSoft first:mt-0">
-      <Activity className="h-3.5 w-3.5 text-accent" aria-hidden />
-      {children}
     </div>
   );
 }

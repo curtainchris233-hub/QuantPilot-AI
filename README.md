@@ -1,6 +1,8 @@
-# QuantPilot AI (v3.0)
-
 <div align="center">
+
+<img src="frontend/public/images/quantpilot-logo-mark.png" alt="QuantPilot AI Logo" width="88" />
+
+# QuantPilot AI (v3.1)
 
 **跨市场 AI 智能投研、缠论趋势工作台与生产级量化交易闭环系统**  
 *End-to-End Multi-Market AI Research, Chanlun Technical Workbench, Zero-Lookahead Backtesting Lab & Production-Hardened Algorithmic Trading Terminal*
@@ -10,19 +12,20 @@
 [![Python: 3.12+](https://img.shields.io/badge/Python-3.12%2B-3776AB.svg)](https://python.org)
 [![FastAPI](https://img.shields.io/badge/Backend-FastAPI-009688.svg)](https://fastapi.tiangolo.com)
 [![Next.js: 15](https://img.shields.io/badge/Frontend-Next.js%2015-000000.svg)](https://nextjs.org)
-[![Tests: 351 Passed](https://img.shields.io/badge/Pytest-351%20Passed-16a34a.svg)](#自动化测试与质量保障)
-[![Markets](https://img.shields.io/badge/Markets-US%20%7C%20HK%20%7C%20A--Share%20%7C%20Crypto-0e7490.svg)](#全站核心页面与能力矩阵)
+[![Tests: 352 Passed](https://img.shields.io/badge/Pytest-352%20Passed-16a34a.svg)](#testing)
+[![UI: Glacier Glass](https://img.shields.io/badge/UI-Glacier%20Glass%20%C2%B7%20Apple%20Motion-2486EC.svg)](#glacier-ux-motion)
+[![Markets](https://img.shields.io/badge/Markets-US%20%7C%20HK%20%7C%20A--Share%20%7C%20Crypto-0e7490.svg)](#pages)
 
 </div>
 
 ---
 
-> **核心定位**：AI 负责理解市场、构建可回溯证据链并执行反方质疑（Devil's Advocate）；确定性量化与缠论几何引擎负责信号生成、样本外验证与风险平价配仓；生产级硬风控、保护锁与多券商执行层负责不可逾越的资金安全底线；FIFO 复盘记分卡负责实盘归因与动态配权。
+> **核心定位**：AI 负责理解市场、构建可回溯证据链并执行反方质疑（Devil's Advocate）；确定性量化与缠论几何引擎负责信号生成、样本外验证与风险平价配仓；生产级硬风控、保护锁与多券商执行层负责不可逾越的资金安全底线；FIFO 复盘记分卡负责实盘归因与动态配权；**复杂全部留给系统，界面只呈现清晰、克制、跟手的决策信号**。
 
 <p align="center">
-  <img src="docs/screenshots/01-dashboard.png" alt="QuantPilot AI 个人跨市场投资工作台" width="100%" />
+  <img src="docs/screenshots/01-dashboard.png" alt="QuantPilot AI Glacier Glass 个人跨市场投资工作台" width="100%" />
 </p>
-<p align="center"><em>个人跨市场投资工作台（<code>/</code>）：美股 / 港股 / A 股 / 宏观跨资产实时脉搏、关联快讯与持仓影响分析、多币种自选池</em></p>
+<p align="center"><em>Glacier Glass 冰川玻璃工作台（<code>/</code>）：美股 / 港股 / A 股 / 宏观跨资产实时脉搏、板块热度、持仓收益与多币种自选池（支持玻璃态 / 高清晰锐利视图一键切换）</em></p>
 
 ---
 
@@ -113,6 +116,8 @@ flowchart LR
 
 ---
 
+<a id="pages"></a>
+
 ## 🧭 全站核心页面与能力矩阵
 
 | 页面 | 路由 | 核心能力 |
@@ -154,6 +159,21 @@ flowchart LR
 
 ---
 
+<a id="glacier-ux-motion"></a>
+
+## 🎨 Glacier Glass 视觉体系、极简 UX 与 Apple 级动效工艺
+
+- **Glacier Glass 冰川玻璃视觉 & 双清晰度视图**：以冰川浅蓝渐变画布、半透明磨砂卡片、柔和边缘高光与等宽财务数字排版（`tabular-nums`）重塑全站 9 大工作区；顶栏支持一键切换「冰川玻璃态（Glass）」与「高对比锐利视图（Crisp）」，兼顾视觉通透与高密度财务报表可读性。
+- **「复杂留给系统，不留给用户」8 项交互准则**：
+  - **智能输入归一与跨市场自动推导**：全局搜索与标的输入支持中文别名与裸代码（输入 `腾讯` → `0700.HK`、`茅台` / `600519` → `600519.SH`、`nvda` → `NVDA`），并自动匹配对应币种（`$` / `HK$` / `¥`）与 A 股 100 股整数手。
+  - **此刻没用的不出现，常用的触手可及**：策略页进入即自动运行默认回测、高级风控参数默认折叠并展示当前摘要；手动试单支持一键「取现价」、市价单自动切换为参考价核算并实时预览名义金额与止损幅度；选股雷达内置 4 组策略预设与前端秒级重排。
+  - **防误碰、可撤销、不打断**：全站移除生硬原生 `confirm/alert`，统一为毛玻璃 `<ConfirmDialog>` 确认层；红色 `Kill-Switch` 升级为 **5 秒两步确认倒计时**；移出自选弹出 **5 秒「撤销」Toast**；后台刷新静默更新且不丢失当前 K 线缩放区间与阅读位置；专业术语（VaR/CVaR、夏普、ADV、TTL、中枢、MFE/MAE 等）均附 `<InfoTip>` 就地解释。
+- **Apple 级 12 类状态变化动效系统**：
+  - 统一弹簧（`--ease-spring`）与指数减速（`--ease-out-expo`）曲线及 5 档克制时长（`120ms ~ 520ms`），杜绝零散 `transition-all`。
+  - 全站 Tab 使用 GPU 实测滑动 Pill / 渐变下划线指示器（`<MotionTabs>`）、按钮加载态保持 **`0.0px` 宽度稳定**（防布局抖动）、数值跳动与抽屉/弹窗全程**可打断跟手**，并严格尊重系统 `prefers-reduced-motion: reduce`（折叠位移动画的同时保留加载呼吸反馈）。
+
+---
+
 ## 🏛️ 技术架构与目录结构
 
 | 层级 | 技术栈 |
@@ -161,7 +181,7 @@ flowchart LR
 | **前端金融终端** | Next.js 15 (App Router) · React 19 · TypeScript · Tailwind CSS · TradingView `lightweight-charts` · Recharts · Lucide Icons |
 | **后端决策编排** | Python 3.12 · FastAPI · SQLAlchemy 2 · APScheduler · NumPy / Pandas / SciPy · `cryptography` (Fernet) |
 | **存储与缓存（双模）** | 默认零配置：**SQLite (WAL 模式) + 内存 LRU**；生产扩展：**PostgreSQL 16 + TimescaleDB + Redis 7** |
-| **质量保障** | Pytest（351 项离线自动化测试）· `tsc --noEmit` · Next.js 生产构建 · GitHub Actions CI |
+| **质量保障** | Pytest（352 项离线自动化测试）· `tsc --noEmit` · Next.js 生产构建 · Playwright 实测 CLS/FPS 验收 · GitHub Actions CI |
 
 ```text
 QuantPilot-AI/
@@ -174,15 +194,16 @@ QuantPilot-AI/
 │   ├── scoring/             # measured_v2 三维实测评分（投资价值 / 交易时机 / 风险控制）
 │   ├── trend/               # 缠论几何引擎（分型/笔/线段/中枢/背驰/1B-3S）、多周期共振与结构监测
 │   ├── trading/             # 多券商 Broker Hub、Fernet 金库、Decimal 量化器、硬风控、保护锁、影子盘、机器人、AI Veto、FIFO 复盘
-│   └── tests/               # 351 项自动化单元测试与端到端回归测试
+│   └── tests/               # 352 项自动化单元测试与端到端回归测试
 ├── frontend/
+│   ├── public/images/       # 官方品牌 Logo、Glacier Glass 画布纹理与侧栏装饰资源
 │   └── src/
 │       ├── app/             # 9 大核心交互页面（/, /trend, /trading, /research, /stock/[symbol], /screener, /strategy, /signals, /settings）
-│       ├── components/      # ChanlunChart, CandlestickChart, ShadowTradingPanel, TradingBotsPanel, TradeJournalPanel 等
-│       └── lib/             # 类型安全的统一 API 客户端与多币种格式化工具
+│       ├── components/      # motion.tsx 统一动效原语、ChanlunChart、CandlestickChart、Trading/Shadow/Journal 面板等
+│       └── lib/             # 类型安全 API 客户端、跨市场代码归一/格式化（format.ts）与可打断生命周期 Hooks（motion.ts）
 ├── docs/
 │   ├── UI_UX_DESIGN_SPEC.md # 产品视觉与信息架构规范及附录 A 实现对照表
-│   └── screenshots/         # 真实运行界面截图
+│   └── screenshots/         # 最新 Glacier Glass 真实运行界面实拍截图
 └── docker-compose.yml       # TimescaleDB + Redis + FastAPI + Next.js 一键编排
 ```
 
@@ -244,12 +265,14 @@ docker-compose up --build -d
 
 ---
 
+<a id="testing"></a>
+
 ## 🧪 自动化测试与质量保障
 
 所有后端测试均在离线隔离环境下运行，无需外部 API Key：
 
 ```bash
-# 后端全量测试（351 passed）
+# 后端全量测试（352 passed）
 cd backend
 python -m pytest -v
 
@@ -265,8 +288,9 @@ npx tsc --noEmit && npm run build
 - [x] **Phase 0–2**：跨市场行情网关（美/港/A 股）、双模存储与缓存、`measured_v2` 三维实测评分与证据链研报
 - [x] **Phase 3**：个人多市场工作台、快讯影响分析抽屉与 **缠论 K 线趋势工作台（`/trend`）**
 - [x] **AI Trading Phase A–C**：多券商 Hub（LocalPaper/OKX/Binance/Longbridge/IBKR）、Fernet 加密金库、硬风控与 Kill-Switch、零未来函数回测 + WFO + Ledoit-Wolf 风险平价、零资金影子盘与 Mortality 墓碑、自主机器人 + AI 黑天鹅 Veto、6 个月事前验尸、FIFO 交易复盘记分卡
-- [x] **生产级工程加固（PR #8）**：`Decimal` 跨市场手数/价差与 A 股 T+1 防线、分级回撤减速、总仓位/ADV 上限、交易所权威对账与待审单 TTL 过期、可组合保护锁（`StoplossGuard` / `LowProfitSymbolGuard`）、实盘 `t-stat` 动态资金乘数、SQLite WAL 并发优化
-- [ ] **Next — UI / UX 深度视觉打磨**：统一字体与色彩 Token（引入 Inter / 精细化数字排版）、缠论图元智能防重叠与缩放自适应、个股基础估值与财报卡片补齐、高频交易与风控操作动线减负、暗黑/浅色双主题专业终端体验
+- [x] **生产级工程加固（PR #8–#9）**：`Decimal` 跨市场手数/价差与 A 股 T+1 防线、分级回撤减速、总仓位/ADV 上限、交易所权威对账与待审单 TTL 过期、可组合保护锁（`StoplossGuard` / `LowProfitSymbolGuard`）、实盘 `t-stat` 动态资金乘数、SQLite WAL 并发优化
+- [x] **Glacier Glass 视觉重塑、极简 UX 与 Apple 级动效工艺（PR #10–#11）**：Glacier Glass 冰川玻璃设计系统 + 官方品牌 Logo + 双清晰度视图（Glass / Crisp）；按 8 项「复杂留给系统」准则重构全站 9 页交互（中文/裸代码智能识别、防误碰确认层、5 秒撤销 Toast、Kill-Switch 两步倒计时、就地术语气泡）；建立 12 类状态变化统一动效体系并完成 Playwright CLS/FPS 实测验收
+- [ ] **Next — 实时流与深色终端扩展**：WebSocket 盘中行情推送、Glacier Dark 夜间低眩光主题、多账户跨币种组合净值归因与移动端快捷审批体验
 
 ---
 
