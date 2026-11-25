@@ -1,0 +1,608 @@
+"""Zero-Capital Shadow Trading Engine with Non-Negotiable Mortality Engineering & Obituaries.
+
+Allows strategies validated via Walk-Forward OOS to run forward on live market data with zero capital
+at risk, tracking real forward win rate, profit factor, max drawdown, and automatically killing
+underperforming sessions into structured post-mortem obituaries when they breach `max_allowed_dd_pct`.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+from datetime import datetime, timezone
+from typing import Any, Dict, List, Optional
+
+import pandas as pd
+
+from backtest.strategies import get_available_strategies
+from data_gateway.gateway import gateway
+from data_gateway.symbols import resolve_symbol_identity
+from database import SessionLocal, ensure_shadow_tables
+from models.shadow import ShadowSession, ShadowTrade
+
+logger = logging.getLogger(__name__)
+
+SLIPPAGE_PCT = 0.0005
+FEE_RATE = 0.0005
+
+
+def _utcnow_naive() -> datetime:
+    return datetime.now(timezone.utc).replace(tzinfo=None)
+
+
+def _iso_utc(dt: Optional[datetime]) -> Optional[str]:
+    if dt is None:
+        return None
+    return dt.replace(tzinfo=timezone.utc).isoformat()
+
+
+def _parse_json(raw: Optional[str], fallback: Any) -> Any:
+    if not raw:
+        return fallback
+    try:
+        return json.loads(raw)
+    except Exception:
+        return fallback
+
+
+def _compute_session_stats(session: ShadowSession, trades: List[ShadowTrade]) -> Dict[str, Any]:
+    closed = [t for t in trades if t.pnl is not None]
+    trade_count = len(closed)
+    wins = [t for t in closed if (t.pnl or 0.0) > 0]
+    losses = [t for t in closed if (t.pnl or 0.0) < 0]
+    win_rate = round((len(wins) / trade_count) * 100.0, 2) if trade_count > 0 else None
+    gross_profit = sum(float(t.pnl or 0.0) for t in wins)
+    gross_loss = abs(sum(float(t.pnl or 0.0) for t in losses))
+    profit_factor = round(gross_profit / gross_loss, 2) if gross_loss > 1e-9 else None
+    total_ret_pct = round(
+        ((float(session.current_equity) - float(session.initial_capital)) / max(float(session.initial_capital), 1e-9))
+        * 100.0,
+        2,
+    )
+    graduation_ready = bool(
+        session.status == "RUNNING"
+        and trade_count >= int(session.min_graduation_trades or 5)
+        and (win_rate or 0.0) >= 45.0
+        and (profit_factor is None or profit_factor >= 1.25)
+        and total_ret_pct > 0
+        and float(session.max_drawdown_pct) < float(session.max_allowed_dd_pct) * 0.7
+    )
+    return {
+        "trade_count": trade_count,
+        "winning_trades": len(wins),
+        "losing_trades": len(losses),
+        "win_rate_pct": win_rate,
+        "profit_factor": profit_factor,
+        "total_return_pct": total_ret_pct,
+        "graduation_ready": graduation_ready,
+    }
+
+
+def _serialize_trade(t: ShadowTrade) -> Dict[str, Any]:
+    return {
+        "id": t.id,
+        "session_id": t.session_id,
+        "symbol": t.symbol,
+        "action": t.action,
+        "bar_label": t.bar_label,
+        "price": round(float(t.price), 4),
+        "quantity": round(float(t.quantity), 6),
+        "fee": round(float(t.fee), 4),
+        "notional": round(float(t.notional), 2),
+        "pnl": round(float(t.pnl), 2) if t.pnl is not None else None,
+        "pnl_pct": round(float(t.pnl_pct), 2) if t.pnl_pct is not None else None,
+        "equity_after": round(float(t.equity_after), 2),
+        "reason": t.reason,
+        "created_at": _iso_utc(t.created_at),
+    }
+
+
+def _serialize_session(session: ShadowSession, trades: List[ShadowTrade], include_trades: bool = False) -> Dict[str, Any]:
+    stats = _compute_session_stats(session, trades)
+    out = {
+        "id": session.id,
+        "name": session.name,
+        "symbol": session.symbol,
+        "market": session.market,
+        "currency": session.currency,
+        "strategy_id": session.strategy_id,
+        "strategy_params": _parse_json(session.strategy_params_json, {}),
+        "interval": session.interval,
+        "initial_capital": round(float(session.initial_capital), 2),
+        "cash": round(float(session.cash), 2),
+        "position_qty": round(float(session.position_qty), 6),
+        "avg_entry_price": round(float(session.avg_entry_price), 4),
+        "stop_loss_pct": float(session.stop_loss_pct),
+        "take_profit_pct": float(session.take_profit_pct),
+        "trailing_stop_pct": float(session.trailing_stop_pct) if session.trailing_stop_pct is not None else None,
+        "partial_tp_pct": float(session.partial_tp_pct) if session.partial_tp_pct is not None else None,
+        "cooldown_bars": int(session.cooldown_bars),
+        "cooldown_remaining": int(session.cooldown_remaining),
+        "closed_bars_only": bool(session.closed_bars_only),
+        "peak_equity": round(float(session.peak_equity), 2),
+        "current_equity": round(float(session.current_equity), 2),
+        "max_drawdown_pct": round(float(session.max_drawdown_pct), 2),
+        "max_allowed_dd_pct": round(float(session.max_allowed_dd_pct), 2),
+        "min_graduation_trades": int(session.min_graduation_trades),
+        "status": session.status,
+        "obituary": _parse_json(session.obituary_json, None),
+        "last_bar_label": session.last_bar_label,
+        "last_signal": int(session.last_signal or 0),
+        "last_note": session.last_note,
+        "last_checked_at": _iso_utc(session.last_checked_at),
+        "created_at": _iso_utc(session.created_at),
+        "updated_at": _iso_utc(session.updated_at),
+        "stats": stats,
+    }
+    if include_trades:
+        out["trades"] = [_serialize_trade(t) for t in trades]
+    return out
+
+
+def create_shadow_session(payload: Dict[str, Any]) -> Dict[str, Any]:
+    ensure_shadow_tables()
+    raw_sym = str(payload.get("symbol") or "").strip().upper()
+    if not raw_sym:
+        raise ValueError("请指定影子盘标的（symbol）。")
+    ident = resolve_symbol_identity(raw_sym)
+    canonical = ident["canonical"]
+
+    strategy_id = str(payload.get("strategy_id") or "chanlun_structure").strip()
+    available = get_available_strategies()
+    if strategy_id not in available:
+        raise ValueError(f"不支持的策略 ID：{strategy_id}")
+
+    interval = str(payload.get("interval") or "1d").strip().lower()
+    if interval not in ("1d", "60m"):
+        raise ValueError("影子盘周期仅支持 1d 或 60m。")
+
+    initial_capital = float(payload.get("initial_capital") or 100000.0)
+    if initial_capital < 100.0:
+        raise ValueError("影子盘虚拟初始资金需不小于 100。")
+
+    max_allowed_dd_pct = float(payload.get("max_allowed_dd_pct") or 12.0)
+    if not (2.0 <= max_allowed_dd_pct <= 40.0):
+        raise ValueError("策略淘汰最大回撤线（max_allowed_dd_pct）须在 2% ~ 40% 之间。")
+
+    stop_loss_pct = float(payload.get("stop_loss_pct") if payload.get("stop_loss_pct") is not None else 0.06)
+    take_profit_pct = float(payload.get("take_profit_pct") if payload.get("take_profit_pct") is not None else 0.15)
+    trailing_raw = payload.get("trailing_stop_pct")
+    trailing_stop_pct = float(trailing_raw) if trailing_raw not in (None, "") else None
+    partial_raw = payload.get("partial_tp_pct")
+    partial_tp_pct = float(partial_raw) if partial_raw not in (None, "") else None
+    cooldown_bars = max(0, min(int(payload.get("cooldown_bars") if payload.get("cooldown_bars") is not None else 3), 30))
+    closed_bars_only = bool(payload.get("closed_bars_only", True))
+    min_grad = max(2, min(int(payload.get("min_graduation_trades") or 5), 50))
+    params = payload.get("strategy_params") or {}
+    if not isinstance(params, dict):
+        params = {}
+
+    name = str(payload.get("name") or "").strip()
+    if not name:
+        name = f"{canonical} · {available[strategy_id]['name'].split('(')[0].strip()} ({interval})"
+
+    db = SessionLocal()
+    try:
+        sess = ShadowSession(
+            name=name[:120],
+            symbol=canonical,
+            market=ident["market"],
+            currency=ident["currency"],
+            strategy_id=strategy_id,
+            strategy_params_json=json.dumps(params, ensure_ascii=False),
+            interval=interval,
+            initial_capital=initial_capital,
+            cash=initial_capital,
+            peak_equity=initial_capital,
+            current_equity=initial_capital,
+            stop_loss_pct=stop_loss_pct,
+            take_profit_pct=take_profit_pct,
+            trailing_stop_pct=trailing_stop_pct,
+            partial_tp_pct=partial_tp_pct,
+            cooldown_bars=cooldown_bars,
+            closed_bars_only=closed_bars_only,
+            max_allowed_dd_pct=max_allowed_dd_pct,
+            min_graduation_trades=min_grad,
+            status="RUNNING",
+        )
+        db.add(sess)
+        db.commit()
+        db.refresh(sess)
+        return _serialize_session(sess, [], include_trades=True)
+    except Exception:
+        db.rollback()
+        raise
+    finally:
+        db.close()
+
+
+def _write_mortality_obituary(session: ShadowSession, trades: List[ShadowTrade], cause: str) -> Dict[str, Any]:
+    stats = _compute_session_stats(session, trades)
+    closed = [t for t in trades if t.pnl is not None]
+    worst_trade = min(closed, key=lambda t: float(t.pnl or 0.0)) if closed else None
+    lessons: List[str] = []
+    if (stats["win_rate_pct"] or 0.0) < 40.0 and stats["trade_count"] >= 2:
+        lessons.append("前向胜率偏低，建议拉长高周期过滤或加严入场共振条件。")
+    if float(session.max_drawdown_pct) >= float(session.max_allowed_dd_pct):
+        lessons.append("触发不可协商回撤淘汰线，表明该策略在当前市场状态存在明显失效，禁止带伤晋级实盘。")
+    if not lessons:
+        lessons.append("实盘前影子验证未能守住风控边界，已自动归档供下一轮策略参数迭代参考。")
+
+    obituary = {
+        "died_at": datetime.now(timezone.utc).isoformat(),
+        "cause_of_death": cause,
+        "symbol": session.symbol,
+        "strategy_id": session.strategy_id,
+        "interval": session.interval,
+        "initial_capital": round(float(session.initial_capital), 2),
+        "final_equity": round(float(session.current_equity), 2),
+        "total_return_pct": stats["total_return_pct"],
+        "max_drawdown_pct": round(float(session.max_drawdown_pct), 2),
+        "mortality_limit_pct": round(float(session.max_allowed_dd_pct), 2),
+        "trade_count": stats["trade_count"],
+        "win_rate_pct": stats["win_rate_pct"],
+        "profit_factor": stats["profit_factor"],
+        "worst_trade": _serialize_trade(worst_trade) if worst_trade else None,
+        "lessons": lessons,
+    }
+    session.obituary_json = json.dumps(obituary, ensure_ascii=False)
+    return obituary
+
+
+def step_shadow_session(
+    session_id: int,
+    *,
+    bars_override: Optional[List[Dict[str, Any]]] = None,
+    force_refresh: bool = False,
+) -> Dict[str, Any]:
+    """Evaluate the latest closed bar for a running ShadowSession, execute virtual fills, and check mortality."""
+    ensure_shadow_tables()
+    db = SessionLocal()
+    try:
+        sess = db.query(ShadowSession).filter_by(id=session_id).first()
+        if sess is None:
+            raise LookupError("影子盘会话不存在。")
+
+        trades = (
+            db.query(ShadowTrade)
+            .filter_by(session_id=sess.id)
+            .order_by(ShadowTrade.id.asc())
+            .all()
+        )
+        if sess.status != "RUNNING":
+            return {
+                "stepped": False,
+                "reason": f"当前会话状态为 {sess.status}（非 RUNNING），跳过推演。",
+                "session": _serialize_session(sess, trades, include_trades=True),
+            }
+
+        if bars_override is not None:
+            raw_bars = list(bars_override)
+        else:
+            period = "3mo" if sess.interval == "60m" else "1y"
+            raw_bars, _ = gateway.get_trend_bars(
+                sess.symbol,
+                interval=sess.interval,
+                period=period,
+                force_refresh=force_refresh,
+            )
+
+        if not raw_bars or len(raw_bars) < 35:
+            sess.last_checked_at = _utcnow_naive()
+            sess.last_note = "行情 K 线样本不足（< 35 根），本轮跳过。"
+            db.commit()
+            return {
+                "stepped": False,
+                "reason": sess.last_note,
+                "session": _serialize_session(sess, trades, include_trades=True),
+            }
+
+        # Exclude latest unclosed bar when `closed_bars_only=True` (防盘中假突破闪烁)
+        eval_bars = raw_bars[:-1] if (sess.closed_bars_only and len(raw_bars) > 35) else raw_bars
+        latest_bar = eval_bars[-1]
+        bar_label = str(latest_bar.get("label") or latest_bar.get("date") or "")
+        close_p = float(latest_bar["close"])
+        high_p = float(latest_bar["high"])
+
+        # Normalize DataFrame for strategy
+        df = pd.DataFrame(
+            [
+                {
+                    "date": str(b.get("date") or b.get("label") or "")[:10],
+                    "open": float(b["open"]),
+                    "high": float(b["high"]),
+                    "low": float(b["low"]),
+                    "close": float(b["close"]),
+                    "volume": float(b.get("volume", 0.0) or 0.0),
+                }
+                for b in eval_bars
+            ]
+        )
+
+        available = get_available_strategies()
+        strat_meta = available.get(sess.strategy_id, available["chanlun_structure"])
+        params = {**strat_meta["default_params"], **_parse_json(sess.strategy_params_json, {})}
+        strategy = strat_meta["class"](**params)
+        sig_series = strategy.generate_signals(df)
+        raw_sig = int(sig_series.iloc[-1]) if len(sig_series) > 0 else 0
+
+        is_new_bar = bar_label != sess.last_bar_label
+        is_crypto = sess.market == "crypto"
+        now = _utcnow_naive()
+        event_note = f"已巡检闭合 K 线 {bar_label}（收盘 {close_p:.4f}，信号 {raw_sig}）"
+
+        if is_new_bar and sess.cooldown_remaining > 0 and sess.position_qty <= 0:
+            sess.cooldown_remaining = max(0, int(sess.cooldown_remaining) - 1)
+
+        # Position mark-to-market & exit/partial checks
+        if sess.position_qty > 0:
+            sess.peak_since_entry = max(float(sess.peak_since_entry or 0.0), high_p, close_p)
+            unrealized_pct = (close_p - float(sess.avg_entry_price)) / max(float(sess.avg_entry_price), 1e-9)
+            dd_from_peak = (float(sess.peak_since_entry) - close_p) / max(float(sess.peak_since_entry), 1e-9)
+
+            # T1 partial take-profit
+            if (
+                sess.partial_tp_pct
+                and not sess.partial_taken
+                and unrealized_pct >= float(sess.partial_tp_pct)
+            ):
+                sell_qty = round(float(sess.position_qty) * 0.5, 6) if is_crypto else float(int(sess.position_qty * 0.5))
+                if sell_qty > 0 and (float(sess.position_qty) - sell_qty) > (1e-6 if is_crypto else 0.99):
+                    fill_p = round(close_p * (1.0 - SLIPPAGE_PCT), 6)
+                    rev = sell_qty * fill_p
+                    fee = round(max(rev * FEE_RATE, 0.0 if is_crypto else 1.0), 4)
+                    pnl = rev - (sell_qty * float(sess.avg_entry_price)) - fee
+                    pnl_pct = (pnl / max(sell_qty * float(sess.avg_entry_price), 1e-9)) * 100.0
+                    sess.cash = round(float(sess.cash) + rev - fee, 4)
+                    sess.position_qty = round(float(sess.position_qty) - sell_qty, 8)
+                    sess.partial_taken = True
+                    sess.breakeven_stop_active = True
+                    eq_now = round(float(sess.cash) + float(sess.position_qty) * close_p, 4)
+                    t_row = ShadowTrade(
+                        session_id=sess.id,
+                        symbol=sess.symbol,
+                        action="SELL_PARTIAL",
+                        bar_label=bar_label,
+                        price=fill_p,
+                        quantity=sell_qty,
+                        fee=fee,
+                        notional=round(rev, 4),
+                        pnl=round(pnl, 4),
+                        pnl_pct=round(pnl_pct, 2),
+                        equity_after=eq_now,
+                        reason=f"触及 T1 分批止盈（+{float(sess.partial_tp_pct)*100:.1f}%），锁定 50% 利润并上移止损至保本位",
+                    )
+                    db.add(t_row)
+                    trades.append(t_row)
+                    event_note = f"影子盘 {bar_label} 触发 T1 分批止盈"
+
+            exit_action: Optional[str] = None
+            exit_reason: Optional[str] = None
+            if sess.breakeven_stop_active and close_p <= float(sess.avg_entry_price):
+                exit_action, exit_reason = "SELL_STOP", "触发保本止损位"
+            elif sess.stop_loss_pct and unrealized_pct <= -float(sess.stop_loss_pct):
+                exit_action, exit_reason = "SELL_STOP", f"触发硬止损（-{float(sess.stop_loss_pct)*100:.1f}%）"
+            elif sess.trailing_stop_pct and dd_from_peak >= float(sess.trailing_stop_pct):
+                exit_action, exit_reason = "SELL_STOP", f"触发追踪止损（自高点回撤 {dd_from_peak*100:.2f}%）"
+            elif sess.take_profit_pct and unrealized_pct >= float(sess.take_profit_pct):
+                exit_action, exit_reason = "SELL_EXIT", f"触及止盈目标（+{float(sess.take_profit_pct)*100:.1f}%）"
+            elif raw_sig == -1 and is_new_bar:
+                exit_action, exit_reason = "SELL_EXIT", "策略产生平仓/卖出信号"
+
+            if exit_action:
+                qty = float(sess.position_qty)
+                fill_p = round(close_p * (1.0 - SLIPPAGE_PCT), 6)
+                rev = qty * fill_p
+                fee = round(max(rev * FEE_RATE, 0.0 if is_crypto else 1.0), 4)
+                pnl = rev - (qty * float(sess.avg_entry_price)) - fee
+                pnl_pct = (pnl / max(qty * float(sess.avg_entry_price), 1e-9)) * 100.0
+                sess.cash = round(float(sess.cash) + rev - fee, 4)
+                sess.position_qty = 0.0
+                sess.avg_entry_price = 0.0
+                sess.peak_since_entry = 0.0
+                sess.partial_taken = False
+                sess.breakeven_stop_active = False
+                sess.cooldown_remaining = int(sess.cooldown_bars)
+                eq_now = round(float(sess.cash), 4)
+                t_row = ShadowTrade(
+                    session_id=sess.id,
+                    symbol=sess.symbol,
+                    action=exit_action,
+                    bar_label=bar_label,
+                    price=fill_p,
+                    quantity=qty,
+                    fee=fee,
+                    notional=round(rev, 4),
+                    pnl=round(pnl, 4),
+                    pnl_pct=round(pnl_pct, 2),
+                    equity_after=eq_now,
+                    reason=exit_reason,
+                )
+                db.add(t_row)
+                trades.append(t_row)
+                event_note = f"影子盘 {bar_label} 平仓：{exit_reason}（盈亏 {pnl:+.2f}）"
+
+        # Entry check when flat
+        elif raw_sig == 1 and is_new_bar and int(sess.cooldown_remaining) == 0:
+            fill_p = round(close_p * (1.0 + SLIPPAGE_PCT), 6)
+            alloc = float(sess.cash) * 0.95
+            qty = round(alloc / fill_p, 6) if is_crypto else float(int(alloc / fill_p))
+            if qty > 0:
+                cost = qty * fill_p
+                fee = round(max(cost * FEE_RATE, 0.0 if is_crypto else 1.0), 4)
+                if float(sess.cash) >= cost + fee:
+                    sess.cash = round(float(sess.cash) - cost - fee, 4)
+                    sess.position_qty = qty
+                    sess.avg_entry_price = fill_p
+                    sess.peak_since_entry = fill_p
+                    sess.partial_taken = False
+                    sess.breakeven_stop_active = False
+                    eq_now = round(float(sess.cash) + qty * close_p, 4)
+                    t_row = ShadowTrade(
+                        session_id=sess.id,
+                        symbol=sess.symbol,
+                        action="BUY",
+                        bar_label=bar_label,
+                        price=fill_p,
+                        quantity=qty,
+                        fee=fee,
+                        notional=round(cost, 4),
+                        pnl=None,
+                        pnl_pct=None,
+                        equity_after=eq_now,
+                        reason=f"策略 {sess.strategy_id} 闭合 K 线触发买入信号",
+                    )
+                    db.add(t_row)
+                    trades.append(t_row)
+                    event_note = f"影子盘 {bar_label} 模拟建仓 {qty} @ {fill_p:.4f}"
+
+        # Mark-to-market equity & peak/drawdown update
+        equity = round(float(sess.cash) + float(sess.position_qty) * close_p, 4)
+        sess.current_equity = equity
+        sess.peak_equity = max(float(sess.peak_equity or sess.initial_capital), equity)
+        cur_dd_pct = ((float(sess.peak_equity) - equity) / max(float(sess.peak_equity), 1e-9)) * 100.0
+        sess.max_drawdown_pct = max(float(sess.max_drawdown_pct or 0.0), round(cur_dd_pct, 2))
+        sess.last_bar_label = bar_label
+        sess.last_signal = raw_sig
+        sess.last_checked_at = now
+        sess.last_note = event_note[:250]
+
+        # Non-negotiable Mortality Engineering check
+        killed = False
+        if float(sess.max_drawdown_pct) >= float(sess.max_allowed_dd_pct):
+            killed = True
+            if sess.position_qty > 0:
+                qty = float(sess.position_qty)
+                fill_p = round(close_p * (1.0 - SLIPPAGE_PCT), 6)
+                rev = qty * fill_p
+                fee = round(max(rev * FEE_RATE, 0.0 if is_crypto else 1.0), 4)
+                pnl = rev - (qty * float(sess.avg_entry_price)) - fee
+                pnl_pct = (pnl / max(qty * float(sess.avg_entry_price), 1e-9)) * 100.0
+                sess.cash = round(float(sess.cash) + rev - fee, 4)
+                sess.position_qty = 0.0
+                sess.current_equity = float(sess.cash)
+                t_kill = ShadowTrade(
+                    session_id=sess.id,
+                    symbol=sess.symbol,
+                    action="SELL_MORTALITY",
+                    bar_label=bar_label,
+                    price=fill_p,
+                    quantity=qty,
+                    fee=fee,
+                    notional=round(rev, 4),
+                    pnl=round(pnl, 4),
+                    pnl_pct=round(pnl_pct, 2),
+                    equity_after=float(sess.current_equity),
+                    reason=f"触及策略淘汰最大回撤线（{sess.max_drawdown_pct:.2f}% >= {sess.max_allowed_dd_pct:.2f}%），强制清仓停机",
+                )
+                db.add(t_kill)
+                trades.append(t_kill)
+            cause = f"回撤达 {sess.max_drawdown_pct:.2f}%，突破硬淘汰线 {sess.max_allowed_dd_pct:.2f}%"
+            sess.status = "KILLED_BY_MORTALITY"
+            sess.last_note = f"策略已淘汰下线：{cause}"
+            _write_mortality_obituary(sess, trades, cause)
+
+        db.commit()
+        db.refresh(sess)
+        refreshed_trades = (
+            db.query(ShadowTrade).filter_by(session_id=sess.id).order_by(ShadowTrade.id.asc()).all()
+        )
+        return {
+            "stepped": True,
+            "killed_by_mortality": killed,
+            "event_note": sess.last_note,
+            "session": _serialize_session(sess, refreshed_trades, include_trades=True),
+        }
+    except Exception:
+        db.rollback()
+        raise
+    finally:
+        db.close()
+
+
+def step_all_running_shadow_sessions(force_refresh: bool = False) -> Dict[str, Any]:
+    ensure_shadow_tables()
+    db = SessionLocal()
+    try:
+        ids = [r[0] for r in db.query(ShadowSession.id).filter_by(status="RUNNING").all()]
+    finally:
+        db.close()
+
+    results = []
+    for sid in ids:
+        try:
+            res = step_shadow_session(sid, force_refresh=force_refresh)
+            results.append({"session_id": sid, "ok": True, "killed": res.get("killed_by_mortality", False)})
+        except Exception as exc:
+            logger.warning("Shadow session %s step failed: %s", sid, exc)
+            results.append({"session_id": sid, "ok": False, "error": str(exc)})
+    return {"processed": len(results), "results": results}
+
+
+def list_shadow_sessions() -> Dict[str, Any]:
+    ensure_shadow_tables()
+    db = SessionLocal()
+    try:
+        sessions = db.query(ShadowSession).order_by(ShadowSession.created_at.desc(), ShadowSession.id.desc()).all()
+        items = []
+        for s in sessions:
+            trades = db.query(ShadowTrade).filter_by(session_id=s.id).order_by(ShadowTrade.id.asc()).all()
+            items.append(_serialize_session(s, trades, include_trades=False))
+        return {
+            "count": len(items),
+            "running_count": sum(1 for i in items if i["status"] == "RUNNING"),
+            "killed_count": sum(1 for i in items if i["status"] == "KILLED_BY_MORTALITY"),
+            "graduation_ready_count": sum(1 for i in items if i["stats"]["graduation_ready"]),
+            "sessions": items,
+        }
+    finally:
+        db.close()
+
+
+def get_shadow_session_detail(session_id: int) -> Dict[str, Any]:
+    ensure_shadow_tables()
+    db = SessionLocal()
+    try:
+        sess = db.query(ShadowSession).filter_by(id=session_id).first()
+        if sess is None:
+            raise LookupError("影子盘会话不存在。")
+        trades = db.query(ShadowTrade).filter_by(session_id=sess.id).order_by(ShadowTrade.id.desc()).all()
+        return _serialize_session(sess, list(reversed(trades)), include_trades=True)
+    finally:
+        db.close()
+
+
+def update_shadow_session_status(session_id: int, status: str) -> Dict[str, Any]:
+    ensure_shadow_tables()
+    st = (status or "").strip().upper()
+    if st not in ("RUNNING", "PAUSED", "GRADUATED"):
+        raise ValueError("status 仅支持 RUNNING、PAUSED 或 GRADUATED。")
+    db = SessionLocal()
+    try:
+        sess = db.query(ShadowSession).filter_by(id=session_id).first()
+        if sess is None:
+            raise LookupError("影子盘会话不存在。")
+        if sess.status == "KILLED_BY_MORTALITY":
+            raise ValueError("已触及淘汰线的策略不可复活重启（Mortality Engineering 铁律），请参考墓碑复盘并迭代新参数后新建会话。")
+        sess.status = st
+        db.commit()
+        db.refresh(sess)
+        trades = db.query(ShadowTrade).filter_by(session_id=sess.id).order_by(ShadowTrade.id.asc()).all()
+        return _serialize_session(sess, trades, include_trades=False)
+    finally:
+        db.close()
+
+
+def delete_shadow_session(session_id: int) -> Dict[str, Any]:
+    ensure_shadow_tables()
+    db = SessionLocal()
+    try:
+        sess = db.query(ShadowSession).filter_by(id=session_id).first()
+        if sess is None:
+            raise LookupError("影子盘会话不存在。")
+        db.query(ShadowTrade).filter_by(session_id=sess.id).delete()
+        db.delete(sess)
+        db.commit()
+        return {"deleted": True, "session_id": session_id}
+    finally:
+        db.close()

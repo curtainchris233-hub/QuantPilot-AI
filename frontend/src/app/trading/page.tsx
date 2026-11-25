@@ -8,6 +8,7 @@ import {
   CheckCircle2,
   ChevronDown,
   ChevronUp,
+  FlaskConical,
   KeyRound,
   Lock,
   PlugZap,
@@ -66,8 +67,9 @@ import {
   fmtNumber,
   formatDateTime,
 } from "@/components/ui";
+import ShadowTradingPanel from "@/components/ShadowTradingPanel";
 
-type TradingTab = "accounts" | "risk" | "orders";
+type TradingTab = "accounts" | "risk" | "orders" | "shadow";
 
 const INPUT =
   "w-full rounded-control border border-lineStrong bg-white px-2.5 py-1.5 text-label text-ink outline-none focus:border-accent focus-visible:ring-2 focus-visible:ring-focus/30";
@@ -228,6 +230,14 @@ export default function TradingHubPage() {
   useEffect(() => {
     loadAll(false);
   }, [loadAll]);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const t = new URLSearchParams(window.location.search).get("tab");
+    if (t === "accounts" || t === "risk" || t === "orders" || t === "shadow") {
+      setTab(t);
+    }
+  }, []);
 
   const policy: RiskPolicyData | null = overview?.risk_policy ?? null;
   const accounts: BrokerAccountItem[] = useMemo(() => overview?.accounts ?? [], [overview]);
@@ -583,7 +593,7 @@ export default function TradingHubPage() {
       {/* Primary Section Tabs */}
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div
-          className="inline-flex rounded-control border border-lineStrong bg-white p-0.5"
+          className="inline-flex flex-wrap rounded-control border border-lineStrong bg-white p-0.5"
           role="tablist"
           aria-label="自动交易中心导航"
         >
@@ -592,6 +602,7 @@ export default function TradingHubPage() {
               { id: "accounts", label: "账户与跨平台资产", icon: Wallet },
               { id: "risk", label: "硬风控闸门与急停", icon: SlidersHorizontal },
               { id: "orders", label: `委托队列与审计${pendingCount > 0 ? ` (${pendingCount})` : ""}`, icon: ShieldCheck },
+              { id: "shadow", label: "影子盘与淘汰榜", icon: FlaskConical },
             ] as const
           ).map((t) => {
             const Icon = t.icon;
@@ -615,17 +626,22 @@ export default function TradingHubPage() {
           })}
         </div>
 
-        <div className="flex items-center gap-1.5 text-nano text-muted">
-          <Badge tone="neutral">Phase B 预告：缠论样本外回测 & 影子盘</Badge>
-          <Badge tone="neutral">Phase C 预告：自动机器人 & AI 黑天鹅 Veto</Badge>
+        <div className="flex flex-wrap items-center gap-1.5 text-nano text-muted">
+          <Link
+            href="/strategy"
+            className="rounded-pill border border-accent/35 bg-accentSoft/60 px-2.5 py-0.5 font-medium text-accent hover:underline"
+          >
+            策略实验室 & 样本外检验 →
+          </Link>
+          <Badge tone="neutral">Phase C 预告：自动机器人 & AI 魔鬼代言人 Veto</Badge>
         </div>
       </div>
 
-      {loading && !overview ? (
+      {tab !== "shadow" && loading && !overview ? (
         <Card>
           <LoadingBlock label="正在加载多账户快照与风控策略…" rows={6} />
         </Card>
-      ) : error ? (
+      ) : tab !== "shadow" && error ? (
         <Card>
           <ErrorBlock title="加载交易中心失败" message={error} onRetry={() => loadAll(false)} />
         </Card>
@@ -1604,6 +1620,9 @@ export default function TradingHubPage() {
           </Card>
         </div>
       ) : null}
+
+      {/* ================================================= TAB 4: SHADOW TRADING & MORTALITY */}
+      {tab === "shadow" ? <ShadowTradingPanel /> : null}
     </div>
   );
 }

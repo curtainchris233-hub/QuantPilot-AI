@@ -426,13 +426,19 @@ export function Td({
   children,
   align = "left",
   className,
+  colSpan,
+  title,
 }: {
   children?: ReactNode;
   align?: "left" | "right" | "center";
   className?: string;
+  colSpan?: number;
+  title?: string;
 }) {
   return (
     <td
+      colSpan={colSpan}
+      title={title}
       className={clsx(
         "border-b border-line/70 px-3 py-1.5 align-middle text-inkSoft",
         align === "right" && "text-right",
