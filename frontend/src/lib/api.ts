@@ -1,6 +1,3 @@
-Warning: truncated output (original token count: 21172)
-Total output lines: 3229
-
 /**
  * Typed HTTP client for the QuantPilot AI FastAPI backend.
  *
@@ -1251,7 +1248,806 @@ export type ChanlunSegment = {
 
 export type ChanlunZhongshu = {
   index: number;
- …5172 tokens truncated…rval: string;
+  label: string;
+  zd: number;
+  zg: number;
+  dd: number;
+  gg: number;
+  mid: number;
+  start_stroke_idx: number;
+  end_stroke_idx: number;
+  entry_stroke_idx: number | null;
+  stroke_count: number;
+  start_idx: number;
+  end_idx: number;
+  start_time: ChanlunTime;
+  end_time: ChanlunTime;
+  start_label: string;
+  end_label: string;
+  relation: "CONSOLIDATION" | "UP_TREND" | "DOWN_TREND" | string;
+};
+
+export type ChanlunSignal = {
+  code: "1B" | "2B" | "3B" | "1S" | "2S" | "3S" | string;
+  name: string;
+  side: "BUY" | "SELL";
+  bar_idx: number;
+  time: ChanlunTime;
+  label: string;
+  price: number;
+  zhongshu_label?: string | null;
+  reason: string;
+};
+
+export type TimeframeStage = {
+  interval: string;
+  interval_label: string;
+  available: boolean;
+  stance: "BULLISH" | "BEARISH" | "NEUTRAL" | string;
+  stage_code: string;
+  stage_label: string;
+  zhongshu_relation: string;
+  latest_zhongshu?: {
+    label: string;
+    zd: number;
+    zg: number;
+    dd: number;
+    gg: number;
+  } | null;
+  active_stroke_dir: "UP" | "DOWN" | null;
+  latest_signal: ChanlunSignal | null;
+  last_close: number | null;
+  summary: string;
+};
+
+export type MultiTimeframeResonance = {
+  verdict: "STRONG_BULL" | "BULL_BIAS" | "NEUTRAL_RANGE" | "BEAR_AVOID" | "STRONG_BEAR" | "UNAVAILABLE" | string;
+  verdict_label: string;
+  stance: "BULLISH" | "BEARISH" | "NEUTRAL" | string;
+  score?: number;
+  confidence: number;
+  summary: string;
+  degraded_note: string | null;
+  levels: TimeframeStage[];
+};
+
+export type StructuralPlan = {
+  symbol: string;
+  currency: string;
+  mode: "LONG_FIRST" | "BIDIRECTIONAL" | string;
+  direction: "LONG" | "SHORT" | "FLAT" | "NONE" | string;
+  action:
+    | "LONG_SETUP"
+    | "WAIT_TRIGGER"
+    | "WAIT_PULLBACK"
+    | "SHORT_SETUP"
+    | "AVOID_OR_REDUCE"
+    | "OBSERVE_RANGE"
+    | "UNAVAILABLE"
+    | string;
+  action_label: string;
+  entry_zone: [number, number] | null;
+  trigger_price: number | null;
+  trigger_condition: string;
+  stop_loss: number | null;
+  target_1: number | null;
+  target_2: number | null;
+  risk_reward_ratio: number | null;
+  invalidation_condition: string | null;
+  rationale: string;
+};
+
+export type ReplayOutcome = {
+  has_future: boolean;
+  future_bars_count: number;
+  status:
+    | "HIT_TARGET_1"
+    | "HIT_TARGET_2"
+    | "HIT_STOP_LOSS"
+    | "ENTRY_NOT_TRIGGERED"
+    | "OPEN_AT_END"
+    | "NO_ACTIVE_TRADE_PLAN"
+    | "AT_LATEST_BAR"
+    | string;
+  entry_triggered?: boolean;
+  entry_bar_offset?: number | null;
+  entry_fill_price?: number | null;
+  outcome_bar_offset?: number | null;
+  outcome_label?: string | null;
+  mfe_pct?: number;
+  mae_pct?: number;
+  forward_return_pct?: number;
+  max_up_pct?: number;
+  max_down_pct?: number;
+  summary: string;
+};
+
+export type GhostBar = {
+  idx: number;
+  time: ChanlunTime;
+  label: string;
+  open: number;
+  high: number;
+  low: number;
+  close: number;
+  volume: number;
+};
+
+export type TrendSignalBookmark = {
+  bar_idx: number;
+  time: ChanlunTime;
+  label: string;
+  code: string;
+  name: string;
+  side: "BUY" | "SELL";
+  price: number;
+};
+
+export type TrendAnalysisResponse = {
+  symbol: string;
+  canonical_symbol: string;
+  name: string;
+  market: string;
+  currency: string;
+  market_timezone: string;
+  requested_interval: string;
+  effective_interval: string;
+  interval_label: string;
+  degraded_interval_note: string | null;
+  generated_at: string;
+  data_quality: {
+    quality_status: QualityStatus;
+    source: string;
+    fetched_at: string | null;
+  };
+  replay: {
+    is_replay: boolean;
+    cutoff_index: number;
+    total_bars: number;
+    cutoff_label: string;
+    cutoff_close: number;
+    cutoff_change_pct: number | null;
+    remaining_future_bars: number;
+    reveal_outcome: boolean;
+    outcome: ReplayOutcome | null;
+    ghost_future_bars: GhostBar[];
+    signal_bookmarks: TrendSignalBookmark[];
+  };
+  chanlun: {
+    bars: ChanlunBar[];
+    bars_count: number;
+    merged_count: number;
+    insufficient_data: boolean;
+    fractals: ChanlunFractal[];
+    strokes: ChanlunStroke[];
+    segments: ChanlunSegment[];
+    zhongshu: ChanlunZhongshu[];
+    signals: ChanlunSignal[];
+  };
+  primary_stage: TimeframeStage;
+  resonance: MultiTimeframeResonance;
+  plan: StructuralPlan;
+};
+
+export type WatchlistTrendRadarItem = {
+  symbol: string;
+  name: string;
+  market: string;
+  currency: string;
+  available: boolean;
+  last_close?: number | null;
+  verdict: string;
+  verdict_label: string;
+  stance: "BULLISH" | "BEARISH" | "NEUTRAL" | string;
+  confidence?: number;
+  levels_summary?: string;
+  levels?: {
+    interval: string;
+    interval_label: string;
+    stance: string;
+    stage_label: string;
+  }[];
+  daily_stage_label?: string;
+  zhongshu_relation?: string;
+  latest_signal?: ChanlunSignal | null;
+  plan_action?: string;
+  plan_action_label?: string;
+  entry_zone?: [number, number] | null;
+  stop_loss?: number | null;
+  target_1?: number | null;
+};
+
+export type WatchlistTrendSummary = {
+  scanned_at: string;
+  count: number;
+  new_alerts_count: number;
+  unread_alerts_count: number;
+  new_alerts: {
+    id: number;
+    symbol: string;
+    change_type: string;
+    severity: string;
+    title: string;
+    summary: string;
+    new_state_label: string;
+  }[];
+  items: WatchlistTrendRadarItem[];
+};
+
+export type TrendAlertItem = {
+  id: number;
+  symbol: string;
+  change_type: string;
+  severity: "HIGH" | "MEDIUM" | "INFO" | string;
+  title: string;
+  summary: string;
+  prev_state_label: string | null;
+  new_state_label: string;
+  is_read: boolean;
+  webhook_sent: boolean;
+  created_at: string;
+};
+
+export type TrendAlertsResponse = {
+  unread_count: number;
+  count: number;
+  items: TrendAlertItem[];
+};
+
+export type WebhookSettingsPublic = {
+  enabled: boolean;
+  configured: boolean;
+  provider: string;
+  url_masked: string;
+  telegram_chat_id: string;
+  supported_providers: string[];
+  updated_at: string | null;
+};
+
+export function fetchTrendAnalysis(
+  symbol: string,
+  params?: {
+    interval?: string;
+    period?: string;
+    cutoff_index?: number | null;
+    allow_short?: boolean;
+    reveal_outcome?: boolean;
+    refresh?: boolean;
+  },
+): Promise<TrendAnalysisResponse> {
+  const sym = encodeURIComponent(symbol.trim().toUpperCase());
+  const qs = new URLSearchParams();
+  if (params?.interval) qs.set("interval", params.interval);
+  if (params?.period) qs.set("period", params.period);
+  if (params?.cutoff_index !== undefined && params?.cutoff_index !== null) {
+    qs.set("cutoff_index", String(params.cutoff_index));
+  }
+  if (params?.allow_short) qs.set("allow_short", "true");
+  if (params?.reveal_outcome) qs.set("reveal_outcome", "true");
+  if (params?.refresh) qs.set("refresh", "true");
+  const suffix = qs.toString() ? `?${qs.toString()}` : "";
+  return request<TrendAnalysisResponse>(`/api/trend/analyze/${sym}${suffix}`, {
+    timeoutMs: 45_000,
+  });
+}
+
+export function fetchWatchlistTrendSummary(refresh = false): Promise<WatchlistTrendSummary> {
+  const qs = refresh ? "?refresh=true" : "";
+  return request<WatchlistTrendSummary>(`/api/trend/watchlist/summary${qs}`, {
+    timeoutMs: 60_000,
+  });
+}
+
+export function scanWatchlistTrends(refresh = true): Promise<WatchlistTrendSummary> {
+  return request<WatchlistTrendSummary>("/api/trend/watchlist/scan", {
+    method: "POST",
+    body: JSON.stringify({ refresh }),
+    timeoutMs: 60_000,
+  });
+}
+
+export function fetchTrendAlerts(unreadOnly = false, limit = 40): Promise<TrendAlertsResponse> {
+  const qs = new URLSearchParams({ limit: String(limit) });
+  if (unreadOnly) qs.set("unread_only", "true");
+  return request<TrendAlertsResponse>(`/api/trend/alerts?${qs.toString()}`);
+}
+
+export function markTrendAlertsRead(payload: {
+  alert_id?: number;
+  all?: boolean;
+}): Promise<{ updated: number; unread_count: number }> {
+  return request("/api/trend/alerts/mark-read", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export function fetchWebhookSettings(): Promise<WebhookSettingsPublic> {
+  return request<WebhookSettingsPublic>("/api/settings/webhook");
+}
+
+export function updateWebhookSettings(payload: {
+  enabled?: boolean;
+  provider?: string;
+  url?: string;
+  telegram_chat_id?: string;
+  clear_url?: boolean;
+}): Promise<{ status: string; webhook: WebhookSettingsPublic; message: string }> {
+  return request("/api/settings/webhook", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export function testWebhookPush(payload?: {
+  provider?: string;
+  url?: string;
+  telegram_chat_id?: string;
+}): Promise<{ ok: boolean; provider: string; message: string }> {
+  return request("/api/settings/webhook/test", {
+    method: "POST",
+    body: JSON.stringify(payload || {}),
+    timeoutMs: 15_000,
+  });
+}
+
+/* ------------------------------------------- AI Trading & Broker Hub API */
+
+export type BrokerCatalogItem = {
+  broker: "local_paper" | "okx" | "binance" | "longbridge" | "ibkr" | string;
+  name: string;
+  category: "SIMULATOR" | "CRYPTO" | "EQUITY" | string;
+  supported_markets: string[];
+  environments: string[];
+  credential_fields: { key: string; label: string; required?: boolean }[];
+  config_fields: { key: string; label: string; placeholder?: string }[];
+  security_note: string;
+};
+
+export type BrokerBalanceItem = {
+  currency: string;
+  total: number;
+  available: number;
+  frozen: number;
+  usd_equivalent: number | null;
+};
+
+export type BrokerPositionItem = {
+  symbol: string;
+  market: string;
+  currency: string;
+  quantity: number;
+  avg_cost: number;
+  market_price: number;
+  market_value: number;
+  unrealized_pnl: number;
+  pnl_percent: number;
+  account_id?: number;
+  account_name?: string;
+  broker?: string;
+  environment?: string;
+};
+
+export type AccountSnapshotData = {
+  id: number;
+  account_id: number;
+  base_currency: string;
+  total_equity: number;
+  available_cash: number;
+  holdings_value: number;
+  unrealized_pnl: number;
+  balances: BrokerBalanceItem[];
+  positions: BrokerPositionItem[];
+  synced_at: string;
+};
+
+export type BrokerAccountItem = {
+  id: number;
+  name: string;
+  broker: string;
+  environment: "PAPER" | "TESTNET" | "LIVE" | string;
+  access_mode: "READ_ONLY" | "TRADE_ENABLED" | string;
+  status: "ACTIVE" | "ERROR" | "DISABLED" | string;
+  is_default: boolean;
+  credentials_masked: Record<string, string>;
+  has_credentials: boolean;
+  config: Record<string, string>;
+  last_sync_at: string | null;
+  last_error: string | null;
+  latest_snapshot: AccountSnapshotData | null;
+  created_at: string;
+  updated_at: string;
+};
+
+export type BrokerHealthResult = {
+  ok: boolean;
+  broker: string;
+  environment: string;
+  latency_ms: number;
+  message: string;
+  account_summary?: Record<string, unknown> | null;
+};
+
+export type RiskPolicyData = {
+  execution_mode: "READ_ONLY_PAPER" | "SEMI_AUTO" | "LIVE_AUTO" | string;
+  kill_switch_active: boolean;
+  kill_switch_reason: string | null;
+  kill_switch_triggered_at: string | null;
+  max_risk_per_trade_pct: number;
+  max_position_pct: number;
+  max_gross_exposure_pct: number;
+  max_daily_loss_pct: number;
+  halve_drawdown_pct: number;
+  max_total_drawdown_pct: number;
+  max_adv_pct: number;
+  max_daily_orders: number;
+  pending_order_ttl_minutes: number;
+  require_stop_loss: boolean;
+  symbol_whitelist: string[];
+  live_unlocked: boolean;
+  live_unlocked_at: string | null;
+  hard_limit_bounds: Record<string, [number, number]>;
+  updated_at: string | null;
+};
+
+export type RiskCheckItemData = {
+  rule: string;
+  label: string;
+  passed: boolean;
+  detail: string;
+  severity: "HARD" | "INFO" | string;
+};
+
+export type RiskEvaluationData = {
+  allowed: boolean;
+  is_closing_order: boolean;
+  requires_human_confirmation: boolean;
+  auto_trigger_kill_switch: boolean;
+  kill_switch_reason: string | null;
+  size_multiplier?: number;
+  clamps?: {
+    limit: string;
+    before: number;
+    after: number;
+    detail?: string;
+  }[];
+  summary: string;
+  checks: RiskCheckItemData[];
+};
+
+export type ExecutionOrderItem = {
+  id: number;
+  client_order_id: string;
+  broker_order_id: string | null;
+  account_id: number;
+  broker: string;
+  environment: string;
+  strategy_id: string | null;
+  source: string;
+  symbol: string;
+  market: string;
+  side: "BUY" | "SELL" | string;
+  order_type: "LIMIT" | "MARKET" | string;
+  quantity: number;
+  limit_price: number | null;
+  reference_price: number;
+  stop_loss_price: number | null;
+  take_profit_price: number | null;
+  filled_qty: number;
+  filled_avg_price: number | null;
+  fee: number;
+  currency: string;
+  status:
+    | "PENDING_CONFIRM"
+    | "RISK_REJECTED"
+    | "VETO_BLOCKED"
+    | "SUBMITTED"
+    | "FILLED"
+    | "CANCELLED"
+    | "FAILED"
+    | string;
+  reject_reason: string | null;
+  risk_check: RiskEvaluationData | null;
+  veto: Record<string, unknown> | null;
+  note: string | null;
+  created_at: string;
+  updated_at: string;
+};
+
+export type AggregatedPortfolioResponse = {
+  as_of: string;
+  accounts_count: number;
+  totals_by_currency: Record<
+    string,
+    {
+      total_equity: number;
+      available_cash: number;
+      holdings_value: number;
+      unrealized_pnl: number;
+    }
+  >;
+  positions: BrokerPositionItem[];
+  accounts: BrokerAccountItem[];
+  pending_confirm_count: number;
+  risk_policy: RiskPolicyData | null;
+};
+
+export function fetchBrokerAccounts(): Promise<{
+  count: number;
+  accounts: BrokerAccountItem[];
+  catalog: BrokerCatalogItem[];
+}> {
+  return request("/api/trading/accounts");
+}
+
+export function createBrokerAccount(payload: {
+  name: string;
+  broker: string;
+  environment: string;
+  access_mode: string;
+  credentials?: Record<string, string>;
+  config?: Record<string, string>;
+}): Promise<{ status: string; account: BrokerAccountItem }> {
+  return request("/api/trading/accounts", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export function updateBrokerAccount(
+  accountId: number,
+  payload: {
+    name?: string;
+    environment?: string;
+    access_mode?: string;
+    credentials?: Record<string, string>;
+    config?: Record<string, string>;
+  },
+): Promise<{ status: string; account: BrokerAccountItem }> {
+  return request(`/api/trading/accounts/${accountId}`, {
+    method: "PATCH",
+    body: JSON.stringify(payload),
+  });
+}
+
+export function deleteBrokerAccount(accountId: number): Promise<{ deleted: boolean; account_id: number }> {
+  return request(`/api/trading/accounts/${accountId}`, { method: "DELETE" });
+}
+
+export function testBrokerAccount(accountId: number): Promise<BrokerHealthResult> {
+  return request(`/api/trading/accounts/${accountId}/test`, {
+    method: "POST",
+    timeoutMs: 15_000,
+  });
+}
+
+export function syncBrokerAccount(accountId: number): Promise<{
+  ok: boolean;
+  account: BrokerAccountItem;
+  snapshot: AccountSnapshotData;
+}> {
+  return request(`/api/trading/accounts/${accountId}/sync`, {
+    method: "POST",
+    timeoutMs: 20_000,
+  });
+}
+
+export function fetchTradingPortfolioOverview(): Promise<AggregatedPortfolioResponse> {
+  return request("/api/trading/portfolio/overview");
+}
+
+export function fetchRiskPolicy(): Promise<RiskPolicyData> {
+  return request("/api/trading/risk-policy");
+}
+
+export function updateRiskPolicy(payload: {
+  execution_mode?: string;
+  max_risk_per_trade_pct?: number;
+  max_position_pct?: number;
+  max_gross_exposure_pct?: number;
+  max_daily_loss_pct?: number;
+  halve_drawdown_pct?: number;
+  max_total_drawdown_pct?: number;
+  max_adv_pct?: number;
+  max_daily_orders?: number;
+  pending_order_ttl_minutes?: number;
+  require_stop_loss?: boolean;
+  symbol_whitelist?: string[] | string;
+}): Promise<{ status: string; policy: RiskPolicyData }> {
+  return request("/api/trading/risk-policy", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export function unlockLiveAutoTrading(
+  confirmationPhrase: string,
+): Promise<{ status: string; policy: RiskPolicyData }> {
+  return request("/api/trading/unlock-live", {
+    method: "POST",
+    body: JSON.stringify({ confirmation_phrase: confirmationPhrase }),
+  });
+}
+
+export function toggleKillSwitch(payload: {
+  active: boolean;
+  reason?: string;
+  cancel_open_orders?: boolean;
+}): Promise<{ policy: RiskPolicyData; cancelled_orders: number; halted_bots?: number }> {
+  return request("/api/trading/kill-switch", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export function fetchExecutionOrders(params?: {
+  account_id?: number;
+  status?: string;
+  limit?: number;
+}): Promise<{
+  count: number;
+  pending_confirm_count: number;
+  orders: ExecutionOrderItem[];
+}> {
+  const qs = new URLSearchParams();
+  if (params?.account_id !== undefined) qs.set("account_id", String(params.account_id));
+  if (params?.status) qs.set("status", params.status);
+  if (params?.limit) qs.set("limit", String(params.limit));
+  const suffix = qs.toString() ? `?${qs.toString()}` : "";
+  return request(`/api/trading/orders${suffix}`);
+}
+
+export function submitOrderIntent(payload: {
+  account_id?: number;
+  symbol: string;
+  side: "BUY" | "SELL";
+  order_type?: "LIMIT" | "MARKET";
+  quantity: number;
+  limit_price?: number | null;
+  reference_price?: number | null;
+  stop_loss_price?: number | null;
+  take_profit_price?: number | null;
+  currency?: string;
+  client_order_id?: string;
+  source?: string;
+  strategy_id?: string;
+  note?: string;
+}): Promise<{
+  duplicate: boolean;
+  order: ExecutionOrderItem;
+  risk_evaluation: RiskEvaluationData | null;
+}> {
+  return request("/api/trading/orders/intent", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export function confirmExecutionOrder(orderId: number): Promise<{
+  order: ExecutionOrderItem;
+  risk_evaluation: RiskEvaluationData | null;
+}> {
+  return request(`/api/trading/orders/${orderId}/confirm`, { method: "POST" });
+}
+
+export function cancelExecutionOrder(orderId: number): Promise<{ order: ExecutionOrderItem }> {
+  return request(`/api/trading/orders/${orderId}/cancel`, { method: "POST" });
+}
+
+/* ------------------------------------------- Phase B: Validation & Shadow API */
+
+export type WalkForwardFold = {
+  fold: number;
+  is_range: string;
+  oos_range: string;
+  is_bars: number;
+  oos_bars: number;
+  is_return_pct: number;
+  oos_return_pct: number;
+  is_sharpe: number | null;
+  oos_sharpe: number | null;
+  oos_max_dd_pct: number;
+  oos_win_rate_pct: number | null;
+  oos_profit_factor: number | null;
+  oos_trades: number;
+  oos_var_95_1d_pct: number | null;
+};
+
+export type WalkForwardResponse = {
+  success: boolean;
+  symbol: string;
+  strategy_id: string;
+  period?: string;
+  verdict:
+    | "EXPECTANCY_PASS"
+    | "OVERFIT_WARN"
+    | "NEGATIVE_EXPECTANCY"
+    | "INSUFFICIENT_TRADES"
+    | "INSUFFICIENT_HISTORY"
+    | string;
+  verdict_label: string;
+  folds: WalkForwardFold[];
+  summary: {
+    folds_count: number;
+    positive_oos_folds: number;
+    avg_is_return_pct: number;
+    avg_oos_return_pct: number;
+    avg_oos_sharpe: number | null;
+    worst_oos_drawdown_pct: number;
+    total_oos_trades: number;
+    oos_retention_ratio: number | null;
+  } | null;
+};
+
+export type BatchLeaderboardRow = {
+  symbol: string;
+  success: boolean;
+  error?: string;
+  bars?: number;
+  total_return_pct?: number;
+  annualized_return_pct?: number;
+  max_drawdown_pct?: number;
+  sharpe_ratio?: number | null;
+  sortino_ratio?: number | null;
+  var_95_1d_pct?: number | null;
+  cvar_95_1d_pct?: number | null;
+  win_rate_pct?: number | null;
+  profit_factor?: number | null;
+  expectancy_r?: number | null;
+  trade_count?: number;
+};
+
+export type LedoitWolfAllocation = {
+  symbols: string[];
+  aligned_observations: number;
+  date_range: string;
+  ledoit_wolf_shrinkage: number;
+  risk_parity: {
+    weights: Record<string, number>;
+    risk_shares: Record<string, number>;
+    annualized_volatility_pct: number;
+  };
+  min_variance: {
+    weights: Record<string, number>;
+    risk_shares: Record<string, number>;
+    annualized_volatility_pct: number;
+  };
+  correlation_matrix: Record<string, Record<string, number>>;
+  note: string;
+};
+
+export type BatchValidateResponse = {
+  strategy_id: string;
+  period?: string;
+  count: number;
+  succeeded_count: number;
+  leaderboard: BatchLeaderboardRow[];
+  portfolio_allocation: LedoitWolfAllocation | null;
+};
+
+export type ShadowTradeItem = {
+  id: number;
+  session_id: number;
+  symbol: string;
+  action: "BUY" | "SELL_PARTIAL" | "SELL_EXIT" | "SELL_STOP" | "SELL_MORTALITY" | string;
+  bar_label: string;
+  price: number;
+  quantity: number;
+  fee: number;
+  notional: number;
+  pnl: number | null;
+  pnl_pct: number | null;
+  equity_after: number;
+  reason: string | null;
+  created_at: string;
+};
+
+export type ShadowObituary = {
+  died_at: string;
+  cause_of_death: string;
+  symbol: string;
+  strategy_id: string;
+  interval: string;
   initial_capital: number;
   final_equity: number;
   total_return_pct: number;
