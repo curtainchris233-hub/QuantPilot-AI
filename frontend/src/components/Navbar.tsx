@@ -345,8 +345,8 @@ export function NavBar({
                 <span className="block truncate text-[15px] font-bold tracking-tight text-ink">
                   QuantPilot AI
                 </span>
-                <span className="block truncate text-[10.5px] text-muted">
-                  AI 投研 · 量化决策 · 组合管理
+                <span className="block truncate text-[10.5px] tracking-[0.02em] text-muted">
+                  AI 投研 · 量化决策
                 </span>
               </span>
             ) : null}
@@ -768,9 +768,9 @@ export function NavBar({
             <Menu className="h-5 w-5" aria-hidden />
           </button>
 
-          <Link href="/" className="flex shrink-0 items-center gap-2" aria-label="QuantPilot AI 工作台">
+          <Link href="/" className="flex shrink-0 items-center gap-1.5" aria-label="QuantPilot AI 工作台">
             <QuantPilotLogo className="h-7 w-7" />
-            <span className="text-[15px] font-bold tracking-tight text-ink">QuantPilot</span>
+            <span className="text-[14px] font-bold tracking-tight text-ink">QuantPilot AI</span>
           </Link>
 
           <form onSubmit={submitSearch} className="ml-auto flex items-center" role="search">

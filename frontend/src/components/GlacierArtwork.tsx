@@ -4,36 +4,28 @@ import { useId } from "react";
 import clsx from "clsx";
 
 /**
- * Brand trend-wave mark echoing the Glacier Glass reference logo
- * (blue -> cyan smooth ascending curve, crisp at any size).
+ * Official QuantPilot AI ribbon-wave brand mark (transparent PNG extracted from
+ * the user's brand lockup with silky anti-aliased alpha & fold shading).
  */
 export function QuantPilotLogo({ className }: { className?: string }) {
-  const gradId = `qp-logo-${useId().replace(/[^a-zA-Z0-9_-]/g, "")}`;
   return (
     <span
       className={clsx(
-        "inline-flex shrink-0 items-center justify-center rounded-[11px] bg-white/95 shadow-subcard ring-1 ring-white/90",
+        "inline-flex shrink-0 items-center justify-center overflow-hidden rounded-[11px] bg-gradient-to-b from-white to-[#F2F8FE] p-[3px] shadow-subcard ring-1 ring-white/95",
         className,
       )}
       aria-hidden
     >
-      <svg viewBox="0 0 36 36" className="h-[78%] w-[78%]" fill="none">
-        <defs>
-          <linearGradient id={gradId} x1="4" y1="28" x2="32" y2="8" gradientUnits="userSpaceOnUse">
-            <stop offset="0%" stopColor="#1D6BE0" />
-            <stop offset="55%" stopColor="#2E9BF5" />
-            <stop offset="100%" stopColor="#26C9BF" />
-          </linearGradient>
-        </defs>
-        <path
-          d="M5.5 25.5L13.2 12.2C14.1 10.7 16.3 10.8 17.1 12.4L20.7 19.6C21.5 21.1 23.6 21.1 24.4 19.6L30.5 9.2"
-          stroke={`url(#${gradId})`}
-          strokeWidth="4.2"
-          strokeLinecap="round"
-          strokeLinejoin="round"
-        />
-        <circle cx="30.5" cy="9.2" r="2.7" fill="#26C9BF" />
-      </svg>
+      <img
+        src="/images/quantpilot-logo-mark.png"
+        alt="QuantPilot AI"
+        width={64}
+        height={64}
+        loading="eager"
+        decoding="async"
+        draggable={false}
+        className="h-full w-full select-none object-contain"
+      />
     </span>
   );
 }
