@@ -328,3 +328,24 @@ def api_generate_journal_review(payload: Dict[str, Any] = Body(default={})):
     )
 
 
+# ------------------------------------------------------------------
+# Production Hardening: Order Reconciliation & Composable Protections
+# ------------------------------------------------------------------
+
+
+@router.post("/orders/reconcile")
+def api_reconcile_orders(
+    account_id: Optional[int] = Query(default=None),
+    expire_pending: bool = Query(default=True),
+):
+    from trading.execution_service import reconcile_open_orders
+    return reconcile_open_orders(account_id=account_id, expire_pending=expire_pending)
+
+
+@router.get("/protections/status")
+def api_protections_status(account_id: Optional[int] = Query(default=None)):
+    from trading.protections import get_protections_status
+    return get_protections_status(account_id=account_id)
+
+
+

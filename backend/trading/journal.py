@@ -263,6 +263,38 @@ def get_trade_journal(
             sym_agg[rt["symbol"]].append(rt)
             attrib_agg[rt["attribution"]].append(rt)
 
+        def _scorecard_metrics(pnl_pcts: List[float]) -> Dict[str, Any]:
+            n_obs = len(pnl_pcts)
+            if n_obs < 5:
+                return {
+                    "t_stat": None,
+                    "allocation_multiplier": 1.0,
+                    "allocation_note": f"样本不足（{n_obs}/5 笔），维持 1.00x 基准",
+                }
+            mean_r = sum(pnl_pcts) / n_obs
+            var_r = sum((x - mean_r) ** 2 for x in pnl_pcts) / max(n_obs - 1, 1)
+            std_r = var_r ** 0.5
+            if std_r <= 1e-9:
+                t_val = 5.0 if mean_r > 0 else (-5.0 if mean_r < 0 else 0.0)
+            else:
+                t_val = mean_r / (std_r / (n_obs ** 0.5))
+            # Shrink smoothly toward 1.0 prior when live record is short (ai-hedge-fund scorecard pattern)
+            shrink = min(1.0, n_obs / 20.0)
+            raw_mult = max(0.25, min(1.25, 1.0 + 0.15 * t_val))
+            eff_mult = round(1.0 + shrink * (raw_mult - 1.0), 2)
+            eff_mult = max(0.25, min(1.25, eff_mult))
+            if eff_mult >= 1.10:
+                note = f"正期望显著（t={t_val:+.2f}），建议适度加权"
+            elif eff_mult <= 0.75:
+                note = f"实盘表现偏弱（t={t_val:+.2f}），建议自动降权"
+            else:
+                note = f"中性表现（t={t_val:+.2f}），维持稳健仓位"
+            return {
+                "t_stat": round(t_val, 2),
+                "allocation_multiplier": eff_mult,
+                "allocation_note": note,
+            }
+
         def _summarize_group(items: List[Dict[str, Any]]) -> Dict[str, Any]:
             n = len(items)
             wins = [x for x in items if x["realized_pnl"] > 0]
@@ -270,6 +302,7 @@ def get_trade_journal(
             gp = sum(x["realized_pnl"] for x in wins)
             gl = abs(sum(x["realized_pnl"] for x in losses))
             slips = [x["avg_slippage_bps"] for x in items if x["avg_slippage_bps"] is not None]
+            sc = _scorecard_metrics([float(x["pnl_pct"]) for x in items])
             return {
                 "trades": n,
                 "wins": len(wins),
@@ -279,6 +312,9 @@ def get_trade_journal(
                 "avg_pnl_pct": round(sum(x["pnl_pct"] for x in items) / n, 2) if n > 0 else None,
                 "profit_factor": round(gp / gl, 2) if gl > 1e-9 else None,
                 "avg_slippage_bps": round(sum(slips) / len(slips), 2) if slips else None,
+                "t_stat": sc["t_stat"],
+                "allocation_multiplier": sc["allocation_multiplier"],
+                "allocation_note": sc["allocation_note"],
             }
 
         by_strategy = sorted(

@@ -66,9 +66,13 @@ class RiskPolicy(Base):
     # Hard quantitative risk thresholds
     max_risk_per_trade_pct = Column(Float, default=1.5, nullable=False)  # hard cap 5.0%
     max_position_pct = Column(Float, default=20.0, nullable=False)  # max single-symbol exposure %
+    max_gross_exposure_pct = Column(Float, default=95.0, nullable=False)  # max total book exposure %
     max_daily_loss_pct = Column(Float, default=4.0, nullable=False)  # daily circuit breaker
+    halve_drawdown_pct = Column(Float, default=5.0, nullable=False)  # halve position size before stop-out
     max_total_drawdown_pct = Column(Float, default=10.0, nullable=False)  # peak-to-trough circuit breaker
+    max_adv_pct = Column(Float, default=2.0, nullable=False)  # max % of 20d avg daily volume
     max_daily_orders = Column(Integer, default=15, nullable=False)
+    pending_order_ttl_minutes = Column(Integer, default=60, nullable=False)  # SEMI_AUTO expiry TTL
     require_stop_loss = Column(Boolean, default=True, nullable=False)
     symbol_whitelist_json = Column(Text, default="[]", nullable=False)  # empty => all allowed
     live_unlocked_at = Column(DateTime, nullable=True)
