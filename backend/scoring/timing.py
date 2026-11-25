@@ -1,156 +1,287 @@
-from typing import Dict, Any, List
-import pandas as pd
-import numpy as np
+"""Technical Timing Scorer — `measured_v2`.
+
+Uses pure deterministic indicators from `scoring.indicators` with:
+- Real RSI-14 (flat-price safe) + price-normalized scale-invariant MACD (SC-5)
+- Multi-period trend (20D / 60D / 120D) & MA5/20/60 alignment
+- Volume dynamics (5D/20D volume ratio)
+- 52W breakout / MA20 pullback structure (preserving real 0.0 distance — SC-1)
+- 60D Relative Strength vs market benchmark (falls back explicitly to 20D return
+  only when benchmark bars are unavailable, disclosed in provenance)
+- Bounded UZI-Skill timing modifier in [-3.0, +3.0]
+"""
+
+from __future__ import annotations
+
+import math
+from typing import Any, Dict, List, Optional, Sequence
+
+from scoring.indicators import compute_technical_indicators
+
+METHOD = "measured_v2"
+NEUTRAL_SCORE = 50.0
+
+
+def _clamp(val: float, lo: float = 0.0, hi: float = 100.0) -> float:
+    return round(max(lo, min(hi, float(val))), 2)
+
+
+def _linear_map(
+    val: Optional[float],
+    x0: float,
+    x1: float,
+    y0: float = 15.0,
+    y1: float = 95.0,
+    default: float = NEUTRAL_SCORE,
+) -> float:
+    if val is None or not math.isfinite(val) or x1 == x0:
+        return default
+    t = (val - x0) / (x1 - x0)
+    t = max(0.0, min(1.0, t))
+    return _clamp(y0 + t * (y1 - y0))
+
 
 class TimingScorer:
-    """
-    Computes Timing Score (0 - 100) based on Technical Trend, RSI, MACD, Volume & Breakouts.
-    """
-    DEFAULT_WEIGHTS = {
+    """Computes Timing Score (0 - 100) from real price/volume technical indicators."""
+
+    DEFAULT_WEIGHTS: Dict[str, float] = {
         "trend": 0.25,
         "ma_alignment": 0.20,
         "rsi_macd": 0.20,
         "volume_surge": 0.15,
         "breakout": 0.10,
-        "momentum": 0.10
+        "momentum": 0.10,
     }
 
     @classmethod
-    def evaluate(cls, symbol: str, bars: List[Dict[str, Any]], custom_weights: Dict[str, float] = None) -> Dict[str, Any]:
-        weights = custom_weights or cls.DEFAULT_WEIGHTS
-        if not bars or len(bars) < 20:
+    def evaluate(
+        cls,
+        symbol: str,
+        bars: Sequence[Dict[str, Any]],
+        custom_weights: Optional[Dict[str, float]] = None,
+        benchmark_bars: Optional[Sequence[Dict[str, Any]]] = None,
+        indicators: Optional[Dict[str, Any]] = None,
+        uzi_modifier: float = 0.0,
+    ) -> Dict[str, Any]:
+        weights = {**cls.DEFAULT_WEIGHTS, **(custom_weights or {})}
+        tech = (
+            indicators
+            if isinstance(indicators, dict)
+            else compute_technical_indicators(bars, benchmark_bars=benchmark_bars)
+        )
+        bars_count = int(tech.get("bars_count") or 0)
+
+        if bars_count < 20 or tech.get("last_close") is None:
             return {
-                "score": 50.0,
-                "breakdown": {k: 50.0 for k in weights},
-                "trace": {"reason": "Insufficient bars (<20), neutral score returned"},
+                "score": NEUTRAL_SCORE,
+                "breakdown": {k: NEUTRAL_SCORE for k in cls.DEFAULT_WEIGHTS},
+                "trace": {
+                    "symbol": symbol,
+                    "method": METHOD,
+                    "reason": "Insufficient bars (<20), neutral score returned",
+                },
                 "provenance": {
-                    "method": "rule_v1",
+                    "method": METHOD,
                     "status": "INSUFFICIENT_DATA",
-                    "bars_count": len(bars) if bars else 0,
+                    "bars_count": bars_count,
+                    "measured_inputs": {},
+                    "heuristic_components": [],
+                    "unavailable_inputs": ["历史日线不足 20 根，技术时机全部分项按中性 50 分处理"],
+                    "assumptions": ["日线样本不足 20 根，无法计算均线、RSI 与 MACD"],
                     "limitations": "历史日线不足 20 根，技术指标按中性 50 分处理。",
                 },
             }
 
-        df = pd.DataFrame(bars)
-        closes = df["close"].values
-        volumes = df["volume"].values
-        current_close = closes[-1]
+        close_p = float(tech["last_close"])
+        ma5 = tech.get("ma5")
+        ma20 = tech.get("ma20")
+        ma60 = tech.get("ma60")
+        r20 = tech.get("return_20d")
+        r60 = tech.get("return_60d")
+        r120 = tech.get("return_120d")
+        rsi14 = tech.get("rsi_14")
+        macd_dif_pct = tech.get("macd_dif_pct")
+        macd_dea_pct = tech.get("macd_dea_pct")
+        macd_hist_pct = tech.get("macd_hist_pct")
+        macd_bullish = tech.get("macd_bullish")
+        vol_ratio = tech.get("volume_ratio_20d")
+        dist_52w = tech.get("dist_from_52w_high")
+        rs60 = tech.get("relative_strength_60d")
+        ma20_above_ma60 = tech.get("ma20_above_ma60")
 
-        # 1. Moving Averages
-        ma20 = float(np.mean(closes[-20:]))
-        ma50 = float(np.mean(closes[-min(len(closes), 50):]))
-        ma200 = float(np.mean(closes[-min(len(closes), 200):]))
+        unavailable_inputs: List[str] = []
+        assumptions: List[str] = []
 
-        # Trend score: MA alignment (Close > MA20 > MA50)
-        trend_score = 50.0
-        if current_close > ma20 > ma50:
-            trend_score = 90.0
-        elif current_close > ma20:
-            trend_score = 75.0
-        elif current_close > ma50:
-            trend_score = 60.0
+        # 1. Multi-period Trend (20D / 60D / 120D)
+        trend_parts: List[tuple[float, float]] = []
+        if r20 is not None:
+            trend_parts.append((0.45, _linear_map(r20, -0.12, 0.14, 15.0, 95.0)))
+        if r60 is not None:
+            trend_parts.append((0.35, _linear_map(r60, -0.18, 0.25, 15.0, 95.0)))
         else:
-            trend_score = 35.0
-
-        # MA Alignment (distance to MA20, avoid being too overextended)
-        ma_dist_pct = (current_close - ma20) / ma20 * 100.0
-        if 0.5 <= ma_dist_pct <= 4.0:
-            alignment_score = 90.0  # Perfect pullback/breakout cushion
-        elif 4.0 < ma_dist_pct <= 8.0:
-            alignment_score = 75.0
-        elif ma_dist_pct > 8.0:
-            alignment_score = 55.0  # Overheated
+            unavailable_inputs.append("return_60d（历史不足 61 根日线）")
+        if r120 is not None:
+            trend_parts.append((0.20, _linear_map(r120, -0.25, 0.40, 15.0, 95.0)))
+        if trend_parts:
+            w_sum = sum(w for w, _ in trend_parts)
+            trend_score = _clamp(sum(w * s for w, s in trend_parts) / w_sum)
         else:
-            alignment_score = 45.0  # Below MA20
+            trend_score = NEUTRAL_SCORE
 
-        # 2. RSI (14)
-        deltas = np.diff(closes)
-        gains = np.where(deltas > 0, deltas, 0.0)
-        losses = np.where(deltas < 0, -deltas, 0.0)
-        avg_gain = np.mean(gains[-14:]) if len(gains) >= 14 else 0.01
-        avg_loss = np.mean(losses[-14:]) if len(losses) >= 14 else 0.01
-        rs = avg_gain / (avg_loss + 1e-9)
-        rsi = float(100.0 - (100.0 / (1.0 + rs)))
+        # 2. MA Alignment (Close vs MA5 / MA20 / MA60, MA20 > MA60)
+        ma_pts = 25.0
+        if ma5 is not None and close_p > ma5:
+            ma_pts += 15.0
+        if ma20 is not None and close_p > ma20:
+            ma_pts += 25.0
+        if ma60 is not None and close_p > ma60:
+            ma_pts += 15.0
+        if ma20_above_ma60 is True:
+            ma_pts += 15.0
+        elif ma60 is None:
+            unavailable_inputs.append("ma60（历史不足 60 根日线）")
+            # Re-center partial MA alignment when MA60 is unavailable
+            if ma20 is not None and close_p > ma20:
+                ma_pts += 10.0
+        ma_score = _clamp(ma_pts)
 
-        # RSI evaluation: sweet spot 50 - 65
-        if 50.0 <= rsi <= 65.0:
-            rsi_score = 88.0
-        elif 40.0 <= rsi < 50.0:
-            rsi_score = 75.0
-        elif 65.0 < rsi <= 75.0:
-            rsi_score = 70.0
-        elif rsi > 75.0:
-            rsi_score = 40.0  # Overbought
+        # 3. RSI-14 + Price-Normalized Scale-Invariant MACD (SC-5)
+        if rsi14 is not None:
+            if 50.0 <= rsi14 <= 68.0:
+                rsi_sub = 84.0
+            elif 40.0 <= rsi14 < 50.0:
+                rsi_sub = 60.0
+            elif 68.0 < rsi14 <= 78.0:
+                rsi_sub = 68.0
+            elif rsi14 > 78.0:
+                rsi_sub = 42.0
+            else:
+                rsi_sub = 52.0
         else:
-            rsi_score = 45.0  # Oversold / weak
+            rsi_sub = NEUTRAL_SCORE
+            unavailable_inputs.append("rsi_14（样本不足）")
 
-        # 3. Volume Surge (current vs 20-day average)
-        vol_avg20 = float(np.mean(volumes[-20:])) if len(volumes) >= 20 else float(volumes[-1])
-        vol_ratio = float(volumes[-1]) / (vol_avg20 + 1e-9)
-        if vol_ratio >= 1.5 and current_close > closes[-2]:
-            vol_score = 92.0  # Heavy buying
-        elif vol_ratio >= 1.1 and current_close > closes[-2]:
-            vol_score = 80.0
-        elif vol_ratio < 0.8:
-            vol_score = 55.0
+        # Scale-invariant MACD scoring using price-normalized histogram (%)
+        if macd_hist_pct is not None and macd_bullish is not None:
+            if macd_bullish:
+                macd_sub = _linear_map(macd_hist_pct, 0.0, 0.02, 74.0, 92.0)
+            else:
+                # Normalize around -0.5% to +0.5% of price (scale-invariant!)
+                macd_sub = _linear_map(macd_hist_pct, -0.015, 0.005, 28.0, 62.0)
         else:
-            vol_score = 65.0
+            macd_sub = NEUTRAL_SCORE
+            unavailable_inputs.append("macd（样本不足）")
 
-        # 4. Breakout proximity (20-day high)
-        high20 = float(np.max(closes[-20:]))
-        low20 = float(np.min(closes[-20:]))
-        pos_in_range = (current_close - low20) / (high20 - low20 + 1e-9) * 100.0
-        breakout_score = min(95.0, max(20.0, pos_in_range))
+        rsi_macd_score = _clamp(0.50 * rsi_sub + 0.50 * macd_sub)
 
-        # 5. Momentum (20-day return)
-        ret20 = (current_close - closes[-20]) / closes[-20] * 100.0 if len(closes) >= 20 else 0.0
-        if ret20 > 10.0:
-            mom_score = 90.0
-        elif ret20 > 4.0:
-            mom_score = 80.0
-        elif ret20 > 0.0:
-            mom_score = 65.0
+        # 4. Volume Surge (5D/20D volume ratio, signed by return_20d)
+        if vol_ratio is not None:
+            if r20 is not None and r20 >= 0.0:
+                vol_score = _linear_map(vol_ratio, 0.65, 1.55, 35.0, 92.0)
+            elif r20 is not None:
+                vol_score = _linear_map(vol_ratio, 1.55, 0.65, 25.0, 72.0)
+            else:
+                vol_score = _linear_map(vol_ratio, 0.65, 1.55, 40.0, 75.0)
         else:
-            mom_score = 40.0
+            vol_score = NEUTRAL_SCORE
+            unavailable_inputs.append("volume_ratio_20d（成交量缺失或全为 0）")
+            assumptions.append("成交量数据不可用，量能分项按中性 50 分处理")
 
-        sub_scores = {
+        # 5. Breakout & Pullback Structure (preserving real dist_52w == 0.0 — SC-1)
+        if dist_52w is not None:
+            breakout_score = _linear_map(dist_52w, -0.35, 0.0, 25.0, 92.0)
+            if (
+                ma20 is not None
+                and ma20 > 0
+                and 0.0 <= (close_p - ma20) / ma20 <= 0.03
+                and ma20_above_ma60 is True
+            ):
+                breakout_score = _clamp(breakout_score + 8.0)
+        else:
+            breakout_score = NEUTRAL_SCORE
+            unavailable_inputs.append("dist_from_52w_high（样本不足）")
+
+        # 6. Momentum & 60D Relative Strength vs Market Benchmark
+        if rs60 is not None:
+            momentum_score = _linear_map(rs60, -0.15, 0.18, 20.0, 95.0)
+        elif r20 is not None:
+            momentum_score = _linear_map(r20, -0.15, 0.18, 20.0, 95.0)
+            unavailable_inputs.append("relative_strength_60d（基准或 60 日历史不足，降级为 20 日绝对动量）")
+        else:
+            momentum_score = NEUTRAL_SCORE
+            unavailable_inputs.append("relative_strength_60d（历史不足）")
+
+        sub_scores: Dict[str, float] = {
             "trend": trend_score,
-            "ma_alignment": alignment_score,
-            "rsi_macd": rsi_score,
+            "ma_alignment": ma_score,
+            "rsi_macd": rsi_macd_score,
             "volume_surge": vol_score,
             "breakout": breakout_score,
-            "momentum": mom_score
+            "momentum": momentum_score,
         }
 
-        total_weight = sum(weights.values())
-        final_score = sum(sub_scores[k] * weights[k] for k in sub_scores) / total_weight
+        total_weight = sum(weights[k] for k in sub_scores)
+        if total_weight <= 0:
+            total_weight = 1.0
+        base_score = sum(sub_scores[k] * weights[k] for k in sub_scores) / total_weight
+
+        clamped_mod = max(-3.0, min(3.0, float(uzi_modifier or 0.0)))
+        final_score = max(0.0, min(100.0, base_score + clamped_mod))
+
+        measured_inputs: Dict[str, Any] = {}
+        for k, v in (
+            ("ma20", ma20),
+            ("ma60", ma60),
+            ("rsi14", rsi14),
+            ("macd_dif_pct", macd_dif_pct),
+            ("macd_dea_pct", macd_dea_pct),
+            ("macd_hist_pct", macd_hist_pct),
+            ("macd_bullish", macd_bullish),
+            ("volume_ratio_20d", vol_ratio),
+            ("return_20d", r20),
+            ("return_60d", r60),
+            ("dist_from_52w_high", dist_52w),
+            ("relative_strength_60d", rs60),
+        ):
+            if v is not None:
+                measured_inputs[k] = v
 
         trace = {
-            "current_close": round(current_close, 2),
-            "ma20": round(ma20, 2),
-            "ma50": round(ma50, 2),
-            "rsi14": round(rsi, 1),
-            "volume_ratio_20d": round(vol_ratio, 2),
-            "ret_20d_pct": round(ret20, 2),
+            "symbol": symbol,
+            "method": METHOD,
+            "current_close": round(close_p, 4),
+            "ma5": ma5,
+            "ma20": ma20,
+            "ma60": ma60,
+            "rsi14": rsi14,
+            "macd_dif_pct": macd_dif_pct,
+            "macd_dea_pct": macd_dea_pct,
+            "macd_hist_pct": macd_hist_pct,
+            "macd_bullish": macd_bullish,
+            "volume_ratio_20d": vol_ratio,
+            "ret_20d_pct": round(r20 * 100.0, 2) if r20 is not None else None,
+            "ret_60d_pct": round(r60 * 100.0, 2) if r60 is not None else None,
+            "relative_strength_60d": rs60,
+            "base_score": round(base_score, 2),
+            "uzi_modifier": round(clamped_mod, 2),
             "components": sub_scores,
-            "weights": weights
+            "weights": {k: weights[k] for k in sub_scores},
         }
+
+        prov_status = "OK" if not unavailable_inputs else "PARTIAL"
 
         return {
             "score": round(final_score, 1),
             "breakdown": sub_scores,
             "trace": trace,
             "provenance": {
-                "method": "rule_v1",
-                "status": "OK",
-                "bars_count": len(bars),
-                "measured_inputs": {
-                    "ma20": round(ma20, 2),
-                    "ma50": round(ma50, 2),
-                    "rsi14": round(rsi, 1),
-                    "volume_ratio_20d": round(vol_ratio, 2),
-                },
-                "as_of": df["date"].iloc[-1] if "date" in df.columns else None,
-                "limitations": "技术指标基于日线收盘价计算；MACD 以 RSI 分项近似，未单独计算。",
+                "method": METHOD,
+                "status": prov_status,
+                "bars_count": bars_count,
+                "measured_inputs": measured_inputs,
+                "heuristic_components": [],
+                "unavailable_inputs": unavailable_inputs,
+                "assumptions": assumptions,
+                "as_of": tech.get("last_date"),
+                "limitations": "技术时机基于真实日线收盘价与成交量计算（含 RSI-14 与按价格归一化的 MACD 12/26/9），不包含日内分钟级微结构。",
             },
         }

@@ -34,12 +34,18 @@ class DailyBriefGenerator:
         failed = []
 
         # 2. Evaluate all symbols in universe
+        methods_seen = set()
+        partial_fundamentals = []
         for sym in test_universe:
             try:
                 scores = ScoreFusionEngine.evaluate_symbol(sym, save_to_db=False)
                 if scores.get("data_quality", {}).get("score_status") == "UNAVAILABLE":
                     failed.append({"symbol": sym, "reason": "行情不可用"})
                     continue
+                inv_prov = (scores.get("provenance") or {}).get("investment") or {}
+                methods_seen.add(inv_prov.get("method") or "measured_v2")
+                if inv_prov.get("unavailable_inputs"):
+                    partial_fundamentals.append(sym)
                 decision = DecisionMatrixEngine.evaluate(sym, scores)
                 item = {
                     "symbol": sym,
@@ -123,6 +129,18 @@ class DailyBriefGenerator:
         for s in l3_signals[:6]:
             md_lines.append(f"- **{s['symbol']}**: ${s['price']:.2f} ({s['change_pct']:+.2f}%) | 综合评分:`{s['composite_score']}` · {s['rationale']}")
 
+        method_str = ", ".join(sorted(methods_seen)) if methods_seen else "measured_v2"
+        if partial_fundamentals:
+            data_note = (
+                f"三维评分采用真实财报与行情实测模型（{method_str}）；"
+                f"{', '.join(partial_fundamentals)} 存在部分财报字段缺失，缺失子项已按中性 50 分降级并在个股溯源中披露。"
+            )
+        else:
+            data_note = (
+                f"三维评分采用真实财报与行情实测模型（{method_str}），所有数值均来自多源数据网关实测，"
+                "缺失项已显式标注为不可用；本晨报由规则拼装，非投资建议。"
+            )
+
         md_lines.extend([
             "",
             "## 📋 5. 今日行动指南与风控纪律",
@@ -132,8 +150,8 @@ class DailyBriefGenerator:
             "",
             "---",
             (
-                "*QuantPilot AI 规则化生成（非 AI 研报结论，非投资建议）· 数据来源: 统一金融数据网关 · "
-                "所有数值均来自实时行情接口，缺失项已显式标注为不可用*"
+                f"*QuantPilot AI 规则化生成（非 AI 研报结论，非投资建议）· 评分口径: {method_str} · "
+                "数据来源: 统一金融数据网关 · 所有数值均来自实盘接口，缺失项已显式标注为不可用*"
             ),
         ])
 
@@ -151,7 +169,7 @@ class DailyBriefGenerator:
             "failed_signals": failed,
             "failed_count": len(failed),
             "markdown": full_md,
-            "data_note": "评分中的成长性/财务健康度/现金流质量为启发式代理值，非财报实测值；仅供筛选排序参考。",
+            "data_note": data_note,
         }
 
         # Persist to database

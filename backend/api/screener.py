@@ -99,6 +99,8 @@ def scan_stocks(filters: Optional[Dict[str, Any]] = Body(default={})):
                 excluded["pe"] += 1
                 continue
 
+            inv_prov = (scores.get("provenance") or {}).get("investment") or {}
+            score_method = inv_prov.get("method") or "measured_v2"
             results.append(
                 {
                     "symbol": sym,
@@ -115,7 +117,8 @@ def scan_stocks(filters: Optional[Dict[str, Any]] = Body(default={})):
                     "risk_score": scores["risk_score"],
                     "composite_score": scores["composite_score"],
                     "score_status": scores.get("data_quality", {}).get("score_status"),
-                    "score_method": "heuristic_v1",
+                    "score_method": score_method,
+                    "fundamentals_status": inv_prov.get("status"),
                 }
             )
         except Exception as e:  # noqa: BLE001 - surfaced to the client
@@ -130,6 +133,18 @@ def scan_stocks(filters: Optional[Dict[str, Any]] = Body(default={})):
 
     failed_count = len(errors)
     scanned_ok = len(SCREENER_UNIVERSE) - failed_count
+    methods_used = sorted({r.get("score_method", "measured_v2") for r in results}) or ["measured_v2"]
+    partial_fund_count = sum(1 for r in results if r.get("fundamentals_status") not in (None, "OK"))
+    if partial_fund_count:
+        score_note = (
+            f"投资评分采用真实财报多因子模型（{', '.join(methods_used)}）；"
+            f"其中 {partial_fund_count} 只标的存在部分财报指标缺失并按中性 50 分降级，筛选结果不构成买入建议。"
+        )
+    else:
+        score_note = (
+            f"投资评分采用真实财报多因子模型（{', '.join(methods_used)}），"
+            "由毛利率、营业利润率、ROE、营收/利润增速、负债流动比、PE/PEG 与自由现金流实测计算；仅用于筛选排序，不构成买入建议。"
+        )
 
     return {
         "status": "PARTIAL" if failed_count else "OK",
@@ -149,6 +164,6 @@ def scan_stocks(filters: Optional[Dict[str, Any]] = Body(default={})):
         },
         "errors": errors,
         "items": results,
-        "score_note": "投资评分中的成长性/盈利能力/财务健康度/现金流质量为启发式代理值（heuristic_v1），非财报实测；仅用作筛选排序。",
+        "score_note": score_note,
         "as_of": datetime.now(timezone.utc).isoformat(),
     }
