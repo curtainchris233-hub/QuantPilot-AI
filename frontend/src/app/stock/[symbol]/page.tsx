@@ -1,9 +1,9 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { useParams } from "next/navigation";
 import Link from "next/link";
-import { ArrowLeft, ClipboardCheck, RefreshCw } from "lucide-react";
+import { ArrowLeft, BookOpenText, ClipboardCheck, RefreshCw } from "lucide-react";
 import {
   ApiError,
   fetchBars,
@@ -18,6 +18,9 @@ import {
 } from "@/lib/api";
 import { rememberSymbol } from "@/components/Navbar";
 import TradePlanModal from "@/components/TradePlanModal";
+import { CandlestickChart } from "@/components/CandlestickChart";
+import { ScoreBreakdownChart } from "@/components/ScoreBreakdownChart";
+import { NewsFeedPanel } from "@/components/NewsFeedPanel";
 import {
   Button,
   Card,
@@ -41,21 +44,26 @@ type LoadState<T> =
   | { state: "ready"; data: T }
   | { state: "error"; error: string; code?: string };
 
-/* 共享 CardHeader 现在的默认值已是 px-3 pt-3 pb-2。这里用 ! 覆盖只因本页密度更紧：
-   把 pt-3 再压到 2.5（标题离卡片顶边只留 10px）。px/pb 与默认值一致，! 在这里冗余但无害。 */
 const CARD_HEAD = "!px-3 !pb-2 !pt-2.5";
 
 const PERIODS = [
+  { value: "1mo", label: "1 月" },
   { value: "3mo", label: "3 月" },
   { value: "6mo", label: "6 月" },
   { value: "1y", label: "1 年" },
   { value: "2y", label: "2 年" },
 ];
 
+const INTERVALS = [
+  { value: "1d", label: "日线" },
+  { value: "1wk", label: "周线" },
+  { value: "1mo", label: "月线" },
+];
+
 const TABS = [
-  { id: "evidence", label: "评分依据" },
+  { id: "evidence", label: "三维评分与因子" },
+  { id: "news", label: "最新动态与影响分析" },
   { id: "plan", label: "交易计划" },
-  { id: "chart", label: "行情图" },
 ] as const;
 
 const PLAN_STATUS_LABEL: Record<string, string> = {
@@ -67,12 +75,13 @@ const PLAN_STATUS_LABEL: Record<string, string> = {
 
 export default function StockPage() {
   const params = useParams<{ symbol: string }>();
-  const symbol = (params?.symbol || "").toUpperCase();
+  const symbol = decodeURIComponent(params?.symbol || "").toUpperCase();
 
   const [quote, setQuote] = useState<LoadState<Quote>>({ state: "loading" });
   const [score, setScore] = useState<LoadState<ScoreResult>>({ state: "loading" });
   const [bars, setBars] = useState<LoadState<Bar[]>>({ state: "loading" });
   const [period, setPeriod] = useState("6mo");
+  const [interval, setInterval] = useState("1d");
   const [tab, setTab] = useState<(typeof TABS)[number]["id"]>("evidence");
   const [plan, setPlan] = useState<TradePlan | null>(null);
   const [planError, setPlanError] = useState<string | null>(null);
@@ -106,11 +115,11 @@ export default function StockPage() {
   }, [symbol]);
 
   const loadBars = useCallback(
-    async (p: string) => {
+    async (p: string, iv: string) => {
       if (!symbol) return;
       setBars({ state: "loading" });
       try {
-        setBars({ state: "ready", data: await fetchBars(symbol, p) });
+        setBars({ state: "ready", data: await fetchBars(symbol, p, iv) });
       } catch (e) {
         const err = e as ApiError;
         setBars({ state: "error", error: err.message, code: err.code });
@@ -125,8 +134,8 @@ export default function StockPage() {
   }, [loadQuote, loadScore]);
 
   useEffect(() => {
-    loadBars(period);
-  }, [loadBars, period]);
+    loadBars(period, interval);
+  }, [loadBars, period, interval]);
 
   const makePlan = async () => {
     setPlanLoading(true);
@@ -134,6 +143,7 @@ export default function StockPage() {
     try {
       const p = await generateTradePlan(symbol);
       setPlan(p);
+      setTab("plan");
       if (p.status === "PENDING") {
         setPlanOpen(true);
       }
@@ -147,14 +157,14 @@ export default function StockPage() {
 
   const q = quote.state === "ready" ? quote.data : null;
   const s = score.state === "ready" ? score.data : null;
+  const ccy = q?.currency || "USD";
 
   // 行情不可用 = 请求失败，或后端明确标记报价质量 UNAVAILABLE。
-  // 这两种情况下本页不得出现任何价格数字。
+  // 这两种情况下本页不得出现任何价格数字或价格图表。
   const quoteUnavailable = quote.state === "error" || q?.quality_status === "UNAVAILABLE";
   const quoteData = quoteUnavailable ? null : q;
   const scoreUnavailable = s?.data_quality?.score_status === "UNAVAILABLE";
 
-  // 行情失效时弹窗里的价位也不再有意义，主动收起，避免恢复后又自己弹出来。
   useEffect(() => {
     if (quoteUnavailable && planOpen) setPlanOpen(false);
   }, [quoteUnavailable, planOpen]);
@@ -163,14 +173,30 @@ export default function StockPage() {
     <div className="space-y-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <Link
-          href="/screener"
+          href="/"
           className="inline-flex items-center gap-1 text-micro text-muted hover:text-ink"
         >
           <ArrowLeft className="h-3.5 w-3.5" aria-hidden />
-          返回筛选
+          返回工作台
         </Link>
-        <div className="flex items-center gap-1.5">
-          <Button variant="secondary" size="sm" onClick={() => { loadQuote(); loadScore(); loadBars(period); }}>
+        <div className="flex flex-wrap items-center gap-1.5">
+          <Button
+            variant="secondary"
+            size="sm"
+            href={`/research?symbol=${encodeURIComponent(symbol)}`}
+          >
+            <BookOpenText className="h-3.5 w-3.5 text-accent" aria-hidden />
+            AI 证据链研报
+          </Button>
+          <Button
+            variant="secondary"
+            size="sm"
+            onClick={() => {
+              loadQuote();
+              loadScore();
+              loadBars(period, interval);
+            }}
+          >
             <RefreshCw className="h-3.5 w-3.5" aria-hidden />
             刷新
           </Button>
@@ -184,14 +210,17 @@ export default function StockPage() {
       <PageHead
         title={symbol || "个股研究"}
         subtitle={
-          <span className="text-label text-muted">{q?.name || (quote.state === "loading" ? "读取中…" : "标的名称不可用")}</span>
+          <span className="text-label text-muted">
+            {q?.name || (quote.state === "loading" ? "读取中…" : "标的名称不可用")}
+            {q?.currency ? ` · ${q.currency}` : ""}
+          </span>
         }
         meta={
           <span className="flex flex-wrap items-baseline gap-x-2 gap-y-1 text-micro text-muted">
             {quoteData ? (
               <>
                 <span className="num text-h3 font-semibold leading-none tracking-tight text-ink">
-                  {fmtMoney(quoteData.price)}
+                  {fmtMoney(quoteData.price, 2, ccy)}
                 </span>
                 <DeltaText value={quoteData.change_percent} />
                 {quoteData.quality_status ? (
@@ -242,15 +271,97 @@ export default function StockPage() {
       ) : null}
 
       <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-        <MiniStat label="市值" value={quoteData ? fmtCompact(quoteData.market_cap) : quoteUnavailable ? "不可用" : "—"} />
+        <MiniStat label="市值" value={quoteData ? fmtCompact(quoteData.market_cap, ccy) : quoteUnavailable ? "不可用" : "—"} />
         <MiniStat label="PE（TTM）" value={quoteData ? fmtNumber(quoteData.pe_ratio, 2) : quoteUnavailable ? "不可用" : "—"} />
         <MiniStat label="PB" value={quoteData ? fmtNumber(quoteData.pb_ratio, 2) : quoteUnavailable ? "不可用" : "—"} />
-        <MiniStat label="成交量" value={quoteData ? fmtCompact(quoteData.volume) : quoteUnavailable ? "不可用" : "—"} />
+        <MiniStat
+          label="成交量"
+          value={
+            quoteData && quoteData.volume
+              ? quoteData.volume >= 1e6
+                ? `${(quoteData.volume / 1e6).toFixed(2)}M`
+                : quoteData.volume.toLocaleString("en-US")
+              : quoteUnavailable
+                ? "不可用"
+                : "—"
+          }
+        />
       </div>
 
+      {/* Prominent Interactive Candlestick K-line Chart (TradingView Lightweight Charts) */}
+      <Card>
+        <CardHeader
+          className={CARD_HEAD}
+          title="专业交互 K 线图（OHLC + 成交量 + MA5/20/60）"
+          description="来自统一多源行情网关的真实历史 K 线，支持缩放、拖拽与十字光标查价。"
+          aside={
+            <div className="flex flex-wrap items-center gap-1.5">
+              <div className="flex gap-0.5 rounded-control border border-line p-0.5">
+                {INTERVALS.map((iv) => (
+                  <button
+                    key={iv.value}
+                    type="button"
+                    onClick={() => setInterval(iv.value)}
+                    aria-pressed={interval === iv.value}
+                    className={
+                      "rounded-control px-1.5 py-0.5 text-nano transition-colors " +
+                      (interval === iv.value
+                        ? "bg-accent font-medium text-white"
+                        : "text-muted hover:text-ink")
+                    }
+                  >
+                    {iv.label}
+                  </button>
+                ))}
+              </div>
+              <div className="flex gap-0.5 rounded-control border border-line p-0.5">
+                {PERIODS.map((p) => (
+                  <button
+                    key={p.value}
+                    type="button"
+                    onClick={() => setPeriod(p.value)}
+                    aria-pressed={period === p.value}
+                    className={
+                      "rounded-control px-1.5 py-0.5 text-nano transition-colors " +
+                      (period === p.value
+                        ? "bg-accentSoft font-medium text-accent"
+                        : "text-muted hover:text-ink")
+                    }
+                  >
+                    {p.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+          }
+        />
+        {quoteUnavailable ? (
+          <div className="border-t border-line px-3 py-2.5">
+            <Notice tone="danger" title="行情不可用，不绘制价格图">
+              报价不可用时整页不展示任何价格数字，因此这里也不画 K 线。行情恢复后会自动重绘真实走势。
+            </Notice>
+          </div>
+        ) : (
+          <div className="border-t border-line px-3 py-3">
+            {bars.state === "loading" ? <LoadingBlock label="拉取历史 K 线…" rows={4} /> : null}
+            {bars.state === "error" ? (
+              <ErrorBlock
+                title="历史行情不可用"
+                message={bars.error}
+                onRetry={() => loadBars(period, interval)}
+              />
+            ) : null}
+            {bars.state === "ready" ? (
+              <CandlestickChart bars={bars.data} currency={ccy} height={360} />
+            ) : null}
+          </div>
+        )}
+      </Card>
+
+      {/* Detail Tabs */}
       <div
         role="tablist"
-        aria-label="个股视图"
+        aria-label="个股分析视图"
         className="inline-flex flex-wrap items-center gap-0.5 rounded-control border border-line bg-panel p-0.5 shadow-card"
       >
         {TABS.map((t) => (
@@ -278,7 +389,7 @@ export default function StockPage() {
           <>
             {score.state === "loading" ? (
               <Card>
-                <LoadingBlock label={`正在计算 ${symbol} 的三维评分…`} rows={4} />
+                <LoadingBlock label={`正在计算 ${symbol} 的三维实测评分…`} rows={4} />
               </Card>
             ) : null}
 
@@ -308,10 +419,24 @@ export default function StockPage() {
                   />
                 </div>
 
+                {!scoreUnavailable ? (
+                  <Card>
+                    <CardHeader
+                      className={CARD_HEAD}
+                      title="三维因子可视化拆解"
+                      description="基于 measured_v2 真实财报、技术指标与风险因子的子项分布。"
+                    />
+                    <div className="border-t border-line px-3 py-3">
+                      <ScoreBreakdownChart score={s} />
+                    </div>
+                  </Card>
+                ) : null}
+
                 <Card>
-                  <CardHeader className={CARD_HEAD}
-                    title="评分口径与数据来源"
-                    description="评分混合了真实估值数据与经验代理值。请按下面标注解读，不要当作财报结论。"
+                  <CardHeader
+                    className={CARD_HEAD}
+                    title="评分口径与数据溯源"
+                    description="严格披露每项实测输入、缺失项与模型限制。"
                     aside={
                       <Pill tone={statusTone(s.data_quality?.score_status)}>
                         {statusLabel(s.data_quality?.score_status)}
@@ -353,7 +478,7 @@ export default function StockPage() {
                 </Card>
 
                 <Card>
-                  <CardHeader title="分项明细" description="点击标题可查看该项的原始计算值。" />
+                  <CardHeader title="分项数值明细" description="按实际评分方法（measured_v2 / heuristic）标注口径。" />
                   {scoreUnavailable ? (
                     <div className="border-t border-line px-3 py-2.5 text-micro text-muted">
                       评分整体不可用，因此不展示任何分项数值。
@@ -383,9 +508,18 @@ export default function StockPage() {
           </>
         ) : null}
 
+        {tab === "news" ? (
+          <NewsFeedPanel
+            symbol={symbol}
+            title={`${symbol} 最新市场动态与事件影响分析`}
+            limit={12}
+          />
+        ) : null}
+
         {tab === "plan" ? (
           <Card>
-            <CardHeader className={CARD_HEAD}
+            <CardHeader
+              className={CARD_HEAD}
               title="交易计划"
               description="由固定规则生成，非 AI 研报结论。生成后用真实账户权益计算仓位与止损。"
               aside={
@@ -427,10 +561,10 @@ export default function StockPage() {
                 {plan.status === "PENDING" ? (
                   <>
                     <dl className="grid gap-x-5 gap-y-1 text-label sm:grid-cols-2 lg:grid-cols-3">
-                      <PlanRow label="入场参考价" value={fmtMoney(plan.entry_price)} />
-                      <PlanRow label="止损价" value={fmtMoney(plan.stop_loss)} />
-                      <PlanRow label="第一目标价" value={fmtMoney(plan.target_1)} />
-                      <PlanRow label="第二目标价" value={fmtMoney(plan.target_2)} />
+                      <PlanRow label="入场参考价" value={fmtMoney(plan.entry_price, 2, ccy)} />
+                      <PlanRow label="止损价" value={fmtMoney(plan.stop_loss, 2, ccy)} />
+                      <PlanRow label="第一目标价" value={fmtMoney(plan.target_1, 2, ccy)} />
+                      <PlanRow label="第二目标价" value={fmtMoney(plan.target_2, 2, ccy)} />
                       <PlanRow
                         label="风险收益比"
                         value={plan.risk_reward_ratio == null ? "—" : `${fmtNumber(plan.risk_reward_ratio, 2)} : 1`}
@@ -467,55 +601,6 @@ export default function StockPage() {
                   </p>
                 )}
               </div>
-            )}
-          </Card>
-        ) : null}
-
-        {tab === "chart" ? (
-          <Card>
-            <CardHeader className={CARD_HEAD}
-              title="日线走势"
-              description="收盘价与 20 日均线。数据来自真实历史日线，缺失时不绘制。"
-              aside={
-                <div className="flex gap-0.5 rounded-control border border-line p-0.5">
-                  {PERIODS.map((p) => (
-                    <button
-                      key={p.value}
-                      onClick={() => setPeriod(p.value)}
-                      aria-pressed={period === p.value}
-                      className={
-                        "rounded-control px-1.5 py-0.5 text-nano transition-colors " +
-                        (period === p.value ? "bg-accentSoft font-medium text-accent" : "text-muted hover:text-ink")
-                      }
-                    >
-                      {p.label}
-                    </button>
-                  ))}
-                </div>
-              }
-            />
-            {quoteUnavailable ? (
-              <div className="border-t border-line px-3 py-2.5">
-                <Notice tone="danger" title="行情不可用，不绘制价格图">
-                  报价不可用时整页不展示任何价格数字，因此这里也不画日线。行情恢复后会自动重绘真实收盘价。
-                </Notice>
-              </div>
-            ) : (
-              <>
-                {bars.state === "loading" ? <LoadingBlock label="拉取历史行情…" rows={4} /> : null}
-                {bars.state === "error" ? (
-                  <ErrorBlock title="历史行情不可用" message={bars.error} onRetry={() => loadBars(period)} />
-                ) : null}
-                {bars.state === "ready" ? (
-                  bars.data.length === 0 ? (
-                    <EmptyBlock title="没有可绘制的行情" description="数据源未返回该区间的日线。" />
-                  ) : (
-                    <div className="px-2 pb-2 pt-2">
-                      <PriceChart bars={bars.data} />
-                    </div>
-                  )
-                ) : null}
-              </>
             )}
           </Card>
         ) : null}
@@ -618,26 +703,21 @@ function ProvenanceBlock({ title, provenance }: { title: string; provenance?: Sc
   const heuristic = provenance.heuristic_components || [];
   const unavailable = provenance.unavailable_inputs || [];
   const assumptions = provenance.assumptions || [];
-
   return (
-    <div className="rounded-control border border-line">
-      <div className="flex flex-wrap items-center gap-1.5 border-b border-line bg-panelAlt px-2.5 py-1">
-        <span className="text-label font-medium text-ink">{title}</span>
-        {provenance.method ? <span className="num text-nano text-mutedSoft">口径 {provenance.method}</span> : null}
-        {provenance.status ? (
-          <Pill tone={provenance.status === "OK" ? "positive" : "caution"} className="ml-auto">
-            {provenance.status}
-          </Pill>
-        ) : null}
+    <div className="rounded-control border border-line bg-panelAlt px-2.5 py-2 text-micro">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <span className="font-semibold text-ink">{title}</span>
+        <span className="num text-nano text-muted">方法 {provenance.method || "未标明"}</span>
       </div>
-      <div className="space-y-1 px-2.5 py-2 text-micro leading-relaxed">
+      {provenance.limitations ? <p className="mt-1 text-inkSoft">{provenance.limitations}</p> : null}
+      <div className="mt-1.5 space-y-1">
         {Object.keys(measured).length > 0 ? (
           <div>
             <span className="text-muted">实测输入：</span>
             <span className="num text-inkSoft">
               {Object.entries(measured)
-                .map(([k, v]) => `${k}=${v === null || v === undefined ? "缺失" : String(v)}`)
-                .join("、")}
+                .map(([k, v]) => `${k}=${v == null ? "—" : v}`)
+                .join(" · ")}
             </span>
           </div>
         ) : null}
@@ -645,26 +725,18 @@ function ProvenanceBlock({ title, provenance }: { title: string; provenance?: Sc
           <div>
             <span className="text-muted">经验代理项：</span>
             <span className="text-caution">{heuristic.join("、")}</span>
-            <span className="text-muted">（非财报实测值）</span>
           </div>
         ) : null}
         {unavailable.length > 0 ? (
           <div>
-            <span className="text-muted">未接入数据：</span>
-            <span className="text-inkSoft">{unavailable.join("、")}</span>
+            <span className="text-muted">缺失项：</span>
+            <span className="text-muted">{unavailable.join("、")}</span>
           </div>
         ) : null}
         {assumptions.length > 0 ? (
-          <ul className="list-disc space-y-0.5 pl-4 text-muted">
-            {assumptions.map((a, i) => (
-              <li key={i}>{a}</li>
-            ))}
-          </ul>
-        ) : null}
-        {provenance.limitations ? (
-          <div className="rounded border border-caution/20 bg-cautionSoft px-2 py-1.5 text-inkSoft">
-            <span className="font-medium">局限：</span>
-            {provenance.limitations}
+          <div>
+            <span className="text-muted">假设：</span>
+            <span className="text-muted">{assumptions.join("；")}</span>
           </div>
         ) : null}
       </div>
@@ -686,11 +758,11 @@ function Breakdown({
   return (
     <div>
       <div className="mb-1 flex items-center justify-between gap-2 border-b border-line pb-1">
-        <span className="text-micro font-medium text-inkSoft">{title}</span>
-        <span className="text-nano text-muted">{entries.length} 项</span>
+        <span className="text-label font-semibold text-ink">{title}</span>
+        {method ? <span className="num text-nano text-muted">{method}</span> : null}
       </div>
       {entries.length === 0 ? (
-        <div className="text-micro text-muted">无分项数据</div>
+        <p className="text-micro text-muted">无明细</p>
       ) : (
         <ul className="space-y-0.5">
           {entries.map(([k, v]) => (
@@ -706,10 +778,10 @@ function Breakdown({
 }
 
 const COMPONENT_LABEL: Record<string, string> = {
-  quality: "质量（市值代理）",
-  profitability: "盈利能力（PE 代理）",
-  growth: "成长性（无财报数据）",
-  health: "财务健康（无财报数据）",
+  quality: "基本面质量（代理）",
+  profitability: "盈利能力（代理）",
+  growth: "成长性（代理）",
+  health: "财务健康（代理）",
   valuation: "估值合理性",
   cash_flow: "现金流质量（无数据）",
   trend: "趋势",
@@ -721,12 +793,11 @@ const COMPONENT_LABEL: Record<string, string> = {
   rsi: "RSI",
   macd: "MACD",
   volume: "成交量",
-  volatility: "波动率",
-  max_drawdown: "最大回撤",
+  volatility: "波动率风险",
+  max_drawdown: "最大回撤风险",
   valuation_risk: "估值风险",
-  event_risk: "事件风险（未接入）",
-  systemic: "系统性风险",
-  systemic_risk: "系统性风险",
+  event_risk: "事件风险",
+  systemic_risk: "大盘系统性风险",
   relative_strength: "相对强弱",
 };
 
@@ -763,126 +834,4 @@ function statusTone(status?: string): "positive" | "caution" | "negative" | "neu
   if (status === "PARTIAL" || status === "STALE_INPUT") return "caution";
   if (status === "UNAVAILABLE") return "negative";
   return "neutral";
-}
-
-/* --------------------------------- chart --------------------------------- */
-
-function PriceChart({ bars }: { bars: Bar[] }) {
-  const W = 880;
-  const H = 300;
-  const PAD = { top: 14, right: 58, bottom: 24, left: 8 };
-  const plotW = W - PAD.left - PAD.right;
-  const plotH = H - PAD.top - PAD.bottom;
-
-  const geom = useMemo(() => {
-    if (!bars.length) return null;
-    const closes = bars.map((b) => b.close);
-    const min = Math.min(...closes);
-    const max = Math.max(...closes);
-    const span = max - min || Math.abs(max) || 1;
-    const lo = min - span * 0.06;
-    const hi = max + span * 0.06;
-    const range = hi - lo || 1;
-
-    const x = (i: number) => PAD.left + (i / Math.max(1, bars.length - 1)) * plotW;
-    const y = (v: number) => PAD.top + (1 - (v - lo) / range) * plotH;
-
-    const path = bars
-      .map((b, i) => `${i === 0 ? "M" : "L"}${x(i).toFixed(1)},${y(b.close).toFixed(1)}`)
-      .join(" ");
-
-    const ma = bars
-      .map((b, i) => {
-        if (i < 19) return null;
-        const slice = bars.slice(i - 19, i + 1);
-        const avg = slice.reduce((acc, c) => acc + c.close, 0) / 20;
-        return { x: x(i), y: y(avg) };
-      })
-      .filter((p): p is { x: number; y: number } => p !== null);
-
-    const maPath = ma.map((p, i) => `${i === 0 ? "M" : "L"}${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(" ");
-
-    const ticks = [0, 0.25, 0.5, 0.75, 1].map((r) => ({ y: PAD.top + r * plotH, value: hi - r * range }));
-
-    const areaPath = `${path} L${x(bars.length - 1).toFixed(1)},${(PAD.top + plotH).toFixed(1)} L${PAD.left},${(PAD.top + plotH).toFixed(1)} Z`;
-
-    return { x, y, path, maPath, ticks, areaPath };
-  }, [bars]);
-
-  if (!geom) return null;
-
-  const first = bars[0];
-  const last = bars[bars.length - 1];
-  const up = last.close >= first.close;
-
-  return (
-    <div>
-      <div className="mb-1.5 flex flex-wrap items-center gap-3 px-1 text-nano text-muted">
-        <span className="flex items-center gap-1">
-          <span className="inline-block h-0.5 w-4 bg-accent" aria-hidden />
-          收盘价
-        </span>
-        <span className="flex items-center gap-1">
-          <span className="inline-block h-0.5 w-4 bg-caution" aria-hidden />
-          MA20
-        </span>
-        <span className="num ml-auto">
-          {first.date} → {last.date}
-        </span>
-      </div>
-      <svg
-        viewBox={`0 0 ${W} ${H}`}
-        className="h-auto w-full select-none"
-        role="img"
-        aria-label={`${last.date} 收盘价 ${last.close.toFixed(2)} 美元`}
-      >
-        <defs>
-          <linearGradient id="priceFill" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0%" stopColor={up ? "#0e7490" : "#b91c1c"} stopOpacity="0.14" />
-            <stop offset="100%" stopColor={up ? "#0e7490" : "#b91c1c"} stopOpacity="0.01" />
-          </linearGradient>
-        </defs>
-
-        {geom.ticks.map((t, i) => (
-          <g key={i}>
-            <line
-              x1={PAD.left}
-              y1={t.y}
-              x2={W - PAD.right}
-              y2={t.y}
-              stroke="#e3e8ef"
-              strokeDasharray="3 3"
-            />
-            <text
-              x={W - PAD.right + 6}
-              y={t.y + 3.5}
-              fill="#64748b"
-              fontSize="10"
-              fontFamily="ui-monospace, monospace"
-            >
-              {t.value.toFixed(0)}
-            </text>
-          </g>
-        ))}
-
-        <path d={geom.areaPath} fill="url(#priceFill)" />
-        <path d={geom.path} fill="none" stroke={up ? "#0e7490" : "#b91c1c"} strokeWidth="1.6" />
-        {geom.maPath ? <path d={geom.maPath} fill="none" stroke="#b45309" strokeWidth="1.2" opacity="0.85" /> : null}
-
-        <text x={PAD.left} y={H - 6} fill="#64748b" fontSize="10" fontFamily="ui-monospace, monospace">
-          {first.date}
-        </text>
-        <text
-          x={W - PAD.right}
-          y={H - 6}
-          fill="#64748b"
-          fontSize="10"
-          fontFamily="ui-monospace, monospace"
-          textAnchor="end"
-        >
-          {last.date}
-        </text>
-      </svg>
-    </div>
-  );
 }
