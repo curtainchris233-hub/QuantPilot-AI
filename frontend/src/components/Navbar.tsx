@@ -5,22 +5,26 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import clsx from "clsx";
 import {
+  BookOpenText,
   ChartCandlestick,
   ChevronRight,
   CircleAlert,
   LayoutDashboard,
   Menu,
+  PanelLeftClose,
+  PanelLeftOpen,
   Search,
   Settings2,
   X,
 } from "lucide-react";
 
 const NAV = [
-  { href: "/", label: "工作台", desc: "今日待复核事项", icon: LayoutDashboard },
-  { href: "/screener", label: "股票筛选", desc: "多因子扫描", icon: Search },
-  { href: "/strategy", label: "策略回测", desc: "历史验证", icon: ChartCandlestick },
-  { href: "/signals", label: "提醒中心", desc: "L1 / L2 / 观察", icon: CircleAlert },
-  { href: "/settings", label: "数据与设置", desc: "数据源与配置", icon: Settings2 },
+  { href: "/", label: "投资工作台", shortLabel: "工作台", desc: "动态 · 异动 · 决策", icon: LayoutDashboard },
+  { href: "/research", label: "AI 研报", shortLabel: "研报", desc: "证据链十维分析", icon: BookOpenText },
+  { href: "/screener", label: "股票筛选", shortLabel: "筛选", desc: "多因子扫描", icon: Search },
+  { href: "/strategy", label: "策略回测", shortLabel: "回测", desc: "历史验证", icon: ChartCandlestick },
+  { href: "/signals", label: "提醒中心", shortLabel: "提醒", desc: "L1 / L2 / 观察", icon: CircleAlert },
+  { href: "/settings", label: "数据与设置", shortLabel: "设置", desc: "数据源 · LLM · 权重", icon: Settings2 },
 ];
 
 const RECENT_KEY = "qp.recentSymbols";
@@ -55,7 +59,7 @@ function BrandMark({ className }: { className?: string }) {
   return (
     <span
       className={clsx(
-        "flex items-center justify-center rounded bg-accent font-bold text-white",
+        "flex shrink-0 items-center justify-center rounded bg-accent font-bold text-white shadow-sm",
         className,
       )}
       aria-hidden
@@ -65,7 +69,13 @@ function BrandMark({ className }: { className?: string }) {
   );
 }
 
-export function NavBar() {
+export function NavBar({
+  collapsed = false,
+  onToggleCollapse,
+}: {
+  collapsed?: boolean;
+  onToggleCollapse?: () => void;
+}) {
   const pathname = usePathname();
   const router = useRouter();
   const [drawerOpen, setDrawerOpen] = useState(false);
@@ -91,9 +101,6 @@ export function NavBar() {
     const bodyOverflow = document.body.style.overflow;
     document.body.style.overflow = "hidden";
 
-    // The drawer (and its trigger) only exist below `md`. If the viewport grows past
-    // that breakpoint while it is open, it would be display:none yet still hold the
-    // body scroll lock — so close it and let the cleanup below release the lock.
     const desktop = window.matchMedia?.("(min-width: 768px)");
     const onBreakpoint = () => {
       if (desktop?.matches) setDrawerOpen(false);
@@ -139,13 +146,12 @@ export function NavBar() {
     };
   }, [drawerOpen]);
 
-  // "/" focuses the symbol search (rail input on md+, top bar input below md)
+  // "/" focuses the symbol search (sidebar input on md+, top bar input below md)
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
       const typing =
         target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.isContentEditable);
-      // Never steal focus out of the open mobile drawer (that would break its focus trap).
       if (e.key === "/" && !typing && !drawerOpen) {
         e.preventDefault();
         const rail = window.matchMedia?.("(min-width: 768px)").matches ?? false;
@@ -172,67 +178,64 @@ export function NavBar() {
 
   return (
     <>
-      {/* Desktop (md+): fixed full-height left icon rail. `fixed` rather than `sticky`
-          because globals.css sets `overflow-x: hidden` on <body>, which turns body into a
-          scroll container and can neutralise `position: sticky` descendants. */}
+      {/* Desktop (md+): collapsible left sidebar (220px expanded <-> 64px icon rail) */}
       <aside
         aria-label="侧边栏"
-        className="fixed left-0 top-0 z-40 hidden h-screen w-16 flex-col items-center bg-navBase text-white/70 md:flex"
+        className={clsx(
+          "fixed left-0 top-0 z-40 hidden h-screen flex-col border-r border-white/10 bg-navBase text-white/75 transition-[width] duration-200 md:flex",
+          collapsed ? "w-16 items-center" : "w-[220px]",
+        )}
       >
-        <Link
-          href="/"
-          aria-label="QuantPilot AI 工作台"
-          className="flex h-14 w-full shrink-0 items-center justify-center"
+        <div
+          className={clsx(
+            "flex h-14 w-full shrink-0 items-center border-b border-white/10",
+            collapsed ? "justify-center px-1" : "justify-between px-3.5",
+          )}
         >
-          <BrandMark className="h-9 w-9 text-[15px]" />
-        </Link>
+          <Link
+            href="/"
+            aria-label="QuantPilot AI 投资工作台"
+            className="flex min-w-0 items-center gap-2.5"
+          >
+            <BrandMark className="h-8 w-8 text-[14px]" />
+            {!collapsed ? (
+              <span className="min-w-0">
+                <span className="block truncate text-[14px] font-semibold tracking-tight text-white">
+                  QuantPilot
+                </span>
+                <span className="block truncate text-nano text-white/45">个人投研工作台</span>
+              </span>
+            ) : null}
+          </Link>
+          {!collapsed && onToggleCollapse ? (
+            <button
+              type="button"
+              onClick={onToggleCollapse}
+              title="折叠侧边栏"
+              aria-label="折叠侧边栏"
+              className="rounded-control p-1.5 text-white/55 transition-colors hover:bg-navHover hover:text-white"
+            >
+              <PanelLeftClose className="h-4 w-4" aria-hidden />
+            </button>
+          ) : null}
+        </div>
 
-        <nav aria-label="主导航" className="min-h-0 w-full flex-1 overflow-y-auto px-0.5 py-1">
-          <ul className="space-y-1">
-            {NAV.map((item) => {
-              const active = isActive(pathname, item.href);
-              const Icon = item.icon;
-              return (
-                <li key={item.href}>
-                  <Link
-                    href={item.href}
-                    aria-current={active ? "page" : undefined}
-                    aria-label={`${item.label}（${item.desc}）`}
-                    title={item.label}
-                    className={clsx(
-                      "relative flex w-full flex-col items-center gap-1 rounded-control px-0.5 py-2 transition-colors",
-                      active
-                        ? "bg-white/[0.12] text-white"
-                        : "text-white/70 hover:bg-navHover hover:text-white",
-                    )}
-                  >
-                    {active ? (
-                      <span
-                        aria-hidden
-                        className="absolute bottom-1.5 left-0 top-1.5 w-0.5 rounded-full bg-accent"
-                      />
-                    ) : null}
-                    <Icon className="h-5 w-5" aria-hidden />
-                    <span className="whitespace-nowrap text-nano leading-none tracking-tight">
-                      {item.label}
-                    </span>
-                  </Link>
-                </li>
-              );
-            })}
-          </ul>
-        </nav>
-
-        <div className="relative h-14 w-full shrink-0">
+        {/* Quick Search */}
+        <div className={clsx("w-full shrink-0", collapsed ? "relative h-12" : "px-3 pt-3 pb-1")}>
           <form
             role="search"
             onSubmit={submitSearch}
-            className="absolute bottom-2 left-2 z-20"
+            className={collapsed ? "absolute left-2 top-2 z-20" : "w-full"}
           >
             <label
               htmlFor="symbol-search-rail"
-              title="搜索股票代码（按 /）"
-              className="flex w-12 cursor-text items-center gap-2 overflow-hidden rounded-control bg-white/10 px-3 py-2 transition-[width,background-color] duration-150 hover:bg-navHover focus-within:w-60 focus-within:bg-navBase focus-within:shadow-raised focus-within:ring-1 focus-within:ring-white/25"
+              title="搜索股票代码（美/港/A股，按 / 聚焦）"
+              className={clsx(
+                "flex cursor-text items-center gap-2 overflow-hidden rounded-control bg-white/10 transition-[width,background-color] duration-150 hover:bg-navHover focus-within:bg-navHover focus-within:ring-1 focus-within:ring-accent",
+                collapsed
+                  ? "w-12 px-3 py-2 focus-within:w-60 focus-within:bg-navBase focus-within:shadow-raised"
+                  : "w-full px-2.5 py-1.5",
+              )}
             >
               <Search className="h-4 w-4 shrink-0 text-white/60" aria-hidden />
               <span className="sr-only">搜索股票代码</span>
@@ -244,16 +247,111 @@ export function NavBar() {
                 onKeyDown={(e) => {
                   if (e.key === "Escape") e.currentTarget.blur();
                 }}
-                placeholder="代码 / 按 /"
+                placeholder={collapsed ? "代码 / 按 /" : "搜索 NVDA / 0700.HK / 按 /"}
                 autoComplete="off"
                 spellCheck={false}
-                className="w-full min-w-0 bg-transparent text-label uppercase text-white placeholder:text-white/45 focus:outline-none"
+                className="w-full min-w-0 bg-transparent text-label uppercase text-white placeholder:normal-case placeholder:text-white/45 focus:outline-none"
               />
             </label>
             <button type="submit" className="sr-only">
               搜索
             </button>
           </form>
+        </div>
+
+        {/* Navigation Links */}
+        <nav aria-label="主导航" className="min-h-0 w-full flex-1 overflow-y-auto px-2 py-2">
+          <ul className="space-y-1">
+            {NAV.map((item) => {
+              const active = isActive(pathname, item.href);
+              const Icon = item.icon;
+              return (
+                <li key={item.href}>
+                  <Link
+                    href={item.href}
+                    aria-current={active ? "page" : undefined}
+                    aria-label={`${item.label}（${item.desc}）`}
+                    title={collapsed ? `${item.label} · ${item.desc}` : undefined}
+                    className={clsx(
+                      "relative flex w-full rounded-control transition-colors",
+                      collapsed
+                        ? "flex-col items-center gap-1 px-0.5 py-2"
+                        : "items-center gap-2.5 px-2.5 py-2",
+                      active
+                        ? "bg-white/[0.12] text-white"
+                        : "text-white/70 hover:bg-navHover hover:text-white",
+                    )}
+                  >
+                    {active ? (
+                      <span
+                        aria-hidden
+                        className="absolute bottom-1.5 left-0 top-1.5 w-[3px] rounded-full bg-accent"
+                      />
+                    ) : null}
+                    <Icon
+                      className={clsx("shrink-0", collapsed ? "h-5 w-5" : "h-4 w-4", active ? "text-accentSoft" : "")}
+                      aria-hidden
+                    />
+                    {collapsed ? (
+                      <span className="whitespace-nowrap text-nano leading-none tracking-tight">
+                        {item.shortLabel}
+                      </span>
+                    ) : (
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate text-label font-medium leading-tight">
+                          {item.label}
+                        </span>
+                        <span className="block truncate text-nano text-white/45">{item.desc}</span>
+                      </span>
+                    )}
+                  </Link>
+                </li>
+              );
+            })}
+          </ul>
+
+          {!collapsed && recent.length > 0 ? (
+            <div className="mt-5 border-t border-white/10 px-1 pt-3">
+              <div className="text-nano uppercase tracking-wider text-white/40">最近查看</div>
+              <ul className="mt-2 flex flex-wrap gap-1.5">
+                {recent.map((s) => (
+                  <li key={s}>
+                    <Link
+                      href={`/stock/${encodeURIComponent(s)}`}
+                      className="num inline-block rounded border border-white/15 bg-white/[0.04] px-2 py-0.5 text-micro text-white/80 transition-colors hover:border-accent hover:bg-navHover hover:text-white"
+                    >
+                      {s}
+                    </Link>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ) : null}
+        </nav>
+
+        {/* Bottom expand button (when collapsed) or version footnote (when expanded) */}
+        <div
+          className={clsx(
+            "w-full shrink-0 border-t border-white/10",
+            collapsed ? "flex justify-center py-2.5" : "px-3.5 py-2.5",
+          )}
+        >
+          {collapsed && onToggleCollapse ? (
+            <button
+              type="button"
+              onClick={onToggleCollapse}
+              title="展开侧边栏"
+              aria-label="展开侧边栏"
+              className="rounded-control p-2 text-white/60 transition-colors hover:bg-navHover hover:text-white"
+            >
+              <PanelLeftOpen className="h-4 w-4" aria-hidden />
+            </button>
+          ) : (
+            <div className="flex items-center justify-between text-nano text-white/45">
+              <span>QuantPilot v2.2</span>
+              <span>US · HK · CN</span>
+            </div>
+          )}
         </div>
       </aside>
 
@@ -374,7 +472,7 @@ export function NavBar() {
               </nav>
 
               <div className="border-t border-white/10 px-4 py-3 text-micro text-white/45">
-                模拟盘 · 非投资建议
+                模拟盘 · 证据链研究 · 非投资建议
               </div>
             </div>
           </div>
@@ -386,15 +484,13 @@ export function NavBar() {
 
 export function FooterNote() {
   return (
-    <footer className="border-t border-line bg-panel px-4 py-4 md:px-5">
-      {/* Same padding-outside / max-width-inside structure as <main> in layout.tsx, so the
-          footer text lines up with the content above it at every viewport width. */}
+    <footer className="border-t border-line bg-panel px-4 py-3.5 md:px-5">
       <div className="mx-auto w-full max-w-[1600px] text-micro text-muted">
-        <span className="font-medium text-inkSoft">QuantPilot AI v2.1</span>
+        <span className="font-medium text-inkSoft">QuantPilot AI v2.2</span>
         <span className="mx-2">·</span>
-        模拟交易与量化研究工具，不构成投资建议
+        跨市场投研工作台（实测三维评分 <code className="font-mono text-inkSoft">measured_v2</code> + 证据链分析）
         <span className="mx-2">·</span>
-        评分中的部分基本面分项为启发式代理值，详见各页面说明
+        仅作研究与模拟盘验证，不构成任何投资建议
       </div>
     </footer>
   );

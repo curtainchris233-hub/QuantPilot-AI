@@ -829,3 +829,300 @@ export function fetchFundamentals(
   const qs = refresh ? "?refresh=true" : "";
   return request<FundamentalSnapshot>(`/api/market/fundamentals/${sym}${qs}`);
 }
+
+/* ------------------------------------------- workbench & intelligence API */
+
+export type MarketSession = {
+  market: "us_equity" | "hk_equity" | "a_share" | string;
+  label: string;
+  timezone: string;
+  local_time: string;
+  status: "OPEN" | "PRE_MARKET" | "AFTER_HOURS" | "LUNCH_BREAK" | "CLOSED" | string;
+  status_label: string;
+};
+
+export type PulseCard = {
+  symbol: string;
+  label: string;
+  name: string;
+  unit: "USD" | "HKD" | "CNY" | "INDEX" | "YIELD" | string;
+  currency: string;
+  price: number | null;
+  change: number | null;
+  change_percent: number | null;
+  quality_status: QualityStatus;
+  source: string;
+  updated_at: string | null;
+};
+
+export type WatchlistItem = {
+  symbol: string;
+  canonical_symbol: string;
+  market: "us_equity" | "hk_equity" | "a_share" | string;
+  currency: string;
+  market_timezone: string;
+  group: string;
+  note: string;
+  added_at: string;
+};
+
+export type WatchlistQuote = WatchlistItem & {
+  name: string;
+  price: number | null;
+  change: number | null;
+  change_percent: number | null;
+  volume: number | null;
+  pe_ratio: number | null;
+  market_cap: number | null;
+  quality_status: QualityStatus;
+  source: string;
+  updated_at: string | null;
+  in_portfolio: boolean;
+  holding_quantity: number;
+};
+
+export type MoverItem = {
+  symbol: string;
+  name: string;
+  market: string;
+  currency: string;
+  price: number;
+  change_percent: number;
+  direction: "UP" | "DOWN";
+  reason: string;
+  in_portfolio: boolean;
+  quality_status: QualityStatus;
+};
+
+export type EarningsRadarItem = {
+  symbol: string;
+  name: string;
+  market: string;
+  next_earnings_days: number;
+  in_portfolio: boolean;
+  urgency: "HIGH" | "MEDIUM" | "NORMAL" | string;
+  as_of: string | null;
+};
+
+export type WorkbenchPulse = {
+  as_of: string;
+  cache_hit: boolean;
+  sessions: MarketSession[];
+  vix_available: boolean;
+  vix_level: number | null;
+  market_regime: string | null;
+  markets: {
+    us: PulseCard[];
+    hk: PulseCard[];
+    cn: PulseCard[];
+    macro: PulseCard[];
+  };
+  watchlist: {
+    items: WatchlistQuote[];
+    count: number;
+    persisted: boolean;
+    updated_at: string | null;
+  };
+  movers: MoverItem[];
+  earnings_radar: {
+    upcoming: EarningsRadarItem[];
+    undisclosed_symbols: string[];
+    undisclosed_count: number;
+  };
+};
+
+export type WatchlistResponse = {
+  items: WatchlistItem[];
+  count: number;
+  persisted: boolean;
+  updated_at: string | null;
+};
+
+export type NewsItem = {
+  news_id: string;
+  title: string;
+  summary: string;
+  url: string | null;
+  source: string;
+  market: "us_equity" | "hk_equity" | "a_share" | "macro" | string;
+  category: string;
+  affected_symbols: string[];
+  in_watchlist: boolean;
+  in_portfolio: boolean;
+  published_at: string;
+};
+
+export type MarketNewsResponse = {
+  as_of: string;
+  scope: string;
+  symbol: string | null;
+  quality_status: QualityStatus;
+  sources_used: string[];
+  source_errors: string[];
+  cache_hit: boolean;
+  count: number;
+  items: NewsItem[];
+};
+
+export type EventAssetImpact = {
+  symbol: string;
+  name: string;
+  currency: string;
+  price: number | null;
+  change_percent: number | null;
+  quality_status: QualityStatus;
+  composite_score: number | null;
+  risk_score: number | null;
+  next_earnings_days: number | null;
+  in_watchlist: boolean;
+  in_portfolio: boolean;
+  holding_quantity: number;
+};
+
+export type EventAnalysis = {
+  generated_at: string;
+  cache_hit: boolean;
+  generation_mode: "deterministic_event_brief" | "llm_synthesized" | string;
+  llm_configured: boolean;
+  llm_provider: string | null;
+  llm_model: string | null;
+  llm_status: "not_configured" | "ok" | "error_fallback" | string;
+  llm_error: string | null;
+  event_fact: {
+    news_id: string;
+    title: string;
+    summary: string;
+    source: string;
+    url: string | null;
+    published_at: string;
+    market: string;
+    category: string;
+  };
+  affected_assets: EventAssetImpact[];
+  evidences: ResearchEvidence[];
+  deterministic_analysis: {
+    type: "inference";
+    event_category: string;
+    exposure_summary: string;
+    impact_dimensions: string[];
+    watch_triggers: string[];
+    falsification_conditions: string[];
+    evidence_refs: string[];
+  };
+  ai_interpretation: AiInterpretation | null;
+  unavailable_metrics: string[];
+  disclaimer: string;
+};
+
+export type LlmSettingsPublic = {
+  configured: boolean;
+  provider: string;
+  base_url: string;
+  model: string;
+  timeout_seconds: number;
+  key_source: "saved" | "env" | "none" | string;
+  api_key_masked: string;
+  supported_providers: string[];
+  provider_defaults: Record<string, { base_url: string; model: string }>;
+  updated_at: string | null;
+};
+
+export type LlmTestResult = {
+  ok: boolean;
+  provider: string;
+  model: string;
+  latency_ms: number;
+  message: string;
+};
+
+export function fetchWorkbenchPulse(refresh = false): Promise<WorkbenchPulse> {
+  const qs = refresh ? "?refresh=true" : "";
+  return request<WorkbenchPulse>(`/api/workbench/pulse${qs}`, { timeoutMs: 45_000 });
+}
+
+export function fetchWatchlist(): Promise<WatchlistResponse> {
+  return request<WatchlistResponse>("/api/workbench/watchlist");
+}
+
+export function addWatchlistItem(payload: {
+  symbol: string;
+  group?: string;
+  note?: string;
+}): Promise<{ status: string; item: WatchlistItem; watchlist: WatchlistResponse }> {
+  return request("/api/workbench/watchlist/items", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export function removeWatchlistItem(
+  symbol: string,
+): Promise<{ status: string; watchlist: WatchlistResponse }> {
+  const sym = encodeURIComponent(symbol.trim().toUpperCase());
+  return request(`/api/workbench/watchlist/items/${sym}`, { method: "DELETE" });
+}
+
+export function fetchMarketNews(params?: {
+  scope?: "all" | "watchlist" | "us" | "hk" | "cn" | "macro";
+  symbol?: string;
+  limit?: number;
+  refresh?: boolean;
+}): Promise<MarketNewsResponse> {
+  const qs = new URLSearchParams();
+  if (params?.scope) qs.set("scope", params.scope);
+  if (params?.symbol) qs.set("symbol", params.symbol.trim().toUpperCase());
+  if (params?.limit) qs.set("limit", String(params.limit));
+  if (params?.refresh) qs.set("refresh", "true");
+  const suffix = qs.toString() ? `?${qs.toString()}` : "";
+  return request<MarketNewsResponse>(`/api/intelligence/news${suffix}`, { timeoutMs: 30_000 });
+}
+
+export function analyzeMarketEvent(payload: {
+  news_id?: string;
+  title?: string;
+  summary?: string;
+  source?: string;
+  url?: string | null;
+  published_at?: string;
+  market?: string;
+  category?: string;
+  symbols?: string[];
+  refresh?: boolean;
+}): Promise<EventAnalysis> {
+  return request<EventAnalysis>("/api/intelligence/analyze-event", {
+    method: "POST",
+    body: JSON.stringify(payload),
+    timeoutMs: 60_000,
+  });
+}
+
+export function fetchLlmSettings(): Promise<LlmSettingsPublic> {
+  return request<LlmSettingsPublic>("/api/settings/llm");
+}
+
+export function updateLlmSettings(payload: {
+  provider?: string;
+  base_url?: string;
+  model?: string;
+  api_key?: string;
+  timeout_seconds?: number;
+  clear_api_key?: boolean;
+}): Promise<{ status: string; llm: LlmSettingsPublic; message: string }> {
+  return request("/api/settings/llm", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export function testLlmConnection(payload?: {
+  provider?: string;
+  base_url?: string;
+  model?: string;
+  api_key?: string;
+}): Promise<LlmTestResult> {
+  return request<LlmTestResult>("/api/settings/llm/test", {
+    method: "POST",
+    body: JSON.stringify(payload || {}),
+    timeoutMs: 25_000,
+  });
+}

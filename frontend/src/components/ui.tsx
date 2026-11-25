@@ -187,9 +187,26 @@ export function fmtNumber(value: number | null | undefined, digits = 2): string 
   return value.toLocaleString("en-US", { minimumFractionDigits: digits, maximumFractionDigits: digits });
 }
 
-export function fmtMoney(value: number | null | undefined, digits = 2): string {
+export function currencySymbol(currency?: string | null): string {
+  const c = (currency || "USD").trim().toUpperCase();
+  if (c === "CNY" || c === "RMB") return "¥";
+  if (c === "HKD") return "HK$";
+  if (c === "EUR") return "€";
+  if (c === "GBP") return "£";
+  if (c === "JPY") return "¥";
+  return "$";
+}
+
+export function fmtMoney(
+  value: number | null | undefined,
+  digits = 2,
+  currency?: string | null,
+): string {
   if (value === null || value === undefined || Number.isNaN(value)) return "—";
-  return `$${value.toLocaleString("en-US", { minimumFractionDigits: digits, maximumFractionDigits: digits })}`;
+  return `${currencySymbol(currency)}${value.toLocaleString("en-US", {
+    minimumFractionDigits: digits,
+    maximumFractionDigits: digits,
+  })}`;
 }
 
 export function fmtPct(value: number | null | undefined, digits = 2): string {
@@ -197,13 +214,17 @@ export function fmtPct(value: number | null | undefined, digits = 2): string {
   return `${value > 0 ? "+" : ""}${value.toFixed(digits)}%`;
 }
 
-export function fmtCompact(value: number | null | undefined): string {
+export function fmtCompact(
+  value: number | null | undefined,
+  currency?: string | null,
+): string {
   if (value === null || value === undefined || !value) return "—";
+  const prefix = currencySymbol(currency);
   const abs = Math.abs(value);
-  if (abs >= 1e12) return `$${(value / 1e12).toFixed(2)}T`;
-  if (abs >= 1e9) return `$${(value / 1e9).toFixed(1)}B`;
-  if (abs >= 1e6) return `$${(value / 1e6).toFixed(1)}M`;
-  return `$${value.toLocaleString("en-US")}`;
+  if (abs >= 1e12) return `${prefix}${(value / 1e12).toFixed(2)}T`;
+  if (abs >= 1e9) return `${prefix}${(value / 1e9).toFixed(1)}B`;
+  if (abs >= 1e6) return `${prefix}${(value / 1e6).toFixed(1)}M`;
+  return `${prefix}${value.toLocaleString("en-US")}`;
 }
 
 export function formatDateTime(iso?: string | null): string {
