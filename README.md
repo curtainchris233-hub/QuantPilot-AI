@@ -7,6 +7,7 @@
 <p align="center"><strong>多市场投资研究、策略验证与交易复盘</strong></p>
 <p align="center">
   <a href="#features">功能与界面</a> ·
+  <a href="#progress">开发进度</a> ·
   <a href="#quickstart">快速开始</a> ·
   <a href="#architecture">技术栈</a> ·
   <a href="#data-sources">数据与配置</a> ·
@@ -116,11 +117,12 @@ npm run dev
 
 | 部分 | 主要技术 | 在项目中的用途 |
 | --- | --- | --- |
-| 网页 | Next.js 15、React 19、TypeScript、Tailwind CSS | 页面与交互、样式，以及浏览器与服务端之间的数据传递 |
-| 图表 | TradingView Lightweight Charts、Recharts | 绘制行情与成交量、缠论标注、组合净值和策略表现 |
-| 服务端 | Python、FastAPI、Uvicorn、Pydantic | 提供行情、研报、策略和交易接口，读取并校验配置 |
-| 计算与调度 | pandas、NumPy、APScheduler | 处理价格序列、计算指标与组合权重，定期检查行情、提醒和订单 |
-| 存储与缓存 | SQLAlchemy、SQLite、PostgreSQL、Redis | 默认使用 SQLite 文件和内存缓存，可切换到独立数据库与缓存服务 |
+| 网页与交互 | Next.js 15、React 19、TypeScript、Tailwind CSS、shadcn/ui | 页面与交互、样式，以及浏览器与服务端之间的数据传递与权限网关代理 |
+| 图表可视化 | TradingView Lightweight Charts、Recharts | 绘制行情与成交量、缠论标注、组合净值和策略表现 |
+| 认证与多智能体 | Better Auth、Drizzle ORM、Mastra（`@mastra/core`） | 可选登录会话与读写权限隔离，以及多角色（看多/看空/风控/综合）投研分析 |
+| 服务端引擎 | Python 3.12、FastAPI、Uvicorn、Pydantic | 提供行情、评分、研报、策略、风控和交易接口，读取并校验配置 |
+| 计算、调度与推送 | pandas、NumPy、APScheduler、Resend | 处理价格序列、计算指标与组合权重，执行定时行情同步、去重告警与邮件/通知分发 |
+| 存储、缓存与归档 | SQLAlchemy、SQLite、PostgreSQL、Redis、Upstash、Cloudflare R2 | 默认使用本地 SQLite 文件、内存缓存和本地归档目录，可切换到云端数据库、缓存与对象存储 |
 
 <a id="closed-loop"></a>
 
@@ -137,7 +139,7 @@ flowchart TD
     Orders --> Broker["券商与交易所"]
 ```
 
-开发时可从 [网页页面](frontend/src/app)、[服务端接口](backend/api)、[数据来源](backend/data_gateway)、[策略验证](backend/backtest) 或 [交易与复盘](backend/trading) 进入源码。完整依赖见 [网页依赖清单](frontend/package.json) 和 [服务端依赖清单](backend/requirements.txt)。
+开发时可从 [网页页面](frontend/src/app)、[多智能体编排](frontend/src/mastra)、[服务端接口](backend/api)、[数据来源](backend/data_gateway)、[策略验证](backend/backtest)、[告警分发](backend/sentinel) 或 [交易与复盘](backend/trading) 进入源码。完整依赖见 [网页依赖清单](frontend/package.json) 和 [服务端依赖清单](backend/requirements.txt)。
 
 <details>
 <summary>查看本地接口示例</summary>
@@ -157,9 +159,9 @@ flowchart TD
 - **行情与财务。** 项目按市场和数据类型选用 Yahoo Finance、腾讯行情、纳斯达克、芝加哥期权交易所等来源。美国上市公司财报可以从美国证券交易委员会的公开披露补充。美债收益率和隔夜融资利率来自美联储和纽约联储。
 - **时效与缺失。** 报价附有来源、更新时间和状态，区分实时、延迟、收盘、过期和不可用。不同市场的财务指标、分钟线和期权覆盖范围不同。阅读研报或历史测试前，先核对所用数据的日期和缺失项。
 - **研报与通知。** 在「系统配置」中可以连接 DeepSeek、OpenAI、Anthropic 或兼容服务，也可以配置提醒推送。基础研报可直接按规则生成。外部模型解读需要相应服务的凭据。推送通道配置并启用后，触发的提醒可发送到相应通道。
-- **数据库与缓存。** 本地数据库默认位于 `backend/data/quantpilot.db`。需要自定义参数时，将 `backend/.env.example` 复制为 `backend/.env`。`DATABASE_URL` 指定数据库，`USE_REDIS` 与 `REDIS_URL` 控制独立缓存。仓库另附 Docker Compose 示例，包含网页、服务端、PostgreSQL（TimescaleDB 镜像）与 Redis。
+- **数据库与缓存。** 本地数据库默认位于 `backend/data/quantpilot.db`。需要自定义参数时，将 `backend/.env.example` 复制为 `backend/.env`。`DATABASE_URL` 指定数据库，`USE_REDIS` 与 `REDIS_URL` 控制独立缓存。仓库另附本地 [Docker Compose](docker-compose.yml) 与面向单台服务器的 [生产部署编排](docker-compose.prod.yml)。
 
-[配置示例](backend/.env.example) · [容器配置](docker-compose.yml) · [数据来源实现](backend/data_gateway/openbb_providers.py)
+[配置示例](backend/.env.example) · [容器配置](docker-compose.yml) · [生产编排](docker-compose.prod.yml) · [数据来源实现](backend/data_gateway/openbb_providers.py)
 
 <a id="risk-defense"></a>
 
@@ -180,30 +182,55 @@ flowchart TD
 
 [账户支持清单](backend/trading/brokers/registry.py) · [委托风险检查](backend/trading/risk_guard.py) · [凭据保存方式](backend/trading/vault.py)
 
+<a id="progress"></a>
+<a id="roadmap"></a>
+
+## 开发进度与演进路线
+
+当前主分支已落地 **`v3.3.0` 完整本地工作台** 与 **`v3.4a` 免费云原生及多智能体代码基座**（涵盖 10 个前端页面路由与 3 组服务端代理路由、14 个后端业务包 / 82 条接口路径、382 项离线自动化测试及 CI 密钥与本地路径扫描）。下表按模块区分「本地零配置即用」「需配置凭据启用」与「后续待开发」三类状态：
+
+| 模块领域 | 主要代码与页面入口 | 当前状态 | 运行前提与说明 |
+| --- | --- | --- | --- |
+| 跨市场行情与机构数据源 | [backend/data_gateway](backend/data_gateway) · `/` · `/settings` | ✅ 已完成（`v3.2–v3.3`） | 联网即用（Yahoo、腾讯、CBOE、Nasdaq、SEC EDGAR、美联储 H.15）；内置 4 层并发/熔断韧性与 `±40%` 拆合股异常守护 |
+| 实测三维评分与证据链研报 | [backend/scoring](backend/scoring) · [backend/research](backend/research) · `/research` · `/screener` | ✅ 已完成（`v2.0–v3.3`） | `measured_v2` 评分、10 维证据简报与反方压力测试免配置可用；外部语言模型深度解读按需配置凭据 |
+| 缠论 K 线趋势与多周期回放 | [backend/trend](backend/trend) · `/trend` | ✅ 已完成（`v2.1–v3.1`） | 本地免配置可用；支持分型/笔/线段/中枢/`1B–3S` 标注、周/日/60m 共振、零未来函数回放与差量结构提醒 |
+| 宏观体制风控、期权墙与记账本 | [backend/services](backend/services) · `/stock/[symbol]` · `/signals` | ✅ 已完成（`v3.3`） | VIX 期限状态机、跨市场流动性三因子、单标 ATR 暴跌冷却、美股期权主力墙与预期波动带、信号 `EOD/T+3/T+5` 独立记账本 |
+| 策略验证实验室与影子盘 | [backend/backtest](backend/backtest) · `/strategy` · `/trading` | ✅ 已完成（`v2.2–v3.0`） | 内置 6 套确定性策略、95% VaR/CVaR、Walk-Forward 分段验证、风险平价配仓与零资金影子盘淘汰记录 |
+| 多券商执行、硬风控与成交复盘 | [backend/trading](backend/trading) · `/trading` | ✅ 已完成（`v2.2–v3.3`） | `LocalPaper` 模拟盘免配置；长桥/盈透/欧易/币安需账户凭据；含跨市场手数/价差量化、分级回撤、镜像 ETF 互斥与 FIFO 复盘 |
+| 云端认证、多智能体与告警基座 | [frontend/src/db](frontend/src/db) · [frontend/src/mastra](frontend/src/mastra) · [backend/sentinel](backend/sentinel) · `/login` | 🟢 基座已合入（`v3.4a`） | Drizzle/Supabase 表结构、Better Auth 会话与读写权限代理、Mastra 四角色投研、R2 归档、Upstash 限流、幂等告警账本与 [worker.py](backend/worker.py) 已合入，配置对应云服务凭据后激活 |
+| 机器学习预测与多币种汇率归因 | 规划 `/predictions` · 组合归因报表 | 📋 待开发（`v3.5+`） | 尚未接入机器学习预测模型；当前界面严格遵循数据诚实原则，不展示伪造预测值 |
+
+<details>
+<summary>查看已完成阶段记录（Phase 0 → v3.4a）</summary>
+
+1. **基础修复与多市场引擎统一（Phase 0–2 · PR #1–#2）**：恢复前后端构建与自动检查流水线，确立缺失数据显式标注原则；打通美股、港股、A 股与加密现货行情网关，上线 `measured_v2` 三维实测评分与确定性证据链研报。
+2. **个人投资工作台与缠论趋势终端（Phase 3 · PR #3–#4）**：建成跨市场投资工作台、实时快讯影响分析、个股研究页，以及支持缠论自动画线、多周期共振与零未来函数历史回放的 `/trend` 工作台。
+3. **多券商连接、策略验证与生产级风控加固（Trading Phase A–C · PR #5–#9）**：接入 5 类模拟/实盘账户与 Fernet 凭据金库，完成跨市场 `Decimal` 量化器、A 股 T+1 校验、分级回撤减速、可组合保护锁、未结委托对账、Walk-Forward 检验、零资金影子盘、自主机器人与 FIFO 成交复盘。
+4. **Glacier Glass 界面体系与零 Key 机构数据源（v3.1–v3.2 · PR #10–#12）**：升级浅色冰川玻璃设计系统（支持通透/高清晰双模式切换）与统一交互动效；补充 CBOE、Nasdaq、SEC EDGAR、美联储 H.15 等零 Key 机构数据源、4 层韧性控制、价格/均线穿越提醒与命名自选分组。
+5. **宏观体制风控、期权主力墙与信号战绩账本（v3.3 · PR #13–#17）**：新增 VIX 期限结构状态机、跨市场流动性监测、单标暴跌熔断与 3 日冷却、镜像 ETF 持仓互斥、拆合股自愈守护、美股期权主力墙、美国重要宏观数据窗口提示与零未来函数信号记账本，并统一全仓 `v3.3.0` 版本与 [界面设计规范](docs/UI_UX_DESIGN_SPEC.md)。
+6. **免费云原生、权限隔离与多智能体基座（v3.4a · 已合入主分支）**：新增 Drizzle + Supabase PostgreSQL 模式、Better Auth 登录与管理员权限网关（`/api/qp/*`）、Mastra 多角色分析接口（`/api/mastra/analyze`）、Upstash Redis 限流缓存、Cloudflare R2 对象归档、Resend/PushPlus/Discord 幂等告警分发（`AlertLedger`）、独立定时任务 `worker.py`、Vercel 与单机 Caddy 生产编排以及 CI 密钥扫描门禁。
+
+</details>
+
+**后续版本规划**（完整免费云架构图、配额核算与红队风险推演见 **[架构与演进路线图](docs/ROADMAP.md)**）：
+
+- **`v3.4b`（下一阶段）**：完成线上免费云环境联调激活（Supabase 数据库推送与部署密钥接入）、服务端写接口全面接入管理员服务鉴权开关，并上线行情与订单变动实时推送、夜间低眩光主题及账户金额一键隐私隐藏（`****`）。
+- **`v3.5`**：基于 Cloudflare R2 多年 Parquet 历史归档构建无未来泄漏的 LightGBM 方向概率校准与 15 日路径推演及实盘命中计分板；支持多币种（`USD / HKD / CNY / USDT`）账户统一折算，分离资产收益与汇率变动影响。
+- **`v3.6`**：在策略实验室补充参数敏感度热力图、Monte Carlo 交易顺序与滑点压力测试，以及评分因子对后续收益的归因拆解。
+- **`v4.0`**：开放限流只读研究接口与跨标的 Mastra 组合投研工作流，支持大单分批执行（TWAP）与每周自动化组合复盘报告推送。
+
 <a id="testing"></a>
 
 ## 参与开发
 
-服务端测试在 `backend` 目录运行。macOS 和 Linux 使用 `.venv/bin/python -m pytest`，Windows 使用 `.\.venv\Scripts\python.exe -m pytest`。网页端在 `frontend` 目录依次运行 `npx tsc --noEmit` 和 `npm run build`，检查类型并构建网页。
+提交改动前可在本地依次执行与自动检查一致的三项验证：
+
+1. **密钥与本地路径扫描**：在仓库根目录运行 `python scripts/security_scan.py`。
+2. **服务端离线测试**：在 `backend` 目录运行 `.venv/bin/python -m pytest`（Windows 使用 `.\.venv\Scripts\python.exe -m pytest`）。
+3. **网页类型检查与构建**：在 `frontend` 目录依次运行 `npx tsc --noEmit` 和 `npm run build`。
 
 反馈行情或信号问题时，请附上所在页面、标的代码、数据时间，以及实际看到的结果。这些信息有助于区分数据来源、计算和页面显示的问题。
 
-[自动检查记录](https://github.com/curtainchris233-hub/QuantPilot-AI/actions/workflows/ci.yml) · [问题反馈](https://github.com/curtainchris233-hub/QuantPilot-AI/issues) · [界面设计说明](docs/UI_UX_DESIGN_SPEC.md)
-
-<a id="roadmap"></a>
-
-<details>
-<summary>查看后续规划（完整架构与路线图见 docs/ROADMAP.md）</summary>
-
-完整免费云原生架构图（7 张 Mermaid 示意图）、资源配额与红队推演详见 **[架构与演进路线图](docs/ROADMAP.md)**。
-
-- **3.4**　免费云基座激活（Supabase PG + Drizzle + Better Auth + Mastra + Upstash + R2 + Resend + Vercel/Actions 部署已纳入基础框架）、行情与订单变动推送、夜间主题、隐藏账户金额。
-- **3.5**　LightGBM 5Y 预测雷达（R2 Parquet 湖 + 15 日周期推演与实盘计分板）、统一折算多币种账户，分别呈现资产收益与汇率影响，生成组合报告。
-- **3.6**　检验参数变化、交易顺序和评分指标对策略表现的影响。
-- **4.0**　开放只读研究接口，支持跨标的 Mastra 投研、分批执行订单和生成周报。
-
-以上为项目规划，具体进展以合入主分支的实现为准。
-
-</details>
+[自动检查记录](https://github.com/curtainchris233-hub/QuantPilot-AI/actions/workflows/ci.yml) · [架构与演进路线图](docs/ROADMAP.md) · [界面设计说明](docs/UI_UX_DESIGN_SPEC.md) · [问题反馈](https://github.com/curtainchris233-hub/QuantPilot-AI/issues)
 
 本项目采用 [MIT 许可证](LICENSE)。
