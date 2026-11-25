@@ -605,26 +605,25 @@ React / Next.js · TypeScript · Tailwind CSS · shadcn/ui · Lucide Icons · Tr
 - 当前 `tailwind.config.ts` 的 `fontFamily.sans` 是系统字体栈（`-apple-system` → `Segoe UI` → `PingFang SC`），**未加载 Inter**
 - 字号层级已接近规范（`micro` 11px / `label` 12px / `body` 14px / `h3` 18px / `h2` 22px / `h1` 28px）
 
-## A.5 图表：零第三方库
+## A.5 图表：TradingView Lightweight Charts + Recharts 已接入
 
-- 规范推荐 TradingView Lightweight Charts / ECharts / Recharts
-- 当前 `package.json` **没有任何图表依赖**
-- 所有图表是手写 SVG：`Sparkline`（迷你走势，null 断线）、日线价格图、回撤曲线、净值曲线
-- 缺失：K 线图、成交量柱、月度收益热力图、雷达图、因子贡献图、交易分布
+- 已接入 `lightweight-charts`（交互式 OHLC K 线 + 成交量柱 + 可开关 MA5/MA20/MA60 均线 + 十字光标查价，支持多周期与 1D/1W/1M 切换）
+- 已接入 `recharts`（三维评分因子可视化拆解 `ScoreBreakdownChart`、策略回测交互资金曲线 `BacktestEquityChart`，仍严格遵守 `connectNulls={false}` 与降级基准不绘制防线）
+- `Sparkline`（自选迷你走势，保留 `null` 断线语义）继续使用轻量 SVG
 
 ## A.6 组件库：自研而非 shadcn/ui
 
 - 规范推荐 `shadcn/ui`
-- 当前是自研 `src/components/ui.tsx`（约 620 行）：`Card` / `CardHeader` / `Button` / `Badge` / `Pill` / `Sparkline` / `Metric` / `Notice` / `EmptyBlock` / `ErrorBlock` / `LoadingBlock` / `TableWrap` / `Th` / `Td` / `PageHead` / formatters
+- 当前是自研 `src/components/ui.tsx`（含多币种 `USD / HKD / CNY` 格式化）：`Card` / `CardHeader` / `Button` / `Badge` / `Pill` / `Sparkline` / `Metric` / `Notice` / `EmptyBlock` / `ErrorBlock` / `LoadingBlock` / `TableWrap` / `Th` / `Td` / `PageHead` / formatters
 - 已满足「统一设计 Token、统一颜色、统一间距、统一交互」的**要求**，只是实现路径与规范推荐的库不同
 
-## A.7 规范第 07 节（六类信息区分）：后端已落实，前端研报页待 Phase 4A 接入
+## A.7 规范第 07 节（六类信息区分）：前后端全闭环已落实
 
 | 要求 | 状态 |
 |---|---|
-| 区分历史事实 / 当前市场数据 | ✅ 每处数据带 `quality_status`（含 `EOD`）与 `asOf` 时间戳 |
+| 区分历史事实 / 当前市场数据 | ✅ 每处数据带 `quality_status`（含 `EOD`）与 `asOf` 时间戳，支持美/港/A 股多币种 |
 | 区分模型预测 | ⛔ 无 ML 预测引擎，无可区分内容 |
-| 区分 AI 解读 | ✅ 后端已上线 `GET /api/research/{symbol}`：严格拆分 `evidences ([E1]..[En])` / `facts` / `inferences` / `falsification_conditions` 与可选 `ai_interpretation`（未配 Key 时显式退化为 `deterministic_evidence_brief`，`ai_interpretation=null`）；日报仍为规则拼装并明确标注「非 AI 研报结论」；前端独立 AI 研报页（`/research`）规划在 Phase 4A |
+| 区分 AI 解读 | ✅ 前后端全闭环上线：独立 AI 研报中心 `/research`（`GET /api/research/{symbol}`）+ 首页/个股快讯「影响分析」抽屉（`POST /api/intelligence/analyze-event`），严格分层展示「新闻/实盘事实」「量化推断」「证伪条件」「证据链 `[E1]..[En]`」与可选「AI 深度解读」（未配 Key 时显式退化为免费规则化证据简报，`ai_interpretation=null`） |
 | 区分交易信号 | ✅ L1/L2/L3 分级，且 L2 明确标注「待人工复核 · 非买入指令」 |
 | 区分用户决策 | ✅ 所有下单需在弹窗中人工确认，`UNAVAILABLE`/`NO_EQUITY`/`TOO_SMALL` 禁用提交 |
 | 评分可追溯 | ✅ 投资评分已升级至 `measured_v2`（真实 22 项财报指标 + 确定性技术指标 + UZI 意见一致性与估值消化），`provenance` 动态展示 `factor_status` / `measured_inputs` / `heuristic_components` / `unavailable_inputs` / `assumptions` / `limitations` |

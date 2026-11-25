@@ -13,6 +13,7 @@ from api import (
     screener_router,
     settings_router,
     research_router,
+    intelligence_router,
 )
 
 # Configure logging
@@ -63,6 +64,7 @@ app.include_router(backtest_router)
 app.include_router(screener_router)
 app.include_router(settings_router)
 app.include_router(research_router)
+app.include_router(intelligence_router)
 
 @app.get("/")
 def root():
@@ -72,6 +74,10 @@ def root():
         "status": "ONLINE",
         "docs_url": "/docs",
         "endpoints": [
+            "/api/workbench/pulse",
+            "/api/workbench/watchlist",
+            "/api/intelligence/news",
+            "/api/intelligence/analyze-event",
             "/api/market/overview",
             "/api/market/quotes",
             "/api/market/fundamentals/{symbol}",
@@ -81,7 +87,8 @@ def root():
             "/api/signals/daily-brief",
             "/api/backtest/strategies",
             "/api/screener/scan",
-            "/api/settings/health"
+            "/api/settings/health",
+            "/api/settings/llm"
         ]
     }
 

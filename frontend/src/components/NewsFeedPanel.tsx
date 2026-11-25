@@ -1,0 +1,373 @@
+"use client";
+
+import { useCallback, useEffect, useMemo, useState } from "react";
+import Link from "next/link";
+import clsx from "clsx";
+import {
+  BookOpenText,
+  ExternalLink,
+  Newspaper,
+  RefreshCw,
+  Search,
+  Sparkles,
+} from "lucide-react";
+import {
+  ApiError,
+  analyzeMarketEvent,
+  fetchMarketNews,
+  type MarketNewsResponse,
+  type NewsItem,
+} from "@/lib/api";
+import {
+  EventAnalysisDrawer,
+  type EventAnalysisState,
+} from "@/components/EventAnalysisDrawer";
+import {
+  Badge,
+  Button,
+  Card,
+  CardHeader,
+  EmptyBlock,
+  ErrorBlock,
+  LoadingBlock,
+  Pill,
+  QualityBadge,
+  formatDateTime,
+} from "@/components/ui";
+
+type ScopeKey = "all" | "watchlist" | "us" | "hk" | "cn" | "macro";
+
+const SCOPES: { id: ScopeKey; label: string }[] = [
+  { id: "all", label: "全部动态" },
+  { id: "watchlist", label: "与我相关" },
+  { id: "us", label: "美股" },
+  { id: "hk", label: "港股" },
+  { id: "cn", label: "A 股" },
+  { id: "macro", label: "宏观" },
+];
+
+const MARKET_LABEL: Record<string, string> = {
+  us_equity: "美股",
+  hk_equity: "港股",
+  a_share: "A 股",
+  macro: "宏观",
+};
+
+function relativeTime(iso: string): string {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "";
+  const diffMin = Math.floor((Date.now() - d.getTime()) / 60000);
+  if (diffMin < 1) return "刚刚";
+  if (diffMin < 60) return `${diffMin} 分钟前`;
+  const diffHr = Math.floor(diffMin / 60);
+  if (diffHr < 24) return `${diffHr} 小时前`;
+  return formatDateTime(iso);
+}
+
+export function NewsFeedPanel({
+  symbol,
+  title = "实时市场动态与关联快讯",
+  limit = 20,
+  refreshSignal = 0,
+}: {
+  symbol?: string;
+  title?: string;
+  limit?: number;
+  refreshSignal?: number;
+}) {
+  const [scope, setScope] = useState<ScopeKey>("all");
+  const [filterText, setFilterText] = useState("");
+  const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
+  const [error, setError] = useState<{ message: string; code?: string } | null>(null);
+  const [feed, setFeed] = useState<MarketNewsResponse | null>(null);
+  const [analysis, setAnalysis] = useState<EventAnalysisState>({ state: "idle" });
+
+  const loadNews = useCallback(
+    async (force = false) => {
+      if (force) setRefreshing(true);
+      else setLoading(true);
+      setError(null);
+      try {
+        const res = await fetchMarketNews({
+          scope: symbol ? "all" : scope,
+          symbol,
+          limit,
+          refresh: force,
+        });
+        setFeed(res);
+      } catch (e) {
+        const err = e as ApiError;
+        setError({ message: err.message || "加载市场动态失败", code: err.code });
+      } finally {
+        setLoading(false);
+        setRefreshing(false);
+      }
+    },
+    [scope, symbol, limit],
+  );
+
+  useEffect(() => {
+    loadNews(false);
+  }, [loadNews]);
+
+  useEffect(() => {
+    if (refreshSignal > 0) {
+      loadNews(true);
+    }
+  }, [refreshSignal, loadNews]);
+
+  const runAnalyze = useCallback(async (item: NewsItem, force = false) => {
+    setAnalysis({ state: "loading", item });
+    try {
+      const data = await analyzeMarketEvent({
+        news_id: item.news_id,
+        title: item.title,
+        summary: item.summary,
+        source: item.source,
+        url: item.url,
+        published_at: item.published_at,
+        market: item.market,
+        category: item.category,
+        symbols: item.affected_symbols,
+        refresh: force,
+      });
+      setAnalysis({ state: "ready", item, data });
+    } catch (e) {
+      const err = e as ApiError;
+      setAnalysis({
+        state: "error",
+        item,
+        error: err.message || "影响分析生成失败",
+        code: err.code,
+      });
+    }
+  }, []);
+
+  const visibleItems = useMemo(() => {
+    const items = feed?.items || [];
+    const q = filterText.trim().toLowerCase();
+    if (!q) return items;
+    return items.filter(
+      (it) =>
+        it.title.toLowerCase().includes(q) ||
+        it.summary.toLowerCase().includes(q) ||
+        it.source.toLowerCase().includes(q) ||
+        it.category.toLowerCase().includes(q) ||
+        it.affected_symbols.some((s) => s.toLowerCase().includes(q)),
+    );
+  }, [feed, filterText]);
+
+  return (
+    <>
+      <Card>
+        <CardHeader
+          title={
+            <span className="flex flex-wrap items-center gap-2 text-body">
+              <Newspaper className="h-4 w-4 text-accent" aria-hidden />
+              {title}
+              {feed ? (
+                <QualityBadge quality={feed.quality_status} asOf={feed.as_of} />
+              ) : null}
+            </span>
+          }
+          description="聚合免费财经快讯与自选股关联动态；点击任意条目的「影响分析」可基于实时行情、持仓敞口与证据链即时拆解。"
+          aside={
+            <Button
+              size="sm"
+              variant="secondary"
+              onClick={() => loadNews(true)}
+              loading={refreshing}
+            >
+              <RefreshCw className="h-3.5 w-3.5" aria-hidden />
+              拉取最新
+            </Button>
+          }
+        />
+
+        {/* Scope tabs + keyword filter */}
+        <div className="flex flex-wrap items-center justify-between gap-2 border-y border-line bg-panelAlt px-3 py-2">
+          {!symbol ? (
+            <div className="flex flex-wrap items-center gap-1" role="tablist" aria-label="资讯分类">
+              {SCOPES.map((tab) => (
+                <button
+                  key={tab.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={scope === tab.id}
+                  onClick={() => setScope(tab.id)}
+                  className={clsx(
+                    "rounded-control px-2.5 py-1 text-micro font-medium transition-colors",
+                    scope === tab.id
+                      ? "bg-accent text-white shadow-sm"
+                      : "text-inkSoft hover:bg-canvas hover:text-ink",
+                  )}
+                >
+                  {tab.label}
+                </button>
+              ))}
+            </div>
+          ) : (
+            <span className="text-micro text-muted">
+              已按标的 <strong className="num text-ink">{symbol}</strong> 过滤相关快讯
+            </span>
+          )}
+
+          <div className="relative w-full sm:w-52">
+            <Search
+              className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted"
+              aria-hidden
+            />
+            <input
+              value={filterText}
+              onChange={(e) => setFilterText(e.target.value)}
+              placeholder="筛选关键词 / 代码…"
+              className="w-full rounded-control border border-lineStrong bg-white py-1 pl-8 pr-2.5 text-micro text-ink placeholder:text-mutedSoft focus:border-accent focus:outline-none focus:ring-2 focus:ring-focus/25"
+            />
+          </div>
+        </div>
+
+        {/* Feed body */}
+        {loading && !feed ? (
+          <LoadingBlock label="正在聚合美/港/A 股与自选股最新动态…" rows={4} />
+        ) : error && !feed ? (
+          <ErrorBlock
+            title="市场动态暂不可用"
+            message={`${error.message}${error.code ? `（${error.code}）` : ""}`}
+            onRetry={() => loadNews(true)}
+          />
+        ) : visibleItems.length === 0 ? (
+          <EmptyBlock
+            title={
+              feed?.quality_status === "UNAVAILABLE"
+                ? "当前上游资讯源暂不可达"
+                : "当前筛选条件下暂无动态"
+            }
+            description={
+              feed?.source_errors?.length
+                ? `未伪造占位快讯。上游状态：${feed.source_errors.slice(0, 2).join("；")}`
+                : "可以切换「全部动态」或点击「拉取最新」重试。"
+            }
+            action={
+              <Button size="sm" variant="secondary" onClick={() => loadNews(true)}>
+                重试拉取
+              </Button>
+            }
+          />
+        ) : (
+          <ul className="divide-y divide-line">
+            {visibleItems.map((item) => (
+              <li
+                key={item.news_id}
+                className="group px-3 py-2.5 transition-colors hover:bg-panelAlt"
+              >
+                <div className="flex flex-col gap-1.5 sm:flex-row sm:items-start sm:justify-between">
+                  <div className="min-w-0 flex-1">
+                    <div className="flex flex-wrap items-center gap-1.5 text-nano text-muted">
+                      <Badge tone={item.category === "风险监管" ? "negative" : item.category === "财报业绩" ? "accent" : "neutral"}>
+                        {item.category}
+                      </Badge>
+                      <span>{MARKET_LABEL[item.market] || item.market}</span>
+                      <span>·</span>
+                      <span className="truncate font-medium text-inkSoft">{item.source}</span>
+                      <span>·</span>
+                      <span className="num" title={formatDateTime(item.published_at)}>
+                        {relativeTime(item.published_at)}
+                      </span>
+                      {item.in_portfolio ? <Pill tone="accent">持仓相关</Pill> : null}
+                      {!item.in_portfolio && item.in_watchlist ? (
+                        <Pill tone="positive">自选相关</Pill>
+                      ) : null}
+                    </div>
+
+                    <div className="mt-1">
+                      {item.url ? (
+                        <a
+                          href={item.url}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-baseline gap-1 text-body font-medium leading-snug text-ink hover:text-accent"
+                        >
+                          <span>{item.title}</span>
+                          <ExternalLink
+                            className="h-3 w-3 shrink-0 translate-y-[1px] text-mutedSoft group-hover:text-accent"
+                            aria-hidden
+                          />
+                        </a>
+                      ) : (
+                        <span className="text-body font-medium leading-snug text-ink">
+                          {item.title}
+                        </span>
+                      )}
+                    </div>
+
+                    {item.summary ? (
+                      <p className="mt-0.5 line-clamp-2 text-micro text-muted">{item.summary}</p>
+                    ) : null}
+
+                    {item.affected_symbols.length > 0 ? (
+                      <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+                        {item.affected_symbols.slice(0, 5).map((sym) => (
+                          <span
+                            key={sym}
+                            className="inline-flex items-center overflow-hidden rounded-pill border border-line bg-canvas text-nano"
+                          >
+                            <Link
+                              href={`/stock/${encodeURIComponent(sym)}`}
+                              className="num px-2 py-0.5 font-semibold text-inkSoft hover:bg-accentSoft hover:text-accent"
+                              title={`查看 ${sym} K 线与评分`}
+                            >
+                              {sym}
+                            </Link>
+                            <Link
+                              href={`/research?symbol=${encodeURIComponent(sym)}`}
+                              className="border-l border-line px-1.5 py-0.5 text-muted hover:bg-accentSoft hover:text-accent"
+                              title={`查看 ${sym} AI 研报`}
+                            >
+                              <BookOpenText className="h-2.5 w-2.5" aria-hidden />
+                            </Link>
+                          </span>
+                        ))}
+                      </div>
+                    ) : null}
+                  </div>
+
+                  <div className="flex shrink-0 items-center gap-1.5 pt-1 sm:pt-0">
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      onClick={() => runAnalyze(item, false)}
+                      className="whitespace-nowrap border-accent/35 text-accent hover:bg-accentSoft/60"
+                    >
+                      <Sparkles className="h-3.5 w-3.5" aria-hidden />
+                      影响分析
+                    </Button>
+                  </div>
+                </div>
+              </li>
+            ))}
+          </ul>
+        )}
+
+        {/* Footer provenance bar */}
+        {feed ? (
+          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-line px-3 py-1.5 text-nano text-muted">
+            <span>
+              已接入源：{feed.sources_used.length ? feed.sources_used.join(" · ") : "无可用源"}
+              {feed.source_errors.length > 0
+                ? ` · 部分上游异常（${feed.source_errors.length} 项）`
+                : ""}
+            </span>
+            <span className="num">展示 {visibleItems.length} 条 · 绝不伪造快讯</span>
+          </div>
+        ) : null}
+      </Card>
+
+      <EventAnalysisDrawer
+        analysis={analysis}
+        onClose={() => setAnalysis({ state: "idle" })}
+        onRefresh={(it, force) => runAnalyze(it, force)}
+      />
+    </>
+  );
+}

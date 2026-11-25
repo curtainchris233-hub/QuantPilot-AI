@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { LineChart, Play } from "lucide-react";
 import {
   ApiError,
@@ -9,6 +9,7 @@ import {
   type BacktestResult,
   type Strategy,
 } from "@/lib/api";
+import { BacktestEquityChart } from "@/components/BacktestEquityChart";
 import {
   Button,
   Card,
@@ -572,7 +573,7 @@ function BacktestView({ result }: { result: BacktestResult }) {
           }
         />
         <div className="px-2 pb-2.5 pt-2">
-          <EquityChart result={result} />
+          <BacktestEquityChart result={result} />
         </div>
       </Card>
 
@@ -646,168 +647,6 @@ function BacktestView({ result }: { result: BacktestResult }) {
       </Card>
     </>
   );
-}
-
-/* ------------------------------ equity chart ------------------------------ */
-
-const W = 880;
-const H = 260;
-const PAD = { top: 14, right: 62, bottom: 24, left: 6 };
-const PLOT_W = W - PAD.left - PAD.right;
-const PLOT_H = H - PAD.top - PAD.bottom;
-
-/* 下面这几个 hex 与 tailwind token 完全一致（line / muted / mutedSoft / accent），
-   SVG 属性无法用 Tailwind 类表达，故直接写值。 */
-const SVG_LINE = "#e3e8ef";
-const SVG_MUTED = "#64748b";
-const SVG_BENCH = "#94a3b8";
-const SVG_ACCENT = "#0e7490";
-
-function EquityChart({ result }: { result: BacktestResult }) {
-  const points = result.equity_curve;
-  // 基准不可用时，一个对比点都不画（即使序列里残留了数值）。
-  const benchUsable = result.benchmark.available && result.benchmark.source !== "NONE";
-
-  const geom = useMemo(() => {
-    if (!points.length) return null;
-    const values: number[] = [];
-    for (const p of points) {
-      values.push(p.equity);
-      if (benchUsable && p.benchmark != null) values.push(p.benchmark);
-    }
-    if (!values.length) return null;
-    const min = Math.min(...values);
-    const max = Math.max(...values);
-    const span = max - min || Math.abs(max) || 1;
-    const lo = min - span * 0.05;
-    const hi = max + span * 0.05;
-    const range = hi - lo || 1;
-
-    const x = (i: number) => PAD.left + (i / Math.max(1, points.length - 1)) * PLOT_W;
-    const y = (v: number) => PAD.top + (1 - (v - lo) / range) * PLOT_H;
-
-    const equityPath = points
-      .map((p, i) => `${i === 0 ? "M" : "L"}${x(i).toFixed(1)},${y(p.equity).toFixed(1)}`)
-      .join(" ");
-
-    // 基准：benchmark 为 null 处断线，绝不插值成 0，也绝不跨缺口连线。
-    let benchPath = "";
-    let pen = false;
-    let benchRuns = 0;
-    if (benchUsable) {
-      points.forEach((p, i) => {
-        if (p.benchmark == null) {
-          pen = false;
-          return;
-        }
-        if (!pen) benchRuns += 1;
-        benchPath += `${pen ? "L" : "M"}${x(i).toFixed(1)},${y(p.benchmark).toFixed(1)} `;
-        pen = true;
-      });
-    }
-
-    const ticks = [0, 0.25, 0.5, 0.75, 1].map((r) => ({
-      y: PAD.top + r * PLOT_H,
-      value: hi - r * range,
-    }));
-
-    const dateAt = (i: number) => points[Math.min(points.length - 1, Math.max(0, i))]?.date ?? "";
-
-    const xLabels = [0, Math.floor((points.length - 1) / 2), points.length - 1].filter(
-      (v, i, arr) => arr.indexOf(v) === i,
-    );
-
-    return { x, equityPath, benchPath, benchRuns, ticks, dateAt, xLabels };
-  }, [points, benchUsable]);
-
-  if (!geom) {
-    return <EmptyBlock title="没有可绘制的资金曲线" description="回测未返回净值序列。" />;
-  }
-
-  const hasBench = geom.benchPath !== "";
-  const benchDegraded = result.benchmark.source === "BUY_AND_HOLD_SELF";
-
-  return (
-    <div>
-      <div className="mb-1.5 flex flex-wrap items-center gap-3 px-1 text-micro text-muted">
-        <span className="flex items-center gap-1.5">
-          <span className="inline-block h-0.5 w-4 bg-accent" aria-hidden />
-          策略净值
-        </span>
-        {hasBench ? (
-          <span className="flex items-center gap-1.5">
-            <span className="inline-block h-0.5 w-4 bg-mutedSoft" aria-hidden />
-            基准（{result.benchmark.label}）
-            {benchDegraded ? <span className="text-caution">· 降级，非指数</span> : null}
-            {geom.benchRuns > 1 ? (
-              <span className="text-caution">· {geom.benchRuns} 段，缺失日期已断开</span>
-            ) : null}
-          </span>
-        ) : (
-          <span className="text-caution">
-            {benchDegraded
-              ? "降级基准不绘制：不是真实指数，画出来会被误读为大盘对比"
-              : "基准不可用，仅绘制策略净值"}
-          </span>
-        )}
-        <span className="num ml-auto">初始资金 {fmtMoney(result.metrics.initial_capital)}</span>
-      </div>
-      <svg
-        viewBox={`0 0 ${W} ${H}`}
-        className="h-auto w-full select-none"
-        role="img"
-        aria-label={`策略资金曲线，从 ${fmtMoney(result.metrics.initial_capital)} 到 ${fmtMoney(result.metrics.final_equity)}`}
-      >
-        {geom.ticks.map((t, i) => (
-          <g key={i}>
-            <line
-              x1={PAD.left}
-              y1={t.y}
-              x2={W - PAD.right}
-              y2={t.y}
-              stroke={SVG_LINE}
-              strokeDasharray="3 3"
-            />
-            <text
-              x={W - PAD.right + 6}
-              y={t.y + 3.5}
-              fill={SVG_MUTED}
-              fontSize="10"
-              fontFamily="ui-monospace, monospace"
-            >
-              {compactMoney(t.value)}
-            </text>
-          </g>
-        ))}
-
-        {hasBench ? (
-          <path d={geom.benchPath} fill="none" stroke={SVG_BENCH} strokeWidth="1.4" />
-        ) : null}
-        <path d={geom.equityPath} fill="none" stroke={SVG_ACCENT} strokeWidth="1.8" />
-
-        {geom.xLabels.map((i) => (
-          <text
-            key={i}
-            x={Math.min(Math.max(geom.x(i), PAD.left + 2), W - PAD.right - 2)}
-            y={H - 6}
-            fill={SVG_MUTED}
-            fontSize="10"
-            fontFamily="ui-monospace, monospace"
-            textAnchor={i === 0 ? "start" : i === points.length - 1 ? "end" : "middle"}
-          >
-            {geom.dateAt(i)}
-          </text>
-        ))}
-      </svg>
-    </div>
-  );
-}
-
-function compactMoney(v: number): string {
-  const abs = Math.abs(v);
-  if (abs >= 1e6) return `${(v / 1e6).toFixed(2)}M`;
-  if (abs >= 1e3) return `${(v / 1e3).toFixed(1)}k`;
-  return v.toFixed(0);
 }
 
 function Row({ label, value, sub }: { label: string; value: string; sub?: string }) {

@@ -119,56 +119,80 @@ def _call_llm_synthesis(
     )
     id_range = f"[{valid_ids[0]}]-[{valid_ids[-1]}]"
 
-    headers = {
-        "Authorization": f"Bearer {api_key}",
-        "Content-Type": "application/json",
-    }
-    payload = {
-        "model": model,
-        "temperature": 0.2,
-        "max_tokens": 600,
-        "messages": [
-            {
-                "role": "system",
-                "content": (
-                    "你是 QuantPilot AI 机构级投研分析师。严禁编造任何未在证据列表中出现的财务、估值或行情数字。"
-                    f"所有引用的核心结论必须标注 {id_range} 证据编号，并清晰区分【事实】【推断】【证伪条件】。"
-                    "禁止给出确定性收益承诺或直接买入指令。"
-                ),
-            },
-            {
-                "role": "user",
-                "content": (
-                    f"请严格基于以下已核验实盘证据，为 {canonical} 撰写 260 字以内的核心投研解读：\n"
-                    f"{prompt_facts}"
-                ),
-            },
-        ],
-    }
+    system_content = (
+        "你是 QuantPilot AI 机构级投研分析师。严禁编造任何未在证据列表中出现的财务、估值或行情数字。"
+        f"所有引用的核心结论必须标注 {id_range} 证据编号，并清晰区分【事实】【推断】【证伪条件】。"
+        "禁止给出确定性收益承诺或直接买入指令。"
+    )
+    user_content = (
+        f"请严格基于以下已核验实盘证据，为 {canonical} 撰写 260 字以内的核心投研解读：\n"
+        f"{prompt_facts}"
+    )
 
     try:
-        resp = httpx.post(
-            f"{base_url}/chat/completions",
-            headers=headers,
-            json=payload,
-            timeout=timeout,
-        )
-        if resp.status_code != 200:
-            err_msg = sanitize_llm_error(f"HTTP {resp.status_code}", api_key)
-            logger.warning("LLM synthesis HTTP error for %s: %s", canonical, err_msg)
-            return None, "error_fallback", err_msg
+        if provider == "anthropic":
+            resp = httpx.post(
+                f"{base_url}/messages",
+                headers={
+                    "x-api-key": api_key,
+                    "anthropic-version": "2023-06-01",
+                    "Content-Type": "application/json",
+                },
+                json={
+                    "model": model,
+                    "temperature": 0.2,
+                    "max_tokens": 600,
+                    "system": system_content,
+                    "messages": [{"role": "user", "content": user_content}],
+                },
+                timeout=timeout,
+            )
+            if resp.status_code != 200:
+                err_msg = sanitize_llm_error(f"HTTP {resp.status_code}", api_key)
+                logger.warning("LLM synthesis HTTP error for %s: %s", canonical, err_msg)
+                return None, "error_fallback", err_msg
+            body = resp.json()
+            blocks = body.get("content") if isinstance(body, dict) else None
+            texts = [b.get("text", "") for b in (blocks or []) if isinstance(b, dict) and b.get("type") == "text"]
+            content = "\n".join(t.strip() for t in texts if t and t.strip()).strip()
+            if not content:
+                return None, "error_fallback", "LLM returned empty content"
+        else:
+            headers = {
+                "Authorization": f"Bearer {api_key}",
+                "Content-Type": "application/json",
+            }
+            payload = {
+                "model": model,
+                "temperature": 0.2,
+                "max_tokens": 600,
+                "messages": [
+                    {"role": "system", "content": system_content},
+                    {"role": "user", "content": user_content},
+                ],
+            }
+            resp = httpx.post(
+                f"{base_url}/chat/completions",
+                headers=headers,
+                json=payload,
+                timeout=timeout,
+            )
+            if resp.status_code != 200:
+                err_msg = sanitize_llm_error(f"HTTP {resp.status_code}", api_key)
+                logger.warning("LLM synthesis HTTP error for %s: %s", canonical, err_msg)
+                return None, "error_fallback", err_msg
 
-        body = resp.json()
-        choices = body.get("choices") if isinstance(body, dict) else None
-        if not isinstance(choices, list) or not choices:
-            return None, "error_fallback", "LLM returned empty choices"
+            body = resp.json()
+            choices = body.get("choices") if isinstance(body, dict) else None
+            if not isinstance(choices, list) or not choices:
+                return None, "error_fallback", "LLM returned empty choices"
 
-        msg = choices[0].get("message") if isinstance(choices[0], dict) else None
-        content = msg.get("content") if isinstance(msg, dict) else None
-        if not isinstance(content, str) or not content.strip():
-            return None, "error_fallback", "LLM returned empty content"
+            msg = choices[0].get("message") if isinstance(choices[0], dict) else None
+            content = msg.get("content") if isinstance(msg, dict) else None
+            if not isinstance(content, str) or not content.strip():
+                return None, "error_fallback", "LLM returned empty content"
+            content = content.strip()
 
-        content = content.strip()
         cited = [m for m in _EVIDENCE_REF_RE.findall(content) if m in valid_set]
         # Preserve deduplicated order; if model omitted explicit tags, anchor to all provided evidences
         dedup_refs = list(dict.fromkeys(cited)) if cited else list(valid_ids)

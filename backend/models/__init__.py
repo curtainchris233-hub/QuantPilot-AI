@@ -8,6 +8,7 @@ from models.score import ScoreRecord
 from models.signal import TradeSignal, TradePlan, DailyBrief
 from models.trade import SimulatedAccount, SimulatedOrder, PortfolioHolding
 from models.setting import AppSetting
+from models.intelligence import MarketNewsItem, EventAnalysisCache
 
 __all__ = [
     "StockQuote",
@@ -22,5 +23,7 @@ __all__ = [
     "SimulatedOrder",
     "PortfolioHolding",
     "AppSetting",
+    "MarketNewsItem",
+    "EventAnalysisCache",
 ]
 

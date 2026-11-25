@@ -12,6 +12,7 @@ import {
   type AdapterStatus,
   type AppConfig,
 } from "@/lib/api";
+import { LlmSettingsCard } from "@/components/LlmSettingsCard";
 import {
   Button,
   Card,
@@ -186,6 +187,8 @@ export default function SettingsPage() {
           </Button>
         }
       />
+
+      <LlmSettingsCard />
 
       <div className="grid gap-3 lg:grid-cols-3">
         <Card>

@@ -1,0 +1,121 @@
+"use client";
+
+import {
+  Bar,
+  BarChart,
+  CartesianGrid,
+  Cell,
+  ResponsiveContainer,
+  Tooltip,
+  XAxis,
+  YAxis,
+} from "recharts";
+import { type ScoreResult } from "@/lib/api";
+
+const FACTOR_LABELS: Record<string, string> = {
+  quality: "基本面质量",
+  profitability: "盈利能力",
+  growth: "成长性",
+  health: "财务健康",
+  valuation: "估值合理",
+  cash_flow: "现金流",
+  trend: "多周期趋势",
+  ma_alignment: "均线排列",
+  rsi_macd: "RSI/MACD",
+  volume_surge: "量能配合",
+  breakout: "突破结构",
+  momentum: "相对强弱",
+  volatility: "波动风险",
+  max_drawdown: "回撤风险",
+  valuation_risk: "估值风险",
+  event_risk: "财报事件",
+  systemic_risk: "大盘系统",
+};
+
+function barColor(value: number, invertRisk: boolean): string {
+  if (invertRisk) {
+    if (value >= 70) return "#b91c1c";
+    if (value >= 50) return "#b45309";
+    return "#047857";
+  }
+  if (value >= 75) return "#047857";
+  if (value >= 55) return "#0e7490";
+  if (value >= 40) return "#b45309";
+  return "#b91c1c";
+}
+
+export function ScoreBreakdownChart({ score }: { score: ScoreResult }) {
+  const invData = Object.entries(score.breakdown?.investment || {}).map(([k, v]) => ({
+    key: k,
+    label: FACTOR_LABELS[k] || k,
+    score: Number(v.toFixed(1)),
+  }));
+  const timData = Object.entries(score.breakdown?.timing || {}).map(([k, v]) => ({
+    key: k,
+    label: FACTOR_LABELS[k] || k,
+    score: Number(v.toFixed(1)),
+  }));
+  const riskData = Object.entries(score.breakdown?.risk || {}).map(([k, v]) => ({
+    key: k,
+    label: FACTOR_LABELS[k] || k,
+    score: Number(v.toFixed(1)),
+  }));
+
+  const panels = [
+    { title: "投资价值因子（高=优）", data: invData, invert: false },
+    { title: "交易时机因子（高=优）", data: timData, invert: false },
+    { title: "风险因子（高=风险大）", data: riskData, invert: true },
+  ];
+
+  return (
+    <div className="grid gap-3 md:grid-cols-3">
+      {panels.map((p) => (
+        <div
+          key={p.title}
+          className="rounded-control border border-line bg-panelAlt p-2.5"
+        >
+          <div className="mb-2 text-micro font-semibold text-inkSoft">{p.title}</div>
+          <div className="h-44 w-full">
+            <ResponsiveContainer width="100%" height="100%">
+              <BarChart
+                data={p.data}
+                layout="vertical"
+                margin={{ top: 2, right: 14, left: 4, bottom: 2 }}
+              >
+                <CartesianGrid strokeDasharray="3 3" stroke="#e3e8ef" horizontal={false} />
+                <XAxis
+                  type="number"
+                  domain={[0, 100]}
+                  tick={{ fontSize: 10, fill: "#64748b" }}
+                  axisLine={{ stroke: "#e3e8ef" }}
+                  tickLine={false}
+                />
+                <YAxis
+                  type="category"
+                  dataKey="label"
+                  width={68}
+                  tick={{ fontSize: 11, fill: "#334155" }}
+                  axisLine={false}
+                  tickLine={false}
+                />
+                <Tooltip
+                  formatter={(val: unknown) => [`${val} / 100`, "分项得分"]}
+                  contentStyle={{
+                    fontSize: 12,
+                    borderRadius: 8,
+                    borderColor: "#cbd5e1",
+                  }}
+                />
+                <Bar dataKey="score" radius={[0, 4, 4, 0]} barSize={14}>
+                  {p.data.map((entry) => (
+                    <Cell key={entry.key} fill={barColor(entry.score, p.invert)} />
+                  ))}
+                </Bar>
+              </BarChart>
+            </ResponsiveContainer>
+          </div>
+        </div>
+      ))}
+    </div>
+  );
+}

@@ -177,3 +177,135 @@ def update_app_config(payload: Dict[str, Any] = Body(...)):
         "rejected_keys": unknown or None,
         "message": "配置已写入数据库并立即在评分与信号评估中生效。",
     }
+
+
+@router.get("/llm")
+def get_llm_settings():
+    """Return masked server-side LLM configuration metadata (never exposes raw API keys — INV-07)."""
+    from config import get_llm_settings_public
+
+    return get_llm_settings_public()
+
+
+@router.post("/llm")
+def update_llm_settings(payload: Dict[str, Any] = Body(...)):
+    """Validate and persist server-side LLM configuration (raw key is stored server-side only)."""
+    from config import save_llm_settings
+
+    try:
+        public_cfg = save_llm_settings(payload)
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=400,
+            detail={"code": "INVALID_LLM_CONFIG", "message": str(exc)},
+        )
+    except Exception as exc:  # noqa: BLE001
+        logger.error("Failed to save LLM settings: %s", type(exc).__name__)
+        raise HTTPException(
+            status_code=500,
+            detail={"code": "LLM_SAVE_FAILED", "message": f"LLM 配置写入失败：{type(exc).__name__}"},
+        )
+
+    return {
+        "status": "UPDATED",
+        "llm": public_cfg,
+        "message": (
+            "大模型配置已安全保存至服务端，研报与事件影响分析将自动启用 AI 解读。"
+            if public_cfg.get("configured")
+            else "配置已更新；当前未检测到有效 API Key，系统将使用免费的规则化证据简报模式。"
+        ),
+    }
+
+
+@router.post("/llm/test")
+def test_llm_connection(payload: Dict[str, Any] = Body(default={})):
+    """Execute a minimal live connectivity test against the configured (or draft) LLM endpoint."""
+    import time
+    import httpx
+    from config import resolve_llm_config
+    from research.service import sanitize_llm_error
+
+    cfg = resolve_llm_config()
+    provider = str(payload.get("provider") or cfg.get("active_provider") or "deepseek").strip().lower()
+    base_url = str(payload.get("base_url") or cfg.get("base_url") or "").strip().rstrip("/")
+    model = str(payload.get("model") or cfg.get("active_model") or "").strip()
+    draft_key = str(payload.get("api_key") or "").strip()
+    api_key = draft_key or str(cfg.get("api_key") or "").strip()
+    timeout = float(cfg.get("timeout_seconds") or 15.0)
+
+    if not api_key:
+        return {
+            "ok": False,
+            "provider": provider,
+            "model": model,
+            "latency_ms": 0.0,
+            "message": "尚未配置 API Key，请先填写或通过环境变量设置后再测试。",
+        }
+    if not base_url.startswith(("http://", "https://")):
+        return {
+            "ok": False,
+            "provider": provider,
+            "model": model,
+            "latency_ms": 0.0,
+            "message": "Base URL 格式无效，必须以 http:// 或 https:// 开头。",
+        }
+
+    t0 = time.perf_counter()
+    try:
+        if provider == "anthropic":
+            resp = httpx.post(
+                f"{base_url}/messages",
+                headers={
+                    "x-api-key": api_key,
+                    "anthropic-version": "2023-06-01",
+                    "Content-Type": "application/json",
+                },
+                json={
+                    "model": model,
+                    "max_tokens": 8,
+                    "messages": [{"role": "user", "content": "ping"}],
+                },
+                timeout=min(timeout, 15.0),
+            )
+        else:
+            resp = httpx.post(
+                f"{base_url}/chat/completions",
+                headers={
+                    "Authorization": f"Bearer {api_key}",
+                    "Content-Type": "application/json",
+                },
+                json={
+                    "model": model,
+                    "max_tokens": 8,
+                    "temperature": 0,
+                    "messages": [{"role": "user", "content": "ping"}],
+                },
+                timeout=min(timeout, 15.0),
+            )
+        elapsed_ms = round((time.perf_counter() - t0) * 1000.0, 1)
+        if resp.status_code == 200:
+            return {
+                "ok": True,
+                "provider": provider,
+                "model": model,
+                "latency_ms": elapsed_ms,
+                "message": f"连通成功（{provider} / {model}，耗时 {elapsed_ms} ms）。",
+            }
+        err_text = sanitize_llm_error(f"HTTP {resp.status_code}", api_key)
+        return {
+            "ok": False,
+            "provider": provider,
+            "model": model,
+            "latency_ms": elapsed_ms,
+            "message": f"接口返回异常：{err_text}",
+        }
+    except Exception as exc:  # noqa: BLE001
+        elapsed_ms = round((time.perf_counter() - t0) * 1000.0, 1)
+        err_text = sanitize_llm_error(f"{type(exc).__name__}: {exc}", api_key)
+        return {
+            "ok": False,
+            "provider": provider,
+            "model": model,
+            "latency_ms": elapsed_ms,
+            "message": f"连接失败：{err_text}",
+        }
