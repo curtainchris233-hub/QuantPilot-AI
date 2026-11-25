@@ -25,7 +25,7 @@
 <p align="center">
   <img src="docs/screenshots/01-dashboard.png" alt="QuantPilot AI Glacier Glass 个人跨市场投资工作台" width="100%" />
 </p>
-<p align="center"><em>Glacier Glass 冰川玻璃工作台（<code>/</code>）：美股 / 港股 / A 股 / 宏观跨资产实时脉搏、板块热度、持仓收益与多币种自选池（支持玻璃态 / 高清晰锐利视图一键切换）</em></p>
+<p align="center"><em>Glacier Glass 冰川玻璃工作台（<code>/</code>）：美 / 港 / A 股三市场实时开闭盘倒计时、宏观跨资产脉搏、板块热度、持仓收益、多分组命名自选池与 <code>PriceFlash</code> 跳动高亮（支持玻璃态 / 高清晰锐利视图一键切换）</em></p>
 
 ---
 
@@ -46,6 +46,36 @@ flowchart LR
 ## 🖼️ 核心功能页面实拍展示
 
 > 以下截图均来自本地运行中的 QuantPilot AI 真实界面（接入真实行情网关与 `LocalPaper` 模拟演示账户），无任何静态效果图伪造。
+
+### 🆕 v3.2 新增：OpenBB 机构级数据源 · 价格 / 均线穿越预警
+
+#### 价格与 MA20/50/100/200 均线穿越预警中心（`/signals?tab=alerts`）
+统一管理全部个性化预警：价格上穿 / 下破、均线金叉 / 跌破，创建时自动记录基线方向，**只在真正"穿越"那一刻触发一次**（不会每轮扫描重复轰炸），触发后联动已配置的 Webhook 通知；已触发 / 监控中 / 已暂停状态一目了然，可随时暂停、恢复或删除。
+
+<p align="center">
+  <img src="docs/screenshots/11-price-sma-alerts.png" alt="价格与均线穿越预警中心" width="100%" />
+</p>
+
+#### 个股页一键创建预警（`/stock/[symbol]`）
+在个股页点「创建预警」即可弹出预警面板，支持价格阈值与 MA20/50/100/200 均线穿越两种模式：系统自动带入当前参考价，并按方向预填 ±5% 的建议目标价、实时显示距现价涨跌幅，**默认值由系统推断、用户只需确认**。
+
+<p align="center">
+  <img src="docs/screenshots/12-price-alert-modal.png" alt="个股页一键创建价格 / 均线穿越预警" width="100%" />
+</p>
+
+#### OpenBB 机构数据源目录与 4 层韧性遥测（`/settings`）
+零 API Key 直连 CBOE CDN、Nasdaq API、SEC EDGAR XBRL 审计财报、美联储 H.15 收益率曲线与 NY Fed SOFR，可选 Finnhub 多 Key 轮换池；设置页实时展示各数据源健康状态、熔断跳过次数与逐源冷却剩余时间。
+
+<p align="center">
+  <img src="docs/screenshots/13-openbb-data-catalog.png" alt="OpenBB 机构数据源目录与 4 层韧性遥测" width="100%" />
+</p>
+
+#### 跨资产宏观：美联储 H.15 美债收益率曲线（`/` → 市场概览 · 跨资产）
+首页市场概览切到「跨资产」即可看到美债 10Y / 黄金 GLD / 波动率 VIX 实时快照，以及基于美联储 H.15 官方数据的 2Y / 10Y 收益率与 10Y-2Y 利差曲线形态（正向陡峭 / 平坦 / 倒挂）自动判读。
+
+<p align="center">
+  <img src="docs/screenshots/10-macro-yield-curve.png" alt="美联储 H.15 美债收益率曲线与跨资产概览" width="100%" />
+</p>
 
 ### 1. K 线趋势工作台：缠论自动画线、多周期共振与零未来函数回放（`/trend`）
 
@@ -312,7 +342,7 @@ npx tsc --noEmit && npm run build
 - [x] **AI Trading Phase A–C**：多券商 Hub（LocalPaper/OKX/Binance/Longbridge/IBKR）、Fernet 加密金库、硬风控与 Kill-Switch、零未来函数回测 + WFO + Ledoit-Wolf 风险平价、零资金影子盘与 Mortality 墓碑、自主机器人 + AI 黑天鹅 Veto、6 个月事前验尸、FIFO 交易复盘记分卡
 - [x] **生产级工程加固（PR #8–#9）**：`Decimal` 跨市场手数/价差与 A 股 T+1 防线、分级回撤减速、总仓位/ADV 上限、交易所权威对账与待审单 TTL 过期、可组合保护锁（`StoplossGuard` / `LowProfitSymbolGuard`）、实盘 `t-stat` 动态资金乘数、SQLite WAL 并发优化
 - [x] **Glacier Glass 视觉重塑、极简 UX 与 Apple 级动效工艺（PR #10–#11）**：Glacier Glass 冰川玻璃设计系统 + 官方品牌 Logo + 双清晰度视图（Glass / Crisp）；按 8 项「复杂留给系统」准则重构全站 9 页交互（中文/裸代码智能识别、防误碰确认层、5 秒撤销 Toast、Kill-Switch 两步倒计时、就地术语气泡）；建立 12 类状态变化统一动效体系并完成 Playwright CLS/FPS 实测验收
-- [x] **OpenBB 机构级数据源与 OpenStock 体验升级（PR #12）**：零 Key 接入 CBOE CDN、Nasdaq API、SEC EDGAR XBRL 审计财报、美联储 H.15 收益率曲线与 NY Fed SOFR + 4 层韧性引擎（并发去重/熔断冷却/多 Key 轮换）；上线个性化价格与 MA20/50/100/200 均线穿越预警（联动 Webhook）、多分组命名自选池、多标的快速标签栏、三市场开闭盘倒计时、`PriceFlash` 跳动高亮与快讯相关度/多空催化评分
+- [x] **OpenBB 机构级数据源与 OpenStock 体验升级（PR #12，已合并）**：零 Key 接入 CBOE CDN、Nasdaq API、SEC EDGAR XBRL 审计财报、美联储 H.15 收益率曲线与 NY Fed SOFR + 4 层韧性引擎（并发去重/熔断冷却/多 Key 轮换）；上线个性化价格与 MA20/50/100/200 均线穿越预警（联动 Webhook）、多分组命名自选池、多标的快速标签栏、三市场开闭盘倒计时、`PriceFlash` 跳动高亮与快讯相关度/多空催化评分
 - [ ] **Next — 实时流与深色终端扩展**：WebSocket 盘中行情推送、Glacier Dark 夜间低眩光主题、多账户跨币种组合净值归因与移动端快捷审批体验
 
 ---
