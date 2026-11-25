@@ -1,0 +1,285 @@
+"""High-level Trend Analysis & Anti-Lookahead Replay Orchestration Service."""
+
+from __future__ import annotations
+
+import logging
+from datetime import datetime, timezone
+from typing import Any, Dict, List, Optional
+
+from data_gateway.gateway import gateway
+from data_gateway.quality import QualityStatus
+from data_gateway.symbols import resolve_symbol_identity
+from trend.chanlun import analyze_chanlun
+from trend.planner import (
+    INTERVAL_NAME,
+    classify_timeframe_stage,
+    evaluate_replay_outcome,
+    generate_structural_plan,
+    synthesize_multi_timeframe,
+)
+
+logger = logging.getLogger(__name__)
+
+SUPPORTED_TREND_INTERVALS = ("1mo", "1wk", "1d", "60m")
+
+
+class TrendDataUnavailableError(RuntimeError):
+    """Raised when no valid historical K-line series is available for trend analysis."""
+
+
+def _slice_bars_up_to_date(bars: List[Dict[str, Any]], cutoff_date_prefix: str) -> List[Dict[str, Any]]:
+    """Filter daily/weekly/monthly bars to `date <= cutoff_date_prefix` to prevent cross-TF lookahead."""
+    if not cutoff_date_prefix or len(cutoff_date_prefix) < 10:
+        return bars
+    day_str = cutoff_date_prefix[:10]
+    return [b for b in bars if str(b.get("label") or b.get("date") or "")[:10] <= day_str]
+
+
+def build_multi_timeframe_resonance(
+    canonical: str,
+    market: str,
+    cutoff_date_str: Optional[str] = None,
+    precomputed: Optional[Dict[str, Dict[str, Any]]] = None,
+    force_refresh: bool = False,
+) -> Dict[str, Any]:
+    """Evaluate 3-level resonance (`1wk + 1d + 60m`, with honest fallback to `1mo + 1wk + 1d`)."""
+    pre = precomputed or {}
+    degraded_note: Optional[str] = None
+
+    def _get_tf_chanlun(iv: str) -> tuple[Dict[str, Any], Dict[str, Any]]:
+        if iv in pre:
+            return pre[iv]["chanlun"], pre[iv]["prov"]
+        bars, prov = gateway.get_trend_bars(canonical, interval=iv, force_refresh=force_refresh)
+        if cutoff_date_str and iv in ("1d", "1wk", "1mo"):
+            bars = _slice_bars_up_to_date(bars, cutoff_date_str)
+        return analyze_chanlun(bars), prov
+
+    # In historical replay mode (`cutoff_date_str` set), 60m cannot reliably cover multi-year history,
+    # and on A-Shares free 60m is often unavailable -> probe 60m first when live, fallback cleanly.
+    use_60m = cutoff_date_str is None
+    cl_60m: Optional[Dict[str, Any]] = None
+    if use_60m:
+        cl_60m_cand, prov_60m = _get_tf_chanlun("60m")
+        if not cl_60m_cand.get("insufficient_data") and len(cl_60m_cand.get("bars") or []) >= 15:
+            cl_60m = cl_60m_cand
+        else:
+            reason = prov_60m.get("unavailable_reason") or "60分钟线样本不足"
+            degraded_note = f"{reason}，已自动切换为【月线 + 周线 + 日线】三级波段共振口径。"
+    else:
+        degraded_note = "历史回放模式下采用【月线 + 周线 + 日线】同截止日截断对齐，严防跨周期未来函数。"
+
+    if cl_60m is not None:
+        cl_wk, _ = _get_tf_chanlun("1wk")
+        cl_1d, _ = _get_tf_chanlun("1d")
+        stages = [
+            classify_timeframe_stage("1wk", cl_wk),
+            classify_timeframe_stage("1d", cl_1d),
+            classify_timeframe_stage("60m", cl_60m),
+        ]
+    else:
+        cl_mo, _ = _get_tf_chanlun("1mo")
+        cl_wk, _ = _get_tf_chanlun("1wk")
+        cl_1d, _ = _get_tf_chanlun("1d")
+        stages = [
+            classify_timeframe_stage("1mo", cl_mo),
+            classify_timeframe_stage("1wk", cl_wk),
+            classify_timeframe_stage("1d", cl_1d),
+        ]
+
+    return synthesize_multi_timeframe(stages, degraded_note=degraded_note)
+
+
+def analyze_symbol_trend(
+    symbol: str,
+    interval: str = "1d",
+    period: Optional[str] = None,
+    cutoff_index: Optional[int] = None,
+    allow_short: bool = False,
+    reveal_outcome: bool = False,
+    force_refresh: bool = False,
+) -> Dict[str, Any]:
+    """Full Chanlun K-line decomposition, multi-timeframe verdict, structural plan & replay."""
+    ident = resolve_symbol_identity(symbol)
+    canonical = ident["canonical"]
+    market = ident["market"]
+    currency = ident["currency"]
+
+    req_iv = (interval or "1d").strip().lower()
+    if req_iv == "1h":
+        req_iv = "60m"
+    elif req_iv == "1w":
+        req_iv = "1wk"
+    elif req_iv == "1m":
+        req_iv = "1mo"
+    if req_iv not in SUPPORTED_TREND_INTERVALS:
+        raise ValueError(f"Unsupported trend interval {interval!r}; expected one of {SUPPORTED_TREND_INTERVALS}")
+
+    quote = gateway.get_quote(canonical, force_refresh=force_refresh)
+    name = quote.get("name") or canonical
+
+    effective_iv = req_iv
+    degraded_interval_note: Optional[str] = None
+    full_bars, bar_prov = gateway.get_trend_bars(
+        canonical,
+        interval=effective_iv,
+        period=period,
+        force_refresh=force_refresh,
+    )
+
+    # Honest fallback when 60m is requested on a market/symbol without free 60m coverage (e.g. A-Shares)
+    if not full_bars and effective_iv == "60m":
+        reason = bar_prov.get("unavailable_reason") or "60分钟线暂不可用"
+        effective_iv = "1d"
+        full_bars, bar_prov = gateway.get_trend_bars(
+            canonical,
+            interval="1d",
+            period=period or "1y",
+            force_refresh=force_refresh,
+        )
+        if full_bars:
+            degraded_interval_note = f"{reason}，主图已自动回退展示日线结构。"
+
+    if not full_bars:
+        raise TrendDataUnavailableError(f"未取得 {canonical} 的有效历史 K 线，无法执行缠论趋势分析。")
+
+    # Pre-clean full series once so indices are 100% consistent between full & replay slices
+    full_chanlun = analyze_chanlun(full_bars)
+    clean_full_bars = full_chanlun["bars"]
+    total_bars = len(clean_full_bars)
+    if total_bars < 5:
+        raise TrendDataUnavailableError(f"{canonical} 有效 K 线不足 5 根，无法生成趋势工作台视图。")
+
+    # Navigation bookmarks across the loaded window (used ONLY by replay jump buttons)
+    signal_bookmarks = [
+        {
+            "bar_idx": s["bar_idx"],
+            "time": s["time"],
+            "label": s["label"],
+            "code": s["code"],
+            "name": s["name"],
+            "side": s["side"],
+            "price": s["price"],
+        }
+        for s in full_chanlun["signals"]
+    ]
+
+    is_replay = cutoff_index is not None and cutoff_index < total_bars - 1
+    if cutoff_index is not None:
+        clamped_cutoff = max(9 if total_bars >= 10 else 0, min(int(cutoff_index), total_bars - 1))
+    else:
+        clamped_cutoff = total_bars - 1
+
+    if is_replay:
+        # STRICT ANTI-LOOKAHEAD: pass ONLY `clean_full_bars[:clamped_cutoff + 1]` into Chanlun & Plan!
+        visible_slice = clean_full_bars[: clamped_cutoff + 1]
+        future_slice = clean_full_bars[clamped_cutoff + 1 :]
+        chanlun = analyze_chanlun(visible_slice)
+        cutoff_date_str = str(visible_slice[-1]["label"])[:10]
+        pre_map = {effective_iv: {"chanlun": chanlun, "prov": bar_prov}}
+        resonance = build_multi_timeframe_resonance(
+            canonical,
+            market,
+            cutoff_date_str=cutoff_date_str,
+            precomputed=pre_map,
+            force_refresh=False,
+        )
+    else:
+        visible_slice = clean_full_bars
+        future_slice = []
+        chanlun = full_chanlun
+        pre_map = {effective_iv: {"chanlun": chanlun, "prov": bar_prov}}
+        resonance = build_multi_timeframe_resonance(
+            canonical,
+            market,
+            cutoff_date_str=None,
+            precomputed=pre_map,
+            force_refresh=force_refresh,
+        )
+
+    primary_stage = classify_timeframe_stage(effective_iv, chanlun)
+    plan = generate_structural_plan(
+        symbol=canonical,
+        currency=currency,
+        primary_interval=effective_iv,
+        chanlun_data=chanlun,
+        stage=primary_stage,
+        resonance=resonance,
+        allow_short=allow_short,
+    )
+
+    replay_outcome = (
+        evaluate_replay_outcome(plan, chanlun["bars"][-1], future_slice)
+        if (is_replay and reveal_outcome)
+        else None
+    )
+    ghost_future_bars = (
+        [
+            {
+                "idx": b["idx"],
+                "time": b["time"],
+                "label": b["label"],
+                "open": b["open"],
+                "high": b["high"],
+                "low": b["low"],
+                "close": b["close"],
+                "volume": b["volume"],
+            }
+            for b in future_slice[:80]
+        ]
+        if (is_replay and reveal_outcome)
+        else []
+    )
+
+    last_visible = chanlun["bars"][-1]
+    prev_visible = chanlun["bars"][-2] if len(chanlun["bars"]) >= 2 else None
+    bar_chg_pct = (
+        round(((last_visible["close"] - prev_visible["close"]) / prev_visible["close"]) * 100.0, 2)
+        if prev_visible and prev_visible["close"] > 0
+        else None
+    )
+
+    return {
+        "symbol": ident["input"],
+        "canonical_symbol": canonical,
+        "name": name,
+        "market": market,
+        "currency": currency,
+        "market_timezone": ident["timezone"],
+        "requested_interval": req_iv,
+        "effective_interval": effective_iv,
+        "interval_label": INTERVAL_NAME.get(effective_iv, effective_iv),
+        "degraded_interval_note": degraded_interval_note,
+        "generated_at": datetime.now(timezone.utc).isoformat(),
+        "data_quality": {
+            "quality_status": bar_prov.get("quality_status") or QualityStatus.DELAYED,
+            "source": bar_prov.get("source") or "unknown",
+            "fetched_at": bar_prov.get("fetched_at"),
+        },
+        "replay": {
+            "is_replay": is_replay,
+            "cutoff_index": clamped_cutoff,
+            "total_bars": total_bars,
+            "cutoff_label": last_visible["label"],
+            "cutoff_close": last_visible["close"],
+            "cutoff_change_pct": bar_chg_pct,
+            "remaining_future_bars": len(future_slice),
+            "reveal_outcome": bool(is_replay and reveal_outcome),
+            "outcome": replay_outcome,
+            "ghost_future_bars": ghost_future_bars,
+            "signal_bookmarks": signal_bookmarks,
+        },
+        "chanlun": {
+            "bars": chanlun["bars"],
+            "bars_count": chanlun["bars_count"],
+            "merged_count": chanlun["merged_count"],
+            "insufficient_data": chanlun["insufficient_data"],
+            "fractals": chanlun["fractals"],
+            "strokes": chanlun["strokes"],
+            "segments": chanlun["segments"],
+            "zhongshu": chanlun["zhongshu"],
+            "signals": chanlun["signals"],
+        },
+        "primary_stage": primary_stage,
+        "resonance": resonance,
+        "plan": plan,
+    }

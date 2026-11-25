@@ -28,9 +28,11 @@ from data_gateway.providers import (
     fetch_tencent_rt_quote,
     fetch_tencent_valuation,
     fetch_yahoo_v8_bars,
+    fetch_yahoo_v8_intraday_bars,
     fetch_yahoo_v8_quote,
     fetch_yfinance_bars,
     fetch_yfinance_info,
+    fetch_yfinance_intraday_bars,
     fetch_yfinance_quote,
     safe_float,
     safe_str,
@@ -438,6 +440,16 @@ class MarketDataGateway:
 
     def _fetch_tencent_valuation(self, ident: Dict[str, str]) -> Dict[str, Any]:
         return fetch_tencent_valuation(ident)
+
+    def _fetch_yahoo_v8_intraday_bars(
+        self, ident: Dict[str, str], range_str: str = "3mo", interval: str = "60m"
+    ) -> BarFetchResult:
+        return fetch_yahoo_v8_intraday_bars(ident, range_str=range_str, interval=interval)
+
+    def _fetch_yfinance_intraday_bars(
+        self, ident: Dict[str, str], period: str = "3mo", interval: str = "60m"
+    ) -> BarFetchResult:
+        return fetch_yfinance_intraday_bars(ident, period=period, interval=interval)
 
     def _dispatch_bar_provider(
         self,
@@ -1090,6 +1102,113 @@ class MarketDataGateway:
             force_refresh=force_refresh,
         )
         return bars
+
+    def get_trend_bars(
+        self,
+        symbol: str,
+        interval: str = "1d",
+        period: Optional[str] = None,
+        force_refresh: bool = False,
+    ) -> Tuple[List[Dict[str, Any]], Dict[str, Any]]:
+        """Fetch multi-timeframe OHLCV bars (`1mo`, `1wk`, `1d`, `60m`) for Chanlun analysis.
+
+        Keeps `/api/market/bars/{symbol}` untouched while adding unified `time` and
+        `label` keys plus 60m intraday support with honest degradation provenance.
+        """
+        ident = resolve_symbol_identity(symbol)
+        canonical = ident["canonical"]
+        raw_iv = (interval or "1d").strip().lower()
+
+        if raw_iv in ("60m", "1h"):
+            range_str = (period or "3mo").strip().lower()
+            if range_str not in ("5d", "1mo", "3mo", "6mo"):
+                range_str = "3mo"
+
+            cache_key = f"trend_60m:{canonical}:{range_str}"
+            if not force_refresh:
+                cached = self.cache.get(cache_key)
+                if isinstance(cached, dict) and isinstance(cached.get("bars"), list):
+                    prov = dict(cached.get("provenance") or {})
+                    prov["cache_hit"] = True
+                    return list(cached["bars"]), prov
+
+            tried: List[str] = []
+            for prov_name, fn in (
+                ("yahoo_v8", lambda: self._fetch_yahoo_v8_intraday_bars(ident, range_str=range_str, interval="60m")),
+                ("yfinance", lambda: self._fetch_yfinance_intraday_bars(ident, period=range_str, interval="60m")),
+            ):
+                if not ident.get("yahoo"):
+                    continue
+                tried.append(prov_name)
+                t0 = time.perf_counter()
+                try:
+                    res = fn()
+                    elapsed_ms = (time.perf_counter() - t0) * 1000.0
+                    if res.bars:
+                        self._record_health(prov_name, elapsed_ms, True)
+                        prov = {
+                            "source": res.source,
+                            "quality_status": QualityStatus.DELAYED,
+                            "fetched_at": datetime.now(timezone.utc).isoformat(),
+                            "fallback_chain_tried": tried,
+                            "cache_hit": False,
+                            "canonical_symbol": canonical,
+                            "market": ident["market"],
+                            "timezone": ident["timezone"],
+                            "currency": ident["currency"],
+                            "interval": "60m",
+                        }
+                        self.cache.set(cache_key, {"bars": res.bars, "provenance": prov}, ttl_seconds=180)
+                        return res.bars, prov
+                except Exception as exc:  # noqa: BLE001
+                    elapsed_ms = (time.perf_counter() - t0) * 1000.0
+                    self._record_health(prov_name, elapsed_ms, False, str(exc))
+                    logger.warning("60m bar fetch failed via %s for %s: %s", prov_name, canonical, exc)
+
+            reason = (
+                "A 股免费源暂不提供稳定的 60 分钟复权数据"
+                if ident["market"] == "a_share"
+                else "当前上游 60 分钟 K 线暂不可用"
+            )
+            return [], {
+                "source": "none",
+                "quality_status": QualityStatus.UNAVAILABLE,
+                "fetched_at": datetime.now(timezone.utc).isoformat(),
+                "fallback_chain_tried": tried,
+                "cache_hit": False,
+                "canonical_symbol": canonical,
+                "market": ident["market"],
+                "timezone": ident["timezone"],
+                "currency": ident["currency"],
+                "interval": "60m",
+                "unavailable_reason": reason,
+            }
+
+        norm_iv = _normalize_interval(interval)
+        default_period = "5y" if norm_iv == "1mo" else ("3y" if norm_iv == "1wk" else "1y")
+        use_period = period or default_period
+        raw_bars, prov = self.get_bars_with_provenance(
+            canonical,
+            period=use_period,
+            interval=norm_iv,
+            force_refresh=force_refresh,
+        )
+        normalized = [
+            {
+                "time": b["date"],
+                "label": b["date"],
+                "date": b["date"],
+                "open": b["open"],
+                "high": b["high"],
+                "low": b["low"],
+                "close": b["close"],
+                "volume": b.get("volume", 0.0),
+            }
+            for b in raw_bars
+        ]
+        prov_out = dict(prov)
+        prov_out["interval"] = norm_iv
+        return normalized, prov_out
 
     # ------------------------------------------------------------------
     # Real Financial Fundamentals Snapshot (F7 + MD-6)

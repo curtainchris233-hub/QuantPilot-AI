@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { useParams } from "next/navigation";
 import Link from "next/link";
-import { ArrowLeft, BookOpenText, ClipboardCheck, RefreshCw } from "lucide-react";
+import { ArrowLeft, BookOpenText, ClipboardCheck, RefreshCw, TrendingUp } from "lucide-react";
 import {
   ApiError,
   fetchBars,
@@ -180,6 +180,14 @@ export default function StockPage() {
           返回工作台
         </Link>
         <div className="flex flex-wrap items-center gap-1.5">
+          <Button
+            variant="secondary"
+            size="sm"
+            href={`/trend?symbol=${encodeURIComponent(symbol)}`}
+          >
+            <TrendingUp className="h-3.5 w-3.5 text-accent" aria-hidden />
+            缠论趋势与回放
+          </Button>
           <Button
             variant="secondary"
             size="sm"

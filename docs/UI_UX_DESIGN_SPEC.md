@@ -552,37 +552,35 @@ React / Next.js · TypeScript · Tailwind CSS · shadcn/ui · Lucide Icons · Tr
 # 附录 A：实现状态对照
 
 > **这一节是诚实的进度说明，不是承诺。** 规范描述目标，本节描述现状。
-> 核对时间：2026-11-18 · 代码基线 `main`
+> 核对时间：2026-11-25 · 代码基线 `feat/chanlun-trend-workbench`
 
-## A.1 页面覆盖：6 / 12
+## A.1 页面覆盖：8 / 12（含新增 K 线趋势工作台 `/trend`）
 
 | 规范页面 | 当前路由 | 状态 |
 |---|---|---|
-| PAGE 01 Dashboard | `/` | ✅ 已实现（三栏仪表盘） |
-| PAGE 12 Data Center（部分） | `/settings` | 🟡 部分实现（数据源健康 + 适配器 + 评分权重） |
-| PAGE 03 Quantitative Scoring（部分） | `/screener` · `/stock/[symbol]` | 🟡 部分实现（三维评分 + provenance，无雷达图/因子贡献图） |
+| PAGE 01 Dashboard（跨市场工作台） | `/` | ✅ 已实现（跨市场脉搏 + 快讯影响分析 + 自选池 + 模拟盘） |
+| **新增：K 线趋势工作台（缠论 + 共振 + 回放）** | **`/trend`** | **✅ 已实现（缠论分型/笔/线段/中枢画线 + 周/日/60m 多空共振 + 自动入场/止损止盈 + 零未来函数回放 + 自选新变化监测）** |
+| PAGE 02 AI Research | `/research` | ✅ 已实现（确定性十维证据链简报 + 可选自定义 OpenAI 兼容 LLM 深度解读） |
+| PAGE 12 Data Center（部分） | `/settings` | ✅ 已实现（数据源健康 + 适配器 + LLM 配置 + Webhook 异动推送 + 评分权重） |
+| PAGE 03 Quantitative Scoring | `/screener` · `/stock/[symbol]` | ✅ 已实现（`measured_v2` 三维评分 + 因子可视化拆解 + provenance） |
 | PAGE 05 Trading Signals | `/signals` | 🟡 部分实现（L1/L2/L3 分组 + 日报，无筛选/排序/历史查询） |
-| PAGE 08 Backtesting | `/strategy` | 🟡 部分实现（单标回测 + 指标，无热力图/交易分布/日志） |
-| PAGE 06 Trading Plans | `TradePlanModal` | 🟡 部分实现（弹窗形态，无版本管理、无价格区间图） |
-| PAGE 02 AI Research | — | ❌ 未实现（后端无 LLM 引擎） |
+| PAGE 08 Backtesting | `/strategy` | ✅ 已实现（单标回测 + Recharts 交互资金曲线 + 真实指数基准对比） |
+| PAGE 06 Trading Plans | `TradePlanModal` · `/trend` | ✅ 已实现（弹窗模拟盘下单 + `/trend` 结构化入场/触发/止损/T1/T2 计划带） |
 | PAGE 04 ML Predictions | — | ❌ 未实现（后端无 ML 引擎） |
 | PAGE 07 Strategy Marketplace | — | ❌ 未实现（仅策略下拉列表） |
 | PAGE 09 Portfolio & Risk | — | ❌ 未实现（仅首页摘要，无独立风控页） |
 | PAGE 10 Trade Journal | — | ❌ 未实现 |
 | PAGE 11 Engine Orchestration | — | ❌ 未实现 |
 
-## A.2 布局：与规范不一致
+## A.2 布局：桌面端可折叠侧边栏
 
 | 规范要求 | 当前实现 | 差异 |
 |---|---|---|
-| 顶部导航栏 56–64px | 无（仅 `<md` 有顶部条） | 桌面端改为左侧图标栏 |
-| 左侧 Sidebar 210–230px | **64px 图标栏**（`w-16`） | 窄得多，只有图标 + 极小标签，无 7 组分组 |
-| 中央 12-column Grid | dashboard 用 `grid-cols-[minmax(0,1fr)_320px]` | 仅首页两栏，其余页面纵向单列 |
-| 右侧栏 280–320px，可折叠 | 320px，`hidden lg:block`，**不可折叠** | 无折叠交互 |
+| 顶部导航栏 56–64px | 仅 `<md` 窄屏有顶部条 | 桌面端采用左侧可折叠导航栏 |
+| 左侧 Sidebar 210–230px | **220px 展开态 ↔ 64px 折叠图标栏**（支持一键切换并持久化至 `localStorage`） | 已对齐宽度，保持精简平铺一级路由 |
+| 中央工作区 | 首页两栏、`/trend` 三栏（`288px + 1fr + 336px`） | 按工作台信息密度定制 |
 
-**说明**：左侧栏从 210–230px 缩到 64px 是上一轮的刻意选择（参考 AInvest 的图标栏形态）。若要回到规范的 210–230px 分组菜单，需重做导航外壳。
-
-## A.3 色彩：两套体系并存，**尚未统一**
+## A.3 色彩：两套体系并存，**当前保留青色（Teal）**
 
 | Token | 规范值 | 当前实现值 | 状态 |
 |---|---|---|---|
@@ -590,14 +588,12 @@ React / Next.js · TypeScript · Tailwind CSS · shadcn/ui · Lucide Icons · Tr
 | 卡片背景 | `#FFFFFF` | `#ffffff`（`panel`） | ✅ |
 | 主文字 | `#111827` | `#0f172a`（`ink`） | ≈ 近似 |
 | 次文字 | `#64748B` | `#64748b`（`muted`） | ✅ |
-| **品牌色** | **`#2563EB`（蓝）** | **`#0e7490`（teal）** | ⚠️ **不一致** |
-| 浅品牌底 | `#EFF6FF` | `#e0f2f5`（`accentSoft`） | ⚠️ 不一致 |
+| **品牌色** | **`#2563EB`（蓝）** | **`#0e7490`（teal）** | ℹ️ **用户已确认现阶段保留青色 `#0e7490`** |
+| 浅品牌底 | `#EFF6FF` | `#e0f2f5`（`accentSoft`） | ℹ️ 随青色体系 |
 | 涨 | `#00A870` | `#047857`（`positive`） | ⚠️ 不一致 |
 | 跌 | `#EF4444` | `#b91c1c`（`negative`） | ⚠️ 不一致 |
 | 警示 | `#F59E0B` | `#b45309`（`caution`） | ⚠️ 不一致 |
 | 边框 | `#E5E7EB` | `#e3e8ef`（`line`） | ≈ 近似 |
-
-> ⚠️ **这是一个待决事项，不是笔误。** 当前实现是 teal 主题，规范要求 blue 主题。切换会牵动全站每一个组件、以及所有依赖 `positive`/`negative` 语义色的图表。需要明确决策后才能执行。
 
 ## A.4 字体：未引入 Inter
 
@@ -605,9 +601,9 @@ React / Next.js · TypeScript · Tailwind CSS · shadcn/ui · Lucide Icons · Tr
 - 当前 `tailwind.config.ts` 的 `fontFamily.sans` 是系统字体栈（`-apple-system` → `Segoe UI` → `PingFang SC`），**未加载 Inter**
 - 字号层级已接近规范（`micro` 11px / `label` 12px / `body` 14px / `h3` 18px / `h2` 22px / `h1` 28px）
 
-## A.5 图表：TradingView Lightweight Charts + Recharts 已接入
+## A.5 图表：TradingView Lightweight Charts + Canvas 缠论叠加层 + Recharts
 
-- 已接入 `lightweight-charts`（交互式 OHLC K 线 + 成交量柱 + 可开关 MA5/MA20/MA60 均线 + 十字光标查价，支持多周期与 1D/1W/1M 切换）
+- 已接入 `lightweight-charts`（交互式 OHLC K 线 + 成交量柱 + MA5/MA20/MA60 均线 + **`ChanlunChart` 双窗格同步 MACD(12,26,9) 与 HiDPI Canvas 缠论画线层**：直接绘制分型、实线确认笔/虚线当下笔、特征序列线段、`[ZD, ZG]` 中枢框、`1B..3S` 买卖点、入场区间阴影带与历史回放半透明未来验证 K 线）
 - 已接入 `recharts`（三维评分因子可视化拆解 `ScoreBreakdownChart`、策略回测交互资金曲线 `BacktestEquityChart`，仍严格遵守 `connectNulls={false}` 与降级基准不绘制防线）
 - `Sparkline`（自选迷你走势，保留 `null` 断线语义）继续使用轻量 SVG
 
@@ -624,7 +620,7 @@ React / Next.js · TypeScript · Tailwind CSS · shadcn/ui · Lucide Icons · Tr
 | 区分历史事实 / 当前市场数据 | ✅ 每处数据带 `quality_status`（含 `EOD`）与 `asOf` 时间戳，支持美/港/A 股多币种 |
 | 区分模型预测 | ⛔ 无 ML 预测引擎，无可区分内容 |
 | 区分 AI 解读 | ✅ 前后端全闭环上线：独立 AI 研报中心 `/research`（`GET /api/research/{symbol}`）+ 首页/个股快讯「影响分析」抽屉（`POST /api/intelligence/analyze-event`），严格分层展示「新闻/实盘事实」「量化推断」「证伪条件」「证据链 `[E1]..[En]`」与可选「AI 深度解读」（未配 Key 时显式退化为免费规则化证据简报，`ai_interpretation=null`） |
-| 区分交易信号 | ✅ L1/L2/L3 分级，且 L2 明确标注「待人工复核 · 非买入指令」 |
+| 区分交易信号 | ✅ L1/L2/L3 分级，且 `/trend` 缠论 `1B..3S` 买卖点与智能双模结构计划均明确附带触发条件与证伪条件 |
 | 区分用户决策 | ✅ 所有下单需在弹窗中人工确认，`UNAVAILABLE`/`NO_EQUITY`/`TOO_SMALL` 禁用提交 |
 | 评分可追溯 | ✅ 投资评分已升级至 `measured_v2`（真实 22 项财报指标 + 确定性技术指标 + UZI 意见一致性与估值消化），`provenance` 动态展示 `factor_status` / `measured_inputs` / `heuristic_components` / `unavailable_inputs` / `assumptions` / `limitations` |
 
@@ -636,6 +632,8 @@ React / Next.js · TypeScript · Tailwind CSS · shadcn/ui · Lucide Icons · Tr
 - **`usablePrice()` 单点判定**：`price <= 0` 或 `quality_status === UNAVAILABLE` 时整块不渲染任何价格数字（避免后端 `0.0` 被渲染成 `$0.00`）
 - **降级基准不绘制**：`benchmark.source === BUY_AND_HOLD_SELF` 时一条基准线都不画，因为那不是真实指数
 - **screener UNAVAILABLE 行显示 `—` 而非 `0`**
+- **`/trend` 历史回放零未来函数铁律**：回放截断模式严格只将 `bars[:cutoff_index + 1]` 送入缠论几何引擎与高周期共振计算，绝不偷看未来 K 线；A 股等免费源缺失 `60m` 时诚实披露并降级为 `月 + 周 + 日` 三级共振
+- **自选监测「新变化才提醒」**：基于结构状态指纹（`trend_monitor_states`）差量比对，相同结构重复扫描绝不刷屏，且 Webhook URL 全链路脱敏存储与回显
 
 ### 判据：如何识别一个 `0` 是不是「缺失」哨兵
 

@@ -13,6 +13,7 @@ import {
   type AppConfig,
 } from "@/lib/api";
 import { LlmSettingsCard } from "@/components/LlmSettingsCard";
+import { WebhookSettingsCard } from "@/components/WebhookSettingsCard";
 import {
   Button,
   Card,
@@ -189,6 +190,8 @@ export default function SettingsPage() {
       />
 
       <LlmSettingsCard />
+
+      <WebhookSettingsCard />
 
       <div className="grid gap-3 lg:grid-cols-3">
         <Card>

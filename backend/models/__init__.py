@@ -9,6 +9,7 @@ from models.signal import TradeSignal, TradePlan, DailyBrief
 from models.trade import SimulatedAccount, SimulatedOrder, PortfolioHolding
 from models.setting import AppSetting
 from models.intelligence import MarketNewsItem, EventAnalysisCache
+from models.trend import TrendMonitorState, TrendAlertEvent
 
 __all__ = [
     "StockQuote",
@@ -25,5 +26,7 @@ __all__ = [
     "AppSetting",
     "MarketNewsItem",
     "EventAnalysisCache",
+    "TrendMonitorState",
+    "TrendAlertEvent",
 ]
 

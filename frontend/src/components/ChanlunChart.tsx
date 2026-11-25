@@ -1,0 +1,715 @@
+"use client";
+
+import { useEffect, useMemo, useRef, useState } from "react";
+import {
+  ColorType,
+  CrosshairMode,
+  LineStyle,
+  createChart,
+  type CandlestickData,
+  type HistogramData,
+  type IChartApi,
+  type ISeriesApi,
+  type LineData,
+  type SeriesMarker,
+  type Time,
+} from "lightweight-charts";
+import clsx from "clsx";
+import {
+  type ChanlunBar,
+  type ChanlunFractal,
+  type ChanlunSegment,
+  type ChanlunSignal,
+  type ChanlunStroke,
+  type ChanlunZhongshu,
+  type GhostBar,
+  type StructuralPlan,
+} from "@/lib/api";
+import { EmptyBlock, fmtMoney, fmtNumber, fmtPct } from "@/components/ui";
+
+export type ChanlunLayerToggles = {
+  fractals: boolean;
+  strokes: boolean;
+  segments: boolean;
+  zhongshu: boolean;
+  signals: boolean;
+  planZones: boolean;
+};
+
+type HoverBarInfo = {
+  label: string;
+  open: number;
+  high: number;
+  low: number;
+  close: number;
+  dif: number;
+  dea: number;
+  macd_hist: number;
+  changePct: number | null;
+};
+
+function toChartTime(t: string | number): Time {
+  return t as Time;
+}
+
+function compareChartTime(a: Time, b: Time): number {
+  if (typeof a === "number" && typeof b === "number") return a - b;
+  return String(a).localeCompare(String(b));
+}
+
+export function ChanlunChart({
+  bars,
+  ghostFutureBars = [],
+  fractals,
+  strokes,
+  segments,
+  zhongshu,
+  signals,
+  plan,
+  layers,
+  currency = "USD",
+  isIntraday = false,
+  height = 410,
+}: {
+  bars: ChanlunBar[];
+  ghostFutureBars?: GhostBar[];
+  fractals: ChanlunFractal[];
+  strokes: ChanlunStroke[];
+  segments: ChanlunSegment[];
+  zhongshu: ChanlunZhongshu[];
+  signals: ChanlunSignal[];
+  plan: StructuralPlan;
+  layers: ChanlunLayerToggles;
+  currency?: string | null;
+  isIntraday?: boolean;
+  height?: number;
+}) {
+  const mainWrapRef = useRef<HTMLDivElement | null>(null);
+  const mainContainerRef = useRef<HTMLDivElement | null>(null);
+  const overlayCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const macdContainerRef = useRef<HTMLDivElement | null>(null);
+
+  const [hover, setHover] = useState<HoverBarInfo | null>(null);
+
+  const latestReadout = useMemo<HoverBarInfo | null>(() => {
+    if (!bars.length) return null;
+    const last = bars[bars.length - 1];
+    const prev = bars.length >= 2 ? bars[bars.length - 2] : null;
+    const chg = prev && prev.close > 0 ? ((last.close - prev.close) / prev.close) * 100 : null;
+    return {
+      label: last.label,
+      open: last.open,
+      high: last.high,
+      low: last.low,
+      close: last.close,
+      dif: last.dif,
+      dea: last.dea,
+      macd_hist: last.macd_hist,
+      changePct: chg,
+    };
+  }, [bars]);
+
+  useEffect(() => {
+    const mainEl = mainContainerRef.current;
+    const macdEl = macdContainerRef.current;
+    const canvasEl = overlayCanvasRef.current;
+    const wrapEl = mainWrapRef.current;
+    if (!mainEl || !macdEl || !canvasEl || !wrapEl || bars.length < 5) return;
+
+    const initialWidth = wrapEl.clientWidth || 720;
+
+    // 1. Main K-Line Chart
+    const mainChart: IChartApi = createChart(mainEl, {
+      width: initialWidth,
+      height,
+      layout: {
+        background: { type: ColorType.Solid, color: "#ffffff" },
+        textColor: "#64748b",
+        fontFamily: "ui-monospace, SFMono-Regular, Consolas, Menlo, monospace",
+        fontSize: 11,
+      },
+      grid: {
+        vertLines: { color: "#f1f5f9" },
+        horzLines: { color: "#eef2f6" },
+      },
+      crosshair: {
+        mode: CrosshairMode.Normal,
+        vertLine: {
+          color: "#0e7490",
+          width: 1,
+          style: LineStyle.Dashed,
+          labelBackgroundColor: "#0e7490",
+        },
+        horzLine: {
+          color: "#0e7490",
+          width: 1,
+          style: LineStyle.Dashed,
+          labelBackgroundColor: "#0e7490",
+        },
+      },
+      rightPriceScale: {
+        borderColor: "#e3e8ef",
+        scaleMargins: { top: 0.09, bottom: 0.2 },
+        minimumWidth: 68,
+      },
+      timeScale: {
+        borderColor: "#e3e8ef",
+        timeVisible: isIntraday,
+        secondsVisible: false,
+        rightOffset: 6,
+      },
+    });
+
+    // 2. Synced Lower MACD Chart
+    const macdChart: IChartApi = createChart(macdEl, {
+      width: initialWidth,
+      height: 116,
+      layout: {
+        background: { type: ColorType.Solid, color: "#fafbfd" },
+        textColor: "#64748b",
+        fontFamily: "ui-monospace, SFMono-Regular, Consolas, Menlo, monospace",
+        fontSize: 10,
+      },
+      grid: {
+        vertLines: { color: "#f1f5f9" },
+        horzLines: { color: "#eef2f6" },
+      },
+      rightPriceScale: {
+        borderColor: "#e3e8ef",
+        scaleMargins: { top: 0.15, bottom: 0.15 },
+        minimumWidth: 68,
+      },
+      timeScale: {
+        borderColor: "#e3e8ef",
+        timeVisible: isIntraday,
+        secondsVisible: false,
+        rightOffset: 6,
+      },
+    });
+
+    // Candlesticks (visible + optional ghost future candles when reveal_outcome=true)
+    const candleSeries: ISeriesApi<"Candlestick"> = mainChart.addCandlestickSeries({
+      upColor: "#047857",
+      downColor: "#b91c1c",
+      borderUpColor: "#047857",
+      borderDownColor: "#b91c1c",
+      wickUpColor: "#047857",
+      wickDownColor: "#b91c1c",
+    });
+
+    const candleData: CandlestickData<Time>[] = [
+      ...bars.map((b) => ({
+        time: toChartTime(b.time),
+        open: b.open,
+        high: b.high,
+        low: b.low,
+        close: b.close,
+      })),
+      ...ghostFutureBars.map((fb) => {
+        const up = fb.close >= fb.open;
+        const c = up ? "rgba(4, 120, 87, 0.28)" : "rgba(185, 28, 28, 0.28)";
+        return {
+          time: toChartTime(fb.time),
+          open: fb.open,
+          high: fb.high,
+          low: fb.low,
+          close: fb.close,
+          color: c,
+          borderColor: c,
+          wickColor: c,
+        };
+      }),
+    ];
+    candleSeries.setData(candleData);
+
+    // Volume histogram at bottom 18% of main chart
+    const volSeries = mainChart.addHistogramSeries({
+      priceFormat: { type: "volume" },
+      priceScaleId: "",
+    });
+    volSeries.priceScale().applyOptions({
+      scaleMargins: { top: 0.83, bottom: 0 },
+    });
+    const volData: HistogramData<Time>[] = [
+      ...bars.map((b) => ({
+        time: toChartTime(b.time),
+        value: b.volume > 0 ? b.volume : 0,
+        color: b.close >= b.open ? "rgba(4, 120, 87, 0.24)" : "rgba(185, 28, 28, 0.24)",
+      })),
+      ...ghostFutureBars.map((fb) => ({
+        time: toChartTime(fb.time),
+        value: fb.volume > 0 ? fb.volume : 0,
+        color: "rgba(148, 163, 184, 0.16)",
+      })),
+    ];
+    volSeries.setData(volData);
+
+    // Chanlun Confirmed Strokes (实线已确认笔) & Unconfirmed Forming Stroke (虚线生长中笔)
+    if (layers.strokes && strokes.length > 0) {
+      const confirmedStrokes = strokes.filter((s) => s.confirmed);
+      if (confirmedStrokes.length > 0) {
+        const strokePts = new Map<string, LineData<Time>>();
+        confirmedStrokes.forEach((s, i) => {
+          if (i === 0) {
+            strokePts.set(String(s.start_time), {
+              time: toChartTime(s.start_time),
+              value: s.start_price,
+            });
+          }
+          strokePts.set(String(s.end_time), {
+            time: toChartTime(s.end_time),
+            value: s.end_price,
+          });
+        });
+        const sortedPts = Array.from(strokePts.values()).sort((a, b) =>
+          compareChartTime(a.time, b.time),
+        );
+        const biSeries = mainChart.addLineSeries({
+          color: "#0e7490",
+          lineWidth: 2,
+          priceLineVisible: false,
+          lastValueVisible: false,
+          crosshairMarkerVisible: false,
+        });
+        biSeries.setData(sortedPts);
+      }
+
+      const forming = strokes.find((s) => !s.confirmed);
+      if (forming && String(forming.start_time) !== String(forming.end_time)) {
+        const formingSeries = mainChart.addLineSeries({
+          color: "#d97706",
+          lineWidth: 2,
+          lineStyle: LineStyle.Dashed,
+          priceLineVisible: false,
+          lastValueVisible: false,
+          crosshairMarkerVisible: false,
+        });
+        const fPts: LineData<Time>[] = [
+          { time: toChartTime(forming.start_time), value: forming.start_price },
+          { time: toChartTime(forming.end_time), value: forming.end_price },
+        ].sort((a, b) => compareChartTime(a.time, b.time));
+        formingSeries.setData(fPts);
+      }
+    }
+
+    // Chanlun Feature-Sequence Segments (特征序列线段)
+    if (layers.segments && segments.length > 0) {
+      const segMap = new Map<string, LineData<Time>>();
+      segments.forEach((seg, idx) => {
+        if (idx === 0) {
+          segMap.set(String(seg.start_time), {
+            time: toChartTime(seg.start_time),
+            value: seg.start_price,
+          });
+        }
+        segMap.set(String(seg.end_time), {
+          time: toChartTime(seg.end_time),
+          value: seg.end_price,
+        });
+      });
+      const segPts = Array.from(segMap.values()).sort((a, b) =>
+        compareChartTime(a.time, b.time),
+      );
+      if (segPts.length >= 2) {
+        const segSeries = mainChart.addLineSeries({
+          color: "#1e3a8a",
+          lineWidth: 3,
+          priceLineVisible: false,
+          lastValueVisible: false,
+          crosshairMarkerVisible: false,
+        });
+        segSeries.setData(segPts);
+      }
+    }
+
+    // Price Lines for Structural Plan (Stop Loss, Target 1, Target 2)
+    if (layers.planZones) {
+      if (plan.stop_loss != null) {
+        candleSeries.createPriceLine({
+          price: plan.stop_loss,
+          color: "#b91c1c",
+          lineWidth: 1,
+          lineStyle: LineStyle.Dashed,
+          axisLabelVisible: true,
+          title: "止损",
+        });
+      }
+      if (plan.target_1 != null) {
+        candleSeries.createPriceLine({
+          price: plan.target_1,
+          color: "#047857",
+          lineWidth: 1,
+          lineStyle: LineStyle.Dashed,
+          axisLabelVisible: true,
+          title: "止盈T1",
+        });
+      }
+      if (plan.target_2 != null) {
+        candleSeries.createPriceLine({
+          price: plan.target_2,
+          color: "#0e7490",
+          lineWidth: 1,
+          lineStyle: LineStyle.Dotted,
+          axisLabelVisible: true,
+          title: "止盈T2",
+        });
+      }
+    }
+
+    // Series Markers: Fractals (顶/底) + Buy/Sell Points (1B/2B/3B/1S/2S/3S)
+    const markers: SeriesMarker<Time>[] = [];
+    const sigTimeSet = new Set(signals.map((s) => String(s.time)));
+
+    if (layers.fractals) {
+      for (const f of fractals) {
+        if (layers.signals && sigTimeSet.has(String(f.time))) continue;
+        markers.push({
+          time: toChartTime(f.time),
+          position: f.type === "TOP" ? "aboveBar" : "belowBar",
+          color: f.type === "TOP" ? "#94a3b8" : "#64748b",
+          shape: f.type === "TOP" ? "arrowDown" : "arrowUp",
+          text: f.type === "TOP" ? "顶" : "底",
+          size: 0.6,
+        });
+      }
+    }
+
+    if (layers.signals) {
+      for (const sig of signals) {
+        const isBuy = sig.side === "BUY";
+        markers.push({
+          time: toChartTime(sig.time),
+          position: isBuy ? "belowBar" : "aboveBar",
+          color: isBuy ? "#047857" : "#b91c1c",
+          shape: isBuy ? "arrowUp" : "arrowDown",
+          text: sig.code,
+          size: 1.4,
+        });
+      }
+    }
+
+    markers.sort((a, b) => compareChartTime(a.time, b.time));
+    candleSeries.setMarkers(markers);
+
+    // Lower MACD Sub-Chart Series
+    const macdHistSeries = macdChart.addHistogramSeries({
+      priceLineVisible: false,
+      lastValueVisible: false,
+    });
+    macdHistSeries.setData(
+      bars.map((b) => ({
+        time: toChartTime(b.time),
+        value: b.macd_hist,
+        color:
+          b.macd_hist >= 0
+            ? "rgba(4, 120, 87, 0.72)"
+            : "rgba(185, 28, 28, 0.72)",
+      })),
+    );
+
+    const difSeries = macdChart.addLineSeries({
+      color: "#0e7490",
+      lineWidth: 1,
+      priceLineVisible: false,
+      lastValueVisible: false,
+    });
+    difSeries.setData(bars.map((b) => ({ time: toChartTime(b.time), value: b.dif })));
+
+    const deaSeries = macdChart.addLineSeries({
+      color: "#d97706",
+      lineWidth: 1,
+      priceLineVisible: false,
+      lastValueVisible: false,
+    });
+    deaSeries.setData(bars.map((b) => ({ time: toChartTime(b.time), value: b.dea })));
+
+    mainChart.timeScale().fitContent();
+    macdChart.timeScale().fitContent();
+
+    // Bidirectional Logical Range Lock between Main K-Line & MACD Sub-Chart
+    let syncing = false;
+    mainChart.timeScale().subscribeVisibleLogicalRangeChange((range) => {
+      if (syncing || !range) return;
+      syncing = true;
+      macdChart.timeScale().setVisibleLogicalRange(range);
+      syncing = false;
+      drawCanvasOverlay();
+    });
+    macdChart.timeScale().subscribeVisibleLogicalRangeChange((range) => {
+      if (syncing || !range) return;
+      syncing = true;
+      mainChart.timeScale().setVisibleLogicalRange(range);
+      syncing = false;
+      drawCanvasOverlay();
+    });
+
+    // Coordinate-Synchronized HiDPI Overlay Canvas for Zhongshu Boxes `[ZD, ZG]`, Entry Band & Replay Cutoff Line
+    const drawCanvasOverlay = () => {
+      const w = mainEl.clientWidth;
+      const h = height;
+      const dpr = window.devicePixelRatio || 1;
+      if (canvasEl.width !== Math.floor(w * dpr) || canvasEl.height !== Math.floor(h * dpr)) {
+        canvasEl.width = Math.floor(w * dpr);
+        canvasEl.height = Math.floor(h * dpr);
+        canvasEl.style.width = `${w}px`;
+        canvasEl.style.height = `${h}px`;
+      }
+      const ctx = canvasEl.getContext("2d");
+      if (!ctx) return;
+      ctx.save();
+      ctx.scale(dpr, dpr);
+      ctx.clearRect(0, 0, w, h);
+
+      const plotRight = Math.max(0, w - 68);
+      ctx.beginPath();
+      ctx.rect(0, 0, plotRight, h - 26);
+      ctx.clip();
+
+      // A. Draw Entry Zone Shaded Band `[entry_low, entry_high]`
+      if (layers.planZones && plan.entry_zone) {
+        const yTop = candleSeries.priceToCoordinate(plan.entry_zone[1]);
+        const yBot = candleSeries.priceToCoordinate(plan.entry_zone[0]);
+        if (yTop !== null && yBot !== null) {
+          const topY = Math.min(yTop, yBot);
+          const bandH = Math.max(3, Math.abs(yBot - yTop));
+          const isShort = plan.direction === "SHORT";
+          ctx.fillStyle = isShort
+            ? "rgba(185, 28, 28, 0.08)"
+            : "rgba(14, 116, 144, 0.09)";
+          ctx.fillRect(0, topY, plotRight, bandH);
+          ctx.strokeStyle = isShort
+            ? "rgba(185, 28, 28, 0.45)"
+            : "rgba(14, 116, 144, 0.45)";
+          ctx.lineWidth = 1;
+          ctx.strokeRect(0.5, topY + 0.5, plotRight - 1, bandH);
+
+          ctx.fillStyle = isShort ? "#991b1b" : "#155e75";
+          ctx.font = "600 10px ui-monospace, SFMono-Regular, monospace";
+          ctx.fillText(
+            `入场带 [${plan.entry_zone[0].toFixed(2)} ~ ${plan.entry_zone[1].toFixed(2)}]`,
+            8,
+            Math.max(12, topY - 4),
+          );
+        }
+      }
+
+      // B. Draw Chanlun Zhongshu Boxes `[start_time..end_time, ZD..ZG]`
+      if (layers.zhongshu && zhongshu.length > 0) {
+        for (const zs of zhongshu) {
+          const x1Raw = mainChart.timeScale().timeToCoordinate(toChartTime(zs.start_time));
+          const x2Raw = mainChart.timeScale().timeToCoordinate(toChartTime(zs.end_time));
+          const yZg = candleSeries.priceToCoordinate(zs.zg);
+          const yZd = candleSeries.priceToCoordinate(zs.zd);
+          if (x1Raw === null || x2Raw === null || yZg === null || yZd === null) continue;
+
+          const left = Math.min(x1Raw, x2Raw);
+          const boxW = Math.max(12, Math.abs(x2Raw - x1Raw));
+          const top = Math.min(yZg, yZd);
+          const boxH = Math.max(4, Math.abs(yZd - yZg));
+
+          const isUp = zs.relation === "UP_TREND";
+          const isDown = zs.relation === "DOWN_TREND";
+          ctx.fillStyle = isDown
+            ? "rgba(185, 28, 28, 0.10)"
+            : isUp
+              ? "rgba(4, 120, 87, 0.11)"
+              : "rgba(14, 116, 144, 0.13)";
+          ctx.strokeStyle = isDown
+            ? "rgba(185, 28, 28, 0.72)"
+            : isUp
+              ? "rgba(4, 120, 87, 0.75)"
+              : "rgba(14, 116, 144, 0.78)";
+          ctx.lineWidth = 1.4;
+          ctx.fillRect(left, top, boxW, boxH);
+          ctx.strokeRect(left, top, boxW, boxH);
+
+          // Center axis line (中枢中轴)
+          const yMid = (top + (top + boxH)) / 2;
+          ctx.save();
+          ctx.setLineDash([3, 3]);
+          ctx.strokeStyle = "rgba(14, 116, 144, 0.45)";
+          ctx.lineWidth = 1;
+          ctx.beginPath();
+          ctx.moveTo(left, yMid);
+          ctx.lineTo(left + boxW, yMid);
+          ctx.stroke();
+          ctx.restore();
+
+          // Corner badge `Z# [ZD~ZG]`
+          ctx.font = "600 10px ui-monospace, SFMono-Regular, monospace";
+          ctx.fillStyle = isDown ? "#991b1b" : "#155e75";
+          ctx.fillText(
+            `Z${zs.index} [${zs.zd.toFixed(2)}~${zs.zg.toFixed(2)}]`,
+            Math.max(4, left + 3),
+            Math.max(12, top - 4),
+          );
+        }
+      }
+
+      // C. Replay Cutoff Vertical Line when ghost future candles are revealed
+      if (ghostFutureBars.length > 0 && bars.length > 0) {
+        const cutoffTime = toChartTime(bars[bars.length - 1].time);
+        const xCut = mainChart.timeScale().timeToCoordinate(cutoffTime);
+        if (xCut !== null) {
+          ctx.save();
+          ctx.setLineDash([4, 4]);
+          ctx.strokeStyle = "#d97706";
+          ctx.lineWidth = 1.5;
+          ctx.beginPath();
+          ctx.moveTo(xCut, 0);
+          ctx.lineTo(xCut, h - 26);
+          ctx.stroke();
+          ctx.fillStyle = "#b45309";
+          ctx.font = "600 10px sans-serif";
+          ctx.fillText("◀ 当下截断点 ｜ 后续揭晓 ▶", Math.max(6, xCut - 62), 14);
+          ctx.restore();
+        }
+      }
+
+      ctx.restore();
+    };
+
+    // Redraw overlay after initial layout & on pointer/wheel interactions
+    const raf = window.requestAnimationFrame(drawCanvasOverlay);
+
+    const barMap = new Map<string, { bar: ChanlunBar; prev: ChanlunBar | null }>();
+    bars.forEach((b, i) => {
+      barMap.set(String(b.time), { bar: b, prev: i > 0 ? bars[i - 1] : null });
+    });
+
+    mainChart.subscribeCrosshairMove((param) => {
+      drawCanvasOverlay();
+      if (param.time === undefined) {
+        setHover(null);
+        return;
+      }
+      const entry = barMap.get(String(param.time));
+      if (!entry) {
+        setHover(null);
+        return;
+      }
+      const { bar, prev } = entry;
+      const chg = prev && prev.close > 0 ? ((bar.close - prev.close) / prev.close) * 100 : null;
+      setHover({
+        label: bar.label,
+        open: bar.open,
+        high: bar.high,
+        low: bar.low,
+        close: bar.close,
+        dif: bar.dif,
+        dea: bar.dea,
+        macd_hist: bar.macd_hist,
+        changePct: chg,
+      });
+    });
+
+    const ro = new ResizeObserver((entries) => {
+      for (const entry of entries) {
+        const nextW = Math.floor(entry.contentRect.width);
+        if (nextW > 0) {
+          mainChart.applyOptions({ width: nextW });
+          macdChart.applyOptions({ width: nextW });
+          drawCanvasOverlay();
+        }
+      }
+    });
+    ro.observe(wrapEl);
+
+    return () => {
+      window.cancelAnimationFrame(raf);
+      ro.disconnect();
+      mainChart.remove();
+      macdChart.remove();
+    };
+  }, [
+    bars,
+    ghostFutureBars,
+    fractals,
+    strokes,
+    segments,
+    zhongshu,
+    signals,
+    plan,
+    layers,
+    height,
+    isIntraday,
+  ]);
+
+  if (bars.length < 5) {
+    return (
+      <EmptyBlock
+        title="有效 K 线不足"
+        description="需要至少 5 根有效 K 线才能绘制缠论走势与 MACD 指标。"
+      />
+    );
+  }
+
+  const active = hover || latestReadout;
+
+  return (
+    <div ref={mainWrapRef} className="w-full select-none">
+      {/* Live OHLC + MACD Readout Bar */}
+      {active ? (
+        <div className="mb-2 flex flex-wrap items-center justify-between gap-2 border-b border-line/70 pb-1.5 text-micro">
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+            <span className="num font-semibold text-ink">{active.label}</span>
+            <span className="text-muted">
+              开 <strong className="num text-inkSoft">{fmtMoney(active.open, 2, currency)}</strong>
+            </span>
+            <span className="text-muted">
+              高 <strong className="num text-positive">{fmtMoney(active.high, 2, currency)}</strong>
+            </span>
+            <span className="text-muted">
+              低 <strong className="num text-negative">{fmtMoney(active.low, 2, currency)}</strong>
+            </span>
+            <span className="text-muted">
+              收 <strong className="num text-ink">{fmtMoney(active.close, 2, currency)}</strong>
+            </span>
+            {active.changePct !== null ? (
+              <span
+                className={clsx(
+                  "num font-medium",
+                  active.changePct >= 0 ? "text-positive" : "text-negative",
+                )}
+              >
+                {fmtPct(active.changePct)}
+              </span>
+            ) : null}
+          </div>
+          <div className="flex items-center gap-2.5 text-nano">
+            <span className="text-[#0e7490]">
+              DIF <strong className="num">{fmtNumber(active.dif, 3)}</strong>
+            </span>
+            <span className="text-[#d97706]">
+              DEA <strong className="num">{fmtNumber(active.dea, 3)}</strong>
+            </span>
+            <span className={active.macd_hist >= 0 ? "text-positive" : "text-negative"}>
+              MACD <strong className="num">{fmtNumber(active.macd_hist, 3)}</strong>
+            </span>
+          </div>
+        </div>
+      ) : null}
+
+      {/* Main Candlestick + Coordinate-Synced ChanlunZhongshu/Plan Overlay */}
+      <div className="relative w-full overflow-hidden rounded-t-control border border-line">
+        <div ref={mainContainerRef} className="w-full" style={{ height }} />
+        <canvas
+          ref={overlayCanvasRef}
+          className="pointer-events-none absolute left-0 top-0 z-10"
+          aria-hidden
+        />
+      </div>
+
+      {/* Synced MACD (12, 26, 9) Sub-Chart for Divergence Inspection */}
+      <div className="w-full overflow-hidden rounded-b-control border-x border-b border-line bg-panelAlt">
+        <div className="flex items-center justify-between border-b border-line/60 px-2.5 py-0.5 text-nano text-muted">
+          <span>MACD (12, 26, 9) · 面积背驰辅助研判</span>
+          <span>
+            实线青=已确认笔 · 虚线橙=当下生长笔 · 深蓝粗线=线段 · 矩形框=笔中枢 [ZD, ZG]
+          </span>
+        </div>
+        <div ref={macdContainerRef} className="w-full" style={{ height: 116 }} />
+      </div>
+    </div>
+  );
+}
