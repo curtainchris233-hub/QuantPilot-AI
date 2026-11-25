@@ -7,7 +7,7 @@ BASE_DIR = Path(__file__).resolve().parent
 
 class Settings(BaseSettings):
     APP_NAME: str = "QuantPilot AI"
-    APP_VERSION: str = "2.2.0"
+    APP_VERSION: str = "3.3.0"
     ENVIRONMENT: str = "development"
     DEBUG: bool = True
     HOST: str = "127.0.0.1"
@@ -43,7 +43,7 @@ class Settings(BaseSettings):
     ANTHROPIC_API_KEY: str = ""
 
     # Institutional & Optional Market Data Providers (OpenBB / OpenStock inspired; zero-key works out of the box)
-    SEC_EDGAR_USER_AGENT: str = "QuantPilot-AI/2.2 (quantpilot-research@users.noreply.github.com)"
+    SEC_EDGAR_USER_AGENT: str = "QuantPilot-AI/3.3 (quantpilot-research@users.noreply.github.com)"
     FINNHUB_API_KEY: str = ""
     FINNHUB_API_KEYS: str = ""
     FRED_API_KEY: str = ""

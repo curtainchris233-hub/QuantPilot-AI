@@ -775,7 +775,7 @@ export function NavBar({
               <div className="flex items-center justify-between gap-2">
                 <span className="text-label font-semibold text-ink">QuantPilot AI</span>
                 <span className="rounded-pill bg-accentSoft px-1.5 py-0.5 text-[10px] font-semibold text-accentStrong">
-                  v{health?.version || "3.1"}
+                  v{health?.version || "3.3.0"}
                 </span>
               </div>
               <div className="mt-1.5 flex items-center gap-1.5 text-micro text-muted">
@@ -1309,7 +1309,7 @@ export function FooterNote() {
     <footer className="mt-8 border-t border-white/75 bg-white/45 backdrop-blur-sm">
       <div className="mx-auto flex max-w-[1620px] flex-wrap items-center justify-between gap-2 px-4 py-3.5 text-micro text-muted lg:px-6">
         <span>
-          <strong className="font-semibold text-inkSoft">QuantPilot AI v3.1</strong> · 跨市场投研与生产级量化交易工作台（measured_v2 + 缠论结构 + 硬风控保护）
+          <strong className="font-semibold text-inkSoft">QuantPilot AI v3.3</strong> · 跨市场投研与生产级量化交易工作台（measured_v2 + 缠论结构 + 宏观风控铁笼）
         </span>
         <span>仅作研究与模拟盘验证，不构成任何投资建议</span>
       </div>

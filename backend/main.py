@@ -99,6 +99,7 @@ def root():
             "/api/market/regime",
             "/api/market/options/{symbol}",
             "/api/market/macro-calendar",
+            "/api/market/guards/{symbol}",
             "/api/market/providers/catalog",
             "/api/market/quotes",
             "/api/market/fundamentals/{symbol}",

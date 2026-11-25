@@ -2,7 +2,7 @@
 set -e
 
 echo "=========================================================="
-echo "   Starting QuantPilot AI v2.1 (Dual Mode Development)    "
+echo "   Starting QuantPilot AI v3.3 (Dual Mode Development)    "
 echo "=========================================================="
 
 echo "[1/2] Starting FastAPI Backend on http://127.0.0.1:8000..."
