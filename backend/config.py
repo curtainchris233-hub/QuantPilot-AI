@@ -300,4 +300,5 @@ def get_llm_settings_public() -> dict:
 
 
 settings = Settings()
-os.makedirs(BASE_DIR / "data", exist_ok=True)
+if settings.DATABASE_URL.startswith("sqlite"):
+    os.makedirs(BASE_DIR / "data", exist_ok=True)
