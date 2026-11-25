@@ -217,3 +217,114 @@ def api_delete_shadow_session(session_id: int):
     except LookupError as exc:
         raise HTTPException(status_code=404, detail={"code": "NOT_FOUND", "message": str(exc)}) from exc
 
+
+# ------------------------------------------------------------------
+# AI Black-Swan Veto, Autonomous Trading Bots & Trade Journal (Phase C)
+# ------------------------------------------------------------------
+
+
+@router.post("/veto/evaluate")
+def api_evaluate_trade_veto(payload: Dict[str, Any] = Body(...)):
+    from trading.ai_veto import evaluate_trade_veto
+    try:
+        return evaluate_trade_veto(
+            symbol=str(payload.get("symbol") or ""),
+            side=str(payload.get("side") or "BUY"),
+            strategy_id=str(payload.get("strategy_id") or "manual"),
+            entry_price=float(payload["entry_price"]) if payload.get("entry_price") not in (None, "") else None,
+            stop_loss_price=float(payload["stop_loss_price"]) if payload.get("stop_loss_price") not in (None, "") else None,
+            take_profit_price=float(payload["take_profit_price"]) if payload.get("take_profit_price") not in (None, "") else None,
+            fail_safe_mode=str(payload.get("fail_safe_mode") or "DETERMINISTIC_ONLY"),
+            enable_llm=bool(payload.get("enable_llm", True)),
+        )
+    except (InvalidSymbolError, ValueError) as exc:
+        raise HTTPException(status_code=400, detail={"code": "INVALID_VETO_INPUT", "message": str(exc)}) from exc
+
+
+@router.get("/bots")
+def api_list_trading_bots():
+    from trading.bot_runner import list_trading_bots
+    return list_trading_bots()
+
+
+@router.post("/bots")
+def api_create_trading_bot(payload: Dict[str, Any] = Body(...)):
+    from trading.bot_runner import create_trading_bot
+    try:
+        return {"status": "CREATED", "bot": create_trading_bot(payload)}
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail={"code": "NOT_FOUND", "message": str(exc)}) from exc
+    except (InvalidSymbolError, ValueError) as exc:
+        raise HTTPException(status_code=400, detail={"code": "INVALID_BOT", "message": str(exc)}) from exc
+
+
+@router.post("/bots/run-all")
+def api_run_all_trading_bots(force_refresh: bool = Query(default=False)):
+    from trading.bot_runner import run_all_active_bots
+    return run_all_active_bots(force_refresh=force_refresh)
+
+
+@router.get("/bots/{bot_id}")
+def api_get_trading_bot(bot_id: int):
+    from trading.bot_runner import get_trading_bot_detail
+    try:
+        return get_trading_bot_detail(bot_id)
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail={"code": "NOT_FOUND", "message": str(exc)}) from exc
+
+
+@router.patch("/bots/{bot_id}")
+def api_update_trading_bot(bot_id: int, payload: Dict[str, Any] = Body(...)):
+    from trading.bot_runner import update_trading_bot
+    try:
+        return {"status": "UPDATED", "bot": update_trading_bot(bot_id, payload)}
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail={"code": "NOT_FOUND", "message": str(exc)}) from exc
+    except (InvalidSymbolError, ValueError) as exc:
+        raise HTTPException(status_code=400, detail={"code": "INVALID_BOT_UPDATE", "message": str(exc)}) from exc
+
+
+@router.delete("/bots/{bot_id}")
+def api_delete_trading_bot(bot_id: int):
+    from trading.bot_runner import delete_trading_bot
+    try:
+        return delete_trading_bot(bot_id)
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail={"code": "NOT_FOUND", "message": str(exc)}) from exc
+
+
+@router.post("/bots/{bot_id}/run")
+def api_run_trading_bot(
+    bot_id: int,
+    dry_run: bool = Query(default=False),
+    force_refresh: bool = Query(default=False),
+):
+    from trading.bot_runner import run_bot_once
+    try:
+        return run_bot_once(bot_id, dry_run=dry_run, force_refresh=force_refresh)
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail={"code": "NOT_FOUND", "message": str(exc)}) from exc
+
+
+@router.get("/journal")
+def api_get_trade_journal(
+    account_id: Optional[int] = Query(default=None),
+    strategy_id: Optional[str] = Query(default=None),
+    symbol: Optional[str] = Query(default=None),
+    limit: int = Query(default=100, ge=1, le=200),
+):
+    from trading.journal import get_trade_journal
+    return get_trade_journal(account_id=account_id, strategy_id=strategy_id, symbol=symbol, limit=limit)
+
+
+@router.post("/journal/review")
+def api_generate_journal_review(payload: Dict[str, Any] = Body(default={})):
+    from trading.journal import generate_journal_review
+    acct_raw = payload.get("account_id") if isinstance(payload, dict) else None
+    strat_raw = payload.get("strategy_id") if isinstance(payload, dict) else None
+    return generate_journal_review(
+        account_id=int(acct_raw) if acct_raw not in (None, "") else None,
+        strategy_id=str(strat_raw).strip() if strat_raw else None,
+    )
+
+

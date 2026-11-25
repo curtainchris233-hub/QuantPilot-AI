@@ -552,16 +552,16 @@ React / Next.js · TypeScript · Tailwind CSS · shadcn/ui · Lucide Icons · Tr
 # 附录 A：实现状态对照
 
 > **这一节是诚实的进度说明，不是承诺。** 规范描述目标，本节描述现状。
-> 核对时间：2026-11-25 · 代码基线 `feat/strategy-validation-shadow-trading`
+> 核对时间：2026-11-25 · 代码基线 `feat/auto-trading-bot-veto-journal`
 
-## A.1 页面覆盖：9 / 12（含 `/trend` 趋势工作台、`/strategy` 策略实验室与 `/trading` 自动交易中心）
+## A.1 页面覆盖：10 / 12（全链路 AI 投研 → 策略验证 → 影子盘 → 自动交易机器人 → 复盘闭环）
 
 | 规范页面 | 当前路由 | 状态 |
 |---|---|---|
 | PAGE 01 Dashboard（跨市场工作台） | `/` | ✅ 已实现（跨市场脉搏 + 快讯影响分析 + 自选池 + 模拟盘） |
 | **新增：K 线趋势工作台（缠论 + 共振 + 回放）** | **`/trend`** | **✅ 已实现（缠论分型/笔/线段/中枢画线 + 周/日/60m 多空共振 + 自动入场/止损止盈 + 一键送入风控交易队列 + 零未来函数回放 + 自选新变化监测）** |
-| **PAGE 09 Portfolio & Risk（自动交易中心）** | **`/trading`** | **✅ 已实现（本地模拟/OKX/币安/长桥/IBKR 统一接入 + Fernet 静态加密凭证 + 三档资金安全模式 + 硬风控闸门与一键 Kill-Switch + 委托审计流 + Tab 4 零资金影子盘与策略淘汰墓碑）** |
-| PAGE 02 AI Research | `/research` | ✅ 已实现（确定性十维证据链简报 + 可选自定义 OpenAI 兼容 LLM 深度解读） |
+| **PAGE 09 Portfolio & Risk（自动交易中心）** | **`/trading`** | **✅ 已实现（本地模拟/OKX/币安/长桥/IBKR 统一接入 + Fernet 静态加密凭证 + 三档资金安全模式 + 硬风控闸门与一键 Kill-Switch + 委托审计流 + Tab 4 影子盘墓碑 + Tab 5 自动机器人与 AI Veto + Tab 6 交易复盘）** |
+| **PAGE 02 AI Research** | **`/research`** | **✅ 已实现（确定性十维证据链简报 + 魔鬼代言人/6个月事前验尸论点压力测试 + 可选自定义 OpenAI/Anthropic 兼容 LLM 深度解读）** |
 | PAGE 12 Data Center（部分） | `/settings` | ✅ 已实现（数据源健康 + 适配器 + LLM 配置 + Webhook 异动推送 + 评分权重） |
 | PAGE 03 Quantitative Scoring | `/screener` · `/stock/[symbol]` | ✅ 已实现（`measured_v2` 三维评分 + 因子可视化拆解 + provenance） |
 | PAGE 05 Trading Signals | `/signals` | 🟡 部分实现（L1/L2/L3 分组 + 日报，无筛选/排序/历史查询） |
@@ -569,8 +569,8 @@ React / Next.js · TypeScript · Tailwind CSS · shadcn/ui · Lucide Icons · Tr
 | PAGE 06 Trading Plans | `TradePlanModal` · `/trend` · `/trading` | ✅ 已实现（弹窗模拟盘下单 + `/trend` 结构化计划带 + `/trading` 待人工确认队列） |
 | PAGE 04 ML Predictions | — | ❌ 未实现（后端无 ML 引擎） |
 | PAGE 07 Strategy Marketplace | — | ❌ 未实现（仅策略下拉列表） |
-| PAGE 10 Trade Journal | `/trading`（Phase C 规划中） | 🟡 部分实现（已有全渠道委托审计与影子盘淘汰墓碑，Phase C 补充自动盈亏归因复盘） |
-| PAGE 11 Engine Orchestration | `/trading`（Phase B 已交付影子盘，Phase C 规划机器人） | 🟡 部分实现（已上线零资金影子盘与 Mortality Engineering 淘汰引擎；Phase C 补充自动交易机器人与 AI 魔鬼代言人 Veto） |
+| **PAGE 10 Trade Journal** | **`/trading?tab=journal`** | **✅ 已实现（FIFO 闭环盈亏配对 + 实测成交滑点 bps + 止盈/止损归因拆解 + Recharts 累计盈亏曲线 + 入场结构与 Veto 快照 + 一键周期复盘教练）** |
+| **PAGE 11 Engine Orchestration** | **`/trading?tab=bots` · `?tab=shadow`** | **✅ 已实现（零资金影子盘与 Mortality Engineering 淘汰引擎 + 多标的自动交易机器人 Runner + Dry-Run 试跑 + AI 黑天鹅与魔鬼代言人 Veto 过滤器 + Kill-Switch 自动暂停联动）** |
 
 ## A.2 布局：桌面端可折叠侧边栏
 

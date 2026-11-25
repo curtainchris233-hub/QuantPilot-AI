@@ -1,0 +1,523 @@
+"""Automated Trade Journal, Realized Slippage Audit & Attribution Review Engine (Phase C).
+
+Pairs filled BUY and SELL execution orders via FIFO per `(account_id, symbol)` to compute:
+- Realized net PnL (after fees), PnL %, hold duration, and signed execution slippage in bps
+- Exit attribution (`HIT_T1`, `HIT_T2`, `STOP_LOSS`, `SIGNAL_EXIT`, `KILL_SWITCH`, `MANUAL_CLOSE`)
+- Preserved entry structure snapshots (`entry_snapshot`) & AI Veto decisions
+- Strategy / Symbol / Attribution breakdown tables + cumulative realized PnL curve
+- Deterministic quantitative periodic review + optional separated LLM behavioral coach
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+from collections import defaultdict, deque
+from datetime import datetime, timezone
+from typing import Any, Deque, Dict, List, Optional, Tuple
+
+import httpx
+
+from config import resolve_llm_config
+from database import SessionLocal, ensure_trading_tables
+from models.trading import BrokerAccount, ExecutionOrder
+from research.service import sanitize_llm_error
+
+logger = logging.getLogger(__name__)
+
+ATTRIBUTION_LABELS: Dict[str, str] = {
+    "HIT_T1": "触达 T1 止盈",
+    "HIT_T2": "触达 T2 止盈",
+    "STOP_LOSS": "触及结构止损",
+    "SIGNAL_EXIT": "策略反向信号平仓",
+    "KILL_SWITCH": "急停风控强平",
+    "MANUAL_CLOSE": "人工主动平仓",
+}
+
+
+def _iso_utc(dt: Optional[datetime]) -> Optional[str]:
+    if dt is None:
+        return None
+    return dt.replace(tzinfo=timezone.utc).isoformat()
+
+
+def _parse_json(raw: Optional[str], fallback: Any) -> Any:
+    if not raw:
+        return fallback
+    try:
+        return json.loads(raw)
+    except Exception:
+        return fallback
+
+
+def compute_signed_slippage_bps(side: str, reference_price: float, filled_price: Optional[float]) -> Optional[float]:
+    """Compute signed execution slippage in basis points (positive = adverse slippage, negative = improvement)."""
+    if filled_price is None or reference_price <= 0 or filled_price <= 0:
+        return None
+    if side.upper() == "BUY":
+        bps = ((filled_price - reference_price) / reference_price) * 10000.0
+    else:
+        bps = ((reference_price - filled_price) / reference_price) * 10000.0
+    return round(bps, 2)
+
+
+def _infer_attribution(sell_order: ExecutionOrder, entry_lot: Dict[str, Any], exit_price: float) -> str:
+    if sell_order.close_reason and sell_order.close_reason.upper() in ATTRIBUTION_LABELS:
+        return sell_order.close_reason.upper()
+    sl = entry_lot.get("stop_loss_price")
+    tp = entry_lot.get("take_profit_price")
+    if sl is not None and exit_price <= float(sl) * 1.002:
+        return "STOP_LOSS"
+    if tp is not None and exit_price >= float(tp) * 0.998:
+        return "HIT_T1"
+    if sell_order.source == "BOT":
+        return "SIGNAL_EXIT"
+    return "MANUAL_CLOSE"
+
+
+def get_trade_journal(
+    *,
+    account_id: Optional[int] = None,
+    strategy_id: Optional[str] = None,
+    symbol: Optional[str] = None,
+    limit: int = 100,
+) -> Dict[str, Any]:
+    """Build complete FIFO trade journal, realized slippage metrics, and attribution breakdowns."""
+    ensure_trading_tables()
+    db = SessionLocal()
+    try:
+        q = db.query(ExecutionOrder)
+        if account_id is not None:
+            q = q.filter(ExecutionOrder.account_id == int(account_id))
+        if strategy_id:
+            q = q.filter(ExecutionOrder.strategy_id == strategy_id.strip())
+        if symbol:
+            q = q.filter(ExecutionOrder.symbol == symbol.strip().upper())
+
+        orders = q.order_by(ExecutionOrder.created_at.asc(), ExecutionOrder.id.asc()).all()
+        acct_map = {a.id: a.name for a in db.query(BrokerAccount).all()}
+
+        open_lots: Dict[Tuple[int, str], Deque[Dict[str, Any]]] = defaultdict(deque)
+        roundtrips: List[Dict[str, Any]] = []
+        slippage_samples: List[float] = []
+        filled_orders_count = 0
+        veto_blocked_count = 0
+        risk_rejected_count = 0
+        total_fees = 0.0
+        recent_executions: List[Dict[str, Any]] = []
+
+        for ord_row in orders:
+            if ord_row.status == "VETO_BLOCKED":
+                veto_blocked_count += 1
+            elif ord_row.status == "RISK_REJECTED":
+                risk_rejected_count += 1
+
+            exec_price = (
+                float(ord_row.filled_avg_price)
+                if ord_row.filled_avg_price is not None and float(ord_row.filled_avg_price) > 0
+                else (float(ord_row.reference_price) if ord_row.status == "FILLED" else None)
+            )
+            slip_bps = (
+                compute_signed_slippage_bps(ord_row.side, float(ord_row.reference_price), exec_price)
+                if ord_row.status == "FILLED"
+                else None
+            )
+            if slip_bps is not None:
+                slippage_samples.append(slip_bps)
+
+            if ord_row.status in ("FILLED", "VETO_BLOCKED", "RISK_REJECTED"):
+                recent_executions.append(
+                    {
+                        "order_id": ord_row.id,
+                        "client_order_id": ord_row.client_order_id,
+                        "account_id": ord_row.account_id,
+                        "account_name": acct_map.get(ord_row.account_id, f"账户 #{ord_row.account_id}"),
+                        "symbol": ord_row.symbol,
+                        "side": ord_row.side,
+                        "strategy_id": ord_row.strategy_id or "manual",
+                        "bot_id": ord_row.bot_id,
+                        "source": ord_row.source,
+                        "status": ord_row.status,
+                        "quantity": float(ord_row.filled_qty or ord_row.quantity),
+                        "reference_price": float(ord_row.reference_price),
+                        "filled_avg_price": exec_price,
+                        "slippage_bps": slip_bps,
+                        "fee": round(float(ord_row.fee or 0.0), 4),
+                        "currency": ord_row.currency,
+                        "close_reason": ord_row.close_reason,
+                        "reject_reason": ord_row.reject_reason,
+                        "veto": _parse_json(ord_row.veto_json, None),
+                        "entry_snapshot": _parse_json(ord_row.entry_snapshot_json, None),
+                        "created_at": _iso_utc(ord_row.created_at),
+                    }
+                )
+
+            if ord_row.status != "FILLED":
+                continue
+
+            filled_orders_count += 1
+            qty = float(ord_row.filled_qty or ord_row.quantity)
+            if qty <= 0 or exec_price is None:
+                continue
+            fee = float(ord_row.fee or 0.0)
+            total_fees += fee
+            key = (ord_row.account_id, ord_row.symbol)
+
+            if ord_row.side == "BUY":
+                open_lots[key].append(
+                    {
+                        "order_id": ord_row.id,
+                        "qty": qty,
+                        "orig_qty": qty,
+                        "entry_price": exec_price,
+                        "reference_price": float(ord_row.reference_price),
+                        "fee": fee,
+                        "stop_loss_price": float(ord_row.stop_loss_price) if ord_row.stop_loss_price is not None else None,
+                        "take_profit_price": float(ord_row.take_profit_price) if ord_row.take_profit_price is not None else None,
+                        "strategy_id": ord_row.strategy_id or "manual",
+                        "bot_id": ord_row.bot_id,
+                        "currency": ord_row.currency,
+                        "created_at": ord_row.created_at,
+                        "entry_snapshot": _parse_json(ord_row.entry_snapshot_json, None),
+                        "veto": _parse_json(ord_row.veto_json, None),
+                        "entry_slippage_bps": slip_bps,
+                    }
+                )
+            elif ord_row.side == "SELL":
+                remaining = qty
+                queue = open_lots[key]
+                while remaining > 1e-9 and queue:
+                    lot = queue[0]
+                    matched = min(remaining, lot["qty"])
+                    entry_fee_share = lot["fee"] * (matched / max(lot["orig_qty"], 1e-9))
+                    exit_fee_share = fee * (matched / max(qty, 1e-9))
+                    gross_pnl = (exec_price - lot["entry_price"]) * matched
+                    net_pnl = gross_pnl - entry_fee_share - exit_fee_share
+                    cost_basis = max(lot["entry_price"] * matched, 1e-9)
+                    pnl_pct = (net_pnl / cost_basis) * 100.0
+                    hold_hours = (
+                        round(max(0.0, (ord_row.created_at - lot["created_at"]).total_seconds() / 3600.0), 2)
+                        if (ord_row.created_at and lot["created_at"])
+                        else 0.0
+                    )
+                    attrib = _infer_attribution(ord_row, lot, exec_price)
+                    avg_rt_slip = None
+                    s_parts = [x for x in (lot.get("entry_slippage_bps"), slip_bps) if x is not None]
+                    if s_parts:
+                        avg_rt_slip = round(sum(s_parts) / len(s_parts), 2)
+
+                    roundtrips.append(
+                        {
+                            "entry_order_id": lot["order_id"],
+                            "exit_order_id": ord_row.id,
+                            "account_id": ord_row.account_id,
+                            "account_name": acct_map.get(ord_row.account_id, f"账户 #{ord_row.account_id}"),
+                            "symbol": ord_row.symbol,
+                            "currency": lot["currency"],
+                            "strategy_id": lot["strategy_id"],
+                            "bot_id": lot["bot_id"] or ord_row.bot_id,
+                            "quantity": round(matched, 6),
+                            "entry_price": round(lot["entry_price"], 4),
+                            "exit_price": round(exec_price, 4),
+                            "stop_loss_price": lot["stop_loss_price"],
+                            "take_profit_price": lot["take_profit_price"],
+                            "realized_pnl": round(net_pnl, 2),
+                            "pnl_pct": round(pnl_pct, 2),
+                            "fees": round(entry_fee_share + exit_fee_share, 4),
+                            "entry_slippage_bps": lot.get("entry_slippage_bps"),
+                            "exit_slippage_bps": slip_bps,
+                            "avg_slippage_bps": avg_rt_slip,
+                            "hold_hours": hold_hours,
+                            "attribution": attrib,
+                            "attribution_label": ATTRIBUTION_LABELS.get(attrib, attrib),
+                            "entry_at": _iso_utc(lot["created_at"]),
+                            "exit_at": _iso_utc(ord_row.created_at),
+                            "entry_snapshot": lot.get("entry_snapshot"),
+                            "veto": lot.get("veto"),
+                        }
+                    )
+                    lot["qty"] -= matched
+                    remaining -= matched
+                    if lot["qty"] <= 1e-9:
+                        queue.popleft()
+
+        # Build cumulative realized PnL curve & breakdowns
+        cumulative = 0.0
+        pnl_curve: List[Dict[str, Any]] = []
+        strat_agg: Dict[str, List[Dict[str, Any]]] = defaultdict(list)
+        sym_agg: Dict[str, List[Dict[str, Any]]] = defaultdict(list)
+        attrib_agg: Dict[str, List[Dict[str, Any]]] = defaultdict(list)
+
+        for rt in roundtrips:
+            cumulative = round(cumulative + rt["realized_pnl"], 2)
+            pnl_curve.append(
+                {
+                    "timestamp": rt["exit_at"],
+                    "symbol": rt["symbol"],
+                    "strategy_id": rt["strategy_id"],
+                    "trade_pnl": rt["realized_pnl"],
+                    "cumulative_pnl": cumulative,
+                }
+            )
+            strat_agg[rt["strategy_id"]].append(rt)
+            sym_agg[rt["symbol"]].append(rt)
+            attrib_agg[rt["attribution"]].append(rt)
+
+        def _summarize_group(items: List[Dict[str, Any]]) -> Dict[str, Any]:
+            n = len(items)
+            wins = [x for x in items if x["realized_pnl"] > 0]
+            losses = [x for x in items if x["realized_pnl"] < 0]
+            gp = sum(x["realized_pnl"] for x in wins)
+            gl = abs(sum(x["realized_pnl"] for x in losses))
+            slips = [x["avg_slippage_bps"] for x in items if x["avg_slippage_bps"] is not None]
+            return {
+                "trades": n,
+                "wins": len(wins),
+                "losses": len(losses),
+                "win_rate_pct": round((len(wins) / n) * 100.0, 2) if n > 0 else None,
+                "total_pnl": round(sum(x["realized_pnl"] for x in items), 2),
+                "avg_pnl_pct": round(sum(x["pnl_pct"] for x in items) / n, 2) if n > 0 else None,
+                "profit_factor": round(gp / gl, 2) if gl > 1e-9 else None,
+                "avg_slippage_bps": round(sum(slips) / len(slips), 2) if slips else None,
+            }
+
+        by_strategy = sorted(
+            [{"strategy_id": sid, **_summarize_group(rows)} for sid, rows in strat_agg.items()],
+            key=lambda x: x["total_pnl"],
+            reverse=True,
+        )
+        by_symbol = sorted(
+            [{"symbol": sym, **_summarize_group(rows)} for sym, rows in sym_agg.items()],
+            key=lambda x: x["total_pnl"],
+            reverse=True,
+        )
+        by_attribution = sorted(
+            [
+                {
+                    "attribution": attr,
+                    "label": ATTRIBUTION_LABELS.get(attr, attr),
+                    "count": len(rows),
+                    "total_pnl": round(sum(x["realized_pnl"] for x in rows), 2),
+                }
+                for attr, rows in attrib_agg.items()
+            ],
+            key=lambda x: x["count"],
+            reverse=True,
+        )
+
+        closed_n = len(roundtrips)
+        overall_wins = [x for x in roundtrips if x["realized_pnl"] > 0]
+        overall_losses = [x for x in roundtrips if x["realized_pnl"] < 0]
+        gp = sum(x["realized_pnl"] for x in overall_wins)
+        gl = abs(sum(x["realized_pnl"] for x in overall_losses))
+        open_lots_count = sum(len(q) for q in open_lots.values())
+        avg_slippage = round(sum(slippage_samples) / len(slippage_samples), 2) if slippage_samples else None
+
+        summary = {
+            "total_orders": len(orders),
+            "filled_orders": filled_orders_count,
+            "closed_roundtrips": closed_n,
+            "open_lots_count": open_lots_count,
+            "winning_trades": len(overall_wins),
+            "losing_trades": len(overall_losses),
+            "win_rate_pct": round((len(overall_wins) / closed_n) * 100.0, 2) if closed_n > 0 else None,
+            "profit_factor": round(gp / gl, 2) if gl > 1e-9 else None,
+            "expectancy_pnl": round(cumulative / closed_n, 2) if closed_n > 0 else None,
+            "total_realized_pnl": round(cumulative, 2),
+            "total_fees": round(total_fees, 4),
+            "avg_slippage_bps": avg_slippage,
+            "veto_blocked_count": veto_blocked_count,
+            "risk_rejected_count": risk_rejected_count,
+        }
+
+        clamped = max(1, min(int(limit), 200))
+        return {
+            "generated_at": datetime.now(timezone.utc).isoformat(),
+            "summary": summary,
+            "by_strategy": by_strategy,
+            "by_symbol": by_symbol,
+            "by_attribution": by_attribution,
+            "pnl_curve": pnl_curve,
+            "roundtrips": list(reversed(roundtrips))[:clamped],
+            "recent_executions": list(reversed(recent_executions))[:clamped],
+        }
+    finally:
+        db.close()
+
+
+def _call_llm_journal_coach(
+    llm_cfg: Dict[str, Any],
+    summary: Dict[str, Any],
+    by_strategy: List[Dict[str, Any]],
+    by_attribution: List[Dict[str, Any]],
+    findings: List[str],
+) -> Tuple[Optional[Dict[str, Any]], str, Optional[str]]:
+    api_key = llm_cfg.get("api_key") or ""
+    if not api_key:
+        return None, "not_configured", None
+
+    provider = str(llm_cfg.get("provider") or "openai_compatible")
+    model = str(llm_cfg.get("model") or "gpt-4o-mini")
+    base_url = str(llm_cfg.get("base_url") or "https://api.openai.com/v1").rstrip("/")
+    timeout = float(llm_cfg.get("timeout_seconds") or 15.0)
+
+    system_prompt = (
+        "你是 QuantPilot AI 量化交易复盘教练。严格基于提供的真实成交统计与归因数据，严禁捏造任何未提供的数字。"
+        "用 240 字以内输出：1) 执行纪律与滑点诊断 2) 策略优劣分化 3) 下阶段可量化的 2 条风控/参数纠偏动作。"
+    )
+    user_prompt = (
+        f"汇总指标：{json.dumps(summary, ensure_ascii=False)}\n"
+        f"分策略表现：{json.dumps(by_strategy[:5], ensure_ascii=False)}\n"
+        f"平仓归因分布：{json.dumps(by_attribution, ensure_ascii=False)}\n"
+        f"确定性诊断结论：{'；'.join(findings)}"
+    )
+
+    try:
+        if provider == "anthropic":
+            resp = httpx.post(
+                f"{base_url}/messages",
+                headers={
+                    "x-api-key": api_key,
+                    "anthropic-version": "2023-06-01",
+                    "Content-Type": "application/json",
+                },
+                json={
+                    "model": model,
+                    "temperature": 0.2,
+                    "max_tokens": 500,
+                    "system": system_prompt,
+                    "messages": [{"role": "user", "content": user_prompt}],
+                },
+                timeout=timeout,
+            )
+            if resp.status_code != 200:
+                return None, "error_fallback", sanitize_llm_error(f"HTTP {resp.status_code}", api_key)
+            body = resp.json()
+            blocks = body.get("content") if isinstance(body, dict) else None
+            texts = [b.get("text", "") for b in (blocks or []) if isinstance(b, dict) and b.get("type") == "text"]
+            content = "\n".join(t.strip() for t in texts if t and t.strip()).strip()
+        else:
+            resp = httpx.post(
+                f"{base_url}/chat/completions",
+                headers={
+                    "Authorization": f"Bearer {api_key}",
+                    "Content-Type": "application/json",
+                },
+                json={
+                    "model": model,
+                    "temperature": 0.2,
+                    "max_tokens": 500,
+                    "messages": [
+                        {"role": "system", "content": system_prompt},
+                        {"role": "user", "content": user_prompt},
+                    ],
+                },
+                timeout=timeout,
+            )
+            if resp.status_code != 200:
+                return None, "error_fallback", sanitize_llm_error(f"HTTP {resp.status_code}", api_key)
+            body = resp.json()
+            choices = body.get("choices") if isinstance(body, dict) else None
+            if not choices:
+                return None, "error_fallback", "LLM response missing choices"
+            content = str(((choices[0] or {}).get("message") or {}).get("content") or "").strip()
+
+        if not content:
+            return None, "error_fallback", "LLM 返回空内容"
+
+        return (
+            {
+                "type": "ai_journal_coach",
+                "provider": provider,
+                "model": model,
+                "content": content,
+            },
+            "ok",
+            None,
+        )
+    except Exception as exc:
+        return None, "error_fallback", sanitize_llm_error(f"{type(exc).__name__}: {exc}", api_key)
+
+
+def generate_journal_review(
+    *,
+    account_id: Optional[int] = None,
+    strategy_id: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Generate a periodic deterministic + optional LLM trade review report."""
+    journal = get_trade_journal(account_id=account_id, strategy_id=strategy_id, limit=200)
+    s = journal["summary"]
+    by_strategy = journal["by_strategy"]
+    by_attribution = journal["by_attribution"]
+
+    findings: List[str] = []
+    recommendations: List[str] = []
+
+    closed_n = int(s["closed_roundtrips"])
+    if closed_n == 0:
+        findings.append("当前尚无已平仓的完整买卖回合（Roundtrip），暂不具备实盘统计胜率结论。")
+        recommendations.append("建议先在影子盘或模拟盘/测试网累计至少 5 笔完整买卖闭环后再评估实盘扩仓。")
+    else:
+        if closed_n < 5:
+            findings.append(f"当前仅累计 {closed_n} 笔已平仓回合，样本量偏小，统计稳定性仍需持续观察。")
+        wr = s["win_rate_pct"]
+        pf = s["profit_factor"]
+        pnl = s["total_realized_pnl"]
+        findings.append(
+            f"共完成 {closed_n} 笔闭环交易，累计净盈亏 {pnl:+.2f}，胜率 {wr if wr is not None else '—'}%，盈亏比 {pf if pf is not None else '—'}。"
+        )
+        if pf is not None and pf < 1.1:
+            recommendations.append("当前盈亏比低于 1.1，建议收紧止损或启用 T1 分批止盈+保本上移，避免盈利单回吐。")
+        elif wr is not None and wr >= 50 and (pf is None or pf >= 1.3):
+            recommendations.append("当前胜率与盈亏比均处于健康区间，可维持既有单笔风险预算稳步推进。")
+
+    avg_slip = s.get("avg_slippage_bps")
+    if avg_slip is not None:
+        if avg_slip > 15.0:
+            findings.append(f"平均实测滑点达 +{avg_slip:.1f} bps（不利偏移偏高），市价单冲击成本正在侵蚀净期望。")
+            recommendations.append("优先改用限价单（LIMIT）分批建仓，避开开盘前 15 分钟与重大数据公布瞬间。")
+        else:
+            findings.append(f"平均实测滑点为 {avg_slip:+.1f} bps，执行成本控制良好。")
+
+    if s["veto_blocked_count"] > 0 or s["risk_rejected_count"] > 0:
+        findings.append(
+            f"防线拦截统计：AI 黑天鹅 Veto 拦截 {s['veto_blocked_count']} 笔高危开仓，硬风控 RiskGuard 拦截 {s['risk_rejected_count']} 笔越线委托。"
+        )
+
+    if by_strategy:
+        best = by_strategy[0]
+        findings.append(
+            f"最优贡献策略：{best['strategy_id']}（{best['trades']} 笔，净盈亏 {best['total_pnl']:+.2f}）。"
+        )
+        if len(by_strategy) > 1:
+            worst = by_strategy[-1]
+            if worst["total_pnl"] < 0:
+                recommendations.append(
+                    f"策略 {worst['strategy_id']} 当前累计亏损 {worst['total_pnl']:.2f}，建议降权或退回策略实验室重新做 Walk-Forward 样本外检验。"
+                )
+
+    stop_hits = next((a["count"] for a in by_attribution if a["attribution"] == "STOP_LOSS"), 0)
+    if closed_n >= 3 and stop_hits / max(closed_n, 1) >= 0.6:
+        recommendations.append("止损触发占比偏高（≥60%），建议核查入场时机是否过早或止损距离过窄，可适当增加冷静期 K 线数。")
+
+    if not recommendations:
+        recommendations.append("继续坚持「仅闭合 K 线触发 + 硬风控强制止损 + AI 黑天鹅 Veto」三道防线，按周复盘滑点与归因。")
+
+    llm_cfg = resolve_llm_config()
+    ai_coach, llm_status, llm_error = _call_llm_journal_coach(
+        llm_cfg,
+        summary=s,
+        by_strategy=by_strategy,
+        by_attribution=by_attribution,
+        findings=findings,
+    )
+
+    return {
+        "generated_at": datetime.now(timezone.utc).isoformat(),
+        "summary": s,
+        "findings": findings,
+        "recommendations": recommendations,
+        "llm_status": llm_status,
+        "llm_error": llm_error,
+        "ai_coach": ai_coach,
+    }

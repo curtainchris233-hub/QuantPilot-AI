@@ -87,6 +87,7 @@ class ExecutionOrder(Base):
     broker = Column(String(32), nullable=False)
     environment = Column(String(16), nullable=False)
     strategy_id = Column(String(64), nullable=True)
+    bot_id = Column(Integer, index=True, nullable=True)
     source = Column(String(32), default="MANUAL", nullable=False)  # MANUAL | TREND_PLAN | BOT
     symbol = Column(String(32), index=True, nullable=False)
     market = Column(String(24), default="us_equity", nullable=False)
@@ -104,6 +105,7 @@ class ExecutionOrder(Base):
     status = Column(String(32), index=True, nullable=False)
     # Status values: PENDING_CONFIRM | RISK_REJECTED | VETO_BLOCKED | SUBMITTED | FILLED | CANCELLED | FAILED
     reject_reason = Column(String(320), nullable=True)
+    close_reason = Column(String(48), nullable=True)  # HIT_T1 | HIT_T2 | STOP_LOSS | SIGNAL_EXIT | KILL_SWITCH | MANUAL_CLOSE
     risk_check_json = Column(Text, nullable=True)
     veto_json = Column(Text, nullable=True)
     entry_snapshot_json = Column(Text, nullable=True)

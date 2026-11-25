@@ -51,6 +51,10 @@ _ADDED_COLUMNS = {
         "currency": ("VARCHAR(16)", "VARCHAR(16)"),
         "updated_at": ("DATETIME", "TIMESTAMP"),
     },
+    "execution_orders": {
+        "bot_id": ("INTEGER", "INTEGER"),
+        "close_reason": ("VARCHAR(48)", "VARCHAR(48)"),
+    },
 }
 
 
@@ -229,6 +233,7 @@ def ensure_trading_tables(target_engine=None) -> None:
                 PortfolioHolding.__table__,
             ],
         )
+        _migrate_columns(eng)
         if target_engine is None:
             _trading_tables_ready_engine_id = id(eng)
 
@@ -258,9 +263,34 @@ def ensure_shadow_tables(target_engine=None) -> None:
             _shadow_tables_ready_engine_id = id(eng)
 
 
+_bot_tables_ready_engine_id: Optional[int] = None
+
+
+def ensure_bot_tables(target_engine=None) -> None:
+    """Idempotently create autonomous trading bot tables when FastAPI lifespan has not run."""
+    global _bot_tables_ready_engine_id
+    eng = target_engine or engine
+    if target_engine is None and _bot_tables_ready_engine_id == id(eng):
+        return
+    with _schema_lock:
+        if target_engine is None and _bot_tables_ready_engine_id == id(eng):
+            return
+        from models.bot import TradingBot, BotRunLog
+
+        Base.metadata.create_all(
+            bind=eng,
+            tables=[
+                TradingBot.__table__,
+                BotRunLog.__table__,
+            ],
+        )
+        if target_engine is None:
+            _bot_tables_ready_engine_id = id(eng)
+
+
 def init_db():
-    global _market_tables_ready_engine_id, _intelligence_tables_ready_engine_id, _trend_tables_ready_engine_id, _trading_tables_ready_engine_id, _shadow_tables_ready_engine_id
-    from models import market, score, setting, signal, trade, intelligence, trend, trading, shadow  # noqa: F401
+    global _market_tables_ready_engine_id, _intelligence_tables_ready_engine_id, _trend_tables_ready_engine_id, _trading_tables_ready_engine_id, _shadow_tables_ready_engine_id, _bot_tables_ready_engine_id
+    from models import market, score, setting, signal, trade, intelligence, trend, trading, shadow, bot  # noqa: F401
 
     with _schema_lock:
         Base.metadata.create_all(bind=engine)
@@ -270,6 +300,7 @@ def init_db():
         _trend_tables_ready_engine_id = id(engine)
         _trading_tables_ready_engine_id = id(engine)
         _shadow_tables_ready_engine_id = id(engine)
+        _bot_tables_ready_engine_id = id(engine)
     ensure_default_account()
     logger.info("Database tables initialized successfully.")
 

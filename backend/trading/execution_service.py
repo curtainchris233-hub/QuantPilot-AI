@@ -179,6 +179,7 @@ def _serialize_order(order: ExecutionOrder) -> Dict[str, Any]:
         "broker": order.broker,
         "environment": order.environment,
         "strategy_id": order.strategy_id,
+        "bot_id": order.bot_id,
         "source": order.source,
         "symbol": order.symbol,
         "market": order.market,
@@ -195,8 +196,10 @@ def _serialize_order(order: ExecutionOrder) -> Dict[str, Any]:
         "currency": order.currency,
         "status": order.status,
         "reject_reason": order.reject_reason,
+        "close_reason": order.close_reason,
         "risk_check": _parse_json(order.risk_check_json, None),
         "veto": _parse_json(order.veto_json, None),
+        "entry_snapshot": _parse_json(order.entry_snapshot_json, None),
         "note": order.note,
         "created_at": _iso_utc(order.created_at),
         "updated_at": _iso_utc(order.updated_at),
@@ -650,7 +653,14 @@ def set_kill_switch(
         db.commit()
         db.refresh(policy)
 
+        halted_bots = 0
         if active:
+            try:
+                from trading.bot_runner import halt_all_running_bots
+
+                halted_bots = halt_all_running_bots(policy.kill_switch_reason or "全局 Kill-Switch 急停")
+            except Exception:
+                pass
             try:
                 from trend.monitor import dispatch_webhook_message, get_webhook_settings_public
 
@@ -658,7 +668,7 @@ def set_kill_switch(
                 if wh.get("enabled") and wh.get("configured"):
                     dispatch_webhook_message(
                         title="全局 Kill-Switch 急停已触发",
-                        summary=f"原因：{policy.kill_switch_reason}；已撤销/中止 {cancelled_count} 笔挂单。",
+                        summary=f"原因：{policy.kill_switch_reason}；已撤销/中止 {cancelled_count} 笔挂单，暂停 {halted_bots} 个自动机器人。",
                         symbol="RISK",
                         change_type="KILL_SWITCH",
                     )
@@ -668,6 +678,7 @@ def set_kill_switch(
         return {
             "policy": _serialize_policy(policy),
             "cancelled_orders": cancelled_count,
+            "halted_bots": halted_bots,
         }
     except Exception:
         db.rollback()
@@ -783,7 +794,24 @@ def submit_order_intent(payload: Dict[str, Any]) -> Dict[str, Any]:
     client_order_id = str(payload.get("client_order_id") or f"QP-{uuid.uuid4().hex[:14].upper()}").strip()[:96]
     source = str(payload.get("source") or "MANUAL").strip().upper()[:32]
     strategy_id = str(payload.get("strategy_id") or "").strip()[:64] or None
+    bot_id_raw = payload.get("bot_id")
+    bot_id = int(bot_id_raw) if bot_id_raw not in (None, "") else None
+    close_reason = str(payload.get("close_reason") or "").strip().upper()[:48] or None
     note = str(payload.get("note") or "").strip()[:250] or None
+
+    veto_result = payload.get("veto_result") if isinstance(payload.get("veto_result"), dict) else None
+    entry_snapshot = payload.get("entry_snapshot") if isinstance(payload.get("entry_snapshot"), dict) else None
+    force_human_confirm = bool(payload.get("force_human_confirm", False)) or bool(
+        veto_result and veto_result.get("force_human_confirm")
+    )
+
+    if veto_result and veto_result.get("decision") == "REDUCE_HALF" and side == "BUY":
+        if market == "crypto":
+            quantity = max(0.0001, round(quantity * 0.5, 6))
+        elif quantity >= 2:
+            quantity = max(1.0, float(int(quantity // 2)))
+        tag = "[AI Veto 半仓保护]"
+        note = f"{tag} {note}"[:250] if note else tag
 
     db = SessionLocal()
     try:
@@ -805,6 +833,44 @@ def submit_order_intent(payload: Dict[str, Any]) -> Dict[str, Any]:
                 raise LookupError("指定的交易账户不存在。")
         else:
             acct = default_acct
+
+        # Record & halt immediately if AI Black-Swan Veto explicitly blocked the entry
+        if veto_result and veto_result.get("decision") == "VETO_BLOCK" and side == "BUY":
+            veto_reason = str(veto_result.get("reason") or "AI 黑天鹅 Veto 拦截开仓")[:300]
+            blocked_row = ExecutionOrder(
+                client_order_id=client_order_id,
+                account_id=acct.id,
+                broker=acct.broker,
+                environment=acct.environment,
+                strategy_id=strategy_id,
+                bot_id=bot_id,
+                source=source,
+                symbol=canonical,
+                market=market,
+                side=side,
+                order_type=order_type,
+                quantity=quantity,
+                limit_price=limit_price,
+                reference_price=ref_price,
+                stop_loss_price=stop_loss,
+                take_profit_price=take_profit,
+                currency=currency,
+                status="VETO_BLOCKED",
+                reject_reason=veto_reason,
+                close_reason=close_reason,
+                veto_json=json.dumps(veto_result, ensure_ascii=False),
+                entry_snapshot_json=json.dumps(entry_snapshot, ensure_ascii=False) if entry_snapshot else None,
+                note=note,
+            )
+            db.add(blocked_row)
+            db.commit()
+            db.refresh(blocked_row)
+            return {
+                "duplicate": False,
+                "order": _serialize_order(blocked_row),
+                "risk_evaluation": None,
+                "veto_evaluation": veto_result,
+            }
 
         req = OrderRequest(
             client_order_id=client_order_id,
@@ -846,12 +912,20 @@ def submit_order_intent(payload: Dict[str, Any]) -> Dict[str, Any]:
             if policy.execution_mode == "LIVE_AUTO":
                 policy.execution_mode = "SEMI_AUTO"
 
+        needs_human = bool(risk_eval.requires_human_confirmation or (force_human_confirm and side == "BUY"))
+        row_status = (
+            "RISK_REJECTED"
+            if not risk_eval.allowed
+            else ("PENDING_CONFIRM" if needs_human else "SUBMITTED")
+        )
+
         order_row = ExecutionOrder(
             client_order_id=client_order_id,
             account_id=acct.id,
             broker=acct.broker,
             environment=acct.environment,
             strategy_id=strategy_id,
+            bot_id=bot_id,
             source=source,
             symbol=canonical,
             market=market,
@@ -863,9 +937,12 @@ def submit_order_intent(payload: Dict[str, Any]) -> Dict[str, Any]:
             stop_loss_price=stop_loss,
             take_profit_price=take_profit,
             currency=currency,
-            status="RISK_REJECTED" if not risk_eval.allowed else ("PENDING_CONFIRM" if risk_eval.requires_human_confirmation else "SUBMITTED"),
+            status=row_status,
             reject_reason=None if risk_eval.allowed else risk_eval.summary[:300],
+            close_reason=close_reason,
             risk_check_json=json.dumps(risk_eval.to_dict(), ensure_ascii=False),
+            veto_json=json.dumps(veto_result, ensure_ascii=False) if veto_result else None,
+            entry_snapshot_json=json.dumps(entry_snapshot, ensure_ascii=False) if entry_snapshot else None,
             note=note,
         )
         db.add(order_row)
@@ -877,17 +954,38 @@ def submit_order_intent(payload: Dict[str, Any]) -> Dict[str, Any]:
                 "duplicate": False,
                 "order": _serialize_order(order_row),
                 "risk_evaluation": risk_eval.to_dict(),
+                "veto_evaluation": veto_result,
             }
 
-        if risk_eval.requires_human_confirmation:
+        if needs_human:
+            if source == "BOT":
+                try:
+                    from trend.monitor import dispatch_webhook_message, get_webhook_settings_public
+
+                    wh = get_webhook_settings_public()
+                    if wh.get("enabled") and wh.get("configured"):
+                        dispatch_webhook_message(
+                            title=f"待人工确认委托：{side} {canonical}",
+                            summary=(
+                                f"机器人 {strategy_id or ''} 触发 {side} {quantity} {canonical} @ {ref_price:.2f}，"
+                                f"止损 {stop_loss or '—'} / 止盈 {take_profit or '—'}，请前往 /trading 审批执行。"
+                            ),
+                            symbol=canonical,
+                            change_type="PENDING_CONFIRM",
+                        )
+                except Exception:
+                    pass
             return {
                 "duplicate": False,
                 "order": _serialize_order(order_row),
                 "risk_evaluation": risk_eval.to_dict(),
+                "veto_evaluation": veto_result,
             }
 
         # Direct dispatch to broker adapter
-        return _execute_order_row(db, order_row, acct, req, risk_eval.to_dict())
+        res = _execute_order_row(db, order_row, acct, req, risk_eval.to_dict())
+        res["veto_evaluation"] = veto_result
+        return res
     except Exception:
         db.rollback()
         raise
