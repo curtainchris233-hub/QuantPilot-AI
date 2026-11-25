@@ -317,29 +317,36 @@ export default function TradeJournalPanel({ accounts }: { accounts: BrokerAccoun
                 <AreaChart data={pnlCurve} margin={{ top: 8, right: 12, left: 0, bottom: 0 }}>
                   <defs>
                     <linearGradient id="journalPnlFill" x1="0" y1="0" x2="0" y2="1">
-                      <stop offset="5%" stopColor="#0e7490" stopOpacity={0.28} />
-                      <stop offset="95%" stopColor="#0e7490" stopOpacity={0.02} />
+                      <stop offset="5%" stopColor="#3DA8F5" stopOpacity={0.30} />
+                      <stop offset="95%" stopColor="#2486EC" stopOpacity={0.02} />
                     </linearGradient>
                   </defs>
-                  <CartesianGrid strokeDasharray="3 3" stroke="#e3e8ef" />
+                  <CartesianGrid strokeDasharray="3 3" stroke="rgba(98,132,169,0.18)" />
                   <XAxis
                     dataKey="symbol"
-                    tick={{ fontSize: 11, fill: "#64748b" }}
+                    tick={{ fontSize: 11, fill: "#536C8A" }}
                     tickLine={false}
                   />
-                  <YAxis tick={{ fontSize: 11, fill: "#64748b" }} tickLine={false} width={58} />
+                  <YAxis tick={{ fontSize: 11, fill: "#536C8A" }} tickLine={false} width={58} />
                   <Tooltip
                     formatter={(val) => [Number(val).toFixed(2), "累计净盈亏"]}
                     labelFormatter={(lbl, payload) => {
                       const pt = payload?.[0]?.payload as { symbol?: string; strategy_id?: string } | undefined;
                       return pt ? `${pt.symbol} (${pt.strategy_id})` : String(lbl);
                     }}
+                    contentStyle={{
+                      fontSize: 12,
+                      borderRadius: 12,
+                      borderColor: "rgba(255,255,255,0.9)",
+                      background: "rgba(255,255,255,0.94)",
+                      boxShadow: "0 8px 24px rgba(50,96,150,0.12)",
+                    }}
                   />
                   <Area
                     type="monotone"
                     dataKey="cumulative_pnl"
-                    stroke="#0e7490"
-                    strokeWidth={2}
+                    stroke="#2486EC"
+                    strokeWidth={2.4}
                     fill="url(#journalPnlFill)"
                     connectNulls={false}
                   />

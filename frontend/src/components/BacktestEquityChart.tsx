@@ -86,22 +86,22 @@ export function BacktestEquityChart({ result }: { result: BacktestResult }) {
       <div className="h-[280px] w-full">
         <ResponsiveContainer width="100%" height="100%">
           <LineChart data={chartData} margin={{ top: 8, right: 16, left: 4, bottom: 4 }}>
-            <CartesianGrid strokeDasharray="3 3" stroke="#e3e8ef" />
+            <CartesianGrid strokeDasharray="3 3" stroke="rgba(98,132,169,0.18)" />
             <XAxis
               dataKey="date"
-              tick={{ fontSize: 10, fill: "#64748b" }}
+              tick={{ fontSize: 10.5, fill: "#536C8A" }}
               tickLine={false}
-              axisLine={{ stroke: "#e3e8ef" }}
+              axisLine={{ stroke: "rgba(98,132,169,0.18)" }}
               minTickGap={36}
             />
             <YAxis
               orientation="right"
               domain={["auto", "auto"]}
               tickFormatter={compactMoney}
-              tick={{ fontSize: 10, fill: "#64748b" }}
+              tick={{ fontSize: 10.5, fill: "#536C8A" }}
               tickLine={false}
               axisLine={false}
-              width={54}
+              width={56}
             />
             <Tooltip
               formatter={(value: unknown, name: unknown) => [
@@ -111,15 +111,17 @@ export function BacktestEquityChart({ result }: { result: BacktestResult }) {
               labelFormatter={(label) => `日期 ${label}`}
               contentStyle={{
                 fontSize: 12,
-                borderRadius: 8,
-                borderColor: "#cbd5e1",
+                borderRadius: 12,
+                borderColor: "rgba(255,255,255,0.9)",
+                background: "rgba(255,255,255,0.92)",
+                boxShadow: "0 8px 24px rgba(50,96,150,0.12)",
               }}
             />
             {benchUsable ? (
               <Line
                 type="monotone"
                 dataKey="benchmark"
-                stroke="#94a3b8"
+                stroke="#8AA3BE"
                 strokeWidth={1.6}
                 dot={false}
                 connectNulls={false}
@@ -129,8 +131,8 @@ export function BacktestEquityChart({ result }: { result: BacktestResult }) {
             <Line
               type="monotone"
               dataKey="equity"
-              stroke="#0e7490"
-              strokeWidth={2}
+              stroke="#2486EC"
+              strokeWidth={2.4}
               dot={false}
               isAnimationActive={false}
             />

@@ -489,23 +489,23 @@ export default function StrategyPage() {
             </div>
           </Field>
           <Field label="卖出冷静期（根）" hint="防接飞刀">
-            <div className="flex items-center gap-2">
+            <div className="grid grid-cols-[minmax(52px,1fr)_auto] items-center gap-1.5">
               <input
-                className={`${INPUT} w-20`}
+                className={INPUT}
                 type="number"
                 min="0"
                 max="30"
                 value={form.cooldown_bars}
                 onChange={(e) => patch({ cooldown_bars: e.target.value })}
               />
-              <label className="inline-flex cursor-pointer items-center gap-1 text-nano text-inkSoft">
+              <label className="inline-flex shrink-0 cursor-pointer items-center gap-1 whitespace-nowrap rounded-control border border-line bg-white/80 px-2 py-1.5 text-nano font-medium text-inkSoft hover:border-accent/40">
                 <input
                   type="checkbox"
                   checked={form.closed_bars_only}
                   onChange={(e) => patch({ closed_bars_only: e.target.checked })}
                   className="accent-accent"
                 />
-                仅闭合K线
+                闭合K线
               </label>
             </div>
           </Field>

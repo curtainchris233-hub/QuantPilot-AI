@@ -1,10 +1,19 @@
 import type { Metadata } from "next";
+import { Inter } from "next/font/google";
 import "@/styles/globals.css";
 import { WorkbenchShell } from "@/components/WorkbenchShell";
 
+const inter = Inter({
+  subsets: ["latin"],
+  weight: ["400", "500", "600", "700"],
+  variable: "--font-inter",
+  display: "swap",
+});
+
 export const metadata: Metadata = {
-  title: "QuantPilot AI · 个人投资工作台",
-  description: "集美港A跨市场动态、财经快讯影响分析、专业K线图表、证据链AI研报、策略回测与模拟交易于一体的个人投资工作台",
+  title: "QuantPilot AI · 跨市场 AI 智能投研与量化交易工作台",
+  description:
+    "集美港A股与加密跨市场脉搏、缠论K线趋势工作台、证据链AI研报、零未来函数策略回测与生产级硬风控自动交易于一体的AI金融终端",
 };
 
 export default function RootLayout({
@@ -13,8 +22,8 @@ export default function RootLayout({
   children: React.ReactNode;
 }>) {
   return (
-    <html lang="zh-CN">
-      <body className="flex min-h-screen flex-col bg-canvas font-sans text-ink">
+    <html lang="zh-CN" className={inter.variable}>
+      <body className="flex min-h-screen flex-col font-sans text-ink">
         <a href="#main" className="skip-link">
           跳到主要内容
         </a>

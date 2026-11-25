@@ -168,3 +168,104 @@ def get_data_health():
     finally:
         db.close()
 
+
+_SECTOR_BENCHMARKS = [
+    {"symbol": "XLK", "name": "科技", "en_name": "Technology"},
+    {"symbol": "XLC", "name": "通信", "en_name": "Communication"},
+    {"symbol": "XLI", "name": "工业", "en_name": "Industrials"},
+    {"symbol": "XLV", "name": "医疗保健", "en_name": "Health Care"},
+    {"symbol": "XLF", "name": "金融", "en_name": "Financials"},
+    {"symbol": "XLE", "name": "能源", "en_name": "Energy"},
+    {"symbol": "XLB", "name": "原材料", "en_name": "Materials"},
+    {"symbol": "XLY", "name": "可选消费", "en_name": "Consumer Disc."},
+]
+
+
+@router.get("/sectors")
+def get_sector_heatmap(
+    period: str = Query("1d", description="1d | 5d | 1m"),
+    refresh: bool = Query(False, description="Force refresh underlying sector ETF quotes"),
+):
+    """
+    Real equal-weight US sector ETF heatmap backed by SPDR sector ETFs (XLK..XLY).
+    Never fabricates returns: unavailable feeds return `available=False` and `change_percent=None`.
+    """
+    from datetime import datetime, timezone
+
+    norm_period = (period or "1d").strip().lower()
+    if norm_period not in {"1d", "5d", "1m"}:
+        raise HTTPException(
+            status_code=400,
+            detail={"code": "INVALID_PARAMETER", "message": "period must be one of: 1d, 5d, 1m"},
+        )
+
+    lookback_bars = 5 if norm_period == "5d" else (21 if norm_period == "1m" else 1)
+    items = []
+    for meta in _SECTOR_BENCHMARKS:
+        sym = meta["symbol"]
+        try:
+            q = gateway.get_quote(sym, force_refresh=refresh)
+            quality = q.get("quality_status") or QualityStatus.UNAVAILABLE
+            price = q.get("price")
+            usable = quality != QualityStatus.UNAVAILABLE and isinstance(price, (int, float)) and price > 0
+
+            chg_pct: Optional[float] = None
+            as_of = q.get("updated_at")
+            source = q.get("source")
+
+            if usable and norm_period == "1d":
+                raw_chg = q.get("change_percent")
+                if isinstance(raw_chg, (int, float)):
+                    chg_pct = round(float(raw_chg), 2)
+            elif norm_period in {"5d", "1m"}:
+                bars = gateway.get_historical_bars(sym, period="3mo", interval="1d") or []
+                closes = [
+                    float(b["close"])
+                    for b in bars
+                    if isinstance(b, dict) and isinstance(b.get("close"), (int, float)) and b["close"] > 0
+                ]
+                if len(closes) > lookback_bars:
+                    base = closes[-(lookback_bars + 1)]
+                    last = closes[-1]
+                    chg_pct = round(((last - base) / base) * 100.0, 2)
+                    price = round(last, 2)
+                    usable = True
+                    if quality == QualityStatus.UNAVAILABLE:
+                        quality = QualityStatus.EOD
+
+            items.append(
+                {
+                    "symbol": sym,
+                    "name": meta["name"],
+                    "en_name": meta["en_name"],
+                    "price": round(float(price), 2) if usable and price is not None else None,
+                    "change_percent": chg_pct,
+                    "quality_status": quality,
+                    "source": source,
+                    "as_of": as_of,
+                    "available": usable and chg_pct is not None,
+                }
+            )
+        except Exception:  # noqa: BLE001
+            items.append(
+                {
+                    "symbol": sym,
+                    "name": meta["name"],
+                    "en_name": meta["en_name"],
+                    "price": None,
+                    "change_percent": None,
+                    "quality_status": QualityStatus.UNAVAILABLE,
+                    "source": None,
+                    "as_of": None,
+                    "available": False,
+                }
+            )
+
+    return {
+        "period": norm_period,
+        "basis": "US SPDR Sector ETFs (等权重矩阵，无虚构市值面积)",
+        "as_of": datetime.now(timezone.utc).isoformat(),
+        "items": items,
+    }
+
+

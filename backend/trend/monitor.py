@@ -282,103 +282,135 @@ def scan_watchlist_trends(
     webhook_enabled = bool(webhook_cfg.get("enabled")) and bool(webhook_cfg.get("url"))
 
     radar_items: List[Dict[str, Any]] = []
+    computed_entries: List[Dict[str, Any]] = []
     new_alerts: List[Dict[str, Any]] = []
 
+    # Phase 1: Perform all market data fetches and Chanlun analysis WITHOUT holding a DB transaction open.
+    # Holding an outer SessionLocal open while gateway writes quotes/bars/health causes a SQLite self-deadlock.
+    for item in wl:
+        sym = item["canonical_symbol"]
+        market = item["market"]
+        ccy = item["currency"]
+        try:
+            resolve_symbol_identity(sym)
+            quote = gateway.get_quote(sym, force_refresh=force_refresh)
+            bars_1d, prov_1d = gateway.get_trend_bars(sym, interval="1d", period="1y", force_refresh=force_refresh)
+            if len(bars_1d) < 10:
+                radar_items.append(
+                    {
+                        "symbol": sym,
+                        "name": quote.get("name") or sym,
+                        "market": market,
+                        "currency": ccy,
+                        "available": False,
+                        "verdict": "UNAVAILABLE",
+                        "verdict_label": "样本不足",
+                        "stance": "NEUTRAL",
+                    }
+                )
+                continue
+
+            cl_1d = analyze_chanlun(bars_1d)
+            stage_1d = classify_timeframe_stage("1d", cl_1d)
+            resonance = build_multi_timeframe_resonance(
+                sym,
+                market,
+                precomputed={"1d": {"chanlun": cl_1d, "prov": prov_1d}},
+                force_refresh=force_refresh,
+            )
+            plan = generate_structural_plan(
+                symbol=sym,
+                currency=ccy,
+                primary_interval="1d",
+                chanlun_data=cl_1d,
+                stage=stage_1d,
+                resonance=resonance,
+                allow_short=False,
+            )
+
+            sigs = cl_1d["signals"]
+            last_sig = sigs[-1] if (sigs and cl_1d["bars_count"] - 1 - sigs[-1]["bar_idx"] <= 5) else None
+            fresh_2bar = sigs[-1] if (sigs and cl_1d["bars_count"] - 1 - sigs[-1]["bar_idx"] <= 2) else None
+            sig_key = f"{last_sig['code']}@{last_sig['label']}" if last_sig else ""
+
+            snapshot = {
+                "symbol": sym,
+                "name": quote.get("name") or sym,
+                "market": market,
+                "currency": ccy,
+                "available": True,
+                "last_close": stage_1d["last_close"],
+                "verdict": resonance["verdict"],
+                "verdict_label": resonance["verdict_label"],
+                "stance": resonance["stance"],
+                "confidence": resonance["confidence"],
+                "levels_summary": resonance["summary"],
+                "levels": [
+                    {
+                        "interval": lv["interval"],
+                        "interval_label": lv["interval_label"],
+                        "stance": lv["stance"],
+                        "stage_label": lv["stage_label"],
+                    }
+                    for lv in resonance["levels"]
+                    if lv.get("available")
+                ],
+                "daily_stage_code": stage_1d["stage_code"],
+                "daily_stage_label": stage_1d["stage_label"],
+                "zhongshu_relation": stage_1d["zhongshu_relation"],
+                "latest_signal": last_sig,
+                "latest_signal_key": sig_key,
+                "plan_action": plan["action"],
+                "plan_action_label": plan["action_label"],
+                "entry_zone": plan["entry_zone"],
+                "stop_loss": plan["stop_loss"],
+                "target_1": plan["target_1"],
+            }
+            fp = _compute_fingerprint(snapshot)
+            snapshot["fingerprint"] = fp
+            radar_items.append(snapshot)
+            computed_entries.append(
+                {
+                    "symbol": sym,
+                    "snapshot": snapshot,
+                    "fingerprint": fp,
+                    "sig_key": sig_key,
+                    "fresh_2bar": fresh_2bar,
+                }
+            )
+        except (InvalidSymbolError, Exception) as exc:  # noqa: BLE001
+            logger.warning("Trend watchlist scan failed for %s: %s", sym, exc)
+            radar_items.append(
+                {
+                    "symbol": sym,
+                    "name": sym,
+                    "market": market,
+                    "currency": ccy,
+                    "available": False,
+                    "verdict": "UNAVAILABLE",
+                    "verdict_label": "暂不可用",
+                    "stance": "NEUTRAL",
+                }
+            )
+
+    # Phase 2: Short, fast DB transaction to persist state deltas and alert rows.
     db = SessionLocal()
     try:
         existing_states = {
             r.symbol: r for r in db.query(TrendMonitorState).all()
         }
 
-        for item in wl:
-            sym = item["canonical_symbol"]
-            market = item["market"]
-            ccy = item["currency"]
-            try:
-                ident = resolve_symbol_identity(sym)
-                quote = gateway.get_quote(sym, force_refresh=force_refresh)
-                bars_1d, prov_1d = gateway.get_trend_bars(sym, interval="1d", period="1y", force_refresh=force_refresh)
-                if len(bars_1d) < 10:
-                    radar_items.append(
-                        {
-                            "symbol": sym,
-                            "name": quote.get("name") or sym,
-                            "market": market,
-                            "currency": ccy,
-                            "available": False,
-                            "verdict": "UNAVAILABLE",
-                            "verdict_label": "样本不足",
-                            "stance": "NEUTRAL",
-                        }
-                    )
-                    continue
-
-                cl_1d = analyze_chanlun(bars_1d)
-                stage_1d = classify_timeframe_stage("1d", cl_1d)
-                resonance = build_multi_timeframe_resonance(
-                    sym,
-                    market,
-                    precomputed={"1d": {"chanlun": cl_1d, "prov": prov_1d}},
-                    force_refresh=force_refresh,
-                )
-                plan = generate_structural_plan(
-                    symbol=sym,
-                    currency=ccy,
-                    primary_interval="1d",
-                    chanlun_data=cl_1d,
-                    stage=stage_1d,
-                    resonance=resonance,
-                    allow_short=False,
-                )
-
-                sigs = cl_1d["signals"]
-                last_sig = sigs[-1] if (sigs and cl_1d["bars_count"] - 1 - sigs[-1]["bar_idx"] <= 5) else None
-                sig_key = f"{last_sig['code']}@{last_sig['label']}" if last_sig else ""
-
-                snapshot = {
-                    "symbol": sym,
-                    "name": quote.get("name") or sym,
-                    "market": market,
-                    "currency": ccy,
-                    "available": True,
-                    "last_close": stage_1d["last_close"],
-                    "verdict": resonance["verdict"],
-                    "verdict_label": resonance["verdict_label"],
-                    "stance": resonance["stance"],
-                    "confidence": resonance["confidence"],
-                    "levels_summary": resonance["summary"],
-                    "levels": [
-                        {
-                            "interval": lv["interval"],
-                            "interval_label": lv["interval_label"],
-                            "stance": lv["stance"],
-                            "stage_label": lv["stage_label"],
-                        }
-                        for lv in resonance["levels"]
-                        if lv.get("available")
-                    ],
-                    "daily_stage_code": stage_1d["stage_code"],
-                    "daily_stage_label": stage_1d["stage_label"],
-                    "zhongshu_relation": stage_1d["zhongshu_relation"],
-                    "latest_signal": last_sig,
-                    "latest_signal_key": sig_key,
-                    "plan_action": plan["action"],
-                    "plan_action_label": plan["action_label"],
-                    "entry_zone": plan["entry_zone"],
-                    "stop_loss": plan["stop_loss"],
-                    "target_1": plan["target_1"],
-                }
-                fp = _compute_fingerprint(snapshot)
-                snapshot["fingerprint"] = fp
-                radar_items.append(snapshot)
-
-                if not trigger_alerts:
-                    continue
+        if trigger_alerts:
+            for entry in computed_entries:
+                sym = entry["symbol"]
+                snapshot = entry["snapshot"]
+                fp = entry["fingerprint"]
+                sig_key = entry["sig_key"]
+                fresh_2bar = entry["fresh_2bar"]
 
                 prev_row = existing_states.get(sym)
                 if prev_row is None:
                     # Baseline registration: persist state; only alert if an actionable fresh signal is on the last 2 bars
-                    fresh_2bar = sigs[-1] if (sigs and cl_1d["bars_count"] - 1 - sigs[-1]["bar_idx"] <= 2) else None
                     db.add(
                         TrendMonitorState(
                             symbol=sym,
@@ -470,20 +502,6 @@ def scan_watchlist_trends(
                                 "new_state_label": alert_obj.new_state_label,
                             }
                         )
-            except (InvalidSymbolError, Exception) as exc:  # noqa: BLE001
-                logger.warning("Trend watchlist scan failed for %s: %s", sym, exc)
-                radar_items.append(
-                    {
-                        "symbol": sym,
-                        "name": sym,
-                        "market": market,
-                        "currency": ccy,
-                        "available": False,
-                        "verdict": "UNAVAILABLE",
-                        "verdict_label": "暂不可用",
-                        "stance": "NEUTRAL",
-                    }
-                )
 
         db.commit()
         unread_total = db.query(TrendAlertEvent).filter_by(is_read=False).count()

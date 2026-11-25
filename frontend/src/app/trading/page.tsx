@@ -644,7 +644,7 @@ export default function TradingHubPage() {
       {/* Primary Section Tabs */}
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div
-          className="inline-flex flex-wrap rounded-control border border-lineStrong bg-white p-0.5"
+          className="inline-flex flex-wrap items-center gap-1 rounded-[15px] border border-white/85 bg-[#E6F1FC]/80 p-1 shadow-inner backdrop-blur-md"
           role="tablist"
           aria-label="自动交易中心导航"
         >
@@ -668,8 +668,10 @@ export default function TradingHubPage() {
                 aria-selected={active}
                 onClick={() => setTab(t.id)}
                 className={clsx(
-                  "inline-flex items-center gap-1.5 rounded px-3 py-1.5 text-label font-medium transition-colors",
-                  active ? "bg-accent text-white shadow-sm" : "text-inkSoft hover:bg-canvas hover:text-ink",
+                  "inline-flex items-center gap-1.5 whitespace-nowrap rounded-[11px] px-3 py-1.5 text-label font-medium transition-all duration-150",
+                  active
+                    ? "bg-gradient-to-r from-[#45B9F5] to-[#2474E9] text-white shadow-[0_4px_12px_rgba(36,116,233,0.28)]"
+                    : "text-inkSoft hover:bg-white/75 hover:text-ink",
                 )}
               >
                 <Icon className="h-3.5 w-3.5" aria-hidden />
@@ -1347,108 +1349,110 @@ export default function TradingHubPage() {
               </form>
             </Card>
 
-            {/* Kill-Switch Dedicated Control */}
-            <Card className={clsx(policy.kill_switch_active && "border-negative/50")}>
-              <CardHeader
-                title={
-                  <span className="flex items-center gap-1.5 text-negative">
-                    <AlertOctagon className="h-4 w-4" aria-hidden />
-                    紧急熔断 Kill-Switch
-                  </span>
-                }
-                description="触发后将立即：① 阻止一切新开仓；② 自动撤销待确认/未成交挂单；③ 实盘全自动降级回半自动；④ 若已配 Webhook 自动发紧急通知。"
-              />
-              <div className="space-y-3 px-3 pb-3">
-                <div>
-                  <label className="mb-1 block text-micro font-medium text-inkSoft">急停备注原因（可选）</label>
-                  <input
-                    value={killReason}
-                    onChange={(e) => setKillReason(e.target.value)}
-                    placeholder="例如：突发宏观黑天鹅 / 暂停排查策略"
-                    className={INPUT}
-                  />
-                </div>
-                {policy.kill_switch_active ? (
-                  <Button
-                    variant="secondary"
-                    className="w-full"
-                    onClick={() => handleKillSwitch(false)}
-                    loading={togglingKill}
-                  >
-                    <Unlock className="h-4 w-4 text-positive" aria-hidden />
-                    确认风险已排查 · 解除急停锁定
-                  </Button>
-                ) : (
-                  <Button
-                    variant="danger"
-                    className="w-full"
-                    onClick={() => handleKillSwitch(true)}
-                    loading={togglingKill}
-                  >
-                    <AlertOctagon className="h-4 w-4" aria-hidden />
-                    立即触发全局 Kill-Switch
-                  </Button>
-                )}
-              </div>
-            </Card>
-          </div>
-
-          {/* Composable Trading Protections Status (Freqtrade-inspired) */}
-          <Card>
-            <CardHeader
-              title="可组合交易保护插件（StoplossGuard & LowProfitSymbolGuard）"
-              description="在触及全局急停之前，自动隔离连亏标的与高频连损时段，防止震荡行情下反复扫损失血。"
-              aside={
-                protections ? (
-                  <Pill tone={protections.active_count > 0 ? "negative" : "positive"}>
-                    {protections.active_count > 0
-                      ? `活跃保护锁 ${protections.active_count} 项`
-                      : "当前全部保护锁放行中"}
-                  </Pill>
-                ) : null
-              }
-            />
-            <div className="space-y-2.5 px-3 pb-3">
-              {protections && (protections.global_locks.length > 0 || protections.symbol_locks.length > 0) ? (
-                <div className="space-y-1.5">
-                  {[...protections.global_locks, ...protections.symbol_locks].map((lk, idx) => (
-                    <div
-                      key={`${lk.plugin}-${lk.symbol || "global"}-${idx}`}
-                      className="rounded-control border border-negative/35 bg-negativeSoft/50 px-3 py-2 text-micro text-negative"
-                    >
-                      <div className="flex flex-wrap items-center justify-between gap-2 font-semibold">
-                        <span>
-                          [{lk.label}] {lk.symbol ? `标的 ${lk.symbol}` : "全局账户锁"}
-                        </span>
-                        {lk.locked_until ? (
-                          <span className="num text-nano font-normal">
-                            解锁时间：{formatDateTime(lk.locked_until)}
-                          </span>
-                        ) : null}
-                      </div>
-                      <div className="mt-0.5 text-nano">{lk.reason}</div>
-                    </div>
-                  ))}
-                </div>
-              ) : null}
-
-              <div className="grid gap-2 md:grid-cols-2">
-                {(protections?.rules || []).map((rule) => (
-                  <div
-                    key={rule.plugin}
-                    className="rounded-control border border-line bg-panelAlt/60 px-3 py-2 text-micro"
-                  >
-                    <div className="flex items-center gap-1.5 font-semibold text-ink">
-                      <ShieldCheck className="h-3.5 w-3.5 text-accent" aria-hidden />
-                      {rule.label}
-                      <Badge tone="neutral">{rule.plugin}</Badge>
-                    </div>
-                    <p className="mt-1 text-nano text-inkSoft">{rule.description}</p>
+            {/* Right Rail: Kill-Switch + Composable Protections Status */}
+            <div className="flex flex-col gap-3">
+              <Card className={clsx(policy.kill_switch_active && "border-negative/50")}>
+                <CardHeader
+                  title={
+                    <span className="flex items-center gap-1.5 text-negative">
+                      <AlertOctagon className="h-4 w-4" aria-hidden />
+                      紧急熔断 Kill-Switch
+                    </span>
+                  }
+                  description="触发后立即：① 阻止一切新开仓；② 自动撤销待确认/未成交挂单；③ 实盘全自动降级回半自动；④ 若已配 Webhook 自动发紧急通知。"
+                />
+                <div className="space-y-3 px-4 pb-4">
+                  <div>
+                    <label className="mb-1 block text-micro font-medium text-inkSoft">急停备注原因（可选）</label>
+                    <input
+                      value={killReason}
+                      onChange={(e) => setKillReason(e.target.value)}
+                      placeholder="例如：突发宏观黑天鹅 / 暂停排查策略"
+                      className={INPUT}
+                    />
                   </div>
-                ))}
-              </div>
+                  {policy.kill_switch_active ? (
+                    <Button
+                      variant="secondary"
+                      className="w-full"
+                      onClick={() => handleKillSwitch(false)}
+                      loading={togglingKill}
+                    >
+                      <Unlock className="h-4 w-4 text-positive" aria-hidden />
+                      确认风险已排查 · 解除急停锁定
+                    </Button>
+                  ) : (
+                    <Button
+                      variant="danger"
+                      className="w-full"
+                      onClick={() => handleKillSwitch(true)}
+                      loading={togglingKill}
+                    >
+                      <AlertOctagon className="h-4 w-4" aria-hidden />
+                      立即触发全局 Kill-Switch
+                    </Button>
+                  )}
+                </div>
+              </Card>
+
+              {/* Composable Trading Protections Status (Freqtrade-inspired) */}
+              <Card>
+                <CardHeader
+                  title="可组合交易保护插件"
+                  description="在触发全局急停前，自动隔离连亏标的与连损时段。"
+                  aside={
+                    protections ? (
+                      <Pill tone={protections.active_count > 0 ? "negative" : "positive"}>
+                        {protections.active_count > 0
+                          ? `锁定 ${protections.active_count} 项`
+                          : "全部放行中"}
+                      </Pill>
+                    ) : null
+                  }
+                />
+                <div className="space-y-2.5 px-4 pb-4">
+                  {protections && (protections.global_locks.length > 0 || protections.symbol_locks.length > 0) ? (
+                    <div className="space-y-1.5">
+                      {[...protections.global_locks, ...protections.symbol_locks].map((lk, idx) => (
+                        <div
+                          key={`${lk.plugin}-${lk.symbol || "global"}-${idx}`}
+                          className="rounded-subcard border border-negative/35 bg-negativeSoft/70 px-3 py-2 text-micro text-negative"
+                        >
+                          <div className="flex flex-wrap items-center justify-between gap-2 font-semibold">
+                            <span>
+                              [{lk.label}] {lk.symbol ? `标的 ${lk.symbol}` : "全局账户锁"}
+                            </span>
+                            {lk.locked_until ? (
+                              <span className="num text-nano font-normal">
+                                解锁：{formatDateTime(lk.locked_until)}
+                              </span>
+                            ) : null}
+                          </div>
+                          <div className="mt-0.5 text-nano">{lk.reason}</div>
+                        </div>
+                      ))}
+                    </div>
+                  ) : null}
+
+                  <div className="space-y-2">
+                    {(protections?.rules || []).map((rule) => (
+                      <div
+                        key={rule.plugin}
+                        className="glass-subcard px-3 py-2 text-micro"
+                      >
+                        <div className="flex flex-wrap items-center gap-1.5 font-semibold text-ink">
+                          <ShieldCheck className="h-3.5 w-3.5 text-accent" aria-hidden />
+                          <span>{rule.label}</span>
+                          <Badge tone="neutral">{rule.plugin}</Badge>
+                        </div>
+                        <p className="mt-1 text-nano text-inkSoft">{rule.description}</p>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              </Card>
             </div>
-          </Card>
+          </div>
         </div>
       ) : null}
 

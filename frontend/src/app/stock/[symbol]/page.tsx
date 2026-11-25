@@ -278,23 +278,42 @@ export default function StockPage() {
         </Notice>
       ) : null}
 
-      <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-        <MiniStat label="市值" value={quoteData ? fmtCompact(quoteData.market_cap, ccy) : quoteUnavailable ? "不可用" : "—"} />
-        <MiniStat label="PE（TTM）" value={quoteData ? fmtNumber(quoteData.pe_ratio, 2) : quoteUnavailable ? "不可用" : "—"} />
-        <MiniStat label="PB" value={quoteData ? fmtNumber(quoteData.pb_ratio, 2) : quoteUnavailable ? "不可用" : "—"} />
-        <MiniStat
-          label="成交量"
-          value={
-            quoteData && quoteData.volume
-              ? quoteData.volume >= 1e6
-                ? `${(quoteData.volume / 1e6).toFixed(2)}M`
-                : quoteData.volume.toLocaleString("en-US")
-              : quoteUnavailable
-                ? "不可用"
-                : "—"
-          }
-        />
-      </div>
+      {(() => {
+        const mi = (s?.provenance?.investment?.measured_inputs || {}) as Record<string, unknown>;
+        const numOf = (v: unknown): number | null =>
+          typeof v === "number" && Number.isFinite(v) && v > 0 ? v : null;
+        const mktCap = numOf(quoteData?.market_cap) ?? numOf(mi.market_cap);
+        const peVal = numOf(quoteData?.pe_ratio) ?? numOf(mi.pe_ttm) ?? numOf(mi.forward_pe);
+        const pbVal = numOf(quoteData?.pb_ratio) ?? numOf(mi.pb);
+        return (
+          <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
+            <MiniStat
+              label="市值"
+              value={quoteData ? (mktCap !== null ? fmtCompact(mktCap, ccy) : "—") : quoteUnavailable ? "不可用" : "—"}
+            />
+            <MiniStat
+              label="PE（TTM）"
+              value={quoteData ? (peVal !== null ? fmtNumber(peVal, 2) : "—") : quoteUnavailable ? "不可用" : "—"}
+            />
+            <MiniStat
+              label="PB"
+              value={quoteData ? (pbVal !== null ? fmtNumber(pbVal, 2) : "—") : quoteUnavailable ? "不可用" : "—"}
+            />
+            <MiniStat
+              label="成交量"
+              value={
+                quoteData && quoteData.volume
+                  ? quoteData.volume >= 1e6
+                    ? `${(quoteData.volume / 1e6).toFixed(2)}M`
+                    : quoteData.volume.toLocaleString("en-US")
+                  : quoteUnavailable
+                    ? "不可用"
+                    : "—"
+              }
+            />
+          </div>
+        );
+      })()}
 
       {/* Prominent Interactive Candlestick K-line Chart (TradingView Lightweight Charts) */}
       <Card>
@@ -641,9 +660,9 @@ function StatCell({ label, value, sub }: { label: string; value: React.ReactNode
 
 function MiniStat({ label, value }: { label: string; value: string }) {
   return (
-    <div className="rounded-card border border-line bg-panel px-2.5 py-1.5 shadow-card">
-      <div className="text-nano text-muted">{label}</div>
-      <div className="num mt-0.5 text-label font-semibold tabular-nums text-ink">{value}</div>
+    <div className="glass-card px-3.5 py-2.5">
+      <div className="text-micro text-muted">{label}</div>
+      <div className="num mt-0.5 text-lead font-semibold tabular-nums text-ink">{value}</div>
     </div>
   );
 }
@@ -661,18 +680,18 @@ function ScoreCard({
   disabled?: boolean;
   invert?: boolean;
 }) {
-  const r = 32;
+  const r = 34;
   const c = 2 * Math.PI * r;
   const usable = !disabled && Number.isFinite(value);
   const pct = usable ? Math.max(0, Math.min(100, value)) : 0;
   const danger = invert && pct >= 65;
-  const stroke = disabled ? "#cbd5e1" : danger ? "#b91c1c" : invert && pct >= 45 ? "#b45309" : "#0e7490";
+  const stroke = disabled ? "#C9DAEC" : danger ? "#D74459" : invert && pct >= 45 ? "#B86A15" : "#2486EC";
   return (
-    <div className="rounded-card border border-line bg-panel px-2 py-2 text-center shadow-card">
-      <div className="text-nano font-medium text-muted">{label}</div>
-      <div className="relative mx-auto mt-1 h-[72px] w-[72px]">
+    <div className="glass-card px-3 py-3 text-center">
+      <div className="text-micro font-medium text-muted">{label}</div>
+      <div className="relative mx-auto mt-1.5 h-[80px] w-[80px]">
         <svg viewBox="0 0 100 100" className="h-full w-full -rotate-90" aria-hidden>
-          <circle cx="50" cy="50" r={r} fill="none" stroke="#e3e8ef" strokeWidth="9" />
+          <circle cx="50" cy="50" r={r} fill="none" stroke="rgba(98,132,169,0.16)" strokeWidth="9" />
           {usable ? (
             <circle
               cx="50"
@@ -688,13 +707,13 @@ function ScoreCard({
           ) : null}
         </svg>
         <div className="absolute inset-0 flex flex-col items-center justify-center">
-          <span className="num text-lead font-semibold leading-none text-ink">
+          <span className="num text-h3 font-bold leading-none text-ink">
             {disabled || !Number.isFinite(value) ? "—" : fmtNumber(value, 0)}
           </span>
           <span className="text-nano text-muted">{disabled ? "不可用" : "/ 100"}</span>
         </div>
       </div>
-      <div className="mt-0.5 text-nano text-muted">{hint}</div>
+      <div className="mt-1 text-nano text-muted">{hint}</div>
     </div>
   );
 }

@@ -34,14 +34,14 @@ const FACTOR_LABELS: Record<string, string> = {
 
 function barColor(value: number, invertRisk: boolean): string {
   if (invertRisk) {
-    if (value >= 70) return "#b91c1c";
-    if (value >= 50) return "#b45309";
-    return "#047857";
+    if (value >= 70) return "#D74459";
+    if (value >= 50) return "#B86A15";
+    return "#13834F";
   }
-  if (value >= 75) return "#047857";
-  if (value >= 55) return "#0e7490";
-  if (value >= 40) return "#b45309";
-  return "#b91c1c";
+  if (value >= 75) return "#13834F";
+  if (value >= 55) return "#2486EC";
+  if (value >= 40) return "#B86A15";
+  return "#D74459";
 }
 
 export function ScoreBreakdownChart({ score }: { score: ScoreResult }) {
