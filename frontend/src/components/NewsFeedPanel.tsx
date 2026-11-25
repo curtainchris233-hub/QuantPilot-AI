@@ -66,14 +66,16 @@ function relativeTime(iso: string): string {
 
 export function NewsFeedPanel({
   symbol,
-  title = "实时市场动态与关联快讯",
+  title = "实时动态与研报快讯",
   limit = 20,
   refreshSignal = 0,
+  compact = false,
 }: {
   symbol?: string;
   title?: string;
   limit?: number;
   refreshSignal?: number;
+  compact?: boolean;
 }) {
   const [scope, setScope] = useState<ScopeKey>("all");
   const [filterText, setFilterText] = useState("");
@@ -147,89 +149,127 @@ export function NewsFeedPanel({
   const visibleItems = useMemo(() => {
     const items = feed?.items || [];
     const q = filterText.trim().toLowerCase();
-    if (!q) return items;
-    return items.filter(
-      (it) =>
-        it.title.toLowerCase().includes(q) ||
-        it.summary.toLowerCase().includes(q) ||
-        it.source.toLowerCase().includes(q) ||
-        it.category.toLowerCase().includes(q) ||
-        it.affected_symbols.some((s) => s.toLowerCase().includes(q)),
-    );
-  }, [feed, filterText]);
+    const filtered = !q
+      ? items
+      : items.filter(
+          (it) =>
+            it.title.toLowerCase().includes(q) ||
+            it.summary.toLowerCase().includes(q) ||
+            it.source.toLowerCase().includes(q) ||
+            it.category.toLowerCase().includes(q) ||
+            it.affected_symbols.some((s) => s.toLowerCase().includes(q)),
+        );
+    return compact ? filtered.slice(0, 5) : filtered;
+  }, [feed, filterText, compact]);
+
+  const scopeOptions = compact
+    ? [
+        { id: "all" as ScopeKey, label: "全部" },
+        { id: "watchlist" as ScopeKey, label: "相关" },
+        { id: "us" as ScopeKey, label: "美股" },
+        { id: "hk" as ScopeKey, label: "港股" },
+        { id: "cn" as ScopeKey, label: "A股" },
+      ]
+    : SCOPES;
 
   return (
     <>
-      <Card>
+      <Card className={clsx(compact && "flex h-full flex-col overflow-hidden")}>
         <CardHeader
           title={
-            <span className="flex flex-wrap items-center gap-2 text-body">
-              <Newspaper className="h-4 w-4 text-accent" aria-hidden />
-              {title}
-              {feed ? (
+            <span className="flex flex-wrap items-center gap-2">
+              {!compact ? <Newspaper className="h-4 w-4 text-accent" aria-hidden /> : null}
+              <span>{title}</span>
+              {!compact && feed ? (
                 <QualityBadge quality={feed.quality_status} asOf={feed.as_of} />
               ) : null}
             </span>
           }
-          description="聚合免费财经快讯与自选股关联动态；点击任意条目的「影响分析」可基于实时行情、持仓敞口与证据链即时拆解。"
+          description={
+            compact
+              ? undefined
+              : "聚合免费财经快讯与自选股关联动态；点击任意条目的「影响分析」可基于实时行情、持仓敞口与证据链即时拆解。"
+          }
           aside={
-            <Button
-              size="sm"
-              variant="secondary"
-              onClick={() => loadNews(true)}
-              loading={refreshing}
-            >
-              <RefreshCw className="h-3.5 w-3.5" aria-hidden />
-              拉取最新
-            </Button>
+            compact && !symbol ? (
+              <div className="flex items-center gap-1 rounded-pill border border-white/80 bg-[#E6F1FC]/80 p-0.5">
+                {scopeOptions.map((tab) => (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    onClick={() => setScope(tab.id)}
+                    className={clsx(
+                      "rounded-pill px-2 py-0.5 text-[10.5px] font-medium transition-all",
+                      scope === tab.id
+                        ? "bg-gradient-to-r from-[#45B9F5] to-[#2474E9] text-white shadow-sm"
+                        : "text-inkSoft hover:bg-white/70 hover:text-ink",
+                    )}
+                  >
+                    {tab.label}
+                  </button>
+                ))}
+              </div>
+            ) : (
+              <Button
+                size="sm"
+                variant="secondary"
+                onClick={() => loadNews(true)}
+                loading={refreshing}
+              >
+                <RefreshCw className="h-3.5 w-3.5" aria-hidden />
+                拉取最新
+              </Button>
+            )
           }
         />
 
-        {/* Scope tabs + keyword filter */}
-        <div className="flex flex-wrap items-center justify-between gap-2 border-y border-line bg-panelAlt px-3 py-2">
-          {!symbol ? (
-            <div className="flex flex-wrap items-center gap-1" role="tablist" aria-label="资讯分类">
-              {SCOPES.map((tab) => (
-                <button
-                  key={tab.id}
-                  type="button"
-                  role="tab"
-                  aria-selected={scope === tab.id}
-                  onClick={() => setScope(tab.id)}
-                  className={clsx(
-                    "rounded-control px-2.5 py-1 text-micro font-medium transition-colors",
-                    scope === tab.id
-                      ? "bg-accent text-white shadow-sm"
-                      : "text-inkSoft hover:bg-canvas hover:text-ink",
-                  )}
-                >
-                  {tab.label}
-                </button>
-              ))}
-            </div>
-          ) : (
-            <span className="text-micro text-muted">
-              已按标的 <strong className="num text-ink">{symbol}</strong> 过滤相关快讯
-            </span>
-          )}
+        {/* Scope tabs + keyword filter (full mode only) */}
+        {!compact ? (
+          <div className="flex flex-wrap items-center justify-between gap-2 border-y border-line bg-[#EEF5FD]/75 px-4 py-2">
+            {!symbol ? (
+              <div className="flex flex-wrap items-center gap-1" role="tablist" aria-label="资讯分类">
+                {SCOPES.map((tab) => (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={scope === tab.id}
+                    onClick={() => setScope(tab.id)}
+                    className={clsx(
+                      "rounded-pill px-2.5 py-1 text-micro font-medium transition-all",
+                      scope === tab.id
+                        ? "bg-gradient-to-r from-[#45B9F5] to-[#2474E9] text-white shadow-sm"
+                        : "text-inkSoft hover:bg-white/75 hover:text-ink",
+                    )}
+                  >
+                    {tab.label}
+                  </button>
+                ))}
+              </div>
+            ) : (
+              <span className="text-micro text-muted">
+                已按标的 <strong className="num text-ink">{symbol}</strong> 过滤相关快讯
+              </span>
+            )}
 
-          <div className="relative w-full sm:w-52">
-            <Search
-              className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted"
-              aria-hidden
-            />
-            <input
-              value={filterText}
-              onChange={(e) => setFilterText(e.target.value)}
-              placeholder="筛选关键词 / 代码…"
-              className="w-full rounded-control border border-lineStrong bg-white py-1 pl-8 pr-2.5 text-micro text-ink placeholder:text-mutedSoft focus:border-accent focus:outline-none focus:ring-2 focus:ring-focus/25"
-            />
+            <div className="relative w-full sm:w-52">
+              <Search
+                className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted"
+                aria-hidden
+              />
+              <input
+                value={filterText}
+                onChange={(e) => setFilterText(e.target.value)}
+                placeholder="筛选关键词 / 代码…"
+                className="w-full rounded-pill border border-lineStrong bg-white/90 py-1 pl-8 pr-3 text-micro text-ink placeholder:text-mutedSoft focus:border-accent focus:outline-none focus:ring-2 focus:ring-focus/25"
+              />
+            </div>
           </div>
-        </div>
+        ) : null}
 
         {/* Feed body */}
         {loading && !feed ? (
-          <LoadingBlock label="正在聚合美/港/A 股与自选股最新动态…" rows={4} />
+          <LoadingBlock label="正在聚合美/港/A 股与自选股最新动态…" rows={compact ? 3 : 4} />
         ) : error && !feed ? (
           <ErrorBlock
             title="市场动态暂不可用"
@@ -246,7 +286,7 @@ export function NewsFeedPanel({
             description={
               feed?.source_errors?.length
                 ? `未伪造占位快讯。上游状态：${feed.source_errors.slice(0, 2).join("；")}`
-                : "可以切换「全部动态」或点击「拉取最新」重试。"
+                : "可以切换「全部」或点击重试。"
             }
             action={
               <Button size="sm" variant="secondary" onClick={() => loadNews(true)}>
@@ -254,12 +294,70 @@ export function NewsFeedPanel({
               </Button>
             }
           />
+        ) : compact ? (
+          <ul className="flex-1 divide-y divide-line/70 px-4">
+            {visibleItems.map((item) => (
+              <li
+                key={item.news_id}
+                className="group flex items-start justify-between gap-2.5 py-2.5 transition-colors"
+              >
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-start gap-2">
+                    <BookOpenText className="mt-0.5 h-3.5 w-3.5 shrink-0 text-accent" aria-hidden />
+                    {item.url ? (
+                      <a
+                        href={item.url}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="line-clamp-1 text-label font-medium text-ink hover:text-accentStrong"
+                        title={item.title}
+                      >
+                        {item.title}
+                      </a>
+                    ) : (
+                      <span className="line-clamp-1 text-label font-medium text-ink" title={item.title}>
+                        {item.title}
+                      </span>
+                    )}
+                  </div>
+                  <div className="mt-1 flex flex-wrap items-center gap-1.5 pl-5 text-[10.5px] text-muted">
+                    <span>{MARKET_LABEL[item.market] || item.market}</span>
+                    <span>·</span>
+                    <span className="truncate">{item.source}</span>
+                    {item.in_portfolio ? <Pill tone="accent">持仓</Pill> : null}
+                    {item.affected_symbols.slice(0, 2).map((sym) => (
+                      <Link
+                        key={sym}
+                        href={`/research?symbol=${encodeURIComponent(sym)}`}
+                        className="num font-semibold text-accentStrong hover:underline"
+                      >
+                        {sym}
+                      </Link>
+                    ))}
+                  </div>
+                </div>
+                <div className="flex shrink-0 flex-col items-end gap-1">
+                  <span className="num text-[10.5px] text-muted" title={formatDateTime(item.published_at)}>
+                    {formatDateTime(item.published_at).slice(0, 5) || relativeTime(item.published_at)}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => runAnalyze(item, false)}
+                    className="inline-flex items-center gap-1 rounded-pill bg-accentSoft/80 px-2 py-0.5 text-[10.5px] font-medium text-accentStrong transition-colors hover:bg-accent hover:text-white"
+                  >
+                    <Sparkles className="h-2.5 w-2.5" aria-hidden />
+                    分析
+                  </button>
+                </div>
+              </li>
+            ))}
+          </ul>
         ) : (
           <ul className="divide-y divide-line">
             {visibleItems.map((item) => (
               <li
                 key={item.news_id}
-                className="group px-3 py-2.5 transition-colors hover:bg-panelAlt"
+                className="group px-4 py-3 transition-colors hover:bg-accent/[0.035]"
               >
                 <div className="flex flex-col gap-1.5 sm:flex-row sm:items-start sm:justify-between">
                   <div className="min-w-0 flex-1">

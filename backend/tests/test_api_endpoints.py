@@ -623,3 +623,48 @@ def test_ensure_default_account_cold_db_ddl_race_and_wal_snapshot_c2_bug1(tmp_pa
             eng.dispose()
 
 
+def test_market_sectors_heatmap_honest_contract(monkeypatch):
+    from api import market as market_api
+
+    def fake_quote(symbol: str, force_refresh: bool = False):
+        if symbol == "XLE":
+            return {"symbol": symbol, "price": None, "change_percent": None, "quality_status": "UNAVAILABLE"}
+        return {
+            "symbol": symbol,
+            "price": 100.0,
+            "change_percent": 1.42 if symbol == "XLK" else -0.35,
+            "quality_status": "DELAYED",
+            "source": "mock",
+            "updated_at": "2026-11-25T00:00:00Z",
+        }
+
+    def fake_bars(symbol: str, period: str = "3mo", interval: str = "1d"):
+        if symbol == "XLE":
+            return []
+        return [{"date": f"2026-11-{i+1:02d}", "close": 100.0 + i * 0.5} for i in range(25)]
+
+    monkeypatch.setattr(market_api.gateway, "get_quote", fake_quote)
+    monkeypatch.setattr(market_api.gateway, "get_historical_bars", fake_bars)
+
+    res_1d = client.get("/api/market/sectors?period=1d")
+    assert res_1d.status_code == 200
+    body = res_1d.json()
+    assert body["period"] == "1d"
+    assert len(body["items"]) == 8
+    names = [it["name"] for it in body["items"]]
+    assert len(set(names)) == 8  # zero duplicate sector labels
+    xlk = next(it for it in body["items"] if it["symbol"] == "XLK")
+    xle = next(it for it in body["items"] if it["symbol"] == "XLE")
+    assert xlk["available"] is True and xlk["change_percent"] == 1.42
+    assert xle["available"] is False and xle["change_percent"] is None
+
+    res_5d = client.get("/api/market/sectors?period=5d")
+    assert res_5d.status_code == 200
+    xlk_5d = next(it for it in res_5d.json()["items"] if it["symbol"] == "XLK")
+    assert xlk_5d["available"] is True and xlk_5d["change_percent"] > 0
+
+    bad = client.get("/api/market/sectors?period=10y")
+    assert bad.status_code == 400
+
+
+

@@ -552,66 +552,68 @@ React / Next.js · TypeScript · Tailwind CSS · shadcn/ui · Lucide Icons · Tr
 # 附录 A：实现状态对照
 
 > **这一节是诚实的进度说明，不是承诺。** 规范描述目标，本节描述现状。
-> 核对时间：2026-11-25 · 代码基线 `main`（PR #8 生产级风控与对账加固已合入）
+> 核对时间：2026-11-25 · 代码基线 `main`（Glacier Glass 冰川玻璃全站视觉重构 + PR #8 生产级风控与对账加固）
 
 ## A.1 页面覆盖：10 / 12（全链路 AI 投研 → 策略验证 → 影子盘 → 自动交易机器人 → 复盘闭环）
 
 | 规范页面 | 当前路由 | 状态 |
 |---|---|---|
-| PAGE 01 Dashboard（跨市场工作台） | `/` | ✅ 已实现（跨市场脉搏 + 快讯影响分析 + 自选池 + 模拟盘） |
-| **新增：K 线趋势工作台（缠论 + 共振 + 回放）** | **`/trend`** | **✅ 已实现（缠论分型/笔/线段/中枢画线 + 周/日/60m 多空共振 + 自动入场/止损止盈 + 一键送入风控交易队列 + 零未来函数回放 + 自选新变化监测）** |
-| **PAGE 09 Portfolio & Risk（自动交易中心）** | **`/trading`** | **✅ 已实现（本地模拟/OKX/币安/长桥/IBKR 统一接入 + Fernet 静态加密凭证 + 三档资金安全模式 + 硬风控闸门与一键 Kill-Switch + 委托审计流 + Tab 4 影子盘墓碑 + Tab 5 自动机器人与 AI Veto + Tab 6 交易复盘）** |
+| PAGE 01 Dashboard（跨市场工作台） | `/` | ✅ 已实现（12 列 Glacier Glass Bento 看板：AI 每日投研冰川横幅 + 市场概览 3 卡 + 真实模拟组合净值/持仓/交易 + AI 三维评分半环仪表盘 + 投资机会观察表 + 真实风险监控半环 + 美股 8 行业 SPDR ETF 等权热力图 + 去重 L1/L2 计划 + 实时快讯影响分析 + AI 今日要点 + TrustPanel 质量状态条） |
+| **新增：K 线趋势工作台（缠论 + 共振 + 回放）** | **`/trend`** | **✅ 已实现（冰川玻璃配色缠论分型/笔/线段/中枢画线 + 密集视图防重叠分型裁剪与圆角磨砂标签 + 周/日/60m 多空共振 + 自动入场/止损止盈 + 一键送入风控交易队列 + 零未来函数回放 + 自选新变化监测）** |
+| **PAGE 09 Portfolio & Risk（自动交易中心）** | **`/trading`** | **✅ 已实现（本地模拟/OKX/币安/长桥/IBKR 统一接入 + Fernet 静态加密凭证 + 三档资金安全模式 + 硬风控闸门与一键 Kill-Switch + 首屏可见可组合保护锁 + 委托审计流 + Tab 4 影子盘墓碑 + Tab 5 自动机器人与 AI Veto + Tab 6 交易复盘）** |
 | **PAGE 02 AI Research** | **`/research`** | **✅ 已实现（确定性十维证据链简报 + 魔鬼代言人/6个月事前验尸论点压力测试 + 可选自定义 OpenAI/Anthropic 兼容 LLM 深度解读）** |
 | PAGE 12 Data Center（部分） | `/settings` | ✅ 已实现（数据源健康 + 适配器 + LLM 配置 + Webhook 异动推送 + 评分权重） |
-| PAGE 03 Quantitative Scoring | `/screener` · `/stock/[symbol]` | ✅ 已实现（`measured_v2` 三维评分 + 因子可视化拆解 + provenance） |
-| PAGE 05 Trading Signals | `/signals` | 🟡 部分实现（L1/L2/L3 分组 + 日报，无筛选/排序/历史查询） |
+| PAGE 03 Quantitative Scoring | `/screener` · `/stock/[symbol]` | ✅ 已实现（`measured_v2` 三维评分 + 因子可视化拆解 + provenance + 个股页 `市值 / PE(TTM) / PB` 由实测财报字段补全） |
+| PAGE 05 Trading Signals | `/signals` | 🟡 部分实现（L1/L2/L3 分组 + 日报，无复杂筛选/排序/历史归档查询） |
 | **PAGE 08 Backtesting（策略实验室）** | **`/strategy`** | **✅ 已实现（3 Tab 策略验证：缠论零未来函数策略 & RSI+EMA 共振计分卡、冷静期/追踪止损/T1分批止盈、95% VaR/CVaR 与回撤修复统计、Walk-Forward 样本外检验、多标的扫描 + Ledoit-Wolf 风险平价/最小方差配仓、一键部署零资金影子盘）** |
 | PAGE 06 Trading Plans | `TradePlanModal` · `/trend` · `/trading` | ✅ 已实现（弹窗模拟盘下单 + `/trend` 结构化计划带 + `/trading` 待人工确认队列） |
-| PAGE 04 ML Predictions | — | ❌ 未实现（后端无 ML 引擎） |
+| PAGE 04 ML Predictions | — | ❌ 未实现（后端无 ML 预测引擎） |
 | PAGE 07 Strategy Marketplace | — | ❌ 未实现（仅策略下拉列表） |
 | **PAGE 10 Trade Journal** | **`/trading?tab=journal`** | **✅ 已实现（FIFO 闭环盈亏配对 + 实测成交滑点 bps + 止盈/止损归因拆解 + Recharts 累计盈亏曲线 + 入场结构与 Veto 快照 + 一键周期复盘教练）** |
 | **PAGE 11 Engine Orchestration** | **`/trading?tab=bots` · `?tab=shadow`** | **✅ 已实现（零资金影子盘与 Mortality Engineering 淘汰引擎 + 多标的自动交易机器人 Runner + Dry-Run 试跑 + AI 黑天鹅与魔鬼代言人 Veto 过滤器 + Kill-Switch 自动暂停联动）** |
 
-## A.2 布局：桌面端可折叠侧边栏
+## A.2 布局：顶部磨砂工具栏 + 左侧可折叠冰川导航栏 + 12 列主区栅格
 
 | 规范要求 | 当前实现 | 差异 |
 |---|---|---|
-| 顶部导航栏 56–64px | 仅 `<md` 窄屏有顶部条 | 桌面端采用左侧可折叠导航栏 |
-| 左侧 Sidebar 210–230px | **220px 展开态 ↔ 64px 折叠图标栏**（支持一键切换并持久化至 `localStorage`） | 已对齐宽度，保持精简平铺一级路由 |
-| 中央工作区 | 首页两栏、`/trend` 三栏（`288px + 1fr + 336px`） | 按工作台信息密度定制 |
+| 顶部导航栏 56–64px | **60px 粘性冰川磨砂顶栏**（品牌趋势曲线 Logo + 快捷跳转白胶囊/蓝底线 + `⌘K` 全局搜索下拉 + 实时结构变动与待审单通知中心 + 通透/清晰玻璃模式切换 + 当前交易模式胶囊） | ✅ 完全对齐 |
+| 左侧 Sidebar 210–230px | **220px 展开态 ↔ 68px 折叠图标栏**（`768–1279px` 默认自动折叠、持久化 `localStorage`，底部含淡化冰湖插画与实时 `/api/settings/health` 系统状态卡；`<768px` 自动切换为 44px 触控顶栏 + 支持 Esc 抽屉） | ✅ 完全对齐 |
+| 中央工作区 | 首页 12 列 Bento（7+5 / 5+4+3 / 4+4+4）、`/trend` 三栏（`288px + 1fr + 336px`） | ✅ 按各工作台信息密度优化，全视口零横向溢出 |
 
-## A.3 色彩：两套体系并存，**当前保留青色（Teal）**
+## A.3 色彩：Glacier Glass（冰川玻璃拟态 + 轻拟态）设计令牌体系
 
-| Token | 规范值 | 当前实现值 | 状态 |
+| Token | Glacier 规范目标 | 当前实现值 | 状态 |
 |---|---|---|---|
-| 主背景 | `#FFFFFF` | `#f4f6f9`（`canvas`） | ⚠️ 不一致 |
-| 卡片背景 | `#FFFFFF` | `#ffffff`（`panel`） | ✅ |
-| 主文字 | `#111827` | `#0f172a`（`ink`） | ≈ 近似 |
-| 次文字 | `#64748B` | `#64748b`（`muted`） | ✅ |
-| **品牌色** | **`#2563EB`（蓝）** | **`#0e7490`（teal）** | ℹ️ **用户已确认现阶段保留青色 `#0e7490`** |
-| 浅品牌底 | `#EFF6FF` | `#e0f2f5`（`accentSoft`） | ℹ️ 随青色体系 |
-| 涨 | `#00A870` | `#047857`（`positive`） | ⚠️ 不一致 |
-| 跌 | `#EF4444` | `#b91c1c`（`negative`） | ⚠️ 不一致 |
-| 警示 | `#F59E0B` | `#b45309`（`caution`） | ⚠️ 不一致 |
-| 边框 | `#E5E7EB` | `#e3e8ef`（`line`） | ≈ 近似 |
+| 页面底色 / 渐变 | `#E9F2FC` / `#DCEBFA → #EAF5FC → #F5F9FD` | CSS `--glacier-bg-0..2` + 晨间冰青/蓝紫柔光径向渐变 | ✅ |
+| 玻璃面板 / 密集表 | `rgba(255,255,255,.76)` / `.88` | `.glass-card` (`.76`) / `.glass-card-dense` (`.89`) + `blur(20px) saturate(116%)` + `@supports not` 实色回退 | ✅ |
+| 主文字 | `#112440` | `#112440`（`ink`） | ✅ |
+| 次文字 / 辅助文字 | `#465E7C` / `#657C96` | `#465E7C`（`muted`）/ `#5A728D`（`subtle`，WCAG AA ≥ 4.5:1） | ✅ |
+| **品牌主蓝** | **`#2486EC`** | **`#2486EC`（`accent`）+ 主按钮渐变 `#45B9F5 → #2474E9` + 辅助青 `#26C9BF`** | ✅ |
+| 浅品牌底 | `#E4F2FE` | `#E4F2FE`（`accentSoft`） | ✅ |
+| 正收益（美股默认） | `#13834F` | `#13834F`（`positive`） | ✅ |
+| 负收益 | `#D74459` | `#C73249`（文字 AA 对比）/ `#D74459`（图表线与色块） | ✅ |
+| 待复核 / 警告 | `#B86A15` | `#A15B0E`（`caution`，AA 对比） | ✅ |
+| 边框与分隔线 | `rgba(255,255,255,.88)` / `rgba(98,132,169,.13)` | `--glacier-border` / `--glacier-divider` | ✅ |
 
-## A.4 字体：未引入 Inter
+## A.4 字体：Inter + 中文系统无衬线 + `tabular-nums`
 
-- 规范要求 `Inter` / `Inter Tight` 优先
-- 当前 `tailwind.config.ts` 的 `fontFamily.sans` 是系统字体栈（`-apple-system` → `Segoe UI` → `PingFang SC`），**未加载 Inter**
-- 字号层级已接近规范（`micro` 11px / `label` 12px / `body` 14px / `h3` 18px / `h2` 22px / `h1` 28px）
+- 已通过 `next/font/google` 正式加载 **`Inter`**（`400/500/600/700`，CSS 变量 `--font-inter`），搭配 `PingFang SC` / `Microsoft YaHei` / `Noto Sans SC`
+- 全局数值采用 `tabular-nums`，金融金额与涨跌幅右对齐
+- 完整字号层级：`micro` 11px / `label` 12px / `body` 13.5px / `h3` 16.5px / `h2` 21px / `h1` 26px
 
-## A.5 图表：TradingView Lightweight Charts + Canvas 缠论叠加层 + Recharts
+## A.5 图表：TradingView Lightweight Charts + Canvas 缠论叠加层 + Recharts + Glacier 仪表盘
 
-- 已接入 `lightweight-charts`（交互式 OHLC K 线 + 成交量柱 + MA5/MA20/MA60 均线 + **`ChanlunChart` 双窗格同步 MACD(12,26,9) 与 HiDPI Canvas 缠论画线层**：直接绘制分型、实线确认笔/虚线当下笔、特征序列线段、`[ZD, ZG]` 中枢框、`1B..3S` 买卖点、入场区间阴影带与历史回放半透明未来验证 K 线）
-- 已接入 `recharts`（三维评分因子可视化拆解 `ScoreBreakdownChart`、策略回测交互资金曲线 `BacktestEquityChart`，仍严格遵守 `connectNulls={false}` 与降级基准不绘制防线）
-- `Sparkline`（自选迷你走势，保留 `null` 断线语义）继续使用轻量 SVG
+- 已接入 `lightweight-charts`（交互式 OHLC K 线 + 成交量柱 + MA5/MA20/MA60 均线 + **`ChanlunChart` 双窗格同步 MACD(12,26,9) 与 HiDPI Canvas 缠论画线层**：全面对齐冰川蓝/青/红绿配色，新增密集 K 线防重叠分型裁剪与圆角磨砂标签，绘制分型、实线确认笔/虚线当下笔、特征序列线段、`[ZD, ZG]` 中枢框、`1B..3S` 买卖点、入场区间阴影带与历史回放半透明未来验证 K 线）
+- 已接入 `recharts`（首页组合净值 `PortfolioPerformanceCard` 蓝青面积图、三维评分因子拆解 `ScoreBreakdownChart`、策略回测资金曲线 `BacktestEquityChart`、复盘累计盈亏 `TradeJournalPanel`，严格遵守 `connectNulls={false}` 与降级基准不绘制防线）
+- 轻量 SVG 组件：`Sparkline`（保留 `null` 断线语义）、`ScoreGauge`（225° 蓝青渐变半环仪表盘）、`RiskGauge`（225° 语义风险半环仪表盘）
 
-## A.6 组件库：自研而非 shadcn/ui
+## A.6 组件库：Glacier Glass 自研金融原语库
 
-- 规范推荐 `shadcn/ui`
-- 当前是自研 `src/components/ui.tsx`（含多币种 `USD / HKD / CNY` 格式化）：`Card` / `CardHeader` / `Button` / `Badge` / `Pill` / `Sparkline` / `Metric` / `Notice` / `EmptyBlock` / `ErrorBlock` / `LoadingBlock` / `TableWrap` / `Th` / `Td` / `PageHead` / formatters
-- 已满足「统一设计 Token、统一颜色、统一间距、统一交互」的**要求**，只是实现路径与规范推荐的库不同
+- 基于 `src/components/ui.tsx` + `GlacierArtwork.tsx` + `PortfolioPerformanceCard.tsx` + `SectorHeatmapCard.tsx` 统一封装：
+  - `Card` / `GlassCard`（含密集表格态 `dense`）、`CardHeader`（默认蓝青渐变细竖条）、`Button` / `GlassButton`、`SegmentedTabs`、`Badge` / `QualityBadge` / `DataQualityBadge`、`Pill` / `StatusPill`、`Sparkline`、`ScoreGauge`、`RiskGauge`、`Metric`、`Notice`、`EmptyBlock`、`ErrorBlock`、`LoadingBlock`、`TableWrap` / `FinancialTable`、`Th`、`Td`、`PageHead`、多币种（`USD / HKD / CNY`）格式化工具
+  - `GlacierHeroBackdrop` / `GlacierSidebarBackdrop` / `GlacierCardWatermark`（轻量化 WebP 插画 17 KB / 3.2 KB + `useId()` 隔离 SVG 渐变，支持 `prefers-reduced-motion` 与高清晰度模式切换）
+- 后端新增真实 `GET /api/market/sectors?period=1d|5d|1m`（8 只美股 SPDR 行业 ETF 等权矩阵，真实涨跌幅与显式 `available: false` 降级）
+
 
 ## A.7 规范第 07 节（六类信息区分）：前后端全闭环已落实
 

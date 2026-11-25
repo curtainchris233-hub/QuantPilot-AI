@@ -129,31 +129,31 @@ export function ChanlunChart({
         fontSize: 11,
       },
       grid: {
-        vertLines: { color: "#f1f5f9" },
-        horzLines: { color: "#eef2f6" },
+        vertLines: { color: "#EEF5FC" },
+        horzLines: { color: "#EAF2FA" },
       },
       crosshair: {
         mode: CrosshairMode.Normal,
         vertLine: {
-          color: "#0e7490",
+          color: "#2486EC",
           width: 1,
           style: LineStyle.Dashed,
-          labelBackgroundColor: "#0e7490",
+          labelBackgroundColor: "#2486EC",
         },
         horzLine: {
-          color: "#0e7490",
+          color: "#2486EC",
           width: 1,
           style: LineStyle.Dashed,
-          labelBackgroundColor: "#0e7490",
+          labelBackgroundColor: "#2486EC",
         },
       },
       rightPriceScale: {
-        borderColor: "#e3e8ef",
+        borderColor: "#DCEAF8",
         scaleMargins: { top: 0.09, bottom: 0.2 },
         minimumWidth: 68,
       },
       timeScale: {
-        borderColor: "#e3e8ef",
+        borderColor: "#DCEAF8",
         timeVisible: isIntraday,
         secondsVisible: false,
         rightOffset: 6,
@@ -165,22 +165,22 @@ export function ChanlunChart({
       width: initialWidth,
       height: 116,
       layout: {
-        background: { type: ColorType.Solid, color: "#fafbfd" },
-        textColor: "#64748b",
-        fontFamily: "ui-monospace, SFMono-Regular, Consolas, Menlo, monospace",
+        background: { type: ColorType.Solid, color: "#F6FAFE" },
+        textColor: "#536C8A",
+        fontFamily: "Inter, ui-monospace, SFMono-Regular, Consolas, Menlo, monospace",
         fontSize: 10,
       },
       grid: {
-        vertLines: { color: "#f1f5f9" },
-        horzLines: { color: "#eef2f6" },
+        vertLines: { color: "#EEF5FC" },
+        horzLines: { color: "#EAF2FA" },
       },
       rightPriceScale: {
-        borderColor: "#e3e8ef",
+        borderColor: "#DCEAF8",
         scaleMargins: { top: 0.15, bottom: 0.15 },
         minimumWidth: 68,
       },
       timeScale: {
-        borderColor: "#e3e8ef",
+        borderColor: "#DCEAF8",
         timeVisible: isIntraday,
         secondsVisible: false,
         rightOffset: 6,
@@ -189,12 +189,12 @@ export function ChanlunChart({
 
     // Candlesticks (visible + optional ghost future candles when reveal_outcome=true)
     const candleSeries: ISeriesApi<"Candlestick"> = mainChart.addCandlestickSeries({
-      upColor: "#047857",
-      downColor: "#b91c1c",
-      borderUpColor: "#047857",
-      borderDownColor: "#b91c1c",
-      wickUpColor: "#047857",
-      wickDownColor: "#b91c1c",
+      upColor: "#13834F",
+      downColor: "#D74459",
+      borderUpColor: "#13834F",
+      borderDownColor: "#D74459",
+      wickUpColor: "#13834F",
+      wickDownColor: "#D74459",
     });
 
     const candleData: CandlestickData<Time>[] = [
@@ -207,7 +207,7 @@ export function ChanlunChart({
       })),
       ...ghostFutureBars.map((fb) => {
         const up = fb.close >= fb.open;
-        const c = up ? "rgba(4, 120, 87, 0.28)" : "rgba(185, 28, 28, 0.28)";
+        const c = up ? "rgba(19, 131, 79, 0.28)" : "rgba(215, 68, 89, 0.28)";
         return {
           time: toChartTime(fb.time),
           open: fb.open,
@@ -265,7 +265,7 @@ export function ChanlunChart({
           compareChartTime(a.time, b.time),
         );
         const biSeries = mainChart.addLineSeries({
-          color: "#0e7490",
+          color: "#2486EC",
           lineWidth: 2,
           priceLineVisible: false,
           lastValueVisible: false,
@@ -277,7 +277,7 @@ export function ChanlunChart({
       const forming = strokes.find((s) => !s.confirmed);
       if (forming && String(forming.start_time) !== String(forming.end_time)) {
         const formingSeries = mainChart.addLineSeries({
-          color: "#d97706",
+          color: "#D97706",
           lineWidth: 2,
           lineStyle: LineStyle.Dashed,
           priceLineVisible: false,
@@ -312,7 +312,7 @@ export function ChanlunChart({
       );
       if (segPts.length >= 2) {
         const segSeries = mainChart.addLineSeries({
-          color: "#1e3a8a",
+          color: "#1B4DB1",
           lineWidth: 3,
           priceLineVisible: false,
           lastValueVisible: false,
@@ -327,7 +327,7 @@ export function ChanlunChart({
       if (plan.stop_loss != null) {
         candleSeries.createPriceLine({
           price: plan.stop_loss,
-          color: "#b91c1c",
+          color: "#D74459",
           lineWidth: 1,
           lineStyle: LineStyle.Dashed,
           axisLabelVisible: true,
@@ -337,7 +337,7 @@ export function ChanlunChart({
       if (plan.target_1 != null) {
         candleSeries.createPriceLine({
           price: plan.target_1,
-          color: "#047857",
+          color: "#13834F",
           lineWidth: 1,
           lineStyle: LineStyle.Dashed,
           axisLabelVisible: true,
@@ -347,7 +347,7 @@ export function ChanlunChart({
       if (plan.target_2 != null) {
         candleSeries.createPriceLine({
           price: plan.target_2,
-          color: "#0e7490",
+          color: "#2486EC",
           lineWidth: 1,
           lineStyle: LineStyle.Dotted,
           axisLabelVisible: true,
@@ -357,16 +357,25 @@ export function ChanlunChart({
     }
 
     // Series Markers: Fractals (顶/底) + Buy/Sell Points (1B/2B/3B/1S/2S/3S)
+    // Anti-overlap rule: on dense views (> 80 bars), only annotate stroke-pivot fractals to prevent label crowding.
     const markers: SeriesMarker<Time>[] = [];
     const sigTimeSet = new Set(signals.map((s) => String(s.time)));
+    const strokePivotTimes = new Set<string>();
+    for (const st of strokes) {
+      strokePivotTimes.add(String(st.start_time));
+      strokePivotTimes.add(String(st.end_time));
+    }
+    const denseView = bars.length > 80 && strokePivotTimes.size > 0;
 
     if (layers.fractals) {
       for (const f of fractals) {
-        if (layers.signals && sigTimeSet.has(String(f.time))) continue;
+        const key = String(f.time);
+        if (layers.signals && sigTimeSet.has(key)) continue;
+        if (denseView && !strokePivotTimes.has(key)) continue;
         markers.push({
           time: toChartTime(f.time),
           position: f.type === "TOP" ? "aboveBar" : "belowBar",
-          color: f.type === "TOP" ? "#94a3b8" : "#64748b",
+          color: f.type === "TOP" ? "#7A93B0" : "#536C8A",
           shape: f.type === "TOP" ? "arrowDown" : "arrowUp",
           text: f.type === "TOP" ? "顶" : "底",
           size: 0.6,
@@ -380,7 +389,7 @@ export function ChanlunChart({
         markers.push({
           time: toChartTime(sig.time),
           position: isBuy ? "belowBar" : "aboveBar",
-          color: isBuy ? "#047857" : "#b91c1c",
+          color: isBuy ? "#13834F" : "#D74459",
           shape: isBuy ? "arrowUp" : "arrowDown",
           text: sig.code,
           size: 1.4,
@@ -402,13 +411,13 @@ export function ChanlunChart({
         value: b.macd_hist,
         color:
           b.macd_hist >= 0
-            ? "rgba(4, 120, 87, 0.72)"
-            : "rgba(185, 28, 28, 0.72)",
+            ? "rgba(19, 131, 79, 0.72)"
+            : "rgba(215, 68, 89, 0.72)",
       })),
     );
 
     const difSeries = macdChart.addLineSeries({
-      color: "#0e7490",
+      color: "#2486EC",
       lineWidth: 1,
       priceLineVisible: false,
       lastValueVisible: false,
@@ -416,7 +425,7 @@ export function ChanlunChart({
     difSeries.setData(bars.map((b) => ({ time: toChartTime(b.time), value: b.dif })));
 
     const deaSeries = macdChart.addLineSeries({
-      color: "#d97706",
+      color: "#D97706",
       lineWidth: 1,
       priceLineVisible: false,
       lastValueVisible: false,
@@ -465,6 +474,26 @@ export function ChanlunChart({
       ctx.rect(0, 0, plotRight, h - 26);
       ctx.clip();
 
+      const drawPillLabel = (text: string, x: number, y: number, fg: string, border: string) => {
+        ctx.save();
+        ctx.font = "600 10px Inter, ui-monospace, SFMono-Regular, monospace";
+        const tw = ctx.measureText(text).width;
+        const px = 5;
+        const ph = 15;
+        const rx = Math.max(4, Math.min(plotRight - tw - px * 2 - 4, x));
+        const ry = Math.max(3, y - ph + 3);
+        ctx.fillStyle = "rgba(255, 255, 255, 0.90)";
+        ctx.strokeStyle = border;
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.roundRect(rx, ry, tw + px * 2, ph, 5);
+        ctx.fill();
+        ctx.stroke();
+        ctx.fillStyle = fg;
+        ctx.fillText(text, rx + px, ry + 11);
+        ctx.restore();
+      };
+
       // A. Draw Entry Zone Shaded Band `[entry_low, entry_high]`
       if (layers.planZones && plan.entry_zone) {
         const yTop = candleSeries.priceToCoordinate(plan.entry_zone[1]);
@@ -474,21 +503,21 @@ export function ChanlunChart({
           const bandH = Math.max(3, Math.abs(yBot - yTop));
           const isShort = plan.direction === "SHORT";
           ctx.fillStyle = isShort
-            ? "rgba(185, 28, 28, 0.08)"
-            : "rgba(14, 116, 144, 0.09)";
+            ? "rgba(215, 68, 89, 0.08)"
+            : "rgba(36, 134, 236, 0.09)";
           ctx.fillRect(0, topY, plotRight, bandH);
           ctx.strokeStyle = isShort
-            ? "rgba(185, 28, 28, 0.45)"
-            : "rgba(14, 116, 144, 0.45)";
+            ? "rgba(215, 68, 89, 0.45)"
+            : "rgba(36, 134, 236, 0.45)";
           ctx.lineWidth = 1;
           ctx.strokeRect(0.5, topY + 0.5, plotRight - 1, bandH);
 
-          ctx.fillStyle = isShort ? "#991b1b" : "#155e75";
-          ctx.font = "600 10px ui-monospace, SFMono-Regular, monospace";
-          ctx.fillText(
+          drawPillLabel(
             `入场带 [${plan.entry_zone[0].toFixed(2)} ~ ${plan.entry_zone[1].toFixed(2)}]`,
             8,
-            Math.max(12, topY - 4),
+            Math.max(16, topY - 4),
+            isShort ? "#C73249" : "#1969C9",
+            isShort ? "rgba(215,68,89,0.35)" : "rgba(36,134,236,0.35)",
           );
         }
       }
@@ -510,16 +539,16 @@ export function ChanlunChart({
           const isUp = zs.relation === "UP_TREND";
           const isDown = zs.relation === "DOWN_TREND";
           ctx.fillStyle = isDown
-            ? "rgba(185, 28, 28, 0.10)"
+            ? "rgba(215, 68, 89, 0.09)"
             : isUp
-              ? "rgba(4, 120, 87, 0.11)"
-              : "rgba(14, 116, 144, 0.13)";
+              ? "rgba(19, 131, 79, 0.10)"
+              : "rgba(36, 134, 236, 0.11)";
           ctx.strokeStyle = isDown
-            ? "rgba(185, 28, 28, 0.72)"
+            ? "rgba(215, 68, 89, 0.65)"
             : isUp
-              ? "rgba(4, 120, 87, 0.75)"
-              : "rgba(14, 116, 144, 0.78)";
-          ctx.lineWidth = 1.4;
+              ? "rgba(19, 131, 79, 0.68)"
+              : "rgba(36, 134, 236, 0.72)";
+          ctx.lineWidth = 1.3;
           ctx.fillRect(left, top, boxW, boxH);
           ctx.strokeRect(left, top, boxW, boxH);
 
@@ -527,7 +556,7 @@ export function ChanlunChart({
           const yMid = (top + (top + boxH)) / 2;
           ctx.save();
           ctx.setLineDash([3, 3]);
-          ctx.strokeStyle = "rgba(14, 116, 144, 0.45)";
+          ctx.strokeStyle = "rgba(36, 134, 236, 0.38)";
           ctx.lineWidth = 1;
           ctx.beginPath();
           ctx.moveTo(left, yMid);
@@ -535,13 +564,13 @@ export function ChanlunChart({
           ctx.stroke();
           ctx.restore();
 
-          // Corner badge `Z# [ZD~ZG]`
-          ctx.font = "600 10px ui-monospace, SFMono-Regular, monospace";
-          ctx.fillStyle = isDown ? "#991b1b" : "#155e75";
-          ctx.fillText(
+          // Frosted corner pill badge `Z# [ZD~ZG]`
+          drawPillLabel(
             `Z${zs.index} [${zs.zd.toFixed(2)}~${zs.zg.toFixed(2)}]`,
-            Math.max(4, left + 3),
-            Math.max(12, top - 4),
+            left + 3,
+            Math.max(16, top - 3),
+            isDown ? "#C73249" : isUp ? "#13834F" : "#1969C9",
+            isDown ? "rgba(215,68,89,0.35)" : isUp ? "rgba(19,131,79,0.35)" : "rgba(36,134,236,0.35)",
           );
         }
       }
@@ -677,7 +706,7 @@ export function ChanlunChart({
             ) : null}
           </div>
           <div className="flex items-center gap-2.5 text-nano">
-            <span className="text-[#0e7490]">
+            <span className="text-accentStrong">
               DIF <strong className="num">{fmtNumber(active.dif, 3)}</strong>
             </span>
             <span className="text-[#d97706]">

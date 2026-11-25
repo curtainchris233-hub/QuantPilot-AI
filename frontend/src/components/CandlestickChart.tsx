@@ -129,27 +129,27 @@ export function CandlestickChart({
       },
       crosshair: {
         mode: CrosshairMode.Normal,
-        vertLine: { color: "#0e7490", width: 1, style: LineStyle.Dashed, labelBackgroundColor: "#0e7490" },
-        horzLine: { color: "#0e7490", width: 1, style: LineStyle.Dashed, labelBackgroundColor: "#0e7490" },
+        vertLine: { color: "#2486EC", width: 1, style: LineStyle.Dashed, labelBackgroundColor: "#2486EC" },
+        horzLine: { color: "#2486EC", width: 1, style: LineStyle.Dashed, labelBackgroundColor: "#2486EC" },
       },
       rightPriceScale: {
-        borderColor: "#e3e8ef",
+        borderColor: "#DCEAF8",
         scaleMargins: { top: 0.08, bottom: 0.24 },
       },
       timeScale: {
-        borderColor: "#e3e8ef",
+        borderColor: "#DCEAF8",
         timeVisible: false,
         rightOffset: 4,
       },
     });
 
     const candleSeries = chart.addCandlestickSeries({
-      upColor: "#047857",
-      downColor: "#b91c1c",
-      borderUpColor: "#047857",
-      borderDownColor: "#b91c1c",
-      wickUpColor: "#047857",
-      wickDownColor: "#b91c1c",
+      upColor: "#13834F",
+      downColor: "#D74459",
+      borderUpColor: "#13834F",
+      borderDownColor: "#D74459",
+      wickUpColor: "#13834F",
+      wickDownColor: "#D74459",
     });
 
     const candleData: CandlestickData<Time>[] = cleanBars.map((b) => ({
@@ -172,13 +172,13 @@ export function CandlestickChart({
     const volData: HistogramData<Time>[] = cleanBars.map((b) => ({
       time: b.date as Time,
       value: Number.isFinite(b.volume) && b.volume > 0 ? b.volume : 0,
-      color: b.close >= b.open ? "rgba(4, 120, 87, 0.28)" : "rgba(185, 28, 28, 0.28)",
+      color: b.close >= b.open ? "rgba(19, 131, 79, 0.26)" : "rgba(215, 68, 89, 0.26)",
     }));
     volSeries.setData(volData);
 
     if (showMa5 && cleanBars.length >= 5) {
       const ma5 = chart.addLineSeries({
-        color: "#0e7490",
+        color: "#2486EC",
         lineWidth: 1,
         priceLineVisible: false,
         lastValueVisible: false,
@@ -300,7 +300,7 @@ export function CandlestickChart({
 
         <div className="flex items-center gap-1.5">
           {[
-            { label: "MA5", active: showMa5, toggle: () => setShowMa5((v) => !v), color: "bg-[#0e7490]" },
+            { label: "MA5", active: showMa5, toggle: () => setShowMa5((v) => !v), color: "bg-accent" },
             { label: "MA20", active: showMa20, toggle: () => setShowMa20((v) => !v), color: "bg-[#d97706]" },
             { label: "MA60", active: showMa60, toggle: () => setShowMa60((v) => !v), color: "bg-[#475569]" },
           ].map((m) => (

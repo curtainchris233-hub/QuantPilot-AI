@@ -2660,6 +2660,35 @@ export function fetchProtectionsStatus(accountId?: number): Promise<ProtectionsS
   return request(`/api/trading/protections/status${qs}`);
 }
 
+export type SectorHeatmapItem = {
+  symbol: string;
+  name: string;
+  en_name: string;
+  price: number | null;
+  change_percent: number | null;
+  quality_status: QualityStatus;
+  source: string | null;
+  as_of: string | null;
+  available: boolean;
+};
+
+export type SectorHeatmapResponse = {
+  period: "1d" | "5d" | "1m" | string;
+  basis: string;
+  as_of: string;
+  items: SectorHeatmapItem[];
+};
+
+export function fetchSectorHeatmap(
+  period: "1d" | "5d" | "1m" = "1d",
+  refresh = false,
+): Promise<SectorHeatmapResponse> {
+  const qs = new URLSearchParams({ period });
+  if (refresh) qs.set("refresh", "true");
+  return request(`/api/market/sectors?${qs.toString()}`, { timeoutMs: 25_000 });
+}
+
+
 
 
 
