@@ -1,4 +1,6 @@
 import logging
+import threading
+from typing import Optional
 from sqlalchemy import create_engine, inspect, text
 from sqlalchemy.orm import declarative_base, sessionmaker
 from config import settings
@@ -6,14 +8,14 @@ from config import settings
 logger = logging.getLogger(__name__)
 
 is_sqlite = settings.DATABASE_URL.startswith("sqlite")
-connect_args = {"check_same_thread": False} if is_sqlite else {}
+connect_args = {"check_same_thread": False, "timeout": 30} if is_sqlite else {}
 
 try:
     engine = create_engine(
         settings.DATABASE_URL,
         connect_args=connect_args,
         echo=False,
-        future=True
+        future=True,
     )
     SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
     Base = declarative_base()
@@ -30,71 +32,220 @@ def get_db():
         db.close()
 
 
-# Columns added after the initial release. SQLite cannot ALTER a table through
-# SQLAlchemy metadata, so we add them explicitly when missing so existing local
-# databases keep working without a manual reset.
+# Columns added after the initial release. SQLite/PostgreSQL tables created
+# before these columns existed are migrated in place via dialect-safe DDL.
+# Format: table -> column -> (sqlite_ddl, postgres_ddl)
 _ADDED_COLUMNS = {
     "simulated_orders": {
-        "notional": "FLOAT DEFAULT 0.0",
-        "cash_after": "FLOAT",
-        "idempotency_key": "VARCHAR(96)",
-        "note": "VARCHAR(255)",
+        "notional": ("FLOAT DEFAULT 0.0", "DOUBLE PRECISION DEFAULT 0.0"),
+        "cash_after": ("FLOAT", "DOUBLE PRECISION"),
+        "idempotency_key": ("VARCHAR(96)", "VARCHAR(96)"),
+        "note": ("VARCHAR(255)", "VARCHAR(255)"),
     },
     "portfolio_holdings": {
-        "price_updated_at": "DATETIME",
+        "price_updated_at": ("DATETIME", "TIMESTAMP"),
+    },
+    "historical_bars": {
+        "adjustment_mode": ("VARCHAR(32) DEFAULT 'adjusted'", "VARCHAR(32) DEFAULT 'adjusted'"),
+        "market_tz": ("VARCHAR(64)", "VARCHAR(64)"),
+        "currency": ("VARCHAR(16)", "VARCHAR(16)"),
+        "updated_at": ("DATETIME", "TIMESTAMP"),
     },
 }
 
 
-def _migrate_columns():
-    inspector = inspect(engine)
+def _has_unique_symbol_date(inspector) -> bool:
+    """Return True if historical_bars already enforces uniqueness on (symbol, date)."""
+    target = ("symbol", "date")
+    for uc in inspector.get_unique_constraints("historical_bars"):
+        if tuple(uc.get("column_names") or ()) == target:
+            return True
+    for idx in inspector.get_indexes("historical_bars"):
+        if idx.get("unique") and tuple(idx.get("column_names") or ()) == target:
+            return True
+    return False
+
+
+def _migrate_columns(target_engine=None):
+    eng = target_engine or engine
+    is_pg = eng.dialect.name == "postgresql"
+    inspector = inspect(eng)
     existing_tables = set(inspector.get_table_names())
-    with engine.begin() as conn:
+
+    with eng.begin() as conn:
         for table, columns in _ADDED_COLUMNS.items():
             if table not in existing_tables:
                 continue
             present = {c["name"] for c in inspector.get_columns(table)}
-            for name, ddl in columns.items():
+            for name, ddl_pair in columns.items():
                 if name in present:
                     continue
+                ddl = ddl_pair[1] if is_pg else ddl_pair[0]
                 try:
-                    conn.execute(text(f"ALTER TABLE {table} ADD COLUMN {name} {ddl}"))
+                    # Savepoint isolates any single DDL failure so a PostgreSQL transaction is never poisoned.
+                    with conn.begin_nested():
+                        conn.execute(text(f"ALTER TABLE {table} ADD COLUMN {name} {ddl}"))
                     logger.info("Migrated column %s.%s", table, name)
                 except Exception as e:  # pragma: no cover - dialect specific
                     logger.warning("Could not add column %s.%s: %s", table, name, e)
 
+        if "historical_bars" in existing_tables and not _has_unique_symbol_date(inspector):
+            try:
+                with conn.begin_nested():
+                    # Collapse legacy duplicates keeping the newest (highest id) row per (symbol, date).
+                    conn.execute(
+                        text(
+                            "DELETE FROM historical_bars "
+                            "WHERE id NOT IN ("
+                            "  SELECT MAX(id) FROM historical_bars GROUP BY symbol, date"
+                            ")"
+                        )
+                    )
+                    conn.execute(
+                        text(
+                            "CREATE UNIQUE INDEX IF NOT EXISTS uq_historical_bars_symbol_date "
+                            "ON historical_bars (symbol, date)"
+                        )
+                    )
+                logger.info("Deduplicated historical_bars and created uq_historical_bars_symbol_date")
+            except Exception as e:  # pragma: no cover - dialect specific
+                logger.warning(
+                    "Could not create unique index on historical_bars(symbol, date): %s", e
+                )
+
+
+_schema_lock = threading.Lock()
+_market_tables_ready_engine_id: Optional[int] = None
+
+
+def ensure_market_tables(target_engine=None) -> None:
+    """Idempotently create and migrate market tables when FastAPI lifespan has not run."""
+    global _market_tables_ready_engine_id
+    eng = target_engine or engine
+    if target_engine is None and _market_tables_ready_engine_id == id(eng):
+        return
+    with _schema_lock:
+        if target_engine is None and _market_tables_ready_engine_id == id(eng):
+            return
+        from models.market import (
+            StockQuote,
+            HistoricalBar,
+            DataSourceHealth,
+            FundamentalSnapshotRecord,
+        )
+
+        Base.metadata.create_all(
+            bind=eng,
+            tables=[
+                StockQuote.__table__,
+                HistoricalBar.__table__,
+                DataSourceHealth.__table__,
+                FundamentalSnapshotRecord.__table__,
+            ],
+        )
+        _migrate_columns(eng)
+        if target_engine is None:
+            _market_tables_ready_engine_id = id(eng)
+
 
 def init_db():
+    global _market_tables_ready_engine_id
     from models import market, score, setting, signal, trade  # noqa: F401
-    Base.metadata.create_all(bind=engine)
-    _migrate_columns()
+
+    with _schema_lock:
+        Base.metadata.create_all(bind=engine)
+        _migrate_columns(engine)
+        _market_tables_ready_engine_id = id(engine)
     ensure_default_account()
     logger.info("Database tables initialized successfully.")
 
 
 DEFAULT_STARTING_CASH = 100000.0
+_account_init_lock = threading.Lock()
 
 
-def ensure_default_account():
-    """Create the single simulated account row if it does not exist yet."""
+def ensure_default_account(db=None):
+    """Return the single simulated account row, creating it safely if missing.
+
+    - Zero-arg call (`ensure_default_account()`, used by `init_db()` and `api/signals.py:_get_account`):
+      creates the row if absent, materializes scalar columns, expunges the instance before closing
+      its own session, and returns the readable detached `SimulatedAccount`.
+    - Session-bound call (`ensure_default_account(db)`): reuses `db` without closing it and returns
+      the session-bound `SimulatedAccount`.
+    """
+    from sqlalchemy.exc import IntegrityError, OperationalError
     from models.trade import SimulatedAccount
 
-    db = SessionLocal()
+    owns_session = db is None
+    target_eng = engine if owns_session else (db.bind if db.bind is not None else engine)
+
+    # Guard table creation with _schema_lock (matching ensure_market_tables) so
+    # concurrent cold-DB calls never race on non-atomic CREATE TABLE.
     try:
-        account = db.query(SimulatedAccount).order_by(SimulatedAccount.id.asc()).first()
-        if account is None:
-            account = SimulatedAccount(
-                base_currency="USD",
-                starting_cash=DEFAULT_STARTING_CASH,
-                cash=DEFAULT_STARTING_CASH,
-            )
-            db.add(account)
-            db.commit()
-            logger.info("Created simulated account with starting cash %.2f", DEFAULT_STARTING_CASH)
-        return None
+        with _schema_lock:
+            Base.metadata.create_all(bind=target_eng, tables=[SimulatedAccount.__table__])
     except Exception as e:
-        db.rollback()
+        logger.error("Could not ensure simulated_account table: %s", e)
+        return None
+
+    session = SessionLocal() if owns_session else db
+    try:
+        account = session.query(SimulatedAccount).order_by(SimulatedAccount.id.asc()).first()
+        if account is None:
+            can_reset_snapshot = owns_session or (
+                not session.new and not session.dirty and not session.deleted
+            )
+            # Release any pre-lock read transaction snapshot (critical under SQLite WAL
+            # or rollback-journal mode) BEFORE waiting on _account_init_lock.
+            if can_reset_snapshot:
+                session.rollback()
+            with _account_init_lock:
+                if can_reset_snapshot:
+                    session.rollback()
+                account = session.query(SimulatedAccount).order_by(SimulatedAccount.id.asc()).first()
+                if account is None:
+                    account = SimulatedAccount(
+                        base_currency="USD",
+                        starting_cash=DEFAULT_STARTING_CASH,
+                        cash=DEFAULT_STARTING_CASH,
+                    )
+                    session.add(account)
+                    try:
+                        session.commit()
+                        session.refresh(account)
+                        logger.info(
+                            "Created simulated account with starting cash %.2f",
+                            DEFAULT_STARTING_CASH,
+                        )
+                    except (OperationalError, IntegrityError):
+                        if can_reset_snapshot:
+                            session.rollback()
+                            account = (
+                                session.query(SimulatedAccount)
+                                .order_by(SimulatedAccount.id.asc())
+                                .first()
+                            )
+                            if account is None:
+                                raise
+                        else:
+                            raise
+        if owns_session and account is not None:
+            # Materialize scalar attributes before expunge so detached callers never hit DetachedInstanceError.
+            _ = (
+                account.id,
+                account.base_currency,
+                account.starting_cash,
+                account.cash,
+                account.created_at,
+                account.updated_at,
+            )
+            session.expunge(account)
+        return account
+    except Exception as e:
+        session.rollback()
         logger.error("Could not ensure simulated account: %s", e)
         return None
     finally:
-        db.close()
+        if owns_session:
+            session.close()
+

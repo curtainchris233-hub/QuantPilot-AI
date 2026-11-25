@@ -1,18 +1,45 @@
-from typing import Dict, Any, List, Optional
+"""Risk Scorer — `measured_v2` (0 - 100, higher indicates GREATER risk).
+
+Real inputs:
+- Historical bars -> 60D annualized volatility & 252D max drawdown
+- PE(TTM) (from fundamentals or quote) -> valuation risk
+- `next_earnings_days` (from fundamentals or explicit arg) -> real event risk
+- Live `^VIX` (from market overview) -> systemic market risk
+- Optional `beta` (from fundamentals) -> disclosed in provenance
+
+Honesty contract (INV-02, INV-03, SC-3, H6):
+- Every missing input falls back strictly to neutral 50.0, is disclosed in
+  `provenance.unavailable_inputs`, and has its factor added to
+  `provenance.heuristic_components`.
+- Never classifies missing/0.0 VIX as low risk or hides missing earnings date.
+"""
+
+from __future__ import annotations
+
+import math
+from typing import Any, Dict, List, Optional, Sequence
+
 import numpy as np
+
+from scoring.indicators import compute_technical_indicators
+
+METHOD = "measured_v2"
+
+
+def _finite(val: Any) -> Optional[float]:
+    if val is None or isinstance(val, bool):
+        return None
+    try:
+        f = float(val)
+        return f if math.isfinite(f) else None
+    except (TypeError, ValueError):
+        return None
 
 
 class RiskScorer:
-    """
-    Computes Risk Score (0 - 100). Higher score indicates GREATER risk.
+    """Computes Risk Score (0 - 100). Higher score indicates GREATER risk."""
 
-    Real inputs: bars (volatility, drawdown), PE (valuation risk),
-    VIX (systemic risk).
-    Not available: earnings calendar, so `event_risk` is a neutral constant and
-    must be shown as "未接入" rather than as a measured event risk.
-    """
-
-    DEFAULT_WEIGHTS = {
+    DEFAULT_WEIGHTS: Dict[str, float] = {
         "volatility": 0.25,
         "max_drawdown": 0.25,
         "valuation_risk": 0.20,
@@ -20,6 +47,7 @@ class RiskScorer:
         "systemic_risk": 0.15,
     }
 
+    NEUTRAL_RISK = 50.0
     NEUTRAL_EVENT_RISK = 50.0
     NEUTRAL_SYSTEMIC_RISK = 50.0
 
@@ -27,61 +55,108 @@ class RiskScorer:
     def evaluate(
         cls,
         symbol: str,
-        quote: Dict[str, Any],
-        bars: List[Dict[str, Any]],
+        quote: Optional[Dict[str, Any]],
+        bars: Sequence[Dict[str, Any]],
         market_vix: Optional[float] = None,
-        custom_weights: Dict[str, float] = None,
+        custom_weights: Optional[Dict[str, float]] = None,
+        fundamentals: Optional[Dict[str, Any]] = None,
+        next_earnings_days: Optional[int] = None,
+        indicators: Optional[Dict[str, Any]] = None,
     ) -> Dict[str, Any]:
-        weights = custom_weights or cls.DEFAULT_WEIGHTS
-        pe_raw = quote.get("pe_ratio")
-        pe = float(pe_raw) if pe_raw else 25.0
+        weights = {**cls.DEFAULT_WEIGHTS, **(custom_weights or {})}
+        q = quote if isinstance(quote, dict) else {}
+        f = fundamentals if isinstance(fundamentals, dict) else {}
 
-        ann_vol = None
-        max_dd = None
-        if bars and len(bars) >= 20:
-            closes = [b["close"] for b in bars]
-            returns = np.diff(closes) / np.array(closes[:-1])
-            ann_vol = float(np.std(returns) * np.sqrt(252))
+        # 1 & 2. Volatility & Max Drawdown
+        tech = (
+            indicators
+            if isinstance(indicators, dict)
+            else (compute_technical_indicators(bars) if bars else {})
+        )
+        bars_count = int(tech.get("bars_count") or (len(bars) if bars else 0))
 
-            cum = np.maximum.accumulate(closes)
-            drawdowns = (np.array(cum) - np.array(closes)) / np.array(cum)
-            max_dd = float(np.max(drawdowns))
+        ann_vol = _finite(tech.get("annual_volatility_60d"))
+        max_dd = _finite(tech.get("max_drawdown_252d"))
+        # Require >= 20 bars to consider volatility and drawdown reliable
+        if bars_count < 20:
+            ann_vol = None
+            max_dd = None
 
         vol_available = ann_vol is not None
         dd_available = max_dd is not None
 
-        # Neutral 50 when the input series is missing, and say so afterwards.
-        vol_risk = min(98.0, max(15.0, (ann_vol / 0.50) * 100.0)) if vol_available else 50.0
-        dd_risk = min(98.0, max(15.0, (max_dd / 0.30) * 100.0)) if dd_available else 50.0
+        vol_risk = (
+            round(min(98.0, max(15.0, (ann_vol / 0.50) * 100.0)), 2)
+            if vol_available
+            else cls.NEUTRAL_RISK
+        )
+        dd_risk = (
+            round(min(98.0, max(15.0, (max_dd / 0.30) * 100.0)), 2)
+            if dd_available
+            else cls.NEUTRAL_RISK
+        )
 
-        if pe <= 0:
+        # 3. Valuation Risk (PE_TTM from fundamentals, falling back to quote pe_ratio)
+        pe_raw = _finite(f.get("pe_ttm"))
+        if pe_raw is None:
+            pe_raw = _finite(q.get("pe_ratio"))
+
+        if pe_raw is None:
+            val_risk = cls.NEUTRAL_RISK
+        elif pe_raw <= 0.0:
             val_risk = 85.0
-        elif pe > 60:
+        elif pe_raw > 60.0:
             val_risk = 85.0
-        elif pe > 35:
+        elif pe_raw > 35.0:
             val_risk = 65.0
-        elif pe > 20:
+        elif pe_raw > 20.0:
             val_risk = 45.0
         else:
             val_risk = 25.0
 
-        # Earnings calendar is not integrated.
-        event_risk = cls.NEUTRAL_EVENT_RISK
-
-        vix_available = (
-            isinstance(market_vix, (int, float))
-            and not np.isnan(market_vix)
-            and not np.isinf(market_vix)
-            and float(market_vix) > 0
+        # 4. Event Risk — real `next_earnings_days` proximity when available (SC-3)
+        raw_earns = (
+            next_earnings_days
+            if next_earnings_days is not None
+            else f.get("next_earnings_days")
         )
-        vix_used = float(market_vix) if vix_available else None
+        earns_days: Optional[int] = None
+        if raw_earns is not None and not isinstance(raw_earns, bool):
+            try:
+                d_val = int(raw_earns)
+                if 0 <= d_val <= 180:
+                    earns_days = d_val
+            except (TypeError, ValueError):
+                earns_days = None
+
+        if earns_days is not None:
+            if earns_days <= 3:
+                event_risk = 90.0
+            elif earns_days <= 7:
+                event_risk = 80.0
+            elif earns_days <= 14:
+                event_risk = 65.0
+            elif earns_days <= 30:
+                event_risk = 45.0
+            else:
+                event_risk = 25.0
+        else:
+            event_risk = cls.NEUTRAL_EVENT_RISK
+
+        # 5. Systemic Risk — real positive finite VIX only (INV-02)
+        vix_val = _finite(market_vix)
+        vix_available = vix_val is not None and vix_val > 0.0
+        vix_used = vix_val if vix_available else None
         sys_risk = (
-            min(98.0, max(15.0, (vix_used / 35.0) * 100.0))
+            round(min(98.0, max(15.0, (vix_used / 35.0) * 100.0)), 2)
             if vix_used is not None
             else cls.NEUTRAL_SYSTEMIC_RISK
         )
 
-        sub_scores = {
+        # Optional measured beta (surfaced in provenance without distorting VIX sensitivity)
+        beta_val = _finite(f.get("beta"))
+
+        sub_scores: Dict[str, float] = {
             "volatility": vol_risk,
             "max_drawdown": dd_risk,
             "valuation_risk": val_risk,
@@ -89,44 +164,74 @@ class RiskScorer:
             "systemic_risk": sys_risk,
         }
 
-        total_weight = sum(weights.values())
+        total_weight = sum(weights[k] for k in sub_scores)
+        if total_weight <= 0:
+            total_weight = 1.0
         final_risk = sum(sub_scores[k] * weights[k] for k in sub_scores) / total_weight
 
-        unavailable = []
+        unavailable: List[str] = []
+        heuristic_components: List[str] = []
+        assumptions: List[str] = []
+
         if not vol_available:
             unavailable.append("波动率（历史数据不足 20 根）")
+            heuristic_components.append("volatility")
         if not dd_available:
             unavailable.append("最大回撤（历史数据不足 20 根）")
-        if not pe_raw:
-            unavailable.append("PE 估值风险（PE 缺失，按 25 倍中性处理）")
-        unavailable.append("财报事件风险（未接入财报日历，按中性 50 分处理）")
+            heuristic_components.append("max_drawdown")
+        if pe_raw is None:
+            unavailable.append("PE 估值风险（PE 缺失，按中性 50 分处理）")
+            heuristic_components.append("valuation_risk")
+            assumptions.append("PE 缺失，估值风险按中性 50 分处理")
+        if earns_days is None:
+            unavailable.append("财报事件风险（未获取到未来财报日期，按中性 50 分处理）")
+            heuristic_components.append("event_risk")
+            assumptions.append("未来财报日期缺失，事件风险按中性 50 分处理")
         if not vix_available:
             unavailable.append("系统性风险（VIX 报价缺失，按中性 50 分处理）")
+            heuristic_components.append("systemic_risk")
+            assumptions.append("VIX 报价缺失，系统性风险按中性 50 分处理")
 
-        heuristic_components = ["event_risk"] + ([] if vix_available else ["systemic_risk"])
+        measured_inputs: Dict[str, Any] = {
+            "bars_count": bars_count,
+            "pe_ratio": pe_raw,
+            "vix": vix_used,
+            "next_earnings_days": earns_days,
+        }
+        if beta_val is not None:
+            measured_inputs["beta"] = round(beta_val, 3)
 
         trace = {
-            "annualized_volatility": round(ann_vol * 100, 2) if vol_available else None,
-            "max_drawdown_observed": round(max_dd * 100, 2) if dd_available else None,
-            "pe_ratio": pe,
+            "symbol": symbol,
+            "method": METHOD,
+            "annualized_volatility": round(ann_vol * 100.0, 2) if vol_available else None,
+            "max_drawdown_observed": round(max_dd * 100.0, 2) if dd_available else None,
+            "pe_ratio": pe_raw,
+            "next_earnings_days": earns_days,
             "vix_benchmark": vix_used,
+            "beta": round(beta_val, 3) if beta_val is not None else None,
             "components": sub_scores,
-            "weights": weights,
+            "weights": {k: weights[k] for k in sub_scores},
         }
+
+        prov_status = "OK" if not unavailable else "PARTIAL"
+        limitations = (
+            "风险评分基于真实历史波动率、最大回撤、PE、财报临近天数与 VIX 计算；不含个股突发监管或黑天鹅事件。"
+            if not unavailable
+            else "部分风险输入缺失（见 unavailable_inputs），缺失分项已按中性 50 分处理。"
+        )
 
         return {
             "score": round(final_risk, 1),
             "breakdown": sub_scores,
             "trace": trace,
             "provenance": {
-                "method": "rule_v1",
-                "measured_inputs": {
-                    "bars_count": len(bars) if bars else 0,
-                    "pe_ratio": pe_raw,
-                    "vix": vix_used,
-                },
+                "method": METHOD,
+                "status": prov_status,
+                "measured_inputs": measured_inputs,
                 "heuristic_components": heuristic_components,
                 "unavailable_inputs": unavailable,
-                "limitations": "财报事件风险与行业集中度未接入；波动率与最大回撤基于最近 6 个月日线，样本较短。",
+                "assumptions": assumptions,
+                "limitations": limitations,
             },
         }

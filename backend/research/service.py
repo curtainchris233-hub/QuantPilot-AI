@@ -1,0 +1,559 @@
+"""Evidence-Grounded AI Research Brief Service (`GET /api/research/{symbol}`).
+
+Enforces non-negotiable data-honesty & security invariants:
+- Single-pass data fetch (AI-5): fetches quote, bars, benchmark bars,
+  fundamentals, and market overview once and passes them into `ScoreFusionEngine`.
+- Deterministic `[E1]..[En]` evidence anchors (INV-06, AI-8) covering market
+  quote/technicals, profitability/cashflow, growth/valuation/digestion,
+  financial health, risk/drawdown/earnings/VIX, and 3D quant scores/consensus.
+- Strict separation of `facts`, `inferences`, `falsification_conditions`, and
+  optional `ai_interpretation` (LLM prose NEVER bleeds into deterministic blocks).
+- Full null safety (AI-1..AI-4): missing metrics format explicitly as "数据暂缺"
+  and are listed in `unavailable_metrics`.
+- Server-side credential isolation (INV-07, AI-6, AI-7): raw API keys NEVER
+  appear in responses, errors, or logs; LLM errors degrade cleanly to
+  `generation_mode="deterministic_evidence_brief"`, `llm_status="error_fallback"`,
+  `ai_interpretation=None` with sanitized `llm_error`.
+"""
+
+from __future__ import annotations
+
+import logging
+import math
+import re
+from datetime import datetime, timezone
+from typing import Any, Dict, List, Optional
+
+import httpx
+
+from config import resolve_llm_config
+from data_gateway.gateway import gateway
+from data_gateway.quality import QualityStatus
+from data_gateway.symbols import resolve_symbol_identity
+from decision.matrix import DecisionMatrixEngine
+from scoring.fusion import ScoreFusionEngine, _market_benchmark_symbol
+from scoring.indicators import compute_technical_indicators
+
+logger = logging.getLogger(__name__)
+
+_SECRET_PATTERN = re.compile(
+    r"(?:Bearer\s+\S+|sk-[A-Za-z0-9_\-]{6,}|api[_-]?key\s*[:=]\s*\S+)",
+    re.IGNORECASE,
+)
+_EVIDENCE_REF_RE = re.compile(r"\[(E\d+)\]")
+
+
+class ResearchDataUnavailableError(RuntimeError):
+    """Raised when no valid price/quote data can be retrieved for a symbol."""
+
+
+def sanitize_llm_error(raw_error: str, secret: str = "") -> str:
+    """Remove any credential or Bearer token fragments before returning/logging."""
+    text = str(raw_error or "").strip()
+    if secret:
+        text = text.replace(secret, "[REDACTED]")
+    text = _SECRET_PATTERN.sub("[REDACTED]", text)
+    if len(text) > 220:
+        text = text[:220] + "..."
+    return text or "LLM request failed"
+
+
+def _finite(val: Any) -> Optional[float]:
+    if val is None or isinstance(val, bool):
+        return None
+    try:
+        f = float(val)
+        return f if math.isfinite(f) else None
+    except (TypeError, ValueError):
+        return None
+
+
+def _fmt_pct(val: Any, signed: bool = False) -> str:
+    v = _finite(val)
+    if v is None:
+        return "数据暂缺"
+    pct = v * 100.0
+    return f"{pct:+.1f}%" if signed else f"{pct:.1f}%"
+
+
+def _fmt_num(val: Any, suffix: str = "", digits: int = 2) -> str:
+    v = _finite(val)
+    if v is None:
+        return "数据暂缺"
+    return f"{v:.{digits}f}{suffix}"
+
+
+def _fmt_mcap(val: Any, currency: str) -> str:
+    v = _finite(val)
+    if v is None or v <= 0:
+        return "数据暂缺"
+    if v >= 1e12:
+        return f"{v / 1e12:.2f}T {currency}"
+    if v >= 1e9:
+        return f"{v / 1e9:.2f}B {currency}"
+    if v >= 1e6:
+        return f"{v / 1e6:.2f}M {currency}"
+    return f"{v:,.0f} {currency}"
+
+
+def _call_llm_synthesis(
+    llm_cfg: Dict[str, Any],
+    canonical: str,
+    evidences: List[Dict[str, Any]],
+) -> tuple[Optional[Dict[str, Any]], str, Optional[str]]:
+    """Invoke OpenAI-compatible chat completions endpoint with strict grounding."""
+    api_key = llm_cfg.get("api_key") or ""
+    if not api_key:
+        return None, "not_configured", None
+
+    provider = str(llm_cfg.get("provider") or "openai_compatible")
+    model = str(llm_cfg.get("model") or "gpt-4o-mini")
+    base_url = str(llm_cfg.get("base_url") or "https://api.openai.com/v1").rstrip("/")
+    timeout = float(llm_cfg.get("timeout_seconds") or 15.0)
+
+    valid_ids = [e["id"] for e in evidences]
+    valid_set = set(valid_ids)
+    prompt_facts = "\n".join(
+        f"[{e['id']}] ({e['category']}) {e['fact']} (Source: {e['source']}, AsOf: {e['as_of']})"
+        for e in evidences
+    )
+    id_range = f"[{valid_ids[0]}]-[{valid_ids[-1]}]"
+
+    headers = {
+        "Authorization": f"Bearer {api_key}",
+        "Content-Type": "application/json",
+    }
+    payload = {
+        "model": model,
+        "temperature": 0.2,
+        "max_tokens": 600,
+        "messages": [
+            {
+                "role": "system",
+                "content": (
+                    "你是 QuantPilot AI 机构级投研分析师。严禁编造任何未在证据列表中出现的财务、估值或行情数字。"
+                    f"所有引用的核心结论必须标注 {id_range} 证据编号，并清晰区分【事实】【推断】【证伪条件】。"
+                    "禁止给出确定性收益承诺或直接买入指令。"
+                ),
+            },
+            {
+                "role": "user",
+                "content": (
+                    f"请严格基于以下已核验实盘证据，为 {canonical} 撰写 260 字以内的核心投研解读：\n"
+                    f"{prompt_facts}"
+                ),
+            },
+        ],
+    }
+
+    try:
+        resp = httpx.post(
+            f"{base_url}/chat/completions",
+            headers=headers,
+            json=payload,
+            timeout=timeout,
+        )
+        if resp.status_code != 200:
+            err_msg = sanitize_llm_error(f"HTTP {resp.status_code}", api_key)
+            logger.warning("LLM synthesis HTTP error for %s: %s", canonical, err_msg)
+            return None, "error_fallback", err_msg
+
+        body = resp.json()
+        choices = body.get("choices") if isinstance(body, dict) else None
+        if not isinstance(choices, list) or not choices:
+            return None, "error_fallback", "LLM returned empty choices"
+
+        msg = choices[0].get("message") if isinstance(choices[0], dict) else None
+        content = msg.get("content") if isinstance(msg, dict) else None
+        if not isinstance(content, str) or not content.strip():
+            return None, "error_fallback", "LLM returned empty content"
+
+        content = content.strip()
+        cited = [m for m in _EVIDENCE_REF_RE.findall(content) if m in valid_set]
+        # Preserve deduplicated order; if model omitted explicit tags, anchor to all provided evidences
+        dedup_refs = list(dict.fromkeys(cited)) if cited else list(valid_ids)
+
+        return (
+            {
+                "type": "ai_interpretation",
+                "provider": provider,
+                "model": model,
+                "content": content,
+                "evidence_refs": dedup_refs,
+            },
+            "ok",
+            None,
+        )
+    except Exception as exc:  # noqa: BLE001
+        err_msg = sanitize_llm_error(f"{type(exc).__name__}: {exc}", api_key)
+        logger.warning("LLM synthesis degraded to deterministic brief for %s: %s", canonical, err_msg)
+        return None, "error_fallback", err_msg
+
+
+def generate_research_brief(
+    raw_symbol: str,
+    force_refresh: bool = False,
+) -> Dict[str, Any]:
+    """Build a single-pass evidence-grounded 10-dimension research brief."""
+    ident = resolve_symbol_identity(raw_symbol)
+    canonical = ident["canonical"]
+    market = ident["market"]
+    currency = ident["currency"]
+    market_tz = ident["timezone"]
+    generated_at = datetime.now(timezone.utc).isoformat()
+
+    # 1. Single-pass upstream data fetch (AI-5)
+    quote = gateway.get_quote(canonical, force_refresh=force_refresh)
+    price = _finite(quote.get("price"))
+    quote_quality = str(quote.get("quality_status") or QualityStatus.UNAVAILABLE)
+    if quote_quality == QualityStatus.UNAVAILABLE or price is None or price <= 0.0:
+        raise ResearchDataUnavailableError(
+            f"未取得 {canonical} 的有效实时或缓存行情，无法生成证据链投研简报。"
+        )
+
+    try:
+        bars, bar_prov = gateway.get_bars_with_provenance(
+            canonical, period="2y", interval="1d", force_refresh=force_refresh
+        )
+    except Exception as exc:
+        logger.warning("Bars fetch failed during research brief for %s: %s", canonical, exc)
+        bars, bar_prov = [], {"source": "unavailable", "quality_status": QualityStatus.UNAVAILABLE}
+
+    bench_sym = _market_benchmark_symbol(market)
+    bench_bars: List[Dict[str, Any]] = []
+    if canonical != bench_sym:
+        try:
+            bench_bars, _ = gateway.get_bars_with_provenance(
+                bench_sym, period="1y", interval="1d", force_refresh=False
+            )
+        except Exception:
+            bench_bars = []
+
+    try:
+        fundamentals = gateway.get_fundamentals(canonical, force_refresh=force_refresh)
+    except Exception as exc:
+        logger.warning("Fundamentals fetch failed during research brief for %s: %s", canonical, exc)
+        fundamentals = None
+
+    overview = gateway.get_market_overview()
+    indicators = compute_technical_indicators(bars, benchmark_bars=bench_bars)
+
+    score_res = ScoreFusionEngine.evaluate_symbol(
+        canonical,
+        save_to_db=False,
+        force_refresh=force_refresh,
+        _prefetched={
+            "quote": quote,
+            "bars": bars,
+            "bar_provenance": bar_prov,
+            "benchmark_bars": bench_bars,
+            "fundamentals": fundamentals,
+            "overview": overview,
+            "indicators": indicators,
+        },
+    )
+    decision = DecisionMatrixEngine.evaluate(canonical, score_res)
+
+    fund = fundamentals if isinstance(fundamentals, dict) else {}
+    fund_prov = fund.get("provenance") if isinstance(fund.get("provenance"), dict) else {}
+    fund_src = str(fund_prov.get("source") or "unavailable")
+    fund_as_of = str(fund_prov.get("fetched_at") or generated_at)
+    quote_src = str(quote.get("source") or "unknown")
+    quote_as_of = str(quote.get("updated_at") or generated_at)
+    bar_src = str((bar_prov or {}).get("source") or quote_src)
+    bar_as_of = str((bar_prov or {}).get("fetched_at") or indicators.get("last_date") or generated_at)
+
+    currency = str(quote.get("currency") or currency)
+    name = str(quote.get("name") or canonical)
+
+    inv_score = score_res["investment_score"]
+    tim_score = score_res["timing_score"]
+    rsk_score = score_res["risk_score"]
+    comp_score = score_res["composite_score"]
+    consensus = score_res.get("consensus") or {}
+    digestion = score_res.get("valuation_digestion") or {}
+    inv_bd = (score_res.get("breakdown") or {}).get("investment") or {}
+    rsk_bd = (score_res.get("breakdown") or {}).get("risk") or {}
+    dq = score_res.get("data_quality") or {}
+
+    # 2. Deterministic Evidence Chain [E1]..[E6] (AI-8)
+    vix_level = dq.get("vix_level")
+    vix_str = _fmt_num(vix_level, digits=2) if dq.get("vix_available") else "不可用"
+    earns_days = fund.get("next_earnings_days")
+    earns_str = f"{int(earns_days)} 天后" if isinstance(earns_days, int) and not isinstance(earns_days, bool) else "数据暂缺"
+    dig_years = digestion.get("digestion_years")
+    dig_str = f"{dig_years:.2f} 年" if _finite(dig_years) is not None else "不可测算"
+
+    evidences: List[Dict[str, Any]] = [
+        {
+            "id": "E1",
+            "category": "Market Quote & Technicals",
+            "fact": (
+                f"{canonical} 最新价格 {price:.2f} {currency}（涨跌幅 {_fmt_num(quote.get('change_percent'), '%')}），"
+                f"20日涨跌幅 {_fmt_pct(indicators.get('return_20d'), signed=True)}，"
+                f"MA20={_fmt_num(indicators.get('ma20'))}，MA60={_fmt_num(indicators.get('ma60'))}，"
+                f"RSI14={_fmt_num(indicators.get('rsi_14'), digits=1)}，"
+                f"归一化MACD柱={_fmt_pct(indicators.get('macd_hist_pct'), signed=True)}"
+            ),
+            "source": f"{quote_src} / {bar_src}",
+            "as_of": quote_as_of,
+        },
+        {
+            "id": "E2",
+            "category": "Profitability & Cash Flow",
+            "fact": (
+                f"毛利率 {_fmt_pct(fund.get('gross_margin'))}，"
+                f"营业利润率 {_fmt_pct(fund.get('operating_margin'))}，"
+                f"ROE {_fmt_pct(fund.get('roe'))}，"
+                f"自由现金流/营收 {_fmt_pct(fund.get('fcf_to_revenue'))}"
+            ),
+            "source": fund_src,
+            "as_of": fund_as_of,
+        },
+        {
+            "id": "E3",
+            "category": "Growth, Valuation & Digestion",
+            "fact": (
+                f"营收同比 {_fmt_pct(fund.get('revenue_growth_yoy'), signed=True)}，"
+                f"利润同比 {_fmt_pct(fund.get('earnings_growth_yoy'), signed=True)}，"
+                f"PE(TTM) {_fmt_num(fund.get('pe_ttm') if fund.get('pe_ttm') is not None else quote.get('pe_ratio'), 'x')}，"
+                f"Forward PE {_fmt_num(fund.get('forward_pe'), 'x')}，"
+                f"PEG {_fmt_num(fund.get('peg_ratio'))}，"
+                f"25x PE 估值消化年限 {dig_str}"
+            ),
+            "source": fund_src,
+            "as_of": fund_as_of,
+        },
+        {
+            "id": "E4",
+            "category": "Financial Health & Profile",
+            "fact": (
+                f"行业 {fund.get('sector') or '未披露'} / {fund.get('industry') or '未披露'}，"
+                f"市值 {_fmt_mcap(fund.get('market_cap') if fund.get('market_cap') is not None else quote.get('market_cap'), currency)}，"
+                f"资产负债比(D/E) {_fmt_num(fund.get('debt_to_equity'), '%')}，"
+                f"流动比率 {_fmt_num(fund.get('current_ratio'))}"
+            ),
+            "source": fund_src,
+            "as_of": fund_as_of,
+        },
+        {
+            "id": "E5",
+            "category": "Risk, Drawdown, Earnings & VIX",
+            "fact": (
+                f"60日年化波动率 {_fmt_pct(indicators.get('annual_volatility_60d'))}，"
+                f"252日最大回撤 {_fmt_pct(indicators.get('max_drawdown_252d'))}，"
+                f"距离下次财报 {earns_str}，Beta {_fmt_num(fund.get('beta'))}，"
+                f"市场恐慌指数 VIX {vix_str}，风险评分 {rsk_score:.1f}/100"
+            ),
+            "source": f"{bar_src} / market_overview",
+            "as_of": bar_as_of,
+        },
+        {
+            "id": "E6",
+            "category": "3D Quant Scores & Multi-School Consensus",
+            "fact": (
+                f"投资价值(measured_v2)={inv_score:.1f}/100，交易时机={tim_score:.1f}/100，"
+                f"风险={rsk_score:.1f}/100，综合={comp_score:.1f}/100；"
+                f"决策矩阵={decision['level']} ({decision['type']})；"
+                f"多流派共识修正 投资={consensus.get('investment_modifier', 0.0):+.2f}、"
+                f"时机={consensus.get('timing_modifier', 0.0):+.2f}"
+            ),
+            "source": f"QuantPilot 3D Fusion Engine / {consensus.get('source', 'Builtin Jury')}",
+            "as_of": generated_at,
+        },
+    ]
+
+    # 3. Concrete Falsification Conditions
+    stop_ref = round(price * 0.945, 2)
+    support_20d = indicators.get("support_20d")
+    thresholds = decision.get("thresholds") or {}
+    l2_min_inv = thresholds.get("l2_min_investment", 75.0)
+    l1_max_risk = thresholds.get("l1_max_risk_trigger", 75.0)
+
+    falsification_conditions: List[str] = [
+        (
+            f"价格风控证伪：日线收盘价跌破 20 日支撑位 {_fmt_num(support_20d)} {currency} 或默认止损参考位 {stop_ref:.2f} {currency}。"
+            if support_20d is not None
+            else f"价格风控证伪：日线收盘价跌破默认 5.5% 止损参考位 {stop_ref:.2f} {currency}。"
+        ),
+        f"基本面证伪：后续季报导致投资价值评分跌破 {l2_min_inv:.0f} 分或营收/毛利率持续恶化。",
+        f"风险越界证伪：波动率、最大回撤或 VIX 飙升导致风险评分达到或超过 L1 警戒线 {l1_max_risk:.0f} 分。",
+    ]
+
+    votes_summary = "；".join(
+        f"{v.get('school')}: {v.get('stance')} ({v.get('score', 0.0):+.2f})"
+        for v in (consensus.get("school_votes") or [])
+    ) or "暂无流派投票"
+
+    # 4. 10-Dimension Structured Brief (strictly typed: fact | inference | falsification)
+    ten_dimensions: List[Dict[str, Any]] = [
+        {
+            "index": 1,
+            "title": "商业模式与行业定位",
+            "type": "fact",
+            "content": (
+                f"{name} ({canonical}) 所属板块为 {fund.get('sector') or '未披露'} / {fund.get('industry') or '未披露'}，"
+                f"当前市值 {_fmt_mcap(fund.get('market_cap') if fund.get('market_cap') is not None else quote.get('market_cap'), currency)}，交易币种 {currency} [E4]。"
+            ),
+            "evidence_refs": ["E4"],
+        },
+        {
+            "index": 2,
+            "title": "收入结构与增长质量",
+            "type": "fact",
+            "content": (
+                f"营收同比增速 {_fmt_pct(fund.get('revenue_growth_yoy'), signed=True)}，"
+                f"净利润同比增速 {_fmt_pct(fund.get('earnings_growth_yoy'), signed=True)} [E3]。"
+            ),
+            "evidence_refs": ["E3"],
+        },
+        {
+            "index": 3,
+            "title": "盈利壁垒与护城河评估",
+            "type": "inference",
+            "content": (
+                f"结合毛利率 {_fmt_pct(fund.get('gross_margin'))}、营业利润率 {_fmt_pct(fund.get('operating_margin'))} "
+                f"与 ROE {_fmt_pct(fund.get('roe'))} [E2]，量化模型给出质量分 {_fmt_num(inv_bd.get('quality'), digits=1)} "
+                f"与盈利分 {_fmt_num(inv_bd.get('profitability'), digits=1)} [E6]。"
+            ),
+            "evidence_refs": ["E2", "E6"],
+        },
+        {
+            "index": 4,
+            "title": "财务健康与自由现金流",
+            "type": "fact",
+            "content": (
+                f"资产负债比(D/E) {_fmt_num(fund.get('debt_to_equity'), '%')}，流动比率 {_fmt_num(fund.get('current_ratio'))} [E4]；"
+                f"自由现金流占营收比例 {_fmt_pct(fund.get('fcf_to_revenue'))} [E2]。"
+            ),
+            "evidence_refs": ["E2", "E4"],
+        },
+        {
+            "index": 5,
+            "title": "估值水平与安全边际",
+            "type": "fact",
+            "content": (
+                f"PE(TTM) {_fmt_num(fund.get('pe_ttm') if fund.get('pe_ttm') is not None else quote.get('pe_ratio'), 'x')}，"
+                f"Forward PE {_fmt_num(fund.get('forward_pe'), 'x')}，PEG {_fmt_num(fund.get('peg_ratio'))}，"
+                f"锚定 25x PE 消化年限 {dig_str} [E3]；估值风险子分 {_fmt_num(rsk_bd.get('valuation_risk'), digits=1)}/100 [E5]。"
+            ),
+            "evidence_refs": ["E3", "E5"],
+        },
+        {
+            "index": 6,
+            "title": "技术趋势与关键交易价位",
+            "type": "fact",
+            "content": (
+                f"现价 {price:.2f} {currency}，MA20={_fmt_num(indicators.get('ma20'))}，MA60={_fmt_num(indicators.get('ma60'))}，"
+                f"20日支撑位 {_fmt_num(indicators.get('support_20d'))}，20日阻力位 {_fmt_num(indicators.get('resistance_20d'))}，"
+                f"RSI14={_fmt_num(indicators.get('rsi_14'), digits=1)}，60日相对强弱 {_fmt_pct(indicators.get('relative_strength_60d'), signed=True)} [E1]。"
+            ),
+            "evidence_refs": ["E1"],
+        },
+        {
+            "index": 7,
+            "title": "多流派评审团交叉验证",
+            "type": "inference",
+            "content": (
+                f"{consensus.get('source', 'QuantPilot Builtin Jury')} 给出投资修正 "
+                f"{consensus.get('investment_modifier', 0.0):+.2f} 分、时机修正 {consensus.get('timing_modifier', 0.0):+.2f} 分"
+                f"（{votes_summary}）[E6]。"
+            ),
+            "evidence_refs": ["E6"],
+        },
+        {
+            "index": 8,
+            "title": "波动回撤与事件风险",
+            "type": "fact",
+            "content": (
+                f"60日年化波动率 {_fmt_pct(indicators.get('annual_volatility_60d'))}，"
+                f"252日最大回撤 {_fmt_pct(indicators.get('max_drawdown_252d'))}，距离下次财报 {earns_str}，"
+                f"市场 VIX {vix_str}，综合风险评分 {rsk_score:.1f}/100 [E5]。"
+            ),
+            "evidence_refs": ["E1", "E5"],
+        },
+        {
+            "index": 9,
+            "title": "量化决策矩阵结论",
+            "type": "inference",
+            "content": (
+                f"综合评分 {comp_score:.1f}/100，触发 {decision['level']} ({decision['type']})："
+                f"{decision['rationale']}（仅作规则复核参考，非买入指令）[E6]。"
+            ),
+            "evidence_refs": ["E6"],
+        },
+        {
+            "index": 10,
+            "title": "核心投资逻辑证伪信号",
+            "type": "falsification",
+            "content": " ".join(falsification_conditions) + " [E1][E5][E6]",
+            "evidence_refs": ["E1", "E5", "E6"],
+        },
+    ]
+
+    facts = [d for d in ten_dimensions if d["type"] == "fact"]
+    inferences = [d for d in ten_dimensions if d["type"] == "inference"]
+
+    # 5. Collect unavailable metrics transparently
+    unavailable_metrics: List[str] = []
+    for dim_key in ("investment", "timing", "risk"):
+        dim_prov = (score_res.get("provenance") or {}).get(dim_key) or {}
+        for item in dim_prov.get("unavailable_inputs") or []:
+            if item not in unavailable_metrics:
+                unavailable_metrics.append(str(item))
+
+    # 6. Optional Server-Side LLM Synthesis (strictly isolated into `ai_interpretation`)
+    llm_cfg = resolve_llm_config()
+    ai_interpretation, llm_status, llm_error = _call_llm_synthesis(
+        llm_cfg=llm_cfg,
+        canonical=canonical,
+        evidences=evidences,
+    )
+    generation_mode = (
+        "llm_synthesized"
+        if llm_status == "ok" and ai_interpretation is not None
+        else "deterministic_evidence_brief"
+    )
+
+    return {
+        "symbol": canonical,
+        "canonical_symbol": canonical,
+        "name": name,
+        "market": market,
+        "currency": currency,
+        "market_timezone": market_tz,
+        "generated_at": generated_at,
+        "generation_mode": generation_mode,
+        "llm_configured": bool(llm_cfg["configured"]),
+        "llm_provider": llm_cfg["provider"],
+        "llm_model": llm_cfg["model"],
+        "llm_status": llm_status,
+        "llm_error": llm_error,
+        "evidences": evidences,
+        "ten_dimensions": ten_dimensions,
+        "facts": facts,
+        "inferences": inferences,
+        "falsification_conditions": falsification_conditions,
+        "ai_interpretation": ai_interpretation,
+        "scores": {
+            "investment_score": inv_score,
+            "timing_score": tim_score,
+            "risk_score": rsk_score,
+            "composite_score": comp_score,
+            "decision": decision,
+        },
+        "valuation_digestion": digestion,
+        "consensus": consensus,
+        "data_quality": dq,
+        "provenance": {
+            "quote_source": quote_src,
+            "quote_quality": quote_quality,
+            "quote_as_of": quote_as_of,
+            "bars_source": bar_src,
+            "bars_quality": (bar_prov or {}).get("quality_status"),
+            "fundamentals_source": fund_src,
+            "fundamentals_quality": fund_prov.get("quality_status"),
+            "scoring": score_res.get("provenance"),
+        },
+        "unavailable_metrics": unavailable_metrics,
+    }

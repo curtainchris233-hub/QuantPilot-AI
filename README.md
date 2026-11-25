@@ -55,8 +55,9 @@ QuantPilot AI 是一个面向开发者社区的开源 AI 投研与量化投资�
                                     │ REST / JSON
 ┌───────────────────────────────────▼────────────────────────────────────┐
 │                  Layer 2: 决策闭环编排层 (FastAPI Backend)              │
-│  - 统一金融数据网关 (MarketDataGateway + Data Quality Validator)       │
-│  - 三维多因子评分融合引擎 (InvestmentScorer, TimingScorer, RiskScorer)  │
+│  - 跨市场多源数据网关 (US/HK/CN 归一 + 多源降级 + 真实财报 + 双模缓存)  │
+│  - 三维多因子实测评分引擎 (measured_v2: Investment / Timing / Risk)    │
+│  - 证据链投研服务 (/api/research/{symbol}: [E1]..[En] + 事实/推断分离) │
 │  - 决策矩阵与计划生成器 (DecisionMatrixEngine, TradePlanGenerator)     │
 │  - 08:00 AM 每日投研晨报生成器 (DailyBriefGenerator)                    │
 │  - 策略回测前置闸口与事件引擎 (BacktestGate, BacktestEngine)            │
@@ -66,13 +67,13 @@ QuantPilot AI 是一个面向开发者社区的开源 AI 投研与量化投资�
         ▼                           ▼                           ▼
 ┌───────────────┐           ┌───────────────┐           ┌───────────────┐
 │ Vibe-Research │           │ Vibe-Trading  │           │   UZI-Skill   │
-│ 投研与确定计算│           │ 28数据源与券商│           │ 66位大师评审团│
+│ 估值消化/规则 │           │ 多源路由/券商 │           │ 多流派共识修正│
 └───────────────┘           └───────────────┘           └───────────────┘
                                     │
 ┌───────────────────────────────────▼────────────────────────────────────┐
 │                     Layer 4: 双模数据与基础设施层                       │
 │     默认: SQLite (零配置直跑)  |  企业级: TimescaleDB + PostgreSQL 16  │
-│     缓存: 内存 LRU 缓存       |  高并发: Redis 7-Alpine               │
+│     缓存: 线程安全内存 LRU     |  高并发: Redis 7-Alpine (自动降级恢复) │
 └────────────────────────────────────────────────────────────────────────┘
 ```
 
@@ -82,12 +83,12 @@ QuantPilot AI 是一个面向开发者社区的开源 AI 投研与量化投资�
 
 | 页面 | 路由 | 核心功能 |
 |------|------|---------|
-| **总览看板** | `/` | 全球市场指数走势（SPY/QQQ/DIA/VIX）、三级信号分流看板、模拟投资组合 NAV 监控、核心池 3D 评分表 |
-| **个股深挖** | `/stock/[symbol]` | 收盘价走势图（含 MA20，手写 SVG，暂无量价 K 线）、三维评分环形图、评分依据溯源（measured / heuristic / unavailable）、规范化交易计划 |
-| **选股雷达** | `/screener` | 横截面多因子筛选器（投资/时机/风险阈值滑块、P/E、动量预设）、排序导出、一键跳转深挖 |
-| **策略实验室**| `/strategy` | 4 种内置策略参数调优、前置闸口检验拦截无效回测、夏普/回撤/胜率等 15+ 绩效指标、资金曲线对比 SPY |
+| **总览看板** | `/` | 全球市场指数走势（SPY/QQQ/DIA/VIX）、三级信号分流看板、模拟投资组合 NAV 监控、数据质量分布（实时/延迟/收盘/缓存/不可用） |
+| **个股深挖** | `/stock/[symbol]` | 收盘价走势图（含 MA20，手写 SVG，暂无量价 K 线）、三维评分环形图、`measured_v2` 真实财报溯源（measured / partial / unavailable）、规范化交易计划 |
+| **选股雷达** | `/screener` | 横截面多因子筛选器（投资/时机/风险阈值、P/E、动态 `measured_v2` 口径披露）、排序、一键跳转深挖 |
+| **策略实验室**| `/strategy` | 4 种内置策略参数调优、前置闸口检验拦截无效回测、夏普/回撤/胜率等 15+ 绩效指标、资金曲线对比真实指数基准 |
 | **信号中心** | `/signals` | L1 极高风险退出告警、L2 待复核候选（需人工复核，非买入指令）、规范化交易计划弹窗、08:00 AM 晨报全文查看 |
-| **系统配置** | `/settings` | 数据源实时延迟监控、VR/VT/UZI 适配器检测、3D 评分自定义权重调节、SQLite/TimescaleDB 双模诊断 |
+| **系统配置** | `/settings` | 数据源实时延迟监控、VR/VT/UZI 适配器检测、持久化 3D 评分权重与决策阈值调节、SQLite/PostgreSQL/Redis 实时健康探针 |
 
 > 页面的**目标设计**远多于上表：完整规格见 [docs/UI_UX_DESIGN_SPEC.md](docs/UI_UX_DESIGN_SPEC.md)（12 个页面的信息架构、设计系统与验收标准）。
 > 该文档区分「规范要求」与「实现状态」，当前实际覆盖 6 / 12 页，差距逐项列在其附录 A。
@@ -108,7 +109,7 @@ QuantPilot AI 是一个面向开发者社区的开源 AI 投研与量化投资�
 
 ### 方式一：本地极速启动 (Zero-config Dual Mode)
 
-系统默认采用 **SQLite 本地数据库 + 内存缓存**，无需预装 Docker 或大型数据库即可直接运行！
+系统默认采用 **SQLite 本地数据库 + 内存 LRU 缓存**，无需预装 Docker 或大型数据库即可直接运行！
 
 #### 1. 克隆代码
 ```bash
@@ -149,20 +150,16 @@ docker-compose up --build -d
 
 ## 🧪 自动化测试套件 (Automated Tests)
 
-后端内置针对数据网关、3D评分、决策矩阵、策略回测闸口与 API 路由的完整单元与集成测试：
+后端内置针对跨市场数据网关、双模缓存、真实财报 `measured_v2` 3D 评分、三引擎适配器、证据链 AI 投研、决策矩阵、回测闸口与全链路 E2E 的完整离线自动化测试：
 
 ```bash
 cd backend
 python -m pytest -v
 ```
-输出示例：
-```
-tests/test_api_endpoints.py ....                                         [ 25%]
-tests/test_backtest_engine.py ...                                        [ 43%]
-tests/test_data_gateway.py ...                                           [ 62%]
-tests/test_decision_matrix.py ...                                        [ 81%]
-tests/test_scoring.py ...                                                [100%]
-============================= 16 passed in 11.84s =============================
+前端类型检查与生产构建：
+```bash
+cd frontend
+npx tsc --noEmit && npm run build
 ```
 
 ---

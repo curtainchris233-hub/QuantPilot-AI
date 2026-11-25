@@ -1,210 +1,1321 @@
 import logging
+import math
+import threading
 import time
-from datetime import datetime, timezone, timedelta
-from typing import Dict, Any, List, Optional
-import pandas as pd
+from datetime import date, datetime, timedelta, timezone
+from typing import Any, Dict, List, Optional, Set, Tuple
+from zoneinfo import ZoneInfo
+
 import numpy as np
-import yfinance as yf
-from database import SessionLocal
-from models.market import StockQuote, HistoricalBar, DataSourceHealth
-from data_gateway.quality import assess_data_quality, QualityStatus
+import pandas as pd
+from dateutil.relativedelta import relativedelta
+from sqlalchemy import func, or_
+from sqlalchemy.dialects import postgresql as pg_dialect
+from sqlalchemy.dialects import sqlite as sqlite_dialect
+
+from data_gateway.cache import (
+    DualModeCache,
+    TTL_FUNDAMENTALS,
+    TTL_KLINE,
+    TTL_QUOTE,
+)
+from data_gateway.providers import (
+    BarFetchResult,
+    MARKET_BAR_PROVIDERS,
+    MARKET_QUOTE_PROVIDERS,
+    fetch_stooq_bars,
+    fetch_tencent_bars,
+    fetch_tencent_rt_quote,
+    fetch_tencent_valuation,
+    fetch_yahoo_v8_bars,
+    fetch_yahoo_v8_quote,
+    fetch_yfinance_bars,
+    fetch_yfinance_info,
+    fetch_yfinance_quote,
+    safe_float,
+    safe_str,
+)
+from data_gateway.quality import (
+    QualityStatus,
+    assess_bar_series_quality,
+    normalize_quality_status,
+)
+from data_gateway.symbols import default_exchange_for, resolve_symbol_identity
+from database import SessionLocal, engine, ensure_market_tables
+from models.market import (
+    DataSourceHealth,
+    FundamentalSnapshotRecord,
+    HistoricalBar,
+    StockQuote,
+)
 
 logger = logging.getLogger(__name__)
 
-class MarketDataGateway:
-    def __init__(self):
-        self._quote_cache: Dict[str, Dict[str, Any]] = {}
-        self._cache_expiry: Dict[str, float] = {}
-        self._cache_ttl_seconds = 15 * 60  # 15 minutes
-        self.sources = ["yfinance", "stooq", "akshare"]
+UPSERT_CHUNK_SIZE = 200
+HISTORY_START_GRACE_DAYS = 10
 
-    def _record_health(self, source_name: str, latency_ms: float, success: bool, err_msg: str = ""):
-        db = SessionLocal()
-        try:
-            record = db.query(DataSourceHealth).filter_by(source_name=source_name).first()
-            if not record:
-                record = DataSourceHealth(source_name=source_name)
-                db.add(record)
-            record.latency_ms = round(latency_ms, 2)
-            record.last_sync_at = datetime.utcnow()
+PERIOD_SPECS: Dict[str, Dict[str, Any]] = {
+    "5d": {"days": 7, "months": 0, "years": 0, "yahoo_range": "5d", "tencent_count": 10},
+    "1mo": {"days": 31, "months": 1, "years": 0, "yahoo_range": "1mo", "tencent_count": 30},
+    "3mo": {"days": 92, "months": 3, "years": 0, "yahoo_range": "3mo", "tencent_count": 80},
+    "6mo": {"days": 184, "months": 6, "years": 0, "yahoo_range": "6mo", "tencent_count": 150},
+    "1y": {"days": 366, "months": 0, "years": 1, "yahoo_range": "1y", "tencent_count": 280},
+    "2y": {"days": 731, "months": 0, "years": 2, "yahoo_range": "2y", "tencent_count": 550},
+    # Yahoo v8 does not reliably accept range="3y"; fetch 5y and slice cleanly to 3y.
+    "3y": {"days": 1096, "months": 0, "years": 3, "yahoo_range": "5y", "tencent_count": 820},
+    "5y": {"days": 1826, "months": 0, "years": 5, "yahoo_range": "5y", "tencent_count": 1320},
+}
+
+INTERVAL_MAP: Dict[str, str] = {
+    "1d": "1d",
+    "1D": "1d",
+    "1wk": "1wk",
+    "1W": "1wk",
+    "1WK": "1wk",
+    "1mo": "1mo",
+    "1M": "1mo",
+    "1MO": "1mo",
+}
+
+FUNDAMENTAL_22_FIELDS: Tuple[str, ...] = (
+    "sector",
+    "industry",
+    "market_cap",
+    "pe_ttm",
+    "forward_pe",
+    "pb",
+    "ps_ttm",
+    "ev_ebitda",
+    "peg_ratio",
+    "roe",
+    "gross_margin",
+    "operating_margin",
+    "revenue_growth_yoy",
+    "earnings_growth_yoy",
+    "debt_to_equity",
+    "current_ratio",
+    "free_cash_flow",
+    "total_revenue",
+    "fcf_to_revenue",
+    "dividend_yield",
+    "beta",
+    "next_earnings_days",
+)
+
+
+def _merge_unique(first: List[str], second: List[str]) -> List[str]:
+    seen: Set[str] = set()
+    out: List[str] = []
+    for item in (*first, *second):
+        if item not in seen:
+            seen.add(item)
+            out.append(item)
+    return out
+
+
+def _parse_iso_bar_date(raw_date: Any) -> Optional[str]:
+    """Validate and return a canonical YYYY-MM-DD bar date string, or None if invalid."""
+    if not isinstance(raw_date, str):
+        return None
+    d_str = raw_date.strip()[:10]
+    if len(d_str) != 10 or d_str[4] != "-" or d_str[7] != "-":
+        return None
+    try:
+        date.fromisoformat(d_str)
+    except ValueError:
+        return None
+    return d_str
+
+
+def _normalize_period(period: Optional[str]) -> str:
+    if period is None:
+        return "1y"
+    if not isinstance(period, str):
+        raise ValueError(
+            f"Unsupported period {period!r}; supported: {sorted(PERIOD_SPECS.keys())}"
+        )
+    p = period.strip().lower()
+    if p not in PERIOD_SPECS:
+        raise ValueError(
+            f"Unsupported period {period!r}; supported: {sorted(PERIOD_SPECS.keys())}"
+        )
+    return p
+
+
+def _normalize_interval(interval: Optional[str]) -> str:
+    if interval is None:
+        return "1d"
+    if not isinstance(interval, str):
+        raise ValueError(f"Unsupported interval {interval!r}; supported: 1d, 1wk, 1mo")
+    raw = interval.strip()
+    norm = INTERVAL_MAP.get(raw) or INTERVAL_MAP.get(raw.upper())
+    if not norm:
+        raise ValueError(f"Unsupported interval {interval!r}; supported: 1d, 1wk, 1mo")
+    return norm
+
+
+def _compute_target_start(period: str, anchor_date: date) -> date:
+    spec = PERIOD_SPECS[period]
+    if spec["years"]:
+        return anchor_date - relativedelta(years=spec["years"])
+    if spec["months"]:
+        return anchor_date - relativedelta(months=spec["months"])
+    return anchor_date - timedelta(days=spec["days"])
+
+
+def _period_start_grace_days(norm_period: str) -> int:
+    spec = PERIOD_SPECS[norm_period]
+    return min(HISTORY_START_GRACE_DAYS, max(1, spec["days"] // 4))
+
+
+def _bars_cover_period_window(
+    bars: List[Dict[str, Any]],
+    norm_period: str,
+    today_local: date,
+) -> bool:
+    """Return True if an ascending bar series covers norm_period start (within scaled grace) without sparsity."""
+    if not bars:
+        return False
+    try:
+        earliest_date = date.fromisoformat(bars[0]["date"])
+        latest_date = date.fromisoformat(bars[-1]["date"])
+    except (KeyError, TypeError, ValueError):
+        return False
+    target_start = _compute_target_start(norm_period, today_local)
+    grace_days = _period_start_grace_days(norm_period)
+    span_days = (latest_date - earliest_date).days
+    # Normal trading calendars yield ~0.65-0.70 bars/calendar day; <0.40 or too few bars signals gapped history.
+    is_sparse = (
+        len(bars) < 2
+        or (norm_period == "5d" and len(bars) < 3)
+        or (span_days >= 14 and len(bars) < max(3, int(span_days * 0.40)))
+    )
+    return earliest_date <= target_start + timedelta(days=grace_days) and not is_sparse
+
+
+def _last_expected_trading_day(today_local: date) -> date:
+    wd = today_local.weekday()  # Mon=0 .. Fri=4, Sat=5, Sun=6
+    if wd == 5:
+        return today_local - timedelta(days=1)
+    if wd == 6:
+        return today_local - timedelta(days=2)
+    return today_local
+
+
+def _plan_bar_sync(
+    existing_bars: List[Dict[str, Any]],
+    db_meta: Optional[Dict[str, Any]],
+    norm_period: str,
+    today_local: date,
+    force_refresh: bool,
+) -> Dict[str, Any]:
+    """Exact MD-2 gap-aware incremental sync planner with MD-1 adjustment-mode checking."""
+    spec = PERIOD_SPECS[norm_period]
+
+    db_modes: Set[str] = set(db_meta.get("adjustment_modes") or set()) if db_meta else set()
+    has_consistent_mode = len(db_modes) == 1 and "unknown" not in db_modes
+    db_mode: Optional[str] = next(iter(db_modes)) if has_consistent_mode else None
+
+    if not existing_bars or not has_consistent_mode:
+        return {
+            "action": "fetch_full",
+            "yahoo_range": spec["yahoo_range"],
+            "tencent_count": spec["tencent_count"],
+            "replace_incompatible": True,
+            "db_mode": db_mode,
+        }
+
+    latest_date = date.fromisoformat(existing_bars[-1]["date"])
+    covers_start = _bars_cover_period_window(existing_bars, norm_period, today_local)
+    gap_days = (today_local - latest_date).days
+
+    if (
+        not force_refresh
+        and covers_start
+        and latest_date >= _last_expected_trading_day(today_local)
+    ):
+        return {
+            "action": "skip_fresh",
+            "yahoo_range": None,
+            "tencent_count": 0,
+            "replace_incompatible": False,
+            "db_mode": db_mode,
+        }
+
+    if not covers_start:
+        return {
+            "action": "fetch_full",
+            "yahoo_range": spec["yahoo_range"],
+            "tencent_count": spec["tencent_count"],
+            "replace_incompatible": False,
+            "db_mode": db_mode,
+        }
+
+    # Incremental tail sync sized strictly to cover the actual gap since latest_date.
+    if gap_days <= 4:
+        yahoo_range, tencent_count = "5d", 10
+    elif gap_days <= 25:
+        yahoo_range, tencent_count = "1mo", 30
+    elif gap_days <= 80:
+        yahoo_range, tencent_count = "3mo", 80
+    elif gap_days <= 165:
+        yahoo_range, tencent_count = "6mo", 150
+    elif gap_days <= 340:
+        yahoo_range, tencent_count = "1y", 280
+    elif gap_days <= 700:
+        yahoo_range, tencent_count = "2y", 550
+    else:
+        yahoo_range, tencent_count = "5y", 1320
+
+    return {
+        "action": "fetch_incremental",
+        "yahoo_range": yahoo_range,
+        "tencent_count": tencent_count,
+        "replace_incompatible": False,
+        "db_mode": db_mode,
+    }
+
+
+def _slice_bars_to_period(
+    daily_bars: List[Dict[str, Any]],
+    norm_period: str,
+    today_local: date,
+    allow_stale_anchor: bool = True,
+) -> List[Dict[str, Any]]:
+    if not daily_bars:
+        return []
+    cutoff = _compute_target_start(norm_period, today_local).isoformat()
+    sliced = [b for b in daily_bars if b["date"] >= cutoff]
+    if not sliced and allow_stale_anchor:
+        latest_dt = date.fromisoformat(daily_bars[-1]["date"])
+        stale_cutoff = _compute_target_start(norm_period, latest_dt).isoformat()
+        sliced = [b for b in daily_bars if b["date"] >= stale_cutoff]
+    return sliced
+
+
+def _resample_bars(daily_bars: List[Dict[str, Any]], norm_interval: str) -> List[Dict[str, Any]]:
+    if norm_interval == "1d" or not daily_bars:
+        return [
+            {
+                "date": str(b["date"])[:10],
+                "open": round(float(b["open"]), 4),
+                "high": round(float(b["high"]), 4),
+                "low": round(float(b["low"]), 4),
+                "close": round(float(b["close"]), 4),
+                "volume": round(max(0.0, float(b["volume"])), 2),
+            }
+            for b in daily_bars
+        ]
+
+    df = pd.DataFrame(daily_bars)
+    df["dt"] = pd.to_datetime(df["date"])
+    df = df.set_index("dt").sort_index()
+    # pandas 3.x requires "ME" (MonthEnd); "M" was removed.
+    rule = "W-FRI" if norm_interval == "1wk" else "ME"
+    agg = (
+        df.resample(rule)
+        .agg(
+            {
+                "date": "last",
+                "open": "first",
+                "high": "max",
+                "low": "min",
+                "close": "last",
+                "volume": "sum",
+            }
+        )
+        .dropna(subset=["open", "high", "low", "close"])
+    )
+    return [
+        {
+            "date": str(row["date"])[:10],
+            "open": round(float(row["open"]), 4),
+            "high": round(float(row["high"]), 4),
+            "low": round(float(row["low"]), 4),
+            "close": round(float(row["close"]), 4),
+            "volume": round(max(0.0, float(row["volume"])), 2),
+        }
+        for _, row in agg.iterrows()
+    ]
+
+
+def _get_dialect_insert(db):
+    dialect_name = db.bind.dialect.name if db.bind is not None else engine.dialect.name
+    if dialect_name == "postgresql":
+        return pg_dialect.insert
+    if dialect_name == "sqlite":
+        return sqlite_dialect.insert
+    return None
+
+
+class ProviderHealthRegistry:
+    """Thread-safe in-memory provider telemetry complementing SQLAlchemy DataSourceHealth."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._stats: Dict[str, Dict[str, Any]] = {}
+
+    def record(
+        self,
+        source_name: str,
+        latency_ms: float,
+        success: bool,
+        err_msg: str = "",
+        was_fallback: bool = False,
+    ) -> float:
+        with self._lock:
+            entry = self._stats.setdefault(
+                source_name,
+                {
+                    "success_count": 0,
+                    "failure_count": 0,
+                    "fallback_triggers": 0,
+                    "total_latency_ms": 0.0,
+                    "avg_latency_ms": 0.0,
+                    "last_error": None,
+                },
+            )
             if success:
-                record.status = "HEALTHY"
-                record.details = "Operational"
+                entry["success_count"] += 1
             else:
-                record.status = "DEGRADED"
-                record.error_count += 1
-                record.details = err_msg[:250]
-            db.commit()
-        except Exception as e:
-            logger.error(f"Error saving data source health: {e}")
-            db.rollback()
-        finally:
-            db.close()
+                entry["failure_count"] += 1
+                entry["last_error"] = (err_msg or "Provider error")[:250]
+            if was_fallback:
+                entry["fallback_triggers"] += 1
+            entry["total_latency_ms"] += max(0.0, float(latency_ms))
+            total = entry["success_count"] + entry["failure_count"]
+            entry["avg_latency_ms"] = round(entry["total_latency_ms"] / total, 2) if total > 0 else 0.0
+            return round((entry["success_count"] / total) * 100.0, 2) if total > 0 else 100.0
+
+    def snapshot(self) -> Dict[str, Dict[str, Any]]:
+        with self._lock:
+            return {k: dict(v) for k, v in self._stats.items()}
+
+
+_health_write_lock = threading.Lock()
+
+
+class MarketDataGateway:
+    def __init__(self, cache: Optional[DualModeCache] = None):
+        self.cache: DualModeCache = cache if cache is not None else DualModeCache()
+        # Only actually implemented providers are listed here (MD-8 honesty).
+        self.sources: List[str] = ["yahoo_v8", "yfinance", "tencent", "tencent_rt", "stooq"]
+        self.fallback_chains: Dict[str, List[str]] = {
+            "us_equity": ["yahoo_v8", "yfinance", "tencent", "stooq", "local_db_cache"],
+            "hk_equity": ["yahoo_v8", "tencent", "yfinance", "local_db_cache"],
+            "a_share": ["tencent", "yahoo_v8", "yfinance", "local_db_cache"],
+        }
+        self.health_registry = ProviderHealthRegistry()
+
+    # ------------------------------------------------------------------
+    # Thin mockable provider wrapper seams (all live HTTP/yfinance lives in providers.py)
+    # ------------------------------------------------------------------
+    def _fetch_yahoo_v8_bars(
+        self, ident: Dict[str, str], range_str: str = "2y", interval: str = "1d"
+    ) -> BarFetchResult:
+        return fetch_yahoo_v8_bars(ident, range_str=range_str, interval=interval)
+
+    def _fetch_yfinance_bars(self, ident: Dict[str, str], period: str = "2y") -> BarFetchResult:
+        return fetch_yfinance_bars(ident, period=period)
+
+    def _fetch_tencent_bars(self, ident: Dict[str, str], count: int = 520) -> BarFetchResult:
+        return fetch_tencent_bars(ident, count=count)
+
+    def _fetch_stooq_bars(self, ident: Dict[str, str]) -> BarFetchResult:
+        return fetch_stooq_bars(ident)
+
+    def _fetch_yahoo_v8_quote(self, ident: Dict[str, str]) -> Dict[str, Any]:
+        return fetch_yahoo_v8_quote(ident)
+
+    def _fetch_yfinance_quote(self, ident: Dict[str, str]) -> Dict[str, Any]:
+        return fetch_yfinance_quote(ident)
+
+    def _fetch_tencent_rt_quote(self, ident: Dict[str, str]) -> Dict[str, Any]:
+        return fetch_tencent_rt_quote(ident)
+
+    def _fetch_yfinance_info(self, ident: Dict[str, str]) -> Dict[str, Any]:
+        return fetch_yfinance_info(ident)
+
+    def _fetch_tencent_valuation(self, ident: Dict[str, str]) -> Dict[str, Any]:
+        return fetch_tencent_valuation(ident)
+
+    def _dispatch_bar_provider(
+        self,
+        prov_name: str,
+        ident: Dict[str, str],
+        yahoo_range: str,
+        tencent_count: int,
+    ) -> BarFetchResult:
+        if prov_name == "yahoo_v8":
+            return self._fetch_yahoo_v8_bars(ident, range_str=yahoo_range, interval="1d")
+        if prov_name == "yfinance":
+            return self._fetch_yfinance_bars(ident, period=yahoo_range)
+        if prov_name == "tencent":
+            return self._fetch_tencent_bars(ident, count=tencent_count)
+        if prov_name == "stooq":
+            return self._fetch_stooq_bars(ident)
+        raise ValueError(f"Unknown bar provider: {prov_name}")
+
+    def _dispatch_quote_provider(self, prov_name: str, ident: Dict[str, str]) -> Dict[str, Any]:
+        if prov_name == "yahoo_v8":
+            return self._fetch_yahoo_v8_quote(ident)
+        if prov_name == "yfinance":
+            return self._fetch_yfinance_quote(ident)
+        if prov_name == "tencent_rt":
+            return self._fetch_tencent_rt_quote(ident)
+        raise ValueError(f"Unknown quote provider: {prov_name}")
+
+    def _provider_supports_symbol(self, prov_name: str, ident: Dict[str, str]) -> bool:
+        if prov_name in ("tencent", "tencent_rt"):
+            return bool(ident.get("tencent"))
+        if prov_name == "stooq":
+            return bool(ident.get("stooq"))
+        if prov_name in ("yahoo_v8", "yfinance"):
+            return bool(ident.get("yahoo"))
+        return False
+
+    # ------------------------------------------------------------------
+    # Telemetry (H10: UPPERCASE HEALTHY/DEGRADED, fixes first-failure error_count=None bug)
+    # ------------------------------------------------------------------
+    def _record_health(
+        self,
+        source_name: str,
+        latency_ms: float,
+        success: bool,
+        err_msg: str = "",
+        was_fallback: bool = False,
+    ) -> None:
+        success_rate = self.health_registry.record(
+            source_name,
+            latency_ms=latency_ms,
+            success=success,
+            err_msg=err_msg,
+            was_fallback=was_fallback,
+        )
+        now_naive = datetime.now(timezone.utc).replace(tzinfo=None)
+        clean_latency = round(max(0.0, float(latency_ms)), 2)
+        status_val = "HEALTHY" if success else "DEGRADED"
+        details_val = "Operational" if success else (err_msg or "Provider error")[:250]
+        initial_err_count = 0 if success else 1
+
+        ensure_market_tables()
+        with _health_write_lock:
+            db = SessionLocal()
+            try:
+                dialect_insert = _get_dialect_insert(db)
+                if dialect_insert is not None:
+                    table = DataSourceHealth.__table__
+                    stmt = dialect_insert(table).values(
+                        source_name=source_name,
+                        status=status_val,
+                        latency_ms=clean_latency,
+                        success_rate=success_rate,
+                        error_count=initial_err_count,
+                        last_sync_at=now_naive,
+                        details=details_val,
+                    )
+                    update_fields: Dict[str, Any] = {
+                        "status": stmt.excluded.status,
+                        "latency_ms": stmt.excluded.latency_ms,
+                        "success_rate": stmt.excluded.success_rate,
+                        "last_sync_at": stmt.excluded.last_sync_at,
+                        "details": stmt.excluded.details,
+                    }
+                    if not success:
+                        update_fields["error_count"] = (
+                            func.coalesce(table.c.error_count, 0) + 1
+                        )
+                    stmt = stmt.on_conflict_do_update(
+                        index_elements=["source_name"],
+                        set_=update_fields,
+                    )
+                    db.execute(stmt)
+                else:
+                    record = db.query(DataSourceHealth).filter_by(source_name=source_name).first()
+                    if not record:
+                        record = DataSourceHealth(
+                            source_name=source_name,
+                            status=status_val,
+                            latency_ms=clean_latency,
+                            success_rate=success_rate,
+                            error_count=initial_err_count,
+                            last_sync_at=now_naive,
+                            details=details_val,
+                        )
+                        db.add(record)
+                    else:
+                        record.status = status_val
+                        record.latency_ms = clean_latency
+                        record.success_rate = success_rate
+                        record.last_sync_at = now_naive
+                        record.details = details_val
+                        if not success:
+                            record.error_count = int(record.error_count or 0) + 1
+                db.commit()
+            except Exception as exc:  # noqa: BLE001
+                logger.error("Error saving data source health for %s: %s", source_name, exc)
+                db.rollback()
+            finally:
+                db.close()
+
+    # ------------------------------------------------------------------
+    # Live bar fallback helper (shared by get_bars_with_provenance & get_quote)
+    # ------------------------------------------------------------------
+    def _fetch_live_bars_chain(
+        self,
+        ident: Dict[str, str],
+        yahoo_range: str,
+        tencent_count: int,
+        skip_providers: Optional[Set[str]] = None,
+    ) -> Tuple[Optional[BarFetchResult], List[str]]:
+        providers = MARKET_BAR_PROVIDERS.get(ident["market"], MARKET_BAR_PROVIDERS["us_equity"])
+        skipped = skip_providers or set()
+        tried: List[str] = []
+
+        for prov_name in providers:
+            if prov_name in skipped:
+                continue
+            if not self._provider_supports_symbol(prov_name, ident):
+                continue
+            tried.append(prov_name)
+            t0 = time.perf_counter()
+            was_fallback = len(tried) > 1 or bool(skipped)
+            try:
+                result = self._dispatch_bar_provider(
+                    prov_name,
+                    ident,
+                    yahoo_range=yahoo_range,
+                    tencent_count=tencent_count,
+                )
+                elapsed_ms = (time.perf_counter() - t0) * 1000.0
+                if result and result.bars:
+                    self._record_health(prov_name, elapsed_ms, True, was_fallback=was_fallback)
+                    return result, tried
+                raise RuntimeError(f"{prov_name} returned empty bars for {ident['canonical']}")
+            except Exception as exc:  # noqa: BLE001
+                elapsed_ms = (time.perf_counter() - t0) * 1000.0
+                self._record_health(
+                    prov_name,
+                    elapsed_ms,
+                    False,
+                    str(exc),
+                    was_fallback=was_fallback,
+                )
+                logger.warning("Bar fetch failed via %s for %s: %s", prov_name, ident["canonical"], exc)
+
+        return None, tried
+
+    # ------------------------------------------------------------------
+    # Public Quote API (F4, H1, H2, MD-4, INV-01)
+    # ------------------------------------------------------------------
+    @staticmethod
+    def _quote_from_bars(
+        ident: Dict[str, str],
+        bars: List[Dict[str, Any]],
+        source: str,
+        quality_status: str,
+        tried: List[str],
+        cache_hit: bool,
+        latency_ms: float,
+        updated_at: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        last = bars[-1]
+        prev = bars[-2] if len(bars) >= 2 else last
+        price = float(last["close"])
+        prev_close = float(prev["close"])
+        change = price - prev_close
+        change_pct = (change / prev_close * 100.0) if prev_close > 0 else 0.0
+        return {
+            "symbol": ident["input"],
+            "canonical_symbol": ident["canonical"],
+            "name": ident["canonical"],
+            "exchange": default_exchange_for(ident),
+            "currency": ident["currency"],
+            "market": ident["market"],
+            "market_timezone": ident["timezone"],
+            "price": round(price, 4),
+            "change": round(change, 4),
+            "change_percent": round(change_pct, 2),
+            "open": round(float(last["open"]), 4),
+            "high": round(float(last["high"]), 4),
+            "low": round(float(last["low"]), 4),
+            "previous_close": round(prev_close, 4),
+            "volume": round(max(0.0, float(last["volume"])), 2),
+            "market_cap": None,
+            "pe_ratio": None,
+            "pb_ratio": None,
+            "dividend_yield": None,
+            "fifty_two_week_high": None,
+            "fifty_two_week_low": None,
+            "source": source,
+            "quality_status": normalize_quality_status(quality_status),
+            "updated_at": updated_at or datetime.now(timezone.utc).isoformat(),
+            "fallback_chain_tried": list(tried),
+            "cache_hit": cache_hit,
+            "latency_ms": round(latency_ms, 2),
+        }
 
     def get_quote(self, symbol: str, force_refresh: bool = False) -> Dict[str, Any]:
-        symbol = symbol.upper().strip()
-        now = time.time()
-        
-        # Check in-memory cache
-        if not force_refresh and symbol in self._quote_cache:
-            if now < self._cache_expiry.get(symbol, 0):
-                return self._quote_cache[symbol]
+        ident = resolve_symbol_identity(symbol)
+        canonical = ident["canonical"]
+        cache_key = f"quote:{canonical}"
 
-        start_time = time.time()
-        quote_data = None
-        source_used = "yfinance"
+        if not force_refresh:
+            cached = self.cache.get(cache_key)
+            if isinstance(cached, dict) and cached.get("quality_status") != QualityStatus.UNAVAILABLE:
+                out = dict(cached)
+                out["symbol"] = ident["input"]
+                out["canonical_symbol"] = canonical
+                out["cache_hit"] = True
+                out["latency_ms"] = 0.0
+                return out
 
-        try:
-            ticker = yf.Ticker(symbol)
-            fast = getattr(ticker, "fast_info", None)
-            info = {}
-            
-            price = None
-            prev_close = None
-            volume = 0.0
-            high = None
-            low = None
-            open_price = None
+        total_t0 = time.perf_counter()
+        tried: List[str] = []
+        failed_live: Set[str] = set()
+        quote_providers = MARKET_QUOTE_PROVIDERS.get(
+            ident["market"], MARKET_QUOTE_PROVIDERS["us_equity"]
+        )
 
-            if fast:
-                try:
-                    price = float(fast.last_price or fast.lastPrice or 0.0)
-                    prev_close = float(fast.previous_close or fast.previousClose or price)
-                    volume = float(fast.last_volume or 0.0)
-                    open_price = float(fast.open or price)
-                    high = float(fast.day_high or fast.dayHigh or price)
-                    low = float(fast.day_low or fast.dayLow or price)
-                except Exception:
-                    pass
+        # Tier 1: Market-ordered live quote providers
+        for prov_name in quote_providers:
+            if not self._provider_supports_symbol(prov_name, ident):
+                continue
+            tried.append(prov_name)
+            t0 = time.perf_counter()
+            was_fallback = len(tried) > 1
+            try:
+                raw_quote = self._dispatch_quote_provider(prov_name, ident)
+                elapsed_ms = (time.perf_counter() - t0) * 1000.0
+                price_val = safe_float(raw_quote.get("price")) if isinstance(raw_quote, dict) else None
+                if price_val is None or price_val <= 0:
+                    raise RuntimeError(f"{prov_name} returned non-positive price for {canonical}")
 
-            if not price or price <= 0:
-                # Fallback to ticker.history(period="1d")
-                hist = ticker.history(period="2d")
-                if not hist.empty:
-                    last_row = hist.iloc[-1]
-                    price = float(last_row["Close"])
-                    open_price = float(last_row["Open"])
-                    high = float(last_row["High"])
-                    low = float(last_row["Low"])
-                    volume = float(last_row["Volume"])
-                    prev_close = float(hist.iloc[-2]["Close"]) if len(hist) > 1 else open_price
+                self._record_health(prov_name, elapsed_ms, True, was_fallback=was_fallback)
+                total_ms = (time.perf_counter() - total_t0) * 1000.0
 
-            if price and price > 0:
-                change = price - prev_close if prev_close else 0.0
-                change_pct = (change / prev_close * 100.0) if prev_close and prev_close > 0 else 0.0
-
-                try:
-                    info = ticker.info or {}
-                except Exception:
-                    info = {}
+                raw_open = safe_float(raw_quote.get("open"))
+                open_val = raw_open if (raw_open is not None and raw_open > 0) else price_val
+                raw_high = safe_float(raw_quote.get("high"))
+                high_val = (
+                    max(raw_high, open_val, price_val)
+                    if (raw_high is not None and raw_high > 0)
+                    else max(open_val, price_val)
+                )
+                raw_low = safe_float(raw_quote.get("low"))
+                low_val = (
+                    min(raw_low, open_val, price_val)
+                    if (raw_low is not None and raw_low > 0)
+                    else min(open_val, price_val)
+                )
+                raw_prev = safe_float(raw_quote.get("previous_close"))
+                prev_val = raw_prev if (raw_prev is not None and raw_prev > 0) else price_val
+                raw_vol = safe_float(raw_quote.get("volume"))
+                vol_val = max(0.0, raw_vol) if raw_vol is not None else 0.0
+                raw_chg = safe_float(raw_quote.get("change"))
+                raw_chg_pct = safe_float(raw_quote.get("change_percent"))
 
                 quote_data = {
-                    "symbol": symbol,
-                    "name": info.get("shortName") or info.get("longName") or symbol,
-                    "exchange": info.get("exchange", "US"),
-                    "currency": info.get("currency", "USD"),
-                    "price": round(price, 4),
-                    "change": round(change, 4),
-                    "change_percent": round(change_pct, 2),
-                    "open": round(open_price or price, 4),
-                    "high": round(high or price, 4),
-                    "low": round(low or price, 4),
-                    "previous_close": round(prev_close or price, 4),
-                    "volume": float(volume),
-                    "market_cap": info.get("marketCap"),
-                    "pe_ratio": info.get("trailingPE") or info.get("forwardPE"),
-                    "pb_ratio": info.get("priceToBook"),
-                    "dividend_yield": info.get("dividendYield"),
-                    "fifty_two_week_high": info.get("fiftyTwoWeekHigh"),
-                    "fifty_two_week_low": info.get("fiftyTwoWeekLow"),
-                    "source": "yfinance",
-                    "updated_at": datetime.now(timezone.utc).isoformat()
+                    "symbol": ident["input"],
+                    "canonical_symbol": canonical,
+                    "name": safe_str(raw_quote.get("name")) or canonical,
+                    "exchange": safe_str(raw_quote.get("exchange")) or default_exchange_for(ident),
+                    "currency": safe_str(raw_quote.get("currency")) or ident["currency"],
+                    "market": ident["market"],
+                    "market_timezone": ident["timezone"],
+                    "price": round(price_val, 4),
+                    "change": round(raw_chg if raw_chg is not None else (price_val - prev_val), 4),
+                    "change_percent": round(
+                        raw_chg_pct
+                        if raw_chg_pct is not None
+                        else ((price_val - prev_val) / prev_val * 100.0 if prev_val > 0 else 0.0),
+                        2,
+                    ),
+                    "open": round(open_val, 4),
+                    "high": round(high_val, 4),
+                    "low": round(low_val, 4),
+                    "previous_close": round(prev_val, 4),
+                    "volume": round(vol_val, 2),
+                    "market_cap": safe_float(raw_quote.get("market_cap")),
+                    "pe_ratio": safe_float(raw_quote.get("pe_ratio")),
+                    "pb_ratio": safe_float(raw_quote.get("pb_ratio")),
+                    "dividend_yield": safe_float(raw_quote.get("dividend_yield")),
+                    "fifty_two_week_high": safe_float(raw_quote.get("fifty_two_week_high")),
+                    "fifty_two_week_low": safe_float(raw_quote.get("fifty_two_week_low")),
+                    "source": raw_quote.get("source") or prov_name,
+                    "quality_status": normalize_quality_status(raw_quote.get("quality_status")),
+                    "updated_at": raw_quote.get("updated_at") or datetime.now(timezone.utc).isoformat(),
+                    "fallback_chain_tried": list(tried),
+                    "cache_hit": False,
+                    "latency_ms": round(total_ms, 2),
                 }
+                self._save_quote_to_db(quote_data)
+                self.cache.set(cache_key, quote_data, ttl_seconds=TTL_QUOTE)
+                return dict(quote_data)
+            except Exception as exc:  # noqa: BLE001
+                elapsed_ms = (time.perf_counter() - t0) * 1000.0
+                self._record_health(
+                    prov_name, elapsed_ms, False, str(exc), was_fallback=was_fallback
+                )
+                failed_live.add(prov_name)
+                logger.warning("Quote fetch failed via %s for %s: %s", prov_name, canonical, exc)
 
-                latency = (time.time() - start_time) * 1000
-                self._record_health("yfinance", latency, True)
-
-        except Exception as e:
-            latency = (time.time() - start_time) * 1000
-            self._record_health("yfinance", latency, False, str(e))
-            logger.warning(f"yfinance quote fetch failed for {symbol}: {e}")
-
-        # If live fetch succeeded, assess quality and persist
-        if quote_data:
-            quote_data["quality_status"] = assess_data_quality(quote_data)
-            self._quote_cache[symbol] = quote_data
-            self._cache_expiry[symbol] = now + self._cache_ttl_seconds
+        # Tier 2: Remaining live bar providers (honest EOD/STALE status, preserving tencent_rt in tried — MD-4)
+        bar_result, bar_tried = self._fetch_live_bars_chain(
+            ident,
+            yahoo_range="1mo",
+            tencent_count=40,
+            skip_providers=failed_live,
+        )
+        tried = _merge_unique(tried, bar_tried)
+        if bar_result is not None and bar_result.bars:
+            total_ms = (time.perf_counter() - total_t0) * 1000.0
+            q_status = assess_bar_series_quality(
+                bar_result.bars, ident["timezone"], from_db_cache=False
+            )
+            quote_data = self._quote_from_bars(
+                ident=ident,
+                bars=bar_result.bars,
+                source=bar_result.source,
+                quality_status=q_status,
+                tried=tried,
+                cache_hit=False,
+                latency_ms=total_ms,
+            )
             self._save_quote_to_db(quote_data)
-            return quote_data
+            self.cache.set(cache_key, quote_data, ttl_seconds=TTL_QUOTE)
+            return dict(quote_data)
 
-        # Fallback to database cached quote
-        db_quote = self._get_quote_from_db(symbol)
-        if db_quote:
+        # Tier 3: Local DB fallback (StockQuote first, then persisted HistoricalBar)
+        db_quote = self._get_quote_from_db(canonical)
+        if db_quote is not None and (safe_float(db_quote.get("price")) or 0.0) > 0:
+            tried = _merge_unique(tried, ["local_db_cache"])
+            total_ms = (time.perf_counter() - total_t0) * 1000.0
+            db_quote["symbol"] = ident["input"]
+            db_quote["canonical_symbol"] = canonical
+            db_quote["market"] = ident["market"]
+            db_quote["market_timezone"] = ident["timezone"]
             db_quote["quality_status"] = QualityStatus.STALE
+            db_quote["fallback_chain_tried"] = tried
+            db_quote["cache_hit"] = True
+            db_quote["latency_ms"] = round(total_ms, 2)
             return db_quote
 
-        # Return unavailable record
+        db_bars, db_meta = self._load_bars_from_db(canonical)
+        if db_bars:
+            tried = _merge_unique(tried, ["local_db_cache"])
+            total_ms = (time.perf_counter() - total_t0) * 1000.0
+            return self._quote_from_bars(
+                ident=ident,
+                bars=db_bars,
+                source=(db_meta.get("source") if db_meta else None) or "local_db_cache",
+                quality_status=QualityStatus.STALE,
+                tried=tried,
+                cache_hit=True,
+                latency_ms=total_ms,
+                updated_at=db_meta.get("updated_at") if db_meta else None,
+            )
+
+        # Tier 4: Explicit UNAVAILABLE (INV-01 — never fabricated, never cached, never persisted to DB)
+        total_ms = (time.perf_counter() - total_t0) * 1000.0
         return {
-            "symbol": symbol,
-            "name": symbol,
+            "symbol": ident["input"],
+            "canonical_symbol": canonical,
+            "name": canonical,
+            "exchange": default_exchange_for(ident),
+            "currency": ident["currency"],
+            "market": ident["market"],
+            "market_timezone": ident["timezone"],
             "price": 0.0,
             "change": 0.0,
             "change_percent": 0.0,
+            "open": None,
+            "high": None,
+            "low": None,
+            "previous_close": None,
+            "volume": 0.0,
+            "market_cap": None,
+            "pe_ratio": None,
+            "pb_ratio": None,
+            "dividend_yield": None,
+            "fifty_two_week_high": None,
+            "fifty_two_week_low": None,
             "quality_status": QualityStatus.UNAVAILABLE,
             "source": "none",
             "updated_at": datetime.now(timezone.utc).isoformat(),
-            "error": f"Real quote unavailable for {symbol}"
+            "fallback_chain_tried": tried,
+            "cache_hit": False,
+            "latency_ms": round(total_ms, 2),
+            "error": f"Real quote unavailable for {ident['input']}",
         }
 
-    def get_historical_bars(self, symbol: str, period: str = "1y", interval: str = "1d") -> List[Dict[str, Any]]:
-        symbol = symbol.upper().strip()
-        start_time = time.time()
-        
-        try:
-            ticker = yf.Ticker(symbol)
-            df = ticker.history(period=period, interval=interval)
-            
-            if df.empty:
-                logger.warning(f"No bars returned from yfinance for {symbol}")
-                return self._get_bars_from_db(symbol)
+    # ------------------------------------------------------------------
+    # Historical OHLCV Bars (F5, MD-1, MD-2, H3, H9, MD-10)
+    # ------------------------------------------------------------------
+    def get_bars_with_provenance(
+        self,
+        symbol: str,
+        period: str = "2y",
+        interval: str = "1d",
+        force_refresh: bool = False,
+    ) -> Tuple[List[Dict[str, Any]], Dict[str, Any]]:
+        ident = resolve_symbol_identity(symbol)
+        norm_period = _normalize_period(period)
+        norm_interval = _normalize_interval(interval)
+        canonical = ident["canonical"]
+        cache_key = f"bars:{canonical}:{norm_period}:{norm_interval}"
 
-            bars = []
-            db_bars = []
-            
-            for index, row in df.iterrows():
-                date_str = index.strftime("%Y-%m-%d")
-                o = float(row["Open"])
-                h = float(row["High"])
-                l = float(row["Low"])
-                c = float(row["Close"])
-                v = float(row["Volume"])
+        if force_refresh:
+            self.cache.invalidate_prefix(f"bars:{canonical}:")
+        else:
+            cached = self.cache.get(cache_key)
+            if (
+                isinstance(cached, dict)
+                and isinstance(cached.get("bars"), list)
+                and isinstance(cached.get("provenance"), dict)
+            ):
+                prov = dict(cached["provenance"])
+                prov["cache_hit"] = True
+                return list(cached["bars"]), prov
 
-                bar_dict = {
-                    "date": date_str,
-                    "open": round(o, 4),
-                    "high": round(h, 4),
-                    "low": round(l, 4),
-                    "close": round(c, 4),
-                    "volume": float(v)
+        today_local = datetime.now(ZoneInfo(ident["timezone"])).date()
+        existing_bars, db_meta = self._load_bars_from_db(canonical)
+        plan = _plan_bar_sync(existing_bars, db_meta, norm_period, today_local, force_refresh)
+
+        # Fresh DB cache skip (zero network calls)
+        if plan["action"] == "skip_fresh":
+            sliced = _slice_bars_to_period(
+                existing_bars, norm_period, today_local, allow_stale_anchor=True
+            )
+            if sliced:
+                resampled = _resample_bars(sliced, norm_interval)
+                provenance = {
+                    "source": (db_meta.get("source") if db_meta else None) or "local_db_cache",
+                    "quality_status": assess_bar_series_quality(
+                        sliced, ident["timezone"], from_db_cache=False
+                    ),
+                    "fetched_at": (db_meta.get("updated_at") if db_meta else None)
+                    or datetime.now(timezone.utc).isoformat(),
+                    "fallback_chain_tried": ["local_db_cache"],
+                    "cache_hit": True,
+                    "canonical_symbol": canonical,
+                    "market": ident["market"],
+                    "timezone": ident["timezone"],
+                    "currency": ident["currency"],
+                    "adjustment_mode": plan["db_mode"],
                 }
-                bars.append(bar_dict)
+                self.cache.set(
+                    cache_key,
+                    {"bars": resampled, "provenance": provenance},
+                    ttl_seconds=TTL_KLINE,
+                )
+                return resampled, provenance
 
-            latency = (time.time() - start_time) * 1000
-            self._record_health("yfinance", latency, True)
-            
-            # Persist to local DB asynchronously or in batch
-            self._save_bars_to_db(symbol, bars)
-            return bars
+        # Live provider chain fetch
+        bar_result, tried = self._fetch_live_bars_chain(
+            ident,
+            yahoo_range=plan["yahoo_range"],
+            tencent_count=plan["tencent_count"],
+        )
 
-        except Exception as e:
-            latency = (time.time() - start_time) * 1000
-            self._record_health("yfinance", latency, False, str(e))
-            logger.error(f"Error fetching historical bars for {symbol}: {e}")
-            return self._get_bars_from_db(symbol)
+        if bar_result is not None and bar_result.bars:
+            db_mode = plan["db_mode"]
+            fetched_mode = bar_result.adjustment_mode
+            final_daily: List[Dict[str, Any]] = []
+            used_adj_mode = fetched_mode
+            use_live_result = True
 
+            # MD-1: Never mix incompatible adjustment modes into DB!
+            if db_mode is not None and fetched_mode != db_mode:
+                if (
+                    plan["action"] == "fetch_full"
+                    and fetched_mode in ("adjusted", "qfq")
+                    and db_mode == "unadjusted"
+                ):
+                    written = self._upsert_bars_to_db(
+                        canonical_symbol=canonical,
+                        bars=bar_result.bars,
+                        source=bar_result.source,
+                        adjustment_mode=fetched_mode,
+                        market_tz=ident["timezone"],
+                        currency=ident["currency"],
+                        replace_incompatible=True,
+                    )
+                    if written > 0:
+                        reloaded, _ = self._load_bars_from_db(canonical)
+                        final_daily = reloaded if reloaded else list(bar_result.bars)
+                    else:
+                        final_daily = list(bar_result.bars)
+                else:
+                    # Incompatible fallback (e.g. unadjusted Tencent tail when DB holds adjusted):
+                    # fetch a full self-consistent window from the winning provider and serve it
+                    # directly WITHOUT corrupting DB's existing consistent series.
+                    self_consistent_bars = bar_result.bars
+                    if plan["action"] == "fetch_incremental" and bar_result.source != "stooq":
+                        full_spec = PERIOD_SPECS[norm_period]
+                        try:
+                            full_res = self._dispatch_bar_provider(
+                                bar_result.source,
+                                ident,
+                                yahoo_range=full_spec["yahoo_range"],
+                                tencent_count=full_spec["tencent_count"],
+                            )
+                            if full_res and full_res.bars:
+                                self_consistent_bars = full_res.bars
+                                used_adj_mode = full_res.adjustment_mode
+                        except Exception as exc:  # noqa: BLE001
+                            logger.warning(
+                                "Full self-consistent refetch via %s failed for %s: %s",
+                                bar_result.source,
+                                canonical,
+                                exc,
+                            )
+                    if (
+                        plan["action"] == "fetch_incremental"
+                        and not _bars_cover_period_window(
+                            self_consistent_bars, norm_period, today_local
+                        )
+                        and _bars_cover_period_window(existing_bars, norm_period, today_local)
+                    ):
+                        # Refuse to return or cache a truncated incompatible tail when DB
+                        # already holds complete history for the requested window.
+                        use_live_result = False
+                    else:
+                        final_daily = self_consistent_bars
+            else:
+                written = self._upsert_bars_to_db(
+                    canonical_symbol=canonical,
+                    bars=bar_result.bars,
+                    source=bar_result.source,
+                    adjustment_mode=fetched_mode,
+                    market_tz=ident["timezone"],
+                    currency=ident["currency"],
+                    replace_incompatible=bool(plan["replace_incompatible"]),
+                )
+                if written > 0:
+                    reloaded, _ = self._load_bars_from_db(canonical)
+                    final_daily = reloaded if reloaded else list(bar_result.bars)
+                elif (
+                    existing_bars
+                    and db_mode == fetched_mode
+                    and not plan["replace_incompatible"]
+                ):
+                    # DB write failed transiently: merge existing DB bars + freshly fetched bars
+                    # in memory (new wins on overlap) so fresh bars are never silently discarded.
+                    merged: Dict[str, Dict[str, Any]] = {
+                        b["date"]: b for b in existing_bars
+                    }
+                    for b in bar_result.bars:
+                        merged[b["date"]] = b
+                    final_daily = [merged[d] for d in sorted(merged.keys())]
+                else:
+                    final_daily = list(bar_result.bars)
+
+            if use_live_result:
+                sliced = _slice_bars_to_period(
+                    final_daily, norm_period, today_local, allow_stale_anchor=True
+                )
+                resampled = _resample_bars(sliced, norm_interval)
+                provenance = {
+                    "source": bar_result.source,
+                    "quality_status": assess_bar_series_quality(
+                        sliced, ident["timezone"], from_db_cache=False
+                    ),
+                    "fetched_at": datetime.now(timezone.utc).isoformat(),
+                    "fallback_chain_tried": tried,
+                    "cache_hit": False,
+                    "canonical_symbol": canonical,
+                    "market": ident["market"],
+                    "timezone": ident["timezone"],
+                    "currency": ident["currency"],
+                    "adjustment_mode": used_adj_mode,
+                }
+                self.cache.set(
+                    cache_key,
+                    {"bars": resampled, "provenance": provenance},
+                    ttl_seconds=TTL_KLINE,
+                )
+                return resampled, provenance
+
+        # All live providers failed -> DB cache fallback (STALE)
+        if existing_bars:
+            sliced = _slice_bars_to_period(
+                existing_bars, norm_period, today_local, allow_stale_anchor=True
+            )
+            resampled = _resample_bars(sliced, norm_interval)
+            tried = _merge_unique(tried, ["local_db_cache"])
+            db_modes = set(db_meta.get("adjustment_modes") or set()) if db_meta else set()
+            adj_mode = next(iter(db_modes)) if len(db_modes) == 1 else "unknown"
+            provenance = {
+                "source": (db_meta.get("source") if db_meta else None) or "local_db_cache",
+                "quality_status": QualityStatus.STALE,
+                "fetched_at": (db_meta.get("updated_at") if db_meta else None)
+                or datetime.now(timezone.utc).isoformat(),
+                "fallback_chain_tried": tried,
+                "cache_hit": True,
+                "canonical_symbol": canonical,
+                "market": ident["market"],
+                "timezone": ident["timezone"],
+                "currency": ident["currency"],
+                "adjustment_mode": adj_mode,
+            }
+            return resampled, provenance
+
+        # Cold empty DB + all live providers failed -> UNAVAILABLE (INV-01)
+        provenance = {
+            "source": "none",
+            "quality_status": QualityStatus.UNAVAILABLE,
+            "fetched_at": datetime.now(timezone.utc).isoformat(),
+            "fallback_chain_tried": tried,
+            "cache_hit": False,
+            "canonical_symbol": canonical,
+            "market": ident["market"],
+            "timezone": ident["timezone"],
+            "currency": ident["currency"],
+            "adjustment_mode": None,
+        }
+        return [], provenance
+
+    def get_historical_bars(
+        self,
+        symbol: str,
+        period: str = "1y",
+        interval: str = "1d",
+        force_refresh: bool = False,
+    ) -> List[Dict[str, Any]]:
+        bars, _ = self.get_bars_with_provenance(
+            symbol,
+            period=period,
+            interval=interval,
+            force_refresh=force_refresh,
+        )
+        return bars
+
+    # ------------------------------------------------------------------
+    # Real Financial Fundamentals Snapshot (F7 + MD-6)
+    # ------------------------------------------------------------------
+    def get_fundamentals(self, symbol: str, force_refresh: bool = False) -> Dict[str, Any]:
+        ident = resolve_symbol_identity(symbol)
+        canonical = ident["canonical"]
+        cache_key = f"fundamentals:{canonical}"
+
+        if not force_refresh:
+            cached = self.cache.get(cache_key)
+            if isinstance(cached, dict):
+                out = dict(cached)
+                out["symbol"] = ident["input"]
+                prov = dict(out.get("provenance") or {})
+                prov["cache_hit"] = True
+                out["provenance"] = prov
+                return out
+
+        tried: List[str] = []
+        info: Dict[str, Any] = {}
+        yf_succeeded = False
+
+        # Tier 2a: yfinance .info
+        tried.append("yfinance")
+        t0 = time.perf_counter()
+        try:
+            raw_info = self._fetch_yfinance_info(ident)
+            elapsed_ms = (time.perf_counter() - t0) * 1000.0
+            if isinstance(raw_info, dict) and raw_info:
+                info = raw_info
+                yf_succeeded = True
+                self._record_health("yfinance", elapsed_ms, True)
+            else:
+                raise RuntimeError(f"yfinance returned empty info for {canonical}")
+        except Exception as exc:  # noqa: BLE001
+            elapsed_ms = (time.perf_counter() - t0) * 1000.0
+            self._record_health("yfinance", elapsed_ms, False, str(exc))
+            logger.warning("yfinance fundamentals failed for %s: %s", canonical, exc)
+
+        # Extract raw yfinance values with strict safe_float / safe_str (no sentinel defaults!)
+        yf_pe = safe_float(info.get("trailingPE"))
+        yf_pb = safe_float(info.get("priceToBook"))
+        yf_mcap = safe_float(info.get("marketCap"))
+        rev_growth = safe_float(info.get("revenueGrowth"))
+        earn_growth = safe_float(info.get("earningsGrowth"))
+        fcf = safe_float(info.get("freeCashflow"))
+        tot_rev = safe_float(info.get("totalRevenue"))
+
+        yf_raw_fields: Dict[str, Any] = {
+            "sector": safe_str(info.get("sector")),
+            "industry": safe_str(info.get("industry")),
+            "market_cap": yf_mcap,
+            "pe_ttm": yf_pe,
+            "forward_pe": safe_float(info.get("forwardPE")),
+            "pb": yf_pb,
+            "ps_ttm": safe_float(info.get("priceToSalesTrailing12Months")),
+            "ev_ebitda": safe_float(info.get("enterpriseToEbitda")),
+            "peg_ratio": safe_float(info.get("pegRatio"))
+            if safe_float(info.get("pegRatio")) is not None
+            else safe_float(info.get("trailingPegRatio")),
+            "roe": safe_float(info.get("returnOnEquity")),
+            "gross_margin": safe_float(info.get("grossMargins")),
+            "operating_margin": safe_float(info.get("operatingMargins")),
+            "revenue_growth_yoy": rev_growth,
+            "earnings_growth_yoy": earn_growth,
+            "debt_to_equity": safe_float(info.get("debtToEquity")),
+            "current_ratio": safe_float(info.get("currentRatio")),
+            "free_cash_flow": fcf,
+            "total_revenue": tot_rev,
+            "dividend_yield": safe_float(info.get("dividendYield")),
+            "beta": safe_float(info.get("beta")),
+        }
+
+        # Tier 2b: Tencent valuation supplement whenever pe_ttm / pb / market_cap is missing (MD-6a)
+        tc_fields: Dict[str, Any] = {}
+        if ident.get("tencent") and (yf_pe is None or yf_pb is None or yf_mcap is None):
+            tried.append("tencent_rt")
+            t1 = time.perf_counter()
+            try:
+                tc_raw = self._fetch_tencent_valuation(ident)
+                elapsed_ms = (time.perf_counter() - t1) * 1000.0
+                if isinstance(tc_raw, dict):
+                    tc_fields = tc_raw
+                    self._record_health("tencent_rt", elapsed_ms, True, was_fallback=True)
+                else:
+                    raise RuntimeError(f"Tencent valuation empty for {canonical}")
+            except Exception as exc:  # noqa: BLE001
+                elapsed_ms = (time.perf_counter() - t1) * 1000.0
+                self._record_health(
+                    "tencent_rt", elapsed_ms, False, str(exc), was_fallback=True
+                )
+                logger.warning("Tencent valuation failed for %s: %s", canonical, exc)
+
+        # Merge using explicit `is not None` so real 0.0 values are NEVER overwritten (MD-6b)
+        pe_ttm = yf_pe if yf_pe is not None else safe_float(tc_fields.get("pe_ttm"))
+        pb = yf_pb if yf_pb is not None else safe_float(tc_fields.get("pb"))
+        market_cap = yf_mcap if yf_mcap is not None else safe_float(tc_fields.get("market_cap"))
+
+        fcf_to_rev = (
+            round(fcf / tot_rev, 4)
+            if (fcf is not None and tot_rev is not None and tot_rev > 0)
+            else None
+        )
+
+        # MD-6c: PEG computation preserving earnings_growth_yoy == 0.0 (never falling back on falsy 0.0!)
+        peg_ratio = yf_raw_fields["peg_ratio"]
+        if peg_ratio is None and pe_ttm is not None and pe_ttm > 0:
+            growth = earn_growth if earn_growth is not None else rev_growth
+            if growth is not None and growth > 0.01:
+                peg_ratio = round(pe_ttm / (growth * 100.0), 2)
+
+        # MD-6d: next_earnings_days strictly in [0, 180], rejecting past timestamps (even -1s ago!)
+        next_earnings_days: Optional[int] = None
+        ets = safe_float(info.get("earningsTimestamp"))
+        if ets is None or ets <= 0:
+            ets = safe_float(info.get("earningsTimestampStart"))
+        if ets is not None and ets > 0:
+            now_ts = time.time()
+            delta_sec = ets - now_ts
+            if 0.0 <= delta_sec <= 180.0 * 86400.0:
+                next_earnings_days = int(delta_sec // 86400.0)
+
+        fields: Dict[str, Any] = {
+            "sector": yf_raw_fields["sector"],
+            "industry": yf_raw_fields["industry"],
+            "market_cap": market_cap,
+            "pe_ttm": pe_ttm,
+            "forward_pe": yf_raw_fields["forward_pe"],
+            "pb": pb,
+            "ps_ttm": yf_raw_fields["ps_ttm"],
+            "ev_ebitda": yf_raw_fields["ev_ebitda"],
+            "peg_ratio": peg_ratio,
+            "roe": yf_raw_fields["roe"],
+            "gross_margin": yf_raw_fields["gross_margin"],
+            "operating_margin": yf_raw_fields["operating_margin"],
+            "revenue_growth_yoy": rev_growth,
+            "earnings_growth_yoy": earn_growth,
+            "debt_to_equity": yf_raw_fields["debt_to_equity"],
+            "current_ratio": yf_raw_fields["current_ratio"],
+            "free_cash_flow": fcf,
+            "total_revenue": tot_rev,
+            "fcf_to_revenue": fcf_to_rev,
+            "dividend_yield": yf_raw_fields["dividend_yield"],
+            "beta": yf_raw_fields["beta"],
+            "next_earnings_days": next_earnings_days,
+        }
+
+        has_any_real_metric = any(fields[k] is not None for k in FUNDAMENTAL_22_FIELDS)
+        if has_any_real_metric:
+            yf_contributed = yf_succeeded and (
+                any(v is not None for v in yf_raw_fields.values())
+                or next_earnings_days is not None
+            )
+            tc_contributed = bool(
+                (yf_pe is None and safe_float(tc_fields.get("pe_ttm")) is not None)
+                or (yf_pb is None and safe_float(tc_fields.get("pb")) is not None)
+                or (yf_mcap is None and safe_float(tc_fields.get("market_cap")) is not None)
+            )
+            if yf_contributed and tc_contributed:
+                source = "yfinance+tencent_rt"
+            elif tc_contributed:
+                source = "tencent_rt"
+            else:
+                source = "yfinance"
+
+            name = (
+                safe_str(info.get("shortName"))
+                or safe_str(info.get("longName"))
+                or safe_str(tc_fields.get("name"))
+                or canonical
+            )
+            currency = (
+                safe_str(info.get("financialCurrency"))
+                or safe_str(info.get("currency"))
+                or ident["currency"]
+            )
+            payload: Dict[str, Any] = {
+                "symbol": ident["input"],
+                "canonical_symbol": canonical,
+                "name": name,
+                "market": ident["market"],
+                "market_timezone": ident["timezone"],
+                "currency": currency,
+                **fields,
+                "provenance": {
+                    "source": source,
+                    "quality_status": QualityStatus.DELAYED,
+                    "fetched_at": datetime.now(timezone.utc).isoformat(),
+                    "fallback_chain_tried": tried,
+                    "cache_hit": False,
+                },
+            }
+            self._upsert_fundamentals_to_db(payload)
+            self.cache.set(cache_key, payload, ttl_seconds=TTL_FUNDAMENTALS)
+            return dict(payload)
+
+        # Tier 3: SQLAlchemy DB STALE fallback
+        db_snapshot = self._get_fundamentals_from_db(ident, tried)
+        if db_snapshot is not None:
+            return db_snapshot
+
+        # Tier 4: Explicit UNAVAILABLE with all 22 fields strictly None (INV-02)
+        return {
+            "symbol": ident["input"],
+            "canonical_symbol": canonical,
+            "name": canonical,
+            "market": ident["market"],
+            "market_timezone": ident["timezone"],
+            "currency": ident["currency"],
+            **{k: None for k in FUNDAMENTAL_22_FIELDS},
+            "provenance": {
+                "source": "none",
+                "quality_status": QualityStatus.UNAVAILABLE,
+                "fetched_at": datetime.now(timezone.utc).isoformat(),
+                "fallback_chain_tried": tried,
+                "cache_hit": False,
+            },
+        }
+
+    # ------------------------------------------------------------------
+    # Market Overview (Phase 1 VIX honesty preserved verbatim)
+    # ------------------------------------------------------------------
     def get_market_overview(self) -> Dict[str, Any]:
         indices = ["SPY", "QQQ", "DIA", "^VIX"]
-        results = {}
+        results: Dict[str, Any] = {}
         for sym in indices:
             results[sym] = self.get_quote(sym)
 
@@ -215,6 +1326,7 @@ class MarketDataGateway:
         vix_raw = vix.get("price")
         vix_available = (
             vix.get("quality_status") != QualityStatus.UNAVAILABLE
+            and not isinstance(vix_raw, bool)
             and isinstance(vix_raw, (int, float))
             and not np.isnan(vix_raw)
             and not np.isinf(vix_raw)
@@ -238,120 +1350,383 @@ class MarketDataGateway:
             "market_regime": regime,
             "vix_level": vix_price,
             "vix_available": vix_available,
-            "timestamp": datetime.now(timezone.utc).isoformat()
+            "timestamp": datetime.now(timezone.utc).isoformat(),
         }
 
-    def _save_quote_to_db(self, data: Dict[str, Any]):
+    # ------------------------------------------------------------------
+    # SQLAlchemy Persistence Helpers (H9, MD-10 — single active DB layer)
+    # ------------------------------------------------------------------
+    def _save_quote_to_db(self, data: Dict[str, Any]) -> None:
+        canonical = data.get("canonical_symbol") or data["symbol"]
+        ensure_market_tables()
         db = SessionLocal()
         try:
-            q = db.query(StockQuote).filter_by(symbol=data["symbol"]).first()
+            q = db.query(StockQuote).filter_by(symbol=canonical).first()
             if not q:
-                q = StockQuote(symbol=data["symbol"])
+                q = StockQuote(symbol=canonical)
                 db.add(q)
             q.name = data.get("name")
             q.exchange = data.get("exchange", "US")
             q.currency = data.get("currency", "USD")
-            q.price = data["price"]
-            q.change = data.get("change", 0.0)
-            q.change_percent = data.get("change_percent", 0.0)
+            q.price = float(data["price"])
+            q.change = float(data.get("change") or 0.0)
+            q.change_percent = float(data.get("change_percent") or 0.0)
             q.open = data.get("open")
             q.high = data.get("high")
             q.low = data.get("low")
             q.previous_close = data.get("previous_close")
-            q.volume = data.get("volume", 0.0)
+            q.volume = float(data.get("volume") or 0.0)
             q.market_cap = data.get("market_cap")
             q.pe_ratio = data.get("pe_ratio")
             q.pb_ratio = data.get("pb_ratio")
             q.dividend_yield = data.get("dividend_yield")
-            q.quality_status = data.get("quality_status", "REALTIME")
+            q.quality_status = normalize_quality_status(data.get("quality_status"))
             q.source = data.get("source", "yfinance")
-            q.updated_at = datetime.utcnow()
+            q.updated_at = datetime.now(timezone.utc).replace(tzinfo=None)
             db.commit()
-        except Exception as e:
-            logger.error(f"Failed to save quote {data.get('symbol')}: {e}")
+        except Exception as exc:  # noqa: BLE001
+            logger.error("Failed to save quote %s: %s", canonical, exc)
             db.rollback()
         finally:
             db.close()
 
-    def _get_quote_from_db(self, symbol: str) -> Optional[Dict[str, Any]]:
+    def _get_quote_from_db(self, canonical_symbol: str) -> Optional[Dict[str, Any]]:
+        ensure_market_tables()
         db = SessionLocal()
         try:
-            q = db.query(StockQuote).filter_by(symbol=symbol).first()
-            if q:
-                return {
-                    "symbol": q.symbol,
-                    "name": q.name,
-                    "exchange": q.exchange,
-                    "currency": q.currency,
-                    "price": q.price,
-                    "change": q.change,
-                    "change_percent": q.change_percent,
-                    "open": q.open,
-                    "high": q.high,
-                    "low": q.low,
-                    "previous_close": q.previous_close,
-                    "volume": q.volume,
-                    "market_cap": q.market_cap,
-                    "pe_ratio": q.pe_ratio,
-                    "pb_ratio": q.pb_ratio,
-                    "dividend_yield": q.dividend_yield,
-                    "quality_status": q.quality_status,
-                    "source": q.source,
-                    "updated_at": q.updated_at.isoformat() if q.updated_at else datetime.utcnow().isoformat()
-                }
-            return None
-        finally:
-            db.close()
-
-    def _save_bars_to_db(self, symbol: str, bars: List[Dict[str, Any]]):
-        if not bars:
-            return
-        db = SessionLocal()
-        try:
-            # Simple sync of latest 100 bars
-            existing_dates = set(
-                d[0] for d in db.query(HistoricalBar.date).filter_by(symbol=symbol).all()
+            q = db.query(StockQuote).filter_by(symbol=canonical_symbol).first()
+            if not q:
+                return None
+            updated_iso = (
+                q.updated_at.replace(tzinfo=timezone.utc).isoformat()
+                if q.updated_at is not None
+                else datetime.now(timezone.utc).isoformat()
             )
-            new_records = []
-            for b in bars:
-                if b["date"] not in existing_dates:
-                    new_records.append(
-                        HistoricalBar(
-                            symbol=symbol,
-                            date=b["date"],
-                            open=b["open"],
-                            high=b["high"],
-                            low=b["low"],
-                            close=b["close"],
-                            volume=b["volume"],
-                            source="yfinance"
-                        )
+            return {
+                "symbol": q.symbol,
+                "canonical_symbol": q.symbol,
+                "name": q.name or q.symbol,
+                "exchange": q.exchange or "US",
+                "currency": q.currency or "USD",
+                "price": q.price,
+                "change": q.change if q.change is not None else 0.0,
+                "change_percent": q.change_percent if q.change_percent is not None else 0.0,
+                "open": q.open,
+                "high": q.high,
+                "low": q.low,
+                "previous_close": q.previous_close,
+                "volume": q.volume if q.volume is not None else 0.0,
+                "market_cap": q.market_cap,
+                "pe_ratio": q.pe_ratio,
+                "pb_ratio": q.pb_ratio,
+                "dividend_yield": q.dividend_yield,
+                "fifty_two_week_high": None,
+                "fifty_two_week_low": None,
+                "quality_status": normalize_quality_status(q.quality_status),
+                "source": q.source or "local_db_cache",
+                "updated_at": updated_iso,
+            }
+        finally:
+            db.close()
+
+    def _upsert_bars_to_db(
+        self,
+        canonical_symbol: str,
+        bars: List[Dict[str, Any]],
+        source: str = "yfinance",
+        adjustment_mode: str = "adjusted",
+        market_tz: Optional[str] = None,
+        currency: Optional[str] = None,
+        replace_incompatible: bool = False,
+    ) -> int:
+        if not bars:
+            return 0
+
+        # Deduplicate in-memory by date (last wins) to prevent Postgres CardinalityViolation.
+        deduped: Dict[str, Dict[str, Any]] = {}
+        now_naive = datetime.now(timezone.utc).replace(tzinfo=None)
+        for b in bars:
+            if not isinstance(b, dict):
+                continue
+            d_str = _parse_iso_bar_date(b.get("date"))
+            if d_str is None:
+                continue
+            o = safe_float(b.get("open"))
+            h = safe_float(b.get("high"))
+            l = safe_float(b.get("low"))
+            c = safe_float(b.get("close"))
+            v = safe_float(b.get("volume"))
+            if o is None or h is None or l is None or c is None:
+                continue
+            if o <= 0 or h <= 0 or l <= 0 or c <= 0 or h < l:
+                continue
+            o_r = round(o, 4)
+            h_r = round(max(h, o, c), 4)
+            l_r = round(min(l, o, c), 4)
+            c_r = round(c, 4)
+            if o_r <= 0 or h_r <= 0 or l_r <= 0 or c_r <= 0:
+                continue
+            v_r = round(max(0.0, v if v is not None else 0.0), 2)
+            if not math.isfinite(v_r) or v_r < 0.0:
+                v_r = 0.0
+            deduped[d_str] = {
+                "symbol": canonical_symbol,
+                "date": d_str,
+                "open": o_r,
+                "high": h_r,
+                "low": l_r,
+                "close": c_r,
+                "adj_close": c_r if adjustment_mode in ("adjusted", "qfq") else None,
+                "volume": v_r,
+                "source": source,
+                "adjustment_mode": adjustment_mode,
+                "market_tz": market_tz,
+                "currency": currency,
+                "updated_at": now_naive,
+            }
+
+        rows = [deduped[d] for d in sorted(deduped.keys())]
+        if not rows:
+            return 0
+
+        ensure_market_tables()
+        db = SessionLocal()
+        try:
+            if replace_incompatible:
+                db.query(HistoricalBar).filter(
+                    HistoricalBar.symbol == canonical_symbol,
+                    or_(
+                        HistoricalBar.adjustment_mode.is_(None),
+                        HistoricalBar.adjustment_mode != adjustment_mode,
+                    ),
+                ).delete(synchronize_session=False)
+
+            dialect_insert = _get_dialect_insert(db)
+            if dialect_insert is not None:
+                table = HistoricalBar.__table__
+                for i in range(0, len(rows), UPSERT_CHUNK_SIZE):
+                    chunk = rows[i : i + UPSERT_CHUNK_SIZE]
+                    stmt = dialect_insert(table).values(chunk)
+                    stmt = stmt.on_conflict_do_update(
+                        index_elements=["symbol", "date"],
+                        set_={
+                            "open": stmt.excluded.open,
+                            "high": stmt.excluded.high,
+                            "low": stmt.excluded.low,
+                            "close": stmt.excluded.close,
+                            "adj_close": stmt.excluded.adj_close,
+                            "volume": stmt.excluded.volume,
+                            "source": stmt.excluded.source,
+                            "adjustment_mode": stmt.excluded.adjustment_mode,
+                            "market_tz": stmt.excluded.market_tz,
+                            "currency": stmt.excluded.currency,
+                            "updated_at": stmt.excluded.updated_at,
+                        },
                     )
-            if new_records:
-                db.bulk_save_objects(new_records)
-                db.commit()
-        except Exception as e:
-            logger.error(f"Error bulk saving bars for {symbol}: {e}")
+                    db.execute(stmt)
+            else:
+                existing_map = {
+                    r.date: r
+                    for r in db.query(HistoricalBar)
+                    .filter_by(symbol=canonical_symbol)
+                    .all()
+                }
+                for row in rows:
+                    rec = existing_map.get(row["date"])
+                    if rec is None:
+                        db.add(HistoricalBar(**row))
+                    else:
+                        for col, val in row.items():
+                            setattr(rec, col, val)
+
+            db.commit()
+            return len(rows)
+        except Exception as exc:  # noqa: BLE001
+            logger.error("Error upserting historical bars for %s: %s", canonical_symbol, exc)
+            db.rollback()
+            return 0
+        finally:
+            db.close()
+
+    def _load_bars_from_db(
+        self, canonical_symbol: str
+    ) -> Tuple[List[Dict[str, Any]], Optional[Dict[str, Any]]]:
+        ensure_market_tables()
+        db = SessionLocal()
+        try:
+            rows = (
+                db.query(HistoricalBar)
+                .filter_by(symbol=canonical_symbol)
+                .order_by(HistoricalBar.date.asc())
+                .all()
+            )
+            if not rows:
+                return [], None
+
+            bars: List[Dict[str, Any]] = []
+            modes: Set[str] = set()
+            latest_updated: Optional[datetime] = None
+            last_source: Optional[str] = None
+            last_tz: Optional[str] = None
+            last_ccy: Optional[str] = None
+
+            for r in rows:
+                d_str = _parse_iso_bar_date(r.date)
+                if d_str is None:
+                    continue
+                o = safe_float(r.open)
+                h = safe_float(r.high)
+                l = safe_float(r.low)
+                c = safe_float(r.close)
+                v = safe_float(r.volume)
+                if o is None or h is None or l is None or c is None:
+                    continue
+                if o <= 0 or h <= 0 or l <= 0 or c <= 0 or h < l:
+                    continue
+                o_r = round(o, 4)
+                h_r = round(max(h, o, c), 4)
+                l_r = round(min(l, o, c), 4)
+                c_r = round(c, 4)
+                if o_r <= 0 or h_r <= 0 or l_r <= 0 or c_r <= 0:
+                    continue
+                bars.append(
+                    {
+                        "date": d_str,
+                        "open": o_r,
+                        "high": h_r,
+                        "low": l_r,
+                        "close": c_r,
+                        "volume": round(max(0.0, v if v is not None else 0.0), 2),
+                    }
+                )
+                modes.add(r.adjustment_mode if r.adjustment_mode else "unknown")
+                if r.source:
+                    last_source = r.source
+                if r.market_tz:
+                    last_tz = r.market_tz
+                if r.currency:
+                    last_ccy = r.currency
+                if r.updated_at is not None:
+                    if latest_updated is None or r.updated_at > latest_updated:
+                        latest_updated = r.updated_at
+
+            if not bars:
+                return [], None
+
+            updated_iso = (
+                latest_updated.replace(tzinfo=timezone.utc).isoformat()
+                if latest_updated is not None
+                else datetime.now(timezone.utc).isoformat()
+            )
+            meta = {
+                "source": last_source or "local_db_cache",
+                "updated_at": updated_iso,
+                "market_tz": last_tz,
+                "currency": last_ccy,
+                "adjustment_modes": modes,
+            }
+            return bars, meta
+        finally:
+            db.close()
+
+    def _upsert_fundamentals_to_db(self, snapshot: Dict[str, Any]) -> None:
+        canonical = snapshot["canonical_symbol"]
+        prov = snapshot.get("provenance") or {}
+        now_naive = datetime.now(timezone.utc).replace(tzinfo=None)
+        fetched_raw = prov.get("fetched_at")
+        fetched_naive = now_naive
+        if isinstance(fetched_raw, str):
+            try:
+                dt = datetime.fromisoformat(fetched_raw.replace("Z", "+00:00"))
+                fetched_naive = (
+                    dt.astimezone(timezone.utc).replace(tzinfo=None)
+                    if dt.tzinfo is not None
+                    else dt
+                )
+            except ValueError:
+                fetched_naive = now_naive
+
+        row: Dict[str, Any] = {
+            "symbol": canonical,
+            "canonical_symbol": canonical,
+            "name": snapshot.get("name"),
+            "market": snapshot.get("market"),
+            "market_timezone": snapshot.get("market_timezone"),
+            "currency": snapshot.get("currency"),
+            "source": prov.get("source") or "yfinance",
+            "quality_status": normalize_quality_status(prov.get("quality_status")),
+            "fetched_at": fetched_naive,
+            "updated_at": now_naive,
+        }
+        for field_name in FUNDAMENTAL_22_FIELDS:
+            row[field_name] = snapshot.get(field_name)
+
+        ensure_market_tables()
+        db = SessionLocal()
+        try:
+            dialect_insert = _get_dialect_insert(db)
+            if dialect_insert is not None:
+                table = FundamentalSnapshotRecord.__table__
+                stmt = dialect_insert(table).values(row)
+                update_cols = {
+                    k: getattr(stmt.excluded, k) for k in row.keys() if k != "symbol"
+                }
+                stmt = stmt.on_conflict_do_update(index_elements=["symbol"], set_=update_cols)
+                db.execute(stmt)
+            else:
+                rec = db.query(FundamentalSnapshotRecord).filter_by(symbol=canonical).first()
+                if rec is None:
+                    db.add(FundamentalSnapshotRecord(**row))
+                else:
+                    for k, v in row.items():
+                        setattr(rec, k, v)
+            db.commit()
+        except Exception as exc:  # noqa: BLE001
+            logger.error("Error persisting fundamentals for %s: %s", canonical, exc)
             db.rollback()
         finally:
             db.close()
 
-    def _get_bars_from_db(self, symbol: str) -> List[Dict[str, Any]]:
+    def _get_fundamentals_from_db(
+        self, ident: Dict[str, str], tried: List[str]
+    ) -> Optional[Dict[str, Any]]:
+        ensure_market_tables()
         db = SessionLocal()
         try:
-            rows = db.query(HistoricalBar).filter_by(symbol=symbol).order_by(HistoricalBar.date.asc()).all()
-            return [
-                {
-                    "date": r.date,
-                    "open": r.open,
-                    "high": r.high,
-                    "low": r.low,
-                    "close": r.close,
-                    "volume": r.volume
-                }
-                for r in rows
-            ]
+            rec = (
+                db.query(FundamentalSnapshotRecord)
+                .filter_by(symbol=ident["canonical"])
+                .first()
+            )
+            if rec is None:
+                return None
+
+            fetched_iso = (
+                rec.fetched_at.replace(tzinfo=timezone.utc).isoformat()
+                if rec.fetched_at is not None
+                else datetime.now(timezone.utc).isoformat()
+            )
+            payload: Dict[str, Any] = {
+                "symbol": ident["input"],
+                "canonical_symbol": rec.canonical_symbol or ident["canonical"],
+                "name": rec.name or ident["canonical"],
+                "market": rec.market or ident["market"],
+                "market_timezone": rec.market_timezone or ident["timezone"],
+                "currency": rec.currency or ident["currency"],
+            }
+            for field_name in FUNDAMENTAL_22_FIELDS:
+                payload[field_name] = getattr(rec, field_name)
+            payload["provenance"] = {
+                "source": rec.source or "local_db_cache",
+                "quality_status": QualityStatus.STALE,
+                "fetched_at": fetched_iso,
+                "fallback_chain_tried": _merge_unique(tried, ["local_db_cache"]),
+                "cache_hit": True,
+            }
+            return payload
         finally:
             db.close()
+
 
 gateway = MarketDataGateway()
+

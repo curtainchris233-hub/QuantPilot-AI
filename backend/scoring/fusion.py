@@ -1,27 +1,58 @@
+"""Three-Dimensional Score Fusion Engine (`measured_v2`).
+
+Synthesizes Investment (real fundamentals), Timing (real indicators + MACD + RS),
+and Risk (volatility, drawdown, PE, earnings proximity, VIX) scores into a
+unified, traceable profile backed by:
+- Single-pass multi-market data fetching (`resolve_symbol_identity` + `gateway`)
+- UZI-Skill deterministic multi-school consensus modifiers (`[-5,+5]` & `[-3,+3]`)
+- Vibe-Research zero-sentinel valuation digestion (`digestion_years` & `peg`)
+- Persisted `runtime_config` composite weights (INV-04)
+- Deterministic SHA-256 cache key generation (SC-6)
+"""
+
+from __future__ import annotations
+
+import hashlib
 import json
 import logging
 from datetime import datetime, timezone
-from typing import Dict, Any, Optional
+from typing import Any, Dict, List, Optional
+
+from adapters.uzi_skill_adapter import uzi_skill_adapter
+from adapters.vibe_research_adapter import vibe_research_adapter
+from data_gateway.gateway import gateway
+from data_gateway.symbols import resolve_symbol_identity
 from database import SessionLocal
 from models.score import ScoreRecord
-from data_gateway.gateway import gateway
 from runtime_config import get_runtime_config
+from scoring.indicators import compute_technical_indicators
 from scoring.investment import InvestmentScorer
-from scoring.timing import TimingScorer
 from scoring.risk import RiskScorer
+from scoring.timing import TimingScorer
 
 logger = logging.getLogger(__name__)
 
 
-class ScoreFusionEngine:
-    """
-    Synthesizes Investment, Timing, and Risk scores into a unified profile.
-    Saves calculation history and persists full trace.
+def _market_benchmark_symbol(market: str) -> str:
+    if market == "hk_equity":
+        return "2800.HK"
+    if market == "a_share":
+        return "000300.SH"
+    return "SPY"
 
-    Every result carries a `data_quality` block so the UI can distinguish a
-    score computed from real quotes and bars from one computed on stale or
-    missing inputs.
-    """
+
+def build_score_cache_key(
+    canonical_symbol: str,
+    weights: Optional[Dict[str, Any]] = None,
+) -> str:
+    """Deterministic SHA-256 cache key (never uses salted Python `hash()` — SC-6)."""
+    payload = json.dumps(weights or {}, sort_keys=True, ensure_ascii=False, default=str)
+    digest = hashlib.sha256(payload.encode("utf-8")).hexdigest()[:16]
+    return f"score3d:{canonical_symbol}:{digest}"
+
+
+class ScoreFusionEngine:
+    """Synthesizes Investment, Timing, and Risk scores into a unified profile."""
 
     @classmethod
     def evaluate_symbol(
@@ -29,36 +60,127 @@ class ScoreFusionEngine:
         symbol: str,
         custom_weights: Optional[Dict[str, Any]] = None,
         save_to_db: bool = True,
+        force_refresh: bool = False,
+        _prefetched: Optional[Dict[str, Any]] = None,
     ) -> Dict[str, Any]:
-        symbol = symbol.upper().strip()
-        quote = gateway.get_quote(symbol)
-        bars = gateway.get_historical_bars(symbol, period="6mo")
-        overview = gateway.get_market_overview()
+        ident = resolve_symbol_identity(symbol)
+        canonical = ident["canonical"]
+        market = ident["market"]
+
+        pre = _prefetched if isinstance(_prefetched, dict) else {}
+
+        quote = pre.get("quote")
+        if quote is None:
+            quote = gateway.get_quote(canonical, force_refresh=force_refresh)
+
+        bars = pre.get("bars")
+        bar_prov = pre.get("bar_provenance")
+        if bars is None:
+            if hasattr(gateway, "get_bars_with_provenance"):
+                try:
+                    bars, bar_prov = gateway.get_bars_with_provenance(
+                        canonical, period="2y", interval="1d", force_refresh=force_refresh
+                    )
+                except Exception as exc:
+                    logger.warning("get_bars_with_provenance failed for %s: %s", canonical, exc)
+                    bars, bar_prov = [], {}
+            else:
+                bars = gateway.get_historical_bars(canonical, period="6mo")
+                bar_prov = {}
+
+        bench_bars = pre.get("benchmark_bars")
+        bench_sym = _market_benchmark_symbol(market)
+        if bench_bars is None and canonical != bench_sym:
+            try:
+                if hasattr(gateway, "get_bars_with_provenance"):
+                    bench_bars, _ = gateway.get_bars_with_provenance(
+                        bench_sym, period="1y", interval="1d", force_refresh=False
+                    )
+                else:
+                    bench_bars = gateway.get_historical_bars(bench_sym, period="1y")
+            except Exception:
+                bench_bars = []
+
+        fundamentals = pre.get("fundamentals")
+        if fundamentals is None and "fundamentals" not in pre:
+            if hasattr(gateway, "get_fundamentals"):
+                try:
+                    fundamentals = gateway.get_fundamentals(canonical, force_refresh=force_refresh)
+                except Exception as exc:
+                    logger.warning("Fundamentals fetch failed for %s: %s", canonical, exc)
+                    fundamentals = None
+            else:
+                fundamentals = None
+
+        overview = pre.get("overview")
+        if overview is None:
+            overview = gateway.get_market_overview()
 
         vix_quote = overview.get("indices", {}).get("^VIX", {})
         raw_vix = overview.get("vix_level")
         if "vix_available" in overview:
-            vix_available = bool(overview.get("vix_available")) and isinstance(raw_vix, (int, float)) and float(raw_vix) > 0
+            vix_available = (
+                bool(overview.get("vix_available"))
+                and isinstance(raw_vix, (int, float))
+                and not isinstance(raw_vix, bool)
+                and float(raw_vix) > 0
+            )
         else:
             vix_available = (
                 vix_quote.get("quality_status") != "UNAVAILABLE"
                 and isinstance(raw_vix, (int, float))
+                and not isinstance(raw_vix, bool)
                 and float(raw_vix) > 0
             )
         vix: Optional[float] = float(raw_vix) if vix_available else None
 
+        indicators = pre.get("indicators")
+        if indicators is None:
+            indicators = compute_technical_indicators(bars, benchmark_bars=bench_bars)
+
+        consensus = uzi_skill_adapter.evaluate_consensus(
+            fundamentals=fundamentals,
+            technicals=indicators,
+        )
+
+        # Valuation digestion from real PE & growth rate (zero sentinels!)
+        fund_dict = fundamentals if isinstance(fundamentals, dict) else {}
+        pe_for_digestion = fund_dict.get("pe_ttm")
+        if pe_for_digestion is None:
+            pe_for_digestion = quote.get("pe_ratio")
+        growth_for_digestion = fund_dict.get("earnings_growth_yoy")
+        if growth_for_digestion is None:
+            growth_for_digestion = fund_dict.get("revenue_growth_yoy")
+
+        digestion = vibe_research_adapter.calculate_valuation_digestion(
+            pe_ttm=pe_for_digestion,
+            growth_rate=growth_for_digestion,
+            anchor_pe=25.0,
+        )
+
         inv = InvestmentScorer.evaluate(
-            symbol, quote, custom_weights.get("investment") if custom_weights else None
+            canonical,
+            quote,
+            custom_weights=custom_weights.get("investment") if isinstance(custom_weights, dict) else None,
+            fundamentals=fundamentals,
+            uzi_modifier=consensus["investment_modifier"],
         )
         tim = TimingScorer.evaluate(
-            symbol, bars, custom_weights.get("timing") if custom_weights else None
+            canonical,
+            bars,
+            custom_weights=custom_weights.get("timing") if isinstance(custom_weights, dict) else None,
+            benchmark_bars=bench_bars,
+            indicators=indicators,
+            uzi_modifier=consensus["timing_modifier"],
         )
         rsk = RiskScorer.evaluate(
-            symbol,
+            canonical,
             quote,
             bars,
             market_vix=vix,
-            custom_weights=custom_weights.get("risk") if custom_weights else None,
+            custom_weights=custom_weights.get("risk") if isinstance(custom_weights, dict) else None,
+            fundamentals=fundamentals,
+            indicators=indicators,
         )
 
         inv_score = inv["score"]
@@ -68,7 +190,9 @@ class ScoreFusionEngine:
         # Read active composite weights from persisted runtime config unless
         # explicitly overridden by caller.
         runtime_sw = get_runtime_config().get("scoring_weights", {})
-        override_sw = (custom_weights or {}).get("composite") if isinstance(custom_weights, dict) else None
+        override_sw = (
+            custom_weights.get("composite") if isinstance(custom_weights, dict) else None
+        )
         sw = {**runtime_sw, **(override_sw or {})}
 
         inv_w = float(sw.get("investment_weight", 0.50))
@@ -89,10 +213,39 @@ class ScoreFusionEngine:
 
         quote_quality = quote.get("quality_status", "UNAVAILABLE")
         price = quote.get("price", 0.0) or 0.0
+        fund_prov = fund_dict.get("provenance") if isinstance(fund_dict.get("provenance"), dict) else {}
 
-        result = {
-            "symbol": symbol,
-            "name": quote.get("name", symbol),
+        fundamentals_summary = {
+            "sector": fund_dict.get("sector"),
+            "industry": fund_dict.get("industry"),
+            "market_cap": fund_dict.get("market_cap") if fund_dict.get("market_cap") is not None else quote.get("market_cap"),
+            "pe_ttm": pe_for_digestion,
+            "forward_pe": fund_dict.get("forward_pe"),
+            "pb": fund_dict.get("pb") if fund_dict.get("pb") is not None else quote.get("pb_ratio"),
+            "peg_ratio": fund_dict.get("peg_ratio"),
+            "roe": fund_dict.get("roe"),
+            "gross_margin": fund_dict.get("gross_margin"),
+            "operating_margin": fund_dict.get("operating_margin"),
+            "revenue_growth_yoy": fund_dict.get("revenue_growth_yoy"),
+            "earnings_growth_yoy": fund_dict.get("earnings_growth_yoy"),
+            "debt_to_equity": fund_dict.get("debt_to_equity"),
+            "current_ratio": fund_dict.get("current_ratio"),
+            "fcf_to_revenue": fund_dict.get("fcf_to_revenue"),
+            "beta": fund_dict.get("beta"),
+            "next_earnings_days": fund_dict.get("next_earnings_days"),
+            "source": fund_prov.get("source"),
+            "quality_status": fund_prov.get("quality_status"),
+        }
+
+        cache_key = build_score_cache_key(canonical, sw)
+
+        result: Dict[str, Any] = {
+            "symbol": canonical,
+            "canonical_symbol": canonical,
+            "name": quote.get("name", canonical),
+            "market": market,
+            "currency": quote.get("currency") or ident["currency"],
+            "market_timezone": quote.get("market_timezone") or ident["timezone"],
             "date": datetime.now(timezone.utc).strftime("%Y-%m-%d"),
             "price": price,
             "change_percent": quote.get("change_percent", 0.0),
@@ -111,20 +264,34 @@ class ScoreFusionEngine:
                 "timing": tim.get("provenance"),
                 "risk": rsk.get("provenance"),
             },
+            "consensus": consensus,
+            "valuation_digestion": digestion,
+            "fundamentals_summary": fundamentals_summary,
+            "indicators_summary": indicators,
+            "adapters": {
+                "uzi_skill": consensus,
+                "vibe_research": {"valuation_digestion": digestion},
+            },
             "data_quality": {
                 "quote_quality": quote_quality,
                 "quote_source": quote.get("source"),
                 "quote_updated_at": quote.get("updated_at"),
                 "bars_count": len(bars or []),
+                "bars_source": (bar_prov or {}).get("source"),
+                "fundamentals_quality": fund_prov.get("quality_status"),
+                "fundamentals_source": fund_prov.get("source"),
                 "vix_available": vix_available,
                 "vix_level": vix,
                 "price_available": bool(price and price > 0),
                 "score_status": cls._score_status(quote_quality, price, bars),
             },
             "calculation_trace": {
+                "cache_key": cache_key,
                 "investment_trace": inv["trace"],
                 "timing_trace": tim["trace"],
                 "risk_trace": rsk["trace"],
+                "consensus": consensus,
+                "valuation_digestion": digestion,
                 "composite_weights": {
                     "investment_weight": round(norm_inv_w, 4),
                     "timing_weight": round(norm_tim_w, 4),
@@ -137,14 +304,14 @@ class ScoreFusionEngine:
             },
         }
 
-        if save_to_db and price > 0:
+        if save_to_db and price > 0 and quote_quality != "UNAVAILABLE":
             cls._save_record(result)
 
         return result
 
     @staticmethod
-    def _score_status(quote_quality: str, price: float, bars) -> str:
-        if not price or price <= 0:
+    def _score_status(quote_quality: str, price: float, bars: Any) -> str:
+        if quote_quality == "UNAVAILABLE" or not price or price <= 0:
             return "UNAVAILABLE"
         if quote_quality == "STALE":
             return "STALE_INPUT"
@@ -153,7 +320,7 @@ class ScoreFusionEngine:
         return "OK"
 
     @classmethod
-    def _save_record(cls, res: Dict[str, Any]):
+    def _save_record(cls, res: Dict[str, Any]) -> None:
         db = SessionLocal()
         try:
             rec = ScoreRecord(
@@ -164,7 +331,7 @@ class ScoreFusionEngine:
                 risk_score=res["risk_score"],
                 composite_score=res["composite_score"],
                 breakdown_json=json.dumps(res["breakdown"]),
-                calculation_trace_json=json.dumps(res["calculation_trace"]),
+                calculation_trace_json=json.dumps(res["calculation_trace"], default=str),
             )
             db.add(rec)
             db.commit()

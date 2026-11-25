@@ -99,6 +99,7 @@ function errText(e: unknown, fallback: string): { message: string; code?: string
 const QUALITY_META: Record<string, { short: string; tone: PillTone; hint: string }> = {
   REALTIME: { short: "实时", tone: "positive", hint: "行情源标记为实时" },
   DELAYED: { short: "延迟", tone: "caution", hint: "行情有延迟，不是实时价" },
+  EOD: { short: "收盘", tone: "neutral", hint: "日终收盘行情（非盘中实时）" },
   STALE: { short: "缓存", tone: "caution", hint: "来自本地缓存的旧行情" },
   UNAVAILABLE: { short: "不可用", tone: "negative", hint: "网关未取到有效行情" },
 };
@@ -1287,11 +1288,11 @@ function TrustPanel({
   bars: Record<string, LoadState<Bar[]>>;
   watchSymbols: string[];
 }) {
-  const stats = { REALTIME: 0, DELAYED: 0, STALE: 0, UNAVAILABLE: 0, UNKNOWN: 0 };
+  const stats = { REALTIME: 0, DELAYED: 0, EOD: 0, STALE: 0, UNAVAILABLE: 0, UNKNOWN: 0 };
   if (quotes.state === "ready") {
     for (const q of quotes.data) {
       const k = q.quality_status;
-      if (k === "REALTIME" || k === "DELAYED" || k === "STALE" || k === "UNAVAILABLE") {
+      if (k === "REALTIME" || k === "DELAYED" || k === "EOD" || k === "STALE" || k === "UNAVAILABLE") {
         stats[k] += 1;
       } else {
         stats.UNKNOWN += 1;
@@ -1308,6 +1309,7 @@ function TrustPanel({
   const rows: { label: string; tone: PillTone; value: number }[] = [
     { label: "实时", tone: "positive", value: stats.REALTIME },
     { label: "延迟", tone: "caution", value: stats.DELAYED },
+    { label: "收盘", tone: "neutral", value: stats.EOD },
     { label: "缓存", tone: "caution", value: stats.STALE },
     { label: "不可用", tone: "negative", value: stats.UNAVAILABLE },
   ];

@@ -1,0 +1,833 @@
+import csv
+import io
+import math
+from dataclasses import dataclass, field
+from datetime import date, datetime, timezone
+from typing import Any, Dict, List, Optional
+from zoneinfo import ZoneInfo
+
+import requests
+import yfinance as yf
+
+from data_gateway.quality import QualityStatus, assess_bar_series_quality, assess_data_quality
+from data_gateway.symbols import default_exchange_for
+
+HTTP_HEADERS: Dict[str, str] = {
+    "User-Agent": (
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+        "AppleWebKit/537.36 (KHTML, like Gecko) "
+        "Chrome/124.0.0.0 Safari/537.36"
+    ),
+    "Accept": "application/json,text/plain,*/*",
+}
+
+MARKET_BAR_PROVIDERS: Dict[str, List[str]] = {
+    "us_equity": ["yahoo_v8", "yfinance", "tencent", "stooq"],
+    "hk_equity": ["yahoo_v8", "tencent", "yfinance"],
+    "a_share": ["tencent", "yahoo_v8", "yfinance"],
+}
+
+MARKET_QUOTE_PROVIDERS: Dict[str, List[str]] = {
+    "us_equity": ["yahoo_v8", "yfinance", "tencent_rt"],
+    "hk_equity": ["yahoo_v8", "tencent_rt", "yfinance"],
+    "a_share": ["tencent_rt", "yahoo_v8", "yfinance"],
+}
+
+_TENCENT_US_SUFFIXES = (".OQ", ".N", ".AM")
+
+
+@dataclass
+class BarFetchResult:
+    bars: List[Dict[str, Any]]
+    source: str
+    adjustment_mode: str  # "adjusted" | "qfq" | "unadjusted"
+    meta: Dict[str, Any] = field(default_factory=dict)
+
+
+def safe_float(val: Any) -> Optional[float]:
+    """Convert value to a finite float, rejecting None, bool, NaN, and Inf."""
+    if val is None or isinstance(val, bool):
+        return None
+    try:
+        f = float(val)
+        return f if math.isfinite(f) else None
+    except (TypeError, ValueError):
+        return None
+
+
+def safe_str(val: Any) -> Optional[str]:
+    if not isinstance(val, str):
+        return None
+    cleaned = val.strip()
+    return cleaned if cleaned else None
+
+
+def sanitize_ohlcv_bar(
+    date_str: Any,
+    open_val: Any,
+    high_val: Any,
+    low_val: Any,
+    close_val: Any,
+    volume_val: Any,
+    volume_multiplier: float = 1.0,
+) -> Optional[Dict[str, Any]]:
+    """Validate and sanitize a single OHLCV bar across all providers (MD-5)."""
+    if not isinstance(date_str, str):
+        return None
+    d_clean = date_str.strip()[:10]
+    if len(d_clean) != 10 or d_clean[4] != "-" or d_clean[7] != "-":
+        return None
+    try:
+        date.fromisoformat(d_clean)
+    except ValueError:
+        return None
+
+    o = safe_float(open_val)
+    h = safe_float(high_val)
+    l = safe_float(low_val)
+    c = safe_float(close_val)
+    if o is None or h is None or l is None or c is None:
+        return None
+    if o <= 0 or h <= 0 or l <= 0 or c <= 0:
+        return None
+    if h < l:
+        return None
+
+    h_clean = max(h, o, c)
+    l_clean = min(l, o, c)
+
+    o_r = round(o, 4)
+    h_r = round(h_clean, 4)
+    l_r = round(l_clean, 4)
+    c_r = round(c, 4)
+    if o_r <= 0 or h_r <= 0 or l_r <= 0 or c_r <= 0:
+        return None
+
+    v = safe_float(volume_val)
+    mult = safe_float(volume_multiplier)
+    if v is None or v < 0 or mult is None or mult < 0:
+        v_clean = 0.0
+    else:
+        v_scaled = v * mult
+        v_clean = v_scaled if (math.isfinite(v_scaled) and v_scaled >= 0.0) else 0.0
+    v_r = round(v_clean, 2)
+    if not math.isfinite(v_r) or v_r < 0.0:
+        v_r = 0.0
+
+    return {
+        "date": d_clean,
+        "open": o_r,
+        "high": h_r,
+        "low": l_r,
+        "close": c_r,
+        "volume": v_r,
+    }
+
+
+def _ts_to_market_date(ts: Any, tz_name: str) -> str:
+    """Convert a Unix epoch timestamp into YYYY-MM-DD in the instrument's market timezone (MD-3)."""
+    if isinstance(ts, bool):
+        raise TypeError("Boolean is not a valid Unix timestamp")
+    return datetime.fromtimestamp(int(ts), tz=ZoneInfo(tz_name)).strftime("%Y-%m-%d")
+
+
+def _index_to_market_date(idx: Any, tz_name: str) -> str:
+    """Convert a pandas/datetime index into YYYY-MM-DD in the instrument's market timezone (MD-3)."""
+    if getattr(idx, "tzinfo", None) is not None:
+        return idx.astimezone(ZoneInfo(tz_name)).strftime("%Y-%m-%d")
+    if hasattr(idx, "strftime"):
+        return idx.strftime("%Y-%m-%d")
+    return str(idx)[:10]
+
+
+def tencent_symbol_candidates(tencent_symbol: str, market: str) -> List[str]:
+    """Return ordered Tencent codes to probe (fixes US suffix probing including dotted tickers like usBRK.B)."""
+    tc = (tencent_symbol or "").strip()
+    if not tc:
+        return []
+    if market == "us_equity" and not tc.endswith(_TENCENT_US_SUFFIXES):
+        return [f"{tc}.OQ", f"{tc}.N", f"{tc}.AM", tc]
+    return [tc]
+
+
+def decode_tencent_response(resp: Any) -> str:
+    """Decode Tencent HTTP response bytes as GBK to prevent mojibake (MD-4), with `.text` mock fallback."""
+    content = getattr(resp, "content", None)
+    if isinstance(content, (bytes, bytearray)) and len(content) > 0:
+        return bytes(content).decode("gbk", errors="replace")
+    text = getattr(resp, "text", None)
+    return text if isinstance(text, str) else ""
+
+
+def _parse_tencent_timestamp(raw_ts: str, tz_name: str) -> Optional[str]:
+    """Parse Tencent qt.gtimg.cn parts[30] timestamp in market timezone and return UTC ISO-8601, or None."""
+    s = (raw_ts or "").strip()
+    if not s:
+        return None
+    tz = ZoneInfo(tz_name)
+    for fmt in ("%Y%m%d%H%M%S", "%Y-%m-%d %H:%M:%S", "%Y/%m/%d %H:%M:%S"):
+        try:
+            dt = datetime.strptime(s[:19], fmt).replace(tzinfo=tz)
+            return dt.astimezone(timezone.utc).isoformat()
+        except ValueError:
+            continue
+    return None
+
+
+def _parse_yahoo_v8_bars_from_result(
+    result_obj: Dict[str, Any],
+    tz_name: str,
+) -> tuple[List[Dict[str, Any]], str]:
+    """Extract MD-1 adjustment-consistent, MD-3 localized, MD-5 sanitized bars from Yahoo v8 chart result."""
+    if not isinstance(result_obj, dict):
+        return [], "unadjusted"
+    timestamps = result_obj.get("timestamp")
+    indicators = result_obj.get("indicators")
+    if not isinstance(timestamps, list) or not isinstance(indicators, dict):
+        return [], "unadjusted"
+    quote_list = indicators.get("quote")
+    if not isinstance(quote_list, list) or not timestamps or not quote_list:
+        return [], "unadjusted"
+
+    quote_obj = quote_list[0]
+    if not isinstance(quote_obj, dict):
+        return [], "unadjusted"
+    opens = quote_obj.get("open")
+    highs = quote_obj.get("high")
+    lows = quote_obj.get("low")
+    closes = quote_obj.get("close")
+    volumes = quote_obj.get("volume")
+    if not (
+        isinstance(opens, list)
+        and isinstance(highs, list)
+        and isinstance(lows, list)
+        and isinstance(closes, list)
+    ):
+        return [], "unadjusted"
+    if not isinstance(volumes, list):
+        volumes = []
+
+    adj_container = indicators.get("adjclose")
+    adjcloses: List[Any] = []
+    if isinstance(adj_container, list) and adj_container and isinstance(adj_container[0], dict):
+        raw_adj = adj_container[0].get("adjclose")
+        if isinstance(raw_adj, list):
+            adjcloses = raw_adj
+
+    candidates: List[tuple[str, float, float, float, float, Any, Optional[float]]] = []
+    for i, ts in enumerate(timestamps):
+        if ts is None or isinstance(ts, bool):
+            continue
+        try:
+            d_str = _ts_to_market_date(ts, tz_name)
+        except (ValueError, TypeError, OSError, OverflowError):
+            continue
+        o = safe_float(opens[i] if i < len(opens) else None)
+        h = safe_float(highs[i] if i < len(highs) else None)
+        l = safe_float(lows[i] if i < len(lows) else None)
+        c = safe_float(closes[i] if i < len(closes) else None)
+        v = volumes[i] if i < len(volumes) else 0.0
+        adj_c = safe_float(adjcloses[i] if i < len(adjcloses) else None)
+        if o is None or h is None or l is None or c is None:
+            continue
+        if o <= 0 or h <= 0 or l <= 0 or c <= 0 or h < l:
+            continue
+        candidates.append((d_str, o, h, l, c, v, adj_c))
+
+    if not candidates:
+        return [], "unadjusted"
+
+    # MD-1: apply adjclose/close ratio atomically across ALL bars only if consistently present.
+    valid_adj_flags = [(row[6] is not None and row[6] > 0) for row in candidates]
+    valid_adj_count = sum(1 for flag in valid_adj_flags if flag)
+    use_adjusted = False
+    if valid_adj_count == len(candidates):
+        use_adjusted = True
+    elif (
+        len(candidates) >= 2
+        and valid_adj_count == len(candidates) - 1
+        and not valid_adj_flags[-1]
+    ):
+        prev_c = candidates[-2][4]
+        prev_adj = candidates[-2][6]
+        if prev_adj is not None and prev_c > 0:
+            prev_ratio = prev_adj / prev_c
+            if 0.98 <= prev_ratio <= 1.02:
+                use_adjusted = True
+
+    adjustment_mode = "adjusted" if use_adjusted else "unadjusted"
+    by_date: Dict[str, Dict[str, Any]] = {}
+    for d_str, o, h, l, c, v, adj_c in candidates:
+        if use_adjusted:
+            if adj_c is not None and adj_c > 0:
+                ratio = adj_c / c
+                o_s, h_s, l_s, c_s = o * ratio, h * ratio, l * ratio, adj_c
+            else:
+                o_s, h_s, l_s, c_s = o, h, l, c
+        else:
+            o_s, h_s, l_s, c_s = o, h, l, c
+
+        bar = sanitize_ohlcv_bar(d_str, o_s, h_s, l_s, c_s, v)
+        if bar is not None:
+            by_date[bar["date"]] = bar
+
+    bars = [by_date[d] for d in sorted(by_date.keys())]
+    return bars, adjustment_mode
+
+
+def fetch_yahoo_v8_bars(
+    ident: Dict[str, str],
+    range_str: str = "2y",
+    interval: str = "1d",
+    timeout: float = 8.0,
+) -> BarFetchResult:
+    url = f"https://query1.finance.yahoo.com/v8/finance/chart/{ident['yahoo']}"
+    resp = requests.get(
+        url,
+        params={"interval": interval, "range": range_str, "includeAdjustedClose": "true"},
+        headers=HTTP_HEADERS,
+        timeout=timeout,
+    )
+    if resp.status_code != 200:
+        raise RuntimeError(f"Yahoo v8 HTTP {resp.status_code}")
+
+    payload = resp.json()
+    if not isinstance(payload, dict):
+        raise RuntimeError(f"Yahoo v8 returned non-object JSON payload: {type(payload).__name__}")
+    chart = payload.get("chart")
+    if not isinstance(chart, dict):
+        raise RuntimeError("Yahoo v8 payload missing chart object")
+    results = chart.get("result")
+    if not isinstance(results, list) or not results or not isinstance(results[0], dict):
+        err = chart.get("error") or "empty chart result"
+        raise RuntimeError(f"Yahoo v8 returned no chart data: {err}")
+
+    result_obj = results[0]
+    bars, adjustment_mode = _parse_yahoo_v8_bars_from_result(result_obj, ident["timezone"])
+    if not bars:
+        raise RuntimeError("Yahoo v8 returned zero valid OHLCV bars")
+
+    meta = result_obj.get("meta")
+    return BarFetchResult(
+        bars=bars,
+        source="yahoo_v8",
+        adjustment_mode=adjustment_mode,
+        meta=meta if isinstance(meta, dict) else {},
+    )
+
+
+def fetch_yfinance_bars(ident: Dict[str, str], period: str = "2y") -> BarFetchResult:
+    ticker = yf.Ticker(ident["yahoo"])
+    hist = ticker.history(period=period, interval="1d", auto_adjust=True)
+    if hist is None or hist.empty:
+        raise RuntimeError(f"yfinance returned empty history for {ident['yahoo']}")
+
+    by_date: Dict[str, Dict[str, Any]] = {}
+    for idx, row in hist.iterrows():
+        d_str = _index_to_market_date(idx, ident["timezone"])
+        bar = sanitize_ohlcv_bar(
+            d_str,
+            row.get("Open"),
+            row.get("High"),
+            row.get("Low"),
+            row.get("Close"),
+            row.get("Volume"),
+        )
+        if bar is not None:
+            by_date[bar["date"]] = bar
+
+    bars = [by_date[d] for d in sorted(by_date.keys())]
+    if not bars:
+        raise RuntimeError(f"yfinance produced zero valid bars for {ident['yahoo']}")
+
+    return BarFetchResult(bars=bars, source="yfinance", adjustment_mode="adjusted")
+
+
+def fetch_tencent_bars(
+    ident: Dict[str, str],
+    count: int = 520,
+    timeout: float = 8.0,
+) -> BarFetchResult:
+    candidates = tencent_symbol_candidates(ident.get("tencent", ""), ident["market"])
+    if not candidates:
+        raise RuntimeError(f"Tencent symbol unsupported for {ident['canonical']}")
+
+    vol_mult = 100.0 if ident["market"] == "a_share" else 1.0
+    adj = "qfq" if ident["market"] in ("a_share", "hk_equity") else ""
+    last_err = "no data"
+
+    for code in candidates:
+        try:
+            resp = requests.get(
+                "https://web.ifzq.gtimg.cn/appstock/app/fqkline/get",
+                params={"param": f"{code},day,,,{int(count)},{adj}"},
+                headers=HTTP_HEADERS,
+                timeout=timeout,
+            )
+            if resp.status_code != 200:
+                last_err = f"HTTP {resp.status_code} ({code})"
+                continue
+            payload = resp.json()
+        except Exception as exc:  # noqa: BLE001
+            last_err = f"{type(exc).__name__} ({code})"
+            continue
+
+        data_map = payload.get("data") if isinstance(payload, dict) else None
+        node = data_map.get(code) if isinstance(data_map, dict) else None
+        if not isinstance(node, dict):
+            last_err = f"empty node ({code})"
+            continue
+
+        if node.get("qfqday"):
+            raw_rows = node["qfqday"]
+            adj_mode = "qfq"
+        else:
+            raw_rows = node.get("day") or []
+            adj_mode = "unadjusted"
+
+        if not isinstance(raw_rows, list) or not raw_rows:
+            last_err = f"empty kline rows ({code})"
+            continue
+
+        by_date: Dict[str, Dict[str, Any]] = {}
+        for r in raw_rows:
+            if not isinstance(r, (list, tuple)) or len(r) < 6:
+                continue
+            # Tencent layout: [date, open, close, high, low, volume]
+            bar = sanitize_ohlcv_bar(
+                str(r[0])[:10],
+                r[1],
+                r[3],
+                r[4],
+                r[2],
+                r[5],
+                volume_multiplier=vol_mult,
+            )
+            if bar is not None:
+                by_date[bar["date"]] = bar
+
+        bars = [by_date[d] for d in sorted(by_date.keys())]
+        if bars:
+            return BarFetchResult(bars=bars, source="tencent", adjustment_mode=adj_mode)
+        last_err = f"zero valid bars ({code})"
+
+    raise RuntimeError(f"Tencent K-line failed for {ident['canonical']}: {last_err}")
+
+
+def fetch_stooq_bars(ident: Dict[str, str], timeout: float = 8.0) -> BarFetchResult:
+    stooq_sym = (ident.get("stooq") or "").strip()
+    if not stooq_sym:
+        raise RuntimeError(f"Stooq symbol unsupported for {ident['canonical']}")
+
+    resp = requests.get(
+        "https://stooq.com/q/d/l/",
+        params={"s": stooq_sym, "i": "d"},
+        headers=HTTP_HEADERS,
+        timeout=timeout,
+    )
+    if resp.status_code != 200:
+        raise RuntimeError(f"Stooq HTTP {resp.status_code}")
+
+    text = resp.text if isinstance(getattr(resp, "text", None), str) else ""
+    if not text or "No data" in text:
+        raise RuntimeError(f"Stooq returned no data for {stooq_sym}")
+
+    reader = csv.DictReader(io.StringIO(text))
+    by_date: Dict[str, Dict[str, Any]] = {}
+    for row in reader:
+        bar = sanitize_ohlcv_bar(
+            (row.get("Date") or "")[:10],
+            row.get("Open"),
+            row.get("High"),
+            row.get("Low"),
+            row.get("Close"),
+            row.get("Volume"),
+        )
+        if bar is not None:
+            by_date[bar["date"]] = bar
+
+    bars = [by_date[d] for d in sorted(by_date.keys())]
+    if not bars:
+        raise RuntimeError(f"Stooq produced zero valid bars for {stooq_sym}")
+
+    return BarFetchResult(bars=bars[-1500:], source="stooq", adjustment_mode="adjusted")
+
+
+def fetch_yahoo_v8_quote(ident: Dict[str, str], timeout: float = 8.0) -> Dict[str, Any]:
+    url = f"https://query1.finance.yahoo.com/v8/finance/chart/{ident['yahoo']}"
+    resp = requests.get(
+        url,
+        params={"interval": "1d", "range": "5d", "includeAdjustedClose": "true"},
+        headers=HTTP_HEADERS,
+        timeout=timeout,
+    )
+    if resp.status_code != 200:
+        raise RuntimeError(f"Yahoo v8 quote HTTP {resp.status_code}")
+
+    payload = resp.json()
+    if not isinstance(payload, dict):
+        raise RuntimeError(f"Yahoo v8 quote returned non-object JSON payload: {type(payload).__name__}")
+    chart = payload.get("chart")
+    if not isinstance(chart, dict):
+        raise RuntimeError("Yahoo v8 quote payload missing chart object")
+    results = chart.get("result")
+    if not isinstance(results, list) or not results or not isinstance(results[0], dict):
+        raise RuntimeError(f"Yahoo v8 quote empty result for {ident['yahoo']}")
+
+    result_obj = results[0]
+    raw_meta = result_obj.get("meta")
+    meta = raw_meta if isinstance(raw_meta, dict) else {}
+    price = safe_float(meta.get("regularMarketPrice"))
+    derived_from_bars = False
+    bars_for_fallback: List[Dict[str, Any]] = []
+    parsed_ts: Optional[str] = None
+    has_upstream_ts = False
+
+    if price is not None and price > 0:
+        prev_close = safe_float(meta.get("previousClose"))
+        if prev_close is None or prev_close <= 0:
+            prev_close = safe_float(meta.get("chartPreviousClose"))
+        if prev_close is None or prev_close <= 0:
+            prev_close = price
+
+        open_p = safe_float(meta.get("regularMarketOpen"))
+        if open_p is None or open_p <= 0:
+            open_p = price
+        high_p = safe_float(meta.get("regularMarketDayHigh"))
+        high_p = max(high_p, open_p, price) if (high_p is not None and high_p > 0) else max(open_p, price)
+        low_p = safe_float(meta.get("regularMarketDayLow"))
+        low_p = min(low_p, open_p, price) if (low_p is not None and low_p > 0) else min(open_p, price)
+        vol = safe_float(meta.get("regularMarketVolume"))
+        volume = max(0.0, vol) if vol is not None else 0.0
+
+        rmt = safe_float(meta.get("regularMarketTime"))
+        if rmt is not None and rmt > 0:
+            try:
+                parsed_ts = datetime.fromtimestamp(int(rmt), tz=timezone.utc).isoformat()
+            except (ValueError, TypeError, OSError, OverflowError):
+                parsed_ts = None
+        has_upstream_ts = parsed_ts is not None
+        updated_at = parsed_ts if has_upstream_ts else datetime.now(timezone.utc).isoformat()
+    else:
+        bars_for_fallback, _ = _parse_yahoo_v8_bars_from_result(result_obj, ident["timezone"])
+        if not bars_for_fallback:
+            raise RuntimeError(f"Yahoo v8 returned no valid price or bars for {ident['yahoo']}")
+        derived_from_bars = True
+        last_bar = bars_for_fallback[-1]
+        prev_bar = bars_for_fallback[-2] if len(bars_for_fallback) >= 2 else last_bar
+        price = float(last_bar["close"])
+        prev_close = float(prev_bar["close"])
+        open_p = float(last_bar["open"])
+        high_p = float(last_bar["high"])
+        low_p = float(last_bar["low"])
+        volume = float(last_bar["volume"])
+        updated_at = datetime.now(timezone.utc).isoformat()
+
+    change = price - prev_close
+    change_pct = (change / prev_close * 100.0) if prev_close > 0 else 0.0
+
+    quality_status = (
+        assess_bar_series_quality(bars_for_fallback, ident["timezone"], from_db_cache=False)
+        if derived_from_bars
+        else assess_data_quality(
+            {"price": price, "updated_at": parsed_ts if has_upstream_ts else None}
+        )
+    )
+
+    return {
+        "symbol": ident["input"],
+        "name": safe_str(meta.get("shortName")) or safe_str(meta.get("longName")) or ident["canonical"],
+        "exchange": safe_str(meta.get("exchangeName")) or default_exchange_for(ident),
+        "currency": safe_str(meta.get("currency")) or ident["currency"],
+        "price": round(price, 4),
+        "change": round(change, 4),
+        "change_percent": round(change_pct, 2),
+        "open": round(open_p, 4),
+        "high": round(high_p, 4),
+        "low": round(low_p, 4),
+        "previous_close": round(prev_close, 4),
+        "volume": round(volume, 2),
+        "market_cap": safe_float(meta.get("marketCap")),
+        "pe_ratio": None,
+        "pb_ratio": None,
+        "dividend_yield": None,
+        "fifty_two_week_high": safe_float(meta.get("fiftyTwoWeekHigh")),
+        "fifty_two_week_low": safe_float(meta.get("fiftyTwoWeekLow")),
+        "source": "yahoo_v8",
+        "quality_status": quality_status,
+        "updated_at": updated_at,
+    }
+
+
+def _fast_get(fast: Any, *attr_names: str) -> Optional[float]:
+    for name in attr_names:
+        try:
+            if isinstance(fast, dict) and name in fast:
+                val = safe_float(fast[name])
+            else:
+                val = safe_float(getattr(fast, name, None))
+            if val is not None:
+                return val
+        except Exception:  # noqa: BLE001
+            continue
+    return None
+
+
+def fetch_yfinance_quote(ident: Dict[str, str]) -> Dict[str, Any]:
+    ticker = yf.Ticker(ident["yahoo"])
+    fast = getattr(ticker, "fast_info", None)
+
+    price: Optional[float] = None
+    prev_close: Optional[float] = None
+    open_p: Optional[float] = None
+    high_p: Optional[float] = None
+    low_p: Optional[float] = None
+    volume: float = 0.0
+    derived_from_history = False
+    history_bars: List[Dict[str, Any]] = []
+
+    if fast is not None:
+        price = _fast_get(fast, "last_price", "lastPrice")
+        prev_close = _fast_get(fast, "previous_close", "previousClose")
+        open_p = _fast_get(fast, "open")
+        high_p = _fast_get(fast, "day_high", "dayHigh")
+        low_p = _fast_get(fast, "day_low", "dayLow")
+        vol_val = _fast_get(fast, "last_volume", "lastVolume")
+        if vol_val is not None and vol_val >= 0:
+            volume = vol_val
+
+    if price is None or price <= 0:
+        hist = ticker.history(period="2d", auto_adjust=True)
+        if hist is not None and not hist.empty:
+            by_date: Dict[str, Dict[str, Any]] = {}
+            for idx, row in hist.iterrows():
+                b = sanitize_ohlcv_bar(
+                    _index_to_market_date(idx, ident["timezone"]),
+                    row.get("Open"),
+                    row.get("High"),
+                    row.get("Low"),
+                    row.get("Close"),
+                    row.get("Volume"),
+                )
+                if b is not None:
+                    by_date[b["date"]] = b
+            history_bars = [by_date[d] for d in sorted(by_date.keys())]
+            if history_bars:
+                derived_from_history = True
+                last_b = history_bars[-1]
+                prev_b = history_bars[-2] if len(history_bars) >= 2 else last_b
+                price = float(last_b["close"])
+                open_p = float(last_b["open"])
+                high_p = float(last_b["high"])
+                low_p = float(last_b["low"])
+                volume = float(last_b["volume"])
+                prev_close = float(prev_b["close"])
+
+    if price is None or price <= 0:
+        raise RuntimeError(f"yfinance returned no valid price for {ident['yahoo']}")
+
+    if prev_close is None or prev_close <= 0:
+        prev_close = price
+    if open_p is None or open_p <= 0:
+        open_p = price
+    high_clean = max(high_p, open_p, price) if (high_p is not None and high_p > 0) else max(open_p, price)
+    low_clean = min(low_p, open_p, price) if (low_p is not None and low_p > 0) else min(open_p, price)
+
+    try:
+        info = ticker.info or {}
+        if not isinstance(info, dict):
+            info = {}
+    except Exception:  # noqa: BLE001
+        info = {}
+
+    trailing_pe = safe_float(info.get("trailingPE"))
+    forward_pe = safe_float(info.get("forwardPE"))
+    pe_ratio = trailing_pe if trailing_pe is not None else forward_pe
+
+    change = price - prev_close
+    change_pct = (change / prev_close * 100.0) if prev_close > 0 else 0.0
+    updated_at = datetime.now(timezone.utc).isoformat()
+    quality_status = (
+        assess_bar_series_quality(history_bars, ident["timezone"], from_db_cache=False)
+        if derived_from_history
+        else assess_data_quality({"price": price, "updated_at": updated_at})
+    )
+
+    return {
+        "symbol": ident["input"],
+        "name": safe_str(info.get("shortName")) or safe_str(info.get("longName")) or ident["canonical"],
+        "exchange": safe_str(info.get("exchange")) or default_exchange_for(ident),
+        "currency": safe_str(info.get("currency")) or ident["currency"],
+        "price": round(price, 4),
+        "change": round(change, 4),
+        "change_percent": round(change_pct, 2),
+        "open": round(open_p, 4),
+        "high": round(high_clean, 4),
+        "low": round(low_clean, 4),
+        "previous_close": round(prev_close, 4),
+        "volume": round(max(0.0, volume), 2),
+        "market_cap": safe_float(info.get("marketCap")),
+        "pe_ratio": pe_ratio,
+        "pb_ratio": safe_float(info.get("priceToBook")),
+        "dividend_yield": safe_float(info.get("dividendYield")),
+        "fifty_two_week_high": safe_float(info.get("fiftyTwoWeekHigh")),
+        "fifty_two_week_low": safe_float(info.get("fiftyTwoWeekLow")),
+        "source": "yfinance",
+        "quality_status": quality_status,
+        "updated_at": updated_at,
+    }
+
+
+def fetch_tencent_rt_quote(ident: Dict[str, str], timeout: float = 5.0) -> Dict[str, Any]:
+    candidates = tencent_symbol_candidates(ident.get("tencent", ""), ident["market"])
+    if not candidates:
+        raise RuntimeError(f"Tencent RT symbol unsupported for {ident['canonical']}")
+
+    vol_mult = 100.0 if ident["market"] == "a_share" else 1.0
+    last_err = "empty payload"
+
+    for code in candidates:
+        try:
+            resp = requests.get(
+                f"https://qt.gtimg.cn/q={code}",
+                headers=HTTP_HEADERS,
+                timeout=timeout,
+            )
+            if resp.status_code != 200:
+                last_err = f"HTTP {resp.status_code} ({code})"
+                continue
+            text = decode_tencent_response(resp)
+        except Exception as exc:  # noqa: BLE001
+            last_err = f"{type(exc).__name__} ({code})"
+            continue
+
+        if "~" not in text:
+            last_err = f"malformed payload ({code})"
+            continue
+
+        parts = text.split("~")
+        if len(parts) <= 35:
+            last_err = f"truncated payload len={len(parts)} ({code})"
+            continue
+
+        price = safe_float(parts[3])
+        prev_close = safe_float(parts[4])
+        if price is None or price <= 0 or prev_close is None or prev_close <= 0:
+            last_err = f"invalid price/prev_close ({code})"
+            continue
+
+        open_p = safe_float(parts[5])
+        if open_p is None or open_p <= 0:
+            open_p = price
+
+        high_raw = safe_float(parts[33])
+        low_raw = safe_float(parts[34])
+        high_p = max(high_raw, open_p, price) if (high_raw is not None and high_raw > 0) else max(open_p, price)
+        low_p = min(low_raw, open_p, price) if (low_raw is not None and low_raw > 0) else min(open_p, price)
+
+        raw_vol = safe_float(parts[6])
+        if raw_vol is not None and raw_vol >= 0:
+            v_scaled = raw_vol * vol_mult
+            volume = v_scaled if math.isfinite(v_scaled) else 0.0
+        else:
+            volume = 0.0
+
+        pe_ratio = safe_float(parts[39]) if len(parts) > 39 else None
+        raw_mcap = safe_float(parts[45]) if len(parts) > 45 else None
+        market_cap = round(raw_mcap * 1e8, 2) if (raw_mcap is not None and raw_mcap > 0) else None
+        pb_ratio = safe_float(parts[46]) if len(parts) > 46 else None
+
+        name = safe_str(parts[1]) or ident["canonical"]
+        parsed_ts = _parse_tencent_timestamp(parts[30] if len(parts) > 30 else "", ident["timezone"])
+        has_upstream_ts = parsed_ts is not None
+        updated_at = parsed_ts if has_upstream_ts else datetime.now(timezone.utc).isoformat()
+
+        change = price - prev_close
+        change_pct = (change / prev_close * 100.0) if prev_close > 0 else 0.0
+        quality_status = assess_data_quality(
+            {"price": price, "updated_at": parsed_ts if has_upstream_ts else None}
+        )
+
+        return {
+            "symbol": ident["input"],
+            "name": name,
+            "exchange": default_exchange_for(ident),
+            "currency": ident["currency"],
+            "price": round(price, 4),
+            "change": round(change, 4),
+            "change_percent": round(change_pct, 2),
+            "open": round(open_p, 4),
+            "high": round(high_p, 4),
+            "low": round(low_p, 4),
+            "previous_close": round(prev_close, 4),
+            "volume": round(volume, 2),
+            "market_cap": market_cap,
+            "pe_ratio": pe_ratio,
+            "pb_ratio": pb_ratio,
+            "dividend_yield": None,
+            "fifty_two_week_high": None,
+            "fifty_two_week_low": None,
+            "source": "tencent_rt",
+            "quality_status": quality_status,
+            "updated_at": updated_at,
+        }
+
+    raise RuntimeError(f"Tencent RT quote failed for {ident['canonical']}: {last_err}")
+
+
+def fetch_yfinance_info(ident: Dict[str, str]) -> Dict[str, Any]:
+    ticker = yf.Ticker(ident["yahoo"])
+    info = ticker.info
+    if not isinstance(info, dict) or not info:
+        raise RuntimeError(f"yfinance returned empty info for {ident['yahoo']}")
+    return info
+
+
+def fetch_tencent_valuation(ident: Dict[str, str], timeout: float = 5.0) -> Dict[str, Any]:
+    candidates = tencent_symbol_candidates(ident.get("tencent", ""), ident["market"])
+    if not candidates:
+        raise RuntimeError(f"Tencent valuation unsupported for {ident['canonical']}")
+
+    last_err = "empty payload"
+    for code in candidates:
+        try:
+            resp = requests.get(
+                f"https://qt.gtimg.cn/q={code}",
+                headers=HTTP_HEADERS,
+                timeout=timeout,
+            )
+            if resp.status_code != 200:
+                last_err = f"HTTP {resp.status_code} ({code})"
+                continue
+            text = decode_tencent_response(resp)
+        except Exception as exc:  # noqa: BLE001
+            last_err = f"{type(exc).__name__} ({code})"
+            continue
+
+        if "~" not in text:
+            last_err = f"malformed payload ({code})"
+            continue
+
+        parts = text.split("~")
+        if len(parts) <= 46:
+            last_err = f"truncated valuation payload len={len(parts)} ({code})"
+            continue
+
+        name = safe_str(parts[1])
+        pe_ttm = safe_float(parts[39])
+        raw_mcap = safe_float(parts[45])
+        market_cap = round(raw_mcap * 1e8, 2) if (raw_mcap is not None and raw_mcap > 0) else None
+        pb = safe_float(parts[46])
+
+        if pe_ttm is None and pb is None and market_cap is None:
+            last_err = f"no valuation metrics ({code})"
+            continue
+
+        return {
+            "name": name,
+            "pe_ttm": pe_ttm,
+            "pb": pb,
+            "market_cap": market_cap,
+        }
+
+    raise RuntimeError(f"Tencent valuation failed for {ident['canonical']}: {last_err}")

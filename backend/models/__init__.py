@@ -1,4 +1,9 @@
-from models.market import StockQuote, HistoricalBar, DataSourceHealth
+from models.market import (
+    StockQuote,
+    HistoricalBar,
+    DataSourceHealth,
+    FundamentalSnapshotRecord,
+)
 from models.score import ScoreRecord
 from models.signal import TradeSignal, TradePlan, DailyBrief
 from models.trade import SimulatedAccount, SimulatedOrder, PortfolioHolding
@@ -8,6 +13,7 @@ __all__ = [
     "StockQuote",
     "HistoricalBar",
     "DataSourceHealth",
+    "FundamentalSnapshotRecord",
     "ScoreRecord",
     "TradeSignal",
     "TradePlan",
@@ -17,3 +23,4 @@ __all__ = [
     "PortfolioHolding",
     "AppSetting",
 ]
+

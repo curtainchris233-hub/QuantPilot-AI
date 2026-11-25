@@ -1,6 +1,8 @@
-from datetime import datetime, timezone
-from typing import Dict, Any, Optional
+from datetime import date, datetime, timezone
+from typing import Any, Dict, List, Optional
+from zoneinfo import ZoneInfo
 import math
+
 
 class QualityStatus:
     REALTIME = "REALTIME"
@@ -9,17 +11,50 @@ class QualityStatus:
     STALE = "STALE"
     UNAVAILABLE = "UNAVAILABLE"
 
+
+_VALID_STATUSES = {
+    QualityStatus.REALTIME,
+    QualityStatus.DELAYED,
+    QualityStatus.EOD,
+    QualityStatus.STALE,
+    QualityStatus.UNAVAILABLE,
+}
+
+_STATUS_ALIASES = {
+    "OK": QualityStatus.REALTIME,
+    "LIVE": QualityStatus.REALTIME,
+    "REALTIME": QualityStatus.REALTIME,
+    "DELAYED": QualityStatus.DELAYED,
+    "PARTIAL": QualityStatus.DELAYED,
+    "EOD": QualityStatus.EOD,
+    "STALE": QualityStatus.STALE,
+    "DEGRADED_CACHED": QualityStatus.STALE,
+    "CACHED": QualityStatus.STALE,
+    "UNAVAILABLE": QualityStatus.UNAVAILABLE,
+}
+
+
+def normalize_quality_status(status: Optional[str]) -> str:
+    """Map any status label to a canonical UPPERCASE QualityStatus."""
+    if not isinstance(status, str):
+        return QualityStatus.UNAVAILABLE
+    key = status.strip().upper()
+    if key in _VALID_STATUSES:
+        return key
+    return _STATUS_ALIASES.get(key, QualityStatus.DELAYED)
+
+
 def assess_data_quality(data: Dict[str, Any], market_type: str = "US") -> str:
     """
     Validates market data integrity:
-    - Rejects NaN/inf/<=0 prices
+    - Rejects NaN/inf/<=0/bool prices
     - Checks freshness against market timestamps
     - Strictly forbids fake/synthesized quotes
     """
     price = data.get("price")
-    if price is None or not isinstance(price, (int, float)):
+    if price is None or isinstance(price, bool) or not isinstance(price, (int, float)):
         return QualityStatus.UNAVAILABLE
-    
+
     if math.isnan(price) or math.isinf(price) or price <= 0:
         return QualityStatus.UNAVAILABLE
 
@@ -31,6 +66,8 @@ def assess_data_quality(data: Dict[str, Any], market_type: str = "US") -> str:
     if isinstance(updated_at, str):
         try:
             dt = datetime.fromisoformat(updated_at.replace("Z", "+00:00"))
+            if dt.tzinfo is None:
+                dt = dt.replace(tzinfo=timezone.utc)
         except Exception:
             return QualityStatus.DELAYED
     elif isinstance(updated_at, datetime):
@@ -49,3 +86,26 @@ def assess_data_quality(data: Dict[str, Any], market_type: str = "US") -> str:
         return QualityStatus.EOD
     else:
         return QualityStatus.STALE
+
+
+def assess_bar_series_quality(
+    bars: List[Dict[str, Any]],
+    tz_name: str = "America/New_York",
+    from_db_cache: bool = False,
+) -> str:
+    """Assess UPPERCASE QualityStatus for a daily/resampled OHLCV bar series."""
+    if not bars:
+        return QualityStatus.UNAVAILABLE
+    if from_db_cache:
+        return QualityStatus.STALE
+    try:
+        latest_str = str(bars[-1].get("date", ""))[:10]
+        latest_date = date.fromisoformat(latest_str)
+        today_local = datetime.now(ZoneInfo(tz_name)).date()
+        age_days = (today_local - latest_date).days
+        if age_days > 7:
+            return QualityStatus.STALE
+        return QualityStatus.EOD
+    except Exception:
+        return QualityStatus.EOD
+
