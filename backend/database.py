@@ -148,14 +148,42 @@ def ensure_market_tables(target_engine=None) -> None:
             _market_tables_ready_engine_id = id(eng)
 
 
+_intelligence_tables_ready_engine_id: Optional[int] = None
+
+
+def ensure_intelligence_tables(target_engine=None) -> None:
+    """Idempotently create intelligence tables when FastAPI lifespan has not run."""
+    global _intelligence_tables_ready_engine_id
+    eng = target_engine or engine
+    if target_engine is None and _intelligence_tables_ready_engine_id == id(eng):
+        return
+    with _schema_lock:
+        if target_engine is None and _intelligence_tables_ready_engine_id == id(eng):
+            return
+        from models.intelligence import MarketNewsItem, EventAnalysisCache
+        from models.setting import AppSetting
+
+        Base.metadata.create_all(
+            bind=eng,
+            tables=[
+                MarketNewsItem.__table__,
+                EventAnalysisCache.__table__,
+                AppSetting.__table__,
+            ],
+        )
+        if target_engine is None:
+            _intelligence_tables_ready_engine_id = id(eng)
+
+
 def init_db():
-    global _market_tables_ready_engine_id
-    from models import market, score, setting, signal, trade  # noqa: F401
+    global _market_tables_ready_engine_id, _intelligence_tables_ready_engine_id
+    from models import market, score, setting, signal, trade, intelligence  # noqa: F401
 
     with _schema_lock:
         Base.metadata.create_all(bind=engine)
         _migrate_columns(engine)
         _market_tables_ready_engine_id = id(engine)
+        _intelligence_tables_ready_engine_id = id(engine)
     ensure_default_account()
     logger.info("Database tables initialized successfully.")
 

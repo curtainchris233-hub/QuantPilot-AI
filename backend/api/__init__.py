@@ -5,6 +5,7 @@ from api.backtest import router as backtest_router
 from api.screener import router as screener_router
 from api.settings import router as settings_router
 from api.research import router as research_router
+from api.intelligence import router as intelligence_router
 
 __all__ = [
     "market_router",
@@ -14,4 +15,5 @@ __all__ = [
     "screener_router",
     "settings_router",
     "research_router",
+    "intelligence_router",
 ]
