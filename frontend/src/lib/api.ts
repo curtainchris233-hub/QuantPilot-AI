@@ -1,0 +1,733 @@
+/**
+ * Typed HTTP client for the QuantPilot AI FastAPI backend.
+ *
+ * By default requests target same-origin `/api/...` so Next.js rewrites proxy
+ * cleanly to FastAPI in both local dev and Docker Compose without CORS issues.
+ * Set `NEXT_PUBLIC_API_URL` (e.g. `http://127.0.0.1:8000`) to override.
+ */
+
+const API_BASE = (process.env.NEXT_PUBLIC_API_URL || "").replace(/\/$/, "");
+const DEFAULT_TIMEOUT_MS = 30_000;
+
+export class ApiError extends Error {
+  status?: number;
+  code?: string;
+  details?: unknown;
+
+  constructor(
+    message: string,
+    opts?: { status?: number; code?: string; details?: unknown },
+  ) {
+    super(message);
+    this.name = "ApiError";
+    this.status = opts?.status;
+    this.code = opts?.code;
+    this.details = opts?.details;
+  }
+}
+
+/* ------------------------------------------------------------------ types */
+
+export type QualityStatus =
+  | "REALTIME"
+  | "DELAYED"
+  | "EOD"
+  | "STALE"
+  | "UNAVAILABLE";
+
+export type Quote = {
+  symbol: string;
+  name?: string | null;
+  exchange?: string;
+  currency?: string;
+  price: number | null;
+  change?: number | null;
+  change_percent?: number | null;
+  open?: number | null;
+  high?: number | null;
+  low?: number | null;
+  previous_close?: number | null;
+  volume?: number | null;
+  market_cap?: number | null;
+  pe_ratio?: number | null;
+  pb_ratio?: number | null;
+  dividend_yield?: number | null;
+  fifty_two_week_high?: number | null;
+  fifty_two_week_low?: number | null;
+  source?: string | null;
+  quality_status?: QualityStatus | null;
+  updated_at?: string | null;
+  error?: string | null;
+};
+
+export type Bar = {
+  date: string;
+  open: number;
+  high: number;
+  low: number;
+  close: number;
+  volume: number;
+};
+
+export type MarketOverviewResponse = {
+  indices?: Record<string, Quote>;
+  market_regime?: string | null;
+  vix_level?: number | null;
+  vix_available?: boolean;
+  timestamp?: string;
+};
+
+export type ScoreProvenance = {
+  method?: string;
+  status?: string;
+  bars_count?: number;
+  as_of?: string | null;
+  measured_inputs?: Record<string, unknown>;
+  measured_component?: string | null;
+  heuristic_components?: string[];
+  unavailable_inputs?: string[];
+  assumptions?: string[];
+  limitations?: string;
+};
+
+export type ScoreDataQuality = {
+  quote_quality?: QualityStatus | string | null;
+  quote_source?: string | null;
+  quote_updated_at?: string | null;
+  bars_count?: number | null;
+  vix_available?: boolean;
+  vix_level?: number | null;
+  price_available?: boolean;
+  score_status?: "OK" | "PARTIAL" | "STALE_INPUT" | "UNAVAILABLE" | string;
+};
+
+export type ScoreResult = {
+  symbol: string;
+  name?: string;
+  date?: string;
+  price: number;
+  change_percent?: number;
+  price_as_of?: string | null;
+  investment_score: number;
+  timing_score: number;
+  risk_score: number;
+  composite_score: number;
+  breakdown?: {
+    investment?: Record<string, number>;
+    timing?: Record<string, number>;
+    risk?: Record<string, number>;
+  };
+  provenance?: {
+    investment?: ScoreProvenance | null;
+    timing?: ScoreProvenance | null;
+    risk?: ScoreProvenance | null;
+  };
+  data_quality?: ScoreDataQuality;
+  calculation_trace?: Record<string, unknown>;
+};
+
+export type TradePlan = {
+  symbol: string;
+  side: "BUY" | "SELL" | string;
+  horizon: string;
+  status: "PENDING" | "UNAVAILABLE" | "NO_EQUITY" | "TOO_SMALL";
+  method?: string;
+  thesis_type?: string;
+  reason?: string | null;
+  entry_price: number | null;
+  stop_loss: number | null;
+  target_1: number | null;
+  target_2: number | null;
+  risk_reward_ratio: number | null;
+  risk_budget_pct?: number;
+  max_risk_dollars: number | null;
+  suggested_shares: number | null;
+  estimated_allocation: number | null;
+  position_cap_dollars?: number | null;
+  account_equity?: number | null;
+  cash_available?: number | null;
+  thesis?: string | null;
+  invalidation_condition?: string | null;
+  expiry_date?: string | null;
+  price_as_of?: string | null;
+  price_source?: string | null;
+  price_quality?: QualityStatus | string | null;
+  missing_fields?: string[];
+  scores?: {
+    investment: number;
+    timing: number;
+    risk: number;
+    composite: number;
+  };
+  score_provenance?: ScoreResult["provenance"];
+};
+
+export type SignalDecision = {
+  level: "L1" | "L2" | "L3";
+  type: string;
+  title: string;
+  rationale: string;
+  action_required?: string;
+  urgency?: string;
+  thresholds?: Record<string, number>;
+  rationale_inputs?: Record<string, number>;
+  evaluated_at?: string;
+};
+
+export type SignalItem = {
+  symbol: string;
+  name?: string;
+  price: number | null;
+  change_percent?: number | null;
+  price_as_of?: string | null;
+  data_quality?: ScoreDataQuality;
+  scores: {
+    investment: number;
+    timing: number;
+    risk: number;
+    composite: number;
+  };
+  decision: SignalDecision;
+  trade_plan?: TradePlan | null;
+};
+
+export type ActiveSignals = {
+  l1_risk_exits: SignalItem[];
+  l2_trade_opportunities: SignalItem[];
+  l3_watchlist: SignalItem[];
+  evaluated_count: number;
+  total_count: number;
+  failed_count: number;
+  errors: { symbol: string; message: string }[];
+  account_equity: number | null;
+  as_of: string;
+};
+
+export type DailyBrief = {
+  status: "CACHED" | "GENERATED" | "NOT_GENERATED" | string;
+  date: string | null;
+  markdown: string | null;
+  message?: string | null;
+  market_overview?: MarketOverviewResponse;
+  l1_count?: number;
+  l2_count?: number;
+  l3_count?: number;
+  failed_count?: number;
+  failed_signals?: { symbol: string; reason: string }[];
+  data_note?: string | null;
+  generated_at?: string | null;
+};
+
+export type PortfolioHolding = {
+  symbol: string;
+  shares: number;
+  avg_cost: number;
+  current_price: number;
+  market_value: number;
+  unrealized_pnl: number;
+  pnl_percent: number;
+  price_quality?: QualityStatus | string | null;
+  price_as_of?: string | null;
+};
+
+export type PortfolioOrder = {
+  order_id: number;
+  symbol: string;
+  side: "BUY" | "SELL" | string;
+  shares: number;
+  filled_price: number | null;
+  notional?: number | null;
+  status: string;
+  cash_after?: number | null;
+  executed_at?: string | null;
+};
+
+export type Portfolio = {
+  account_available: boolean;
+  message?: string;
+  cash_source?: string;
+  cash: number | null;
+  starting_cash: number | null;
+  holdings_value: number;
+  total_nav: number | null;
+  total_unrealized_pnl: number;
+  realized_return_pct?: number | null;
+  holdings: PortfolioHolding[];
+  recent_orders: PortfolioOrder[];
+  price_errors?: { symbol: string; message: string }[];
+  as_of?: string;
+};
+
+export type ConfirmOrderPayload = {
+  symbol: string;
+  side: "BUY" | "SELL";
+  shares: number;
+  price: number;
+  plan_id?: number | null;
+  order_type?: string;
+  idempotency_key?: string;
+  note?: string;
+};
+
+export type OrderResult = {
+  status: string;
+  duplicate: boolean;
+  order_id: number;
+  symbol: string;
+  side: "BUY" | "SELL" | string;
+  shares: number;
+  filled_price: number;
+  notional?: number;
+  commission: number;
+  slippage: number;
+  cash_before?: number;
+  cash_after: number;
+  executed_at?: string | null;
+  message?: string;
+};
+
+export type Strategy = {
+  id: string;
+  name: string;
+  description: string;
+  default_params?: Record<string, unknown>;
+};
+
+export type BacktestRequest = {
+  symbol: string;
+  strategy_id: string;
+  params?: Record<string, unknown>;
+  initial_capital?: number;
+  period?: string;
+  commission?: number;
+  slippage_pct?: number;
+  stop_loss_pct?: number | null;
+  take_profit_pct?: number | null;
+};
+
+export type BacktestMetrics = {
+  initial_capital: number;
+  final_equity: number;
+  total_return_pct: number;
+  annualized_return_pct: number;
+  max_drawdown_pct: number;
+  annualized_volatility_pct: number;
+  sharpe_ratio: number | null;
+  sortino_ratio: number | null;
+  calmar_ratio: number | null;
+  win_rate_pct: number | null;
+  profit_factor: number | null;
+  payoff_ratio: number | null;
+  trade_count: number;
+  total_orders: number | null;
+  winning_trades: number;
+  losing_trades: number;
+  avg_holding_days: number | null;
+  total_fees_paid: number;
+  cost_drag_pct: number;
+  gross_return_pct: number;
+  benchmark_symbol: string | null;
+  benchmark_source: string;
+  benchmark_curve_used: boolean;
+  benchmark_return_pct: number | null;
+  alpha_pct: number | null;
+  metric_notes?: Record<string, string>;
+};
+
+export type BacktestEquityPoint = {
+  date: string;
+  equity: number;
+  cash?: number;
+  position_value?: number;
+  benchmark?: number | null;
+  drawdown_pct?: number;
+};
+
+export type BacktestTrade = {
+  symbol?: string;
+  action: "BUY" | "SELL" | string;
+  side?: string;
+  date: string;
+  entry_date?: string | null;
+  exit_date?: string | null;
+  entry_price?: number;
+  exit_price?: number;
+  price: number;
+  shares: number;
+  amount?: number;
+  commission: number;
+  slippage: number;
+  cash_after?: number;
+  pnl: number | null;
+  pnl_pct: number | null;
+};
+
+export type BacktestResult = {
+  success: boolean;
+  gate?: Record<string, unknown>;
+  strategy: {
+    id: string;
+    name: string;
+    description: string;
+    params: Record<string, unknown>;
+  };
+  benchmark: {
+    symbol: string | null;
+    source: "INDEX_BARS" | "BUY_AND_HOLD_SELF" | "NONE" | string;
+    available: boolean;
+    aligned_dates: number;
+    total_dates: number;
+    label: string;
+  };
+  benchmark_error?: string | null;
+  period: {
+    start: string | null;
+    end: string | null;
+    bars: number;
+  };
+  request: {
+    symbol: string;
+    strategy_id: string;
+    params: Record<string, unknown>;
+    initial_capital: number;
+    period: string;
+    commission: number;
+    slippage_pct: number;
+    stop_loss_pct: number | null;
+    take_profit_pct: number | null;
+    requested_at: string;
+  };
+  completed_at?: string;
+  metrics: BacktestMetrics;
+  equity_curve: BacktestEquityPoint[];
+  trades: BacktestTrade[];
+};
+
+export type ScreenerFilters = {
+  min_investment_score?: number;
+  min_timing_score?: number;
+  max_risk_score?: number;
+  min_composite_score?: number;
+  max_pe?: number;
+  sort_by?: string;
+  sort_desc?: boolean;
+};
+
+export type ScreenerItem = {
+  symbol: string;
+  name: string;
+  price: number;
+  change_percent: number;
+  price_as_of?: string | null;
+  price_quality?: QualityStatus | string | null;
+  market_cap?: number | null;
+  pe_ratio?: number | null;
+  pb_ratio?: number | null;
+  investment_score: number;
+  timing_score: number;
+  risk_score: number;
+  composite_score: number;
+  score_status?: string;
+  score_method?: string;
+};
+
+export type ScreenerResult = {
+  status: "OK" | "PARTIAL" | string;
+  total_scanned: number;
+  evaluated_count: number;
+  failed_count: number;
+  matches_count: number;
+  excluded: Record<string, number>;
+  filters_applied: ScreenerFilters;
+  errors: { symbol: string; message: string }[];
+  items: ScreenerItem[];
+  score_note?: string | null;
+  as_of: string;
+};
+
+export type AdapterStatus = {
+  available: boolean;
+  path: string;
+  status: "MOUNTED" | "STANDALONE_FALLBACK" | string;
+  features?: string[];
+};
+
+export type AppConfig = {
+  default_universe: string[];
+  benchmark: string;
+  scoring_weights: Record<string, number>;
+  decision_thresholds: Record<string, number>;
+  updated_at: string | null;
+};
+
+export type SystemHealth = {
+  app_name: string;
+  version: string;
+  environment: string;
+  database_connected: boolean;
+  database_error?: string | null;
+  database_url_masked?: string;
+  cache_type: string;
+  redis_configured?: boolean;
+  redis_connected?: boolean | null;
+  redis_error?: string | null;
+  status: string;
+  checked_at: string;
+};
+
+export type DataSourceHealth = {
+  source: string;
+  status: string;
+  latency_ms: number | null;
+  error_count: number;
+  last_sync: string | null;
+  details?: string | null;
+};
+
+export type ConfigUpdateResult = {
+  status: "UPDATED" | "NO_CHANGE" | string;
+  persisted: boolean;
+  config: AppConfig;
+  rejected_keys?: Record<string, string[]> | null;
+  message: string;
+};
+
+/* -------------------------------------------------------------- transport */
+
+function extractErrorPayload(
+  body: unknown,
+  fallbackMessage: string,
+): { message: string; code?: string; details?: unknown } {
+  if (!body || typeof body !== "object") {
+    return { message: fallbackMessage };
+  }
+  const obj = body as Record<string, unknown>;
+  const detail = obj.detail;
+
+  if (typeof detail === "string" && detail.trim()) {
+    return { message: detail };
+  }
+  if (detail && typeof detail === "object" && !Array.isArray(detail)) {
+    const d = detail as Record<string, unknown>;
+    const msg =
+      typeof d.message === "string" && d.message.trim()
+        ? d.message
+        : fallbackMessage;
+    const code = typeof d.code === "string" ? d.code : undefined;
+    return { message: msg, code, details: d };
+  }
+  if (Array.isArray(detail) && detail.length > 0) {
+    const first = detail[0] as Record<string, unknown>;
+    const msg =
+      typeof first?.msg === "string" ? first.msg : fallbackMessage;
+    return { message: msg, code: "VALIDATION_ERROR", details: detail };
+  }
+  if (typeof obj.message === "string" && obj.message.trim()) {
+    return {
+      message: obj.message,
+      code: typeof obj.code === "string" ? obj.code : undefined,
+      details: obj,
+    };
+  }
+  return { message: fallbackMessage, details: body };
+}
+
+async function request<T>(
+  path: string,
+  init?: RequestInit & { timeoutMs?: number },
+): Promise<T> {
+  const { timeoutMs = DEFAULT_TIMEOUT_MS, headers, ...rest } = init || {};
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+
+  const url = `${API_BASE}${path}`;
+  try {
+    const res = await fetch(url, {
+      ...rest,
+      headers: {
+        Accept: "application/json",
+        ...(rest.body ? { "Content-Type": "application/json" } : {}),
+        ...(headers || {}),
+      },
+      cache: "no-store",
+      signal: controller.signal,
+    });
+
+    const contentType = res.headers.get("content-type") || "";
+    let body: unknown = null;
+    if (contentType.includes("application/json")) {
+      try {
+        body = await res.json();
+      } catch {
+        body = null;
+      }
+    } else {
+      const text = await res.text().catch(() => "");
+      body = text ? { detail: text } : null;
+    }
+
+    if (!res.ok) {
+      const parsed = extractErrorPayload(
+        body,
+        `请求失败（HTTP ${res.status}）`,
+      );
+      throw new ApiError(parsed.message, {
+        status: res.status,
+        code: parsed.code || `HTTP_${res.status}`,
+        details: parsed.details,
+      });
+    }
+
+    return body as T;
+  } catch (err) {
+    if (err instanceof ApiError) throw err;
+    if (err instanceof Error && err.name === "AbortError") {
+      throw new ApiError("请求超时，后端未在规定时间内响应。", {
+        code: "TIMEOUT",
+      });
+    }
+    throw new ApiError("无法连接到后端服务，请确认 API 服务已启动。", {
+      code: "NETWORK_ERROR",
+      details: err,
+    });
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/* ------------------------------------------------------------------ routes */
+
+export function fetchMarketOverview<T = MarketOverviewResponse>(): Promise<T> {
+  return request<T>("/api/market/overview");
+}
+
+export function fetchQuote(symbol: string, refresh = false): Promise<Quote> {
+  const sym = encodeURIComponent(symbol.trim().toUpperCase());
+  const qs = refresh ? "?refresh=true" : "";
+  return request<Quote>(`/api/market/quote/${sym}${qs}`);
+}
+
+export function fetchBatchQuotes(symbols?: string | string[]): Promise<Quote[]> {
+  const list = Array.isArray(symbols) ? symbols.join(",") : symbols;
+  const qs = list ? `?symbols=${encodeURIComponent(list)}` : "";
+  return request<Quote[]>(`/api/market/quotes${qs}`);
+}
+
+export function fetchBars(
+  symbol: string,
+  period = "1y",
+  interval = "1d",
+): Promise<Bar[]> {
+  const sym = encodeURIComponent(symbol.trim().toUpperCase());
+  const params = new URLSearchParams({ period, interval });
+  return request<Bar[]>(`/api/market/bars/${sym}?${params.toString()}`);
+}
+
+export function fetchDataStatus(): Promise<DataSourceHealth[]> {
+  return request<DataSourceHealth[]>("/api/market/status");
+}
+
+export function fetchScore(symbol: string): Promise<ScoreResult> {
+  const sym = encodeURIComponent(symbol.trim().toUpperCase());
+  return request<ScoreResult>(`/api/scoring/evaluate/${sym}`);
+}
+
+export function fetchActiveSignals(): Promise<ActiveSignals> {
+  return request<ActiveSignals>("/api/signals/active", { timeoutMs: 60_000 });
+}
+
+export function fetchDailyBrief(forceRegenerate = false): Promise<DailyBrief> {
+  const qs = forceRegenerate ? "?force_regenerate=true" : "";
+  return request<DailyBrief>(`/api/signals/daily-brief${qs}`, {
+    timeoutMs: forceRegenerate ? 60_000 : DEFAULT_TIMEOUT_MS,
+  });
+}
+
+export function generateTradePlan(
+  symbol: string,
+  riskBudgetPct = 1.5,
+): Promise<TradePlan> {
+  const sym = encodeURIComponent(symbol.trim().toUpperCase());
+  const params = new URLSearchParams({ risk_budget_pct: String(riskBudgetPct) });
+  return request<TradePlan>(
+    `/api/signals/generate-plan/${sym}?${params.toString()}`,
+    { method: "POST" },
+  );
+}
+
+export function confirmOrder(
+  payload: ConfirmOrderPayload,
+): Promise<OrderResult> {
+  return request<OrderResult>("/api/signals/confirm-order", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export function fetchPortfolio(): Promise<Portfolio> {
+  return request<Portfolio>("/api/signals/portfolio");
+}
+
+export function fetchStrategies(): Promise<Strategy[]> {
+  return request<Strategy[]>("/api/backtest/strategies");
+}
+
+export function runBacktest(
+  payload: BacktestRequest,
+): Promise<BacktestResult> {
+  return request<BacktestResult>("/api/backtest/run", {
+    method: "POST",
+    body: JSON.stringify(payload),
+    timeoutMs: 60_000,
+  });
+}
+
+export function fetchScreenerUniverse(): Promise<{
+  symbols: string[];
+  count: number;
+}> {
+  return request<{ symbols: string[]; count: number }>("/api/screener/universe");
+}
+
+export function fetchScreener(
+  filters: ScreenerFilters = {},
+): Promise<ScreenerResult> {
+  return request<ScreenerResult>("/api/screener/scan", {
+    method: "POST",
+    body: JSON.stringify(filters),
+    timeoutMs: 60_000,
+  });
+}
+
+export function fetchHealth(): Promise<SystemHealth> {
+  return request<SystemHealth>("/api/settings/health");
+}
+
+export function fetchAdaptersStatus(): Promise<{
+  checked_at: string;
+  adapters: Record<string, AdapterStatus>;
+}> {
+  return request<{
+    checked_at: string;
+    adapters: Record<string, AdapterStatus>;
+  }>("/api/settings/adapters");
+}
+
+export function fetchConfig(): Promise<{
+  persisted: boolean;
+  config: AppConfig;
+}> {
+  return request<{ persisted: boolean; config: AppConfig }>(
+    "/api/settings/config",
+  );
+}
+
+export function updateConfig(payload: {
+  scoring_weights?: Record<string, number>;
+  decision_thresholds?: Record<string, number>;
+}): Promise<ConfigUpdateResult> {
+  return request<ConfigUpdateResult>("/api/settings/config", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}

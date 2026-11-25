@@ -122,12 +122,12 @@ class TradePlanGenerator:
                 "target_2": target_2,
                 "risk_reward_ratio": actual_rr,
                 "max_risk_dollars": round(max_risk_dollars, 2),
-                "suggested_shares": 0,
-                "estimated_allocation": 0.0,
+                "suggested_shares": None,
+                "estimated_allocation": None,
                 "thesis": None,
                 "invalidation_condition": f"日线收盘价跌破止损位 ${stop_loss} 时本计划作废。",
                 "expiry_date": expiry_str,
-                "missing_fields": ["suggested_shares"],
+                "missing_fields": ["suggested_shares", "estimated_allocation"],
             }
 
         total_cost = suggested_shares * price

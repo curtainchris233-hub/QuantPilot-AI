@@ -65,7 +65,10 @@ def get_active_signals():
     finally:
         db.close()
 
-    for sym in settings.DEFAULT_UNIVERSE:
+    from runtime_config import get_runtime_config
+    universe = get_runtime_config().get("default_universe") or settings.DEFAULT_UNIVERSE
+
+    for sym in universe:
         try:
             scores = ScoreFusionEngine.evaluate_symbol(sym, save_to_db=False)
             if scores["data_quality"]["score_status"] == "UNAVAILABLE":
@@ -113,7 +116,7 @@ def get_active_signals():
         "l2_trade_opportunities": l2,
         "l3_watchlist": l3,
         "evaluated_count": len(l1) + len(l2) + len(l3),
-        "total_count": len(settings.DEFAULT_UNIVERSE),
+        "total_count": len(universe),
         "failed_count": len(errors),
         "errors": errors,
         "account_equity": round(equity, 2) if equity is not None else None,

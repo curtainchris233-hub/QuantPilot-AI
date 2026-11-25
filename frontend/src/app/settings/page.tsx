@@ -174,7 +174,11 @@ export default function SettingsPage() {
     <div className={`space-y-3 ${DENSE_TABLE}`}>
       <PageHead
         title="数据与设置"
-        subtitle="查看各数据源与集成的真实状态。此处的权重设置只影响本次运行，重启后恢复默认。"
+        subtitle={
+          persisted === true
+            ? "查看各数据源与集成的真实状态，并调整持久化生效的评分权重与决策阈值。"
+            : "查看各数据源与集成的真实状态。此处的权重设置只影响本次运行，重启后恢复默认。"
+        }
         action={
           <Button variant="secondary" size="sm" onClick={loadAll}>
             <RefreshCw className="h-3.5 w-3.5" aria-hidden />
@@ -357,7 +361,9 @@ export default function SettingsPage() {
           }
           description={
             <span className="text-micro text-muted">
-              修改只对当前进程生效，「保存」不会写入磁盘。
+              {persisted === true
+                ? "修改将持久化写入数据库，并立即在评分融合与信号分级中生效。"
+                : "修改只对当前进程生效，「保存」不会写入磁盘。"}
             </span>
           }
           aside={
@@ -369,7 +375,7 @@ export default function SettingsPage() {
               disabled={config.state !== "ready"}
             >
               <Save className="h-3.5 w-3.5" aria-hidden />
-              保存到本次运行
+              {persisted === true ? "保存配置" : "保存到本次运行"}
             </Button>
           }
         />
@@ -381,7 +387,7 @@ export default function SettingsPage() {
           >
             <span className="text-micro">
               {persisted === true
-                ? "后端声明本次修改会写入磁盘。"
+                ? "后端已将配置持久化到数据库，重启服务后保留，且修改后立即影响三维评分与 L1/L2/L3 判定。"
                 : `服务重启后所有修改恢复为默认值。此处也不提供「已永久保存」状态，以免误判。${
                     persisted === null ? "（后端未返回 persisted 字段，按不持久化处理。）" : ""
                   }`}
@@ -460,8 +466,8 @@ export default function SettingsPage() {
             默认股票池 <span className="num text-inkSoft">{config.data.default_universe.length}</span>{" "}
             只 · 基准 <span className="num text-inkSoft">{config.data.benchmark}</span> ·
             {config.data.updated_at
-              ? ` 本次运行最后修改 ${formatDateTime(config.data.updated_at)}`
-              : " 本次运行尚未修改"}
+              ? ` 最后修改 ${formatDateTime(config.data.updated_at)}`
+              : " 当前使用默认配置"}
           </div>
         ) : null}
       </Card>

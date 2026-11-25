@@ -16,7 +16,8 @@ class DailyBriefGenerator:
     @classmethod
     def generate(cls, universe: List[str] = None) -> Dict[str, Any]:
         from config import settings
-        test_universe = universe or settings.DEFAULT_UNIVERSE
+        from runtime_config import get_runtime_config
+        test_universe = universe or get_runtime_config().get("default_universe") or settings.DEFAULT_UNIVERSE
         date_str = datetime.now(timezone.utc).strftime("%Y-%m-%d")
         
         # 1. Fetch Market Overview

@@ -18,7 +18,7 @@ def get_quote(symbol: str, refresh: bool = False):
     Get real-time / delayed quote with quality status and source provenance.
     """
     quote = gateway.get_quote(symbol, force_refresh=refresh)
-    if quote.get("quality_status") == "UNAVAILABLE" and quote.get("price", 0) <= 0:
+    if quote.get("quality_status") == "UNAVAILABLE" and (quote.get("price") or 0) <= 0:
         raise HTTPException(status_code=404, detail=f"Market quote unavailable for {symbol}")
     return quote
 

@@ -647,7 +647,7 @@ React / Next.js · TypeScript · Tailwind CSS · shadcn/ui · Lucide Icons · Tr
 
 | 字段 | 表面看 | 实际 | 正确的防法 |
 |---|---|---|---|
-| `plan.suggested_shares` | 股数类字段，`0` 像是哨兵 | `plan_generator.py:125` 在 `TOO_SMALL` 分支**返回字面量 `0`** 表示算不出 | 加 `> 0` 闸门，显示「不足 1 股」 |
+| `plan.suggested_shares` | 股数类字段，`0` 像是哨兵 | 历史上 `plan_generator.py:125` 在 `TOO_SMALL` 分支曾返回字面量 `0` 表示算不出（现已统一为 `None`） | 后端统一返回 `None`，前端保留 `> 0` 防线并显示「不足 1 股」 |
 | `plan.max_risk_dollars` | 金额类字段，`0` 像是哨兵 | `plan_generator.py:104` `equity * (risk_budget_pct / 100.0)` **无条件计算**，小账户下 `$5.00` 是真值 | **不能**加闸门，否则把真实数字说成「不可用」 |
 
 两者字段类型相同、值域相同，唯一的区别是**产生它的代码路径**。
@@ -659,22 +659,19 @@ React / Next.js · TypeScript · Tailwind CSS · shadcn/ui · Lucide Icons · Tr
 
 ## A.9 已知未修
 
-### ⚠️ 已知缺陷 · 本轮不修（排期原因，非设计取舍）
+### ⚠️ 已知缺陷 · 待修
 
-| 项 | 说明 | 修复方式 |
-|---|---|---|
-| `Navbar.tsx:270` | `aria-controls="mobile-nav"` 无条件，但目标元素 `:311` 在 `:303 {drawerOpen ? (` 内条件挂载 → 抽屉关闭时 idref 悬空 | `aria-controls={drawerOpen ? "mobile-nav" : undefined}`，一行 |
+当前无已登记未修阻断缺陷。
 
-> **下一个动 `Navbar` 的人请顺手改掉，不要当作正确写法参照。**
-> 判定规则（无例外）：**`aria-controls` 的 idref 必须指向当前必然存在的元素；目标条件挂载时，引用必须同样条件化。**
-> `aria-expanded` 已表达开合状态，屏幕阅读器不依赖 `aria-controls`。
+> **历史已修记录（核对基准：Phase 1）**：
+> - `Navbar.tsx:270`：抽屉关闭时悬空 `aria-controls="mobile-nav"` 已在 `1a40525` 修复为条件化引用（判定规则仍长期有效：目标条件挂载时，引用必须同样条件化）。
+> - `gateway.py` / `scoring/fusion.py` / `scoring/risk.py`：`^VIX` 缺失时不再用 `0.0` 或编造的 `18.0` 推导 `market_regime` 与 `systemic_risk`，统一返回 `None` 并在 `provenance.unavailable_inputs` 披露中性 50 分处理。
+> - `plan_generator.py`：`TOO_SMALL` 分支的 `suggested_shares` 与 `estimated_allocation` 已与 `UNAVAILABLE`/`NO_EQUITY` 统一改为 `None`，保留真实的 `max_risk_dollars`。
 
 ### 其余低风险项（设计取舍或既有行为，可接受）
 
 | 项 | 说明 | 影响 |
 |---|---|---|
-| `gateway.py:215` | `vix.get("price", 18.0)` —— VIX 缺失时用编造的 18.0 推导 `market_regime` | **后端缺陷**。前端已做临时防线（VIX 不可用时连市场状态一起不显示），但源头未修 |
-| `plan_generator.py` | `:58/:95` 用 `None` 表示「无值」，`:125` 用 `0` —— 同一概念两种表示法相隔 30 行 | 前端已用 `!= null && > 0` 兜住，但根因在后端。建议统一为 `None`，否则每个新消费者都要各自记得防哨兵 |
 | `Pill` 缺 `whitespace-nowrap` | 极窄容器下中文胶囊可能折成两行 | 视觉小瑕疵 |
 | screener 10 列表 `md`~`lg` 横向滚动 | `overflow-x-auto` 设计内行为 | 非破版 |
 | `QualityBadge` 数据列宽跳变 | 该列随数据宽度变化约 22px | 列抖动，`nowrap` 已防折行 |

@@ -701,6 +701,7 @@ const COMPONENT_LABEL: Record<string, string> = {
   valuation_risk: "估值风险",
   event_risk: "事件风险（未接入）",
   systemic: "系统性风险",
+  systemic_risk: "系统性风险",
   relative_strength: "相对强弱",
 };
 

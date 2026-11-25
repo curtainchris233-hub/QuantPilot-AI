@@ -207,24 +207,37 @@ class MarketDataGateway:
         results = {}
         for sym in indices:
             results[sym] = self.get_quote(sym)
-        
-        # Calculate summary regime
-        spy = results.get("SPY", {})
-        vix = results.get("^VIX", {})
-        
-        vix_price = vix.get("price", 18.0)
-        spy_change = spy.get("change_percent", 0.0)
 
-        regime = "NORMAL"
-        if vix_price > 25.0:
-            regime = "HIGH_VOLATILITY"
-        elif vix_price < 14.0:
-            regime = "COMPLACENT"
-            
+        # Only derive market_regime from a real, positive VIX reading.
+        # When ^VIX is UNAVAILABLE (or carries the 0.0 missing-price sentinel),
+        # return None instead of fabricating 18.0 or classifying 0.0 as COMPLACENT.
+        vix = results.get("^VIX", {})
+        vix_raw = vix.get("price")
+        vix_available = (
+            vix.get("quality_status") != QualityStatus.UNAVAILABLE
+            and isinstance(vix_raw, (int, float))
+            and not np.isnan(vix_raw)
+            and not np.isinf(vix_raw)
+            and float(vix_raw) > 0
+        )
+
+        if vix_available:
+            vix_price: Optional[float] = float(vix_raw)
+            if vix_price > 25.0:
+                regime: Optional[str] = "HIGH_VOLATILITY"
+            elif vix_price < 14.0:
+                regime = "COMPLACENT"
+            else:
+                regime = "NORMAL"
+        else:
+            vix_price = None
+            regime = None
+
         return {
             "indices": results,
             "market_regime": regime,
             "vix_level": vix_price,
+            "vix_available": vix_available,
             "timestamp": datetime.now(timezone.utc).isoformat()
         }
 

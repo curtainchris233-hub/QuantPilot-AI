@@ -75,3 +75,42 @@ def test_trade_plan_unavailable_without_price():
     assert plan["status"] == "UNAVAILABLE"
     assert plan["entry_price"] is None
     assert plan["suggested_shares"] is None
+
+
+def test_trade_plan_too_small_unifies_missing_shares_to_none():
+    scores = {"investment_score": 80.0, "timing_score": 75.0, "risk_score": 30.0}
+    # $500 equity * 1% risk budget = $5.00 max risk; at $1000/share, 1 share risks $55 -> TOO_SMALL.
+    plan = TradePlanGenerator.generate_plan(
+        "HIGHPX", 1000.0, scores, portfolio_equity=500.0, risk_budget_pct=1.0
+    )
+    assert plan["status"] == "TOO_SMALL"
+    assert plan["suggested_shares"] is None
+    assert plan["estimated_allocation"] is None
+    # max_risk_dollars is computed unconditionally and must stay a real number, not None.
+    assert plan["max_risk_dollars"] == 5.0
+    assert "suggested_shares" in plan["missing_fields"]
+    assert "estimated_allocation" in plan["missing_fields"]
+
+
+def test_decision_matrix_respects_persisted_thresholds():
+    from runtime_config import reset_runtime_config, update_runtime_config
+
+    reset_runtime_config()
+    try:
+        scores = {"investment_score": 72.0, "timing_score": 66.0, "risk_score": 40.0}
+        assert DecisionMatrixEngine.evaluate("TEST", scores)["level"] == "L3"
+
+        update_runtime_config(
+            {
+                "decision_thresholds": {
+                    "l2_min_investment": 70.0,
+                    "l2_min_timing": 65.0,
+                    "l2_max_risk": 45.0,
+                }
+            }
+        )
+        decision = DecisionMatrixEngine.evaluate("TEST", scores)
+        assert decision["level"] == "L2"
+        assert decision["thresholds"]["l2_min_investment"] == 70.0
+    finally:
+        reset_runtime_config()
