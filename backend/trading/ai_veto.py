@@ -312,9 +312,21 @@ def evaluate_trade_veto(
     fail_safe_mode: str = "DETERMINISTIC_ONLY",
     news_items: Optional[List[Dict[str, Any]]] = None,
     fundamentals: Optional[Dict[str, Any]] = None,
+    market_regime: Optional[Dict[str, Any]] = None,
+    crash_halt: Optional[Dict[str, Any]] = None,
+    macro_calendar: Optional[Dict[str, Any]] = None,
+    bars: Optional[List[Dict[str, Any]]] = None,
+    include_live_regime: Optional[bool] = None,
     enable_llm: bool = True,
 ) -> Dict[str, Any]:
-    """Run deterministic Black-Swan + Devil's Advocate checks followed by optional LLM review."""
+    """Run deterministic Black-Swan + Macro Regime + Devil's Advocate checks followed by optional LLM review."""
+    from services.macro_calendar import get_macro_calendar_snapshot
+    from services.market_regime import (
+        evaluate_crash_halt,
+        get_cross_market_liquidity,
+        get_vix_regime_snapshot,
+    )
+
     ident = resolve_symbol_identity(symbol)
     canonical = ident["canonical"]
     market = ident["market"]
@@ -340,6 +352,7 @@ def evaluate_trade_veto(
             "devils_advocate": [],
             "news_checked_count": 0,
             "next_earnings_days": None,
+            "regime_snapshot": None,
             "llm_status": "skipped_exit",
             "llm_veto_degraded": False,
             "llm_error": None,
@@ -383,11 +396,55 @@ def evaluate_trade_veto(
             news_list = []
             news_unavailable = True
 
+    # 2b. Gather live macro regime / crash halt / macro calendar when running live (or explicitly injected)
+    auto_live_regime = (
+        bool(include_live_regime)
+        if include_live_regime is not None
+        else (fundamentals is None and news_items is None)
+    )
+    vix_snap: Optional[Dict[str, Any]] = None
+    liq_snap: Optional[Dict[str, Any]] = None
+    if market_regime is not None:
+        if "vix_regime" in market_regime or "cross_market_liquidity" in market_regime:
+            vix_snap = market_regime.get("vix_regime")
+            liq_snap = market_regime.get("cross_market_liquidity")
+        else:
+            vix_snap = market_regime
+    elif auto_live_regime:
+        try:
+            vix_snap = get_vix_regime_snapshot(force_refresh=False)
+        except Exception as exc:  # noqa: BLE001
+            logger.debug("Veto VIX regime fetch skipped: %s", exc)
+        try:
+            liq_snap = get_cross_market_liquidity(force_refresh=False)
+        except Exception as exc:  # noqa: BLE001
+            logger.debug("Veto liquidity fetch skipped: %s", exc)
+
+    crash_snap: Optional[Dict[str, Any]] = crash_halt
+    if crash_snap is None:
+        use_bars = bars
+        if use_bars is None and auto_live_regime:
+            try:
+                use_bars = gateway.get_historical_bars(canonical, period="1mo", interval="1d", force_refresh=False)
+            except Exception as exc:  # noqa: BLE001
+                logger.debug("Veto crash bars fetch skipped for %s: %s", canonical, exc)
+                use_bars = None
+        if use_bars:
+            crash_snap = evaluate_crash_halt(canonical, use_bars, live_price=entry_price)
+
+    cal_snap: Optional[Dict[str, Any]] = macro_calendar
+    if cal_snap is None and auto_live_regime:
+        try:
+            cal_snap = get_macro_calendar_snapshot(force_refresh=False)
+        except Exception as exc:  # noqa: BLE001
+            logger.debug("Veto macro calendar fetch skipped: %s", exc)
+
     # 3. Deterministic hard rules
     det_decision = "ALLOW"
     risk_score = 12
     triggered_rules: List[Dict[str, Any]] = []
     devils_advocate: List[str] = []
+    force_human_confirm = False
 
     # 3a. Earnings window blackout
     if next_earnings_days is not None and 0 <= next_earnings_days <= 2:
@@ -448,13 +505,100 @@ def evaluate_trade_veto(
     else:
         devils_advocate.append("未显式提供结构化止损/止盈参考位，建议依赖硬风控闸门强制校验止损。")
 
+    # 3d. VIX term-structure backwardation / extreme panic hard brake -> VETO_BLOCK
+    if isinstance(vix_snap, dict):
+        if vix_snap.get("hard_brake"):
+            det_decision = _higher_decision(det_decision, "VETO_BLOCK")
+            risk_score = max(risk_score, 90)
+            ratio = vix_snap.get("vix_term_ratio")
+            spot = vix_snap.get("vix_spot")
+            detail = (
+                f"VIX 期限结构倒挂或极端恐慌硬刹车生效（VIX={spot}, VIX/VIX3M={ratio}），硬规则禁止自动新开仓。"
+                if ratio is not None
+                else f"VIX 极端恐慌硬刹车生效（VIX={spot} ≥ 30），硬规则禁止自动新开仓。"
+            )
+            triggered_rules.append(
+                {
+                    "rule": "VIX_BACKWARDATION_BRAKE",
+                    "severity": "CRITICAL",
+                    "decision": "VETO_BLOCK",
+                    "label": "VIX 期限倒挂硬刹车",
+                    "detail": detail,
+                }
+            )
+            devils_advocate.append(detail)
+        elif vix_snap.get("degraded"):
+            devils_advocate.append("VIX 期限结构源暂不可用（盲区降级），请手动关注大盘波动风险。")
+
+    # 3e. Single-stock ATR crash halt / 3-day anti-knife cooldown -> VETO_BLOCK
+    if isinstance(crash_snap, dict) and (crash_snap.get("halt_active") or crash_snap.get("cooldown_active")):
+        det_decision = _higher_decision(det_decision, "VETO_BLOCK")
+        risk_score = max(risk_score, 92)
+        rule_code = "ATR_CRASH_HALT" if crash_snap.get("halt_active") else "CRASH_3D_COOLDOWN"
+        label = "单标暴跌熔断防接刀" if crash_snap.get("halt_active") else "3日暴跌防接刀冷却"
+        detail = crash_snap.get("reason") or f"{canonical} 处于单标暴跌防接飞刀保护期，禁止左侧新开仓。"
+        triggered_rules.append(
+            {
+                "rule": rule_code,
+                "severity": "CRITICAL",
+                "decision": "VETO_BLOCK",
+                "label": label,
+                "detail": detail,
+            }
+        )
+        devils_advocate.append(detail)
+
+    # 3f. Tier-1 US macro release 15-minute anti-whipsaw blackout -> VETO_BLOCK
+    if isinstance(cal_snap, dict):
+        if cal_snap.get("blackout_active"):
+            det_decision = _higher_decision(det_decision, "VETO_BLOCK")
+            risk_score = max(risk_score, 86)
+            detail = cal_snap.get("banner_zh") or "美国重磅宏观数据发布前 15 分钟防插针黑窗生效，硬规则暂停新开仓。"
+            triggered_rules.append(
+                {
+                    "rule": "MACRO_EVENT_15M_BLACKOUT",
+                    "severity": "CRITICAL",
+                    "decision": "VETO_BLOCK",
+                    "label": "宏观重磅数据 15 分钟黑窗",
+                    "detail": detail,
+                }
+            )
+            devils_advocate.append(detail)
+        elif cal_snap.get("upcoming_warning") and cal_snap.get("banner_zh"):
+            devils_advocate.append(cal_snap["banner_zh"])
+            risk_score = max(risk_score, 36)
+
+    # 3g. Cross-market liquidity tightening (HYG/IEF, DXY, USD/JPY) -> REDUCE_HALF (+ force human confirm if >=2)
+    if isinstance(liq_snap, dict) and int(liq_snap.get("stress_count") or 0) >= 1:
+        stress_cnt = int(liq_snap["stress_count"])
+        flags_txt = "、".join(liq_snap.get("stress_flags") or [])
+        det_decision = _higher_decision(det_decision, "REDUCE_HALF")
+        risk_score = max(risk_score, 74 if stress_cnt >= 2 else 54)
+        if stress_cnt >= 2:
+            force_human_confirm = True
+        detail = (
+            f"跨市场流动性多因子共振收紧（{flags_txt}），触发半仓保护（REDUCE_HALF）并强制转入人工复核。"
+            if stress_cnt >= 2
+            else f"跨市场流动性局部收紧（{flags_txt}），自动触发仓位减半保护（REDUCE_HALF）。"
+        )
+        triggered_rules.append(
+            {
+                "rule": "CROSS_MARKET_LIQUIDITY_STRESS",
+                "severity": "HIGH" if stress_cnt >= 2 else "MEDIUM",
+                "decision": "REDUCE_HALF",
+                "label": "跨市场流动性收紧保护",
+                "detail": detail,
+            }
+        )
+        devils_advocate.append(detail)
+
     if news_unavailable or not news_list:
         devils_advocate.append("当前未拉取到该标的最新快讯，黑天鹅事件覆盖存在信息盲区，请保持仓位克制。")
 
     det_summary = (
         "；".join(r["detail"] for r in triggered_rules[:2])
         if triggered_rules
-        else f"确定性黑天鹅预检通过（已扫描 {len(news_list)} 条快讯，无高危事件或 48h 财报窗口）"
+        else f"确定性黑天鹅预检通过（已扫描 {len(news_list)} 条快讯，无高危事件、VIX 倒挂、暴跌熔断或 48h 财报窗口）"
     )
 
     # 4. Optional LLM semantic risk review
@@ -462,7 +606,6 @@ def evaluate_trade_veto(
     llm_status = "disabled"
     llm_error: Optional[str] = None
     llm_degraded = False
-    force_human_confirm = False
     final_decision = det_decision
 
     if enable_llm:
@@ -492,21 +635,34 @@ def evaluate_trade_veto(
                 force_human_confirm = True
 
     if final_decision == "VETO_BLOCK":
+        block_rule = next((r for r in triggered_rules if r["decision"] == "VETO_BLOCK"), None)
         reason = (
-            triggered_rules[0]["detail"]
-            if any(r["decision"] == "VETO_BLOCK" for r in triggered_rules)
+            block_rule["detail"]
+            if block_rule is not None
             else (llm_review["reason"] if llm_review else "黑天鹅风控官已拦截该开仓委托")
         )
     elif final_decision == "REDUCE_HALF":
+        half_rule = next((r for r in triggered_rules if r["decision"] == "REDUCE_HALF"), None)
         reason = (
-            triggered_rules[0]["detail"]
-            if any(r["decision"] == "REDUCE_HALF" for r in triggered_rules)
+            half_rule["detail"]
+            if half_rule is not None
             else (llm_review["reason"] if llm_review else "存在中度事件风险，触发仓位减半保护")
         )
     else:
         reason = det_summary
         if llm_degraded and force_human_confirm:
             reason = f"LLM 风控复核异常降级（{llm_error}），按保守策略自动转入待人工确认队列。"
+
+    regime_snapshot = {
+        "vix_state": vix_snap.get("state") if isinstance(vix_snap, dict) else None,
+        "vix_term_ratio": vix_snap.get("vix_term_ratio") if isinstance(vix_snap, dict) else None,
+        "vix_hard_brake": bool(vix_snap.get("hard_brake")) if isinstance(vix_snap, dict) else False,
+        "liquidity_stress_level": liq_snap.get("stress_level") if isinstance(liq_snap, dict) else None,
+        "liquidity_stress_count": int(liq_snap.get("stress_count") or 0) if isinstance(liq_snap, dict) else 0,
+        "crash_halt_active": bool(crash_snap.get("halt_active")) if isinstance(crash_snap, dict) else False,
+        "crash_cooldown_active": bool(crash_snap.get("cooldown_active")) if isinstance(crash_snap, dict) else False,
+        "macro_blackout_active": bool(cal_snap.get("blackout_active")) if isinstance(cal_snap, dict) else False,
+    }
 
     return {
         "symbol": canonical,
@@ -518,9 +674,10 @@ def evaluate_trade_veto(
         "reason": reason[:320],
         "deterministic_decision": det_decision,
         "triggered_rules": triggered_rules,
-        "devils_advocate": devils_advocate[:6],
+        "devils_advocate": devils_advocate[:8],
         "news_checked_count": len(news_list),
         "next_earnings_days": next_earnings_days,
+        "regime_snapshot": regime_snapshot,
         "llm_status": llm_status,
         "llm_veto_degraded": llm_degraded,
         "llm_error": llm_error,

@@ -772,6 +772,26 @@ export type AiInterpretation = {
   model: string;
   content: string;
   evidence_refs: string[];
+  risk_override_applied?: boolean;
+};
+
+export type RiskLockInfo = {
+  active: boolean;
+  reasons: string[];
+  override_applied: boolean;
+};
+
+export type CrashHaltInfo = {
+  symbol: string;
+  halt_active: boolean;
+  cooldown_active: boolean;
+  guillotine_flush: boolean;
+  exempt_inverse_etf: boolean;
+  atr_pct: number | null;
+  crash_threshold_pct: number | null;
+  latest_pct_change: number | null;
+  intraday_flush_pct: number | null;
+  reason: string | null;
 };
 
 export type ResearchBrief = {
@@ -794,6 +814,8 @@ export type ResearchBrief = {
   inferences: ResearchDimension[];
   falsification_conditions: string[];
   ai_interpretation: AiInterpretation | null;
+  risk_lock?: RiskLockInfo;
+  crash_halt?: CrashHaltInfo;
   data_quality: ScoreDataQuality;
   provenance: Record<string, unknown>;
   unavailable_metrics: string[];
@@ -2951,4 +2973,257 @@ export function removeSymbolFromWatchlistGroup(
     `/api/workbench/watchlist/groups/${encodeURIComponent(groupId)}/items/${encodeURIComponent(symbol)}`,
     { method: "DELETE" },
   );
+}
+
+// ---------------------------------------------------------------------------
+// QuantPilot v3.3 Radar Risk Suite: Regime, Options Wall, Macro Calendar & Signal Ledger
+// ---------------------------------------------------------------------------
+
+export type VixRegimeSnapshot = {
+  available: boolean;
+  degraded: boolean;
+  state:
+    | "BACKWARDATION_BRAKE"
+    | "WASHOUT_BOTTOM_WINDOW"
+    | "ELEVATED_CAUTION"
+    | "CALM_CONTANGO"
+    | "UNAVAILABLE"
+    | string;
+  tone: "positive" | "negative" | "caution" | "neutral" | string;
+  badge_zh: string;
+  summary_zh: string;
+  session_code: string;
+  hard_brake: boolean;
+  bottom_window_active: boolean;
+  bottom_premarket_preview: boolean;
+  vix_spot: number | null;
+  vix_pct: number | null;
+  vix3m_spot: number | null;
+  vix_term_ratio: number | null;
+  term_structure_state: string;
+  term_structure_zh: string;
+  vix_10d_peak: number | null;
+  vix_drawdown_from_peak_pct: number | null;
+  vxn_spot: number | null;
+  vxn_vix_spread: number | null;
+  tech_deleverage: boolean;
+  tech_fear_zh: string;
+  vvix_spot: number | null;
+  as_of: string | null;
+  updated_at: string;
+};
+
+export type CrossMarketLiquiditySnapshot = {
+  available: boolean;
+  degraded: boolean;
+  stress_level: "calm" | "warn" | "danger" | "degraded" | string;
+  stress_count: number;
+  stress_flags: string[];
+  credit_stress: boolean;
+  dxy_tightening: boolean;
+  carry_unwind: boolean;
+  hyg_ief_ratio: number | null;
+  hyg_ief_1d_pct: number | null;
+  hyg_ief_5d_pct: number | null;
+  dxy_spot: number | null;
+  dxy_1d_pct: number | null;
+  dxy_5d_pct: number | null;
+  usdjpy_spot: number | null;
+  usdjpy_1d_pct: number | null;
+  usdjpy_5d_pct: number | null;
+  badge_zh: string;
+  summary_zh: string;
+  updated_at: string;
+};
+
+export type DefensiveFlightSnapshot = {
+  available: boolean;
+  is_alert: boolean;
+  flight_score: number | null;
+  def_mean_pct: number | null;
+  off_mean_pct: number | null;
+  source_mode: string;
+  session_code: string;
+  summary_zh: string;
+};
+
+export type MacroCalendarEvent = {
+  id: string;
+  event_code: string;
+  title: string;
+  title_zh: string;
+  country: string;
+  impact: string;
+  scheduled_at_utc: string;
+  forecast: string | null;
+  previous: string | null;
+  actual: string | null;
+  minutes_to_release: number;
+  in_blackout: boolean;
+  in_warning: boolean;
+  released: boolean;
+};
+
+export type MacroCalendarSnapshot = {
+  available: boolean;
+  degraded: boolean;
+  blackout_active: boolean;
+  upcoming_warning: boolean;
+  blackout_events: MacroCalendarEvent[];
+  upcoming_events: MacroCalendarEvent[];
+  next_event: MacroCalendarEvent | null;
+  events: MacroCalendarEvent[];
+  banner_zh: string;
+  evaluated_at: string;
+};
+
+export type MarketRegimeResponse = {
+  vix_regime: VixRegimeSnapshot;
+  cross_market_liquidity: CrossMarketLiquiditySnapshot;
+  defensive_flight: DefensiveFlightSnapshot;
+  macro_calendar: MacroCalendarSnapshot;
+  risk_lock: RiskLockInfo;
+  updated_at: string;
+};
+
+export type OptionsWallLevel = {
+  strike: number;
+  volume: number;
+  open_interest: number;
+  dollar_premium: number;
+  unusual_opening: boolean;
+  option_type: "Call" | "Put" | string;
+};
+
+export type OptionsWallResponse = {
+  symbol: string;
+  market?: string;
+  supported: boolean;
+  available: boolean;
+  degraded?: boolean;
+  reason?: string;
+  expiration?: string;
+  days_to_expiry?: number | null;
+  spot_price?: number | null;
+  is_inverse_etf?: boolean;
+  call_volume?: number;
+  put_volume?: number;
+  call_dollar_premium?: number;
+  put_dollar_premium?: number;
+  volume_pcr?: number;
+  dollar_pcr?: number;
+  effective_pcr?: number;
+  sentiment?: string;
+  sentiment_tone?: string;
+  sentiment_zh?: string;
+  call_wall?: OptionsWallLevel | null;
+  put_wall?: OptionsWallLevel | null;
+  atm_iv_pct?: number | null;
+  expected_move_pct?: number | null;
+  expected_low?: number | null;
+  expected_high?: number | null;
+  source?: string;
+  updated_at?: string;
+};
+
+export type SplitGuardMeta = {
+  split_detected?: boolean;
+  split_healed?: boolean;
+  split_factor?: number | null;
+  healed_bars?: number;
+  split_date?: string | null;
+  split_suspect_unhealed?: boolean;
+  suspect_ratio?: number | null;
+  warning_zh?: string | null;
+};
+
+export type SymbolGuardsResponse = {
+  symbol: string;
+  market: string;
+  crash_halt: CrashHaltInfo;
+  split_guard?: SplitGuardMeta | null;
+};
+
+export type SignalLedgerItem = {
+  id: number;
+  dedupe_key: string;
+  source: string;
+  signal_type: string;
+  signal_label_zh: string;
+  direction: "LONG" | "BEAR_DEFENSE" | string;
+  symbol: string;
+  market: string;
+  title: string;
+  trigger_date: string;
+  triggered_at: string | null;
+  entry_price: number;
+  reference_level: number | null;
+  status: "OPEN" | "PARTIAL" | "COMPLETE" | string;
+  settled: boolean;
+  outcome_hit: boolean | null;
+  primary_ret_pct: number | null;
+  ret_source: string | null;
+  ret_eod_pct: number | null;
+  ret_t3_pct: number | null;
+  ret_t5_pct: number | null;
+  mae_pct: number | null;
+  mfe_pct: number | null;
+  backfilled_at: string | null;
+};
+
+export type SignalLedgerSummaryResponse = {
+  days: number;
+  total_records: number;
+  settled_total: number;
+  long_stats: {
+    total: number;
+    settled: number;
+    wins: number;
+    win_rate_pct: number | null;
+    avg_eod_pct: number | null;
+    avg_t3_pct: number | null;
+    avg_t5_pct: number | null;
+    avg_mae_pct: number | null;
+    avg_mfe_pct: number | null;
+  };
+  defense_stats: {
+    total: number;
+    settled: number;
+    effective_hits: number;
+    effectiveness_pct: number | null;
+    avg_eod_pct: number | null;
+    avg_t3_pct: number | null;
+    avg_mae_pct: number | null;
+  };
+  items: SignalLedgerItem[];
+};
+
+export function fetchMarketRegime(refresh = false): Promise<MarketRegimeResponse> {
+  return request(`/api/market/regime${refresh ? "?refresh=true" : ""}`, { timeoutMs: 25_000 });
+}
+
+export function fetchOptionsWall(symbol: string, refresh = false): Promise<OptionsWallResponse> {
+  return request(
+    `/api/market/options/${encodeURIComponent(symbol)}${refresh ? "?refresh=true" : ""}`,
+    { timeoutMs: 25_000 },
+  );
+}
+
+export function fetchMacroCalendar(refresh = false): Promise<MacroCalendarSnapshot> {
+  return request(`/api/market/macro-calendar${refresh ? "?refresh=true" : ""}`, { timeoutMs: 15_000 });
+}
+
+export function fetchSymbolGuards(symbol: string): Promise<SymbolGuardsResponse> {
+  return request(`/api/market/guards/${encodeURIComponent(symbol)}`, { timeoutMs: 15_000 });
+}
+
+export function fetchSignalLedger(days = 30, limit = 50): Promise<SignalLedgerSummaryResponse> {
+  return request(`/api/signals/ledger?days=${days}&limit=${limit}`, { timeoutMs: 15_000 });
+}
+
+export function backfillSignalLedger(): Promise<{
+  backfill: { checked: number; updated: number; completed: number; max_settled_date: string };
+  ledger: SignalLedgerSummaryResponse;
+}> {
+  return request("/api/signals/ledger/backfill", { method: "POST", timeoutMs: 30_000 });
 }

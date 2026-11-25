@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import json
 from dataclasses import asdict, dataclass, field
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 from trading.brokers.base import OrderRequest
 from trading.quantizer import validate_market_order_rules
@@ -69,6 +69,37 @@ class RiskEvaluationResult:
         }
 
 
+# Cross-market mirror / leveraged ETF groups sharing the same underlying risk factor.
+# Prevents accidental leveraged stacking (e.g. holding QQQ + TQQQ) or contradictory hedging (SOXL + SOXS).
+MIRROR_ETF_GROUPS: Tuple[frozenset, ...] = (
+    frozenset({"QQQ", "QQQM", "TQQQ", "SQQQ", "QLD", "QID"}),
+    frozenset({"SPY", "VOO", "IVV", "UPRO", "SPXU", "SSO", "SDS"}),
+    frozenset({"SOXX", "SMH", "SOXL", "SOXS"}),
+    frozenset({"IWM", "TNA", "TZA"}),
+    frozenset({"NVDA", "NVDL", "NVDS", "NVDX"}),
+    frozenset({"TSLA", "TSLL", "TSLQ"}),
+    frozenset({"BTC-USDT", "BTC-USDC", "IBIT", "FBTC", "BITO"}),
+    frozenset({"2800.HK", "3033.HK", "7226.HK", "7552.HK", "7200.HK", "7500.HK"}),
+)
+
+
+def find_mirror_conflicts(symbol: str, held_symbols: Optional[List[str]]) -> List[str]:
+    """Return any currently held symbols in the same mirror/leveraged group (excluding `symbol` itself)."""
+    if not held_symbols:
+        return []
+    target = str(symbol or "").strip().upper()
+    if not target:
+        return []
+    held_norm = {str(s).strip().upper() for s in held_symbols if str(s or "").strip()}
+    conflicts: List[str] = []
+    for grp in MIRROR_ETF_GROUPS:
+        if target in grp:
+            for h in sorted(held_norm):
+                if h != target and h in grp and h not in conflicts:
+                    conflicts.append(h)
+    return conflicts
+
+
 def parse_whitelist(raw_json: Optional[str]) -> List[str]:
     if not raw_json:
         return []
@@ -103,6 +134,7 @@ class RiskGuard:
         peak_equity: Optional[float] = None,
         today_order_count: int = 0,
         already_confirmed: bool = False,
+        held_symbols: Optional[List[str]] = None,
     ) -> RiskEvaluationResult:
         checks: List[RiskCheckItem] = []
         clamps: List[Dict[str, Any]] = []
@@ -259,6 +291,31 @@ class RiskGuard:
                         detail="白名单校验通过（未限制或已命中白名单）。",
                     )
                 )
+
+            # 5b. Mirror / leveraged ETF mutual-exclusion check (prevents double-counting / contradictory hedges)
+            if side == "BUY" and held_symbols:
+                conflicts = find_mirror_conflicts(order_req.symbol, held_symbols)
+                if conflicts:
+                    checks.append(
+                        RiskCheckItem(
+                            rule="mirror_group_conflict",
+                            label="镜像/杠杆 ETF 互斥校验",
+                            passed=False,
+                            detail=(
+                                f"账户已持有同底层镜像标的 {', '.join(conflicts)}，"
+                                f"禁止再开仓 {order_req.symbol}，防止隐性杠杆叠加或反向自相抵消。"
+                            ),
+                        )
+                    )
+                else:
+                    checks.append(
+                        RiskCheckItem(
+                            rule="mirror_group_conflict",
+                            label="镜像/杠杆 ETF 互斥校验",
+                            passed=True,
+                            detail="未检测到同底层镜像/杠杆 ETF 冲突持仓。",
+                        )
+                    )
 
             # 6. Mandatory stop-loss check
             require_sl = bool(policy.get("require_stop_loss", True))

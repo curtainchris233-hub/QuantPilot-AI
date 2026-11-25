@@ -716,10 +716,15 @@ def _load_account_risk_context(
     total_holdings_value = float(snap.holdings_value) if snap is not None else 0.0
     existing_qty = 0.0
     existing_val = 0.0
+    held_symbols: List[str] = []
     if snap is not None:
         for p in _parse_json(snap.positions_json, []):
-            if str(p.get("symbol") or "").upper() == symbol.upper():
-                existing_qty += float(p.get("quantity") or 0.0)
+            p_sym = str(p.get("symbol") or "").strip().upper()
+            p_qty = float(p.get("quantity") or 0.0)
+            if p_sym and p_qty > 1e-9 and p_sym not in held_symbols:
+                held_symbols.append(p_sym)
+            if p_sym == symbol.upper():
+                existing_qty += p_qty
                 existing_val += float(p.get("market_value") or 0.0)
 
     now = _utcnow_naive()
@@ -767,6 +772,7 @@ def _load_account_risk_context(
         "total_holdings_value": total_holdings_value,
         "existing_qty": existing_qty,
         "existing_val": existing_val,
+        "held_symbols": held_symbols,
         "same_day_bought_qty": same_day_bought_qty,
         "day_start_equity": day_start_equity,
         "peak_equity": peak_equity,
@@ -932,6 +938,7 @@ def submit_order_intent(payload: Dict[str, Any]) -> Dict[str, Any]:
             peak_equity=ctx["peak_equity"],
             today_order_count=ctx["today_order_count"],
             already_confirmed=False,
+            held_symbols=ctx["held_symbols"],
         )
 
         # Apply non-redistributing graduated drawdown halving (e.g. 0.5x when drawdown >= halve_drawdown_pct)
@@ -1124,6 +1131,7 @@ def confirm_pending_order(order_id: int) -> Dict[str, Any]:
             peak_equity=ctx["peak_equity"],
             today_order_count=ctx["today_order_count"],
             already_confirmed=True,
+            held_symbols=ctx["held_symbols"],
         )
         order_row.risk_check_json = json.dumps(risk_eval.to_dict(), ensure_ascii=False)
         if not risk_eval.allowed:

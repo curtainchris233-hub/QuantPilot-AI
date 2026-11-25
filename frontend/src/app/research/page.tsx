@@ -531,14 +531,24 @@ function ResearchWorkbenchInner() {
               ) : null}
             </Collapsible>
 
-            {/* 1. AI Interpretation Block (strictly separated, shown ONLY when present) */}
+            {/* 1. Hard Risk Lock Banner (shown ONLY when active) */}
+            {brief.risk_lock?.active ? (
+              <Notice tone="danger" title="系统代码级硬风控锁定生效">
+                {brief.risk_lock.reasons.join("；")}。当前严禁左侧接飞刀或激进重仓抄底，请优先以防守与等待右侧企稳为准。
+              </Notice>
+            ) : null}
+
+            {/* 1b. AI Interpretation Block (strictly separated, shown ONLY when present) */}
             {brief.ai_interpretation ? (
               <Card className="border-accent/40 bg-accentSoft/30">
                 <CardHeader
                   title={
-                    <span className="flex items-center gap-1.5 text-body text-accentStrong">
+                    <span className="flex flex-wrap items-center gap-1.5 text-body text-accentStrong">
                       <Sparkles className="h-4 w-4" aria-hidden />
-                      AI 深度解读（基于已核验证据生成 · 非投资建议）
+                      <span>AI 深度解读（基于已核验证据生成 · 非投资建议）</span>
+                      {brief.ai_interpretation.risk_override_applied ? (
+                        <Pill tone="negative">硬风控后置覆盖已介入</Pill>
+                      ) : null}
                     </span>
                   }
                   aside={

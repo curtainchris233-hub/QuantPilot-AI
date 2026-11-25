@@ -16,15 +16,19 @@ import {
   ApiError,
   addWatchlistItem,
   fetchBars,
+  fetchOptionsWall,
   fetchQuote,
   fetchScore,
+  fetchSymbolGuards,
   fetchWatchlist,
   generateTradePlan,
   removeWatchlistItem,
   type Bar,
+  type OptionsWallResponse,
   type Quote,
   type ScoreProvenance,
   type ScoreResult,
+  type SymbolGuardsResponse,
   type TradePlan,
 } from "@/lib/api";
 import {
@@ -34,6 +38,7 @@ import {
   labelMetricKey,
 } from "@/lib/format";
 import { rememberSymbol } from "@/components/Navbar";
+import { OptionsWallCard } from "@/components/OptionsWallCard";
 import { PriceAlertModal } from "@/components/PriceAlertModal";
 import { SymbolTabStrip } from "@/components/SymbolTabStrip";
 import TradePlanModal from "@/components/TradePlanModal";
@@ -125,6 +130,8 @@ export default function StockPage() {
   const [planError, setPlanError] = useState<string | null>(null);
   const [planLoading, setPlanLoading] = useState(false);
   const [planOpen, setPlanOpen] = useState(false);
+  const [optionsWall, setOptionsWall] = useState<OptionsWallResponse | null>(null);
+  const [symbolGuards, setSymbolGuards] = useState<SymbolGuardsResponse | null>(null);
 
   const { quotes: liveQuoteMap } = useLiveQuotes(symbol ? [symbol] : [], {
     intervalMs: 30_000,
@@ -145,6 +152,8 @@ export default function StockPage() {
   useEffect(() => {
     if (!symbol) return;
     let alive = true;
+    setOptionsWall(null);
+    setSymbolGuards(null);
     fetchWatchlist()
       .then((res) => {
         if (!alive) return;
@@ -152,6 +161,16 @@ export default function StockPage() {
           (w) => w.canonical_symbol.toUpperCase() === symbol || w.symbol.toUpperCase() === symbol,
         );
         setInWatchlist(found);
+      })
+      .catch(() => {});
+    fetchOptionsWall(symbol, false)
+      .then((res) => {
+        if (alive) setOptionsWall(res);
+      })
+      .catch(() => {});
+    fetchSymbolGuards(symbol)
+      .then((res) => {
+        if (alive) setSymbolGuards(res);
       })
       .catch(() => {});
     return () => {
@@ -469,6 +488,25 @@ export default function StockPage() {
         </Notice>
       ) : null}
 
+      {symbolGuards?.crash_halt?.halt_active || symbolGuards?.crash_halt?.cooldown_active ? (
+        <Notice
+          tone="danger"
+          title={
+            symbolGuards.crash_halt.halt_active
+              ? "单标 ATR 暴跌熔断防接刀生效"
+              : "3 日暴跌防接飞刀冷却保护中"
+          }
+        >
+          {symbolGuards.crash_halt.reason}
+        </Notice>
+      ) : null}
+
+      {symbolGuards?.split_guard?.split_suspect_unhealed ? (
+        <Notice tone="warn" title="检测到疑似未除权拆合股跳变">
+          {symbolGuards.split_guard.warning_zh}
+        </Notice>
+      ) : null}
+
       {plan && plan.status !== "PENDING" && tab !== "plan" ? (
         <Notice tone="warn" title="交易计划未生成">
           {plan.reason || "该标的当前不满足生成条件。"}
@@ -566,6 +604,9 @@ export default function StockPage() {
           </div>
         )}
       </Card>
+
+      {/* US Equity Options Anomaly Wall & Weekly Expected Move (silently hidden for HK/A-share/Crypto) */}
+      {optionsWall ? <OptionsWallCard data={optionsWall} /> : null}
 
       {/* Detail Tabs (GPU sliding indicator) */}
       <SegmentedTabs

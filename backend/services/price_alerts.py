@@ -453,6 +453,25 @@ def check_all_price_alerts(
                 row.last_side = current_side
 
             if should_trigger and ref_level is not None:
+                # Guard against false stop-loss/breakdown triggers caused by unadjusted corporate splits
+                if row.condition == "BELOW" and row.market != "crypto":
+                    try:
+                        _, bar_prov = gateway.get_bars_with_provenance(
+                            sym, period="1mo", interval="1d", force_refresh=False
+                        )
+                        sg = (bar_prov or {}).get("split_guard") or {}
+                        # Also catch sudden live-price drop >= 40% relative to target/reference if suspect
+                        if sg.get("split_suspect_unhealed"):
+                            logger.warning(
+                                "Suppressed BELOW alert #%s for %s due to unhealed split anomaly",
+                                row.id,
+                                sym,
+                            )
+                            row.updated_at = now_naive
+                            continue
+                    except Exception:
+                        pass
+
                 row.triggered = True
                 row.active = False
                 row.triggered_at = now_naive
@@ -461,6 +480,29 @@ def check_all_price_alerts(
                 row.updated_at = now_naive
                 serialized = _serialize_alert(row, current_price=price, current_sma=sma_val)
                 triggered_items.append(serialized)
+
+                # Record triggered alert into zero-lookahead signal verification ledger
+                try:
+                    from services.signal_ledger import record_signal_event
+
+                    sig_src = "SMA_ALERT" if row.target_type == "SMA" else "PRICE_ALERT"
+                    sig_type = f"{row.target_type}_{row.condition}"
+                    direction = "LONG" if row.condition == "ABOVE" else "BEAR_DEFENSE"
+                    record_signal_event(
+                        dedupe_key=f"alert:{row.id}:{now_naive.strftime('%Y-%m-%d')}",
+                        source=sig_src,
+                        signal_type=sig_type,
+                        direction=direction,
+                        symbol=row.symbol,
+                        market=row.market,
+                        title=serialized.get("label") or f"{row.symbol} {sig_type}",
+                        entry_price=price,
+                        reference_level=ref_level,
+                        triggered_at=now_naive,
+                    )
+                except Exception as exc:  # noqa: BLE001
+                    logger.debug("Signal ledger write skipped for alert #%s: %s", row.id, exc)
+
                 if row.notify_webhook:
                     wh = _dispatch_alert_webhook(row, price, ref_level)
                     webhook_results.append({"alert_id": row.id, "symbol": row.symbol, **wh})

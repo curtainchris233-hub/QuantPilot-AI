@@ -287,3 +287,96 @@ def get_sector_heatmap(
     }
 
 
+@router.get("/regime")
+def get_market_regime(
+    refresh: bool = Query(False, description="Force refresh VIX term structure, liquidity & macro calendar"),
+):
+    """
+    Aggregated market regime snapshot:
+    - VIX term-structure state machine (^VIX / ^VIX3M / ^VXN / ^VVIX)
+    - Cross-market liquidity 3-factor stress (HYG/IEF, DXY/UUP, USD/JPY)
+    - Defensive-flight divergence (spot regular hours / futures proxy off-hours)
+    - Tier-1 US macro calendar 15-minute blackout status
+    """
+    from services.market_regime import get_full_market_regime
+
+    return get_full_market_regime(force_refresh=refresh)
+
+
+@router.get("/options/{symbol}")
+def get_symbol_options_wall(
+    symbol: str,
+    refresh: bool = Query(False, description="Force refresh options chain cache"),
+):
+    """
+    US equity/ETF options anomaly wall, directional dollar PCR, ATM IV & weekly Expected Move.
+    Non-US markets gracefully return `supported: false` without error noise.
+    """
+    from services.options_wall import get_options_wall
+
+    try:
+        spot: Optional[float] = None
+        try:
+            q = gateway.get_quote(symbol, force_refresh=False)
+            px = q.get("price")
+            if isinstance(px, (int, float)) and px > 0 and q.get("quality_status") != QualityStatus.UNAVAILABLE:
+                spot = float(px)
+        except Exception:
+            spot = None
+        return get_options_wall(symbol, spot_price=spot, force_refresh=refresh)
+    except InvalidSymbolError as exc:
+        raise _invalid_symbol_http(exc)
+
+
+@router.get("/macro-calendar")
+def get_us_macro_calendar(
+    refresh: bool = Query(False, description="Force refresh Tier-1 US macro calendar"),
+):
+    """
+    Weekly Tier-1 US macro releases (CPI / Core CPI / PPI / PCE / NFP / FOMC)
+    and real-time 15-minute anti-whipsaw blackout evaluation.
+    """
+    from services.macro_calendar import get_macro_calendar_snapshot
+
+    return get_macro_calendar_snapshot(force_refresh=refresh)
+
+
+@router.get("/guards/{symbol}")
+def get_symbol_guards(symbol: str):
+    """
+    Single-stock defensive guard status across all markets:
+    - ATR-adaptive crash halt & 3-day anti-knife-catching cooldown
+    - Stock split / reverse-split anomaly & self-healing provenance
+    """
+    from services.market_regime import evaluate_crash_halt
+
+    try:
+        ident = resolve_symbol_identity(symbol)
+        canonical = ident["canonical"]
+        bars, bar_prov = gateway.get_bars_with_provenance(
+            canonical, period="1mo", interval="1d", force_refresh=False
+        )
+        quote: Dict[str, Any] = {}
+        try:
+            quote = gateway.get_quote(canonical, force_refresh=False) or {}
+        except Exception:
+            quote = {}
+        px = quote.get("price")
+        chg = quote.get("change_percent")
+        hi = quote.get("high")
+        crash_halt = evaluate_crash_halt(
+            canonical,
+            bars,
+            live_price=float(px) if isinstance(px, (int, float)) and px > 0 else None,
+            live_change_pct=float(chg) if isinstance(chg, (int, float)) else None,
+            intraday_high=float(hi) if isinstance(hi, (int, float)) and hi > 0 else None,
+        )
+        return {
+            "symbol": canonical,
+            "market": ident["market"],
+            "crash_halt": crash_halt,
+            "split_guard": (bar_prov or {}).get("split_guard"),
+        }
+    except InvalidSymbolError as exc:
+        raise _invalid_symbol_http(exc)
+

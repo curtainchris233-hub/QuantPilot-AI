@@ -1203,8 +1203,17 @@ class MarketDataGateway:
                     final_daily = list(bar_result.bars)
 
             if use_live_result:
+                from data_gateway.split_guard import detect_and_heal_bars
+
+                guarded_daily, split_meta = detect_and_heal_bars(
+                    canonical,
+                    ident["market"],
+                    final_daily,
+                    yahoo_symbol=ident["yahoo"],
+                    allow_network_lookup=True,
+                )
                 sliced = _slice_bars_to_period(
-                    final_daily, norm_period, today_local, allow_stale_anchor=True
+                    guarded_daily, norm_period, today_local, allow_stale_anchor=True
                 )
                 resampled = _resample_bars(sliced, norm_interval)
                 provenance = {
@@ -1220,6 +1229,7 @@ class MarketDataGateway:
                     "timezone": ident["timezone"],
                     "currency": ident["currency"],
                     "adjustment_mode": used_adj_mode,
+                    "split_guard": split_meta,
                 }
                 self.cache.set(
                     cache_key,
@@ -1230,8 +1240,17 @@ class MarketDataGateway:
 
         # All live providers failed -> DB cache fallback (STALE)
         if existing_bars:
+            from data_gateway.split_guard import detect_and_heal_bars
+
+            guarded_db, split_meta = detect_and_heal_bars(
+                canonical,
+                ident["market"],
+                existing_bars,
+                yahoo_symbol=ident["yahoo"],
+                allow_network_lookup=False,
+            )
             sliced = _slice_bars_to_period(
-                existing_bars, norm_period, today_local, allow_stale_anchor=True
+                guarded_db, norm_period, today_local, allow_stale_anchor=True
             )
             resampled = _resample_bars(sliced, norm_interval)
             tried = _merge_unique(tried, ["local_db_cache"])
@@ -1249,6 +1268,7 @@ class MarketDataGateway:
                 "timezone": ident["timezone"],
                 "currency": ident["currency"],
                 "adjustment_mode": adj_mode,
+                "split_guard": split_meta,
             }
             return resampled, provenance
 

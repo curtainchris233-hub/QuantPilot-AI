@@ -100,6 +100,7 @@ def _call_llm_synthesis(
     llm_cfg: Dict[str, Any],
     canonical: str,
     evidences: List[Dict[str, Any]],
+    risk_lock_reasons: Optional[List[str]] = None,
 ) -> tuple[Optional[Dict[str, Any]], str, Optional[str]]:
     """Invoke OpenAI-compatible chat completions endpoint with strict grounding."""
     api_key = llm_cfg.get("api_key") or ""
@@ -119,10 +120,17 @@ def _call_llm_synthesis(
     )
     id_range = f"[{valid_ids[0]}]-[{valid_ids[-1]}]"
 
+    risk_cage = ""
+    if risk_lock_reasons:
+        risk_cage = (
+            f" 【系统硬风控锁定生效：{'；'.join(risk_lock_reasons)}】"
+            "当前严禁任何左侧抄底、重仓买入或加杠杆做多建议，必须优先强调防守与等待右侧企稳。"
+        )
+
     system_content = (
         "你是 QuantPilot AI 机构级投研分析师。严禁编造任何未在证据列表中出现的财务、估值或行情数字。"
         f"所有引用的核心结论必须标注 {id_range} 证据编号，并清晰区分【事实】【推断】【证伪条件】。"
-        "禁止给出确定性收益承诺或直接买入指令。"
+        f"禁止给出确定性收益承诺或直接买入指令。{risk_cage}"
     )
     user_content = (
         f"请严格基于以下已核验实盘证据，为 {canonical} 撰写 260 字以内的核心投研解读：\n"
@@ -526,13 +534,52 @@ def generate_research_brief(
             if item not in unavailable_metrics:
                 unavailable_metrics.append(str(item))
 
+    # 5b. Deterministic Hard Risk Lock (VIX backwardation / extreme VIX / single-stock ATR crash halt)
+    from services.market_regime import (
+        apply_post_risk_safety_net,
+        evaluate_crash_halt,
+        evaluate_llm_risk_lock,
+        peek_cached_vix_regime,
+    )
+
+    crash_halt = evaluate_crash_halt(
+        canonical,
+        bars,
+        live_price=price,
+        live_change_pct=_finite(quote.get("change_percent")),
+        intraday_high=_finite(quote.get("high")),
+    )
+    vix_regime_snap: Optional[Dict[str, Any]] = peek_cached_vix_regime()
+
+    ov_vix = _finite((overview or {}).get("vix_level"))
+    if (not vix_regime_snap or not vix_regime_snap.get("available")) and ov_vix is not None:
+        vix_regime_snap = {
+            "available": True,
+            "vix_spot": ov_vix,
+            "vix_term_ratio": None,
+            "hard_brake": ov_vix >= 30.0,
+        }
+
+    risk_lock = evaluate_llm_risk_lock(vix_regime=vix_regime_snap, crash_halt=crash_halt)
+
     # 6. Optional Server-Side LLM Synthesis (strictly isolated into `ai_interpretation`)
     llm_cfg = resolve_llm_config()
     ai_interpretation, llm_status, llm_error = _call_llm_synthesis(
         llm_cfg=llm_cfg,
         canonical=canonical,
         evidences=evidences,
+        risk_lock_reasons=risk_lock["reasons"] if risk_lock["active"] else None,
     )
+    if ai_interpretation is not None and isinstance(ai_interpretation.get("content"), str):
+        safe_content, override_applied = apply_post_risk_safety_net(
+            ai_interpretation["content"],
+            risk_lock_active=bool(risk_lock["active"]),
+            reasons=risk_lock["reasons"],
+        )
+        ai_interpretation["content"] = safe_content
+        ai_interpretation["risk_override_applied"] = override_applied
+        risk_lock["override_applied"] = override_applied
+
     generation_mode = (
         "llm_synthesized"
         if llm_status == "ok" and ai_interpretation is not None
@@ -559,6 +606,8 @@ def generate_research_brief(
         "inferences": inferences,
         "falsification_conditions": falsification_conditions,
         "ai_interpretation": ai_interpretation,
+        "risk_lock": risk_lock,
+        "crash_halt": crash_halt,
         "scores": {
             "investment_score": inv_score,
             "timing_score": tim_score,

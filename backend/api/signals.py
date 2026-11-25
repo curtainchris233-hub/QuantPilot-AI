@@ -514,3 +514,30 @@ def get_portfolio():
         }
     finally:
         db.close()
+
+
+@router.get("/ledger")
+def api_get_signal_ledger(days: int = 30, limit: int = 50):
+    """
+    Zero-lookahead signal verification ledger with strictly separated LONG win rate
+    and BEAR_DEFENSE interception effectiveness.
+    """
+    from services.signal_ledger import get_signal_ledger_summary
+
+    return get_signal_ledger_summary(days=days, limit=limit)
+
+
+@router.post("/ledger/backfill")
+def api_backfill_signal_ledger():
+    """
+    Trigger strict zero-lookahead EOD / T+3 / T+5 / MAE / MFE return backfill
+    for OPEN and PARTIAL ledger records using settled historical daily bars.
+    """
+    from services.signal_ledger import backfill_open_signals, get_signal_ledger_summary
+
+    stats = backfill_open_signals()
+    summary = get_signal_ledger_summary(days=30, limit=50)
+    return {
+        "backfill": stats,
+        "ledger": summary,
+    }
