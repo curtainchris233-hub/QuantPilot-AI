@@ -15,16 +15,19 @@ import {
   PanelLeftOpen,
   Search,
   Settings2,
+  TrendingUp,
   X,
 } from "lucide-react";
+import { fetchTrendAlerts } from "@/lib/api";
 
 const NAV = [
   { href: "/", label: "投资工作台", shortLabel: "工作台", desc: "动态 · 异动 · 决策", icon: LayoutDashboard },
+  { href: "/trend", label: "K 线趋势", shortLabel: "趋势", desc: "缠论 · 共振 · 回放", icon: TrendingUp },
   { href: "/research", label: "AI 研报", shortLabel: "研报", desc: "证据链十维分析", icon: BookOpenText },
   { href: "/screener", label: "股票筛选", shortLabel: "筛选", desc: "多因子扫描", icon: Search },
   { href: "/strategy", label: "策略回测", shortLabel: "回测", desc: "历史验证", icon: ChartCandlestick },
   { href: "/signals", label: "提醒中心", shortLabel: "提醒", desc: "L1 / L2 / 观察", icon: CircleAlert },
-  { href: "/settings", label: "数据与设置", shortLabel: "设置", desc: "数据源 · LLM · 权重", icon: Settings2 },
+  { href: "/settings", label: "数据与设置", shortLabel: "设置", desc: "数据源 · LLM · 推送", icon: Settings2 },
 ];
 
 const RECENT_KEY = "qp.recentSymbols";
@@ -81,6 +84,7 @@ export function NavBar({
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [query, setQuery] = useState("");
   const [recent, setRecent] = useState<string[]>([]);
+  const [trendUnread, setTrendUnread] = useState<number>(0);
   const drawerRef = useRef<HTMLDivElement | null>(null);
   const menuButtonRef = useRef<HTMLButtonElement | null>(null);
   const mobileSearchRef = useRef<HTMLInputElement | null>(null);
@@ -88,6 +92,20 @@ export function NavBar({
 
   useEffect(() => {
     setRecent(readRecent());
+  }, [pathname]);
+
+  useEffect(() => {
+    let cancelled = false;
+    fetchTrendAlerts(true, 1)
+      .then((res) => {
+        if (!cancelled) setTrendUnread(res.unread_count || 0);
+      })
+      .catch(() => {
+        /* ignore offline/startup */
+      });
+    return () => {
+      cancelled = true;
+    };
   }, [pathname]);
 
   useEffect(() => {
@@ -265,6 +283,7 @@ export function NavBar({
             {NAV.map((item) => {
               const active = isActive(pathname, item.href);
               const Icon = item.icon;
+              const badge = item.href === "/trend" && trendUnread > 0 ? trendUnread : 0;
               return (
                 <li key={item.href}>
                   <Link
@@ -293,16 +312,30 @@ export function NavBar({
                       aria-hidden
                     />
                     {collapsed ? (
-                      <span className="whitespace-nowrap text-nano leading-none tracking-tight">
-                        {item.shortLabel}
-                      </span>
-                    ) : (
-                      <span className="min-w-0 flex-1">
-                        <span className="block truncate text-label font-medium leading-tight">
-                          {item.label}
+                      <>
+                        <span className="whitespace-nowrap text-nano leading-none tracking-tight">
+                          {item.shortLabel}
                         </span>
-                        <span className="block truncate text-nano text-white/45">{item.desc}</span>
-                      </span>
+                        {badge > 0 ? (
+                          <span className="num absolute right-1.5 top-1.5 rounded-full bg-negative px-1 text-[9px] font-semibold leading-tight text-white">
+                            {badge > 9 ? "9+" : badge}
+                          </span>
+                        ) : null}
+                      </>
+                    ) : (
+                      <>
+                        <span className="min-w-0 flex-1">
+                          <span className="block truncate text-label font-medium leading-tight">
+                            {item.label}
+                          </span>
+                          <span className="block truncate text-nano text-white/45">{item.desc}</span>
+                        </span>
+                        {badge > 0 ? (
+                          <span className="num rounded-full bg-negative px-1.5 py-0.5 text-nano font-semibold leading-none text-white">
+                            {badge}
+                          </span>
+                        ) : null}
+                      </>
                     )}
                   </Link>
                 </li>
@@ -430,6 +463,7 @@ export function NavBar({
                   {NAV.map((item) => {
                     const active = isActive(pathname, item.href);
                     const Icon = item.icon;
+                    const badge = item.href === "/trend" && trendUnread > 0 ? trendUnread : 0;
                     return (
                       <li key={item.href}>
                         <Link
@@ -445,6 +479,11 @@ export function NavBar({
                             <span className="block text-body font-medium">{item.label}</span>
                             <span className="block text-micro text-white/50">{item.desc}</span>
                           </span>
+                          {badge > 0 ? (
+                            <span className="num rounded-full bg-negative px-1.5 py-0.5 text-nano font-semibold text-white">
+                              {badge}
+                            </span>
+                          ) : null}
                           <ChevronRight className="h-4 w-4 text-white/30" aria-hidden />
                         </Link>
                       </li>

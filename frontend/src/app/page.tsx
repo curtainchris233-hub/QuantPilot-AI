@@ -304,7 +304,7 @@ export default function WorkspacePage() {
     return () => window.clearInterval(id);
   }, [rhythm, loadPulse]);
 
-  const runSearch = (goResearch = false) => {
+  const runSearch = (dest: "stock" | "trend" | "research" = "stock") => {
     const symbol = query.trim().toUpperCase();
     if (!symbol) {
       setSearchError("请输入股票代码，如 NVDA、0700.HK 或 600519.SH。");
@@ -316,11 +316,13 @@ export default function WorkspacePage() {
     }
     setSearchError(null);
     rememberSymbol(symbol);
-    router.push(
-      goResearch
-        ? `/research?symbol=${encodeURIComponent(symbol)}`
-        : `/stock/${encodeURIComponent(symbol)}`,
-    );
+    if (dest === "research") {
+      router.push(`/research?symbol=${encodeURIComponent(symbol)}`);
+    } else if (dest === "trend") {
+      router.push(`/trend?symbol=${encodeURIComponent(symbol)}`);
+    } else {
+      router.push(`/stock/${encodeURIComponent(symbol)}`);
+    }
   };
 
   const handleAddWatch = async (e: React.FormEvent) => {
@@ -433,7 +435,7 @@ export default function WorkspacePage() {
             className="min-w-0 flex-1"
             onSubmit={(e) => {
               e.preventDefault();
-              runSearch(false);
+              runSearch("stock");
             }}
           >
             <label htmlFor="qp-symbol-search" className="sr-only">
@@ -451,18 +453,21 @@ export default function WorkspacePage() {
                   setQuery(e.target.value);
                   if (searchError) setSearchError(null);
                 }}
-                placeholder="输入代码直达个股研究或 AI 研报（美股 NVDA / 港股 0700.HK / A股 600519.SH）"
+                placeholder="输入代码直达个股、缠论趋势或 AI 研报（美股 NVDA / 港股 0700.HK / A股 600519.SH）"
                 autoComplete="off"
                 autoCapitalize="characters"
                 spellCheck={false}
-                className="h-10 w-full rounded-control border border-lineStrong bg-panel pl-9 pr-40 text-body text-ink placeholder:text-mutedSoft focus:border-accent focus:outline-none focus:ring-2 focus:ring-focus/30"
+                className="h-10 w-full rounded-control border border-lineStrong bg-panel pl-9 pr-56 text-body text-ink placeholder:text-mutedSoft focus:border-accent focus:outline-none focus:ring-2 focus:ring-focus/30"
               />
               <div className="absolute right-1.5 top-1/2 flex -translate-y-1/2 items-center gap-1">
-                <Button type="button" size="sm" variant="secondary" onClick={() => runSearch(true)}>
+                <Button type="button" size="sm" variant="secondary" onClick={() => runSearch("trend")}>
+                  缠论趋势
+                </Button>
+                <Button type="button" size="sm" variant="secondary" onClick={() => runSearch("research")}>
                   AI 研报
                 </Button>
                 <Button type="submit" size="sm" variant="primary">
-                  看 K 线
+                  看个股
                 </Button>
               </div>
             </div>
@@ -831,6 +836,13 @@ export default function WorkspacePage() {
                         </div>
                         <div className="mt-0.5 flex items-center gap-2 text-nano text-muted">
                           <span title={qm.hint}>{qm.short}</span>
+                          <Link
+                            href={`/trend?symbol=${encodeURIComponent(item.canonical_symbol)}`}
+                            onClick={() => rememberSymbol(item.canonical_symbol)}
+                            className="text-accent hover:underline"
+                          >
+                            缠论趋势
+                          </Link>
                           <Link
                             href={`/research?symbol=${encodeURIComponent(item.canonical_symbol)}`}
                             className="text-accent hover:underline"
