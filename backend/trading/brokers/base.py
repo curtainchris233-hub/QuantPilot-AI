@@ -2,9 +2,14 @@
 
 from __future__ import annotations
 
+import time
 from abc import ABC, abstractmethod
 from dataclasses import asdict, dataclass, field
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Tuple, TypeVar
+
+import httpx
+
+_T = TypeVar("_T")
 
 
 class BrokerAdapterError(RuntimeError):
@@ -13,6 +18,33 @@ class BrokerAdapterError(RuntimeError):
     def __init__(self, message: str, code: str = "BROKER_ERROR"):
         super().__init__(message)
         self.code = code
+
+
+def retry_readonly(
+    fn: Callable[[], _T],
+    *,
+    retries: int = 2,
+    base_delay: float = 0.25,
+    sleep_fn: Callable[[float], None] = time.sleep,
+) -> _T:
+    """Retry transient network/429/5xx errors ONLY on idempotent read-only broker calls.
+
+    NEVER wrap non-idempotent order submission calls in blind retries.
+    """
+    last_exc: Optional[Exception] = None
+    for attempt in range(max(0, int(retries)) + 1):
+        try:
+            return fn()
+        except (httpx.TimeoutException, httpx.ConnectError, httpx.ReadError) as exc:
+            last_exc = exc
+        except BrokerAdapterError as exc:
+            if exc.code not in ("RATE_LIMIT", "UPSTREAM_5XX", "NETWORK_ERROR"):
+                raise
+            last_exc = exc
+        if attempt < retries:
+            sleep_fn(base_delay * (2 ** attempt))
+    assert last_exc is not None
+    raise last_exc
 
 
 @dataclass

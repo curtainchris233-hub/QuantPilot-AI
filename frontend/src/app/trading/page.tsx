@@ -34,7 +34,9 @@ import {
   deleteBrokerAccount,
   fetchBrokerAccounts,
   fetchExecutionOrders,
+  fetchProtectionsStatus,
   fetchTradingPortfolioOverview,
+  reconcileExecutionOrders,
   submitOrderIntent,
   syncBrokerAccount,
   testBrokerAccount,
@@ -46,6 +48,7 @@ import {
   type BrokerAccountItem,
   type BrokerCatalogItem,
   type ExecutionOrderItem,
+  type ProtectionsStatusResponse,
   type RiskEvaluationData,
   type RiskPolicyData,
 } from "@/lib/api";
@@ -122,6 +125,8 @@ function orderStatusMeta(status: string): { label: string; tone: PillTone } {
       return { label: "AI 黑天鹅拦截", tone: "negative" };
     case "CANCELLED":
       return { label: "已撤销", tone: "neutral" };
+    case "EXPIRED":
+      return { label: "已过期作废", tone: "neutral" };
     case "FAILED":
       return { label: "执行失败", tone: "negative" };
     default:
@@ -138,6 +143,9 @@ export default function TradingHubPage() {
   const [catalog, setCatalog] = useState<BrokerCatalogItem[]>([]);
   const [orders, setOrders] = useState<ExecutionOrderItem[]>([]);
   const [pendingCount, setPendingCount] = useState<number>(0);
+  const [protections, setProtections] = useState<ProtectionsStatusResponse | null>(null);
+  const [reconciling, setReconciling] = useState(false);
+  const [reconcileMsg, setReconcileMsg] = useState<{ tone: "success" | "warn" | "danger" | "info"; text: string } | null>(null);
 
   // Add account drawer state
   const [showAddForm, setShowAddForm] = useState(false);
@@ -157,9 +165,13 @@ export default function TradingHubPage() {
   const [policyDraft, setPolicyDraft] = useState({
     max_risk_per_trade_pct: "1.5",
     max_position_pct: "20",
+    max_gross_exposure_pct: "95",
     max_daily_loss_pct: "4",
+    halve_drawdown_pct: "5",
     max_total_drawdown_pct: "10",
+    max_adv_pct: "2",
     max_daily_orders: "15",
+    pending_order_ttl_minutes: "60",
     require_stop_loss: true,
     symbol_whitelist: "",
   });
@@ -198,24 +210,30 @@ export default function TradingHubPage() {
     if (!silent) setLoading(true);
     setError(null);
     try {
-      const [ov, acctsRes, ordRes] = await Promise.all([
+      const [ov, acctsRes, ordRes, protRes] = await Promise.all([
         fetchTradingPortfolioOverview(),
         fetchBrokerAccounts(),
         fetchExecutionOrders({ limit: 80 }),
+        fetchProtectionsStatus().catch(() => null),
       ]);
       setOverview(ov);
       setCatalog(acctsRes.catalog || []);
       setOrders(ordRes.orders || []);
       setPendingCount(ordRes.pending_confirm_count || 0);
+      if (protRes) setProtections(protRes);
 
       if (ov.risk_policy) {
         const p = ov.risk_policy;
         setPolicyDraft({
           max_risk_per_trade_pct: String(p.max_risk_per_trade_pct),
           max_position_pct: String(p.max_position_pct),
+          max_gross_exposure_pct: String(p.max_gross_exposure_pct ?? 95),
           max_daily_loss_pct: String(p.max_daily_loss_pct),
+          halve_drawdown_pct: String(p.halve_drawdown_pct ?? 5),
           max_total_drawdown_pct: String(p.max_total_drawdown_pct),
+          max_adv_pct: String(p.max_adv_pct ?? 2),
           max_daily_orders: String(p.max_daily_orders),
+          pending_order_ttl_minutes: String(p.pending_order_ttl_minutes ?? 60),
           require_stop_loss: p.require_stop_loss,
           symbol_whitelist: (p.symbol_whitelist || []).join(", "),
         });
@@ -416,9 +434,13 @@ export default function TradingHubPage() {
       await updateRiskPolicy({
         max_risk_per_trade_pct: Number(policyDraft.max_risk_per_trade_pct),
         max_position_pct: Number(policyDraft.max_position_pct),
+        max_gross_exposure_pct: Number(policyDraft.max_gross_exposure_pct),
         max_daily_loss_pct: Number(policyDraft.max_daily_loss_pct),
+        halve_drawdown_pct: Number(policyDraft.halve_drawdown_pct),
         max_total_drawdown_pct: Number(policyDraft.max_total_drawdown_pct),
+        max_adv_pct: Number(policyDraft.max_adv_pct),
         max_daily_orders: Number(policyDraft.max_daily_orders),
+        pending_order_ttl_minutes: Number(policyDraft.pending_order_ttl_minutes),
         require_stop_loss: policyDraft.require_stop_loss,
         symbol_whitelist: policyDraft.symbol_whitelist,
       });
@@ -428,6 +450,24 @@ export default function TradingHubPage() {
       setPolicyMsg({ tone: "danger", text: (err as ApiError).message || "保存风控参数失败" });
     } finally {
       setSavingPolicy(false);
+    }
+  };
+
+  const handleReconcileOrders = async () => {
+    setReconciling(true);
+    setReconcileMsg(null);
+    try {
+      const res = await reconcileExecutionOrders({ expire_pending: true });
+      const errNote = res.errors.length > 0 ? `（部分账户异常：${res.errors[0]}）` : "";
+      setReconcileMsg({
+        tone: res.errors.length > 0 ? "warn" : "success",
+        text: `对账完成：清理过期等待单 ${res.expired_pending_count} 笔 · 核对已报单 ${res.checked_submitted_count} 笔（回写成交 ${res.reconciled_filled_count} · 撤销 ${res.reconciled_cancelled_count} · 仍在挂单 ${res.still_open_count}）${errNote}`,
+      });
+      await loadAll(true);
+    } catch (err) {
+      setReconcileMsg({ tone: "danger", text: (err as ApiError).message || "执行订单对账失败" });
+    } finally {
+      setReconciling(false);
     }
   };
 
@@ -1205,6 +1245,70 @@ export default function TradingHubPage() {
                       className={clsx(INPUT, "num")}
                     />
                   </div>
+                  <div>
+                    <label className="mb-1 block text-micro font-medium text-inkSoft">
+                      分级回撤半仓减速线（%，必须 &lt; 总回撤线）
+                    </label>
+                    <input
+                      type="number"
+                      step="0.5"
+                      min="1"
+                      max="25"
+                      value={policyDraft.halve_drawdown_pct}
+                      onChange={(e) =>
+                        setPolicyDraft((p) => ({ ...p, halve_drawdown_pct: e.target.value }))
+                      }
+                      className={clsx(INPUT, "num")}
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-micro font-medium text-inkSoft">
+                      账户总仓位敞口上限（%，范围 10 ~ 100）
+                    </label>
+                    <input
+                      type="number"
+                      step="1"
+                      min="10"
+                      max="100"
+                      value={policyDraft.max_gross_exposure_pct}
+                      onChange={(e) =>
+                        setPolicyDraft((p) => ({ ...p, max_gross_exposure_pct: e.target.value }))
+                      }
+                      className={clsx(INPUT, "num")}
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-micro font-medium text-inkSoft">
+                      单笔流动性 ADV 上限（%，范围 0.1 ~ 20）
+                    </label>
+                    <input
+                      type="number"
+                      step="0.1"
+                      min="0.1"
+                      max="20"
+                      value={policyDraft.max_adv_pct}
+                      onChange={(e) =>
+                        setPolicyDraft((p) => ({ ...p, max_adv_pct: e.target.value }))
+                      }
+                      className={clsx(INPUT, "num")}
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-micro font-medium text-inkSoft">
+                      待人工确认委托有效期 TTL（分钟，5 ~ 1440）
+                    </label>
+                    <input
+                      type="number"
+                      step="5"
+                      min="5"
+                      max="1440"
+                      value={policyDraft.pending_order_ttl_minutes}
+                      onChange={(e) =>
+                        setPolicyDraft((p) => ({ ...p, pending_order_ttl_minutes: e.target.value }))
+                      }
+                      className={clsx(INPUT, "num")}
+                    />
+                  </div>
                   <div className="flex items-end pb-1">
                     <label className="inline-flex cursor-pointer items-center gap-2 text-label font-medium text-ink">
                       <input
@@ -1288,6 +1392,63 @@ export default function TradingHubPage() {
               </div>
             </Card>
           </div>
+
+          {/* Composable Trading Protections Status (Freqtrade-inspired) */}
+          <Card>
+            <CardHeader
+              title="可组合交易保护插件（StoplossGuard & LowProfitSymbolGuard）"
+              description="在触及全局急停之前，自动隔离连亏标的与高频连损时段，防止震荡行情下反复扫损失血。"
+              aside={
+                protections ? (
+                  <Pill tone={protections.active_count > 0 ? "negative" : "positive"}>
+                    {protections.active_count > 0
+                      ? `活跃保护锁 ${protections.active_count} 项`
+                      : "当前全部保护锁放行中"}
+                  </Pill>
+                ) : null
+              }
+            />
+            <div className="space-y-2.5 px-3 pb-3">
+              {protections && (protections.global_locks.length > 0 || protections.symbol_locks.length > 0) ? (
+                <div className="space-y-1.5">
+                  {[...protections.global_locks, ...protections.symbol_locks].map((lk, idx) => (
+                    <div
+                      key={`${lk.plugin}-${lk.symbol || "global"}-${idx}`}
+                      className="rounded-control border border-negative/35 bg-negativeSoft/50 px-3 py-2 text-micro text-negative"
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2 font-semibold">
+                        <span>
+                          [{lk.label}] {lk.symbol ? `标的 ${lk.symbol}` : "全局账户锁"}
+                        </span>
+                        {lk.locked_until ? (
+                          <span className="num text-nano font-normal">
+                            解锁时间：{formatDateTime(lk.locked_until)}
+                          </span>
+                        ) : null}
+                      </div>
+                      <div className="mt-0.5 text-nano">{lk.reason}</div>
+                    </div>
+                  ))}
+                </div>
+              ) : null}
+
+              <div className="grid gap-2 md:grid-cols-2">
+                {(protections?.rules || []).map((rule) => (
+                  <div
+                    key={rule.plugin}
+                    className="rounded-control border border-line bg-panelAlt/60 px-3 py-2 text-micro"
+                  >
+                    <div className="flex items-center gap-1.5 font-semibold text-ink">
+                      <ShieldCheck className="h-3.5 w-3.5 text-accent" aria-hidden />
+                      {rule.label}
+                      <Badge tone="neutral">{rule.plugin}</Badge>
+                    </div>
+                    <p className="mt-1 text-nano text-inkSoft">{rule.description}</p>
+                  </div>
+                ))}
+              </div>
+            </div>
+          </Card>
         </div>
       ) : null}
 
@@ -1518,7 +1679,23 @@ export default function TradingHubPage() {
             <CardHeader
               title={`全渠道委托与风控审计记录（${orders.length}）`}
               description="记录每一笔触发、拦截、待审与成交单的完整硬风控校验链，点击任意行可展开逐条风控明细。"
+              aside={
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  onClick={handleReconcileOrders}
+                  loading={reconciling}
+                >
+                  <RefreshCw className="h-3.5 w-3.5 text-accent" aria-hidden />
+                  对账与清理过期委托
+                </Button>
+              }
             />
+            {reconcileMsg ? (
+              <div className="px-3 pb-2">
+                <Notice tone={reconcileMsg.tone}>{reconcileMsg.text}</Notice>
+              </div>
+            ) : null}
             {orders.length === 0 ? (
               <EmptyBlock
                 title="暂无委托审计记录"

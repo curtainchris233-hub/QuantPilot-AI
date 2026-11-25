@@ -1639,9 +1639,13 @@ export type RiskPolicyData = {
   kill_switch_triggered_at: string | null;
   max_risk_per_trade_pct: number;
   max_position_pct: number;
+  max_gross_exposure_pct: number;
   max_daily_loss_pct: number;
+  halve_drawdown_pct: number;
   max_total_drawdown_pct: number;
+  max_adv_pct: number;
   max_daily_orders: number;
+  pending_order_ttl_minutes: number;
   require_stop_loss: boolean;
   symbol_whitelist: string[];
   live_unlocked: boolean;
@@ -1664,6 +1668,13 @@ export type RiskEvaluationData = {
   requires_human_confirmation: boolean;
   auto_trigger_kill_switch: boolean;
   kill_switch_reason: string | null;
+  size_multiplier?: number;
+  clamps?: {
+    limit: string;
+    before: number;
+    after: number;
+    detail?: string;
+  }[];
   summary: string;
   checks: RiskCheckItemData[];
 };
@@ -1797,9 +1808,13 @@ export function updateRiskPolicy(payload: {
   execution_mode?: string;
   max_risk_per_trade_pct?: number;
   max_position_pct?: number;
+  max_gross_exposure_pct?: number;
   max_daily_loss_pct?: number;
+  halve_drawdown_pct?: number;
   max_total_drawdown_pct?: number;
+  max_adv_pct?: number;
   max_daily_orders?: number;
+  pending_order_ttl_minutes?: number;
   require_stop_loss?: boolean;
   symbol_whitelist?: string[] | string;
 }): Promise<{ status: string; policy: RiskPolicyData }> {
@@ -2325,6 +2340,9 @@ export type TradeJournalGroupRow = {
   avg_pnl_pct: number | null;
   profit_factor: number | null;
   avg_slippage_bps: number | null;
+  t_stat?: number | null;
+  allocation_multiplier?: number;
+  allocation_note?: string;
 };
 
 export type TradeJournalAttributionRow = {
@@ -2588,6 +2606,60 @@ export function runResearchStressTest(
     timeoutMs: 60_000,
   });
 }
+
+/* ------------------------------------------- PR #8: Hardening, Reconciliation & Protections */
+
+export type ReconcileOrdersResponse = {
+  reconciled_at: string;
+  expired_pending_count: number;
+  expired_order_ids: number[];
+  checked_submitted_count: number;
+  reconciled_filled_count: number;
+  reconciled_cancelled_count: number;
+  still_open_count: number;
+  accounts_synced: number;
+  details: { order_id: number; symbol: string; status: string; note: string }[];
+  errors: string[];
+};
+
+export type ProtectionLockItem = {
+  plugin: string;
+  label: string;
+  scope: "GLOBAL" | "SYMBOL" | string;
+  symbol: string | null;
+  account_id: number;
+  locked: boolean;
+  locked_until: string | null;
+  reason: string;
+};
+
+export type ProtectionsStatusResponse = {
+  checked_at: string;
+  active_count: number;
+  global_locks: ProtectionLockItem[];
+  symbol_locks: ProtectionLockItem[];
+  rules: { plugin: string; label: string; description: string }[];
+};
+
+export function reconcileExecutionOrders(opts?: {
+  account_id?: number;
+  expire_pending?: boolean;
+}): Promise<ReconcileOrdersResponse> {
+  const qs = new URLSearchParams();
+  if (opts?.account_id !== undefined) qs.set("account_id", String(opts.account_id));
+  if (opts?.expire_pending !== undefined) qs.set("expire_pending", String(opts.expire_pending));
+  const suffix = qs.toString() ? `?${qs.toString()}` : "";
+  return request(`/api/trading/orders/reconcile${suffix}`, {
+    method: "POST",
+    timeoutMs: 45_000,
+  });
+}
+
+export function fetchProtectionsStatus(accountId?: number): Promise<ProtectionsStatusResponse> {
+  const qs = accountId !== undefined ? `?account_id=${accountId}` : "";
+  return request(`/api/trading/protections/status${qs}`);
+}
+
 
 
 

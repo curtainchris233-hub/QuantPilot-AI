@@ -11,6 +11,7 @@ from dataclasses import asdict, dataclass, field
 from typing import Any, Dict, List, Optional
 
 from trading.brokers.base import OrderRequest
+from trading.quantizer import validate_market_order_rules
 
 LIVE_UNLOCK_PHRASE = "ENABLE LIVE AUTO"
 
@@ -20,9 +21,13 @@ VALID_EXECUTION_MODES = ("READ_ONLY_PAPER", "SEMI_AUTO", "LIVE_AUTO")
 HARD_LIMIT_BOUNDS = {
     "max_risk_per_trade_pct": (0.1, 5.0),
     "max_position_pct": (1.0, 50.0),
+    "max_gross_exposure_pct": (10.0, 100.0),
     "max_daily_loss_pct": (0.5, 15.0),
+    "halve_drawdown_pct": (1.0, 25.0),
     "max_total_drawdown_pct": (2.0, 30.0),
+    "max_adv_pct": (0.1, 20.0),
     "max_daily_orders": (1, 100),
+    "pending_order_ttl_minutes": (5, 1440),
 }
 
 
@@ -45,6 +50,8 @@ class RiskEvaluationResult:
     requires_human_confirmation: bool
     auto_trigger_kill_switch: bool = False
     kill_switch_reason: Optional[str] = None
+    size_multiplier: float = 1.0
+    clamps: List[Dict[str, Any]] = field(default_factory=list)
     checks: List[RiskCheckItem] = field(default_factory=list)
     summary: str = ""
 
@@ -55,6 +62,8 @@ class RiskEvaluationResult:
             "requires_human_confirmation": self.requires_human_confirmation,
             "auto_trigger_kill_switch": self.auto_trigger_kill_switch,
             "kill_switch_reason": self.kill_switch_reason,
+            "size_multiplier": self.size_multiplier,
+            "clamps": list(self.clamps),
             "summary": self.summary,
             "checks": [c.to_dict() for c in self.checks],
         }
@@ -87,12 +96,17 @@ class RiskGuard:
         current_equity: float,
         existing_symbol_qty: float = 0.0,
         existing_symbol_value: float = 0.0,
+        total_holdings_value: Optional[float] = None,
+        avg_daily_volume: Optional[float] = None,
+        same_day_bought_qty: float = 0.0,
         day_start_equity: Optional[float] = None,
         peak_equity: Optional[float] = None,
         today_order_count: int = 0,
         already_confirmed: bool = False,
     ) -> RiskEvaluationResult:
         checks: List[RiskCheckItem] = []
+        clamps: List[Dict[str, Any]] = []
+        size_multiplier = 1.0
         side = order_req.side.upper()
         env = (account_environment or "PAPER").upper()
         access = (account_access_mode or "READ_ONLY").upper()
@@ -205,6 +219,23 @@ class RiskGuard:
                     detail=f"{side} {order_req.quantity} {order_req.symbol} @ {ref_px:.4f}（名义金额 {order_notional:,.2f}）。",
                 )
             )
+            # 4b. Multi-market lot size, crypto min_notional, and A-share T+1 settlement rules
+            mkt_ok, mkt_detail, _ = validate_market_order_rules(
+                market=order_req.market,
+                side=side,
+                quantity=float(order_req.quantity),
+                reference_price=ref_px,
+                existing_symbol_qty=existing_symbol_qty,
+                same_day_bought_qty=same_day_bought_qty,
+            )
+            checks.append(
+                RiskCheckItem(
+                    rule="market_execution_rules",
+                    label="交易所手数/T+1/最小额校验",
+                    passed=mkt_ok,
+                    detail=mkt_detail,
+                )
+            )
 
         # Opening-order specific risk checks
         if not is_closing:
@@ -260,6 +291,8 @@ class RiskGuard:
             # 7. Equity-relative sizing & risk budget checks
             max_risk_pct = float(policy.get("max_risk_per_trade_pct", 1.5))
             max_pos_pct = float(policy.get("max_position_pct", 20.0))
+            max_gross_pct = float(policy.get("max_gross_exposure_pct", 95.0))
+            max_adv_pct = float(policy.get("max_adv_pct", 2.0))
 
             if current_equity <= 0:
                 checks.append(
@@ -316,6 +349,51 @@ class RiskGuard:
                         )
                     )
 
+                # 7c. Account-wide Gross Exposure Cap (non-redistributing book cap)
+                if total_holdings_value is not None:
+                    projected_gross = max(0.0, float(total_holdings_value)) + order_notional
+                    gross_pct = (projected_gross / current_equity) * 100.0
+                    if gross_pct > max_gross_pct + 1e-6:
+                        checks.append(
+                            RiskCheckItem(
+                                rule="max_gross_exposure_pct",
+                                label="账户总仓位敞口上限",
+                                passed=False,
+                                detail=f"成交后账户总持仓敞口将达 {gross_pct:.2f}%，超过总仓位上限 {max_gross_pct:.2f}%（剩余资金保留为现金）。",
+                            )
+                        )
+                    else:
+                        checks.append(
+                            RiskCheckItem(
+                                rule="max_gross_exposure_pct",
+                                label="账户总仓位敞口上限",
+                                passed=True,
+                                detail=f"成交后总持仓敞口 {gross_pct:.2f}% <= 上限 {max_gross_pct:.2f}%。",
+                            )
+                        )
+
+                # 7d. Liquidity / 20-Day ADV Participation Cap
+                if avg_daily_volume is not None and avg_daily_volume > 0:
+                    adv_share_pct = (float(order_req.quantity) / float(avg_daily_volume)) * 100.0
+                    if adv_share_pct > max_adv_pct + 1e-6:
+                        checks.append(
+                            RiskCheckItem(
+                                rule="max_adv_pct",
+                                label="流动性参与率上限（ADV）",
+                                passed=False,
+                                detail=f"本笔委托占 20 日均量 {adv_share_pct:.2f}%，超过流动性上限 {max_adv_pct:.2f}%，存在高冲击滑点风险。",
+                            )
+                        )
+                    else:
+                        checks.append(
+                            RiskCheckItem(
+                                rule="max_adv_pct",
+                                label="流动性参与率上限（ADV）",
+                                passed=True,
+                                detail=f"流动性参与率 {adv_share_pct:.3f}% <= 上限 {max_adv_pct:.2f}%。",
+                            )
+                        )
+
                 # 8. Daily loss circuit breaker
                 max_daily_loss_pct = float(policy.get("max_daily_loss_pct", 4.0))
                 if day_start_equity and day_start_equity > 0:
@@ -339,8 +417,9 @@ class RiskGuard:
                             )
                         )
 
-                # 9. Total peak-to-trough drawdown circuit breaker (auto-trips Kill-Switch!)
+                # 9. Graduated Peak-to-Trough Drawdown ("Halve Before Stop" + Kill-Switch)
                 max_dd_pct = float(policy.get("max_total_drawdown_pct", 10.0))
+                halve_dd_pct = float(policy.get("halve_drawdown_pct", 5.0))
                 if peak_equity and peak_equity > 0:
                     dd_pct = ((peak_equity - current_equity) / peak_equity) * 100.0
                     if dd_pct >= max_dd_pct:
@@ -354,13 +433,34 @@ class RiskGuard:
                                 detail=f"{kill_reason}，已自动触发全局 Kill-Switch！",
                             )
                         )
+                    elif halve_dd_pct > 0 and halve_dd_pct < max_dd_pct and dd_pct >= halve_dd_pct:
+                        size_multiplier = min(size_multiplier, 0.5)
+                        clamps.append(
+                            {
+                                "limit": "halve_drawdown_pct",
+                                "before": 1.0,
+                                "after": 0.5,
+                                "drawdown_pct": round(dd_pct, 2),
+                                "threshold_pct": round(halve_dd_pct, 2),
+                                "detail": f"账户峰值回撤 {dd_pct:.2f}% 已过半仓警戒线 {halve_dd_pct:.2f}%，新开仓仓位自动缩减为 0.5x（削减部分保留现金）。",
+                            }
+                        )
+                        checks.append(
+                            RiskCheckItem(
+                                rule="halve_drawdown_guard",
+                                label="分级回撤半仓减速带",
+                                passed=True,
+                                severity="INFO",
+                                detail=f"当前峰值回撤 {dd_pct:.2f}% >= {halve_dd_pct:.2f}%（未达 {max_dd_pct:.2f}% 急停线），已自动将本笔开仓规模减半（0.5x）。",
+                            )
+                        )
                     else:
                         checks.append(
                             RiskCheckItem(
                                 rule="total_drawdown_circuit_breaker",
                                 label="总回撤熔断（自动急停）",
                                 passed=True,
-                                detail=f"当前峰值回撤 {max(0.0, dd_pct):.2f}% < 熔断线 {max_dd_pct:.2f}%。",
+                                detail=f"当前峰值回撤 {max(0.0, dd_pct):.2f}% < 半仓线 {halve_dd_pct:.2f}% / 熔断线 {max_dd_pct:.2f}%。",
                             )
                         )
 
@@ -392,9 +492,17 @@ class RiskGuard:
         if not allowed:
             summary = f"风控拦截（{len(failed)} 项未通过）：{failed[0].detail}"
         elif requires_confirm:
-            summary = "硬风控校验全部通过，当前为半自动模式，已进入「待人工确认」队列。"
+            summary = (
+                "硬风控校验通过（触发回撤半仓 0.5x 减速带），当前为半自动模式，已进入「待人工确认」队列。"
+                if size_multiplier < 1.0
+                else "硬风控校验全部通过，当前为半自动模式，已进入「待人工确认」队列。"
+            )
         else:
-            summary = f"硬风控校验全部通过（{len(checks)}/{len(checks)}），允许执行。"
+            summary = (
+                f"硬风控校验通过（{len(checks)}/{len(checks)}，已触发回撤自动半仓 0.5x），允许执行。"
+                if size_multiplier < 1.0
+                else f"硬风控校验全部通过（{len(checks)}/{len(checks)}），允许执行。"
+            )
 
         return RiskEvaluationResult(
             allowed=allowed,
@@ -402,6 +510,8 @@ class RiskGuard:
             requires_human_confirmation=requires_confirm,
             auto_trigger_kill_switch=auto_kill,
             kill_switch_reason=kill_reason,
+            size_multiplier=size_multiplier,
+            clamps=clamps,
             checks=checks,
             summary=summary,
         )

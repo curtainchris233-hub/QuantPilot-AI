@@ -634,6 +634,7 @@ React / Next.js · TypeScript · Tailwind CSS · shadcn/ui · Lucide Icons · Tr
 - **screener UNAVAILABLE 行显示 `—` 而非 `0`**
 - **`/trend` 历史回放零未来函数铁律**：回放截断模式严格只将 `bars[:cutoff_index + 1]` 送入缠论几何引擎与高周期共振计算，绝不偷看未来 K 线；A 股等免费源缺失 `60m` 时诚实披露并降级为 `月 + 周 + 日` 三级共振
 - **自选监测「新变化才提醒」**：基于结构状态指纹（`trend_monitor_states`）差量比对，相同结构重复扫描绝不刷屏，且 Webhook URL 全链路脱敏存储与回显
+- **生产级交易加固铁律（PR #8）**：采用 `Decimal` 跨市场手数与价差量化器（强制 A 股 100 股整数手 + T+1 卖出校验、港股 HKEX 阶梯价差、加密现货 `MIN_NOTIONAL >= \$10`）、分级回撤「先 `-5%` 半仓、再 `-10%` 急停」、总仓位与 20 日均量（ADV）上限、交易所未结委托权威对账与 `SEMI_AUTO` 待审单 TTL 自动过期、Freqtrade 式可组合保护锁（`StoplossGuard` + `LowProfitSymbolGuard`）以及基于实盘 `t-stat` 的 Scorecard 动态配权乘数
 
 ### 判据：如何识别一个 `0` 是不是「缺失」哨兵
 

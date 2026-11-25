@@ -55,6 +55,12 @@ _ADDED_COLUMNS = {
         "bot_id": ("INTEGER", "INTEGER"),
         "close_reason": ("VARCHAR(48)", "VARCHAR(48)"),
     },
+    "risk_policies": {
+        "max_gross_exposure_pct": ("FLOAT DEFAULT 95.0", "DOUBLE PRECISION DEFAULT 95.0"),
+        "halve_drawdown_pct": ("FLOAT DEFAULT 5.0", "DOUBLE PRECISION DEFAULT 5.0"),
+        "max_adv_pct": ("FLOAT DEFAULT 2.0", "DOUBLE PRECISION DEFAULT 2.0"),
+        "pending_order_ttl_minutes": ("INTEGER DEFAULT 60", "INTEGER DEFAULT 60"),
+    },
 }
 
 

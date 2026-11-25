@@ -39,6 +39,8 @@ from trading.execution_service import (
     _serialize_policy,
     submit_order_intent,
 )
+from trading.protections import evaluate_protections
+from trading.quantizer import quantize_order_price, quantize_order_quantity
 from trading.risk_guard import RiskGuard
 
 logger = logging.getLogger(__name__)
@@ -524,11 +526,7 @@ def _compute_order_quantity(
     qty_by_cap = remaining_notional / entry_price
     raw_qty = min(qty_by_risk, qty_by_cap)
 
-    if market == "crypto":
-        qty = round(raw_qty, 4)
-        return qty if qty >= 0.0001 else 0.0
-    qty = float(int(raw_qty))
-    return qty if qty >= 1.0 else 0.0
+    return quantize_order_quantity(raw_qty, market, "BUY")
 
 
 def _find_position_entry_guards(
@@ -799,9 +797,27 @@ def run_bot_once(
                         )
                         continue
 
+            # 2c) Composable Protections Guard (Freqtrade-inspired StoplossGuard & LowProfitSymbolGuard)
+            prot = evaluate_protections(acct.id, canonical)
+            if prot["locked"]:
+                details.append(
+                    {
+                        "symbol": canonical,
+                        "bar_label": bar_label,
+                        "signal": 1,
+                        "price": price,
+                        "status": "PROTECTION_LOCKED",
+                        "protections": prot["active_locks"],
+                        "message": prot["reason"] or "触发高频止损或连亏标的保护锁，暂停开仓。",
+                    }
+                )
+                continue
+
             signals_detected += 1
-            eff_sl = float(sl_price) if sl_price and float(sl_price) < price else round(price * (1.0 - float(bot.stop_loss_pct)), 4)
-            eff_tp = float(tp_price) if tp_price and float(tp_price) > price else round(price * (1.0 + float(bot.take_profit_pct)), 4)
+            raw_sl = float(sl_price) if sl_price and float(sl_price) < price else price * (1.0 - float(bot.stop_loss_pct))
+            raw_tp = float(tp_price) if tp_price and float(tp_price) > price else price * (1.0 + float(bot.take_profit_pct))
+            eff_sl = quantize_order_price(raw_sl, market)
+            eff_tp = quantize_order_price(raw_tp, market)
 
             qty = _compute_order_quantity(
                 market=market,

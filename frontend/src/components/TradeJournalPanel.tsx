@@ -383,7 +383,10 @@ export default function TradeJournalPanel({ accounts }: { accounts: BrokerAccoun
       {/* Strategy Breakdown Table */}
       {journal && journal.by_strategy.length > 0 ? (
         <Card>
-          <CardHeader title="分策略绩效贡献榜" description="按策略对比胜率、盈亏比、净盈亏与平均滑点。" />
+          <CardHeader
+            title="分策略绩效贡献榜 & 实时 Scorecard 动态配权"
+            description="基于实盘收益率序列计算 t-stat 并按样本量向 1.00x 先验收缩，输出建议资金乘数（0.25x ~ 1.25x，样本不足 5 笔维持基准）。"
+          />
           <TableWrap>
             <thead>
               <tr>
@@ -393,36 +396,51 @@ export default function TradeJournalPanel({ accounts }: { accounts: BrokerAccoun
                 <Th align="right">胜率</Th>
                 <Th align="right">盈亏比</Th>
                 <Th align="right">平均滑点</Th>
+                <Th align="right">实盘 t-stat</Th>
+                <Th align="right">建议资金乘数</Th>
                 <Th align="right">净盈亏</Th>
               </tr>
             </thead>
             <tbody>
-              {journal.by_strategy.map((row) => (
-                <tr key={row.strategy_id} className="hover:bg-panelAlt">
-                  <Td className="font-medium text-ink">{row.strategy_id}</Td>
-                  <Td align="right" className="num">{row.trades}</Td>
-                  <Td align="right" className="num">{row.wins} / {row.losses}</Td>
-                  <Td align="right" className="num">
-                    {row.win_rate_pct !== null ? `${row.win_rate_pct.toFixed(1)}%` : "—"}
-                  </Td>
-                  <Td align="right" className="num">
-                    {row.profit_factor !== null ? row.profit_factor.toFixed(2) : "—"}
-                  </Td>
-                  <Td align="right" className="num">
-                    {row.avg_slippage_bps !== null ? `${row.avg_slippage_bps > 0 ? "+" : ""}${row.avg_slippage_bps.toFixed(1)} bps` : "—"}
-                  </Td>
-                  <Td
-                    align="right"
-                    className={clsx(
-                      "num font-semibold",
-                      row.total_pnl > 0 ? "text-positive" : row.total_pnl < 0 ? "text-negative" : "text-ink",
-                    )}
-                  >
-                    {row.total_pnl >= 0 ? "+" : ""}
-                    {row.total_pnl.toFixed(2)}
-                  </Td>
-                </tr>
-              ))}
+              {journal.by_strategy.map((row) => {
+                const mult = row.allocation_multiplier ?? 1.0;
+                const multTone: PillTone =
+                  mult >= 1.1 ? "positive" : mult <= 0.75 ? "negative" : "neutral";
+                return (
+                  <tr key={row.strategy_id} className="hover:bg-panelAlt">
+                    <Td className="font-medium text-ink">{row.strategy_id}</Td>
+                    <Td align="right" className="num">{row.trades}</Td>
+                    <Td align="right" className="num">{row.wins} / {row.losses}</Td>
+                    <Td align="right" className="num">
+                      {row.win_rate_pct !== null ? `${row.win_rate_pct.toFixed(1)}%` : "—"}
+                    </Td>
+                    <Td align="right" className="num">
+                      {row.profit_factor !== null ? row.profit_factor.toFixed(2) : "—"}
+                    </Td>
+                    <Td align="right" className="num">
+                      {row.avg_slippage_bps !== null ? `${row.avg_slippage_bps > 0 ? "+" : ""}${row.avg_slippage_bps.toFixed(1)} bps` : "—"}
+                    </Td>
+                    <Td align="right" className="num">
+                      {row.t_stat !== null && row.t_stat !== undefined
+                        ? `${row.t_stat >= 0 ? "+" : ""}${row.t_stat.toFixed(2)}`
+                        : "—"}
+                    </Td>
+                    <Td align="right" title={row.allocation_note || ""}>
+                      <Pill tone={multTone}>{mult.toFixed(2)}x</Pill>
+                    </Td>
+                    <Td
+                      align="right"
+                      className={clsx(
+                        "num font-semibold",
+                        row.total_pnl > 0 ? "text-positive" : row.total_pnl < 0 ? "text-negative" : "text-ink",
+                      )}
+                    >
+                      {row.total_pnl >= 0 ? "+" : ""}
+                      {row.total_pnl.toFixed(2)}
+                    </Td>
+                  </tr>
+                );
+              })}
             </tbody>
           </TableWrap>
         </Card>

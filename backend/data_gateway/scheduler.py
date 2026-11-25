@@ -30,6 +30,11 @@ def sync_market_data_job():
         except Exception as e:
             logger.warning(f"Error stepping running shadow sessions: {e}")
         try:
+            from trading.execution_service import reconcile_open_orders
+            reconcile_open_orders(expire_pending=True)
+        except Exception as e:
+            logger.warning(f"Error reconciling open orders / expiring stale intents: {e}")
+        try:
             from trading.bot_runner import run_all_active_bots
             run_all_active_bots(force_refresh=False)
         except Exception as e:

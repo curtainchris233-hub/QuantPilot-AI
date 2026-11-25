@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import logging
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any, Callable, Dict, List, Optional
 
 import httpx
@@ -20,8 +20,10 @@ from trading.brokers.base import (
     BrokerBalance,
     BrokerPosition,
     OrderRequest,
+    retry_readonly,
 )
 from trading.brokers.registry import BROKER_CATALOG, create_broker_adapter
+from trading.quantizer import quantize_order_quantity
 from trading.risk_guard import (
     HARD_LIMIT_BOUNDS,
     LIVE_UNLOCK_PHRASE,
@@ -158,9 +160,13 @@ def _serialize_policy(policy: RiskPolicy) -> Dict[str, Any]:
         "kill_switch_triggered_at": _iso_utc(policy.kill_switch_triggered_at),
         "max_risk_per_trade_pct": float(policy.max_risk_per_trade_pct),
         "max_position_pct": float(policy.max_position_pct),
+        "max_gross_exposure_pct": float(getattr(policy, "max_gross_exposure_pct", 95.0) or 95.0),
         "max_daily_loss_pct": float(policy.max_daily_loss_pct),
+        "halve_drawdown_pct": float(getattr(policy, "halve_drawdown_pct", 5.0) or 5.0),
         "max_total_drawdown_pct": float(policy.max_total_drawdown_pct),
+        "max_adv_pct": float(getattr(policy, "max_adv_pct", 2.0) or 2.0),
         "max_daily_orders": int(policy.max_daily_orders),
+        "pending_order_ttl_minutes": int(getattr(policy, "pending_order_ttl_minutes", 60) or 60),
         "require_stop_loss": bool(policy.require_stop_loss),
         "symbol_whitelist": parse_whitelist(policy.symbol_whitelist_json),
         "live_unlocked": policy.live_unlocked_at is not None,
@@ -562,10 +568,13 @@ def update_risk_policy(payload: Dict[str, Any]) -> Dict[str, Any]:
         for field_name, (lo, hi) in HARD_LIMIT_BOUNDS.items():
             if field_name in payload and payload[field_name] is not None:
                 raw_val = payload[field_name]
-                val = int(raw_val) if field_name == "max_daily_orders" else float(raw_val)
+                val = int(raw_val) if field_name in ("max_daily_orders", "pending_order_ttl_minutes") else float(raw_val)
                 if not (lo <= val <= hi):
                     raise ValueError(f"{field_name} 超出安全硬范围 [{lo}, {hi}]。")
                 setattr(policy, field_name, val)
+
+        if float(policy.halve_drawdown_pct) >= float(policy.max_total_drawdown_pct):
+            raise ValueError("回撤自动半仓线（halve_drawdown_pct）必须严格小于总回撤熔断线（max_total_drawdown_pct）。")
 
         if "require_stop_loss" in payload and payload["require_stop_loss"] is not None:
             policy.require_stop_loss = bool(payload["require_stop_loss"])
@@ -704,6 +713,7 @@ def _load_account_risk_context(
         snap = _persist_snapshot(db, account, adapter.fetch_balances(), adapter.fetch_positions())
 
     current_equity = float(snap.total_equity) if snap is not None else 0.0
+    total_holdings_value = float(snap.holdings_value) if snap is not None else 0.0
     existing_qty = 0.0
     existing_val = 0.0
     if snap is not None:
@@ -739,10 +749,25 @@ def _load_account_risk_context(
         .count()
     )
 
+    same_day_buys = (
+        db.query(ExecutionOrder.filled_qty, ExecutionOrder.quantity)
+        .filter(
+            ExecutionOrder.account_id == account.id,
+            ExecutionOrder.symbol == symbol.upper(),
+            ExecutionOrder.side == "BUY",
+            ExecutionOrder.status == "FILLED",
+            ExecutionOrder.created_at >= day_start,
+        )
+        .all()
+    )
+    same_day_bought_qty = sum(float(r[0] or r[1] or 0.0) for r in same_day_buys)
+
     return {
         "current_equity": current_equity,
+        "total_holdings_value": total_holdings_value,
         "existing_qty": existing_qty,
         "existing_val": existing_val,
+        "same_day_bought_qty": same_day_bought_qty,
         "day_start_equity": day_start_equity,
         "peak_equity": peak_equity,
         "today_order_count": today_orders,
@@ -889,6 +914,8 @@ def submit_order_intent(payload: Dict[str, Any]) -> Dict[str, Any]:
 
         ctx = _load_account_risk_context(db, acct, canonical)
         policy_dict = _serialize_policy(policy)
+        adv_raw = payload.get("avg_daily_volume")
+        avg_daily_volume = float(adv_raw) if adv_raw not in (None, "") else None
         risk_eval = RiskGuard.evaluate(
             order_req=req,
             account_broker=acct.broker,
@@ -898,11 +925,24 @@ def submit_order_intent(payload: Dict[str, Any]) -> Dict[str, Any]:
             current_equity=ctx["current_equity"],
             existing_symbol_qty=ctx["existing_qty"],
             existing_symbol_value=ctx["existing_val"],
+            total_holdings_value=ctx["total_holdings_value"],
+            avg_daily_volume=avg_daily_volume,
+            same_day_bought_qty=ctx["same_day_bought_qty"],
             day_start_equity=ctx["day_start_equity"],
             peak_equity=ctx["peak_equity"],
             today_order_count=ctx["today_order_count"],
             already_confirmed=False,
         )
+
+        # Apply non-redistributing graduated drawdown halving (e.g. 0.5x when drawdown >= halve_drawdown_pct)
+        if risk_eval.allowed and risk_eval.size_multiplier < 1.0 and side == "BUY":
+            scaled_qty = quantize_order_quantity(quantity * risk_eval.size_multiplier, market, side)
+            if scaled_qty > 0:
+                quantity = scaled_qty
+                req.quantity = scaled_qty
+                tag = f"[分级回撤减半 {risk_eval.size_multiplier:g}x]"
+                note = f"{tag} {note}"[:250] if note else tag
+                req.note = note
 
         # Auto-trip global Kill-Switch if total drawdown breached
         if risk_eval.auto_trigger_kill_switch:
@@ -1031,7 +1071,7 @@ def _execute_order_row(
 
 
 def confirm_pending_order(order_id: int) -> Dict[str, Any]:
-    """Human confirmation of a `PENDING_CONFIRM` order (re-checks RiskGuard right before dispatch)."""
+    """Human confirmation of a `PENDING_CONFIRM` order (checks TTL expiry & re-checks RiskGuard right before dispatch)."""
     ensure_trading_tables()
     db = SessionLocal()
     try:
@@ -1041,6 +1081,14 @@ def confirm_pending_order(order_id: int) -> Dict[str, Any]:
             raise LookupError("委托单不存在。")
         if order_row.status != "PENDING_CONFIRM":
             raise ValueError(f"当前订单状态为 {order_row.status}，无法重复确认。")
+
+        ttl_mins = int(getattr(policy, "pending_order_ttl_minutes", 60) or 60)
+        if order_row.created_at is not None and (_utcnow_naive() - order_row.created_at) > timedelta(minutes=ttl_mins):
+            order_row.status = "EXPIRED"
+            order_row.reject_reason = f"待人工确认委托已超过有效期（{ttl_mins} 分钟），系统已自动作废。"
+            db.commit()
+            db.refresh(order_row)
+            raise ValueError(order_row.reject_reason)
 
         acct = db.query(BrokerAccount).filter_by(id=order_row.account_id).first()
         if acct is None:
@@ -1070,6 +1118,8 @@ def confirm_pending_order(order_id: int) -> Dict[str, Any]:
             current_equity=ctx["current_equity"],
             existing_symbol_qty=ctx["existing_qty"],
             existing_symbol_value=ctx["existing_val"],
+            total_holdings_value=ctx["total_holdings_value"],
+            same_day_bought_qty=ctx["same_day_bought_qty"],
             day_start_equity=ctx["day_start_equity"],
             peak_equity=ctx["peak_equity"],
             today_order_count=ctx["today_order_count"],
@@ -1095,7 +1145,7 @@ def cancel_execution_order(order_id: int) -> Dict[str, Any]:
         order_row = db.query(ExecutionOrder).filter_by(id=order_id).first()
         if order_row is None:
             raise LookupError("委托单不存在。")
-        if order_row.status in ("FILLED", "CANCELLED", "RISK_REJECTED"):
+        if order_row.status in ("FILLED", "CANCELLED", "RISK_REJECTED", "EXPIRED"):
             raise ValueError(f"订单当前状态为 {order_row.status}，不可撤销。")
 
         if order_row.status == "SUBMITTED" and order_row.broker_order_id:
@@ -1134,6 +1184,200 @@ def list_execution_orders(
             "count": len(rows),
             "pending_confirm_count": pending_count,
             "orders": [_serialize_order(r) for r in rows],
+        }
+    finally:
+        db.close()
+
+
+def expire_stale_pending_orders(
+    *,
+    ttl_minutes: Optional[int] = None,
+    now: Optional[datetime] = None,
+) -> Dict[str, Any]:
+    """Expire stale SEMI_AUTO `PENDING_CONFIRM` intents past configured TTL so stale signals cannot execute."""
+    ensure_trading_tables()
+    ref_now = now or _utcnow_naive()
+    db = SessionLocal()
+    try:
+        _, policy = _ensure_defaults(db)
+        eff_ttl = int(ttl_minutes if ttl_minutes is not None else (getattr(policy, "pending_order_ttl_minutes", 60) or 60))
+        cutoff = ref_now - timedelta(minutes=eff_ttl)
+        stale_rows = (
+            db.query(ExecutionOrder)
+            .filter(
+                ExecutionOrder.status == "PENDING_CONFIRM",
+                ExecutionOrder.created_at < cutoff,
+            )
+            .all()
+        )
+        expired_ids: List[int] = []
+        for row in stale_rows:
+            row.status = "EXPIRED"
+            row.reject_reason = f"待人工确认委托超过 {eff_ttl} 分钟有效期（TTL），系统已自动作废。"
+            expired_ids.append(row.id)
+        db.commit()
+        return {
+            "ttl_minutes": eff_ttl,
+            "expired_count": len(expired_ids),
+            "expired_order_ids": expired_ids,
+        }
+    except Exception:
+        db.rollback()
+        raise
+    finally:
+        db.close()
+
+
+def reconcile_open_orders(
+    *,
+    account_id: Optional[int] = None,
+    expire_pending: bool = True,
+) -> Dict[str, Any]:
+    """Authoritatively reconcile local `SUBMITTED` orders against venue open orders & positions (NautilusTrader pattern)."""
+    ensure_trading_tables()
+    exp_res = expire_stale_pending_orders() if expire_pending else {"expired_count": 0, "expired_order_ids": []}
+
+    db = SessionLocal()
+    checked_count = 0
+    reconciled_filled = 0
+    reconciled_cancelled = 0
+    still_open = 0
+    accounts_synced = 0
+    details: List[Dict[str, Any]] = []
+    errors: List[str] = []
+
+    try:
+        q = db.query(ExecutionOrder).filter(ExecutionOrder.status == "SUBMITTED")
+        if account_id is not None:
+            q = q.filter(ExecutionOrder.account_id == int(account_id))
+        submitted_rows = q.order_by(ExecutionOrder.account_id.asc(), ExecutionOrder.id.asc()).all()
+
+        by_acct: Dict[int, List[ExecutionOrder]] = {}
+        for row in submitted_rows:
+            by_acct.setdefault(row.account_id, []).append(row)
+
+        for aid, ord_list in by_acct.items():
+            acct = db.query(BrokerAccount).filter_by(id=aid).first()
+            if acct is None:
+                continue
+            creds = vault.decrypt_dict(acct.credentials_encrypted) if acct.credentials_encrypted else {}
+            try:
+                prev_snap = (
+                    db.query(AccountSnapshot)
+                    .filter_by(account_id=aid)
+                    .order_by(AccountSnapshot.synced_at.desc(), AccountSnapshot.id.desc())
+                    .first()
+                )
+                prev_pos_qty: Dict[str, float] = {}
+                if prev_snap:
+                    for p in _parse_json(prev_snap.positions_json, []):
+                        psym = str(p.get("symbol") or "").upper()
+                        if psym:
+                            prev_pos_qty[psym] = prev_pos_qty.get(psym, 0.0) + float(p.get("quantity") or 0.0)
+                    for b in _parse_json(prev_snap.balances_json, []):
+                        ccy = str(b.get("currency") or "").upper()
+                        if ccy and ccy not in ("USD", "USDT", "USDC", "HKD", "CNY"):
+                            qty_b = float(b.get("total") or b.get("available") or 0.0)
+                            if qty_b > 0:
+                                prev_pos_qty.setdefault(f"{ccy}-USDT", qty_b)
+                                prev_pos_qty.setdefault(f"{ccy}-USDC", qty_b)
+
+                adapter = _build_adapter(acct)
+                venue_open = retry_readonly(lambda: adapter.fetch_open_orders())
+                balances = retry_readonly(lambda: adapter.fetch_balances())
+                positions = retry_readonly(lambda: adapter.fetch_positions())
+                _persist_snapshot(db, acct, balances, positions)
+                accounts_synced += 1
+
+                new_pos_qty: Dict[str, float] = {}
+                for p in positions:
+                    psym = str(p.symbol).upper()
+                    new_pos_qty[psym] = new_pos_qty.get(psym, 0.0) + float(p.quantity or 0.0)
+                for b in balances:
+                    ccy = str(b.currency).upper()
+                    if ccy and ccy not in ("USD", "USDT", "USDC", "HKD", "CNY"):
+                        qty_b = max(float(b.total or 0.0), float(b.available or 0.0))
+                        if qty_b > 0:
+                            new_pos_qty.setdefault(f"{ccy}-USDT", qty_b)
+                            new_pos_qty.setdefault(f"{ccy}-USDC", qty_b)
+
+                open_ids = set()
+                for vo in venue_open or []:
+                    for k in ("broker_order_id", "order_id", "ordId", "orderId", "client_order_id", "clOrdId", "clientOrderId"):
+                        v = vo.get(k)
+                        if v:
+                            open_ids.add(str(v))
+
+                for ord_row in ord_list:
+                    checked_count += 1
+                    is_still_open = (
+                        (ord_row.broker_order_id and str(ord_row.broker_order_id) in open_ids)
+                        or (ord_row.client_order_id and str(ord_row.client_order_id) in open_ids)
+                    )
+                    if is_still_open:
+                        still_open += 1
+                        details.append(
+                            {
+                                "order_id": ord_row.id,
+                                "symbol": ord_row.symbol,
+                                "status": "SUBMITTED",
+                                "note": "交易所仍在挂单队列中",
+                            }
+                        )
+                        continue
+
+                    sym = ord_row.symbol.upper()
+                    delta = new_pos_qty.get(sym, 0.0) - prev_pos_qty.get(sym, 0.0)
+                    expected_qty = float(ord_row.quantity or 0.0)
+                    # Venue no longer lists it as open: infer FILLED if position moved in expected direction
+                    pos_moved_as_filled = (
+                        (ord_row.side == "BUY" and delta >= expected_qty * 0.5)
+                        or (ord_row.side == "SELL" and (-delta) >= expected_qty * 0.5)
+                    )
+                    if pos_moved_as_filled:
+                        ord_row.status = "FILLED"
+                        ord_row.filled_qty = expected_qty
+                        if ord_row.filled_avg_price is None or ord_row.filled_avg_price <= 0:
+                            ord_row.filled_avg_price = float(ord_row.limit_price or ord_row.reference_price)
+                        ord_row.reject_reason = None
+                        reconciled_filled += 1
+                        details.append(
+                            {
+                                "order_id": ord_row.id,
+                                "symbol": ord_row.symbol,
+                                "status": "FILLED",
+                                "note": f"交易所对账确认为已成交（持仓变动 {delta:+.4g}）",
+                            }
+                        )
+                    else:
+                        ord_row.status = "CANCELLED"
+                        ord_row.reject_reason = "交易所对账：该挂单已不在未成交列表且未检测到持仓变动（已撤销或过期）。"
+                        reconciled_cancelled += 1
+                        details.append(
+                            {
+                                "order_id": ord_row.id,
+                                "symbol": ord_row.symbol,
+                                "status": "CANCELLED",
+                                "note": ord_row.reject_reason,
+                            }
+                        )
+                db.commit()
+            except Exception as exc:
+                db.rollback()
+                safe = sanitize_broker_error(str(exc), creds.values())
+                errors.append(f"{acct.name}: {safe}")
+
+        return {
+            "reconciled_at": datetime.now(timezone.utc).isoformat(),
+            "expired_pending_count": exp_res["expired_count"],
+            "expired_order_ids": exp_res["expired_order_ids"],
+            "checked_submitted_count": checked_count,
+            "reconciled_filled_count": reconciled_filled,
+            "reconciled_cancelled_count": reconciled_cancelled,
+            "still_open_count": still_open,
+            "accounts_synced": accounts_synced,
+            "details": details,
+            "errors": errors,
         }
     finally:
         db.close()
