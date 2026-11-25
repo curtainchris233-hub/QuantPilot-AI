@@ -11,7 +11,8 @@ from api import (
     signals_router,
     backtest_router,
     screener_router,
-    settings_router
+    settings_router,
+    research_router,
 )
 
 # Configure logging
@@ -61,6 +62,7 @@ app.include_router(signals_router)
 app.include_router(backtest_router)
 app.include_router(screener_router)
 app.include_router(settings_router)
+app.include_router(research_router)
 
 @app.get("/")
 def root():
@@ -72,7 +74,9 @@ def root():
         "endpoints": [
             "/api/market/overview",
             "/api/market/quotes",
+            "/api/market/fundamentals/{symbol}",
             "/api/scoring/evaluate/{symbol}",
+            "/api/research/{symbol}",
             "/api/signals/active",
             "/api/signals/daily-brief",
             "/api/backtest/strategies",
