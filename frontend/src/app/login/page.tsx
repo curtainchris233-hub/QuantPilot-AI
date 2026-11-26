@@ -3,20 +3,17 @@
 import { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { AlertCircle, ArrowRight, CheckCircle2, Lock, LogOut, ShieldCheck, UserPlus } from "lucide-react";
+import { AlertCircle, ArrowRight, CheckCircle2, LogOut, ShieldCheck } from "lucide-react";
 import { authClient } from "@/lib/auth-client";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 
 export default function LoginPage() {
   const router = useRouter();
   const { data: session, isPending, refetch } = authClient.useSession();
 
-  const [tab, setTab] = useState<"signin" | "signup">("signin");
-  const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [submitting, setSubmitting] = useState(false);
@@ -39,7 +36,7 @@ export default function LoginPage() {
       if (res.error) {
         const status = (res.error as { status?: number }).status;
         if (status === 503) {
-          setErrorMsg("当前环境未配置 DATABASE_URL，Better Auth 认证服务未启用；你仍可在公开只读模式下浏览行情与回测。");
+          setErrorMsg("账户登录暂不可用。你仍可查看公开行情和回测。");
         } else {
           setErrorMsg(res.error.message || "登录失败，请检查邮箱与密码。");
         }
@@ -50,36 +47,6 @@ export default function LoginPage() {
       router.refresh();
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : "无法连接认证接口，请确认数据库与服务状态。");
-    } finally {
-      setSubmitting(false);
-    }
-  };
-
-  const handleSignUp = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setSubmitting(true);
-    setErrorMsg(null);
-    setInfoMsg(null);
-    try {
-      const res = await authClient.signUp.email({
-        name: name.trim() || email.split("@")[0] || "QuantPilot User",
-        email: email.trim(),
-        password,
-      });
-      if (res.error) {
-        const status = (res.error as { status?: number }).status;
-        if (status === 503) {
-          setErrorMsg("当前环境未配置 DATABASE_URL，无法注册账号；请先配置 Supabase PostgreSQL 连接串。");
-        } else {
-          setErrorMsg(res.error.message || "注册失败，请检查输入信息。");
-        }
-        return;
-      }
-      await refetch();
-      setInfoMsg("注册并登录成功。若邮箱匹配环境变量 ADMIN_EMAIL，将自动授予管理员权限。");
-      router.refresh();
-    } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : "无法连接认证接口。");
     } finally {
       setSubmitting(false);
     }
@@ -115,7 +82,7 @@ export default function LoginPage() {
           <div className="flex items-center justify-between gap-2">
             <CardTitle className="flex items-center gap-2">
               <ShieldCheck className="h-4 w-4 text-accent" aria-hidden />
-              QuantPilot Better Auth 会话
+              登录 QuantPilot
             </CardTitle>
             {user ? (
               <Badge variant={isAdmin ? "accent" : "positive"}>
@@ -126,7 +93,7 @@ export default function LoginPage() {
             )}
           </div>
           <CardDescription>
-            基于 Supabase PostgreSQL + Drizzle ORM + Better Auth 会话签名。
+            管理员账户由项目维护者开通。
           </CardDescription>
         </CardHeader>
 
@@ -143,7 +110,7 @@ export default function LoginPage() {
                 <div className="mt-2 text-micro text-muted">
                   {isAdmin
                     ? "当前具备管理员权限，可触发 Mastra 多视角 AI 投研、确认模拟盘订单及修改系统配置。"
-                    : "当前为普通用户只读权限；若需管理员权限，请确认邮箱已列入后端 ADMIN_EMAIL 配置。"}
+                    : "当前账户可以查看公开研究。"}
                 </div>
               </div>
 
@@ -169,104 +136,40 @@ export default function LoginPage() {
               </div>
             </div>
           ) : (
-            <Tabs value={tab} onValueChange={(v) => setTab(v as "signin" | "signup")}>
-              <TabsList className="grid w-full grid-cols-2">
-                <TabsTrigger value="signin">
-                  <Lock className="mr-1.5 h-3.5 w-3.5" aria-hidden />
-                  管理员 / 用户登录
-                </TabsTrigger>
-                <TabsTrigger value="signup">
-                  <UserPlus className="mr-1.5 h-3.5 w-3.5" aria-hidden />
-                  注册新账号
-                </TabsTrigger>
-              </TabsList>
-
-              <TabsContent value="signin">
-                <form onSubmit={handleSignIn} className="space-y-3">
-                  <div>
-                    <label htmlFor="signin-email" className="mb-1 block text-micro font-medium text-inkSoft">
-                      邮箱
-                    </label>
-                    <Input
-                      id="signin-email"
-                      type="email"
-                      required
-                      autoComplete="email"
-                      placeholder="admin@example.com"
-                      value={email}
-                      onChange={(e) => setEmail(e.target.value)}
-                    />
-                  </div>
-                  <div>
-                    <label htmlFor="signin-password" className="mb-1 block text-micro font-medium text-inkSoft">
-                      密码
-                    </label>
-                    <Input
-                      id="signin-password"
-                      type="password"
-                      required
-                      minLength={8}
-                      autoComplete="current-password"
-                      placeholder="请输入密码（至少 8 位）"
-                      value={password}
-                      onChange={(e) => setPassword(e.target.value)}
-                    />
-                  </div>
-                  <Button type="submit" className="w-full" disabled={submitting}>
-                    {submitting ? "登录中…" : "登录账户"}
-                  </Button>
-                </form>
-              </TabsContent>
-
-              <TabsContent value="signup">
-                <form onSubmit={handleSignUp} className="space-y-3">
-                  <div>
-                    <label htmlFor="signup-name" className="mb-1 block text-micro font-medium text-inkSoft">
-                      显示名称
-                    </label>
-                    <Input
-                      id="signup-name"
-                      type="text"
-                      placeholder="Portfolio Owner"
-                      value={name}
-                      onChange={(e) => setName(e.target.value)}
-                    />
-                  </div>
-                  <div>
-                    <label htmlFor="signup-email" className="mb-1 block text-micro font-medium text-inkSoft">
-                      邮箱
-                    </label>
-                    <Input
-                      id="signup-email"
-                      type="email"
-                      required
-                      autoComplete="email"
-                      placeholder="admin@example.com"
-                      value={email}
-                      onChange={(e) => setEmail(e.target.value)}
-                    />
-                  </div>
-                  <div>
-                    <label htmlFor="signup-password" className="mb-1 block text-micro font-medium text-inkSoft">
-                      密码
-                    </label>
-                    <Input
-                      id="signup-password"
-                      type="password"
-                      required
-                      minLength={8}
-                      autoComplete="new-password"
-                      placeholder="设置密码（至少 8 位）"
-                      value={password}
-                      onChange={(e) => setPassword(e.target.value)}
-                    />
-                  </div>
-                  <Button type="submit" className="w-full" disabled={submitting}>
-                    {submitting ? "创建中…" : "创建账户并登录"}
-                  </Button>
-                </form>
-              </TabsContent>
-            </Tabs>
+            <form onSubmit={handleSignIn} className="space-y-3">
+              <div>
+                <label htmlFor="signin-email" className="mb-1 block text-micro font-medium text-inkSoft">
+                  邮箱
+                </label>
+                <Input
+                  id="signin-email"
+                  type="email"
+                  required
+                  autoComplete="email"
+                  placeholder="admin@example.com"
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                />
+              </div>
+              <div>
+                <label htmlFor="signin-password" className="mb-1 block text-micro font-medium text-inkSoft">
+                  密码
+                </label>
+                <Input
+                  id="signin-password"
+                  type="password"
+                  required
+                  minLength={8}
+                  autoComplete="current-password"
+                  placeholder="请输入密码（至少 8 位）"
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                />
+              </div>
+              <Button type="submit" className="w-full" disabled={submitting}>
+                {submitting ? "登录中…" : "登录账户"}
+              </Button>
+            </form>
           )}
 
           {errorMsg ? (

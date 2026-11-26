@@ -1,10 +1,12 @@
 import logging
 from contextlib import asynccontextmanager
-from fastapi import FastAPI
+from fastapi import Depends, FastAPI, Response, status
 from fastapi.middleware.cors import CORSMiddleware
 from config import settings
-from database import init_db
+from database import engine, init_db
+from sqlalchemy.exc import SQLAlchemyError
 from data_gateway.scheduler import start_scheduler, stop_scheduler
+from security.service_auth import gateway_auth_enabled, require_gateway_access
 from api import (
     market_router,
     scoring_router,
@@ -50,13 +52,17 @@ app = FastAPI(
     title=settings.APP_NAME,
     version=settings.APP_VERSION,
     description="Professional AI Research and Quantitative Investment Decision Platform",
-    lifespan=lifespan
+    lifespan=lifespan,
+    dependencies=[Depends(require_gateway_access)],
+    docs_url=None if gateway_auth_enabled() else "/docs",
+    redoc_url=None if gateway_auth_enabled() else "/redoc",
+    openapi_url=None if gateway_auth_enabled() else "/openapi.json",
 )
 
 # CORS Setup
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],  # Open for development and frontend integration
+    allow_origins=settings.CORS_ORIGINS,
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -74,6 +80,16 @@ app.include_router(intelligence_router)
 app.include_router(trend_router)
 app.include_router(trading_router)
 app.include_router(alerts_router)
+
+@app.get("/healthz", include_in_schema=False)
+def healthz(response: Response):
+    try:
+        with engine.connect() as connection:
+            connection.exec_driver_sql("SELECT 1")
+    except SQLAlchemyError:
+        response.status_code = status.HTTP_503_SERVICE_UNAVAILABLE
+        return {"status": "DEGRADED"}
+    return {"status": "HEALTHY"}
 
 @app.get("/")
 def root():

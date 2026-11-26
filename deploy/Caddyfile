@@ -15,15 +15,14 @@
 
 	# Lightweight backend health endpoint for external uptime probes
 	handle /healthz {
-		rewrite * /api/settings/health
 		reverse_proxy backend:8000 {
 			header_up Host {upstream_hostport}
 			header_up X-Real-IP {remote_host}
 		}
 	}
 
-	# All application pages, Better Auth, Next.js BFF (/api/qp/*, /api/research/*),
-	# and backend rewrites are served through the Next.js standalone server.
+	# All application pages, Better Auth, Next.js BFF (/api/qp/*)
+	# are served through the Next.js standalone server.
 	handle {
 		reverse_proxy frontend:3000 {
 			header_up Host {host}

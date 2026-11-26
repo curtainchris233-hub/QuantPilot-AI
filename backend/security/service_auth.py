@@ -1,7 +1,92 @@
 import hmac
 from typing import Dict, Optional
-from fastapi import Header, HTTPException
+from fastapi import Header, HTTPException, Request
 from config import settings
+
+
+# Routes not listed here require an administrator, including new routes.
+PUBLIC_READ_ROUTES = {
+    "/api/workbench/pulse",
+    "/api/intelligence/news",
+    "/api/market/overview",
+    "/api/market/quote/{symbol}",
+    "/api/market/quotes",
+    "/api/market/bars/{symbol}",
+    "/api/market/fundamentals/{symbol}",
+    "/api/market/status",
+    "/api/market/macro",
+    "/api/market/providers/catalog",
+    "/api/market/sectors",
+    "/api/market/options/{symbol}",
+    "/api/market/macro-calendar",
+    "/api/market/guards/{symbol}",
+    "/api/scoring/evaluate/{symbol}",
+    "/api/scoring/history/{symbol}",
+    "/api/research/{symbol}",
+    "/api/trend/analyze/{symbol}",
+    "/api/backtest/strategies",
+    "/api/screener/universe",
+}
+PUBLIC_COMPUTE_ROUTES = {
+    "/api/backtest/run",
+    "/api/backtest/walk-forward",
+    "/api/backtest/batch-validate",
+    "/api/screener/scan",
+    "/api/scoring/custom-evaluate",
+}
+
+
+def gateway_auth_enabled() -> bool:
+    return (
+        settings.ENVIRONMENT.strip().lower() != "development"
+        or bool(settings.INTERNAL_SERVICE_SECRET.strip())
+    )
+
+
+def _require_gateway_secret(service_secret: Optional[str]) -> None:
+    expected_secret = settings.INTERNAL_SERVICE_SECRET.strip()
+    if not expected_secret:
+        raise HTTPException(
+            status_code=401,
+            detail={
+                "code": "SERVICE_SECRET_NOT_CONFIGURED",
+                "message": "服务端未配置内部认证密钥，已拒绝请求。",
+            },
+        )
+    if not service_secret or not hmac.compare_digest(
+        service_secret.strip().encode("utf-8"), expected_secret.encode("utf-8")
+    ):
+        raise HTTPException(
+            status_code=401,
+            detail={"code": "GATEWAY_REQUIRED", "message": "请通过 QuantPilot 网页访问。"},
+        )
+
+
+def require_gateway_access(request: Request) -> None:
+    """Authenticate the gateway first, then enforce the role on the matched route."""
+    route = request.scope["route"].path
+    if not gateway_auth_enabled() or route == "/healthz":
+        request.state.can_access_private_data = True
+        return
+
+    _require_gateway_secret(request.headers.get("X-QuantPilot-Service-Secret"))
+    is_admin = request.headers.get("X-QuantPilot-User-Role") == "admin"
+    request.state.can_access_private_data = is_admin
+    if is_admin:
+        return
+
+    private_scope = any(
+        value.strip().upper() == "PRIVATE_OWNER"
+        for value in request.query_params.getlist("scope")
+    )
+    public_read = request.method in {"GET", "HEAD"} and route in PUBLIC_READ_ROUTES
+    public_compute = request.method == "POST" and route in PUBLIC_COMPUTE_ROUTES
+    if not private_scope and (public_read or public_compute):
+        return
+    raise HTTPException(
+        status_code=403,
+        detail={"code": "ADMIN_ROLE_REQUIRED", "message": "该操作需要管理员登录。"},
+    )
 
 
 def check_admin_credentials(

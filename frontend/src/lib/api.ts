@@ -2,7 +2,7 @@
  * Typed HTTP client for the QuantPilot AI FastAPI backend.
  *
  * By default requests target same-origin `/api/...` so Next.js rewrites proxy
- * cleanly to FastAPI in both local dev and Docker Compose without CORS issues.
+ * through the same server-side gateway in local and hosted environments.
  * Set `NEXT_PUBLIC_API_URL` (e.g. `http://127.0.0.1:8000`) to override.
  */
 

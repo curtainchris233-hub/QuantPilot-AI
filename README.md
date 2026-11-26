@@ -161,7 +161,7 @@ flowchart TD
 - **研报与通知。** 在「系统配置」中可以连接 DeepSeek、OpenAI、Anthropic 或兼容服务，也可以配置提醒推送。基础研报可直接按规则生成。外部模型解读需要相应服务的凭据。推送通道配置并启用后，触发的提醒可发送到相应通道。
 - **数据库与缓存。** 本地数据库默认位于 `backend/data/quantpilot.db`。需要自定义参数时，将 `backend/.env.example` 复制为 `backend/.env`。`DATABASE_URL` 指定数据库，`USE_REDIS` 与 `REDIS_URL` 控制独立缓存。仓库另附本地 [Docker Compose](docker-compose.yml) 与面向单台服务器的 [生产部署编排](docker-compose.prod.yml)。
 
-[配置示例](backend/.env.example) · [容器配置](docker-compose.yml) · [生产编排](docker-compose.prod.yml) · [数据来源实现](backend/data_gateway/openbb_providers.py)
+[配置示例](backend/.env.example) · [云端部署](docs/DEPLOYMENT.md) · [容器配置](docker-compose.yml) · [生产编排](docker-compose.prod.yml) · [数据来源实现](backend/data_gateway/openbb_providers.py)
 
 <a id="risk-defense"></a>
 

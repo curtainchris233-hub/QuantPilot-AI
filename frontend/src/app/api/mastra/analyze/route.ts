@@ -20,9 +20,12 @@ const AnalyzePayloadSchema = z.object({
 });
 
 export async function GET(req: NextRequest) {
-  const symbol = req.nextUrl.searchParams.get("symbol")?.trim().toUpperCase();
   const dbConfigured = isDbConfigured();
   const llmConfigured = isLlmConfigured();
+  if (!isAdminSession(await getServerSession(req.headers))) {
+    return NextResponse.json({ dbConfigured, llmConfigured, reports: [] });
+  }
+  const symbol = req.nextUrl.searchParams.get("symbol")?.trim().toUpperCase();
 
   const db = getDb();
   if (!db) {

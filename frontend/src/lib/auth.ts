@@ -11,15 +11,8 @@ function buildAuthInstance() {
   const db = getDb();
   if (!db) return null;
 
-  const secret =
-    process.env.BETTER_AUTH_SECRET?.trim() || "quantpilot-dev-only-secret-change-in-production";
-
-  const adminEmails = new Set(
-    (process.env.ADMIN_EMAIL || "")
-      .split(",")
-      .map((s) => s.trim().toLowerCase())
-      .filter(Boolean),
-  );
+  const secret = process.env.BETTER_AUTH_SECRET?.trim();
+  if (!secret || secret.length < 32) return null;
 
   return betterAuth({
     appName: "QuantPilot AI",
@@ -31,20 +24,7 @@ function buildAuthInstance() {
     }),
     emailAndPassword: {
       enabled: true,
-      autoSignIn: true,
-    },
-    databaseHooks: {
-      user: {
-        create: {
-          before: async (user) => {
-            const email = typeof user.email === "string" ? user.email.trim().toLowerCase() : "";
-            if (email && adminEmails.has(email)) {
-              return { data: { ...user, role: "admin" } };
-            }
-            return { data: { ...user, role: (user as { role?: string }).role || "user" } };
-          },
-        },
-      },
+      disableSignUp: true,
     },
     plugins: [
       admin({
@@ -100,11 +80,5 @@ export async function getServerSession(requestHeaders?: Headers): Promise<Server
 }
 
 export function isAdminSession(session: ServerSession | null): boolean {
-  if (!session?.user) return false;
-  if (session.user.role === "admin") return true;
-  const adminEmails = (process.env.ADMIN_EMAIL || "")
-    .split(",")
-    .map((s) => s.trim().toLowerCase())
-    .filter(Boolean);
-  return adminEmails.includes(session.user.email.trim().toLowerCase());
+  return session?.user.role === "admin";
 }
