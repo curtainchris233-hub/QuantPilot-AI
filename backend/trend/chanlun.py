@@ -1599,12 +1599,92 @@ def _build_diagnostics(
     }
 
 
+def _apply_causal_orderflow_resonance(
+    signals: List[Dict[str, Any]],
+    bars: List[Dict[str, Any]],
+    *,
+    orderflow_events: Optional[Sequence[Dict[str, Any]]] = None,
+    delta_source: str = "BAR_PROXY",
+) -> List[Dict[str, Any]]:
+    """Boost Chanlun signal `quality_score` (+10 max, capped at 100) when causal orderflow confirms.
+
+    Strict zero-lookahead guarantee: only events with `confirm_idx <= signal["bar_idx"]`
+    and within `[bar_idx - 6, bar_idx]` can confirm a signal.
+    """
+    if not signals or len(bars) < 15:
+        return signals
+
+    events: Sequence[Dict[str, Any]]
+    if orderflow_events is not None:
+        events = orderflow_events
+    else:
+        try:
+            from orderflow.cvd import compute_cvd_and_divergences
+            from orderflow.pulse import compute_delta_pulse
+            from orderflow.sources import attach_bar_proxy_delta
+
+            of_bars = attach_bar_proxy_delta(bars)
+            cvd_res = compute_cvd_and_divergences(of_bars, is_intraday=False, anchor="session")
+            pulse_res = compute_delta_pulse(of_bars)
+            events = sorted(
+                [
+                    *(cvd_res.get("divergences") or []),
+                    *(pulse_res.get("climax_markers") or []),
+                    *(pulse_res.get("absorption_prints") or []),
+                ],
+                key=lambda item: int(item.get("confirm_idx", 0)),
+            )
+        except Exception:
+            return signals
+
+    if not events:
+        return signals
+
+    enriched: List[Dict[str, Any]] = []
+    for sig in signals:
+        b_idx = int(sig["bar_idx"])
+        want_side = "BULLISH" if sig.get("side") == "BUY" else "BEARISH"
+        matched = None
+        for ev in reversed(events):
+            c_idx = int(ev.get("confirm_idx", -1))
+            if c_idx <= b_idx and (b_idx - c_idx) <= 6 and ev.get("side") == want_side:
+                matched = ev
+                break
+        if matched is None:
+            enriched.append(sig)
+            continue
+
+        base_score = int(sig.get("quality_score") or 0)
+        bonus = max(0, min(10, 100 - base_score))
+        new_score = min(100, base_score + bonus)
+        new_tier = "HIGH" if new_score >= 75 else ("MEDIUM" if new_score >= 50 else "LOW")
+        bd = dict(sig.get("quality_breakdown") or {})
+        bd["orderflow_bonus"] = bonus
+        enriched.append(
+            {
+                **sig,
+                "quality_score": new_score,
+                "quality_tier": new_tier,
+                "quality_breakdown": bd,
+                "orderflow_resonance": {
+                    "confirmed": True,
+                    "bonus_pts": bonus,
+                    "event_kind": matched.get("kind"),
+                    "label_zh": matched.get("label_zh") or "订单流共振确认",
+                    "delta_source": delta_source,
+                },
+            }
+        )
+    return enriched
+
+
 def analyze_chanlun(
     raw_bars: Sequence[Dict[str, Any]],
     *,
     preset: Optional[str] = None,
     config: Optional[ChanlunConfig] = None,
     ma_trend_filter: Optional[bool] = None,
+    orderflow_events: Optional[Sequence[Dict[str, Any]]] = None,
 ) -> Dict[str, Any]:
     """Run complete anti-lookahead Chanlun structural decomposition on `raw_bars`."""
     cfg = config or resolve_chanlun_config(preset, ma_trend_filter=ma_trend_filter)
@@ -1653,6 +1733,11 @@ def analyze_chanlun(
         atrs,
         smas,
         cfg,
+    )
+    signals = _apply_causal_orderflow_resonance(
+        signals,
+        bars,
+        orderflow_events=orderflow_events,
     )
     pending = predict_pending_signals(
         bars=bars,

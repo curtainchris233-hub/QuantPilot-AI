@@ -627,10 +627,49 @@ def get_or_lock_daily_sr_anchors(
         else {"halt_active": False}
     )
 
-    return evaluate_sr_flip_state(
+    result = evaluate_sr_flip_state(
         locked,
         spot_price=live_px,
         vix_hard_brake=vix_hard_brake,
         crash_halt_active=bool(crash_info.get("halt_active")),
         crash_halt_reason=crash_info.get("reason_zh"),
     )
+
+    # Strictly additive causal orderflow confirmation badge on S/R flip state (never alters S1/S2/R1/R2)
+    of_bars = hist_bars if len(hist_bars) >= 15 else crash_bars
+    if len(of_bars) >= 15:
+        try:
+            from orderflow.service import compute_orderflow_bundle
+
+            of_bundle = compute_orderflow_bundle(of_bars[-90:], delta_source="BAR_PROXY")
+            of_sum = of_bundle.get("summary") or {}
+            dz = float(of_sum.get("latest_delta_z") or 0.0)
+            flip_st = result.get("flip_state")
+            if flip_st in ("R1_BROKEN", "ALL_RESISTANCE_BROKEN"):
+                if dz >= 0.4 or of_sum.get("stance") == "BULLISH":
+                    dc_status, dc_lbl = "CONFIRMED", f"突破获买方净 Delta 确认 (Z={dz:+.2f})"
+                elif dz <= -0.8:
+                    dc_status, dc_lbl = "DIVERGENT", f"警惕假突破：净 Delta 偏空背离 (Z={dz:+.2f})"
+                else:
+                    dc_status, dc_lbl = "NEUTRAL", f"突破净 Delta 中性 (Z={dz:+.2f})"
+            elif flip_st in ("S1_BREACHED", "ALL_SUPPORT_BREACHED"):
+                if dz <= -0.4 or of_sum.get("stance") == "BEARISH":
+                    dc_status, dc_lbl = "CONFIRMED", f"破位伴随主动抛压确认 (Z={dz:+.2f})"
+                elif dz >= 0.8:
+                    dc_status, dc_lbl = "DIVERGENT", f"破位低位现买盘承接背离 (Z={dz:+.2f})"
+                else:
+                    dc_status, dc_lbl = "NEUTRAL", f"破位净 Delta 中性 (Z={dz:+.2f})"
+            else:
+                dc_status = "NEUTRAL"
+                dc_lbl = f"箱体内净 Delta Z={dz:+.2f}（{of_sum.get('stance_label_zh', '均衡')}）"
+            result["delta_confirmation"] = {
+                "status": dc_status,
+                "label_zh": dc_lbl,
+                "recent_delta_z": round(dz, 2),
+                "delta_source": of_bundle.get("delta_source", "BAR_PROXY"),
+                "delta_source_badge_zh": of_bundle.get("delta_source_badge_zh", "OHLCV 近似"),
+            }
+        except Exception:
+            pass
+
+    return result

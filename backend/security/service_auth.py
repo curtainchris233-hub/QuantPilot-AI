@@ -30,6 +30,7 @@ PUBLIC_READ_ROUTES = {
     "/api/research/{symbol}",
     "/api/trend/analyze/{symbol}",
     "/api/trend/{symbol}/pine",
+    "/api/orderflow/{symbol}",
     "/api/signals/calibration",
     "/api/backtest/strategies",
     "/api/screener/universe",

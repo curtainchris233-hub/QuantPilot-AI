@@ -131,95 +131,80 @@ export function ChanlunPendingCard({
         </Collapsible>
       ) : null}
 
-      {/* Pending Structural Trigger Watch Table */}
+      {/* Pending Structural Trigger Watch List (zero horizontal clipping on desktop & mobile) */}
       {pending.length === 0 ? (
         <div className="border-t border-line px-3 py-4 text-center text-micro text-muted">
           当前窗口尚未形成有效笔中枢，待三笔重叠构筑中枢后将自动测算 1B / 2B / 3B / 1S / 3S 临界触发价。
         </div>
       ) : (
-        <div className="overflow-x-auto border-t border-line">
-          <table className="w-full min-w-[620px] border-collapse text-left text-micro">
-            <thead>
-              <tr className="border-b border-line bg-panelAlt/65 text-nano font-medium text-muted">
-                <th className="px-3 py-2">预判信号</th>
-                <th className="px-2.5 py-2 text-right">触发临界价</th>
-                <th className="px-2.5 py-2 text-right">当前价</th>
-                <th className="px-2.5 py-2 text-right">距触发</th>
-                <th className="px-2.5 py-2 text-right">参考止损</th>
-                <th className="px-3 py-2">状态与触发条件</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-line/80">
-              {pending.map((item) => {
-                const isBuy = item.side === "BUY";
-                const distSign = item.distance_pct > 0 ? "+" : "";
-                return (
-                  <tr
-                    key={`${item.code}-${item.trigger_price}`}
-                    className={clsx(
-                      "transition-colors duration-fast",
-                      item.is_near
-                        ? "bg-cautionSoft/45 hover:bg-cautionSoft/65"
-                        : "hover:bg-panelAlt/50",
-                    )}
-                  >
-                    <td className="whitespace-nowrap px-3 py-2">
-                      <div className="flex items-center gap-1.5">
-                        <Badge tone={isBuy ? "positive" : "negative"}>{item.code}</Badge>
-                        <div className="min-w-0">
-                          <div className="text-nano font-semibold text-ink">{item.name}</div>
-                          {item.zhongshu_label ? (
-                            <div className="text-[11px] text-muted">{item.zhongshu_label}</div>
-                          ) : null}
-                        </div>
-                      </div>
-                    </td>
-                    <td className="num whitespace-nowrap px-2.5 py-2 text-right font-semibold text-ink">
-                      {fmtMoney(item.trigger_price, 2, currency)}
-                    </td>
-                    <td className="num whitespace-nowrap px-2.5 py-2 text-right text-inkSoft">
-                      {fmtMoney(item.current_price, 2, currency)}
-                    </td>
-                    <td className="num whitespace-nowrap px-2.5 py-2 text-right">
-                      <span
-                        className={clsx(
-                          "inline-flex items-center gap-1 rounded-pill px-1.5 py-0.5 text-nano font-semibold",
-                          item.is_near
-                            ? "bg-caution/15 text-caution"
-                            : Math.abs(item.distance_pct) <= 2.0
-                              ? "bg-accentSoft text-accentStrong"
-                              : "text-inkSoft",
-                        )}
-                      >
-                        {distSign}
-                        {item.distance_pct.toFixed(2)}%
-                        {item.is_near ? <span className="text-[10px]">临近</span> : null}
-                      </span>
-                    </td>
-                    <td className="num whitespace-nowrap px-2.5 py-2 text-right">
-                      <div className="font-medium text-negative">
+        <ul className="divide-y divide-line/80 border-t border-line">
+          {pending.map((item) => {
+            const isBuy = item.side === "BUY";
+            const distSign = item.distance_pct > 0 ? "+" : "";
+            return (
+              <li
+                key={`${item.code}-${item.trigger_price}`}
+                className={clsx(
+                  "px-3 py-2.5 transition-colors duration-fast",
+                  item.is_near
+                    ? "bg-cautionSoft/45 hover:bg-cautionSoft/65"
+                    : "hover:bg-panelAlt/50",
+                )}
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  {/* Left: Signal Code + Name + Zhongshu Anchor */}
+                  <div className="flex min-w-0 items-center gap-2">
+                    <Badge tone={isBuy ? "positive" : "negative"}>{item.code}</Badge>
+                    <div className="min-w-0">
+                      <span className="text-label font-semibold text-ink">{item.name}</span>
+                      {item.zhongshu_label ? (
+                        <span className="ml-1.5 text-nano text-muted">{item.zhongshu_label}</span>
+                      ) : null}
+                    </div>
+                  </div>
+
+                  {/* Right: Key Prices + Distance + Status Pill */}
+                  <div className="num flex flex-wrap items-center gap-x-3 gap-y-1 text-micro">
+                    <div>
+                      <span className="text-nano text-muted">触发 </span>
+                      <strong className="font-semibold text-ink">
+                        {fmtMoney(item.trigger_price, 2, currency)}
+                      </strong>
+                    </div>
+                    <span
+                      className={clsx(
+                        "inline-flex items-center gap-1 rounded-pill px-1.5 py-0.5 text-nano font-semibold",
+                        item.is_near
+                          ? "bg-caution/15 text-caution"
+                          : Math.abs(item.distance_pct) <= 2.0
+                            ? "bg-accentSoft text-accentStrong"
+                            : "bg-panelAlt text-inkSoft",
+                      )}
+                    >
+                      距 {distSign}
+                      {item.distance_pct.toFixed(2)}%
+                      {item.is_near ? <span className="text-[10px]">临近</span> : null}
+                    </span>
+                    <div>
+                      <span className="text-nano text-muted">止损 </span>
+                      <span className="font-medium text-negative">
                         {fmtMoney(item.stop_ref, 2, currency)}
-                      </div>
-                      <div className="text-[11px] text-muted">
-                        风险 {Math.abs(item.stop_distance_pct).toFixed(1)}%
-                      </div>
-                    </td>
-                    <td className="px-3 py-2">
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        <Pill tone={pendingStatusTone(item.status, item.is_near)}>
-                          {item.status_label_zh}
-                        </Pill>
-                        <span className="text-nano leading-snug text-inkSoft">
-                          {item.condition_zh}
-                        </span>
-                      </div>
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        </div>
+                      </span>
+                      <span className="ml-0.5 text-nano text-muted">
+                        (-{Math.abs(item.stop_distance_pct).toFixed(1)}%)
+                      </span>
+                    </div>
+                    <Pill tone={pendingStatusTone(item.status, item.is_near)}>
+                      {item.status_label_zh}
+                    </Pill>
+                  </div>
+                </div>
+
+                <p className="mt-1.5 text-nano leading-relaxed text-inkSoft">{item.condition_zh}</p>
+              </li>
+            );
+          })}
+        </ul>
       )}
 
       {/* Trend vs Consolidation Divergence Chips (clickable for replay) */}

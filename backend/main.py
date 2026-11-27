@@ -20,6 +20,7 @@ from api import (
     trading_router,
     alerts_router,
     predictions_router,
+    orderflow_router,
 )
 
 # Configure logging
@@ -82,6 +83,7 @@ app.include_router(trend_router)
 app.include_router(trading_router)
 app.include_router(alerts_router)
 app.include_router(predictions_router)
+app.include_router(orderflow_router)
 
 @app.get("/healthz", include_in_schema=False)
 def healthz(response: Response):
@@ -110,6 +112,7 @@ def root():
             "/api/predictions/radar",
             "/api/predictions/{symbol}",
             "/api/predictions/train",
+            "/api/orderflow/{symbol}",
             "/api/trend/analyze/{symbol}",
             "/api/trend/watchlist/summary",
             "/api/trend/alerts",

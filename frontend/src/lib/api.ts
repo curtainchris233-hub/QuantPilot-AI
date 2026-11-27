@@ -1362,6 +1362,13 @@ export type ChanlunSignal = {
     trend_pts: number;
     orderflow_bonus: number;
   };
+  orderflow_resonance?: {
+    confirmed: boolean;
+    bonus_pts: number;
+    event_kind?: string | null;
+    label_zh: string;
+    delta_source?: string;
+  };
   filtered_by?: string[];
   reason: string;
 };
@@ -3517,6 +3524,13 @@ export type SrAnchorResponse = {
   bottom_signal_suppressed?: boolean;
   suppression_reason_zh?: string | null;
   action_hint_zh?: string;
+  delta_confirmation?: {
+    status: "CONFIRMED" | "DIVERGENT" | "NEUTRAL" | string;
+    label_zh: string;
+    recent_delta_z: number;
+    delta_source: string;
+    delta_source_badge_zh: string;
+  };
   levels?: Record<"R2" | "R1" | "S1" | "S2" | string, SrAnchorLevel>;
   reason?: string;
   locked_at?: string;
@@ -3823,4 +3837,138 @@ export function fetchSymbolPineScript(
   if (params?.refresh) qs.set("refresh", "true");
   const suffix = qs.toString() ? `?${qs.toString()}` : "";
   return request(`/api/trend/${sym}/pine${suffix}`, { timeoutMs: 25_000 });
+}
+
+export type OrderflowBarPoint = {
+  idx: number;
+  time: ChanlunTime;
+  label: string;
+  open: number;
+  high: number;
+  low: number;
+  close: number;
+  volume: number;
+  buy_vol: number;
+  sell_vol: number;
+  delta: number;
+  cvd: number;
+  session_key: string;
+  session_reset: boolean;
+  delta_z: number;
+  trend_z: number;
+  heat_intensity: number;
+  regime: "BUY_EXTREME" | "SELL_EXTREME" | "BUY_BIAS" | "SELL_BIAS" | "NEUTRAL" | string;
+  is_extreme: boolean;
+};
+
+export type OrderflowEvent = {
+  category: "CVD_DIVERGENCE" | "CLIMAX" | "ABSORPTION_PRINT" | string;
+  kind: string;
+  side: "BULLISH" | "BEARISH" | string;
+  label_zh: string;
+  pivot_idx?: number;
+  extreme_idx?: number;
+  confirm_idx: number;
+  time: ChanlunTime;
+  label: string;
+  price: number;
+  drift_z?: number;
+  peak_z?: number;
+  counter_z?: number;
+  detail_zh: string;
+};
+
+export type LegDeltaProfileRow = {
+  bin_index: number;
+  price_low: number;
+  price_high: number;
+  price_mid: number;
+  buy_vol: number;
+  sell_vol: number;
+  total_vol: number;
+  net_delta: number;
+  imbalance_ratio: number;
+  norm_width: number;
+  side: "BUY" | "SELL" | "NEUTRAL" | string;
+  is_neutral: boolean;
+  is_poc: boolean;
+  is_dpoc: boolean;
+};
+
+export type LegDeltaProfile = {
+  available: boolean;
+  leg_direction: "UP" | "DOWN" | "NEUTRAL" | string;
+  pivot_idx: number;
+  pivot_label: string | null;
+  pivot_price: number | null;
+  bars_in_leg: number;
+  price_min: number | null;
+  price_max: number | null;
+  poc_price: number | null;
+  dpoc_price: number | null;
+  dpoc_delta: number | null;
+  dpoc_side: "BUY" | "SELL" | "NEUTRAL" | string;
+  leg_net_delta: number;
+  leg_total_vol: number;
+  absorption_hint_zh: string;
+  rows: LegDeltaProfileRow[];
+};
+
+export type OrderflowAnalysisResponse = {
+  symbol: string;
+  canonical_symbol: string;
+  market: string;
+  currency: string;
+  requested_interval: string;
+  effective_interval: string;
+  generated_at: string;
+  available: boolean;
+  bars_count: number;
+  delta_source: "TRUE" | "LTF_PROXY" | "BAR_PROXY" | string;
+  delta_source_badge_zh: string;
+  fidelity_pct_range: string;
+  fidelity_label_zh: string;
+  provider: string;
+  ltf_coverage_pct: number;
+  degraded_from: string | null;
+  anchor: "session" | "continuous" | string;
+  summary: {
+    stance: "BULLISH" | "BEARISH" | "NEUTRAL" | string;
+    stance_label_zh: string;
+    latest_delta: number;
+    latest_delta_z: number;
+    latest_trend_z?: number;
+    latest_regime?: string;
+    latest_cvd: number;
+    recent_bull_events: number;
+    recent_bear_events: number;
+    headline_zh: string;
+  };
+  series: OrderflowBarPoint[];
+  events: OrderflowEvent[];
+  divergences: OrderflowEvent[];
+  climax_markers: OrderflowEvent[];
+  absorption_prints: OrderflowEvent[];
+  leg_profile: LegDeltaProfile;
+};
+
+export function fetchOrderflowAnalysis(
+  symbol: string,
+  params?: {
+    interval?: "1d" | "60m" | string;
+    lookback?: number;
+    anchor?: "session" | "continuous";
+    refresh?: boolean;
+  },
+): Promise<OrderflowAnalysisResponse> {
+  const sym = encodeURIComponent(symbol.trim().toUpperCase());
+  const qs = new URLSearchParams();
+  if (params?.interval) qs.set("interval", params.interval);
+  if (params?.lookback) qs.set("lookback", String(params.lookback));
+  if (params?.anchor) qs.set("anchor", params.anchor);
+  if (params?.refresh) qs.set("refresh", "true");
+  const suffix = qs.toString() ? `?${qs.toString()}` : "";
+  return request<OrderflowAnalysisResponse>(`/api/orderflow/${sym}${suffix}`, {
+    timeoutMs: 35_000,
+  });
 }

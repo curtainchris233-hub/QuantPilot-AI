@@ -1311,7 +1311,7 @@ export function FooterNote() {
     <footer className="mt-8 border-t border-white/75 bg-white/45 backdrop-blur-sm">
       <div className="mx-auto flex max-w-[1620px] flex-wrap items-center justify-between gap-2 px-4 py-3.5 text-micro text-muted lg:px-6">
         <span>
-          <strong className="font-semibold text-inkSoft">QuantPilot AI v3.5</strong> · 跨市场投研与生产级量化交易工作台（measured_v2 + 5Y 校准预测 + 缠论结构 + 宏观风控铁笼）
+          <strong className="font-semibold text-inkSoft">QuantPilot AI v3.6</strong> · 跨市场投研与生产级量化交易工作台（measured_v2 + 5Y 校准预测 + 缠论 Pro + 订单流透镜 + 交易法则风控）
         </span>
         <span>仅作研究与模拟盘验证，不构成任何投资建议</span>
       </div>

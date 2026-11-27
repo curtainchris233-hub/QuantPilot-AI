@@ -45,6 +45,7 @@ import {
 } from "@/lib/format";
 import { rememberSymbol } from "@/components/Navbar";
 import { OptionsWallCard } from "@/components/OptionsWallCard";
+import { OrderflowLensCard } from "@/components/OrderflowLensCard";
 import { PriceAlertModal } from "@/components/PriceAlertModal";
 import { SpacetimeProjectionChart } from "@/components/SpacetimeProjectionChart";
 import { SrAnchorLadderCard } from "@/components/SrAnchorLadderCard";
@@ -629,6 +630,9 @@ export default function StockPage() {
 
       {/* Daily Static S/R Chip Anchor Ladder & 5-State Polarity Flip */}
       {!quoteUnavailable && srAnchors?.available ? <SrAnchorLadderCard data={srAnchors} /> : null}
+
+      {/* Orderflow Lens: 3-Tier Provenance CVD, Delta Pulse Heatmap & Active-Leg Delta Profile */}
+      {!quoteUnavailable ? <OrderflowLensCard symbol={symbol} currency={ccy} /> : null}
 
       {/* US Equity Options Anomaly Wall & Weekly Expected Move (silently hidden for HK/A-share/Crypto) */}
       {optionsWall ? <OptionsWallCard data={optionsWall} /> : null}
