@@ -31,6 +31,9 @@ class SignalEvent(Base):
     symbol = Column(String(32), index=True, nullable=False)
     market = Column(String(16), index=True, nullable=False)  # CN | HK | US | CRYPTO
     category = Column(String(32), index=True, nullable=False)  # STRATEGY_SIGNAL | TREND_STRUCTURE | PRICE_ALERT | VOLUME_VOLATILITY | HOLDING_RISK | NEWS_CATALYST | RISK_SYSTEM
+    signal_tier = Column(String(24), index=True, default="RESEARCH_CANDIDATE", nullable=False)  # FORMAL | RESEARCH_CANDIDATE | PROTECTIVE_RISK
+    strategy_id = Column(String(64), index=True, nullable=True)
+    strategy_version_tag = Column(String(128), nullable=True)
     strategy_name = Column(String(64), nullable=False)
     direction = Column(String(16), nullable=False)  # LONG | SHORT | EXIT | RISK
     level = Column(String(8), index=True, nullable=False)  # L1 | L2 | L3

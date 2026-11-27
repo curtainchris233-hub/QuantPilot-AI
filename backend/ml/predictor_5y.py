@@ -119,27 +119,41 @@ def _fit_calibrated_lgbm(
     base.fit(X_train, y_train, sample_weight=sample_weight)
     importances = np.asarray(base.feature_importances_, dtype=float)
 
-    # Calibrate probabilities on chronological 3-fold split when enough positives/negatives exist
+    # Calibrate probabilities on strictly chronological forward-only splits with embargo (zero future-fold leakage)
     if positives >= 12 and negatives >= 12 and len(y_train) >= 90:
         try:
-            cal = CalibratedClassifierCV(
-                estimator=lgb.LGBMClassifier(
-                    n_estimators=100,
-                    learning_rate=0.05,
-                    max_depth=4,
-                    num_leaves=15,
-                    min_child_samples=min_child,
-                    reg_alpha=0.2,
-                    reg_lambda=0.6,
-                    random_state=42,
-                    n_jobs=2,
-                    verbosity=-1,
-                ),
-                method="sigmoid",
-                cv=3,
-            )
-            cal.fit(X_train, y_train)
-            return cal, importances
+            n_tr = len(y_train)
+            emb = max(2, min(12, n_tr // 20))
+            b1 = int(n_tr * 0.45)
+            b2 = int(n_tr * 0.72)
+            chrono_cv = []
+            if b1 > 20 and (b2 - (b1 + emb)) >= 12:
+                cal1_idx = np.arange(b1 + emb, b2)
+                if len(np.unique(y_train[cal1_idx])) == 2 and len(np.unique(y_train[:b1])) == 2:
+                    chrono_cv.append((np.arange(0, b1), cal1_idx))
+            if b2 > 30 and (n_tr - (b2 + emb)) >= 12:
+                cal2_idx = np.arange(b2 + emb, n_tr)
+                if len(np.unique(y_train[cal2_idx])) == 2 and len(np.unique(y_train[:b2])) == 2:
+                    chrono_cv.append((np.arange(0, b2), cal2_idx))
+            if chrono_cv:
+                cal = CalibratedClassifierCV(
+                    estimator=lgb.LGBMClassifier(
+                        n_estimators=100,
+                        learning_rate=0.05,
+                        max_depth=4,
+                        num_leaves=15,
+                        min_child_samples=min_child,
+                        reg_alpha=0.2,
+                        reg_lambda=0.6,
+                        random_state=42,
+                        n_jobs=2,
+                        verbosity=-1,
+                    ),
+                    method="sigmoid",
+                    cv=chrono_cv,
+                )
+                cal.fit(X_train, y_train, sample_weight=sample_weight)
+                return cal, importances
         except Exception:
             return base, importances
 
@@ -157,13 +171,19 @@ def _purged_chronological_split(
     settled_df: pd.DataFrame,
     horizon: int = 10,
 ) -> Tuple[pd.DataFrame, pd.DataFrame]:
-    """Chronological 78% IS / 22% OOS split with `horizon + 1` date embargo preventing label leakage."""
+    """Chronological 78% IS / 22% OOS split with calendar-aware embargo preventing label leakage across 7x24 crypto + 5d equity dates."""
     unique_dates = sorted(settled_df["date"].astype(str).unique())
     if len(unique_dates) < 35:
         return settled_df, pd.DataFrame(columns=settled_df.columns)
 
+    has_crypto = False
+    if "symbol" in settled_df.columns:
+        syms = settled_df["symbol"].astype(str).str.upper()
+        has_crypto = bool(syms.str.endswith(("-USDT", "-USDC", "-USD")).any())
+
     split_idx = max(20, int(len(unique_dates) * 0.78))
-    embargo = max(1, int(horizon) + 1)
+    # When 7x24 crypto weekend dates are present in unique_dates, 10 equity trading days span ~15-16 calendar dates.
+    embargo = max(1, int(horizon * 1.6) + 2) if has_crypto else max(1, int(horizon) + 1)
     oos_start_idx = min(len(unique_dates) - 5, split_idx + embargo)
     if oos_start_idx <= split_idx:
         oos_start_idx = split_idx

@@ -29,10 +29,18 @@ def api_list_monitor_events(
     state: Optional[str] = Query(default=None, description="CONFIRMED | NOTIFIED | ESCALATED | INVALIDATED | EXPIRED"),
     market: Optional[str] = Query(default=None, description="CN | HK | US | CRYPTO"),
     symbol: Optional[str] = Query(default=None),
+    signal_tier: Optional[str] = Query(default=None, description="FORMAL | RESEARCH_CANDIDATE | PROTECTIVE_RISK"),
     limit: int = Query(default=50, ge=1, le=200),
 ):
     """Return unified L1/L2/L3 monitored signal events with full payload & latency metrics."""
-    return list_signal_events(level=level, state=state, market=market, symbol=symbol, limit=limit)
+    return list_signal_events(
+        level=level,
+        state=state,
+        market=market,
+        symbol=symbol,
+        signal_tier=signal_tier,
+        limit=limit,
+    )
 
 
 @router.post("/scan")

@@ -41,6 +41,7 @@ import {
 } from "@/lib/format";
 import { BacktestEquityChart } from "@/components/BacktestEquityChart";
 import { CashParkingPanel } from "@/components/CashParkingPanel";
+import { StrategyResearchCenterPanel } from "@/components/StrategyResearchCenterPanel";
 import { StrategyRobustnessPanel } from "@/components/StrategyRobustnessPanel";
 import {
   ChevronToggle,
@@ -76,7 +77,7 @@ const DENSE_TABLE = "[&_th]:py-1";
 const METRIC_GRID =
   "grid grid-cols-2 gap-px border-y border-line bg-line lg:grid-cols-4 [&>div]:bg-panel";
 
-type LabTab = "single" | "cash_parking" | "robustness" | "walk_forward" | "batch";
+type LabTab = "governance" | "single" | "cash_parking" | "robustness" | "walk_forward" | "batch";
 
 type LoadState<T> =
   | { state: "idle" }
@@ -85,7 +86,7 @@ type LoadState<T> =
   | { state: "error"; error: string; code?: string };
 
 const INPUT =
-  "num w-full rounded-control border border-lineStrong bg-white px-2.5 py-1.5 text-label text-ink outline-none transition-colors duration-fast focus:border-accent focus-visible:ring-2 focus-visible:ring-focus/30";
+  "num w-full rounded-control border border-lineStrong bg-surface px-2.5 py-1.5 text-label text-ink outline-none transition-colors duration-fast focus:border-accent focus-visible:ring-2 focus-visible:ring-focus/30";
 
 const PERIODS = [
   { value: "6mo", label: "6 个月" },
@@ -138,12 +139,14 @@ function StrategyLabInner() {
   const queryTab = searchParams.get("tab")?.trim() || "";
 
   const [tab, setTab] = useState<LabTab>(() =>
+    queryTab === "single" ||
     queryTab === "cash_parking" ||
     queryTab === "robustness" ||
     queryTab === "walk_forward" ||
-    queryTab === "batch"
+    queryTab === "batch" ||
+    queryTab === "governance"
       ? queryTab
-      : "single",
+      : "governance",
   );
   const [strategies, setStrategies] = useState<LoadState<Strategy[]>>({ state: "loading" });
   const [form, setForm] = useState<Form>(() => ({
@@ -393,8 +396,8 @@ function StrategyLabInner() {
   return (
     <div className={`space-y-3 ${DENSE_TABLE}`}>
       <PageHead
-        title="策略实验室"
-        subtitle="支持缠论零未来函数策略、RSI+EMA 共振计分卡、冷静期/追踪止损/T1分批止盈、样本外滚动检验与风险平价配仓。"
+        title="策略研究中心与可信验证实验室"
+        subtitle="以扣除真实交易成本后的独立样本外风险调整收益（OOS Sharpe / DSR / PBO）、2x 摩擦压力、实时影子盘与实盘可执行性为唯一准入标准。"
         action={
           <Button
             variant="secondary"
@@ -415,6 +418,11 @@ function StrategyLabInner() {
         value={tab}
         onChange={setTab}
         items={[
+          {
+            id: "governance" as LabTab,
+            label: "12阶验真 & 策略排行榜",
+            icon: <ShieldCheck className="h-3.5 w-3.5" aria-hidden />,
+          },
           {
             id: "single" as LabTab,
             label: "单标深度回测",
@@ -746,6 +754,21 @@ function StrategyLabInner() {
       </Card>
 
       <MotionPanel panelKey={tab} className="space-y-3">
+        {/* ================================================= TAB 0: 12-STAGE CREDIBLE GOVERNANCE */}
+        {tab === "governance" ? (
+          <StrategyResearchCenterPanel
+            symbol={normalizeSymbolInput(form.symbol) || "AAPL"}
+            strategyId={form.strategy_id}
+            period={form.period}
+            initialCapital={commonExecPayload(form).initial_capital}
+            commission={commonExecPayload(form).commission}
+            slippagePct={commonExecPayload(form).slippage_pct}
+            stopLossPct={commonExecPayload(form).stop_loss_pct}
+            takeProfitPct={commonExecPayload(form).take_profit_pct}
+            cooldownBars={commonExecPayload(form).cooldown_bars}
+          />
+        ) : null}
+
         {/* ================================================= TAB 1: SINGLE BACKTEST */}
         {tab === "single" ? (
           <>

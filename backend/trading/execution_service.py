@@ -654,6 +654,7 @@ def set_kill_switch(
         if active:
             policy.kill_switch_reason = (reason or "用户手动触发一键急停（Kill-Switch）")[:250]
             policy.kill_switch_triggered_at = _utcnow_naive()
+            policy.live_unlocked_at = None
             # Also downgrade LIVE_AUTO -> SEMI_AUTO immediately for safety
             if policy.execution_mode == "LIVE_AUTO":
                 policy.execution_mode = "SEMI_AUTO"
@@ -1078,6 +1079,7 @@ def submit_order_intent(payload: Dict[str, Any]) -> Dict[str, Any]:
             policy.kill_switch_active = True
             policy.kill_switch_reason = (risk_eval.kill_switch_reason or "总回撤自动熔断")[:250]
             policy.kill_switch_triggered_at = _utcnow_naive()
+            policy.live_unlocked_at = None
             if policy.execution_mode == "LIVE_AUTO":
                 policy.execution_mode = "SEMI_AUTO"
 

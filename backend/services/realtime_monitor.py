@@ -191,6 +191,7 @@ def serialize_signal_event(row: SignalEvent) -> Dict[str, Any]:
             hist = json.loads(row.historical_stats_json)
         except Exception:  # noqa: BLE001
             hist = None
+    tier = getattr(row, "signal_tier", None) or "RESEARCH_CANDIDATE"
     return {
         "id": row.id,
         "event_key": row.event_key,
@@ -199,6 +200,10 @@ def serialize_signal_event(row: SignalEvent) -> Dict[str, Any]:
         "symbol": row.symbol,
         "market": row.market,
         "category": row.category,
+        "signal_tier": tier,
+        "executable_formal_signal": tier == "FORMAL",
+        "strategy_id": getattr(row, "strategy_id", None),
+        "strategy_version_tag": getattr(row, "strategy_version_tag", None),
         "strategy_name": row.strategy_name,
         "direction": row.direction,
         "level": row.level,
@@ -251,6 +256,15 @@ def upsert_signal_event(
     strategy = str(candidate["strategy_name"]).strip()
     direction = str(candidate["direction"]).strip().upper()
     level = str(candidate["level"]).strip().upper()
+    category_u = str(candidate.get("category") or "STRATEGY_SIGNAL").upper()
+    raw_tier = str(candidate.get("signal_tier") or "").strip().upper()
+    if raw_tier in ("FORMAL", "RESEARCH_CANDIDATE", "PROTECTIVE_RISK"):
+        sig_tier = raw_tier
+    elif category_u in ("HOLDING_RISK", "RISK_SYSTEM") or direction in ("EXIT", "RISK") and level == "L1":
+        sig_tier = "PROTECTIVE_RISK"
+    else:
+        sig_tier = "RESEARCH_CANDIDATE"
+
     series_key = f"{sym}:{strategy}:{direction}"
     confirmed_ts = _utc_naive(candidate.get("confirmed_ts"))
     market_ts = _utc_naive(candidate.get("market_event_ts")) if candidate.get("market_event_ts") else None
@@ -308,7 +322,10 @@ def upsert_signal_event(
             episode_id=next_ep,
             symbol=sym,
             market=str(candidate.get("market") or "US").upper(),
-            category=str(candidate.get("category") or "STRATEGY_SIGNAL").upper(),
+            category=category_u,
+            signal_tier=sig_tier,
+            strategy_id=str(candidate["strategy_id"])[:64] if candidate.get("strategy_id") else None,
+            strategy_version_tag=str(candidate["strategy_version_tag"])[:128] if candidate.get("strategy_version_tag") else None,
             strategy_name=strategy,
             direction=direction,
             level=level,
@@ -337,7 +354,8 @@ def upsert_signal_event(
             risk_note=candidate.get("risk_note"),
             detail_url=candidate.get("detail_url") or _detail_url_for(sym),
             payload_json=json.dumps(
-                {"sub_type": candidate.get("sub_type"), "action": action}, ensure_ascii=False
+                {"sub_type": candidate.get("sub_type"), "action": action, "signal_tier": sig_tier},
+                ensure_ascii=False,
             ),
             market_event_ts=market_ts,
             confirmed_ts=confirmed_ts,
@@ -599,7 +617,139 @@ def run_monitor_cycle(
                 latest_prices[canon] = price
                 evaluated_symbols.add(canon)
 
-                # 1) Strategy / DecisionMatrix evaluation (L1 / L2 / L3)
+                # 1) Verified Strategy Evaluation (ONLY validated StrategyVersions emit FORMAL signals!)
+                if not is_stale:
+                    try:
+                        from backtest.strategies import get_available_strategies
+                        from database import ensure_strategy_tables
+                        from models.strategy_registry import StrategyVersion
+                        from services.signal_ledger import record_signal_event
+                        from strategy_lab.indicators import periods_per_year_for
+                        from strategy_lab.registry import FORMAL_SIGNAL_STATES
+
+                        ensure_strategy_tables()
+                        db_sv = SessionLocal()
+                        try:
+                            verified_vers = (
+                                db_sv.query(StrategyVersion)
+                                .filter(
+                                    StrategyVersion.lifecycle_state.in_(list(FORMAL_SIGNAL_STATES)),
+                                    StrategyVersion.target_symbol == canon,
+                                )
+                                .all()
+                            )
+                        finally:
+                            db_sv.close()
+
+                        if verified_vers:
+                            s_catalog = get_available_strategies()
+                            v_bars = gateway.get_historical_bars(canon, period="1y", closed_only=True) or []
+                            if len(v_bars) >= 40:
+                                import pandas as pd
+
+                                df_v = pd.DataFrame(
+                                    [
+                                        {
+                                            "date": str(b.get("date") or b.get("label") or ""),
+                                            "open": float(b.get("open") or b["close"]),
+                                            "high": float(b.get("high") or b["close"]),
+                                            "low": float(b.get("low") or b["close"]),
+                                            "close": float(b["close"]),
+                                            "volume": float(b.get("volume") or 0.0),
+                                        }
+                                        for b in v_bars
+                                        if float(b.get("close") or 0.0) > 0
+                                    ]
+                                )
+                                df_v.attrs["market"] = mkt
+                                df_v.attrs["interval"] = "1d"
+                                df_v.attrs["periods_per_year"] = periods_per_year_for(mkt, "1d")
+
+                                for ver_row in verified_vers:
+                                    if ver_row.strategy_id not in s_catalog:
+                                        continue
+                                    s_meta = s_catalog[ver_row.strategy_id]
+                                    v_params = json.loads(ver_row.params_json or "{}")
+                                    s_inst = s_meta["class"](**{**(s_meta.get("default_params") or {}), **v_params})
+                                    sig_arr = s_inst.generate_signals(df_v)
+                                    last_sig = int(sig_arr.iloc[-1]) if len(sig_arr) > 0 else 0
+                                    if last_sig == 0:
+                                        continue
+
+                                    exp_m = json.loads(ver_row.expected_metrics_json or "{}")
+                                    v_dir = "LONG" if last_sig > 0 else "EXIT"
+                                    v_lvl = "L2" if last_sig > 0 else "L1"
+                                    sl_v = round(price * 0.94, 4) if last_sig > 0 else None
+                                    tp1_v = round(price * 1.13, 4) if last_sig > 0 else None
+                                    series_f = f"{canon}:{ver_row.version_tag}:{v_dir}"
+                                    active_series.add(series_f)
+                                    f_res = upsert_signal_event(
+                                        {
+                                            "symbol": canon,
+                                            "market": mkt,
+                                            "category": "STRATEGY_SIGNAL",
+                                            "signal_tier": "FORMAL",
+                                            "strategy_id": ver_row.strategy_id,
+                                            "strategy_version_tag": ver_row.version_tag,
+                                            "strategy_name": ver_row.version_tag,
+                                            "direction": v_dir,
+                                            "level": v_lvl,
+                                            "title": (
+                                                f"[正式策略] {canon} 触发 {s_meta['name']} 买入信号"
+                                                if last_sig > 0
+                                                else f"[正式策略退出] {canon} 触发 {s_meta['name']} 离场信号"
+                                            ),
+                                            "trigger_price": price,
+                                            "currency": ccy,
+                                            "trigger_basis": (
+                                                f"已通过 10+ 阶验真策略版本 {ver_row.version_tag}（状态 {ver_row.lifecycle_state}）"
+                                                f"在闭合 K 线 {df_v.iloc[-1]['date']} 输出信号 {last_sig:+d}"
+                                            ),
+                                            "entry_low": round(price * 0.996, 4) if last_sig > 0 else None,
+                                            "entry_high": round(price * 1.004, 4) if last_sig > 0 else None,
+                                            "stop_loss": sl_v,
+                                            "target_1": tp1_v,
+                                            "risk_reward_ratio": 2.15 if last_sig > 0 else None,
+                                            "risk_budget_pct": float(ver_row.risk_budget_pct or 1.0),
+                                            "invalidation_condition": ver_row.invalidation_conditions,
+                                            "valid_until": (started.date() + timedelta(days=5)).isoformat(),
+                                            "data_source": src,
+                                            "data_quality": qual,
+                                            "data_delay_seconds": delay_s,
+                                            "historical_stats": exp_m,
+                                            "risk_note": (
+                                                f"已验真策略（{ver_row.lifecycle_state}），次日开盘或盘口限价执行，严守止损与单笔风险预算。"
+                                            ),
+                                            "market_event_ts": q_ts,
+                                            "confirmed_ts": _utc_now(),
+                                        },
+                                        dispatch_notifications=dispatch_notifications,
+                                        channels=channels,
+                                    )
+                                    if f_res["action"] != "DEDUPED":
+                                        events_out.append(f_res)
+                                        if f_res["notification"]:
+                                            notifications_sent += f_res["notification"]["sent_count"]
+                                        record_signal_event(
+                                            dedupe_key=f"FORMAL:{ver_row.version_tag}:{canon}:{df_v.iloc[-1]['date']}:{v_dir}",
+                                            source="VERIFIED_STRATEGY",
+                                            signal_type="FORMAL_STRATEGY_BUY" if last_sig > 0 else "FORMAL_STRATEGY_EXIT",
+                                            direction="LONG" if last_sig > 0 else "BEAR_DEFENSE",
+                                            symbol=canon,
+                                            market=ident.get("market") or "us_equity",
+                                            title=f_res["event"]["title"],
+                                            entry_price=price,
+                                            stop_loss_price=sl_v,
+                                            target_1_price=tp1_v,
+                                            signal_tier="FORMAL",
+                                            strategy_id=ver_row.strategy_id,
+                                            strategy_version_tag=ver_row.version_tag,
+                                            expected_return_pct=_safe_float(exp_m.get("oos_return_pct")),
+                                        )
+                    except Exception as exc_v:  # noqa: BLE001
+                        logger.debug("Verified strategy scan skipped for %s: %s", canon, exc_v)
+
+                # 1b) Strategy / DecisionMatrix evaluation (L1 risk / L2 research candidate / L3)
                 scores = ScoreFusionEngine.evaluate_symbol(canon, save_to_db=False)
                 if (scores.get("data_quality") or {}).get("score_status") != "UNAVAILABLE":
                     decision = DecisionMatrixEngine.evaluate(canon, scores)
@@ -614,6 +764,7 @@ def run_monitor_cycle(
                                 "symbol": canon,
                                 "market": mkt,
                                 "category": "STRATEGY_SIGNAL",
+                                "signal_tier": "PROTECTIVE_RISK",
                                 "strategy_name": "ScoreFusion_L1",
                                 "direction": "EXIT",
                                 "level": "L1",
@@ -659,11 +810,12 @@ def run_monitor_cycle(
                                     "symbol": canon,
                                     "market": mkt,
                                     "category": "STRATEGY_SIGNAL",
+                                    "signal_tier": "RESEARCH_CANDIDATE",
                                     "strategy_name": "ScoreFusion_L2",
                                     "direction": "LONG",
                                     "level": "L2",
                                     "sub_type": sub_type,
-                                    "title": decision.get("title") or f"{canon} 满足 L2 交易机会条件",
+                                    "title": decision.get("title") or f"{canon} 满足 L2 研究候选条件",
                                     "trigger_price": price,
                                     "currency": ccy,
                                     "trigger_basis": f"{decision.get('rationale')}（价值 {scores['investment_score']} / 时机 {scores['timing_score']} / 风险 {scores['risk_score']}）",
@@ -679,11 +831,12 @@ def run_monitor_cycle(
                                     "data_source": src,
                                     "data_quality": qual,
                                     "data_delay_seconds": delay_s,
-                                    "historical_stats": hist_cache.get("LONG"),
+                                    "historical_stats": {
+                                        "tier": "RESEARCH_CANDIDATE",
+                                        "note": "多因子综合评分研究候选（未经单一策略 12 阶样本外验真，不混用汇总台账胜率）",
+                                    },
                                     "risk_note": (
-                                        f"当前行情质量 {qual}，须人工复核实时盘口与事件黑窗后再决定是否下单。"
-                                        if qual != "REALTIME"
-                                        else "须人工复核仓位上限、流动性与临近财报/宏观黑窗后再执行。"
+                                        f"【研究候选·非正式自动执行信号】当前行情质量 {qual}，仅供投研复核，禁止直接自动实盘下单。"
                                     ),
                                     "market_event_ts": q_ts,
                                     "confirmed_ts": _utc_now(),
@@ -710,6 +863,7 @@ def run_monitor_cycle(
                             "symbol": canon,
                             "market": mkt,
                             "category": "VOLUME_VOLATILITY",
+                            "signal_tier": "PROTECTIVE_RISK" if (is_drop and is_held) else "RESEARCH_CANDIDATE",
                             "strategy_name": "Volume_Volatility_Spike",
                             "direction": anom_dir,
                             "level": anom_lvl,
@@ -722,7 +876,10 @@ def run_monitor_cycle(
                             "data_source": src,
                             "data_quality": qual,
                             "data_delay_seconds": delay_s,
-                            "historical_stats": hist_cache.get("EXIT" if is_drop else "LONG"),
+                            "historical_stats": {
+                                "tier": "RESEARCH_CANDIDATE",
+                                "note": "量价波动率异动监控（非独立已验真交易策略）",
+                            },
                             "risk_note": "剧烈波动期盘口滑点显著放大，严禁盲目追涨杀跌。",
                             "market_event_ts": q_ts,
                             "confirmed_ts": _utc_now(),
@@ -749,6 +906,7 @@ def run_monitor_cycle(
                                     "symbol": canon,
                                     "market": mkt,
                                     "category": "HOLDING_RISK",
+                                    "signal_tier": "PROTECTIVE_RISK",
                                     "strategy_name": "Holding_Risk_Guard",
                                     "direction": "EXIT",
                                     "level": "L1",
@@ -781,6 +939,7 @@ def run_monitor_cycle(
                                     "symbol": canon,
                                     "market": mkt,
                                     "category": "HOLDING_RISK",
+                                    "signal_tier": "PROTECTIVE_RISK",
                                     "strategy_name": "Holding_TakeProfit",
                                     "direction": "EXIT",
                                     "level": "L2",
@@ -818,6 +977,14 @@ def run_monitor_cycle(
             channels=channels,
             now_utc=started,
         )
+
+        # 4b) Strategy Drift & Invalidation Check (auto-pause + immediate L1 alert on drift!)
+        try:
+            from strategy_lab.registry import evaluate_strategy_drift_and_health
+
+            evaluate_strategy_drift_and_health(dispatch_notifications=dispatch_notifications)
+        except Exception as exc:  # noqa: BLE001
+            logger.debug("Strategy drift sweep skipped: %s", exc)
 
         # 5) Price/SMA alerts sweep (on already-refreshed quotes)
         price_alert_summary = None
@@ -928,6 +1095,7 @@ def list_signal_events(
     state: Optional[str] = None,
     market: Optional[str] = None,
     symbol: Optional[str] = None,
+    signal_tier: Optional[str] = None,
     limit: int = 50,
 ) -> Dict[str, Any]:
     ensure_monitor_tables()
@@ -942,14 +1110,32 @@ def list_signal_events(
             q = q.filter(SignalEvent.market == market.strip().upper())
         if symbol:
             q = q.filter(SignalEvent.symbol == symbol.strip().upper())
+        if signal_tier:
+            q = q.filter(SignalEvent.signal_tier == signal_tier.strip().upper())
         total = q.count()
         rows = q.order_by(SignalEvent.id.desc()).limit(max(1, min(int(limit or 50), 200))).all()
         active_l1 = db.query(SignalEvent).filter(SignalEvent.level == "L1", SignalEvent.state.in_(ACTIVE_STATES)).count()
         active_l2 = db.query(SignalEvent).filter(SignalEvent.level == "L2", SignalEvent.state.in_(ACTIVE_STATES)).count()
         active_l3 = db.query(SignalEvent).filter(SignalEvent.level == "L3", SignalEvent.state.in_(ACTIVE_STATES)).count()
+        formal_active = (
+            db.query(SignalEvent)
+            .filter(SignalEvent.signal_tier == "FORMAL", SignalEvent.state.in_(ACTIVE_STATES))
+            .count()
+        )
+        research_active = (
+            db.query(SignalEvent)
+            .filter(SignalEvent.signal_tier == "RESEARCH_CANDIDATE", SignalEvent.state.in_(ACTIVE_STATES))
+            .count()
+        )
         return {
             "total": total,
-            "active_counts": {"L1": active_l1, "L2": active_l2, "L3": active_l3},
+            "active_counts": {
+                "L1": active_l1,
+                "L2": active_l2,
+                "L3": active_l3,
+                "FORMAL": formal_active,
+                "RESEARCH_CANDIDATE": research_active,
+            },
             "items": [serialize_signal_event(r) for r in rows],
         }
     finally:

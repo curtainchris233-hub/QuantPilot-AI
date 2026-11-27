@@ -20,6 +20,8 @@ class TradingBot(Base):
     name = Column(String(120), nullable=False)
     account_id = Column(Integer, index=True, nullable=False)
     strategy_id = Column(String(64), default="chanlun_structure", nullable=False)
+    strategy_version_id = Column(Integer, index=True, nullable=True)
+    strategy_params_json = Column(Text, default="{}", nullable=False)
     symbols_json = Column(Text, default='["BTC-USDT"]', nullable=False)
     interval = Column(String(16), default="1d", nullable=False)  # 1d | 60m
 
@@ -37,8 +39,10 @@ class TradingBot(Base):
 
     # Lifecycle state
     status = Column(String(24), default="PAUSED", index=True, nullable=False)
-    # PAUSED | RUNNING | HALTED_BY_RISK
+    # PAUSED | RUNNING | HALTED_BY_RISK | ARCHIVED
     halt_reason = Column(String(320), nullable=True)
+    is_archived = Column(Boolean, default=False, nullable=False)
+    archived_at = Column(DateTime, nullable=True)
 
     # Runtime counters & audit summary
     total_runs = Column(Integer, default=0, nullable=False)

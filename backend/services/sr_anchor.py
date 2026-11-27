@@ -43,6 +43,7 @@ MAX_STORED_ANCHOR_ENTRIES = 240
 _MARKET_TZ_MAP: Dict[str, ZoneInfo] = {
     "us_equity": ZoneInfo("America/New_York"),
     "hk_equity": ZoneInfo("Asia/Hong_Kong"),
+    "a_share": ZoneInfo("Asia/Shanghai"),
     "cn_equity": ZoneInfo("Asia/Shanghai"),
     "crypto": ZoneInfo("UTC"),
 }

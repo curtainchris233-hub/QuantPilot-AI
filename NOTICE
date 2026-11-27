@@ -39,25 +39,46 @@ QuantPilot AI's Python and TypeScript codebase:
   Inspired permissive systematic library selection, 5-year causal panel
   triple-barrier calibration, static daily S/R chip anchoring, and pure-equity
   market temperature indicators.
+- microsoft/qlib (MIT License) & microsoft/RD-Agent (MIT License) —
+  https://github.com/microsoft/qlib , https://github.com/microsoft/RD-Agent
+  Inspired point-in-time (PIT) data hygiene, China A-share exchange rules
+  (T+1, board price limits, suspension lockouts, sell-side stamp duty), and
+  immutable experiment-ledger governance recording failed and eliminated trials.
+- QuantConnect/Lean (Apache License 2.0) & vnpy/vnpy (MIT License) —
+  https://github.com/QuantConnect/Lean , https://github.com/vnpy/vnpy
+  Inspired NEXT_OPEN fill separation, conservative gap-through stop fills,
+  square-root market-impact slippage, and CN/HK board-lot microstructure rules.
 - Standard quantitative finance & trading literature: Kelly (1956) / Thorp
-  fractional sizing, Brier (1950) probability calibration score, Lopez de Prado
-  (2018) triple-barrier labeling & purged walk-forward embargo, and general
-  adverse-selection / market-microstructure principles (e.g., Agustin Lebron,
-  The Laws of Trading, Wiley, 2019).
+  fractional sizing, Brier (1950) probability calibration score, Politis &
+  Romano (1994) Stationary Bootstrap, Newey & West (1987) HAC t-statistics,
+  Bailey & Lopez de Prado (2014) Deflated Sharpe Ratio (DSR), Bailey et al.
+  (2016) Probability of Backtest Overfitting (PBO / CSCV / CPCV), Lopez de Prado
+  (2018) triple-barrier labeling & purged walk-forward embargo, Kakushadze
+  (2015, arXiv:1601.00991) 101 Formulaic Alphas, and general adverse-selection /
+  market-microstructure principles (e.g., Agustin Lebron, The Laws of Trading,
+  Wiley, 2019).
 
-3. Strict Clean-Room Boundary for Copyleft Theory / Behavioral References
--------------------------------------------------------------------------
+3. Strict Clean-Room Boundary for Copyleft & Non-Permissive References
+----------------------------------------------------------------------
 To preserve 100% MIT license purity across QuantPilot AI, no source code,
-data structures, variable layouts, or translations from GPL/AGPL repositories
-are ever included:
+data structures, variable layouts, or translations from GPL/LGPL/AGPL,
+Commons-Clause, or unlicensed repositories are ever included:
 - Ye-Yu-Mo/chanlun_pine (GPL-3.0) — https://github.com/Ye-Yu-Mo/chanlun_pine
   Referenced strictly at the public Chanlun theory & specification level
   (configurable stroke presets, trend vs consolidation divergence separation,
   signal quality scoring, and pending trigger tables). Implemented cleanly from
   scratch in Python without copying or translating Pine Script code.
 - freqtrade/freqtrade (GPL-3.0) — https://github.com/freqtrade/freqtrade
-  Referenced strictly for high-level behavioral concepts of post-stoploss
-  cooldowns and low-profit symbol locks; implemented independently in Python.
+  Referenced strictly for high-level behavioral concepts of prefix-truncation
+  lookahead detection, recursive indicator warmup stability checks, post-stoploss
+  cooldowns, and low-profit symbol locks; implemented independently in Python.
+- nautechsystems/nautilus_trader (LGPL-3.0) & tradingstrategy-ai/trade-executor
+  (AGPL-3.0): Referenced strictly for high-level OMS reconciliation and on-chain
+  spot pre-trade safety concepts without importing or copying any code.
+- polakowo/vectorbt (Commons Clause) & yli188/WorldQuant_alpha101_code
+  (no OSS license): Never imported and zero code copied; all vectorized sweeps
+  and factor formulas are implemented cleanly from scratch in NumPy/SciPy and
+  public academic papers.
 - waditu/czsc (Apache License 2.0) — https://github.com/waditu/czsc
   Referenced for offline structural golden-case verification concepts without
   adding runtime dependencies.

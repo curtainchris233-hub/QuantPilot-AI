@@ -221,9 +221,11 @@ def run_cash_parking_backtest(
         use_etf_t = bool(idle_at_prev_close and parking_available and park_bull[t - 1])
 
         fee_drag = 0.0
-        if use_etf_t != prev_parked:
-            parking_switches += 1
-            fee_cost = parked_eq[t - 1] * float(slippage_pct) + float(commission_per_trade)
+        # Charge switching friction on BOTH entry/exit of parked ETF AND liquidation of parked ETF into satellite
+        switches_t = int(use_etf_t != prev_parked) + int(use_etf_t and sat_active[t])
+        if switches_t > 0:
+            parking_switches += switches_t
+            fee_cost = switches_t * (parked_eq[t - 1] * float(slippage_pct) + float(commission_per_trade))
             switching_cost_total += fee_cost
             fee_drag = fee_cost / max(parked_eq[t - 1], 1e-9)
 
@@ -233,7 +235,7 @@ def run_cash_parking_backtest(
             state_t = "SATELLITE"
         elif use_etf_t:
             parked_etf_days += 1
-            # Includes `r_unparked_t` (0 when flat, or exact entry slippage/commission if satellite enters at `t` close)
+            # Includes `r_unparked_t` (0 when flat, or exact entry slippage/commission if satellite enters at `t` open/close)
             r_total = float(park_ret[t]) + r_unparked_t - fee_drag
             state_t = "SATELLITE" if sat_active[t] else "PARKED_ETF"
         else:
@@ -295,6 +297,7 @@ def run_cash_parking_backtest(
             "available": parking_available,
             "requested_sma_window": int(sma_window or 200),
             "sma_window_used": eff_sma_win,
+            "window_adapted": bool(eff_sma_win != int(sma_window or 200)),
             "risk_free_annual_pct": rf_annual,
             "parking_switches": parking_switches,
             "switching_cost_total": round(switching_cost_total, 2),

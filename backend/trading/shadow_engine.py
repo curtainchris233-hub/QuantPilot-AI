@@ -59,11 +59,21 @@ def _compute_session_stats(session: ShadowSession, trades: List[ShadowTrade]) ->
         * 100.0,
         2,
     )
+    elapsed_days = (
+        round(max(0.0, (_utcnow_naive() - session.created_at).total_seconds() / 86400.0), 1)
+        if session.created_at
+        else 0.0
+    )
+    exp_ret = getattr(session, "expected_return_pct", None)
+    return_drift_pct = round(total_ret_pct - float(exp_ret), 2) if exp_ret is not None else None
+
+    min_req_trades = max(2, int(session.min_graduation_trades or 5))
+    pf_ok = (profit_factor is not None and profit_factor >= 1.25) or (gross_loss <= 1e-9 and trade_count >= min_req_trades)
     graduation_ready = bool(
         session.status == "RUNNING"
-        and trade_count >= int(session.min_graduation_trades or 5)
+        and trade_count >= min_req_trades
         and (win_rate or 0.0) >= 45.0
-        and (profit_factor is None or profit_factor >= 1.25)
+        and pf_ok
         and total_ret_pct > 0
         and float(session.max_drawdown_pct) < float(session.max_allowed_dd_pct) * 0.7
     )
@@ -74,6 +84,8 @@ def _compute_session_stats(session: ShadowSession, trades: List[ShadowTrade]) ->
         "win_rate_pct": win_rate,
         "profit_factor": profit_factor,
         "total_return_pct": total_ret_pct,
+        "elapsed_days": elapsed_days,
+        "return_drift_pct": return_drift_pct,
         "graduation_ready": graduation_ready,
     }
 
@@ -106,6 +118,7 @@ def _serialize_session(session: ShadowSession, trades: List[ShadowTrade], includ
         "market": session.market,
         "currency": session.currency,
         "strategy_id": session.strategy_id,
+        "strategy_version_id": getattr(session, "strategy_version_id", None),
         "strategy_params": _parse_json(session.strategy_params_json, {}),
         "interval": session.interval,
         "initial_capital": round(float(session.initial_capital), 2),
@@ -124,6 +137,11 @@ def _serialize_session(session: ShadowSession, trades: List[ShadowTrade], includ
         "max_drawdown_pct": round(float(session.max_drawdown_pct), 2),
         "max_allowed_dd_pct": round(float(session.max_allowed_dd_pct), 2),
         "min_graduation_trades": int(session.min_graduation_trades),
+        "expected_return_pct": getattr(session, "expected_return_pct", None),
+        "expected_sharpe": getattr(session, "expected_sharpe", None),
+        "expected_win_rate_pct": getattr(session, "expected_win_rate_pct", None),
+        "is_archived": bool(getattr(session, "is_archived", False)),
+        "archived_at": _iso_utc(getattr(session, "archived_at", None)),
         "status": session.status,
         "obituary": _parse_json(session.obituary_json, None),
         "last_bar_label": session.last_bar_label,
@@ -177,6 +195,18 @@ def create_shadow_session(payload: Dict[str, Any]) -> Dict[str, Any]:
     if not isinstance(params, dict):
         params = {}
 
+    ver_id = payload.get("strategy_version_id")
+    if ver_id in (None, ""):
+        try:
+            from strategy_lab.registry import get_or_create_strategy_version
+
+            ver = get_or_create_strategy_version(strategy_id, params=params, timeframe=interval, target_symbol=canonical)
+            ver_id = ver["id"]
+        except Exception:
+            ver_id = None
+    else:
+        ver_id = int(ver_id)
+
     name = str(payload.get("name") or "").strip()
     if not name:
         name = f"{canonical} · {available[strategy_id]['name'].split('(')[0].strip()} ({interval})"
@@ -189,6 +219,7 @@ def create_shadow_session(payload: Dict[str, Any]) -> Dict[str, Any]:
             market=ident["market"],
             currency=ident["currency"],
             strategy_id=strategy_id,
+            strategy_version_id=ver_id,
             strategy_params_json=json.dumps(params, ensure_ascii=False),
             interval=interval,
             initial_capital=initial_capital,
@@ -203,6 +234,9 @@ def create_shadow_session(payload: Dict[str, Any]) -> Dict[str, Any]:
             closed_bars_only=closed_bars_only,
             max_allowed_dd_pct=max_allowed_dd_pct,
             min_graduation_trades=min_grad,
+            expected_return_pct=float(payload["expected_return_pct"]) if payload.get("expected_return_pct") is not None else None,
+            expected_sharpe=float(payload["expected_sharpe"]) if payload.get("expected_sharpe") is not None else None,
+            expected_win_rate_pct=float(payload["expected_win_rate_pct"]) if payload.get("expected_win_rate_pct") is not None else None,
             status="RUNNING",
         )
         db.add(sess)
@@ -298,17 +332,25 @@ def step_shadow_session(
             }
 
         # Exclude latest unclosed bar when `closed_bars_only=True` (防盘中假突破闪烁)
-        eval_bars = raw_bars[:-1] if (sess.closed_bars_only and len(raw_bars) > 35) else raw_bars
+        if sess.closed_bars_only and raw_bars and any("is_closed" in b for b in raw_bars):
+            eval_bars = [b for b in raw_bars if b.get("is_closed", True)]
+        elif sess.closed_bars_only and len(raw_bars) > 35:
+            eval_bars = raw_bars[:-1]
+        else:
+            eval_bars = raw_bars
         latest_bar = eval_bars[-1]
         bar_label = str(latest_bar.get("label") or latest_bar.get("date") or "")
         close_p = float(latest_bar["close"])
         high_p = float(latest_bar["high"])
 
-        # Normalize DataFrame for strategy
+        # Normalize DataFrame for strategy (preserve full timestamp label for 60m!)
+        from strategy_lab.indicators import normalize_market_code, periods_per_year_for
+
+        mkt_code = normalize_market_code(sess.symbol, sess.market)
         df = pd.DataFrame(
             [
                 {
-                    "date": str(b.get("date") or b.get("label") or "")[:10],
+                    "date": str(b.get("label") or b.get("date") or ""),
                     "open": float(b["open"]),
                     "high": float(b["high"]),
                     "low": float(b["low"]),
@@ -318,6 +360,9 @@ def step_shadow_session(
                 for b in eval_bars
             ]
         )
+        df.attrs["market"] = mkt_code
+        df.attrs["interval"] = sess.interval
+        df.attrs["periods_per_year"] = periods_per_year_for(mkt_code, sess.interval)
 
         available = get_available_strategies()
         strat_meta = available.get(sess.strategy_id, available["chanlun_structure"])
@@ -539,11 +584,21 @@ def step_all_running_shadow_sessions(force_refresh: bool = False) -> Dict[str, A
     return {"processed": len(results), "results": results}
 
 
-def list_shadow_sessions() -> Dict[str, Any]:
+def list_shadow_sessions(*, include_archived: bool = False) -> Dict[str, Any]:
     ensure_shadow_tables()
     db = SessionLocal()
     try:
-        sessions = db.query(ShadowSession).order_by(ShadowSession.created_at.desc(), ShadowSession.id.desc()).all()
+        all_sessions = (
+            db.query(ShadowSession)
+            .order_by(ShadowSession.created_at.desc(), ShadowSession.id.desc())
+            .all()
+        )
+        killed_total_ever = sum(1 for s in all_sessions if s.status == "KILLED_BY_MORTALITY")
+        sessions = (
+            all_sessions
+            if include_archived
+            else [s for s in all_sessions if not getattr(s, "is_archived", False)]
+        )
         items = []
         for s in sessions:
             trades = db.query(ShadowTrade).filter_by(session_id=s.id).order_by(ShadowTrade.id.asc()).all()
@@ -551,7 +606,8 @@ def list_shadow_sessions() -> Dict[str, Any]:
         return {
             "count": len(items),
             "running_count": sum(1 for i in items if i["status"] == "RUNNING"),
-            "killed_count": sum(1 for i in items if i["status"] == "KILLED_BY_MORTALITY"),
+            "killed_count": killed_total_ever,
+            "archived_count": sum(1 for s in all_sessions if getattr(s, "is_archived", False)),
             "graduation_ready_count": sum(1 for i in items if i["stats"]["graduation_ready"]),
             "sessions": items,
         }
@@ -584,25 +640,40 @@ def update_shadow_session_status(session_id: int, status: str) -> Dict[str, Any]
             raise LookupError("影子盘会话不存在。")
         if sess.status == "KILLED_BY_MORTALITY":
             raise ValueError("已触及淘汰线的策略不可复活重启（Mortality Engineering 铁律），请参考墓碑复盘并迭代新参数后新建会话。")
+        trades = db.query(ShadowTrade).filter_by(session_id=sess.id).order_by(ShadowTrade.id.asc()).all()
+        if st == "GRADUATED":
+            stats = _compute_session_stats(sess, trades)
+            if not stats["graduation_ready"]:
+                raise ValueError(
+                    f"未满足客观毕业标准（当前成交 {stats['trade_count']}/{sess.min_graduation_trades} 笔、"
+                    f"净收益 {stats['total_return_pct']:+.2f}%、胜率 {stats['win_rate_pct']}），禁止手动越权标记为已毕业！"
+                )
         sess.status = st
         db.commit()
         db.refresh(sess)
-        trades = db.query(ShadowTrade).filter_by(session_id=sess.id).order_by(ShadowTrade.id.asc()).all()
         return _serialize_session(sess, trades, include_trades=False)
     finally:
         db.close()
 
 
 def delete_shadow_session(session_id: int) -> Dict[str, Any]:
+    """Append-only soft archive: hides session from active list while preserving 100% of trades & obituaries."""
     ensure_shadow_tables()
     db = SessionLocal()
     try:
         sess = db.query(ShadowSession).filter_by(id=session_id).first()
         if sess is None:
             raise LookupError("影子盘会话不存在。")
-        db.query(ShadowTrade).filter_by(session_id=sess.id).delete()
-        db.delete(sess)
+        sess.is_archived = True
+        sess.archived_at = _utcnow_naive()
+        if sess.status == "RUNNING":
+            sess.status = "ARCHIVED"
         db.commit()
-        return {"deleted": True, "session_id": session_id}
+        return {
+            "deleted": True,
+            "archived": True,
+            "preserved_in_ledger": True,
+            "session_id": session_id,
+        }
     finally:
         db.close()

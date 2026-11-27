@@ -144,9 +144,9 @@ def resolve_symbol_identity(raw_symbol: str) -> Dict[str, str]:
             "currency": "USD",
         }
 
-    # Rule E2: Crypto spot pairs (BTC-USDT, ETH-USDT, SOL-USDC, ...)
+    # Rule E2: Crypto spot pairs (BTC-USDT, ETH-USDT, SOL-USDC, BTC-USD, ...)
     # Keeps the exact 8-key contract used across equities & indices.
-    if "-" in s and s.endswith(("-USDT", "-USDC")):
+    if "-" in s and s.endswith(("-USDT", "-USDC", "-USD")):
         base, quote = s.rsplit("-", 1)
         if re.match(r"^[A-Z][A-Z0-9]{1,9}$", base):
             return {
@@ -189,6 +189,8 @@ def crypto_okx_inst_id(canonical_symbol: str) -> str:
     s = canonical_symbol.strip().upper().replace("/", "-")
     if s.endswith(("-USDT", "-USDC")):
         return s
+    if s.endswith("-USD") and len(s) > 4:
+        return f"{s[:-4]}-USDT"
     if s.endswith(("USDT", "USDC")) and len(s) > 5:
         quote = s[-4:]
         return f"{s[:-4]}-{quote}"

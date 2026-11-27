@@ -338,12 +338,13 @@ def render_daily_report_html(report: Dict[str, Any], public_base_url: str = "") 
         cal_parts.append(f'<div style="font-size:12px;color:#64748B;">{_e(cal["onchain_and_policy_note"])}</div>')
     sec8_body = "".join(cal_parts) + _provenance_html(cal.get("provenance"))
 
-    # 9. Running strategies, signals & risk state
+    # 9. Validated strategies, research findings, formal signals, drift & continue/retire governance
     strat = report.get("strategy_status") or {}
     sh = strat.get("shadow") or {}
     sl = strat.get("signal_ledger_30d") or {}
     rp = strat.get("risk_policy") or {}
     bots = strat.get("bots") or {}
+    gov = strat.get("governance") or {}
     kill_badge = (
         '<span style="color:#DC2626;font-weight:700;">已激活</span>'
         if rp.get("kill_switch_active")
@@ -351,14 +352,63 @@ def render_daily_report_html(report: Dict[str, Any], public_base_url: str = "") 
     )
     win_rate_txt = f"{sl['long_win_rate_pct']}%" if sl.get("long_win_rate_pct") is not None else "样本不足"
     brier_txt = sl.get("brier_score") if sl.get("brier_score") is not None else "样本不足"
+    drift_val = sl.get("avg_expectation_drift_pct")
+    drift_txt = f"{drift_val:+.2f}%" if drift_val is not None else "暂无已结算正式信号对比样本"
+
+    ver_list = gov.get("verified_strategies") or []
+    ver_html = (
+        "".join(
+            f'<li style="margin:2px 0;"><code>{_e(v["version_tag"])}</code> [{_e(v["lifecycle_state"])}] · '
+            f'样本外 Sharpe <strong>{_e(v.get("oos_sharpe"))}</strong> · DSR {_e(v.get("dsr_pct"))}% · '
+            f'PBO {_e(round(float(v["pbo"]) * 100, 1) if v.get("pbo") is not None else "—")}%</li>'
+            for v in ver_list[:4]
+        )
+        if ver_list
+        else '<li style="color:#64748B;">暂无通过 10+ 阶独立样本外验真的策略版本（未经验证候选均按研究用途严格隔离）。</li>'
+    )
+
+    exp_list = gov.get("recent_experiments") or []
+    exp_html = (
+        "、".join(
+            f'{_e(ex["strategy_id"])}({_e(ex["symbol"])}·{_e(ex["experiment_type"])}→{_e(ex["status"])})'
+            for ex in exp_list[:3]
+        )
+        if exp_list
+        else "今日暂无新增回测/参数搜索试验"
+    )
+
+    formal_sigs = gov.get("formal_signals") or []
+    formal_html = (
+        "".join(
+            f'<li style="margin:2px 0;"><strong>{_e(fs["symbol"])}</strong> ({_e(fs["direction"])}) · '
+            f'<code>{_e(fs["strategy_version_tag"])}</code>：{_e(fs.get("trigger_basis") or "")}</li>'
+            for fs in formal_sigs[:4]
+        )
+        if formal_sigs
+        else f'<li style="color:#64748B;">当前无已验真正式策略触发信号（另有 {_e(gov.get("research_candidates_active", 0))} 条研究候选信号仅归入观察池）。</li>'
+    )
+
+    drifts_list = gov.get("drift_warnings") or []
+    drift_warn_html = (
+        "".join(f'<div style="color:#B91C1C;margin-top:3px;">⚠ {_e(d["detail_zh"])}</div>' for d in drifts_list[:2])
+        if drifts_list
+        else "无策略失效或漂移超限熔断事件"
+    )
+    cont_tags = "、".join(_e(v["version_tag"]) for v in (gov.get("continue_research") or [])[:4]) or "无"
+    ret_tags = "、".join(_e(v["version_tag"]) for v in (gov.get("retire_recommended") or [])[:4]) or "无"
+
     sec9_body = (
         '<div style="font-size:13px;color:#1E293B;line-height:1.7;">'
-        f'<div><strong>风控总闸：</strong>模式 <code>{_e(rp.get("mode") or "READ_ONLY_PAPER")}</code> · '
-        f"紧急熔断：{kill_badge}</div>"
-        f'<div><strong>零资金影子盘：</strong>运行中 {_e(sh.get("running_count", 0))} · 达毕业门槛 {_e(sh.get("graduation_ready_count", 0))} · 已回撤淘汰 {_e(sh.get("killed_count", 0))}</div>'
-        f'<div><strong>策略 Bot：</strong>总数 {_e(bots.get("total", 0))} · 运行中 {_e(bots.get("running", 0))} · 暂停 {_e(bots.get("paused", 0))} · 风控停机 {_e(bots.get("halted", 0))}</div>'
-        f'<div><strong>近 30 日信号台账：</strong>记录 {_e(sl.get("total_records", 0))} 条 · 做多胜率 {_e(win_rate_txt)} · '
-        f'Brier 校准分 {_e(brier_txt)}</div>'
+        f'<div><strong>风控与运行总览：</strong>模式 <code>{_e(rp.get("mode") or "READ_ONLY_PAPER")}</code> · '
+        f'紧急熔断：{kill_badge} · 影子盘运行 {_e(sh.get("running_count", 0))} / 达毕业门槛 {_e(sh.get("graduation_ready_count", 0))} / 淘汰墓碑 {_e(sh.get("killed_count", 0))} · '
+        f'策略 Bot 运行 {_e(bots.get("running", 0))}/{_e(bots.get("total", 0))}</div>'
+        f'<div style="margin-top:6px;"><strong>① 已验证策略最新表现：</strong><ul style="margin:3px 0 6px 18px;padding:0;">{ver_html}</ul></div>'
+        f'<div><strong>② 新发现策略研究与试验账本：</strong>累计记录参数/回测探索 N={_e(gov.get("total_trials_searched", 0))} 次 · 最近：{exp_html}</div>'
+        f'<div style="margin-top:4px;"><strong>③ 正式策略信号（已隔离研究候选）：</strong><ul style="margin:3px 0 6px 18px;padding:0;">{formal_html}</ul></div>'
+        f'<div><strong>④ 策略失效与风险预警：</strong>{drift_warn_html}</div>'
+        f'<div style="margin-top:4px;"><strong>⑤ 实际信号收益 vs 历史预期偏差：</strong>均值偏差 <strong>{_e(drift_txt)}</strong> · '
+        f'近 30 日记录 {_e(sl.get("total_records", 0))} 条 · 做多胜率 {_e(win_rate_txt)} · Brier 分 {_e(brier_txt)}</div>'
+        f'<div style="margin-top:4px;"><strong>⑥ 策略继续研究 vs 淘汰建议：</strong>继续研究（{cont_tags}） | 建议淘汰/已停用（{ret_tags}）</div>'
         "</div>"
         + _provenance_html(strat.get("provenance"))
     )
@@ -416,7 +466,7 @@ def render_daily_report_html(report: Dict[str, Any], public_base_url: str = "") 
             _section_card("06", f"值得重点研究的投资标的（{len(picks)} / 5 · 宁缺毋滥）", sec6_body),
             _section_card("07", "交易机会、风险退出与已有持仓风险", sec7_body),
             _section_card("08", "关键财报、经济数据与休市日历", sec8_body),
-            _section_card("09", "已运行策略表现、信号与风险状态", sec9_body),
+            _section_card("09", "量化策略有效性表现、信号治理与淘汰建议", sec9_body),
             _section_card("10", "今日关注事项与交易计划", sec10_body),
         ]
     )

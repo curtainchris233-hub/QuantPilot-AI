@@ -39,6 +39,11 @@ class SignalLedgerEntry(Base):
     target_1_price = Column(Float, nullable=True)
     t1_stop_outcome = Column(String(16), nullable=True)  # WIN | LOSS | OPEN
     t1_stop_resolved_date = Column(String(16), nullable=True)  # YYYY-MM-DD
+    signal_tier = Column(String(24), default="RESEARCH_CANDIDATE", nullable=False)
+    strategy_id = Column(String(64), nullable=True)
+    strategy_version_tag = Column(String(128), nullable=True)
+    expected_return_pct = Column(Float, nullable=True)
+    is_simulation = Column(Boolean, default=False, nullable=False)
     backfilled_at = Column(DateTime, nullable=True)
 
     created_at = Column(DateTime, default=_utcnow_naive, nullable=False)

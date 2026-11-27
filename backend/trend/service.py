@@ -280,7 +280,11 @@ def analyze_symbol_trend(
             "reveal_outcome": bool(is_replay and reveal_outcome),
             "outcome": replay_outcome,
             "ghost_future_bars": ghost_future_bars,
-            "signal_bookmarks": signal_bookmarks,
+            "signal_bookmarks": (
+                [bm for bm in signal_bookmarks if int(bm["bar_idx"]) <= clamped_cutoff]
+                if (is_replay and not reveal_outcome)
+                else signal_bookmarks
+            ),
         },
         "chanlun": {
             "preset": chanlun["preset"],

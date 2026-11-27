@@ -128,7 +128,17 @@ class ParquetLake:
         merged = df.copy()
         if merge_existing:
             existing = self.read_panel(key)
-            if existing is not None and not existing.empty:
+            if existing is not None and not existing.empty and not merged.empty:
+                overlap = existing[["symbol", "date", "close"]].merge(
+                    merged[["symbol", "date", "close"]],
+                    on=["symbol", "date"],
+                    suffixes=("_old", "_new"),
+                )
+                if not overlap.empty:
+                    rel_diff = (overlap["close_new"] - overlap["close_old"]).abs() / overlap["close_old"].clip(lower=1e-6)
+                    revised_syms = set(overlap.loc[rel_diff > 0.015, "symbol"].unique())
+                    if revised_syms:
+                        existing = existing[~existing["symbol"].isin(revised_syms)]
                 merged = pd.concat([existing, merged], ignore_index=True)
                 merged = merged.drop_duplicates(subset=["symbol", "date"], keep="last")
                 merged = merged.sort_values(["symbol", "date"], kind="mergesort").reset_index(drop=True)

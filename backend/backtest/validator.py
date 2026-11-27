@@ -1,18 +1,23 @@
-"""Walk-Forward Out-of-Sample Validator, Multi-Symbol Batch Scanner & Ledoit-Wolf Risk-Parity Optimizer.
+"""Walk-Forward Out-of-Sample Validator, Combinatorial Purged CV (CPCV + PBO), Batch Scanner & Risk-Parity Optimizer.
 
 Absorbs institutional quantitative validation principles:
-  * Rolling Walk-Forward In-Sample (IS) -> Out-of-Sample (OOS) validation to catch overfit strategies.
+  * Rolling Purged Walk-Forward In-Sample (IS) -> Warmed-Up Out-of-Sample (OOS) validation.
+  * Combinatorial Purged Cross-Validation (`skfolio.model_selection.CombinatorialPurgedCV`) & CSCV
+    Probability of Backtest Overfitting (`PBO`, Bailey et al. 2016).
   * Ledoit-Wolf (2004) analytical shrinkage covariance matrix for stable Risk Parity & Minimum-Variance
-    portfolio weight allocation (avoiding noisy historical mean-return Max-Sharpe concentration).
+    portfolio weight allocation.
 """
 
 from __future__ import annotations
 
-from typing import Any, Dict, List, Optional, Tuple
+import math
+from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 import numpy as np
 
 from backtest.engine import BacktestEngine
+from backtest.robustness import DEFAULT_STRATEGY_GRIDS, EXECUTION_RISK_PARAMS, _is_valid_param_pair
+from strategy_lab.indicators import normalize_market_code, periods_per_year_for, risk_free_rate_for
 
 
 def run_walk_forward_validation(
@@ -30,10 +35,11 @@ def run_walk_forward_validation(
     trailing_stop_pct: Optional[float] = None,
     partial_tp_pct: Optional[float] = None,
     n_splits: int = 3,
+    embargo_bars: int = 2,
 ) -> Dict[str, Any]:
-    """Run rolling Walk-Forward In-Sample / Out-of-Sample validation on historical bars."""
+    """Run rolling Purged Walk-Forward In-Sample / Warmed-Up Out-of-Sample validation on historical bars."""
     total = len(bars)
-    min_fold_bars = 55
+    min_fold_bars = 50
     if total < 130:
         return {
             "success": False,
@@ -45,31 +51,33 @@ def run_walk_forward_validation(
             "summary": None,
         }
 
+    embargo = max(0, min(int(embargo_bars), 10))
     splits = max(2, min(int(n_splits), 4))
-    # Rolling expanding-IS -> forward-OOS splits:
-    # Reserve first 45% as minimum initial IS base, divide remaining 55% into `splits` OOS slices.
-    base_end = max(min_fold_bars, int(total * 0.45))
+    # Rolling expanding-IS -> purged forward-OOS splits:
+    base_end = max(55, int(total * 0.45))
     rem = total - base_end
     oos_len = rem // splits
-    while oos_len < min_fold_bars and splits > 1:
+    while (oos_len - embargo) < min_fold_bars and splits > 1:
         splits -= 1
         oos_len = rem // splits
 
-    if oos_len < min_fold_bars:
-        # Single 60% IS / 40% OOS split fallback
+    if (oos_len - embargo) < min_fold_bars:
         splits = 1
-        base_end = max(min_fold_bars, int(total * 0.60))
+        base_end = max(55, int(total * 0.58))
         oos_len = total - base_end
 
     folds: List[Dict[str, Any]] = []
     for k in range(splits):
         is_end = base_end + k * oos_len
-        oos_start = is_end
-        oos_end = total if k == splits - 1 else min(total, oos_start + oos_len)
+        oos_start = min(total, is_end + embargo)
+        oos_end = total if k == splits - 1 else min(total, is_end + oos_len)
         is_bars = bars[:is_end]
         oos_bars = bars[oos_start:oos_end]
-        if len(is_bars) < 50 or len(oos_bars) < 50:
+        if len(is_bars) < 50 or len(oos_bars) < min_fold_bars:
             continue
+
+        # Causal indicator warmup strictly preceding `oos_start` (no trades executed in warmup!)
+        oos_warmup = bars[max(0, oos_start - 150) : oos_start]
 
         is_res = BacktestEngine.run_backtest(
             symbol=symbol,
@@ -88,6 +96,7 @@ def run_walk_forward_validation(
         oos_res = BacktestEngine.run_backtest(
             symbol=symbol,
             bars=oos_bars,
+            warmup_bars=oos_warmup,
             strategy_id=strategy_id,
             strategy_params=strategy_params,
             initial_capital=initial_capital,
@@ -109,6 +118,8 @@ def run_walk_forward_validation(
                 "fold": len(folds) + 1,
                 "is_range": f"{is_bars[0]['date']} ~ {is_bars[-1]['date']}",
                 "oos_range": f"{oos_bars[0]['date']} ~ {oos_bars[-1]['date']}",
+                "embargo_bars": embargo,
+                "warmup_bars": len(oos_warmup),
                 "is_bars": len(is_bars),
                 "oos_bars": len(oos_bars),
                 "is_return_pct": is_m["total_return_pct"],
@@ -167,6 +178,7 @@ def run_walk_forward_validation(
         "summary": {
             "folds_count": len(folds),
             "positive_oos_folds": positive_oos_folds,
+            "embargo_bars": embargo,
             "avg_is_return_pct": round(avg_is_ret, 2),
             "avg_oos_return_pct": round(avg_oos_ret, 2),
             "avg_oos_sharpe": avg_oos_sharpe,
@@ -174,6 +186,187 @@ def run_walk_forward_validation(
             "total_oos_trades": total_oos_trades,
             "oos_retention_ratio": retention,
         },
+    }
+
+
+def run_cpcv_pbo_validation(
+    *,
+    symbol: str,
+    bars: Sequence[Dict[str, Any]],
+    strategy_id: str = "ma_trend_cross",
+    base_params: Optional[Dict[str, Any]] = None,
+    interval: str = "1d",
+    initial_capital: float = 100000.0,
+    commission_per_trade: float = 1.0,
+    slippage_pct: float = 0.0005,
+    stop_loss_pct: Optional[float] = 0.06,
+    take_profit_pct: Optional[float] = 0.15,
+    n_folds: int = 6,
+    n_test_folds: int = 2,
+    purged_size: int = 3,
+    embargo_size: int = 3,
+) -> Dict[str, Any]:
+    """Combinatorial Purged Cross-Validation (`skfolio.CombinatorialPurgedCV`) & CSCV PBO (Bailey et al. 2016).
+
+    Evaluates a parameter family (`M` candidate configurations around `base_params`) once on `bars`
+    to construct a `(T, M)` net bar-return matrix, then slices `C(n_folds, n_test_folds)` purged
+    combinatorial train/test partitions to measure:
+      - `pbo` (0..1): Probability of Backtest Overfitting (fraction of combinations where the IS-best
+        parameter configuration ranks below median out-of-sample).
+      - `cpcv_mean_oos_sharpe`: Mean OOS Sharpe of the target strategy configuration across all combinations.
+      - `cpcv_positive_oos_pct`: Percentage of combinatorial test paths with positive OOS Sharpe.
+    """
+    from skfolio.model_selection import CombinatorialPurgedCV
+
+    bar_list = list(bars or [])
+    if len(bar_list) < 90:
+        return {
+            "success": False,
+            "pbo": None,
+            "cpcv_mean_oos_sharpe": None,
+            "reason": f"样本长度不足（{len(bar_list)} < 90），无法执行净化组合交叉验证（CPCV/PBO）。",
+        }
+
+    preset = DEFAULT_STRATEGY_GRIDS.get(strategy_id, DEFAULT_STRATEGY_GRIDS["ma_trend_cross"])
+    xp = preset["x_param"]
+    yp = preset["y_param"]
+    xv = list(preset["x_values"])
+    yv = list(preset["y_values"])
+    fixed_overrides = dict(preset.get("fixed_overrides") or {})
+
+    # Subsample up to 3x4 = 12 representative grid configurations + exact `base_params` first
+    x_sub = xv if len(xv) <= 3 else [xv[0], xv[len(xv) // 2], xv[-1]]
+    y_sub = yv if len(yv) <= 4 else [yv[0], yv[len(yv) // 3], yv[(2 * len(yv)) // 3], yv[-1]]
+
+    candidate_specs: List[Tuple[Dict[str, Any], Dict[str, Any]]] = []
+    target_exec = {"stop_loss_pct": stop_loss_pct, "take_profit_pct": take_profit_pct}
+    target_params = {**(base_params or {}), **fixed_overrides}
+    candidate_specs.append((target_params, target_exec))
+
+    for y_val in y_sub:
+        for x_val in x_sub:
+            sp = {**(base_params or {}), **fixed_overrides}
+            ek = {"stop_loss_pct": stop_loss_pct, "take_profit_pct": take_profit_pct}
+            for pname, pval in ((xp, x_val), (yp, y_val)):
+                casted = int(round(pval)) if isinstance(pval, int) or float(pval).is_integer() else round(float(pval), 4)
+                if pname in EXECUTION_RISK_PARAMS:
+                    ek[pname] = casted
+                else:
+                    sp[pname] = casted
+            if not _is_valid_param_pair(strategy_id, sp, ek):
+                continue
+            if (sp, ek) not in candidate_specs:
+                candidate_specs.append((sp, ek))
+            if len(candidate_specs) >= 12:
+                break
+        if len(candidate_specs) >= 12:
+            break
+
+    ret_cols: List[np.ndarray] = []
+    for sp, ek in candidate_specs:
+        res = BacktestEngine.run_backtest(
+            symbol=symbol,
+            bars=bar_list,
+            interval=interval,
+            strategy_id=strategy_id,
+            strategy_params=sp,
+            initial_capital=initial_capital,
+            commission_per_trade=commission_per_trade,
+            slippage_pct=slippage_pct,
+            **ek,
+        )
+        if not res.get("success") or not res.get("equity_curve"):
+            continue
+        eq = np.asarray([float(pt["equity"]) for pt in res["equity_curve"]], dtype=np.float64)
+        if len(eq) < 60:
+            continue
+        r_vec = np.diff(eq) / np.maximum(eq[:-1], 1e-9)
+        ret_cols.append(r_vec)
+
+    if not ret_cols:
+        return {
+            "success": False,
+            "pbo": None,
+            "cpcv_mean_oos_sharpe": None,
+            "reason": "候选参数族均未生成有效回测序列。",
+        }
+
+    min_t = min(len(v) for v in ret_cols)
+    ret_mat = np.column_stack([v[-min_t:] for v in ret_cols])  # shape (T, M)
+    t_obs, m_cfg = ret_mat.shape
+
+    mkt = normalize_market_code(symbol)
+    ppy = periods_per_year_for(mkt, interval)
+    rf_bar = (1.0 + risk_free_rate_for(mkt)) ** (1.0 / ppy) - 1.0
+
+    eff_folds = n_folds if t_obs >= 120 else 5
+    eff_test = min(n_test_folds, eff_folds - 2)
+    cv = CombinatorialPurgedCV(
+        n_folds=eff_folds,
+        n_test_folds=eff_test,
+        purged_size=max(1, min(purged_size, t_obs // 30)),
+        embargo_size=max(1, min(embargo_size, t_obs // 30)),
+    )
+
+    def _col_sharpes(sub: np.ndarray) -> np.ndarray:
+        ex = sub - rf_bar
+        mu = np.mean(ex, axis=0)
+        sd = np.std(ex, axis=0, ddof=1)
+        return np.divide(mu, sd, out=np.zeros_like(mu), where=sd > 1e-12) * math.sqrt(ppy)
+
+    logits: List[float] = []
+    target_oos_sharpes: List[float] = []
+    is_best_oos_sharpes: List[float] = []
+
+    for train_idx, test_ids in cv.split(ret_mat):
+        # `CombinatorialPurgedCV.split` yields `test_ids` as list of fold arrays or a single array
+        if isinstance(test_ids, list):
+            test_idx = np.concatenate(test_ids)
+        else:
+            test_idx = np.asarray(test_ids)
+        if len(train_idx) < 20 or len(test_idx) < 15:
+            continue
+
+        s_train = _col_sharpes(ret_mat[train_idx])
+        s_test = _col_sharpes(ret_mat[test_idx])
+        target_oos_sharpes.append(float(s_test[0]))
+
+        if m_cfg >= 2:
+            best_m = int(np.argmax(s_train))
+            best_oos = float(s_test[best_m])
+            is_best_oos_sharpes.append(best_oos)
+            # Relative OOS rank omega in (1/(M+1), M/(M+1))
+            less_or_eq = float(np.sum(s_test <= best_oos))
+            omega = max(1.0 / (m_cfg + 1.0), min(m_cfg / (m_cfg + 1.0), less_or_eq / (m_cfg + 1.0)))
+            logits.append(math.log(omega / (1.0 - omega)))
+
+    if not target_oos_sharpes:
+        return {
+            "success": False,
+            "pbo": None,
+            "cpcv_mean_oos_sharpe": None,
+            "reason": "CPCV 净化切分后测试折样本不足。",
+        }
+
+    # Note: in Bailey et al. (2016), omega < 0.5 <=> logit <= 0 means IS-winner underperformed median OOS
+    pbo = round(float(np.mean([1.0 if lg <= 0.0 else 0.0 for lg in logits])), 4) if logits else 0.5
+    logit_med = round(float(np.median(logits)), 3) if logits else 0.0
+    mean_oos_s = round(float(np.mean(target_oos_sharpes)), 3)
+    pos_oos_pct = round(float(np.mean([1.0 if s > 0.0 else 0.0 for s in target_oos_sharpes]) * 100.0), 1)
+
+    return {
+        "success": True,
+        "engine": "skfolio.CombinatorialPurgedCV",
+        "n_folds": eff_folds,
+        "n_test_folds": eff_test,
+        "n_combinations": len(target_oos_sharpes),
+        "n_configs_tested": m_cfg,
+        "pbo": pbo,
+        "pbo_pct": round(pbo * 100.0, 2),
+        "logit_median": logit_med,
+        "cpcv_mean_oos_sharpe": mean_oos_s,
+        "cpcv_positive_oos_pct": pos_oos_pct,
+        "is_best_mean_oos_sharpe": round(float(np.mean(is_best_oos_sharpes)), 3) if is_best_oos_sharpes else mean_oos_s,
     }
 
 
@@ -224,9 +417,12 @@ def compute_ledoit_wolf_allocations(
     if n_obs < 25:
         return None
 
+    all_crypto = all(normalize_market_code(s) == "CRYPTO" for s in symbols)
+    ann_factor = 365.0 if all_crypto else 252.0
+
     rets_df = pd.DataFrame(rets, index=shared_dates[1:], columns=symbols)
     sigma_daily, shrinkage = ledoit_wolf_shrinkage_covariance(rets)
-    sigma_ann = sigma_daily * 252.0 + np.eye(p) * 1e-8
+    sigma_ann = sigma_daily * ann_factor + np.eye(p) * 1e-8
 
     prior = EmpiricalPrior(covariance_estimator=LedoitWolf())
     equal_w = np.ones(p) / float(p)
@@ -282,6 +478,7 @@ def compute_ledoit_wolf_allocations(
     return {
         "symbols": symbols,
         "aligned_observations": n_obs,
+        "annualization_days": int(ann_factor),
         "date_range": f"{shared_dates[0]} ~ {shared_dates[-1]}",
         "engine": "skfolio",
         "ledoit_wolf_shrinkage": shrinkage,
@@ -385,3 +582,4 @@ def run_batch_strategy_scan(
         "leaderboard": rows,
         "portfolio_allocation": allocation,
     }
+

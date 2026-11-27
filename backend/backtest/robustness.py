@@ -78,6 +78,15 @@ DEFAULT_STRATEGY_GRIDS: Dict[str, Dict[str, Any]] = {
         "y_values": [0.04, 0.06, 0.08, 0.10, 0.12],
         "fixed_overrides": {"lookback_window": 110},
     },
+    "chanlun_resonance": {
+        "x_param": "signal_fresh_bars",
+        "x_label": "共振确认窗口",
+        "x_values": [1, 2, 3, 4],
+        "y_param": "htf_trend_period",
+        "y_label": "高周期趋势锚窗口",
+        "y_values": [30, 45, 60, 80],
+        "fixed_overrides": {"lookback_window": 110},
+    },
 }
 
 
@@ -199,7 +208,7 @@ def run_2d_param_heatmap(
     take_profit_pct: Optional[float] = 0.15,
     cooldown_bars: int = 0,
 ) -> Dict[str, Any]:
-    """Sweep a bounded 2D parameter grid and detect robust flat-top plateaus vs isolated overfit spikes."""
+    """Sweep a bounded 2D parameter grid strictly on IS bars for blind selection, then audit on warmed-up OOS."""
     preset = DEFAULT_STRATEGY_GRIDS.get(strategy_id, DEFAULT_STRATEGY_GRIDS["ma_trend_cross"])
     xp = (x_param or preset["x_param"]).strip()
     yp = (y_param or preset["y_param"]).strip()
@@ -216,7 +225,10 @@ def run_2d_param_heatmap(
         raise ValueError(f"Insufficient historical bars ({len(bar_list)} < 35) for 2D parameter scan")
 
     oos_split_idx = int(len(bar_list) * 0.70) if len(bar_list) >= 110 else None
-    oos_bars = bar_list[oos_split_idx:] if (oos_split_idx and len(bar_list) - oos_split_idx >= 35) else None
+    has_oos = bool(oos_split_idx and (len(bar_list) - oos_split_idx) >= 35 and oos_split_idx >= 50)
+    is_bars = bar_list[:oos_split_idx] if has_oos else bar_list
+    oos_bars = bar_list[oos_split_idx:] if has_oos else None
+    oos_warmup = is_bars[-120:] if has_oos else None
 
     rows = len(yv)
     cols = len(xv)
@@ -225,12 +237,29 @@ def run_2d_param_heatmap(
     dd_grid = np.zeros((rows, cols), dtype=float)
     trades_grid = np.zeros((rows, cols), dtype=int)
     oos_return_grid = np.full((rows, cols), np.nan, dtype=float)
+    oos_sharpe_grid = np.full((rows, cols), np.nan, dtype=float)
     valid_mask = np.zeros((rows, cols), dtype=bool)
 
     fixed_overrides = dict(preset.get("fixed_overrides") or {})
 
     def _cast_val(name: str, val: float) -> Any:
-        if name in {"fast_period", "slow_period", "trend_period", "rsi_period", "ema_fast", "ema_slow", "confirm_window", "fast_trend", "vol_window", "breakout_period", "exit_period", "lookback_window", "signal_fresh_bars", "cooldown_bars"}:
+        if name in {
+            "fast_period",
+            "slow_period",
+            "trend_period",
+            "rsi_period",
+            "ema_fast",
+            "ema_slow",
+            "confirm_window",
+            "fast_trend",
+            "vol_window",
+            "breakout_period",
+            "exit_period",
+            "lookback_window",
+            "signal_fresh_bars",
+            "htf_trend_period",
+            "cooldown_bars",
+        }:
             return int(round(val))
         return round(float(val), 4)
 
@@ -252,9 +281,10 @@ def run_2d_param_heatmap(
             if not _is_valid_param_pair(strategy_id, s_params, exec_kw):
                 continue
 
+            # Primary grid is strictly In-Sample (`is_bars`) so OOS never contaminates grid scores
             res = BacktestEngine.run_backtest(
                 symbol=symbol,
-                bars=bar_list,
+                bars=is_bars,
                 strategy_id=strategy_id,
                 strategy_params=s_params,
                 initial_capital=initial_capital,
@@ -276,6 +306,7 @@ def run_2d_param_heatmap(
                 oos_res = BacktestEngine.run_backtest(
                     symbol=symbol,
                     bars=oos_bars,
+                    warmup_bars=oos_warmup,
                     strategy_id=strategy_id,
                     strategy_params=s_params,
                     initial_capital=initial_capital,
@@ -285,7 +316,18 @@ def run_2d_param_heatmap(
                 )
                 if oos_res.get("success") and oos_res.get("metrics"):
                     oos_return_grid[r, c] = float(oos_res["metrics"].get("total_return_pct") or 0.0)
+                    if oos_res["metrics"].get("sharpe_ratio") is not None:
+                        oos_sharpe_grid[r, c] = float(oos_res["metrics"]["sharpe_ratio"])
 
+    # Blind IS-only classification & plateau score for parameter recommendation (ZERO OOS peeking!)
+    is_plateau_scores, is_classes, _, _ = classify_parameter_grid_cells(
+        sharpe_grid,
+        return_grid,
+        trades_grid,
+        valid_mask,
+        oos_return_grid=None,
+    )
+    # Full audit classification (incorporates post-hoc OOS collapse warning for user visibility)
     plateau_scores, classes, neigh_means, neigh_stds = classify_parameter_grid_cells(
         sharpe_grid,
         return_grid,
@@ -295,13 +337,14 @@ def run_2d_param_heatmap(
     )
 
     cells: List[Dict[str, Any]] = []
-    plateau_candidates: List[Dict[str, Any]] = []
-    acceptable_candidates: List[Dict[str, Any]] = []
+    is_plateau_candidates: List[Dict[str, Any]] = []
+    is_acceptable_candidates: List[Dict[str, Any]] = []
     counts = {"ROBUST_PLATEAU": 0, "ACCEPTABLE": 0, "ISOLATED_SPIKE": 0, "UNPROFITABLE": 0, "INVALID_PAIR": 0}
 
     for r, y_val in enumerate(yv):
         for c, x_val in enumerate(xv):
             cls_name = classes[r][c]
+            is_cls_name = is_classes[r][c]
             counts[cls_name] = counts.get(cls_name, 0) + 1
             cell = {
                 "row": r,
@@ -310,6 +353,7 @@ def run_2d_param_heatmap(
                 "y_value": _cast_val(yp, y_val),
                 "valid": bool(valid_mask[r, c]),
                 "classification": cls_name,
+                "is_classification": is_cls_name,
                 "sharpe_ratio": round(float(sharpe_grid[r, c]), 2) if valid_mask[r, c] else None,
                 "total_return_pct": round(float(return_grid[r, c]), 2) if valid_mask[r, c] else None,
                 "max_drawdown_pct": round(float(dd_grid[r, c]), 2) if valid_mask[r, c] else None,
@@ -319,24 +363,30 @@ def run_2d_param_heatmap(
                     if (valid_mask[r, c] and math.isfinite(float(oos_return_grid[r, c])))
                     else None
                 ),
+                "oos_sharpe_ratio": (
+                    round(float(oos_sharpe_grid[r, c]), 2)
+                    if (valid_mask[r, c] and math.isfinite(float(oos_sharpe_grid[r, c])))
+                    else None
+                ),
                 "neighbor_mean_sharpe": float(neigh_means[r, c]) if valid_mask[r, c] else None,
                 "neighbor_std_sharpe": float(neigh_stds[r, c]) if valid_mask[r, c] else None,
                 "plateau_score": float(plateau_scores[r, c]) if valid_mask[r, c] else None,
+                "is_plateau_score": float(is_plateau_scores[r, c]) if valid_mask[r, c] else None,
             }
             cells.append(cell)
-            if cls_name == "ROBUST_PLATEAU":
-                plateau_candidates.append(cell)
-            elif cls_name == "ACCEPTABLE":
-                acceptable_candidates.append(cell)
+            if is_cls_name == "ROBUST_PLATEAU":
+                is_plateau_candidates.append(cell)
+            elif is_cls_name == "ACCEPTABLE":
+                is_acceptable_candidates.append(cell)
 
     recommended: Optional[Dict[str, Any]] = None
-    if plateau_candidates:
-        recommended = max(plateau_candidates, key=lambda item: float(item["plateau_score"] or -999.0))
-    elif acceptable_candidates:
-        recommended = max(acceptable_candidates, key=lambda item: float(item["plateau_score"] or -999.0))
+    if is_plateau_candidates:
+        recommended = max(is_plateau_candidates, key=lambda item: float(item["is_plateau_score"] or -999.0))
+    elif is_acceptable_candidates:
+        recommended = max(is_acceptable_candidates, key=lambda item: float(item["is_plateau_score"] or -999.0))
 
-    valid_total = max(1, sum(1 for item in cells if item["valid"]))
-    plateau_ratio_pct = round(counts["ROBUST_PLATEAU"] / valid_total * 100.0, 1)
+    valid_total = sum(1 for item in cells if item["valid"])
+    plateau_ratio_pct = round(counts["ROBUST_PLATEAU"] / max(1, valid_total) * 100.0, 1)
 
     if counts["ROBUST_PLATEAU"] >= 3:
         verdict = "ROBUST_SURFACE"
@@ -362,6 +412,9 @@ def run_2d_param_heatmap(
         "y_label": preset.get("y_label") if yp == preset["y_param"] else yp,
         "y_values": [_cast_val(yp, v) for v in yv],
         "oos_evaluated": oos_bars is not None,
+        "is_bars_count": len(is_bars),
+        "oos_bars_count": len(oos_bars) if oos_bars is not None else 0,
+        "valid_trials_count": valid_total,
         "counts": counts,
         "plateau_ratio_pct": plateau_ratio_pct,
         "verdict": verdict,
@@ -531,4 +584,89 @@ def run_monte_carlo_stress(
         },
         "fan_curve": fan_curve,
         "dd_histogram": dd_histogram,
+    }
+
+
+def run_stationary_block_bootstrap(
+    *,
+    equity_curve: Sequence[Dict[str, Any]],
+    periods_per_year: int = 252,
+    risk_free_rate: float = 0.04,
+    avg_block_len: int = 10,
+    n_sims: int = 1000,
+    seed: int = 42,
+) -> Dict[str, Any]:
+    """Politis & Romano (1994) Stationary Bootstrap on time-series bar returns.
+
+    Preserves volatility clustering and serial dependence via geometric random block lengths
+    (`p = 1 / avg_block_len`) with circular wrap-around, emitting 95% CIs for Sharpe, CAGR & MaxDD.
+    """
+    sims = max(100, min(int(n_sims or 1000), 2000))
+    eq_vals = [
+        float(pt["equity"])
+        for pt in (equity_curve or ())
+        if isinstance(pt, dict) and pt.get("equity") is not None and float(pt["equity"]) > 0
+    ]
+    if len(eq_vals) < 30:
+        return {
+            "success": False,
+            "method": "Politis-Romano Stationary Bootstrap (1994)",
+            "reason": f"净值序列长度不足（{len(eq_vals)} < 30），无法构建时间序列块重采样分布。",
+            "observations": len(eq_vals),
+        }
+
+    eq_arr = np.asarray(eq_vals, dtype=np.float64)
+    rets = np.diff(eq_arr) / np.maximum(eq_arr[:-1], 1e-9)
+    t_len = len(rets)
+    ppy = max(1, int(periods_per_year or 252))
+    rf_bar = (1.0 + float(risk_free_rate)) ** (1.0 / ppy) - 1.0
+    p_restart = 1.0 / max(2.0, min(float(avg_block_len or 10), float(max(3, t_len // 3))))
+
+    rng = np.random.default_rng(int(seed))
+    idx_mat = np.empty((sims, t_len), dtype=np.int64)
+    idx_mat[:, 0] = rng.integers(0, t_len, size=sims)
+    restarts = rng.random(size=(sims, t_len)) < p_restart
+    rand_starts = rng.integers(0, t_len, size=(sims, t_len))
+    for step in range(1, t_len):
+        idx_mat[:, step] = np.where(
+            restarts[:, step],
+            rand_starts[:, step],
+            (idx_mat[:, step - 1] + 1) % t_len,
+        )
+
+    boot_rets = rets[idx_mat]
+    excess = boot_rets - rf_bar
+    means = np.mean(excess, axis=1)
+    stds = np.std(excess, axis=1, ddof=1)
+    sharpes = np.divide(means, stds, out=np.zeros_like(means), where=stds > 1e-12) * math.sqrt(ppy)
+
+    growth = np.cumprod(1.0 + boot_rets, axis=1)
+    years = max(t_len / float(ppy), 1e-6)
+    term_mult = np.maximum(growth[:, -1], 1e-9)
+    cagrs = (np.power(term_mult, 1.0 / years) - 1.0) * 100.0
+    tot_rets = (term_mult - 1.0) * 100.0
+
+    eq_paths = np.empty((sims, t_len + 1), dtype=np.float64)
+    eq_paths[:, 0] = 1.0
+    eq_paths[:, 1:] = growth
+    peaks = np.maximum.accumulate(eq_paths, axis=1)
+    max_dds = np.max((peaks - eq_paths) / np.maximum(peaks, 1e-9) * 100.0, axis=1)
+
+    s_ci = [round(float(x), 3) for x in np.percentile(sharpes, [2.5, 50.0, 97.5])]
+    c_ci = [round(float(x), 2) for x in np.percentile(cagrs, [2.5, 50.0, 97.5])]
+    d_ci = [round(float(x), 2) for x in np.percentile(max_dds, [2.5, 50.0, 97.5])]
+    prob_pos_sharpe = round(float(np.mean(sharpes > 0.0) * 100.0), 2)
+    prob_pos_ret = round(float(np.mean(tot_rets > 0.0) * 100.0), 2)
+
+    return {
+        "success": True,
+        "method": "Politis-Romano Stationary Bootstrap (1994)",
+        "observations": t_len,
+        "n_sims": sims,
+        "avg_block_len": round(1.0 / p_restart, 1),
+        "sharpe_ci_95": {"p2_5": s_ci[0], "p50": s_ci[1], "p97_5": s_ci[2]},
+        "cagr_pct_ci_95": {"p2_5": c_ci[0], "p50": c_ci[1], "p97_5": c_ci[2]},
+        "max_dd_pct_ci_95": {"p2_5": d_ci[0], "p50": d_ci[1], "p97_5": d_ci[2]},
+        "prob_positive_sharpe_pct": prob_pos_sharpe,
+        "prob_positive_return_pct": prob_pos_ret,
     }

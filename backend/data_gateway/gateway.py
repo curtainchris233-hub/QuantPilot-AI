@@ -227,14 +227,38 @@ def _last_expected_trading_day(today_local: date) -> date:
     return today_local
 
 
+def _is_bar_closed_for_market(bar_date_str: str, market: Optional[str], now_utc: Optional[datetime] = None) -> bool:
+    """Return True if the daily bar `bar_date_str` has completed its trading session."""
+    try:
+        b_date = date.fromisoformat(str(bar_date_str)[:10])
+    except Exception:
+        return True
+    now = now_utc or datetime.now(timezone.utc)
+    if now.tzinfo is None:
+        now = now.replace(tzinfo=timezone.utc)
+    try:
+        from services.market_calendar import market_for_symbol_market, session_close_utc
+
+        mkt_code = market_for_symbol_market(market or "us_equity")
+        close_dt = session_close_utc(mkt_code, b_date)
+        if close_dt is not None:
+            return now >= close_dt
+    except Exception:
+        pass
+    return b_date < now.date()
+
+
 def _plan_bar_sync(
     existing_bars: List[Dict[str, Any]],
     db_meta: Optional[Dict[str, Any]],
     norm_period: str,
     today_local: date,
     force_refresh: bool,
+    *,
+    market: Optional[str] = None,
+    now_utc: Optional[datetime] = None,
 ) -> Dict[str, Any]:
-    """Exact MD-2 gap-aware incremental sync planner with MD-1 adjustment-mode checking."""
+    """Exact MD-2 gap-aware incremental sync planner with MD-1 adjustment-mode & unclosed-bar refresh checking."""
     spec = PERIOD_SPECS[norm_period]
 
     db_modes: Set[str] = set(db_meta.get("adjustment_modes") or set()) if db_meta else set()
@@ -254,8 +278,31 @@ def _plan_bar_sync(
     covers_start = _bars_cover_period_window(existing_bars, norm_period, today_local)
     gap_days = (today_local - latest_date).days
 
+    # Prevent freezing an unclosed intraday bar as final EOD: if latest_date == today_local and DB row was
+    # written before session close, refresh incrementally once session closes (or after 15m intraday).
+    intraday_partial_needs_refresh = False
+    if market is not None and latest_date == today_local and db_meta and db_meta.get("updated_at"):
+        try:
+            from services.market_calendar import market_for_symbol_market, session_close_utc
+
+            now_ref = now_utc or datetime.now(timezone.utc)
+            if now_ref.tzinfo is None:
+                now_ref = now_ref.replace(tzinfo=timezone.utc)
+            upd_raw = str(db_meta["updated_at"]).replace("Z", "+00:00")
+            upd_dt = datetime.fromisoformat(upd_raw)
+            if upd_dt.tzinfo is None:
+                upd_dt = upd_dt.replace(tzinfo=timezone.utc)
+            mkt_code = market_for_symbol_market(market)
+            close_dt = session_close_utc(mkt_code, latest_date)
+            if close_dt is not None and upd_dt < close_dt:
+                if now_ref >= close_dt or (now_ref - upd_dt).total_seconds() >= 900:
+                    intraday_partial_needs_refresh = True
+        except Exception:
+            intraday_partial_needs_refresh = False
+
     if (
         not force_refresh
+        and not intraday_partial_needs_refresh
         and covers_start
         and latest_date >= _last_expected_trading_day(today_local)
     ):
@@ -1068,9 +1115,18 @@ class MarketDataGateway:
                 prov["cache_hit"] = True
                 return list(cached["bars"]), prov
 
-        today_local = datetime.now(ZoneInfo(ident["timezone"])).date()
+        now_utc = datetime.now(timezone.utc)
+        today_local = now_utc.astimezone(ZoneInfo(ident["timezone"])).date()
         existing_bars, db_meta = self._load_bars_from_db(canonical)
-        plan = _plan_bar_sync(existing_bars, db_meta, norm_period, today_local, force_refresh)
+        plan = _plan_bar_sync(
+            existing_bars,
+            db_meta,
+            norm_period,
+            today_local,
+            force_refresh,
+            market=ident["market"],
+            now_utc=now_utc,
+        )
 
         # Fresh DB cache skip (zero network calls)
         if plan["action"] == "skip_fresh":
@@ -1293,14 +1349,26 @@ class MarketDataGateway:
         period: str = "1y",
         interval: str = "1d",
         force_refresh: bool = False,
+        closed_only: bool = False,
     ) -> List[Dict[str, Any]]:
-        bars, _ = self.get_bars_with_provenance(
+        bars, prov = self.get_bars_with_provenance(
             symbol,
             period=period,
             interval=interval,
             force_refresh=force_refresh,
         )
-        return bars
+        if not closed_only or not bars:
+            return bars
+        mkt = prov.get("market")
+        now_utc = datetime.now(timezone.utc)
+        out: List[Dict[str, Any]] = []
+        for b in bars:
+            if "is_closed" in b:
+                if b["is_closed"]:
+                    out.append(b)
+            elif _is_bar_closed_for_market(str(b.get("date") or ""), mkt, now_utc):
+                out.append({**b, "is_closed": True})
+        return out
 
     def get_trend_bars(
         self,
