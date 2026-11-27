@@ -9,7 +9,7 @@ from typing import Any, Dict, List, Optional
 from data_gateway.gateway import gateway
 from data_gateway.quality import QualityStatus
 from data_gateway.symbols import resolve_symbol_identity
-from trend.chanlun import analyze_chanlun
+from trend.chanlun import analyze_chanlun, resolve_chanlun_config
 from trend.planner import (
     INTERVAL_NAME,
     classify_timeframe_stage,
@@ -41,10 +41,13 @@ def build_multi_timeframe_resonance(
     cutoff_date_str: Optional[str] = None,
     precomputed: Optional[Dict[str, Dict[str, Any]]] = None,
     force_refresh: bool = False,
+    preset: str = "practical",
+    ma_trend_filter: bool = False,
 ) -> Dict[str, Any]:
     """Evaluate 3-level resonance (`1wk + 1d + 60m`, with honest fallback to `1mo + 1wk + 1d`)."""
     pre = precomputed or {}
     degraded_note: Optional[str] = None
+    cfg = resolve_chanlun_config(preset, ma_trend_filter=ma_trend_filter)
 
     def _get_tf_chanlun(iv: str) -> tuple[Dict[str, Any], Dict[str, Any]]:
         if iv in pre:
@@ -52,7 +55,7 @@ def build_multi_timeframe_resonance(
         bars, prov = gateway.get_trend_bars(canonical, interval=iv, force_refresh=force_refresh)
         if cutoff_date_str and iv in ("1d", "1wk", "1mo"):
             bars = _slice_bars_up_to_date(bars, cutoff_date_str)
-        return analyze_chanlun(bars), prov
+        return analyze_chanlun(bars, config=cfg), prov
 
     # In historical replay mode (`cutoff_date_str` set), 60m cannot reliably cover multi-year history,
     # and on A-Shares free 60m is often unavailable -> probe 60m first when live, fallback cleanly.
@@ -97,6 +100,8 @@ def analyze_symbol_trend(
     allow_short: bool = False,
     reveal_outcome: bool = False,
     force_refresh: bool = False,
+    preset: str = "practical",
+    ma_trend_filter: bool = False,
 ) -> Dict[str, Any]:
     """Full Chanlun K-line decomposition, multi-timeframe verdict, structural plan & replay."""
     ident = resolve_symbol_identity(symbol)
@@ -113,6 +118,8 @@ def analyze_symbol_trend(
         req_iv = "1mo"
     if req_iv not in SUPPORTED_TREND_INTERVALS:
         raise ValueError(f"Unsupported trend interval {interval!r}; expected one of {SUPPORTED_TREND_INTERVALS}")
+
+    cfg = resolve_chanlun_config(preset, ma_trend_filter=ma_trend_filter)
 
     quote = gateway.get_quote(canonical, force_refresh=force_refresh)
     name = quote.get("name") or canonical
@@ -143,7 +150,7 @@ def analyze_symbol_trend(
         raise TrendDataUnavailableError(f"未取得 {canonical} 的有效历史 K 线，无法执行缠论趋势分析。")
 
     # Pre-clean full series once so indices are 100% consistent between full & replay slices
-    full_chanlun = analyze_chanlun(full_bars)
+    full_chanlun = analyze_chanlun(full_bars, config=cfg)
     clean_full_bars = full_chanlun["bars"]
     total_bars = len(clean_full_bars)
     if total_bars < 5:
@@ -159,6 +166,7 @@ def analyze_symbol_trend(
             "name": s["name"],
             "side": s["side"],
             "price": s["price"],
+            "quality_score": s.get("quality_score"),
         }
         for s in full_chanlun["signals"]
     ]
@@ -173,7 +181,7 @@ def analyze_symbol_trend(
         # STRICT ANTI-LOOKAHEAD: pass ONLY `clean_full_bars[:clamped_cutoff + 1]` into Chanlun & Plan!
         visible_slice = clean_full_bars[: clamped_cutoff + 1]
         future_slice = clean_full_bars[clamped_cutoff + 1 :]
-        chanlun = analyze_chanlun(visible_slice)
+        chanlun = analyze_chanlun(visible_slice, config=cfg)
         cutoff_date_str = str(visible_slice[-1]["label"])[:10]
         pre_map = {effective_iv: {"chanlun": chanlun, "prov": bar_prov}}
         resonance = build_multi_timeframe_resonance(
@@ -182,6 +190,8 @@ def analyze_symbol_trend(
             cutoff_date_str=cutoff_date_str,
             precomputed=pre_map,
             force_refresh=False,
+            preset=cfg.preset,
+            ma_trend_filter=cfg.ma_trend_filter,
         )
     else:
         visible_slice = clean_full_bars
@@ -194,6 +204,8 @@ def analyze_symbol_trend(
             cutoff_date_str=None,
             precomputed=pre_map,
             force_refresh=force_refresh,
+            preset=cfg.preset,
+            ma_trend_filter=cfg.ma_trend_filter,
         )
 
     primary_stage = classify_timeframe_stage(effective_iv, chanlun)
@@ -248,6 +260,8 @@ def analyze_symbol_trend(
         "requested_interval": req_iv,
         "effective_interval": effective_iv,
         "interval_label": INTERVAL_NAME.get(effective_iv, effective_iv),
+        "preset": cfg.preset,
+        "ma_trend_filter": cfg.ma_trend_filter,
         "degraded_interval_note": degraded_interval_note,
         "generated_at": datetime.now(timezone.utc).isoformat(),
         "data_quality": {
@@ -269,6 +283,7 @@ def analyze_symbol_trend(
             "signal_bookmarks": signal_bookmarks,
         },
         "chanlun": {
+            "preset": chanlun["preset"],
             "bars": chanlun["bars"],
             "bars_count": chanlun["bars_count"],
             "merged_count": chanlun["merged_count"],
@@ -277,7 +292,10 @@ def analyze_symbol_trend(
             "strokes": chanlun["strokes"],
             "segments": chanlun["segments"],
             "zhongshu": chanlun["zhongshu"],
+            "divergences": chanlun["divergences"],
             "signals": chanlun["signals"],
+            "pending": chanlun["pending"],
+            "diagnostics": chanlun["diagnostics"],
         },
         "primary_stage": primary_stage,
         "resonance": resonance,

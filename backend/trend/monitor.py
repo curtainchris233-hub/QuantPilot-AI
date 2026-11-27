@@ -203,13 +203,16 @@ def dispatch_webhook_message(
 
 
 def _compute_fingerprint(snapshot: Dict[str, Any]) -> str:
-    payload = {
+    payload: Dict[str, Any] = {
         "verdict": snapshot["verdict"],
         "daily_stage_code": snapshot["daily_stage_code"],
         "latest_signal_key": snapshot["latest_signal_key"],
         "zhongshu_relation": snapshot["zhongshu_relation"],
         "plan_action": snapshot["plan_action"],
     }
+    near_keys = snapshot.get("pending_near_keys")
+    if near_keys:
+        payload["pending_near_keys"] = sorted(str(k) for k in near_keys)
     raw = json.dumps(payload, sort_keys=True, ensure_ascii=False)
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:24]
 
@@ -265,6 +268,29 @@ def _classify_delta(prev: Dict[str, Any], curr: Dict[str, Any]) -> Optional[Dict
             "severity": "MEDIUM" if curr["plan_action"] in ("LONG_SETUP", "SHORT_SETUP") else "INFO",
             "title": f"{sym} 交易计划状态更新 → {curr['plan_action_label']}",
             "summary": f"最新应对策略变更为「{curr['plan_action_label']}」。",
+        }
+
+    # 5. Live pending Chanlun trigger entered <= 0.5% proximity watch zone
+    prev_near_set = set(prev.get("pending_near_keys") or [])
+    curr_near_items = curr.get("pending_near") or []
+    fresh_near = [
+        p
+        for p in curr_near_items
+        if f"{p['code']}@{round(float(p['trigger_price']), 2)}" not in prev_near_set
+    ]
+    if fresh_near:
+        top_p = min(fresh_near, key=lambda x: abs(float(x.get("abs_distance_pct") or 0.0)))
+        trig_px = float(top_p["trigger_price"])
+        dist_abs = float(top_p.get("abs_distance_pct") or 0.0)
+        stop_ref = float(top_p.get("stop_ref") or 0.0)
+        return {
+            "change_type": "PENDING_TRIGGER_NEAR",
+            "severity": "MEDIUM",
+            "title": f"{sym} 临近{top_p['code']}触发价 ({trig_px:.2f})",
+            "summary": (
+                f"{sym} 现价 ({curr.get('last_close')}) 距 {top_p.get('name', top_p['code'])} 触发位 "
+                f"{trig_px:.2f} 仅 {dist_abs:.2f}%，参考止损 {stop_ref:.2f}（{top_p.get('status_label_zh', '临近触发')}）。"
+            ),
         }
 
     return None
@@ -332,6 +358,24 @@ def scan_watchlist_trends(
             last_sig = sigs[-1] if (sigs and cl_1d["bars_count"] - 1 - sigs[-1]["bar_idx"] <= 5) else None
             fresh_2bar = sigs[-1] if (sigs and cl_1d["bars_count"] - 1 - sigs[-1]["bar_idx"] <= 2) else None
             sig_key = f"{last_sig['code']}@{last_sig['label']}" if last_sig else ""
+            pending_near = [
+                {
+                    "code": p["code"],
+                    "name": p["name"],
+                    "side": p["side"],
+                    "trigger_price": p["trigger_price"],
+                    "distance_pct": p["distance_pct"],
+                    "abs_distance_pct": p["abs_distance_pct"],
+                    "stop_ref": p["stop_ref"],
+                    "status_label_zh": p["status_label_zh"],
+                    "zhongshu_label": p.get("zhongshu_label"),
+                }
+                for p in (cl_1d.get("pending") or [])
+                if p.get("is_near")
+            ]
+            pending_near_keys = sorted(
+                f"{p['code']}@{round(float(p['trigger_price']), 2)}" for p in pending_near
+            )
 
             snapshot = {
                 "symbol": sym,
@@ -360,6 +404,8 @@ def scan_watchlist_trends(
                 "zhongshu_relation": stage_1d["zhongshu_relation"],
                 "latest_signal": last_sig,
                 "latest_signal_key": sig_key,
+                "pending_near": pending_near,
+                "pending_near_keys": pending_near_keys,
                 "plan_action": plan["action"],
                 "plan_action_label": plan["action_label"],
                 "entry_zone": plan["entry_zone"],
@@ -524,22 +570,23 @@ def scan_watchlist_trends(
                             from services.signal_ledger import record_signal_event
 
                             ct = alert_obj.change_type
-                            is_long_delta = ct in ("NEW_BUY_POINT", "ZHONGSHU_BREAKOUT") or (
-                                ct == "RESONANCE_FLIP" and snapshot.get("stance") == "BULLISH"
-                            )
-                            record_signal_event(
-                                dedupe_key=f"trend:{sym}:{ct}:{fp[:12]}",
-                                source="TREND_ALERT",
-                                signal_type=ct,
-                                direction="LONG" if is_long_delta else "BEAR_DEFENSE",
-                                symbol=sym,
-                                market=snapshot.get("market") or "us_equity",
-                                title=alert_obj.title,
-                                entry_price=float(snapshot.get("last_close") or 0.0),
-                                p_pred=snapshot.get("confidence"),
-                                stop_loss_price=snapshot.get("stop_loss") if is_long_delta else None,
-                                target_1_price=snapshot.get("target_1") if is_long_delta else None,
-                            )
+                            if ct != "PENDING_TRIGGER_NEAR":
+                                is_long_delta = ct in ("NEW_BUY_POINT", "ZHONGSHU_BREAKOUT") or (
+                                    ct == "RESONANCE_FLIP" and snapshot.get("stance") == "BULLISH"
+                                )
+                                record_signal_event(
+                                    dedupe_key=f"trend:{sym}:{ct}:{fp[:12]}",
+                                    source="TREND_ALERT",
+                                    signal_type=ct,
+                                    direction="LONG" if is_long_delta else "BEAR_DEFENSE",
+                                    symbol=sym,
+                                    market=snapshot.get("market") or "us_equity",
+                                    title=alert_obj.title,
+                                    entry_price=float(snapshot.get("last_close") or 0.0),
+                                    p_pred=snapshot.get("confidence"),
+                                    stop_loss_price=snapshot.get("stop_loss") if is_long_delta else None,
+                                    target_1_price=snapshot.get("target_1") if is_long_delta else None,
+                                )
                         except Exception:
                             pass
 

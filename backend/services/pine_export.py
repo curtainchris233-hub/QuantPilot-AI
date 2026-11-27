@@ -195,6 +195,7 @@ def export_symbol_pine_script(
     *,
     interval: str = "1d",
     allow_short: bool = False,
+    preset: str = "practical",
     entry_override: Optional[float] = None,
     stop_override: Optional[float] = None,
     target_1_override: Optional[float] = None,
@@ -211,6 +212,7 @@ def export_symbol_pine_script(
         symbol=symbol,
         interval=interval,
         allow_short=allow_short,
+        preset=preset,
         force_refresh=force_refresh,
     )
     canonical = analysis["canonical_symbol"]
@@ -262,6 +264,7 @@ def export_symbol_pine_script(
     return {
         "symbol": canonical,
         "interval": eff_iv,
+        "preset": analysis.get("preset", preset),
         "pine_version": "v6",
         "filename": f"QuantPilot_{safe_file_sym}_{eff_iv}.pine",
         "verdict": verdict,

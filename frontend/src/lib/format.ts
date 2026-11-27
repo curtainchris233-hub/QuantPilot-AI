@@ -184,10 +184,16 @@ export function labelOrderSide(side?: string | null): string {
 
 export const TREND_CHANGE_ZH: Record<string, string> = {
   NEW_SIGNAL: "新买卖点",
+  NEW_BUY_POINT: "缠论新买点",
+  NEW_SELL_POINT: "缠论新卖点",
   SIGNAL_CHANGED: "买卖点变更",
   RESONANCE_FLIP: "多周期共振切换",
+  ZHONGSHU_BREAKOUT: "中枢突破",
+  ZHONGSHU_BREAKDOWN: "中枢跌破",
   HUB_BREAKOUT: "中枢突破",
   HUB_BREAKDOWN: "中枢跌破",
+  PLAN_SHIFT: "交易计划变更",
+  PENDING_TRIGGER_NEAR: "临近结构触发",
   TREND_REVERSAL: "趋势阶段反转",
   STRUCTURE_SHIFT: "结构状态变化",
   INITIAL_SNAPSHOT: "首次建档",

@@ -42,6 +42,7 @@ import {
   scanWatchlistTrends,
   submitOrderIntent,
   type BrokerAccountItem,
+  type ChanlunPreset,
   type ChanlunSignal,
   type ReplayOutcome,
   type TimeframeStage,
@@ -61,6 +62,7 @@ import {
   relativeTimeZh,
 } from "@/lib/format";
 import { ChanlunChart, type ChanlunLayerToggles } from "@/components/ChanlunChart";
+import { ChanlunPendingCard } from "@/components/ChanlunPendingCard";
 import { rememberSymbol } from "@/components/Navbar";
 import { PineExportAction } from "@/components/PineExportModal";
 import { SymbolTabStrip } from "@/components/SymbolTabStrip";
@@ -101,11 +103,18 @@ const INTERVAL_OPTIONS = [
   { id: "1mo", label: "月线", period: "10y" },
 ] as const;
 
+const PRESET_OPTIONS: { id: ChanlunPreset; label: string; hint: string }[] = [
+  { id: "practical", label: "实用新笔", hint: "至少 4 根合并 K 线成笔，兼顾灵敏与稳健（默认）" },
+  { id: "strict", label: "严格五K", hint: "经典严格 5 合并 K 两阶段成笔 + 孤立分型跳过与去噪过滤" },
+  { id: "loose", label: "敏锐短线", hint: "3 合并 K 快速成笔，适合宽基 ETF 或 60 分钟日内结构" },
+];
+
 const LAYER_META: { key: keyof ChanlunLayerToggles; label: string; hint: string }[] = [
   { key: "fractals", label: "分型", hint: "包含处理后的顶底分型（顶▼/底▲）" },
-  { key: "strokes", label: "笔(实/虚)", hint: "实战新笔：实线为已确认笔，虚线为未完成当下笔" },
+  { key: "strokes", label: "笔(实/虚)", hint: "实线为已确认笔，虚线为未完成当下生长笔" },
   { key: "zhongshu", label: "中枢框", hint: "连续三笔重叠区间 [ZD, ZG] 矩形框与中枢级别演进" },
-  { key: "signals", label: "买卖点", hint: "MACD 面积背驰与中枢离开回抽确认的 1/2/3 类买卖点" },
+  { key: "signals", label: "买卖点", hint: "MACD 面积背驰与中枢离开回抽确认的 1/2/3 类买卖点及质量星标" },
+  { key: "pending", label: "预判线", hint: "在主图右侧绘制下一次 1/2/3 类买卖点临界触发参考线" },
   { key: "planZones", label: "入场/风控带", hint: "当前结构计划给出的入场阴影带、止损线与 T1/T2 止盈线" },
   { key: "segments", label: "特征线段", hint: "高一级别特征序列线段（虚点靛蓝线，默认可按需开启）" },
 ];
@@ -173,6 +182,8 @@ function TrendWorkbenchInner() {
   const [searchErr, setSearchErr] = useState<string | null>(null);
 
   const [interval, setIntervalState] = useState<string>("1d");
+  const [preset, setPreset] = useState<ChanlunPreset>("practical");
+  const [maFilter, setMaFilter] = useState<boolean>(false);
   const [allowShort, setAllowShort] = useState<boolean>(false);
 
   // Replay controls (null = live latest bar)
@@ -188,6 +199,7 @@ function TrendWorkbenchInner() {
     segments: false,
     zhongshu: true,
     signals: true,
+    pending: true,
     planZones: true,
   });
 
@@ -393,6 +405,8 @@ function TrendWorkbenchInner() {
           cutoff_index: cutoffIndex,
           allow_short: allowShort,
           reveal_outcome: cutoffIndex !== null && revealOutcome,
+          preset,
+          ma_filter: maFilter,
           refresh: Boolean(opts?.forceRefresh),
         });
         if (seq !== reqSeqRef.current) return;
@@ -414,7 +428,7 @@ function TrendWorkbenchInner() {
         }
       }
     },
-    [symbol, interval, activePeriod, cutoffIndex, allowShort, revealOutcome, toast],
+    [symbol, interval, activePeriod, cutoffIndex, allowShort, revealOutcome, preset, maFilter, toast],
   );
 
   useEffect(() => {
@@ -976,11 +990,21 @@ function TrendWorkbenchInner() {
                               <span className="truncate text-muted">
                                 {item.levels_summary || item.daily_stage_label || "—"}
                               </span>
-                              {sig ? (
-                                <Badge tone={sig.side === "BUY" ? "positive" : "negative"}>
-                                  {sig.code}
-                                </Badge>
-                              ) : null}
+                              <div className="flex items-center gap-1">
+                                {item.pending_near && item.pending_near.length > 0 ? (
+                                  <Badge
+                                    tone="caution"
+                                    title={`距 ${item.pending_near[0].name} 临界价仅 ${item.pending_near[0].abs_distance_pct.toFixed(2)}%`}
+                                  >
+                                    临近 {item.pending_near[0].code}
+                                  </Badge>
+                                ) : null}
+                                {sig ? (
+                                  <Badge tone={sig.side === "BUY" ? "positive" : "negative"}>
+                                    {sig.code}
+                                  </Badge>
+                                ) : null}
+                              </div>
                             </div>
 
                             <div className="mt-1 flex items-center justify-between text-nano text-muted">
@@ -1074,16 +1098,44 @@ function TrendWorkbenchInner() {
         {/* ======================== CENTER STAGE: Chanlun Chart + Historical Replay */}
         <div className="order-1 min-w-0 space-y-3 xl:order-2">
           <Card>
-            {/* Chart Toolbar: Timeframes + Layer Toggles */}
-            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line px-3 py-2">
-              <div className="flex flex-wrap items-center gap-2">
-                <SegmentedTabs
-                  ariaLabel="K 线周期切换"
-                  size="xs"
-                  value={interval}
-                  onChange={handleIntervalChange}
-                  items={INTERVAL_OPTIONS.map((opt) => ({ id: opt.id, label: opt.label }))}
-                />
+            {/* Chart Toolbar: Timeframes + Chanlun Pro Presets + Layer Toggles */}
+            <div className="space-y-2 border-b border-line px-3 py-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  <SegmentedTabs
+                    ariaLabel="K 线周期切换"
+                    size="xs"
+                    value={interval}
+                    onChange={handleIntervalChange}
+                    items={INTERVAL_OPTIONS.map((opt) => ({ id: opt.id, label: opt.label }))}
+                  />
+
+                  <SegmentedTabs
+                    ariaLabel="缠论成笔口径切换"
+                    size="xs"
+                    variant="frosted"
+                    value={preset}
+                    onChange={(next) => setPreset(next as ChanlunPreset)}
+                    items={PRESET_OPTIONS.map((opt) => ({ id: opt.id, label: opt.label }))}
+                  />
+
+                  <div className="inline-flex items-center gap-1">
+                    <button
+                      type="button"
+                      aria-pressed={maFilter}
+                      onClick={() => setMaFilter((v) => !v)}
+                      className={clsx(
+                        "pressable rounded-pill border px-2 py-0.5 text-nano font-medium transition-colors duration-fast",
+                        maFilter
+                          ? "border-caution/45 bg-cautionSoft text-caution"
+                          : "border-line bg-white text-muted hover:text-ink",
+                      )}
+                    >
+                      MA60 逆势标注
+                    </button>
+                    <InfoTip text="开启后不隐藏逆势买卖点，仅对低于 MA60 的买点或高于 MA60 的卖点附加逆势风险标签，兼顾抄底一买与顺势风控。" />
+                  </div>
+                </div>
 
                 {analysis ? (
                   <span className="num inline-flex items-center gap-1 text-nano text-muted">
@@ -1091,7 +1143,7 @@ function TrendWorkbenchInner() {
                       确认笔 {confirmedStrokeCount} · 中枢 {analysis.chanlun.zhongshu.length} · 信号{" "}
                       {analysis.chanlun.signals.length}
                     </span>
-                    <InfoTip text="中枢是连续三笔价格重叠形成的多空筹码密集区 [ZD, ZG]。向上离开中枢且回踩不破 ZG 常构成第三类买点（3B）。" />
+                    <InfoTip text="中枢是连续三笔价格重叠形成的多空筹码密集区 [ZD, ZG]。实用新笔需 4 合并 K 成笔，严格五K采用经典 5 合并 K 两阶段扫描并过滤孤立噪点。" />
                   </span>
                 ) : null}
               </div>
@@ -1145,6 +1197,7 @@ function TrendWorkbenchInner() {
                   segments={analysis.chanlun.segments}
                   zhongshu={analysis.chanlun.zhongshu}
                   signals={analysis.chanlun.signals}
+                  pending={analysis.chanlun.pending || []}
                   plan={analysis.plan}
                   layers={layers}
                   currency={ccy}
@@ -1154,6 +1207,18 @@ function TrendWorkbenchInner() {
               </div>
             ) : null}
           </Card>
+
+          {/* Live Causal Pending Triggers + Trend/Consolidation Divergence + Diagnostics */}
+          {analysis ? (
+            <ChanlunPendingCard
+              pending={analysis.chanlun.pending || []}
+              divergences={analysis.chanlun.divergences || []}
+              diagnostics={analysis.chanlun.diagnostics}
+              currency={ccy}
+              onJumpBar={enterReplay}
+              totalBars={analysis.replay.total_bars}
+            />
+          ) : null}
 
           {/* Historical Replay Verification Deck */}
           {analysis ? (
@@ -1662,6 +1727,7 @@ function TrendWorkbenchInner() {
                     symbol={analysis.canonical_symbol}
                     interval={analysis.effective_interval}
                     allowShort={allowShort}
+                    preset={preset}
                   />
                 </div>
               </div>
@@ -1673,7 +1739,7 @@ function TrendWorkbenchInner() {
             <Card>
               <CardHeader
                 title={`当前${analysis.interval_label}买卖点记录`}
-                description="点击任一信号可直接回放至产生当刻，检验当时结构。"
+                description="附带因果质量评分（0–100）与单点结构止损，点击可回放至产生当刻。"
               />
               {reversedSignals.length === 0 ? (
                 <EmptyBlock
@@ -1681,34 +1747,64 @@ function TrendWorkbenchInner() {
                   description="结构演进中，不强行编造信号。"
                 />
               ) : (
-                <ul className="max-h-64 divide-y divide-line overflow-y-auto border-t border-line">
-                  {reversedSignals.slice(0, 8).map((sig: ChanlunSignal) => (
-                    <li key={`${sig.code}-${sig.bar_idx}`} className="px-3 py-2">
-                      <div className="flex items-center justify-between gap-2">
-                        <div className="flex items-center gap-1.5">
-                          <Badge tone={sig.side === "BUY" ? "positive" : "negative"}>
-                            {sig.code} · {sig.name}
-                          </Badge>
-                          <span className="num text-nano text-muted">{sig.label}</span>
+                <ul className="max-h-80 divide-y divide-line overflow-y-auto border-t border-line">
+                  {reversedSignals.slice(0, 8).map((sig: ChanlunSignal) => {
+                    const qScore = sig.quality_score;
+                    const qTone: PillTone =
+                      qScore == null ? "neutral" : qScore >= 75 ? "positive" : qScore >= 50 ? "caution" : "neutral";
+                    const bd = sig.quality_breakdown;
+                    const qHint = bd
+                      ? `质量分拆分：结构/背驰 ${bd.divergence_pts} + 中枢成熟度 ${bd.zhongshu_pts} + 趋势顺向 ${bd.trend_pts}`
+                      : undefined;
+                    return (
+                      <li key={`${sig.code}-${sig.bar_idx}`} className="px-3 py-2.5">
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="flex flex-wrap items-center gap-1">
+                            <Badge tone={sig.side === "BUY" ? "positive" : "negative"}>
+                              {sig.code} · {sig.name}
+                            </Badge>
+                            {qScore != null ? (
+                              <Pill tone={qTone} title={qHint}>
+                                ★ {qScore}
+                              </Pill>
+                            ) : null}
+                            {sig.filtered_by && sig.filtered_by.length > 0 ? (
+                              <Pill tone="caution" title="与因果 MA60 趋势方向相反，仅供参考谨慎介入">
+                                MA60 逆势
+                              </Pill>
+                            ) : null}
+                          </div>
+                          <span className="num shrink-0 text-label font-semibold text-ink">
+                            {fmtMoney(sig.price, 2, ccy)}
+                          </span>
                         </div>
-                        <span className="num text-label font-semibold text-ink">
-                          {fmtMoney(sig.price, 2, ccy)}
-                        </span>
-                      </div>
-                      <p className="mt-1 text-nano text-inkSoft">{sig.reason}</p>
-                      {sig.bar_idx >= 10 && sig.bar_idx < analysis.replay.total_bars - 1 ? (
-                        <div className="mt-1 text-right">
-                          <button
-                            type="button"
-                            onClick={() => enterReplay(sig.bar_idx)}
-                            className="pressable text-nano font-medium text-accent hover:underline"
-                          >
-                            回放至当刻验证 →
-                          </button>
+
+                        <div className="mt-1 flex flex-wrap items-center justify-between gap-1 text-nano text-muted">
+                          <span className="num">{sig.label}</span>
+                          {sig.stop_ref != null ? (
+                            <span className="num text-negative">
+                              参考止损 {fmtMoney(sig.stop_ref, 2, ccy)}
+                              {sig.stop_distance_pct != null ? ` (-${sig.stop_distance_pct.toFixed(1)}%)` : ""}
+                            </span>
+                          ) : null}
                         </div>
-                      ) : null}
-                    </li>
-                  ))}
+
+                        <p className="mt-1 text-nano leading-relaxed text-inkSoft">{sig.reason}</p>
+
+                        {sig.bar_idx >= 10 && sig.bar_idx < analysis.replay.total_bars - 1 ? (
+                          <div className="mt-1 text-right">
+                            <button
+                              type="button"
+                              onClick={() => enterReplay(sig.bar_idx)}
+                              className="pressable text-nano font-medium text-accent hover:underline"
+                            >
+                              回放至当刻验证 →
+                            </button>
+                          </div>
+                        ) : null}
+                      </li>
+                    );
+                  })}
                 </ul>
               )}
             </Card>
