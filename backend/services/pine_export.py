@@ -186,8 +186,73 @@ def generate_pine_v6_script(
         '        table.cell(hud, 0, 7, "Invalidation", text_color=#475569, text_size=size.small)',
         '        table.cell(hud, 1, 7, invalidText, text_color=#334155, text_size=size.tiny)',
         "",
+        "// --- Two-Way QuantPilot Webhook Alert Bridge (v3.8) ---",
+        'enableWebhook = input.bool(false, "Enable QuantPilot Webhook JSON Alerts (Bar Close)")',
+        'webhookSecret = input.string("<YOUR_WEBHOOK_SECRET>", "QuantPilot Webhook Secret")',
+        'isShortPlan   = planDirection == "SHORT" or planDirection == "SELL"',
+        "entryCross    = hasEntry and (isShortPlan ? ta.crossunder(close, entryPrice) : ta.crossover(close, entryPrice))",
+        "stopCross     = hasStop and (isShortPlan ? ta.crossover(high, stopPrice) : ta.crossunder(low, stopPrice))",
+        "t1Cross       = hasT1 and (isShortPlan ? ta.crossunder(low, target1Price) : ta.crossover(high, target1Price))",
+        "",
+        "buildWebhookPayload(string sigType, float refPx) =>",
+        '    "{\\"webhook_secret\\":\\"" + webhookSecret + "\\"," +',
+        '    "\\"symbol\\":\\"" + syminfo.tickerid + "\\"," +',
+        '    "\\"interval\\":\\"" + timeframe.period + "\\"," +',
+        '    "\\"signal_type\\":\\"" + sigType + "\\"," +',
+        '    "\\"direction\\":\\"" + planDirection + "\\"," +',
+        '    "\\"price\\":" + str.tostring(refPx, "#.####") + "," +',
+        '    "\\"stop_loss\\":" + (hasStop ? str.tostring(stopPrice, "#.####") : "null") + "," +',
+        '    "\\"target_1\\":" + (hasT1 ? str.tostring(target1Price, "#.####") : "null") + "," +',
+        '    "\\"target_2\\":" + (hasT2 ? str.tostring(target2Price, "#.####") : "null") + "," +',
+        '    "\\"bar_time\\":" + str.tostring(time_close) + "}"',
+        "",
+        'alertcondition(entryCross, title="QuantPilot Entry Trigger", message="QuantPilot Entry Triggered on {{ticker}} ({{interval}}) @ {{close}}")',
+        'alertcondition(stopCross, title="QuantPilot Stop Trigger", message="QuantPilot Stop Triggered on {{ticker}} ({{interval}}) @ {{close}}")',
+        'alertcondition(t1Cross, title="QuantPilot Target 1 Hit", message="QuantPilot Target 1 Hit on {{ticker}} ({{interval}}) @ {{close}}")',
+        "",
+        "if enableWebhook and barstate.isconfirmed",
+        "    if entryCross",
+        '        alert(buildWebhookPayload("PINE_ENTRY_BREAKOUT", close), alert.freq_once_per_bar_close)',
+        "    else if stopCross",
+        '        alert(buildWebhookPayload("PINE_STOP_TRIGGER", close), alert.freq_once_per_bar_close)',
+        "    else if t1Cross",
+        '        alert(buildWebhookPayload("PINE_T1_HIT", close), alert.freq_once_per_bar_close)',
+        "",
     ]
     return "\n".join(lines)
+
+
+def build_pine_webhook_template(
+    *,
+    symbol: str,
+    interval: str = "1d",
+    direction: str = "LONG",
+    verdict: str = "WAIT",
+    entry_price: Optional[float] = None,
+    stop_loss: Optional[float] = None,
+    target_1: Optional[float] = None,
+    target_2: Optional[float] = None,
+) -> Dict[str, Any]:
+    """Build copy-ready TradingView Webhook endpoint + JSON message template."""
+    return {
+        "endpoint_path": "/api/qp/signals/webhook/tradingview",
+        "direct_backend_path": "/api/signals/webhook/tradingview",
+        "auth_mode": "HMAC_BODY_SECRET",
+        "execution_guard": "HUMAN_CONFIRM_REQUIRED",
+        "sample_payload": {
+            "webhook_secret": "<YOUR_WEBHOOK_SECRET>",
+            "symbol": symbol,
+            "interval": interval,
+            "signal_type": "PINE_ENTRY_BREAKOUT",
+            "direction": direction,
+            "price": entry_price,
+            "stop_loss": stop_loss,
+            "target_1": target_1,
+            "target_2": target_2,
+            "bar_time": "{{timenow}}",
+            "note": f"TradingView Pine v6 ({interval}) · {verdict}",
+        },
+    }
 
 
 def export_symbol_pine_script(
@@ -259,6 +324,16 @@ def export_symbol_pine_script(
         zhongshu_list=chanlun.get("zhongshu") or [],
         generated_at=analysis.get("generated_at"),
     )
+    webhook_template = build_pine_webhook_template(
+        symbol=canonical,
+        interval=eff_iv,
+        direction=direction,
+        verdict=verdict,
+        entry_price=entry_px,
+        stop_loss=stop_px,
+        target_1=t1_px,
+        target_2=t2_px,
+    )
 
     safe_file_sym = re.sub(r"[^A-Za-z0-9_-]", "_", canonical)
     return {
@@ -278,5 +353,6 @@ def export_symbol_pine_script(
             "ev_r": _safe_float(ev_r_override),
         },
         "zhongshu_count": len(chanlun.get("zhongshu") or []),
+        "webhook_template": webhook_template,
         "script": script,
     }

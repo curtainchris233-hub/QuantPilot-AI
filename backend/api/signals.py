@@ -2,7 +2,7 @@ import logging
 from datetime import datetime, timezone
 from typing import Dict, Any, List, Optional
 
-from fastapi import APIRouter, HTTPException, Body, Query
+from fastapi import APIRouter, HTTPException, Body, Query, Request
 from sqlalchemy.exc import IntegrityError
 
 from decision.matrix import DecisionMatrixEngine
@@ -719,3 +719,89 @@ def api_get_signal_calibration(
         signal_type=signal_type,
         min_resolved=min_resolved,
     )
+
+
+# ---------------------------------------------------------------------------
+# TradingView Pine v6 Two-Way Webhook Bridge (`v3.8` PR-B)
+# ---------------------------------------------------------------------------
+
+
+@router.post("/webhook/tradingview")
+def api_ingest_tradingview_webhook(payload: Dict[str, Any] = Body(...)):
+    """Receive an external TradingView Pine v6 webhook alert.
+
+    Authenticates via constant-time `hmac.compare_digest` on `payload["webhook_secret"]`,
+    normalizes TradingView exchange prefixes, runs the 3-Gate pipeline (`RiskGuard` ->
+    `ai_veto` -> `18-Law Gate`), and strictly enforces human confirmation before any fill.
+    """
+    from data_gateway.symbols import InvalidSymbolError
+    from services.tv_webhook import WebhookAuthError, ingest_tradingview_webhook
+
+    try:
+        return ingest_tradingview_webhook(payload, is_admin_simulation=False)
+    except WebhookAuthError as exc:
+        raise HTTPException(
+            status_code=exc.status_code,
+            detail={"code": exc.code, "message": exc.message},
+        )
+    except InvalidSymbolError as exc:
+        raise HTTPException(
+            status_code=400,
+            detail={"code": "INVALID_SYMBOL", "message": str(exc)},
+        )
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=422,
+            detail={"code": "INVALID_WEBHOOK_PAYLOAD", "message": str(exc)},
+        )
+
+
+@router.get("/webhook/events")
+def api_list_webhook_events(request: Request, limit: int = Query(default=25, ge=1, le=100)):
+    """Return masked TradingView bridge status and recent 3-Gate audited webhook events."""
+    from services.tv_webhook import list_webhook_events
+
+    can_private = bool(getattr(request.state, "can_access_private_data", True))
+    return list_webhook_events(limit=limit, redact_private=not can_private)
+
+
+@router.post("/webhook/secret")
+def api_save_webhook_secret(payload: Dict[str, Any] = Body(...)):
+    """Save, auto-generate, or clear the Fernet-encrypted TradingView webhook secret (admin only)."""
+    from services.tv_webhook import save_or_rotate_webhook_secret
+
+    try:
+        return save_or_rotate_webhook_secret(payload)
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=400,
+            detail={"code": "INVALID_WEBHOOK_SECRET", "message": str(exc)},
+        )
+
+
+@router.post("/webhook/test")
+def api_simulate_tradingview_webhook(payload: Optional[Dict[str, Any]] = Body(default=None)):
+    """1-click local TradingView Pine webhook simulation through the full 3-Gate pipeline (admin only)."""
+    from data_gateway.symbols import InvalidSymbolError
+    from services.tv_webhook import ingest_tradingview_webhook
+
+    sim_payload = dict(payload or {})
+    if not sim_payload.get("symbol"):
+        sim_payload["symbol"] = "NASDAQ:NVDA"
+    if not sim_payload.get("signal_type"):
+        sim_payload["signal_type"] = "PINE_ENTRY_BREAKOUT"
+    if not sim_payload.get("interval"):
+        sim_payload["interval"] = "1d"
+
+    try:
+        return ingest_tradingview_webhook(sim_payload, is_admin_simulation=True)
+    except InvalidSymbolError as exc:
+        raise HTTPException(
+            status_code=400,
+            detail={"code": "INVALID_SYMBOL", "message": str(exc)},
+        )
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=422,
+            detail={"code": "SIMULATION_FAILED", "message": str(exc)},
+        )

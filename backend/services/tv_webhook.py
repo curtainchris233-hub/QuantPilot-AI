@@ -1,0 +1,912 @@
+"""TradingView Pine v6 Two-Way Webhook Receiver & 3-Gate Audit Service (`v3.8` PR-B).
+
+Provides a zero-bypass reverse bridge from TradingView Alerts into QuantPilot AI:
+1. Constant-time `hmac.compare_digest` verification on JSON body `webhook_secret`
+   (backed by `settings.TRADINGVIEW_WEBHOOK_SECRET` or Fernet-encrypted `AppSetting`,
+   because TradingView Webhook UI cannot send custom HTTP headers).
+2. Cross-market TradingView ticker normalization (`NASDAQ:NVDA` -> `NVDA`,
+   `HKEX:700` -> `0700.HK`, `SSE:600519` -> `600519.SH`, `BINANCE:BTCUSDT` -> `BTC-USDT`).
+3. Idempotent deduplication on `<date>:<symbol>:<interval>:<signal_type>:<bar_bucket>`.
+4. Deterministic 3-Gate cascade:
+   `TradePlanGenerator` -> `RiskGuard` -> `ai_veto` -> `18-Law Gate (trade_laws.py)`.
+5. Strict Human-Confirmation Red Line: external webhooks NEVER trigger blind live or
+   paper market fills — qualifying (`GO` / `GO_SMALLER`) signals produce a reviewable
+   `TradePlan`, a `PENDING_CONFIRM` order approval draft, and a `SignalLedger` entry.
+"""
+
+from __future__ import annotations
+
+import hmac
+import json
+import logging
+import math
+import os
+import re
+import secrets
+import uuid
+from datetime import datetime, timezone
+from typing import Any, Dict, List, Optional, Tuple
+
+from sqlalchemy import Boolean, Column, DateTime, Float, Integer, String, Text
+
+from config import settings
+from data_gateway.gateway import gateway
+from data_gateway.symbols import InvalidSymbolError, resolve_symbol_identity
+from database import Base, SessionLocal, _schema_lock, engine, ensure_trading_tables
+from decision.plan_generator import TradePlanGenerator
+from models.setting import AppSetting
+from scoring.fusion import ScoreFusionEngine
+from services.fx_rates import cross_rate, get_units_per_usd_snapshot, infer_native_currency
+from services.signal_ledger import record_signal_event
+from trading.ai_veto import evaluate_trade_veto
+from trading.brokers.base import OrderRequest
+from trading.quantizer import quantize_order_price, quantize_order_quantity
+from trading.risk_guard import RiskGuard
+from trading.trade_laws import combine_verdicts, evaluate_symbol_trade_laws
+from trading.vault import mask_credential_value, vault
+
+logger = logging.getLogger(__name__)
+
+TV_WEBHOOK_SETTING_KEY = "tv_webhook_bridge_config"
+
+_CRYPTO_VENUES = frozenset(
+    {"BINANCE", "OKX", "BYBIT", "COINBASE", "KRAKEN", "BITSTAMP", "KUCOIN", "GATEIO", "HTX", "CRYPTO"}
+)
+_HK_VENUES = frozenset({"HKEX", "SEHK", "HKG", "HK"})
+_SH_VENUES = frozenset({"SSE", "SHSE", "SH", "SS"})
+_SZ_VENUES = frozenset({"SZSE", "SZ"})
+_BJ_VENUES = frozenset({"BSE", "BJ"})
+_US_VENUES = frozenset({"NASDAQ", "NYSE", "AMEX", "ARCA", "NYSEARCA", "BATS", "CBOE", "OTC", "US"})
+
+
+class WebhookAuthError(Exception):
+    """Raised when TradingView webhook authentication is unconfigured or invalid."""
+
+    def __init__(self, *, status_code: int, code: str, message: str):
+        super().__init__(message)
+        self.status_code = status_code
+        self.code = code
+        self.message = message
+
+
+class TradingViewWebhookEvent(Base):
+    """Persisted audit trail for incoming TradingView Pine v6 webhook alerts."""
+
+    __tablename__ = "tv_webhook_events"
+
+    id = Column(Integer, primary_key=True, index=True)
+    dedupe_key = Column(String(160), unique=True, index=True, nullable=False)
+    raw_symbol = Column(String(48), nullable=False)
+    canonical_symbol = Column(String(32), index=True, nullable=False)
+    market = Column(String(24), nullable=False, default="us_equity")
+    interval = Column(String(16), nullable=False, default="1d")
+    signal_type = Column(String(48), nullable=False, default="PINE_ENTRY_BREAKOUT")
+    direction = Column(String(16), nullable=False, default="LONG")
+
+    trigger_price = Column(Float, nullable=False)
+    stop_loss_price = Column(Float, nullable=True)
+    target_1_price = Column(Float, nullable=True)
+    target_2_price = Column(Float, nullable=True)
+
+    verdict = Column(String(24), index=True, nullable=False)  # GO | GO_SMALLER | NO_GO
+    status = Column(String(32), nullable=False)  # PENDING_CONFIRM | BLOCKED_BY_GATE
+    execution_policy = Column(String(32), nullable=False, default="HUMAN_CONFIRM_REQUIRED")
+    auto_executed = Column(Boolean, nullable=False, default=False)
+    source_mode = Column(String(24), nullable=False, default="EXTERNAL_WEBHOOK")
+
+    execution_order_id = Column(Integer, nullable=True)
+    ledger_entry_id = Column(Integer, nullable=True)
+
+    blocking_reasons_json = Column(Text, nullable=True)
+    risk_guard_json = Column(Text, nullable=True)
+    veto_json = Column(Text, nullable=True)
+    laws_json = Column(Text, nullable=True)
+    trade_plan_json = Column(Text, nullable=True)
+
+    note = Column(String(255), nullable=True)
+    received_at = Column(DateTime, default=lambda: datetime.now(timezone.utc).replace(tzinfo=None), index=True)
+
+
+_tv_tables_ready_engine_id: Optional[int] = None
+
+
+def ensure_tv_webhook_tables(target_engine=None) -> None:
+    """Idempotently create `tv_webhook_events` and `app_settings` tables."""
+    global _tv_tables_ready_engine_id
+    eng = target_engine or engine
+    if target_engine is None and _tv_tables_ready_engine_id == id(eng):
+        return
+    with _schema_lock:
+        if target_engine is None and _tv_tables_ready_engine_id == id(eng):
+            return
+        Base.metadata.create_all(
+            bind=eng,
+            tables=[TradingViewWebhookEvent.__table__, AppSetting.__table__],
+        )
+        if target_engine is None:
+            _tv_tables_ready_engine_id = id(eng)
+
+
+def _safe_float(val: Any) -> Optional[float]:
+    if val is None or isinstance(val, bool):
+        return None
+    try:
+        f = float(val)
+        return f if math.isfinite(f) else None
+    except (TypeError, ValueError):
+        return None
+
+
+def _parse_json_safe(raw: Optional[str], fallback: Any = None) -> Any:
+    if not raw:
+        return fallback
+    try:
+        return json.loads(raw)
+    except Exception:
+        return fallback
+
+
+# ---------------------------------------------------------------------------
+# Fernet-Encrypted Secret Resolution & Management
+# ---------------------------------------------------------------------------
+
+
+def _load_saved_secret_record() -> Dict[str, Any]:
+    ensure_tv_webhook_tables()
+    db = SessionLocal()
+    try:
+        row = db.query(AppSetting).filter_by(key=TV_WEBHOOK_SETTING_KEY).first()
+        if not row or not row.value_json:
+            return {}
+        parsed = json.loads(row.value_json)
+        if not isinstance(parsed, dict):
+            return {}
+        cipher = str(parsed.get("ciphertext") or "").strip()
+        secret_plain = ""
+        if cipher:
+            dec = vault.decrypt_dict(cipher)
+            secret_plain = str(dec.get("webhook_secret") or "").strip()
+        return {
+            "secret": secret_plain,
+            "updated_at": parsed.get("updated_at"),
+        }
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("Could not read saved TradingView webhook secret: %s", type(exc).__name__)
+        return {}
+    finally:
+        db.close()
+
+
+def resolve_webhook_secret() -> Tuple[str, str, Optional[str]]:
+    """Return `(secret, source, updated_at)` where source is `'saved' | 'env' | 'none'`."""
+    saved = _load_saved_secret_record()
+    if saved.get("secret"):
+        return str(saved["secret"]), "saved", saved.get("updated_at")
+    env_sec = (os.environ.get("TRADINGVIEW_WEBHOOK_SECRET") or settings.TRADINGVIEW_WEBHOOK_SECRET or "").strip()
+    if env_sec:
+        return env_sec, "env", None
+    return "", "none", saved.get("updated_at")
+
+
+def get_webhook_bridge_status() -> Dict[str, Any]:
+    """Return strictly non-secret bridge configuration metadata."""
+    sec, source, updated_at = resolve_webhook_secret()
+    return {
+        "configured": bool(sec),
+        "secret_source": source,
+        "secret_masked": mask_credential_value(sec),
+        "endpoint_path": "/api/qp/signals/webhook/tradingview",
+        "direct_backend_path": "/api/signals/webhook/tradingview",
+        "human_confirm_enforced": True,
+        "updated_at": updated_at,
+    }
+
+
+def save_or_rotate_webhook_secret(payload: Dict[str, Any]) -> Dict[str, Any]:
+    """Save, rotate, or clear the Fernet-encrypted TradingView webhook secret.
+
+    Raw stored secrets are NEVER returned on read endpoints. Only when `auto_generate=True`
+    creates a brand-new random token does the creation response include `generated_secret_once`
+    so the administrator can copy it into TradingView Alert settings a single time.
+    """
+    ensure_tv_webhook_tables()
+    clear = bool(payload.get("clear"))
+    auto_gen = bool(payload.get("auto_generate"))
+    raw_in = str(payload.get("webhook_secret") or "").strip()
+
+    generated_once: Optional[str] = None
+    if clear:
+        target_secret = ""
+    elif auto_gen:
+        target_secret = f"qp_tv_{secrets.token_urlsafe(24)}"
+        generated_once = target_secret
+    else:
+        if len(raw_in) < 12:
+            raise ValueError("Webhook 密钥长度至少需 12 位字符（或点击「一键生成高强度密钥」）。")
+        if len(raw_in) > 128:
+            raise ValueError("Webhook 密钥长度不可超过 128 位字符。")
+        target_secret = raw_in
+
+    now_iso = datetime.now(timezone.utc).isoformat()
+    ciphertext = vault.encrypt_dict({"webhook_secret": target_secret}) if target_secret else ""
+    record = {"ciphertext": ciphertext, "updated_at": now_iso}
+
+    db = SessionLocal()
+    try:
+        row = db.query(AppSetting).filter_by(key=TV_WEBHOOK_SETTING_KEY).first()
+        serialized = json.dumps(record, ensure_ascii=False)
+        if row is None:
+            db.add(AppSetting(key=TV_WEBHOOK_SETTING_KEY, value_json=serialized))
+        else:
+            row.value_json = serialized
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise
+    finally:
+        db.close()
+
+    status = get_webhook_bridge_status()
+    if generated_once:
+        status["generated_secret_once"] = generated_once
+    return status
+
+
+# ---------------------------------------------------------------------------
+# Cross-Market TradingView Ticker Normalization
+# ---------------------------------------------------------------------------
+
+
+def normalize_tradingview_symbol(raw_symbol: str) -> Dict[str, str]:
+    """Normalize TradingView `EXCHANGE:TICKER` or compact crypto tickers into canonical QuantPilot symbols.
+
+    Examples:
+      - `NASDAQ:NVDA` -> `NVDA` (`us_equity`)
+      - `NYSE:BRK.B`  -> `BRK.B` (`us_equity`)
+      - `HKEX:700`    -> `0700.HK` (`hk_equity`)
+      - `SSE:600519`  -> `600519.SH` (`a_share`)
+      - `SZSE:300750` -> `300750.SZ` (`a_share`)
+      - `BINANCE:BTCUSDT` -> `BTC-USDT` (`crypto`)
+    """
+    if not isinstance(raw_symbol, str):
+        raise InvalidSymbolError("标的代码必须为字符串。")
+    cleaned = raw_symbol.strip().upper()
+    if not cleaned:
+        raise InvalidSymbolError("缺少标的代码（symbol）。")
+    if any(ord(ch) < 32 or (127 <= ord(ch) <= 160) for ch in cleaned):
+        raise InvalidSymbolError("标的代码包含非法控制字符。")
+
+    venue = ""
+    ticker = cleaned
+    if ":" in cleaned:
+        parts = cleaned.split(":", 1)
+        venue = parts[0].strip()
+        ticker = parts[1].strip()
+
+    # Strip TradingView perpetual/continuous suffixes if present (e.g. BTCUSDT.P -> BTCUSDT)
+    if ticker.endswith(".P") and (venue in _CRYPTO_VENUES or ticker[:-2].endswith(("USDT", "USDC"))):
+        ticker = ticker[:-2]
+    ticker = ticker.replace("/", "-")
+
+    # 1. Hong Kong Exchange prefix (`HKEX:700` -> `0700.HK`)
+    if venue in _HK_VENUES:
+        hk_base = ticker[:-3] if ticker.endswith(".HK") else ticker
+        if hk_base.isdigit() and 1 <= len(hk_base) <= 5:
+            return resolve_symbol_identity(f"{int(hk_base):04d}.HK")
+
+    # 2. Mainland China A-Share prefixes (`SSE:600519`, `SZSE:300750`, `BSE:830799`)
+    if venue in _SH_VENUES and re.fullmatch(r"\d{6}", ticker):
+        return resolve_symbol_identity(f"{ticker}.SH")
+    if venue in _SZ_VENUES and re.fullmatch(r"\d{6}", ticker):
+        return resolve_symbol_identity(f"{ticker}.SZ")
+    if venue in _BJ_VENUES and re.fullmatch(r"\d{6}", ticker):
+        return resolve_symbol_identity(f"{ticker}.BJ")
+
+    # 3. Crypto venues or compact USDT/USDC spot tickers (`BINANCE:BTCUSDT`, `BTCUSDT`, `COINBASE:BTCUSD`)
+    if venue in _CRYPTO_VENUES or (
+        "-" not in ticker and ticker.endswith(("USDT", "USDC")) and len(ticker) >= 6
+    ):
+        if "-" in ticker and ticker.endswith(("-USDT", "-USDC")):
+            return resolve_symbol_identity(ticker)
+        for quote_ccy in ("USDT", "USDC"):
+            if ticker.endswith(quote_ccy) and len(ticker) > len(quote_ccy):
+                base_ccy = ticker[: -len(quote_ccy)]
+                return resolve_symbol_identity(f"{base_ccy}-{quote_ccy}")
+        if venue in _CRYPTO_VENUES and ticker.endswith("USD") and len(ticker) > 3:
+            base_ccy = ticker[:-3]
+            return resolve_symbol_identity(f"{base_ccy}-USDT")
+
+    # 4. US venues or standard canonical symbols (`NASDAQ:NVDA`, `NVDA`, `0700.HK`, `600519.SH`, `BTC-USDT`)
+    if venue in _US_VENUES or not venue:
+        return resolve_symbol_identity(ticker)
+
+    # Fallback: try ticker without unknown exchange prefix (e.g. `BATS:AAPL` or `TVC:VIX`)
+    if ticker == "VIX" and venue in ("CBOE", "TVC"):
+        return resolve_symbol_identity("^VIX")
+    return resolve_symbol_identity(ticker)
+
+
+def _normalize_interval(raw_interval: Any) -> str:
+    s = str(raw_interval or "1d").strip()
+    if not s:
+        return "1d"
+    # TradingView `timeframe.period` uses "D", "1D", "W", "60", "240", "15"
+    upper = s.upper()
+    mapping = {
+        "D": "1d",
+        "1D": "1d",
+        "W": "1wk",
+        "1W": "1wk",
+        "1WK": "1wk",
+        "240": "4h",
+        "4H": "4h",
+        "60": "1h",
+        "1H": "1h",
+        "30": "30m",
+        "15": "15m",
+        "5": "5m",
+    }
+    return mapping.get(upper, s.lower()[:12])
+
+
+# ---------------------------------------------------------------------------
+# Event Serialization & Listing
+# ---------------------------------------------------------------------------
+
+
+def _serialize_event(row: TradingViewWebhookEvent) -> Dict[str, Any]:
+    return {
+        "id": row.id,
+        "dedupe_key": row.dedupe_key,
+        "raw_symbol": row.raw_symbol,
+        "symbol": row.canonical_symbol,
+        "market": row.market,
+        "interval": row.interval,
+        "signal_type": row.signal_type,
+        "direction": row.direction,
+        "trigger_price": row.trigger_price,
+        "stop_loss_price": row.stop_loss_price,
+        "target_1_price": row.target_1_price,
+        "target_2_price": row.target_2_price,
+        "verdict": row.verdict,
+        "status": row.status,
+        "execution_policy": row.execution_policy,
+        "auto_executed": bool(row.auto_executed),
+        "source_mode": row.source_mode,
+        "execution_order_id": row.execution_order_id,
+        "ledger_entry_id": row.ledger_entry_id,
+        "blocking_reasons": _parse_json_safe(row.blocking_reasons_json, []),
+        "risk_guard": _parse_json_safe(row.risk_guard_json, None),
+        "veto": _parse_json_safe(row.veto_json, None),
+        "laws": _parse_json_safe(row.laws_json, None),
+        "trade_plan": _parse_json_safe(row.trade_plan_json, None),
+        "note": row.note,
+        "received_at": (
+            row.received_at.replace(tzinfo=timezone.utc).isoformat() if row.received_at is not None else None
+        ),
+    }
+
+
+def list_webhook_events(limit: int = 25, *, redact_private: bool = False) -> Dict[str, Any]:
+    """Return bridge status and recent audited TradingView webhook events."""
+    ensure_tv_webhook_tables()
+    lim = max(1, min(100, int(limit or 25)))
+    db = SessionLocal()
+    try:
+        rows = (
+            db.query(TradingViewWebhookEvent)
+            .order_by(TradingViewWebhookEvent.id.desc())
+            .limit(lim)
+            .all()
+        )
+        total = db.query(TradingViewWebhookEvent).count()
+        go_cnt = db.query(TradingViewWebhookEvent).filter_by(verdict="GO").count()
+        smaller_cnt = db.query(TradingViewWebhookEvent).filter_by(verdict="GO_SMALLER").count()
+        nogo_cnt = db.query(TradingViewWebhookEvent).filter_by(verdict="NO_GO").count()
+
+        items = [_serialize_event(r) for r in rows]
+        if redact_private:
+            for it in items:
+                it["execution_order_id"] = None
+                if isinstance(it.get("trade_plan"), dict):
+                    tp = dict(it["trade_plan"])
+                    tp.pop("account_equity", None)
+                    tp.pop("cash_available", None)
+                    it["trade_plan"] = tp
+
+        return {
+            "bridge": get_webhook_bridge_status(),
+            "summary": {
+                "total": total,
+                "go_count": go_cnt,
+                "go_smaller_count": smaller_cnt,
+                "no_go_count": nogo_cnt,
+            },
+            "items": items,
+        }
+    finally:
+        db.close()
+
+
+# ---------------------------------------------------------------------------
+# Webhook Ingestion + 3-Gate Pipeline
+# ---------------------------------------------------------------------------
+
+
+def verify_webhook_secret(provided_secret: Optional[str]) -> None:
+    """Verify incoming `webhook_secret` in constant time; fail closed when unconfigured."""
+    expected, _src, _ts = resolve_webhook_secret()
+    if not expected:
+        raise WebhookAuthError(
+            status_code=503,
+            code="WEBHOOK_SECRET_UNCONFIGURED",
+            message="服务端尚未配置 TradingView Webhook 密钥（请先在预警页生成密钥或设置 TRADINGVIEW_WEBHOOK_SECRET）。",
+        )
+    candidate = str(provided_secret or "").strip()
+    if not candidate or not hmac.compare_digest(candidate.encode("utf-8"), expected.encode("utf-8")):
+        raise WebhookAuthError(
+            status_code=401,
+            code="WEBHOOK_SECRET_INVALID",
+            message="TradingView Webhook 密钥校验失败，请求已拒绝。",
+        )
+
+
+def ingest_tradingview_webhook(
+    payload: Dict[str, Any],
+    *,
+    is_admin_simulation: bool = False,
+) -> Dict[str, Any]:
+    """Authenticate, normalize, deduplicate, and evaluate a TradingView Pine webhook alert.
+
+    Safety invariant: NEVER executes a live or simulated fill automatically.
+    """
+    if not isinstance(payload, dict):
+        raise ValueError("Webhook 请求体必须为 JSON 对象。")
+
+    if not is_admin_simulation:
+        verify_webhook_secret(payload.get("webhook_secret"))
+
+    ensure_tv_webhook_tables()
+    ensure_trading_tables()
+
+    raw_sym = str(payload.get("symbol") or payload.get("ticker") or "").strip()
+    ident = normalize_tradingview_symbol(raw_sym)
+    canonical = ident["canonical"]
+    market = ident["market"]
+    native_ccy = infer_native_currency(canonical, ident.get("currency"))
+    interval = _normalize_interval(payload.get("interval") or payload.get("timeframe") or "1d")
+
+    sig_type = (
+        re.sub(r"[^A-Z0-9_]", "_", str(payload.get("signal_type") or "PINE_ENTRY_BREAKOUT").strip().upper())[:40]
+        or "PINE_ENTRY_BREAKOUT"
+    )
+    raw_dir = str(payload.get("direction") or payload.get("side") or "LONG").strip().upper()
+    is_defense = raw_dir in ("SHORT", "SELL", "BEAR_DEFENSE") or "STOP" in sig_type or "SELL" in sig_type
+    direction = "BEAR_DEFENSE" if "STOP" in sig_type else ("SHORT" if raw_dir in ("SHORT", "SELL") else "LONG")
+    order_side = "SELL" if is_defense else "BUY"
+
+    # Resolve trigger price (explicit payload price first, fallback to live quote)
+    quote = {}
+    px = _safe_float(payload.get("price") if "price" in payload else payload.get("entry_price"))
+    if px is None or px <= 0:
+        quote = gateway.get_quote(canonical) or {}
+        px = _safe_float(quote.get("price"))
+    if px is None or px <= 0:
+        raise ValueError(f"无法获取 {canonical} 的有效价格，拒绝生成交易计划。")
+
+    px = quantize_order_price(px, market)
+    now_utc = datetime.now(timezone.utc)
+    trigger_day = now_utc.strftime("%Y-%m-%d")
+
+    raw_bar_time = str(payload.get("bar_time") or payload.get("dedupe_id") or "").strip()
+    if raw_bar_time and raw_bar_time not in ("{{timenow}}", "{{time}}", "null", "None"):
+        bar_bucket = re.sub(r"[^A-Za-z0-9:._+-]", "_", raw_bar_time)[:48]
+    elif is_admin_simulation:
+        bar_bucket = f"sim-{uuid.uuid4().hex[:10]}"
+    else:
+        bar_bucket = f"{trigger_day}-{px:.4f}"
+
+    dedupe_key = f"tv:{trigger_day}:{canonical}:{interval}:{sig_type}:{bar_bucket}"[:155]
+
+    # Idempotency check BEFORE running heavy evaluation or recording ledger entries
+    db = SessionLocal()
+    try:
+        existing = db.query(TradingViewWebhookEvent).filter_by(dedupe_key=dedupe_key).first()
+        if existing is not None:
+            return {
+                "duplicate": True,
+                "human_confirm_required": True,
+                "auto_executed": False,
+                "event": _serialize_event(existing),
+            }
+    finally:
+        db.close()
+
+    # Load account risk context & equity
+    from trading.execution_service import _ensure_defaults, _load_account_risk_context, _serialize_policy, submit_order_intent
+
+    db = SessionLocal()
+    try:
+        default_acct, policy_row = _ensure_defaults(db)
+        risk_ctx = _load_account_risk_context(db, default_acct, canonical)
+        policy_dict = _serialize_policy(policy_row)
+    finally:
+        db.close()
+
+    equity_usd = float(risk_ctx.get("current_equity") or 100_000.0)
+    fx_snap = get_units_per_usd_snapshot()
+    usd_to_native = cross_rate("USD", native_ccy, fx_snap["rates_per_usd"])
+    equity_native = max(1000.0, equity_usd * usd_to_native)
+
+    # Evaluate scores (with safe deterministic fallback if symbol is crypto or offline)
+    try:
+        scores = ScoreFusionEngine.evaluate_symbol(canonical, save_to_db=False)
+        if not isinstance(scores, dict) or scores.get("investment_score") is None:
+            raise RuntimeError("score_unavailable")
+    except Exception:  # noqa: BLE001
+        scores = {
+            "investment_score": 65.0,
+            "timing_score": 66.0,
+            "risk_score": 32.0,
+            "composite_score": 66.0,
+            "data_quality": {"quote_source": quote.get("source") or "webhook", "quote_quality": "DELAYED"},
+        }
+
+    base_plan = TradePlanGenerator.generate_plan(
+        canonical,
+        px,
+        scores,
+        portfolio_equity=equity_native,
+        risk_budget_pct=float(policy_dict.get("max_risk_per_trade_pct") or 1.5),
+        price_as_of=quote.get("updated_at") or now_utc.isoformat(),
+        price_source=quote.get("source") or "tradingview_webhook",
+        price_quality=quote.get("quality_status") or "LIVE",
+    )
+
+    # Apply valid caller bracket overrides (`stop_loss`, `target_1`, `target_2`)
+    sl_in = _safe_float(payload.get("stop_loss") if "stop_loss" in payload else payload.get("stop_loss_price"))
+    t1_in = _safe_float(payload.get("target_1") if "target_1" in payload else payload.get("target_1_price"))
+    t2_in = _safe_float(payload.get("target_2") if "target_2" in payload else payload.get("target_2_price"))
+
+    if order_side == "BUY":
+        stop_px = quantize_order_price(sl_in, market) if (sl_in and 0 < sl_in < px) else quantize_order_price(
+            float(base_plan.get("stop_loss") or px * 0.945), market
+        )
+        risk_per_unit = max(px - stop_px, px * 0.01)
+        t1_px = quantize_order_price(t1_in, market) if (t1_in and t1_in > px) else quantize_order_price(
+            px + 2.2 * risk_per_unit, market
+        )
+        t2_px = quantize_order_price(t2_in, market) if (t2_in and t2_in > t1_px) else quantize_order_price(
+            px + 3.5 * risk_per_unit, market
+        )
+    else:
+        stop_px = quantize_order_price(sl_in, market) if (sl_in and sl_in > px) else quantize_order_price(
+            px * 1.055, market
+        )
+        risk_per_unit = max(stop_px - px, px * 0.01)
+        t1_px = quantize_order_price(t1_in, market) if (t1_in and 0 < t1_in < px) else quantize_order_price(
+            max(0.01, px - 2.2 * risk_per_unit), market
+        )
+        t2_px = quantize_order_price(t2_in, market) if (t2_in and 0 < t2_in < t1_px) else quantize_order_price(
+            max(0.01, px - 3.5 * risk_per_unit), market
+        )
+
+    risk_budget_pct = float(policy_dict.get("max_risk_per_trade_pct") or 1.5)
+    max_pos_pct = min(0.15, float(policy_dict.get("max_position_pct") or 20.0) / 100.0)
+    raw_risk_units = (equity_native * (risk_budget_pct / 100.0)) / max(risk_per_unit, 1e-6)
+    raw_cap_units = (equity_native * max_pos_pct) / max(px, 1e-6)
+    sized_qty = quantize_order_quantity(min(raw_risk_units, raw_cap_units), market, order_side)
+    if sized_qty <= 0:
+        # Ensure we still pass a minimal probe lot into RiskGuard so RiskGuard reports exact lot/risk failure
+        sized_qty = 100.0 if (market == "a_share" and order_side == "BUY") else (0.001 if market == "crypto" else 1.0)
+
+    # For RiskGuard equity comparisons, convert reference price into account equity currency (USD) if cross-FX
+    px_for_risk_usd = round(px / max(usd_to_native, 1e-9), 4)
+    sl_for_risk_usd = round(stop_px / max(usd_to_native, 1e-9), 4)
+    t1_for_risk_usd = round(t1_px / max(usd_to_native, 1e-9), 4)
+
+    # ---------------- Gate 1: RiskGuard ----------------
+    probe_req = OrderRequest(
+        client_order_id=f"TV-PROBE-{uuid.uuid4().hex[:10].upper()}",
+        symbol=canonical,
+        market=market,
+        side=order_side,
+        order_type="LIMIT",
+        quantity=sized_qty,
+        reference_price=px_for_risk_usd,
+        limit_price=px_for_risk_usd,
+        stop_loss_price=sl_for_risk_usd,
+        take_profit_price=t1_for_risk_usd,
+        currency="USD",
+        note="TradingView Pine Webhook Probe",
+    )
+    risk_eval = RiskGuard.evaluate(
+        order_req=probe_req,
+        account_broker=default_acct.broker,
+        account_environment=default_acct.environment,
+        account_access_mode=default_acct.access_mode,
+        policy=policy_dict,
+        current_equity=equity_usd,
+        existing_symbol_qty=float(risk_ctx["existing_qty"]),
+        existing_symbol_value=float(risk_ctx["existing_val"]),
+        total_holdings_value=float(risk_ctx["total_holdings_value"]),
+        same_day_bought_qty=float(risk_ctx["same_day_bought_qty"]),
+        day_start_equity=float(risk_ctx["day_start_equity"]),
+        peak_equity=float(risk_ctx["peak_equity"]),
+        today_order_count=int(risk_ctx["today_order_count"]),
+        already_confirmed=False,
+        held_symbols=list(risk_ctx["held_symbols"]),
+    )
+    risk_dict = risk_eval.to_dict()
+    risk_verdict = (
+        "NO_GO"
+        if not risk_eval.allowed
+        else ("GO_SMALLER" if float(risk_eval.size_multiplier) < 0.999 else "GO")
+    )
+
+    # ---------------- Gate 2: Deterministic AI Black-Swan Veto ----------------
+    veto_dict = evaluate_trade_veto(
+        symbol=canonical,
+        side=order_side,
+        entry_price=px,
+        stop_loss_price=stop_px,
+        take_profit_price=t1_px,
+        enable_llm=False,  # Keep synchronous webhook deterministic & sub-second
+        fundamentals=payload.get("_test_fundamentals"),
+        news_items=payload.get("_test_news_items"),
+        market_regime=payload.get("_test_market_regime"),
+    )
+    veto_dec = str(veto_dict.get("decision") or "ALLOW").upper()
+    veto_verdict = (
+        "NO_GO" if veto_dec == "VETO_BLOCK" else ("GO_SMALLER" if veto_dec == "REDUCE_HALF" else "GO")
+    )
+
+    # ---------------- Gate 3: 18-Law Pre-Trade Gate ----------------
+    rr_actual = round(abs(t1_px - px) / max(abs(px - stop_px), 1e-9), 2)
+    p_win_in = _safe_float(payload.get("p_win"))
+    if p_win_in is None:
+        comp = float(scores.get("composite_score") or 62.0)
+        p_win_in = round(min(0.68, max(0.52, 0.45 + comp * 0.0028)), 4)
+
+    laws_payload: Dict[str, Any] = {
+        "symbol": canonical,
+        "side": order_side,
+        "quantity": sized_qty,
+        "equity": equity_native,
+        "entry_price": px,
+        "stop_loss_price": stop_px,
+        "target_1_price": t1_px,
+        "target_2_price": t2_px,
+        "p_win": p_win_in,
+        "thesis": str(
+            payload.get("thesis")
+            or f"TradingView Pine ({interval}) 触发 {sig_type}，结构参考价 {px}，止损 {stop_px}。"
+        ),
+        "edge": str(
+            payload.get("edge")
+            or f"结构止损距离明确，T1 风险收益比 {rr_actual}:1，扣除双边摩擦后具备正期望空间。"
+        ),
+        "other_side": str(
+            payload.get("other_side")
+            or "对手盘可能赌假突破回落或短线均值回归获利盘抛压。"
+        ),
+        "invalidation": str(
+            payload.get("invalidation")
+            or f"收盘价有效跌破/突破防守止损位 {stop_px} 时信号立即失效。"
+        ),
+        "has_bear_case": True,
+    }
+    if isinstance(payload.get("_test_metrics"), dict):
+        laws_payload["metrics"] = payload["_test_metrics"]
+    if "committee_direction" in payload:
+        laws_payload["committee_direction"] = payload["committee_direction"]
+
+    laws_dict = evaluate_symbol_trade_laws(laws_payload)
+    laws_verdict = str(laws_dict.get("verdict") or "NO_GO").upper()
+    if laws_verdict not in ("GO", "GO_SMALLER", "NO_GO"):
+        laws_verdict = "NO_GO"
+
+    laws_results = list(laws_dict.get("results") or [])
+    laws_nums = dict(laws_dict.get("numbers") or {})
+    laws_failed_details = [
+        f"{r.get('label_zh') or r.get('law')}: {r.get('detail')}"
+        for r in laws_results
+        if r.get("status") == "fail"
+    ]
+    laws_cut_details = [
+        f"{r.get('label_zh') or r.get('law')}: {r.get('detail')}"
+        for r in laws_results
+        if r.get("status") == "cut"
+    ]
+
+    # Combine strictest verdict across all 3 gates
+    final_verdict = combine_verdicts(combine_verdicts(risk_verdict, veto_verdict), laws_verdict)
+
+    blocking_reasons: List[str] = []
+    if not risk_eval.allowed:
+        for chk in risk_eval.checks:
+            if not chk.passed:
+                blocking_reasons.append(f"[RiskGuard · {chk.label}] {chk.detail}")
+    if veto_dec == "VETO_BLOCK":
+        blocking_reasons.append(f"[AI Veto] {veto_dict.get('reason') or '触发黑天鹅或财报黑窗硬拦截'}")
+    if laws_verdict == "NO_GO":
+        for br in (laws_failed_details or [str(laws_dict.get("summary") or "18条交易法则拦截")])[:4]:
+            blocking_reasons.append(f"[18-Law Gate] {br}")
+
+    # Apply size multiplier if GO_SMALLER
+    size_mult = 1.0
+    if final_verdict == "GO_SMALLER":
+        laws_sf = _safe_float(laws_dict.get("size_factor")) or 1.0
+        veto_sf = 0.5 if veto_dec == "REDUCE_HALF" else 1.0
+        risk_sf = float(risk_eval.size_multiplier or 1.0)
+        size_mult = max(0.1, min(laws_sf, veto_sf, risk_sf, 0.5 if (veto_sf < 1.0 or risk_sf < 1.0) else laws_sf))
+
+    final_qty = quantize_order_quantity(sized_qty * size_mult, market, order_side)
+    if final_qty <= 0 and final_verdict != "NO_GO":
+        final_qty = quantize_order_quantity(sized_qty, market, order_side)
+
+    # Assemble TradePlan compatible with TradePlanModal (integer shares for simulated equity ledger)
+    modal_shares: Optional[int] = int(final_qty) if (market != "crypto" and final_qty >= 1.0) else (
+        1 if (market == "crypto" and final_qty > 0) else None
+    )
+    trade_plan: Dict[str, Any] = {
+        **base_plan,
+        "symbol": canonical,
+        "side": order_side,
+        "horizon": "SWING",
+        "status": "PENDING" if (final_verdict != "NO_GO" and modal_shares) else "UNAVAILABLE",
+        "method": "tradingview_pine_v6_bridge",
+        "entry_price": px,
+        "stop_loss": stop_px,
+        "target_1": t1_px,
+        "target_2": t2_px,
+        "risk_reward_ratio": rr_actual,
+        "suggested_shares": modal_shares,
+        "quantized_quantity": final_qty,
+        "estimated_allocation": round((modal_shares or final_qty) * px, 2) if final_qty > 0 else None,
+        "max_risk_dollars": round((modal_shares or final_qty) * abs(px - stop_px), 2) if final_qty > 0 else None,
+        "account_equity": round(equity_native, 2),
+        "thesis": (
+            f"[TradingView Pine · {interval} · 裁决 {final_verdict}] {laws_payload['thesis']} "
+            f"已通过 RiskGuard + AI Veto + 18 条交易法则三闸联审，需人工确认后方可执行。"
+        ),
+        "invalidation_condition": laws_payload["invalidation"],
+        "missing_fields": [] if (final_verdict != "NO_GO" and modal_shares) else ["human_override_blocked"],
+    }
+
+    status_str = "PENDING_CONFIRM" if final_verdict in ("GO", "GO_SMALLER") else "BLOCKED_BY_GATE"
+    note_clean = str(payload.get("note") or f"TradingView {sig_type} ({interval})").strip()[:240]
+
+    # Record into SignalLedger when signal passes 3-Gate check (`GO` / `GO_SMALLER`)
+    ledger_id: Optional[int] = None
+    execution_order_id: Optional[int] = None
+
+    if final_verdict in ("GO", "GO_SMALLER"):
+        ledger_entry = record_signal_event(
+            dedupe_key=dedupe_key,
+            source="TRADINGVIEW_PINE",
+            signal_type=sig_type,
+            direction="BEAR_DEFENSE" if is_defense else "LONG",
+            symbol=canonical,
+            market=market,
+            title=f"[Pine {interval}] {canonical} {sig_type} ({final_verdict})",
+            entry_price=px,
+            reference_level=stop_px,
+            p_pred=_safe_float(laws_nums.get("p_win_calibrated")) or p_win_in,
+            stop_loss_price=stop_px,
+            target_1_price=t1_px,
+            triggered_at=now_utc,
+        )
+        if isinstance(ledger_entry, dict) and ledger_entry.get("id") is not None:
+            ledger_id = int(ledger_entry["id"])
+
+        # Also stage a strictly non-executing `PENDING_CONFIRM` draft order when quantity > 0
+        if final_qty > 0 and risk_eval.allowed:
+            try:
+                draft_res = submit_order_intent(
+                    {
+                        "client_order_id": f"TV-{uuid.uuid4().hex[:14].upper()}",
+                        "source": "TRADINGVIEW_WEBHOOK",
+                        "symbol": canonical,
+                        "side": order_side,
+                        "order_type": "LIMIT",
+                        "quantity": final_qty,
+                        "limit_price": px_for_risk_usd if default_acct.broker == "local_paper" and market != "us_equity" else px,
+                        "reference_price": px_for_risk_usd if default_acct.broker == "local_paper" and market != "us_equity" else px,
+                        "stop_loss_price": sl_for_risk_usd if default_acct.broker == "local_paper" and market != "us_equity" else stop_px,
+                        "take_profit_price": t1_for_risk_usd if default_acct.broker == "local_paper" and market != "us_equity" else t1_px,
+                        "veto_result": veto_dict,
+                        "laws_result": laws_dict,
+                        "force_human_confirm": True,
+                        "force_human_confirm_all_sides": True,
+                        "note": f"[Pine Webhook 待人工审批] {note_clean}",
+                    }
+                )
+                ord_obj = draft_res.get("order") or {}
+                if ord_obj.get("status") == "PENDING_CONFIRM" and ord_obj.get("id") is not None:
+                    execution_order_id = int(ord_obj["id"])
+            except Exception as exc:  # noqa: BLE001
+                logger.debug("Optional PENDING_CONFIRM order draft skipped for %s: %s", canonical, exc)
+
+    event_row = TradingViewWebhookEvent(
+        dedupe_key=dedupe_key,
+        raw_symbol=raw_sym[:48],
+        canonical_symbol=canonical[:32],
+        market=market[:24],
+        interval=interval[:16],
+        signal_type=sig_type[:48],
+        direction=direction[:16],
+        trigger_price=round(px, 4),
+        stop_loss_price=round(stop_px, 4) if stop_px else None,
+        target_1_price=round(t1_px, 4) if t1_px else None,
+        target_2_price=round(t2_px, 4) if t2_px else None,
+        verdict=final_verdict,
+        status=status_str,
+        execution_policy="HUMAN_CONFIRM_REQUIRED",
+        auto_executed=False,
+        source_mode="LOCAL_SIMULATION" if is_admin_simulation else "EXTERNAL_WEBHOOK",
+        execution_order_id=execution_order_id,
+        ledger_entry_id=ledger_id,
+        blocking_reasons_json=json.dumps(blocking_reasons, ensure_ascii=False),
+        risk_guard_json=json.dumps(
+            {
+                "allowed": risk_dict["allowed"],
+                "verdict": risk_verdict,
+                "size_multiplier": risk_dict["size_multiplier"],
+                "summary": risk_dict["summary"],
+            },
+            ensure_ascii=False,
+        ),
+        veto_json=json.dumps(
+            {
+                "decision": veto_dec,
+                "verdict": veto_verdict,
+                "risk_score": veto_dict.get("risk_score"),
+                "reason": veto_dict.get("reason"),
+            },
+            ensure_ascii=False,
+        ),
+        laws_json=json.dumps(
+            {
+                "verdict": laws_verdict,
+                "size_factor": laws_dict.get("size_factor"),
+                "ev_r": laws_nums.get("ev_r"),
+                "calibrated_p_win": laws_nums.get("p_win_calibrated"),
+                "summary": laws_dict.get("summary"),
+                "blocking_reasons": laws_failed_details,
+                "warnings": laws_cut_details,
+            },
+            ensure_ascii=False,
+        ),
+        trade_plan_json=json.dumps(trade_plan, ensure_ascii=False),
+        note=note_clean,
+        received_at=now_utc.replace(tzinfo=None),
+    )
+
+    db = SessionLocal()
+    try:
+        db.add(event_row)
+        db.commit()
+        db.refresh(event_row)
+        serialized = _serialize_event(event_row)
+    except Exception:
+        db.rollback()
+        # Race-safe idempotent fallback on unique dedupe_key
+        race_existing = db.query(TradingViewWebhookEvent).filter_by(dedupe_key=dedupe_key).first()
+        if race_existing is not None:
+            return {
+                "duplicate": True,
+                "human_confirm_required": True,
+                "auto_executed": False,
+                "event": _serialize_event(race_existing),
+            }
+        raise
+    finally:
+        db.close()
+
+    return {
+        "duplicate": False,
+        "human_confirm_required": True,
+        "auto_executed": False,
+        "event": serialized,
+    }

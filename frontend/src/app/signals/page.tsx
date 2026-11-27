@@ -35,9 +35,11 @@ import {
   type PriceAlertsListResponse,
   type SignalItem,
   type SignalLedgerSummaryResponse,
+  type TradePlan,
 } from "@/lib/api";
 import { BriefMarkdown } from "@/components/BriefMarkdown";
 import { BrierCalibrationCard } from "@/components/BrierCalibrationCard";
+import { PineWebhookBridgeCard } from "@/components/PineWebhookBridgeCard";
 import { PriceAlertModal } from "@/components/PriceAlertModal";
 import TradePlanModal from "@/components/TradePlanModal";
 import {
@@ -126,6 +128,7 @@ function SignalCenterContent() {
   const [refreshing, setRefreshing] = useState(false);
   const [brief, setBrief] = useState<LoadState<DailyBrief>>({ state: "loading" });
   const [activePlan, setActivePlan] = useState<SignalItem | null>(null);
+  const [activeWebhookPlan, setActiveWebhookPlan] = useState<TradePlan | null>(null);
   const [generating, setGenerating] = useState(false);
 
   // Price & SMA-Crossing Alerts state
@@ -436,7 +439,7 @@ function SignalCenterContent() {
           },
           {
             id: "alerts",
-            label: "价格/均线预警",
+            label: "预警与外部接入",
             icon: <BellRing className="h-3.5 w-3.5" aria-hidden />,
             badge: alertBadgeCount,
             badgeTone:
@@ -557,7 +560,14 @@ function SignalCenterContent() {
           ) : null}
 
           {tab === "alerts" ? (
-            <Card>
+            <div className="space-y-4">
+              <PineWebhookBridgeCard
+                onOpenTradePlan={(plan) => setActiveWebhookPlan(plan)}
+                onLedgerUpdated={() => {
+                  void loadLedger();
+                }}
+              />
+              <Card>
               <CardHeader
                 className={CARD_HEAD}
                 title={
@@ -704,7 +714,8 @@ function SignalCenterContent() {
                   })}
                 </ul>
               )}
-            </Card>
+              </Card>
+            </div>
           ) : null}
 
           {tab === "ledger" ? (
@@ -743,7 +754,7 @@ function SignalCenterContent() {
                 <div className="space-y-3 border-t border-line px-4 py-3.5">
                   {/* Strictly separated LONG vs BEAR_DEFENSE KPI summary cards */}
                   <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
-                    <div className="rounded-subcard border border-line/70 bg-white/55 px-3.5 py-3">
+                    <div className="rounded-subcard border border-line/70 bg-panelAlt/65 px-3.5 py-3">
                       <div className="flex items-center justify-between gap-2">
                         <span className="text-micro font-semibold text-ink">
                           多头进攻信号（LONG）
@@ -793,7 +804,7 @@ function SignalCenterContent() {
                       </div>
                     </div>
 
-                    <div className="rounded-subcard border border-line/70 bg-white/55 px-3.5 py-3">
+                    <div className="rounded-subcard border border-line/70 bg-panelAlt/65 px-3.5 py-3">
                       <div className="flex items-center justify-between gap-2">
                         <span className="text-micro font-semibold text-ink">
                           防守拦截信号（BEAR_DEFENSE）
@@ -1018,10 +1029,14 @@ function SignalCenterContent() {
 
       {/* Kept mounted so Apple scale-fade exit transition completes cleanly */}
       <TradePlanModal
-        plan={activePlan?.trade_plan ?? null}
-        open={Boolean(activePlan?.trade_plan)}
-        onClose={() => setActivePlan(null)}
+        plan={activeWebhookPlan ?? activePlan?.trade_plan ?? null}
+        open={Boolean(activeWebhookPlan || activePlan?.trade_plan)}
+        onClose={() => {
+          setActiveWebhookPlan(null);
+          setActivePlan(null);
+        }}
         onExecuted={() => {
+          setActiveWebhookPlan(null);
           setActivePlan(null);
           loadSignals(true);
         }}

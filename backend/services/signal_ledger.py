@@ -48,6 +48,10 @@ SIGNAL_TYPE_LABELS_ZH: Dict[str, str] = {
     "VETO_BLOCK": "风控黑天鹅拦截",
     "DESK_GO": "交易台法则放行",
     "DESK_GO_SMALLER": "交易台法则缩仓放行",
+    "PINE_ENTRY_BREAKOUT": "Pine 入场触发",
+    "PINE_STOP_TRIGGER": "Pine 止损防守触发",
+    "PINE_T1_HIT": "Pine 第一目标触及",
+    "TV_WEBHOOK_SIGNAL": "TradingView 外部告警",
 }
 
 _ledger_ready_engine_id: Optional[int] = None
