@@ -16,6 +16,7 @@ import {
 } from "@/lib/api";
 import { DailyReportSettingsCard } from "@/components/DailyReportSettingsCard";
 import { LlmSettingsCard } from "@/components/LlmSettingsCard";
+import { SystemReliabilityCard } from "@/components/SystemReliabilityCard";
 import { WebhookSettingsCard } from "@/components/WebhookSettingsCard";
 import {
   Button,
@@ -261,6 +262,8 @@ export default function SettingsPage() {
       />
 
       <DailyReportSettingsCard />
+
+      <SystemReliabilityCard />
 
       <LlmSettingsCard />
 

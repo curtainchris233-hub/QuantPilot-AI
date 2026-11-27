@@ -38,6 +38,7 @@ import { BrierCalibrationCard } from "@/components/BrierCalibrationCard";
 import { DailyReportCenter } from "@/components/DailyReportCenter";
 import { PineWebhookBridgeCard } from "@/components/PineWebhookBridgeCard";
 import { PriceAlertModal } from "@/components/PriceAlertModal";
+import { RealtimeMonitorPanel } from "@/components/RealtimeMonitorPanel";
 import TradePlanModal from "@/components/TradePlanModal";
 import { WeeklyDigestCard } from "@/components/WeeklyDigestCard";
 import {
@@ -119,10 +120,14 @@ function SignalCenterContent() {
 
   const urlTabRaw = searchParams.get("tab") as Tab | null;
   const urlReportRaw = searchParams.get("report");
+  const urlAlertsSubRaw = searchParams.get("sub");
   const hasExplicitTab = Boolean(urlTabRaw && VALID_TABS.has(urlTabRaw));
   const [tab, setTab] = useState<Tab>(hasExplicitTab && urlTabRaw ? urlTabRaw : "plans");
   const [reportMode, setReportMode] = useState<"daily" | "weekly">(
     urlReportRaw === "weekly" ? "weekly" : "daily",
+  );
+  const [alertsMode, setAlertsMode] = useState<"monitor" | "rules">(
+    urlAlertsSubRaw === "rules" ? "rules" : "monitor",
   );
   const autoSwitchedRef = useRef(hasExplicitTab);
 
@@ -153,6 +158,11 @@ function SignalCenterContent() {
     if (urlReportRaw === "weekly") {
       setReportMode("weekly");
     }
+    if (urlAlertsSubRaw === "rules") {
+      setAlertsMode("rules");
+    } else if (urlAlertsSubRaw === "monitor") {
+      setAlertsMode("monitor");
+    }
     if (lastPushedTabRef.current && urlTabRaw === lastPushedTabRef.current) {
       lastPushedTabRef.current = null;
       return;
@@ -163,7 +173,7 @@ function SignalCenterContent() {
     } else if (!urlTabRaw && lastPushedTabRef.current === null && autoSwitchedRef.current) {
       setTab("plans");
     }
-  }, [urlTabRaw, urlReportRaw]);
+  }, [urlTabRaw, urlReportRaw, urlAlertsSubRaw]);
 
   const loadSignals = useCallback(async (silent = false) => {
     if (silent) {
@@ -415,7 +425,7 @@ function SignalCenterContent() {
           },
           {
             id: "alerts",
-            label: "预警与外部接入",
+            label: "实时监控与预警",
             icon: <BellRing className="h-3.5 w-3.5" aria-hidden />,
             badge: alertBadgeCount,
             badgeTone:
@@ -536,161 +546,184 @@ function SignalCenterContent() {
           ) : null}
 
           {tab === "alerts" ? (
-            <div className="space-y-4">
-              <PineWebhookBridgeCard
-                onOpenTradePlan={(plan) => setActiveWebhookPlan(plan)}
-                onLedgerUpdated={() => {
-                  void loadLedger();
-                }}
-              />
-              <Card>
-              <CardHeader
-                className={CARD_HEAD}
-                title={
-                  <span className="flex items-center gap-1.5">
-                    <span>个性化价格与均线穿越预警</span>
-                    <InfoTip text="支持设置目标价阈值（高于/低于）与 MA20/50/100/200 均线真实穿越预警，后台定时巡检并支持 Webhook 实时推送。" />
-                  </span>
-                }
-                description="由后台定时任务与手动检测双轨驱动，均线穿越严格记录初始相对位置，杜绝建单即误报。"
-                aside={
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    <Button
-                      size="sm"
-                      variant="secondary"
-                      loading={checkingAlerts}
-                      onClick={handleCheckAlerts}
-                      icon={<RefreshCw className="h-3.5 w-3.5" />}
-                    >
-                      立即检测
-                    </Button>
-                    <Button
-                      size="sm"
-                      variant="primary"
-                      onClick={() => setAlertModalOpen(true)}
-                      icon={<BellPlus className="h-3.5 w-3.5" />}
-                    >
-                      新建预警
-                    </Button>
-                  </div>
-                }
-              />
-              {alertsState.state === "loading" ? (
-                <LoadingBlock label="正在加载价格与均线预警规则…" rows={3} />
-              ) : alertsState.state === "error" ? (
-                <ErrorBlock
-                  title="预警列表加载失败"
-                  message={alertsState.error}
-                  onRetry={loadAlerts}
+            <div className="space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <SegmentedTabs<"monitor" | "rules">
+                  ariaLabel="切换独立实时监控与自定义预警规则"
+                  size="sm"
+                  value={alertsMode}
+                  onChange={setAlertsMode}
+                  items={[
+                    { id: "monitor", label: "多市场实时监控与推送台账" },
+                    {
+                      id: "rules",
+                      label: "价格/均线规则与 TradingView 接入",
+                      badge: alertBadgeCount,
+                    },
+                  ]}
                 />
-              ) : alertsState.data.items.length === 0 ? (
-                <EmptyBlock
-                  title="尚未创建自定义价格或均线预警"
-                  description="可针对任意美股、港股或 A 股标的设置目标价突破或 MA20/50/100/200 均线穿越提醒，触发后自动同步 Webhook。"
-                  action={
-                    <Button
-                      size="sm"
-                      variant="primary"
-                      onClick={() => setAlertModalOpen(true)}
-                      icon={<BellPlus className="h-3.5 w-3.5" />}
-                    >
-                      创建首条预警
-                    </Button>
-                  }
-                />
+              </div>
+
+              {alertsMode === "monitor" ? (
+                <RealtimeMonitorPanel />
               ) : (
-                <ul className="divide-y divide-line border-t border-line">
-                  {alertsState.data.items.map((al) => {
-                    const ccy = inferCurrencyFromSymbol(al.symbol);
-                    return (
-                      <li
-                        key={al.id}
-                        className="flex flex-col gap-2 px-4 py-3 transition-colors duration-fast hover:bg-accent/[0.03] sm:flex-row sm:items-center sm:justify-between"
-                      >
-                        <div className="min-w-0 flex-1 space-y-1">
-                          <div className="flex flex-wrap items-center gap-2">
-                            <Link
-                              href={`/stock/${encodeURIComponent(al.symbol)}`}
-                              className="num text-body font-bold text-ink hover:text-accentStrong"
-                            >
-                              {al.symbol}
-                            </Link>
-                            <Pill tone={al.target_type === "SMA" ? "accent" : "neutral"}>
-                              {al.target_type === "SMA" ? `MA${al.sma_period} 穿越` : "价格阈值"}
-                            </Pill>
-                            <Pill
-                              tone={
-                                al.triggered
-                                  ? "negative"
-                                  : al.active
-                                    ? "positive"
-                                    : "neutral"
-                              }
-                            >
-                              {al.triggered ? "已触发" : al.active ? "监控中" : "已暂停"}
-                            </Pill>
-                            {al.notify_webhook ? (
-                              <span className="rounded-pill bg-accentSoft/70 px-2 py-0.5 text-[10.5px] font-medium text-accentStrong">
-                                Webhook 联动
-                              </span>
-                            ) : null}
-                          </div>
-
-                          <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-label text-inkSoft">
-                            <span className="font-medium text-ink">{al.summary_zh}</span>
-                            {al.current_price != null ? (
-                              <span className="num text-micro text-muted">
-                                现价 {fmtMoney(al.current_price, 2, ccy)}
-                                {al.distance_pct != null
-                                  ? `（距目标 ${al.distance_pct >= 0 ? "+" : ""}${al.distance_pct.toFixed(1)}%）`
-                                  : ""}
-                              </span>
-                            ) : null}
-                            {al.triggered && al.triggered_price != null ? (
-                              <span className="num text-micro text-negative">
-                                触发价 {fmtMoney(al.triggered_price, 2, ccy)} ·{" "}
-                                {formatDateTime(al.triggered_at) || ""}
-                              </span>
-                            ) : null}
-                          </div>
-                          {al.note ? (
-                            <p className="text-micro text-muted">备注：{al.note}</p>
-                          ) : null}
-                        </div>
-
-                        <div className="flex shrink-0 items-center gap-1.5">
+                <div className="space-y-4">
+                  <PineWebhookBridgeCard
+                    onOpenTradePlan={(plan) => setActiveWebhookPlan(plan)}
+                    onLedgerUpdated={() => {
+                      void loadLedger();
+                    }}
+                  />
+                  <Card>
+                    <CardHeader
+                      className={CARD_HEAD}
+                      title={
+                        <span className="flex items-center gap-1.5">
+                          <span>个性化价格与均线穿越预警</span>
+                          <InfoTip text="支持设置目标价阈值（高于/低于）与 MA20/50/100/200 均线真实穿越预警，后台定时巡检并支持统一多渠道实时推送。" />
+                        </span>
+                      }
+                      description="由后台独立实时监控与手动检测双轨驱动，均线穿越严格记录初始相对位置，杜绝建单即误报。"
+                      aside={
+                        <div className="flex flex-wrap items-center gap-1.5">
                           <Button
                             size="sm"
                             variant="secondary"
-                            onClick={() => handleToggleAlert(al)}
-                            icon={
-                              al.triggered ? (
-                                <RotateCcw className="h-3.5 w-3.5" />
-                              ) : al.active ? (
-                                <Pause className="h-3.5 w-3.5" />
-                              ) : (
-                                <Play className="h-3.5 w-3.5" />
-                              )
-                            }
+                            loading={checkingAlerts}
+                            onClick={handleCheckAlerts}
+                            icon={<RefreshCw className="h-3.5 w-3.5" />}
                           >
-                            {al.triggered ? "重新启用" : al.active ? "暂停" : "恢复"}
+                            立即检测
                           </Button>
                           <Button
                             size="sm"
-                            variant="ghost"
-                            aria-label={`删除 ${al.summary_zh}`}
-                            onClick={() => setDeletingAlert(al)}
-                            icon={<Trash2 className="h-3.5 w-3.5 text-negative" />}
+                            variant="primary"
+                            onClick={() => setAlertModalOpen(true)}
+                            icon={<BellPlus className="h-3.5 w-3.5" />}
                           >
-                            删除
+                            新建预警
                           </Button>
                         </div>
-                      </li>
-                    );
-                  })}
-                </ul>
+                      }
+                    />
+                    {alertsState.state === "loading" ? (
+                      <LoadingBlock label="正在加载价格与均线预警规则…" rows={3} />
+                    ) : alertsState.state === "error" ? (
+                      <ErrorBlock
+                        title="预警列表加载失败"
+                        message={alertsState.error}
+                        onRetry={loadAlerts}
+                      />
+                    ) : alertsState.data.items.length === 0 ? (
+                      <EmptyBlock
+                        title="尚未创建自定义价格或均线预警"
+                        description="可针对任意美股、港股或 A 股标的设置目标价突破或 MA20/50/100/200 均线穿越提醒，触发后自动同步统一推送通道。"
+                        action={
+                          <Button
+                            size="sm"
+                            variant="primary"
+                            onClick={() => setAlertModalOpen(true)}
+                            icon={<BellPlus className="h-3.5 w-3.5" />}
+                          >
+                            创建首条预警
+                          </Button>
+                        }
+                      />
+                    ) : (
+                      <ul className="divide-y divide-line border-t border-line">
+                        {alertsState.data.items.map((al) => {
+                          const ccy = inferCurrencyFromSymbol(al.symbol);
+                          return (
+                            <li
+                              key={al.id}
+                              className="flex flex-col gap-2 px-4 py-3 transition-colors duration-fast hover:bg-accent/[0.03] sm:flex-row sm:items-center sm:justify-between"
+                            >
+                              <div className="min-w-0 flex-1 space-y-1">
+                                <div className="flex flex-wrap items-center gap-2">
+                                  <Link
+                                    href={`/stock/${encodeURIComponent(al.symbol)}`}
+                                    className="num text-body font-bold text-ink hover:text-accentStrong"
+                                  >
+                                    {al.symbol}
+                                  </Link>
+                                  <Pill tone={al.target_type === "SMA" ? "accent" : "neutral"}>
+                                    {al.target_type === "SMA" ? `MA${al.sma_period} 穿越` : "价格阈值"}
+                                  </Pill>
+                                  <Pill
+                                    tone={
+                                      al.triggered
+                                        ? "negative"
+                                        : al.active
+                                          ? "positive"
+                                          : "neutral"
+                                    }
+                                  >
+                                    {al.triggered ? "已触发" : al.active ? "监控中" : "已暂停"}
+                                  </Pill>
+                                  {al.notify_webhook ? (
+                                    <span className="rounded-pill bg-accentSoft/70 px-2 py-0.5 text-[10.5px] font-medium text-accentStrong">
+                                      Webhook 联动
+                                    </span>
+                                  ) : null}
+                                </div>
+
+                                <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-label text-inkSoft">
+                                  <span className="font-medium text-ink">{al.summary_zh}</span>
+                                  {al.current_price != null ? (
+                                    <span className="num text-micro text-muted">
+                                      现价 {fmtMoney(al.current_price, 2, ccy)}
+                                      {al.distance_pct != null
+                                        ? `（距目标 ${al.distance_pct >= 0 ? "+" : ""}${al.distance_pct.toFixed(1)}%）`
+                                        : ""}
+                                    </span>
+                                  ) : null}
+                                  {al.triggered && al.triggered_price != null ? (
+                                    <span className="num text-micro text-negative">
+                                      触发价 {fmtMoney(al.triggered_price, 2, ccy)} ·{" "}
+                                      {formatDateTime(al.triggered_at) || ""}
+                                    </span>
+                                  ) : null}
+                                </div>
+                                {al.note ? (
+                                  <p className="text-micro text-muted">备注：{al.note}</p>
+                                ) : null}
+                              </div>
+
+                              <div className="flex shrink-0 items-center gap-1.5">
+                                <Button
+                                  size="sm"
+                                  variant="secondary"
+                                  onClick={() => handleToggleAlert(al)}
+                                  icon={
+                                    al.triggered ? (
+                                      <RotateCcw className="h-3.5 w-3.5" />
+                                    ) : al.active ? (
+                                      <Pause className="h-3.5 w-3.5" />
+                                    ) : (
+                                      <Play className="h-3.5 w-3.5" />
+                                    )
+                                  }
+                                >
+                                  {al.triggered ? "重新启用" : al.active ? "暂停" : "恢复"}
+                                </Button>
+                                <Button
+                                  size="sm"
+                                  variant="ghost"
+                                  aria-label={`删除 ${al.summary_zh}`}
+                                  onClick={() => setDeletingAlert(al)}
+                                  icon={<Trash2 className="h-3.5 w-3.5 text-negative" />}
+                                >
+                                  删除
+                                </Button>
+                              </div>
+                            </li>
+                          );
+                        })}
+                      </ul>
+                    )}
+                  </Card>
+                </div>
               )}
-              </Card>
             </div>
           ) : null}
 

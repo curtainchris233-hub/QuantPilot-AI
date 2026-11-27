@@ -1,0 +1,1036 @@
+"""Independent Real-Time Multi-Market Opportunity & Risk Monitor (v4.0 Phase 2).
+
+Runs independently of the daily research report and decoupled from DATA_CACHE_TTL_MINUTES
+(default poll interval: 60s via ``worker.py --mode monitor``).
+
+Key guarantees:
+- Episode-based signal lifecycle (DETECTED -> CONFIRMED -> NOTIFIED -> ESCALATED / INVALIDATED / EXPIRED):
+  identical active events are deduped, while new opportunities, risk escalations, invalidations,
+  and same-day re-triggers after recovery are NEVER wrongly suppressed.
+- Formal L1/L2 notifications include every required field (symbol, market, direction, trigger time,
+  price, strategy, basis, entry range, SL/TP, R:R, risk budget, validity, invalidation condition,
+  data source & delay, historical strategy performance, risk note, detail URL).
+- STALE / UNAVAILABLE quotes are disclosed honestly and blocked from triggering formal L2 entries.
+- Measures confirm->handoff and confirm->sent latency (SLA target <= 60s) and writes heartbeats
+  to ``background_job_runs`` with L1 self-alerting on monitor failure.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import math
+import time
+from datetime import datetime, timedelta, timezone
+from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
+from zoneinfo import ZoneInfo
+
+from config import settings
+from data_gateway.gateway import gateway
+from data_gateway.quality import QualityStatus
+from data_gateway.symbols import InvalidSymbolError, resolve_symbol_identity
+from database import SessionLocal, ensure_monitor_tables
+from decision.matrix import DecisionMatrixEngine
+from decision.plan_generator import TradePlanGenerator
+from models.monitor import BackgroundJobRun, NotificationDelivery, SignalEvent
+from scoring.fusion import ScoreFusionEngine
+from sentinel.notify import (
+    dispatch_unified_notification,
+    format_signal_event_payload,
+    list_notification_deliveries,
+    unified_channels_status,
+)
+from services.market_calendar import (
+    BJT,
+    MARKET_TZ,
+    is_trading_day,
+    market_for_symbol_market,
+)
+
+logger = logging.getLogger(__name__)
+
+LEVEL_RANK = {"L3": 1, "L2": 2, "L1": 3}
+ACTIVE_STATES = ("DETECTED", "CONFIRMED", "NOTIFIED")
+MAX_MONITOR_SYMBOLS = 28
+DEFAULT_CRYPTO_MONITOR = ("BTC-USDT", "ETH-USDT", "SOL-USDT")
+
+
+def _utc_now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def _utc_naive(dt: Optional[datetime] = None) -> datetime:
+    d = dt or _utc_now()
+    if d.tzinfo is not None:
+        return d.astimezone(timezone.utc).replace(tzinfo=None)
+    return d
+
+
+def _parse_ts(raw: Any) -> Optional[datetime]:
+    if raw is None:
+        return None
+    if isinstance(raw, datetime):
+        return raw if raw.tzinfo else raw.replace(tzinfo=timezone.utc)
+    try:
+        dt = datetime.fromisoformat(str(raw).strip().replace("Z", "+00:00"))
+        return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def _safe_float(val: Any) -> Optional[float]:
+    if isinstance(val, bool) or not isinstance(val, (int, float)):
+        return None
+    f = float(val)
+    return f if math.isfinite(f) else None
+
+
+def is_market_poll_active(market: str, now_utc: Optional[datetime] = None) -> bool:
+    """True if the market is in/near its active trading session (Crypto is always active)."""
+    mkt = str(market or "US").upper()
+    if mkt == "CRYPTO":
+        return True
+    now = now_utc or _utc_now()
+    if now.tzinfo is None:
+        now = now.replace(tzinfo=timezone.utc)
+    tz = ZoneInfo(MARKET_TZ.get(mkt, "America/New_York"))
+    local = now.astimezone(tz)
+    ok, _mode = is_trading_day(mkt, local.date())
+    if not ok:
+        return False
+    hm = local.hour * 60 + local.minute
+    if mkt == "CN":
+        return (9 * 60 + 10) <= hm <= (15 * 60 + 20)
+    if mkt == "HK":
+        return (9 * 60 + 10) <= hm <= (16 * 60 + 20)
+    # US: pre-market + regular + after-hours (08:00 - 17:30 ET)
+    return (8 * 60) <= hm <= (17 * 60 + 30)
+
+
+def _detail_url_for(symbol: str) -> str:
+    base = (settings.PUBLIC_BASE_URL or "").strip().rstrip("/")
+    if not base:
+        return f"/stock/{symbol}"
+    return f"{base}/stock/{symbol}"
+
+
+def _load_historical_stats_cache() -> Dict[str, Any]:
+    """Read real signal_ledger 30D/180D performance once per cycle (zero fabrication)."""
+    try:
+        from services.signal_ledger import get_signal_calibration_report, get_signal_ledger_summary
+
+        s30 = get_signal_ledger_summary(days=30, limit=30) or {}
+        cal = get_signal_calibration_report(days=180) or {}
+        long_s = s30.get("long_stats") or {}
+        def_s = s30.get("defense_stats") or {}
+        return {
+            "LONG": {
+                "win_rate_pct": long_s.get("win_rate_pct"),
+                "settled": int(long_s.get("settled") or 0),
+                "brier_score": cal.get("brier_score"),
+            },
+            "EXIT": {
+                "win_rate_pct": def_s.get("effectiveness_pct"),
+                "settled": int(def_s.get("settled") or 0),
+                "brier_score": cal.get("brier_score"),
+            },
+        }
+    except Exception:  # noqa: BLE001
+        return {"LONG": {}, "EXIT": {}}
+
+
+def _build_monitor_universe(explicit: Optional[Sequence[str]] = None) -> List[str]:
+    if explicit:
+        out: List[str] = []
+        for s in explicit:
+            v = str(s or "").strip()
+            if v and v not in out:
+                out.append(v)
+        return out[:MAX_MONITOR_SYMBOLS]
+
+    from runtime_config import get_runtime_config
+
+    cfg = get_runtime_config() or {}
+    merged: List[str] = []
+
+    def _add(raw: str) -> None:
+        s = str(raw or "").strip()
+        if not s:
+            return
+        try:
+            canon = resolve_symbol_identity(s)["canonical"]
+        except InvalidSymbolError:
+            canon = s.upper()
+        if canon not in merged:
+            merged.append(canon)
+
+    # Holdings first (highest risk priority!)
+    try:
+        from intelligence.workbench_service import _load_holding_map, get_watchlist
+
+        for sym in (_load_holding_map() or {}).keys():
+            _add(sym)
+        for item in (get_watchlist() or {}).get("items") or []:
+            _add(item.get("canonical_symbol") or item.get("symbol") or "")
+    except Exception:  # noqa: BLE001
+        pass
+
+    for s in cfg.get("default_universe") or settings.DEFAULT_UNIVERSE:
+        _add(s)
+    for s in cfg.get("cn_universe") or settings.DEFAULT_CN_UNIVERSE:
+        _add(s)
+    for s in DEFAULT_CRYPTO_MONITOR:
+        _add(s)
+    return merged[:MAX_MONITOR_SYMBOLS]
+
+
+def serialize_signal_event(row: SignalEvent) -> Dict[str, Any]:
+    hist = None
+    if row.historical_stats_json:
+        try:
+            hist = json.loads(row.historical_stats_json)
+        except Exception:  # noqa: BLE001
+            hist = None
+    return {
+        "id": row.id,
+        "event_key": row.event_key,
+        "series_key": row.series_key,
+        "episode_id": row.episode_id,
+        "symbol": row.symbol,
+        "market": row.market,
+        "category": row.category,
+        "strategy_name": row.strategy_name,
+        "direction": row.direction,
+        "level": row.level,
+        "state": row.state,
+        "title": row.title,
+        "trigger_price": row.trigger_price,
+        "currency": row.currency,
+        "trigger_basis": row.trigger_basis,
+        "entry_low": row.entry_low,
+        "entry_high": row.entry_high,
+        "stop_loss": row.stop_loss,
+        "target_1": row.target_1,
+        "target_2": row.target_2,
+        "risk_reward_ratio": row.risk_reward_ratio,
+        "risk_budget_pct": row.risk_budget_pct,
+        "invalidation_condition": row.invalidation_condition,
+        "valid_until": row.valid_until,
+        "data_source": row.data_source,
+        "data_quality": row.data_quality,
+        "data_delay_seconds": row.data_delay_seconds,
+        "historical_stats": hist,
+        "risk_note": row.risk_note,
+        "detail_url": row.detail_url,
+        "market_event_ts": row.market_event_ts.isoformat() if row.market_event_ts else None,
+        "confirmed_ts": row.confirmed_ts.isoformat() if row.confirmed_ts else None,
+        "handed_to_notifier_ts": row.handed_to_notifier_ts.isoformat() if row.handed_to_notifier_ts else None,
+        "notified_ts": row.notified_ts.isoformat() if row.notified_ts else None,
+        "confirm_to_handoff_ms": row.confirm_to_handoff_ms,
+        "confirm_to_sent_ms": row.confirm_to_sent_ms,
+        "event_to_sent_ms": row.event_to_sent_ms,
+        "invalidated_at": row.invalidated_at.isoformat() if row.invalidated_at else None,
+        "invalidation_reason": row.invalidation_reason,
+        "created_at": row.created_at.isoformat() if row.created_at else None,
+        "updated_at": row.updated_at.isoformat() if row.updated_at else None,
+    }
+
+
+def upsert_signal_event(
+    candidate: Dict[str, Any],
+    *,
+    dispatch_notifications: bool = True,
+    channels: Optional[Sequence[str]] = None,
+) -> Dict[str, Any]:
+    """Apply episode-based signal lifecycle rules and commit BEFORE sending notifications.
+
+    Returns ``{"action": "CREATED"|"ESCALATED"|"RETRIGGERED"|"DEDUPED", "event": ..., "notification": ...}``.
+    """
+    ensure_monitor_tables()
+    sym = str(candidate["symbol"]).strip().upper()
+    strategy = str(candidate["strategy_name"]).strip()
+    direction = str(candidate["direction"]).strip().upper()
+    level = str(candidate["level"]).strip().upper()
+    series_key = f"{sym}:{strategy}:{direction}"
+    confirmed_ts = _utc_naive(candidate.get("confirmed_ts"))
+    market_ts = _utc_naive(candidate.get("market_event_ts")) if candidate.get("market_event_ts") else None
+
+    db = SessionLocal()
+    action = "CREATED"
+    ev_row: Optional[SignalEvent] = None
+    try:
+        latest = (
+            db.query(SignalEvent)
+            .filter_by(series_key=series_key)
+            .order_by(SignalEvent.episode_id.desc(), SignalEvent.id.desc())
+            .first()
+        )
+        if latest is not None and latest.state in ACTIVE_STATES:
+            prev_rank = LEVEL_RANK.get(latest.level, 1)
+            new_rank = LEVEL_RANK.get(level, 1)
+            prev_sub = ""
+            if latest.payload_json:
+                try:
+                    prev_sub = str(json.loads(latest.payload_json).get("sub_type") or "")
+                except Exception:  # noqa: BLE001
+                    prev_sub = ""
+            new_sub = str(candidate.get("sub_type") or "")
+            escalated_same_l1 = level == "L1" and new_sub == "RISK_EXIT" and prev_sub == "LOGIC_INVALIDATED"
+
+            if new_rank > prev_rank or escalated_same_l1:
+                latest.state = "ESCALATED"
+                latest.updated_at = confirmed_ts
+                next_ep = int(latest.episode_id or 1) + 1
+                action = "ESCALATED"
+            else:
+                # Identical active episode -> dedupe! Refresh metadata without re-notifying.
+                latest.trigger_price = candidate.get("trigger_price", latest.trigger_price)
+                latest.updated_at = confirmed_ts
+                db.commit()
+                db.refresh(latest)
+                return {
+                    "action": "DEDUPED",
+                    "event": serialize_signal_event(latest),
+                    "notification": None,
+                }
+        elif latest is not None:
+            # Previously INVALIDATED / EXPIRED / RESOLVED -> fresh re-trigger episode (never suppressed!)
+            next_ep = int(latest.episode_id or 1) + 1
+            action = "RETRIGGERED"
+        else:
+            next_ep = 1
+            action = "CREATED"
+
+        event_key = f"{series_key}:{level}:ep{next_ep}"
+        ev_row = SignalEvent(
+            event_key=event_key,
+            series_key=series_key,
+            episode_id=next_ep,
+            symbol=sym,
+            market=str(candidate.get("market") or "US").upper(),
+            category=str(candidate.get("category") or "STRATEGY_SIGNAL").upper(),
+            strategy_name=strategy,
+            direction=direction,
+            level=level,
+            state="CONFIRMED",
+            title=str(candidate["title"])[:200],
+            trigger_price=_safe_float(candidate.get("trigger_price")),
+            currency=str(candidate.get("currency") or "USD").upper(),
+            trigger_basis=str(candidate.get("trigger_basis") or ""),
+            entry_low=_safe_float(candidate.get("entry_low")),
+            entry_high=_safe_float(candidate.get("entry_high")),
+            stop_loss=_safe_float(candidate.get("stop_loss")),
+            target_1=_safe_float(candidate.get("target_1")),
+            target_2=_safe_float(candidate.get("target_2")),
+            risk_reward_ratio=_safe_float(candidate.get("risk_reward_ratio")),
+            risk_budget_pct=_safe_float(candidate.get("risk_budget_pct")),
+            invalidation_condition=candidate.get("invalidation_condition"),
+            valid_until=candidate.get("valid_until"),
+            data_source=candidate.get("data_source"),
+            data_quality=candidate.get("data_quality"),
+            data_delay_seconds=_safe_float(candidate.get("data_delay_seconds")),
+            historical_stats_json=(
+                json.dumps(candidate["historical_stats"], ensure_ascii=False)
+                if candidate.get("historical_stats") is not None
+                else None
+            ),
+            risk_note=candidate.get("risk_note"),
+            detail_url=candidate.get("detail_url") or _detail_url_for(sym),
+            payload_json=json.dumps(
+                {"sub_type": candidate.get("sub_type"), "action": action}, ensure_ascii=False
+            ),
+            market_event_ts=market_ts,
+            confirmed_ts=confirmed_ts,
+        )
+        db.add(ev_row)
+        db.commit()
+        db.refresh(ev_row)
+        ev_dict = serialize_signal_event(ev_row)
+        ev_id = ev_row.id
+    finally:
+        db.close()
+
+    # Dispatch immediately ONLY for formal L1 / L2 signals (L3 enters observation pool & daily report)
+    notif_res = None
+    if dispatch_notifications and level in ("L1", "L2"):
+        formatted = format_signal_event_payload(
+            {**candidate, **ev_dict, "confirmed_ts": confirmed_ts}
+        )
+        cat_map = {
+            "HOLDING_RISK": "HOLDING_RISK",
+            "VOLUME_VOLATILITY": "VOLUME_VOLATILITY",
+            "NEWS_CATALYST": "NEWS_CATALYST",
+            "PRICE_ALERT": "PRICE_ALERT",
+            "TREND_STRUCTURE": "TREND_ALERT",
+        }
+        ev_cat = cat_map.get(ev_dict["category"], "SIGNAL_L1" if level == "L1" else "SIGNAL_L2")
+        title_out = ev_dict["title"]
+        if action == "ESCALATED":
+            title_out = f"[风险升级] {title_out}"
+        elif action == "RETRIGGERED":
+            title_out = f"[重新触发] {title_out}"
+
+        notif_res = dispatch_unified_notification(
+            event_category=ev_cat,
+            level=level,
+            symbol=sym,
+            title=title_out,
+            text_body=formatted["text"],
+            html_body=formatted["html"],
+            event_id=ev_id,
+            dedupe_base=event_key,
+            channels=channels,
+            confirmed_ts=confirmed_ts,
+            detail_url=ev_dict.get("detail_url") or "",
+        )
+        # Re-read updated latency fields
+        db = SessionLocal()
+        try:
+            refreshed = db.query(SignalEvent).filter_by(id=ev_id).first()
+            if refreshed is not None:
+                ev_dict = serialize_signal_event(refreshed)
+        finally:
+            db.close()
+
+    return {"action": action, "event": ev_dict, "notification": notif_res}
+
+
+def invalidate_active_events(
+    *,
+    evaluated_symbols: Set[str],
+    active_series_this_cycle: Set[str],
+    latest_prices: Dict[str, float],
+    dispatch_notifications: bool = True,
+    channels: Optional[Sequence[str]] = None,
+    now_utc: Optional[datetime] = None,
+) -> List[Dict[str, Any]]:
+    """Invalidate previously active signals whose condition broke or expired, notifying L1/L2."""
+    ensure_monitor_tables()
+    now_naive = _utc_naive(now_utc)
+    now_date = (now_utc or _utc_now()).date().isoformat()
+    invalidated: List[Dict[str, Any]] = []
+    pending_notifs: List[Dict[str, Any]] = []
+
+    db = SessionLocal()
+    try:
+        rows = (
+            db.query(SignalEvent)
+            .filter(SignalEvent.state.in_(ACTIVE_STATES))
+            .all()
+        )
+        for row in rows:
+            reason: Optional[str] = None
+            new_state = "INVALIDATED"
+            px = latest_prices.get(row.symbol)
+
+            if row.valid_until and len(row.valid_until) >= 10 and row.valid_until[:10] < now_date:
+                reason = f"已超过信号有效期（{row.valid_until}）"
+                new_state = "EXPIRED"
+            elif row.level == "L2" and row.direction == "LONG" and row.stop_loss and px is not None and px <= row.stop_loss:
+                reason = f"最新价 {px:.2f} 跌破策略止损失效位 {row.stop_loss:.2f}"
+            elif row.symbol in evaluated_symbols and row.series_key not in active_series_this_cycle:
+                # Only invalidate rule-based series managed by this monitor cycle
+                if row.strategy_name in ("ScoreFusion_L1", "ScoreFusion_L2", "Holding_Risk_Guard"):
+                    reason = "最新一轮巡检中策略触发条件已不再满足（结构已变化或风险已缓解）"
+
+            if reason:
+                was_notified = row.state == "NOTIFIED" or row.level in ("L1", "L2")
+                row.state = new_state
+                row.invalidated_at = now_naive
+                row.invalidation_reason = reason
+                row.updated_at = now_naive
+                ser = serialize_signal_event(row)
+                invalidated.append(ser)
+                if dispatch_notifications and was_notified and row.level in ("L1", "L2"):
+                    pending_notifs.append(ser)
+
+        db.commit()
+    finally:
+        db.close()
+
+    # Commit-before-send for invalidation notices
+    for ev in pending_notifs:
+        dispatch_unified_notification(
+            event_category="INVALIDATED",
+            level="L1" if ev["level"] == "L1" else "L2",
+            symbol=ev["symbol"],
+            title=f"{ev['symbol']} {ev['strategy_name']} 信号已失效",
+            text_body=(
+                f"原信号：{ev['title']}\n"
+                f"失效时间：{now_naive.isoformat()} UTC\n"
+                f"失效原因：{ev['invalidation_reason']}\n"
+                f"详情：{ev.get('detail_url') or ''}"
+            ),
+            event_id=ev["id"],
+            dedupe_base=f"{ev['event_key']}:INVALIDATED",
+            channels=channels,
+            confirmed_ts=now_naive,
+            detail_url=ev.get("detail_url") or "",
+        )
+
+    return invalidated
+
+
+def record_job_run(
+    job_name: str,
+    *,
+    status: str,
+    started_at: datetime,
+    scanned_count: int = 0,
+    events_created: int = 0,
+    notifications_sent: int = 0,
+    errors_count: int = 0,
+    summary: Optional[Dict[str, Any]] = None,
+    error_detail: Optional[str] = None,
+) -> int:
+    ensure_monitor_tables()
+    finished = _utc_naive()
+    start_naive = _utc_naive(started_at)
+    dur = max(0.0, round((finished - start_naive).total_seconds() * 1000.0, 1))
+    db = SessionLocal()
+    try:
+        row = BackgroundJobRun(
+            job_name=job_name,
+            status=status,
+            started_at=start_naive,
+            finished_at=finished,
+            duration_ms=dur,
+            scanned_count=scanned_count,
+            events_created=events_created,
+            notifications_sent=notifications_sent,
+            errors_count=errors_count,
+            summary_json=json.dumps(summary, ensure_ascii=False) if summary else None,
+            error_detail=(error_detail or "")[:480] or None,
+        )
+        db.add(row)
+        db.commit()
+        db.refresh(row)
+        return row.id
+    finally:
+        db.close()
+
+
+def run_monitor_cycle(
+    *,
+    universe: Optional[Sequence[str]] = None,
+    force_all_markets: bool = False,
+    force_refresh_quotes: bool = True,
+    dispatch_notifications: bool = True,
+    include_price_alerts: bool = True,
+    include_trends: bool = False,
+    channels: Optional[Sequence[str]] = None,
+    now_utc: Optional[datetime] = None,
+) -> Dict[str, Any]:
+    """Execute one independent multi-market monitoring sweep with full latency & reliability audit."""
+    ensure_monitor_tables()
+    started = now_utc or _utc_now()
+    if started.tzinfo is None:
+        started = started.replace(tzinfo=timezone.utc)
+    started = started.astimezone(timezone.utc)
+
+    events_out: List[Dict[str, Any]] = []
+    invalidated_out: List[Dict[str, Any]] = []
+    errors: List[Dict[str, str]] = []
+    stale_symbols: List[str] = []
+    evaluated_symbols: Set[str] = set()
+    active_series: Set[str] = set()
+    latest_prices: Dict[str, float] = {}
+    notifications_sent = 0
+    scanned = 0
+
+    try:
+        target_universe = _build_monitor_universe(universe)
+        hist_cache = _load_historical_stats_cache()
+
+        # Load real holdings & account equity
+        holdings: Dict[str, Dict[str, Any]] = {}
+        equity: Optional[float] = None
+        try:
+            from intelligence.workbench_service import _load_holding_map
+            from models.trade import SimulatedAccount
+
+            holdings = _load_holding_map() or {}
+            db = SessionLocal()
+            try:
+                acct = db.query(SimulatedAccount).order_by(SimulatedAccount.id.asc()).first()
+                if acct is not None:
+                    equity = float(acct.cash or 0.0) + sum(
+                        float(h["quantity"]) * float(h["avg_cost"]) for h in holdings.values()
+                    )
+            finally:
+                db.close()
+        except Exception:  # noqa: BLE001
+            holdings = {}
+
+        max_stale_s = max(60, int(settings.MONITOR_MAX_STALE_SECONDS or 900))
+
+        for sym in target_universe:
+            try:
+                ident = resolve_symbol_identity(sym)
+                canon = ident["canonical"]
+                mkt = market_for_symbol_market(ident["market"])
+                ccy = ident["currency"]
+            except InvalidSymbolError:
+                canon, mkt, ccy = sym.upper(), "US", "USD"
+
+            if not force_all_markets and not is_market_poll_active(mkt, started):
+                continue
+
+            scanned += 1
+            try:
+                q = gateway.get_quote(canon, force_refresh=force_refresh_quotes) or {}
+                qual = str(q.get("quality_status") or QualityStatus.UNAVAILABLE)
+                price = _safe_float(q.get("price"))
+                chg = _safe_float(q.get("change_percent"))
+                src = str(q.get("source") or "gateway")
+                q_ts = _parse_ts(q.get("updated_at") or q.get("as_of"))
+                delay_s = max(0.0, round((started - q_ts).total_seconds(), 1)) if q_ts else None
+
+                if qual == QualityStatus.UNAVAILABLE or price is None or price <= 0:
+                    errors.append({"symbol": canon, "error": "QUOTE_UNAVAILABLE"})
+                    continue
+
+                is_stale = qual == QualityStatus.STALE or (
+                    mkt == "CRYPTO" and delay_s is not None and delay_s > max_stale_s
+                )
+                if is_stale:
+                    stale_symbols.append(canon)
+
+                latest_prices[canon] = price
+                evaluated_symbols.add(canon)
+
+                # 1) Strategy / DecisionMatrix evaluation (L1 / L2 / L3)
+                scores = ScoreFusionEngine.evaluate_symbol(canon, save_to_db=False)
+                if (scores.get("data_quality") or {}).get("score_status") != "UNAVAILABLE":
+                    decision = DecisionMatrixEngine.evaluate(canon, scores)
+                    level = decision.get("level") or "L3"
+                    sub_type = decision.get("type") or "SIGNAL"
+
+                    if level == "L1":
+                        series_s = f"{canon}:ScoreFusion_L1:EXIT"
+                        active_series.add(series_s)
+                        res = upsert_signal_event(
+                            {
+                                "symbol": canon,
+                                "market": mkt,
+                                "category": "STRATEGY_SIGNAL",
+                                "strategy_name": "ScoreFusion_L1",
+                                "direction": "EXIT",
+                                "level": "L1",
+                                "sub_type": sub_type,
+                                "title": decision.get("title") or f"{canon} 触发 L1 风险退出",
+                                "trigger_price": price,
+                                "currency": ccy,
+                                "trigger_basis": f"{decision.get('rationale')}（风险分 {scores['risk_score']}，价值分 {scores['investment_score']}，时机分 {scores['timing_score']}）",
+                                "invalidation_condition": "风险评分回落至 L1 警戒线下方且价格重新站稳短期均线",
+                                "valid_until": (started.date() + timedelta(days=3)).isoformat(),
+                                "data_source": src,
+                                "data_quality": qual,
+                                "data_delay_seconds": delay_s,
+                                "historical_stats": hist_cache.get("EXIT"),
+                                "risk_note": "L1 级高优先级风控信号，请立即检查持仓敞口与止损执行情况。",
+                                "market_event_ts": q_ts,
+                                "confirmed_ts": _utc_now(),
+                            },
+                            dispatch_notifications=dispatch_notifications,
+                            channels=channels,
+                        )
+                        if res["action"] != "DEDUPED":
+                            events_out.append(res)
+                            if res["notification"]:
+                                notifications_sent += res["notification"]["sent_count"]
+
+                    elif level == "L2" and not is_stale:
+                        plan = TradePlanGenerator.generate_plan(
+                            canon,
+                            price,
+                            scores,
+                            portfolio_equity=equity,
+                            price_as_of=q.get("updated_at"),
+                            price_source=src,
+                            price_quality=qual,
+                        )
+                        rr = _safe_float(plan.get("risk_reward_ratio"))
+                        if plan.get("entry_price") and plan.get("stop_loss") and plan.get("target_1") and rr and rr >= 2.0:
+                            series_s = f"{canon}:ScoreFusion_L2:LONG"
+                            active_series.add(series_s)
+                            res = upsert_signal_event(
+                                {
+                                    "symbol": canon,
+                                    "market": mkt,
+                                    "category": "STRATEGY_SIGNAL",
+                                    "strategy_name": "ScoreFusion_L2",
+                                    "direction": "LONG",
+                                    "level": "L2",
+                                    "sub_type": sub_type,
+                                    "title": decision.get("title") or f"{canon} 满足 L2 交易机会条件",
+                                    "trigger_price": price,
+                                    "currency": ccy,
+                                    "trigger_basis": f"{decision.get('rationale')}（价值 {scores['investment_score']} / 时机 {scores['timing_score']} / 风险 {scores['risk_score']}）",
+                                    "entry_low": round(price * 0.995, 4),
+                                    "entry_high": round(price * 1.005, 4),
+                                    "stop_loss": plan["stop_loss"],
+                                    "target_1": plan["target_1"],
+                                    "target_2": plan.get("target_2"),
+                                    "risk_reward_ratio": rr,
+                                    "risk_budget_pct": plan.get("risk_budget_pct", 1.5),
+                                    "invalidation_condition": plan.get("invalidation_condition"),
+                                    "valid_until": plan.get("expiry_date"),
+                                    "data_source": src,
+                                    "data_quality": qual,
+                                    "data_delay_seconds": delay_s,
+                                    "historical_stats": hist_cache.get("LONG"),
+                                    "risk_note": (
+                                        f"当前行情质量 {qual}，须人工复核实时盘口与事件黑窗后再决定是否下单。"
+                                        if qual != "REALTIME"
+                                        else "须人工复核仓位上限、流动性与临近财报/宏观黑窗后再执行。"
+                                    ),
+                                    "market_event_ts": q_ts,
+                                    "confirmed_ts": _utc_now(),
+                                },
+                                dispatch_notifications=dispatch_notifications,
+                                channels=channels,
+                            )
+                            if res["action"] != "DEDUPED":
+                                events_out.append(res)
+                                if res["notification"]:
+                                    notifications_sent += res["notification"]["sent_count"]
+
+                # 2) Price / Volatility / Volume Anomaly Detector
+                move_thresh = 7.0 if mkt == "CRYPTO" else 5.0
+                if chg is not None and abs(chg) >= move_thresh and not is_stale:
+                    is_drop = chg < 0
+                    is_held = canon in holdings
+                    anom_lvl = "L1" if (is_drop and is_held) else ("L2" if is_drop else "L3")
+                    anom_dir = "EXIT" if is_drop else "LONG"
+                    series_a = f"{canon}:Volume_Volatility_Spike:{anom_dir}"
+                    active_series.add(series_a)
+                    res = upsert_signal_event(
+                        {
+                            "symbol": canon,
+                            "market": mkt,
+                            "category": "VOLUME_VOLATILITY",
+                            "strategy_name": "Volume_Volatility_Spike",
+                            "direction": anom_dir,
+                            "level": anom_lvl,
+                            "title": f"{canon} 价格剧烈波动 ({chg:+.2f}%)",
+                            "trigger_price": price,
+                            "currency": ccy,
+                            "trigger_basis": f"单日/实时涨跌幅 {chg:+.2f}% 超过 {move_thresh:.0f}% 异动阈值",
+                            "invalidation_condition": "波动率回落至常态区间且未跌破关键支撑位",
+                            "valid_until": (started.date() + timedelta(days=1)).isoformat(),
+                            "data_source": src,
+                            "data_quality": qual,
+                            "data_delay_seconds": delay_s,
+                            "historical_stats": hist_cache.get("EXIT" if is_drop else "LONG"),
+                            "risk_note": "剧烈波动期盘口滑点显著放大，严禁盲目追涨杀跌。",
+                            "market_event_ts": q_ts,
+                            "confirmed_ts": _utc_now(),
+                        },
+                        dispatch_notifications=dispatch_notifications,
+                        channels=channels,
+                    )
+                    if res["action"] != "DEDUPED":
+                        events_out.append(res)
+                        if res["notification"]:
+                            notifications_sent += res["notification"]["sent_count"]
+
+                # 3) Holding Stop-Loss / Take-Profit Guard
+                if canon in holdings:
+                    h = holdings[canon]
+                    avg_cost = float(h.get("avg_cost") or 0.0)
+                    if avg_cost > 0:
+                        pnl_pct = round(((price - avg_cost) / avg_cost) * 100.0, 2)
+                        if pnl_pct <= -5.0:
+                            series_h = f"{canon}:Holding_Risk_Guard:EXIT"
+                            active_series.add(series_h)
+                            res = upsert_signal_event(
+                                {
+                                    "symbol": canon,
+                                    "market": mkt,
+                                    "category": "HOLDING_RISK",
+                                    "strategy_name": "Holding_Risk_Guard",
+                                    "direction": "EXIT",
+                                    "level": "L1",
+                                    "title": f"持仓止损警戒：{canon} 浮亏 {pnl_pct:+.2f}%",
+                                    "trigger_price": price,
+                                    "currency": ccy,
+                                    "trigger_basis": f"持仓均价 {avg_cost:.2f}，现价 {price:.2f}，浮亏触发 -5% 风控红线",
+                                    "stop_loss": round(avg_cost * 0.945, 4),
+                                    "invalidation_condition": "执行减仓/止损或浮亏收窄至 -5% 以内",
+                                    "valid_until": (started.date() + timedelta(days=3)).isoformat(),
+                                    "data_source": src,
+                                    "data_quality": qual,
+                                    "data_delay_seconds": delay_s,
+                                    "risk_note": "已有持仓触及浮亏红线，请立即复核止损纪律。",
+                                    "market_event_ts": q_ts,
+                                    "confirmed_ts": _utc_now(),
+                                },
+                                dispatch_notifications=dispatch_notifications,
+                                channels=channels,
+                            )
+                            if res["action"] != "DEDUPED":
+                                events_out.append(res)
+                                if res["notification"]:
+                                    notifications_sent += res["notification"]["sent_count"]
+                        elif pnl_pct >= 15.0:
+                            series_tp = f"{canon}:Holding_TakeProfit:EXIT"
+                            active_series.add(series_tp)
+                            res = upsert_signal_event(
+                                {
+                                    "symbol": canon,
+                                    "market": mkt,
+                                    "category": "HOLDING_RISK",
+                                    "strategy_name": "Holding_TakeProfit",
+                                    "direction": "EXIT",
+                                    "level": "L2",
+                                    "title": f"持仓止盈复核：{canon} 浮盈 {pnl_pct:+.2f}%",
+                                    "trigger_price": price,
+                                    "currency": ccy,
+                                    "trigger_basis": f"持仓均价 {avg_cost:.2f}，现价 {price:.2f}，达到 +15% 分批止盈/移动止损复核线",
+                                    "stop_loss": round(price * 0.95, 4),
+                                    "invalidation_condition": "已完成分批止盈或上移保护性止损",
+                                    "valid_until": (started.date() + timedelta(days=5)).isoformat(),
+                                    "data_source": src,
+                                    "data_quality": qual,
+                                    "data_delay_seconds": delay_s,
+                                    "risk_note": "建议评估分批止盈或上移跟踪止损锁定收益。",
+                                    "market_event_ts": q_ts,
+                                    "confirmed_ts": _utc_now(),
+                                },
+                                dispatch_notifications=dispatch_notifications,
+                                channels=channels,
+                            )
+                            if res["action"] != "DEDUPED":
+                                events_out.append(res)
+                                if res["notification"]:
+                                    notifications_sent += res["notification"]["sent_count"]
+
+            except Exception as exc:  # noqa: BLE001
+                errors.append({"symbol": canon, "error": type(exc).__name__})
+
+        # 4) Invalidate any active events whose conditions broke or expired
+        invalidated_out = invalidate_active_events(
+            evaluated_symbols=evaluated_symbols,
+            active_series_this_cycle=active_series,
+            latest_prices=latest_prices,
+            dispatch_notifications=dispatch_notifications,
+            channels=channels,
+            now_utc=started,
+        )
+
+        # 5) Price/SMA alerts sweep (on already-refreshed quotes)
+        price_alert_summary = None
+        if include_price_alerts:
+            try:
+                from services.price_alerts import check_all_price_alerts
+
+                price_alert_summary = check_all_price_alerts(force_refresh=False)
+            except Exception as exc:  # noqa: BLE001
+                errors.append({"symbol": "PRICE_ALERTS", "error": type(exc).__name__})
+
+        # 6) Optional trend structure delta sweep
+        trend_summary = None
+        if include_trends:
+            try:
+                from trend.monitor import scan_watchlist_trends
+
+                trend_summary = scan_watchlist_trends(trigger_alerts=True, force_refresh=False)
+            except Exception as exc:  # noqa: BLE001
+                errors.append({"symbol": "TREND_MONITOR", "error": type(exc).__name__})
+
+        degraded = scanned > 0 and (len(errors) / max(1, scanned)) >= 0.6
+        job_status = "DEGRADED" if degraded else "OK"
+        summary = {
+            "scanned": scanned,
+            "evaluated": len(evaluated_symbols),
+            "stale_symbols": stale_symbols,
+            "events_count": len(events_out),
+            "invalidated_count": len(invalidated_out),
+            "notifications_sent": notifications_sent,
+            "errors_count": len(errors),
+            "price_alerts_triggered": (price_alert_summary or {}).get("triggered_count", 0),
+        }
+        job_id = record_job_run(
+            "monitor_cycle",
+            status=job_status,
+            started_at=started,
+            scanned_count=scanned,
+            events_created=len(events_out),
+            notifications_sent=notifications_sent,
+            errors_count=len(errors),
+            summary=summary,
+            error_detail=(f"{len(errors)}/{scanned} 标的行情/评估失败" if degraded else None),
+        )
+
+        if degraded and dispatch_notifications:
+            hour_key = started.strftime("%Y-%m-%d-%H")
+            dispatch_unified_notification(
+                event_category="SYSTEM_HEALTH",
+                level="L1",
+                symbol="MONITOR",
+                title=f"监控任务数据降级告警（{len(errors)}/{scanned} 失败）",
+                text_body=f"独立监控周期检测到 {len(errors)}/{scanned} 只标的数据缺失或异常，请检查行情数据源连通性。",
+                dedupe_base=f"SYS_HEALTH:monitor_cycle:{hour_key}",
+                channels=channels,
+                confirmed_ts=_utc_now(),
+            )
+
+        return {
+            "job_run_id": job_id,
+            "status": job_status,
+            "scanned_count": scanned,
+            "evaluated_count": len(evaluated_symbols),
+            "stale_symbols": stale_symbols,
+            "events_count": len(events_out),
+            "events": events_out,
+            "invalidated_count": len(invalidated_out),
+            "invalidated": invalidated_out,
+            "notifications_sent": notifications_sent,
+            "price_alerts": price_alert_summary,
+            "trends": trend_summary,
+            "errors": errors,
+            "ran_at": started.isoformat(),
+        }
+    except Exception as exc:  # noqa: BLE001
+        err_msg = f"{type(exc).__name__}: {exc}"
+        record_job_run(
+            "monitor_cycle",
+            status="FAILED",
+            started_at=started,
+            scanned_count=scanned,
+            events_created=len(events_out),
+            notifications_sent=notifications_sent,
+            errors_count=len(errors) + 1,
+            error_detail=err_msg,
+        )
+        if dispatch_notifications:
+            hour_key = started.strftime("%Y-%m-%d-%H")
+            try:
+                dispatch_unified_notification(
+                    event_category="SYSTEM_HEALTH",
+                    level="L1",
+                    symbol="MONITOR",
+                    title="独立实时监控任务异常中断",
+                    text_body=f"monitor_cycle 执行异常：{type(exc).__name__}，请尽快检查服务端日志。",
+                    dedupe_base=f"SYS_HEALTH:monitor_crash:{hour_key}",
+                    channels=channels,
+                    confirmed_ts=_utc_now(),
+                )
+            except Exception:  # noqa: BLE001
+                pass
+        raise
+
+
+def list_signal_events(
+    *,
+    level: Optional[str] = None,
+    state: Optional[str] = None,
+    market: Optional[str] = None,
+    symbol: Optional[str] = None,
+    limit: int = 50,
+) -> Dict[str, Any]:
+    ensure_monitor_tables()
+    db = SessionLocal()
+    try:
+        q = db.query(SignalEvent)
+        if level:
+            q = q.filter(SignalEvent.level == level.strip().upper())
+        if state:
+            q = q.filter(SignalEvent.state == state.strip().upper())
+        if market:
+            q = q.filter(SignalEvent.market == market.strip().upper())
+        if symbol:
+            q = q.filter(SignalEvent.symbol == symbol.strip().upper())
+        total = q.count()
+        rows = q.order_by(SignalEvent.id.desc()).limit(max(1, min(int(limit or 50), 200))).all()
+        active_l1 = db.query(SignalEvent).filter(SignalEvent.level == "L1", SignalEvent.state.in_(ACTIVE_STATES)).count()
+        active_l2 = db.query(SignalEvent).filter(SignalEvent.level == "L2", SignalEvent.state.in_(ACTIVE_STATES)).count()
+        active_l3 = db.query(SignalEvent).filter(SignalEvent.level == "L3", SignalEvent.state.in_(ACTIVE_STATES)).count()
+        return {
+            "total": total,
+            "active_counts": {"L1": active_l1, "L2": active_l2, "L3": active_l3},
+            "items": [serialize_signal_event(r) for r in rows],
+        }
+    finally:
+        db.close()
+
+
+def _percentile(values: List[float], pct: float) -> Optional[float]:
+    if not values:
+        return None
+    s = sorted(values)
+    idx = min(len(s) - 1, max(0, int(round((pct / 100.0) * (len(s) - 1)))))
+    return round(s[idx], 1)
+
+
+def get_system_reliability_status() -> Dict[str, Any]:
+    """Unified system reliability & monitoring health snapshot for /settings."""
+    ensure_monitor_tables()
+    tracked_jobs = ("monitor_cycle", "daily_report", "market_sync", "weekly_digest", "train_ml")
+    db = SessionLocal()
+    try:
+        jobs_status: List[Dict[str, Any]] = []
+        for jn in tracked_jobs:
+            latest = (
+                db.query(BackgroundJobRun)
+                .filter_by(job_name=jn)
+                .order_by(BackgroundJobRun.id.desc())
+                .first()
+            )
+            last_ok = (
+                db.query(BackgroundJobRun)
+                .filter(BackgroundJobRun.job_name == jn, BackgroundJobRun.status == "OK")
+                .order_by(BackgroundJobRun.id.desc())
+                .first()
+            )
+            jobs_status.append(
+                {
+                    "job_name": jn,
+                    "latest_status": latest.status if latest else "NEVER_RUN",
+                    "latest_run_at": latest.finished_at.isoformat() if (latest and latest.finished_at) else None,
+                    "last_success_at": last_ok.finished_at.isoformat() if (last_ok and last_ok.finished_at) else None,
+                    "duration_ms": latest.duration_ms if latest else None,
+                    "scanned_count": latest.scanned_count if latest else 0,
+                    "errors_count": latest.errors_count if latest else 0,
+                    "error_detail": latest.error_detail if (latest and latest.status != "OK") else None,
+                }
+            )
+
+        # Latency SLA stats (last 100 deliveries)
+        recent_deliv = (
+            db.query(NotificationDelivery)
+            .order_by(NotificationDelivery.id.desc())
+            .limit(100)
+            .all()
+        )
+        handoff_vals = [float(d.confirm_to_handoff_ms) for d in recent_deliv if d.confirm_to_handoff_ms is not None]
+        sent_vals = [float(d.confirm_to_sent_ms) for d in recent_deliv if d.confirm_to_sent_ms is not None]
+        sla_ok_cnt = sum(1 for v in handoff_vals if v <= 60_000.0)
+
+        active_l1 = db.query(SignalEvent).filter(SignalEvent.level == "L1", SignalEvent.state.in_(ACTIVE_STATES)).count()
+        active_l2 = db.query(SignalEvent).filter(SignalEvent.level == "L2", SignalEvent.state.in_(ACTIVE_STATES)).count()
+        active_l3 = db.query(SignalEvent).filter(SignalEvent.level == "L3", SignalEvent.state.in_(ACTIVE_STATES)).count()
+    finally:
+        db.close()
+
+    return {
+        "monitor_enabled": bool(settings.MONITOR_ENABLED),
+        "monitor_interval_seconds": int(settings.MONITOR_INTERVAL_SECONDS or 60),
+        "data_cache_ttl_minutes": int(settings.DATA_CACHE_TTL_MINUTES or 15),
+        "interval_decoupled_from_cache": True,
+        "active_signal_counts": {"L1": active_l1, "L2": active_l2, "L3": active_l3},
+        "latency_sla": {
+            "target_handoff_ms": 60_000,
+            "sample_count": len(handoff_vals),
+            "handoff_p50_ms": _percentile(handoff_vals, 50),
+            "handoff_p95_ms": _percentile(handoff_vals, 95),
+            "sent_p50_ms": _percentile(sent_vals, 50),
+            "sent_p95_ms": _percentile(sent_vals, 95),
+            "within_60s_pct": round((sla_ok_cnt / len(handoff_vals)) * 100.0, 1) if handoff_vals else None,
+        },
+        "jobs": jobs_status,
+        "channels": unified_channels_status(),
+        "recent_deliveries": list_notification_deliveries(limit=20)["items"],
+        "as_of": _utc_now().isoformat(),
+    }

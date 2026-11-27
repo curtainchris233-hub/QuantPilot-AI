@@ -249,6 +249,23 @@ def run_daily_report(
                 brief_payload=brief,
             )
 
+        try:
+            from services.realtime_monitor import record_job_run
+
+            failed_d = int((delivery or {}).get("failed_count", 0))
+            record_job_run(
+                "daily_report",
+                status="FAILED" if failed_d > 0 else "OK",
+                started_at=datetime.now(timezone.utc),
+                scanned_count=int((brief.get("report") or {}).get("counts", {}).get("evaluated", 0)),
+                events_created=int(brief.get("l1_count", 0)) + int(brief.get("l2_count", 0)),
+                notifications_sent=int((delivery or {}).get("sent_count", 0)),
+                errors_count=failed_d,
+                summary={"date": date_str},
+            )
+        except Exception:  # noqa: BLE001
+            pass
+
         return {
             "mode": "daily-report",
             "skipped": False,
@@ -392,18 +409,113 @@ def run_weekly_digest(
         }
 
 
+def run_monitor_daemon(
+    *,
+    once: bool = False,
+    force_lease: bool = False,
+    force_all_markets: bool = False,
+    include_alerts: bool = True,
+) -> Dict[str, Any]:
+    """Run the independent real-time opportunity & risk monitor (decoupled from cache TTL & daily report)."""
+    init_db()
+    from services.realtime_monitor import run_monitor_cycle
+
+    interval_s = max(15, int(settings.MONITOR_INTERVAL_SECONDS or 60))
+    if once:
+        with worker_lease_guard("worker:monitor", ttl_seconds=120, force=force_lease) as lease:
+            if not lease["acquired"]:
+                return {"mode": "monitor", "skipped": True, "reason": "LEASE_HELD"}
+            res = run_monitor_cycle(
+                force_all_markets=force_all_markets,
+                dispatch_notifications=include_alerts,
+            )
+            return {"mode": "monitor", "skipped": False, "once": True, **res}
+
+    with worker_lease_guard("worker:monitor", ttl_seconds=90, force=force_lease) as lease:
+        if not lease["acquired"]:
+            holder = lease.get("holder") or {}
+            logger.warning(
+                "Monitor daemon skipped: lease worker:monitor already held by %s until %s",
+                holder.get("owner_id", "another-worker"),
+                holder.get("expires_at", "unknown"),
+            )
+            return {"mode": "monitor", "skipped": True, "reason": "LEASE_HELD", "holder": holder}
+
+        running = True
+
+        def _stop(_signum, _frame):
+            nonlocal running
+            running = False
+
+        signal.signal(signal.SIGINT, _stop)
+        if hasattr(signal, "SIGTERM"):
+            signal.signal(signal.SIGTERM, _stop)
+
+        logger.info(
+            "QuantPilot independent real-time monitor started (interval=%ss, lease owner=%s)...",
+            interval_s,
+            lease["owner_id"],
+        )
+        last_renew = time.monotonic()
+        next_sweep = 0.0
+        cycles = 0
+        try:
+            while running:
+                now_m = time.monotonic()
+                if now_m - last_renew >= 20.0:
+                    if not renew_worker_lease("worker:monitor", lease["owner_id"], ttl_seconds=90):
+                        logger.warning("Monitor daemon lease lost; stopping cleanly.")
+                        break
+                    last_renew = now_m
+
+                if now_m >= next_sweep:
+                    try:
+                        res = run_monitor_cycle(
+                            force_all_markets=force_all_markets,
+                            dispatch_notifications=include_alerts,
+                        )
+                        cycles += 1
+                        logger.info(
+                            "Monitor cycle #%s status=%s scanned=%s events=%s sent=%s invalidated=%s",
+                            cycles,
+                            res["status"],
+                            res["scanned_count"],
+                            res["events_count"],
+                            res["notifications_sent"],
+                            res["invalidated_count"],
+                        )
+                    except Exception as exc:  # noqa: BLE001
+                        logger.error("Monitor cycle raised %s: %s", type(exc).__name__, exc)
+                    next_sweep = time.monotonic() + interval_s
+
+                time.sleep(1.0)
+        finally:
+            logger.info("QuantPilot real-time monitor stopped after %s cycle(s).", cycles)
+        return {"mode": "monitor", "skipped": False, "cycles": cycles}
+
+
 def main(argv: Optional[List[str]] = None) -> int:
     parser = argparse.ArgumentParser(description="QuantPilot AI Standalone Worker CLI")
     parser.add_argument(
         "--mode",
-        choices=["sync", "brief", "daily-report", "weekly-digest", "train-ml", "daemon"],
+        choices=["sync", "brief", "daily-report", "weekly-digest", "train-ml", "daemon", "monitor"],
         required=True,
-        help="Worker execution mode: sync, brief, daily-report, weekly-digest, train-ml, or daemon",
+        help="Worker execution mode: sync, brief, daily-report, weekly-digest, train-ml, daemon, or monitor",
+    )
+    parser.add_argument(
+        "--once",
+        action="store_true",
+        help="Run a single monitoring cycle and exit (used with --mode monitor)",
+    )
+    parser.add_argument(
+        "--all-markets",
+        action="store_true",
+        help="Scan all markets regardless of trading hours (used with --mode monitor)",
     )
     parser.add_argument(
         "--no-alerts",
         action="store_true",
-        help="Skip Sentinel alert / email dispatch after sync/brief/daily-report/weekly-digest",
+        help="Skip Sentinel alert / email dispatch after sync/brief/daily-report/weekly-digest/monitor",
     )
     parser.add_argument(
         "--no-r2",
@@ -488,6 +600,16 @@ def main(argv: Optional[List[str]] = None) -> int:
             res["symbols_scored"],
             res["data_cutoff_date"],
         )
+        return 0
+
+    if args.mode == "monitor":
+        res = run_monitor_daemon(
+            once=args.once,
+            force_lease=args.force_lease,
+            force_all_markets=args.all_markets,
+            include_alerts=not args.no_alerts,
+        )
+        logger.info("Monitor exited: skipped=%s", res.get("skipped", False))
         return 0
 
     run_daemon(force_lease=args.force_lease)
