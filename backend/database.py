@@ -88,6 +88,16 @@ _ADDED_COLUMNS = {
         "t1_stop_outcome": ("VARCHAR(16)", "VARCHAR(16)"),
         "t1_stop_resolved_date": ("VARCHAR(16)", "VARCHAR(16)"),
     },
+    "daily_briefs": {
+        "report_json": ("TEXT", "TEXT"),
+        "html_body": ("TEXT", "TEXT"),
+        "text_body": ("TEXT", "TEXT"),
+        "generated_at": ("DATETIME", "TIMESTAMP"),
+        "calendar_mode": ("VARCHAR(32)", "VARCHAR(32)"),
+    },
+    "alert_ledger": {
+        "updated_at": ("DATETIME", "TIMESTAMP"),
+    },
 }
 
 
