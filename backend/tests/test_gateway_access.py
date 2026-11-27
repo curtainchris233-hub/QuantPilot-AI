@@ -1,8 +1,9 @@
 from fastapi.testclient import TestClient
 
-from api import intelligence
+from api import backtest, intelligence
 from config import settings
 from main import app
+from strategy_lab import registry
 
 
 def test_hosted_gateway_keeps_owner_data_and_writes_private(monkeypatch):
@@ -27,6 +28,12 @@ def test_hosted_gateway_keeps_owner_data_and_writes_private(monkeypatch):
     assert client.get("/api/workbench/pulse", headers=owner).json() == {"public_only": False}
     assert client.get("/api/workbench/pulse?scope=PRIVATE_OWNER", headers=trusted).status_code == 403
 
+    for path in (
+        "overview", "versions", "validations", "validations/1", "experiments", "rd/overview"
+    ):
+        assert client.get(f"/api/strategy-lab/{path}", headers=trusted).status_code == 403
+    assert client.get("/api/strategy-lab/families", headers=trusted).status_code == 200
+
     monkeypatch.setattr(settings, "INTERNAL_SERVICE_SECRET", "")
     assert client.get("/api/backtest/strategies").status_code == 401
 
@@ -40,3 +47,42 @@ def test_local_gateway_keeps_zero_configuration_workbench(monkeypatch):
         lambda refresh, public_only: {"public_only": public_only},
     )
     assert TestClient(app).get("/api/workbench/pulse").json() == {"public_only": False}
+
+
+def test_hosted_guest_backtest_keeps_owner_trial_ledger_private(monkeypatch):
+    monkeypatch.setattr(settings, "ENVIRONMENT", "production")
+    monkeypatch.setattr(settings, "INTERNAL_SERVICE_SECRET", "test-gateway-secret")
+    monkeypatch.setattr(backtest.gateway, "get_historical_bars", lambda *args, **kwargs: [{}])
+    trial_reads, trial_writes = [], []
+
+    def get_trials(strategy_id):
+        trial_reads.append(strategy_id)
+        return 11
+
+    monkeypatch.setattr(registry, "get_cumulative_trials", get_trials)
+    monkeypatch.setattr(
+        registry,
+        "record_experiment_trial",
+        lambda **kwargs: trial_writes.append(kwargs) or {"id": 12},
+    )
+    monkeypatch.setattr(
+        backtest.BacktestEngine,
+        "run_backtest",
+        lambda **kwargs: {"success": True, "metrics": {"trial_count": kwargs["n_trials"]}},
+    )
+    client = TestClient(app)
+    gateway = {"X-QuantPilot-Service-Secret": "test-gateway-secret"}
+    payload = {"symbol": "SPY", "strategy_id": "ma_trend_cross", "benchmark_symbol": "SPY"}
+
+    guest = client.post("/api/backtest/run", headers=gateway, json=payload)
+    assert guest.status_code == 200
+    assert guest.json()["metrics"]["trial_count"] == 1
+    assert guest.json()["experiment_trial"] is None
+    assert trial_reads == trial_writes == []
+
+    owner = {**gateway, "X-QuantPilot-User-Role": "admin"}
+    private = client.post("/api/backtest/run", headers=owner, json=payload)
+    assert private.status_code == 200
+    assert private.json()["metrics"]["trial_count"] == 12
+    assert private.json()["experiment_trial"]["id"] == 12
+    assert len(trial_reads) == len(trial_writes) == 1

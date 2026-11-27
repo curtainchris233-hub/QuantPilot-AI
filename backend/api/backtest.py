@@ -53,7 +53,9 @@ def _resolve_benchmark_symbol(symbol: str, explicit_benchmark: Optional[str] = N
     return str(get_runtime_config().get("benchmark") or settings.DEFAULT_BENCHMARK).upper()
 
 
-def _safe_log_experiment(**kwargs: Any) -> Optional[Dict[str, Any]]:
+def _safe_log_experiment(request: Request, **kwargs: Any) -> Optional[Dict[str, Any]]:
+    if not request.state.can_access_private_data:
+        return None
     try:
         from strategy_lab.registry import record_experiment_trial
 
@@ -63,7 +65,7 @@ def _safe_log_experiment(**kwargs: Any) -> Optional[Dict[str, Any]]:
 
 
 @router.post("/run")
-def run_backtest(payload: Dict[str, Any] = Body(...)):
+def run_backtest(request: Request, payload: Dict[str, Any] = Body(...)):
     """
     Executes a backtest with gate check, realistic market rules (`NEXT_OPEN` + taxes/lots/limits),
     and institutional metrics (Sharpe, DSR, Regime Split, Sortino, Calmar, 95% VaR, CVaR).
@@ -132,12 +134,13 @@ def run_backtest(payload: Dict[str, Any] = Body(...)):
         benchmark_error = benchmark_error or "指数基准行情不可用"
 
     cum_trials = 1
-    try:
-        from strategy_lab.registry import get_cumulative_trials
+    if request.state.can_access_private_data:
+        try:
+            from strategy_lab.registry import get_cumulative_trials
 
-        cum_trials = get_cumulative_trials(strategy_id) + 1
-    except Exception:
-        cum_trials = 1
+            cum_trials = get_cumulative_trials(strategy_id) + 1
+        except Exception:
+            pass
 
     result = BacktestEngine.run_backtest(
         symbol=symbol,
@@ -163,6 +166,7 @@ def run_backtest(payload: Dict[str, Any] = Body(...)):
     if not result["success"]:
         gate = result.get("gate_error", {}) or {}
         _safe_log_experiment(
+            request,
             strategy_id=strategy_id,
             experiment_type="SINGLE_BACKTEST",
             symbol=symbol,
@@ -183,6 +187,7 @@ def run_backtest(payload: Dict[str, Any] = Body(...)):
 
     m = result.get("metrics") or {}
     exp_logged = _safe_log_experiment(
+        request,
         strategy_id=strategy_id,
         experiment_type="SINGLE_BACKTEST",
         symbol=symbol,
@@ -204,7 +209,7 @@ def run_backtest(payload: Dict[str, Any] = Body(...)):
 
 
 @router.post("/walk-forward")
-def api_walk_forward(payload: Dict[str, Any] = Body(...)):
+def api_walk_forward(request: Request, payload: Dict[str, Any] = Body(...)):
     """Run rolling Walk-Forward In-Sample -> Out-of-Sample validation to detect overfitting."""
     symbol = str(payload.get("symbol", "")).upper().strip()
     if not symbol:
@@ -244,6 +249,7 @@ def api_walk_forward(payload: Dict[str, Any] = Body(...)):
     )
     wsum = res.get("summary") or {}
     _safe_log_experiment(
+        request,
         strategy_id=strategy_id,
         experiment_type="WALK_FORWARD",
         symbol=symbol,
@@ -320,6 +326,7 @@ def api_batch_validate(request: Request, payload: Dict[str, Any] = Body(...)):
         partial_tp_pct=partial_tp,
     )
     _safe_log_experiment(
+        request,
         strategy_id=strategy_id,
         experiment_type="BATCH_SCAN",
         symbol=cleaned_symbols[0],
@@ -334,7 +341,7 @@ def api_batch_validate(request: Request, payload: Dict[str, Any] = Body(...)):
 
 
 @router.post("/cash-parking")
-def api_cash_parking_backtest(payload: Dict[str, Any] = Body(...)):
+def api_cash_parking_backtest(request: Request, payload: Dict[str, Any] = Body(...)):
     """Run zero-lookahead Core-Satellite SMA200 Dynamic Cash-Parking (`single` or `rotation`)."""
     from backtest.cash_parking import default_parking_symbol_for_market, run_cash_parking_backtest
 
@@ -478,6 +485,7 @@ def api_cash_parking_backtest(payload: Dict[str, Any] = Body(...)):
         )
     pm = res.get("parked_metrics") or {}
     _safe_log_experiment(
+        request,
         strategy_id=str(res.get("strategy_id") or "rotation_cash_parking"),
         experiment_type="CASH_PARKING",
         symbol=str(res.get("symbol") or "PORTFOLIO"),
@@ -494,7 +502,7 @@ def api_cash_parking_backtest(payload: Dict[str, Any] = Body(...)):
 
 
 @router.post("/param-heatmap")
-def api_param_heatmap(payload: Dict[str, Any] = Body(...)):
+def api_param_heatmap(request: Request, payload: Dict[str, Any] = Body(...)):
     """Run bounded 2D parameter plateau scan (`<= 81` cells) with anti-overfit spike detection."""
     from backtest.robustness import run_2d_param_heatmap
 
@@ -538,6 +546,7 @@ def api_param_heatmap(payload: Dict[str, Any] = Body(...)):
 
     rec = res.get("recommended_cell") or {}
     _safe_log_experiment(
+        request,
         strategy_id=strat_id,
         experiment_type="PARAM_GRID",
         symbol=symbol,

@@ -39,15 +39,9 @@ PUBLIC_READ_ROUTES = {
     "/api/signals/weekly-digest",
     "/api/trading/portfolio/diagnostics",
     "/api/backtest/strategies",
-    "/api/strategy-lab/overview",
-    "/api/strategy-lab/versions",
-    "/api/strategy-lab/validations",
-    "/api/strategy-lab/validations/{report_id}",
-    "/api/strategy-lab/experiments",
     "/api/strategy-lab/factors",
     "/api/strategy-lab/families",
     "/api/strategy-lab/rd/sandbox-spec",
-    "/api/strategy-lab/rd/overview",
     "/api/screener/universe",
 }
 PUBLIC_COMPUTE_ROUTES = {
