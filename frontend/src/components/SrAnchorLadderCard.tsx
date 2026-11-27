@@ -93,7 +93,23 @@ export function SrAnchorLadderCard({ data }: { data: SrAnchorResponse | null }) 
         </div>
 
         <div className="flex flex-wrap items-center justify-between gap-2 text-micro text-inkSoft">
-          <span>{data.action_hint_zh}</span>
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span>{data.action_hint_zh}</span>
+            {data.delta_confirmation ? (
+              <Pill
+                tone={
+                  data.delta_confirmation.status === "CONFIRMED"
+                    ? "positive"
+                    : data.delta_confirmation.status === "DIVERGENT"
+                      ? "caution"
+                      : "neutral"
+                }
+                title={`订单流口径：${data.delta_confirmation.delta_source_badge_zh}`}
+              >
+                {data.delta_confirmation.label_zh}
+              </Pill>
+            ) : null}
+          </div>
           <span className="text-nano text-muted">
             来源优先级：筹码峰 POC &gt; 缺口/前高低结构 &gt; ATR 波动兜底
           </span>

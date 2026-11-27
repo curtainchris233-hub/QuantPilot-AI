@@ -268,7 +268,7 @@ class ChanlunStructureStrategy(BaseStrategy):
         for i in range(warmup, n):
             start = max(0, i + 1 - self.lookback_window)
             window_bars = raw_bars[start : i + 1]
-            res = analyze_chanlun(window_bars)
+            res = analyze_chanlun(window_bars, orderflow_events=())
             win_len = len(res["bars"])
             if win_len < 15:
                 continue

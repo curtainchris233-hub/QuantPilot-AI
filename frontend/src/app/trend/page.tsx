@@ -1754,7 +1754,7 @@ function TrendWorkbenchInner() {
                       qScore == null ? "neutral" : qScore >= 75 ? "positive" : qScore >= 50 ? "caution" : "neutral";
                     const bd = sig.quality_breakdown;
                     const qHint = bd
-                      ? `质量分拆分：结构/背驰 ${bd.divergence_pts} + 中枢成熟度 ${bd.zhongshu_pts} + 趋势顺向 ${bd.trend_pts}`
+                      ? `质量分拆分：结构/背驰 ${bd.divergence_pts} + 中枢成熟度 ${bd.zhongshu_pts} + 趋势顺向 ${bd.trend_pts}${bd.orderflow_bonus > 0 ? ` + 订单流共振 ${bd.orderflow_bonus}` : ""}`
                       : undefined;
                     return (
                       <li key={`${sig.code}-${sig.bar_idx}`} className="px-3 py-2.5">
@@ -1766,6 +1766,14 @@ function TrendWorkbenchInner() {
                             {qScore != null ? (
                               <Pill tone={qTone} title={qHint}>
                                 ★ {qScore}
+                              </Pill>
+                            ) : null}
+                            {sig.orderflow_resonance?.confirmed ? (
+                              <Pill
+                                tone="accent"
+                                title={`因果订单流共振加分 +${sig.orderflow_resonance.bonus_pts}（${sig.orderflow_resonance.label_zh}）`}
+                              >
+                                {sig.orderflow_resonance.label_zh} +{sig.orderflow_resonance.bonus_pts}
                               </Pill>
                             ) : null}
                             {sig.filtered_by && sig.filtered_by.length > 0 ? (
