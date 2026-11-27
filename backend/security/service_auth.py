@@ -39,6 +39,9 @@ PUBLIC_COMPUTE_ROUTES = {
     "/api/backtest/run",
     "/api/backtest/walk-forward",
     "/api/backtest/batch-validate",
+    "/api/backtest/cash-parking",
+    "/api/backtest/param-heatmap",
+    "/api/backtest/monte-carlo",
     "/api/screener/scan",
     "/api/scoring/custom-evaluate",
 }
