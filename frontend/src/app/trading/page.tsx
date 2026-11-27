@@ -10,6 +10,7 @@ import {
   Bot,
   CheckCircle2,
   FlaskConical,
+  Grid3X3,
   KeyRound,
   Lock,
   PlugZap,
@@ -94,13 +95,22 @@ import {
   maskMoney,
 } from "@/components/ui";
 import ShadowTradingPanel from "@/components/ShadowTradingPanel";
+import PortfolioRiskRadarPanel from "@/components/PortfolioRiskRadarPanel";
 import { TradeLawsChecklistCard } from "@/components/TradeLawsChecklistCard";
 import TradingBotsPanel, { type BotPrefillDraft } from "@/components/TradingBotsPanel";
 import TradeJournalPanel from "@/components/TradeJournalPanel";
 
-type TradingTab = "accounts" | "risk" | "orders" | "shadow" | "bots" | "journal";
+type TradingTab = "accounts" | "portfolio_risk" | "risk" | "orders" | "shadow" | "bots" | "journal";
 
-const VALID_TABS: TradingTab[] = ["accounts", "risk", "orders", "shadow", "bots", "journal"];
+const VALID_TABS: TradingTab[] = [
+  "accounts",
+  "portfolio_risk",
+  "risk",
+  "orders",
+  "shadow",
+  "bots",
+  "journal",
+];
 
 const INPUT =
   "w-full rounded-control border border-lineStrong bg-white px-2.5 py-1.5 text-label text-ink outline-none transition-colors duration-fast focus:border-accent focus-visible:ring-2 focus-visible:ring-focus/30";
@@ -906,6 +916,11 @@ function TradingHubInner() {
               id: "accounts" as TradingTab,
               label: "账户与资产",
               icon: <Wallet className="h-3.5 w-3.5" aria-hidden />,
+            },
+            {
+              id: "portfolio_risk" as TradingTab,
+              label: "组合压测 & 相关性",
+              icon: <Grid3X3 className="h-3.5 w-3.5" aria-hidden />,
             },
             {
               id: "risk" as TradingTab,
@@ -2243,6 +2258,9 @@ function TradingHubInner() {
       {tab === "journal" ? (
         <TradeJournalPanel accounts={accounts} refreshSignal={refreshSignal} />
       ) : null}
+
+      {/* ================================================= TAB 7: CROSS-SYMBOL PORTFOLIO RISK RADAR */}
+      {tab === "portfolio_risk" ? <PortfolioRiskRadarPanel /> : null}
 
       </MotionPanel>
 

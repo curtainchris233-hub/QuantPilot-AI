@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any, Dict, Optional
 
-from fastapi import APIRouter, Body, HTTPException, Query
+from fastapi import APIRouter, Body, HTTPException, Query, Request
 
 from data_gateway.symbols import InvalidSymbolError
 from trading.brokers.base import BrokerAdapterError
@@ -83,6 +83,44 @@ def api_sync_account(account_id: int):
 @router.get("/portfolio/overview")
 def api_portfolio_overview():
     return get_aggregated_portfolio()
+
+
+@router.get("/portfolio/diagnostics")
+def api_portfolio_diagnostics(
+    request: Request,
+    base_currency: str = Query(default="CNY", description="Display currency: CNY, USD, or HKD"),
+):
+    from trading.portfolio_diagnostics import compute_portfolio_diagnostics
+
+    public_only = not bool(getattr(request.state, "can_access_private_data", True))
+    return compute_portfolio_diagnostics(
+        base_currency=base_currency,
+        public_only=public_only,
+    )
+
+
+@router.post("/portfolio/diagnostics")
+def api_custom_portfolio_diagnostics(payload: Dict[str, Any] = Body(...)):
+    from trading.portfolio_diagnostics import compute_portfolio_diagnostics
+
+    base_ccy = str(payload.get("base_currency") or "CNY")
+    items = payload.get("items")
+    if not isinstance(items, list) or len(items) < 2:
+        raise HTTPException(
+            status_code=400,
+            detail={"code": "INVALID_BASKET", "message": "自定义组合诊断至少需提供 2 只标的（items）。"},
+        )
+    try:
+        return compute_portfolio_diagnostics(
+            base_currency=base_ccy,
+            custom_items=items,
+            public_only=True,
+        )
+    except (InvalidSymbolError, ValueError) as exc:
+        raise HTTPException(
+            status_code=400,
+            detail={"code": "INVALID_BASKET", "message": str(exc)},
+        ) from exc
 
 
 @router.get("/risk-policy")

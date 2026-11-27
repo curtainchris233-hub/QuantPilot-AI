@@ -4289,3 +4289,163 @@ export function fetchOrderflowAblation(refresh = false): Promise<OrderflowAblati
 }
 
 
+/* ------------------------------------------- v3.8 PR-A: Cross-Symbol Portfolio Risk Radar & Stress */
+
+export type PortfolioCrowdingPair = {
+  symbol_a: string;
+  symbol_b: string;
+  correlation: number;
+  combined_weight_pct: number;
+  severity: "HIGH_CROWDING" | "ELEVATED_CORRELATION" | string;
+  label_zh: string;
+};
+
+export type PortfolioDiagnosticPosition = {
+  symbol: string;
+  name: string;
+  native_currency: string;
+  market_bucket: string;
+  current_weight_pct: number;
+  risk_contribution_pct: number;
+  hrp_target_weight_pct: number;
+  min_cvar_target_weight_pct: number;
+  delta_hrp_pct: number;
+  action: "TRIM" | "ADD" | "HOLD" | string;
+  action_label_zh: string;
+  beta_spy: number;
+  annualized_vol_pct: number;
+  value_by_fx: Record<string, number>;
+};
+
+export type PortfolioStressFxView = {
+  total_shock_pnl: number;
+  asset_shock_pnl: number;
+  fx_shock_pnl: number;
+  shock_pct: number;
+  post_stress_nav: number;
+};
+
+export type PortfolioStressScenario = {
+  id: string;
+  title_zh: string;
+  subtitle_zh: string;
+  worst_driver_symbol: string;
+  worst_driver_shock_pct: number;
+  multi_fx: Record<string, PortfolioStressFxView>;
+};
+
+export type PortfolioHedgeCandidate = {
+  symbol: string;
+  name: string;
+  role_zh: string;
+  corr_to_portfolio: number | null;
+  annualized_vol_pct: number | null;
+  mirror_mutex_warning: string | null;
+};
+
+export type PortfolioDiagnosticsResponse = {
+  available: boolean;
+  reason?: string;
+  as_of: string;
+  source_mode: "HOLDINGS" | "WATCHLIST_PREVIEW" | "CUSTOM_BASKET" | string;
+  source_note_zh: string;
+  alignment_mode?: string;
+  aligned_days?: number;
+  date_range?: string;
+  display_currency: string;
+  fx_quality: string;
+  fx_rates_per_usd: Record<string, number>;
+  multi_fx_totals?: Record<
+    string,
+    {
+      total_equity: number;
+      holdings_value: number;
+      cvar_95_1d_amount: number;
+    }
+  >;
+  summary?: {
+    symbols_count: number;
+    effective_bets: number;
+    top3_concentration_pct: number;
+    portfolio_beta_spy: number;
+    beta_source: string;
+    annualized_vol_pct: number;
+    diversification_benefit_pct: number;
+    cvar_95_1d_pct: number;
+    avg_pairwise_corr: number;
+    ledoit_wolf_shrinkage: number;
+    verdict: "CROWDED_CLUSTER" | "CONCENTRATED" | "BALANCED" | string;
+    verdict_label_zh: string;
+  };
+  symbols?: string[];
+  correlation_grid?: number[][];
+  correlation_matrix?: Record<string, Record<string, number>>;
+  crowding_pairs?: PortfolioCrowdingPair[];
+  positions?: PortfolioDiagnosticPosition[];
+  stress_scenarios?: PortfolioStressScenario[];
+  hedge_candidates?: PortfolioHedgeCandidate[];
+};
+
+export function fetchPortfolioDiagnostics(
+  baseCurrency = "CNY",
+): Promise<PortfolioDiagnosticsResponse> {
+  return request<PortfolioDiagnosticsResponse>(
+    `/api/trading/portfolio/diagnostics?base_currency=${encodeURIComponent(baseCurrency)}`,
+    { timeoutMs: 45_000 },
+  );
+}
+
+export function runCustomPortfolioDiagnostics(payload: {
+  base_currency?: string;
+  items: Array<{ symbol: string; weight_pct: number }>;
+}): Promise<PortfolioDiagnosticsResponse> {
+  return request<PortfolioDiagnosticsResponse>("/api/trading/portfolio/diagnostics", {
+    method: "POST",
+    body: JSON.stringify(payload),
+    timeoutMs: 45_000,
+  });
+}
+
+export type MastraPortfolioAdvisorResponse = {
+  generated_at: string;
+  model_name: string;
+  source_mode: string;
+  symbols: string[];
+  verdict: {
+    risk_posture: "BALANCED" | "ELEVATED_CROWDING" | "DEFENSIVE_TRIM_NEEDED" | string;
+    executive_summary: string;
+    crowding_diagnosis: string[];
+    rebalance_priorities: string[];
+    hedge_tradeoffs: string[];
+    invalidation_conditions: string[];
+  };
+  token_usage: {
+    input_tokens: number;
+    output_tokens: number;
+    estimated_usd: number | null;
+    pricing_known: boolean;
+  };
+  disclaimer: string;
+};
+
+export async function runMastraPortfolioAdvisor(payload: {
+  base_currency?: string;
+  items?: Array<{ symbol: string; weight_pct: number }>;
+}): Promise<MastraPortfolioAdvisorResponse> {
+  const res = await fetch("/api/mastra/portfolio", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    throw new ApiError(
+      data?.message || data?.detail?.message || "调用跨标的 AI 顾问失败",
+      {
+        status: res.status,
+        code: data?.code || data?.detail?.code,
+      },
+    );
+  }
+  return data as MastraPortfolioAdvisorResponse;
+}

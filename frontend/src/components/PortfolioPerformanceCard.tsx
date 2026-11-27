@@ -199,6 +199,14 @@ export function PortfolioPerformanceCard({
             >
               模拟盘 · {activeCcy}
             </Pill>
+            <Link
+              href="/trading?tab=portfolio_risk"
+              className="inline-flex items-center gap-0.5 text-nano font-medium text-accentStrong hover:underline"
+              title="查看跨标的相关性矩阵、极端情景冲击与 skfolio 调仓建议"
+            >
+              相关性压测
+              <ArrowUpRight className="h-3 w-3" aria-hidden />
+            </Link>
           </span>
         }
         aside={
