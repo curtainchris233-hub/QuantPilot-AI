@@ -824,6 +824,8 @@ def ingest_tradingview_webhook(
             stop_loss_price=stop_px,
             target_1_price=t1_px,
             triggered_at=now_utc,
+            signal_tier="RESEARCH_CANDIDATE",
+            is_simulation=bool(is_admin_simulation),
         )
         if isinstance(ledger_entry, dict) and ledger_entry.get("id") is not None:
             ledger_id = int(ledger_entry["id"])

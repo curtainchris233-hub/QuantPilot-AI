@@ -768,11 +768,18 @@ def _collect_strategy_status(now_utc: datetime) -> Dict[str, Any]:
     now_bjt = _fmt_bjt(now_utc)
     sources: List[str] = []
 
-    shadow_info = {"total_sessions": 0, "running_count": 0, "killed_count": 0, "graduation_ready_count": 0, "top_survivors": []}
+    shadow_info = {
+        "total_sessions": 0,
+        "running_count": 0,
+        "killed_count": 0,
+        "graduation_ready_count": 0,
+        "top_survivors": [],
+        "obituaries": [],
+    }
     try:
         from trading.shadow_engine import list_shadow_sessions
 
-        res = list_shadow_sessions() or {}
+        res = list_shadow_sessions(include_archived=True) or {}
         sessions = list(res.get("sessions") or [])
         survivors = [
             {
@@ -780,19 +787,32 @@ def _collect_strategy_status(now_utc: datetime) -> Dict[str, Any]:
                 "symbol": s.get("symbol"),
                 "strategy_id": s.get("strategy_id"),
                 "return_pct": (s.get("stats") or {}).get("total_return_pct"),
+                "return_drift_pct": (s.get("stats") or {}).get("return_drift_pct"),
                 "max_drawdown_pct": s.get("max_drawdown_pct"),
                 "graduation_ready": (s.get("stats") or {}).get("graduation_ready"),
             }
             for s in sessions
-            if s.get("status") in ("RUNNING", "GRADUATED")
+            if s.get("status") in ("RUNNING", "GRADUATED") and not s.get("is_archived")
         ]
         survivors.sort(key=lambda x: float(x.get("return_pct") or 0.0), reverse=True)
+        obituaries = [
+            {
+                "name": s.get("name"),
+                "symbol": s.get("symbol"),
+                "strategy_id": s.get("strategy_id"),
+                "max_drawdown_pct": s.get("max_drawdown_pct"),
+                "cause": (s.get("obituary") or {}).get("cause_of_death") or s.get("last_note"),
+            }
+            for s in sessions
+            if s.get("status") == "KILLED_BY_MORTALITY"
+        ][:3]
         shadow_info = {
             "total_sessions": int(res.get("count") or 0),
             "running_count": int(res.get("running_count") or 0),
             "killed_count": int(res.get("killed_count") or 0),
             "graduation_ready_count": int(res.get("graduation_ready_count") or 0),
             "top_survivors": survivors[:3],
+            "obituaries": obituaries,
         }
         sources.append("shadow_engine")
     except Exception:  # noqa: BLE001
@@ -806,7 +826,7 @@ def _collect_strategy_status(now_utc: datetime) -> Dict[str, Any]:
 
         db = SessionLocal()
         try:
-            bots = db.query(TradingBot).all()
+            bots = [b for b in db.query(TradingBot).all() if not bool(getattr(b, "is_archived", False))]
             bots_info = {
                 "total": len(bots),
                 "running": sum(1 for b in bots if b.status == "RUNNING"),
@@ -825,7 +845,14 @@ def _collect_strategy_status(now_utc: datetime) -> Dict[str, Any]:
     except Exception:  # noqa: BLE001
         pass
 
-    ledger_info: Dict[str, Any] = {"total_records": 0, "long_win_rate_pct": None, "brier_score": None}
+    ledger_info: Dict[str, Any] = {
+        "total_records": 0,
+        "formal_signals_count": 0,
+        "research_candidates_count": 0,
+        "avg_expectation_drift_pct": None,
+        "long_win_rate_pct": None,
+        "brier_score": None,
+    }
     try:
         from services.signal_ledger import get_signal_calibration_report, get_signal_ledger_summary
 
@@ -833,6 +860,9 @@ def _collect_strategy_status(now_utc: datetime) -> Dict[str, Any]:
         cal = get_signal_calibration_report(days=180) or {}
         ledger_info = {
             "total_records": int(s30.get("total_records") or 0),
+            "formal_signals_count": int(s30.get("formal_signals_count") or 0),
+            "research_candidates_count": int(s30.get("research_candidates_count") or 0),
+            "avg_expectation_drift_pct": s30.get("avg_expectation_drift_pct"),
             "long_win_rate_pct": (s30.get("long_stats") or {}).get("win_rate_pct"),
             "defense_effectiveness_pct": (s30.get("defense_stats") or {}).get("effectiveness_pct"),
             "brier_score": cal.get("brier_score"),
@@ -842,17 +872,93 @@ def _collect_strategy_status(now_utc: datetime) -> Dict[str, Any]:
     except Exception:  # noqa: BLE001
         pass
 
+    # 6-Part Credible Strategy Governance Snapshot (v4.1)
+    governance_info: Dict[str, Any] = {
+        "verified_strategies": [],
+        "recent_experiments": [],
+        "formal_signals": [],
+        "research_candidates_active": 0,
+        "drift_warnings": [],
+        "continue_research": [],
+        "retire_recommended": [],
+        "total_trials_searched": 0,
+    }
+    try:
+        from services.realtime_monitor import list_signal_events
+        from strategy_lab.registry import build_strategy_leaderboard_and_triage, list_experiment_trials
+
+        triage_res = build_strategy_leaderboard_and_triage()
+        exps_res = list_experiment_trials(limit=5)
+        formal_evs = list_signal_events(signal_tier="FORMAL", limit=5)
+
+        verified_rows = [
+            {
+                "version_tag": v["version_tag"],
+                "strategy_name": v["strategy_name"],
+                "lifecycle_state": v["lifecycle_state"],
+                "symbol": (v.get("validation_summary") or {}).get("symbol") or v.get("target_symbol"),
+                "oos_sharpe": (v.get("validation_summary") or {}).get("oos_sharpe"),
+                "oos_return_pct": (v.get("validation_summary") or {}).get("oos_return_pct"),
+                "dsr_pct": (v.get("validation_summary") or {}).get("dsr_pct"),
+                "pbo": (v.get("validation_summary") or {}).get("pbo"),
+            }
+            for v in (triage_res.get("triage") or {}).get("verified_active") or []
+        ][:5]
+        cont_rows = [
+            {
+                "version_tag": v["version_tag"],
+                "strategy_name": v["strategy_name"],
+                "reason_zh": v.get("triage_reason_zh"),
+            }
+            for v in (triage_res.get("triage") or {}).get("continue_research") or []
+        ][:4]
+        retire_rows = [
+            {
+                "version_tag": v["version_tag"],
+                "strategy_name": v["strategy_name"],
+                "reason_zh": v.get("triage_reason_zh"),
+            }
+            for v in (triage_res.get("triage") or {}).get("retire_recommended") or []
+        ][:4]
+        formal_sig_rows = [
+            {
+                "symbol": ev["symbol"],
+                "market": ev["market"],
+                "direction": ev["direction"],
+                "strategy_version_tag": ev.get("strategy_version_tag") or ev["strategy_name"],
+                "trigger_price": ev.get("trigger_price"),
+                "trigger_basis": ev.get("trigger_basis"),
+            }
+            for ev in (formal_evs.get("items") or [])
+            if ev.get("state") in ("CONFIRMED", "NOTIFIED", "ESCALATED")
+        ][:5]
+
+        governance_info = {
+            "verified_strategies": verified_rows,
+            "recent_experiments": (exps_res.get("items") or [])[:4],
+            "formal_signals": formal_sig_rows,
+            "research_candidates_active": int((formal_evs.get("active_counts") or {}).get("RESEARCH_CANDIDATE") or 0),
+            "drift_warnings": (triage_res.get("recent_drift_events") or [])[:4],
+            "continue_research": cont_rows,
+            "retire_recommended": retire_rows,
+            "total_trials_searched": int((triage_res.get("counts") or {}).get("total_trials_searched") or 0),
+        }
+        sources.append("strategy_lab_12stage")
+    except Exception:  # noqa: BLE001
+        pass
+
     return {
         "shadow": shadow_info,
         "bots": bots_info,
         "risk_policy": risk_policy_info,
         "signal_ledger_30d": ledger_info,
+        "governance": governance_info,
         "provenance": _make_provenance(
             source=", ".join(sources) if sources else "本地策略库",
             as_of=now_bjt,
-            basis="统计实时影子盘存活/淘汰、策略 Bot 运行态、风控总闸及近 30 日信号结算台账",
-            risks="样本量较小时历史胜率与 Brier 分数存在统计波动，不能直接作为实盘放大仓位依据",
-            invalidation="任一运行策略触发回撤红线或全局紧急熔断激活时立即暂停新增敞口",
+            basis="汇总 12 阶已验证策略样本外表现、全部研究试验台账、正式信号 vs 研究候选、影子盘预期偏差与策略继续/淘汰分流",
+            risks="未经 12 阶完整验真与人工准入签署的策略仅作研究候选展示，严禁直接授权真实资金自动执行",
+            invalidation="任一已验证策略实际回撤或样本外收益负向漂移越界时自动冻结版本并发送 L1 失效告警",
         ),
     }
 
@@ -980,14 +1086,42 @@ def _render_markdown(report: Dict[str, Any]) -> str:
 
     strat = report["strategy_status"]
     sh, bots, rp, sl = strat["shadow"], strat["bots"], strat["risk_policy"], strat["signal_ledger_30d"]
+    gov = strat.get("governance") or {}
+    drift_txt = (
+        f"{sl['avg_expectation_drift_pct']:+.2f}%"
+        if sl.get("avg_expectation_drift_pct") is not None
+        else "暂无已结算正式信号对比样本"
+    )
     lines.extend(
         [
             "",
-            "## 9. 已运行策略表现、最新信号与风险状态",
-            f"- **风控总闸**：执行模式 `{rp['mode']}` · 全局紧急熔断：{'已激活' if rp['kill_switch_active'] else '未触发'}",
-            f"- **零资金影子盘**：运行中 {sh['running_count']} · 达毕业标准 {sh['graduation_ready_count']} · 已回撤淘汰 {sh['killed_count']}",
-            f"- **策略 Bot**：总数 {bots['total']} · 运行中 {bots['running']} · 暂停 {bots['paused']} · 风控停机 {bots['halted']}",
-            f"- **近 30 日信号台账**：记录 {sl['total_records']} 条 · 做多胜率 {str(sl['long_win_rate_pct']) + '%' if sl.get('long_win_rate_pct') is not None else '样本不足'} · Brier 分 {sl.get('brier_score') if sl.get('brier_score') is not None else '样本不足'}",
+            "## 9. 量化策略有效性追踪、研究成果与淘汰治理",
+            f"- **风控总闸与执行态**：模式 `{rp['mode']}` · 全局熔断：{'已激活' if rp['kill_switch_active'] else '未触发'} · 影子盘运行 {sh['running_count']} / 淘汰墓碑 {sh['killed_count']} · Bot 运行 {bots['running']}/{bots['total']}",
+            f"- **已验证策略表现**：当前通过 10+ 阶验真活跃版本 {len(gov.get('verified_strategies') or [])} 个"
+            + (
+                "（"
+                + "；".join(
+                    f"{v['version_tag']}[{v['lifecycle_state']}] OOS Sharpe {v.get('oos_sharpe')}, DSR {v.get('dsr_pct')}%"
+                    for v in (gov.get("verified_strategies") or [])[:3]
+                )
+                + "）"
+                if gov.get("verified_strategies")
+                else "（暂无通过全量样本外准入的策略版本，当前全部按研究候选隔离管理）"
+            ),
+            f"- **最新研究试验归档**：累计记录参数/回测探索 N={gov.get('total_trials_searched', 0)} 次"
+            + (
+                "；最近试验："
+                + "、".join(
+                    f"{ex['strategy_id']}({ex['symbol']}·{ex['experiment_type']}->{ex['status']})"
+                    for ex in (gov.get("recent_experiments") or [])[:3]
+                )
+                if gov.get("recent_experiments")
+                else ""
+            ),
+            f"- **正式信号 vs 研究候选**：活跃正式可执行策略信号 {len(gov.get('formal_signals') or [])} 条 · 隔离研究候选观察信号 {gov.get('research_candidates_active', 0)} 条",
+            f"- **实际收益与历史预期偏差**：近 30 日结算信号均值偏差 {drift_txt} · 做多胜率 {str(sl['long_win_rate_pct']) + '%' if sl.get('long_win_rate_pct') is not None else '样本不足'} · Brier 分 {sl.get('brier_score') if sl.get('brier_score') is not None else '样本不足'}",
+            f"- **策略失效与漂移预警**：{'；'.join(d['detail_zh'] for d in (gov.get('drift_warnings') or [])[:2]) if gov.get('drift_warnings') else '暂无样本外漂移越界停机事件'}",
+            f"- **继续研究 vs 建议淘汰**：继续研究 {len(gov.get('continue_research') or [])} 个（{', '.join(v['version_tag'] for v in (gov.get('continue_research') or [])[:3]) or '无'}） | 建议淘汰/已停用 {len(gov.get('retire_recommended') or [])} 个（{', '.join(v['version_tag'] for v in (gov.get('retire_recommended') or [])[:3]) or '无'}）",
         ]
     )
 

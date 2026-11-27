@@ -220,16 +220,31 @@ def format_signal_event_payload(ev: Dict[str, Any]) -> Dict[str, str]:
         hist_str = (
             f"近 30–180 日胜率 {hist['win_rate_pct']}%（已结算 {hist.get('settled', 0)} 笔"
             + (f"，Brier {hist['brier_score']}" if hist.get("brier_score") is not None else "")
+            + (f"，样本外 Sharpe {hist['oos_sharpe']}" if hist.get("oos_sharpe") is not None else "")
+            + (f"，DSR {hist['dsr_pct']}%" if hist.get("dsr_pct") is not None else "")
             + "）"
         )
+    elif hist.get("oos_sharpe") is not None:
+        hist_str = (
+            f"12阶样本外 Sharpe {hist['oos_sharpe']} · 样本外净收益 {hist.get('oos_return_pct', 0):+.2f}% · "
+            f"DSR {hist.get('dsr_pct', '—')}% · PBO {round(float(hist['pbo']) * 100, 1) if hist.get('pbo') is not None else '—'}%"
+        )
+    elif hist.get("note"):
+        hist_str = str(hist["note"])
     else:
         hist_str = "历史结算样本尚不足（新策略/观察期，请严格控制仓位）"
 
+    sig_tier = str(ev.get("signal_tier") or "").upper()
+    tier_label = (
+        "正式已验真策略信号（可按授权执行）"
+        if sig_tier == "FORMAL"
+        else ("风控防守保护信号" if sig_tier == "PROTECTIVE_RISK" else "研究候选观察信号（未经12阶实盘准入，禁自动实盘）")
+    )
     risk_note = str(ev.get("risk_note") or "量化信号仅供参考，实盘前须核对盘口流动性与事件黑窗。")
     detail_url = str(ev.get("detail_url") or "")
 
     lines = [
-        f"标的：{sym}（市场：{mkt} · 方向：{direction} · 级别：{level}）",
+        f"标的：{sym}（市场：{mkt} · 方向：{direction} · 级别：{level} · 性质：{tier_label}）",
         f"触发时间：{trigger_time} | 触发价格：{price_str} | 策略：{strategy}",
         f"触发依据：{ev.get('trigger_basis') or '满足注册策略条件'}",
         f"入场条件与参考区间：{entry_range}",

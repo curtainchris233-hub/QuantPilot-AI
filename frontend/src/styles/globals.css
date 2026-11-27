@@ -4,6 +4,7 @@
 
 :root {
   color-scheme: light;
+  --font-inter: "Inter", -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto;
 
   /* Tailwind RGB channel variables (Glacier Light default) */
   --qp-canvas-rgb: 234 243 252;

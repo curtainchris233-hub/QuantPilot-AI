@@ -57,7 +57,7 @@ const SIDEBAR_NAV = [
   { href: "/trend", label: "K 线趋势", shortLabel: "趋势", desc: "缠论 · 共振 · 回放", icon: TrendingUp },
   { href: "/research", label: "AI 研报", shortLabel: "研报", desc: "证据链 · 反方压测", icon: BookOpenText },
   { href: "/screener", label: "选股雷达", shortLabel: "选股", desc: "多因子横截面扫描", icon: Compass },
-  { href: "/strategy", label: "策略实验室", shortLabel: "策略", desc: "回测 · WFO · 风险平价", icon: FlaskConical },
+  { href: "/strategy", label: "策略中心", shortLabel: "策略", desc: "12阶验真 · 榜单 · 回测", icon: FlaskConical },
   { href: "/signals", label: "信号中心", shortLabel: "信号", desc: "L1 / L2 / 晨报 · 周报", icon: CircleAlert },
   { href: "/trading", label: "自动交易", shortLabel: "交易", desc: "券商 · 组合压测 · 机器人", icon: ShieldCheck },
   { href: "/settings", label: "系统配置", shortLabel: "配置", desc: "数据源 · LLM · 推送", icon: Settings2 },

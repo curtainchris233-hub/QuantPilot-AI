@@ -118,6 +118,37 @@ def _serialize_run_log(log: BotRunLog) -> Dict[str, Any]:
     }
 
 
+def _verify_live_bot_strategy_admission(
+    db,
+    acct: BrokerAccount,
+    strategy_id: str,
+    strategy_version_id: Optional[int],
+) -> None:
+    """Hard gate: LIVE broker accounts ONLY accept StrategyVersions with `lifecycle_state == 'APPROVED_LIVE'`."""
+    if str(getattr(acct, "environment", "") or "").upper() != "LIVE":
+        return
+    from database import ensure_strategy_tables
+    from models.strategy_registry import StrategyVersion
+
+    ensure_strategy_tables()
+    ver: Optional[StrategyVersion] = None
+    if strategy_version_id is not None:
+        ver = db.query(StrategyVersion).filter_by(id=int(strategy_version_id)).first()
+    if ver is None:
+        ver = (
+            db.query(StrategyVersion)
+            .filter_by(strategy_id=strategy_id, lifecycle_state="APPROVED_LIVE")
+            .order_by(StrategyVersion.id.desc())
+            .first()
+        )
+    if ver is None or ver.lifecycle_state != "APPROVED_LIVE":
+        cur_state = ver.lifecycle_state if ver is not None else "UNVALIDATED"
+        raise ValueError(
+            f"实盘准入拦截：策略 {strategy_id} 当前验证状态为 {cur_state}（未完成 12 阶可信验证与人工签署 APPROVED_LIVE），"
+            "严禁接入真实资金账户（LIVE）！"
+        )
+
+
 def _serialize_bot(
     bot: TradingBot,
     account: Optional[BrokerAccount] = None,
@@ -134,6 +165,8 @@ def _serialize_bot(
         "environment": account.environment if account else None,
         "access_mode": account.access_mode if account else None,
         "strategy_id": bot.strategy_id,
+        "strategy_version_id": getattr(bot, "strategy_version_id", None),
+        "strategy_params": _parse_json(getattr(bot, "strategy_params_json", "{}"), {}),
         "strategy_name": strat_meta["name"],
         "symbols": _parse_json(bot.symbols_json, []),
         "interval": bot.interval,
@@ -146,6 +179,8 @@ def _serialize_bot(
         "veto_fail_safe_mode": bot.veto_fail_safe_mode,
         "status": bot.status,
         "halt_reason": bot.halt_reason,
+        "is_archived": bool(getattr(bot, "is_archived", False)),
+        "archived_at": _iso_utc(getattr(bot, "archived_at", None)),
         "total_runs": int(bot.total_runs or 0),
         "total_signals": int(bot.total_signals or 0),
         "total_orders": int(bot.total_orders or 0),
@@ -160,17 +195,19 @@ def _serialize_bot(
     return out
 
 
-def list_trading_bots() -> Dict[str, Any]:
+def list_trading_bots(*, include_archived: bool = False) -> Dict[str, Any]:
     ensure_trading_tables()
     ensure_bot_tables()
     db = SessionLocal()
     try:
         _ensure_defaults(db)
-        bots = db.query(TradingBot).order_by(TradingBot.id.desc()).all()
+        all_bots = db.query(TradingBot).order_by(TradingBot.id.desc()).all()
+        bots = all_bots if include_archived else [b for b in all_bots if not getattr(b, "is_archived", False)]
         acct_map = {a.id: a for a in db.query(BrokerAccount).all()}
         serialized = [_serialize_bot(b, acct_map.get(b.account_id)) for b in bots]
         return {
             "count": len(serialized),
+            "archived_count": sum(1 for b in all_bots if getattr(b, "is_archived", False)),
             "running_count": sum(1 for b in serialized if b["status"] == "RUNNING"),
             "halted_count": sum(1 for b in serialized if b["status"] == "HALTED_BY_RISK"),
             "total_veto_blocks": sum(b["total_veto_blocks"] for b in serialized),
@@ -223,6 +260,25 @@ def create_trading_bot(payload: Dict[str, Any]) -> Dict[str, Any]:
     if init_status not in ("PAUSED", "RUNNING"):
         init_status = "PAUSED"
 
+    strat_params = payload.get("strategy_params") or {}
+    if not isinstance(strat_params, dict):
+        strat_params = {}
+    ver_id_raw = payload.get("strategy_version_id")
+    ver_id: Optional[int] = int(ver_id_raw) if ver_id_raw not in (None, "") else None
+    if ver_id is None and strategy_id in get_available_strategies():
+        try:
+            from strategy_lab.registry import get_or_create_strategy_version
+
+            ver = get_or_create_strategy_version(
+                strategy_id,
+                params=strat_params,
+                timeframe=interval,
+                target_symbol=symbols[0],
+            )
+            ver_id = ver["id"]
+        except Exception:
+            ver_id = None
+
     db = SessionLocal()
     try:
         default_acct, _ = _ensure_defaults(db)
@@ -234,6 +290,9 @@ def create_trading_bot(payload: Dict[str, Any]) -> Dict[str, Any]:
         else:
             acct = default_acct
 
+        # Non-bypassable Stage 12 check on LIVE capital accounts
+        _verify_live_bot_strategy_admission(db, acct, strategy_id, ver_id)
+
         name = str(payload.get("name") or "").strip()
         if not name:
             short_strat = catalog[strategy_id]["name"].split("(")[0].strip()
@@ -243,6 +302,8 @@ def create_trading_bot(payload: Dict[str, Any]) -> Dict[str, Any]:
             name=name[:120],
             account_id=acct.id,
             strategy_id=strategy_id,
+            strategy_version_id=ver_id,
+            strategy_params_json=json.dumps(strat_params, ensure_ascii=False),
             symbols_json=json.dumps(symbols, ensure_ascii=False),
             interval=interval,
             risk_per_trade_pct=risk_pct,
@@ -295,6 +356,7 @@ def update_trading_bot(bot_id: int, payload: Dict[str, Any]) -> Dict[str, Any]:
         bot = db.query(TradingBot).filter_by(id=bot_id).first()
         if bot is None:
             raise LookupError("交易机器人不存在。")
+        acct = db.query(BrokerAccount).filter_by(id=bot.account_id).first()
 
         if "status" in payload and payload["status"] is not None:
             nxt = str(payload["status"]).strip().upper()
@@ -302,9 +364,14 @@ def update_trading_bot(bot_id: int, payload: Dict[str, Any]) -> Dict[str, Any]:
                 raise ValueError("机器人状态仅支持切换为 RUNNING 或 PAUSED。")
             if nxt == "RUNNING" and policy.kill_switch_active:
                 raise ValueError("全局 Kill-Switch 急停锁定中，请先解除急停后再恢复机器人运行。")
+            if nxt == "RUNNING" and acct is not None:
+                _verify_live_bot_strategy_admission(
+                    db, acct, bot.strategy_id, getattr(bot, "strategy_version_id", None)
+                )
             bot.status = nxt
             if nxt == "RUNNING":
                 bot.halt_reason = None
+                bot.is_archived = False
 
         if "name" in payload and str(payload["name"]).strip():
             bot.name = str(payload["name"]).strip()[:120]
@@ -327,7 +394,6 @@ def update_trading_bot(bot_id: int, payload: Dict[str, Any]) -> Dict[str, Any]:
 
         db.commit()
         db.refresh(bot)
-        acct = db.query(BrokerAccount).filter_by(id=bot.account_id).first()
         return _serialize_bot(bot, acct)
     except Exception:
         db.rollback()
@@ -337,16 +403,23 @@ def update_trading_bot(bot_id: int, payload: Dict[str, Any]) -> Dict[str, Any]:
 
 
 def delete_trading_bot(bot_id: int) -> Dict[str, Any]:
+    """Append-only soft archive: hides bot from active list while preserving 100% of BotRunLog audit rows."""
     ensure_bot_tables()
     db = SessionLocal()
     try:
         bot = db.query(TradingBot).filter_by(id=bot_id).first()
         if bot is None:
             raise LookupError("交易机器人不存在。")
-        db.query(BotRunLog).filter_by(bot_id=bot.id).delete()
-        db.delete(bot)
+        bot.is_archived = True
+        bot.archived_at = _utcnow_naive()
+        bot.status = "ARCHIVED"
         db.commit()
-        return {"deleted": True, "bot_id": bot_id}
+        return {
+            "deleted": True,
+            "archived": True,
+            "preserved_in_ledger": True,
+            "bot_id": bot_id,
+        }
     except Exception:
         db.rollback()
         raise
@@ -409,9 +482,29 @@ def _fetch_closed_bars_df(symbol: str, interval: str, closed_bars_only: bool, fo
                 "volume": float(b.get("volume") or 0.0),
             }
         )
-    if closed_bars_only and len(rows) > 30:
+    if closed_bars_only and bars and any("is_closed" in b for b in bars):
+        rows = [
+            {
+                "date": str(b.get("label") or b.get("date") or b.get("time") or ""),
+                "open": float(b.get("open") or float(b["close"])),
+                "high": float(b.get("high") or float(b["close"])),
+                "low": float(b.get("low") or float(b["close"])),
+                "close": float(b["close"]),
+                "volume": float(b.get("volume") or 0.0),
+            }
+            for b in bars
+            if float(b.get("close") or 0.0) > 0 and b.get("is_closed", True)
+        ]
+    elif closed_bars_only and len(rows) > 30:
         rows = rows[:-1]
-    return pd.DataFrame(rows)
+    df = pd.DataFrame(rows)
+    from strategy_lab.indicators import normalize_market_code, periods_per_year_for
+
+    mkt_code = normalize_market_code(symbol)
+    df.attrs["market"] = mkt_code
+    df.attrs["interval"] = interval
+    df.attrs["periods_per_year"] = periods_per_year_for(mkt_code, interval)
+    return df
 
 
 def _evaluate_symbol_signal(
@@ -463,7 +556,7 @@ def _evaluate_symbol_signal(
             },
         }
 
-    # Standard causal backtest strategy evaluation
+    # Standard causal backtest strategy evaluation with persisted parameters
     df = _fetch_closed_bars_df(symbol, bot.interval, bool(bot.closed_bars_only), force_refresh)
     if df.empty or len(df) < 25:
         return {
@@ -475,8 +568,11 @@ def _evaluate_symbol_signal(
         }
 
     strat_map = get_available_strategies()
-    strat_cls = strat_map[bot.strategy_id]["class"]
-    strat = strat_cls()
+    strat_meta = strat_map[bot.strategy_id]
+    strat_cls = strat_meta["class"]
+    custom_params = _parse_json(getattr(bot, "strategy_params_json", "{}"), {})
+    merged_params = {**(strat_meta.get("default_params") or {}), **(custom_params if isinstance(custom_params, dict) else {})}
+    strat = strat_cls(**merged_params)
     sig_series = strat.generate_signals(df)
     last_sig = int(sig_series.iloc[-1]) if len(sig_series) > 0 else 0
     last_row = df.iloc[-1]
@@ -492,10 +588,12 @@ def _evaluate_symbol_signal(
         "price": price,
         "stop_loss": sl,
         "take_profit": tp,
-        "rationale": f"{strat_map[bot.strategy_id]['name']} 在闭合 K 线 {bar_label} 输出信号 {last_sig:+d}",
+        "rationale": f"{strat_meta['name']} 在闭合 K 线 {bar_label} 输出信号 {last_sig:+d}",
         "entry_snapshot": {
             "strategy_id": bot.strategy_id,
-            "strategy_name": strat_map[bot.strategy_id]["name"],
+            "strategy_version_id": getattr(bot, "strategy_version_id", None),
+            "strategy_params": merged_params,
+            "strategy_name": strat_meta["name"],
             "interval": bot.interval,
             "bar_label": bar_label,
             "reference_price": price,
@@ -574,6 +672,41 @@ def run_bot_once(
             raise LookupError("机器人绑定的交易账户不存在。")
 
         policy_dict = _serialize_policy(policy)
+
+        if not dry_run and bot.status != "RUNNING":
+            if policy.kill_switch_active:
+                pass  # handled immediately below with HALTED log
+            else:
+                raise ValueError(
+                    f"机器人当前状态为 {bot.status}（非 RUNNING），已拦截直接下单执行；如需测试信号请使用试跑（dry_run=True）。"
+                )
+
+        if not dry_run and str(getattr(acct, "environment", "") or "").upper() == "LIVE":
+            try:
+                _verify_live_bot_strategy_admission(
+                    db, acct, bot.strategy_id, getattr(bot, "strategy_version_id", None)
+                )
+            except ValueError as exc:
+                reason = str(exc)
+                bot.status = "HALTED_BY_RISK"
+                bot.halt_reason = reason[:300]
+                bot.last_run_at = _utcnow_naive()
+                bot.last_run_summary = reason[:390]
+                log = BotRunLog(
+                    bot_id=bot.id,
+                    dry_run=False,
+                    status="HALTED",
+                    summary=reason[:390],
+                    details_json="[]",
+                )
+                db.add(log)
+                db.commit()
+                db.refresh(bot)
+                db.refresh(log)
+                return {
+                    "bot": _serialize_bot(bot, acct),
+                    "run_log": _serialize_run_log(log),
+                }
 
         # Hard Kill-Switch check -> immediately halt live bot execution
         if policy.kill_switch_active and not dry_run:

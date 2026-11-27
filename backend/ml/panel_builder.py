@@ -319,7 +319,15 @@ def build_causal_feature_panel(
         feat_df = feat_df.dropna(subset=["date_dt"]).sort_values("date_dt").reset_index(drop=True)
 
         if not macro_tbl.empty:
-            feat_df = pd.merge_asof(feat_df, macro_tbl, on="date_dt", direction="backward")
+            sym_up = str(sym).upper()
+            is_asian_session = sym_up.endswith((".SH", ".SZ", ".BJ", ".SS", ".HK"))
+            feat_df = pd.merge_asof(
+                feat_df,
+                macro_tbl,
+                on="date_dt",
+                direction="backward",
+                allow_exact_matches=not is_asian_session,
+            )
         else:
             feat_df["bench_ret_5d"] = 0.0
             feat_df["macro_bench_ret_20d"] = 0.0

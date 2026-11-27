@@ -201,6 +201,11 @@ def _serialize_entry(row: SignalLedgerEntry) -> Dict[str, Any]:
         "target_1_price": getattr(row, "target_1_price", None),
         "t1_stop_outcome": getattr(row, "t1_stop_outcome", None),
         "t1_stop_resolved_date": getattr(row, "t1_stop_resolved_date", None),
+        "signal_tier": getattr(row, "signal_tier", None) or "RESEARCH_CANDIDATE",
+        "strategy_id": getattr(row, "strategy_id", None),
+        "strategy_version_tag": getattr(row, "strategy_version_tag", None),
+        "expected_return_pct": getattr(row, "expected_return_pct", None),
+        "is_simulation": bool(getattr(row, "is_simulation", False)),
         "status": row.status,
         "settled": settled,
         "outcome_hit": hit if settled else row.outcome_hit,
@@ -230,8 +235,13 @@ def record_signal_event(
     stop_loss_price: Optional[float] = None,
     target_1_price: Optional[float] = None,
     triggered_at: Optional[datetime] = None,
+    signal_tier: str = "RESEARCH_CANDIDATE",
+    strategy_id: Optional[str] = None,
+    strategy_version_tag: Optional[str] = None,
+    expected_return_pct: Optional[float] = None,
+    is_simulation: bool = False,
 ) -> Optional[Dict[str, Any]]:
-    """Idempotently record a triggered alert, trend setup, or desk call into the ledger."""
+    """Idempotently record a triggered alert, trend setup, verified strategy signal, or desk call into the ledger."""
     price = _safe_float(entry_price)
     if price is None or price <= 0 or not dedupe_key.strip():
         return None
@@ -255,6 +265,10 @@ def record_signal_event(
         elif norm_dir == "BEAR_DEFENSE" and t1_val < price < sl_val:
             has_valid_bracket = True
 
+    tier_clean = str(signal_tier or "RESEARCH_CANDIDATE").strip().upper()
+    if tier_clean not in ("FORMAL", "RESEARCH_CANDIDATE", "PROTECTIVE_RISK"):
+        tier_clean = "RESEARCH_CANDIDATE"
+
     db = SessionLocal()
     try:
         existing = db.query(SignalLedgerEntry).filter_by(dedupe_key=dedupe_key.strip()).first()
@@ -277,6 +291,11 @@ def record_signal_event(
             stop_loss_price=round(sl_val, 4) if has_valid_bracket and sl_val is not None else None,
             target_1_price=round(t1_val, 4) if has_valid_bracket and t1_val is not None else None,
             t1_stop_outcome="OPEN" if has_valid_bracket else None,
+            signal_tier=tier_clean,
+            strategy_id=str(strategy_id).strip()[:64] if strategy_id else None,
+            strategy_version_tag=str(strategy_version_tag).strip()[:128] if strategy_version_tag else None,
+            expected_return_pct=round(float(expected_return_pct), 2) if _safe_float(expected_return_pct) is not None else None,
+            is_simulation=bool(is_simulation),
             status="OPEN",
         )
         db.add(row)
@@ -657,6 +676,7 @@ def get_signal_calibration_report(
     source: Optional[str] = None,
     signal_type: Optional[str] = None,
     min_resolved: int = DEFAULT_MIN_RESOLVED_FOR_CALIBRATION,
+    include_simulations: bool = False,
 ) -> Dict[str, Any]:
     """Return Brier calibration scorecard, T1-before-stop race stats & 4-bin reliability curve."""
     ensure_signal_ledger_tables()
@@ -674,6 +694,8 @@ def get_signal_calibration_report(
             q = q.filter(SignalLedgerEntry.signal_type == signal_type.strip().upper())
 
         rows = q.order_by(SignalLedgerEntry.triggered_at.desc(), SignalLedgerEntry.id.desc()).all()
+        if not include_simulations:
+            rows = [r for r in rows if not bool(getattr(r, "is_simulation", False))]
         items = [_serialize_entry(r) for r in rows]
         cal = compute_brier_calibration(items, min_resolved=min_resolved)
         return {
@@ -690,8 +712,13 @@ def get_signal_calibration_report(
         db.close()
 
 
-def get_signal_ledger_summary(days: int = 30, limit: int = 50) -> Dict[str, Any]:
-    """Return recent ledger entries, separated LONG vs BEAR_DEFENSE stats, and Brier calibration."""
+def get_signal_ledger_summary(
+    days: int = 30,
+    limit: int = 50,
+    *,
+    include_simulations: bool = False,
+) -> Dict[str, Any]:
+    """Return recent ledger entries, separated LONG vs BEAR_DEFENSE stats, formal vs research breakdown & drift."""
     ensure_signal_ledger_tables()
     norm_days = max(1, min(int(days or 30), 365))
     norm_limit = max(1, min(int(limit or 50), 200))
@@ -699,12 +726,14 @@ def get_signal_ledger_summary(days: int = 30, limit: int = 50) -> Dict[str, Any]
 
     db = SessionLocal()
     try:
-        rows = (
+        all_rows = (
             db.query(SignalLedgerEntry)
             .filter(SignalLedgerEntry.trigger_date >= cutoff)
             .order_by(SignalLedgerEntry.triggered_at.desc(), SignalLedgerEntry.id.desc())
             .all()
         )
+        sim_excluded = sum(1 for r in all_rows if bool(getattr(r, "is_simulation", False)))
+        rows = all_rows if include_simulations else [r for r in all_rows if not bool(getattr(r, "is_simulation", False))]
         items = [_serialize_entry(r) for r in rows]
         long_items = [x for x in items if x["direction"] == "LONG"]
         def_items = [x for x in items if x["direction"] == "BEAR_DEFENSE"]
@@ -714,11 +743,24 @@ def get_signal_ledger_summary(days: int = 30, limit: int = 50) -> Dict[str, Any]
         def_settled = [x for x in def_items if x["settled"]]
         def_hits = [x for x in def_settled if x["outcome_hit"] is True]
 
+        formal_items = [x for x in items if x.get("signal_tier") == "FORMAL"]
+        research_items = [x for x in items if x.get("signal_tier") != "FORMAL"]
+        drifts = [
+            float(x["primary_ret_pct"]) - float(x["expected_return_pct"])
+            for x in long_settled
+            if x.get("primary_ret_pct") is not None and x.get("expected_return_pct") is not None
+        ]
+        avg_drift_pct = round(sum(drifts) / len(drifts), 2) if drifts else None
+
         calibration = compute_brier_calibration(items)
 
         return {
             "days": norm_days,
             "total_records": len(items),
+            "simulations_excluded": sim_excluded,
+            "formal_signals_count": len(formal_items),
+            "research_candidates_count": len(research_items),
+            "avg_expectation_drift_pct": avg_drift_pct,
             "settled_total": len(long_settled) + len(def_settled),
             "long_stats": {
                 "total": len(long_items),

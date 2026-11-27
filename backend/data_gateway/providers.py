@@ -1054,6 +1054,7 @@ def fetch_okx_public_quote(
         "high": safe_float(row.get("high24h")),
         "low": safe_float(row.get("low24h")),
         "prev_close": prev_close,
+        "previous_close": prev_close,
         "source": "okx_public",
         "quality_status": QualityStatus.REALTIME,
         "updated_at": updated_dt.isoformat(),
@@ -1108,6 +1109,7 @@ def fetch_binance_public_quote(
         "high": safe_float(row.get("highPrice")),
         "low": safe_float(row.get("lowPrice")),
         "prev_close": prev_close,
+        "previous_close": prev_close,
         "source": "binance_public",
         "quality_status": QualityStatus.REALTIME,
         "updated_at": updated_dt.isoformat(),
@@ -1138,6 +1140,8 @@ def fetch_okx_public_bars(
         raise RuntimeError(f"OKX public candles empty for {inst_id}")
 
     is_intraday = interval in ("60m", "1h")
+    now_sec = int(datetime.now(timezone.utc).timestamp())
+    bar_span_sec = 3600 if is_intraday else 86400
     by_key: Dict[Any, Dict[str, Any]] = {}
     for item in rows:
         if not isinstance(item, list) or len(item) < 6:
@@ -1146,14 +1150,17 @@ def fetch_okx_public_bars(
         if ts_ms is None or ts_ms <= 0:
             continue
         ts_sec = int(ts_ms // 1000)
+        is_closed = (str(item[8]) == "1") if len(item) > 8 else ((ts_sec + bar_span_sec) <= now_sec)
         if is_intraday:
             bar = sanitize_intraday_bar(ts_sec, "UTC", item[1], item[2], item[3], item[4], item[5])
             if bar is not None:
+                bar["is_closed"] = bool(is_closed)
                 by_key[bar["time"]] = bar
         else:
             d_str = datetime.fromtimestamp(ts_sec, tz=timezone.utc).strftime("%Y-%m-%d")
             bar = sanitize_ohlcv_bar(d_str, item[1], item[2], item[3], item[4], item[5])
             if bar is not None:
+                bar["is_closed"] = bool(is_closed)
                 by_key[bar["date"]] = bar
 
     bars = [by_key[k] for k in sorted(by_key.keys())]
@@ -1185,6 +1192,8 @@ def fetch_binance_public_bars(
         raise RuntimeError(f"Binance public klines empty for {pair}")
 
     is_intraday = interval in ("60m", "1h")
+    now_ms = datetime.now(timezone.utc).timestamp() * 1000.0
+    bar_span_ms = 3_600_000.0 if is_intraday else 86_400_000.0
     by_key: Dict[Any, Dict[str, Any]] = {}
     for item in rows:
         if not isinstance(item, list) or len(item) < 6:
@@ -1192,15 +1201,19 @@ def fetch_binance_public_bars(
         ts_ms = safe_float(item[0])
         if ts_ms is None or ts_ms <= 0:
             continue
+        close_ms = safe_float(item[6]) if len(item) > 6 else None
+        is_closed = (close_ms <= now_ms) if (close_ms is not None and close_ms > 0) else ((ts_ms + bar_span_ms) <= now_ms)
         ts_sec = int(ts_ms // 1000)
         if is_intraday:
             bar = sanitize_intraday_bar(ts_sec, "UTC", item[1], item[2], item[3], item[4], item[5])
             if bar is not None:
+                bar["is_closed"] = bool(is_closed)
                 by_key[bar["time"]] = bar
         else:
             d_str = datetime.fromtimestamp(ts_sec, tz=timezone.utc).strftime("%Y-%m-%d")
             bar = sanitize_ohlcv_bar(d_str, item[1], item[2], item[3], item[4], item[5])
             if bar is not None:
+                bar["is_closed"] = bool(is_closed)
                 by_key[bar["date"]] = bar
 
     bars = [by_key[k] for k in sorted(by_key.keys())]

@@ -330,6 +330,13 @@ export type Strategy = {
   name: string;
   description: string;
   default_params?: Record<string, unknown>;
+  family?: string;
+  economic_rationale?: string;
+  applicable_markets?: string[];
+  supported_intervals?: string[];
+  risk_budget_pct?: number;
+  execution_conditions?: string;
+  invalidation_conditions?: string;
 };
 
 export type BacktestRequest = {
@@ -4918,6 +4925,10 @@ export type MonitorSignalEvent = {
   symbol: string;
   market: string;
   category: string;
+  signal_tier?: "FORMAL" | "RESEARCH_CANDIDATE" | "PROTECTIVE_RISK" | string;
+  executable_formal_signal?: boolean;
+  strategy_id?: string | null;
+  strategy_version_tag?: string | null;
   strategy_name: string;
   direction: string;
   level: "L1" | "L2" | "L3" | string;
@@ -4942,6 +4953,12 @@ export type MonitorSignalEvent = {
     win_rate_pct?: number | null;
     settled?: number;
     brier_score?: number | null;
+    oos_sharpe?: number | null;
+    oos_return_pct?: number | null;
+    dsr_pct?: number | null;
+    pbo?: number | null;
+    tier?: string;
+    note?: string;
   } | null;
   risk_note: string | null;
   detail_url: string | null;
@@ -4957,7 +4974,13 @@ export type MonitorSignalEvent = {
 
 export type MonitorEventsResponse = {
   total: number;
-  active_counts: { L1: number; L2: number; L3: number };
+  active_counts: {
+    L1: number;
+    L2: number;
+    L3: number;
+    FORMAL?: number;
+    RESEARCH_CANDIDATE?: number;
+  };
   items: MonitorSignalEvent[];
 };
 
@@ -5076,3 +5099,271 @@ export function fetchSystemReliabilityStatus(): Promise<SystemReliabilityStatus>
 }
 
 
+
+// ---------------------------------------------------------------------------
+// Credible Strategy Validation, Leaderboard & Append-Only Trial Ledger (v4.1)
+// ---------------------------------------------------------------------------
+
+export type ValidationStageItem = {
+  stage_num: number;
+  key: string;
+  name_zh: string;
+  status: "PASS" | "FAIL" | "WARN" | "PENDING" | string;
+  summary_zh: string;
+  metrics: Record<string, unknown>;
+};
+
+export type StrategyValidationReport = {
+  id: number;
+  strategy_version_id: number;
+  strategy_id: string;
+  symbol: string;
+  market: string;
+  timeframe: string;
+  frozen_thresholds: Record<string, number>;
+  stages: ValidationStageItem[];
+  overall_status: "VALIDATED" | "SHADOW_PASSED" | "APPROVED_LIVE" | "REJECTED" | "HOLDOUT_CONTAMINATED" | string;
+  passed_stages_count: number;
+  core_10_passed: boolean;
+  cumulative_trials_used: number;
+  net_return_pct: number | null;
+  oos_return_pct: number | null;
+  oos_sharpe: number | null;
+  dsr_pct: number | null;
+  pbo: number | null;
+  stress_2x_return_pct: number | null;
+  regime_summary: Record<
+    string,
+    {
+      bars?: number;
+      return_pct?: number;
+      sharpe?: number | null;
+      max_drawdown_pct?: number;
+    }
+  > | null;
+  bootstrap_summary: {
+    success?: boolean;
+    prob_positive_sharpe_pct?: number;
+    sharpe_ci_95?: { p2_5: number; p50: number; p97_5: number };
+    cagr_pct_ci_95?: { p2_5: number; p50: number; p97_5: number };
+    max_dd_pct_ci_95?: { p2_5: number; p50: number; p97_5: number };
+  } | null;
+  recommendation: string;
+  recommendation_zh: string | null;
+  created_at: string;
+  version?: StrategyLeaderboardRow;
+};
+
+export type StrategyDriftEventItem = {
+  id: number;
+  strategy_id: string;
+  strategy_version_id: number | null;
+  source_type: string;
+  symbol: string;
+  expected_return_pct: number | null;
+  actual_return_pct: number | null;
+  return_drift_pct: number | null;
+  expected_max_dd_pct: number | null;
+  actual_max_dd_pct: number | null;
+  severity: "OK" | "WARN" | "CRITICAL_AUTO_PAUSED" | string;
+  action_taken: string;
+  detail_zh: string;
+  created_at: string;
+};
+
+export type StrategyLeaderboardRow = {
+  id: number;
+  strategy_id: string;
+  strategy_name: string;
+  version: number;
+  version_tag: string;
+  code_hash: string;
+  params_hash: string;
+  params: Record<string, unknown>;
+  family: string;
+  economic_rationale: string;
+  applicable_markets: string[];
+  timeframe: string;
+  risk_budget_pct: number;
+  execution_conditions: string;
+  invalidation_conditions: string;
+  lifecycle_state:
+    | "RESEARCH"
+    | "VALIDATED"
+    | "SHADOW_RUNNING"
+    | "SHADOW_PASSED"
+    | "APPROVED_LIVE"
+    | "PAUSED_DRIFT"
+    | "RETIRED"
+    | string;
+  can_emit_formal_signal: boolean;
+  can_trade_live: boolean;
+  target_symbol: string | null;
+  target_market: string | null;
+  holdout_eval_count: number;
+  approved_by: string | null;
+  approved_at: string | null;
+  retired_reason: string | null;
+  cumulative_trials: number;
+  failed_experiments: number;
+  credibility_score: number;
+  validation_summary: {
+    validation_id: number;
+    symbol: string;
+    overall_status: string;
+    passed_stages_count: number;
+    core_10_passed: boolean;
+    oos_return_pct: number | null;
+    oos_sharpe: number | null;
+    dsr_pct: number | null;
+    pbo: number | null;
+    stress_2x_return_pct: number | null;
+    recommendation: string;
+    recommendation_zh: string | null;
+    validated_at: string | null;
+  } | null;
+  shadow_gate: {
+    passed: boolean;
+    status: string;
+    reason_zh: string;
+    elapsed_days: number;
+    closed_trades: number;
+    min_days: number;
+    min_trades: number;
+  };
+  latest_drift: StrategyDriftEventItem | null;
+  triage_bucket?: string;
+  triage_reason_zh?: string;
+};
+
+export type StrategyLabOverviewResponse = {
+  generated_at: string;
+  counts: {
+    total_versions: number;
+    verified_active: number;
+    approved_live: number;
+    continue_research: number;
+    retire_recommended: number;
+    total_experiments_logged: number;
+    total_trials_searched: number;
+    active_drift_alerts: number;
+  };
+  frozen_default_thresholds: Record<string, number>;
+  leaderboard: StrategyLeaderboardRow[];
+  triage: {
+    verified_active: StrategyLeaderboardRow[];
+    continue_research: StrategyLeaderboardRow[];
+    retire_recommended: StrategyLeaderboardRow[];
+  };
+  recent_drift_events: StrategyDriftEventItem[];
+};
+
+export type StrategyExperimentItem = {
+  id: number;
+  experiment_uid: string;
+  strategy_id: string;
+  strategy_version_id: number | null;
+  experiment_type: string;
+  symbol: string;
+  market: string;
+  timeframe: string;
+  trial_count_added: number;
+  cumulative_trials: number;
+  net_return_pct: number | null;
+  oos_return_pct: number | null;
+  sharpe_ratio: number | null;
+  oos_sharpe_ratio: number | null;
+  dsr_pct: number | null;
+  pbo: number | null;
+  max_drawdown_pct: number | null;
+  trade_count: number;
+  status: "PASS" | "FAIL" | "ELIMINATED" | "EXPLORATORY" | string;
+  failure_reasons: string[];
+  created_at: string;
+};
+
+export function fetchStrategyLabOverview(): Promise<StrategyLabOverviewResponse> {
+  return request<StrategyLabOverviewResponse>("/api/strategy-lab/overview", { timeoutMs: 20_000 });
+}
+
+export function run12StageVerification(payload: {
+  symbol: string;
+  strategy_id: string;
+  period?: string;
+  interval?: string;
+  params?: Record<string, unknown>;
+  initial_capital?: number;
+  commission?: number;
+  slippage_pct?: number;
+  stop_loss_pct?: number | null;
+  take_profit_pct?: number | null;
+  cooldown_bars?: number;
+}): Promise<StrategyValidationReport> {
+  return request<StrategyValidationReport>("/api/strategy-lab/verify", {
+    method: "POST",
+    body: JSON.stringify(payload),
+    timeoutMs: 85_000,
+  });
+}
+
+export function fetchValidationReport(reportId: number): Promise<StrategyValidationReport> {
+  return request<StrategyValidationReport>(`/api/strategy-lab/validations/${reportId}`, {
+    timeoutMs: 15_000,
+  });
+}
+
+export function fetchExperimentTrials(limit = 40): Promise<{
+  total_records: number;
+  total_trials_searched: number;
+  failed_or_eliminated_count: number;
+  append_only: boolean;
+  items: StrategyExperimentItem[];
+}> {
+  return request(`/api/strategy-lab/experiments?limit=${limit}`, { timeoutMs: 15_000 });
+}
+
+export function promoteVersionToShadow(
+  versionId: number,
+  payload?: { symbol?: string; initial_capital?: number; max_allowed_dd_pct?: number },
+): Promise<{ version: StrategyLeaderboardRow; shadow_session: { id: number; name: string } }> {
+  return request(`/api/strategy-lab/versions/${versionId}/promote-shadow`, {
+    method: "POST",
+    body: JSON.stringify(payload || {}),
+    timeoutMs: 20_000,
+  });
+}
+
+export function approveVersionForLive(
+  versionId: number,
+  payload: { approved_by: string; approval_note?: string },
+): Promise<{ version: StrategyLeaderboardRow }> {
+  return request(`/api/strategy-lab/versions/${versionId}/approve-live`, {
+    method: "POST",
+    body: JSON.stringify(payload),
+    timeoutMs: 15_000,
+  });
+}
+
+export function retireStrategyVersionApi(
+  versionId: number,
+  reason: string,
+): Promise<{ version: StrategyLeaderboardRow }> {
+  return request(`/api/strategy-lab/versions/${versionId}/retire`, {
+    method: "POST",
+    body: JSON.stringify({ reason }),
+    timeoutMs: 15_000,
+  });
+}
+
+export function triggerStrategyDriftCheck(): Promise<{
+  checked_at: string;
+  events_count: number;
+  auto_paused_versions: string[];
+  events: StrategyDriftEventItem[];
+}> {
+  return request("/api/strategy-lab/drift/check", {
+    method: "POST",
+    body: JSON.stringify({ dispatch_notifications: true }),
+    timeoutMs: 20_000,
+  });
+}

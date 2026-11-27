@@ -380,6 +380,13 @@ export function RealtimeMonitorPanel() {
                           <Pill tone="neutral">{MARKET_LABEL[ev.market] || ev.market}</Pill>
                           <Pill tone={dirMeta.tone}>{dirMeta.text}</Pill>
                           <Pill tone={stMeta.tone}>{stMeta.text}</Pill>
+                          {ev.signal_tier === "FORMAL" ? (
+                            <Pill tone="positive">正式已验真策略信号</Pill>
+                          ) : ev.signal_tier === "PROTECTIVE_RISK" ? (
+                            <Pill tone="negative">风控防守信号</Pill>
+                          ) : (
+                            <Pill tone="caution">研究候选 · 非自动实盘</Pill>
+                          )}
                           <span className="rounded-pill border border-line bg-surface px-2 py-0.5 text-[10.5px] font-medium text-muted">
                             第 {ev.episode_id} 轮 · {CATEGORY_LABEL[ev.category] || ev.category}
                           </span>

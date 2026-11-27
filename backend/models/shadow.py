@@ -48,8 +48,14 @@ class ShadowSession(Base):
     max_allowed_dd_pct = Column(Float, default=12.0, nullable=False)  # Non-negotiable kill ceiling
     min_graduation_trades = Column(Integer, default=5, nullable=False)
 
-    # Lifecycle state: RUNNING | PAUSED | KILLED_BY_MORTALITY | GRADUATED
+    # Lifecycle state: RUNNING | PAUSED | KILLED_BY_MORTALITY | GRADUATED | ARCHIVED
     status = Column(String(32), default="RUNNING", index=True, nullable=False)
+    strategy_version_id = Column(Integer, index=True, nullable=True)
+    expected_return_pct = Column(Float, nullable=True)
+    expected_sharpe = Column(Float, nullable=True)
+    expected_win_rate_pct = Column(Float, nullable=True)
+    is_archived = Column(Boolean, default=False, nullable=False)
+    archived_at = Column(DateTime, nullable=True)
     obituary_json = Column(Text, nullable=True)  # Structured post-mortem written upon mortality death
     last_bar_label = Column(String(48), nullable=True)
     last_signal = Column(Integer, default=0, nullable=False)

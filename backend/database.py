@@ -87,6 +87,30 @@ _ADDED_COLUMNS = {
         "target_1_price": ("FLOAT", "DOUBLE PRECISION"),
         "t1_stop_outcome": ("VARCHAR(16)", "VARCHAR(16)"),
         "t1_stop_resolved_date": ("VARCHAR(16)", "VARCHAR(16)"),
+        "signal_tier": ("VARCHAR(24) DEFAULT 'RESEARCH_CANDIDATE'", "VARCHAR(24) DEFAULT 'RESEARCH_CANDIDATE'"),
+        "strategy_id": ("VARCHAR(64)", "VARCHAR(64)"),
+        "strategy_version_tag": ("VARCHAR(128)", "VARCHAR(128)"),
+        "expected_return_pct": ("FLOAT", "DOUBLE PRECISION"),
+        "is_simulation": ("BOOLEAN DEFAULT 0", "BOOLEAN DEFAULT FALSE"),
+    },
+    "shadow_sessions": {
+        "strategy_version_id": ("INTEGER", "INTEGER"),
+        "expected_return_pct": ("FLOAT", "DOUBLE PRECISION"),
+        "expected_sharpe": ("FLOAT", "DOUBLE PRECISION"),
+        "expected_win_rate_pct": ("FLOAT", "DOUBLE PRECISION"),
+        "is_archived": ("BOOLEAN DEFAULT 0", "BOOLEAN DEFAULT FALSE"),
+        "archived_at": ("DATETIME", "TIMESTAMP"),
+    },
+    "trading_bots": {
+        "strategy_version_id": ("INTEGER", "INTEGER"),
+        "strategy_params_json": ("TEXT DEFAULT '{}'", "TEXT DEFAULT '{}'"),
+        "is_archived": ("BOOLEAN DEFAULT 0", "BOOLEAN DEFAULT FALSE"),
+        "archived_at": ("DATETIME", "TIMESTAMP"),
+    },
+    "signal_events": {
+        "signal_tier": ("VARCHAR(24) DEFAULT 'RESEARCH_CANDIDATE'", "VARCHAR(24) DEFAULT 'RESEARCH_CANDIDATE'"),
+        "strategy_id": ("VARCHAR(64)", "VARCHAR(64)"),
+        "strategy_version_tag": ("VARCHAR(128)", "VARCHAR(128)"),
     },
     "daily_briefs": {
         "report_json": ("TEXT", "TEXT"),
@@ -302,6 +326,7 @@ def ensure_shadow_tables(target_engine=None) -> None:
                 ShadowTrade.__table__,
             ],
         )
+        _migrate_columns(eng)
         if target_engine is None:
             _shadow_tables_ready_engine_id = id(eng)
 
@@ -327,6 +352,7 @@ def ensure_bot_tables(target_engine=None) -> None:
                 BotRunLog.__table__,
             ],
         )
+        _migrate_columns(eng)
         if target_engine is None:
             _bot_tables_ready_engine_id = id(eng)
 
@@ -375,13 +401,47 @@ def ensure_monitor_tables(target_engine=None) -> None:
                 BackgroundJobRun.__table__,
             ],
         )
+        _migrate_columns(eng)
         if target_engine is None:
             _monitor_tables_ready_engine_id = id(eng)
 
 
+_strategy_tables_ready_engine_id: Optional[int] = None
+
+
+def ensure_strategy_tables(target_engine=None) -> None:
+    """Idempotently create immutable strategy version, experiment ledger, validation & drift tables."""
+    global _strategy_tables_ready_engine_id
+    eng = target_engine or engine
+    if target_engine is None and _strategy_tables_ready_engine_id == id(eng):
+        return
+    with _schema_lock:
+        if target_engine is None and _strategy_tables_ready_engine_id == id(eng):
+            return
+        from models.strategy_registry import (
+            StrategyDriftEvent,
+            StrategyExperiment,
+            StrategyValidationReport,
+            StrategyVersion,
+        )
+
+        Base.metadata.create_all(
+            bind=eng,
+            tables=[
+                StrategyVersion.__table__,
+                StrategyExperiment.__table__,
+                StrategyValidationReport.__table__,
+                StrategyDriftEvent.__table__,
+            ],
+        )
+        _migrate_columns(eng)
+        if target_engine is None:
+            _strategy_tables_ready_engine_id = id(eng)
+
+
 def init_db():
-    global _market_tables_ready_engine_id, _intelligence_tables_ready_engine_id, _trend_tables_ready_engine_id, _trading_tables_ready_engine_id, _shadow_tables_ready_engine_id, _bot_tables_ready_engine_id, _alert_tables_ready_engine_id, _monitor_tables_ready_engine_id
-    from models import market, score, setting, signal, signal_ledger, trade, intelligence, trend, trading, shadow, bot, alerts, alert, monitor  # noqa: F401
+    global _market_tables_ready_engine_id, _intelligence_tables_ready_engine_id, _trend_tables_ready_engine_id, _trading_tables_ready_engine_id, _shadow_tables_ready_engine_id, _bot_tables_ready_engine_id, _alert_tables_ready_engine_id, _monitor_tables_ready_engine_id, _strategy_tables_ready_engine_id
+    from models import market, score, setting, signal, signal_ledger, trade, intelligence, trend, trading, shadow, bot, alerts, alert, monitor, strategy_registry  # noqa: F401
     from sentinel import lease_lock  # noqa: F401
     from services import tv_webhook  # noqa: F401
 
@@ -396,6 +456,7 @@ def init_db():
         _bot_tables_ready_engine_id = id(engine)
         _alert_tables_ready_engine_id = id(engine)
         _monitor_tables_ready_engine_id = id(engine)
+        _strategy_tables_ready_engine_id = id(engine)
     ensure_default_account()
     logger.info("Database tables initialized successfully.")
 

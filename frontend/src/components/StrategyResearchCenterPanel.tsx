@@ -1,0 +1,853 @@
+"use client";
+
+import { useCallback, useEffect, useState } from "react";
+import {
+  Activity,
+  Archive,
+  CheckCircle2,
+  ClipboardCheck,
+  Clock,
+  FileSearch,
+  FlaskConical,
+  Lock,
+  Play,
+  RefreshCw,
+  Rocket,
+  ShieldAlert,
+  ShieldCheck,
+  XCircle,
+} from "lucide-react";
+import {
+  ApiError,
+  approveVersionForLive,
+  fetchExperimentTrials,
+  fetchStrategyLabOverview,
+  fetchValidationReport,
+  promoteVersionToShadow,
+  retireStrategyVersionApi,
+  run12StageVerification,
+  triggerStrategyDriftCheck,
+  type StrategyExperimentItem,
+  type StrategyLabOverviewResponse,
+  type StrategyLeaderboardRow,
+  type StrategyValidationReport,
+} from "@/lib/api";
+import {
+  Badge,
+  Button,
+  Card,
+  CardHeader,
+  EmptyBlock,
+  ErrorBlock,
+  LoadingBlock,
+  Metric,
+  Notice,
+  Pill,
+  SegmentedTabs,
+  TableWrap,
+  Td,
+  Th,
+  type PillTone,
+  fmtNumber,
+  fmtPct,
+  formatDateTime,
+} from "@/components/ui";
+import { useToast } from "@/components/motion";
+
+type Props = {
+  symbol: string;
+  strategyId: string;
+  period: string;
+  initialCapital: number;
+  commission: number;
+  slippagePct: number;
+  stopLossPct: number | null;
+  takeProfitPct: number | null;
+  cooldownBars: number;
+};
+
+const LIFECYCLE_META: Record<string, { label: string; tone: PillTone }> = {
+  RESEARCH: { label: "研究候选 (禁实盘)", tone: "neutral" },
+  VALIDATED: { label: "前10阶已验真", tone: "accent" },
+  SHADOW_RUNNING: { label: "影子盘前向验证中", tone: "caution" },
+  SHADOW_PASSED: { label: "影子盘达标待审", tone: "positive" },
+  APPROVED_LIVE: { label: "已准入实盘", tone: "positive" },
+  PAUSED_DRIFT: { label: "漂移自动冻结", tone: "negative" },
+  RETIRED: { label: "已淘汰退役", tone: "negative" },
+};
+
+const STAGE_TONE: Record<string, PillTone> = {
+  PASS: "positive",
+  FAIL: "negative",
+  WARN: "caution",
+  PENDING: "neutral",
+};
+
+const STAGE_LABEL: Record<string, string> = {
+  PASS: "通过",
+  FAIL: "未通过",
+  WARN: "警示",
+  PENDING: "待前向/人工准入",
+};
+
+const TRIAGE_META: Record<string, { label: string; tone: PillTone }> = {
+  VERIFIED_ACTIVE: { label: "继续使用/跟踪", tone: "positive" },
+  CONTINUE_RESEARCH: { label: "继续研究隔离", tone: "caution" },
+  RETIRE_RECOMMENDED: { label: "建议淘汰/停用", tone: "negative" },
+};
+
+export function StrategyResearchCenterPanel({
+  symbol,
+  strategyId,
+  period,
+  initialCapital,
+  commission,
+  slippagePct,
+  stopLossPct,
+  takeProfitPct,
+  cooldownBars,
+}: Props) {
+  const { toast } = useToast();
+  const [subView, setSubView] = useState<"leaderboard" | "scorecard" | "experiments">("leaderboard");
+  const [triageFilter, setTriageFilter] = useState<"ALL" | "VERIFIED_ACTIVE" | "CONTINUE_RESEARCH" | "RETIRE_RECOMMENDED">("ALL");
+
+  const [overview, setOverview] = useState<StrategyLabOverviewResponse | null>(null);
+  const [loadingOverview, setLoadingOverview] = useState(true);
+  const [overviewError, setOverviewError] = useState<string | null>(null);
+
+  const [experiments, setExperiments] = useState<StrategyExperimentItem[]>([]);
+  const [expTotalTrials, setExpTotalTrials] = useState(0);
+  const [expFailedCount, setExpFailedCount] = useState(0);
+
+  const [activeReport, setActiveReport] = useState<StrategyValidationReport | null>(null);
+  const [verifying, setVerifying] = useState(false);
+  const [busyVersionId, setBusyVersionId] = useState<number | null>(null);
+  const [checkingDrift, setCheckingDrift] = useState(false);
+
+  // Inline Stage-12 sign-off input (zero blocking browser dialogs)
+  const [signingVersionId, setSigningVersionId] = useState<number | null>(null);
+  const [reviewerName, setReviewerName] = useState("OwnerAdmin");
+
+  const loadAll = useCallback(async () => {
+    setLoadingOverview(true);
+    setOverviewError(null);
+    try {
+      const [ov, exps] = await Promise.all([
+        fetchStrategyLabOverview(),
+        fetchExperimentTrials(45),
+      ]);
+      setOverview(ov);
+      setExperiments(exps.items || []);
+      setExpTotalTrials(exps.total_trials_searched || 0);
+      setExpFailedCount(exps.failed_or_eliminated_count || 0);
+    } catch (e) {
+      setOverviewError((e as ApiError).message || "加载策略研究中心失败");
+    } finally {
+      setLoadingOverview(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadAll();
+  }, [loadAll]);
+
+  const handleRun12Stage = async () => {
+    const cleanSym = symbol.trim().toUpperCase();
+    if (!cleanSym) return;
+    setVerifying(true);
+    try {
+      const effPeriod = period === "6mo" || period === "1y" ? "2y" : period;
+      const report = await run12StageVerification({
+        symbol: cleanSym,
+        strategy_id: strategyId,
+        period: effPeriod,
+        interval: "1d",
+        initial_capital: initialCapital,
+        commission,
+        slippage_pct: slippagePct,
+        stop_loss_pct: stopLossPct,
+        take_profit_pct: takeProfitPct,
+        cooldown_bars: cooldownBars,
+      });
+      setActiveReport(report);
+      setSubView("scorecard");
+      await loadAll();
+      toast({
+        tone: report.core_10_passed ? "success" : "warn",
+        title: `12 阶可信验真完成 · ${report.overall_status}`,
+        description: report.recommendation_zh || `通过 ${report.passed_stages_count}/12 阶`,
+      });
+    } catch (e) {
+      toast({
+        tone: "danger",
+        title: "12 阶策略验真执行失败",
+        description: (e as ApiError).message || "请检查标的行情长度（建议至少 2 年日线）。",
+      });
+    } finally {
+      setVerifying(false);
+    }
+  };
+
+  const handleInspectReport = async (reportId: number) => {
+    try {
+      const rep = await fetchValidationReport(reportId);
+      setActiveReport(rep);
+      setSubView("scorecard");
+    } catch (e) {
+      toast({
+        tone: "danger",
+        title: "读取验证报告失败",
+        description: (e as ApiError).message,
+      });
+    }
+  };
+
+  const handlePromoteShadow = async (row: StrategyLeaderboardRow) => {
+    setBusyVersionId(row.id);
+    try {
+      const res = await promoteVersionToShadow(row.id, {
+        symbol: row.target_symbol || symbol || "NVDA",
+        initial_capital: initialCapital,
+      });
+      await loadAll();
+      toast({
+        tone: "success",
+        title: `已晋级实时影子盘「${res.shadow_session.name}」`,
+        description: "第 11 阶前向考核启动：须累计 ≥14 天且 ≥10 笔闭环成交。",
+      });
+    } catch (e) {
+      toast({
+        tone: "danger",
+        title: "晋级影子盘被拦截",
+        description: (e as ApiError).message,
+      });
+    } finally {
+      setBusyVersionId(null);
+    }
+  };
+
+  const handleApproveLive = async (versionId: number) => {
+    setBusyVersionId(versionId);
+    try {
+      const res = await approveVersionForLive(versionId, {
+        approved_by: reviewerName.trim() || "OwnerAdmin",
+        approval_note: "人工复核 1–11 阶通过后签署实盘准入",
+      });
+      setSigningVersionId(null);
+      await loadAll();
+      toast({
+        tone: "success",
+        title: `策略版本 ${res.version.version_tag} 已获实盘准入`,
+        description: "已解锁 APPROVED_LIVE 生命周期状态。",
+      });
+    } catch (e) {
+      toast({
+        tone: "danger",
+        title: "实盘准入签署被硬闸门拒绝",
+        description: (e as ApiError).message,
+      });
+    } finally {
+      setBusyVersionId(null);
+    }
+  };
+
+  const handleRetire = async (row: StrategyLeaderboardRow) => {
+    setBusyVersionId(row.id);
+    try {
+      await retireStrategyVersionApi(row.id, "样本外风险调整收益不达标或发生漂移，主动淘汰归档");
+      await loadAll();
+      toast({
+        tone: "warn",
+        title: `已淘汰下线 ${row.version_tag}`,
+        description: "关联影子盘与机器人已自动暂停，历史试验账本永久保留。",
+      });
+    } catch (e) {
+      toast({
+        tone: "danger",
+        title: "淘汰操作失败",
+        description: (e as ApiError).message,
+      });
+    } finally {
+      setBusyVersionId(null);
+    }
+  };
+
+  const handleDriftCheck = async () => {
+    setCheckingDrift(true);
+    try {
+      const res = await triggerStrategyDriftCheck();
+      await loadAll();
+      toast({
+        tone: res.auto_paused_versions.length > 0 ? "warn" : "success",
+        title: "策略绩效漂移巡检完成",
+        description:
+          res.auto_paused_versions.length > 0
+            ? `自动冻结漂移越界版本：${res.auto_paused_versions.join(", ")}`
+            : `检查完成，新增漂移记录 ${res.events_count} 条，无越界停机策略。`,
+      });
+    } catch (e) {
+      toast({
+        tone: "danger",
+        title: "漂移巡检失败",
+        description: (e as ApiError).message,
+      });
+    } finally {
+      setCheckingDrift(false);
+    }
+  };
+
+  const counts = overview?.counts;
+  const rows: StrategyLeaderboardRow[] = (() => {
+    if (!overview) return [];
+    if (triageFilter === "VERIFIED_ACTIVE") return overview.triage.verified_active;
+    if (triageFilter === "CONTINUE_RESEARCH") return overview.triage.continue_research;
+    if (triageFilter === "RETIRE_RECOMMENDED") return overview.triage.retire_recommended;
+    const retireIds = new Set(overview.triage.retire_recommended.map((r) => r.id));
+    const verifiedIds = new Set(overview.triage.verified_active.map((r) => r.id));
+    return overview.leaderboard.map((r) => ({
+      ...r,
+      triage_bucket: retireIds.has(r.id)
+        ? "RETIRE_RECOMMENDED"
+        : verifiedIds.has(r.id)
+          ? "VERIFIED_ACTIVE"
+          : "CONTINUE_RESEARCH",
+    }));
+  })();
+
+  return (
+    <div className="space-y-3">
+      {/* Core North-Star Banner & 12-Stage Action Trigger */}
+      <Card>
+        <CardHeader
+          icon={<ShieldCheck className="h-4 w-4 text-accent" aria-hidden />}
+          title={
+            <span className="flex flex-wrap items-center gap-2">
+              <span>可信策略研究中心 · 12 阶不可绕过验证流水线</span>
+              <Badge tone="accent">NEXT_OPEN 真实撮合</Badge>
+              <Pill tone="neutral">DSR ≥ 90% · PBO ≤ 35%</Pill>
+            </span>
+          }
+          description="不以策略数量、技术指标复杂度或样本内最高收益作为评价标准；严格按扣除真实税费滑点后的独立样本外 Sharpe、DSR、PBO、2x 成本抗压及 ≥14 天实时影子盘决定继续使用或淘汰。"
+          aside={
+            <div className="flex flex-wrap items-center gap-1.5">
+              <Button
+                size="sm"
+                variant="secondary"
+                loading={checkingDrift}
+                onClick={handleDriftCheck}
+                icon={<Activity className="h-3.5 w-3.5" aria-hidden />}
+              >
+                漂移巡检
+              </Button>
+              <Button
+                size="sm"
+                variant="secondary"
+                onClick={() => void loadAll()}
+                icon={<RefreshCw className="h-3.5 w-3.5" aria-hidden />}
+              >
+                刷新
+              </Button>
+              <Button
+                size="sm"
+                variant="primary"
+                loading={verifying}
+                onClick={handleRun12Stage}
+                icon={<Play className="h-3.5 w-3.5" aria-hidden />}
+              >
+                对 {symbol || "当前标的"} 运行 12 阶全链路验真
+              </Button>
+            </div>
+          }
+        />
+
+        {counts ? (
+          <div className="grid grid-cols-2 gap-px border-t border-line bg-line lg:grid-cols-5 [&>div]:bg-panel">
+            <Metric
+              label="已验真策略 / 实盘准入"
+              value={`${counts.verified_active} / ${counts.approved_live}`}
+              hint="仅已验真版本可发正式信号"
+            />
+            <Metric
+              label="继续研究候选池"
+              value={String(counts.continue_research)}
+              hint="严格隔离为研究用途"
+            />
+            <Metric
+              label="建议淘汰 / 已冻结"
+              value={String(counts.retire_recommended)}
+              hint="过拟合、泄漏或回撤阵亡"
+            />
+            <Metric
+              label="累计试验搜索次数 N"
+              value={String(counts.total_trials_searched || expTotalTrials)}
+              hint={`含失败/淘汰 ${expFailedCount} 笔 · 驱动 DSR`}
+            />
+            <Metric
+              label="实时绩效漂移预警"
+              value={String(counts.active_drift_alerts)}
+              hint="超限自动冻结版本并推送 L1"
+            />
+          </div>
+        ) : null}
+      </Card>
+
+      {/* Sub-navigation */}
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <SegmentedTabs
+          ariaLabel="策略研究中心视图"
+          size="sm"
+          value={subView}
+          onChange={setSubView}
+          items={[
+            { id: "leaderboard", label: "策略有效性与淘汰排行榜" },
+            {
+              id: "scorecard",
+              label: activeReport ? `12 阶验真报告 (${activeReport.symbol})` : "12 阶验真逐项审计卡",
+            },
+            { id: "experiments", label: `不可删改研究试验台账 (${experiments.length})` },
+          ]}
+        />
+
+        {subView === "leaderboard" ? (
+          <div className="flex flex-wrap items-center gap-1">
+            {(
+              [
+                ["ALL", "全部版本"],
+                ["VERIFIED_ACTIVE", "继续使用"],
+                ["CONTINUE_RESEARCH", "继续研究"],
+                ["RETIRE_RECOMMENDED", "建议淘汰"],
+              ] as const
+            ).map(([key, label]) => (
+              <button
+                key={key}
+                type="button"
+                onClick={() => setTriageFilter(key)}
+                className={`rounded-pill border px-2.5 py-0.5 text-micro font-medium transition-colors duration-fast ${
+                  triageFilter === key
+                    ? "border-accent bg-accent/10 text-accentStrong"
+                    : "border-line bg-surface text-muted hover:text-ink"
+                }`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+        ) : null}
+      </div>
+
+      {/* ================================================= VIEW 1: LEADERBOARD & TRIAGE */}
+      {subView === "leaderboard" ? (
+        <Card>
+          {loadingOverview ? (
+            <LoadingBlock label="正在加载不可变策略版本、样本外验真与淘汰分流排行榜…" rows={5} />
+          ) : overviewError ? (
+            <ErrorBlock title="策略排行榜加载失败" message={overviewError} onRetry={() => void loadAll()} />
+          ) : rows.length === 0 ? (
+            <EmptyBlock
+              title="当前分流筛选下暂无策略版本"
+              description="可切换筛选标签，或点击上方「运行 12 阶全链路验真」对当前选定策略执行完整样本外检验。"
+            />
+          ) : (
+            <>
+              <TableWrap>
+                <table className="w-full min-w-[920px] border-collapse text-left">
+                  <thead>
+                    <tr className="border-b border-line bg-panelAlt/60">
+                      <Th>策略版本 / 家族</Th>
+                      <Th>生命周期</Th>
+                      <Th>治理结论</Th>
+                      <Th className="text-right">可信分</Th>
+                      <Th className="text-right">净 OOS Sharpe</Th>
+                      <Th className="text-right">DSR / PBO</Th>
+                      <Th className="text-right">2x成本收益</Th>
+                      <Th className="text-right">试验数 N</Th>
+                      <Th>第11阶影子盘进度</Th>
+                      <Th className="text-right">治理操作</Th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-line">
+                    {rows.map((row) => {
+                      const lc = LIFECYCLE_META[row.lifecycle_state] || {
+                        label: row.lifecycle_state,
+                        tone: "neutral" as PillTone,
+                      };
+                      const trMeta = TRIAGE_META[row.triage_bucket || "CONTINUE_RESEARCH"] || TRIAGE_META.CONTINUE_RESEARCH;
+                      const vs = row.validation_summary;
+                      const busy = busyVersionId === row.id;
+
+                      return (
+                        <tr key={row.id} className="hover:bg-accent/[0.025]">
+                          <Td>
+                            <div className="space-y-0.5">
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <span className="font-semibold text-ink">{row.strategy_name}</span>
+                                <Pill tone="neutral">{row.timeframe}</Pill>
+                              </div>
+                              <div className="num text-nano text-muted">
+                                {row.version_tag}
+                                {vs?.symbol ? ` · 验真标的 ${vs.symbol}` : ""}
+                                {row.holdout_eval_count > 1 ? " · 保留集重复调用警告" : ""}
+                              </div>
+                              <div className="line-clamp-1 max-w-[280px] text-nano text-inkSoft" title={row.economic_rationale}>
+                                {row.economic_rationale}
+                              </div>
+                            </div>
+                          </Td>
+                          <Td>
+                            <Pill tone={lc.tone}>{lc.label}</Pill>
+                          </Td>
+                          <Td>
+                            <Pill tone={trMeta.tone}>{trMeta.label}</Pill>
+                          </Td>
+                          <Td className="num text-right font-semibold text-ink">
+                            {vs ? fmtNumber(row.credibility_score, 1) : "—"}
+                          </Td>
+                          <Td className="num text-right font-semibold">
+                            {vs?.oos_sharpe != null ? fmtNumber(vs.oos_sharpe, 2) : "未验真"}
+                          </Td>
+                          <Td className="num text-right text-micro">
+                            {vs ? (
+                              <span>
+                                {vs.dsr_pct != null ? `${fmtNumber(vs.dsr_pct, 1)}%` : "—"} /{" "}
+                                {vs.pbo != null ? `${fmtNumber(vs.pbo * 100, 1)}%` : "—"}
+                              </span>
+                            ) : (
+                              "—"
+                            )}
+                          </Td>
+                          <Td className="num text-right">
+                            {vs?.stress_2x_return_pct != null ? fmtPct(vs.stress_2x_return_pct) : "—"}
+                          </Td>
+                          <Td className="num text-right text-micro">
+                            {row.cumulative_trials}
+                          </Td>
+                          <Td>
+                            <div className="text-nano text-inkSoft">
+                              {row.shadow_gate.passed ? (
+                                <span className="font-medium text-up">
+                                  已达标 ({row.shadow_gate.elapsed_days}d / {row.shadow_gate.closed_trades}笔)
+                                </span>
+                              ) : (
+                                <span className="text-muted">
+                                  {row.shadow_gate.elapsed_days}/{row.shadow_gate.min_days}天 ·{" "}
+                                  {row.shadow_gate.closed_trades}/{row.shadow_gate.min_trades}笔
+                                </span>
+                              )}
+                            </div>
+                          </Td>
+                          <Td className="text-right">
+                            <div className="flex flex-wrap items-center justify-end gap-1">
+                              {vs?.validation_id ? (
+                                <Button
+                                  size="sm"
+                                  variant="secondary"
+                                  onClick={() => void handleInspectReport(vs.validation_id)}
+                                  icon={<FileSearch className="h-3 w-3" aria-hidden />}
+                                >
+                                  报告
+                                </Button>
+                              ) : null}
+                              {row.lifecycle_state === "VALIDATED" ? (
+                                <Button
+                                  size="sm"
+                                  variant="secondary"
+                                  loading={busy}
+                                  onClick={() => void handlePromoteShadow(row)}
+                                  icon={<Rocket className="h-3 w-3 text-accent" aria-hidden />}
+                                >
+                                  晋级影子盘
+                                </Button>
+                              ) : null}
+                              {row.lifecycle_state === "SHADOW_PASSED" ? (
+                                signingVersionId === row.id ? (
+                                  <div className="flex items-center gap-1">
+                                    <input
+                                      value={reviewerName}
+                                      onChange={(e) => setReviewerName(e.target.value)}
+                                      placeholder="审核人"
+                                      className="w-24 rounded-control border border-lineStrong bg-surface px-2 py-1 text-micro text-ink"
+                                    />
+                                    <Button
+                                      size="sm"
+                                      variant="primary"
+                                      loading={busy}
+                                      onClick={() => void handleApproveLive(row.id)}
+                                    >
+                                      确认签署
+                                    </Button>
+                                  </div>
+                                ) : (
+                                  <Button
+                                    size="sm"
+                                    variant="primary"
+                                    onClick={() => setSigningVersionId(row.id)}
+                                    icon={<ClipboardCheck className="h-3 w-3" aria-hidden />}
+                                  >
+                                    人工实盘准入
+                                  </Button>
+                                )
+                              ) : null}
+                              {row.lifecycle_state !== "RETIRED" ? (
+                                <Button
+                                  size="sm"
+                                  variant="ghost"
+                                  loading={busy}
+                                  onClick={() => void handleRetire(row)}
+                                  icon={<Archive className="h-3 w-3" aria-hidden />}
+                                >
+                                  淘汰
+                                </Button>
+                              ) : null}
+                            </div>
+                          </Td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </TableWrap>
+
+              {overview?.recent_drift_events?.length ? (
+                <div className="border-t border-line px-4 py-3">
+                  <div className="mb-1.5 flex items-center gap-1.5 text-micro font-semibold text-ink">
+                    <ShieldAlert className="h-3.5 w-3.5 text-down" aria-hidden />
+                    近期实盘 / 影子盘预期偏差与失效停机记录
+                  </div>
+                  <ul className="space-y-1 text-micro text-inkSoft">
+                    {overview.recent_drift_events.slice(0, 4).map((d) => (
+                      <li key={d.id} className="flex flex-wrap items-center justify-between gap-2">
+                        <span>{d.detail_zh}</span>
+                        <span className="num text-nano text-muted">{formatDateTime(d.created_at)}</span>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              ) : null}
+            </>
+          )}
+        </Card>
+      ) : null}
+
+      {/* ================================================= VIEW 2: 12-STAGE SCORECARD */}
+      {subView === "scorecard" ? (
+        <Card>
+          {!activeReport ? (
+            <EmptyBlock
+              title="尚未选定或运行 12 阶可信验真报告"
+              description="请在顶部选择回测标的与策略后点击「运行 12 阶全链路验真」，系统将一次性冻结准入标准并完成全部 12 个阶段的审计。"
+              action={
+                <Button
+                  size="sm"
+                  variant="primary"
+                  loading={verifying}
+                  onClick={handleRun12Stage}
+                  icon={<FlaskConical className="h-3.5 w-3.5" aria-hidden />}
+                >
+                  立即启动 12 阶验真
+                </Button>
+              }
+            />
+          ) : (
+            <div className="space-y-3 p-4">
+              <Notice
+                tone={
+                  activeReport.overall_status === "HOLDOUT_CONTAMINATED" ||
+                  activeReport.overall_status === "REJECTED"
+                    ? "warn"
+                    : "success"
+                }
+                title={`总评状态：${activeReport.overall_status}（通过 ${activeReport.passed_stages_count}/12 阶 · 累计多重检验次数 N=${activeReport.cumulative_trials_used}）`}
+              >
+                {activeReport.recommendation_zh}
+              </Notice>
+
+              <div className="grid grid-cols-2 gap-px border border-line bg-line lg:grid-cols-5 [&>div]:bg-panel">
+                <Metric
+                  label="样本外净 Sharpe"
+                  value={activeReport.oos_sharpe != null ? fmtNumber(activeReport.oos_sharpe, 2) : "—"}
+                  hint={`冻结门槛 ≥ ${activeReport.frozen_thresholds?.min_oos_sharpe ?? 0.6}`}
+                />
+                <Metric
+                  label="独立保留集净收益"
+                  value={activeReport.oos_return_pct != null ? fmtPct(activeReport.oos_return_pct) : "—"}
+                  hint="尾部 25% 密封样本窗"
+                />
+                <Metric
+                  label="去偏夏普概率 DSR"
+                  value={activeReport.dsr_pct != null ? `${fmtNumber(activeReport.dsr_pct, 1)}%` : "—"}
+                  hint={`冻结门槛 ≥ ${activeReport.frozen_thresholds?.min_dsr_pct ?? 90}%`}
+                />
+                <Metric
+                  label="过拟合概率 PBO"
+                  value={activeReport.pbo != null ? `${fmtNumber(activeReport.pbo * 100, 1)}%` : "—"}
+                  hint={`CPCV 门槛 ≤ ${(activeReport.frozen_thresholds?.max_pbo ?? 0.35) * 100}%`}
+                />
+                <Metric
+                  label="2x 成本 + 2% 容量压力"
+                  value={
+                    activeReport.stress_2x_return_pct != null
+                      ? fmtPct(activeReport.stress_2x_return_pct)
+                      : "—"
+                  }
+                  hint="手续费滑点翻倍后净收益"
+                />
+              </div>
+
+              {/* 12 Stages List */}
+              <div className="divide-y divide-line rounded-subcard border border-line">
+                {activeReport.stages.map((st) => {
+                  const tone = STAGE_TONE[st.status] || "neutral";
+                  return (
+                    <div
+                      key={st.stage_num}
+                      className="flex flex-col justify-between gap-2 px-3.5 py-2.5 sm:flex-row sm:items-center"
+                    >
+                      <div className="min-w-0 flex-1 space-y-0.5">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="num rounded bg-panelAlt px-1.5 py-0.5 text-nano font-bold text-muted">
+                            STAGE {String(st.stage_num).padStart(2, "0")}
+                          </span>
+                          <span className="text-label font-semibold text-ink">{st.name_zh}</span>
+                          <Pill tone={tone}>{STAGE_LABEL[st.status] || st.status}</Pill>
+                        </div>
+                        <p className="text-micro leading-relaxed text-inkSoft">{st.summary_zh}</p>
+                      </div>
+                      <div className="shrink-0">
+                        {st.status === "PASS" ? (
+                          <CheckCircle2 className="h-4 w-4 text-up" aria-hidden />
+                        ) : st.status === "FAIL" ? (
+                          <XCircle className="h-4 w-4 text-down" aria-hidden />
+                        ) : st.stage_num === 12 ? (
+                          <Lock className="h-4 w-4 text-muted" aria-hidden />
+                        ) : (
+                          <Clock className="h-4 w-4 text-muted" aria-hidden />
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+
+              {/* Regime Split & Stationary Bootstrap Summary */}
+              {activeReport.regime_summary ? (
+                <div className="grid gap-2.5 sm:grid-cols-3">
+                  {(
+                    [
+                      ["BULL", "牛市环境表现"],
+                      ["BEAR", "熊市环境抗跌"],
+                      ["SIDEWAYS", "震荡市磨损评估"],
+                    ] as const
+                  ).map(([rk, label]) => {
+                    const rm = activeReport.regime_summary?.[rk];
+                    return (
+                      <div key={rk} className="rounded-subcard border border-line bg-panelAlt/45 p-3">
+                        <div className="text-micro font-semibold text-ink">{label}</div>
+                        <div className="num mt-1 text-body font-bold text-ink">
+                          {rm?.return_pct != null ? fmtPct(rm.return_pct) : "—"}
+                        </div>
+                        <div className="num mt-0.5 text-nano text-muted">
+                          样本 {rm?.bars ?? 0} 根 · Sharpe {rm?.sharpe != null ? fmtNumber(rm.sharpe, 2) : "—"} · 最大回撤{" "}
+                          {rm?.max_drawdown_pct != null ? `${fmtNumber(rm.max_drawdown_pct, 1)}%` : "—"}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              ) : null}
+            </div>
+          )}
+        </Card>
+      ) : null}
+
+      {/* ================================================= VIEW 3: APPEND-ONLY EXPERIMENT LEDGER */}
+      {subView === "experiments" ? (
+        <Card>
+          <CardHeader
+            icon={<Archive className="h-4 w-4 text-accent" aria-hidden />}
+            title={
+              <span className="flex flex-wrap items-center gap-2">
+                <span>不可删改研究试验与参数搜索账本</span>
+                <Pill tone="accent">APPEND-ONLY 永久留痕</Pill>
+              </span>
+            }
+            description="完整记录所有单次回测、滚动样本外、2D 参数网格（按真实有效格数累加 N）与 12 阶审计记录，包含全部失败与淘汰试验，杜绝幸存者挑选偏差。"
+          />
+          {experiments.length === 0 ? (
+            <EmptyBlock
+              title="暂无研究试验记录"
+              description="运行任意回测、参数高原扫描或 12 阶验证后，系统将自动在此永久归档试验记录。"
+            />
+          ) : (
+            <TableWrap>
+              <table className="w-full min-w-[820px] border-collapse text-left">
+                <thead>
+                  <tr className="border-b border-line bg-panelAlt/60">
+                    <Th>试验编号 / 时间</Th>
+                    <Th>策略 ID</Th>
+                    <Th>标的 / 市场</Th>
+                    <Th>试验类型</Th>
+                    <Th className="text-right">新增尝试 / 累计 N</Th>
+                    <Th className="text-right">净收益 / OOS收益</Th>
+                    <Th className="text-right">Sharpe / DSR</Th>
+                    <Th>状态与淘汰原因</Th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-line">
+                  {experiments.map((ex) => {
+                    const stTone: PillTone =
+                      ex.status === "PASS"
+                        ? "positive"
+                        : ex.status === "FAIL" || ex.status === "ELIMINATED"
+                          ? "negative"
+                          : "neutral";
+                    return (
+                      <tr key={ex.id} className="hover:bg-accent/[0.025]">
+                        <Td>
+                          <div className="num text-micro font-medium text-ink">{ex.experiment_uid}</div>
+                          <div className="num text-nano text-muted">{formatDateTime(ex.created_at)}</div>
+                        </Td>
+                        <Td className="font-medium text-ink">{ex.strategy_id}</Td>
+                        <Td>
+                          <span className="num font-semibold text-ink">{ex.symbol}</span>{" "}
+                          <span className="text-nano text-muted">({ex.market})</span>
+                        </Td>
+                        <Td>
+                          <Pill tone="neutral">{ex.experiment_type}</Pill>
+                        </Td>
+                        <Td className="num text-right text-micro">
+                          +{ex.trial_count_added} / <strong>N={ex.cumulative_trials}</strong>
+                        </Td>
+                        <Td className="num text-right text-micro">
+                          {ex.net_return_pct != null ? fmtPct(ex.net_return_pct) : "—"} /{" "}
+                          {ex.oos_return_pct != null ? fmtPct(ex.oos_return_pct) : "—"}
+                        </Td>
+                        <Td className="num text-right text-micro">
+                          {ex.oos_sharpe_ratio != null
+                            ? fmtNumber(ex.oos_sharpe_ratio, 2)
+                            : ex.sharpe_ratio != null
+                              ? fmtNumber(ex.sharpe_ratio, 2)
+                              : "—"}{" "}
+                          / {ex.dsr_pct != null ? `${fmtNumber(ex.dsr_pct, 1)}%` : "—"}
+                        </Td>
+                        <Td>
+                          <div className="flex flex-wrap items-center gap-1">
+                            <Pill tone={stTone}>{ex.status}</Pill>
+                            {ex.failure_reasons?.length ? (
+                              <span className="text-nano text-muted">
+                                {ex.failure_reasons.slice(0, 2).join(", ")}
+                              </span>
+                            ) : null}
+                          </div>
+                        </Td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </TableWrap>
+          )}
+        </Card>
+      ) : null}
+    </div>
+  );
+}

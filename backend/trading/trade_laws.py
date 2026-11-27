@@ -808,11 +808,12 @@ def evaluate_symbol_trade_laws(payload: Dict[str, Any]) -> Dict[str, Any]:
     is_short = side_norm in ("SELL", "SHORT")
     if ml_p_win is None and _num(payload.get("p_win")) is None:
         try:
-            from ml.predictor_5y import get_symbol_prediction
+            from ml.predictor_5y import get_symbol_prediction_and_projection
 
-            pred = get_symbol_prediction(canonical, auto_train=False)
+            pred = get_symbol_prediction_and_projection(canonical, auto_train=False)
             if isinstance(pred, dict) and pred.get("available"):
-                ml_p_win = _num(pred.get("down_prob_10d") if is_short else pred.get("up_prob_10d"))
+                p_card = pred.get("prediction") or pred
+                ml_p_win = _num(p_card.get("down_prob_10d") if is_short else p_card.get("up_prob_10d"))
                 if payload.get("embargo_bars") is None:
                     emb_days = (pred.get("oos_metrics") or {}).get("embargo_days")
                     if emb_days is not None:

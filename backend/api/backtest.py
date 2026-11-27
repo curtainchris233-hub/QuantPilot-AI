@@ -16,7 +16,7 @@ MAX_PERIOD = "5y"
 @router.get("/strategies")
 def list_strategies():
     """
-    List all registered backtest strategies and parameter specifications.
+    List all registered backtest strategies and full institutional specifications.
     """
     strats = get_available_strategies()
     return [
@@ -25,19 +25,48 @@ def list_strategies():
             "name": v["name"],
             "description": v["description"],
             "default_params": v["default_params"],
+            "family": v.get("family"),
+            "economic_rationale": v.get("economic_rationale"),
+            "applicable_markets": v.get("applicable_markets"),
+            "supported_intervals": v.get("supported_intervals"),
+            "risk_budget_pct": v.get("risk_budget_pct"),
+            "execution_conditions": v.get("execution_conditions"),
+            "invalidation_conditions": v.get("invalidation_conditions"),
+            "param_bounds": v.get("param_bounds"),
         }
         for k, v in strats.items()
     ]
 
 
+def _resolve_benchmark_symbol(symbol: str, explicit_benchmark: Optional[str] = None) -> str:
+    if explicit_benchmark and str(explicit_benchmark).strip():
+        return str(explicit_benchmark).strip().upper()
+    s = (symbol or "").strip().upper()
+    if s.endswith((".SH", ".SS", ".SZ", ".BJ")):
+        return "000300.SH"
+    if s.endswith(".HK"):
+        return "2800.HK"
+    if "-" in s and any(s.endswith(q) for q in ("-USDT", "-USDC", "-USD", "-BTC")):
+        return "BTC-USDT"
+    from runtime_config import get_runtime_config
+
+    return str(get_runtime_config().get("benchmark") or settings.DEFAULT_BENCHMARK).upper()
+
+
+def _safe_log_experiment(**kwargs: Any) -> Optional[Dict[str, Any]]:
+    try:
+        from strategy_lab.registry import record_experiment_trial
+
+        return record_experiment_trial(**kwargs)
+    except Exception:
+        return None
+
+
 @router.post("/run")
 def run_backtest(payload: Dict[str, Any] = Body(...)):
     """
-    Executes a backtest with gate check, slippage, commission, optional cooldown/trailing-stop/partial-TP,
-    and institutional metrics (Sharpe, Sortino, Calmar, 95% VaR, CVaR, Drawdown recovery).
-
-    The response always echoes the exact parameters used (`request`) so the UI can
-    bind a result to its parameter snapshot instead of to the current form state.
+    Executes a backtest with gate check, realistic market rules (`NEXT_OPEN` + taxes/lots/limits),
+    and institutional metrics (Sharpe, DSR, Regime Split, Sortino, Calmar, 95% VaR, CVaR).
     """
     symbol = str(payload.get("symbol", "")).upper().strip()
     if not symbol:
@@ -47,6 +76,7 @@ def run_backtest(payload: Dict[str, Any] = Body(...)):
     params = payload.get("params", {}) or {}
     initial_capital = float(payload.get("initial_capital", 100000.0))
     period = payload.get("period", "1y")
+    interval = str(payload.get("interval") or "1d").strip().lower()
     commission = float(payload.get("commission", 1.0))
     slippage = float(payload.get("slippage_pct", 0.0005))
     stop_loss = float(payload.get("stop_loss_pct")) if payload.get("stop_loss_pct") else None
@@ -69,6 +99,7 @@ def run_backtest(payload: Dict[str, Any] = Body(...)):
         "params": params,
         "initial_capital": initial_capital,
         "period": period,
+        "interval": interval,
         "commission": commission,
         "slippage_pct": slippage,
         "stop_loss_pct": stop_loss,
@@ -81,7 +112,6 @@ def run_backtest(payload: Dict[str, Any] = Body(...)):
         "requested_at": datetime.now(timezone.utc).isoformat(),
     }
 
-    # Fetch historical bars
     bars = gateway.get_historical_bars(symbol, period=period)
     if not bars:
         raise HTTPException(
@@ -89,9 +119,7 @@ def run_backtest(payload: Dict[str, Any] = Body(...)):
             detail={"code": "NO_BARS", "message": f"未取得 {symbol} 的历史行情，无法回测。"},
         )
 
-    # Benchmark: only real index bars are used for a real benchmark label.
-    from runtime_config import get_runtime_config
-    benchmark_symbol = str(get_runtime_config().get("benchmark") or settings.DEFAULT_BENCHMARK).upper()
+    benchmark_symbol = _resolve_benchmark_symbol(symbol, payload.get("benchmark_symbol"))
     benchmark_bars = []
     benchmark_error = None
     if symbol != benchmark_symbol:
@@ -103,9 +131,18 @@ def run_backtest(payload: Dict[str, Any] = Body(...)):
     if not benchmark_bars:
         benchmark_error = benchmark_error or "指数基准行情不可用"
 
+    cum_trials = 1
+    try:
+        from strategy_lab.registry import get_cumulative_trials
+
+        cum_trials = get_cumulative_trials(strategy_id) + 1
+    except Exception:
+        cum_trials = 1
+
     result = BacktestEngine.run_backtest(
         symbol=symbol,
         bars=bars,
+        interval=interval,
         strategy_id=strategy_id,
         strategy_params=params,
         initial_capital=initial_capital,
@@ -120,10 +157,21 @@ def run_backtest(payload: Dict[str, Any] = Body(...)):
         partial_tp_pct=partial_tp,
         partial_tp_ratio=partial_tp_ratio,
         closed_bars_only=closed_bars_only,
+        n_trials=cum_trials,
     )
 
     if not result["success"]:
         gate = result.get("gate_error", {}) or {}
+        _safe_log_experiment(
+            strategy_id=strategy_id,
+            experiment_type="SINGLE_BACKTEST",
+            symbol=symbol,
+            timeframe=interval,
+            params=params,
+            trial_count_added=1,
+            status="FAIL",
+            failure_reasons=[gate.get("reason") or "GATE_FAILED"],
+        )
         raise HTTPException(
             status_code=422,
             detail={
@@ -133,6 +181,22 @@ def run_backtest(payload: Dict[str, Any] = Body(...)):
             },
         )
 
+    m = result.get("metrics") or {}
+    exp_logged = _safe_log_experiment(
+        strategy_id=strategy_id,
+        experiment_type="SINGLE_BACKTEST",
+        symbol=symbol,
+        timeframe=interval,
+        params=params,
+        trial_count_added=1,
+        net_return_pct=m.get("total_return_pct"),
+        sharpe_ratio=m.get("sharpe_ratio"),
+        dsr_pct=m.get("deflated_sharpe_pct"),
+        max_drawdown_pct=m.get("max_drawdown_pct"),
+        trade_count=int(m.get("trade_count") or 0),
+        status="EXPLORATORY",
+    )
+    result["experiment_trial"] = exp_logged
     result["request"] = request_snapshot
     result["benchmark_error"] = benchmark_error
     result["completed_at"] = datetime.now(timezone.utc).isoformat()
@@ -162,11 +226,12 @@ def api_walk_forward(payload: Dict[str, Any] = Body(...)):
             detail={"code": "NO_BARS", "message": f"未取得 {symbol} 的历史行情，无法执行样本外检验。"},
         )
 
+    params = payload.get("params") or {}
     res = run_walk_forward_validation(
         symbol=symbol,
         bars=bars,
         strategy_id=strategy_id,
-        strategy_params=payload.get("params") or {},
+        strategy_params=params,
         initial_capital=float(payload.get("initial_capital") or 100000.0),
         commission_per_trade=float(payload.get("commission") or 1.0),
         slippage_pct=float(payload.get("slippage_pct") or 0.0005),
@@ -176,6 +241,20 @@ def api_walk_forward(payload: Dict[str, Any] = Body(...)):
         trailing_stop_pct=trailing_stop,
         partial_tp_pct=partial_tp,
         n_splits=n_splits,
+    )
+    wsum = res.get("summary") or {}
+    _safe_log_experiment(
+        strategy_id=strategy_id,
+        experiment_type="WALK_FORWARD",
+        symbol=symbol,
+        params=params,
+        trial_count_added=1,
+        oos_return_pct=wsum.get("avg_oos_return_pct"),
+        oos_sharpe_ratio=wsum.get("avg_oos_sharpe"),
+        max_drawdown_pct=wsum.get("worst_oos_drawdown_pct"),
+        trade_count=int(wsum.get("total_oos_trades") or 0),
+        status="PASS" if res.get("verdict") == "EXPECTANCY_PASS" else "FAIL",
+        failure_reasons=[] if res.get("verdict") == "EXPECTANCY_PASS" else [str(res.get("verdict") or "WFO_FAIL")],
     )
     res["period"] = period
     res["completed_at"] = datetime.now(timezone.utc).isoformat()
@@ -226,10 +305,11 @@ def api_batch_validate(request: Request, payload: Dict[str, Any] = Body(...)):
         except Exception:
             symbol_bars[sym] = []
 
+    params = payload.get("params") or {}
     res = run_batch_strategy_scan(
         symbol_bars=symbol_bars,
         strategy_id=strategy_id,
-        strategy_params=payload.get("params") or {},
+        strategy_params=params,
         initial_capital=float(payload.get("initial_capital") or 100000.0),
         commission_per_trade=float(payload.get("commission") or 1.0),
         slippage_pct=float(payload.get("slippage_pct") or 0.0005),
@@ -238,6 +318,15 @@ def api_batch_validate(request: Request, payload: Dict[str, Any] = Body(...)):
         cooldown_bars=cooldown_bars,
         trailing_stop_pct=trailing_stop,
         partial_tp_pct=partial_tp,
+    )
+    _safe_log_experiment(
+        strategy_id=strategy_id,
+        experiment_type="BATCH_SCAN",
+        symbol=cleaned_symbols[0],
+        params=params,
+        trial_count_added=max(1, len(cleaned_symbols)),
+        status="EXPLORATORY",
+        summary={"symbols": cleaned_symbols, "succeeded_count": res.get("succeeded_count")},
     )
     res["period"] = period
     res["completed_at"] = datetime.now(timezone.utc).isoformat()
@@ -387,6 +476,18 @@ def api_cash_parking_backtest(payload: Dict[str, Any] = Body(...)):
             status_code=422,
             detail={"code": "GATE_FAILED", "message": gate.get("reason", "底仓停泊前置校验未通过"), "gate": gate},
         )
+    pm = res.get("parked_metrics") or {}
+    _safe_log_experiment(
+        strategy_id=str(res.get("strategy_id") or "rotation_cash_parking"),
+        experiment_type="CASH_PARKING",
+        symbol=str(res.get("symbol") or "PORTFOLIO"),
+        params=payload.get("params") or {},
+        trial_count_added=1,
+        net_return_pct=pm.get("total_return_pct"),
+        sharpe_ratio=pm.get("sharpe_ratio"),
+        max_drawdown_pct=pm.get("max_drawdown_pct"),
+        status="EXPLORATORY",
+    )
     res["period"] = period
     res["completed_at"] = datetime.now(timezone.utc).isoformat()
     return res
@@ -413,12 +514,14 @@ def api_param_heatmap(payload: Dict[str, Any] = Body(...)):
             detail={"code": "NO_BARS", "message": f"未取得 {symbol} 的历史行情，无法生成参数高原热力图。"},
         )
 
+    strat_id = str(payload.get("strategy_id") or "ma_trend_cross")
+    base_params = payload.get("params") or {}
     try:
         res = run_2d_param_heatmap(
             symbol=symbol,
             bars=bars,
-            strategy_id=str(payload.get("strategy_id") or "ma_trend_cross"),
-            base_params=payload.get("params") or {},
+            strategy_id=strat_id,
+            base_params=base_params,
             x_param=payload.get("x_param"),
             x_values=payload.get("x_values"),
             y_param=payload.get("y_param"),
@@ -433,6 +536,23 @@ def api_param_heatmap(payload: Dict[str, Any] = Body(...)):
     except ValueError as exc:
         raise HTTPException(status_code=400, detail={"code": "INVALID_GRID", "message": str(exc)})
 
+    rec = res.get("recommended_cell") or {}
+    _safe_log_experiment(
+        strategy_id=strat_id,
+        experiment_type="PARAM_GRID",
+        symbol=symbol,
+        params=base_params,
+        trial_count_added=max(1, int(res.get("valid_trials_count") or 1)),
+        net_return_pct=rec.get("total_return_pct"),
+        oos_return_pct=rec.get("oos_return_pct"),
+        sharpe_ratio=rec.get("sharpe_ratio"),
+        oos_sharpe_ratio=rec.get("oos_sharpe_ratio"),
+        max_drawdown_pct=rec.get("max_drawdown_pct"),
+        trade_count=int(rec.get("trade_count") or 0),
+        status="PASS" if res.get("verdict") == "ROBUST_SURFACE" else "FAIL",
+        failure_reasons=[] if res.get("verdict") == "ROBUST_SURFACE" else [str(res.get("verdict"))],
+        summary={"counts": res.get("counts"), "plateau_ratio_pct": res.get("plateau_ratio_pct")},
+    )
     res["period"] = period
     res["completed_at"] = datetime.now(timezone.utc).isoformat()
     return res

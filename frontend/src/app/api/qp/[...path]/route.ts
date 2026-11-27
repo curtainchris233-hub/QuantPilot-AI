@@ -21,6 +21,7 @@ const ALLOWED_PREFIXES = new Set([
   "settings",
   "reports",
   "monitor",
+  "strategy-lab",
 ]);
 
 function getClientIp(req: NextRequest): string {
@@ -130,7 +131,8 @@ async function proxyRequest(
       (path[0] === "market" && path[1] === "stream");
     const isLongRoute =
       (path[0] === "reports" && path[1] === "daily" && path[2] === "generate") ||
-      (path[0] === "monitor" && path[1] === "scan");
+      (path[0] === "monitor" && path[1] === "scan") ||
+      (path[0] === "strategy-lab" && path[1] === "verify");
     const upstream = await fetch(targetUrl, {
       method,
       headers: forwardHeaders,
