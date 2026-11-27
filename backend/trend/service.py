@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import logging
-from datetime import datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional
 
 from data_gateway.gateway import gateway
@@ -69,7 +69,7 @@ def build_multi_timeframe_resonance(
             reason = prov_60m.get("unavailable_reason") or "60分钟线样本不足"
             degraded_note = f"{reason}，已自动切换为【月线 + 周线 + 日线】三级波段共振口径。"
     else:
-        degraded_note = "历史回放模式下采用【月线 + 周线 + 日线】同截止日截断对齐，严防跨周期未来函数。"
+        degraded_note = f"历史回放只使用截至 {cutoff_date_str} 的月线、周线和日线。"
 
     if cl_60m is not None:
         cl_wk, _ = _get_tf_chanlun("1wk")
@@ -156,21 +156,6 @@ def analyze_symbol_trend(
     if total_bars < 5:
         raise TrendDataUnavailableError(f"{canonical} 有效 K 线不足 5 根，无法生成趋势工作台视图。")
 
-    # Navigation bookmarks across the loaded window (used ONLY by replay jump buttons)
-    signal_bookmarks = [
-        {
-            "bar_idx": s["bar_idx"],
-            "time": s["time"],
-            "label": s["label"],
-            "code": s["code"],
-            "name": s["name"],
-            "side": s["side"],
-            "price": s["price"],
-            "quality_score": s.get("quality_score"),
-        }
-        for s in full_chanlun["signals"]
-    ]
-
     is_replay = cutoff_index is not None and cutoff_index < total_bars - 1
     if cutoff_index is not None:
         clamped_cutoff = max(9 if total_bars >= 10 else 0, min(int(cutoff_index), total_bars - 1))
@@ -183,6 +168,9 @@ def analyze_symbol_trend(
         future_slice = clean_full_bars[clamped_cutoff + 1 :]
         chanlun = analyze_chanlun(visible_slice, config=cfg)
         cutoff_date_str = str(visible_slice[-1]["label"])[:10]
+        if effective_iv == "60m":
+            # Higher-timeframe bars carry a session date but no closing timestamp.
+            cutoff_date_str = (date.fromisoformat(cutoff_date_str) - timedelta(days=1)).isoformat()
         pre_map = {effective_iv: {"chanlun": chanlun, "prov": bar_prov}}
         resonance = build_multi_timeframe_resonance(
             canonical,
@@ -249,6 +237,20 @@ def analyze_symbol_trend(
         if prev_visible and prev_visible["close"] > 0
         else None
     )
+    bookmark_signals = chanlun["signals"] if is_replay and not reveal_outcome else full_chanlun["signals"]
+    signal_bookmarks = [
+        {
+            "bar_idx": s["bar_idx"],
+            "time": s["time"],
+            "label": s["label"],
+            "code": s["code"],
+            "name": s["name"],
+            "side": s["side"],
+            "price": s["price"],
+            "quality_score": s.get("quality_score"),
+        }
+        for s in bookmark_signals
+    ]
 
     return {
         "symbol": ident["input"],
@@ -280,11 +282,7 @@ def analyze_symbol_trend(
             "reveal_outcome": bool(is_replay and reveal_outcome),
             "outcome": replay_outcome,
             "ghost_future_bars": ghost_future_bars,
-            "signal_bookmarks": (
-                [bm for bm in signal_bookmarks if int(bm["bar_idx"]) <= clamped_cutoff]
-                if (is_replay and not reveal_outcome)
-                else signal_bookmarks
-            ),
+            "signal_bookmarks": signal_bookmarks,
         },
         "chanlun": {
             "preset": chanlun["preset"],

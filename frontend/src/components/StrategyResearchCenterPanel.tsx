@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
+import Link from "next/link";
 import {
   Activity,
   Archive,
@@ -135,6 +136,7 @@ export function StrategyResearchCenterPanel({
   const [overview, setOverview] = useState<StrategyLabOverviewResponse | null>(null);
   const [loadingOverview, setLoadingOverview] = useState(true);
   const [overviewError, setOverviewError] = useState<string | null>(null);
+  const [requiresLogin, setRequiresLogin] = useState(false);
 
   const [experiments, setExperiments] = useState<StrategyExperimentItem[]>([]);
   const [expTotalTrials, setExpTotalTrials] = useState(0);
@@ -166,6 +168,7 @@ export function StrategyResearchCenterPanel({
   const loadAll = useCallback(async () => {
     setLoadingOverview(true);
     setOverviewError(null);
+    setRequiresLogin(false);
     try {
       const [ov, exps, fams, rdOv] = await Promise.all([
         fetchStrategyLabOverview(),
@@ -180,6 +183,7 @@ export function StrategyResearchCenterPanel({
       setFamilies(fams.items || []);
       if (rdOv) setRdOverview(rdOv);
     } catch (e) {
+      setRequiresLogin(e instanceof ApiError && e.code === "ADMIN_ROLE_REQUIRED");
       setOverviewError((e as ApiError).message || "加载策略研究中心失败");
     } finally {
       setLoadingOverview(false);
@@ -448,6 +452,18 @@ export function StrategyResearchCenterPanel({
       setCheckingDrift(false);
     }
   };
+
+  if (requiresLogin) {
+    return (
+      <Card>
+        <EmptyBlock
+          title="策略研究中心需要管理员登录"
+          description="登录后可查看研究记录和策略验证报告。访客可以在「单标回测」试用公开策略。"
+          action={<Link className="font-medium text-accent underline" href="/login">管理员登录</Link>}
+        />
+      </Card>
+    );
+  }
 
   const counts = overview?.counts;
   const rows: StrategyLeaderboardRow[] = (() => {
