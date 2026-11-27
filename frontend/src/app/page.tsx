@@ -80,6 +80,8 @@ import {
   type DisplayCurrency,
 } from "@/lib/format";
 import { getAllMarketSessionClocks, type MarketSessionClock } from "@/lib/marketSession";
+import { usePreferences } from "@/lib/preferences";
+import { useQuoteStream } from "@/lib/useQuoteStream";
 import {
   Button,
   Card,
@@ -96,6 +98,7 @@ import {
   fmtMoney,
   fmtNumber,
   fmtPct,
+  fmtPrivateMoney,
   formatDateTime,
   type PillTone,
 } from "@/components/ui";
@@ -541,8 +544,52 @@ export default function GlacierWorkbenchPage() {
 
   /* ------------------------------------------------------ derived metrics */
 
+  const { privacyMasked } = usePreferences();
   const sessions: MarketSession[] = pulse.state === "ready" ? pulse.data.sessions : [];
-  const allWatchItems: WatchlistQuote[] = pulse.state === "ready" ? pulse.data.watchlist.items : [];
+  const rawWatchItems: WatchlistQuote[] = pulse.state === "ready" ? pulse.data.watchlist.items : [];
+
+  const sseTargetSymbols = useMemo(() => {
+    if (pulse.state !== "ready") return [];
+    const m = pulse.data.markets;
+    const marketList =
+      marketTab === "us"
+        ? m.us.filter((c) => c.symbol !== "^VIX").slice(0, 3)
+        : marketTab === "hk"
+          ? m.hk.slice(0, 3)
+          : marketTab === "cn"
+            ? m.cn.slice(0, 3)
+            : [];
+    const candidates = [
+      ...marketList.filter((c) => c.unit !== "YIELD").map((c) => c.symbol),
+      ...rawWatchItems.slice(0, 8).map((w) => w.canonical_symbol),
+    ];
+    return Array.from(new Set(candidates.map((s) => s.trim().toUpperCase()).filter((s) => s && !s.startsWith("^")))).slice(
+      0,
+      10,
+    );
+  }, [pulse, marketTab, rawWatchItems]);
+
+  const { quotes: sseQuotes, connected: sseConnected } = useQuoteStream(sseTargetSymbols, {
+    enabled: rhythm > 0,
+    intervalSeconds: 5,
+    maxEvents: 6,
+  });
+
+  const allWatchItems: WatchlistQuote[] = useMemo(() => {
+    return rawWatchItems.map((it) => {
+      const live = sseQuotes[it.canonical_symbol.toUpperCase()];
+      if (!live || typeof live.price !== "number" || live.price <= 0) return it;
+      return {
+        ...it,
+        price: live.price,
+        change: live.change ?? it.change,
+        change_percent: live.change_percent ?? it.change_percent,
+        quality_status: live.quality_status || it.quality_status,
+        updated_at: live.updated_at || it.updated_at,
+      };
+    });
+  }, [rawWatchItems, sseQuotes]);
+
   const activeCustomGroup = useMemo(
     () => watchGroups.find((g) => g.id === activeGroupId) || null,
     [watchGroups, activeGroupId],
@@ -581,11 +628,27 @@ export default function GlacierWorkbenchPage() {
   const overviewCards = useMemo(() => {
     if (pulse.state !== "ready") return [];
     const m = pulse.data.markets;
-    if (marketTab === "us") return m.us.filter((c) => c.symbol !== "^VIX").slice(0, 3);
-    if (marketTab === "hk") return m.hk.slice(0, 3);
-    if (marketTab === "cn") return m.cn.slice(0, 3);
-    return [...m.macro, ...m.us.filter((c) => c.symbol === "^VIX")].slice(0, 3);
-  }, [pulse, marketTab]);
+    const raw =
+      marketTab === "us"
+        ? m.us.filter((c) => c.symbol !== "^VIX").slice(0, 3)
+        : marketTab === "hk"
+          ? m.hk.slice(0, 3)
+          : marketTab === "cn"
+            ? m.cn.slice(0, 3)
+            : [...m.macro, ...m.us.filter((c) => c.symbol === "^VIX")].slice(0, 3);
+    return raw.map((c) => {
+      if (c.unit === "YIELD" || c.unit === "INDEX") return c;
+      const live = sseQuotes[c.symbol.toUpperCase()];
+      if (!live || typeof live.price !== "number" || live.price <= 0) return c;
+      return {
+        ...c,
+        price: live.price,
+        change: live.change ?? c.change,
+        change_percent: live.change_percent ?? c.change_percent,
+        quality_status: live.quality_status || c.quality_status,
+      };
+    });
+  }, [pulse, marketTab, sseQuotes]);
 
   const l1Items = useMemo(
     () => (signals.state === "ready" ? signals.data.l1_risk_exits || [] : []),
@@ -685,9 +748,13 @@ export default function GlacierWorkbenchPage() {
 
     const stratLine =
       journal?.by_strategy && journal.by_strategy.length > 0
-        ? `实盘/模拟记分卡追踪 ${journal.by_strategy.length} 套策略，累计已实现 ${
-            journal.summary.total_realized_pnl >= 0 ? "+" : ""
-          }${fmtMoney(journal.summary.total_realized_pnl, 2, journal.display_currency || baseCurrency)}，平均滑点 ${
+        ? `实盘/模拟记分卡追踪 ${journal.by_strategy.length} 套策略，累计已实现 ${fmtPrivateMoney(
+            journal.summary.total_realized_pnl,
+            2,
+            journal.display_currency || baseCurrency,
+            privacyMasked,
+            true,
+          )}，平均滑点 ${
             journal.summary.avg_slippage_bps !== null
               ? `${journal.summary.avg_slippage_bps >= 0 ? "+" : ""}${journal.summary.avg_slippage_bps.toFixed(1)} bps`
               : "—"
@@ -700,7 +767,7 @@ export default function GlacierWorkbenchPage() {
       { key: "风险", text: riskLine },
       { key: "策略", text: stratLine },
     ];
-  }, [pulse, vixLevel, l1Items, l2Items, l3Items, policy, journal, baseCurrency]);
+  }, [pulse, vixLevel, l1Items, l2Items, l3Items, policy, journal, baseCurrency, privacyMasked]);
 
   const riskBadge = useMemo(() => {
     if (policy?.kill_switch_active || l1Items.length > 0) return { text: "高风险警戒", tone: "negative" as PillTone };
@@ -805,34 +872,42 @@ export default function GlacierWorkbenchPage() {
               </Button>
             </div>
 
-            {/* Refresh Rhythm Pill (sliding capsule + jitter-free fixed-width countdown) */}
-            <div className="inline-flex items-center gap-1 rounded-pill border border-white/85 bg-white/80 p-0.5 text-nano shadow-sm">
-              <Clock className="ml-1.5 h-3 w-3 text-muted" aria-hidden />
-              <SegmentedTabs
-                ariaLabel="自动刷新频率"
-                size="xs"
-                value={String(rhythm) as "0" | "60" | "300"}
-                onChange={(v) => setRhythm(Number(v) as RefreshRhythm)}
-                className="border-0 bg-transparent p-0 shadow-none"
-                items={[
-                  { id: "0", label: "手动" },
-                  { id: "60", label: "60s" },
-                  { id: "300", label: "5m" },
-                ]}
-              />
-              {rhythm > 0 ? (
-                <span className="num min-w-[26px] text-center text-[10px] text-muted">{countdown}s</span>
+            {/* SSE Live Stream Indicator + Refresh Rhythm Pill */}
+            <div className="flex flex-wrap items-center gap-1.5">
+              {sseConnected ? (
+                <Pill tone="positive" title="Serverless-safe SSE 有界行情流已连接">
+                  <span className="inline-block h-1.5 w-1.5 rounded-full bg-positive" aria-hidden />
+                  SSE 实时流
+                </Pill>
               ) : null}
-              <button
-                type="button"
-                onClick={refreshAll}
-                disabled={refreshing}
-                aria-label="立即刷新全部"
-                title="立即刷新全部行情与信号"
-                className="pressable flex h-6 w-6 items-center justify-center rounded-pill text-inkSoft hover:bg-accentSoft hover:text-accentStrong"
-              >
-                <RefreshCw className={clsx("h-3 w-3", refreshing && "qp-spinner")} aria-hidden />
-              </button>
+              <div className="inline-flex items-center gap-1 rounded-pill border border-white/85 bg-white/80 p-0.5 text-nano shadow-sm">
+                <Clock className="ml-1.5 h-3 w-3 text-muted" aria-hidden />
+                <SegmentedTabs
+                  ariaLabel="自动刷新频率"
+                  size="xs"
+                  value={String(rhythm) as "0" | "60" | "300"}
+                  onChange={(v) => setRhythm(Number(v) as RefreshRhythm)}
+                  className="border-0 bg-transparent p-0 shadow-none"
+                  items={[
+                    { id: "0", label: "手动" },
+                    { id: "60", label: "60s" },
+                    { id: "300", label: "5m" },
+                  ]}
+                />
+                {rhythm > 0 ? (
+                  <span className="num min-w-[26px] text-center text-[10px] text-muted">{countdown}s</span>
+                ) : null}
+                <button
+                  type="button"
+                  onClick={refreshAll}
+                  disabled={refreshing}
+                  aria-label="立即刷新全部"
+                  title="立即刷新全部行情与信号"
+                  className="pressable flex h-6 w-6 items-center justify-center rounded-pill text-inkSoft hover:bg-accentSoft hover:text-accentStrong"
+                >
+                  <RefreshCw className={clsx("h-3 w-3", refreshing && "qp-spinner")} aria-hidden />
+                </button>
+              </div>
             </div>
           </div>
         </section>

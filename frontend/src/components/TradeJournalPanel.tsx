@@ -39,6 +39,7 @@ import {
   type DisplayCurrency,
 } from "@/lib/format";
 import { usePrefersReducedMotion } from "@/lib/motion";
+import { usePreferences } from "@/lib/preferences";
 import {
   AnimatedNumber,
   ChevronToggle,
@@ -65,7 +66,9 @@ import {
   type PillTone,
   fmtMoney,
   fmtNumber,
+  fmtPrivateMoney,
   formatDateTime,
+  maskMoney,
 } from "@/components/ui";
 
 const INPUT =
@@ -143,6 +146,7 @@ export default function TradeJournalPanel({
 }) {
   const { toast } = useToast();
   const reducedMotion = usePrefersReducedMotion();
+  const { isDark, privacyMasked } = usePreferences();
 
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -343,21 +347,25 @@ export default function TradeJournalPanel({
                     : "text-ink",
               )}
             >
-              <AnimatedNumber
-                value={s.total_realized_pnl}
-                format={(v) => `${v > 0 ? "+" : ""}${fmtMoney(v, 2, displayCcy)}`}
-              />
+              {privacyMasked ? (
+                <span>{maskMoney(displayCcy)}</span>
+              ) : (
+                <AnimatedNumber
+                  value={s.total_realized_pnl}
+                  format={(v) => `${v > 0 ? "+" : ""}${fmtMoney(v, 2, displayCcy)}`}
+                />
+              )}
             </div>
             <div className="num mt-1 text-nano text-muted">
               Alpha{" "}
               {s.total_asset_alpha_pnl !== undefined
-                ? `${s.total_asset_alpha_pnl > 0 ? "+" : ""}${fmtMoney(s.total_asset_alpha_pnl, 2, displayCcy)}`
+                ? fmtPrivateMoney(s.total_asset_alpha_pnl, 2, displayCcy, privacyMasked, true)
                 : "—"}{" "}
               · 汇率{" "}
               {s.total_fx_translation_pnl !== undefined
-                ? `${s.total_fx_translation_pnl > 0 ? "+" : ""}${fmtMoney(s.total_fx_translation_pnl, 2, displayCcy)}`
+                ? fmtPrivateMoney(s.total_fx_translation_pnl, 2, displayCcy, privacyMasked, true)
                 : "—"}{" "}
-              · 手续费 {fmtMoney(s.total_fees, 2, displayCcy)}
+              · 手续费 {fmtPrivateMoney(s.total_fees, 2, displayCcy, privacyMasked)}
             </div>
           </Card>
 
@@ -373,9 +381,7 @@ export default function TradeJournalPanel({
             </div>
             <div className="num mt-1 text-nano text-muted">
               盈利 {s.winning_trades} 笔 · 亏损 {s.losing_trades} 笔 · 单笔期望{" "}
-              {s.expectancy_pnl !== null
-                ? `${s.expectancy_pnl > 0 ? "+" : ""}${fmtMoney(s.expectancy_pnl, 2, displayCcy)}`
-                : "—"}
+              {fmtPrivateMoney(s.expectancy_pnl, 2, displayCcy, privacyMasked, true)}
             </div>
           </Card>
 
@@ -513,16 +519,21 @@ export default function TradeJournalPanel({
                       <stop offset="95%" stopColor="#2486EC" stopOpacity={0.02} />
                     </linearGradient>
                   </defs>
-                  <CartesianGrid strokeDasharray="3 3" stroke="rgba(98,132,169,0.18)" />
+                  <CartesianGrid strokeDasharray="3 3" stroke={isDark ? "rgba(68,108,152,0.22)" : "rgba(98,132,169,0.18)"} />
                   <XAxis
                     dataKey="symbol"
-                    tick={{ fontSize: 11, fill: "#536C8A" }}
+                    tick={{ fontSize: 11, fill: isDark ? "#8BA7C7" : "#536C8A" }}
                     tickLine={false}
                   />
-                  <YAxis tick={{ fontSize: 11, fill: "#536C8A" }} tickLine={false} width={58} />
+                  <YAxis
+                    tick={{ fontSize: 11, fill: isDark ? "#8BA7C7" : "#536C8A" }}
+                    tickFormatter={(v: number) => (privacyMasked ? "•••" : String(v))}
+                    tickLine={false}
+                    width={58}
+                  />
                   <Tooltip
                     formatter={(val) => [
-                      `${Number(val) > 0 ? "+" : ""}${fmtMoney(Number(val), 2, displayCcy)}`,
+                      fmtPrivateMoney(Number(val), 2, displayCcy, privacyMasked, true),
                       `累计净盈亏 (${displayCcy})`,
                     ]}
                     labelFormatter={(lbl, payload) => {
@@ -532,9 +543,10 @@ export default function TradeJournalPanel({
                     contentStyle={{
                       fontSize: 12,
                       borderRadius: 12,
-                      borderColor: "rgba(255,255,255,0.9)",
-                      background: "rgba(255,255,255,0.94)",
-                      boxShadow: "0 8px 24px rgba(50,96,150,0.12)",
+                      borderColor: isDark ? "rgba(112,160,214,0.24)" : "rgba(255,255,255,0.9)",
+                      background: isDark ? "rgba(13,24,41,0.95)" : "rgba(255,255,255,0.94)",
+                      color: isDark ? "#E6F0FA" : "#112440",
+                      boxShadow: isDark ? "0 12px 28px rgba(0,0,0,0.45)" : "0 8px 24px rgba(50,96,150,0.12)",
                     }}
                   />
                   <Area
@@ -575,8 +587,7 @@ export default function TradeJournalPanel({
                       row.total_pnl > 0 ? "text-positive" : row.total_pnl < 0 ? "text-negative" : "text-ink",
                     )}
                   >
-                    {row.total_pnl > 0 ? "+" : ""}
-                    {fmtMoney(row.total_pnl, 2, displayCcy)}
+                    {fmtPrivateMoney(row.total_pnl, 2, displayCcy, privacyMasked, true)}
                   </span>
                 </div>
               ))}
@@ -645,8 +656,7 @@ export default function TradeJournalPanel({
                         row.total_pnl > 0 ? "text-positive" : row.total_pnl < 0 ? "text-negative" : "text-ink",
                       )}
                     >
-                      {row.total_pnl > 0 ? "+" : ""}
-                      {fmtMoney(row.total_pnl, 2, displayCcy)}
+                      {fmtPrivateMoney(row.total_pnl, 2, displayCcy, privacyMasked, true)}
                     </Td>
                   </tr>
                 );
@@ -719,7 +729,9 @@ export default function TradeJournalPanel({
                               {rt.strategy_id} · {rt.account_name}
                             </div>
                           </Td>
-                          <Td align="right" className="num">{fmtNumber(rt.quantity, 4)}</Td>
+                          <Td align="right" className="num">
+                            {privacyMasked ? "••••" : fmtNumber(rt.quantity, 4)}
+                          </Td>
                           <Td align="right" className="num text-micro">
                             {fmtMoney(rt.entry_price, 2, nativeCcy)} → {fmtMoney(rt.exit_price, 2, nativeCcy)}
                             <div className="text-nano text-muted">持仓 {rt.hold_hours.toFixed(1)}h</div>
@@ -731,8 +743,7 @@ export default function TradeJournalPanel({
                                 rt.realized_pnl >= 0 ? "text-positive" : "text-negative",
                               )}
                             >
-                              {rt.realized_pnl > 0 ? "+" : ""}
-                              {fmtMoney(rt.realized_pnl, 2, pnlCcy)}
+                              {fmtPrivateMoney(rt.realized_pnl, 2, pnlCcy, privacyMasked, true)}
                             </div>
                             <DeltaText value={rt.pnl_pct} />
                           </Td>

@@ -24,6 +24,7 @@ PUBLIC_READ_ROUTES = {
     "/api/market/macro-calendar",
     "/api/market/guards/{symbol}",
     "/api/market/fx-rates",
+    "/api/market/stream",
     "/api/predictions/radar",
     "/api/predictions/ablation",
     "/api/predictions/{symbol}",

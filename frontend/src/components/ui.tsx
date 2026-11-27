@@ -5,6 +5,7 @@ import Link from "next/link";
 import { ReactNode, useEffect, useId, useState } from "react";
 import { AlertCircle, Check, Loader2, RefreshCw } from "lucide-react";
 import { AnimatedNumber, MotionTabs, type MotionTabItem } from "@/components/motion";
+import { usePreferences } from "@/lib/preferences";
 export {
   fmtRate,
   fmtRiskReward,
@@ -235,7 +236,7 @@ export function Badge({
   title?: string;
 }) {
   const tones: Record<string, string> = {
-    neutral: "bg-[#E9F1FA] text-inkSoft border-[#C8DAEC]/70",
+    neutral: "bg-[#E9F1FA] text-inkSoft border-[#C8DAEC]/70 dark:bg-[#162B46] dark:border-lineStrong",
     positive: "bg-positiveSoft text-positive border-positive/20",
     negative: "bg-negativeSoft text-negative border-negative/20",
     caution: "bg-cautionSoft text-caution border-caution/20",
@@ -311,6 +312,43 @@ export function fmtMoney(
     minimumFractionDigits: digits,
     maximumFractionDigits: digits,
   })}`;
+}
+
+export function maskMoney(currency?: string | null): string {
+  return `${currencySymbol(currency)}••••••`;
+}
+
+export function fmtPrivateMoney(
+  value: number | null | undefined,
+  digits = 2,
+  currency?: string | null,
+  masked = false,
+  plusSign = false,
+): string {
+  if (value === null || value === undefined || Number.isNaN(value)) return "—";
+  if (masked) return maskMoney(currency);
+  return `${plusSign && value > 0 ? "+" : ""}${fmtMoney(value, digits, currency)}`;
+}
+
+export function PrivateMoney({
+  value,
+  digits = 2,
+  currency,
+  plusSign = false,
+  className,
+}: {
+  value: number | null | undefined;
+  digits?: number;
+  currency?: string | null;
+  plusSign?: boolean;
+  className?: string;
+}) {
+  const { privacyMasked } = usePreferences();
+  return (
+    <span className={clsx("num", className)}>
+      {fmtPrivateMoney(value, digits, currency, privacyMasked, plusSign)}
+    </span>
+  );
 }
 
 export function fmtPct(value: number | null | undefined, digits = 2): string {
@@ -770,7 +808,7 @@ export function Th({
     <th
       scope="col"
       className={clsx(
-        "whitespace-nowrap border-b border-line bg-[#EBF3FC]/85 px-3 py-2 text-micro font-semibold tracking-wide text-muted",
+        "whitespace-nowrap border-b border-line bg-[#EBF3FC]/85 px-3 py-2 text-micro font-semibold tracking-wide text-muted dark:bg-[#112238]/90",
         align === "right" && "text-right",
         align === "center" && "text-center",
         align === "left" && "text-left",
@@ -820,7 +858,7 @@ const PILL_TONES: Record<PillTone, string> = {
   negative: "bg-negativeSoft text-negative",
   caution: "bg-cautionSoft text-caution",
   accent: "bg-accentSoft text-accentStrong",
-  neutral: "bg-[#E7F0FA] text-inkSoft",
+  neutral: "bg-[#E7F0FA] text-inkSoft dark:bg-[#172C48]",
 };
 
 export function Pill({

@@ -13,15 +13,19 @@ import {
   CircleAlert,
   Compass,
   Contrast,
+  Eye,
+  EyeOff,
   FlaskConical,
   Home,
   Menu,
+  Moon,
   PanelLeftClose,
   PanelLeftOpen,
   Search,
   Settings2,
   ShieldCheck,
   Sparkles,
+  Sun,
   TrendingUp,
   X,
 } from "lucide-react";
@@ -43,6 +47,7 @@ import {
   rememberSymbolGlobal,
 } from "@/lib/format";
 import { usePresence } from "@/lib/motion";
+import { usePreferences } from "@/lib/preferences";
 import { IconSwap, useToast } from "@/components/motion";
 import { GlacierSidebarBackdrop, QuantPilotLogo } from "@/components/GlacierArtwork";
 
@@ -112,6 +117,7 @@ export function NavBar({
   const pathname = usePathname();
   const router = useRouter();
   const { toast } = useToast();
+  const { isDark, toggleTheme, privacyMasked, togglePrivacy } = usePreferences();
 
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [notifOpen, setNotifOpen] = useState(false);
@@ -563,7 +569,7 @@ export function NavBar({
             <div className="py-5 text-center text-label text-muted">暂无未读结构变化或待审单</div>
           ) : null}
         </div>
-        <div className="flex items-center justify-between border-t border-line bg-[#F1F7FD]/85 px-3.5 py-2 text-micro">
+        <div className="flex items-center justify-between border-t border-line bg-[#F1F7FD]/85 px-3.5 py-2 text-micro dark:bg-panelAlt/90">
           <Link
             href="/signals"
             onClick={() => setNotifOpen(false)}
@@ -692,7 +698,7 @@ export function NavBar({
                         className={clsx(
                           "shrink-0 transition-colors duration-fast",
                           collapsed ? "h-[18px] w-[18px]" : "h-[17px] w-[17px]",
-                          active ? "text-white" : "text-[#47688C]",
+                          active ? "text-white" : "text-[#47688C] dark:text-inkSoft",
                         )}
                         aria-hidden
                       />
@@ -777,7 +783,7 @@ export function NavBar({
               <div className="flex items-center justify-between gap-2">
                 <span className="text-label font-semibold text-ink">QuantPilot AI</span>
                 <span className="rounded-pill bg-accentSoft px-1.5 py-0.5 text-[10px] font-semibold text-accentStrong">
-                  v{health?.version || "3.5.0"}
+                  v{health?.version || "3.7.0"}
                 </span>
               </div>
               <div className="mt-1.5 flex items-center gap-1.5 text-micro text-muted">
@@ -918,7 +924,7 @@ export function NavBar({
                       <X className="h-3 w-3" aria-hidden />
                     </button>
                   ) : (
-                    <kbd className="hidden shrink-0 rounded-md border border-line bg-[#EEF5FC] px-1.5 py-0.5 font-sans text-[10px] font-medium text-muted sm:inline-block">
+                    <kbd className="hidden shrink-0 rounded-md border border-line bg-[#EEF5FC] px-1.5 py-0.5 font-sans text-[10px] font-medium text-muted dark:bg-panelAlt sm:inline-block">
                       ⌘K
                     </kbd>
                   )}
@@ -1074,6 +1080,52 @@ export function NavBar({
               {renderNotifPopover("right-0 top-11")}
             </div>
 
+            {/* Zen Amount Privacy Mask Toggle (Cmd+Shift+H) */}
+            <button
+              type="button"
+              onClick={togglePrivacy}
+              title={
+                privacyMasked
+                  ? "已开启金额隐私脱敏（点击或按 ⌘+Shift+H 恢复真实金额）"
+                  : "禅意隐私脱敏：隐藏账户净值与盈亏金额，保留股价与涨跌幅（⌘+Shift+H）"
+              }
+              aria-label="切换金额隐私脱敏"
+              aria-pressed={privacyMasked}
+              className={clsx(
+                "pressable flex h-9 w-9 items-center justify-center rounded-pill border shadow-sm",
+                privacyMasked
+                  ? "border-accent/45 bg-accentSoft text-accentStrong"
+                  : "border-white/85 bg-white/82 text-inkSoft hover:bg-white hover:text-accentStrong",
+              )}
+            >
+              <IconSwap
+                active={privacyMasked}
+                onIcon={<EyeOff className="h-4 w-4 text-accentStrong" />}
+                offIcon={<Eye className="h-4 w-4" />}
+              />
+            </button>
+
+            {/* Glacier Dark / Light Polar Theme Toggle */}
+            <button
+              type="button"
+              onClick={toggleTheme}
+              title={isDark ? "当前：Glacier Dark 极地暗夜主题（点击切回冰川晨光）" : "切换为 Glacier Dark 极地暗夜主题"}
+              aria-label="切换冰川暗夜与晨光主题"
+              aria-pressed={isDark}
+              className={clsx(
+                "pressable flex h-9 w-9 items-center justify-center rounded-pill border shadow-sm",
+                isDark
+                  ? "border-accent/45 bg-accentSoft text-accentStrong"
+                  : "border-white/85 bg-white/82 text-inkSoft hover:bg-white hover:text-accentStrong",
+              )}
+            >
+              <IconSwap
+                active={isDark}
+                onIcon={<Sun className="h-4 w-4 text-accentStrong" />}
+                offIcon={<Moon className="h-4 w-4" />}
+              />
+            </button>
+
             {/* Glass Clarity Mode Toggle with Smooth IconSwap */}
             <button
               type="button"
@@ -1125,14 +1177,14 @@ export function NavBar({
 
           <Link href="/" className="pressable flex shrink-0 items-center gap-1.5" aria-label="QuantPilot AI 工作台">
             <QuantPilotLogo className="h-7 w-7" />
-            <span className="hidden text-[14px] font-bold tracking-tight text-ink min-[380px]:inline">QuantPilot AI</span>
+            <span className="hidden text-[14px] font-bold tracking-tight text-ink sm:inline">QuantPilot AI</span>
           </Link>
 
           <form onSubmit={submitSearch} className="ml-auto flex min-w-0 flex-1 justify-end" role="search">
             <label htmlFor="symbol-search-mobile" className="sr-only">
               搜索股票代码或名称
             </label>
-            <div className="flex h-9 w-full max-w-[148px] items-center gap-1.5 rounded-pill border border-white/90 bg-white/85 px-2.5 shadow-sm focus-within:border-accent/50 sm:max-w-[180px]">
+            <div className="flex h-9 w-full max-w-[136px] items-center gap-1.5 rounded-pill border border-white/90 bg-white/85 px-2.5 shadow-sm focus-within:border-accent/50 sm:max-w-[180px]">
               <Search className="h-3.5 w-3.5 shrink-0 text-muted" aria-hidden />
               <input
                 id="symbol-search-mobile"
@@ -1160,23 +1212,43 @@ export function NavBar({
             </button>
           </form>
 
-          {/* Mobile Glass <-> Crisp Clarity Toggle */}
+          {/* Mobile Privacy Mask Toggle */}
           <button
             type="button"
-            onClick={toggleClarity}
-            aria-label={crispMode ? "切回冰川通透模式" : "切换为高清晰读数模式"}
-            aria-pressed={crispMode}
+            onClick={togglePrivacy}
+            aria-label={privacyMasked ? "恢复显示账户金额" : "隐藏账户金额"}
+            aria-pressed={privacyMasked}
             className={clsx(
               "pressable flex h-9 w-9 shrink-0 items-center justify-center rounded-pill border",
-              crispMode
-                ? "border-accent/40 bg-accentSoft text-accentStrong"
+              privacyMasked
+                ? "border-accent/45 bg-accentSoft text-accentStrong"
                 : "border-white/85 bg-white/82 text-inkSoft",
             )}
           >
             <IconSwap
-              active={crispMode}
-              onIcon={<Sparkles className="h-4 w-4" />}
-              offIcon={<Contrast className="h-4 w-4" />}
+              active={privacyMasked}
+              onIcon={<EyeOff className="h-4 w-4" />}
+              offIcon={<Eye className="h-4 w-4" />}
+            />
+          </button>
+
+          {/* Mobile Glacier Dark <-> Light Toggle */}
+          <button
+            type="button"
+            onClick={toggleTheme}
+            aria-label={isDark ? "切回冰川晨光主题" : "切换为极地暗夜主题"}
+            aria-pressed={isDark}
+            className={clsx(
+              "pressable flex h-9 w-9 shrink-0 items-center justify-center rounded-pill border",
+              isDark
+                ? "border-accent/45 bg-accentSoft text-accentStrong"
+                : "border-white/85 bg-white/82 text-inkSoft",
+            )}
+          >
+            <IconSwap
+              active={isDark}
+              onIcon={<Sun className="h-4 w-4" />}
+              offIcon={<Moon className="h-4 w-4" />}
             />
           </button>
 
@@ -1205,7 +1277,7 @@ export function NavBar({
             <div className="fixed inset-0 z-50 md:hidden" role="presentation">
               <div
                 className={clsx(
-                  "absolute inset-0 bg-[#112440]/35 backdrop-blur-[2px] transition-opacity duration-normal ease-out-expo",
+                  "absolute inset-0 bg-[#112440]/45 backdrop-blur-[2px] transition-opacity duration-normal ease-out-expo",
                   drawerPresence.state === "open" ? "opacity-100" : "opacity-0",
                 )}
                 onClick={() => setDrawerOpen(false)}
@@ -1294,8 +1366,33 @@ export function NavBar({
                   </ul>
                 </nav>
 
-                <div className="relative z-10 border-t border-line px-4 py-3 text-micro text-muted">
-                  当前执行模式：<strong className="text-ink">{modeMeta.label}</strong>
+                <div className="relative z-10 space-y-2 border-t border-line px-4 py-3 text-micro text-muted">
+                  <div className="grid grid-cols-3 gap-1.5">
+                    <button
+                      type="button"
+                      onClick={toggleTheme}
+                      className="pressable rounded-control border border-line bg-panelAlt px-2 py-1.5 text-center text-nano font-medium text-ink"
+                    >
+                      {isDark ? "晨光模式" : "暗夜模式"}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={togglePrivacy}
+                      className="pressable rounded-control border border-line bg-panelAlt px-2 py-1.5 text-center text-nano font-medium text-ink"
+                    >
+                      {privacyMasked ? "显示金额" : "金额脱敏"}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={toggleClarity}
+                      className="pressable rounded-control border border-line bg-panelAlt px-2 py-1.5 text-center text-nano font-medium text-ink"
+                    >
+                      {crispMode ? "冰川磨砂" : "高清读数"}
+                    </button>
+                  </div>
+                  <div>
+                    当前执行模式：<strong className="text-ink">{modeMeta.label}</strong>
+                  </div>
                 </div>
               </div>
             </div>,
@@ -1311,7 +1408,7 @@ export function FooterNote() {
     <footer className="mt-8 border-t border-white/75 bg-white/45 backdrop-blur-sm">
       <div className="mx-auto flex max-w-[1620px] flex-wrap items-center justify-between gap-2 px-4 py-3.5 text-micro text-muted lg:px-6">
         <span>
-          <strong className="font-semibold text-inkSoft">QuantPilot AI v3.6</strong> · 跨市场投研与生产级量化交易工作台（measured_v2 + 5Y 校准预测 + 缠论 Pro + 订单流透镜 + 交易法则风控）
+          <strong className="font-semibold text-inkSoft">QuantPilot AI v3.7</strong> · 跨市场投研与生产级量化交易工作台（measured_v2 + 5Y 校准预测 + 缠论 Pro + 订单流透镜 + 多币种汇兑归因 + Glacier Dark）
         </span>
         <span>仅作研究与模拟盘验证，不构成任何投资建议</span>
       </div>

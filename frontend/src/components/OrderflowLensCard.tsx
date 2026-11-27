@@ -20,6 +20,7 @@ import {
   type OrderflowBarPoint,
 } from "@/lib/api";
 import { InfoTip } from "@/components/motion";
+import { usePreferences } from "@/lib/preferences";
 import {
   Badge,
   Button,
@@ -97,6 +98,7 @@ export function OrderflowLensCard({
   symbol: string;
   currency?: string | null;
 }) {
+  const { isDark } = usePreferences();
   const [interval, setIntervalMode] = useState<"1d" | "60m">("1d");
   const [anchor, setAnchor] = useState<"session" | "continuous">("session");
   const [showHeatmap, setShowHeatmap] = useState<boolean>(true);
@@ -167,19 +169,21 @@ export function OrderflowLensCard({
     const initW = Math.max(300, mainEl.clientWidth || wrapEl.clientWidth || 680);
 
     const commonLayout = {
-      background: { type: ColorType.Solid, color: "#FFFFFF" },
-      textColor: "#536C8A",
+      background: { type: ColorType.Solid, color: isDark ? "#0C1829" : "#FFFFFF" },
+      textColor: isDark ? "#8BA7C7" : "#536C8A",
       fontFamily: "Inter, ui-monospace, SFMono-Regular, Menlo, monospace",
       fontSize: 11,
     };
+    const borderCol = isDark ? "rgba(62, 102, 146, 0.28)" : "rgba(98, 132, 169, 0.22)";
+    const gridCol = isDark ? "rgba(62, 102, 146, 0.16)" : "rgba(98, 132, 169, 0.11)";
 
     const mainChart = createChart(mainEl, {
       width: initW,
       height: mainH,
       layout: commonLayout,
       grid: {
-        vertLines: { color: "rgba(98, 132, 169, 0.11)" },
-        horzLines: { color: "rgba(98, 132, 169, 0.11)" },
+        vertLines: { color: gridCol },
+        horzLines: { color: gridCol },
       },
       crosshair: {
         mode: CrosshairMode.Normal,
@@ -187,11 +191,11 @@ export function OrderflowLensCard({
         horzLine: { color: "#2486EC", width: 1, style: LineStyle.Dashed, labelBackgroundColor: "#2486EC" },
       },
       rightPriceScale: {
-        borderColor: "rgba(98, 132, 169, 0.22)",
+        borderColor: borderCol,
         scaleMargins: { top: 0.08, bottom: 0.10 },
       },
       timeScale: {
-        borderColor: "rgba(98, 132, 169, 0.22)",
+        borderColor: borderCol,
         timeVisible: isIntraday,
         secondsVisible: false,
         rightOffset: showProfile ? 14 : 4,
@@ -201,10 +205,10 @@ export function OrderflowLensCard({
     const cvdChart = createChart(cvdEl, {
       width: initW,
       height: cvdH,
-      layout: { ...commonLayout, background: { type: ColorType.Solid, color: "#F8FBFF" } },
+      layout: { ...commonLayout, background: { type: ColorType.Solid, color: isDark ? "#091322" : "#F8FBFF" } },
       grid: {
-        vertLines: { color: "rgba(98, 132, 169, 0.09)" },
-        horzLines: { color: "rgba(98, 132, 169, 0.12)" },
+        vertLines: { color: gridCol },
+        horzLines: { color: gridCol },
       },
       crosshair: {
         mode: CrosshairMode.Normal,
@@ -212,11 +216,11 @@ export function OrderflowLensCard({
         horzLine: { color: "#536C8A", width: 1, style: LineStyle.Dotted, labelBackgroundColor: "#536C8A" },
       },
       rightPriceScale: {
-        borderColor: "rgba(98, 132, 169, 0.22)",
+        borderColor: borderCol,
         scaleMargins: { top: 0.12, bottom: 0.12 },
       },
       timeScale: {
-        borderColor: "rgba(98, 132, 169, 0.22)",
+        borderColor: borderCol,
         timeVisible: isIntraday,
         secondsVisible: false,
         rightOffset: showProfile ? 14 : 4,
@@ -407,7 +411,7 @@ export function OrderflowLensCard({
           const tw = ctx.measureText(tag).width;
           const rx = Math.max(4, rightEdge - maxBarW - tw - 16);
           const ry = Math.max(4, Math.min(h - 44, y - 8 + yNudge));
-          ctx.fillStyle = "rgba(255, 255, 255, 0.92)";
+          ctx.fillStyle = isDark ? "rgba(13, 25, 43, 0.92)" : "rgba(255, 255, 255, 0.92)";
           ctx.strokeStyle = color;
           ctx.lineWidth = 1;
           ctx.beginPath();
@@ -423,11 +427,11 @@ export function OrderflowLensCard({
         const dpocY = lp.dpoc_price != null ? candleSeries.priceToCoordinate(lp.dpoc_price) : null;
         const closeOverlap = pocY !== null && dpocY !== null && Math.abs(pocY - dpocY) < 18;
 
-        drawRefLine(lp.poc_price, `POC ${lp.poc_price?.toFixed(2)}`, "#1969C9", false, closeOverlap ? -9 : 0);
+        drawRefLine(lp.poc_price, `POC ${lp.poc_price?.toFixed(2)}`, isDark ? "#62B8FF" : "#1969C9", false, closeOverlap ? -9 : 0);
         drawRefLine(
           lp.dpoc_price,
           `dPOC ${lp.dpoc_price?.toFixed(2)}`,
-          lp.dpoc_side === "SELL" ? "#C73249" : "#13834F",
+          lp.dpoc_side === "SELL" ? (isDark ? "#F45C70" : "#C73249") : isDark ? "#28CD82" : "#13834F",
           true,
           closeOverlap ? 9 : 0,
         );
@@ -486,7 +490,7 @@ export function OrderflowLensCard({
       mainChart.remove();
       cvdChart.remove();
     };
-  }, [data, series, showHeatmap, showProfile, showMarkers]);
+  }, [data, series, showHeatmap, showProfile, showMarkers, isDark]);
 
   const recentEvents = useMemo(() => (data?.events || []).slice(-5).reverse(), [data]);
 

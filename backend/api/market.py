@@ -1,6 +1,7 @@
-from typing import Any, Dict, Optional
+from typing import Any, Dict, List, Optional
 
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, HTTPException, Query, Request
+from fastapi.responses import StreamingResponse
 
 from config import settings
 from data_gateway.gateway import gateway
@@ -420,5 +421,93 @@ def get_market_fx_rates(
     from services.fx_rates import get_fx_matrix_response
 
     return get_fx_matrix_response(base=base, force_refresh=refresh)
+
+
+@router.get("/stream")
+async def stream_market_quotes(
+    request: Request,
+    symbols: Optional[str] = Query(None, description="Comma-separated symbols (max 12)"),
+    interval: float = Query(4.0, ge=0.05, le=15.0, description="Seconds between SSE quote bursts"),
+    max_events: int = Query(6, ge=1, le=12, description="Max events per bounded serverless stream burst"),
+):
+    """Lightweight serverless-safe Server-Sent Events (SSE) quote stream.
+
+    Streams up to ``max_events`` quote bursts (~24s default) and closes cleanly with
+    ``event: end`` so browser ``EventSource`` reconnects without hitting Vercel / BFF
+    gateway idle timeouts.
+    """
+    import asyncio
+    import json
+    from datetime import datetime, timezone
+
+    if symbols is None:
+        from runtime_config import get_runtime_config
+
+        raw_list = list(get_runtime_config().get("default_universe") or settings.DEFAULT_UNIVERSE)[:8]
+    else:
+        if has_disallowed_control_or_whitespace(symbols):
+            raise _invalid_symbol_http(
+                InvalidSymbolError("Invalid control or whitespace character in symbols parameter.")
+            )
+        raw_list = [tok for part in symbols.split(",") if (tok := part.strip(" "))]
+        if not raw_list:
+            raise _invalid_symbol_http(InvalidSymbolError("At least one valid symbol is required."))
+        if len(raw_list) > 12:
+            raise HTTPException(
+                status_code=400,
+                detail={"code": "TOO_MANY_SYMBOLS", "message": "SSE 实时流单连接最多支持 12 只标的。"},
+            )
+
+    canonical_list: List[str] = []
+    seen = set()
+    for tok in raw_list:
+        try:
+            ident = resolve_symbol_identity(tok)
+        except InvalidSymbolError as exc:
+            raise _invalid_symbol_http(exc)
+        canon = ident["canonical"]
+        if canon not in seen:
+            seen.add(canon)
+            canonical_list.append(canon)
+
+    def _collect_batch() -> List[Dict[str, Any]]:
+        out: List[Dict[str, Any]] = []
+        for sym in canonical_list:
+            try:
+                out.append(gateway.get_quote(sym))
+            except Exception:  # noqa: BLE001
+                out.append({"symbol": sym, "price": None, "quality_status": QualityStatus.UNAVAILABLE})
+        return out
+
+    async def _event_generator():
+        yield f"retry: {max(2000, int(interval * 1000))}\n\n"
+        for seq in range(1, max_events + 1):
+            if await request.is_disconnected():
+                break
+            quotes = await asyncio.to_thread(_collect_batch)
+            payload = {
+                "seq": seq,
+                "max_events": max_events,
+                "as_of": datetime.now(timezone.utc).isoformat(),
+                "quotes": quotes,
+            }
+            yield f"event: quotes\ndata: {json.dumps(payload, ensure_ascii=False)}\n\n"
+            if seq < max_events:
+                if await request.is_disconnected():
+                    break
+                await asyncio.sleep(interval)
+        end_payload = {"reason": "burst_complete", "events_sent": max_events}
+        yield f"event: end\ndata: {json.dumps(end_payload)}\n\n"
+
+    return StreamingResponse(
+        _event_generator(),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache, no-transform",
+            "Connection": "keep-alive",
+            "X-Accel-Buffering": "no",
+        },
+    )
+
 
 
