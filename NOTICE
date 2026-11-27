@@ -49,14 +49,16 @@ QuantPilot AI's Python and TypeScript codebase:
   Inspired NEXT_OPEN fill separation, conservative gap-through stop fills,
   square-root market-impact slippage, and CN/HK board-lot microstructure rules.
 - Standard quantitative finance & trading literature: Kelly (1956) / Thorp
-  fractional sizing, Brier (1950) probability calibration score, Politis &
-  Romano (1994) Stationary Bootstrap, Newey & West (1987) HAC t-statistics,
-  Bailey & Lopez de Prado (2014) Deflated Sharpe Ratio (DSR), Bailey et al.
-  (2016) Probability of Backtest Overfitting (PBO / CSCV / CPCV), Lopez de Prado
-  (2018) triple-barrier labeling & purged walk-forward embargo, Kakushadze
-  (2015, arXiv:1601.00991) 101 Formulaic Alphas, and general adverse-selection /
-  market-microstructure principles (e.g., Agustin Lebron, The Laws of Trading,
-  Wiley, 2019).
+  fractional sizing, Brier (1950) probability calibration score, Bernard &
+  Thomas (1989) Post-Earnings Announcement Drift (PEAD), Amihud (2002)
+  illiquidity ratio, Moskowitz, Ooi & Pedersen (2012) Time-Series Momentum,
+  Antonacci (2014) Dual Momentum, Politis & Romano (1994) Stationary Bootstrap,
+  Newey & West (1987) HAC t-statistics, Bailey & Lopez de Prado (2014) Deflated
+  Sharpe Ratio (DSR), Bailey et al. (2016) Probability of Backtest Overfitting
+  (PBO / CSCV / CPCV), Lopez de Prado (2018) triple-barrier labeling & purged
+  walk-forward embargo, Kakushadze (2015, arXiv:1601.00991) 101 Formulaic Alphas,
+  and general adverse-selection / market-microstructure principles (e.g.,
+  Agustin Lebron, The Laws of Trading, Wiley, 2019).
 
 3. Strict Clean-Room Boundary for Copyleft & Non-Permissive References
 ----------------------------------------------------------------------

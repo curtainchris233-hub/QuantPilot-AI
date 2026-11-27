@@ -132,7 +132,7 @@ async function proxyRequest(
     const isLongRoute =
       (path[0] === "reports" && path[1] === "daily" && path[2] === "generate") ||
       (path[0] === "monitor" && path[1] === "scan") ||
-      (path[0] === "strategy-lab" && path[1] === "verify");
+      (path[0] === "strategy-lab" && (path[1] === "verify" || path[1] === "arena"));
     const upstream = await fetch(targetUrl, {
       method,
       headers: forwardHeaders,

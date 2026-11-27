@@ -228,3 +228,110 @@ def api_trigger_drift_check(payload: Optional[Dict[str, Any]] = Body(default=Non
     body = dict(payload or {})
     notify = bool(body.get("dispatch_notifications", True))
     return evaluate_strategy_drift_and_health(dispatch_notifications=notify)
+
+
+@router.get("/factors")
+def api_list_causal_factors():
+    """List the clean-room Kakushadze Alpha101 + Qlib PIT causal factor catalog (`v4.2`)."""
+    from strategy_lab.factors import list_factor_catalog
+
+    items = list_factor_catalog()
+    return {"count": len(items), "items": items}
+
+
+@router.post("/factors/evaluate")
+def api_evaluate_causal_factors(payload: Dict[str, Any] = Body(...)):
+    """Evaluate causal factor IC, RankIC, ICIR, HAC t-stat, cost-adjusted spread & zero-leakage proof."""
+    from strategy_lab.factors import evaluate_cross_sectional_panel_factors, evaluate_factor_ic_suite
+
+    horizon = max(1, min(int(payload.get("horizon") or 5), 30))
+    cost_bps = max(0.0, min(float(payload.get("cost_bps") or 10.0), 100.0))
+    period = str(payload.get("period") or "2y").strip()
+    raw_symbols = payload.get("symbols")
+
+    if isinstance(raw_symbols, list) and len(raw_symbols) >= 3:
+        bars_map: Dict[str, Any] = {}
+        for s in raw_symbols[:16]:
+            try:
+                canon = resolve_symbol_identity(str(s).strip().upper())["canonical"]
+                b = gateway.get_historical_bars(canon, period=period)
+                if b:
+                    bars_map[canon] = b
+            except Exception:
+                continue
+        return evaluate_cross_sectional_panel_factors(bars_map, horizon=horizon)
+
+    sym_raw = str(payload.get("symbol") or "").strip().upper()
+    if not sym_raw:
+        raise HTTPException(status_code=400, detail={"code": "MISSING_SYMBOL", "message": "请提供评估标的 symbol。"})
+    try:
+        canon_sym = resolve_symbol_identity(sym_raw)["canonical"]
+    except InvalidSymbolError as exc:
+        raise HTTPException(status_code=400, detail={"code": "INVALID_SYMBOL", "message": str(exc)})
+
+    bars = gateway.get_historical_bars(canon_sym, period=period)
+    if not bars:
+        raise HTTPException(status_code=400, detail={"code": "NO_BARS", "message": f"未取得 {canon_sym} 的历史 K 线。"})
+
+    return evaluate_factor_ic_suite(canon_sym, bars, horizon=horizon, cost_bps=cost_bps)
+
+
+@router.get("/families")
+def api_list_strategy_families():
+    """Return all 8 canonical quantitative strategy families & their StrategySpec contracts (`v4.2`)."""
+    from backtest.strategies import list_strategy_families
+
+    items = list_strategy_families()
+    return {"count": len(items), "items": items}
+
+
+@router.post("/arena/run")
+def api_run_8_family_arena(payload: Dict[str, Any] = Body(...)):
+    """Run all 8 priority strategy families honestly through the frozen 12-stage verifier (`v4.2`)."""
+    from strategy_lab.family_arena import run_8_family_benchmark_arena
+    from strategy_lab.indicators import normalize_market_code
+
+    sym_raw = str(payload.get("symbol") or "QQQ").strip().upper()
+    try:
+        canon_sym = resolve_symbol_identity(sym_raw)["canonical"]
+    except InvalidSymbolError as exc:
+        raise HTTPException(status_code=400, detail={"code": "INVALID_SYMBOL", "message": str(exc)})
+
+    period = str(payload.get("period") or "2y").strip()
+    include_cross_market = bool(payload.get("include_cross_market", True))
+    bars = gateway.get_historical_bars(canon_sym, period=period)
+    if not bars:
+        raise HTTPException(
+            status_code=400,
+            detail={"code": "NO_BARS", "message": f"未取得 {canon_sym} 的历史 K 线，无法启动八大策略族实测。"},
+        )
+
+    mkt = normalize_market_code(canon_sym)
+    crypto_bars = None
+    eq_bars = None
+    crypto_sym = str(payload.get("crypto_symbol") or "BTC-USDT").strip().upper()
+    eq_sym = str(payload.get("equity_symbol") or "QQQ").strip().upper()
+
+    if include_cross_market:
+        if mkt != "CRYPTO":
+            try:
+                crypto_bars = gateway.get_historical_bars(crypto_sym, period=period)
+            except Exception:
+                crypto_bars = None
+        else:
+            try:
+                eq_bars = gateway.get_historical_bars(eq_sym, period=period)
+            except Exception:
+                eq_bars = None
+
+    return run_8_family_benchmark_arena(
+        symbol=canon_sym,
+        bars=bars,
+        crypto_symbol=crypto_sym,
+        crypto_bars=crypto_bars,
+        equity_fallback_symbol=eq_sym,
+        equity_fallback_bars=eq_bars,
+        interval="1d",
+        initial_capital=float(payload.get("initial_capital") or 100000.0),
+        allow_holdout_retest=bool(payload.get("allow_holdout_retest", True)),
+    )
