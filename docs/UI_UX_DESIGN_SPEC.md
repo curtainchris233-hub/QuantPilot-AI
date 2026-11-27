@@ -2,7 +2,7 @@
 
 > **文档性质**：产品现行视觉、交互与信息架构设计规范（Design Specification），与 `QuantPilot_AI_Glacier_Glass_UI_Prompt.md` 保持单一事实来源。
 > **实现状态对照**：各模块落地进度与诚实偏离记录见文末 [附录 A：实现状态对照](#附录-a实现状态对照)。
-> **版本**：Spec v3.3 · 2026-11-25（对齐代码基线 `v3.3.0`）
+> **版本**：Spec v3.5 · 2026-11-26（对齐代码基线 `v3.5.0`）
 
 ---
 
@@ -10,13 +10,13 @@
 
 ### 产品定义
 
-QuantPilot AI 是一个开源的跨市场 AI 投研、缠论趋势工作台与生产级量化交易编排系统（Multi-Market AI Investment Research & Quantitative Decision Orchestration Platform），覆盖 **美股 · 港股 · A 股 · 加密现货**。
+QuantPilot AI 是一个开源的跨市场 AI 投研、5Y 校准概率预测、缠论趋势工作台与生产级量化交易编排系统（Multi-Market AI Investment Research, Calibrated ML & Quantitative Decision Orchestration Platform），覆盖 **美股 · 港股 · A 股 · 加密现货**。
 
 平台贯通六层端到端闭环：
 
-1. **跨市场机构数据网关**：零 Key 接入 Yahoo Finance v8、CBOE CDN、Nasdaq API、SEC EDGAR XBRL、Fed H.15 / NY Fed SOFR、美股期权链、ForexFactory 重磅宏观日历与腾讯/OKX/Binance 源，内置 4 层并发/熔断韧性与 `±40%` 拆合股自愈守护。
-2. **多维投研与缠论引擎**：`measured_v2` 三维实测评分、10 维确定性证据链简报与 6 个月事前验尸（可选外部 LLM 深度解读 + 硬风控安全网）、周/日/60m 缠论自动画线与多周期共振。
-3. **零未来函数策略验证实验室**：6 大内置策略、冷静期/追踪止损/T1 分批止盈、历史 95% VaR/CVaR、Walk-Forward 样本外滚动检验与 Ledoit-Wolf 风险平价配仓。
+1. **跨市场机构数据网关与 Parquet 数据湖**：零 Key 接入 Yahoo Finance v8、CBOE CDN、Nasdaq API、SEC EDGAR XBRL、Fed H.15 / NY Fed SOFR、美股期权链、ForexFactory 重磅宏观日历与腾讯/OKX/Binance 源，内置 4 层并发/熔断韧性、`±40%` 拆合股自愈守护，以及基于 `pyarrow + duckdb` 的 R2/本地 `float32` 列式 Parquet 历史湖。
+2. **多维投研、5Y 校准预测与缠论引擎**：`measured_v2` 三维实测评分（`ta` 扩展指标）、5 年长面板 `NEXT_OPEN` 三重屏障 LightGBM 概率校准与 KNN-5 + 零漂移 FFT 15 日时空周期推演（`/predictions`）、当日静态锁定 `S1/S2/R1/R2` 筹码支撑阻力与五态顶底互换机、10 维确定性证据链简报与周/日/60m 缠论自动画线。
+3. **零未来函数策略验证实验室**：6 大内置策略、冷静期/追踪止损/T1 分批止盈、`QuantStats + SciPy` 机构级体检（95% VaR/CVaR、Alpha/Beta/IR、概率夏普比 PSR、月度收益热力矩阵）、Walk-Forward 样本外滚动检验与 `skfolio`（Risk Parity / HRP / Min-Variance / Min-CVaR）配仓。
 4. **零资金影子盘淘汰引擎**：动用真金白银前先跑闭合 K 线前向推演，击穿回撤死亡红线永久封存并写入 Mortality Obituary 策略墓碑。
 5. **多券商生产级风控执行中枢**：5 大券商统一接入（LocalPaper / OKX / Binance / Longbridge / IBKR）、Fernet 静态加密金库、`Decimal` 跨市场手数/价差与 A 股 T+1 防线、分级回撤减速、镜像 ETF 互斥、VIX 期限倒挂/单标 ATR 暴跌/宏观日历 15m 黑窗分级 Veto、可组合保护锁与 5 秒两步确认 `Kill-Switch`。
 6. **双轨实盘复盘与记账闭环**：已成交订单 FIFO 闭环记分卡与 `t-stat` 动态配权 + 零未来函数信号战绩记账本（`EOD/T+3/T+5/MAE/MFE`，多头与防守独立核算）。
@@ -24,7 +24,7 @@ QuantPilot AI 是一个开源的跨市场 AI 投研、缠论趋势工作台与�
 ### 核心工作流
 
 ```text
-Data Gateway → Research & Chanlun → Scoring → Strategy Lab & Shadow → Risk Cage & Execution → FIFO Journal & Signal Ledger
+Data Gateway & Parquet Lake → Research / 5Y ML / Chanlun → Scoring → Strategy Lab & Shadow → Risk Cage & Execution → FIFO Journal & Signal Ledger
 ```
 
 ### 产品设计原则
@@ -76,7 +76,7 @@ Glacier Glass · Frost Translucent Panels · Crisp Readability Mode · Deep Navy
 
 ### A. 顶部粘性工具栏 Top Toolbar（桌面 `md+`，高度 `60px`）
 
-- **左侧**：7 个与左侧导航 **1:1 顺序与术语对齐** 的快捷路由标签（工作台 / K 线趋势 / AI 研报 / 选股雷达 / 策略实验室 / 信号中心 / 自动交易），激活态为 GPU 实测滑动白磨砂胶囊 + 居中冰蓝细底线。
+- **左侧**：8 个与左侧导航 **1:1 顺序与术语对齐** 的快捷路由标签（工作台 / AI 预测 / K 线趋势 / AI 研报 / 选股雷达 / 策略实验室 / 信号中心 / 自动交易），激活态为 GPU 实测滑动白磨砂胶囊 + 居中冰蓝细底线。
 - **右侧**：
   - `⌘K` / `/` 全局智能搜索框（支持中文别名、英文名与裸代码归一，上下键选择与直达个股/缠论/研报三入口）
   - 通知中心铃铛弹窗（聚合未读缠论结构变化 + 半自动待人工确认委托 + 一键全部已读）
@@ -86,15 +86,16 @@ Glacier Glass · Frost Translucent Panels · Crisp Readability Mode · Deep Navy
 ### B. 左侧可折叠导航栏 Sidebar（桌面 `md+`，`220px` 展开 ↔ `68px` 图标栏）
 
 - `768–1279px` 首次访问自动折叠为 `68px` 紧凑图标栏，状态持久化 `localStorage("qp.sidebarCollapsed")`。
-- 8 个真实路由项（带 GPU 竖向滑动冰蓝渐变激活胶囊、未读结构提醒角标与待审单角标）：
+- 9 个真实路由项（带 GPU 竖向滑动冰蓝渐变激活胶囊、未读结构提醒角标与待审单角标）：
   1. `/` 投资工作台（总览 · 脉搏 · 决策）
-  2. `/trend` K 线趋势（缠论 · 共振 · 回放）
-  3. `/research` AI 研报（证据链 · 反方压测）
-  4. `/screener` 选股雷达（多因子横截面扫描）
-  5. `/strategy` 策略实验室（回测 · WFO · 风险平价）
-  6. `/signals` 信号中心（L1/L2/L3 · 预警 · 记账本 · 晨报）
-  7. `/trading` 自动交易（券商 · 风控 · 影子盘 · 机器人 · 复盘）
-  8. `/settings` 系统配置（数据源 · 韧性遥测 · LLM · 推送）
+  2. `/predictions` AI 预测（5Y 校准 · 15D 推演）
+  3. `/trend` K 线趋势（缠论 · 共振 · 回放）
+  4. `/research` AI 研报（证据链 · 反方压测）
+  5. `/screener` 选股雷达（多因子横截面扫描）
+  6. `/strategy` 策略实验室（回测 · WFO · 风险平价）
+  7. `/signals` 信号中心（L1/L2/L3 · 预警 · 记账本 · 晨报）
+  8. `/trading` 自动交易（券商 · 风控 · 影子盘 · 机器人 · 复盘）
+  9. `/settings` 系统配置（数据源 · 韧性遥测 · LLM · 推送）
 - 中下区域展示「最近查看」快捷标的胶囊；底部展示真实 `/api/settings/health` 系统状态与版本号卡，衬以淡化冰湖插画（`<GlacierSidebarBackdrop />`，折叠态平滑淡出）。
 
 ### C. 中央工作区 Main Workspace
@@ -109,19 +110,19 @@ Glacier Glass · Frost Translucent Panels · Crisp Readability Mode · Deep Navy
 
 ---
 
-## 04. 全站 9 大核心页面设计
+## 04. 全站 10 大核心页面设计
 
 ### PAGE 01 — 个人投资工作台（`/`）
 
 12 列三排 Glacier Bento 布局：
 
 - **Row 1（7 列 + 5 列）**：
-  - **AI 每日投研冰川横幅（7 列，`min-h-[192px]`）**：美/港/A 股三市场实时开闭盘倒计时胶囊、核心结论与口径 `<InfoTip>`、仅 1 个主蓝按钮 + 白色次级快捷胶囊、右侧 `<GlacierHeroBackdrop />`。
+  - **AI 每日投研冰川横幅（7 列，`min-h-[192px]`）**：美/港/A 股三市场实时开闭盘倒计时胶囊、核心结论与口径 `<InfoTip>`、仅 1 个主蓝按钮 + 白色次级快捷胶囊（含 `AI 预测` 直达）、右侧 `<GlacierHeroBackdrop />`。
   - **市场概览（5 列）**：`美股 / 港股 / A 股 / 跨资产` 切换，3 张核心指数/ETF 迷你卡（含真实价格、涨跌幅、`PriceFlash`、保留 `null` 断线的 `Sparkline` 与质量徽章）；「跨资产」视图附美联储 H.15 2Y/10Y 收益率曲线与 `10Y-2Y` 利差形态判读。
 - **Row 2（5 列 + 4 列 + 3 列）**：
   - **模拟组合表现（5 列）**：`PortfolioPerformanceCard`（净值面积图、收益/最大回撤/夏普比率、明确币种与模拟/实盘标识、持仓与成交明细切换）。
   - **AI 三维投资评分 + 投资机会与命名自选池（4 列）**：`ScoreGauge` 半环仪表盘 + 投资/时机/风险三进度条；下方紧凑排行表支持 `全部 / L2 / L3 / 自选` 与自定义多分组命名自选池（创建、删除确认与 5 秒撤销移除 Toast）。
-  - **宏观与组合风险监控 + 行业热力图（3 列）**：`RiskGauge` 风险半环 + **VIX 期限结构四态胶囊（升水平稳 / 避险升温 / 倒挂硬刹车 / 恐慌出清右侧窗）+ 跨市场流动性三因子（`HYG/IEF · DXY · USD/JPY`）+ 美国重磅宏观数据（CPI/PPI/PCE/NFP/FOMC）60 分钟倒计时与发布前 15 分钟黑窗**；下方为美股 8 行业 SPDR ETF 等权热力图（`SectorHeatmapCard`）。
+  - **宏观风控、期货先导四维温度计 + 行业热力图（3 列）**：`RiskGauge` 风险半环 + VIX 期限结构四态胶囊 + 跨市场流动性三因子 + 美国重磅宏观日历黑窗；中间挂载 **`MarketThermometerCard`（`NQ=F / ES=F` 24H 股指期货先导哨 + 纯美股零跨资产污染四维泡沫/抄底温度条，VIX 倒挂期抄底温度硬封顶 `≤50`）**；下方为美股 8 行业 SPDR ETF 等权热力图（`SectorHeatmapCard`）。
 - **Row 3（4 列 + 4 列 + 4 列）**：
   - **信号计划与异动雷达（4 列）**：L1/L2 去重展示、一键生成受控交易计划。
   - **实时快讯与事件影响分析（4 列）**：`NewsFeedPanel`（相关度 1–10 标注 + 多空催化汇总）点击展开 `EventAnalysisDrawer`。
@@ -138,31 +139,39 @@ Glacier Glass · Frost Translucent Panels · Crisp Readability Mode · Deep Navy
 - `<SymbolTabStrip>` + 核心报价与实测财报卡（`市值 / PE(TTM) / PB`，自动接入 SEC EDGAR XBRL 兜底）+ 一键创建预警（`PriceAlertModal` 自动预填参考价与建议目标价）。
 - 条件浮现的**单标 ATR 暴跌熔断 / 3 日防接飞刀冷却**及**疑似未除权拆合股跳变提示条**。
 - 交互式 `CandlestickChart`（OHLC + 成交量 + MA5/20/60）。
+- **当日静态 S/R 筹码锚点阶梯卡（`SrAnchorLadderCard`）**：展示按 `< trading_date` 结算锁定的 `R2 / R1 / 实时现价 / S1 / S2`（盘中零漂移）、各自来源胶囊（`筹码峰 POC` / `缺口结构` / `ATR 估算`）、五态顶底互换提示与 VIX 倒挂风控压制说明。
 - **美股专属 `OptionsWallCard`**（Call 阻力墙 / Put 支撑墙 / 方向性 Dollar PCR / 反向 ETF 语义校准 / ATM IV 与本周 Expected Move 波动带；港/A 股与加密资产静默隐藏）。
+- **15 日时空周期推演卡（`SpacetimeProjectionChart`）**：展示 25 日真实收盘 + 未来 15 日 `P25–P75` 走廊、周期回踩/阻力窗与 5Y 校准概率胶囊。
 - `measured_v2` 三维因子可视化拆解（`ScoreBreakdownChart`）、完整 `provenance` 口径溯源、相关快讯与交易计划。
 
-### PAGE 04 — AI 证据链深度研报（`/research`）
+### PAGE 04 — AI 5Y 预测与时空周期雷达（`/predictions`）
+
+- 顶部强制展示**概率校准推演诚实声明条**（严格区分条件统计概率与确定性交易指令）。
+- **Row 1**：样本外（OOS）真实校准记分卡（11 日 `Embargo` 隔离带、双向 `ROC-AUC`、`Brier Score`、前 20% 高确信命中率与 R2/本地 Parquet 数据湖行数）。
+- **Row 2（7 列 + 5 列）**：左侧单标的双向校准概率双条 + 交互式 `SpacetimeProjectionChart`（美/港/A 股自动跳过周末、`BTC-USDT` 自动启用 `7×24 连续自然日推演`、支持 `<50ms` 现价重锚定）；右侧多标的校准概率观察榜与 LightGBM Top-10 因果特征贡献度。
+
+### PAGE 05 — AI 证据链深度研报（`/research`）
 
 - 10 维度结构化证据简报，严格分层渲染【实盘事实】【量化推断】【证伪条件】【AI 深度解读】，点击 `[E1]..[En]` 高亮闪烁证据侧栏（`qp-evidence-flash`）。
 - 内置「魔鬼代言人 & 6 个月事前验尸」压力测试；未配 LLM Key 时免费输出确定性规则简报（`ai_interpretation = null`）。
 - 当宏观体制或单标暴跌硬风控锁激活时，展示代码级硬风控安全网红警覆盖条。
 
-### PAGE 05 — 多因子选股雷达（`/screener`）
+### PAGE 06 — 多因子选股雷达（`/screener`）
 
 - 4 组策略预设胶囊 + 投资/时机/风险阈值筛选 + `measured_v2` 因子口径动态披露；`UNAVAILABLE` 标的严格显示 `—` 而非 `0`。
 
-### PAGE 06 — 策略验证实验室（`/strategy`）
+### PAGE 07 — 策略验证实验室（`/strategy`）
 
-- 3 大 Tab：① 单标深度回测（6 策略，进入即自动运行默认回测，冷静期/追踪止损/T1 分批默认折叠并显示摘要，95% VaR/CVaR 与回撤修复统计，`BacktestEquityChart` 降级基准不绘制）；② Walk-Forward 滚动样本外检验；③ 多标的批量扫描（支持自选分组一键快填）+ Ledoit-Wolf 风险平价/最小方差配仓 + 一键部署零资金影子盘。
+- 3 大 Tab：① 单标深度回测（6 策略，进入即自动运行默认回测，含 `QuantStats` 概率夏普比 PSR、Omega/Tail Ratio、`t-stat`、真实基准 Beta/IR 剥离与 **Year × Month 月度收益热力矩阵**）；② Walk-Forward 滚动样本外检验；③ 多标的批量扫描 + **`skfolio` 四维组合优化（Risk Parity / HRP 层次风险平价 / Min-Variance / Min-CVaR）** + 一键部署零资金影子盘。
 
-### PAGE 07 — 信号与晨报中心（`/signals`）
+### PAGE 08 — 信号与晨报中心（`/signals`）
 
 - 3 大 Tab：
   1. **活跃信号与晨报**：L1 风险退出 / L2 待复核交易计划 / L3 观察池 + 每日结构化投研晨报。
   2. **价格与均线穿越预警**：自定义价格阈值与 `MA20 / MA50 / MA100 / MA200` 穿越规则（只在穿越瞬间触发一次，联动 Webhook）。
   3. **实盘信号战绩记账本（`?tab=ledger`）**：自动记录全部已触发的价格/均线/缠论预警，零未来函数回填 `EOD / T+3 / T+5 / MAE / MFE`，并将 **多头进攻胜率（`LONG`）** 与 **防守拦截有效率（`BEAR_DEFENSE`）** 独立核算展示。
 
-### PAGE 08 — 自动交易中心（`/trading`）
+### PAGE 09 — 自动交易中心（`/trading`）
 
 - 6 大 Tab 闭环：
   1. **多券商账户 Hub**：LocalPaper / OKX / Binance / Longbridge / IBKR，Fernet 静态加密凭证、连通测试与资产持仓同步。
@@ -172,7 +181,7 @@ Glacier Glass · Frost Translucent Panels · Crisp Readability Mode · Deep Navy
   5. **自主机器人与分级 AI Veto（`TradingBotsPanel`）**：多标的 Runner、Dry-Run 试跑与 `ALLOW / REDUCE_HALF / VETO_BLOCK`（48h 财报黑窗 + 黑天鹅快讯 + VIX 倒挂/暴跌熔断/重磅宏观日历黑窗）试测审计。
   6. **交易复盘与记分卡（`TradeJournalPanel`）**：FIFO 闭环盈亏配对、实测成交滑点 bps、止盈止损归因、累计盈亏面积图与策略 `t-stat` 动态配权乘数。
 
-### PAGE 09 — 系统配置与数据中心（`/settings`）
+### PAGE 10 — 系统配置与数据中心（`/settings`）
 
 - 顶部三栏健康检查（数据库 / 缓存模式 / 服务版本）+ 多源实时延迟探针。
 - OpenBB 零 Key 机构数据源目录与 4 层韧性遥测（并发合并 / 熔断跳过 / 逐源冷却剩余时间）。
@@ -243,7 +252,7 @@ Glacier Glass · Frost Translucent Panels · Crisp Readability Mode · Deep Navy
 |---|---|---|
 | 1 | Historical Fact | 历史财报与已收盘历史行情事实 |
 | 2 | Current Market Data | 当前实时/延迟/收盘市场行情 |
-| 3 | Model Prediction | 机器学习概率预测（当前未接入 ML 引擎，绝不伪造） |
+| 3 | Model Prediction | 5Y 校准 LightGBM 概率预测与 15D 时空推演（显式披露 OOS `ROC-AUC / Brier` 与概率免责声明，绝不伪装为确定性结论） |
 | 4 | AI Interpretation | 可选 LLM 深度解读（未配 Key 时显式退化并标注 `ai_interpretation = null`） |
 | 5 | Trading Signal | 量化/缠论/预警信号（附触发条件与证伪条件） |
 | 6 | User Decision | 人工复核与确认下单决策 |
@@ -256,14 +265,14 @@ Glacier Glass · Frost Translucent Panels · Crisp Readability Mode · Deep Navy
 - **自研金融原语库**：
   - `src/components/ui.tsx`：`Card` / `GlassCard`、`CardHeader`、`Button` / `GlassButton`、`SegmentedTabs`、`Badge`、`QualityBadge` / `DataQualityBadge`、`Pill` / `StatusPill`、`Sparkline`、`ScoreGauge`、`RiskGauge`、`Metric` / `MetricCard`、`Notice`、`InlineSkeleton`、`LoadingBlock` / `Skeleton`、`ErrorBlock` / `ErrorState`、`EmptyBlock` / `EmptyState`、`TableWrap` / `FinancialTable`、`Th`、`Td`、`PageHead`。
   - `src/components/motion.tsx`：`ToastProvider` / `useToast`、`ConfirmDialog`、`InfoTip`、`MotionTabs`、`Collapsible`、`AnimatedNumber`、`ChevronToggle`、`IconSwap`、`MotionBar`、`MotionPanel`、`PriceFlash`。
-  - 业务组件：`Navbar`、`WorkbenchShell`、`GlacierArtwork`、`SymbolTabStrip`、`CandlestickChart`、`ChanlunChart`、`OptionsWallCard`、`PortfolioPerformanceCard`、`SectorHeatmapCard`、`ScoreBreakdownChart`、`BacktestEquityChart`、`NewsFeedPanel`、`EventAnalysisDrawer`、`BriefMarkdown`、`PriceAlertModal`、`TradePlanModal`、`ShadowTradingPanel`、`TradingBotsPanel`、`TradeJournalPanel`、`LlmSettingsCard`、`WebhookSettingsCard`。
-- **前向兼容预留（v3.4+）**：新写样式优先使用语义 Token，为 `v3.4` 的 Glacier Dark（`html[data-theme="dark"]`）与 Zen Mode（`⌘+Shift+H` 一键隐藏绝对资金额）保持向后兼容。
+  - 业务组件：`Navbar`、`WorkbenchShell`、`GlacierArtwork`、`SymbolTabStrip`、`CandlestickChart`、`ChanlunChart`、`SpacetimeProjectionChart`、`SrAnchorLadderCard`、`MarketThermometerCard`、`OptionsWallCard`、`PortfolioPerformanceCard`、`SectorHeatmapCard`、`ScoreBreakdownChart`、`BacktestEquityChart`、`NewsFeedPanel`、`EventAnalysisDrawer`、`BriefMarkdown`、`PriceAlertModal`、`TradePlanModal`、`ShadowTradingPanel`、`TradingBotsPanel`、`TradeJournalPanel`、`LlmSettingsCard`、`WebhookSettingsCard`。
+- **前向兼容预留（v3.4b+）**：新写样式优先使用语义 Token，为 `v3.4b` 的 Glacier Dark（`html[data-theme="dark"]`）与 Zen Mode（`⌘+Shift+H` 一键隐藏绝对资金额）保持向后兼容。
 
 ---
 
 ## 09. 设计验收标准
 
-1. 全站 9 大页面统一遵循 Glacier Glass 视觉与 Apple 级动效规范，支持 Glass / Crisp 双清晰度切换。
+1. 全站 10 大页面统一遵循 Glacier Glass 视觉与 Apple 级动效规范，支持 Glass / Crisp 双清晰度切换。
 2. 零 `transition-all`、零原生 `window.alert/confirm`、零静态装饰假按钮、零编造市场数据。
 3. 宏观风控硬刹车、单标暴跌熔断、L1 风险退出与 `Kill-Switch` 在首屏与交易页具备明确高优先级视觉权重。
 4. 桌面端（`1440×900` / `1536×864` / `1920×1080`）、紧凑桌面（`1024×768`）与移动端（`390×844`）全视口零控制台报错、零横向溢出。
@@ -274,22 +283,22 @@ Glacier Glass · Frost Translucent Panels · Crisp Readability Mode · Deep Navy
 # 附录 A：实现状态对照
 
 > **这一节是诚实的进度说明，不是承诺。**
-> 核对时间：2026-11-25 · 代码基线 `v3.3.0`（PR #1–#14 全部合并：Glacier Glass + Apple 级动效 + OpenBB 零 Key 机构源 + v3.3 宏观体制/期权主力墙/信号记账本）
+> 核对时间：2026-11-26 · 代码基线 `v3.5.0`（含 `v3.3` 风控矩阵、`v3.4a` 免费云/认证基座与 `v3.5` 开源量化科学栈 + 5Y 校准预测 + 15D 推演 + 静态 S/R 锚点 + 四维温度计）
 
-## A.1 页面覆盖：9 大核心页面全链路贯通
+## A.1 页面覆盖：10 大核心页面全链路贯通
 
 | 模块 | 当前路由 | 状态 |
 |---|---|---|
-| 个人投资工作台（跨市场 Bento） | `/` | ✅ 已实现（三市场实时倒计时 + 市场概览/Fed H.15 收益率曲线 + 模拟组合 + AI 三维评分 + 命名自选池 + VIX 期限结构/跨市场流动性/重磅宏观日历倒计时 + 8 行业 SPDR 热力图 + 去重信号计划 + 快讯影响分析 + AI 今日要点） |
+| 个人投资工作台（跨市场 Bento） | `/` | ✅ 已实现（三市场实时倒计时 + 市场概览/Fed H.15 收益率曲线 + 模拟组合 + AI 三维评分 + 命名自选池 + VIX 期限结构/跨市场流动性 + `NQ=F/ES=F` 期货先导与纯美股四维温度计 + 8 行业 SPDR 热力图 + 去重信号计划 + 快讯影响分析 + AI 今日要点） |
+| AI 5Y 预测与时空周期雷达 | `/predictions` | ✅ 已实现（5Y 24 维因果特征 + `NEXT_OPEN` 三重屏障 Platt 校准 LightGBM + 11 日隔离带 OOS `ROC-AUC / Brier` 记分卡 + KNN-5/零漂移 FFT 15 日推演走廊 + `BTC` 7×24 自然日模式 + `<50ms` 现价重锚定 + Top-10 特征贡献度） |
 | K 线趋势工作台（缠论 + 共振 + 回放） | `/trend` | ✅ 已实现（`SymbolTabStrip` + 冰川配色缠论分型/笔/线段/中枢/`1B–3S` + 同步 MACD + 周/日/60m 共振 + 双模结构计划一键送审 + 零未来函数回放 + 新变化监测） |
-| 个股深挖与三维评分 | `/stock/[symbol]` | ✅ 已实现（`SymbolTabStrip` + `PriceAlertModal` + 单标 ATR 暴跌/拆股提示 + OHLC/MA5/20/60 K 线 + 美股专属 `OptionsWallCard` + `measured_v2` 三维因子拆解与 SEC EDGAR 财报溯源） |
+| 个股深挖与三维评分 | `/stock/[symbol]` | ✅ 已实现（`SymbolTabStrip` + `PriceAlertModal` + 单标 ATR 暴跌/拆股提示 + OHLC/MA5/20/60 K 线 + 当日静态 `S1/S2/R1/R2` 筹码锚点阶梯卡 + 美股专属 `OptionsWallCard` + 15 日时空周期推演卡 + `measured_v2` 三维因子拆解） |
 | AI 证据链深度研报 | `/research` | ✅ 已实现（10 维证据简报 + `[E1]..[En]` 闪光溯源 + 魔鬼代言人/6 个月事前验尸 + 可选 LLM + 代码级硬风控锁定与后置安全网） |
 | 多因子选股雷达 | `/screener` | ✅ 已实现（4 组策略预设 + 阈值筛选 + 动态口径披露 + `UNAVAILABLE` 显示 `—`） |
-| 策略验证实验室 | `/strategy` | ✅ 已实现（3 Tab：6 策略单标回测与 95% VaR/CVaR + Walk-Forward 样本外检验 + 多标的扫描与 Ledoit-Wolf 风险平价配仓 + 一键部署影子盘） |
+| 策略验证实验室 | `/strategy` | ✅ 已实现（3 Tab：6 策略单标回测 + `QuantStats` PSR/Omega/IR/Beta/月度收益热力矩阵 + Walk-Forward 样本外检验 + 多标的扫描与 `skfolio` Risk Parity / HRP / Min-Variance / Min-CVaR 配仓 + 一键部署影子盘） |
 | 信号与晨报中心 | `/signals` | ✅ 已实现（3 Tab：L1/L2/L3 活跃信号流与投研晨报 + 价格与 MA20/50/100/200 穿越预警 + 零未来函数信号战绩记账本 `EOD/T+3/T+5/MAE/MFE` 多头/防守分栏核算） |
 | 自动交易中心 | `/trading` | ✅ 已实现（6 Tab：5 券商 Fernet 加密账户 Hub + 硬风控/分级回撤/镜像 ETF 互斥/保护锁/5s Kill-Switch + 委托审批与权威对账 + 零资金影子盘墓碑 + 自主机器人与分级 AI Veto + FIFO 复盘日志与 `t-stat` Scorecard 配权） |
 | 系统配置与数据中心 | `/settings` | ✅ 已实现（健康检查 + 多源延迟探针 + OpenBB 机构源目录与 4 层韧性遥测 + 评分权重 + LLM/Webhook 脱敏配置 + 适配器状态） |
-| ML 机器学习预测引擎 | — | ❌ 未实现（当前无 ML 模型预测引擎，前端严守诚实不伪造） |
 | Strategy Marketplace 社区策略市场 | — | ❌ 未实现（当前为 6 大确定性内置策略选择器） |
 
 ## A.2 额外工程防线与哨兵零值判据

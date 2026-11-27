@@ -131,6 +131,23 @@ def run_brief(include_alerts: bool = True, archive_r2: bool = True) -> Dict[str,
     }
 
 
+def run_train_ml(period: str = "5y", horizon: int = 10) -> Dict[str, Any]:
+    init_db()
+    from ml.predictor_5y import DEFAULT_RADAR_UNIVERSE, train_and_snapshot_5y_radar
+
+    universe = list(dict.fromkeys([*_combined_universe(), *DEFAULT_RADAR_UNIVERSE]))
+    snap = train_and_snapshot_5y_radar(symbols=universe, period=period, horizon=horizon)
+    return {
+        "mode": "train-ml",
+        "available": bool(snap.get("available")),
+        "model_version": snap.get("model_version"),
+        "symbols_scored": len(snap.get("items") or []),
+        "data_cutoff_date": snap.get("data_cutoff_date"),
+        "oos_scorecard": snap.get("oos_scorecard"),
+        "reason": snap.get("reason"),
+    }
+
+
 def run_daemon(poll_interval_seconds: float = 1.0) -> None:
     init_db()
     running = True
@@ -157,9 +174,9 @@ def main(argv: Optional[List[str]] = None) -> int:
     parser = argparse.ArgumentParser(description="QuantPilot AI Standalone Worker CLI")
     parser.add_argument(
         "--mode",
-        choices=["sync", "brief", "daemon"],
+        choices=["sync", "brief", "train-ml", "daemon"],
         required=True,
-        help="Worker execution mode: sync, brief, or daemon",
+        help="Worker execution mode: sync, brief, train-ml, or daemon",
     )
     parser.add_argument(
         "--no-alerts",
@@ -190,6 +207,16 @@ def main(argv: Optional[List[str]] = None) -> int:
             res["l1_count"],
             res["l2_count"],
             res["l3_count"],
+        )
+        return 0
+
+    if args.mode == "train-ml":
+        res = run_train_ml()
+        logger.info(
+            "5Y ML training completed: available=%s scored=%s cutoff=%s",
+            res["available"],
+            res["symbols_scored"],
+            res["data_cutoff_date"],
         )
         return 0
 

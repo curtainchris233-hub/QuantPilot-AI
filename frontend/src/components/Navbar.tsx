@@ -48,6 +48,7 @@ import { GlacierSidebarBackdrop, QuantPilotLogo } from "@/components/GlacierArtw
 
 const SIDEBAR_NAV = [
   { href: "/", label: "投资工作台", shortLabel: "工作台", desc: "总览 · 脉搏 · 决策", icon: Home },
+  { href: "/predictions", label: "AI 预测", shortLabel: "预测", desc: "5Y 校准 · 15D 推演", icon: Sparkles },
   { href: "/trend", label: "K 线趋势", shortLabel: "趋势", desc: "缠论 · 共振 · 回放", icon: TrendingUp },
   { href: "/research", label: "AI 研报", shortLabel: "研报", desc: "证据链 · 反方压测", icon: BookOpenText },
   { href: "/screener", label: "选股雷达", shortLabel: "选股", desc: "多因子横截面扫描", icon: Compass },
@@ -60,6 +61,7 @@ const SIDEBAR_NAV = [
 /** Top bar quick-jump tabs aligned 1:1 in order and terminology with the sidebar. */
 const TOP_NAV = [
   { href: "/", label: "工作台" },
+  { href: "/predictions", label: "AI 预测" },
   { href: "/trend", label: "K 线趋势" },
   { href: "/research", label: "AI 研报" },
   { href: "/screener", label: "选股雷达" },
@@ -775,7 +777,7 @@ export function NavBar({
               <div className="flex items-center justify-between gap-2">
                 <span className="text-label font-semibold text-ink">QuantPilot AI</span>
                 <span className="rounded-pill bg-accentSoft px-1.5 py-0.5 text-[10px] font-semibold text-accentStrong">
-                  v{health?.version || "3.3.0"}
+                  v{health?.version || "3.5.0"}
                 </span>
               </div>
               <div className="mt-1.5 flex items-center gap-1.5 text-micro text-muted">
@@ -1309,7 +1311,7 @@ export function FooterNote() {
     <footer className="mt-8 border-t border-white/75 bg-white/45 backdrop-blur-sm">
       <div className="mx-auto flex max-w-[1620px] flex-wrap items-center justify-between gap-2 px-4 py-3.5 text-micro text-muted lg:px-6">
         <span>
-          <strong className="font-semibold text-inkSoft">QuantPilot AI v3.3</strong> · 跨市场投研与生产级量化交易工作台（measured_v2 + 缠论结构 + 宏观风控铁笼）
+          <strong className="font-semibold text-inkSoft">QuantPilot AI v3.5</strong> · 跨市场投研与生产级量化交易工作台（measured_v2 + 5Y 校准预测 + 缠论结构 + 宏观风控铁笼）
         </span>
         <span>仅作研究与模拟盘验证，不构成任何投资建议</span>
       </div>

@@ -1019,20 +1019,20 @@ function StrategyLabInner() {
                   </TableWrap>
                 </Card>
 
-                {/* Ledoit-Wolf Risk Parity vs Min Variance Card */}
+                {/* skfolio Risk Parity, HRP, Min-Variance & Min-CVaR Card */}
                 {batchState.data.portfolio_allocation ? (
                   <Card>
                     <CardHeader
                       title={
                         <span className="flex items-center gap-1.5">
                           <ShieldCheck className="h-4 w-4 text-accent" aria-hidden />
-                          Ledoit-Wolf 收缩协方差 · 风险平价配仓建议
-                          <InfoTip text="风险平价（Risk Parity）让每只标的贡献相等的组合波动风险，避免高波动标的（如加密/高Beta科技股）主导整个账户回撤；Ledoit-Wolf 收缩用于减少样本噪声。" />
+                          skfolio 机构级组合优化 · 风险平价 / HRP / Min-CVaR
+                          <InfoTip text="由开源组合库 skfolio（BSD-3）+ Ledoit-Wolf 收缩协方差驱动：同时给出等风险贡献（Risk Parity）、层次聚类风险平价（HRP）、最小方差与最小 95% CVaR 尾部风险配仓。" />
                         </span>
                       }
                       description={batchState.data.portfolio_allocation.note}
                       aside={
-                        <div className="flex items-center gap-1.5 text-nano">
+                        <div className="flex flex-wrap items-center gap-1.5 text-nano">
                           <Badge tone="accent">
                             对齐样本 {batchState.data.portfolio_allocation.aligned_observations} 日
                           </Badge>
@@ -1046,20 +1046,39 @@ function StrategyLabInner() {
                       {(
                         [
                           {
-                            title: "风险平价权重（推荐稳健型）",
+                            title: "风险平价 Risk Parity（等风险贡献）",
                             data: batchState.data.portfolio_allocation.risk_parity,
                           },
+                          ...(batchState.data.portfolio_allocation.hrp
+                            ? [
+                                {
+                                  title: "层次风险平价 HRP（抗协方差噪声）",
+                                  data: batchState.data.portfolio_allocation.hrp,
+                                },
+                              ]
+                            : []),
                           {
-                            title: "最小方差权重（防守型）",
+                            title: "最小方差 Min-Variance（低波防守）",
                             data: batchState.data.portfolio_allocation.min_variance,
                           },
-                        ] as const
+                          ...(batchState.data.portfolio_allocation.min_cvar
+                            ? [
+                                {
+                                  title: "最小尾部风险 Min-CVaR（95% 防极端回撤）",
+                                  data: batchState.data.portfolio_allocation.min_cvar,
+                                },
+                              ]
+                            : []),
+                        ]
                       ).map((box) => (
                         <div key={box.title} className="rounded-control border border-line bg-panelAlt p-3">
-                          <div className="flex items-center justify-between gap-2">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
                             <span className="text-label font-semibold text-ink">{box.title}</span>
                             <span className="num text-nano text-muted">
-                              组合年化波动 {fmtRate(box.data.annualized_volatility_pct, 2)}
+                              年化波动 {fmtRate(box.data.annualized_volatility_pct, 2)}
+                              {box.data.cvar_95_1d_pct != null
+                                ? ` · 95% CVaR -${box.data.cvar_95_1d_pct.toFixed(2)}%`
+                                : ""}
                             </span>
                           </div>
                           <div className="mt-2.5 space-y-2">
@@ -1281,16 +1300,46 @@ function BacktestView({
             value={fmtMoney(metrics.total_fees_paid, 2, ccy)}
             sub={`占初始资金 ${fmtPct(-metrics.cost_drag_pct)}`}
           />
+          <Row
+            label="概率夏普比 (PSR)"
+            value={
+              metrics.probabilistic_sharpe_pct == null
+                ? "—"
+                : `${metrics.probabilistic_sharpe_pct.toFixed(1)}%`
+            }
+            sub={
+              metrics.return_t_stat != null
+                ? `t-stat ${metrics.return_t_stat >= 0 ? "+" : ""}${metrics.return_t_stat.toFixed(2)}（≥1.96 显著）`
+                : undefined
+            }
+          />
+          <Row
+            label="Omega / Tail 比率"
+            value={`${metrics.omega_ratio == null ? "—" : fmtNumber(metrics.omega_ratio, 2)} / ${
+              metrics.tail_ratio == null ? "—" : fmtNumber(metrics.tail_ratio, 2)
+            }`}
+          />
+          <Row
+            label="Beta / 信息比率 (IR)"
+            value={`${metrics.beta == null ? "—" : fmtNumber(metrics.beta, 2)} / ${
+              metrics.information_ratio == null ? "—" : fmtNumber(metrics.information_ratio, 2)
+            }`}
+            sub={
+              metrics.alpha_annualized_pct != null
+                ? `年化 Alpha ${fmtPct(metrics.alpha_annualized_pct)}`
+                : "需真实指数基准"
+            }
+          />
         </dl>
       </Card>
 
       <Card>
         <CardHeader
-          title="基准对比"
+          title="基准对比与 Alpha / Beta 剥离"
           description={
             <span className="text-micro text-muted">
               {benchmark.source === "INDEX_BARS"
-                ? `基准为 ${benchmark.label} 的真实日线，按同一区间买入持有计算。`
+                ? `基准为 ${benchmark.label} 的真实日线，由 QuantStats 剥离指数 Beta 与主动信息比率（IR）。`
                 : degraded
                   ? "未取到指数基准行情，当前只展示标的自购持有曲线，不能据此判断跑赢大盘。"
                   : "本次没有可用的基准数据，因此不比较基准收益与 Alpha。"}
@@ -1323,10 +1372,22 @@ function BacktestView({
             label="超额收益（Alpha）"
             value={metrics.alpha_pct == null ? "—" : fmtPct(metrics.alpha_pct)}
             tone={metrics.alpha_pct == null ? "neutral" : metrics.alpha_pct > 0 ? "positive" : "negative"}
+            sub={
+              metrics.information_ratio != null
+                ? `信息比率 IR ${metrics.information_ratio.toFixed(2)}`
+                : undefined
+            }
           />
           <Metric
-            label="基准对齐"
-            value={benchmark.total_dates > 0 ? `${benchmark.aligned_dates}/${benchmark.total_dates}` : "—"}
+            label="指数 Beta / 对齐"
+            value={
+              metrics.beta != null
+                ? `β ${metrics.beta.toFixed(2)}`
+                : benchmark.total_dates > 0
+                  ? `${benchmark.aligned_dates}/${benchmark.total_dates}`
+                  : "—"
+            }
+            sub={benchmark.total_dates > 0 ? `对齐 ${benchmark.aligned_dates}/${benchmark.total_dates} 日` : undefined}
           />
         </div>
 
@@ -1361,6 +1422,70 @@ function BacktestView({
           <BacktestEquityChart result={result} />
         </div>
       </Card>
+
+      {/* QuantStats Year x Month Return Heatmap Matrix */}
+      {metrics.monthly_returns_matrix && metrics.monthly_returns_matrix.length > 0 ? (
+        <Card>
+          <CardHeader
+            title="月度收益热力矩阵（Year × Month）"
+            description="基于真实策略逐日净值复利聚合，直观检验收益来自持续分布还是单月偶发幸存。"
+          />
+          <TableWrap>
+            <thead>
+              <tr>
+                <Th>年份</Th>
+                {Array.from({ length: 12 }, (_, idx) => (
+                  <Th key={idx + 1} align="right">
+                    {idx + 1}月
+                  </Th>
+                ))}
+                <Th align="right">全年累计</Th>
+              </tr>
+            </thead>
+            <tbody>
+              {metrics.monthly_returns_matrix.map((yrRow) => (
+                <tr key={yrRow.year}>
+                  <Td className="num font-semibold text-ink">{yrRow.year}</Td>
+                  {Array.from({ length: 12 }, (_, idx) => {
+                    const mVal = yrRow.months[String(idx + 1)] ?? null;
+                    return (
+                      <Td
+                        key={idx + 1}
+                        align="right"
+                        className={clsx(
+                          "num text-nano",
+                          mVal === null
+                            ? "text-mutedSoft"
+                            : mVal > 3
+                              ? "bg-positiveSoft/75 font-semibold text-positive"
+                              : mVal > 0
+                                ? "bg-positiveSoft/35 text-positive"
+                                : mVal < -3
+                                  ? "bg-negativeSoft/75 font-semibold text-negative"
+                                  : mVal < 0
+                                    ? "bg-negativeSoft/35 text-negative"
+                                    : "text-inkSoft",
+                        )}
+                      >
+                        {mVal === null ? "—" : `${mVal >= 0 ? "+" : ""}${mVal.toFixed(1)}%`}
+                      </Td>
+                    );
+                  })}
+                  <Td
+                    align="right"
+                    className={clsx(
+                      "num font-bold",
+                      yrRow.ytd_pct >= 0 ? "text-positive" : "text-negative",
+                    )}
+                  >
+                    {fmtPct(yrRow.ytd_pct)}
+                  </Td>
+                </tr>
+              ))}
+            </tbody>
+          </TableWrap>
+        </Card>
+      ) : null}
 
       <Card>
         <CardHeader

@@ -178,39 +178,32 @@ def run_walk_forward_validation(
 
 
 def ledoit_wolf_shrinkage_covariance(returns_matrix: np.ndarray) -> Tuple[np.ndarray, float]:
-    """Closed-form Ledoit-Wolf (2004) analytical shrinkage covariance toward scaled identity."""
-    # returns_matrix shape: (n_obs, n_assets)
-    n, p = returns_matrix.shape
-    centred = returns_matrix - np.mean(returns_matrix, axis=0, keepdims=True)
-    sample_cov = (centred.T @ centred) / float(n)
-    mu = float(np.trace(sample_cov)) / float(p)
-    target = mu * np.eye(p)
-    delta = sample_cov - target
-    d2 = float(np.sum(delta * delta)) / float(p)
-    if d2 <= 1e-12:
-        return sample_cov, 0.0
+    """Ledoit-Wolf (2004) analytical shrinkage covariance via scikit-learn / skfolio."""
+    from sklearn.covariance import LedoitWolf as SklearnLedoitWolf
 
-    b2_sum = 0.0
-    for k in range(n):
-        xk = centred[k : k + 1, :].T  # (p, 1)
-        outer = xk @ xk.T
-        diff = outer - sample_cov
-        b2_sum += float(np.sum(diff * diff))
-    b2 = min(d2, b2_sum / float(n * n * p))
-    shrinkage = max(0.0, min(1.0, b2 / d2))
-    shrunk = shrinkage * target + (1.0 - shrinkage) * sample_cov
-    return shrunk, round(shrinkage, 4)
+    lw = SklearnLedoitWolf(assume_centered=False).fit(returns_matrix)
+    return lw.covariance_, round(float(lw.shrinkage_), 4)
 
 
 def compute_ledoit_wolf_allocations(
     symbol_bars: Dict[str, List[Dict[str, Any]]],
 ) -> Optional[Dict[str, Any]]:
-    """Compute Risk Parity & Minimum-Variance portfolio weights using Ledoit-Wolf shrinkage."""
+    """Compute Risk Parity, Hierarchical Risk Parity (HRP), Min-Variance & Min-CVaR weights via `skfolio`."""
+    import pandas as pd
+    from skfolio import RiskMeasure
+    from skfolio.moments import LedoitWolf
+    from skfolio.optimization import (
+        HierarchicalRiskParity,
+        MeanRisk,
+        ObjectiveFunction,
+        RiskBudgeting,
+    )
+    from skfolio.prior import EmpiricalPrior
+
     symbols = [s for s, b in symbol_bars.items() if len(b) >= 35]
     if len(symbols) < 2:
         return None
 
-    # Align on shared dates
     date_maps: Dict[str, Dict[str, float]] = {}
     for sym in symbols:
         dmap: Dict[str, float] = {}
@@ -231,41 +224,53 @@ def compute_ledoit_wolf_allocations(
     if n_obs < 25:
         return None
 
+    rets_df = pd.DataFrame(rets, index=shared_dates[1:], columns=symbols)
     sigma_daily, shrinkage = ledoit_wolf_shrinkage_covariance(rets)
-    sigma_ann = sigma_daily * 252.0
-    # Ensure strict positive definiteness for numerical stability
-    sigma_ann = sigma_ann + np.eye(p) * 1e-8
+    sigma_ann = sigma_daily * 252.0 + np.eye(p) * 1e-8
 
-    # 1. Minimum-Variance long-only via projected gradient descent
-    w_mv = np.ones(p) / float(p)
-    step = 0.25 / max(float(np.linalg.norm(sigma_ann, ord=2)), 1e-6)
-    for _ in range(400):
-        grad = 2.0 * (sigma_ann @ w_mv)
-        w_mv = _project_simplex(w_mv - step * grad)
+    prior = EmpiricalPrior(covariance_estimator=LedoitWolf())
+    equal_w = np.ones(p) / float(p)
 
-    # 2. Risk Parity (equal marginal risk contributions: w_i * (Sigma w)_i = const)
-    # Cyclical Spinu / multiplicative fixed-point iteration on strictly positive weights
-    w_rp = np.ones(p) / float(p)
-    for _ in range(300):
-        mrc = sigma_ann @ w_rp
-        port_var = float(w_rp @ mrc)
-        if port_var <= 1e-12:
-            break
-        rc = w_rp * mrc
-        target_rc = port_var / float(p)
-        ratio = np.sqrt(np.clip(target_rc / np.maximum(rc, 1e-12), 0.25, 4.0))
-        w_rp = w_rp * ratio
-        w_rp = w_rp / np.sum(w_rp)
+    def _fit_weights(estimator: Any) -> np.ndarray:
+        try:
+            w = np.asarray(estimator.fit(rets_df).weights_, dtype=float)
+            w = np.clip(w, 0.0, 1.0)
+            s = float(np.sum(w))
+            return (w / s) if s > 1e-9 else equal_w
+        except Exception:
+            return equal_w
+
+    w_rp = _fit_weights(RiskBudgeting(prior_estimator=prior))
+    w_mv = _fit_weights(
+        MeanRisk(
+            objective_function=ObjectiveFunction.MINIMIZE_RISK,
+            risk_measure=RiskMeasure.VARIANCE,
+            prior_estimator=prior,
+        )
+    )
+    w_hrp = _fit_weights(HierarchicalRiskParity())
+    w_cvar = _fit_weights(
+        MeanRisk(
+            objective_function=ObjectiveFunction.MINIMIZE_RISK,
+            risk_measure=RiskMeasure.CVAR,
+            prior_estimator=prior,
+        )
+    )
 
     def _stats(w: np.ndarray) -> Dict[str, Any]:
         mrc = sigma_ann @ w
         p_var = max(float(w @ mrc), 1e-12)
         p_vol = float(np.sqrt(p_var)) * 100.0
         risk_shares = (w * mrc) / p_var
+        port_daily = rets @ w
+        q05 = float(np.percentile(port_daily, 5))
+        tail = port_daily[port_daily <= q05]
+        cvar_95 = round(max(0.0, -float(np.mean(tail)) * 100.0), 2) if len(tail) > 0 else None
         return {
             "weights": {symbols[i]: round(float(w[i]) * 100.0, 2) for i in range(p)},
             "risk_shares": {symbols[i]: round(float(risk_shares[i]) * 100.0, 2) for i in range(p)},
             "annualized_volatility_pct": round(p_vol, 2),
+            "cvar_95_1d_pct": cvar_95,
         }
 
     corr = np.corrcoef(rets.T)
@@ -278,26 +283,15 @@ def compute_ledoit_wolf_allocations(
         "symbols": symbols,
         "aligned_observations": n_obs,
         "date_range": f"{shared_dates[0]} ~ {shared_dates[-1]}",
+        "engine": "skfolio",
         "ledoit_wolf_shrinkage": shrinkage,
         "risk_parity": _stats(w_rp),
+        "hrp": _stats(w_hrp),
         "min_variance": _stats(w_mv),
+        "min_cvar": _stats(w_cvar),
         "correlation_matrix": corr_matrix,
-        "note": "基于 Ledoit-Wolf 收缩协方差矩阵计算。历史均值收益噪声较大，风险平价（Risk Parity）按等风险贡献分配仓位，实盘稳健性通常优于最大夏普。",
+        "note": "由开源组合优化库 skfolio 驱动（Ledoit-Wolf 收缩协方差）：支持风险平价（Risk Parity）、层次聚类风险平价（HRP）、最小方差与最小 95% CVaR 尾部风险配仓。",
     }
-
-
-def _project_simplex(v: np.ndarray) -> np.ndarray:
-    """Euclidean projection onto the probability simplex {w >= 0, sum(w) = 1}."""
-    n = len(v)
-    u = np.sort(v)[::-1]
-    cssv = np.cumsum(u) - 1.0
-    ind = np.arange(1, n + 1)
-    cond = u - cssv / ind > 0
-    if not np.any(cond):
-        return np.ones(n) / float(n)
-    rho = int(ind[cond][-1])
-    theta = float(cssv[cond][-1]) / float(rho)
-    return np.maximum(v - theta, 0.0)
 
 
 def run_batch_strategy_scan(

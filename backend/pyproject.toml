@@ -4,9 +4,9 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "quantpilot-ai-backend"
-version = "3.3.0"
+version = "3.5.0"
 description = "QuantPilot AI — Open-source AI Investment Research & Quantitative Decision Orchestration Backend"
-requires-python = ">=3.11"
+requires-python = ">=3.12"
 license = { text = "MIT" }
 dependencies = [
     "fastapi>=0.115.0",
@@ -26,6 +26,15 @@ dependencies = [
     "redis>=5.2.0",
     "openpyxl>=3.1.5",
     "cryptography>=44.0.0",
+    "boto3>=1.35.0",
+    "pyarrow>=18.0.0",
+    "duckdb>=1.1.0",
+    "scipy>=1.14.0",
+    "scikit-learn>=1.5.0",
+    "lightgbm>=4.5.0",
+    "quantstats>=0.0.64",
+    "skfolio>=0.8.0",
+    "ta>=0.11.0",
 ]
 
 [project.optional-dependencies]

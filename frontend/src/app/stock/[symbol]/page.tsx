@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import clsx from "clsx";
 import {
@@ -9,6 +10,7 @@ import {
   BookOpenText,
   ClipboardCheck,
   RefreshCw,
+  Sparkles,
   Star,
   TrendingUp,
 } from "lucide-react";
@@ -19,7 +21,9 @@ import {
   fetchOptionsWall,
   fetchQuote,
   fetchScore,
+  fetchSrAnchors,
   fetchSymbolGuards,
+  fetchSymbolPrediction,
   fetchWatchlist,
   generateTradePlan,
   removeWatchlistItem,
@@ -28,7 +32,9 @@ import {
   type Quote,
   type ScoreProvenance,
   type ScoreResult,
+  type SrAnchorResponse,
   type SymbolGuardsResponse,
+  type SymbolPredictionResponse,
   type TradePlan,
 } from "@/lib/api";
 import {
@@ -40,6 +46,8 @@ import {
 import { rememberSymbol } from "@/components/Navbar";
 import { OptionsWallCard } from "@/components/OptionsWallCard";
 import { PriceAlertModal } from "@/components/PriceAlertModal";
+import { SpacetimeProjectionChart } from "@/components/SpacetimeProjectionChart";
+import { SrAnchorLadderCard } from "@/components/SrAnchorLadderCard";
 import { SymbolTabStrip } from "@/components/SymbolTabStrip";
 import TradePlanModal from "@/components/TradePlanModal";
 import { CandlestickChart } from "@/components/CandlestickChart";
@@ -132,6 +140,8 @@ export default function StockPage() {
   const [planOpen, setPlanOpen] = useState(false);
   const [optionsWall, setOptionsWall] = useState<OptionsWallResponse | null>(null);
   const [symbolGuards, setSymbolGuards] = useState<SymbolGuardsResponse | null>(null);
+  const [srAnchors, setSrAnchors] = useState<SrAnchorResponse | null>(null);
+  const [symbolPred, setSymbolPred] = useState<SymbolPredictionResponse | null>(null);
 
   const { quotes: liveQuoteMap } = useLiveQuotes(symbol ? [symbol] : [], {
     intervalMs: 30_000,
@@ -154,6 +164,8 @@ export default function StockPage() {
     let alive = true;
     setOptionsWall(null);
     setSymbolGuards(null);
+    setSrAnchors(null);
+    setSymbolPred(null);
     fetchWatchlist()
       .then((res) => {
         if (!alive) return;
@@ -171,6 +183,16 @@ export default function StockPage() {
     fetchSymbolGuards(symbol)
       .then((res) => {
         if (alive) setSymbolGuards(res);
+      })
+      .catch(() => {});
+    fetchSrAnchors(symbol, false)
+      .then((res) => {
+        if (alive) setSrAnchors(res);
+      })
+      .catch(() => {});
+    fetchSymbolPrediction(symbol, true)
+      .then((res) => {
+        if (alive) setSymbolPred(res);
       })
       .catch(() => {});
     return () => {
@@ -605,8 +627,56 @@ export default function StockPage() {
         )}
       </Card>
 
+      {/* Daily Static S/R Chip Anchor Ladder & 5-State Polarity Flip */}
+      {!quoteUnavailable && srAnchors?.available ? <SrAnchorLadderCard data={srAnchors} /> : null}
+
       {/* US Equity Options Anomaly Wall & Weekly Expected Move (silently hidden for HK/A-share/Crypto) */}
       {optionsWall ? <OptionsWallCard data={optionsWall} /> : null}
+
+      {/* 15D Spacetime Cycle Projection & Calibrated 5Y Probabilities */}
+      {!quoteUnavailable && symbolPred?.available && symbolPred.spacetime_15d?.available ? (
+        <Card>
+          <CardHeader
+            className={CARD_HEAD}
+            title={
+              <span className="inline-flex flex-wrap items-center gap-1.5">
+                <Sparkles className="h-3.5 w-3.5 text-accent" aria-hidden />
+                <span>15 日时空周期推演 & 5Y 校准概率</span>
+                {symbolPred.prediction ? (
+                  <Pill
+                    tone={
+                      symbolPred.prediction.direction === "BULLISH_SWING"
+                        ? "positive"
+                        : symbolPred.prediction.direction === "BEARISH_RISK"
+                          ? "negative"
+                          : "neutral"
+                    }
+                  >
+                    {symbolPred.prediction.direction_label_zh} · 上行{" "}
+                    {(symbolPred.prediction.up_probability * 100).toFixed(0)}% / 回撤{" "}
+                    {(symbolPred.prediction.down_probability * 100).toFixed(0)}%
+                  </Pill>
+                ) : null}
+              </span>
+            }
+            aside={
+              <Link
+                href={`/predictions?symbol=${encodeURIComponent(symbol)}`}
+                className="text-micro font-medium text-accentStrong hover:underline"
+              >
+                打开 AI 预测工作台 →
+              </Link>
+            }
+          />
+          <div className="border-t border-line px-3 py-3">
+            <SpacetimeProjectionChart
+              projection={symbolPred.spacetime_15d}
+              symbol={symbol}
+              height={240}
+            />
+          </div>
+        </Card>
+      ) : null}
 
       {/* Detail Tabs (GPU sliding indicator) */}
       <SegmentedTabs

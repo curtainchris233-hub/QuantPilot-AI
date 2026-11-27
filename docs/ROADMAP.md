@@ -1,39 +1,50 @@
-# QuantPilot AI — Architecture & Evolution Roadmap (v3.3 Baseline -> v4.0)
+# QuantPilot AI — Architecture & Evolution Roadmap (v3.5 Baseline -> v4.0)
 
-> **Document Status**: Architecture Blueprint & Subsequent Development Plan
-> **Baseline Reference**: **QuantPilot AI v3.3.0** (verified on `origin/main` at `ce11acf`) + **v3.4 Free-Tier Cloud Foundation**
-> **Honesty Rule**: Features already shipped on `v3.3.0`, additive **v3.4a** cloud/auth/agent modules landed in this revision, and upcoming **v3.4b – v4.0** backlog milestones are separated explicitly below. Planned modules are never described as running in production.
+> **Document Status**: Architecture Blueprint, OSS Systematic Stack & Subsequent Development Plan
+> **Baseline Reference**: **QuantPilot AI v3.5.0** (`v3.3` Workbench + `v3.4a` Cloud/Auth/Agent Foundation + `v3.5` Systematic Quant & Calibrated 5Y ML Suite)
+> **Honesty Rule**: Modules already shipped through **`v3.5.0`** and upcoming **`v3.4b` / `v3.6` / `v4.0`** backlog milestones are separated explicitly below. Planned modules are never described as running in production.
 
 ---
 
-## 1. Where QuantPilot AI Stands Today (`v3.3.0` + `v3.4a`)
+## 1. Where QuantPilot AI Stands Today (`v3.5.0`)
 
-### Already Live in `v3.3.0` (`origin/main`)
+### Core Workbench & Risk Defense (`v3.3.0`)
 
-- **Glacier Glass Financial Workbench**: Light frosted-glass design system (`#2486EC` / `#EAF3FC` / `Inter` + 16 documented screenshots under [docs/screenshots](./screenshots)) spanning Dashboard (`/`), AI Research & Pre-Mortem (`/research`), Chanlun K-Line Trend & Replay (`/trend`), Stock Detail + Options Wall (`/stock/[symbol]`), Multi-Factor Screener (`/screener`), Strategy Validation Lab (`/strategy`), Signals & Ledger (`/signals`), Trading & Risk Hub (`/trading`), and System Settings (`/settings`).
+- **Glacier Glass Financial Workbench**: Light frosted-glass design system (`#2486EC` / `#EAF3FC` / `Inter` + documented screenshots under [docs/screenshots](./screenshots)) spanning Dashboard (`/`), AI 5Y Predictions (`/predictions`), AI Research & Pre-Mortem (`/research`), Chanlun K-Line Trend & Replay (`/trend`), Stock Detail + Static S/R + Options Wall (`/stock/[symbol]`), Multi-Factor Screener (`/screener`), Strategy Validation Lab (`/strategy`), Signals & Ledger (`/signals`), Trading & Risk Hub (`/trading`), and System Settings (`/settings`).
 - **Institutional Charts & Multi-Market Coverage**: `TradingView Lightweight Charts` + `Recharts` covering US equities/ETFs, Hong Kong (`0700.HK`), China A-Shares (`600519.SH`), and crypto spot (`BTC-USDT`), backed by zero-key institutional sources (`Yahoo`, `Tencent`, `CBOE`, `Nasdaq`, `SEC EDGAR`, `Fed H.15 / NY Fed SOFR`, `Stooq`) plus optional `Finnhub` / `FRED` keys and 4-layer resilience.
-- **Quantitative Discipline & Risk Defense**: Deterministic `measured_v2` 3D scoring, `BacktestGate` + Walk-Forward OOS + Ledoit-Wolf risk parity, Zero-Capital Shadow Trading, Autonomous TradingBot Runner, FIFO Trade Journal, unified broker adapters (`LocalPaper` / `OKX` / `Binance` / `Longbridge` / `IBKR`) with Fernet credential vault, Macro Regime Risk Cage, and Signal Ledger (`T+3`/`T+5` outcome backfill).
+- **Quantitative Discipline & Risk Defense**: Deterministic `measured_v2` 3D scoring, Zero-Capital Shadow Trading, Autonomous TradingBot Runner, FIFO Trade Journal, unified broker adapters (`LocalPaper` / `OKX` / `Binance` / `Longbridge` / `IBKR`) with Fernet credential vault, Macro Regime Risk Cage, and Signal Ledger (`T+3`/`T+5` outcome backfill).
 
-### Added in `v3.4a` (Free-Tier Cloud, Auth & Multi-Agent Foundation)
+### Free-Tier Cloud, Auth & Multi-Agent Foundation (`v3.4a`)
 
 - **PostgreSQL / Supabase + Drizzle ORM**: Type-safe schema (`frontend/src/db/schema.ts`, `drizzle.config.ts`) and lazy `postgres.js` pooler client (`prepare: false` for Supabase Transaction Pooler).
 - **Better Auth + Authenticated BFF**: Self-hosted cookie sessions (`frontend/src/lib/auth.ts`, `/login`, `/api/auth/[...all]`) with Public Read-Only vs Admin RBAC, paired with `/api/qp/[...path]` BFF proxy and backend `security/service_auth.py` (`X-QuantPilot-Service-Secret`).
-- **shadcn/ui Primitives**: Standardized Radix + `class-variance-authority` UI primitives (`frontend/components.json`, `frontend/src/components/ui/`) harmonized with Glacier Glass CSS variables.
-- **Mastra Multi-Agent Orchestration**: Typed Zod quant tools (`frontend/src/mastra/`) powering Bull / Bear / Risk / Synthesizer analysis via `/api/mastra/analyze` (returns honest `503` when `LLM_API_KEY` is unset).
-- **Zero-Cost Cloud Plumbing & Ops**: Upstash Redis REST cache/ratelimit (`frontend/src/lib/redis.ts`), Cloudflare R2 S3-compatible object storage (`frontend/src/lib/r2.ts`, `backend/storage/r2_client.py`), Resend email + PushPlus/Discord idempotent `AlertLedger` Sentinel (`backend/sentinel/`), standalone `backend/worker.py`, Vercel (`vercel.json`), GitHub Actions cron (`.github/workflows/quant_worker.yml`), 2C4G VPS Caddy production compose (`docker-compose.prod.yml`, `deploy/*`), and CI secret/path scanner (`scripts/security_scan.py`).
+- **Mastra Multi-Agent & Cloud Ops**: Typed Zod quant tools (`frontend/src/mastra/`) via `/api/mastra/analyze`, Upstash Redis REST cache/ratelimit, Cloudflare R2 S3-compatible object storage, Resend + PushPlus/Discord idempotent `AlertLedger` Sentinel, standalone `backend/worker.py`, Vercel (`vercel.json`), GitHub Actions cron (`.github/workflows/quant_worker.yml`), 2C4G VPS Caddy compose (`docker-compose.prod.yml`), and CI secret/path scanner (`scripts/security_scan.py`).
+
+### Systematic OSS Stack & Calibrated 5Y ML Suite (`v3.5.0` — Landed)
+
+- **Mature Permissive OSS Quant Stack (Zero Reinvented Wheels)**:
+  - `pyarrow` + `duckdb` (`backend/storage/parquet_lake.py`): `float32` zstd-compressed columnar Parquet lake in R2 / `r2_local` with zero-copy in-process DuckDB SQL pruning.
+  - `ta` (`backend/scoring/indicators.py`): Standard `ADX-14`, `Bollinger Width %`, `Stoch-K`, and `OBV Slope` while preserving strict `None`-on-short-history and flat-price `RSI=50` honesty.
+  - `quantstats` + `scipy` (`backend/backtest/metrics.py`): Institutional tear-sheet decomposition (`Beta`, annualized `Alpha`, `Information Ratio`, `Probabilistic Sharpe Ratio`, `Omega`, `Tail Ratio`, `t-stat / p-value`, `Year × Month` return matrix, and underwater drawdown series).
+  - `skfolio` (`backend/backtest/validator.py`): Analytical `LedoitWolf` shrinkage + `RiskBudgeting` (Risk Parity), `HierarchicalRiskParity` (`HRP`), `MeanRisk` Min-Variance, and `Min-CVaR` (95% tail optimization), plus optional `backend/requirements-extra.txt` (`ccxt`, `akshare`, `edgartools`).
+- **5Y Calibrated LightGBM + 15D Spacetime Cycle Projection (`backend/ml/`, `/predictions`)**:
+  - Long-panel 24 causal features (`panel_builder.py`) with zero cross-symbol `dropna`, `NEXT_OPEN` dynamic ATR triple-barrier labeling (`triple_barrier.py`, conservative stop-first on dual touch), 11-day Purged Embargo chronological split + Platt-calibrated `LGBMClassifier` (`predictor_5y.py`), and `KNN-5` historical analog matching + zero-drift `scipy.fft.rfft` 15D corridor (`spacetime_15d.py`, 7×24 continuous natural days for crypto vs weekday axis for equities, `<5ms` `reanchor_projection_to_spot`).
+- **Static Daily S/R Chip Anchors & 4D Pure-Equity Thermometer**:
+  - `backend/services/sr_anchor.py`: Locks daily `S1 / S2 / R1 / R2` strictly from `< trading_date` 60D Volume-Profile POC (`REAL_CHIPS`), unfilled gaps/swings (`GAP_PULLBACK`), and bounded `ATR_ESTIMATE` with zero intraday drift, 5-state S/R polarity flip, and VIX/crash bottom-signal suppression.
+  - `backend/services/market_temperature.py`: `NQ=F / ES=F` 24H index-futures lead sentinel + pure-US-equity `[0, 100]` 4D bubble/bottom thermometer (strict `0.0` contamination from crypto, gold, bonds, or inverse/vol ETFs; bottom scores capped `<= 50.0` under VIX backwardation).
 
 ---
 
 ## 2. Benchmark Comparison Matrix
 
-QuantPilot AI selectively adopts proven engineering patterns from four mature open-source projects while eliminating anti-patterns that break financial honesty or free-tier reliability.
+QuantPilot AI benchmarks mature open-source ecosystems and live production systems while eliminating anti-patterns that break license purity, financial honesty, or free-tier reliability.
 
 | Benchmark Project | Core Strengths Adopted | Anti-Patterns Explicitly Avoided | QuantPilot Integration |
 |---|---|---|---|
-| **`2827173579/us-market-radar`** | Multi-asset US/crypto polling rhythm, macro regime weathervane (`SPY`/`QQQ`/`DIA`/`VIX`), V3.2 crash drawdown guard, LightGBM 5Y directional calibration + 15D spacetime projection, idempotent alert dedupe | Single 4,900-line script rendering static HTML via `git push`; hardcoded `18.0` fallback when VIX is missing; US-only market scope | Preserves Next.js + FastAPI interactive workbench; `v3.3` already enforces `None`/`UNAVAILABLE` VIX honesty; `v3.4a` adds `AlertLedger` dedupe; `v3.5` brings LightGBM 5Y + R2 Parquet |
-| **`ZhuLinsen/daily_stock_analysis`** | Zero-cost GitHub Actions cron orchestration, China A-Share feed integration, structured daily brief & multi-channel push (Email / WeChat / Discord) | Monolithic pipeline mixing scraping, LLM calls, and alerts without dedupe; presenting unverified LLM prose as trade instructions | Separates `worker.py` + `AlertDispatcher` (`Resend` / `PushPlus` / `Discord`); `v3.3` separates Fact vs AI Interpretation vs Signal Ledger |
-| **`OpenBB`** | Clean institutional data catalog (`SEC EDGAR`, `Nasdaq`, `CBOE`, `Fred`, `Stooq`) with source & quality provenance (`REALTIME` / `DELAYED` / `EOD` / `STALE`) | Heavy dependency footprint incompatible with Vercel Hobby serverless limits; paywall barriers before first local run | `v3.3` zero-key `openbb_providers.py` works out of the box; `v3.4a` offloads multi-year Parquet & artifacts to Cloudflare R2 |
-| **`TradingAgents`** | Role-based adversarial debate (`Bull`, `Bear`, `Risk`, `Synthesizer`) surfacing bull/bear tension and invalidation criteria | Unbounded multi-turn token burn; letting LLMs fabricate prices or submit unconfirmed live orders | Bounded `Mastra` Zod tools pulling real FastAPI data; Upstash daily LLM budget cap; strict human confirmation + `RiskGuard` |
+| **`paperswithbacktest/awesome-systematic-trading`** | Battle-tested permissive Python quant stack (`pyarrow`, `duckdb`, `ta`, `quantstats`, `skfolio`, `lightgbm`, `scikit-learn`, `scipy`); empirical lesson from 4,843 replicated papers (`t-stat >= 1.96`, strip index Beta via `IR` & `PSR`) | Copyleft `AGPL-3.0` engines (`backtesting.py`), archived/yanked indicator libs (`pandas-ta`, `finta`), C-compiler-fragile `ta-lib`, and hand-rolling numerical optimizers | Core MIT/BSD-3/Apache-2.0 stack integrated in `backend/requirements.txt`; optional heavy connectors (`ccxt`, `akshare`, `edgartools`) isolated in `requirements-extra.txt` |
+| **`2827173579/us-market-radar`** | 5Y long-panel LightGBM + `NEXT_OPEN` triple-barrier + 15D KNN/FFT cycle corridor (`<50ms` spot re-anchoring), static daily `S1/S2/R1/R2` VP-POC anchors & 5-state flip, `NQ=F/ES=F` sentinel + pure-equity 4D thermometer, VIX/crash guards | Single 11k-line script committing multi-MB static HTML to Git every minute; US-only market scope | Modularized cleanly across `backend/ml/*`, `backend/services/*`, R2 Parquet lake, FastAPI JSON endpoints, and interactive Glacier Glass `/predictions`, `/`, and `/stock/[symbol]` |
+| **`ZhuLinsen/daily_stock_analysis`** | Zero-cost GitHub Actions cron orchestration, China A-Share feed integration, structured daily brief & multi-channel push (Email / WeChat / Discord) | Monolithic pipeline mixing scraping, LLM calls, and alerts without dedupe; presenting unverified LLM prose as trade instructions | Separates `worker.py` (`--mode sync \| brief \| train-ml`) + `AlertDispatcher` (`Resend` / `PushPlus` / `Discord`); separates Fact vs AI Interpretation vs Signal Ledger |
+| **`OpenBB` & `TradingAgents`** | Zero-key institutional data catalog (`SEC EDGAR`, `Nasdaq`, `CBOE`, `Fed H.15`, `Stooq`) with quality provenance; role-based adversarial debate (`Bull`, `Bear`, `Risk`, `Synthesizer`) | Heavy serverless footprint; unbounded multi-turn LLM token burn or unconfirmed live orders | Zero-key `openbb_providers.py` + bounded `Mastra` Zod tools + Upstash daily LLM cap + strict human confirmation & `RiskGuard` |
 
 ---
 
@@ -250,17 +261,17 @@ stateDiagram-v2
 
 ```mermaid
 flowchart LR
-    V33["v3.3.0 Baseline (Verified on origin/main) - Glacier Glass, Multi-Market, Trend, Trading Hub"]
-    V34A["v3.4a (Landed) - Drizzle/Supabase, Better Auth, Mastra, shadcn, R2, Upstash, Resend, CI"]
-    V34B["v3.4b (Next Sprint) - Cloud Activation, Night Theme, Privacy Toggle, Push Alerts"]
-    V35["v3.5 - LightGBM 5Y Radar, R2 Parquet Lake, Multi-Currency FX Attribution"]
-    V36["v3.6 - Parameter Stability, Monte Carlo Ordering & Score Attribution Lab"]
-    V40["v4.0 - Public Read-Only Research API, Cross-Symbol Workflows & Weekly Reports"]
+    V33["v3.3.0 (Landed) - Glacier Glass, Multi-Market, Chanlun, Trading Hub & Risk Cage"]
+    V34A["v3.4a (Landed) - Drizzle/Supabase, Better Auth, Mastra, R2, Upstash, Resend, Gateway Auth"]
+    V35["v3.5.0 (Landed) - OSS Quant Stack, Parquet Lake, 5Y LightGBM + 15D Cycle, Static S/R, 4D Thermometer"]
+    V34B["v3.4b (Sprint 2) - Worker Lease Lock, SSE Stream, Glacier Dark, Zen Privacy, PWA"]
+    V36["v3.6 (Sprint 3) - QQQ/SPY Cash-Parking Track, 2D Param Heatmap, Monte Carlo & Multi-FX Attribution"]
+    V40["v4.0 (Sprint 4) - Optional CCXT/AkShare Connectors, Read-Only MCP/API, TWAP & Weekly Digest"]
 
     V33 --> V34A
-    V34A --> V34B
-    V34B --> V35
-    V35 --> V36
+    V34A --> V35
+    V35 --> V34B
+    V34B --> V36
     V36 --> V40
 ```
 
@@ -371,12 +382,12 @@ erDiagram
 
 | Version / Phase | Scope & Deliverables | Verification Gate | Status |
 |---|---|---|---|
-| **`v3.3.0` Core Workbench** | Glacier Glass full-site UI, 16 screenshots, `lightweight-charts` + `recharts`, US/HK/A-Share/Crypto, OpenBB zero-key feeds, Macro Regime Cage, Options Wall, Chanlun `/trend`, `/research` Evidence & Pre-Mortem, `/trading` Broker Hub + RiskGuard + Bots + FIFO Journal + Shadow Trading | `backend` full `pytest` suite + `frontend` `tsc --noEmit && npm run build` | **✅ Landed on `origin/main`** |
-| **`v3.4a` Cloud & Agent Foundation** | Drizzle + Supabase PG schema (`frontend/src/db/`), Better Auth (`/login`, `/api/auth/[...all]`), shadcn/ui primitives, Mastra Bull/Bear/Risk/Synthesizer (`/api/mastra/analyze`), Upstash Redis, Cloudflare R2 (TS + Python), Resend + `AlertLedger` Sentinel, `/api/qp/*` BFF + `service_auth`, `worker.py`, `vercel.json`, `quant_worker.yml`, `docker-compose.prod.yml` + Caddy, `scripts/security_scan.py` | Full `pytest`, `npx tsc --noEmit && npm run build` (standalone), `python scripts/security_scan.py` = 0 hits | **✅ Landed in this Update** |
-| **`v3.4b` Live Cloud Go-Live & UX Polish** | Run `npx drizzle-kit push` on live Supabase PG; wire Vercel + Python host + GitHub Actions secrets; add `require_admin_service` opt-in guard across mutating FastAPI endpoints; add night theme toggle, privacy amount masking (`****`), and real-time order/price push notifications | Live E2E smoke on Vercel + Supabase + Upstash + R2 + Resend; unauthenticated mutations return `401` | **⏭️ Next Sprint** |
-| **`v3.5` LightGBM 5Y Radar & Multi-Currency Portfolio** | Build 5Y US/HK/A-Share `float32` Parquet panels in Cloudflare R2; implement causal feature pipeline, triple-barrier labeling, calibrated LightGBM directional & 15D trajectory projection + live hit-rate scorecard (`/predictions`); unify multi-currency FX conversion separating asset return vs FX impact | Adversarial look-ahead test passes (`0` future leakage); R2 Parquet integration test; deterministic FX attribution tests | **📋 Planned** |
-| **`v3.6` Strategy Robustness & Attribution Lab** | Parameter sensitivity heatmaps, Monte Carlo trade-ordering / slippage stress tests, and factor/score attribution breakdown in `/strategy` | Stress suite verifies OOS degradation detection and zero-overfit bounds | **📋 Planned** |
-| **`v4.0` Public Read-Only API & Cross-Symbol Automation** | Public rate-limited read-only research API, cross-symbol Mastra portfolio workflows, TWAP/staged order slicing with two-step RiskGuard approval, and automated weekly Resend executive portfolio reports | Public API key/IP quota tests + end-to-end weekly report dry-run | **📋 Planned** |
+| **`v3.3.0` Core Workbench** | Glacier Glass full-site UI, `lightweight-charts` + `recharts`, US/HK/A-Share/Crypto, OpenBB zero-key feeds, Macro Regime Cage, Options Wall, Chanlun `/trend`, `/research` Evidence & Pre-Mortem, `/trading` Broker Hub + RiskGuard + Bots + FIFO Journal + Shadow Trading | `backend` full `pytest` suite + `frontend` `tsc --noEmit && npm run build` | **✅ Landed** |
+| **`v3.4a` Cloud, Gateway Auth & Agent Foundation** | Drizzle + Supabase PG schema, Better Auth (`/login`), Mastra Bull/Bear/Risk/Synthesizer (`/api/mastra/analyze`), Upstash Redis, Cloudflare R2, Resend + `AlertLedger`, `/api/qp/*` BFF + `require_gateway_access`, `worker.py`, `vercel.json`, `quant_worker.yml`, `docker-compose.prod.yml`, `scripts/security_scan.py` | Full `pytest`, `npx tsc --noEmit && npm run build` (standalone), `python scripts/security_scan.py` = 0 hits | **✅ Landed** |
+| **`v3.5.0` OSS Quant Stack & 5Y AI Radar (Sprint 1)** | Integrate `pyarrow`, `duckdb`, `ta`, `quantstats`, `skfolio`, `lightgbm`, `scikit-learn`, `scipy`; R2 `float32` Parquet lake; 5Y `NEXT_OPEN` triple-barrier calibrated LightGBM + 15D KNN-5/FFT spacetime projection (`/predictions`, `BTC` 7×24 mode, `<50ms` spot re-anchor); daily static `S1/S2/R1/R2` VP-POC anchors & 5-state flip; `NQ=F/ES=F` sentinel + pure-equity 4D thermometer | Forensic look-ahead permutation test (`0.0` leakage), pure-equity `0.0` cross-asset contamination test, full CI 3-gate pass | **✅ Landed in `v3.5.0`** |
+| **`v3.4b` Cloud Activation, Worker Lease & Terminal Polish (Sprint 2)** | Live Supabase `drizzle-kit push` & cloud wiring; distributed Upstash/DB Worker Lease Lock (prevent local + GitHub Actions duplicate alerts); lightweight SSE quote stream; Glacier Dark night theme; `⌘+Shift+H` Zen amount masking (`****`); installable mobile PWA | Live E2E smoke + Worker lease contention tests + unauthenticated mutations `401/403` | **⏭️ Next Sprint (Sprint 2)** |
+| **`v3.6` Benchmark Cash-Parking, Param Heatmap & Multi-Currency Attribution (Sprint 3)** | `QQQ/SPY` SMA200 dynamic cash-parking sleeve + stock satellite rotation template in `/strategy`; 2D parameter plateau heatmaps; Monte Carlo trade-order/slippage stress tests; `USD/HKD/CNY/USDT` unified NAV separating asset alpha vs FX P&L | Stress suite verifies OOS plateau detection + deterministic FX attribution tests | **📋 Planned (Sprint 3)** |
+| **`v4.0` Optional Heavy Connectors, Read-Only MCP/API & Weekly Digest (Sprint 4)** | Lazy-loaded `CcxtBrokerAdapter` (100+ crypto venues) & `AkShareProvider` (A-share capital flows) via `requirements-extra.txt`; rate-limited read-only MCP Tools & research API; cross-symbol Mastra portfolio workflows; TWAP order slicing; weekly Resend executive reports | Connector isolation tests + public API quota tests + weekly report dry-run | **📋 Planned (Sprint 4)** |
 
 ---
 

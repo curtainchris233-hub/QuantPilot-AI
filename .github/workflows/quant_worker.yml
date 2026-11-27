@@ -14,6 +14,8 @@ on:
     - cron: "30 13 * * 1-5"
     - cron: "0,30 14-20 * * 1-5"
     - cron: "0 21 * * 1-5"
+    # US Market post-close 5Y Parquet & Calibrated LightGBM training (21:15 UTC Mon-Fri)
+    - cron: "15 21 * * 1-5"
   workflow_dispatch:
     inputs:
       mode:
@@ -24,6 +26,7 @@ on:
         options:
           - sync
           - brief
+          - train-ml
           - both
 
 permissions:
@@ -45,7 +48,7 @@ jobs:
       - name: Set up Python
         uses: actions/setup-python@v5
         with:
-          python-version: "3.11"
+          python-version: "3.12"
           cache: pip
           cache-dependency-path: backend/requirements.txt
 
@@ -83,6 +86,8 @@ jobs:
           if [ -z "${MODE}" ]; then
             if [ "${{ github.event.schedule }}" = "0 0 * * *" ]; then
               MODE="both"
+            elif [ "${{ github.event.schedule }}" = "15 21 * * 1-5" ]; then
+              MODE="train-ml"
             else
               MODE="sync"
             fi

@@ -8,6 +8,7 @@ const ALLOWED_PREFIXES = new Set([
   "workbench",
   "alerts",
   "intelligence",
+  "predictions",
   "trend",
   "trading",
   "research",
