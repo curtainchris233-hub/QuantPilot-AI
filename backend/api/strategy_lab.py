@@ -335,3 +335,126 @@ def api_run_8_family_arena(payload: Dict[str, Any] = Body(...)):
         initial_capital=float(payload.get("initial_capital") or 100000.0),
         allow_holdout_retest=bool(payload.get("allow_holdout_retest", True)),
     )
+
+
+# =============================================================================
+# Controlled RD-Agent Automated Strategy Discovery Endpoints (`v4.3` · M3)
+# =============================================================================
+
+
+@router.get("/rd/sandbox-spec")
+def api_rd_sandbox_spec():
+    """Return the immutable AST causal whitelist sandbox policy & frozen M1 thresholds."""
+    from strategy_lab.ast_sandbox import get_sandbox_specification
+    from strategy_lab.registry import DEFAULT_FROZEN_THRESHOLDS
+
+    return {
+        "sandbox": get_sandbox_specification(),
+        "frozen_thresholds": dict(DEFAULT_FROZEN_THRESHOLDS),
+        "governance_rules_zh": [
+            "仅允许白名单因果算子与正整数回溯窗口 [1, 120]，杜绝任意代码执行与负向未来偏移。",
+            "探索阶段严格锁定前 75% 开发集，严禁反复试探 25% 密封保留集（单次会话保留集拆封上限 ≤ 1）。",
+            "全部失败、被沙箱拒绝与被淘汰的假设永久记入只增台账并推高 DSR 试验计数 N。",
+            "AI 与外部请求严禁放宽冻结门槛、删除失败试验或直接开启真实资金交易。",
+        ],
+    }
+
+
+@router.get("/rd/overview")
+def api_rd_overview(
+    limit_sessions: int = Query(12, ge=1, le=50),
+    limit_hypotheses: int = Query(30, ge=1, le=100),
+):
+    """Return RD-Agent automated research sessions, permanent hypothesis archive & governance counts."""
+    from strategy_lab.rd_loop import get_rd_agent_overview
+
+    return get_rd_agent_overview(limit_sessions=limit_sessions, limit_hypotheses=limit_hypotheses)
+
+
+@router.post("/rd/run")
+def api_rd_run_discovery(payload: Dict[str, Any] = Body(...)):
+    """Launch a controlled RD-Agent discovery session with Sealed Holdout Vault isolation."""
+    from strategy_lab.rd_loop import ThresholdTamperingError, run_controlled_rd_discovery
+
+    sym_raw = str(payload.get("symbol") or "QQQ").strip().upper()
+    try:
+        canon_sym = resolve_symbol_identity(sym_raw)["canonical"]
+    except InvalidSymbolError as exc:
+        raise HTTPException(status_code=400, detail={"code": "INVALID_SYMBOL", "message": str(exc)})
+
+    period = str(payload.get("period") or "2y").strip()
+    bars = gateway.get_historical_bars(canon_sym, period=period)
+    if not bars:
+        raise HTTPException(
+            status_code=400,
+            detail={"code": "NO_BARS", "message": f"未取得 {canon_sym} 的历史 K 线，无法启动受控 RD-Agent 研发闭环。"},
+        )
+
+    try:
+        return run_controlled_rd_discovery(
+            symbol=canon_sym,
+            bars=bars,
+            interval=str(payload.get("interval") or "1d"),
+            max_iterations=int(payload.get("max_iterations") or 4),
+            holdout_budget=int(payload.get("holdout_budget") if payload.get("holdout_budget") is not None else 1),
+            use_llm=bool(payload.get("use_llm", False)),
+            custom_hypotheses=payload.get("custom_hypotheses"),
+            custom_thresholds=payload.get("custom_thresholds"),
+            initial_capital=float(payload.get("initial_capital") or 100000.0),
+        )
+    except ThresholdTamperingError as exc:
+        raise HTTPException(status_code=400, detail={"code": "THRESHOLD_TAMPERING_BLOCKED", "message": str(exc)})
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail={"code": "RD_RUN_INVALID", "message": str(exc)})
+
+
+@router.post("/rd/evaluate-expression")
+def api_rd_evaluate_expression(payload: Dict[str, Any] = Body(...)):
+    """Safely evaluate one custom AST causal factor expression against the dev set (or 1-shot holdout)."""
+    from strategy_lab.rd_loop import ThresholdTamperingError, evaluate_single_rd_expression
+
+    sym_raw = str(payload.get("symbol") or "QQQ").strip().upper()
+    expr = str(payload.get("expression") or "").strip()
+    if not expr:
+        raise HTTPException(status_code=400, detail={"code": "MISSING_EXPRESSION", "message": "请提供待验证的因果因子表达式。"})
+    try:
+        canon_sym = resolve_symbol_identity(sym_raw)["canonical"]
+    except InvalidSymbolError as exc:
+        raise HTTPException(status_code=400, detail={"code": "INVALID_SYMBOL", "message": str(exc)})
+
+    period = str(payload.get("period") or "2y").strip()
+    bars = gateway.get_historical_bars(canon_sym, period=period)
+    if not bars:
+        raise HTTPException(status_code=400, detail={"code": "NO_BARS", "message": f"未取得 {canon_sym} 的历史 K 线。"})
+
+    try:
+        return evaluate_single_rd_expression(
+            symbol=canon_sym,
+            bars=bars,
+            expression=expr,
+            title_zh=str(payload.get("title_zh") or "自定义因果因子假设"),
+            economic_rationale=str(payload.get("economic_rationale") or "人工提交的因果表达式安全沙箱验真"),
+            entry_z=float(payload.get("entry_z") if payload.get("entry_z") is not None else 0.55),
+            exit_z=float(payload.get("exit_z") if payload.get("exit_z") is not None else -0.15),
+            norm_window=int(payload.get("norm_window") or 20),
+            unlock_holdout=bool(payload.get("unlock_holdout", False)),
+            custom_thresholds=payload.get("custom_thresholds"),
+        )
+    except ThresholdTamperingError as exc:
+        raise HTTPException(status_code=400, detail={"code": "THRESHOLD_TAMPERING_BLOCKED", "message": str(exc)})
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail={"code": "RD_EVAL_INVALID", "message": str(exc)})
+
+
+@router.delete("/rd/sessions/{session_id}")
+@router.delete("/rd/hypotheses/{hypothesis_id}")
+def api_forbid_delete_rd_archive(session_id: Optional[int] = None, hypothesis_id: Optional[int] = None):
+    """RD-Agent research sessions & hypotheses are strictly append-only (HTTP 405)."""
+    raise HTTPException(
+        status_code=405,
+        detail={
+            "code": "APPEND_ONLY_LEDGER",
+            "message": "RD-Agent 自动化研发记录与失败假设库为不可删改审计账本，禁止物理删除。",
+        },
+    )
+

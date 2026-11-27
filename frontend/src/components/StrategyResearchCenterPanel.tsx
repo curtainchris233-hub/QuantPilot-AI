@@ -7,6 +7,7 @@ import {
   CheckCircle2,
   ClipboardCheck,
   Clock,
+  Cpu,
   FileSearch,
   FlaskConical,
   Lock,
@@ -21,7 +22,9 @@ import {
   ApiError,
   approveVersionForLive,
   evaluateCausalFactors,
+  evaluateRDCustomExpression,
   fetchExperimentTrials,
+  fetchRDAgentOverview,
   fetchStrategyFamilies,
   fetchStrategyLabOverview,
   fetchValidationReport,
@@ -29,9 +32,11 @@ import {
   retireStrategyVersionApi,
   run12StageVerification,
   run8FamilyArena,
+  runControlledRDDiscovery,
   triggerStrategyDriftCheck,
   type ArenaBenchmarkResponse,
   type CausalFactorEvalResponse,
+  type RDAgentOverviewResponse,
   type StrategyExperimentItem,
   type StrategyFamilySpec,
   type StrategyLabOverviewResponse,
@@ -102,6 +107,14 @@ const TRIAGE_META: Record<string, { label: string; tone: PillTone }> = {
   RETIRE_RECOMMENDED: { label: "建议淘汰/停用", tone: "negative" },
 };
 
+const RD_VERDICT_META: Record<string, { label: string; tone: PillTone }> = {
+  PROMOTED_TO_SHADOW_CANDIDATE: { label: "胜出·影子候选(禁实盘)", tone: "positive" },
+  ELIMINATED_DEV: { label: "开发集淘汰", tone: "negative" },
+  ELIMINATED_HOLDOUT: { label: "保留集淘汰", tone: "negative" },
+  SANDBOX_REJECTED: { label: "AST 沙箱拦截", tone: "caution" },
+  HOLDOUT_BUDGET_BLOCKED: { label: "保留集额度阻断", tone: "neutral" },
+};
+
 export function StrategyResearchCenterPanel({
   symbol,
   strategyId,
@@ -114,7 +127,9 @@ export function StrategyResearchCenterPanel({
   cooldownBars,
 }: Props) {
   const { toast } = useToast();
-  const [subView, setSubView] = useState<"leaderboard" | "scorecard" | "factors_arena" | "experiments">("leaderboard");
+  const [subView, setSubView] = useState<"leaderboard" | "scorecard" | "factors_arena" | "rd_agent" | "experiments">(
+    "leaderboard",
+  );
   const [triageFilter, setTriageFilter] = useState<"ALL" | "VERIFIED_ACTIVE" | "CONTINUE_RESEARCH" | "RETIRE_RECOMMENDED">("ALL");
 
   const [overview, setOverview] = useState<StrategyLabOverviewResponse | null>(null);
@@ -131,6 +146,14 @@ export function StrategyResearchCenterPanel({
   const [arenaResult, setArenaResult] = useState<ArenaBenchmarkResponse | null>(null);
   const [runningArena, setRunningArena] = useState(false);
 
+  const [rdOverview, setRdOverview] = useState<RDAgentOverviewResponse | null>(null);
+  const [runningRD, setRunningRD] = useState(false);
+  const [customExpr, setCustomExpr] = useState(
+    "safe_div(ts_delta(close, 20), ts_std(ret1, 20) * close + 1e-6) + 0.3 * ts_decay_linear(clv, 5)",
+  );
+  const [customTitle, setCustomTitle] = useState("波动率缩放动量 + 尾盘承接自定义假设");
+  const [evaluatingExpr, setEvaluatingExpr] = useState(false);
+
   const [activeReport, setActiveReport] = useState<StrategyValidationReport | null>(null);
   const [verifying, setVerifying] = useState(false);
   const [busyVersionId, setBusyVersionId] = useState<number | null>(null);
@@ -144,16 +167,18 @@ export function StrategyResearchCenterPanel({
     setLoadingOverview(true);
     setOverviewError(null);
     try {
-      const [ov, exps, fams] = await Promise.all([
+      const [ov, exps, fams, rdOv] = await Promise.all([
         fetchStrategyLabOverview(),
         fetchExperimentTrials(45),
         fetchStrategyFamilies().catch(() => ({ count: 0, items: [] as StrategyFamilySpec[] })),
+        fetchRDAgentOverview(10, 30).catch(() => null),
       ]);
       setOverview(ov);
       setExperiments(exps.items || []);
       setExpTotalTrials(exps.total_trials_searched || 0);
       setExpFailedCount(exps.failed_or_eliminated_count || 0);
       setFamilies(fams.items || []);
+      if (rdOv) setRdOverview(rdOv);
     } catch (e) {
       setOverviewError((e as ApiError).message || "加载策略研究中心失败");
     } finally {
@@ -164,6 +189,69 @@ export function StrategyResearchCenterPanel({
   useEffect(() => {
     void loadAll();
   }, [loadAll]);
+
+  const handleRunRD = async () => {
+    const cleanSym = symbol.trim().toUpperCase() || "QQQ";
+    setRunningRD(true);
+    try {
+      const effPeriod = period === "6mo" || period === "1y" ? "2y" : period;
+      const res = await runControlledRDDiscovery({
+        symbol: cleanSym,
+        period: effPeriod,
+        max_iterations: 4,
+        holdout_budget: 1,
+        use_llm: false,
+      });
+      setSubView("rd_agent");
+      await loadAll();
+      toast({
+        tone: res.session.candidates_passed_holdout > 0 ? "success" : "warn",
+        title: `RD-Agent 受控研发闭环完成 (${res.session.candidates_passed_holdout}/${res.session.candidates_generated} 胜出)`,
+        description: res.session.summary_zh,
+      });
+    } catch (e) {
+      toast({
+        tone: "danger",
+        title: "RD-Agent 自动研发执行失败",
+        description: (e as ApiError).message,
+      });
+    } finally {
+      setRunningRD(false);
+    }
+  };
+
+  const handleEvaluateCustomExpr = async () => {
+    const cleanSym = symbol.trim().toUpperCase() || "QQQ";
+    const expr = customExpr.trim();
+    if (!expr) return;
+    setEvaluatingExpr(true);
+    try {
+      const effPeriod = period === "6mo" || period === "1y" ? "2y" : period;
+      const res = await evaluateRDCustomExpression({
+        symbol: cleanSym,
+        period: effPeriod,
+        expression: expr,
+        title_zh: customTitle.trim() || "自定义因果因子假设",
+        unlock_holdout: false,
+      });
+      setSubView("rd_agent");
+      await loadAll();
+      const first = res.hypotheses[0];
+      toast({
+        tone: first?.sandbox_passed ? (first.dev_passed ? "success" : "warn") : "danger",
+        title: `AST 安全沙箱验证：${first?.verdict || "DONE"}`,
+        description: first?.feedback_zh || res.session.summary_zh,
+      });
+    } catch (e) {
+      toast({
+        tone: "danger",
+        title: "自定义表达式沙箱验真被拦截",
+        description: (e as ApiError).message,
+      });
+    } finally {
+      setEvaluatingExpr(false);
+    }
+  };
 
   const handleEvaluateFactors = async () => {
     const cleanSym = symbol.trim().toUpperCase() || "NVDA";
@@ -416,6 +504,15 @@ export function StrategyResearchCenterPanel({
               <Button
                 size="sm"
                 variant="secondary"
+                loading={runningRD}
+                onClick={handleRunRD}
+                icon={<Cpu className="h-3.5 w-3.5 text-accent" aria-hidden />}
+              >
+                RD-Agent 自动研发
+              </Button>
+              <Button
+                size="sm"
+                variant="secondary"
                 loading={checkingDrift}
                 onClick={handleDriftCheck}
                 icon={<Activity className="h-3.5 w-3.5" aria-hidden />}
@@ -490,6 +587,10 @@ export function StrategyResearchCenterPanel({
             {
               id: "factors_arena",
               label: `因果因子 & 八大策略族 (${families.length || 8})`,
+            },
+            {
+              id: "rd_agent",
+              label: `RD-Agent 自动研发 (${rdOverview?.counts?.total_hypotheses ?? 0})`,
             },
             { id: "experiments", label: `不可删改研究试验台账 (${experiments.length})` },
           ]}
@@ -1138,6 +1239,211 @@ export function StrategyResearchCenterPanel({
                   </table>
                 </TableWrap>
               </div>
+            )}
+          </Card>
+        </div>
+      ) : null}
+
+      {/* ================================================= VIEW 2.8: CONTROLLED RD-AGENT DISCOVERY */}
+      {subView === "rd_agent" ? (
+        <div className="space-y-3">
+          <Card>
+            <CardHeader
+              icon={<Cpu className="h-4 w-4 text-accent" aria-hidden />}
+              title={
+                <span className="flex flex-wrap items-center gap-2">
+                  <span>受控 RD-Agent 自动化策略研发闭环 · AST 因果白名单沙箱</span>
+                  <Badge tone="accent">密封保留集单次拆封锁</Badge>
+                  <Pill tone="neutral">AI 禁止改门槛 / 禁直开实盘</Pill>
+                </span>
+              }
+              description="遵循「经济逻辑假设 → AST 因果白名单沙箱 → 前 75% 开发集净化 WFO / CPCV 筛选 → 25% 密封保留集单次终测 → 只增知识账本归档」闭环；全部失败与被沙箱拒绝的试错永久保留并推高 DSR 试验计数 N。"
+              aside={
+                <Button
+                  size="sm"
+                  variant="primary"
+                  loading={runningRD}
+                  onClick={handleRunRD}
+                  icon={<Play className="h-3.5 w-3.5" aria-hidden />}
+                >
+                  对 {symbol || "QQQ"} 启动受控 RD-Agent 研发 (4 轮)
+                </Button>
+              }
+            />
+
+            {rdOverview ? (
+              <div className="grid grid-cols-2 gap-px border-t border-line bg-line lg:grid-cols-5 [&>div]:bg-panel">
+                <Metric
+                  label="累计研发会话"
+                  value={String(rdOverview.counts.total_sessions)}
+                  hint="每次会话保留集额度 ≤ 1"
+                />
+                <Metric
+                  label="永久归档假设总数"
+                  value={String(rdOverview.counts.total_hypotheses)}
+                  hint="只增不删 (DELETE 返回 405)"
+                />
+                <Metric
+                  label="胜出影子候选 (禁实盘)"
+                  value={String(rdOverview.counts.promoted_shadow_candidates)}
+                  hint="仍须 ≥14 天影子盘 + 人工签署"
+                />
+                <Metric
+                  label="诚实淘汰 / 沙箱拦截"
+                  value={`${rdOverview.counts.eliminated_or_rejected} / ${rdOverview.counts.sandbox_rejected}`}
+                  hint={`保留集额度阻断 ${rdOverview.counts.holdout_budget_blocked} 次`}
+                />
+                <Metric
+                  label="RD 累计试验计数 N"
+                  value={String(rdOverview.counts.cumulative_rd_trials)}
+                  hint="同步计入 DSR 多重检验惩罚"
+                />
+              </div>
+            ) : null}
+
+            {/* AST Whitelist Sandbox Custom Expression Evaluator */}
+            <div className="space-y-2.5 border-t border-line bg-panelAlt/30 p-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center gap-2 text-micro font-semibold text-ink">
+                  <Lock className="h-3.5 w-3.5 text-accent" aria-hidden />
+                  <span>AST 白名单安全因果表达式沙箱验真（仅开发集 · 零 exec/eval · 禁止负向未来偏移）</span>
+                </div>
+                <span className="num text-nano text-muted">
+                  允许变量: {rdOverview?.sandbox_spec?.allowed_variables?.join(", ") || "open, high, low, close, volume, vwap, ret1, dollar_vol, clv"}
+                </span>
+              </div>
+              <div className="grid gap-2 lg:grid-cols-[1fr_2fr_auto]">
+                <input
+                  value={customTitle}
+                  onChange={(e) => setCustomTitle(e.target.value)}
+                  placeholder="经济假设标题"
+                  className="rounded-control border border-lineStrong bg-surface px-3 py-1.5 text-micro text-ink"
+                />
+                <input
+                  value={customExpr}
+                  onChange={(e) => setCustomExpr(e.target.value)}
+                  placeholder="如：safe_div(ts_delta(close, 20), ts_std(ret1, 20) * close + 1e-6)"
+                  className="num rounded-control border border-lineStrong bg-surface px-3 py-1.5 font-mono text-micro text-ink"
+                />
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  loading={evaluatingExpr}
+                  onClick={handleEvaluateCustomExpr}
+                  icon={<FlaskConical className="h-3.5 w-3.5" aria-hidden />}
+                >
+                  沙箱验真
+                </Button>
+              </div>
+              {rdOverview?.sessions?.length ? (
+                <Notice
+                  tone={rdOverview.sessions[0].candidates_passed_holdout > 0 ? "success" : "info"}
+                  title={`最近一次研发会话：${rdOverview.sessions[0].session_uid} · ${rdOverview.sessions[0].symbol} (${rdOverview.sessions[0].market_regime_snapshot}) · 保留集拆封 ${rdOverview.sessions[0].holdout_unlocks_used}/${rdOverview.sessions[0].holdout_budget}`}
+                >
+                  {rdOverview.sessions[0].summary_zh}
+                </Notice>
+              ) : null}
+            </div>
+          </Card>
+
+          <Card>
+            <CardHeader
+              icon={<Archive className="h-4 w-4 text-accent" aria-hidden />}
+              title={
+                <span className="flex flex-wrap items-center gap-2">
+                  <span>RD-Agent 经济假设、沙箱审计与密封保留集结果台账</span>
+                  <Pill tone="accent">APPEND-ONLY 不可隐瞒失败</Pill>
+                </span>
+              }
+              description="完整展示每条候选假设的经济逻辑、AST 表达式、零前视泄漏校验、开发集 WFO/PBO/2x 摩擦结果，以及密封保留集单次验真结果与淘汰归因。"
+            />
+            {!rdOverview?.hypotheses?.length ? (
+              <EmptyBlock
+                title="尚未启动受控 RD-Agent 自动研发闭环"
+                description="点击上方「启动受控 RD-Agent 研发」或提交一条 AST 因果因子表达式，系统将自动在开发集内筛选并在保留集单次额度内诚实归档全部胜出与淘汰假设。"
+                action={
+                  <Button
+                    size="sm"
+                    variant="primary"
+                    loading={runningRD}
+                    onClick={handleRunRD}
+                    icon={<Play className="h-3.5 w-3.5" aria-hidden />}
+                  >
+                    立即启动 RD-Agent 自动研发 (4 轮)
+                  </Button>
+                }
+              />
+            ) : (
+              <TableWrap>
+                <table className="w-full min-w-[960px] border-collapse text-left">
+                  <thead>
+                    <tr className="border-b border-line bg-panelAlt/60">
+                      <Th>经济假设 / AST 因果表达式</Th>
+                      <Th>来源 / 沙箱</Th>
+                      <Th className="text-right">开发集 WFO / PBO</Th>
+                      <Th className="text-right">开发集 2x 摩擦</Th>
+                      <Th className="text-right">密封保留集 OOS / DSR</Th>
+                      <Th>治理裁决</Th>
+                      <Th>审计反馈与失败归因</Th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-line">
+                    {rdOverview.hypotheses.map((h) => {
+                      const vm = RD_VERDICT_META[h.verdict] || { label: h.verdict, tone: "neutral" as PillTone };
+                      return (
+                        <tr key={h.id} className="hover:bg-accent/[0.025]">
+                          <Td>
+                            <div className="font-semibold text-ink">
+                              #{h.iteration} · {h.title_zh}
+                            </div>
+                            <div className="line-clamp-1 max-w-[300px] font-mono text-nano text-muted" title={h.expression}>
+                              {h.expression}
+                            </div>
+                            <div className="line-clamp-1 max-w-[300px] text-nano text-inkSoft" title={h.economic_rationale}>
+                              {h.economic_rationale}
+                            </div>
+                          </Td>
+                          <Td>
+                            <div className="flex flex-col gap-1">
+                              <Pill tone="neutral">{h.proposer_source}</Pill>
+                              {h.sandbox_passed ? (
+                                <span className="num text-nano text-up">AST 通过 · 泄漏 {h.lookahead_flips}</span>
+                              ) : (
+                                <span className="text-nano text-down">AST 拦截</span>
+                              )}
+                            </div>
+                          </Td>
+                          <Td className="num text-right text-micro">
+                            {h.dev_wfo_sharpe != null ? fmtNumber(h.dev_wfo_sharpe, 2) : "—"} /{" "}
+                            {h.dev_pbo != null ? `${fmtNumber(h.dev_pbo * 100, 1)}%` : "—"}
+                          </Td>
+                          <Td className="num text-right text-micro">
+                            {h.dev_stress_2x_return_pct != null ? fmtPct(h.dev_stress_2x_return_pct) : "—"}
+                          </Td>
+                          <Td className="num text-right text-micro">
+                            {h.holdout_unlocked ? (
+                              <span>
+                                SR <strong>{h.holdout_oos_sharpe != null ? fmtNumber(h.holdout_oos_sharpe, 2) : "—"}</strong> · DSR{" "}
+                                {h.holdout_dsr_pct != null ? `${fmtNumber(h.holdout_dsr_pct, 1)}%` : "—"}
+                              </span>
+                            ) : (
+                              <span className="text-nano text-muted">未拆封 (隔离保护)</span>
+                            )}
+                          </Td>
+                          <Td>
+                            <Pill tone={vm.tone}>{vm.label}</Pill>
+                          </Td>
+                          <Td>
+                            <div className="max-w-[260px] text-nano leading-relaxed text-inkSoft" title={h.feedback_zh}>
+                              {h.feedback_zh}
+                            </div>
+                          </Td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </TableWrap>
             )}
           </Card>
         </div>

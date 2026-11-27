@@ -94,6 +94,7 @@ class BacktestEngine:
         warmup_bars: Optional[List[Dict[str, Any]]] = None,
         n_trials: int = 1,
         trials_sharpe_std: Optional[float] = None,
+        strategy_instance: Optional[BaseStrategy] = None,
     ) -> Dict[str, Any]:
         eval_bars = _select_closed_bars(bars, closed_bars_only)
 
@@ -108,24 +109,34 @@ class BacktestEngine:
                 "trades": [],
             }
 
-        available = get_available_strategies()
-        if strategy_id not in available:
-            return {
-                "success": False,
-                "gate_error": {
-                    "passed": False,
-                    "reason": f"未注册的策略 ID：{strategy_id}",
-                    "remedy": f"请从已注册策略中选择：{', '.join(available.keys())}",
-                    "plan_summary": {},
-                },
-                "metrics": None,
-                "equity_curve": [],
-                "trades": [],
+        if strategy_instance is not None:
+            strategy: BaseStrategy = strategy_instance
+            params = dict(getattr(strategy_instance, "params", {}) or (strategy_params or {}))
+            strat_meta: Dict[str, Any] = {
+                "name": getattr(strategy_instance, "name", strategy_id),
+                "description": "AST Sandbox Causal Candidate Strategy",
+                "family": "RD_AGENT_SANDBOX",
+                "economic_rationale": "受控 RD-Agent 安全 AST 因果表达式候选策略",
             }
-        strat_meta = available[strategy_id]
-        strat_cls = strat_meta["class"]
-        params = {**strat_meta["default_params"], **(strategy_params or {})}
-        strategy: BaseStrategy = strat_cls(**params)
+        else:
+            available = get_available_strategies()
+            if strategy_id not in available:
+                return {
+                    "success": False,
+                    "gate_error": {
+                        "passed": False,
+                        "reason": f"未注册的策略 ID：{strategy_id}",
+                        "remedy": f"请从已注册策略中选择：{', '.join(available.keys())}",
+                        "plan_summary": {},
+                    },
+                    "metrics": None,
+                    "equity_curve": [],
+                    "trades": [],
+                }
+            strat_meta = available[strategy_id]
+            strat_cls = strat_meta["class"]
+            params = {**strat_meta["default_params"], **(strategy_params or {})}
+            strategy = strat_cls(**params)
 
         mkt_code = normalize_market_code(symbol)
         is_crypto = mkt_code == "CRYPTO"

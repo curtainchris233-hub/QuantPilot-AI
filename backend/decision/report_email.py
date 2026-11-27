@@ -376,6 +376,18 @@ def render_daily_report_html(report: Dict[str, Any], public_base_url: str = "") 
         if exp_list
         else "今日暂无新增回测/参数搜索试验"
     )
+    rd_sum = gov.get("rd_agent_summary") or {}
+    rd_hyps = rd_sum.get("latest_hypotheses") or []
+    rd_note = (
+        f' · RD-Agent 自动研发累计假设 {_e(rd_sum.get("total_hypotheses", 0))} 项（胜出影子候选 {_e(rd_sum.get("promoted_shadow_candidates", 0))} / 诚实淘汰 {_e(rd_sum.get("eliminated_or_rejected", 0))}）'
+        + (
+            "：" + "；".join(f'{_e(h["title_zh"])}→{_e(h["verdict"])}' for h in rd_hyps[:2])
+            if rd_hyps
+            else ""
+        )
+        if rd_sum.get("total_hypotheses", 0) > 0
+        else ""
+    )
 
     formal_sigs = gov.get("formal_signals") or []
     formal_html = (
@@ -403,7 +415,7 @@ def render_daily_report_html(report: Dict[str, Any], public_base_url: str = "") 
         f'紧急熔断：{kill_badge} · 影子盘运行 {_e(sh.get("running_count", 0))} / 达毕业门槛 {_e(sh.get("graduation_ready_count", 0))} / 淘汰墓碑 {_e(sh.get("killed_count", 0))} · '
         f'策略 Bot 运行 {_e(bots.get("running", 0))}/{_e(bots.get("total", 0))}</div>'
         f'<div style="margin-top:6px;"><strong>① 已验证策略最新表现：</strong><ul style="margin:3px 0 6px 18px;padding:0;">{ver_html}</ul></div>'
-        f'<div><strong>② 新发现策略研究与试验账本：</strong>累计记录参数/回测探索 N={_e(gov.get("total_trials_searched", 0))} 次 · 最近：{exp_html}</div>'
+        f'<div><strong>② 新发现策略研究与试验账本：</strong>累计记录参数/回测探索 N={_e(gov.get("total_trials_searched", 0))} 次 · 最近：{exp_html}{rd_note}</div>'
         f'<div style="margin-top:4px;"><strong>③ 正式策略信号（已隔离研究候选）：</strong><ul style="margin:3px 0 6px 18px;padding:0;">{formal_html}</ul></div>'
         f'<div><strong>④ 策略失效与风险预警：</strong>{drift_warn_html}</div>'
         f'<div style="margin-top:4px;"><strong>⑤ 实际信号收益 vs 历史预期偏差：</strong>均值偏差 <strong>{_e(drift_txt)}</strong> · '

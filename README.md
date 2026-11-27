@@ -32,13 +32,13 @@ QuantPilot AI 是一个可以在自己电脑上运行的投资研究工具，支
 
 **选股雷达**在内置股票池内按投资价值、交易时机、风险和市盈率筛选。打开**个股详情**除查看财务指标、三维评分依据与美股期权主力墙外，还可对照当日静态锁定的 `S1/S2/R1/R2` 筹码支撑阻力（盘中不随现价漂移，自动识别破位后的顶底互换与订单流净 Delta 确认）、**订单流透镜**（时段锚定 CVD、Delta Pulse 热力 K 线、吸收/高潮标记与右侧活跃波段 `POC / dPOC` 净 Delta 剖面，强制披露真实逐笔/近似口径）与 15 日时空推演走廊。
 
-[无尘因果因子与八大策略族比武（v4.2）](docs/screenshots/31-causal-factors-8family-arena.png) · [12 阶可信策略验真与试验账本（v4.1）](docs/screenshots/30-strategy-research-12stage-verifier.png) · [实时监控与统一推送台账（v4.0）](docs/screenshots/29-realtime-monitor-unified-notify.png) · [每日投研邮件与投递中心（v3.9）](docs/screenshots/28-daily-report-email-center.png) · [极夜深色工作台（CNY 多币种净值）](docs/screenshots/22-glacier-dark-cny-workbench.png) · [组合相关性与压力测试](docs/screenshots/25-portfolio-correlation-stress.png) · [Pine v6 双向告警闭环](docs/screenshots/26-pine-webhook-bridge.png) · [每周复盘归因周报](docs/screenshots/27-weekly-attribution-digest.png) · [订单流透镜（CVD + 波段剖面）](docs/screenshots/20-stock-orderflow-lens.png)
+[受控 RD-Agent 自动研发与 AST 沙箱（v4.3）](docs/screenshots/32-controlled-rd-agent-sandbox.png) · [无尘因果因子与八大策略族比武（v4.2）](docs/screenshots/31-causal-factors-8family-arena.png) · [12 阶可信策略验真与试验账本（v4.1）](docs/screenshots/30-strategy-research-12stage-verifier.png) · [实时监控与统一推送台账（v4.0）](docs/screenshots/29-realtime-monitor-unified-notify.png) · [每日投研邮件与投递中心（v3.9）](docs/screenshots/28-daily-report-email-center.png) · [极夜深色工作台（CNY 多币种净值）](docs/screenshots/22-glacier-dark-cny-workbench.png) · [组合相关性与压力测试](docs/screenshots/25-portfolio-correlation-stress.png) · [Pine v6 双向告警闭环](docs/screenshots/26-pine-webhook-bridge.png) · [每周复盘归因周报](docs/screenshots/27-weekly-attribution-digest.png) · [订单流透镜（CVD + 波段剖面）](docs/screenshots/20-stock-orderflow-lens.png)
 
 ### 概率推演、证据链研报、缠论 Pro、自动化日报与独立实时监控
 
 **AI 预测**基于 5 年长面板 24 维因果特征、`NEXT_OPEN` 三重屏障打标与 Platt 概率校准 LightGBM，提供 10 日突破/回撤条件概率、带 11 日隔离带的样本外 `ROC-AUC / Brier` 真实记分卡、**24F 基线 vs 28F 订单流特征样本外消融记分卡**（仅当样本外 `ΔAUC ≥ +0.003` 且 Brier 不劣化时才允许晋级），以及融合 `KNN-5` 历史相似形态与零漂移 `FFT` 的 15 日时空推演走廊（美/港/A 股跳过周末，加密现货启用 7×24 连续自然日轴，支持毫秒级现价重锚定）。
 
-**AI 研报**列出已知事实、量化判断与证伪条件，每条带编号的引用均可溯源至原始证据，支持「反方压力测试」与分角色大模型路由 + 结构化裁判。**K 线趋势**升级为净室 **缠论 Pro** 引擎，支持 `实用新笔 / 严格五K / 敏锐短线` 口径切换、趋势背驰与盘整背驰拆分、融合因果订单流共振加分的 0–100 信号质量分与单点止损、实时 `1B/2B/3B/1S/3S` 结构预判监控表（`≤0.5%` 临近触发提醒）、全链路不变量自检与一键导出 **TradingView Pine v6 双向脚本**。**信号中心**整合 **独立多市场实时监控与统一即时推送（`v4.0`）**、**正式已验真策略信号 vs 研究候选信号分层（`v4.1`）** 及 **自动化每日投研日报与真实邮件投递中心（`v3.9`–`v4.1`）**：后台独立守护进程 `worker.py --mode monitor` 按交易时段解耦行情缓存 TTL 持续巡检自选/持仓与已通过验证的 `StrategyVersion`（确认至提交 `≤60s` SLA 实测建账），仅允许已验真策略产出 `FORMAL` 正式信号，未验真融合信号显式标注 `RESEARCH_CANDIDATE`，并内置策略超预期回撤自动暂停（`PAUSED_DRIFT` + `L1` 告警）；晨报默认每日北京时间 `08:00` 依 `exchange_calendars` 跳过休市旧行情、自动附带 **6 维策略治理专章**（已验证策略表现、全量研究试验账本、正式信号、失效预警、实盘预期偏差、继续研究/淘汰建议）并真实送达手机友好 HTML 邮件。
+**AI 研报**列出已知事实、量化判断与证伪条件，每条带编号的引用均可溯源至原始证据，支持「反方压力测试」与分角色大模型路由 + 结构化裁判。**K 线趋势**升级为净室 **缠论 Pro** 引擎，支持 `实用新笔 / 严格五K / 敏锐短线` 口径切换、趋势背驰与盘整背驰拆分、融合因果订单流共振加分的 0–100 信号质量分与单点止损、实时 `1B/2B/3B/1S/3S` 结构预判监控表（`≤0.5%` 临近触发提醒）、全链路不变量自检与一键导出 **TradingView Pine v6 双向脚本**。**信号中心**整合 **独立多市场实时监控与统一即时推送（`v4.0`）**、**正式已验真策略信号 vs 研究候选信号分层（`v4.1`）** 及 **自动化每日投研日报与真实邮件投递中心（`v3.9`–`v4.3`）**：后台独立守护进程 `worker.py --mode monitor` 按交易时段解耦行情缓存 TTL 持续巡检自选/持仓与已通过验证的 `StrategyVersion`（确认至提交 `≤60s` SLA 实测建账），仅允许已验真策略产出 `FORMAL` 正式信号，未验真融合信号显式标注 `RESEARCH_CANDIDATE`，并内置策略超预期回撤自动暂停（`PAUSED_DRIFT` + `L1` 告警）；晨报默认每日北京时间 `08:00` 依 `exchange_calendars` 跳过休市旧行情、自动附带 **6 维策略治理专章**（已验证策略表现、RD-Agent 自动研发与全量研究试验账本、正式信号、失效预警、实盘预期偏差、继续研究/淘汰建议）并真实送达手机友好 HTML 邮件。
 
 <details>
 <summary>查看实时监控推送台账、每日投研邮件中心、缠论 Pro、Pine 双向闭环、订单流透镜与每周归因周报界面</summary>
@@ -61,14 +61,16 @@ QuantPilot AI 是一个可以在自己电脑上运行的投资研究工具，支
 
 </details>
 
-### 12 阶可信策略验证，无尘因果因子与八大策略族比武，压测组合相关性
+### 12 阶可信策略验证、无尘因果因子、八大策略族比武与受控 RD-Agent 自动研发
 
-**策略研究中心（`/strategy`）**以 **不可绕过的 12 阶可信策略验证流水线、无尘因果因子引擎与八大优先策略族比武场（`v4.1`–`v4.2`）** 为核心入口：内置 12 项净室 Kakushadze Alpha101 + Qlib 时点 `ts_*/cs_*` 因果因子库（支持 `NEXT_OPEN` 可成交前向收益 `IC / RankIC / ICIR / Newey-West HAC t-stat`、扣费多空分层超额、换手自相关与前缀截断 `0` 泄漏证明），并在同一 `BaseStrategy + StrategySpec` 契约下统辖**趋势动量、多因子轮动、ETF 动态配置、波动率挤压放量突破、多周期均值回归、缠论结构（支持实用新笔与严格五K口径）、时点财报跳空漂移（PEAD）及加密零杠杆资金费率流动性**八大策略家族（13 款策略）。在最终测试前一次性冻结准入门槛（样本外扣费净 `Sharpe ≥ 0.60`、`DSR ≥ 90%`、`PBO ≤ 0.35`、`2x` 成本+`2%` 成交量上限样本外净收益 `> 0%`、日线样本外成交 `≥ 20` 笔、未来函数翻转 `= 0`），串联 ① 数据质量与市场适用性边界检查、② 前缀截断未来数据泄漏与递归指标稳定性检测、③ **`NEXT_OPEN` 次日开盘成交 + A 股 `T+1`/涨跌停（`±10%/±20%/±30%/±5%`）/停牌/科创板 200 股 + 港股每手与双边印花税 + 美股/加密真实冲击滑点**回测、④ 密封尾部保留集样本外验证（重复拆封自动锁死 `HOLDOUT_CONTAMINATED`）、⑤ 净化滚动 Walk-Forward、⑥ 2D 参数稳健性高原检测、⑦ 牛/熊/震荡市分类评估、⑧ `1x/2x/3x` 摩擦与流动性压力测试、⑨ Politis-Romano 时间序列平稳块重采样 + Monte Carlo、⑩ **Bailey-López de Prado 去偏夏普（`DSR`）+ `skfolio CombinatorialPurgedCV` 过拟合概率（`PBO`）**、⑪ 实时影子盘前向观察（强制 `≥ 14` 天且 `≥ 10` 笔闭环成交）、⑫ 人工审核签署实盘准入（`APPROVED_LIVE`）。全部研究试验（含失败、淘汰与参数网格次数）均不可篡改地记入只增 `strategy_experiments` 账本（`DELETE` 硬返 `405`），诚实披露通过与淘汰家族。
+**策略研究中心（`/strategy`）**以 **不可绕过的 12 阶可信策略验证流水线、无尘因果因子引擎、八大策略族比武场与受控 RD-Agent 自动化研发闭环（`v4.1`–`v4.3`）** 为核心入口：内置 12 项净室 Kakushadze Alpha101 + Qlib 时点 `ts_*/cs_*` 因果因子库与 **AST 因果白名单安全沙箱（零 `exec/eval`/Docker，强制 `[1, 120]` 正整数窗口杜绝未来偏移与代码注入）**，在同一 `BaseStrategy + StrategySpec` 契约下统辖八大优先策略家族（13 款策略），并通过受控 RD-Agent 闭环在前 75% 开发集内自动提出经济逻辑假设、执行净化 WFO / CPCV 筛选，仅对单名开发集胜出者开放 **1 次 25% 密封保留集（Sealed Holdout Vault）终测**；严禁 AI 篡改冻结门槛（`400 THRESHOLD_TAMPERING_BLOCKED`）、重复拆封保留集（`HOLDOUT_BUDGET_BLOCKED`）、隐藏失败试验（`DELETE` 硬返 `405`）或直接启用真实资金。全部验证流水线在终测前一次性冻结准入门槛（样本外扣费净 `Sharpe ≥ 0.60`、`DSR ≥ 90%`、`PBO ≤ 0.35`、`2x` 成本+`2%` 成交量上限样本外净收益 `> 0%`、日线样本外成交 `≥ 20` 笔、未来函数翻转 `= 0`），经 `NEXT_OPEN` 跨市场真实微结构撮合、Politis-Romano 平稳块重采样、影子盘 `≥ 14` 天且 `≥ 10` 笔闭环考核与人工审核签署方能获准实盘（`APPROVED_LIVE`）。
 
 **自动交易**提供本地模拟、**实盘策略准入硬拦截**（未达 `APPROVED_LIVE` 的策略严禁绑定 `LIVE` 真实资金账户，熔断激活自动清除实盘解锁态）、**跨标的组合相关性热力图与极端情景压力测试**（基于 `Ledoit-Wolf` 60D 收缩协方差评估有效独立押注数 `Neff`、拥挤配对、四大极端情景在 `CNY / USD / HKD` 下的资产冲击 + 汇率冲击零残差拆解、`skfolio HRP / Min-CVaR` 调仓差额与低相关防守对冲候选，并附可选 Mastra 跨标的组合顾问）、委托审批、零资金影子盘和默认以 **`CNY`（`¥`）** 汇总的 FIFO 成交复盘。
 
 <details>
-<summary>查看无尘因果因子与八大策略族比武、12 阶可信策略研究中心、组合压力测试与极夜深色界面</summary>
+<summary>查看受控 RD-Agent 自动研发、无尘因果因子与八大策略族比武、12 阶验证中心与极夜深色界面</summary>
+
+![受控 RD-Agent 自动化策略研发闭环与 AST 因果白名单沙箱，展示单次密封保留集锁、越权前视拦截与不可删改假设台账](docs/screenshots/32-controlled-rd-agent-sandbox.png)
 
 ![无尘因果因子库 IC/RankIC 审计与八大优先策略族 12 阶同台比武排行榜](docs/screenshots/31-causal-factors-8family-arena.png)
 
@@ -86,7 +88,7 @@ QuantPilot AI 是一个可以在自己电脑上运行的投资研究工具，支
 
 <a id="glacier-ux-motion"></a>
 
-工作台支持浅色「冰川晨光（Glacier Light）」与深色「极夜冰川（Glacier Dark，零紫色强调）」双主题切换、通透/高清晰双读数模式，以及 **`⌘+Shift+H`（`Ctrl+Shift+H`）一键金额隐私遮罩**（隐藏账户净值、盈亏额、冲击损益与周报金额，保留股价与涨跌幅百分比，便于安全截屏分享）。[查看全部 31 张界面截图](docs/screenshots)
+工作台支持浅色「冰川晨光（Glacier Light）」与深色「极夜冰川（Glacier Dark，零紫色强调）」双主题切换、通透/高清晰双读数模式，以及 **`⌘+Shift+H`（`Ctrl+Shift+H`）一键金额隐私遮罩**（隐藏账户净值、盈亏额、冲击损益与周报金额，保留股价与涨跌幅百分比，便于安全截屏分享）。[查看全部 32 张界面截图](docs/screenshots)
 
 <a id="quickstart"></a>
 
@@ -176,7 +178,7 @@ flowchart TD
 - `GET /api/trading/portfolio/diagnostics?base_currency=CNY` 返回跨标的 Ledoit-Wolf 收缩相关性矩阵、四大极端情景冲击拆解与 `skfolio` HRP/Min-CVaR 调仓对冲建议。
 - `GET /api/signals/weekly-digest?base_currency=CNY` 返回按 ISO 自然周固化的五维归因复盘周报（支持多渠道幂等推送）。
 - `GET /api/monitor/events`、`POST /api/monitor/scan`、`GET /api/monitor/deliveries`、`POST /api/monitor/notify/test` 与 `GET /api/monitor/status` 分别提供独立多市场实时信号事件流、即时巡检、统一多渠道推送台账、通道连通测试与后台任务心跳 / 延迟 SLA（`≤60s`）。
-- `GET /api/strategy-lab/overview`、`POST /api/strategy-lab/verify`、`GET /api/strategy-lab/{factors,families}`、`POST /api/strategy-lab/{factors/evaluate,arena/run}`、`GET /api/strategy-lab/experiments`、`POST /api/strategy-lab/versions/{id}/{promote-shadow,approve-live,retire}` 分别提供策略排行榜与淘汰分诊、12 阶全链路验真、12 项无尘因果因子与 `NEXT_OPEN` IC/RankIC 审计、八大策略族同台比武、只增研究试验账本（`DELETE` 硬返 `405`）以及影子盘晋级 / 人工签署实盘准入闭环。
+- `GET /api/strategy-lab/overview`、`POST /api/strategy-lab/verify`、`GET /api/strategy-lab/{factors,families}`、`POST /api/strategy-lab/{factors/evaluate,arena/run}`、`GET /api/strategy-lab/rd/{sandbox-spec,overview}`、`POST /api/strategy-lab/rd/{run,evaluate-expression}`、`GET /api/strategy-lab/experiments`、`POST /api/strategy-lab/versions/{id}/{promote-shadow,approve-live,retire}` 分别提供策略排行榜与淘汰分诊、12 阶全链路验真、12 项无尘因果因子 IC/RankIC 审计、八大策略族比武、受控 RD-Agent 自动研发与 AST 白名单沙箱验真、只增试验账本（`DELETE` 硬返 `405`）以及影子盘晋级 / 人工签署实盘准入闭环。
 - `POST /api/backtest/cash-parking`、`POST /api/backtest/param-heatmap`、`POST /api/backtest/monte-carlo` 分别执行 `QQQ/SPY` SMA200 底仓停泊轮动、2D 参数稳健性高原扫描与向量化蒙特卡洛压测。
 - `GET /api/predictions/ablation` 返回隔离带样本外 `Baseline-24F` vs `Orderflow-28F` 特征消融记分卡与晋级判定。
 - `GET /api/signals/calibration` 返回信号战绩记账本的 Brier 概率校准记分卡与 4 档校准分布。
@@ -222,14 +224,15 @@ flowchart TD
 
 ## 开发进度与演进路线
 
-当前版本 **`v4.2.0`**（含 **PR #1–#34**）已完成量化策略有效性专项升级第二里程碑 **M2：「无尘因果因子引擎（Alpha101 + Qlib PIT 算子）与八大核心策略家族 12 阶同台实测」**（100% MIT 净室实现，致谢详见 [NOTICE](NOTICE)），涵盖 **11 个前端页面路由**、**4 组服务端安全网关路由**、**18 个后端业务包 / 131 条 OpenAPI 路径（150 个 HTTP 操作）**、**454 项离线自动化测试**与 **31 张实测截图**，支持本地零配置即开即用、VPS 常驻进程与免费云原生（Vercel + Supabase + Upstash + Cloudflare R2 + GitHub Actions）混合部署：
+当前版本 **`v4.3.0`**（含 **PR #1–#35**）已完成量化策略有效性专项升级第三里程碑 **M3：「受控 RD-Agent 自动化策略研发闭环、AST 因果白名单沙箱与密封保留集隔离」**（100% MIT 净室实现，致谢详见 [NOTICE](NOTICE)），涵盖 **11 个前端页面路由**、**4 组服务端安全网关路由**、**18 个后端业务包 / 137 条 OpenAPI 路径（156 个 HTTP 操作）**、**458 项离线自动化测试**与 **32 张实测截图**，支持本地零配置即开即用、VPS 常驻进程与免费云原生（Vercel + Supabase + Upstash + Cloudflare R2 + GitHub Actions）混合部署：
 
 | 模块领域 | 主要代码与页面入口 | 当前状态 | 运行前提与说明 |
 | --- | --- | --- | --- |
-| 无尘因果因子引擎与八大核心策略族比武 | [backend/strategy_lab/factors.py](backend/strategy_lab/factors.py) · [backend/strategy_lab/family_arena.py](backend/strategy_lab/family_arena.py) · [backend/backtest/strategies.py](backend/backtest/strategies.py) · `/strategy` | ✅ 已完成（`v4.2`） | 12 项净室 Kakushadze Alpha101 + Qlib `ts_*/cs_*` 时点算子（前缀截断 `0` 泄漏证明、`NEXT_OPEN` 可成交 `IC / RankIC / ICIR / HAC t-stat`、扣费多空净超额与截面面板检验）；统一 8 大优先策略家族（13 款策略：趋势动量、多因子轮动、ETF 配置、挤压突破、多周期回归、缠论新笔/五K结构、时点 PEAD、加密零杠杆资金费率流动性）并经冻结 12 阶门槛诚实比武 |
-| 12 阶可信策略验证中心、只增试验账本与实盘准入 | [backend/strategy_lab](backend/strategy_lab) · [backend/backtest/execution_model.py](backend/backtest/execution_model.py) · [backend/models/strategy_registry.py](backend/models/strategy_registry.py) · [backend/api/strategy_lab.py](backend/api/strategy_lab.py) · `/strategy` | ✅ 已完成（`v4.1–v4.2`） | 预冻结准入门槛 + 12 阶全链路验真（市场适用性隔离、零泄漏审计、`NEXT_OPEN` + A/港/美/加密真实税费/整手/涨跌停/停牌撮合、密封保留集防重复拆封锁、净化 WFO、2D 高原、牛熊震荡评估、`2x` 成本+`2%` ADV 压测、平稳块重采样、`DSR/PBO/CPCV`、影子盘 `≥14天+≥10笔` 门槛与人工签署 `APPROVED_LIVE`）；只增 `StrategyExperiment` 账本记录全部试错 |
+| 受控 RD-Agent 自动研发与 AST 白名单沙箱 | [backend/strategy_lab/ast_sandbox.py](backend/strategy_lab/ast_sandbox.py) · [backend/strategy_lab/rd_loop.py](backend/strategy_lab/rd_loop.py) · [backend/worker.py](backend/worker.py) · `/strategy` | ✅ 已完成（`v4.3`） | 零 `exec/eval`/Docker 的纯 AST 白名单因果沙箱（强制 `[1, 120]` 正整数回溯窗口、禁止属性访问/导入/负偏移）；前 75% 开发集净化 WFO/CPCV 筛选 + 25% 密封保留集单次拆封额度锁（`holdout_budget ≤ 1`）；防门槛篡改（`400 THRESHOLD_TAMPERING_BLOCKED`）、只增 `rd_research_sessions`/`rd_hypotheses` 台账（`DELETE` 返 `405`）、AI 硬禁开启实盘、晨报第 9 节自动汇总与 `worker.py --mode rd-discover` |
+| 无尘因果因子引擎与八大核心策略族比武 | [backend/strategy_lab/factors.py](backend/strategy_lab/factors.py) · [backend/strategy_lab/family_arena.py](backend/strategy_lab/family_arena.py) · [backend/backtest/strategies.py](backend/backtest/strategies.py) · `/strategy` | ✅ 已完成（`v4.2`） | 12 项净室 Kakushadze Alpha101 + Qlib `ts_*/cs_*` 时点算子（前缀截断 `0` 泄漏证明、`NEXT_OPEN` 可成交 `IC / RankIC / ICIR / HAC t-stat`、扣费多空净超额与截面面板检验）；统一 8 大优先策略家族（13 款策略）并经冻结 12 阶门槛诚实比武 |
+| 12 阶可信策略验证中心、只增试验账本与实盘准入 | [backend/strategy_lab](backend/strategy_lab) · [backend/backtest/execution_model.py](backend/backtest/execution_model.py) · [backend/models/strategy_registry.py](backend/models/strategy_registry.py) · [backend/api/strategy_lab.py](backend/api/strategy_lab.py) · `/strategy` | ✅ 已完成（`v4.1–v4.3`） | 预冻结准入门槛 + 12 阶全链路验真（市场适用性隔离、零泄漏审计、`NEXT_OPEN` + A/港/美/加密真实税费/整手/涨跌停/停牌撮合、密封保留集防重复拆封锁、净化 WFO、2D 高原、牛熊震荡评估、`2x` 成本+`2%` ADV 压测、平稳块重采样、`DSR/PBO/CPCV`、影子盘 `≥14天+≥10笔` 门槛与人工签署 `APPROVED_LIVE`）；只增 `StrategyExperiment` 账本记录全部试错 |
 | 独立多市场实时监控与统一即时推送 | [backend/services/realtime_monitor.py](backend/services/realtime_monitor.py) · [backend/sentinel/notify.py](backend/sentinel/notify.py) · [backend/models/monitor.py](backend/models/monitor.py) · [backend/api/monitor.py](backend/api/monitor.py) · `/signals?tab=alerts` · `/settings` | ✅ 已完成（`v4.0–v4.1`） | 独立进程 `worker.py --mode monitor`（`60s` 巡检与 `15m` 行情缓存 TTL 解耦，同步巡检已验证 `StrategyVersion` 与漂移守护）；`SignalEvent` `episode` 级 `L1/L2/L3` 生命周期 + 正式/研究候选分层；`NotificationDelivery` 提交前落盘 Outbox 统一覆盖 **Resend/SMTP、PushPlus、Telegram、Bark、Discord、Webhook**，记录确认至提交 `≤60s` SLA |
-| 自动化每日投研日报与真实邮件投递 | [backend/decision/daily_report.py](backend/decision/daily_report.py) · [backend/sentinel/email_providers.py](backend/sentinel/email_providers.py) · [backend/services/market_calendar.py](backend/services/market_calendar.py) · [backend/services/report_delivery.py](backend/services/report_delivery.py) · `/signals?tab=brief` · `/settings` | ✅ 已完成（`v3.9–v4.1`） | **Resend + SMTP 双通道真实投递**（未配置诚实标 `NOT_CONFIGURED`，绝不伪装成功）；`exchange_calendars` 多市场休市日历；十节结构化中文晨报（含 **6 维策略治理专章**：已验证策略表现、试验账本、正式信号、失效预警、预期偏差与淘汰分诊）+ 640px 手机 HTML 邮件 |
+| 自动化每日投研日报与真实邮件投递 | [backend/decision/daily_report.py](backend/decision/daily_report.py) · [backend/sentinel/email_providers.py](backend/sentinel/email_providers.py) · [backend/services/market_calendar.py](backend/services/market_calendar.py) · [backend/services/report_delivery.py](backend/services/report_delivery.py) · `/signals?tab=brief` · `/settings` | ✅ 已完成（`v3.9–v4.3`） | **Resend + SMTP 双通道真实投递**（未配置诚实标 `NOT_CONFIGURED`，绝不伪装成功）；`exchange_calendars` 多市场休市日历；十节结构化中文晨报（含 **6 维策略治理与 RD-Agent 自动研发专章**）+ 640px 手机 HTML 邮件 |
 | 跨市场行情、SSE 流与机构数据源 | [backend/data_gateway](backend/data_gateway) · [backend/api/market.py](backend/api/market.py) · `/` · `/settings` | ✅ 已完成（`v3.2–v4.1`） | 联网即用（Yahoo、腾讯、CBOE、Nasdaq、SEC EDGAR、美联储 H.15）；内置 `is_closed` K 线闭合标识、4 层熔断韧性、复权漂移守护与有界 SSE 实时行情流 |
 | 5Y 校准预测、订单流消融与 Parquet 湖 | [backend/ml](backend/ml) · [backend/storage/parquet_lake.py](backend/storage/parquet_lake.py) · `/predictions` | ✅ 已完成（`v3.5–v4.1`） | `PyArrow + DuckDB` 列式湖、24 维严格跨时区因果特征、`NEXT_OPEN` 三重屏障时序独立 Platt 校准 LightGBM、11 日隔离带 OOS 记分卡、`24F vs 28F` 订单流消融门槛、`BTC` 7×24 自然日推演与 `<50ms` 现价重锚定 |
 | 静态筹码 S/R 锚定与四维市场温度计 | [backend/services/sr_anchor.py](backend/services/sr_anchor.py) · [backend/services/market_temperature.py](backend/services/market_temperature.py) · `/` · `/stock/[symbol]` | ✅ 已完成（`v3.5–v4.1`） | 当日静态锁定 `S1/S2/R1/R2`（筹码峰 POC / 缺口结构 / ATR，盘中零漂移 + 五态顶底互换 + 净 Delta 突破确认）；`NQ=F/ES=F` 期货先导哨与纯美股零跨资产污染四维温度计 |
@@ -238,11 +241,11 @@ flowchart TD
 | 跨标的组合相关性压测与对冲诊断 | [backend/trading/portfolio_diagnostics.py](backend/trading/portfolio_diagnostics.py) · [frontend/src/mastra/portfolio.ts](frontend/src/mastra/portfolio.ts) · `/trading` | ✅ 已完成（`v3.8`） | `Ledoit-Wolf` 60D 收缩相关性矩阵、有效独立押注 `Neff`、四大极端情景在 `CNY / USD / HKD` 下的零残差冲击拆解、`skfolio HRP / Min-CVaR` 调仓差额、镜像 ETF 互斥对冲候选与可选 Mastra 组合顾问 |
 | 交易台 18 条法则、Brier 校准与每周归因周报 | [backend/trading/trade_laws.py](backend/trading/trade_laws.py) · [backend/decision/weekly_digest.py](backend/decision/weekly_digest.py) · `/signals` | ✅ 已完成（`v3.6–v4.1`） | Post-LLM 只能收紧的 18 条确定性法则、T1-先于-止损结算与隔离演练脏数据的 4 档 Brier 向下校准；每周六 `09:00 BJT` 自动汇总五维归因周报并经 `AlertLedger` 多渠道幂等推送 |
 | 实测三维评分与证据链研报 | [backend/scoring](backend/scoring) · [backend/research](backend/research) · `/research` · `/screener` | ✅ 已完成（`v2.0–v3.6`） | `ta` 扩展量价指标、`measured_v2` 评分、10 维证据简报与反方压力测试免配置可用；Mastra 支持分角色 `LLM_MODEL_*` 路由、Zod 结构化裁判与 Token 成本表 |
-| 机构级策略回测、底仓停泊与高原压测 | [backend/backtest](backend/backtest) · `/strategy` · `/trading` | ✅ 已完成（`v2.2–v4.2`） | `QQQ/SPY` SMA200 底仓停泊 + Top-K 卫星轮动（对称换手扣费）、覆盖全部 13 款策略的样本内盲选 2D 参数高原热力图、Politis-Romano 块重采样 + Monte Carlo、`QuantStats` + HAC `t-stat`、`skfolio` CPCV/四维配仓及软归档零删库影子盘 |
+| 机构级策略回测、底仓停泊与高原压测 | [backend/backtest](backend/backtest) · `/strategy` · `/trading` | ✅ 已完成（`v2.2–v4.3`） | `QQQ/SPY` SMA200 底仓停泊 + Top-K 卫星轮动（对称换手扣费）、覆盖全部 13 款策略与 AST 沙箱候选的 `NEXT_OPEN` 真实成本回测、样本内盲选 2D 参数高原热力图、Politis-Romano 块重采样 + Monte Carlo、`QuantStats` + HAC `t-stat`、`skfolio` CPCV/四维配仓及软归档零删库影子盘 |
 | 多币种净值、双主题终端与分布式租约运维 | [backend/services/fx_rates.py](backend/services/fx_rates.py) · [frontend/src/lib/preferences.tsx](frontend/src/lib/preferences.tsx) · [backend/sentinel/lease_lock.py](backend/sentinel/lease_lock.py) | ✅ 已完成（`v3.4a–v4.0`） | 默认 **`CNY`（`¥`）** 零残差汇率损益剥离、Glacier Light / Glacier Dark 双主题、`⌘+Shift+H` 金额隐私遮罩、Better Auth 网关与 `worker.py` 分布式租约互斥锁 |
 
 <details>
-<summary>查看已完成阶段记录（Phase 0 → v4.2）</summary>
+<summary>查看已完成阶段记录（Phase 0 → v4.3）</summary>
 
 1. **基础修复与多市场引擎统一（Phase 0–2 · PR #1–#2）**：恢复前后端构建与自动检查流水线，确立缺失数据显式标注原则；打通美股、港股、A 股与加密现货行情网关，上线 `measured_v2` 三维实测评分与确定性证据链研报。
 2. **个人投资工作台与缠论趋势终端（Phase 3 · PR #3–#4）**：建成跨市场投资工作台、实时快讯影响分析、个股研究页，以及支持缠论自动画线、多周期共振与零未来函数历史回放的 `/trend` 工作台。
@@ -264,16 +267,17 @@ flowchart TD
 13. **不可绕过 12 阶可信策略验证、真实成本撮合与正式信号治理（v4.1 · PR #33）**：
     - 修复数据网关盘中未闭合 K 线固化、跨时区日线宏观前视、Platt 校准全集折叠、历史回放书签泄漏、同 K 收盘成交与重复扣费等历史因果偏差，统一因果指标库（[indicators.py](backend/strategy_lab/indicators.py)）与 `NEXT_OPEN` 跨市场真实成本撮合引擎（[execution_model.py](backend/backtest/execution_model.py)）。
     - 建成不可变 `StrategyVersion` 注册中心、只增 `StrategyExperiment` 研究试验账本（`DELETE` 返回 `405`）、**12 阶可信策略验证流水线**（[verifier.py](backend/strategy_lab/verifier.py)）、实盘机器人 `APPROVED_LIVE` 准入硬门禁、正式 `FORMAL` vs `RESEARCH_CANDIDATE` 信号分层、策略回撤漂移自动暂停（`PAUSED_DRIFT`）与晨报 6 维治理专章。
-14. **无尘因果因子引擎与八大核心策略家族 12 阶实测（v4.2 · PR #34，当前版本）**：
-    - 建成 100% MIT 净室因果因子引擎（[factors.py](backend/strategy_lab/factors.py)）：实现 Qlib 风格严格因果时序与时点横截面算子（`ts_delay`、`ts_delta`、`ts_rank`、`ts_corr`、`ts_decay_linear`、`ts_zscore`、`cs_rank`、`cs_zscore` 等）及 12 项跨市场核心因子（Kakushadze Alpha#6/#12/#26/#41/#54/#101、波动率缩放 TSMOM、Amihud 流动性质量、Sortino 稳健比、挤压突破、时点财报漂移 PEAD 与加密零杠杆资金费率净流），内置前缀截断 `0` 泄漏证明与 `NEXT_OPEN` 可成交 `IC / RankIC / ICIR / HAC t-stat` / 扣费分层超额评估。
-    - 统一全部 **8 大优先策略家族**（[strategies.py](backend/backtest/strategies.py)，共 13 款策略）至标准 `StrategySpec` 契约，支持缠论 `practical / strict / loose` 三口径、时点 `earnings_surprise` 财报漂移、加密永续拥挤费率逆向保护，并在 Stage 1 强制拦截跨市场错配（`STAGE_1_MARKET_NOT_APPLICABLE`）。
-    - 上线八大策略族 12 阶同台比武场（[family_arena.py](backend/strategy_lab/family_arena.py)）与 `/strategy`「因果因子 & 八大策略族」交互审计面板，在不调降任何预冻结门槛的前提下诚实披露通过家族与淘汰归因。
+14. **无尘因果因子引擎与八大核心策略家族 12 阶实测（v4.2 · PR #34）**：
+    - 建成 100% MIT 净室因果因子引擎（[factors.py](backend/strategy_lab/factors.py)）：实现 Qlib 风格因果时序与时点横截面算子及 12 项跨市场核心因子，内置前缀截断 `0` 泄漏证明与 `NEXT_OPEN` 可成交 `IC / RankIC / ICIR / HAC t-stat` 评估。
+    - 统一全部 **8 大优先策略家族**（[strategies.py](backend/backtest/strategies.py)，共 13 款策略）至标准 `StrategySpec` 契约，并在 Stage 1 强制拦截跨市场错配；上线八大策略族 12 阶同台比武场（[family_arena.py](backend/strategy_lab/family_arena.py)）。
+15. **受控 RD-Agent 自动化策略研发闭环与 AST 因果白名单沙箱（v4.3 · PR #35，当前版本）**：
+    - 建成零 `exec/eval`/Docker 的纯 AST 白名单安全因果沙箱（[ast_sandbox.py](backend/strategy_lab/ast_sandbox.py)），阻断一切代码注入、属性越权与负向滞后未来偏移（窗口硬限正整数 `[1, 120]`），全部内置假设通过前缀截断 `0` 翻转与预热稳定性审计。
+    - 建成受控 RD-Agent 研发闭环（[rd_loop.py](backend/strategy_lab/rd_loop.py)）：前 75% 开发集净化 WFO + CPCV PBO + 2x 摩擦筛选、单次 25% 密封保留集拆封额度锁（`holdout_budget ≤ 1`）、防门槛篡改（`400 THRESHOLD_TAMPERING_BLOCKED`）、只增 `rd_research_sessions`/`rd_hypotheses` 审计表（`DELETE` 返 `405`）、AI 硬禁开启实盘（`can_trade_live = False`）、晨报第 9 节自动汇报、`worker.py --mode rd-discover` 与 `/strategy`「RD-Agent 自动研发」交互审计面板。
 
 </details>
 
 **下一步量化策略有效性升级路线**（审计细节与阶段验收见 **[架构与演进路线图](docs/ROADMAP.md)**）：
 
-- **里程碑 M3（`v4.3` 受控 RD-Agent 自动化策略假设与挖掘闭环）**：在安全白名单 AST 沙箱内实现「经济逻辑假设 → 候选因子/策略生成 → 冻结 12 阶验真 → 密封保留集隔离 → 全量试验归档」，严格禁止 AI 修改独立验证门槛、反复消耗测试集或直接开启实盘。
 - **里程碑 M4（`v4.4` 逐策略实盘授权绑定、部分成交 OMS 对账与链上现货风控）**：逐策略版本/账户/标的池/预算/有效期 `StrategyApproval` 授权契约、机器人 18 法则 + ADV 全量对齐、vn.py 风格部分成交对账，以及 `链 + 合约地址` 链上资产流动性/滑点/Gas/合约交易前风险检查。
 
 <a id="testing"></a>

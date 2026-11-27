@@ -419,6 +419,8 @@ def ensure_strategy_tables(target_engine=None) -> None:
         if target_engine is None and _strategy_tables_ready_engine_id == id(eng):
             return
         from models.strategy_registry import (
+            RDHypothesis,
+            RDResearchSession,
             StrategyDriftEvent,
             StrategyExperiment,
             StrategyValidationReport,
@@ -432,6 +434,8 @@ def ensure_strategy_tables(target_engine=None) -> None:
                 StrategyExperiment.__table__,
                 StrategyValidationReport.__table__,
                 StrategyDriftEvent.__table__,
+                RDResearchSession.__table__,
+                RDHypothesis.__table__,
             ],
         )
         _migrate_columns(eng)

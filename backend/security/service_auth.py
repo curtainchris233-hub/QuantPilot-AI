@@ -46,6 +46,8 @@ PUBLIC_READ_ROUTES = {
     "/api/strategy-lab/experiments",
     "/api/strategy-lab/factors",
     "/api/strategy-lab/families",
+    "/api/strategy-lab/rd/sandbox-spec",
+    "/api/strategy-lab/rd/overview",
     "/api/screener/universe",
 }
 PUBLIC_COMPUTE_ROUTES = {

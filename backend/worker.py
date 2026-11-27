@@ -494,13 +494,51 @@ def run_monitor_daemon(
         return {"mode": "monitor", "skipped": False, "cycles": cycles}
 
 
+def run_rd_discover(
+    *,
+    symbols: Optional[List[str]] = None,
+    max_iterations: int = 4,
+    force_lease: bool = False,
+) -> Dict[str, Any]:
+    """Run controlled RD-Agent discovery under a distributed lease lock (zero live unlock)."""
+    init_db()
+    with worker_lease_guard("worker:rd_discover", ttl_seconds=900, force=force_lease) as lease:
+        if not lease["acquired"]:
+            return {"mode": "rd-discover", "skipped": True, "reason": "LEASE_HELD", "sessions_completed": 0}
+        from strategy_lab.rd_loop import run_controlled_rd_discovery
+
+        targets = symbols or ["QQQ", "510300.SH", "BTC-USDT"]
+        sessions_out: List[Dict[str, Any]] = []
+        for sym in targets[:4]:
+            try:
+                bars = gateway.get_historical_bars(sym, period="2y")
+                if not bars or len(bars) < 220:
+                    continue
+                res = run_controlled_rd_discovery(
+                    symbol=sym,
+                    bars=bars,
+                    max_iterations=max_iterations,
+                    holdout_budget=1,
+                    use_llm=False,
+                )
+                sessions_out.append(res["session"])
+            except Exception as exc:  # noqa: BLE001
+                logger.warning("RD-Agent discovery skipped for %s: %s", sym, type(exc).__name__)
+        return {
+            "mode": "rd-discover",
+            "skipped": False,
+            "sessions_completed": len(sessions_out),
+            "sessions": sessions_out,
+        }
+
+
 def main(argv: Optional[List[str]] = None) -> int:
     parser = argparse.ArgumentParser(description="QuantPilot AI Standalone Worker CLI")
     parser.add_argument(
         "--mode",
-        choices=["sync", "brief", "daily-report", "weekly-digest", "train-ml", "daemon", "monitor"],
+        choices=["sync", "brief", "daily-report", "weekly-digest", "train-ml", "rd-discover", "daemon", "monitor"],
         required=True,
-        help="Worker execution mode: sync, brief, daily-report, weekly-digest, train-ml, daemon, or monitor",
+        help="Worker execution mode: sync, brief, daily-report, weekly-digest, train-ml, rd-discover, daemon, or monitor",
     )
     parser.add_argument(
         "--once",
@@ -599,6 +637,15 @@ def main(argv: Optional[List[str]] = None) -> int:
             res["available"],
             res["symbols_scored"],
             res["data_cutoff_date"],
+        )
+        return 0
+
+    if args.mode == "rd-discover":
+        res = run_rd_discover(force_lease=args.force_lease)
+        logger.info(
+            "Controlled RD-Agent discovery completed: skipped=%s sessions=%s",
+            res.get("skipped", False),
+            res.get("sessions_completed", 0),
         )
         return 0
 
