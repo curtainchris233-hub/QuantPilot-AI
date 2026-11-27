@@ -68,12 +68,20 @@ _ADDED_COLUMNS = {
     "execution_orders": {
         "bot_id": ("INTEGER", "INTEGER"),
         "close_reason": ("VARCHAR(48)", "VARCHAR(48)"),
+        "laws_json": ("TEXT", "TEXT"),
     },
     "risk_policies": {
         "max_gross_exposure_pct": ("FLOAT DEFAULT 95.0", "DOUBLE PRECISION DEFAULT 95.0"),
         "halve_drawdown_pct": ("FLOAT DEFAULT 5.0", "DOUBLE PRECISION DEFAULT 5.0"),
         "max_adv_pct": ("FLOAT DEFAULT 2.0", "DOUBLE PRECISION DEFAULT 2.0"),
         "pending_order_ttl_minutes": ("INTEGER DEFAULT 60", "INTEGER DEFAULT 60"),
+    },
+    "signal_ledger_entries": {
+        "p_pred": ("FLOAT", "DOUBLE PRECISION"),
+        "stop_loss_price": ("FLOAT", "DOUBLE PRECISION"),
+        "target_1_price": ("FLOAT", "DOUBLE PRECISION"),
+        "t1_stop_outcome": ("VARCHAR(16)", "VARCHAR(16)"),
+        "t1_stop_resolved_date": ("VARCHAR(16)", "VARCHAR(16)"),
     },
 }
 
@@ -332,7 +340,7 @@ def ensure_alert_tables(target_engine=None) -> None:
 
 def init_db():
     global _market_tables_ready_engine_id, _intelligence_tables_ready_engine_id, _trend_tables_ready_engine_id, _trading_tables_ready_engine_id, _shadow_tables_ready_engine_id, _bot_tables_ready_engine_id, _alert_tables_ready_engine_id
-    from models import market, score, setting, signal, trade, intelligence, trend, trading, shadow, bot, alerts, alert  # noqa: F401
+    from models import market, score, setting, signal, signal_ledger, trade, intelligence, trend, trading, shadow, bot, alerts, alert  # noqa: F401
 
     with _schema_lock:
         Base.metadata.create_all(bind=engine)

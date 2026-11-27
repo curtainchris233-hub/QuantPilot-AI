@@ -51,6 +51,7 @@ import {
   type ProtectionsStatusResponse,
   type RiskEvaluationData,
   type RiskPolicyData,
+  type TradeLawsEvaluationResponse,
 } from "@/lib/api";
 import {
   inferCurrencyFromSymbol,
@@ -90,6 +91,7 @@ import {
   formatDateTime,
 } from "@/components/ui";
 import ShadowTradingPanel from "@/components/ShadowTradingPanel";
+import { TradeLawsChecklistCard } from "@/components/TradeLawsChecklistCard";
 import TradingBotsPanel, { type BotPrefillDraft } from "@/components/TradingBotsPanel";
 import TradeJournalPanel from "@/components/TradeJournalPanel";
 
@@ -142,6 +144,8 @@ function orderStatusMeta(status: string): { label: string; tone: PillTone } {
       return { label: "风控拦截", tone: "negative" };
     case "VETO_BLOCKED":
       return { label: "AI 黑天鹅拦截", tone: "negative" };
+    case "LAWS_BLOCKED":
+      return { label: "交易法则拦截", tone: "negative" };
     case "CANCELLED":
       return { label: "已撤销", tone: "neutral" };
     case "EXPIRED":
@@ -234,7 +238,10 @@ function TradingHubInner() {
   const [lastOrderEval, setLastOrderEval] = useState<{
     order: ExecutionOrderItem;
     risk: RiskEvaluationData | null;
+    laws?: TradeLawsEvaluationResponse | null;
   } | null>(null);
+  const [enforceTradeLaws, setEnforceTradeLaws] = useState(false);
+  const [latestLawsEval, setLatestLawsEval] = useState<TradeLawsEvaluationResponse | null>(null);
   const [orderErr, setOrderErr] = useState<string | null>(null);
   const [expandedOrderId, setExpandedOrderId] = useState<number | null>(null);
   const [busyOrderId, setBusyOrderId] = useState<number | null>(null);
@@ -670,13 +677,29 @@ function TradingHubInner() {
         take_profit_price: orderForm.take_profit_price ? Number(orderForm.take_profit_price) : null,
         source: "MANUAL",
         note: orderForm.note.trim() || undefined,
+        laws_result:
+          enforceTradeLaws && latestLawsEval && latestLawsEval.symbol === cleanSym
+            ? (latestLawsEval as unknown as Record<string, unknown>)
+            : null,
+        enforce_trade_laws: enforceTradeLaws,
       });
-      setLastOrderEval({ order: res.order, risk: res.risk_evaluation });
+      setLastOrderEval({
+        order: res.order,
+        risk: res.risk_evaluation,
+        laws: res.laws_evaluation ?? null,
+      });
+      if (res.laws_evaluation) {
+        setLatestLawsEval(res.laws_evaluation);
+      }
       const sm = orderStatusMeta(res.order.status);
       toast({
         tone: sm.tone === "positive" ? "success" : sm.tone === "negative" ? "danger" : "info",
         title: `委托校验完成：${sm.label}`,
-        description: res.risk_evaluation?.summary || res.order.reject_reason || undefined,
+        description:
+          res.risk_evaluation?.summary ||
+          res.laws_evaluation?.summary ||
+          res.order.reject_reason ||
+          undefined,
       });
       await loadAll(true);
     } catch (err) {
@@ -2022,6 +2045,21 @@ function TradingHubInner() {
               </Collapsible>
             </form>
           </Card>
+
+          {/* Post-LLM 18-Law Deterministic Discipline Gate */}
+          <TradeLawsChecklistCard
+            symbol={orderForm.symbol}
+            side={orderForm.side}
+            accountId={orderForm.account_id ? Number(orderForm.account_id) : undefined}
+            quantity={Number(orderForm.quantity) || 0}
+            entryPrice={orderForm.limit_price ? Number(orderForm.limit_price) : null}
+            stopLossPrice={orderForm.stop_loss_price ? Number(orderForm.stop_loss_price) : null}
+            takeProfitPrice={orderForm.take_profit_price ? Number(orderForm.take_profit_price) : null}
+            enforceOnSubmit={enforceTradeLaws}
+            onToggleEnforce={setEnforceTradeLaws}
+            latestEvaluation={latestLawsEval}
+            onEvaluated={setLatestLawsEval}
+          />
 
           {/* Unified Order Audit Table */}
           <Card>

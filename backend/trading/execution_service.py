@@ -205,6 +205,7 @@ def _serialize_order(order: ExecutionOrder) -> Dict[str, Any]:
         "close_reason": order.close_reason,
         "risk_check": _parse_json(order.risk_check_json, None),
         "veto": _parse_json(order.veto_json, None),
+        "laws": _parse_json(getattr(order, "laws_json", None), None),
         "entry_snapshot": _parse_json(order.entry_snapshot_json, None),
         "note": order.note,
         "created_at": _iso_utc(order.created_at),
@@ -831,18 +832,52 @@ def submit_order_intent(payload: Dict[str, Any]) -> Dict[str, Any]:
     note = str(payload.get("note") or "").strip()[:250] or None
 
     veto_result = payload.get("veto_result") if isinstance(payload.get("veto_result"), dict) else None
+    laws_result = payload.get("laws_result") if isinstance(payload.get("laws_result"), dict) else None
+    if laws_result is None and bool(payload.get("enforce_trade_laws")) and side == "BUY":
+        from trading.trade_laws import evaluate_symbol_trade_laws
+
+        laws_result = evaluate_symbol_trade_laws(
+            {
+                **payload,
+                "symbol": canonical,
+                "side": side,
+                "entry_price": limit_price or ref_price,
+                "stop_loss_price": stop_loss,
+                "take_profit_price": take_profit,
+                "quantity": quantity,
+            }
+        )
+
     entry_snapshot = payload.get("entry_snapshot") if isinstance(payload.get("entry_snapshot"), dict) else None
     force_human_confirm = bool(payload.get("force_human_confirm", False)) or bool(
         veto_result and veto_result.get("force_human_confirm")
     )
 
-    if veto_result and veto_result.get("decision") == "REDUCE_HALF" and side == "BUY":
+    orig_quantity = quantity
+    veto_mult = 0.5 if (veto_result and veto_result.get("decision") == "REDUCE_HALF" and side == "BUY") else 1.0
+    laws_mult = 1.0
+    if laws_result and laws_result.get("verdict") == "GO_SMALLER" and side == "BUY":
+        try:
+            lm = float(laws_result.get("size_factor") or 1.0)
+            if 0.0 < lm < 1.0:
+                laws_mult = lm
+        except (TypeError, ValueError):
+            laws_mult = 0.5
+
+    pre_mult = min(veto_mult, laws_mult)
+    if pre_mult < 1.0 and side == "BUY":
         if market == "crypto":
-            quantity = max(0.0001, round(quantity * 0.5, 6))
-        elif quantity >= 2:
-            quantity = max(1.0, float(int(quantity // 2)))
-        tag = "[AI Veto 半仓保护]"
-        note = f"{tag} {note}"[:250] if note else tag
+            quantity = max(0.0001, round(orig_quantity * pre_mult, 6))
+        elif orig_quantity >= 2:
+            scaled_pre = quantize_order_quantity(orig_quantity * pre_mult, market, side)
+            quantity = scaled_pre if scaled_pre > 0 else max(1.0, float(int(orig_quantity * pre_mult)) or 1.0)
+        tags: List[str] = []
+        if veto_mult < 1.0:
+            tags.append("[AI Veto 半仓保护]")
+        if laws_mult < 1.0:
+            tags.append(f"[法则缩仓 {laws_mult:.2f}x]")
+        tag_str = " ".join(tags)
+        note = f"{tag_str} {note}"[:250] if note else tag_str
 
     db = SessionLocal()
     try:
@@ -855,6 +890,7 @@ def submit_order_intent(payload: Dict[str, Any]) -> Dict[str, Any]:
                 "duplicate": True,
                 "order": _serialize_order(existing),
                 "risk_evaluation": _parse_json(existing.risk_check_json, None),
+                "laws_evaluation": _parse_json(getattr(existing, "laws_json", None), None),
             }
 
         account_id = payload.get("account_id")
@@ -890,6 +926,7 @@ def submit_order_intent(payload: Dict[str, Any]) -> Dict[str, Any]:
                 reject_reason=veto_reason,
                 close_reason=close_reason,
                 veto_json=json.dumps(veto_result, ensure_ascii=False),
+                laws_json=json.dumps(laws_result, ensure_ascii=False) if laws_result else None,
                 entry_snapshot_json=json.dumps(entry_snapshot, ensure_ascii=False) if entry_snapshot else None,
                 note=note,
             )
@@ -901,6 +938,47 @@ def submit_order_intent(payload: Dict[str, Any]) -> Dict[str, Any]:
                 "order": _serialize_order(blocked_row),
                 "risk_evaluation": None,
                 "veto_evaluation": veto_result,
+                "laws_evaluation": laws_result,
+            }
+
+        # Record & halt immediately if Post-LLM Trading Laws returned NO_GO
+        if laws_result and laws_result.get("verdict") == "NO_GO" and side == "BUY":
+            laws_reason = str(laws_result.get("summary") or "交易台确定性法则否决开仓")[:300]
+            laws_blocked_row = ExecutionOrder(
+                client_order_id=client_order_id,
+                account_id=acct.id,
+                broker=acct.broker,
+                environment=acct.environment,
+                strategy_id=strategy_id,
+                bot_id=bot_id,
+                source=source,
+                symbol=canonical,
+                market=market,
+                side=side,
+                order_type=order_type,
+                quantity=quantity,
+                limit_price=limit_price,
+                reference_price=ref_price,
+                stop_loss_price=stop_loss,
+                take_profit_price=take_profit,
+                currency=currency,
+                status="LAWS_BLOCKED",
+                reject_reason=laws_reason,
+                close_reason=close_reason,
+                veto_json=json.dumps(veto_result, ensure_ascii=False) if veto_result else None,
+                laws_json=json.dumps(laws_result, ensure_ascii=False),
+                entry_snapshot_json=json.dumps(entry_snapshot, ensure_ascii=False) if entry_snapshot else None,
+                note=note,
+            )
+            db.add(laws_blocked_row)
+            db.commit()
+            db.refresh(laws_blocked_row)
+            return {
+                "duplicate": False,
+                "order": _serialize_order(laws_blocked_row),
+                "risk_evaluation": None,
+                "veto_evaluation": veto_result,
+                "laws_evaluation": laws_result,
             }
 
         req = OrderRequest(
@@ -941,9 +1019,10 @@ def submit_order_intent(payload: Dict[str, Any]) -> Dict[str, Any]:
             held_symbols=ctx["held_symbols"],
         )
 
-        # Apply non-redistributing graduated drawdown halving (e.g. 0.5x when drawdown >= halve_drawdown_pct)
-        if risk_eval.allowed and risk_eval.size_multiplier < 1.0 and side == "BUY":
-            scaled_qty = quantize_order_quantity(quantity * risk_eval.size_multiplier, market, side)
+        # Apply non-redistributing graduated drawdown halving (non-compounding with prior 0.5x cut)
+        eff_total_mult = min(pre_mult, float(risk_eval.size_multiplier))
+        if risk_eval.allowed and eff_total_mult < pre_mult - 1e-6 and side == "BUY":
+            scaled_qty = quantize_order_quantity(orig_quantity * eff_total_mult, market, side)
             if scaled_qty > 0:
                 quantity = scaled_qty
                 req.quantity = scaled_qty
@@ -989,6 +1068,7 @@ def submit_order_intent(payload: Dict[str, Any]) -> Dict[str, Any]:
             close_reason=close_reason,
             risk_check_json=json.dumps(risk_eval.to_dict(), ensure_ascii=False),
             veto_json=json.dumps(veto_result, ensure_ascii=False) if veto_result else None,
+            laws_json=json.dumps(laws_result, ensure_ascii=False) if laws_result else None,
             entry_snapshot_json=json.dumps(entry_snapshot, ensure_ascii=False) if entry_snapshot else None,
             note=note,
         )
@@ -1002,7 +1082,31 @@ def submit_order_intent(payload: Dict[str, Any]) -> Dict[str, Any]:
                 "order": _serialize_order(order_row),
                 "risk_evaluation": risk_eval.to_dict(),
                 "veto_evaluation": veto_result,
+                "laws_evaluation": laws_result,
             }
+
+        # Record GO / GO_SMALLER desk calls with p_win + stop + T1 into signal_ledger for Brier self-scoring
+        if laws_result and side == "BUY" and laws_result.get("verdict") in ("GO", "GO_SMALLER"):
+            try:
+                from services.signal_ledger import record_signal_event
+
+                p_cal = (laws_result.get("numbers") or {}).get("p_win_calibrated")
+                if p_cal and stop_loss and take_profit:
+                    record_signal_event(
+                        dedupe_key=f"desk:{client_order_id}",
+                        source="DESK_LAWS",
+                        signal_type=f"DESK_{laws_result['verdict']}",
+                        direction="LONG",
+                        symbol=canonical,
+                        market=market,
+                        title=f"{canonical} 交易台法则放行 ({laws_result['verdict']})",
+                        entry_price=float(limit_price or ref_price),
+                        p_pred=float(p_cal),
+                        stop_loss_price=float(stop_loss),
+                        target_1_price=float(take_profit),
+                    )
+            except Exception:
+                pass
 
         if needs_human:
             if source == "BOT":
@@ -1027,11 +1131,13 @@ def submit_order_intent(payload: Dict[str, Any]) -> Dict[str, Any]:
                 "order": _serialize_order(order_row),
                 "risk_evaluation": risk_eval.to_dict(),
                 "veto_evaluation": veto_result,
+                "laws_evaluation": laws_result,
             }
 
         # Direct dispatch to broker adapter
         res = _execute_order_row(db, order_row, acct, req, risk_eval.to_dict())
         res["veto_evaluation"] = veto_result
+        res["laws_evaluation"] = laws_result
         return res
     except Exception:
         db.rollback()

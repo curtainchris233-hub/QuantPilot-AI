@@ -241,6 +241,17 @@ def api_evaluate_trade_veto(payload: Dict[str, Any] = Body(...)):
         raise HTTPException(status_code=400, detail={"code": "INVALID_VETO_INPUT", "message": str(exc)}) from exc
 
 
+@router.post("/laws/evaluate")
+def api_evaluate_trade_laws(payload: Dict[str, Any] = Body(...)):
+    """Evaluate all 18 post-LLM stricter-only deterministic trading laws and Brier calibration."""
+    from trading.trade_laws import evaluate_symbol_trade_laws
+
+    try:
+        return evaluate_symbol_trade_laws(payload)
+    except (InvalidSymbolError, ValueError) as exc:
+        raise HTTPException(status_code=400, detail={"code": "INVALID_LAWS_INPUT", "message": str(exc)}) from exc
+
+
 @router.get("/bots")
 def api_list_trading_bots():
     from trading.bot_runner import list_trading_bots

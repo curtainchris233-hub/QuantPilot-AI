@@ -1,0 +1,63 @@
+QuantPilot AI — Third-Party Attribution & Clean-Room License Notice
+===================================================================
+
+QuantPilot AI is licensed under the MIT License (see LICENSE).
+
+1. Permissive Open-Source Runtime Libraries
+-------------------------------------------
+QuantPilot AI installs standard permissive open-source packages via pip / npm
+without copying their source code into this repository, including:
+- FastAPI, Pydantic, SQLAlchemy, Uvicorn, HTTPX (MIT / BSD)
+- PyArrow, DuckDB, SciPy, scikit-learn, LightGBM, QuantStats, skfolio, ta
+  (Apache-2.0 / MIT / BSD-3-Clause)
+- Next.js, React, Tailwind CSS, TradingView Lightweight Charts, Recharts,
+  Better Auth, Drizzle ORM, Mastra (@mastra/core) (MIT / Apache-2.0)
+
+2. Permissive Benchmark Inspirations (Ideas & Math Only — No Code Copied)
+-------------------------------------------------------------------------
+The following permissive open-source projects inspired architectural patterns
+and standard quantitative formulas that were written from scratch in
+QuantPilot AI's Python and TypeScript codebase:
+- 51bodila/Gemini-TradingAgents (MIT License) — https://github.com/51bodila/Gemini-TradingAgents
+  Inspired the post-LLM stricter-only deterministic trading laws checklist
+  (expected value net of fees/slippage, fair-value entry check, quarter-Kelly
+  ceiling, 1-ATR chase filter, 2-ATR tail-gap stress, two-independent-yeses
+  consensus, edge decay, LLM memorization cutoff), Brier probability
+  self-scoring & downward-only calibration, structured Judge output, per-role
+  model routing, and TradingView Pine Script v6 plan export concept.
+- Robwhitlow3/tradingview-orderflow-indicators (MIT License) — https://github.com/Robwhitlow3/tradingview-orderflow-indicators
+  Inspired rolling z-score delta normalization, session-anchored cumulative
+  volume delta (CVD) divergence, and active-leg net-delta profile concepts,
+  paired with explicit data-source provenance badges.
+- TauricResearch/TradingAgents (Apache License 2.0) — https://github.com/TauricResearch/TradingAgents
+  Inspired adversarial Bull / Bear / Risk / Synthesizer research workflows.
+- OpenBB-finance/OpenBB — https://github.com/OpenBB-finance/OpenBB
+  Inspired zero-key public institutional data catalog organization (SEC EDGAR,
+  CBOE, Nasdaq, Federal Reserve H.15 / NY Fed SOFR, Stooq) — implemented
+  independently without importing AGPL OpenBB packages.
+- paperswithbacktest/awesome-systematic-trading & 2827173579/us-market-radar
+  Inspired permissive systematic library selection, 5-year causal panel
+  triple-barrier calibration, static daily S/R chip anchoring, and pure-equity
+  market temperature indicators.
+- Standard quantitative finance & trading literature: Kelly (1956) / Thorp
+  fractional sizing, Brier (1950) probability calibration score, Lopez de Prado
+  (2018) triple-barrier labeling & purged walk-forward embargo, and general
+  adverse-selection / market-microstructure principles (e.g., Agustin Lebron,
+  The Laws of Trading, Wiley, 2019).
+
+3. Strict Clean-Room Boundary for Copyleft Theory / Behavioral References
+-------------------------------------------------------------------------
+To preserve 100% MIT license purity across QuantPilot AI, no source code,
+data structures, variable layouts, or translations from GPL/AGPL repositories
+are ever included:
+- Ye-Yu-Mo/chanlun_pine (GPL-3.0) — https://github.com/Ye-Yu-Mo/chanlun_pine
+  Referenced strictly at the public Chanlun theory & specification level
+  (configurable stroke presets, trend vs consolidation divergence separation,
+  signal quality scoring, and pending trigger tables). Implemented cleanly from
+  scratch in Python without copying or translating Pine Script code.
+- freqtrade/freqtrade (GPL-3.0) — https://github.com/freqtrade/freqtrade
+  Referenced strictly for high-level behavioral concepts of post-stoploss
+  cooldowns and low-profit symbol locks; implemented independently in Python.
+- waditu/czsc (Apache License 2.0) — https://github.com/waditu/czsc
+  Referenced for offline structural golden-case verification concepts without
+  adding runtime dependencies.

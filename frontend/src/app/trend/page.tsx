@@ -62,6 +62,7 @@ import {
 } from "@/lib/format";
 import { ChanlunChart, type ChanlunLayerToggles } from "@/components/ChanlunChart";
 import { rememberSymbol } from "@/components/Navbar";
+import { PineExportAction } from "@/components/PineExportModal";
 import { SymbolTabStrip } from "@/components/SymbolTabStrip";
 import {
   AnimatedNumber,
@@ -1655,6 +1656,14 @@ function TrendWorkbenchInner() {
                     ) : null}
                   </div>
                 ) : null}
+
+                <div className="border-t border-line pt-2.5">
+                  <PineExportAction
+                    symbol={analysis.canonical_symbol}
+                    interval={analysis.effective_interval}
+                    allowShort={allowShort}
+                  />
+                </div>
               </div>
             ) : null}
           </Card>

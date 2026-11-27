@@ -530,8 +530,8 @@ def api_get_signal_ledger(days: int = 30, limit: int = 50):
 @router.post("/ledger/backfill")
 def api_backfill_signal_ledger():
     """
-    Trigger strict zero-lookahead EOD / T+3 / T+5 / MAE / MFE return backfill
-    for OPEN and PARTIAL ledger records using settled historical daily bars.
+    Trigger strict zero-lookahead EOD / T+3 / T+5 / MAE / MFE return and T1-before-stop
+    backfill for OPEN and PARTIAL ledger records using settled historical daily bars.
     """
     from services.signal_ledger import backfill_open_signals, get_signal_ledger_summary
 
@@ -541,3 +541,26 @@ def api_backfill_signal_ledger():
         "backfill": stats,
         "ledger": summary,
     }
+
+
+@router.get("/calibration")
+def api_get_signal_calibration(
+    days: int = 180,
+    symbol: Optional[str] = None,
+    source: Optional[str] = None,
+    signal_type: Optional[str] = None,
+    min_resolved: int = 20,
+):
+    """
+    Return Brier probability calibration score, T1-before-stop race statistics,
+    4-bin reliability table, and downward-only win-probability correction factor.
+    """
+    from services.signal_ledger import get_signal_calibration_report
+
+    return get_signal_calibration_report(
+        days=days,
+        symbol=symbol,
+        source=source,
+        signal_type=signal_type,
+        min_resolved=min_resolved,
+    )

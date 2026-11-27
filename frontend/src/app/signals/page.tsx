@@ -37,6 +37,7 @@ import {
   type SignalLedgerSummaryResponse,
 } from "@/lib/api";
 import { BriefMarkdown } from "@/components/BriefMarkdown";
+import { BrierCalibrationCard } from "@/components/BrierCalibrationCard";
 import { PriceAlertModal } from "@/components/PriceAlertModal";
 import TradePlanModal from "@/components/TradePlanModal";
 import {
@@ -843,6 +844,9 @@ function SignalCenterContent() {
                       </div>
                     </div>
                   </div>
+
+                  {/* Brier Self-Scoring & T1-before-Stop Calibration Card */}
+                  <BrierCalibrationCard calibration={ledgerState.data.calibration} />
 
                   {ledgerState.data.items.length === 0 ? (
                     <EmptyBlock
