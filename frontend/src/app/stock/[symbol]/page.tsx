@@ -55,6 +55,7 @@ import { CandlestickChart } from "@/components/CandlestickChart";
 import { ScoreBreakdownChart } from "@/components/ScoreBreakdownChart";
 import { NewsFeedPanel } from "@/components/NewsFeedPanel";
 import { useLiveQuotes } from "@/hooks/useLiveQuotes";
+import { useQuoteStream } from "@/lib/useQuoteStream";
 import {
   AnimatedNumber,
   IconSwap,
@@ -144,17 +145,21 @@ export default function StockPage() {
   const [srAnchors, setSrAnchors] = useState<SrAnchorResponse | null>(null);
   const [symbolPred, setSymbolPred] = useState<SymbolPredictionResponse | null>(null);
 
+  const { quotes: sseQuoteMap, connected: sseConnected, degraded: sseDegraded } = useQuoteStream(
+    symbol ? [symbol] : [],
+    { enabled: Boolean(symbol), intervalSeconds: 4, maxEvents: 6 },
+  );
   const { quotes: liveQuoteMap } = useLiveQuotes(symbol ? [symbol] : [], {
     intervalMs: 30_000,
-    enabled: Boolean(symbol),
+    enabled: Boolean(symbol) && sseDegraded,
   });
 
   useEffect(() => {
-    const fresh = symbol ? liveQuoteMap[symbol] : undefined;
+    const fresh = symbol ? sseQuoteMap[symbol] ?? liveQuoteMap[symbol] : undefined;
     if (fresh && fresh.quality_status !== "UNAVAILABLE" && fresh.price && fresh.price > 0) {
       setQuote({ state: "ready", data: fresh });
     }
-  }, [liveQuoteMap, symbol]);
+  }, [sseQuoteMap, liveQuoteMap, symbol]);
 
   useEffect(() => {
     if (symbol) rememberSymbol(symbol);
@@ -475,6 +480,12 @@ export default function StockPage() {
                 ) : (
                   <span className="num text-nano">{formatDateTime(quoteData.updated_at) || "时间不可用"}</span>
                 )}
+                {sseConnected ? (
+                  <Pill tone="positive" title="已接入 Serverless-Safe SSE 增量报价流，后台切页自动休眠">
+                    <span className="h-1.5 w-1.5 rounded-full bg-positive animate-pulse" aria-hidden />
+                    SSE 实时流
+                  </Pill>
+                ) : null}
                 {quoteData.source ? <span className="text-nano">来源 {quoteData.source}</span> : null}
               </>
             ) : quoteUnavailable ? (

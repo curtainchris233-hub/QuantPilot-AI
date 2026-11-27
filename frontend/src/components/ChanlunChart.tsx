@@ -27,6 +27,7 @@ import {
   type StructuralPlan,
 } from "@/lib/api";
 import { EmptyBlock, fmtMoney, fmtNumber, fmtPct } from "@/components/ui";
+import { usePreferences } from "@/lib/preferences";
 
 export type ChanlunLayerToggles = {
   fractals: boolean;
@@ -88,6 +89,7 @@ export function ChanlunChart({
   isIntraday?: boolean;
   height?: number;
 }) {
+  const { isDark } = usePreferences();
   const mainWrapRef = useRef<HTMLDivElement | null>(null);
   const mainContainerRef = useRef<HTMLDivElement | null>(null);
   const overlayCanvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -125,20 +127,23 @@ export function ChanlunChart({
     if (!mainEl || !macdEl || !canvasEl || !wrapEl || bars.length < 5) return;
 
     const initialWidth = wrapEl.clientWidth || 720;
+    const borderCol = isDark ? "rgba(62, 102, 146, 0.28)" : "#DCEAF8";
+    const gridVert = isDark ? "rgba(62, 102, 146, 0.15)" : "#EEF5FC";
+    const gridHorz = isDark ? "rgba(62, 102, 146, 0.15)" : "#EAF2FA";
 
     // 1. Main K-Line Chart
     const mainChart: IChartApi = createChart(mainEl, {
       width: initialWidth,
       height,
       layout: {
-        background: { type: ColorType.Solid, color: "#ffffff" },
-        textColor: "#64748b",
+        background: { type: ColorType.Solid, color: isDark ? "#0C1829" : "#ffffff" },
+        textColor: isDark ? "#8BA7C7" : "#64748b",
         fontFamily: "ui-monospace, SFMono-Regular, Consolas, Menlo, monospace",
         fontSize: 11,
       },
       grid: {
-        vertLines: { color: "#EEF5FC" },
-        horzLines: { color: "#EAF2FA" },
+        vertLines: { color: gridVert },
+        horzLines: { color: gridHorz },
       },
       crosshair: {
         mode: CrosshairMode.Normal,
@@ -156,12 +161,12 @@ export function ChanlunChart({
         },
       },
       rightPriceScale: {
-        borderColor: "#DCEAF8",
+        borderColor: borderCol,
         scaleMargins: { top: 0.09, bottom: 0.2 },
         minimumWidth: 68,
       },
       timeScale: {
-        borderColor: "#DCEAF8",
+        borderColor: borderCol,
         timeVisible: isIntraday,
         secondsVisible: false,
         rightOffset: 6,
@@ -173,22 +178,22 @@ export function ChanlunChart({
       width: initialWidth,
       height: 116,
       layout: {
-        background: { type: ColorType.Solid, color: "#F6FAFE" },
-        textColor: "#536C8A",
+        background: { type: ColorType.Solid, color: isDark ? "#091322" : "#F6FAFE" },
+        textColor: isDark ? "#8BA7C7" : "#536C8A",
         fontFamily: "Inter, ui-monospace, SFMono-Regular, Consolas, Menlo, monospace",
         fontSize: 10,
       },
       grid: {
-        vertLines: { color: "#EEF5FC" },
-        horzLines: { color: "#EAF2FA" },
+        vertLines: { color: gridVert },
+        horzLines: { color: gridHorz },
       },
       rightPriceScale: {
-        borderColor: "#DCEAF8",
+        borderColor: borderCol,
         scaleMargins: { top: 0.15, bottom: 0.15 },
         minimumWidth: 68,
       },
       timeScale: {
-        borderColor: "#DCEAF8",
+        borderColor: borderCol,
         timeVisible: isIntraday,
         secondsVisible: false,
         rightOffset: 6,
@@ -505,7 +510,7 @@ export function ChanlunChart({
         const ph = 15;
         const rx = Math.max(4, Math.min(plotRight - tw - px * 2 - 4, x));
         const ry = Math.max(3, y - ph + 3);
-        ctx.fillStyle = "rgba(255, 255, 255, 0.90)";
+        ctx.fillStyle = isDark ? "rgba(13, 25, 43, 0.92)" : "rgba(255, 255, 255, 0.90)";
         ctx.strokeStyle = border;
         ctx.lineWidth = 1;
         ctx.beginPath();
@@ -733,6 +738,7 @@ export function ChanlunChart({
     layers,
     height,
     isIntraday,
+    isDark,
   ]);
 
   if (bars.length < 5) {

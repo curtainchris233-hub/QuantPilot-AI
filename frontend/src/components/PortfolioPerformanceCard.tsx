@@ -29,6 +29,7 @@ import {
 } from "recharts";
 import { ArrowUpRight } from "lucide-react";
 import type { Portfolio, TradeJournalResponse } from "@/lib/api";
+import { usePreferences } from "@/lib/preferences";
 import {
   Card,
   CardHeader,
@@ -41,7 +42,9 @@ import {
   fmtMoney,
   fmtNumber,
   fmtPct,
+  fmtPrivateMoney,
   formatDateTime,
+  maskMoney,
 } from "@/components/ui";
 
 type PerfTab = "nav" | "holdings" | "orders";
@@ -70,6 +73,7 @@ export function PortfolioPerformanceCard({
   baseCurrency?: DisplayCurrency;
   onBaseCurrencyChange?: (ccy: DisplayCurrency) => void;
 }) {
+  const { isDark, privacyMasked } = usePreferences();
   const [tab, setTab] = useState<PerfTab>("nav");
   const [range, setRange] = useState<RangeKey>("ALL");
   const [internalCcy, setInternalCcy] = useState<DisplayCurrency>("CNY");
@@ -249,18 +253,22 @@ export function PortfolioPerformanceCard({
             <div className="flex flex-wrap items-end justify-between gap-3">
               <div>
                 <div className="text-[28px] font-bold leading-tight tracking-tight text-ink sm:text-[31px]">
-                  <AnimatedNumber
-                    value={activeNav}
-                    format={(n) => fmtMoney(n, 2, activeCcy)}
-                    duration={480}
-                  />
+                  {privacyMasked ? (
+                    <span className="num">{maskMoney(activeCcy)}</span>
+                  ) : (
+                    <AnimatedNumber
+                      value={activeNav}
+                      format={(n) => fmtMoney(n, 2, activeCcy)}
+                      duration={480}
+                    />
+                  )}
                 </div>
                 <div className="mt-0.5 flex flex-wrap items-center gap-2 text-label">
                   <DeltaText value={activeReturnPct} />
                   <span className="text-muted">累计收益</span>
                   <span className="text-mutedSoft">·</span>
                   <span className="num text-micro text-muted">
-                    现金 {fmtMoney(activeCash, 0, activeCcy)}
+                    现金 {fmtPrivateMoney(activeCash, 0, activeCcy, privacyMasked)}
                   </span>
                 </div>
               </div>
@@ -315,8 +323,7 @@ export function PortfolioPerformanceCard({
                 >
                   <span>资产 Alpha</span>
                   <span className="num font-semibold">
-                    {assetAlphaPnl > 0 ? "+" : ""}
-                    {fmtMoney(assetAlphaPnl, 2, activeCcy)}
+                    {fmtPrivateMoney(assetAlphaPnl, 2, activeCcy, privacyMasked, true)}
                   </span>
                 </Pill>
                 <Pill
@@ -324,8 +331,7 @@ export function PortfolioPerformanceCard({
                 >
                   <span>汇率损益</span>
                   <span className="num font-semibold">
-                    {fxTranslationPnl > 0 ? "+" : ""}
-                    {fmtMoney(fxTranslationPnl, 2, activeCcy)}
+                    {fmtPrivateMoney(fxTranslationPnl, 2, activeCcy, privacyMasked, true)}
                   </span>
                 </Pill>
                 <InfoTip text="多币种零残差归因：总浮动盈亏 = 原币资产涨跌 Alpha（按现汇折算）+ 建仓至今汇率折算损益。历史旧仓若无建仓汇率锚点显式记为 SPOT_ASSUMED（汇兑损益=0）。" />
@@ -378,26 +384,26 @@ export function PortfolioPerformanceCard({
                       <AreaChart data={navSeries} margin={{ top: 18, right: 8, left: -12, bottom: 2 }}>
                         <defs>
                           <linearGradient id="glacier-nav-fill" x1="0" y1="0" x2="0" y2="1">
-                            <stop offset="0%" stopColor="#3DA8F5" stopOpacity={0.32} />
-                            <stop offset="85%" stopColor="#2486EC" stopOpacity={0.04} />
+                            <stop offset="0%" stopColor="#3DA8F5" stopOpacity={isDark ? 0.38 : 0.32} />
+                            <stop offset="85%" stopColor="#2486EC" stopOpacity={isDark ? 0.08 : 0.04} />
                             <stop offset="100%" stopColor="#2486EC" stopOpacity={0} />
                           </linearGradient>
                         </defs>
                         <CartesianGrid
                           strokeDasharray="3 4"
                           vertical={false}
-                          stroke="rgba(98, 132, 169, 0.18)"
+                          stroke={isDark ? "rgba(68, 108, 152, 0.24)" : "rgba(98, 132, 169, 0.18)"}
                         />
                         <XAxis
                           dataKey="label"
-                          tick={{ fill: "#536C8A", fontSize: 11 }}
+                          tick={{ fill: isDark ? "#8BA7C7" : "#536C8A", fontSize: 11 }}
                           axisLine={false}
                           tickLine={false}
                         />
                         <YAxis
                           domain={["auto", "auto"]}
                           tickFormatter={(v: number) => v.toFixed(2)}
-                          tick={{ fill: "#536C8A", fontSize: 11 }}
+                          tick={{ fill: isDark ? "#8BA7C7" : "#536C8A", fontSize: 11 }}
                           axisLine={false}
                           tickLine={false}
                           width={52}
@@ -415,11 +421,10 @@ export function PortfolioPerformanceCard({
                                   单位净值：<strong className="text-accentStrong">{d.unitNav.toFixed(4)}</strong>
                                 </div>
                                 <div className="num text-inkSoft">
-                                  权益估计：{fmtMoney(d.nav, 2, activeCcy)}
+                                  权益估计：{fmtPrivateMoney(d.nav, 2, activeCcy, privacyMasked)}
                                 </div>
                                 <div className="num text-muted">
-                                  已实现累计：{d.pnl >= 0 ? "+" : ""}
-                                  {fmtMoney(d.pnl, 2, activeCcy)}
+                                  已实现累计：{fmtPrivateMoney(d.pnl, 2, activeCcy, privacyMasked, true)}
                                 </div>
                               </div>
                             );
@@ -527,12 +532,14 @@ export function PortfolioPerformanceCard({
                               {h.symbol}
                             </Link>
                           </td>
-                          <td className="num py-2 text-right text-inkSoft">{fmtNumber(h.shares, 0)}</td>
+                          <td className="num py-2 text-right text-inkSoft">
+                            {privacyMasked ? "••••" : fmtNumber(h.shares, 0)}
+                          </td>
                           <td className="num py-2 text-right text-inkSoft">
                             {fmtMoney(h.current_price, 2, hCcy)}
                           </td>
                           <td className="num py-2 text-right font-medium text-ink">
-                            {fmtMoney(mktValBase, 0, activeCcy)}
+                            {fmtPrivateMoney(mktValBase, 0, activeCcy, privacyMasked)}
                           </td>
                           <td className="py-2 text-right">
                             <DeltaText value={h.pnl_percent} />
@@ -605,7 +612,9 @@ export function PortfolioPerformanceCard({
                               {labelOrderSide(ex.side)}
                             </Pill>
                           </td>
-                          <td className="num py-1.5 text-right text-inkSoft">{fmtNumber(ex.quantity, 2)}</td>
+                          <td className="num py-1.5 text-right text-inkSoft">
+                            {privacyMasked ? "••••" : fmtNumber(ex.quantity, 2)}
+                          </td>
                           <td className="num py-1.5 text-right text-ink">
                             {fmtMoney(ex.price, 2, ex.currency)}
                           </td>

@@ -1,6 +1,14 @@
 import type { Config } from "tailwindcss";
 import tailwindcssAnimate from "tailwindcss-animate";
 
+const withAlpha = (rgbVar: string, defaultAlpha = "1"): string =>
+  (({ opacityValue }: { opacityValue?: string }) =>
+    opacityValue !== undefined
+      ? `rgb(var(${rgbVar}) / ${opacityValue})`
+      : defaultAlpha === "1"
+        ? `rgb(var(${rgbVar}))`
+        : `rgb(var(${rgbVar}) / var(${rgbVar}-alpha, ${defaultAlpha}))`) as unknown as string;
+
 const config: Config = {
   content: [
     "./src/pages/**/*.{js,ts,jsx,tsx,mdx}",
@@ -11,47 +19,47 @@ const config: Config = {
   theme: {
     extend: {
       colors: {
-        // Glacier Glass canvas & translucent surfaces
-        canvas: "#EAF3FC",
-        canvasDeep: "#DCEBFA",
-        iceGlow: "#D0F2F1",
-        panel: "rgba(255, 255, 255, 0.78)",
-        panelSolid: "#FFFFFF",
-        panelDense: "rgba(255, 255, 255, 0.90)",
-        panelAlt: "rgba(240, 247, 254, 0.78)",
-        line: "rgba(98, 132, 169, 0.16)",
-        lineStrong: "rgba(98, 132, 169, 0.30)",
-        // Deep navy ink hierarchy (WCAG AA >= 4.5:1 on ice glass)
-        ink: "#112440",
-        inkSoft: "#354F70",
-        muted: "#536C8A",
-        mutedSoft: "#7A93B0",
-        // Glacier primary blue + ice cyan accent
-        accent: "#2486EC",
-        accentStrong: "#1969C9",
-        accentSoft: "#E2F1FE",
-        accentCyan: "#18A99F",
-        accentCyanSoft: "#D6F5F3",
-        // Financial & risk semantics (independent of brand blue, WCAG AA checked)
-        positive: "#13834F",
-        positiveSoft: "#DFF5EA",
-        negative: "#C73249",
-        negativeSoft: "#FDECEF",
-        caution: "#A15B0E",
-        cautionSoft: "#FEF3E2",
-        // Legacy aliases preserved so all subpages stay harmonized
-        background: "#EAF3FC",
-        surface: "rgba(255, 255, 255, 0.78)",
-        surfaceLight: "rgba(244, 249, 255, 0.86)",
-        borderDark: "rgba(98, 132, 169, 0.18)",
-        bullish: "#13834F",
-        bearish: "#C73249",
-        warning: "#A15B0E",
-        // Glacier frosted navigation tokens
-        navBase: "#EFF6FE",
-        navHover: "rgba(36, 134, 236, 0.08)",
+        // Glacier Glass <-> Glacier Dark Polar-Midnight CSS variable tokens
+        canvas: withAlpha("--qp-canvas-rgb"),
+        canvasDeep: withAlpha("--qp-canvas-deep-rgb"),
+        iceGlow: withAlpha("--qp-ice-glow-rgb"),
+        panel: withAlpha("--qp-panel-rgb", "0.78"),
+        panelSolid: withAlpha("--qp-panel-solid-rgb"),
+        panelDense: withAlpha("--qp-panel-dense-rgb", "0.90"),
+        panelAlt: withAlpha("--qp-panel-alt-rgb", "0.78"),
+        line: withAlpha("--qp-line-rgb", "0.16"),
+        lineStrong: withAlpha("--qp-line-strong-rgb", "0.30"),
+        // Ink hierarchy (WCAG AA >= 4.5:1 in both Light & Glacier Dark)
+        ink: withAlpha("--qp-ink-rgb"),
+        inkSoft: withAlpha("--qp-ink-soft-rgb"),
+        muted: withAlpha("--qp-muted-rgb"),
+        mutedSoft: withAlpha("--qp-muted-soft-rgb"),
+        // Glacier primary blue + ice cyan accent (zero purple on dark)
+        accent: withAlpha("--qp-accent-rgb"),
+        accentStrong: withAlpha("--qp-accent-strong-rgb"),
+        accentSoft: withAlpha("--qp-accent-soft-rgb"),
+        accentCyan: withAlpha("--qp-accent-cyan-rgb"),
+        accentCyanSoft: withAlpha("--qp-accent-cyan-soft-rgb"),
+        // Financial & risk semantics
+        positive: withAlpha("--qp-positive-rgb"),
+        positiveSoft: withAlpha("--qp-positive-soft-rgb"),
+        negative: withAlpha("--qp-negative-rgb"),
+        negativeSoft: withAlpha("--qp-negative-soft-rgb"),
+        caution: withAlpha("--qp-caution-rgb"),
+        cautionSoft: withAlpha("--qp-caution-soft-rgb"),
+        // Legacy aliases harmonized to CSS variables
+        background: withAlpha("--qp-canvas-rgb"),
+        surface: withAlpha("--qp-panel-rgb", "0.78"),
+        surfaceLight: withAlpha("--qp-panel-alt-rgb", "0.86"),
+        borderDark: withAlpha("--qp-line-rgb", "0.18"),
+        bullish: withAlpha("--qp-positive-rgb"),
+        bearish: withAlpha("--qp-negative-rgb"),
+        warning: withAlpha("--qp-caution-rgb"),
+        // Frosted navigation tokens
+        navBase: withAlpha("--qp-nav-base-rgb"),
+        navHover: "var(--qp-nav-hover)",
         // Focus ring
-        focus: "#2486EC",
+        focus: withAlpha("--qp-focus-rgb"),
       },
       fontFamily: {
         sans: [
@@ -92,13 +100,13 @@ const config: Config = {
         pill: "9999px",
       },
       boxShadow: {
-        card: "0 6px 24px rgba(50, 96, 150, 0.095), 0 1px 2px rgba(17, 36, 64, 0.04)",
-        subcard: "0 3px 12px rgba(50, 96, 150, 0.06), inset 0 1px 0 rgba(255, 255, 255, 0.82)",
-        raised: "0 14px 36px rgba(36, 92, 158, 0.14), 0 2px 6px rgba(17, 36, 64, 0.05)",
+        card: "var(--qp-shadow-card)",
+        subcard: "var(--qp-shadow-subcard)",
+        raised: "var(--qp-shadow-raised)",
         cta: "0 6px 18px rgba(36, 116, 233, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.36)",
       },
       ringColor: {
-        focus: "#2486EC",
+        focus: withAlpha("--qp-focus-rgb"),
       },
       transitionTimingFunction: {
         spring: "cubic-bezier(0.22, 1.08, 0.36, 1)",

@@ -14,6 +14,7 @@ import {
 } from "recharts";
 import { type SpacetimeProjection15d } from "@/lib/api";
 import { inferCurrencyFromSymbol } from "@/lib/format";
+import { usePreferences } from "@/lib/preferences";
 import { InfoTip } from "@/components/motion";
 import { EmptyBlock, Pill, fmtMoney, fmtPct } from "@/components/ui";
 
@@ -45,6 +46,7 @@ export function SpacetimeProjectionChart({
   symbol: string;
   height?: number;
 }) {
+  const { isDark } = usePreferences();
   const ccy = inferCurrencyFromSymbol(symbol);
 
   if (!projection || !projection.available || !projection.points?.length) {
@@ -122,6 +124,7 @@ export function SpacetimeProjectionChart({
   const is24x7 = projection.calendar_mode === "CONTINUOUS_24X7";
   const resWin = projection.cycle_resistance_window;
   const supWin = projection.cycle_support_window;
+  const axisTickColor = isDark ? "#8BA7C7" : "#536C8A";
 
   return (
     <div className="space-y-2.5">
@@ -159,16 +162,16 @@ export function SpacetimeProjectionChart({
           <ComposedChart data={rows} margin={{ top: 8, right: 14, left: 2, bottom: 4 }}>
             <defs>
               <linearGradient id={`qpCorridor-${symbol}`} x1="0" y1="0" x2="0" y2="1">
-                <stop offset="0%" stopColor="#2486EC" stopOpacity={0.25} />
-                <stop offset="100%" stopColor="#26C9BF" stopOpacity={0.10} />
+                <stop offset="0%" stopColor="#2486EC" stopOpacity={isDark ? 0.34 : 0.25} />
+                <stop offset="100%" stopColor="#26C9BF" stopOpacity={isDark ? 0.16 : 0.10} />
               </linearGradient>
             </defs>
-            <CartesianGrid strokeDasharray="3 3" stroke="rgba(98,132,169,0.16)" />
+            <CartesianGrid strokeDasharray="3 3" stroke={isDark ? "rgba(68,108,152,0.22)" : "rgba(98,132,169,0.16)"} />
             <XAxis
               dataKey="date"
-              tick={{ fontSize: 10.5, fill: "#536C8A" }}
+              tick={{ fontSize: 10.5, fill: axisTickColor }}
               tickLine={false}
-              axisLine={{ stroke: "rgba(98,132,169,0.2)" }}
+              axisLine={{ stroke: isDark ? "rgba(68,108,152,0.3)" : "rgba(98,132,169,0.2)" }}
               minTickGap={30}
             />
             <YAxis
@@ -176,7 +179,7 @@ export function SpacetimeProjectionChart({
               domain={yDomain}
               allowDataOverflow
               tickFormatter={compactAxisPrice}
-              tick={{ fontSize: 10.5, fill: "#536C8A" }}
+              tick={{ fontSize: 10.5, fill: axisTickColor }}
               tickLine={false}
               axisLine={false}
               width={56}
@@ -187,7 +190,7 @@ export function SpacetimeProjectionChart({
                 const row = payload[0]?.payload as ChartRow | undefined;
                 if (!row) return null;
                 return (
-                  <div className="rounded-[12px] border border-white/95 bg-white/95 px-3 py-2 text-micro shadow-raised backdrop-blur-md">
+                  <div className="glass-card-dense rounded-[12px] px-3 py-2 text-micro shadow-raised">
                     <div className="num font-semibold text-ink">{label}</div>
                     {row.historyClose !== null && row.p50 === null ? (
                       <div className="mt-1 flex items-center justify-between gap-4 text-inkSoft">
@@ -220,9 +223,9 @@ export function SpacetimeProjectionChart({
             />
             <ReferenceLine
               x={anchorDate}
-              stroke="#2486EC"
+              stroke="#389BFF"
               strokeDasharray="3 3"
-              strokeOpacity={0.55}
+              strokeOpacity={0.65}
             />
             {/* Stacked transparent base + corridor band renders clean P25-P75 shaded fan */}
             <Area
@@ -266,7 +269,7 @@ export function SpacetimeProjectionChart({
             <Line
               type="monotone"
               dataKey="historyClose"
-              stroke="#1C3554"
+              stroke={isDark ? "#D4E8FF" : "#1C3554"}
               strokeWidth={2.2}
               dot={false}
               connectNulls={false}

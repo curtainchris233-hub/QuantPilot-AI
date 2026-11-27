@@ -688,7 +688,7 @@ export function MotionTabs<T extends string>({
       role="tablist"
       aria-label={ariaLabel}
       className={clsx(
-        "relative inline-flex max-w-full flex-wrap items-center gap-0.5 rounded-pill border border-white/85 bg-[#E7F2FC]/85 p-0.5 shadow-[inset_0_1px_2px_rgba(50,96,150,0.08)]",
+        "relative inline-flex max-w-full flex-wrap items-center gap-0.5 rounded-pill border border-white/85 bg-[#E7F2FC]/85 p-0.5 shadow-[inset_0_1px_2px_rgba(50,96,150,0.08)] dark:border-line dark:bg-panelAlt/90",
         className,
       )}
     >
@@ -703,7 +703,7 @@ export function MotionTabs<T extends string>({
           className={clsx(
             "pointer-events-none absolute left-0 top-0 rounded-pill will-change-transform",
             variant === "frosted"
-              ? "bg-white shadow-subcard ring-1 ring-white/95"
+              ? "bg-white shadow-subcard ring-1 ring-white/95 dark:bg-panelSolid dark:ring-lineStrong"
               : "bg-gradient-to-r from-[#45B9F5] to-[#2474E9] shadow-[0_3px_10px_rgba(36,116,233,0.28)]",
             indicator.animate && "transition-[transform,width,height] duration-normal ease-spring",
           )}
@@ -905,7 +905,7 @@ export function MotionBar({
 }) {
   const clamped = percent != null && Number.isFinite(percent) ? Math.max(0, Math.min(100, percent)) : 0;
   return (
-    <div className={clsx("h-2 w-full overflow-hidden rounded-full bg-[#DCEBF9]", trackClassName)}>
+    <div className={clsx("h-2 w-full overflow-hidden rounded-full bg-[#DCEBF9] dark:bg-[#192E49]", trackClassName)}>
       <div
         className={clsx(
           "h-full w-full origin-left rounded-full transition-transform duration-data ease-out-expo will-change-transform",

@@ -11,7 +11,7 @@ export function QuantPilotLogo({ className }: { className?: string }) {
   return (
     <span
       className={clsx(
-        "inline-flex shrink-0 items-center justify-center overflow-hidden rounded-[11px] bg-gradient-to-b from-white to-[#F2F8FE] p-[3px] shadow-subcard ring-1 ring-white/95",
+        "inline-flex shrink-0 items-center justify-center overflow-hidden rounded-[11px] bg-gradient-to-b from-white to-[#F2F8FE] p-[3px] shadow-subcard ring-1 ring-white/95 dark:from-[#162B47] dark:to-[#0F1F36]",
         className,
       )}
       aria-hidden
@@ -47,7 +47,7 @@ export function GlacierHeroBackdrop() {
         alt=""
         loading="eager"
         decoding="async"
-        className="h-full w-full object-cover object-right opacity-95"
+        className="h-full w-full object-cover object-right opacity-95 dark:opacity-35 dark:brightness-75 dark:saturate-125"
         style={{
           maskImage: "linear-gradient(90deg, rgba(0,0,0,0.22) 0%, rgba(0,0,0,0.48) 48%, rgba(0,0,0,1) 76%)",
           WebkitMaskImage:
@@ -55,13 +55,7 @@ export function GlacierHeroBackdrop() {
         }}
       />
 
-      <div
-        className="absolute inset-0"
-        style={{
-          background:
-            "linear-gradient(96deg, rgba(235,245,255,0.88) 0%, rgba(242,249,255,0.72) 48%, rgba(242,249,255,0.12) 72%, rgba(208,242,241,0.06) 100%)",
-        }}
-      />
+      <div className="qp-hero-wash absolute inset-0" />
 
       <svg
         viewBox="0 0 320 200"
@@ -128,7 +122,7 @@ export function GlacierSidebarBackdrop() {
         alt=""
         loading="lazy"
         decoding="async"
-        className="h-full w-full object-cover object-bottom opacity-80"
+        className="h-full w-full object-cover object-bottom opacity-80 dark:opacity-25 dark:brightness-75 dark:saturate-125"
         style={{
           maskImage: "linear-gradient(180deg, transparent 0%, rgba(0,0,0,0.45) 38%, rgba(0,0,0,0.92) 100%)",
           WebkitMaskImage:

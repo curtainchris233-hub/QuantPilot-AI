@@ -14,6 +14,7 @@ import {
 } from "lightweight-charts";
 import clsx from "clsx";
 import { type Bar } from "@/lib/api";
+import { usePreferences } from "@/lib/preferences";
 import { EmptyBlock, fmtMoney, fmtNumber, fmtPct } from "@/components/ui";
 
 type HoverReadout = {
@@ -65,6 +66,7 @@ export function CandlestickChart({
   currency?: string | null;
   height?: number;
 }) {
+  const { isDark } = usePreferences();
   const containerRef = useRef<HTMLDivElement | null>(null);
   const [showMa5, setShowMa5] = useState(true);
   const [showMa20, setShowMa20] = useState(true);
@@ -123,14 +125,14 @@ export function CandlestickChart({
       width: el.clientWidth || 640,
       height,
       layout: {
-        background: { type: ColorType.Solid, color: "#ffffff" },
-        textColor: "#64748b",
+        background: { type: ColorType.Solid, color: isDark ? "#0C1829" : "#ffffff" },
+        textColor: isDark ? "#8BA7C7" : "#64748b",
         fontFamily: "ui-monospace, SFMono-Regular, Consolas, Menlo, monospace",
         fontSize: 11,
       },
       grid: {
-        vertLines: { color: "#f1f5f9" },
-        horzLines: { color: "#eef2f6" },
+        vertLines: { color: isDark ? "rgba(62, 102, 146, 0.16)" : "#f1f5f9" },
+        horzLines: { color: isDark ? "rgba(62, 102, 146, 0.16)" : "#eef2f6" },
       },
       crosshair: {
         mode: CrosshairMode.Normal,
@@ -138,11 +140,11 @@ export function CandlestickChart({
         horzLine: { color: "#2486EC", width: 1, style: LineStyle.Dashed, labelBackgroundColor: "#2486EC" },
       },
       rightPriceScale: {
-        borderColor: "#DCEAF8",
+        borderColor: isDark ? "rgba(62, 102, 146, 0.28)" : "#DCEAF8",
         scaleMargins: { top: 0.08, bottom: 0.24 },
       },
       timeScale: {
-        borderColor: "#DCEAF8",
+        borderColor: isDark ? "rgba(62, 102, 146, 0.28)" : "#DCEAF8",
         timeVisible: false,
         rightOffset: 4,
       },
@@ -279,7 +281,26 @@ export function CandlestickChart({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [cleanBars, height]);
 
-  // Toggle MA series visibility instantaneously without tearing down canvas or losing zoom
+  // Toggle MA series visibility and Glacier Dark theme instantaneously without tearing down canvas or losing zoom
+  useEffect(() => {
+    chartRef.current?.applyOptions({
+      layout: {
+        background: { type: ColorType.Solid, color: isDark ? "#0C1829" : "#ffffff" },
+        textColor: isDark ? "#8BA7C7" : "#64748b",
+      },
+      grid: {
+        vertLines: { color: isDark ? "rgba(62, 102, 146, 0.16)" : "#f1f5f9" },
+        horzLines: { color: isDark ? "rgba(62, 102, 146, 0.16)" : "#eef2f6" },
+      },
+      rightPriceScale: {
+        borderColor: isDark ? "rgba(62, 102, 146, 0.28)" : "#DCEAF8",
+      },
+      timeScale: {
+        borderColor: isDark ? "rgba(62, 102, 146, 0.28)" : "#DCEAF8",
+      },
+    });
+  }, [isDark]);
+
   useEffect(() => {
     ma5Ref.current?.applyOptions({ visible: showMa5 });
   }, [showMa5]);

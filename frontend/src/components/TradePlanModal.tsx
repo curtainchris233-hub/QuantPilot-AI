@@ -10,12 +10,14 @@ import {
   Notice,
   Pill,
   fmtMoney,
+  fmtPrivateMoney,
   fmtRiskReward,
   inferCurrencyFromSymbol,
 } from "@/components/ui";
 import { labelOrderSide } from "@/lib/format";
 import { useLatestDefined, usePresence } from "@/lib/motion";
 import { useToast } from "@/components/motion";
+import { usePreferences } from "@/lib/preferences";
 
 type Props = {
   plan: TradePlan | null;
@@ -52,6 +54,7 @@ export default function TradePlanModal({ plan: rawPlan, open, onClose, onExecute
   const plan = useLatestDefined(rawPlan);
   const { mounted, state } = usePresence(open && Boolean(rawPlan), 200);
   const { toast } = useToast();
+  const { privacyMasked } = usePreferences();
 
   const [shares, setShares] = useState<string>("");
   const [price, setPrice] = useState<string>("");
@@ -276,16 +279,19 @@ export default function TradePlanModal({ plan: rawPlan, open, onClose, onExecute
                     {result.duplicate ? "订单已存在，未重复提交" : "模拟成交"}
                   </div>
                   <div className="mt-0.5 num text-micro text-inkSoft">
-                    #{result.order_id} · {labelOrderSide(result.side)} {result.shares} 股 @{" "}
+                    #{result.order_id} · {labelOrderSide(result.side)} {privacyMasked ? "•••" : result.shares} 股 @{" "}
                     {fmtMoney(result.filled_price, 2, ccy)}
                   </div>
                 </div>
               </div>
               <dl className="grid grid-cols-2 gap-x-4 gap-y-1 text-micro">
-                <Row label="成交金额" value={fmtMoney(result.notional ?? result.shares * result.filled_price, 2, ccy)} />
-                <Row label="手续费" value={fmtMoney(result.commission, 2, "USD")} />
-                <Row label="滑点成本" value={fmtMoney(result.slippage, 2, "USD")} />
-                <Row label="成交后可用现金" value={fmtMoney(result.cash_after, 2, "USD")} />
+                <Row
+                  label="成交金额"
+                  value={fmtPrivateMoney(result.notional ?? result.shares * result.filled_price, 2, ccy, privacyMasked)}
+                />
+                <Row label="手续费" value={fmtPrivateMoney(result.commission, 2, "USD", privacyMasked)} />
+                <Row label="滑点成本" value={fmtPrivateMoney(result.slippage, 2, "USD", privacyMasked)} />
+                <Row label="成交后可用现金" value={fmtPrivateMoney(result.cash_after, 2, "USD", privacyMasked)} />
               </dl>
               <Notice tone="info">
                 成交记录已写入模拟账户，可前往「自动交易 → 委托队列与审计」查看完整记录。
@@ -302,15 +308,17 @@ export default function TradePlanModal({ plan: rawPlan, open, onClose, onExecute
                   label="建议股数"
                   value={
                     plan.suggested_shares != null && plan.suggested_shares > 0
-                      ? `${plan.suggested_shares} 股`
+                      ? privacyMasked
+                        ? "••• 股"
+                        : `${plan.suggested_shares} 股`
                       : plan.status === "TOO_SMALL"
                         ? "不足 1 股"
                         : "无法给出可行仓位"
                   }
                 />
-                <Row label="最大风险预算" value={fmtMoney(plan.max_risk_dollars, 2, "USD")} />
-                <Row label="账户权益" value={fmtMoney(plan.account_equity ?? null, 2, "USD")} />
-                <Row label="可用现金" value={fmtMoney(cashAvailable, 2, "USD")} />
+                <Row label="最大风险预算" value={fmtPrivateMoney(plan.max_risk_dollars, 2, "USD", privacyMasked)} />
+                <Row label="账户权益" value={fmtPrivateMoney(plan.account_equity ?? null, 2, "USD", privacyMasked)} />
+                <Row label="可用现金" value={fmtPrivateMoney(cashAvailable, 2, "USD", privacyMasked)} />
                 <Row label="计划有效期" value={plan.expiry_date || "—"} />
                 <Row
                   label="行情时间"
@@ -383,7 +391,9 @@ export default function TradePlanModal({ plan: rawPlan, open, onClose, onExecute
               <div className="space-y-1 rounded-subcard bg-panelAlt/90 px-3 py-2 text-micro text-inkSoft">
                 <div className="flex flex-wrap items-baseline justify-between gap-2">
                   <span>预计委托金额</span>
-                  <span className="num text-label font-semibold text-ink">{fmtMoney(estAmount, 2, ccy)}</span>
+                  <span className="num text-label font-semibold text-ink">
+                    {fmtPrivateMoney(estAmount, 2, ccy, privacyMasked)}
+                  </span>
                 </div>
                 {ccy !== "USD" ? (
                   <div className="text-nano text-muted">
@@ -391,7 +401,9 @@ export default function TradePlanModal({ plan: rawPlan, open, onClose, onExecute
                   </div>
                 ) : null}
                 {insufficientCash ? (
-                  <div className="num text-negative">可用现金不足（当前可用 {fmtMoney(cashAvailable, 2, "USD")}）</div>
+                  <div className="num text-negative">
+                    可用现金不足（当前可用 {fmtPrivateMoney(cashAvailable, 2, "USD", privacyMasked)}）
+                  </div>
                 ) : null}
               </div>
 

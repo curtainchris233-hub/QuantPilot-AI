@@ -123,18 +123,33 @@ async function proxyRequest(
     method === "GET" || method === "HEAD" ? undefined : await req.arrayBuffer().catch(() => undefined);
 
   try {
+    const isSseRoute =
+      (req.headers.get("accept") || "").includes("text/event-stream") ||
+      (path[0] === "market" && path[1] === "stream");
     const upstream = await fetch(targetUrl, {
       method,
       headers: forwardHeaders,
       body: body && body.byteLength > 0 ? body : undefined,
       cache: "no-store",
       redirect: "error",
-      signal: AbortSignal.timeout(45_000),
+      signal: AbortSignal.timeout(isSseRoute ? 36_000 : 45_000),
     });
+
+    const respContentType = upstream.headers.get("content-type") || "";
+    if (respContentType.includes("text/event-stream") && upstream.body) {
+      return new NextResponse(upstream.body, {
+        status: upstream.status,
+        headers: {
+          "content-type": respContentType,
+          "cache-control": "no-cache, no-transform",
+          connection: "keep-alive",
+          "x-accel-buffering": "no",
+        },
+      });
+    }
 
     const respBody = await upstream.arrayBuffer();
     const respHeaders = new Headers();
-    const respContentType = upstream.headers.get("content-type");
     if (respContentType) {
       respHeaders.set("content-type", respContentType);
     }

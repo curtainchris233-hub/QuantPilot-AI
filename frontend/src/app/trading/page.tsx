@@ -69,6 +69,7 @@ import {
   MotionPanel,
   useToast,
 } from "@/components/motion";
+import { usePreferences } from "@/lib/preferences";
 import {
   Badge,
   Button,
@@ -88,7 +89,9 @@ import {
   type PillTone,
   fmtMoney,
   fmtNumber,
+  fmtPrivateMoney,
   formatDateTime,
+  maskMoney,
 } from "@/components/ui";
 import ShadowTradingPanel from "@/components/ShadowTradingPanel";
 import { TradeLawsChecklistCard } from "@/components/TradeLawsChecklistCard";
@@ -170,6 +173,7 @@ function TradingHubInner() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const { toast } = useToast();
+  const { privacyMasked } = usePreferences();
 
   const rawTab = searchParams.get("tab") as TradingTab | null;
   const initialTab: TradingTab = rawTab && VALID_TABS.includes(rawTab) ? rawTab : "accounts";
@@ -975,11 +979,15 @@ function TradingHubInner() {
                     <Badge tone="accent">{ccy}</Badge>
                   </div>
                   <div className="num mt-1 text-h2 font-semibold text-ink">
-                    <AnimatedNumber value={tot.total_equity} format={(v) => fmtMoney(v, 2, ccy)} />
+                    {privacyMasked ? (
+                      <span>{maskMoney(ccy)}</span>
+                    ) : (
+                      <AnimatedNumber value={tot.total_equity} format={(v) => fmtMoney(v, 2, ccy)} />
+                    )}
                   </div>
                   <div className="mt-1.5 flex flex-wrap items-center justify-between gap-1 text-nano text-muted">
-                    <span className="num">可用 {fmtMoney(tot.available_cash, 2, ccy)}</span>
-                    <span className="num">持仓 {fmtMoney(tot.holdings_value, 2, ccy)}</span>
+                    <span className="num">可用 {fmtPrivateMoney(tot.available_cash, 2, ccy, privacyMasked)}</span>
+                    <span className="num">持仓 {fmtPrivateMoney(tot.holdings_value, 2, ccy, privacyMasked)}</span>
                   </div>
                 </Card>
               ))
@@ -1172,19 +1180,19 @@ function TradingHubInner() {
                           <div>
                             <div className="text-nano text-muted">账户净值</div>
                             <div className="num font-semibold text-ink">
-                              {fmtMoney(snap.total_equity, 2, snap.base_currency)}
+                              {fmtPrivateMoney(snap.total_equity, 2, snap.base_currency, privacyMasked)}
                             </div>
                           </div>
                           <div>
                             <div className="text-nano text-muted">可用现金</div>
                             <div className="num font-medium text-inkSoft">
-                              {fmtMoney(snap.available_cash, 2, snap.base_currency)}
+                              {fmtPrivateMoney(snap.available_cash, 2, snap.base_currency, privacyMasked)}
                             </div>
                           </div>
                           <div>
                             <div className="text-nano text-muted">持仓市值</div>
                             <div className="num font-medium text-inkSoft">
-                              {fmtMoney(snap.holdings_value, 2, snap.base_currency)}
+                              {fmtPrivateMoney(snap.holdings_value, 2, snap.base_currency, privacyMasked)}
                             </div>
                           </div>
                         </div>
@@ -1305,7 +1313,7 @@ function TradingHubInner() {
                           </Pill>
                         </Td>
                         <Td align="right" className="num">
-                          {fmtNumber(pos.quantity, pos.market === "crypto" ? 4 : 0)}
+                          {privacyMasked ? "••••" : fmtNumber(pos.quantity, pos.market === "crypto" ? 4 : 0)}
                         </Td>
                         <Td align="right" className="num">
                           {fmtMoney(pos.avg_cost, 2, ccy)}
@@ -1314,10 +1322,10 @@ function TradingHubInner() {
                           {fmtMoney(pos.market_price, 2, ccy)}
                         </Td>
                         <Td align="right" className="num font-medium text-ink">
-                          {fmtMoney(pos.market_value, 2, ccy)}
+                          {fmtPrivateMoney(pos.market_value, 2, ccy, privacyMasked)}
                         </Td>
                         <Td align="right">
-                          <div className="num">{fmtMoney(pos.unrealized_pnl, 2, ccy)}</div>
+                          <div className="num">{fmtPrivateMoney(pos.unrealized_pnl, 2, ccy, privacyMasked, true)}</div>
                           <DeltaText value={pos.pnl_percent} />
                         </Td>
                         <Td align="right">
