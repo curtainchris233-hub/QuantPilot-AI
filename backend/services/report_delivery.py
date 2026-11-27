@@ -1,0 +1,847 @@
+"""Daily research report settings, history, real delivery, failed-resend & due-scheduler (v3.9).
+
+Guarantees:
+- Never marks an unconfigured or failed send as ``SENT``.
+- Uses unique ``DAILY_REPORT:<BJT_DATE>:<channel>`` dedupe keys for scheduled sends so the
+  VPS daemon and GitHub Actions fallback never double-send.
+- Stale ``PENDING`` slots (>= 10 min) are automatically reclaimed.
+- Retries transient 5xx/network errors with short backoff; never retries 4xx/auth failures.
+- Credentials live strictly in server-side env vars; only masked metadata is exposed.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import re
+import time
+from datetime import datetime, timedelta, timezone
+from typing import Any, Dict, List, Optional, Sequence
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
+from sqlalchemy.exc import IntegrityError
+
+from config import settings
+from database import Base, SessionLocal, engine
+from decision.daily_report import ensure_daily_report_tables, generate_daily_report
+from decision.report_email import build_email_subject, render_daily_report_html, render_daily_report_text
+from models.setting import AppSetting
+from models.signal import DailyBrief, DailyReportDelivery
+from sentinel.dispatcher import AlertDispatcher
+from sentinel.email_providers import (
+    OutgoingEmail,
+    default_recipients,
+    email_config_public,
+    mask_email,
+    parse_recipients,
+    sanitize_provider_error,
+    send_email,
+)
+from sentinel.lease_lock import worker_lease_guard
+from services.market_calendar import BJT, MARKETS, bjt_today, normalize_market
+
+logger = logging.getLogger(__name__)
+
+REPORT_SETTING_KEY = "daily_report_config"
+SUPPORTED_REPORT_CHANNELS = ("email", "pushplus", "discord")
+STALE_PENDING_SECONDS = 600
+AUTO_RETRY_COOLDOWN_SECONDS = 600
+_TIME_RE = re.compile(r"^([01]\d|2[0-3]):([0-5]\d)$")
+
+
+def _utc_now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def _utc_naive(dt: Optional[datetime] = None) -> datetime:
+    d = dt or _utc_now()
+    if d.tzinfo is not None:
+        return d.astimezone(timezone.utc).replace(tzinfo=None)
+    return d
+
+
+def _ensure_settings_table() -> None:
+    try:
+        Base.metadata.create_all(bind=engine, tables=[AppSetting.__table__])
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def _default_report_settings() -> Dict[str, Any]:
+    raw_mkts = [x.strip() for x in (settings.DAILY_REPORT_MARKETS or "CN,HK,US,CRYPTO").split(",") if x.strip()]
+    markets: List[str] = []
+    for m in raw_mkts:
+        try:
+            nm = normalize_market(m)
+            if nm not in markets:
+                markets.append(nm)
+        except ValueError:
+            continue
+    send_time = (settings.DAILY_REPORT_TIME or "08:00").strip()
+    if not _TIME_RE.match(send_time):
+        send_time = "08:00"
+    tz_name = (settings.DAILY_REPORT_TIMEZONE or "Asia/Shanghai").strip()
+    try:
+        ZoneInfo(tz_name)
+    except ZoneInfoNotFoundError:
+        tz_name = "Asia/Shanghai"
+    return {
+        "enabled": bool(settings.DAILY_REPORT_ENABLED),
+        "send_time": send_time,
+        "timezone": tz_name,
+        "markets": markets or list(MARKETS),
+        "recipients": default_recipients(),
+        "channels": ["email"],
+        "updated_at": None,
+    }
+
+
+def get_report_settings() -> Dict[str, Any]:
+    """Load persisted daily report schedule/markets/recipients overlaid onto env defaults."""
+    cfg = _default_report_settings()
+    _ensure_settings_table()
+    db = SessionLocal()
+    try:
+        row = db.query(AppSetting).filter_by(key=REPORT_SETTING_KEY).first()
+        if row and row.value_json:
+            saved = json.loads(row.value_json)
+            if isinstance(saved, dict):
+                if isinstance(saved.get("enabled"), bool):
+                    cfg["enabled"] = saved["enabled"]
+                st = str(saved.get("send_time") or "").strip()
+                if _TIME_RE.match(st):
+                    cfg["send_time"] = st
+                tz = str(saved.get("timezone") or "").strip()
+                if tz:
+                    try:
+                        ZoneInfo(tz)
+                        cfg["timezone"] = tz
+                    except ZoneInfoNotFoundError:
+                        pass
+                if isinstance(saved.get("markets"), list) and saved["markets"]:
+                    mkts: List[str] = []
+                    for m in saved["markets"]:
+                        try:
+                            nm = normalize_market(m)
+                            if nm not in mkts:
+                                mkts.append(nm)
+                        except ValueError:
+                            continue
+                    if mkts:
+                        cfg["markets"] = mkts
+                if isinstance(saved.get("recipients"), list):
+                    parsed_r = parse_recipients(saved["recipients"])
+                    if parsed_r:
+                        cfg["recipients"] = parsed_r
+                if isinstance(saved.get("channels"), list) and saved["channels"]:
+                    chs = [
+                        str(c).strip().lower()
+                        for c in saved["channels"]
+                        if str(c).strip().lower() in SUPPORTED_REPORT_CHANNELS
+                    ]
+                    if chs:
+                        cfg["channels"] = list(dict.fromkeys(chs))
+                cfg["updated_at"] = saved.get("updated_at")
+    except Exception as exc:  # noqa: BLE001
+        logger.debug("Failed to load daily_report_config: %s", exc)
+    finally:
+        db.close()
+    return cfg
+
+
+def save_report_settings(payload: Dict[str, Any]) -> Dict[str, Any]:
+    """Validate and persist non-secret daily report schedule/market/recipient settings."""
+    current = get_report_settings()
+    updated = dict(current)
+
+    if "enabled" in payload:
+        updated["enabled"] = bool(payload["enabled"])
+
+    if "send_time" in payload and payload["send_time"] is not None:
+        st = str(payload["send_time"]).strip()
+        if not _TIME_RE.match(st):
+            raise ValueError("send_time 格式必须为 HH:MM（24小时制，例如 08:00）")
+        updated["send_time"] = st
+
+    if "timezone" in payload and payload["timezone"] is not None:
+        tz = str(payload["timezone"]).strip()
+        try:
+            ZoneInfo(tz)
+        except ZoneInfoNotFoundError as exc:
+            raise ValueError(f"不支持的时区：{tz}") from exc
+        updated["timezone"] = tz
+
+    if "markets" in payload and payload["markets"] is not None:
+        raw = payload["markets"]
+        if not isinstance(raw, list) or not raw:
+            raise ValueError("markets 必须是非空市场列表（CN / HK / US / CRYPTO）")
+        mkts: List[str] = []
+        for m in raw:
+            nm = normalize_market(str(m))
+            if nm not in mkts:
+                mkts.append(nm)
+        updated["markets"] = mkts
+
+    if "recipients" in payload and payload["recipients"] is not None:
+        raw_r = payload["recipients"]
+        parsed = parse_recipients(raw_r)
+        if isinstance(raw_r, (list, str)) and str(raw_r).strip() and not parsed:
+            raise ValueError("请输入合法的收件人邮箱地址")
+        updated["recipients"] = parsed
+
+    if "channels" in payload and payload["channels"] is not None:
+        raw_c = payload["channels"]
+        if not isinstance(raw_c, list) or not raw_c:
+            raise ValueError("channels 必须至少包含一个推送渠道")
+        chs = []
+        for c in raw_c:
+            cn = str(c).strip().lower()
+            if cn not in SUPPORTED_REPORT_CHANNELS:
+                raise ValueError(f"不支持的渠道：{c}，可选：{', '.join(SUPPORTED_REPORT_CHANNELS)}")
+            if cn not in chs:
+                chs.append(cn)
+        updated["channels"] = chs
+
+    updated["updated_at"] = _utc_now().isoformat()
+
+    _ensure_settings_table()
+    db = SessionLocal()
+    try:
+        serialized = json.dumps(updated, ensure_ascii=False)
+        row = db.query(AppSetting).filter_by(key=REPORT_SETTING_KEY).first()
+        if row is None:
+            db.add(AppSetting(key=REPORT_SETTING_KEY, value_json=serialized))
+        else:
+            row.value_json = serialized
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise
+    finally:
+        db.close()
+
+    return get_report_settings_public()
+
+
+def get_report_settings_public() -> Dict[str, Any]:
+    cfg = get_report_settings()
+    email_meta = email_config_public()
+    env_ch = AlertDispatcher.configured_channels()
+    return {
+        "enabled": cfg["enabled"],
+        "send_time": cfg["send_time"],
+        "timezone": cfg["timezone"],
+        "markets": cfg["markets"],
+        "supported_markets": list(MARKETS),
+        "recipients": cfg["recipients"],
+        "recipients_masked": [mask_email(r) for r in cfg["recipients"]],
+        "channels": cfg["channels"],
+        "supported_channels": list(SUPPORTED_REPORT_CHANNELS),
+        "updated_at": cfg["updated_at"],
+        "email_provider": email_meta,
+        "other_channels": {
+            "pushplus_configured": bool(env_ch.get("pushplus")),
+            "discord_configured": bool(env_ch.get("discord")),
+        },
+        "max_attempts": int(settings.DAILY_REPORT_MAX_ATTEMPTS or 3),
+    }
+
+
+def _serialize_delivery(row: DailyReportDelivery) -> Dict[str, Any]:
+    return {
+        "id": row.id,
+        "report_date": row.report_date,
+        "brief_id": row.brief_id,
+        "kind": row.kind,
+        "channel": row.channel,
+        "provider": row.provider,
+        "dedupe_key": row.dedupe_key,
+        "recipients_masked": row.recipients_masked,
+        "subject": row.subject,
+        "status": row.status,
+        "attempts": row.attempts,
+        "provider_message_id": row.provider_message_id,
+        "error_detail": row.error_detail,
+        "latency_ms": row.latency_ms,
+        "trigger": row.trigger,
+        "claimed_at": row.claimed_at.isoformat() if row.claimed_at else None,
+        "sent_at": row.sent_at.isoformat() if row.sent_at else None,
+        "created_at": row.created_at.isoformat() if row.created_at else None,
+        "updated_at": row.updated_at.isoformat() if row.updated_at else None,
+    }
+
+
+def _is_stale_pending(row: DailyReportDelivery, now: Optional[datetime] = None) -> bool:
+    ref = row.claimed_at or row.updated_at or row.created_at
+    if ref is None:
+        return True
+    cur = _utc_naive(now)
+    return (cur - ref).total_seconds() >= STALE_PENDING_SECONDS
+
+
+def _load_or_build_brief(
+    report_date: Optional[str],
+    *,
+    force_regenerate: bool = False,
+    markets: Optional[Sequence[str]] = None,
+    universe: Optional[Sequence[str]] = None,
+    now_utc: Optional[datetime] = None,
+) -> Dict[str, Any]:
+    ensure_daily_report_tables()
+    now = now_utc or _utc_now()
+    target_date = (report_date or bjt_today(now).isoformat()).strip()
+    cfg = get_report_settings()
+    use_markets = list(markets) if markets is not None else cfg["markets"]
+
+    if not force_regenerate:
+        db = SessionLocal()
+        try:
+            rec = db.query(DailyBrief).filter_by(date_str=target_date).first()
+            if rec is not None:
+                parsed_report = json.loads(rec.report_json) if rec.report_json else None
+                public_url = (settings.PUBLIC_BASE_URL or "").strip()
+                html_body = rec.html_body
+                text_body = rec.text_body or rec.full_markdown
+                if not html_body and parsed_report:
+                    html_body = render_daily_report_html(parsed_report, public_base_url=public_url)
+                elif not html_body:
+                    # Legacy row without structured JSON: wrap markdown safely
+                    html_body = (
+                        '<!doctype html><html lang="zh-CN"><body style="font-family:sans-serif;max-width:640px;margin:0 auto;padding:16px;">'
+                        f'<pre style="white-space:pre-wrap;font-family:inherit;line-height:1.6;">{rec.full_markdown}</pre></body></html>'
+                    )
+                subject = (
+                    build_email_subject(parsed_report, is_test=False)
+                    if parsed_report
+                    else f"QuantPilot AI 每日投研日报（{rec.date_str}）"
+                )
+                return {
+                    "id": rec.id,
+                    "date": rec.date_str,
+                    "date_bjt": rec.date_str,
+                    "subject": subject,
+                    "markdown": rec.full_markdown,
+                    "html": html_body,
+                    "text": text_body,
+                    "report": parsed_report,
+                    "calendar_mode": rec.calendar_mode,
+                    "generated_at": (rec.generated_at or rec.created_at).isoformat()
+                    if (rec.generated_at or rec.created_at)
+                    else None,
+                    "l1_count": rec.l1_count,
+                    "l2_count": rec.l2_count,
+                    "l3_count": rec.l3_count,
+                }
+        finally:
+            db.close()
+
+    return generate_daily_report(
+        universe=universe,
+        markets=use_markets,
+        now_utc=now,
+        persist=True,
+    )
+
+
+def _send_with_retries(
+    msg: OutgoingEmail,
+    *,
+    max_attempts: int = 3,
+    backoff_seconds: Sequence[float] = (1.0, 3.0),
+) -> tuple:
+    attempts = 0
+    last_res = None
+    cap = max(1, min(int(max_attempts or 1), 5))
+    for i in range(cap):
+        attempts += 1
+        last_res = send_email(msg)
+        if last_res.ok or not last_res.retryable:
+            break
+        if i + 1 < cap:
+            delay = backoff_seconds[min(i, len(backoff_seconds) - 1)]
+            if delay > 0:
+                time.sleep(delay)
+    return last_res, attempts
+
+
+def _send_secondary_channel(channel: str, title: str, text_body: str) -> Dict[str, Any]:
+    disp = AlertDispatcher(timeout=12.0)
+    configured = disp.configured_channels()
+    if not configured.get(channel):
+        return {
+            "ok": False,
+            "status": "NOT_CONFIGURED",
+            "provider": channel,
+            "error": f"未配置 {channel} 推送凭据",
+            "latency_ms": None,
+        }
+    t0 = time.perf_counter()
+    try:
+        disp._send_channel(channel, title, text_body)
+        return {
+            "ok": True,
+            "status": "SENT",
+            "provider": channel,
+            "message_id": f"{channel}:{int(time.time())}",
+            "error": None,
+            "latency_ms": round((time.perf_counter() - t0) * 1000.0, 1),
+        }
+    except Exception as exc:  # noqa: BLE001
+        return {
+            "ok": False,
+            "status": "FAILED",
+            "provider": channel,
+            "message_id": None,
+            "error": sanitize_provider_error(f"{type(exc).__name__}: {exc}"),
+            "latency_ms": round((time.perf_counter() - t0) * 1000.0, 1),
+        }
+
+
+def deliver_daily_report(
+    *,
+    report_date: Optional[str] = None,
+    kind: str = "SCHEDULED",
+    channels: Optional[Sequence[str]] = None,
+    recipients_override: Optional[Sequence[str]] = None,
+    force_regenerate: bool = False,
+    force_resend: bool = False,
+    trigger: str = "api",
+    universe: Optional[Sequence[str]] = None,
+    now_utc: Optional[datetime] = None,
+    retry_backoff: Sequence[float] = (1.0, 3.0),
+    brief_payload: Optional[Dict[str, Any]] = None,
+) -> Dict[str, Any]:
+    """Deliver a daily research report via real email / secondary channels with ledger audit."""
+    ensure_daily_report_tables()
+    norm_kind = (kind or "SCHEDULED").strip().upper()
+    if norm_kind not in ("SCHEDULED", "MANUAL", "TEST"):
+        raise ValueError(f"Invalid delivery kind: {kind!r}")
+
+    cfg = get_report_settings()
+    if brief_payload is not None and not force_regenerate:
+        date_fallback = (brief_payload.get("date") or report_date or bjt_today(now_utc).isoformat()).strip()
+        md_fallback = brief_payload.get("markdown") or ""
+        brief = {
+            "id": brief_payload.get("id"),
+            "date": date_fallback,
+            "date_bjt": date_fallback,
+            "subject": brief_payload.get("subject") or f"QuantPilot AI 每日投研日报（{date_fallback}）",
+            "markdown": md_fallback,
+            "html": brief_payload.get("html") or f"<pre>{md_fallback}</pre>",
+            "text": brief_payload.get("text") or md_fallback,
+            "report": brief_payload.get("report"),
+        }
+    else:
+        brief = _load_or_build_brief(
+            report_date,
+            force_regenerate=force_regenerate,
+            markets=cfg["markets"],
+            universe=universe,
+            now_utc=now_utc,
+        )
+    date_str = brief["date"]
+    brief_id = brief.get("id")
+
+    target_channels = [
+        str(c).strip().lower()
+        for c in (channels or cfg["channels"] or ["email"])
+        if str(c).strip().lower() in SUPPORTED_REPORT_CHANNELS
+    ] or ["email"]
+
+    if recipients_override is not None:
+        recipients = parse_recipients(recipients_override)
+    else:
+        recipients = cfg["recipients"] or default_recipients()
+    masked_recips = ", ".join(mask_email(r) for r in recipients) if recipients else None
+
+    is_test = norm_kind == "TEST"
+    subject = (
+        build_email_subject(brief["report"], is_test=is_test)
+        if brief.get("report")
+        else (f"【测试】{brief['subject']}" if is_test else brief["subject"])
+    )
+
+    results: List[Dict[str, Any]] = []
+    for ch in target_channels:
+        dedupe_key = f"DAILY_REPORT:{date_str}:{ch}" if norm_kind == "SCHEDULED" else None
+        if norm_kind == "MANUAL" and not force_resend:
+            # Reuse the scheduled slot when resending a failed/unconfigured delivery for the date
+            dedupe_key = f"DAILY_REPORT:{date_str}:{ch}"
+
+        db = SessionLocal()
+        row: Optional[DailyReportDelivery] = None
+        try:
+            if dedupe_key is not None:
+                existing = db.query(DailyReportDelivery).filter_by(dedupe_key=dedupe_key).first()
+                if existing is not None:
+                    if existing.status == "SENT" and not force_resend:
+                        results.append(
+                            {
+                                "channel": ch,
+                                "status": "DEDUPED",
+                                "deduped": True,
+                                "delivery": _serialize_delivery(existing),
+                            }
+                        )
+                        continue
+                    if existing.status == "PENDING" and not _is_stale_pending(existing, now_utc):
+                        results.append(
+                            {
+                                "channel": ch,
+                                "status": "IN_FLIGHT",
+                                "deduped": True,
+                                "delivery": _serialize_delivery(existing),
+                            }
+                        )
+                        continue
+                    # Reclaim FAILED / NOT_CONFIGURED / stale PENDING slot
+                    existing.status = "PENDING"
+                    existing.brief_id = brief_id
+                    existing.subject = subject[:255]
+                    existing.recipients_masked = masked_recips if ch == "email" else None
+                    existing.error_detail = None
+                    existing.trigger = trigger
+                    existing.claimed_at = _utc_naive(now_utc)
+                    db.commit()
+                    db.refresh(existing)
+                    row = existing
+                else:
+                    row = DailyReportDelivery(
+                        report_date=date_str,
+                        brief_id=brief_id,
+                        kind=norm_kind,
+                        channel=ch,
+                        dedupe_key=dedupe_key,
+                        recipients_masked=masked_recips if ch == "email" else None,
+                        subject=subject[:255],
+                        status="PENDING",
+                        attempts=0,
+                        trigger=trigger,
+                        claimed_at=_utc_naive(now_utc),
+                    )
+                    db.add(row)
+                    try:
+                        db.commit()
+                        db.refresh(row)
+                    except IntegrityError:
+                        db.rollback()
+                        existing = db.query(DailyReportDelivery).filter_by(dedupe_key=dedupe_key).first()
+                        results.append(
+                            {
+                                "channel": ch,
+                                "status": "DEDUPED",
+                                "deduped": True,
+                                "delivery": _serialize_delivery(existing) if existing else None,
+                            }
+                        )
+                        continue
+            else:
+                row = DailyReportDelivery(
+                    report_date=date_str,
+                    brief_id=brief_id,
+                    kind=norm_kind,
+                    channel=ch,
+                    dedupe_key=None,
+                    recipients_masked=masked_recips if ch == "email" else None,
+                    subject=subject[:255],
+                    status="PENDING",
+                    attempts=0,
+                    trigger=trigger,
+                    claimed_at=_utc_naive(now_utc),
+                )
+                db.add(row)
+                db.commit()
+                db.refresh(row)
+
+            # Perform real outbound delivery
+            if ch == "email":
+                attempt_no = int(row.attempts or 0) + 1
+                idem = (
+                    f"qp-daily-{date_str}-{ch}-a{attempt_no}"
+                    if norm_kind == "SCHEDULED"
+                    else f"qp-daily-{norm_kind.lower()}-{date_str}-{row.id}-a{attempt_no}"
+                )
+                msg = OutgoingEmail(
+                    subject=subject,
+                    html=brief["html"],
+                    text=brief["text"],
+                    to=recipients,
+                    idempotency_key=idem,
+                    tags={"kind": norm_kind.lower(), "report_date": date_str},
+                )
+                send_res, tries = _send_with_retries(
+                    msg,
+                    max_attempts=1 if is_test else int(settings.DAILY_REPORT_MAX_ATTEMPTS or 3),
+                    backoff_seconds=retry_backoff,
+                )
+                row.provider = send_res.provider
+                row.attempts = int(row.attempts or 0) + tries
+                row.latency_ms = send_res.latency_ms
+                if send_res.ok:
+                    row.status = "SENT"
+                    row.provider_message_id = send_res.message_id
+                    row.error_detail = None
+                    row.sent_at = _utc_naive()
+                else:
+                    row.status = send_res.status  # FAILED or NOT_CONFIGURED
+                    row.error_detail = send_res.error
+            else:
+                sec_res = _send_secondary_channel(ch, subject, brief["text"])
+                row.provider = sec_res["provider"]
+                row.attempts = int(row.attempts or 0) + 1
+                row.latency_ms = sec_res["latency_ms"]
+                if sec_res["ok"]:
+                    row.status = "SENT"
+                    row.provider_message_id = sec_res["message_id"]
+                    row.error_detail = None
+                    row.sent_at = _utc_naive()
+                else:
+                    row.status = sec_res["status"]
+                    row.error_detail = sec_res["error"]
+
+            db.commit()
+            db.refresh(row)
+            results.append(
+                {
+                    "channel": ch,
+                    "status": row.status,
+                    "deduped": False,
+                    "delivery": _serialize_delivery(row),
+                }
+            )
+        finally:
+            db.close()
+
+    sent_count = sum(1 for r in results if r["status"] == "SENT")
+    deduped_count = sum(1 for r in results if r["status"] in ("DEDUPED", "IN_FLIGHT"))
+    failed_count = sum(1 for r in results if r["status"] == "FAILED")
+    unconfigured_count = sum(1 for r in results if r["status"] == "NOT_CONFIGURED")
+
+    return {
+        "report_date": date_str,
+        "brief_id": brief_id,
+        "kind": norm_kind,
+        "subject": subject,
+        "ok": sent_count > 0 or (deduped_count > 0 and failed_count == 0 and unconfigured_count == 0),
+        "sent_count": sent_count,
+        "deduped_count": deduped_count,
+        "failed_count": failed_count,
+        "unconfigured_count": unconfigured_count,
+        "results": results,
+    }
+
+
+def send_test_report(
+    *,
+    to: Optional[Sequence[str]] = None,
+    report_date: Optional[str] = None,
+    force_regenerate: bool = False,
+    channels: Optional[Sequence[str]] = None,
+) -> Dict[str, Any]:
+    """Send a clearly tagged test email without consuming the scheduled dedupe slot."""
+    return deliver_daily_report(
+        report_date=report_date,
+        kind="TEST",
+        channels=channels or ["email"],
+        recipients_override=to,
+        force_regenerate=force_regenerate,
+        force_resend=True,
+        trigger="api_test",
+        retry_backoff=(0.0,),
+    )
+
+
+def list_daily_reports(limit: int = 30, offset: int = 0) -> Dict[str, Any]:
+    ensure_daily_report_tables()
+    norm_limit = max(1, min(int(limit or 30), 100))
+    norm_offset = max(0, int(offset or 0))
+    db = SessionLocal()
+    try:
+        total = db.query(DailyBrief).count()
+        rows = (
+            db.query(DailyBrief)
+            .order_by(DailyBrief.date_str.desc())
+            .offset(norm_offset)
+            .limit(norm_limit)
+            .all()
+        )
+        dates = [r.date_str for r in rows]
+        deliveries = (
+            db.query(DailyReportDelivery)
+            .filter(DailyReportDelivery.report_date.in_(dates))
+            .order_by(DailyReportDelivery.id.desc())
+            .all()
+            if dates
+            else []
+        )
+        by_date: Dict[str, List[DailyReportDelivery]] = {}
+        for d in deliveries:
+            by_date.setdefault(d.report_date, []).append(d)
+
+        items: List[Dict[str, Any]] = []
+        for r in rows:
+            dlist = by_date.get(r.date_str, [])
+            non_test = [d for d in dlist if d.kind != "TEST"]
+            primary = next((d for d in non_test if d.channel == "email"), None) or (non_test[0] if non_test else (dlist[0] if dlist else None))
+            headline = None
+            focus_count = 0
+            if r.report_json:
+                try:
+                    rj = json.loads(r.report_json)
+                    headline = (rj.get("three_minute_conclusion") or {}).get("headline")
+                    focus_count = int((rj.get("counts") or {}).get("focus_picks", 0))
+                except Exception:  # noqa: BLE001
+                    pass
+            items.append(
+                {
+                    "id": r.id,
+                    "date": r.date_str,
+                    "headline": headline,
+                    "l1_count": r.l1_count,
+                    "l2_count": r.l2_count,
+                    "l3_count": r.l3_count,
+                    "focus_picks_count": focus_count,
+                    "calendar_mode": r.calendar_mode,
+                    "generated_at": (r.generated_at or r.created_at).isoformat() if (r.generated_at or r.created_at) else None,
+                    "delivery_status": primary.status if primary else "NOT_SENT",
+                    "delivery_provider": primary.provider if primary else None,
+                    "provider_message_id": primary.provider_message_id if primary else None,
+                    "last_error": primary.error_detail if primary and primary.status != "SENT" else None,
+                    "sent_at": primary.sent_at.isoformat() if (primary and primary.sent_at) else None,
+                    "delivery_count": len(dlist),
+                }
+            )
+
+        return {
+            "total": total,
+            "limit": norm_limit,
+            "offset": norm_offset,
+            "items": items,
+        }
+    finally:
+        db.close()
+
+
+def get_daily_report_detail(date_str: str) -> Optional[Dict[str, Any]]:
+    ensure_daily_report_tables()
+    db = SessionLocal()
+    try:
+        r = db.query(DailyBrief).filter_by(date_str=date_str.strip()).first()
+        if r is None:
+            return None
+        deliveries = (
+            db.query(DailyReportDelivery)
+            .filter_by(report_date=r.date_str)
+            .order_by(DailyReportDelivery.id.desc())
+            .all()
+        )
+        parsed = None
+        if r.report_json:
+            try:
+                parsed = json.loads(r.report_json)
+            except Exception:  # noqa: BLE001
+                parsed = None
+        return {
+            "id": r.id,
+            "date": r.date_str,
+            "l1_count": r.l1_count,
+            "l2_count": r.l2_count,
+            "l3_count": r.l3_count,
+            "calendar_mode": r.calendar_mode,
+            "generated_at": (r.generated_at or r.created_at).isoformat() if (r.generated_at or r.created_at) else None,
+            "markdown": r.full_markdown,
+            "html": r.html_body,
+            "text": r.text_body,
+            "report": parsed,
+            "market_overview": json.loads(r.market_overview_json) if r.market_overview_json else {},
+            "deliveries": [_serialize_delivery(d) for d in deliveries],
+        }
+    finally:
+        db.close()
+
+
+def list_recent_deliveries(limit: int = 30) -> List[Dict[str, Any]]:
+    ensure_daily_report_tables()
+    db = SessionLocal()
+    try:
+        rows = (
+            db.query(DailyReportDelivery)
+            .order_by(DailyReportDelivery.id.desc())
+            .limit(max(1, min(int(limit or 30), 200)))
+            .all()
+        )
+        return [_serialize_delivery(r) for r in rows]
+    finally:
+        db.close()
+
+
+def daily_report_due_job(now_utc: Optional[datetime] = None) -> Dict[str, Any]:
+    """Periodic 60s check run by the VPS daemon scheduler.
+
+    Triggers generation + scheduled email delivery once the configured local
+    time (default 08:00 Asia/Shanghai) has passed and today's scheduled email
+    is not yet ``SENT``. Failed sends auto-retry after cooldown up to max_attempts.
+    """
+    cfg = get_report_settings()
+    if not cfg.get("enabled"):
+        return {"ran": False, "reason": "DISABLED"}
+
+    now = now_utc or _utc_now()
+    if now.tzinfo is None:
+        now = now.replace(tzinfo=timezone.utc)
+    tz = ZoneInfo(cfg["timezone"])
+    local_now = now.astimezone(tz)
+    date_str = local_now.date().isoformat()
+
+    hh, mm = [int(x) for x in cfg["send_time"].split(":")]
+    scheduled_dt = local_now.replace(hour=hh, minute=mm, second=0, microsecond=0)
+    if local_now < scheduled_dt:
+        return {"ran": False, "reason": "BEFORE_SCHEDULE", "date": date_str, "send_time": cfg["send_time"]}
+
+    ensure_daily_report_tables()
+    primary_ch = (cfg.get("channels") or ["email"])[0]
+    dedupe_key = f"DAILY_REPORT:{date_str}:{primary_ch}"
+    max_attempts = max(1, int(settings.DAILY_REPORT_MAX_ATTEMPTS or 3))
+
+    db = SessionLocal()
+    try:
+        existing = db.query(DailyReportDelivery).filter_by(dedupe_key=dedupe_key).first()
+        if existing is not None:
+            if existing.status == "SENT":
+                return {"ran": False, "reason": "ALREADY_SENT", "date": date_str}
+            if existing.status == "PENDING" and not _is_stale_pending(existing, now):
+                return {"ran": False, "reason": "IN_FLIGHT", "date": date_str}
+            if existing.status == "NOT_CONFIGURED":
+                # Don't hammer every 60s when unconfigured; retry at most every cooldown window
+                ref = existing.updated_at or existing.created_at
+                if ref and (_utc_naive(now) - ref).total_seconds() < AUTO_RETRY_COOLDOWN_SECONDS:
+                    return {"ran": False, "reason": "UNCONFIGURED_COOLDOWN", "date": date_str}
+            if existing.status == "FAILED":
+                if int(existing.attempts or 0) >= max_attempts:
+                    return {"ran": False, "reason": "MAX_ATTEMPTS_REACHED", "date": date_str}
+                ref = existing.updated_at or existing.created_at
+                if ref and (_utc_naive(now) - ref).total_seconds() < AUTO_RETRY_COOLDOWN_SECONDS:
+                    return {"ran": False, "reason": "RETRY_COOLDOWN", "date": date_str}
+    finally:
+        db.close()
+
+    with worker_lease_guard("worker:daily-report", ttl_seconds=600) as lease:
+        if not lease["acquired"]:
+            return {"ran": False, "reason": "LEASE_HELD", "date": date_str}
+        res = deliver_daily_report(
+            report_date=date_str,
+            kind="SCHEDULED",
+            channels=cfg["channels"],
+            force_regenerate=False,
+            force_resend=False,
+            trigger="scheduler",
+            now_utc=now,
+        )
+        logger.info(
+            "Daily report scheduler run date=%s sent=%s failed=%s unconfigured=%s",
+            date_str,
+            res["sent_count"],
+            res["failed_count"],
+            res["unconfigured_count"],
+        )
+        return {"ran": True, "date": date_str, "result": res}

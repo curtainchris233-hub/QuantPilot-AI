@@ -4721,3 +4721,188 @@ export function pushWeeklyDigest(payload?: {
     timeoutMs: 30_000,
   });
 }
+
+// ---------------------------------------------------------------------------
+// Automated Daily Research Report & Real Email Delivery (v3.9)
+// ---------------------------------------------------------------------------
+
+export type DailyReportDeliveryItem = {
+  id: number;
+  report_date: string;
+  brief_id: number | null;
+  kind: "SCHEDULED" | "MANUAL" | "TEST" | string;
+  channel: string;
+  provider: string | null;
+  dedupe_key: string | null;
+  recipients_masked: string | null;
+  subject: string | null;
+  status: "PENDING" | "SENT" | "FAILED" | "NOT_CONFIGURED" | string;
+  attempts: number;
+  provider_message_id: string | null;
+  error_detail: string | null;
+  latency_ms: number | null;
+  trigger: string | null;
+  claimed_at: string | null;
+  sent_at: string | null;
+  created_at: string | null;
+  updated_at: string | null;
+};
+
+export type DailyReportHistoryItem = {
+  id: number;
+  date: string;
+  headline: string | null;
+  l1_count: number;
+  l2_count: number;
+  l3_count: number;
+  focus_picks_count: number;
+  calendar_mode: string | null;
+  generated_at: string | null;
+  delivery_status: "SENT" | "FAILED" | "PENDING" | "NOT_CONFIGURED" | "NOT_SENT" | string;
+  delivery_provider: string | null;
+  provider_message_id: string | null;
+  last_error: string | null;
+  sent_at: string | null;
+  delivery_count: number;
+};
+
+export type DailyReportHistoryResponse = {
+  total: number;
+  limit: number;
+  offset: number;
+  items: DailyReportHistoryItem[];
+};
+
+export type DailyReportDetailResponse = {
+  id: number;
+  date: string;
+  l1_count: number;
+  l2_count: number;
+  l3_count: number;
+  calendar_mode: string | null;
+  generated_at: string | null;
+  markdown: string;
+  html: string | null;
+  text: string | null;
+  report: Record<string, unknown> | null;
+  deliveries: DailyReportDeliveryItem[];
+};
+
+export type DailyReportSendResponse = {
+  report_date: string;
+  brief_id: number | null;
+  kind: string;
+  subject: string;
+  ok: boolean;
+  sent_count: number;
+  deduped_count: number;
+  failed_count: number;
+  unconfigured_count: number;
+  results: Array<{
+    channel: string;
+    status: string;
+    deduped: boolean;
+    delivery: DailyReportDeliveryItem | null;
+  }>;
+};
+
+export type ReportSettingsPublic = {
+  enabled: boolean;
+  send_time: string;
+  timezone: string;
+  markets: string[];
+  supported_markets: string[];
+  recipients: string[];
+  recipients_masked: string[];
+  channels: string[];
+  supported_channels: string[];
+  updated_at: string | null;
+  max_attempts: number;
+  email_provider: {
+    provider: string | null;
+    configured: boolean;
+    requested_provider: string;
+    resend_configured: boolean;
+    smtp_configured: boolean;
+    sender_masked: string | null;
+    sandbox_sender: boolean;
+    sandbox_note_zh: string | null;
+    default_recipients_masked: string[];
+  };
+  other_channels: {
+    pushplus_configured: boolean;
+    discord_configured: boolean;
+  };
+};
+
+export function fetchDailyReportHistory(limit = 20, offset = 0): Promise<DailyReportHistoryResponse> {
+  return request<DailyReportHistoryResponse>(`/api/reports/daily?limit=${limit}&offset=${offset}`, {
+    timeoutMs: 15_000,
+  });
+}
+
+export function fetchDailyReportDetail(dateStr: string): Promise<DailyReportDetailResponse> {
+  return request<DailyReportDetailResponse>(`/api/reports/daily/${encodeURIComponent(dateStr)}`, {
+    timeoutMs: 15_000,
+  });
+}
+
+export function generateDailyReportNow(payload?: {
+  markets?: string[];
+  universe?: string[];
+}): Promise<{ status: string; date: string; markdown: string; html?: string | null }> {
+  return request(`/api/reports/daily/generate`, {
+    method: "POST",
+    body: JSON.stringify(payload || {}),
+    timeoutMs: 85_000,
+  });
+}
+
+export function sendDailyReportEmail(
+  dateStr: string,
+  payload?: {
+    channels?: string[];
+    to?: string[];
+    force_resend?: boolean;
+    force_regenerate?: boolean;
+  },
+): Promise<DailyReportSendResponse> {
+  return request<DailyReportSendResponse>(`/api/reports/daily/${encodeURIComponent(dateStr)}/send`, {
+    method: "POST",
+    body: JSON.stringify(payload || {}),
+    timeoutMs: 40_000,
+  });
+}
+
+export function testSendDailyReportEmail(payload?: {
+  to?: string[];
+  date?: string;
+  force_regenerate?: boolean;
+  channels?: string[];
+}): Promise<DailyReportSendResponse> {
+  return request<DailyReportSendResponse>(`/api/reports/daily/test-send`, {
+    method: "POST",
+    body: JSON.stringify(payload || {}),
+    timeoutMs: 40_000,
+  });
+}
+
+export function fetchReportSettings(): Promise<ReportSettingsPublic> {
+  return request<ReportSettingsPublic>("/api/settings/report", { timeoutMs: 12_000 });
+}
+
+export function updateReportSettings(payload: {
+  enabled?: boolean;
+  send_time?: string;
+  timezone?: string;
+  markets?: string[];
+  recipients?: string[];
+  channels?: string[];
+}): Promise<{ status: string; report: ReportSettingsPublic; message: string }> {
+  return request("/api/settings/report", {
+    method: "PUT",
+    body: JSON.stringify(payload),
+    timeoutMs: 15_000,
+  });
+}
+

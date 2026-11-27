@@ -53,6 +53,15 @@ def sync_market_data_job():
     except Exception as e:
         logger.error(f"Error in background sync job: {e}")
 
+def daily_report_scheduler_tick():
+    try:
+        from services.report_delivery import daily_report_due_job
+
+        daily_report_due_job()
+    except Exception as e:
+        logger.warning(f"Error in daily report due-check job: {e}")
+
+
 def start_scheduler():
     if not scheduler.running:
         scheduler.add_job(
@@ -60,10 +69,17 @@ def start_scheduler():
             "interval",
             minutes=settings.DATA_CACHE_TTL_MINUTES,
             id="market_data_sync",
-            replace_existing=True
+            replace_existing=True,
+        )
+        scheduler.add_job(
+            daily_report_scheduler_tick,
+            "interval",
+            seconds=60,
+            id="daily_report_due_check",
+            replace_existing=True,
         )
         scheduler.start()
-        logger.info("Market data background scheduler started.")
+        logger.info("Market data & daily report background scheduler started.")
 
 def stop_scheduler():
     if scheduler.running:

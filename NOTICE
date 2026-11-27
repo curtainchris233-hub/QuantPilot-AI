@@ -8,8 +8,8 @@ QuantPilot AI is licensed under the MIT License (see LICENSE).
 QuantPilot AI installs standard permissive open-source packages via pip / npm
 without copying their source code into this repository, including:
 - FastAPI, Pydantic, SQLAlchemy, Uvicorn, HTTPX (MIT / BSD)
-- PyArrow, DuckDB, SciPy, scikit-learn, LightGBM, QuantStats, skfolio, ta
-  (Apache-2.0 / MIT / BSD-3-Clause)
+- PyArrow, DuckDB, SciPy, scikit-learn, LightGBM, QuantStats, skfolio, ta,
+  exchange_calendars (Apache-2.0 / MIT / BSD-3-Clause)
 - Next.js, React, Tailwind CSS, TradingView Lightweight Charts, Recharts,
   Better Auth, Drizzle ORM, Mastra (@mastra/core) (MIT / Apache-2.0)
 

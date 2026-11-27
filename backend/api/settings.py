@@ -363,3 +363,30 @@ def test_webhook_push(payload: Dict[str, Any] = Body(default={})):
         change_type="TEST_PING",
         override_cfg=override or None,
     )
+
+
+@router.get("/report")
+def get_daily_report_settings():
+    """Return non-secret daily research report schedule, markets, recipients & email provider status."""
+    from services.report_delivery import get_report_settings_public
+
+    return get_report_settings_public()
+
+
+@router.put("/report")
+def update_daily_report_settings(payload: Dict[str, Any] = Body(...)):
+    """Persist daily report schedule, markets, recipients & channels (secrets remain env-only)."""
+    from services.report_delivery import save_report_settings
+
+    try:
+        public_cfg = save_report_settings(payload)
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=400,
+            detail={"code": "INVALID_REPORT_SETTINGS", "message": str(exc)},
+        )
+    return {
+        "status": "UPDATED",
+        "report": public_cfg,
+        "message": "每日投研日报投递设置已保存。",
+    }

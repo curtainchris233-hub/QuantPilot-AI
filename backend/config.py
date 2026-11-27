@@ -7,7 +7,7 @@ BASE_DIR = Path(__file__).resolve().parent
 
 class Settings(BaseSettings):
     APP_NAME: str = "QuantPilot AI"
-    APP_VERSION: str = "3.8.0"
+    APP_VERSION: str = "3.9.0"
     ENVIRONMENT: str = "development"
     DEBUG: bool = True
     HOST: str = "127.0.0.1"
@@ -47,6 +47,22 @@ class Settings(BaseSettings):
     PUSHPLUS_TOKEN: str = ""
     DISCORD_WEBHOOK_URL: str = ""
     TRADINGVIEW_WEBHOOK_SECRET: str = ""
+
+    # Daily research email delivery (v3.9). Credentials are env-only and never returned by any API.
+    EMAIL_PROVIDER: str = "auto"  # auto | resend | smtp | none
+    SMTP_HOST: str = ""
+    SMTP_PORT: int = 465
+    SMTP_USER: str = ""
+    SMTP_PASSWORD: str = ""
+    SMTP_USE_SSL: str = "auto"  # auto (465 => SSL, else STARTTLS) | true | false
+    SMTP_FROM: str = ""
+    DAILY_REPORT_ENABLED: bool = True
+    DAILY_REPORT_TIME: str = "08:00"
+    DAILY_REPORT_TIMEZONE: str = "Asia/Shanghai"
+    DAILY_REPORT_MARKETS: str = "CN,HK,US,CRYPTO"
+    DAILY_REPORT_RECIPIENTS: str = ""  # falls back to ALERT_EMAIL_TO
+    DAILY_REPORT_MAX_ATTEMPTS: int = 3
+    PUBLIC_BASE_URL: str = ""
 
     # Upstream Adapters
     ADAPTERS_VR_PATH: str = str(BASE_DIR.parent.parent / "Vibe-Research")

@@ -32,16 +32,18 @@ QuantPilot AI 是一个可以在自己电脑上运行的投资研究工具，支
 
 **选股雷达**在内置股票池内按投资价值、交易时机、风险和市盈率筛选。打开**个股详情**除查看财务指标、三维评分依据与美股期权主力墙外，还可对照当日静态锁定的 `S1/S2/R1/R2` 筹码支撑阻力（盘中不随现价漂移，自动识别破位后的顶底互换与订单流净 Delta 确认）、**订单流透镜**（时段锚定 CVD、Delta Pulse 热力 K 线、吸收/高潮标记与右侧活跃波段 `POC / dPOC` 净 Delta 剖面，强制披露真实逐笔/近似口径）与 15 日时空推演走廊。
 
-[极夜深色工作台（CNY 多币种净值）](docs/screenshots/22-glacier-dark-cny-workbench.png) · [组合相关性与压力测试](docs/screenshots/25-portfolio-correlation-stress.png) · [Pine v6 双向告警闭环](docs/screenshots/26-pine-webhook-bridge.png) · [每周复盘归因周报](docs/screenshots/27-weekly-attribution-digest.png) · [订单流透镜（CVD + 波段剖面）](docs/screenshots/20-stock-orderflow-lens.png) · [AI 5Y 预测与订单流消融](docs/screenshots/24-predictions-orderflow-ablation.png)
+[每日投研邮件与投递中心（v3.9）](docs/screenshots/28-daily-report-email-center.png) · [极夜深色工作台（CNY 多币种净值）](docs/screenshots/22-glacier-dark-cny-workbench.png) · [组合相关性与压力测试](docs/screenshots/25-portfolio-correlation-stress.png) · [Pine v6 双向告警闭环](docs/screenshots/26-pine-webhook-bridge.png) · [每周复盘归因周报](docs/screenshots/27-weekly-attribution-digest.png) · [订单流透镜（CVD + 波段剖面）](docs/screenshots/20-stock-orderflow-lens.png)
 
-### 概率推演、证据链研报、缠论 Pro 与双向纪律校验
+### 概率推演、证据链研报、缠论 Pro 与自动化投研日报
 
 **AI 预测**基于 5 年长面板 24 维因果特征、`NEXT_OPEN` 三重屏障打标与 Platt 概率校准 LightGBM，提供 10 日突破/回撤条件概率、带 11 日隔离带的样本外 `ROC-AUC / Brier` 真实记分卡、**24F 基线 vs 28F 订单流特征样本外消融记分卡**（仅当样本外 `ΔAUC ≥ +0.003` 且 Brier 不劣化时才允许晋级），以及融合 `KNN-5` 历史相似形态与零漂移 `FFT` 的 15 日时空推演走廊（美/港/A 股跳过周末，加密现货启用 7×24 连续自然日轴，支持毫秒级现价重锚定）。
 
-**AI 研报**列出已知事实、量化判断与证伪条件，每条带编号的引用均可溯源至原始证据，支持「反方压力测试」与分角色大模型路由 + 结构化裁判。**K 线趋势**升级为净室 **缠论 Pro** 引擎，支持 `实用新笔 / 严格五K / 敏锐短线` 口径切换、趋势背驰与盘整背驰拆分、融合因果订单流共振加分的 0–100 信号质量分与单点止损、实时 `1B/2B/3B/1S/3S` 结构预判监控表（`≤0.5%` 临近触发提醒）、全链路不变量自检与一键导出 **TradingView Pine v6 双向脚本**。**信号中心**支持接收 **TradingView Webhook 外部告警**（常量时间 `hmac.compare_digest` 验签 + 跨市场代码归一 + `RiskGuard → AI Veto → 18 条交易法则` 三闸联审，100% 强制人工确认、绝不盲打实盘）、管理价格/均线穿越提醒、生成每日投研晨报与 **自动化每周复盘归因周报**（周六 `09:00 BJT` 自动汇总多币种 Alpha/FX 归因、FIFO 交易滑点、Brier 校准、影子盘优胜劣汰与下周宏观/财报黑窗并幂等推送），并在收盘后按 `EOD / T+3 / T+5` 与 T1-先于-止损规则输出 **Brier 概率校准表**。
+**AI 研报**列出已知事实、量化判断与证伪条件，每条带编号的引用均可溯源至原始证据，支持「反方压力测试」与分角色大模型路由 + 结构化裁判。**K 线趋势**升级为净室 **缠论 Pro** 引擎，支持 `实用新笔 / 严格五K / 敏锐短线` 口径切换、趋势背驰与盘整背驰拆分、融合因果订单流共振加分的 0–100 信号质量分与单点止损、实时 `1B/2B/3B/1S/3S` 结构预判监控表（`≤0.5%` 临近触发提醒）、全链路不变量自检与一键导出 **TradingView Pine v6 双向脚本**。**信号中心**现已内置 **自动化每日投研日报与真实邮件投递中心（`v3.9`）**：默认每日北京时间 `08:00` 由常驻 Worker 调度（GitHub Actions 共享台账兜底），按 `exchange_calendars` 精准识别 A 股 / 港股 / 美股节假日与休市规则（非交易日绝不重复包装旧行情，加密资产保持 7×24 监控），自动组装十节结构化中文晨报（每条判断附来源/时间/依据/风险/失效条件，重点标的 0–5 个宁缺毋滥）并经 **Resend / SMTP 双通道** 真实投递 640px 手机友好 HTML 邮件，支持历史归档、发送状态审计、测试发送与失败补发；同时整合 TradingView Webhook 三闸联审、价格/均线提醒、每周复盘归因周报与 Brier 校准台账。
 
 <details>
-<summary>查看缠论 Pro、Pine 双向闭环、订单流透镜与每周归因周报界面</summary>
+<summary>查看每日投研邮件中心、缠论 Pro、Pine 双向闭环、订单流透镜与每周归因周报界面</summary>
+
+![每日投研日报与真实邮件投递中心，展示历史日期归档、Resend/SMTP 投递审计状态与 640px 手机端 HTML 沙箱预览](docs/screenshots/28-daily-report-email-center.png)
 
 ![TradingView Pine v6 双向告警闭环，展示跨市场代码归一、三闸联审裁决与人工复核下单入口](docs/screenshots/26-pine-webhook-bridge.png)
 
@@ -78,7 +80,7 @@ QuantPilot AI 是一个可以在自己电脑上运行的投资研究工具，支
 
 <a id="glacier-ux-motion"></a>
 
-工作台支持浅色「冰川晨光（Glacier Light）」与深色「极夜冰川（Glacier Dark，零紫色强调）」双主题切换、通透/高清晰双读数模式，以及 **`⌘+Shift+H`（`Ctrl+Shift+H`）一键金额隐私遮罩**（隐藏账户净值、盈亏额、冲击损益与周报金额，保留股价与涨跌幅百分比，便于安全截屏分享）。[查看全部 27 张界面截图](docs/screenshots)
+工作台支持浅色「冰川晨光（Glacier Light）」与深色「极夜冰川（Glacier Dark，零紫色强调）」双主题切换、通透/高清晰双读数模式，以及 **`⌘+Shift+H`（`Ctrl+Shift+H`）一键金额隐私遮罩**（隐藏账户净值、盈亏额、冲击损益与周报金额，保留股价与涨跌幅百分比，便于安全截屏分享）。[查看全部 28 张界面截图](docs/screenshots)
 
 <a id="quickstart"></a>
 
@@ -212,10 +214,11 @@ flowchart TD
 
 ## 开发进度与演进路线
 
-当前版本 **`v3.8.0`**（已合入 **PR #1–#30**）已完整交付「组合相关性热力图与多币种极端情景压测 × TradingView Pine v6 双向告警闭环 × 自动化每周复盘归因周报与多渠道推送」升级（100% MIT 净室实现，致谢详见 [NOTICE](NOTICE)），涵盖 **11 个前端页面路由**、**4 组服务端安全网关路由**、**17 个后端业务包 / 104 条 OpenAPI 路径（121 个 HTTP 操作）**、**426 项离线自动化测试**与 **27 张实测截图**，支持本地零配置即开即用与免费云原生（Vercel + Supabase + Upstash + Cloudflare R2 + GitHub Actions）双模部署：
+当前版本 **`v3.9.0`**（含 **PR #1–#31**）已完成核心产品路线第一阶段「自动化多市场每日投研日报与真实邮件投递」（100% MIT 净室实现，致谢详见 [NOTICE](NOTICE)），涵盖 **11 个前端页面路由**、**4 组服务端安全网关路由**、**17 个后端业务包 / 111 条 OpenAPI 路径（129 个 HTTP 操作）**、**437 项离线自动化测试**与 **28 张实测截图**，支持本地零配置即开即用、VPS 常驻进程与免费云原生（Vercel + Supabase + Upstash + Cloudflare R2 + GitHub Actions）混合部署：
 
 | 模块领域 | 主要代码与页面入口 | 当前状态 | 运行前提与说明 |
 | --- | --- | --- | --- |
+| 自动化每日投研日报与真实邮件投递 | [backend/decision/daily_report.py](backend/decision/daily_report.py) · [backend/sentinel/email_providers.py](backend/sentinel/email_providers.py) · [backend/services/market_calendar.py](backend/services/market_calendar.py) · [backend/services/report_delivery.py](backend/services/report_delivery.py) · `/signals?tab=brief` · `/settings` | ✅ 已完成（`v3.9`） | **Resend + SMTP 双通道真实投递**（未配置诚实标 `NOT_CONFIGURED`，绝不伪装成功）；`exchange_calendars` 多市场休市日历（非交易日不复述旧行情，加密 7×24）；十节结构化中文晨报 + 每条判断 5 字段溯源 + 0–5 宁缺毋滥重点标的 + 640px 手机 HTML 邮件 + 历史归档/补发/测试发送/08:00 BJT 自动调度 |
 | 跨市场行情、SSE 流与机构数据源 | [backend/data_gateway](backend/data_gateway) · [backend/api/market.py](backend/api/market.py) · `/` · `/settings` | ✅ 已完成（`v3.2–v3.7`） | 联网即用（Yahoo、腾讯、CBOE、Nasdaq、SEC EDGAR、美联储 H.15）；内置 4 层并发/熔断韧性、`±40%` 拆合股守护与有界 SSE 实时行情流 |
 | 5Y 校准预测、订单流消融与 Parquet 湖 | [backend/ml](backend/ml) · [backend/storage/parquet_lake.py](backend/storage/parquet_lake.py) · `/predictions` | ✅ 已完成（`v3.5–v3.7`） | `PyArrow + DuckDB` 列式湖、24 维因果特征、`NEXT_OPEN` 三重屏障 Platt 校准 LightGBM、11 日隔离带 OOS 记分卡、`24F vs 28F` 订单流消融门槛、`BTC` 7×24 自然日推演与 `<50ms` 现价重锚定 |
 | 静态筹码 S/R 锚定与四维市场温度计 | [backend/services/sr_anchor.py](backend/services/sr_anchor.py) · [backend/services/market_temperature.py](backend/services/market_temperature.py) · `/` · `/stock/[symbol]` | ✅ 已完成（`v3.5–v3.6`） | 当日静态锁定 `S1/S2/R1/R2`（筹码峰 POC / 缺口结构 / ATR，盘中零漂移 + 五态顶底互换 + 净 Delta 突破确认）；`NQ=F/ES=F` 期货先导哨与纯美股零跨资产污染四维温度计 |
@@ -225,10 +228,10 @@ flowchart TD
 | 交易台 18 条法则、Brier 校准与每周归因周报 | [backend/trading/trade_laws.py](backend/trading/trade_laws.py) · [backend/decision/weekly_digest.py](backend/decision/weekly_digest.py) · `/signals` | ✅ 已完成（`v3.6–v3.8`） | Post-LLM 只能收紧的 18 条确定性法则、T1-先于-止损结算与 4 档 Brier 向下校准；每周六 `09:00 BJT` 自动汇总五维归因周报并经 `AlertLedger` 多渠道幂等推送 |
 | 实测三维评分与证据链研报 | [backend/scoring](backend/scoring) · [backend/research](backend/research) · `/research` · `/screener` | ✅ 已完成（`v2.0–v3.6`） | `ta` 扩展量价指标、`measured_v2` 评分、10 维证据简报与反方压力测试免配置可用；Mastra 支持分角色 `LLM_MODEL_*` 路由、Zod 结构化裁判与 Token 成本表 |
 | 机构级策略实验室、底仓停泊与高原压测 | [backend/backtest](backend/backtest) · `/strategy` · `/trading` | ✅ 已完成（`v2.2–v3.7`） | `QQQ/SPY` SMA200 底仓停泊 + Top-K 卫星轮动、2D 参数稳健性高原热力图、向量化 Monte Carlo 尾部压测、`QuantStats` 体检、`skfolio` 四维组合优化及零资金影子盘 |
-| 多币种净值、双主题终端与分布式租约运维 | [backend/services/fx_rates.py](backend/services/fx_rates.py) · [frontend/src/lib/preferences.tsx](frontend/src/lib/preferences.tsx) · [backend/sentinel/lease_lock.py](backend/sentinel/lease_lock.py) | ✅ 已完成（`v3.4a–v3.8`） | 默认 **`CNY`（`¥`）** 零残差汇率损益剥离、Glacier Light / Glacier Dark 双主题、`⌘+Shift+H` 金额隐私遮罩、Better Auth 网关与 `worker.py` 分布式租约互斥锁 |
+| 多币种净值、双主题终端与分布式租约运维 | [backend/services/fx_rates.py](backend/services/fx_rates.py) · [frontend/src/lib/preferences.tsx](frontend/src/lib/preferences.tsx) · [backend/sentinel/lease_lock.py](backend/sentinel/lease_lock.py) | ✅ 已完成（`v3.4a–v3.9`） | 默认 **`CNY`（`¥`）** 零残差汇率损益剥离、Glacier Light / Glacier Dark 双主题、`⌘+Shift+H` 金额隐私遮罩、Better Auth 网关与 `worker.py` 分布式租约互斥锁 |
 
 <details>
-<summary>查看已完成阶段记录（Phase 0 → v3.8）</summary>
+<summary>查看已完成阶段记录（Phase 0 → v3.9）</summary>
 
 1. **基础修复与多市场引擎统一（Phase 0–2 · PR #1–#2）**：恢复前后端构建与自动检查流水线，确立缺失数据显式标注原则；打通美股、港股、A 股与加密现货行情网关，上线 `measured_v2` 三维实测评分与确定性证据链研报。
 2. **个人投资工作台与缠论趋势终端（Phase 3 · PR #3–#4）**：建成跨市场投资工作台、实时快讯影响分析、个股研究页，以及支持缠论自动画线、多周期共振与零未来函数历史回放的 `/trend` 工作台。
@@ -239,17 +242,20 @@ flowchart TD
 7. **开源量化科学栈替换与 5Y AI 预测雷达（v3.5 · PR #20–#21）**：引入 `pyarrow`、`duckdb`、`ta`、`quantstats`、`skfolio`、`lightgbm`、`scikit-learn`、`scipy` 替换底层手写数值轮子；上线 R2/本地 `float32` Parquet 湖、5 年长面板三重屏障校准 LightGBM 与 15 日 KNN/FFT 时空周期推演（`/predictions`）、当日静态 `S1/S2/R1/R2` 筹码锚定机以及 `NQ=F/ES=F` 股指期货先导四维温度计。
 8. **交易台纪律 × 净室缠论 Pro × 订单流透镜（v3.6 · PR #22–#24）**：上线 18 条 Post-LLM 只能收紧的确定性交易法则闸门、Brier 概率向下校准、MIT TradingView Pine v6 导出、净室缠论 Pro（`practical / strict / loose` 预设、0–100 质量分、预判监控表）以及三档来源诚实披露的订单流透镜（CVD / Delta Pulse / 右侧波段 `POC/dPOC` 剖面）。
 9. **底仓停泊、参数高原压测、CNY 多币种归因与极夜深色终端（v3.7 · PR #25–#27）**：上线 `QQQ/SPY` SMA200 动态底仓停泊 + Top-K 卫星轮动、2D 参数稳健性高原防过拟合热力图与向量化 Monte Carlo 路径压测、默认 **`CNY`（`¥`）** 零残差多币种归因、`24F vs 28F` 样本外消融记分卡、Glacier Dark 主题、`⌘+Shift+H` 金额隐私遮罩、SSE 实时流与分布式 Worker 租约锁。
-10. **组合相关性压测 × Pine v6 双向闭环 × 每周复盘归因周报（v3.8 · PR #28–#30，当前版本）**：
-    - **PR-A（PR #28）**：上线跨标的组合风险雷达（[portfolio_diagnostics.py](backend/trading/portfolio_diagnostics.py)，含 `Ledoit-Wolf` 收缩相关性矩阵、有效独立押注 `Neff`、四大极端情景在 `CNY / USD / HKD` 下的零残差冲击拆解、`skfolio HRP / Min-CVaR` 调仓差额、低相关对冲候选）与可选 Mastra 跨标的组合顾问（`/api/mastra/portfolio`）。
-    - **PR-B（PR #29）**：升级双向 MIT TradingView Pine v6 导出与安全 Webhook 接收桥（[tv_webhook.py](backend/services/tv_webhook.py)，常量时间 `hmac.compare_digest` 验签、跨市场代码归一、三闸联审与 100% 人工确认红线 + 本地一键零配置演练）。
-    - **PR-C（PR #30）**：上线机构级每周投研与归因复盘周报（[weekly_digest.py](backend/decision/weekly_digest.py) + `WeeklyDigestCard.tsx` + `BriefMarkdown` GFM 表格渲染）、周六 `09:00 BJT` 定时任务与多渠道幂等推送。
+10. **组合相关性压测 × Pine v6 双向闭环 × 每周复盘归因周报（v3.8 · PR #28–#30）**：上线跨标的组合风险雷达（[portfolio_diagnostics.py](backend/trading/portfolio_diagnostics.py)）、双向 MIT TradingView Pine v6 安全 Webhook 桥（[tv_webhook.py](backend/services/tv_webhook.py)）与每周五维复盘归因周报（[weekly_digest.py](backend/decision/weekly_digest.py)）。
+11. **自动化多市场每日投研日报与真实邮件投递（v3.9 · PR #31，当前版本）**：
+    - 接入 `exchange_calendars` 多市场交易日历（[market_calendar.py](backend/services/market_calendar.py)），按北京时间切分日报日期，非交易日绝不重复包装旧行情，加密资产保持 7×24 监控。
+    - 升级十节结构化中文投研日报（[daily_report.py](backend/decision/daily_report.py)）与 640px 手机友好内联 CSS HTML 模板（[report_email.py](backend/decision/report_email.py)），每条投资判断均标注来源、时间、依据、风险与失效条件，重点标的 0–5 个宁缺毋滥。
+    - 实现 **Resend + SMTP 双通道真实投递**（[email_providers.py](backend/sentinel/email_providers.py)）、`DailyReportDelivery` 幂等审计台账、瞬态失败重试、卡死 `PENDING` 超时重领、失败补发、测试发送与 VPS 08:00 BJT 自动调度 + GitHub Actions 兜底（[report_delivery.py](backend/services/report_delivery.py)、[api/reports.py](backend/api/reports.py)、`DailyReportCenter.tsx`、`DailyReportSettingsCard.tsx`）。
 
 </details>
 
-**下一步开发计划**（成熟 GitHub 项目对标矩阵、许可证边界与架构图见 **[架构与演进路线图](docs/ROADMAP.md)**）：
+**下一步核心产品路线**（审计细节与阶段验收见 **[架构与演进路线图](docs/ROADMAP.md)**）：
 
-- **云端生产环境一键激活（`v3.4b` Cloud Activation）**：在真实托管环境注入 Supabase / Upstash / R2 / Resend 环境变量并执行 `npx drizzle-kit push` 完成线上实盘观测闭环。
-- **`v4.0`（重型可选连接器、开放只读 MCP 与智能执行拆单）**：基于 [requirements-extra.txt](backend/requirements-extra.txt) 按需懒加载启用 `CcxtBrokerAdapter`（100+ 加密所）与 `AkShareProvider`（A 股北向/资金流），开放限流只读 MCP Tools / 研究 API 与大额委托 TWAP 分批拆单算法。
+- **第二阶段（`v4.0` 独立即时监控与统一通知）**：拆出独立 `worker.py --mode monitor`（轮询频率与缓存 TTL 解耦，确认到通知 ≤60 秒并记录全链路延迟）、统一 L1/L2/L3 信号事件生命周期与 episode 去重（不误吞再触发/升级/失效）、统一 Email / PushPlus / Telegram / Bark / Discord 通知台账并接入 `TradePlan` 完整推送载荷。
+- **第三阶段（`v4.1` 策略版本管理、准入门禁与信号绩效）**：不可变 `StrategyVersion`、跨市场统一成本与下一根 K 线开盘成交模型、真正滚动 Walk-Forward、验证 → 影子盘 → 人工审核准入门禁、禁止删除亏损影子盘与历史信号。
+- **第四阶段（`v4.2` 授权实盘执行加固）**：按策略版本/账户/范围/预算/有效期的独立授权绑定、熔断重锁与暂停保护、行情/快照新鲜度与 A 股涨跌停/停牌/港股手数前置校验、部分成交对账与策略仓位归属。
+- **第五阶段（`v4.3` 链上资产研究与信号提醒，现货优先）**：以 `链 + 代币合约地址` 为唯一身份接入 DEX 流动性与链上异动信号，明确区分 CEX 现货与链上资产，提供流动性/滑点/Gas/合约/授权交易前检查（默认不签名、不开杠杆）。
 
 <a id="testing"></a>
 

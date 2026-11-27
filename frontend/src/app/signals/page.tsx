@@ -16,7 +16,6 @@ import {
   RefreshCw,
   RotateCcw,
   ShieldAlert,
-  Sparkles,
   Trash2,
 } from "lucide-react";
 import {
@@ -25,20 +24,18 @@ import {
   checkPriceAlerts,
   deletePriceAlert,
   fetchActiveSignals,
-  fetchDailyBrief,
   fetchPriceAlerts,
   fetchSignalLedger,
   updatePriceAlert,
   type ActiveSignals,
-  type DailyBrief,
   type PriceAlertItem,
   type PriceAlertsListResponse,
   type SignalItem,
   type SignalLedgerSummaryResponse,
   type TradePlan,
 } from "@/lib/api";
-import { BriefMarkdown } from "@/components/BriefMarkdown";
 import { BrierCalibrationCard } from "@/components/BrierCalibrationCard";
+import { DailyReportCenter } from "@/components/DailyReportCenter";
 import { PineWebhookBridgeCard } from "@/components/PineWebhookBridgeCard";
 import { PriceAlertModal } from "@/components/PriceAlertModal";
 import TradePlanModal from "@/components/TradePlanModal";
@@ -131,10 +128,8 @@ function SignalCenterContent() {
 
   const [signals, setSignals] = useState<LoadState<ActiveSignals>>({ state: "loading" });
   const [refreshing, setRefreshing] = useState(false);
-  const [brief, setBrief] = useState<LoadState<DailyBrief>>({ state: "loading" });
   const [activePlan, setActivePlan] = useState<SignalItem | null>(null);
   const [activeWebhookPlan, setActiveWebhookPlan] = useState<TradePlan | null>(null);
-  const [generating, setGenerating] = useState(false);
 
   // Price & SMA-Crossing Alerts state
   const [alertsState, setAlertsState] = useState<LoadState<PriceAlertsListResponse>>({
@@ -207,26 +202,6 @@ function SignalCenterContent() {
     }
   }, [toast]);
 
-  const loadBrief = useCallback(async (force = false) => {
-    if (!force) {
-      setBrief((prev) => (prev.state === "ready" ? prev : { state: "loading" }));
-    }
-    try {
-      const data = await fetchDailyBrief(force);
-      setBrief({ state: "ready", data });
-      if (force) {
-        toast({ tone: "success", title: "投研日报已重新生成", durationMs: 2600 });
-      }
-    } catch (e) {
-      const err = e as ApiError;
-      if (force) {
-        toast({ tone: "danger", title: "生成日报失败", description: err.message });
-      } else {
-        setBrief({ state: "error", error: err.message, code: err.code });
-      }
-    }
-  }, [toast]);
-
   const loadAlerts = useCallback(async () => {
     try {
       const res = await fetchPriceAlerts();
@@ -249,10 +224,9 @@ function SignalCenterContent() {
 
   useEffect(() => {
     loadSignals(false);
-    loadBrief(false);
     loadAlerts();
     loadLedger();
-  }, [loadSignals, loadBrief, loadAlerts, loadLedger]);
+  }, [loadSignals, loadAlerts, loadLedger]);
 
   const handleBackfillLedger = async () => {
     setBackfillingLedger(true);
@@ -343,12 +317,6 @@ function SignalCenterContent() {
     signals.state === "ready" ? { risk: l1.length, plans: l2.length, watch: l3.length } : null;
   const alertBadgeCount =
     alertsState.state === "ready" ? alertsState.data.active_count + alertsState.data.triggered_count : null;
-
-  const generateBrief = async () => {
-    setGenerating(true);
-    await loadBrief(true);
-    setGenerating(false);
-  };
 
   return (
     <div className="space-y-4">
@@ -990,71 +958,7 @@ function SignalCenterContent() {
               {reportMode === "weekly" ? (
                 <WeeklyDigestCard />
               ) : (
-                <Card>
-                  <CardHeader
-                    className={CARD_HEAD}
-                    title="结构化投研日报"
-                    description="由量化规则根据当前行情与信号汇总，不是主观预测。"
-                    aside={
-                      <div className="flex items-center gap-2">
-                        {brief.state === "ready" && brief.data.date ? (
-                          <Badge tone="neutral">{brief.data.date}</Badge>
-                        ) : null}
-                        <Button
-                          size="sm"
-                          variant="primary"
-                          onClick={generateBrief}
-                          loading={generating}
-                          icon={<Sparkles className="h-3.5 w-3.5" />}
-                        >
-                          重新生成
-                        </Button>
-                      </div>
-                    }
-                  />
-                  {brief.state === "loading" ? (
-                    <LoadingBlock label="正在拉取最新投研日报…" rows={5} />
-                  ) : null}
-                  {brief.state === "error" ? (
-                    <ErrorBlock
-                      title="日报读取失败"
-                      message={`${brief.error}${brief.code ? `（${brief.code}）` : ""}`}
-                      retrying={generating}
-                      onRetry={() => loadBrief(true)}
-                    />
-                  ) : null}
-                  {brief.state === "ready" ? (
-                    !brief.data.markdown ? (
-                      <EmptyBlock
-                        title="今日尚未生成投研日报"
-                        description="点击右上角「重新生成」，系统将按最新跨市场行情与信号组装完整日报。"
-                        action={
-                          <Button
-                            size="sm"
-                            variant="primary"
-                            onClick={generateBrief}
-                            loading={generating}
-                          >
-                            立即生成今日日报
-                          </Button>
-                        }
-                      />
-                    ) : (
-                      <>
-                        {brief.data.status === "CACHED" ? (
-                          <div className="px-4 pt-2">
-                            <Notice tone="info">
-                              当前展示的是今日已生成快照，如需按最新行情更新，可点击右上角「重新生成」。
-                            </Notice>
-                          </div>
-                        ) : null}
-                        <div className="px-4 py-3">
-                          <BriefMarkdown markdown={brief.data.markdown} />
-                        </div>
-                      </>
-                    )
-                  ) : null}
-                </Card>
+                <DailyReportCenter />
               )}
             </div>
           ) : null}

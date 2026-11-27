@@ -27,6 +27,7 @@ on:
         type: choice
         options:
           - sync
+          - daily-report
           - brief
           - weekly-digest
           - train-ml
@@ -65,6 +66,7 @@ jobs:
           PYTHONPATH: backend
           ENVIRONMENT: production
           ENABLE_SCHEDULER: "false"
+          HAS_SHARED_DB: ${{ secrets.DATABASE_URL != '' && 'true' || 'false' }}
           DATABASE_URL: ${{ secrets.DATABASE_URL || 'sqlite:///./backend/data/quantpilot.db' }}
           DIRECT_DATABASE_URL: ${{ secrets.DIRECT_DATABASE_URL }}
           UPSTASH_REDIS_REST_URL: ${{ secrets.UPSTASH_REDIS_REST_URL }}
@@ -76,9 +78,18 @@ jobs:
           R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
           R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
           R2_BUCKET: ${{ secrets.R2_BUCKET || 'quantpilot-archive' }}
+          EMAIL_PROVIDER: ${{ secrets.EMAIL_PROVIDER || 'auto' }}
           RESEND_API_KEY: ${{ secrets.RESEND_API_KEY }}
           ALERT_EMAIL_FROM: ${{ secrets.ALERT_EMAIL_FROM }}
           ALERT_EMAIL_TO: ${{ secrets.ALERT_EMAIL_TO }}
+          DAILY_REPORT_RECIPIENTS: ${{ secrets.DAILY_REPORT_RECIPIENTS }}
+          DAILY_REPORT_MARKETS: ${{ secrets.DAILY_REPORT_MARKETS || 'CN,HK,US,CRYPTO' }}
+          SMTP_HOST: ${{ secrets.SMTP_HOST }}
+          SMTP_PORT: ${{ secrets.SMTP_PORT || '465' }}
+          SMTP_USER: ${{ secrets.SMTP_USER }}
+          SMTP_PASSWORD: ${{ secrets.SMTP_PASSWORD }}
+          SMTP_FROM: ${{ secrets.SMTP_FROM }}
+          PUBLIC_BASE_URL: ${{ secrets.PUBLIC_BASE_URL }}
           PUSHPLUS_TOKEN: ${{ secrets.PUSHPLUS_TOKEN }}
           DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
           LLM_BASE_URL: ${{ secrets.LLM_BASE_URL }}
@@ -100,7 +111,12 @@ jobs:
 
           if [ "${MODE}" = "both" ]; then
             python backend/worker.py --mode sync
-            python backend/worker.py --mode brief
+            if [ "${HAS_SHARED_DB}" = "true" ] || [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+              python backend/worker.py --mode daily-report
+            else
+              echo "WARNING: DATABASE_URL secret is not configured; generating daily report without email send to avoid duplicate sends against VPS."
+              python backend/worker.py --mode daily-report --no-alerts
+            fi
           else
             python backend/worker.py --mode "${MODE}"
           fi

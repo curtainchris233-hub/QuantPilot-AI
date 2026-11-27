@@ -14,6 +14,7 @@ import {
   type AppConfig,
   type ProviderCatalogResponse,
 } from "@/lib/api";
+import { DailyReportSettingsCard } from "@/components/DailyReportSettingsCard";
 import { LlmSettingsCard } from "@/components/LlmSettingsCard";
 import { WebhookSettingsCard } from "@/components/WebhookSettingsCard";
 import {
@@ -258,6 +259,8 @@ export default function SettingsPage() {
           </Button>
         }
       />
+
+      <DailyReportSettingsCard />
 
       <LlmSettingsCard />
 

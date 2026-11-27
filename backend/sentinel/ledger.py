@@ -28,6 +28,20 @@ def build_dedupe_key(
     )
 
 
+# A PENDING slot older than this is treated as a crashed in-flight send and may be reclaimed.
+STALE_PENDING_SECONDS = 600
+
+
+def _is_stale_pending(record: AlertLedger, now: Optional[datetime] = None) -> bool:
+    ref = getattr(record, "updated_at", None) or record.created_at
+    if ref is None:
+        return True
+    if ref.tzinfo is None:
+        ref = ref.replace(tzinfo=timezone.utc)
+    cur = now or datetime.now(timezone.utc)
+    return (cur - ref).total_seconds() >= STALE_PENDING_SECONDS
+
+
 class AlertLedgerService:
     """Database-backed idempotent ledger for outbound Sentinel alerts."""
 
@@ -49,13 +63,16 @@ class AlertLedgerService:
         dedupe_key = build_dedupe_key(market_date, symbol, alert_type, channel)
         existing = db.query(AlertLedger).filter_by(dedupe_key=dedupe_key).first()
         if existing is not None:
-            if existing.status in ("SENT", "PENDING"):
+            if existing.status == "SENT":
                 return False, existing
-            # Retry previously FAILED alert slot without creating a duplicate row
+            if existing.status == "PENDING" and not _is_stale_pending(existing):
+                return False, existing
+            # Retry previously FAILED (or crashed/stale PENDING) slot without creating a duplicate row
             existing.status = "PENDING"
             existing.title = title[:256]
             existing.payload_summary = payload_summary
             existing.error_message = None
+            existing.updated_at = datetime.now(timezone.utc)
             db.commit()
             db.refresh(existing)
             return True, existing

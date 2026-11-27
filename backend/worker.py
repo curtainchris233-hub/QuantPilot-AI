@@ -163,7 +163,21 @@ def run_brief(
                 logger.warning("R2 brief archive skipped: %s", type(e).__name__)
 
         alert_summary = None
+        delivery_summary = None
         if include_alerts:
+            from services.report_delivery import deliver_daily_report
+
+            try:
+                delivery_summary = deliver_daily_report(
+                    report_date=date_str,
+                    kind="SCHEDULED",
+                    force_regenerate=False,
+                    force_resend=False,
+                    trigger="worker_brief",
+                    brief_payload=brief,
+                )
+            except Exception as e:  # noqa: BLE001
+                logger.warning("Daily report delivery failed in brief mode: %s", type(e).__name__)
             alert_summary = dispatcher.scan_and_dispatch_signals(market_date=date_str)
 
         return {
@@ -174,7 +188,77 @@ def run_brief(
             "l2_count": brief.get("l2_count", 0),
             "l3_count": brief.get("l3_count", 0),
             "r2": r2_meta,
+            "delivery": delivery_summary,
             "alerts": alert_summary,
+        }
+
+
+def run_daily_report(
+    include_alerts: bool = True,
+    archive_r2: bool = True,
+    force_lease: bool = False,
+    force_regenerate: bool = True,
+    trigger: str = "worker",
+) -> Dict[str, Any]:
+    """Generate and deliver today's Asia/Shanghai multi-market daily research report."""
+    init_db()
+    from services.market_calendar import bjt_today
+    from services.report_delivery import deliver_daily_report, get_report_settings
+
+    today_str = bjt_today().isoformat()
+    with worker_lease_guard("worker:daily-report", ttl_seconds=600, force=force_lease) as lease:
+        if not lease["acquired"]:
+            holder = lease.get("holder") or {}
+            logger.info(
+                "Skipping daily-report: lease worker:daily-report already held by %s until %s",
+                holder.get("owner_id", "another-worker"),
+                holder.get("expires_at", "unknown"),
+            )
+            return {
+                "mode": "daily-report",
+                "skipped": True,
+                "reason": "LEASE_HELD",
+                "date": today_str,
+                "holder": holder,
+            }
+
+        cfg = get_report_settings()
+        brief = DailyBriefGenerator.generate(markets=cfg["markets"])
+        date_str = brief.get("date") or today_str
+
+        r2_meta = None
+        if archive_r2 and brief.get("markdown"):
+            try:
+                r2_meta = r2_client.put_bytes(
+                    f"briefs/daily_brief_{date_str}.md",
+                    brief["markdown"].encode("utf-8"),
+                    content_type="text/markdown; charset=utf-8",
+                )
+            except Exception as e:  # noqa: BLE001
+                logger.warning("R2 daily report archive skipped: %s", type(e).__name__)
+
+        delivery = None
+        if include_alerts:
+            delivery = deliver_daily_report(
+                report_date=date_str,
+                kind="SCHEDULED",
+                channels=cfg["channels"],
+                force_regenerate=False,
+                force_resend=False,
+                trigger=trigger,
+                brief_payload=brief,
+            )
+
+        return {
+            "mode": "daily-report",
+            "skipped": False,
+            "date": date_str,
+            "l1_count": brief.get("l1_count", 0),
+            "l2_count": brief.get("l2_count", 0),
+            "l3_count": brief.get("l3_count", 0),
+            "focus_picks_count": len(brief.get("focus_picks") or []),
+            "r2": r2_meta,
+            "delivery": delivery,
         }
 
 
@@ -312,19 +396,19 @@ def main(argv: Optional[List[str]] = None) -> int:
     parser = argparse.ArgumentParser(description="QuantPilot AI Standalone Worker CLI")
     parser.add_argument(
         "--mode",
-        choices=["sync", "brief", "weekly-digest", "train-ml", "daemon"],
+        choices=["sync", "brief", "daily-report", "weekly-digest", "train-ml", "daemon"],
         required=True,
-        help="Worker execution mode: sync, brief, weekly-digest, train-ml, or daemon",
+        help="Worker execution mode: sync, brief, daily-report, weekly-digest, train-ml, or daemon",
     )
     parser.add_argument(
         "--no-alerts",
         action="store_true",
-        help="Skip Sentinel alert dispatch after sync/brief/weekly-digest",
+        help="Skip Sentinel alert / email dispatch after sync/brief/daily-report/weekly-digest",
     )
     parser.add_argument(
         "--no-r2",
         action="store_true",
-        help="Skip R2 object archive after sync/brief/weekly-digest",
+        help="Skip R2 object archive after sync/brief/daily-report/weekly-digest",
     )
     parser.add_argument(
         "--force-lease",
@@ -360,6 +444,25 @@ def main(argv: Optional[List[str]] = None) -> int:
             res["l1_count"],
             res["l2_count"],
             res["l3_count"],
+        )
+        return 0
+
+    if args.mode == "daily-report":
+        res = run_daily_report(
+            include_alerts=not args.no_alerts,
+            archive_r2=not args.no_r2,
+            force_lease=args.force_lease,
+        )
+        deliv = res.get("delivery") or {}
+        logger.info(
+            "Daily report completed: skipped=%s date=%s L1=%s picks=%s sent=%s failed=%s unconfigured=%s",
+            res.get("skipped", False),
+            res.get("date"),
+            res.get("l1_count", 0),
+            res.get("focus_picks_count", 0),
+            deliv.get("sent_count", 0),
+            deliv.get("failed_count", 0),
+            deliv.get("unconfigured_count", 0),
         )
         return 0
 

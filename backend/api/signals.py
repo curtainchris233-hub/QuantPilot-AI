@@ -127,16 +127,32 @@ def get_active_signals():
 @router.get("/daily-brief")
 def get_daily_brief(force_regenerate: bool = False):
     """
-    Get the daily research brief (scheduled 08:00 Asia/Shanghai on US trading days).
+    Get the daily research brief (scheduled 08:00 Asia/Shanghai across CN/HK/US/Crypto).
     """
-    from models.signal import DailyBrief
+    from models.signal import DailyBrief, DailyReportDelivery
+    from decision.daily_report import ensure_daily_report_tables
     import json
 
+    ensure_daily_report_tables()
     db = SessionLocal()
     try:
         if not force_regenerate:
-            record = db.query(DailyBrief).order_by(DailyBrief.id.desc()).first()
+            record = db.query(DailyBrief).order_by(DailyBrief.date_str.desc(), DailyBrief.id.desc()).first()
             if record:
+                parsed_report = None
+                if record.report_json:
+                    try:
+                        parsed_report = json.loads(record.report_json)
+                    except Exception:  # noqa: BLE001
+                        parsed_report = None
+                deliveries = (
+                    db.query(DailyReportDelivery)
+                    .filter_by(report_date=record.date_str)
+                    .order_by(DailyReportDelivery.id.desc())
+                    .limit(10)
+                    .all()
+                )
+                ts = getattr(record, "generated_at", None) or getattr(record, "created_at", None)
                 return {
                     "status": "CACHED",
                     "date": record.date_str,
@@ -145,7 +161,25 @@ def get_daily_brief(force_regenerate: bool = False):
                     "l2_count": record.l2_count,
                     "l3_count": record.l3_count,
                     "markdown": record.full_markdown,
-                    "generated_at": record.created_at.isoformat() if getattr(record, "created_at", None) else None,
+                    "html": getattr(record, "html_body", None),
+                    "report": parsed_report,
+                    "calendar_mode": getattr(record, "calendar_mode", None),
+                    "data_note": (parsed_report or {}).get("data_note"),
+                    "generated_at": ts.isoformat() if ts else None,
+                    "deliveries": [
+                        {
+                            "id": d.id,
+                            "kind": d.kind,
+                            "channel": d.channel,
+                            "provider": d.provider,
+                            "status": d.status,
+                            "attempts": d.attempts,
+                            "provider_message_id": d.provider_message_id,
+                            "error_detail": d.error_detail,
+                            "sent_at": d.sent_at.isoformat() if d.sent_at else None,
+                        }
+                        for d in deliveries
+                    ],
                 }
             return {
                 "status": "NOT_GENERATED",

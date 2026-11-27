@@ -24,3 +24,4 @@ class AlertLedger(Base):
     error_message = Column(String(256), nullable=True)
     sent_at = Column(DateTime, nullable=True)
     created_at = Column(DateTime, default=_utc_now)
+    updated_at = Column(DateTime, default=_utc_now, nullable=True)
