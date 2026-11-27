@@ -160,3 +160,93 @@ class StrategyDriftEvent(Base):
     action_taken = Column(String(64), default="NONE", nullable=False)
     detail_zh = Column(String(420), nullable=False)
     created_at = Column(DateTime, default=_utc_naive_now, index=True, nullable=False)
+
+
+class RDResearchSession(Base):
+    """Append-only record of a controlled RD-Agent automated strategy discovery run (`v4.3.0`).
+
+    Enforces pre-frozen M1 admission thresholds and a strict Sealed Holdout Vault unlock
+    budget so AI exploration can never hill-climb on final test data or relax standards.
+    """
+
+    __tablename__ = "rd_research_sessions"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    session_uid = Column(String(96), unique=True, index=True, nullable=False)
+    symbol = Column(String(32), index=True, nullable=False)
+    market = Column(String(16), index=True, nullable=False)
+    timeframe = Column(String(16), default="1d", nullable=False)
+    mode = Column(String(32), default="DETERMINISTIC_RULES", nullable=False)  # DETERMINISTIC_RULES | LLM_HYBRID
+    market_regime_snapshot = Column(String(64), default="UNKNOWN", nullable=False)
+
+    max_iterations = Column(Integer, default=4, nullable=False)
+    holdout_budget = Column(Integer, default=1, nullable=False)
+    holdout_unlocks_used = Column(Integer, default=0, nullable=False)
+    frozen_thresholds_json = Column(Text, default="{}", nullable=False)
+
+    candidates_generated = Column(Integer, default=0, nullable=False)
+    candidates_sandbox_rejected = Column(Integer, default=0, nullable=False)
+    candidates_passed_dev = Column(Integer, default=0, nullable=False)
+    candidates_passed_holdout = Column(Integer, default=0, nullable=False)
+    candidates_eliminated = Column(Integer, default=0, nullable=False)
+
+    status = Column(String(32), index=True, default="COMPLETED", nullable=False)
+    summary_zh = Column(Text, default="", nullable=False)
+    created_at = Column(DateTime, default=_utc_naive_now, index=True, nullable=False)
+
+
+class RDHypothesis(Base):
+    """Append-only archive of every RD-Agent economic hypothesis, AST expression & verdict (`v4.3.0`).
+
+    Records passed, dev-eliminated, holdout-eliminated, sandbox-rejected, and budget-blocked
+    hypotheses permanently so AI cannot hide failed experiments or deflate trial counts.
+    """
+
+    __tablename__ = "rd_hypotheses"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    session_id = Column(Integer, index=True, nullable=False)
+    iteration = Column(Integer, default=1, nullable=False)
+    hypothesis_uid = Column(String(96), unique=True, index=True, nullable=False)
+    proposer_source = Column(String(32), default="RULE_ENGINE", nullable=False)  # RULE_ENGINE | LLM_PROPOSER | USER_CUSTOM
+
+    family = Column(String(64), default="ALPHA_FACTOR", nullable=False)
+    title_zh = Column(String(180), nullable=False)
+    economic_rationale = Column(Text, default="", nullable=False)
+    invalidation_conditions = Column(Text, default="", nullable=False)
+    expression = Column(Text, nullable=False)
+    entry_z = Column(Float, default=0.60, nullable=False)
+    exit_z = Column(Float, default=-0.15, nullable=False)
+    norm_window = Column(Integer, default=20, nullable=False)
+    applicable_markets_json = Column(Text, default='["CN","HK","US","CRYPTO"]', nullable=False)
+
+    sandbox_passed = Column(Boolean, default=False, nullable=False)
+    sandbox_error = Column(String(360), nullable=True)
+    lookahead_flips = Column(Integer, default=0, nullable=False)
+
+    # Development-slice screening metrics (strictly first 75% bars; ZERO Sealed Holdout access)
+    dev_rank_ic = Column(Float, nullable=True)
+    dev_wfo_sharpe = Column(Float, nullable=True)
+    dev_pbo = Column(Float, nullable=True)
+    dev_stress_2x_return_pct = Column(Float, nullable=True)
+    dev_trade_count = Column(Integer, default=0, nullable=False)
+    dev_passed = Column(Boolean, default=False, nullable=False)
+
+    # Sealed Holdout Vault final evaluation (only unlocked for top frozen dev winner within budget)
+    holdout_unlocked = Column(Boolean, default=False, nullable=False)
+    holdout_oos_return_pct = Column(Float, nullable=True)
+    holdout_oos_sharpe = Column(Float, nullable=True)
+    holdout_dsr_pct = Column(Float, nullable=True)
+    holdout_pbo = Column(Float, nullable=True)
+    holdout_stress_2x_return_pct = Column(Float, nullable=True)
+    holdout_trade_count = Column(Integer, default=0, nullable=False)
+    holdout_passed = Column(Boolean, default=False, nullable=False)
+
+    # Verdict: PROMOTED_TO_SHADOW_CANDIDATE | ELIMINATED_DEV | ELIMINATED_HOLDOUT | SANDBOX_REJECTED | HOLDOUT_BUDGET_BLOCKED
+    verdict = Column(String(40), index=True, default="ELIMINATED_DEV", nullable=False)
+    lifecycle_cap = Column(String(32), default="RESEARCH", nullable=False)  # NEVER APPROVED_LIVE
+    feedback_zh = Column(Text, default="", nullable=False)
+    failure_reasons_json = Column(Text, default="[]", nullable=False)
+    experiment_uid = Column(String(96), index=True, nullable=True)
+    created_at = Column(DateTime, default=_utc_naive_now, index=True, nullable=False)
+

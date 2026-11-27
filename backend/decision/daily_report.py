@@ -933,9 +933,40 @@ def _collect_strategy_status(now_utc: datetime) -> Dict[str, Any]:
             if ev.get("state") in ("CONFIRMED", "NOTIFIED", "ESCALATED")
         ][:5]
 
+        rd_summary: Dict[str, Any] = {
+            "total_sessions": 0,
+            "total_hypotheses": 0,
+            "promoted_shadow_candidates": 0,
+            "eliminated_or_rejected": 0,
+            "latest_hypotheses": [],
+        }
+        try:
+            from strategy_lab.rd_loop import get_rd_agent_overview
+
+            rd_ov = get_rd_agent_overview(limit_sessions=3, limit_hypotheses=4)
+            rc = rd_ov.get("counts") or {}
+            rd_summary = {
+                "total_sessions": int(rc.get("total_sessions") or 0),
+                "total_hypotheses": int(rc.get("total_hypotheses") or 0),
+                "promoted_shadow_candidates": int(rc.get("promoted_shadow_candidates") or 0),
+                "eliminated_or_rejected": int(rc.get("eliminated_or_rejected") or 0),
+                "latest_hypotheses": [
+                    {
+                        "title_zh": h["title_zh"],
+                        "verdict": h["verdict"],
+                        "dev_wfo_sharpe": h.get("dev_wfo_sharpe"),
+                        "holdout_oos_sharpe": h.get("holdout_oos_sharpe"),
+                    }
+                    for h in (rd_ov.get("hypotheses") or [])[:3]
+                ],
+            }
+        except Exception:  # noqa: BLE001
+            pass
+
         governance_info = {
             "verified_strategies": verified_rows,
             "recent_experiments": (exps_res.get("items") or [])[:4],
+            "rd_agent_summary": rd_summary,
             "formal_signals": formal_sig_rows,
             "research_candidates_active": int((formal_evs.get("active_counts") or {}).get("RESEARCH_CANDIDATE") or 0),
             "drift_warnings": (triage_res.get("recent_drift_events") or [])[:4],
@@ -1116,6 +1147,12 @@ def _render_markdown(report: Dict[str, Any]) -> str:
                     for ex in (gov.get("recent_experiments") or [])[:3]
                 )
                 if gov.get("recent_experiments")
+                else ""
+            )
+            + (
+                f"；RD-Agent 自动研发累计假设 {(gov.get('rd_agent_summary') or {}).get('total_hypotheses', 0)} 项"
+                f"（影子候选 {(gov.get('rd_agent_summary') or {}).get('promoted_shadow_candidates', 0)} / 淘汰 {(gov.get('rd_agent_summary') or {}).get('eliminated_or_rejected', 0)}）"
+                if (gov.get("rd_agent_summary") or {}).get("total_hypotheses", 0) > 0
                 else ""
             ),
             f"- **正式信号 vs 研究候选**：活跃正式可执行策略信号 {len(gov.get('formal_signals') or [])} 条 · 隔离研究候选观察信号 {gov.get('research_candidates_active', 0)} 条",

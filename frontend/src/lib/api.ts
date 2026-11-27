@@ -5490,3 +5490,150 @@ export function run8FamilyArena(payload: {
     timeoutMs: 90_000,
   });
 }
+
+// ---------------------------------------------------------------------------
+// Controlled RD-Agent Automated Strategy Discovery (v4.3 · Milestone M3)
+// ---------------------------------------------------------------------------
+
+export interface RDResearchSessionItem {
+  id: number;
+  session_uid: string;
+  symbol: string;
+  market: string;
+  timeframe: string;
+  mode: "DETERMINISTIC_RULES" | "LLM_HYBRID" | string;
+  market_regime_snapshot: string;
+  max_iterations: number;
+  holdout_budget: number;
+  holdout_unlocks_used: number;
+  holdout_vault_exhausted: boolean;
+  candidates_generated: number;
+  candidates_sandbox_rejected: number;
+  candidates_passed_dev: number;
+  candidates_passed_holdout: number;
+  candidates_eliminated: number;
+  status: string;
+  summary_zh: string;
+  created_at: string | null;
+}
+
+export interface RDHypothesisItem {
+  id: number;
+  session_id: number;
+  iteration: number;
+  hypothesis_uid: string;
+  proposer_source: "RULE_ENGINE" | "LLM_PROPOSER" | "USER_CUSTOM" | string;
+  family: string;
+  title_zh: string;
+  economic_rationale: string;
+  invalidation_conditions: string;
+  expression: string;
+  entry_z: number;
+  exit_z: number;
+  norm_window: number;
+  applicable_markets: string[];
+  sandbox_passed: boolean;
+  sandbox_error: string | null;
+  lookahead_flips: number;
+  dev_rank_ic: number | null;
+  dev_wfo_sharpe: number | null;
+  dev_pbo: number | null;
+  dev_stress_2x_return_pct: number | null;
+  dev_trade_count: number;
+  dev_passed: boolean;
+  holdout_unlocked: boolean;
+  holdout_oos_return_pct: number | null;
+  holdout_oos_sharpe: number | null;
+  holdout_dsr_pct: number | null;
+  holdout_pbo: number | null;
+  holdout_stress_2x_return_pct: number | null;
+  holdout_trade_count: number;
+  holdout_passed: boolean;
+  verdict:
+    | "PROMOTED_TO_SHADOW_CANDIDATE"
+    | "ELIMINATED_DEV"
+    | "ELIMINATED_HOLDOUT"
+    | "SANDBOX_REJECTED"
+    | "HOLDOUT_BUDGET_BLOCKED"
+    | string;
+  lifecycle_cap: string;
+  can_trade_live: boolean;
+  feedback_zh: string;
+  failure_reasons: string[];
+  experiment_uid: string | null;
+  created_at: string | null;
+}
+
+export interface RDAgentOverviewResponse {
+  append_only: boolean;
+  frozen_thresholds: Record<string, number>;
+  sandbox_spec: {
+    sandbox_engine: string;
+    max_expression_length: number;
+    window_bounds: [number, number];
+    allowed_variables: string[];
+    allowed_functions: Array<{ name: string; arity: number; description_zh: string }>;
+    forbidden_constructs: string[];
+  };
+  counts: {
+    total_sessions: number;
+    total_hypotheses: number;
+    promoted_shadow_candidates: number;
+    eliminated_or_rejected: number;
+    sandbox_rejected: number;
+    holdout_budget_blocked: number;
+    cumulative_rd_trials: number;
+  };
+  sessions: RDResearchSessionItem[];
+  hypotheses: RDHypothesisItem[];
+}
+
+export interface RDRunResponse {
+  session: RDResearchSessionItem;
+  hypotheses: RDHypothesisItem[];
+  cumulative_rd_trials: number;
+  governance_guarantees: {
+    thresholds_immutable: boolean;
+    holdout_budget_enforced: boolean;
+    failed_trials_archived: boolean;
+    live_trading_blocked_for_ai: boolean;
+  };
+}
+
+export function fetchRDAgentOverview(limitSessions = 12, limitHypotheses = 30): Promise<RDAgentOverviewResponse> {
+  return request(`/api/strategy-lab/rd/overview?limit_sessions=${limitSessions}&limit_hypotheses=${limitHypotheses}`, {
+    timeoutMs: 15_000,
+  });
+}
+
+export function runControlledRDDiscovery(payload: {
+  symbol: string;
+  period?: string;
+  max_iterations?: number;
+  holdout_budget?: number;
+  use_llm?: boolean;
+}): Promise<RDRunResponse> {
+  return request("/api/strategy-lab/rd/run", {
+    method: "POST",
+    body: JSON.stringify(payload),
+    timeoutMs: 90_000,
+  });
+}
+
+export function evaluateRDCustomExpression(payload: {
+  symbol: string;
+  period?: string;
+  expression: string;
+  title_zh?: string;
+  economic_rationale?: string;
+  entry_z?: number;
+  exit_z?: number;
+  unlock_holdout?: boolean;
+}): Promise<RDRunResponse> {
+  return request("/api/strategy-lab/rd/evaluate-expression", {
+    method: "POST",
+    body: JSON.stringify(payload),
+    timeoutMs: 60_000,
+  });
+}
+
