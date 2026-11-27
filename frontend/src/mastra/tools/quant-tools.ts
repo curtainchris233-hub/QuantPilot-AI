@@ -47,6 +47,40 @@ export async function fetchQuantEngineJson<T>(
   }
 }
 
+export async function postQuantEngineJson<T>(
+  path: string,
+  payload: Record<string, unknown>,
+): Promise<{ ok: true; data: T } | { ok: false; status: number; error: string }> {
+  const url = `${getBackendBase()}${path}`;
+  try {
+    const res = await fetch(url, {
+      method: "POST",
+      headers: {
+        ...internalHeaders(),
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify(payload),
+      cache: "no-store",
+      signal: AbortSignal.timeout(15_000),
+    });
+    if (!res.ok) {
+      const text = await res.text().catch(() => "");
+      return {
+        ok: false,
+        status: res.status,
+        error: text || `Backend HTTP ${res.status}`,
+      };
+    }
+    return { ok: true, data: (await res.json()) as T };
+  } catch (err) {
+    return {
+      ok: false,
+      status: 0,
+      error: err instanceof Error ? err.message : "Quant engine unreachable",
+    };
+  }
+}
+
 export const getMarketQuoteTool = createTool({
   id: "get-market-quote",
   description:

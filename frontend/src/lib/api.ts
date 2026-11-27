@@ -1929,10 +1929,13 @@ export function submitOrderIntent(payload: {
   source?: string;
   strategy_id?: string;
   note?: string;
+  laws_result?: Record<string, unknown> | null;
+  enforce_trade_laws?: boolean;
 }): Promise<{
   duplicate: boolean;
   order: ExecutionOrderItem;
   risk_evaluation: RiskEvaluationData | null;
+  laws_evaluation?: TradeLawsEvaluationResponse | null;
 }> {
   return request("/api/trading/orders/intent", {
     method: "POST",
@@ -3177,6 +3180,11 @@ export type SignalLedgerItem = {
   triggered_at: string | null;
   entry_price: number;
   reference_level: number | null;
+  p_pred?: number | null;
+  stop_loss_price?: number | null;
+  target_1_price?: number | null;
+  t1_stop_outcome?: "WIN" | "LOSS" | "OPEN" | string | null;
+  t1_stop_resolved_date?: string | null;
   status: "OPEN" | "PARTIAL" | "COMPLETE" | string;
   settled: boolean;
   outcome_hit: boolean | null;
@@ -3214,6 +3222,7 @@ export type SignalLedgerSummaryResponse = {
     avg_t3_pct: number | null;
     avg_mae_pct: number | null;
   };
+  calibration?: SignalCalibrationSummary;
   items: SignalLedgerItem[];
 };
 
@@ -3524,3 +3533,200 @@ export function fetchMarketTemperature(refresh = false): Promise<MarketTemperatu
   return request(`/api/market/temperature${refresh ? "?refresh=true" : ""}`, { timeoutMs: 25_000 });
 }
 
+
+// ---------------------------------------------------------------------------
+// QuantPilot v3.6 Track A: Trading Laws Gate, Brier Calibration & Pine v6 Export
+// ---------------------------------------------------------------------------
+
+export type SignalCalibrationBin = {
+  bin_label: string;
+  p_min: number;
+  p_max: number;
+  count: number;
+  wins: number;
+  mean_p_pred: number | null;
+  actual_hit_rate: number | null;
+  calibration_gap: number | null;
+};
+
+export type SignalCalibrationSummary = {
+  total_prob_calls: number;
+  resolved_count: number;
+  open_count: number;
+  min_resolved_for_correction: number;
+  calibration_active: boolean;
+  hit_rate: number | null;
+  mean_p_pred: number | null;
+  brier_score: number | null;
+  downward_scale_factor: number;
+  loss_streak: number;
+  last_loss_date: string | null;
+  t1_race_stats: {
+    resolved: number;
+    wins: number;
+    losses: number;
+    open: number;
+    win_rate_pct: number | null;
+  };
+  bins: SignalCalibrationBin[];
+};
+
+export type SignalCalibrationReportResponse = SignalCalibrationSummary & {
+  days: number;
+  filters: {
+    symbol: string | null;
+    source: string | null;
+    signal_type: string | null;
+  };
+  total_ledger_records: number;
+};
+
+export type TradeLawCheckItem = {
+  law: string;
+  label_zh: string;
+  source: string;
+  status: "pass" | "cut" | "fail";
+  detail: string;
+};
+
+export type TradeLawsEvaluationResponse = {
+  symbol: string;
+  market: string;
+  side: "BUY" | "SELL" | string;
+  equity: number;
+  metrics: {
+    last_close: number | null;
+    last_bar_date: string | null;
+    atr14: number | null;
+    avg_volume_20d: number | null;
+    avg_dollar_volume_20d: number | null;
+  };
+  verdict: "GO" | "GO_SMALLER" | "NO_GO";
+  veto_equivalent: "ALLOW" | "REDUCE_HALF" | "VETO_BLOCK";
+  size_factor: number;
+  passed_count: number;
+  cut_count: number;
+  failed_count: number;
+  summary: string;
+  stripped_fields: string[];
+  numbers: {
+    unit_risk?: number;
+    edge_sentences?: number;
+    entry_vs_last_atr?: number;
+    p_source?: string;
+    p_win_raw?: number;
+    p_win_calibrated?: number;
+    p_win_used?: number;
+    avg_win_r?: number;
+    cost_r?: number;
+    ev_r?: number;
+    fair_value?: number;
+    kelly_full?: number;
+    kelly_quarter_risk_pct?: number;
+    base_risk_pct?: number;
+    pct_of_adv?: number;
+    gap_loss_pct?: number;
+    recommended_quantity?: number;
+  };
+  results: TradeLawCheckItem[];
+};
+
+export type PineScriptExportResponse = {
+  symbol: string;
+  interval: string;
+  pine_version: string;
+  filename: string;
+  verdict: string;
+  direction: string;
+  levels: {
+    entry: number | null;
+    stop_loss: number | null;
+    target_1: number | null;
+    target_2: number | null;
+    p_win: number | null;
+    ev_r: number | null;
+  };
+  zhongshu_count: number;
+  script: string;
+};
+
+export function fetchSignalCalibration(params?: {
+  days?: number;
+  symbol?: string;
+  source?: string;
+  signal_type?: string;
+  min_resolved?: number;
+}): Promise<SignalCalibrationReportResponse> {
+  const qs = new URLSearchParams();
+  if (params?.days !== undefined) qs.set("days", String(params.days));
+  if (params?.symbol) qs.set("symbol", params.symbol.trim().toUpperCase());
+  if (params?.source) qs.set("source", params.source.trim().toUpperCase());
+  if (params?.signal_type) qs.set("signal_type", params.signal_type.trim().toUpperCase());
+  if (params?.min_resolved !== undefined) qs.set("min_resolved", String(params.min_resolved));
+  const suffix = qs.toString() ? `?${qs.toString()}` : "";
+  return request(`/api/signals/calibration${suffix}`, { timeoutMs: 15_000 });
+}
+
+export function evaluateTradeLaws(payload: {
+  symbol: string;
+  side?: "BUY" | "SELL" | string;
+  account_id?: number;
+  quantity?: number;
+  entry_price?: number | null;
+  stop_loss_price?: number | null;
+  target_1_price?: number | null;
+  target_2_price?: number | null;
+  take_profit_price?: number | null;
+  p_win?: number | null;
+  thesis?: string;
+  edge?: string;
+  other_side?: string;
+  invalidation?: string;
+  unpaid_risks?: string[];
+  committee_direction?: string | null;
+  bear_thesis?: string;
+  has_bear_case?: boolean;
+  oos_end?: string | null;
+  backtest_recent_return?: number | null;
+  backtest_older_return?: number | null;
+  embargo_bars?: number | null;
+  max_lookback_bars?: number | null;
+  horizon_bars?: number | null;
+}): Promise<TradeLawsEvaluationResponse> {
+  return request("/api/trading/laws/evaluate", {
+    method: "POST",
+    body: JSON.stringify(payload),
+    timeoutMs: 25_000,
+  });
+}
+
+export function fetchSymbolPineScript(
+  symbol: string,
+  params?: {
+    interval?: string;
+    allow_short?: boolean;
+    entry?: number | null;
+    stop_loss?: number | null;
+    target_1?: number | null;
+    target_2?: number | null;
+    verdict?: string;
+    p_win?: number | null;
+    ev_r?: number | null;
+    refresh?: boolean;
+  },
+): Promise<PineScriptExportResponse> {
+  const sym = encodeURIComponent(symbol.trim().toUpperCase());
+  const qs = new URLSearchParams();
+  if (params?.interval) qs.set("interval", params.interval);
+  if (params?.allow_short) qs.set("allow_short", "true");
+  if (params?.entry != null) qs.set("entry", String(params.entry));
+  if (params?.stop_loss != null) qs.set("stop_loss", String(params.stop_loss));
+  if (params?.target_1 != null) qs.set("target_1", String(params.target_1));
+  if (params?.target_2 != null) qs.set("target_2", String(params.target_2));
+  if (params?.verdict) qs.set("verdict", params.verdict);
+  if (params?.p_win != null) qs.set("p_win", String(params.p_win));
+  if (params?.ev_r != null) qs.set("ev_r", String(params.ev_r));
+  if (params?.refresh) qs.set("refresh", "true");
+  const suffix = qs.toString() ? `?${qs.toString()}` : "";
+  return request(`/api/trend/${sym}/pine${suffix}`, { timeoutMs: 25_000 });
+}

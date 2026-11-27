@@ -107,11 +107,12 @@ class ExecutionOrder(Base):
     fee = Column(Float, default=0.0, nullable=False)
     currency = Column(String(16), default="USD", nullable=False)
     status = Column(String(32), index=True, nullable=False)
-    # Status values: PENDING_CONFIRM | RISK_REJECTED | VETO_BLOCKED | SUBMITTED | FILLED | CANCELLED | FAILED
+    # Status values: PENDING_CONFIRM | RISK_REJECTED | VETO_BLOCKED | LAWS_BLOCKED | SUBMITTED | FILLED | CANCELLED | FAILED
     reject_reason = Column(String(320), nullable=True)
     close_reason = Column(String(48), nullable=True)  # HIT_T1 | HIT_T2 | STOP_LOSS | SIGNAL_EXIT | KILL_SWITCH | MANUAL_CLOSE
     risk_check_json = Column(Text, nullable=True)
     veto_json = Column(Text, nullable=True)
+    laws_json = Column(Text, nullable=True)
     entry_snapshot_json = Column(Text, nullable=True)
     note = Column(String(255), nullable=True)
     created_at = Column(DateTime, default=_utcnow, index=True, nullable=False)

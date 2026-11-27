@@ -34,6 +34,11 @@ class SignalLedgerEntry(Base):
     mae_pct = Column(Float, nullable=True)
     mfe_pct = Column(Float, nullable=True)
     outcome_hit = Column(Boolean, nullable=True)
+    p_pred = Column(Float, nullable=True)
+    stop_loss_price = Column(Float, nullable=True)
+    target_1_price = Column(Float, nullable=True)
+    t1_stop_outcome = Column(String(16), nullable=True)  # WIN | LOSS | OPEN
+    t1_stop_resolved_date = Column(String(16), nullable=True)  # YYYY-MM-DD
     backfilled_at = Column(DateTime, nullable=True)
 
     created_at = Column(DateTime, default=_utcnow_naive, nullable=False)

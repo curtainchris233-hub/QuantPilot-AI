@@ -29,6 +29,8 @@ PUBLIC_READ_ROUTES = {
     "/api/scoring/history/{symbol}",
     "/api/research/{symbol}",
     "/api/trend/analyze/{symbol}",
+    "/api/trend/{symbol}/pine",
+    "/api/signals/calibration",
     "/api/backtest/strategies",
     "/api/screener/universe",
 }

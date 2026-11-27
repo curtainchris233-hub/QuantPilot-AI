@@ -462,6 +462,9 @@ def scan_watchlist_trends(
                                 market=snapshot.get("market") or "us_equity",
                                 title=alert_obj.title,
                                 entry_price=float(snapshot.get("last_close") or 0.0),
+                                p_pred=snapshot.get("confidence"),
+                                stop_loss_price=snapshot.get("stop_loss") if is_buy else None,
+                                target_1_price=snapshot.get("target_1") if is_buy else None,
                             )
                         except Exception:
                             pass
@@ -533,6 +536,9 @@ def scan_watchlist_trends(
                                 market=snapshot.get("market") or "us_equity",
                                 title=alert_obj.title,
                                 entry_price=float(snapshot.get("last_close") or 0.0),
+                                p_pred=snapshot.get("confidence"),
+                                stop_loss_price=snapshot.get("stop_loss") if is_long_delta else None,
+                                target_1_price=snapshot.get("target_1") if is_long_delta else None,
                             )
                         except Exception:
                             pass

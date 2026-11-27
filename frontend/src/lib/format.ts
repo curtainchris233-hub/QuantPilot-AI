@@ -162,6 +162,7 @@ export const ORDER_STATUS_ZH: Record<string, string> = {
   REJECTED: "风控拒单",
   RISK_REJECTED: "风控拒单",
   VETO_BLOCKED: "黑天鹅拦截",
+  LAWS_BLOCKED: "交易法则拦截",
   CANCELLED: "已撤销",
   CANCELED: "已撤销",
   EXPIRED: "超时作废",

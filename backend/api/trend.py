@@ -80,3 +80,51 @@ def mark_alerts_read(payload: Dict[str, Any] = Body(default={})):
         alert_id=int(alert_id) if alert_id is not None else None,
         mark_all=mark_all,
     )
+
+
+@router.get("/{symbol}/pine")
+def get_symbol_pine_script(
+    symbol: str,
+    interval: str = Query("1d", description="1mo | 1wk | 1d | 60m"),
+    allow_short: bool = Query(False, description="Enable bidirectional short setups"),
+    entry: Optional[float] = Query(None, description="Optional custom entry price override"),
+    stop_loss: Optional[float] = Query(None, description="Optional custom stop-loss override"),
+    target_1: Optional[float] = Query(None, description="Optional custom Target 1 override"),
+    target_2: Optional[float] = Query(None, description="Optional custom Target 2 override"),
+    verdict: Optional[str] = Query(None, description="Optional desk verdict label override"),
+    p_win: Optional[float] = Query(None, description="Optional calibrated win probability override"),
+    ev_r: Optional[float] = Query(None, description="Optional expected value in R override"),
+    refresh: bool = Query(False, description="Force refresh upstream K-line data"),
+):
+    """Export clean-room MIT TradingView Pine Script v6 plan & Chanlun Zhongshu indicator."""
+    from services.pine_export import export_symbol_pine_script
+
+    try:
+        return export_symbol_pine_script(
+            symbol=symbol,
+            interval=interval,
+            allow_short=allow_short,
+            entry_override=entry,
+            stop_override=stop_loss,
+            target_1_override=target_1,
+            target_2_override=target_2,
+            verdict_override=verdict,
+            p_win_override=p_win,
+            ev_r_override=ev_r,
+            force_refresh=refresh,
+        )
+    except InvalidSymbolError as exc:
+        raise HTTPException(
+            status_code=400,
+            detail={"code": "INVALID_SYMBOL", "message": str(exc)},
+        )
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=400,
+            detail={"code": "INVALID_PARAMETER", "message": str(exc)},
+        )
+    except TrendDataUnavailableError as exc:
+        raise HTTPException(
+            status_code=422,
+            detail={"code": "NO_TREND_DATA", "message": str(exc)},
+        )

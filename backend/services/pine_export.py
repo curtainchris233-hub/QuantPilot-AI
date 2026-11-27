@@ -1,0 +1,279 @@
+"""Clean-Room MIT TradingView Pine Script v6 Plan & Structure Exporter (`v3.6` Track A).
+
+Generates a self-contained Pine Script v6 overlay indicator from a QuantPilot AI
+structural trade plan, desk verdict, and optional Chanlun Zhongshu `[ZD, ZG]` zones.
+Users can paste the script directly into TradingView's Pine Editor to inspect:
+- Entry, Stop-Loss, Target 1 (`1R+`), and Target 2 horizontal levels + price tags
+- `1R Risk` and `Reward` visual projection boxes on the active bar window
+- Recent confirmed Chanlun Zhongshu `[ZD, ZG]` pivot ranges (`xloc.bar_time`)
+- Top-right QuantPilot AI Desk Verdict HUD table (`GO / GO SMALLER / WAIT / NO-GO`)
+"""
+
+from __future__ import annotations
+
+import math
+import re
+from datetime import datetime, timezone
+from typing import Any, Dict, List, Optional, Sequence
+
+
+def _safe_float(val: Any) -> Optional[float]:
+    if val is None or isinstance(val, bool):
+        return None
+    try:
+        f = float(val)
+        return f if math.isfinite(f) else None
+    except (TypeError, ValueError):
+        return None
+
+
+def _escape_pine_str(raw: Any, max_len: int = 96) -> str:
+    txt = str(raw or "").replace("\\", "/").replace('"', "'").replace("\r", " ").replace("\n", " ")
+    txt = re.sub(r"\s+", " ", txt).strip()
+    return txt[:max_len]
+
+
+def _to_epoch_ms(ts_val: Any) -> Optional[int]:
+    """Convert Unix seconds/ms or ISO date string into TradingView epoch milliseconds."""
+    if ts_val is None or isinstance(ts_val, bool):
+        return None
+    if isinstance(ts_val, (int, float)):
+        if not math.isfinite(ts_val) or ts_val <= 0:
+            return None
+        # Heuristic: < 1e11 is seconds, >= 1e11 is already milliseconds
+        return int(round(ts_val * 1000)) if ts_val < 1e11 else int(round(ts_val))
+    s = str(ts_val).strip()
+    if not s:
+        return None
+    try:
+        if len(s) == 10 and s[4] == "-" and s[7] == "-":
+            dt = datetime.fromisoformat(s).replace(tzinfo=timezone.utc)
+            return int(dt.timestamp() * 1000)
+        dt = datetime.fromisoformat(s.replace("Z", "+00:00"))
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        return int(dt.timestamp() * 1000)
+    except ValueError:
+        return None
+
+
+def generate_pine_v6_script(
+    *,
+    symbol: str,
+    interval: str = "1d",
+    direction: str = "LONG",
+    verdict: str = "WAIT",
+    entry_price: Optional[float] = None,
+    stop_loss: Optional[float] = None,
+    target_1: Optional[float] = None,
+    target_2: Optional[float] = None,
+    p_win: Optional[float] = None,
+    ev_r: Optional[float] = None,
+    stage_label: str = "",
+    invalidation: str = "",
+    zhongshu_list: Optional[Sequence[Dict[str, Any]]] = None,
+    generated_at: Optional[str] = None,
+) -> str:
+    """Build a complete MIT-licensed Pine Script v6 indicator string."""
+    sym_clean = _escape_pine_str(symbol.upper(), 24) or "SYMBOL"
+    iv_clean = _escape_pine_str(interval, 12) or "1d"
+    dir_clean = _escape_pine_str(direction.upper(), 16) or "LONG"
+    verd_clean = _escape_pine_str(verdict.upper().replace("_", " "), 24) or "WAIT"
+    stage_clean = _escape_pine_str(stage_label, 48) or "—"
+    inv_clean = _escape_pine_str(invalidation, 72) or "—"
+    gen_ts = _escape_pine_str(generated_at or datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC"), 32)
+
+    e_val = round(_safe_float(entry_price) or 0.0, 4)
+    s_val = round(_safe_float(stop_loss) or 0.0, 4)
+    t1_val = round(_safe_float(target_1) or 0.0, 4)
+    t2_val = round(_safe_float(target_2) or 0.0, 4)
+    pw_val = _safe_float(p_win)
+    ev_val = _safe_float(ev_r)
+
+    pw_txt = f"{pw_val * 100:.1f}%" if (pw_val is not None and 0 < pw_val <= 1.0) else (
+        f"{pw_val:.1f}%" if (pw_val is not None and 1.0 < pw_val <= 100.0) else "—"
+    )
+    ev_txt = f"{ev_val:+.2f}R" if ev_val is not None else "—"
+
+    # Up to 3 most recent valid Zhongshu boxes
+    zs_blocks: List[str] = []
+    for idx, zs in enumerate(list(zhongshu_list or [])[-3:], start=1):
+        zd = _safe_float(zs.get("zd"))
+        zg = _safe_float(zs.get("zg"))
+        t_start = _to_epoch_ms(zs.get("start_time") or zs.get("start_label"))
+        t_end = _to_epoch_ms(zs.get("end_time") or zs.get("end_label"))
+        lbl = _escape_pine_str(zs.get("label") or f"Z{idx}", 16)
+        if zd is not None and zg is not None and zg > zd and t_start and t_end and t_end >= t_start:
+            zs_blocks.append(
+                f'    if showZhongshu\n'
+                f'        box.new({t_start}, {zg:.4f}, {t_end}, {zd:.4f}, xloc=xloc.bar_time, '
+                f'border_color=color.new(#2486EC, 30), border_style=line.style_dashed, '
+                f'bgcolor=color.new(#2486EC, 88), text="{lbl}", text_color=color.new(#1E3A8A, 15), text_size=size.small)'
+            )
+
+    zs_section = "\n".join(zs_blocks) if zs_blocks else "    // No confirmed Zhongshu boxes in current window"
+
+    lines = [
+        "//@version=6",
+        f'// Generated by QuantPilot AI (MIT License) · {gen_ts}',
+        f'indicator("QuantPilot AI — {sym_clean} ({iv_clean}) Plan", shorttitle="QP {sym_clean}", overlay=true, max_lines_count=50, max_boxes_count=50, max_labels_count=50)',
+        "",
+        '// --- Editable Plan Levels ---',
+        f'entryPrice   = input.float({e_val}, "Entry Price", step=0.01)',
+        f'stopPrice    = input.float({s_val}, "Stop Loss", step=0.01)',
+        f'target1Price = input.float({t1_val}, "Target 1 (1R+)", step=0.01)',
+        f'target2Price = input.float({t2_val}, "Target 2", step=0.01)',
+        'boxSpanBars  = input.int(24, "Risk/Reward Box Width (Bars)", minval=5, maxval=120)',
+        'showBoxes    = input.bool(true, "Show 1R Risk & Reward Boxes")',
+        'showZhongshu = input.bool(true, "Show Chanlun Zhongshu [ZD, ZG]")',
+        'showPanel    = input.bool(true, "Show QuantPilot Verdict Panel")',
+        "",
+        f'planDirection = "{dir_clean}"',
+        f'deskVerdict   = "{verd_clean}"',
+        f'stageText     = "{stage_clean}"',
+        f'invalidText   = "{inv_clean}"',
+        f'pWinText      = "{pw_txt}"',
+        f'evText        = "{ev_txt}"',
+        "",
+        "hasEntry = entryPrice > 0",
+        "hasStop  = stopPrice > 0",
+        "hasT1    = target1Price > 0",
+        "hasT2    = target2Price > 0",
+        "unitRisk = (hasEntry and hasStop) ? math.abs(entryPrice - stopPrice) : na",
+        "rr1      = (not na(unitRisk) and unitRisk > 0 and hasT1) ? math.abs(target1Price - entryPrice) / unitRisk : na",
+        "",
+        "drawLevel(float px, string tag, color col, string lstyle) =>",
+        "    if px > 0",
+        "        st = lstyle == \"dashed\" ? line.style_dashed : line.style_solid",
+        "        line.new(bar_index - boxSpanBars, px, bar_index + 6, px, color=col, width=2, style=st)",
+        "        label.new(bar_index + 6, px, tag + \"  \" + str.tostring(px, format.mintick), style=label.style_label_left, color=color.new(col, 12), textcolor=color.white, size=size.small)",
+        "",
+        "if barstate.islast",
+        '    drawLevel(entryPrice, "ENTRY (" + planDirection + ")", #2486EC, "solid")',
+        '    drawLevel(stopPrice, "STOP", #E11D48, "dashed")',
+        '    drawLevel(target1Price, "TARGET 1", #059669, "solid")',
+        '    drawLevel(target2Price, "TARGET 2", #0D9488, "dashed")',
+        "",
+        "    if showBoxes and hasEntry and hasStop",
+        "        rTop = math.max(entryPrice, stopPrice)",
+        "        rBot = math.min(entryPrice, stopPrice)",
+        '        box.new(bar_index - boxSpanBars, rTop, bar_index + 4, rBot, border_color=color.new(#E11D48, 45), bgcolor=color.new(#E11D48, 88), text="RISK 1R", text_color=color.new(#E11D48, 15), text_size=size.small)',
+        "    if showBoxes and hasEntry and (hasT2 or hasT1)",
+        "        tpRef = hasT2 ? target2Price : target1Price",
+        "        wTop  = math.max(entryPrice, tpRef)",
+        "        wBot  = math.min(entryPrice, tpRef)",
+        '        box.new(bar_index - boxSpanBars, wTop, bar_index + 4, wBot, border_color=color.new(#059669, 45), bgcolor=color.new(#059669, 88), text="REWARD", text_color=color.new(#059669, 15), text_size=size.small)',
+        "",
+        zs_section,
+        "",
+        "    if showPanel",
+        "        var table hud = table.new(position.top_right, 2, 8, border_width=1, border_color=color.new(#94A3B8, 55), bgcolor=color.new(#F8FAFC, 8))",
+        '        verdictCol = deskVerdict == "GO" or deskVerdict == "LONG SETUP" ? #059669 : (deskVerdict == "NO GO" or deskVerdict == "AVOID" ? #E11D48 : #D97706)',
+        f'        table.cell(hud, 0, 0, "QuantPilot AI", text_color=#0F172A, bgcolor=color.new(#DBEAFE, 15), text_size=size.small)',
+        f'        table.cell(hud, 1, 0, "{sym_clean} · {iv_clean}", text_color=#1E40AF, bgcolor=color.new(#DBEAFE, 15), text_size=size.small)',
+        '        table.cell(hud, 0, 1, "Verdict", text_color=#475569, text_size=size.small)',
+        '        table.cell(hud, 1, 1, deskVerdict + " (" + planDirection + ")", text_color=color.white, bgcolor=color.new(verdictCol, 10), text_size=size.small)',
+        '        table.cell(hud, 0, 2, "Stage", text_color=#475569, text_size=size.small)',
+        '        table.cell(hud, 1, 2, stageText, text_color=#0F172A, text_size=size.small)',
+        '        table.cell(hud, 0, 3, "Entry / Stop", text_color=#475569, text_size=size.small)',
+        '        table.cell(hud, 1, 3, (hasEntry ? str.tostring(entryPrice, format.mintick) : "—") + " / " + (hasStop ? str.tostring(stopPrice, format.mintick) : "—"), text_color=#0F172A, text_size=size.small)',
+        '        table.cell(hud, 0, 4, "T1 / T2", text_color=#475569, text_size=size.small)',
+        '        table.cell(hud, 1, 4, (hasT1 ? str.tostring(target1Price, format.mintick) : "—") + " / " + (hasT2 ? str.tostring(target2Price, format.mintick) : "—"), text_color=#0F172A, text_size=size.small)',
+        '        table.cell(hud, 0, 5, "R:R (T1)", text_color=#475569, text_size=size.small)',
+        '        table.cell(hud, 1, 5, not na(rr1) ? str.tostring(rr1, "#.##") + " : 1" : "—", text_color=#0F172A, text_size=size.small)',
+        '        table.cell(hud, 0, 6, "p(Win) / EV", text_color=#475569, text_size=size.small)',
+        '        table.cell(hud, 1, 6, pWinText + " / " + evText, text_color=#0F172A, text_size=size.small)',
+        '        table.cell(hud, 0, 7, "Invalidation", text_color=#475569, text_size=size.small)',
+        '        table.cell(hud, 1, 7, invalidText, text_color=#334155, text_size=size.tiny)',
+        "",
+    ]
+    return "\n".join(lines)
+
+
+def export_symbol_pine_script(
+    symbol: str,
+    *,
+    interval: str = "1d",
+    allow_short: bool = False,
+    entry_override: Optional[float] = None,
+    stop_override: Optional[float] = None,
+    target_1_override: Optional[float] = None,
+    target_2_override: Optional[float] = None,
+    verdict_override: Optional[str] = None,
+    p_win_override: Optional[float] = None,
+    ev_r_override: Optional[float] = None,
+    force_refresh: bool = False,
+) -> Dict[str, Any]:
+    """Run Chanlun structural analysis for `symbol` and export a ready-to-paste Pine v6 script."""
+    from trend.service import analyze_symbol_trend
+
+    analysis = analyze_symbol_trend(
+        symbol=symbol,
+        interval=interval,
+        allow_short=allow_short,
+        force_refresh=force_refresh,
+    )
+    canonical = analysis["canonical_symbol"]
+    eff_iv = analysis["effective_interval"]
+    plan = analysis.get("plan") or {}
+    resonance = analysis.get("resonance") or {}
+    stage = analysis.get("primary_stage") or {}
+    chanlun = analysis.get("chanlun") or {}
+    bars = chanlun.get("bars") or []
+    last_close = _safe_float(bars[-1].get("close")) if bars else None
+
+    ez = plan.get("entry_zone")
+    zone_mid: Optional[float] = None
+    if isinstance(ez, (list, tuple)) and len(ez) >= 2:
+        z0, z1 = _safe_float(ez[0]), _safe_float(ez[1])
+        if z0 is not None and z1 is not None and z0 > 0 and z1 > 0:
+            zone_mid = round((z0 + z1) / 2.0, 4)
+
+    entry_px = _safe_float(entry_override) or zone_mid or _safe_float(plan.get("trigger_price")) or last_close
+    stop_px = _safe_float(stop_override) or _safe_float(plan.get("stop_loss"))
+    t1_px = _safe_float(target_1_override) or _safe_float(plan.get("target_1"))
+    t2_px = _safe_float(target_2_override) or _safe_float(plan.get("target_2"))
+
+    verdict = str(verdict_override or plan.get("action") or resonance.get("verdict") or "WAIT")
+    direction = str(plan.get("direction") or ("SHORT" if allow_short and resonance.get("stance") == "BEARISH" else "LONG"))
+    conf = _safe_float(p_win_override)
+    if conf is None:
+        raw_conf = _safe_float(resonance.get("confidence"))
+        conf = round(raw_conf / 100.0, 4) if (raw_conf is not None and raw_conf > 1.0) else raw_conf
+
+    script = generate_pine_v6_script(
+        symbol=canonical,
+        interval=eff_iv,
+        direction=direction,
+        verdict=verdict,
+        entry_price=entry_px,
+        stop_loss=stop_px,
+        target_1=t1_px,
+        target_2=t2_px,
+        p_win=conf,
+        ev_r=_safe_float(ev_r_override),
+        stage_label=str(stage.get("stage_label") or plan.get("action_label") or ""),
+        invalidation=str(plan.get("invalidation_condition") or ""),
+        zhongshu_list=chanlun.get("zhongshu") or [],
+        generated_at=analysis.get("generated_at"),
+    )
+
+    safe_file_sym = re.sub(r"[^A-Za-z0-9_-]", "_", canonical)
+    return {
+        "symbol": canonical,
+        "interval": eff_iv,
+        "pine_version": "v6",
+        "filename": f"QuantPilot_{safe_file_sym}_{eff_iv}.pine",
+        "verdict": verdict,
+        "direction": direction,
+        "levels": {
+            "entry": entry_px,
+            "stop_loss": stop_px,
+            "target_1": t1_px,
+            "target_2": t2_px,
+            "p_win": conf,
+            "ev_r": _safe_float(ev_r_override),
+        },
+        "zhongshu_count": len(chanlun.get("zhongshu") or []),
+        "script": script,
+    }
