@@ -19,6 +19,7 @@ const ALLOWED_PREFIXES = new Set([
   "backtest",
   "screener",
   "settings",
+  "reports",
 ]);
 
 function getClientIp(req: NextRequest): string {
@@ -126,13 +127,14 @@ async function proxyRequest(
     const isSseRoute =
       (req.headers.get("accept") || "").includes("text/event-stream") ||
       (path[0] === "market" && path[1] === "stream");
+    const isLongReportRoute = path[0] === "reports" && path[1] === "daily" && path[2] === "generate";
     const upstream = await fetch(targetUrl, {
       method,
       headers: forwardHeaders,
       body: body && body.byteLength > 0 ? body : undefined,
       cache: "no-store",
       redirect: "error",
-      signal: AbortSignal.timeout(isSseRoute ? 36_000 : 45_000),
+      signal: AbortSignal.timeout(isSseRoute ? 36_000 : isLongReportRoute ? 90_000 : 45_000),
     });
 
     const respContentType = upstream.headers.get("content-type") || "";

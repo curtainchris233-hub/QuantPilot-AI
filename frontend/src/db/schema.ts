@@ -234,6 +234,11 @@ export const dailyBriefs = webSchema.table("daily_briefs", {
   l2Count: integer("l2_count").notNull().default(0),
   l3Count: integer("l3_count").notNull().default(0),
   fullMarkdown: text("full_markdown").notNull(),
+  reportJson: text("report_json"),
+  htmlBody: text("html_body"),
+  textBody: text("text_body"),
+  calendarMode: text("calendar_mode"),
+  generatedAt: timestamp("generated_at", { withTimezone: true }),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 });
 

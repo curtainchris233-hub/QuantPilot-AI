@@ -55,7 +55,14 @@ class AlertDispatcher:
             timeout=self.timeout,
         )
         if resp.status_code >= 400:
-            raise RuntimeError(f"Resend HTTP {resp.status_code}")
+            detail = ""
+            try:
+                body_json = resp.json()
+                if isinstance(body_json, dict) and body_json.get("message"):
+                    detail = f": {body_json['message']}"
+            except Exception:  # noqa: BLE001
+                pass
+            raise RuntimeError(f"Resend HTTP {resp.status_code}{detail}")
 
     def _send_pushplus(self, title: str, body: str) -> None:
         resp = httpx.post(
