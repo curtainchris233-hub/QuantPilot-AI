@@ -56,3 +56,16 @@ class DailyBrief(Base):
     l3_count = Column(Integer, default=0)
     full_markdown = Column(Text, nullable=False)
     created_at = Column(DateTime, default=datetime.utcnow)
+
+
+class WeeklyDigest(Base):
+    __tablename__ = "weekly_digests"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    period_key = Column(String(24), unique=True, index=True, nullable=False)  # e.g. 2026-W48
+    week_start = Column(String(16), nullable=False)  # YYYY-MM-DD (Monday)
+    week_end = Column(String(16), nullable=False)    # YYYY-MM-DD (Sunday)
+    summary_json = Column(Text, nullable=False)
+    full_markdown = Column(Text, nullable=False)
+    created_at = Column(DateTime, default=datetime.utcnow)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)

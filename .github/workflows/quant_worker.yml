@@ -16,6 +16,8 @@ on:
     - cron: "0 21 * * 1-5"
     # US Market post-close 5Y Parquet & Calibrated LightGBM training (21:15 UTC Mon-Fri)
     - cron: "15 21 * * 1-5"
+    # Saturday 09:00 BJT (01:00 UTC) Weekly Executive Attribution Digest & Push
+    - cron: "0 1 * * 6"
   workflow_dispatch:
     inputs:
       mode:
@@ -26,6 +28,7 @@ on:
         options:
           - sync
           - brief
+          - weekly-digest
           - train-ml
           - both
 
@@ -86,6 +89,8 @@ jobs:
           if [ -z "${MODE}" ]; then
             if [ "${{ github.event.schedule }}" = "0 0 * * *" ]; then
               MODE="both"
+            elif [ "${{ github.event.schedule }}" = "0 1 * * 6" ]; then
+              MODE="weekly-digest"
             elif [ "${{ github.event.schedule }}" = "15 21 * * 1-5" ]; then
               MODE="train-ml"
             else

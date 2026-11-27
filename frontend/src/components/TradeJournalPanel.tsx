@@ -72,7 +72,7 @@ import {
 } from "@/components/ui";
 
 const INPUT =
-  "rounded-control border border-lineStrong bg-white px-2.5 py-1.5 text-label text-ink outline-none transition-colors duration-fast focus:border-accent focus-visible:ring-2 focus-visible:ring-focus/30";
+  "rounded-control border border-lineStrong bg-panel px-2.5 py-1.5 text-label text-ink outline-none transition-colors duration-fast focus:border-accent focus-visible:ring-2 focus-visible:ring-focus/30";
 
 const SNAPSHOT_KEY_ZH: Record<string, string> = {
   symbol: "标的",
@@ -260,7 +260,7 @@ export default function TradeJournalPanel({
   return (
     <div className={clsx("space-y-3 transition-opacity duration-fast", refreshing && "opacity-75")}>
       {/* Filter & Actions Bar */}
-      <div className="flex flex-wrap items-center justify-between gap-2 rounded-control border border-line bg-white px-3 py-2">
+      <div className="flex flex-wrap items-center justify-between gap-2 rounded-control border border-line bg-panel px-3 py-2">
         <div className="flex flex-wrap items-center gap-2">
           <SegmentedTabs
             ariaLabel="复盘折算本位币"
@@ -315,15 +315,25 @@ export default function TradeJournalPanel({
           </Button>
         </div>
 
-        <Button
-          size="sm"
-          variant="primary"
-          onClick={handleGenerateReview}
-          loading={generatingReview}
-          icon={<Sparkles className="h-3.5 w-3.5" aria-hidden />}
-        >
-          生成周期量化复盘报告
-        </Button>
+        <div className="flex flex-wrap items-center gap-1.5">
+          <Button
+            href="/signals?tab=brief&report=weekly"
+            size="sm"
+            variant="secondary"
+            icon={<BookOpenCheck className="h-3.5 w-3.5" aria-hidden />}
+          >
+            查看每周归因周报
+          </Button>
+          <Button
+            size="sm"
+            variant="primary"
+            onClick={handleGenerateReview}
+            loading={generatingReview}
+            icon={<Sparkles className="h-3.5 w-3.5" aria-hidden />}
+          >
+            生成周期量化复盘报告
+          </Button>
+        </div>
       </div>
 
       {/* KPI Row */}

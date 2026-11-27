@@ -255,23 +255,76 @@ def run_daemon(poll_interval_seconds: float = 1.0, force_lease: bool = False) ->
             logger.info("QuantPilot worker daemon stopped.")
 
 
+def run_weekly_digest(
+    include_alerts: bool = True,
+    archive_r2: bool = True,
+    force_lease: bool = False,
+) -> Dict[str, Any]:
+    init_db()
+    with worker_lease_guard("worker:weekly-digest", ttl_seconds=600, force=force_lease) as lease:
+        if not lease["acquired"]:
+            holder = lease.get("holder") or {}
+            logger.info(
+                "Skipping weekly-digest: lease worker:weekly-digest already held by %s until %s",
+                holder.get("owner_id", "another-worker"),
+                holder.get("expires_at", "unknown"),
+            )
+            return {
+                "mode": "weekly-digest",
+                "skipped": True,
+                "reason": "LEASE_HELD",
+                "period_key": None,
+                "holder": holder,
+            }
+
+        from decision.weekly_digest import WeeklyDigestGenerator, push_weekly_digest
+
+        digest = WeeklyDigestGenerator.generate(base_currency="CNY", force_regenerate=True)
+        period_key = digest["period_key"]
+
+        r2_meta = None
+        if archive_r2 and digest.get("markdown"):
+            try:
+                r2_meta = r2_client.put_bytes(
+                    f"briefs/weekly_digest_{period_key}.md",
+                    digest["markdown"].encode("utf-8"),
+                    content_type="text/markdown; charset=utf-8",
+                )
+            except Exception as e:
+                logger.warning("R2 weekly digest archive skipped: %s", type(e).__name__)
+
+        push_res = None
+        if include_alerts:
+            push_res = push_weekly_digest(base_currency="CNY", dedupe=True, force_regenerate=False)
+
+        return {
+            "mode": "weekly-digest",
+            "skipped": False,
+            "period_key": period_key,
+            "week_start": digest["week_start"],
+            "week_end": digest["week_end"],
+            "r2": r2_meta,
+            "push": push_res,
+        }
+
+
 def main(argv: Optional[List[str]] = None) -> int:
     parser = argparse.ArgumentParser(description="QuantPilot AI Standalone Worker CLI")
     parser.add_argument(
         "--mode",
-        choices=["sync", "brief", "train-ml", "daemon"],
+        choices=["sync", "brief", "weekly-digest", "train-ml", "daemon"],
         required=True,
-        help="Worker execution mode: sync, brief, train-ml, or daemon",
+        help="Worker execution mode: sync, brief, weekly-digest, train-ml, or daemon",
     )
     parser.add_argument(
         "--no-alerts",
         action="store_true",
-        help="Skip Sentinel alert dispatch after sync/brief",
+        help="Skip Sentinel alert dispatch after sync/brief/weekly-digest",
     )
     parser.add_argument(
         "--no-r2",
         action="store_true",
-        help="Skip R2 object archive after sync/brief",
+        help="Skip R2 object archive after sync/brief/weekly-digest",
     )
     parser.add_argument(
         "--force-lease",
@@ -307,6 +360,19 @@ def main(argv: Optional[List[str]] = None) -> int:
             res["l1_count"],
             res["l2_count"],
             res["l3_count"],
+        )
+        return 0
+
+    if args.mode == "weekly-digest":
+        res = run_weekly_digest(
+            include_alerts=not args.no_alerts,
+            archive_r2=not args.no_r2,
+            force_lease=args.force_lease,
+        )
+        logger.info(
+            "Weekly digest completed: skipped=%s period=%s",
+            res.get("skipped", False),
+            res.get("period_key"),
         )
         return 0
 

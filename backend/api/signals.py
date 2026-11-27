@@ -805,3 +805,55 @@ def api_simulate_tradingview_webhook(payload: Optional[Dict[str, Any]] = Body(de
             status_code=422,
             detail={"code": "SIMULATION_FAILED", "message": str(exc)},
         )
+
+
+# ---------------------------------------------------------------------------
+# Automated Weekly Executive Attribution Digest (`v3.8` PR-C)
+# ---------------------------------------------------------------------------
+
+
+@router.get("/weekly-digest")
+def api_get_weekly_digest(
+    request: Request,
+    base_currency: str = Query(default="CNY", description="CNY | USD | HKD"),
+    force_regenerate: bool = Query(default=False, description="Force recompute current ISO week digest"),
+):
+    """Return cached or freshly generated 5-section weekly executive attribution digest."""
+    from decision.weekly_digest import WeeklyDigestGenerator
+
+    can_private = bool(getattr(request.state, "can_access_private_data", True))
+    if force_regenerate and not can_private:
+        raise HTTPException(
+            status_code=403,
+            detail={"code": "ADMIN_ROLE_REQUIRED", "message": "强制重新生成周报需要管理员权限。"},
+        )
+    try:
+        return WeeklyDigestGenerator.generate(
+            base_currency=base_currency,
+            force_regenerate=force_regenerate,
+            redact_private=not can_private,
+        )
+    except Exception as exc:  # noqa: BLE001
+        logger.error("Weekly digest generation failed: %s", exc)
+        raise HTTPException(
+            status_code=503,
+            detail={"code": "WEEKLY_DIGEST_FAILED", "message": f"周报生成失败：{type(exc).__name__}"},
+        )
+
+
+@router.post("/weekly-digest/push")
+def api_push_weekly_digest(payload: Optional[Dict[str, Any]] = Body(default=None)):
+    """Dispatch the ISO-week attribution digest across configured Resend / PushPlus / Discord channels."""
+    from decision.weekly_digest import push_weekly_digest
+
+    body = dict(payload or {})
+    channels = body.get("channels") if isinstance(body.get("channels"), list) else None
+    dedupe = bool(body.get("dedupe", True))
+    force_regen = bool(body.get("force_regenerate", False))
+    base_ccy = str(body.get("base_currency") or "CNY")
+    return push_weekly_digest(
+        base_currency=base_ccy,
+        channels=channels,
+        dedupe=dedupe,
+        force_regenerate=force_regen,
+    )

@@ -4570,3 +4570,154 @@ export function simulateTradingViewWebhook(payload: {
     timeoutMs: 30_000,
   });
 }
+
+// ---------------------------------------------------------------------------
+// Automated Weekly Executive Attribution Digest (`v3.8` PR-C)
+// ---------------------------------------------------------------------------
+
+export type WeeklyDigestPortfolioView = {
+  currency: "CNY" | "USD" | "HKD" | string;
+  total_nav: number | null;
+  cash: number | null;
+  holdings_value: number | null;
+  starting_cash: number | null;
+  return_pct: number;
+  unrealized_total_pnl: number;
+  asset_alpha_pnl: number;
+  fx_translation_pnl: number;
+  holdings_count: number;
+  top_positions: Array<{
+    symbol: string;
+    native_currency: string;
+    market_value: number;
+    total_pnl: number;
+    asset_alpha_pnl: number;
+    fx_translation_pnl: number;
+  }>;
+};
+
+export type WeeklyDigestResponse = {
+  status: "CACHED" | "GENERATED" | string;
+  period_key: string;
+  week_start: string;
+  week_end: string;
+  display_currency: "CNY" | "USD" | "HKD" | string;
+  fx_quality: string;
+  active_portfolio: WeeklyDigestPortfolioView;
+  active_realized: {
+    realized_7d_pnl?: number;
+    cumulative_realized_pnl?: number;
+    cumulative_alpha_pnl?: number;
+    cumulative_fx_pnl?: number;
+  };
+  multi_fx_views: Record<string, WeeklyDigestPortfolioView>;
+  journal_fx_views: Record<
+    string,
+    {
+      realized_7d_pnl: number;
+      cumulative_realized_pnl: number;
+      cumulative_alpha_pnl: number;
+      cumulative_fx_pnl: number;
+    }
+  >;
+  journal: {
+    closed_roundtrips_total: number;
+    closed_roundtrips_7d: number;
+    win_rate_pct: number | null;
+    profit_factor: number | null;
+    avg_slippage_bps: number | null;
+    veto_blocked_count: number;
+    risk_rejected_count: number;
+  };
+  signals: {
+    total_signals_7d: number;
+    long_total_7d: number;
+    long_settled_7d: number;
+    long_win_rate_pct: number | null;
+    defense_total_7d: number;
+    defense_settled_7d: number;
+    defense_effectiveness_pct: number | null;
+    brier_score: number | null;
+    calibration_active: boolean;
+    resolved_count: number;
+    downward_scale_factor: number | null;
+    t1_wins: number;
+    t1_losses: number;
+  };
+  shadow: {
+    total_sessions: number;
+    running_count: number;
+    killed_count: number;
+    graduation_ready_count: number;
+  };
+  forward_risk: {
+    imminent_macro_blackout: boolean;
+    earnings_7d: Array<{
+      symbol: string;
+      days: number;
+      earnings_date?: string | null;
+      action: string;
+    }>;
+    vix?: {
+      vix_spot?: number | null;
+      vix_term_ratio?: number | null;
+      state?: string;
+      hard_brake?: boolean;
+    };
+    temperature?: {
+      score?: number | null;
+      zone_label?: string;
+    };
+  };
+  markdown: string;
+  channels_configured: Record<string, boolean>;
+  generated_at?: string | null;
+};
+
+export type WeeklyDigestPushResponse = {
+  period_key: string;
+  week_start: string;
+  week_end: string;
+  digest_status: string;
+  dispatch: {
+    market_date: string;
+    symbol: string;
+    alert_type: string;
+    sent_count: number;
+    deduped_count: number;
+    skipped_count: number;
+    failed_count: number;
+    results: Array<{
+      channel: string;
+      status: string;
+      deduped: boolean;
+      error?: string;
+    }>;
+  };
+};
+
+export function fetchWeeklyDigest(
+  baseCurrency = "CNY",
+  forceRegenerate = false,
+): Promise<WeeklyDigestResponse> {
+  const qs = new URLSearchParams({
+    base_currency: baseCurrency,
+    force_regenerate: forceRegenerate ? "true" : "false",
+  });
+  return request<WeeklyDigestResponse>(`/api/signals/weekly-digest?${qs.toString()}`, {
+    timeoutMs: 35_000,
+  });
+}
+
+export function pushWeeklyDigest(payload?: {
+  base_currency?: string;
+  channels?: string[];
+  dedupe?: boolean;
+  force_regenerate?: boolean;
+}): Promise<WeeklyDigestPushResponse> {
+  return request<WeeklyDigestPushResponse>("/api/signals/weekly-digest/push", {
+    method: "POST",
+    body: JSON.stringify(payload || { base_currency: "CNY", dedupe: true }),
+    timeoutMs: 30_000,
+  });
+}

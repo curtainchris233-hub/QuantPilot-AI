@@ -225,9 +225,28 @@ def _compute_snapshot_totals(
         found = next((b.currency for b in balances if b.currency in preferred), None)
         base_ccy = found or balances[0].currency
 
-    # Sum holdings value & unrealized pnl
-    holdings_val = sum(float(p.market_value) for p in positions)
-    unrealized_pnl = sum(float(p.unrealized_pnl) for p in positions)
+    # Sum holdings value & unrealized pnl (converting cross-currency positions into base_ccy when mixed)
+    norm_base = "USD" if base_ccy in ("USD", "USDT", "USDC") else base_ccy
+    has_mixed_ccy = any(
+        ("USD" if (p.currency or "USD").upper() in ("USD", "USDT", "USDC") else (p.currency or "USD").upper())
+        != norm_base
+        for p in positions
+    )
+    if has_mixed_ccy:
+        from services.fx_rates import cross_rate, get_units_per_usd_snapshot
+
+        rates = get_units_per_usd_snapshot()["rates_per_usd"]
+        holdings_val = sum(
+            float(p.market_value) * cross_rate(p.currency or base_ccy, norm_base, rates)
+            for p in positions
+        )
+        unrealized_pnl = sum(
+            float(p.unrealized_pnl) * cross_rate(p.currency or base_ccy, norm_base, rates)
+            for p in positions
+        )
+    else:
+        holdings_val = sum(float(p.market_value) for p in positions)
+        unrealized_pnl = sum(float(p.unrealized_pnl) for p in positions)
 
     # Cash & total equity calculation
     usd_eq_sum = sum(float(b.usd_equivalent) for b in balances if b.usd_equivalent is not None)
@@ -719,6 +738,8 @@ def _load_account_risk_context(
     existing_val = 0.0
     held_symbols: List[str] = []
     if snap is not None:
+        snap_base = "USD" if (snap.base_currency or "USD").upper() in ("USD", "USDT", "USDC") else (snap.base_currency or "USD").upper()
+        fx_rates_cache = None
         for p in _parse_json(snap.positions_json, []):
             p_sym = str(p.get("symbol") or "").strip().upper()
             p_qty = float(p.get("quantity") or 0.0)
@@ -726,7 +747,16 @@ def _load_account_risk_context(
                 held_symbols.append(p_sym)
             if p_sym == symbol.upper():
                 existing_qty += p_qty
-                existing_val += float(p.get("market_value") or 0.0)
+                raw_mv = float(p.get("market_value") or 0.0)
+                p_ccy_raw = str(p.get("currency") or snap_base).upper()
+                p_ccy = "USD" if p_ccy_raw in ("USD", "USDT", "USDC") else p_ccy_raw
+                if p_ccy != snap_base and raw_mv != 0.0:
+                    from services.fx_rates import cross_rate, get_units_per_usd_snapshot
+
+                    if fx_rates_cache is None:
+                        fx_rates_cache = get_units_per_usd_snapshot()["rates_per_usd"]
+                    raw_mv = raw_mv * cross_rate(p_ccy, snap_base, fx_rates_cache)
+                existing_val += raw_mv
 
     now = _utcnow_naive()
     day_start = now.replace(hour=0, minute=0, second=0, microsecond=0)
