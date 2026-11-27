@@ -35,6 +35,7 @@ PUBLIC_READ_ROUTES = {
     "/api/trend/{symbol}/pine",
     "/api/orderflow/{symbol}",
     "/api/signals/calibration",
+    "/api/trading/portfolio/diagnostics",
     "/api/backtest/strategies",
     "/api/screener/universe",
 }
@@ -45,6 +46,7 @@ PUBLIC_COMPUTE_ROUTES = {
     "/api/backtest/cash-parking",
     "/api/backtest/param-heatmap",
     "/api/backtest/monte-carlo",
+    "/api/trading/portfolio/diagnostics",
     "/api/screener/scan",
     "/api/scoring/custom-evaluate",
 }
