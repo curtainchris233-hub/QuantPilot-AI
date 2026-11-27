@@ -6,12 +6,16 @@ import {
   MotionPanel,
 } from "@/components/motion";
 import {
+  convertViaUsdRates,
   inferCurrencyFromSymbol,
   labelOrderSide,
   labelOrderStatus,
+  readSavedBaseCurrency,
+  saveBaseCurrency,
+  type DisplayCurrency,
 } from "@/lib/format";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import clsx from "clsx";
 import {
@@ -43,10 +47,19 @@ import {
 type PerfTab = "nav" | "holdings" | "orders";
 type RangeKey = "5" | "10" | "ALL";
 
+const EXPOSURE_BAR_COLORS: Record<string, string> = {
+  CNY: "bg-[#2486EC]",
+  USD: "bg-[#26C9BF]",
+  HKD: "bg-[#5B8DEF]",
+  USDT: "bg-[#13834F]",
+};
+
 export function PortfolioPerformanceCard({
   portfolioState,
   journal,
   onRetry,
+  baseCurrency: controlledCurrency,
+  onBaseCurrencyChange,
 }: {
   portfolioState:
     | { state: "loading" }
@@ -54,17 +67,75 @@ export function PortfolioPerformanceCard({
     | { state: "error"; error: string };
   journal: TradeJournalResponse | null;
   onRetry: () => void;
+  baseCurrency?: DisplayCurrency;
+  onBaseCurrencyChange?: (ccy: DisplayCurrency) => void;
 }) {
   const [tab, setTab] = useState<PerfTab>("nav");
   const [range, setRange] = useState<RangeKey>("ALL");
+  const [internalCcy, setInternalCcy] = useState<DisplayCurrency>("CNY");
 
+  useEffect(() => {
+    if (!controlledCurrency) {
+      setInternalCcy(readSavedBaseCurrency("CNY"));
+    }
+  }, [controlledCurrency]);
+
+  const activeCcy: DisplayCurrency = controlledCurrency ?? internalCcy;
+
+  const handleCurrencySwitch = (next: DisplayCurrency) => {
+    saveBaseCurrency(next);
+    if (!controlledCurrency) setInternalCcy(next);
+    onBaseCurrencyChange?.(next);
+  };
+
+  const fxRatesPerUsd =
+    portfolioState.state === "ready" ? portfolioState.data.fx_rates_per_usd : undefined;
+  const fxView =
+    portfolioState.state === "ready"
+      ? portfolioState.data.multi_fx_views?.[activeCcy]
+      : undefined;
+
+  const activeNav =
+    portfolioState.state === "ready"
+      ? fxView?.total_nav ?? portfolioState.data.total_nav
+      : null;
+  const activeCash =
+    portfolioState.state === "ready"
+      ? fxView?.cash ?? portfolioState.data.cash
+      : null;
   const startingCash =
-    portfolioState.state === "ready" && portfolioState.data.starting_cash
-      ? portfolioState.data.starting_cash
-      : 100000;
+    portfolioState.state === "ready"
+      ? fxView?.starting_cash ??
+        convertViaUsdRates(
+          portfolioState.data.starting_cash ?? 100000,
+          portfolioState.data.display_currency || portfolioState.data.account_base_currency || "USD",
+          activeCcy,
+          fxRatesPerUsd,
+        ) ??
+        100000
+      : 722000;
+  const activeReturnPct =
+    portfolioState.state === "ready"
+      ? fxView?.realized_return_pct ?? portfolioState.data.realized_return_pct
+      : null;
+  const assetAlphaPnl =
+    portfolioState.state === "ready"
+      ? fxView?.asset_alpha_pnl ?? portfolioState.data.asset_alpha_pnl ?? 0
+      : 0;
+  const fxTranslationPnl =
+    portfolioState.state === "ready"
+      ? fxView?.fx_translation_pnl ?? portfolioState.data.fx_translation_pnl ?? 0
+      : 0;
+  const currencyExposure =
+    portfolioState.state === "ready"
+      ? fxView?.currency_exposure ?? portfolioState.data.currency_exposure ?? []
+      : [];
+  const fxQuality =
+    portfolioState.state === "ready" ? portfolioState.data.fx_quality : undefined;
 
   const navSeries = useMemo(() => {
     if (!journal?.pnl_curve || journal.pnl_curve.length === 0) return [];
+    const journalCcy = journal.display_currency || journal.summary?.display_currency || "USD";
     const basePoints = [
       {
         label: "初始",
@@ -75,7 +146,10 @@ export function PortfolioPerformanceCard({
         symbol: "基准",
       },
       ...journal.pnl_curve.map((pt, idx) => {
-        const nav = Math.round((startingCash + pt.cumulative_pnl) * 100) / 100;
+        const convertedPnl =
+          convertViaUsdRates(pt.cumulative_pnl, journalCcy, activeCcy, fxRatesPerUsd) ??
+          pt.cumulative_pnl;
+        const nav = Math.round((startingCash + convertedPnl) * 100) / 100;
         const unitNav = startingCash > 0 ? Math.round((nav / startingCash) * 10000) / 10000 : 1.0;
         const ts = pt.timestamp ? formatDateTime(pt.timestamp).slice(0, 5) : `#${idx + 1}`;
         return {
@@ -83,7 +157,7 @@ export function PortfolioPerformanceCard({
           date: pt.timestamp ? formatDateTime(pt.timestamp) : `第 ${idx + 1} 笔`,
           nav,
           unitNav,
-          pnl: pt.cumulative_pnl,
+          pnl: Math.round(convertedPnl * 100) / 100,
           symbol: pt.symbol,
         };
       }),
@@ -91,7 +165,7 @@ export function PortfolioPerformanceCard({
     if (range === "5") return basePoints.slice(-6);
     if (range === "10") return basePoints.slice(-11);
     return basePoints;
-  }, [journal, range, startingCash]);
+  }, [journal, range, startingCash, activeCcy, fxRatesPerUsd]);
 
   const maxDrawdownPct = useMemo(() => {
     if (navSeries.length < 2) return null;
@@ -115,23 +189,39 @@ export function PortfolioPerformanceCard({
         title={
           <span className="flex flex-wrap items-center gap-2">
             <span>组合表现</span>
-            <Pill tone="accent" title="基于本地 LocalPaper 台账与 FIFO 闭环成交，非实盘资金">
-              模拟盘 · USD
+            <Pill
+              tone="accent"
+              title={`基于本地 LocalPaper 台账与多币种汇率折算（当前本位币 ${activeCcy}${fxQuality === "STATIC_FALLBACK" ? " · 离线参考汇率" : ""}），非实盘资金`}
+            >
+              模拟盘 · {activeCcy}
             </Pill>
           </span>
         }
         aside={
-          <SegmentedTabs
-            ariaLabel="组合表现视图"
-            value={tab}
-            onChange={setTab}
-            size="xs"
-            items={[
-              { id: "nav", label: "组合净值" },
-              { id: "holdings", label: "持仓分布" },
-              { id: "orders", label: "交易记录" },
-            ]}
-          />
+          <div className="flex flex-wrap items-center gap-1.5">
+            <SegmentedTabs
+              ariaLabel="组合结算本位币"
+              value={activeCcy}
+              onChange={(v) => handleCurrencySwitch(v as DisplayCurrency)}
+              size="xs"
+              items={[
+                { id: "CNY", label: "¥ CNY" },
+                { id: "USD", label: "$ USD" },
+                { id: "HKD", label: "HK$" },
+              ]}
+            />
+            <SegmentedTabs
+              ariaLabel="组合表现视图"
+              value={tab}
+              onChange={setTab}
+              size="xs"
+              items={[
+                { id: "nav", label: "组合净值" },
+                { id: "holdings", label: "持仓分布" },
+                { id: "orders", label: "交易记录" },
+              ]}
+            />
+          </div>
         }
       />
 
@@ -155,64 +245,116 @@ export function PortfolioPerformanceCard({
       ) : (
         <div className="flex flex-1 flex-col px-4 pb-4">
           {/* Headline NAV + 3 Compact KPIs */}
-          <div className="flex flex-wrap items-end justify-between gap-3 border-b border-line pb-3">
-            <div>
-              <div className="text-[28px] font-bold leading-tight tracking-tight text-ink sm:text-[31px]">
-                <AnimatedNumber
-                  value={portfolioState.data.total_nav}
-                  format={(n) => fmtMoney(n, 2, "USD")}
-                  duration={480}
-                />
+          <div className="border-b border-line pb-3">
+            <div className="flex flex-wrap items-end justify-between gap-3">
+              <div>
+                <div className="text-[28px] font-bold leading-tight tracking-tight text-ink sm:text-[31px]">
+                  <AnimatedNumber
+                    value={activeNav}
+                    format={(n) => fmtMoney(n, 2, activeCcy)}
+                    duration={480}
+                  />
+                </div>
+                <div className="mt-0.5 flex flex-wrap items-center gap-2 text-label">
+                  <DeltaText value={activeReturnPct} />
+                  <span className="text-muted">累计收益</span>
+                  <span className="text-mutedSoft">·</span>
+                  <span className="num text-micro text-muted">
+                    现金 {fmtMoney(activeCash, 0, activeCcy)}
+                  </span>
+                </div>
               </div>
-              <div className="mt-0.5 flex flex-wrap items-center gap-2 text-label">
-                <DeltaText value={portfolioState.data.realized_return_pct} />
-                <span className="text-muted">累计收益</span>
-                <span className="text-mutedSoft">·</span>
-                <span className="num text-micro text-muted">
-                  现金 {fmtMoney(portfolioState.data.cash, 0, "USD")}
-                </span>
+
+              <div className="grid grid-cols-3 gap-2">
+                <div className="glass-subcard px-2.5 py-1.5 text-right">
+                  <div className="text-body font-semibold text-positive">
+                    <AnimatedNumber
+                      value={journal?.summary?.win_rate_pct}
+                      format={(n) => `${n.toFixed(1)}%`}
+                      duration={420}
+                    />
+                  </div>
+                  <div className="text-[10.5px] text-muted">实测胜率</div>
+                </div>
+                <div className="glass-subcard px-2.5 py-1.5 text-right">
+                  <div
+                    className={clsx(
+                      "text-body font-semibold",
+                      maxDrawdownPct !== null && maxDrawdownPct < 0 ? "text-negative" : "text-ink",
+                    )}
+                  >
+                    <AnimatedNumber
+                      value={maxDrawdownPct}
+                      format={(n) => `${n.toFixed(2)}%`}
+                      duration={420}
+                    />
+                  </div>
+                  <div className="text-[10.5px] text-muted">已实现回撤</div>
+                </div>
+                <div className="glass-subcard px-2.5 py-1.5 text-right">
+                  <div className="text-body font-semibold text-ink">
+                    <AnimatedNumber
+                      value={journal?.summary?.profit_factor}
+                      format={(n) => fmtNumber(n, 2)}
+                      duration={420}
+                    />
+                  </div>
+                  <div className="inline-flex items-center justify-end gap-0.5 text-[10.5px] text-muted">
+                    <span>总盈亏比</span>
+                    <InfoTip text="盈利总额除以亏损总额（Profit Factor），大于 1.5 通常代表策略具备正期望优势。" />
+                  </div>
+                </div>
               </div>
             </div>
 
-            <div className="grid grid-cols-3 gap-2">
-              <div className="glass-subcard px-2.5 py-1.5 text-right">
-                <div className="text-body font-semibold text-positive">
-                  <AnimatedNumber
-                    value={journal?.summary?.win_rate_pct}
-                    format={(n) => `${n.toFixed(1)}%`}
-                    duration={420}
-                  />
-                </div>
-                <div className="text-[10.5px] text-muted">实测胜率</div>
-              </div>
-              <div className="glass-subcard px-2.5 py-1.5 text-right">
-                <div
-                  className={clsx(
-                    "text-body font-semibold",
-                    maxDrawdownPct !== null && maxDrawdownPct < 0 ? "text-negative" : "text-ink",
-                  )}
+            {/* FX P&L Attribution Strip + Multi-Currency Exposure Bar */}
+            <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 text-nano">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <Pill
+                  tone={assetAlphaPnl > 0 ? "positive" : assetAlphaPnl < 0 ? "negative" : "neutral"}
                 >
-                  <AnimatedNumber
-                    value={maxDrawdownPct}
-                    format={(n) => `${n.toFixed(2)}%`}
-                    duration={420}
-                  />
-                </div>
-                <div className="text-[10.5px] text-muted">已实现回撤</div>
+                  <span>资产 Alpha</span>
+                  <span className="num font-semibold">
+                    {assetAlphaPnl > 0 ? "+" : ""}
+                    {fmtMoney(assetAlphaPnl, 2, activeCcy)}
+                  </span>
+                </Pill>
+                <Pill
+                  tone={fxTranslationPnl > 0 ? "positive" : fxTranslationPnl < 0 ? "negative" : "neutral"}
+                >
+                  <span>汇率损益</span>
+                  <span className="num font-semibold">
+                    {fxTranslationPnl > 0 ? "+" : ""}
+                    {fmtMoney(fxTranslationPnl, 2, activeCcy)}
+                  </span>
+                </Pill>
+                <InfoTip text="多币种零残差归因：总浮动盈亏 = 原币资产涨跌 Alpha（按现汇折算）+ 建仓至今汇率折算损益。历史旧仓若无建仓汇率锚点显式记为 SPOT_ASSUMED（汇兑损益=0）。" />
               </div>
-              <div className="glass-subcard px-2.5 py-1.5 text-right">
-                <div className="text-body font-semibold text-ink">
-                  <AnimatedNumber
-                    value={journal?.summary?.profit_factor}
-                    format={(n) => fmtNumber(n, 2)}
-                    duration={420}
-                  />
+
+              {currencyExposure.length > 0 ? (
+                <div className="flex items-center gap-2">
+                  <div
+                    className="flex h-1.5 w-20 overflow-hidden rounded-full bg-line/70"
+                    title={currencyExposure
+                      .map((e) => `${e.currency} ${e.weight_pct.toFixed(1)}%`)
+                      .join(" · ")}
+                  >
+                    {currencyExposure.map((exp) => (
+                      <span
+                        key={exp.currency}
+                        style={{ width: `${Math.max(2, exp.weight_pct)}%` }}
+                        className={EXPOSURE_BAR_COLORS[exp.currency] || "bg-accent"}
+                      />
+                    ))}
+                  </div>
+                  <span className="num text-muted">
+                    {currencyExposure
+                      .slice(0, 3)
+                      .map((e) => `${e.currency} ${Math.round(e.weight_pct)}%`)
+                      .join(" · ")}
+                  </span>
                 </div>
-                <div className="inline-flex items-center justify-end gap-0.5 text-[10.5px] text-muted">
-                  <span>总盈亏比</span>
-                  <InfoTip text="盈利总额除以亏损总额（Profit Factor），大于 1.5 通常代表策略具备正期望优势。" />
-                </div>
-              </div>
+              ) : null}
             </div>
           </div>
 
@@ -273,11 +415,11 @@ export function PortfolioPerformanceCard({
                                   单位净值：<strong className="text-accentStrong">{d.unitNav.toFixed(4)}</strong>
                                 </div>
                                 <div className="num text-inkSoft">
-                                  权益估计：{fmtMoney(d.nav, 2, "USD")}
+                                  权益估计：{fmtMoney(d.nav, 2, activeCcy)}
                                 </div>
                                 <div className="num text-muted">
                                   已实现累计：{d.pnl >= 0 ? "+" : ""}
-                                  {fmtMoney(d.pnl, 2, "USD")}
+                                  {fmtMoney(d.pnl, 2, activeCcy)}
                                 </div>
                               </div>
                             );
@@ -357,13 +499,24 @@ export function PortfolioPerformanceCard({
                       <th className="py-1.5 text-left font-semibold">标的</th>
                       <th className="py-1.5 text-right font-semibold">股数</th>
                       <th className="py-1.5 text-right font-semibold">现价</th>
-                      <th className="py-1.5 text-right font-semibold">市值</th>
+                      <th className="py-1.5 text-right font-semibold">市值 ({activeCcy})</th>
                       <th className="py-1.5 text-right font-semibold">盈亏</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-line/70">
                     {portfolioState.data.holdings.map((h) => {
-                      const hCcy = inferCurrencyFromSymbol(h.symbol);
+                      const hCcy = inferCurrencyFromSymbol(h.symbol, h.currency);
+                      const mktValBase =
+                        h.display_currency === activeCcy
+                          ? h.market_value
+                          : convertViaUsdRates(
+                              h.native_market_value ?? h.market_value,
+                              h.native_market_value !== undefined
+                                ? hCcy
+                                : h.display_currency || hCcy,
+                              activeCcy,
+                              fxRatesPerUsd,
+                            ) ?? h.market_value;
                       return (
                         <tr key={h.symbol} className="transition-colors duration-fast hover:bg-accent/[0.04]">
                           <td className="py-2 font-semibold">
@@ -379,7 +532,7 @@ export function PortfolioPerformanceCard({
                             {fmtMoney(h.current_price, 2, hCcy)}
                           </td>
                           <td className="num py-2 text-right font-medium text-ink">
-                            {fmtMoney(h.market_value, 0, hCcy)}
+                            {fmtMoney(mktValBase, 0, activeCcy)}
                           </td>
                           <td className="py-2 text-right">
                             <DeltaText value={h.pnl_percent} />

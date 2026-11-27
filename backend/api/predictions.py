@@ -81,6 +81,16 @@ def trigger_predictions_training(
     return {k: v for k, v in snap.items() if k != "projections"}
 
 
+@router.get("/ablation")
+def get_orderflow_ml_ablation(
+    refresh: bool = Query(False, description="Force recompute 24F vs 28F purged OOS orderflow ablation"),
+) -> Dict[str, Any]:
+    """Return Purged OOS Ablation scorecard comparing 24-feature baseline vs 28-feature orderflow LightGBM."""
+    from ml.ablation import get_or_compute_orderflow_ablation
+
+    return get_or_compute_orderflow_ablation(force_refresh=refresh)
+
+
 @router.get("/{symbol}")
 def get_symbol_prediction(
     symbol: str,

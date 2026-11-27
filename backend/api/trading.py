@@ -322,10 +322,17 @@ def api_get_trade_journal(
     account_id: Optional[int] = Query(default=None),
     strategy_id: Optional[str] = Query(default=None),
     symbol: Optional[str] = Query(default=None),
+    base_currency: Optional[str] = Query(default=None, description="Display currency: CNY | USD | HKD"),
     limit: int = Query(default=100, ge=1, le=200),
 ):
     from trading.journal import get_trade_journal
-    return get_trade_journal(account_id=account_id, strategy_id=strategy_id, symbol=symbol, limit=limit)
+    return get_trade_journal(
+        account_id=account_id,
+        strategy_id=strategy_id,
+        symbol=symbol,
+        limit=limit,
+        base_currency=base_currency,
+    )
 
 
 @router.post("/journal/review")

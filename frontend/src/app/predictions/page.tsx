@@ -32,6 +32,7 @@ import {
   rememberSymbolGlobal,
 } from "@/lib/format";
 import { SpacetimeProjectionChart } from "@/components/SpacetimeProjectionChart";
+import { OrderflowAblationCard } from "@/components/OrderflowAblationCard";
 import { InfoTip, MotionBar, MotionPanel, useToast } from "@/components/motion";
 import {
   Button,
@@ -81,6 +82,10 @@ const FEATURE_LABELS_ZH: Record<string, string> = {
   macro_bench_above_ma50: "大盘站上 MA50 状态",
   macro_vix_level_norm: "VIX 恐慌水位偏离",
   macro_vix_term_ratio: "VIX / VIX3M 期限比",
+  of_clv_delta_z_20d: "20日单根净 Delta Z",
+  of_cvd_drift_z_5d: "5日累计 CVD 漂移 Z",
+  of_absorption_10d: "10日价量背离吸收度",
+  of_vol_imbalance_5d: "5日主动买卖失衡度",
 };
 
 function directionTone(dir?: string): PillTone {
@@ -692,6 +697,9 @@ function PredictionsWorkbenchInner() {
           </Card>
         </div>
       </div>
+
+      {/* v3.7 Purged OOS Orderflow Feature Ablation Scorecard */}
+      <OrderflowAblationCard />
     </div>
   );
 }

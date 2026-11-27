@@ -411,3 +411,14 @@ def get_market_temperature(
     return get_market_temperature_snapshot(force_refresh=refresh)
 
 
+@router.get("/fx-rates")
+def get_market_fx_rates(
+    base: str = Query("CNY", description="Target display base currency: CNY | USD | HKD"),
+    refresh: bool = Query(False, description="Force refresh live FX rates"),
+):
+    """Return cross-currency conversion matrix (`CNY`, `USD`, `HKD`, `USDT`) with explicit FX provenance."""
+    from services.fx_rates import get_fx_matrix_response
+
+    return get_fx_matrix_response(base=base, force_refresh=refresh)
+
+

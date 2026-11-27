@@ -53,6 +53,15 @@ MACRO_FEATURE_COLS: List[str] = [
 FEATURE_COLS: List[str] = STOCK_FEATURE_COLS + CROSS_ASSET_FEATURE_COLS + MACRO_FEATURE_COLS
 assert len(FEATURE_COLS) == 24, f"Expected 24 causal features, got {len(FEATURE_COLS)}"
 
+ORDERFLOW_FEATURE_COLS: List[str] = [
+    "of_clv_delta_z_20d",
+    "of_cvd_drift_z_5d",
+    "of_absorption_10d",
+    "of_vol_imbalance_5d",
+]
+AUGMENTED_FEATURE_COLS: List[str] = FEATURE_COLS + ORDERFLOW_FEATURE_COLS
+assert len(AUGMENTED_FEATURE_COLS) == 28, f"Expected 28 augmented features, got {len(AUGMENTED_FEATURE_COLS)}"
+
 MACRO_HELPER_SYMBOLS = frozenset({"SPY", "QQQ", "^VIX", "^VIX3M"})
 
 
@@ -149,6 +158,38 @@ def compute_single_symbol_features(df_sym: pd.DataFrame) -> pd.DataFrame:
     h60 = high.rolling(60, min_periods=10).max()
     l60 = low.rolling(60, min_periods=10).min()
     out["range_pos_60d"] = ((close - l60) / (h60 - l60).replace(0.0, np.nan)).clip(0.0, 1.0)
+
+    # Strictly causal OHLCV BAR_PROXY orderflow features (`<= t` only, zero future leakage)
+    hl_span = (high - low).replace(0.0, np.nan)
+    open_s = out["open"].astype(float)
+    clv = (((close - low) - (high - close)) / hl_span).clip(-1.0, 1.0)
+    clv_fallback = pd.Series(
+        np.where(close > open_s, 0.5, np.where(close < open_s, -0.5, 0.0)),
+        index=out.index,
+        dtype=float,
+    )
+    clv = clv.fillna(clv_fallback)
+    net_delta = vol * clv
+    buy_vol = vol * (1.0 + clv) * 0.5
+
+    nd_mu20 = net_delta.rolling(20, min_periods=8).mean()
+    nd_sd20 = net_delta.rolling(20, min_periods=8).std(ddof=0).replace(0.0, np.nan)
+    out["of_clv_delta_z_20d"] = ((net_delta - nd_mu20) / nd_sd20).clip(-4.0, 4.0).fillna(0.0)
+
+    cvd_drift5 = net_delta.rolling(5, min_periods=2).sum()
+    dr_mu60 = cvd_drift5.rolling(60, min_periods=12).mean()
+    dr_sd60 = cvd_drift5.rolling(60, min_periods=12).std(ddof=0).replace(0.0, np.nan)
+    drift_z5 = ((cvd_drift5 - dr_mu60) / dr_sd60).clip(-4.0, 4.0).fillna(0.0)
+    out["of_cvd_drift_z_5d"] = drift_z5
+
+    # Absorption: positive when price declined over 10D while 5D delta drift surged (bullish absorption),
+    # negative when price rallied over 10D while 5D delta drift turned negative (bearish distribution).
+    ret10_sign = np.sign(out["ret_10d"].fillna(0.0))
+    out["of_absorption_10d"] = (-ret10_sign * (drift_z5 / 4.0)).clip(-1.0, 1.0)
+
+    vol_sum5 = vol.rolling(5, min_periods=2).sum().replace(0.0, np.nan)
+    buy_sum5 = buy_vol.rolling(5, min_periods=2).sum()
+    out["of_vol_imbalance_5d"] = (((buy_sum5 / vol_sum5) - 0.5) * 2.0).clip(-1.0, 1.0).fillna(0.0)
 
     return out
 
@@ -255,11 +296,13 @@ def build_causal_feature_panel(
     *,
     macro_bars: Optional[Dict[str, pd.DataFrame]] = None,
     exclude_macro_helpers: bool = True,
+    include_orderflow: bool = False,
 ) -> pd.DataFrame:
-    """Construct the complete 24-feature causal long panel without cross-symbol dropna."""
+    """Construct the causal long panel (24 baseline features by default; 28 when `include_orderflow=True`)."""
+    active_cols = AUGMENTED_FEATURE_COLS if include_orderflow else FEATURE_COLS
     if panel_df is None or panel_df.empty:
         return pd.DataFrame(
-            columns=["date", "symbol", "market", "sector", "open", "high", "low", "close", "volume", *FEATURE_COLS]
+            columns=["date", "symbol", "market", "sector", "open", "high", "low", "close", "volume", *active_cols]
         )
 
     macro_tbl = _build_macro_frame(panel_df, macro_bars=macro_bars)
@@ -292,7 +335,7 @@ def build_causal_feature_panel(
         if feat_df.empty:
             continue
 
-        for col in FEATURE_COLS:
+        for col in active_cols:
             feat_df[col] = (
                 pd.to_numeric(feat_df[col], errors="coerce")
                 .replace([np.inf, -np.inf], np.nan)
@@ -300,12 +343,12 @@ def build_causal_feature_panel(
                 .astype(np.float32)
             )
         parts.append(
-            feat_df[["date", "symbol", "market", "sector", "open", "high", "low", "close", "volume", *FEATURE_COLS]]
+            feat_df[["date", "symbol", "market", "sector", "open", "high", "low", "close", "volume", *active_cols]]
         )
 
     if not parts:
         return pd.DataFrame(
-            columns=["date", "symbol", "market", "sector", "open", "high", "low", "close", "volume", *FEATURE_COLS]
+            columns=["date", "symbol", "market", "sector", "open", "high", "low", "close", "volume", *active_cols]
         )
 
     combined = pd.concat(parts, ignore_index=True)

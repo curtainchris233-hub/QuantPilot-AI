@@ -1045,6 +1045,8 @@ def submit_order_intent(payload: Dict[str, Any]) -> Dict[str, Any]:
             else ("PENDING_CONFIRM" if needs_human else "SUBMITTED")
         )
 
+        from services.fx_rates import serialize_fx_rates_anchor
+
         order_row = ExecutionOrder(
             client_order_id=client_order_id,
             account_id=acct.id,
@@ -1070,6 +1072,7 @@ def submit_order_intent(payload: Dict[str, Any]) -> Dict[str, Any]:
             veto_json=json.dumps(veto_result, ensure_ascii=False) if veto_result else None,
             laws_json=json.dumps(laws_result, ensure_ascii=False) if laws_result else None,
             entry_snapshot_json=json.dumps(entry_snapshot, ensure_ascii=False) if entry_snapshot else None,
+            fx_rates_json=serialize_fx_rates_anchor(),
             note=note,
         )
         db.add(order_row)
