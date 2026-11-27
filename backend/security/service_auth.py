@@ -36,6 +36,7 @@ PUBLIC_READ_ROUTES = {
     "/api/orderflow/{symbol}",
     "/api/signals/calibration",
     "/api/signals/webhook/events",
+    "/api/signals/weekly-digest",
     "/api/trading/portfolio/diagnostics",
     "/api/backtest/strategies",
     "/api/screener/universe",

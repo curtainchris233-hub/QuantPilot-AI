@@ -42,6 +42,7 @@ import { BrierCalibrationCard } from "@/components/BrierCalibrationCard";
 import { PineWebhookBridgeCard } from "@/components/PineWebhookBridgeCard";
 import { PriceAlertModal } from "@/components/PriceAlertModal";
 import TradePlanModal from "@/components/TradePlanModal";
+import { WeeklyDigestCard } from "@/components/WeeklyDigestCard";
 import {
   Badge,
   Button,
@@ -120,8 +121,12 @@ function SignalCenterContent() {
   const { toast } = useToast();
 
   const urlTabRaw = searchParams.get("tab") as Tab | null;
+  const urlReportRaw = searchParams.get("report");
   const hasExplicitTab = Boolean(urlTabRaw && VALID_TABS.has(urlTabRaw));
   const [tab, setTab] = useState<Tab>(hasExplicitTab && urlTabRaw ? urlTabRaw : "plans");
+  const [reportMode, setReportMode] = useState<"daily" | "weekly">(
+    urlReportRaw === "weekly" ? "weekly" : "daily",
+  );
   const autoSwitchedRef = useRef(hasExplicitTab);
 
   const [signals, setSignals] = useState<LoadState<ActiveSignals>>({ state: "loading" });
@@ -150,6 +155,9 @@ function SignalCenterContent() {
 
   // React to URL ?tab= changes (ignores stale echoes from our own router.replace; resets cleanly on base URL)
   useEffect(() => {
+    if (urlReportRaw === "weekly") {
+      setReportMode("weekly");
+    }
     if (lastPushedTabRef.current && urlTabRaw === lastPushedTabRef.current) {
       lastPushedTabRef.current = null;
       return;
@@ -160,7 +168,7 @@ function SignalCenterContent() {
     } else if (!urlTabRaw && lastPushedTabRef.current === null && autoSwitchedRef.current) {
       setTab("plans");
     }
-  }, [urlTabRaw]);
+  }, [urlTabRaw, urlReportRaw]);
 
   const loadSignals = useCallback(async (silent = false) => {
     if (silent) {
@@ -458,7 +466,7 @@ function SignalCenterContent() {
           },
           {
             id: "brief",
-            label: "投研日报",
+            label: "晨报与周报",
             icon: <FileText className="h-3.5 w-3.5" aria-hidden />,
           },
         ]}
@@ -965,64 +973,90 @@ function SignalCenterContent() {
           ) : null}
 
           {tab === "brief" ? (
-            <Card>
-              <CardHeader
-                className={CARD_HEAD}
-                title="结构化投研日报"
-                description="由量化规则根据当前行情与信号汇总，不是主观预测。"
-                aside={
-                  <div className="flex items-center gap-2">
-                    {brief.state === "ready" && brief.data.date ? (
-                      <Badge tone="neutral">{brief.data.date}</Badge>
-                    ) : null}
-                    <Button
-                      size="sm"
-                      variant="primary"
-                      onClick={generateBrief}
-                      loading={generating}
-                      icon={<Sparkles className="h-3.5 w-3.5" />}
-                    >
-                      重新生成
-                    </Button>
-                  </div>
-                }
-              />
-              {brief.state === "loading" ? <LoadingBlock label="正在拉取最新投研日报…" rows={5} /> : null}
-              {brief.state === "error" ? (
-                <ErrorBlock
-                  title="日报读取失败"
-                  message={`${brief.error}${brief.code ? `（${brief.code}）` : ""}`}
-                  retrying={generating}
-                  onRetry={() => loadBrief(true)}
+            <div className="space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <SegmentedTabs<"daily" | "weekly">
+                  ariaLabel="切换投研晨报与每周复盘归因周报"
+                  size="sm"
+                  value={reportMode}
+                  onChange={setReportMode}
+                  items={[
+                    { id: "daily", label: "每日投研晨报 (08:00 BJT)" },
+                    { id: "weekly", label: "每周复盘归因周报 (周六自动归档)" },
+                  ]}
                 />
-              ) : null}
-              {brief.state === "ready" ? (
-                !brief.data.markdown ? (
-                  <EmptyBlock
-                    title="今日尚未生成投研日报"
-                    description="点击右上角「重新生成」，系统将按最新跨市场行情与信号组装完整日报。"
-                    action={
-                      <Button size="sm" variant="primary" onClick={generateBrief} loading={generating}>
-                        立即生成今日日报
-                      </Button>
+              </div>
+
+              {reportMode === "weekly" ? (
+                <WeeklyDigestCard />
+              ) : (
+                <Card>
+                  <CardHeader
+                    className={CARD_HEAD}
+                    title="结构化投研日报"
+                    description="由量化规则根据当前行情与信号汇总，不是主观预测。"
+                    aside={
+                      <div className="flex items-center gap-2">
+                        {brief.state === "ready" && brief.data.date ? (
+                          <Badge tone="neutral">{brief.data.date}</Badge>
+                        ) : null}
+                        <Button
+                          size="sm"
+                          variant="primary"
+                          onClick={generateBrief}
+                          loading={generating}
+                          icon={<Sparkles className="h-3.5 w-3.5" />}
+                        >
+                          重新生成
+                        </Button>
+                      </div>
                     }
                   />
-                ) : (
-                  <>
-                    {brief.data.status === "CACHED" ? (
-                      <div className="px-4 pt-2">
-                        <Notice tone="info">
-                          当前展示的是今日已生成快照，如需按最新行情更新，可点击右上角「重新生成」。
-                        </Notice>
-                      </div>
-                    ) : null}
-                    <div className="px-4 py-3">
-                      <BriefMarkdown markdown={brief.data.markdown} />
-                    </div>
-                  </>
-                )
-              ) : null}
-            </Card>
+                  {brief.state === "loading" ? (
+                    <LoadingBlock label="正在拉取最新投研日报…" rows={5} />
+                  ) : null}
+                  {brief.state === "error" ? (
+                    <ErrorBlock
+                      title="日报读取失败"
+                      message={`${brief.error}${brief.code ? `（${brief.code}）` : ""}`}
+                      retrying={generating}
+                      onRetry={() => loadBrief(true)}
+                    />
+                  ) : null}
+                  {brief.state === "ready" ? (
+                    !brief.data.markdown ? (
+                      <EmptyBlock
+                        title="今日尚未生成投研日报"
+                        description="点击右上角「重新生成」，系统将按最新跨市场行情与信号组装完整日报。"
+                        action={
+                          <Button
+                            size="sm"
+                            variant="primary"
+                            onClick={generateBrief}
+                            loading={generating}
+                          >
+                            立即生成今日日报
+                          </Button>
+                        }
+                      />
+                    ) : (
+                      <>
+                        {brief.data.status === "CACHED" ? (
+                          <div className="px-4 pt-2">
+                            <Notice tone="info">
+                              当前展示的是今日已生成快照，如需按最新行情更新，可点击右上角「重新生成」。
+                            </Notice>
+                          </div>
+                        ) : null}
+                        <div className="px-4 py-3">
+                          <BriefMarkdown markdown={brief.data.markdown} />
+                        </div>
+                      </>
+                    )
+                  ) : null}
+                </Card>
+              )}
+            </div>
           ) : null}
         </div>
       </MotionPanel>

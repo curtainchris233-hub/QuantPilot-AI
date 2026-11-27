@@ -58,8 +58,8 @@ const SIDEBAR_NAV = [
   { href: "/research", label: "AI 研报", shortLabel: "研报", desc: "证据链 · 反方压测", icon: BookOpenText },
   { href: "/screener", label: "选股雷达", shortLabel: "选股", desc: "多因子横截面扫描", icon: Compass },
   { href: "/strategy", label: "策略实验室", shortLabel: "策略", desc: "回测 · WFO · 风险平价", icon: FlaskConical },
-  { href: "/signals", label: "信号中心", shortLabel: "信号", desc: "L1 / L2 / L3 · 晨报", icon: CircleAlert },
-  { href: "/trading", label: "自动交易", shortLabel: "交易", desc: "券商 · 风控 · 机器人", icon: ShieldCheck },
+  { href: "/signals", label: "信号中心", shortLabel: "信号", desc: "L1 / L2 / 晨报 · 周报", icon: CircleAlert },
+  { href: "/trading", label: "自动交易", shortLabel: "交易", desc: "券商 · 组合压测 · 机器人", icon: ShieldCheck },
   { href: "/settings", label: "系统配置", shortLabel: "配置", desc: "数据源 · LLM · 推送", icon: Settings2 },
 ] as const;
 
@@ -777,13 +777,13 @@ export function NavBar({
           ) : (
             <Link
               href="/settings"
-              className="pressable-tile block rounded-[14px] border border-white/88 bg-white/84 px-3 py-2.5 shadow-subcard backdrop-blur-md hover:bg-white/95"
+              className="pressable-tile block rounded-[14px] border border-white/88 bg-white/84 px-3 py-2.5 shadow-subcard backdrop-blur-md hover:bg-white/95 dark:border-line dark:bg-panelAlt/90 dark:hover:bg-panel"
               title="查看系统健康与数据源状态"
             >
               <div className="flex items-center justify-between gap-2">
                 <span className="text-label font-semibold text-ink">QuantPilot AI</span>
                 <span className="rounded-pill bg-accentSoft px-1.5 py-0.5 text-[10px] font-semibold text-accentStrong">
-                  v{health?.version || "3.7.0"}
+                  v{health?.version || "3.8.0"}
                 </span>
               </div>
               <div className="mt-1.5 flex items-center gap-1.5 text-micro text-muted">
@@ -1405,10 +1405,10 @@ export function NavBar({
 
 export function FooterNote() {
   return (
-    <footer className="mt-8 border-t border-white/75 bg-white/45 backdrop-blur-sm">
+    <footer className="mt-8 border-t border-white/75 bg-white/45 backdrop-blur-sm dark:border-line dark:bg-panel/65">
       <div className="mx-auto flex max-w-[1620px] flex-wrap items-center justify-between gap-2 px-4 py-3.5 text-micro text-muted lg:px-6">
         <span>
-          <strong className="font-semibold text-inkSoft">QuantPilot AI v3.7</strong> · 跨市场投研与生产级量化交易工作台（measured_v2 + 5Y 校准预测 + 缠论 Pro + 订单流透镜 + 多币种汇兑归因 + Glacier Dark）
+          <strong className="font-semibold text-inkSoft">QuantPilot AI v3.8</strong> · 跨市场投研与生产级量化交易工作台（measured_v2 + 5Y 校准预测 + 缠论 Pro + 订单流透镜 + 组合相关性压测 + Pine v6 双向告警 + 每周归因周报 + Glacier Dark）
         </span>
         <span>仅作研究与模拟盘验证，不构成任何投资建议</span>
       </div>

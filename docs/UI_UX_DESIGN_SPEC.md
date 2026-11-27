@@ -2,7 +2,7 @@
 
 > **文档性质**：产品现行视觉、交互与信息架构设计规范（Design Specification），与 `QuantPilot_AI_Glacier_Glass_UI_Prompt.md` 保持单一事实来源。
 > **实现状态对照**：各模块落地进度与诚实偏离记录见文末 [附录 A：实现状态对照](#附录-a实现状态对照)。
-> **版本**：Spec v3.7 · 2026-11-27（对齐代码基线 `v3.7.0`）
+> **版本**：Spec v3.8 · 2026-11-27（对齐代码基线 `v3.8.0`）
 
 ---
 
@@ -173,22 +173,24 @@ Glacier Light · Glacier Dark Polar Midnight · Frost Translucent Panels · Cris
   4. **样本外检验（`walk_forward`）**：Walk-Forward 滚动样本内/样本外切分检验。
   5. **多标扫描 & 风险平价（`batch`）**：多标的批量扫描 + **`skfolio` 四维组合优化（Risk Parity / HRP 层次风险平价 / Min-Variance / Min-CVaR）** + 一键部署零资金影子盘。
 
-### PAGE 08 — 信号与晨报中心（`/signals`）
+### PAGE 08 — 信号、双向告警与晨周报中心（`/signals`）
 
-- 3 大 Tab：
-  1. **活跃信号与晨报**：L1 风险退出 / L2 待复核交易计划 / L3 观察池 + 每日结构化投研晨报。
-  2. **价格与均线穿越预警**：自定义价格阈值与 `MA20 / MA50 / MA100 / MA200` 穿越规则（只在穿越瞬间触发一次，联动 Webhook）。
-  3. **实盘信号战绩记账本（`?tab=ledger`）**：自动记录全部已触发的价格/均线/缠论预警，零未来函数回填 `EOD / T+3 / T+5 / MAE / MFE`，并将 **多头进攻胜率（`LONG`）** 与 **防守拦截有效率（`BEAR_DEFENSE`）** 独立核算展示。
+- 6 大功能页签：
+  1. **L1–L3 活跃信号流（`risk` / `plans` / `watch`）**：L1 风险退出 / L2 待复核交易计划 / L3 观察池。
+  2. **预警与外部接入（`alerts` · `PineWebhookBridgeCard`）**：TradingView Pine v6 双向 Webhook 接入（常量时间 HMAC 验签、跨市场代码归一、三闸联审与强制人工复核下单 + 本地零配置一键模拟）+ 自定义价格与 `MA20 / MA50 / MA100 / MA200` 穿越预警。
+  3. **信号战绩与校准（`ledger` · `BrierCalibrationCard`）**：零未来函数回填 `EOD / T+3 / T+5 / MAE / MFE`，多头胜率（`LONG`）与防守拦截有效率（`BEAR_DEFENSE`）独立展示 + 4 档 Brier 向下校准。
+  4. **晨报与周报（`brief` · `WeeklyDigestCard`）**：每日 `08:00 BJT` 结构化投研晨报 + **周六 `09:00 BJT` 机构级每周投研与归因复盘周报**（五维确定性归因、`CNY / USD / HKD` 0ms 切换、`⌘+Shift+H` 遮罩、GFM 表格渲染与多渠道幂等推送）。
 
-### PAGE 09 — 自动交易中心（`/trading`）
+### PAGE 09 — 自动交易与组合风控中心（`/trading`）
 
-- 6 大 Tab 闭环：
-  1. **多券商账户 Hub**：LocalPaper / OKX / Binance / Longbridge / IBKR，Fernet 静态加密凭证、连通测试与资产持仓同步。
-  2. **硬风控与保护锁**：三档渐进安全模式（只读模拟 → 半自动审批 → 受控实盘）、硬风控天花板、分级回撤（先 `-5%` 半仓、再 `-10%` 急停）、镜像/杠杆 ETF 持仓互斥、可组合保护锁（`StoplossGuard` / `LowProfitSymbolGuard`）与 5 秒两步确认 `Kill-Switch`。
-  3. **委托审批与权威对账**：待人工确认队列（含 TTL 自动过期）、委托意图提交、交易所权威对账与全链路审计流。
-  4. **零资金影子盘（`ShadowTradingPanel`）**：闭合 K 线前向推演与 Mortality Engineering 不可逆淘汰墓碑。
-  5. **自主机器人与分级 AI Veto（`TradingBotsPanel`）**：多标的 Runner、Dry-Run 试跑与 `ALLOW / REDUCE_HALF / VETO_BLOCK`（48h 财报黑窗 + 黑天鹅快讯 + VIX 倒挂/暴跌熔断/重磅宏观日历黑窗）试测审计。
-  6. **交易复盘与记分卡（`TradeJournalPanel`）**：支持默认 **`CNY`（`¥`）** 及 `USD / HKD` 实时切换的 FIFO 闭环盈亏配对、实测成交滑点 bps、止盈止损归因、累计盈亏面积图与策略 `t-stat` 动态配权乘数。
+- 7 大 Tab 闭环：
+  1. **多券商账户 Hub（`accounts`）**：LocalPaper / OKX / Binance / Longbridge / IBKR，Fernet 静态加密凭证、连通测试与资产持仓同步。
+  2. **组合压测 & 相关性（`portfolio_risk` · `PortfolioRiskRadarPanel`）**：`Ledoit-Wolf` 60D 收缩相关性热力图、有效独立押注数 $N_{\text{eff}}$、四大极端情景在 `CNY / USD / HKD` 下的资产与汇率零残差冲击拆解、`skfolio`（`HRP` / `Min-CVaR`）调仓差额、低相关对冲候选与可选 Mastra 跨标的组合顾问。
+  3. **硬风控与保护锁（`risk`）**：三档渐进安全模式、硬风控天花板、分级回撤、镜像 ETF 持仓互斥、可组合保护锁、18 条交易台法则审计与 5 秒两步确认 `Kill-Switch`。
+  4. **委托审批与权威对账（`orders`）**：待人工确认队列（含外部 Pine Webhook 待审单与 TTL 自动过期）、委托意图提交、交易所权威对账与全链路审计流。
+  5. **零资金影子盘（`shadow` · `ShadowTradingPanel`）**：闭合 K 线前向推演与 Mortality Engineering 不可逆淘汰墓碑。
+  6. **自主机器人与分级 AI Veto（`bots` · `TradingBotsPanel`）**：多标的 Runner、Dry-Run 试跑与 `ALLOW / REDUCE_HALF / VETO_BLOCK` 试测审计。
+  7. **交易复盘与记分卡（`journal` · `TradeJournalPanel`）**：支持默认 **`CNY`（`¥`）** 及 `USD / HKD` 实时切换的 FIFO 闭环盈亏配对、实测成交滑点 bps、累计盈亏面积图与一键跳转每周归因周报。
 
 ### PAGE 10 — 系统配置与数据中心（`/settings`）
 
@@ -275,7 +277,7 @@ Glacier Light · Glacier Dark Polar Midnight · Frost Translucent Panels · Cris
   - `src/components/ui.tsx`：`Card` / `GlassCard`、`CardHeader`、`Button` / `GlassButton`、`SegmentedTabs`、`Badge`、`QualityBadge` / `DataQualityBadge`、`Pill` / `StatusPill`、`Sparkline`、`ScoreGauge`、`RiskGauge`、`Metric` / `MetricCard`、`Notice`、`InlineSkeleton`、`LoadingBlock` / `Skeleton`、`ErrorBlock` / `ErrorState`、`EmptyBlock` / `EmptyState`、`TableWrap` / `FinancialTable`、`Th`、`Td`、`PageHead`、`maskMoney`、`fmtPrivateMoney`、`PrivateMoney`。
   - `src/components/motion.tsx`：`ToastProvider` / `useToast`、`ConfirmDialog`、`InfoTip`、`MotionTabs`、`Collapsible`、`AnimatedNumber`、`ChevronToggle`、`IconSwap`、`MotionBar`、`MotionPanel`、`PriceFlash`。
   - `src/lib/preferences.tsx` & `src/lib/useQuoteStream.ts`：`PreferencesProvider`（`Glacier Light` ↔ `Glacier Dark` 主题切换与 `⌘+Shift+H` Zen 金额隐私遮罩）与可见性感知 Serverless-safe SSE 行情流 Hook。
-  - 业务组件：`Navbar`、`WorkbenchShell`、`GlacierArtwork`、`SymbolTabStrip`、`CandlestickChart`、`ChanlunChart`、`ChanlunPendingCard`、`OrderflowLensCard`、`OrderflowAblationCard`、`CashParkingPanel`、`StrategyRobustnessPanel`、`PineExportModal`、`TradeLawsChecklistCard`、`BrierCalibrationCard`、`SpacetimeProjectionChart`、`SrAnchorLadderCard`、`MarketThermometerCard`、`OptionsWallCard`、`PortfolioPerformanceCard`、`SectorHeatmapCard`、`ScoreBreakdownChart`、`BacktestEquityChart`、`NewsFeedPanel`、`EventAnalysisDrawer`、`BriefMarkdown`、`PriceAlertModal`、`TradePlanModal`、`ShadowTradingPanel`、`TradingBotsPanel`、`TradeJournalPanel`、`LlmSettingsCard`、`WebhookSettingsCard`。
+  - 业务组件：`Navbar`、`WorkbenchShell`、`GlacierArtwork`、`SymbolTabStrip`、`CandlestickChart`、`ChanlunChart`、`ChanlunPendingCard`、`OrderflowLensCard`、`OrderflowAblationCard`、`CashParkingPanel`、`StrategyRobustnessPanel`、`PortfolioRiskRadarPanel`、`PineExportModal`、`PineWebhookBridgeCard`、`WeeklyDigestCard`、`TradeLawsChecklistCard`、`BrierCalibrationCard`、`SpacetimeProjectionChart`、`SrAnchorLadderCard`、`MarketThermometerCard`、`OptionsWallCard`、`PortfolioPerformanceCard`、`SectorHeatmapCard`、`ScoreBreakdownChart`、`BacktestEquityChart`、`NewsFeedPanel`、`EventAnalysisDrawer`、`BriefMarkdown`、`PriceAlertModal`、`TradePlanModal`、`ShadowTradingPanel`、`TradingBotsPanel`、`TradeJournalPanel`、`LlmSettingsCard`、`WebhookSettingsCard`。
 
 ---
 
@@ -292,21 +294,21 @@ Glacier Light · Glacier Dark Polar Midnight · Frost Translucent Panels · Cris
 # 附录 A：实现状态对照
 
 > **这一节是诚实的进度说明，不是承诺。**
-> 核对时间：2026-11-27 · 代码基线 `v3.7.0`（含 `v3.3` 风控矩阵、`v3.4a` 免费云/认证基座、`v3.5` 开源量化科学栈 + 5Y 校准预测、`v3.6` 18 条交易法则 + 缠论 Pro + 订单流透镜，以及 `v3.7` SMA200 底仓停泊 + 2D 参数高原 & Monte Carlo + 默认 `CNY` 多币种净值与 FX 损益剥离 + 24F/28F 订单流消融 + Glacier Dark 极夜主题 + `⌘+Shift+H` 金额隐私遮罩 + SSE 行情流 + 分布式 Worker 租约锁）
+> 核对时间：2026-11-27 · 代码基线 `v3.8.0`（含 `v3.3` 风控矩阵、`v3.4a` 免费云/认证基座、`v3.5` 开源量化科学栈 + 5Y 校准预测、`v3.6` 18 条交易法则 + 缠论 Pro + 订单流透镜、`v3.7` 底仓停泊 + 2D 参数高原 & Monte Carlo + 默认 `CNY` 多币种归因 + Glacier Dark + `⌘+Shift+H` 隐私遮罩 + SSE + 租约锁，以及 `v3.8` 跨标的组合相关性热力图与情景压测 + TradingView Pine v6 双向告警闭环 + 自动化每周复盘归因周报与多渠道幂等推送）
 
 ## A.1 页面覆盖：10 大核心页面全链路贯通
 
 | 模块 | 当前路由 | 状态 |
 |---|---|---|
-| 个人投资工作台（跨市场 Bento） | `/` | ✅ 已实现（三市场实时倒计时 + SSE 轻量行情流 + 市场概览/Fed H.15 收益率曲线 + **默认 `CNY ¥` 多币种模拟组合与 Alpha/FX 归因** + AI 三维评分 + 命名自选池 + VIX 期限结构/跨市场流动性 + `NQ=F/ES=F` 期货先导与纯美股四维温度计 + 8 行业 SPDR 热力图 + 去重信号计划 + 快讯影响分析 + AI 今日要点） |
+| 个人投资工作台（跨市场 Bento） | `/` | ✅ 已实现（三市场实时倒计时 + SSE 轻量行情流 + 市场概览/Fed H.15 收益率曲线 + **默认 `CNY ¥` 多币种模拟组合、Alpha/FX 归因与组合压测一键直达** + AI 三维评分 + 命名自选池 + VIX 期限结构/跨市场流动性 + `NQ=F/ES=F` 期货先导与纯美股四维温度计 + 8 行业 SPDR 热力图 + 去重信号计划 + 快讯影响分析 + AI 今日要点） |
 | AI 5Y 预测与时空周期雷达 | `/predictions` | ✅ 已实现（5Y 24 维因果特征 + `NEXT_OPEN` 三重屏障 Platt 校准 LightGBM + 11 日隔离带 OOS `ROC-AUC / Brier` 记分卡 + KNN-5/零漂移 FFT 15 日推演走廊 + `BTC` 7×24 自然日模式 + `<50ms` 现价重锚定 + Top-10 特征贡献度 + **`OrderflowAblationCard` 24F vs 28F 隔离带消融记分卡**） |
-| K 线趋势工作台（缠论 Pro + 共振 + 回放） | `/trend` | ✅ 已实现（`SymbolTabStrip` + `实用新笔 / 严格五K / 敏锐短线` 预设与 `MA60` 标注 + 趋势/盘整背驰拆分 + 因果订单流共振加分 0–100 质量分 + 实时 `ChanlunPendingCard` 预判监控与不变量诊断 + 同步 MACD + TradingView Pine v6 一键导出 + 零未来函数回放 + 临近触发差量提醒） |
+| K 线趋势工作台（缠论 Pro + 共振 + 回放） | `/trend` | ✅ 已实现（`SymbolTabStrip` + `实用新笔 / 严格五K / 敏锐短线` 预设与 `MA60` 标注 + 趋势/盘整背驰拆分 + 因果订单流共振加分 0–100 质量分 + 实时 `ChanlunPendingCard` 预判监控与不变量诊断 + 同步 MACD + **TradingView Pine v6 双向脚本与 Webhook 模板双标签导出** + 零未来函数回放） |
 | 个股深挖、订单流透镜与三维评分 | `/stock/[symbol]` | ✅ 已实现（`SymbolTabStrip` + SSE 实时报价流 + `PriceAlertModal` + 单标 ATR 暴跌/拆股提示 + OHLC/MA5/20/60 K 线 + 当日静态 `S1/S2/R1/R2` 筹码锚点与 Delta 确认 + **`OrderflowLensCard` 三档来源 CVD / Delta Pulse 热力K线 / 右侧波段 `POC/dPOC` 剖面** + 美股专属 `OptionsWallCard` + 15 日时空推演 + `measured_v2` 三维因子拆解） |
 | AI 证据链深度研报 | `/research` | ✅ 已实现（10 维证据简报 + `[E1]..[En]` 闪光溯源 + 魔鬼代言人/6 个月事前验尸 + 可选分角色 LLM 路由与 Zod 结构化裁判 + 代码级硬风控锁定与后置安全网） |
 | 多因子选股雷达 | `/screener` | ✅ 已实现（4 组策略预设 + 阈值筛选 + 动态口径披露 + `UNAVAILABLE` 显示 `—`） |
 | 策略验证实验室 | `/strategy` | ✅ 已实现（**5 Tab**：6 策略单标回测 + **`CashParkingPanel` `QQQ/SPY` SMA200 底仓停泊与卫星轮动** + **`StrategyRobustnessPanel` 2D 参数高原防过拟合热力图与千次 Monte Carlo 压测** + Walk-Forward 样本外检验 + 多标的扫描与 `skfolio` Risk Parity / HRP / Min-Variance / Min-CVaR 配仓 + 一键部署影子盘） |
-| 信号与晨报中心 | `/signals` | ✅ 已实现（3 Tab：L1/L2/L3 活跃信号流与投研晨报 + 价格与 MA20/50/100/200 穿越预警 + 零未来函数信号战绩记账本 `EOD/T+3/T+5/T1-先于-止损` 与 **`BrierCalibrationCard` 4 档概率校准分布图**） |
-| 自动交易中心 | `/trading` | ✅ 已实现（6 Tab：5 券商 Fernet 加密账户 Hub + 硬风控/分级回撤/镜像 ETF 互斥/保护锁/5s Kill-Switch + **`TradeLawsChecklistCard` 18 条交易台法则审计** + 委托审批与权威对账 + 零资金影子盘墓碑 + 自主机器人与分级 AI Veto + **默认 `CNY ¥` 多币种切换 FIFO 复盘日志与 `t-stat` Scorecard 配权**） |
+| 信号、双向告警与晨周报中心 | `/signals` | ✅ 已实现（6 页签：L1/L2/L3 活跃信号流 + **`PineWebhookBridgeCard` TradingView Pine v6 双向告警三闸联审与本地演练** + 价格与 MA20/50/100/200 穿越预警 + 零未来函数信号战绩记账本与 **`BrierCalibrationCard` 4 档校准分布** + 每日投研晨报与 **`WeeklyDigestCard` 机构级五维每周归因复盘周报**） |
+| 自动交易与组合风控中心 | `/trading` | ✅ 已实现（**7 Tab**：5 券商 Fernet 加密账户 Hub + **`PortfolioRiskRadarPanel` `Ledoit-Wolf` 相关性热力图、四大情景多币种压测、`skfolio` 调仓差额与 Mastra 组合顾问** + 硬风控/分级回撤/镜像 ETF 互斥/保护锁/5s Kill-Switch/18 条法则审计 + 委托审批与权威对账 + 零资金影子盘墓碑 + 自主机器人 + 默认 `CNY ¥` FIFO 复盘日志） |
 | 系统配置与数据中心 | `/settings` | ✅ 已实现（健康检查 + 多源延迟探针 + OpenBB 机构源目录与 4 层韧性遥测 + 评分权重 + LLM/Webhook 脱敏配置 + 适配器状态） |
 | Strategy Marketplace 社区策略市场 | — | ❌ 未实现（当前为 6 大确定性内置策略选择器） |
 

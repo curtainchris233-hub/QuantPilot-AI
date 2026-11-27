@@ -538,12 +538,40 @@ def ingest_tradingview_webhook(
     usd_to_native = cross_rate("USD", native_ccy, fx_snap["rates_per_usd"])
     equity_native = max(1000.0, equity_usd * usd_to_native)
 
-    # Evaluate scores (with safe deterministic fallback if symbol is crypto or offline)
-    try:
-        scores = ScoreFusionEngine.evaluate_symbol(canonical, save_to_db=False)
-        if not isinstance(scores, dict) or scores.get("investment_score") is None:
-            raise RuntimeError("score_unavailable")
-    except Exception:  # noqa: BLE001
+    # Evaluate scores using fast DB cache first (skipping corporate fundamentals for crypto
+    # and avoiding slow external scrapes when caller already supplies p_win)
+    from models.score import ScoreRecord
+
+    scores: Optional[Dict[str, Any]] = None
+    if market != "crypto":
+        db_s = SessionLocal()
+        try:
+            rec = (
+                db_s.query(ScoreRecord)
+                .filter(ScoreRecord.symbol == canonical)
+                .order_by(ScoreRecord.created_at.desc())
+                .first()
+            )
+            if rec is not None and rec.investment_score is not None:
+                scores = {
+                    "investment_score": float(rec.investment_score),
+                    "timing_score": float(rec.timing_score or 65.0),
+                    "risk_score": float(rec.risk_score or 32.0),
+                    "composite_score": float(rec.composite_score or 66.0),
+                    "data_quality": {"quote_source": quote.get("source") or "db_cache", "quote_quality": "CACHED"},
+                }
+        finally:
+            db_s.close()
+
+        if scores is None and payload.get("p_win") is None:
+            try:
+                evaluated = ScoreFusionEngine.evaluate_symbol(canonical, save_to_db=False)
+                if isinstance(evaluated, dict) and evaluated.get("investment_score") is not None:
+                    scores = evaluated
+            except Exception:  # noqa: BLE001
+                scores = None
+
+    if scores is None:
         scores = {
             "investment_score": 65.0,
             "timing_score": 66.0,
