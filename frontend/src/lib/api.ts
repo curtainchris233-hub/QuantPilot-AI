@@ -3806,6 +3806,13 @@ export type PineScriptExportResponse = {
     ev_r: number | null;
   };
   zhongshu_count: number;
+  webhook_template?: {
+    endpoint_path: string;
+    direct_backend_path: string;
+    auth_mode: string;
+    execution_guard: string;
+    sample_payload: Record<string, unknown>;
+  };
   script: string;
 };
 
@@ -4448,4 +4455,118 @@ export async function runMastraPortfolioAdvisor(payload: {
     );
   }
   return data as MastraPortfolioAdvisorResponse;
+}
+
+// ---------------------------------------------------------------------------
+// TradingView Pine v6 Two-Way Webhook Bridge (`v3.8` PR-B)
+// ---------------------------------------------------------------------------
+
+export type WebhookBridgeStatus = {
+  configured: boolean;
+  secret_source: "saved" | "env" | "none" | string;
+  secret_masked: string;
+  endpoint_path: string;
+  direct_backend_path: string;
+  human_confirm_enforced: boolean;
+  updated_at?: string | null;
+  generated_secret_once?: string;
+};
+
+export type TradingViewWebhookEventItem = {
+  id: number;
+  dedupe_key: string;
+  raw_symbol: string;
+  symbol: string;
+  market: string;
+  interval: string;
+  signal_type: string;
+  direction: "LONG" | "SHORT" | "BEAR_DEFENSE" | string;
+  trigger_price: number;
+  stop_loss_price: number | null;
+  target_1_price: number | null;
+  target_2_price: number | null;
+  verdict: "GO" | "GO_SMALLER" | "NO_GO" | string;
+  status: "PENDING_CONFIRM" | "BLOCKED_BY_GATE" | string;
+  execution_policy: string;
+  auto_executed: boolean;
+  source_mode: "EXTERNAL_WEBHOOK" | "LOCAL_SIMULATION" | string;
+  execution_order_id: number | null;
+  ledger_entry_id: number | null;
+  blocking_reasons: string[];
+  risk_guard?: {
+    allowed: boolean;
+    verdict: string;
+    size_multiplier: number;
+    summary: string;
+  } | null;
+  veto?: {
+    decision: string;
+    verdict: string;
+    risk_score?: number;
+    reason?: string;
+  } | null;
+  laws?: {
+    verdict: string;
+    size_factor?: number;
+    ev_r?: number | null;
+    calibrated_p_win?: number | null;
+    summary?: string;
+    blocking_reasons?: string[];
+    warnings?: string[];
+  } | null;
+  trade_plan?: TradePlan | null;
+  note?: string | null;
+  received_at?: string | null;
+};
+
+export type WebhookEventsListResponse = {
+  bridge: WebhookBridgeStatus;
+  summary: {
+    total: number;
+    go_count: number;
+    go_smaller_count: number;
+    no_go_count: number;
+  };
+  items: TradingViewWebhookEventItem[];
+};
+
+export function fetchWebhookEvents(limit = 25): Promise<WebhookEventsListResponse> {
+  return request<WebhookEventsListResponse>(`/api/signals/webhook/events?limit=${limit}`, {
+    timeoutMs: 20_000,
+  });
+}
+
+export function saveWebhookSecret(payload: {
+  webhook_secret?: string;
+  auto_generate?: boolean;
+  clear?: boolean;
+}): Promise<WebhookBridgeStatus> {
+  return request<WebhookBridgeStatus>("/api/signals/webhook/secret", {
+    method: "POST",
+    body: JSON.stringify(payload),
+    timeoutMs: 15_000,
+  });
+}
+
+export function simulateTradingViewWebhook(payload: {
+  symbol: string;
+  interval?: string;
+  signal_type?: string;
+  direction?: string;
+  price?: number;
+  stop_loss?: number;
+  target_1?: number;
+  p_win?: number;
+  note?: string;
+}): Promise<{
+  duplicate: boolean;
+  human_confirm_required: boolean;
+  auto_executed: boolean;
+  event: TradingViewWebhookEventItem;
+}> {
+  return request("/api/signals/webhook/test", {
+    method: "POST",
+    body: JSON.stringify(payload),
+    timeoutMs: 30_000,
+  });
 }

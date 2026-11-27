@@ -1038,7 +1038,12 @@ def submit_order_intent(payload: Dict[str, Any]) -> Dict[str, Any]:
             if policy.execution_mode == "LIVE_AUTO":
                 policy.execution_mode = "SEMI_AUTO"
 
-        needs_human = bool(risk_eval.requires_human_confirmation or (force_human_confirm and side == "BUY"))
+        force_all_sides = bool(payload.get("force_human_confirm_all_sides")) or source == "TRADINGVIEW_WEBHOOK"
+        needs_human = bool(
+            risk_eval.requires_human_confirmation
+            or force_all_sides
+            or (force_human_confirm and side == "BUY")
+        )
         row_status = (
             "RISK_REJECTED"
             if not risk_eval.allowed

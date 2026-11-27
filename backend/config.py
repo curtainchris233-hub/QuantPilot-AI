@@ -46,6 +46,7 @@ class Settings(BaseSettings):
     ALERT_EMAIL_TO: str = ""
     PUSHPLUS_TOKEN: str = ""
     DISCORD_WEBHOOK_URL: str = ""
+    TRADINGVIEW_WEBHOOK_SECRET: str = ""
 
     # Upstream Adapters
     ADAPTERS_VR_PATH: str = str(BASE_DIR.parent.parent / "Vibe-Research")

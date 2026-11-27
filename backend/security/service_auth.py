@@ -35,6 +35,7 @@ PUBLIC_READ_ROUTES = {
     "/api/trend/{symbol}/pine",
     "/api/orderflow/{symbol}",
     "/api/signals/calibration",
+    "/api/signals/webhook/events",
     "/api/trading/portfolio/diagnostics",
     "/api/backtest/strategies",
     "/api/screener/universe",
@@ -49,6 +50,10 @@ PUBLIC_COMPUTE_ROUTES = {
     "/api/trading/portfolio/diagnostics",
     "/api/screener/scan",
     "/api/scoring/custom-evaluate",
+}
+# External webhook routes that enforce their own mandatory constant-time HMAC secret verification.
+WEBHOOK_HMAC_ROUTES = {
+    "/api/signals/webhook/tradingview",
 }
 
 
@@ -97,7 +102,8 @@ def require_gateway_access(request: Request) -> None:
     )
     public_read = request.method in {"GET", "HEAD"} and route in PUBLIC_READ_ROUTES
     public_compute = request.method == "POST" and route in PUBLIC_COMPUTE_ROUTES
-    if not private_scope and (public_read or public_compute):
+    webhook_hmac = request.method == "POST" and route in WEBHOOK_HMAC_ROUTES
+    if not private_scope and (public_read or public_compute or webhook_hmac):
         return
     raise HTTPException(
         status_code=403,
