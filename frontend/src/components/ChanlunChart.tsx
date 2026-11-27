@@ -18,6 +18,7 @@ import clsx from "clsx";
 import {
   type ChanlunBar,
   type ChanlunFractal,
+  type ChanlunPendingSignal,
   type ChanlunSegment,
   type ChanlunSignal,
   type ChanlunStroke,
@@ -34,6 +35,7 @@ export type ChanlunLayerToggles = {
   zhongshu: boolean;
   signals: boolean;
   planZones: boolean;
+  pending: boolean;
 };
 
 type HoverBarInfo = {
@@ -65,6 +67,7 @@ export function ChanlunChart({
   segments,
   zhongshu,
   signals,
+  pending = [],
   plan,
   layers,
   currency = "USD",
@@ -78,6 +81,7 @@ export function ChanlunChart({
   segments: ChanlunSegment[];
   zhongshu: ChanlunZhongshu[];
   signals: ChanlunSignal[];
+  pending?: ChanlunPendingSignal[];
   plan: StructuralPlan;
   layers: ChanlunLayerToggles;
   currency?: string | null;
@@ -390,12 +394,14 @@ export function ChanlunChart({
     if (layers.signals) {
       for (const sig of signals) {
         const isBuy = sig.side === "BUY";
+        const q = sig.quality_score;
+        const markerText = q != null && q >= 75 ? `${sig.code} ★${q}` : sig.code;
         markers.push({
           time: toChartTime(sig.time),
           position: isBuy ? "belowBar" : "aboveBar",
           color: isBuy ? "#13834F" : "#D74459",
           shape: isBuy ? "arrowUp" : "arrowDown",
-          text: sig.code,
+          text: markerText,
           size: 1.4,
         });
       }
@@ -592,7 +598,50 @@ export function ChanlunChart({
         }
       }
 
-      // C. Replay Cutoff Vertical Line when ghost future candles are revealed
+      // C. Draw Live Pending Trigger Reference Lines (up to 3 closest non-triggered levels)
+      if (layers.pending && pending && pending.length > 0) {
+        const activePending = pending.filter((p) => p.status !== "TRIGGERED").slice(0, 3);
+        const startX = Math.max(16, plotRight * 0.56);
+        const drawnYs: number[] = [];
+        for (const p of activePending) {
+          const py = candleSeries.priceToCoordinate(p.trigger_price);
+          if (py === null || py < 14 || py > h - 34) continue;
+          const isBuy = p.side === "BUY";
+          const strokeCol = p.is_near
+            ? "rgba(217, 119, 6, 0.85)"
+            : isBuy
+              ? "rgba(19, 131, 79, 0.50)"
+              : "rgba(215, 68, 89, 0.50)";
+          ctx.save();
+          ctx.setLineDash(p.is_near ? [5, 3] : [3, 4]);
+          ctx.strokeStyle = strokeCol;
+          ctx.lineWidth = p.is_near ? 1.4 : 1;
+          ctx.beginPath();
+          ctx.moveTo(startX, py);
+          ctx.lineTo(plotRight, py);
+          ctx.stroke();
+          ctx.restore();
+
+          // Nudge label vertically if overlapping another pending label
+          let labelY = py - 2;
+          for (const usedY of drawnYs) {
+            if (Math.abs(labelY - usedY) < 17) {
+              labelY = usedY + 17;
+            }
+          }
+          drawnYs.push(labelY);
+          const tagText = `${p.code} 预判 ${p.trigger_price.toFixed(2)}${p.is_near ? " · 临近" : ""}`;
+          drawPillLabel(
+            tagText,
+            plotRight - 140,
+            Math.min(h - 32, Math.max(18, labelY)),
+            p.is_near ? "#B45309" : isBuy ? "#13834F" : "#C73249",
+            p.is_near ? "rgba(217,119,6,0.45)" : isBuy ? "rgba(19,131,79,0.35)" : "rgba(215,68,89,0.35)",
+          );
+        }
+      }
+
+      // D. Replay Cutoff Vertical Line when ghost future candles are revealed
       if (ghostFutureBars.length > 0 && bars.length > 0) {
         const cutoffTime = toChartTime(bars[bars.length - 1].time);
         const xCut = mainChart.timeScale().timeToCoordinate(cutoffTime);
@@ -679,6 +728,7 @@ export function ChanlunChart({
     segments,
     zhongshu,
     signals,
+    pending,
     plan,
     layers,
     height,

@@ -1284,6 +1284,62 @@ export type ChanlunZhongshu = {
   relation: "CONSOLIDATION" | "UP_TREND" | "DOWN_TREND" | string;
 };
 
+export type ChanlunPreset = "practical" | "strict" | "loose";
+
+export type ChanlunDivergence = {
+  kind: "TREND" | "CONSOLIDATION" | string;
+  kind_label: string;
+  side: "TOP" | "BOTTOM" | string;
+  bar_idx: number;
+  time: ChanlunTime;
+  label: string;
+  price: number;
+  area_ratio: number;
+  zhongshu_label: string;
+};
+
+export type ChanlunPendingSignal = {
+  code: "1B" | "2B" | "3B" | "1S" | "2S" | "3S" | string;
+  name: string;
+  side: "BUY" | "SELL";
+  trigger_price: number;
+  current_price: number;
+  distance_pct: number;
+  abs_distance_pct: number;
+  stop_ref: number;
+  stop_distance_pct: number;
+  status: "TRIGGERED" | "FORMING" | "OBSERVING_DIVERGENCE" | "WAITING" | string;
+  status_label_zh: string;
+  condition_zh: string;
+  zhongshu_label?: string | null;
+  is_near: boolean;
+};
+
+export type ChanlunDiagnostics = {
+  preset: ChanlunPreset | string;
+  min_merged_bars: number;
+  ma_trend_filter: boolean;
+  ma_trend_period: number;
+  raw_bars_count: number;
+  merged_bars_count: number;
+  containment_merge_ratio_pct: number;
+  fractals_count: number;
+  consecutive_same_dir_fractals: number;
+  confirmed_strokes_count: number;
+  forming_strokes_count: number;
+  segments_count: number;
+  zhongshu_count: number;
+  trend_divergences_count: number;
+  consolidation_divergences_count: number;
+  signal_counts: Record<string, number>;
+  invariants: {
+    strokes_alternate: boolean;
+    strokes_chronological: boolean;
+    zhongshu_valid: boolean;
+    all_passed: boolean;
+  };
+};
+
 export type ChanlunSignal = {
   code: "1B" | "2B" | "3B" | "1S" | "2S" | "3S" | string;
   name: string;
@@ -1293,6 +1349,20 @@ export type ChanlunSignal = {
   label: string;
   price: number;
   zhongshu_label?: string | null;
+  divergence_kind?: "TREND" | "CONSOLIDATION" | string;
+  divergence_label?: string;
+  macd_area_ratio?: number;
+  stop_ref?: number;
+  stop_distance_pct?: number;
+  quality_score?: number;
+  quality_tier?: "HIGH" | "MEDIUM" | "LOW" | string;
+  quality_breakdown?: {
+    divergence_pts: number;
+    zhongshu_pts: number;
+    trend_pts: number;
+    orderflow_bonus: number;
+  };
+  filtered_by?: string[];
   reason: string;
 };
 
@@ -1398,6 +1468,7 @@ export type TrendSignalBookmark = {
   name: string;
   side: "BUY" | "SELL";
   price: number;
+  quality_score?: number;
 };
 
 export type TrendAnalysisResponse = {
@@ -1410,6 +1481,8 @@ export type TrendAnalysisResponse = {
   requested_interval: string;
   effective_interval: string;
   interval_label: string;
+  preset?: ChanlunPreset | string;
+  ma_trend_filter?: boolean;
   degraded_interval_note: string | null;
   generated_at: string;
   data_quality: {
@@ -1431,6 +1504,7 @@ export type TrendAnalysisResponse = {
     signal_bookmarks: TrendSignalBookmark[];
   };
   chanlun: {
+    preset?: ChanlunPreset | string;
     bars: ChanlunBar[];
     bars_count: number;
     merged_count: number;
@@ -1439,7 +1513,10 @@ export type TrendAnalysisResponse = {
     strokes: ChanlunStroke[];
     segments: ChanlunSegment[];
     zhongshu: ChanlunZhongshu[];
+    divergences?: ChanlunDivergence[];
     signals: ChanlunSignal[];
+    pending?: ChanlunPendingSignal[];
+    diagnostics?: ChanlunDiagnostics;
   };
   primary_stage: TimeframeStage;
   resonance: MultiTimeframeResonance;
@@ -1467,6 +1544,17 @@ export type WatchlistTrendRadarItem = {
   daily_stage_label?: string;
   zhongshu_relation?: string;
   latest_signal?: ChanlunSignal | null;
+  pending_near?: {
+    code: string;
+    name: string;
+    side: "BUY" | "SELL";
+    trigger_price: number;
+    distance_pct: number;
+    abs_distance_pct: number;
+    stop_ref: number;
+    status_label_zh: string;
+    zhongshu_label?: string | null;
+  }[];
   plan_action?: string;
   plan_action_label?: string;
   entry_zone?: [number, number] | null;
@@ -1529,6 +1617,8 @@ export function fetchTrendAnalysis(
     cutoff_index?: number | null;
     allow_short?: boolean;
     reveal_outcome?: boolean;
+    preset?: ChanlunPreset;
+    ma_filter?: boolean;
     refresh?: boolean;
   },
 ): Promise<TrendAnalysisResponse> {
@@ -1541,6 +1631,8 @@ export function fetchTrendAnalysis(
   }
   if (params?.allow_short) qs.set("allow_short", "true");
   if (params?.reveal_outcome) qs.set("reveal_outcome", "true");
+  if (params?.preset && params.preset !== "practical") qs.set("preset", params.preset);
+  if (params?.ma_filter) qs.set("ma_filter", "true");
   if (params?.refresh) qs.set("refresh", "true");
   const suffix = qs.toString() ? `?${qs.toString()}` : "";
   return request<TrendAnalysisResponse>(`/api/trend/analyze/${sym}${suffix}`, {
@@ -3705,6 +3797,7 @@ export function fetchSymbolPineScript(
   params?: {
     interval?: string;
     allow_short?: boolean;
+    preset?: ChanlunPreset;
     entry?: number | null;
     stop_loss?: number | null;
     target_1?: number | null;
@@ -3719,6 +3812,7 @@ export function fetchSymbolPineScript(
   const qs = new URLSearchParams();
   if (params?.interval) qs.set("interval", params.interval);
   if (params?.allow_short) qs.set("allow_short", "true");
+  if (params?.preset && params.preset !== "practical") qs.set("preset", params.preset);
   if (params?.entry != null) qs.set("entry", String(params.entry));
   if (params?.stop_loss != null) qs.set("stop_loss", String(params.stop_loss));
   if (params?.target_1 != null) qs.set("target_1", String(params.target_1));

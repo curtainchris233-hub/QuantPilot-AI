@@ -44,6 +44,7 @@ SIGNAL_TYPE_LABELS_ZH: Dict[str, str] = {
     "ZHONGSHU_BREAKOUT": "中枢上沿突破",
     "ZHONGSHU_BREAKDOWN": "中枢下沿跌破",
     "RESONANCE_FLIP": "多周期共振切换",
+    "PENDING_TRIGGER_NEAR": "临近结构触发",
     "VETO_BLOCK": "风控黑天鹅拦截",
     "DESK_GO": "交易台法则放行",
     "DESK_GO_SMALLER": "交易台法则缩仓放行",

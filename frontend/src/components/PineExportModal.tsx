@@ -2,17 +2,19 @@
 
 import { useState } from "react";
 import { Check, Code2, Copy, Download, X } from "lucide-react";
-import { fetchSymbolPineScript, type PineScriptExportResponse } from "@/lib/api";
+import { fetchSymbolPineScript, type ChanlunPreset, type PineScriptExportResponse } from "@/lib/api";
 import { Button, Pill } from "@/components/ui";
 
 export function PineExportAction({
   symbol,
   interval,
   allowShort,
+  preset = "practical",
 }: {
   symbol: string;
   interval: string;
   allowShort: boolean;
+  preset?: ChanlunPreset;
 }) {
   const [open, setOpen] = useState(false);
   const [loading, setLoading] = useState(false);
@@ -29,6 +31,7 @@ export function PineExportAction({
       const res = await fetchSymbolPineScript(symbol, {
         interval,
         allow_short: allowShort,
+        preset,
       });
       setData(res);
     } catch (err) {

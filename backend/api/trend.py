@@ -19,6 +19,8 @@ def get_symbol_trend_analysis(
     cutoff_index: Optional[int] = Query(None, ge=0, description="Anti-lookahead replay cutoff bar index"),
     allow_short: bool = Query(False, description="Enable bidirectional short setups in addition to long"),
     reveal_outcome: bool = Query(False, description="Evaluate post-cutoff outcome when cutoff_index is active"),
+    preset: str = Query("practical", description="Chanlun preset: practical | strict | loose"),
+    ma_filter: bool = Query(False, description="Tag counter-trend signals against causal MA60"),
     refresh: bool = Query(False, description="Force refresh upstream K-line data"),
 ):
     """Run deterministic Chanlun decomposition, multi-TF stage verdict, structural plan & replay."""
@@ -31,6 +33,8 @@ def get_symbol_trend_analysis(
             allow_short=allow_short,
             reveal_outcome=reveal_outcome,
             force_refresh=refresh,
+            preset=preset,
+            ma_trend_filter=ma_filter,
         )
     except InvalidSymbolError as exc:
         raise HTTPException(
@@ -87,6 +91,7 @@ def get_symbol_pine_script(
     symbol: str,
     interval: str = Query("1d", description="1mo | 1wk | 1d | 60m"),
     allow_short: bool = Query(False, description="Enable bidirectional short setups"),
+    preset: str = Query("practical", description="Chanlun preset: practical | strict | loose"),
     entry: Optional[float] = Query(None, description="Optional custom entry price override"),
     stop_loss: Optional[float] = Query(None, description="Optional custom stop-loss override"),
     target_1: Optional[float] = Query(None, description="Optional custom Target 1 override"),
@@ -104,6 +109,7 @@ def get_symbol_pine_script(
             symbol=symbol,
             interval=interval,
             allow_short=allow_short,
+            preset=preset,
             entry_override=entry,
             stop_override=stop_loss,
             target_1_override=target_1,
