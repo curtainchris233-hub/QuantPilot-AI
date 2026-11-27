@@ -20,6 +20,7 @@ from models.setting import AppSetting
 from models.trend import TrendAlertEvent, TrendMonitorState
 from trend.chanlun import analyze_chanlun
 from trend.monitor import WEBHOOK_SETTING_KEY
+from trend import service
 
 client = TestClient(app)
 
@@ -180,6 +181,13 @@ def test_replay_zero_lookahead_invariant_and_post_outcome_verification(monkeypat
     assert body_a["chanlun"] == body_b["chanlun"]
     assert body_a["primary_stage"] == body_b["primary_stage"]
     assert body_a["plan"] == body_b["plan"]
+    assert body_a["replay"]["signal_bookmarks"] == body_b["replay"]["signal_bookmarks"]
+    assert all(
+        (bookmark["bar_idx"], bookmark["code"]) in {
+            (signal["bar_idx"], signal["code"]) for signal in body_a["chanlun"]["signals"]
+        }
+        for bookmark in body_a["replay"]["signal_bookmarks"]
+    )
     assert body_a["replay"]["outcome"] is None
     assert body_a["replay"]["ghost_future_bars"] == []
 
@@ -193,6 +201,33 @@ def test_replay_zero_lookahead_invariant_and_post_outcome_verification(monkeypat
     active_series["bars"] = bars_crash
     rev_loss = client.get("/api/trend/analyze/NVDA?interval=1d&cutoff_index=62&reveal_outcome=true").json()
     assert rev_loss["replay"]["outcome"]["status"] == "HIT_STOP_LOSS"
+
+
+def test_hourly_replay_keeps_same_session_close_out_of_higher_timeframes(monkeypatch):
+    all_days = _make_wave_bars([(0, 80.0), (10, 112.0), (20, 96.0)])
+    cutoff_day = all_days[19]["date"]
+    hourly = [
+        {**bar, "time": f"{bar['date']}T11:30:00", "label": f"{bar['date']} 11:30"}
+        for bar in all_days
+    ]
+    monkeypatch.setattr(gateway, "get_quote", lambda *args, **kwargs: {})
+    monkeypatch.setattr(
+        gateway,
+        "get_trend_bars",
+        lambda symbol, interval, **kwargs: (hourly if interval == "60m" else all_days, {}),
+    )
+    analyzed_daily_or_coarser = []
+
+    def capture_higher_timeframes(bars, **kwargs):
+        if bars and len(bars[-1]["label"]) == 10:
+            analyzed_daily_or_coarser.append(bars[-1]["label"])
+        return analyze_chanlun(bars, **kwargs)
+
+    monkeypatch.setattr(service, "analyze_chanlun", capture_higher_timeframes)
+    result = client.get("/api/trend/analyze/NVDA?interval=60m&cutoff_index=19")
+    assert result.status_code == 200
+    assert result.json()["replay"]["cutoff_label"] == f"{cutoff_day} 11:30"
+    assert analyzed_daily_or_coarser == [all_days[18]["date"]] * 3
 
 
 def test_dual_mode_bearish_plan_and_ashare_60m_honest_fallback(monkeypatch):
