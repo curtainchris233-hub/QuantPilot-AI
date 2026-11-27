@@ -166,8 +166,12 @@ class LocalPaperAdapter(BaseBrokerAdapter):
                     message="幂等命中既有模拟成交单。",
                 )
 
+            from services.fx_rates import infer_native_currency, serialize_fx_rates_anchor
+
             holding = db.query(PortfolioHolding).filter_by(symbol=req.symbol).first()
             now_naive = datetime.now(timezone.utc).replace(tzinfo=None)
+            native_ccy = infer_native_currency(req.symbol, req.currency)
+            fx_anchor_str = serialize_fx_rates_anchor()
 
             if side == "BUY":
                 total_cost = notional + fee
@@ -180,6 +184,8 @@ class LocalPaperAdapter(BaseBrokerAdapter):
                 if holding is None:
                     holding = PortfolioHolding(
                         symbol=req.symbol,
+                        currency=native_ccy,
+                        entry_fx_json=fx_anchor_str,
                         quantity=float(req.quantity),
                         avg_cost=fill_price,
                         current_price=fill_price,
@@ -194,6 +200,8 @@ class LocalPaperAdapter(BaseBrokerAdapter):
                     new_cost = (
                         (float(holding.quantity) * float(holding.avg_cost)) + notional
                     ) / new_qty
+                    holding.currency = holding.currency or native_ccy
+                    holding.entry_fx_json = holding.entry_fx_json or fx_anchor_str
                     holding.quantity = round(new_qty, 8)
                     holding.avg_cost = round(new_cost, 6)
                     holding.current_price = fill_price
@@ -229,6 +237,8 @@ class LocalPaperAdapter(BaseBrokerAdapter):
                 slippage=round(abs(fill_price - base_price) * float(req.quantity), 4),
                 notional=notional,
                 cash_after=float(acct.cash),
+                currency=native_ccy,
+                entry_fx_json=fx_anchor_str,
                 idempotency_key=req.client_order_id,
                 note=(req.note or "")[:250],
                 executed_at=now_naive,

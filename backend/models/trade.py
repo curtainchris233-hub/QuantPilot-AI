@@ -37,6 +37,8 @@ class SimulatedOrder(Base):
     slippage = Column(Float, default=0.0)
     notional = Column(Float, default=0.0)
     cash_after = Column(Float, nullable=True)
+    currency = Column(String(16), nullable=True)
+    entry_fx_json = Column(String(255), nullable=True)
     idempotency_key = Column(String(96), unique=True, nullable=True)
     note = Column(String(255), nullable=True)
     executed_at = Column(DateTime, default=datetime.utcnow)
@@ -47,6 +49,8 @@ class PortfolioHolding(Base):
 
     id = Column(Integer, primary_key=True, autoincrement=True)
     symbol = Column(String(32), unique=True, index=True, nullable=False)
+    currency = Column(String(16), nullable=True)
+    entry_fx_json = Column(String(255), nullable=True)
     quantity = Column(Float, nullable=False)
     avg_cost = Column(Float, nullable=False)
     current_price = Column(Float, default=0.0)

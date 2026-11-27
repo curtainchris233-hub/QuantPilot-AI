@@ -72,7 +72,13 @@ import {
   PriceFlash,
   useToast,
 } from "@/components/motion";
-import { inferCurrencyFromSymbol, normalizeSymbolInput } from "@/lib/format";
+import {
+  inferCurrencyFromSymbol,
+  normalizeSymbolInput,
+  readSavedBaseCurrency,
+  saveBaseCurrency,
+  type DisplayCurrency,
+} from "@/lib/format";
 import { getAllMarketSessionClocks, type MarketSessionClock } from "@/lib/marketSession";
 import {
   Button,
@@ -185,6 +191,8 @@ export default function GlacierWorkbenchPage() {
 
   const [marketTab, setMarketTab] = useState<OverviewMarketTab>("us");
   const [oppTab, setOppTab] = useState<OppFilterTab>("all");
+  const [baseCurrency, setBaseCurrency] = useState<DisplayCurrency>("CNY");
+  const baseCurrencyRef = useRef<DisplayCurrency>("CNY");
   const [rhythm, setRhythm] = useState<RefreshRhythm>(60);
   const [countdown, setCountdown] = useState<number>(60);
   const [refreshTick, setRefreshTick] = useState(0);
@@ -278,10 +286,11 @@ export default function GlacierWorkbenchPage() {
     [toast],
   );
 
-  const loadPortfolio = useCallback(async () => {
+  const loadPortfolio = useCallback(async (ccyOverride?: DisplayCurrency) => {
+    const targetCcy = ccyOverride ?? baseCurrencyRef.current;
     setPortfolio((prev) => (prev.state === "ready" ? prev : { state: "loading" }));
     try {
-      setPortfolio({ state: "ready", data: await fetchPortfolio() });
+      setPortfolio({ state: "ready", data: await fetchPortfolio(targetCcy) });
     } catch (e) {
       const err = e as ApiError;
       setPortfolio((prev) =>
@@ -292,8 +301,9 @@ export default function GlacierWorkbenchPage() {
     }
   }, []);
 
-  const loadTradingMeta = useCallback(async () => {
-    fetchTradeJournal({ limit: 80 })
+  const loadTradingMeta = useCallback(async (ccyOverride?: DisplayCurrency) => {
+    const targetCcy = ccyOverride ?? baseCurrencyRef.current;
+    fetchTradeJournal({ limit: 80, base_currency: targetCcy })
       .then((res) => setJournal(res))
       .catch(() => {});
     fetchRiskPolicy()
@@ -309,6 +319,19 @@ export default function GlacierWorkbenchPage() {
       .then((res) => setMarketRegime(res))
       .catch(() => {});
   }, []);
+
+  const handleBaseCurrencyChange = useCallback(
+    (next: DisplayCurrency) => {
+      baseCurrencyRef.current = next;
+      saveBaseCurrency(next);
+      setBaseCurrency(next);
+      void loadPortfolio(next);
+      fetchTradeJournal({ limit: 80, base_currency: next })
+        .then((res) => setJournal(res))
+        .catch(() => {});
+    },
+    [loadPortfolio],
+  );
 
   const loadBarsFor = useCallback(async (symbols: string[]) => {
     const targets = Array.from(new Set(symbols.map(normSymbol).filter((s) => s && !s.startsWith("^"))));
@@ -332,11 +355,14 @@ export default function GlacierWorkbenchPage() {
   }, []);
 
   useEffect(() => {
+    const saved = readSavedBaseCurrency("CNY");
+    baseCurrencyRef.current = saved;
+    if (saved !== "CNY") setBaseCurrency(saved);
     loadPulse(false);
     loadSignals();
     loadBrief(false);
-    loadPortfolio();
-    loadTradingMeta();
+    loadPortfolio(saved);
+    loadTradingMeta(saved);
   }, [loadPulse, loadSignals, loadBrief, loadPortfolio, loadTradingMeta]);
 
   useEffect(() => {
@@ -661,7 +687,7 @@ export default function GlacierWorkbenchPage() {
       journal?.by_strategy && journal.by_strategy.length > 0
         ? `实盘/模拟记分卡追踪 ${journal.by_strategy.length} 套策略，累计已实现 ${
             journal.summary.total_realized_pnl >= 0 ? "+" : ""
-          }${fmtMoney(journal.summary.total_realized_pnl)}，平均滑点 ${
+          }${fmtMoney(journal.summary.total_realized_pnl, 2, journal.display_currency || baseCurrency)}，平均滑点 ${
             journal.summary.avg_slippage_bps !== null
               ? `${journal.summary.avg_slippage_bps >= 0 ? "+" : ""}${journal.summary.avg_slippage_bps.toFixed(1)} bps`
               : "—"
@@ -674,7 +700,7 @@ export default function GlacierWorkbenchPage() {
       { key: "风险", text: riskLine },
       { key: "策略", text: stratLine },
     ];
-  }, [pulse, vixLevel, l1Items, l2Items, l3Items, policy, journal]);
+  }, [pulse, vixLevel, l1Items, l2Items, l3Items, policy, journal, baseCurrency]);
 
   const riskBadge = useMemo(() => {
     if (policy?.kill_switch_active || l1Items.length > 0) return { text: "高风险警戒", tone: "negative" as PillTone };
@@ -974,7 +1000,9 @@ export default function GlacierWorkbenchPage() {
           <PortfolioPerformanceCard
             portfolioState={portfolio}
             journal={journal}
-            onRetry={loadPortfolio}
+            onRetry={() => loadPortfolio()}
+            baseCurrency={baseCurrency}
+            onBaseCurrencyChange={handleBaseCurrencyChange}
           />
         </div>
 

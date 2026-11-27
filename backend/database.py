@@ -53,10 +53,14 @@ _ADDED_COLUMNS = {
     "simulated_orders": {
         "notional": ("FLOAT DEFAULT 0.0", "DOUBLE PRECISION DEFAULT 0.0"),
         "cash_after": ("FLOAT", "DOUBLE PRECISION"),
+        "currency": ("VARCHAR(16)", "VARCHAR(16)"),
+        "entry_fx_json": ("VARCHAR(255)", "VARCHAR(255)"),
         "idempotency_key": ("VARCHAR(96)", "VARCHAR(96)"),
         "note": ("VARCHAR(255)", "VARCHAR(255)"),
     },
     "portfolio_holdings": {
+        "currency": ("VARCHAR(16)", "VARCHAR(16)"),
+        "entry_fx_json": ("VARCHAR(255)", "VARCHAR(255)"),
         "price_updated_at": ("DATETIME", "TIMESTAMP"),
     },
     "historical_bars": {
@@ -69,6 +73,7 @@ _ADDED_COLUMNS = {
         "bot_id": ("INTEGER", "INTEGER"),
         "close_reason": ("VARCHAR(48)", "VARCHAR(48)"),
         "laws_json": ("TEXT", "TEXT"),
+        "fx_rates_json": ("VARCHAR(255)", "VARCHAR(255)"),
     },
     "risk_policies": {
         "max_gross_exposure_pct": ("FLOAT DEFAULT 95.0", "DOUBLE PRECISION DEFAULT 95.0"),

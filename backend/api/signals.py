@@ -2,7 +2,7 @@ import logging
 from datetime import datetime, timezone
 from typing import Dict, Any, List, Optional
 
-from fastapi import APIRouter, HTTPException, Body
+from fastapi import APIRouter, HTTPException, Body, Query
 from sqlalchemy.exc import IntegrityError
 
 from decision.matrix import DecisionMatrixEngine
@@ -286,6 +286,19 @@ def confirm_order(order_payload: Dict[str, Any] = Body(...)):
         slippage_cost = price * SLIPPAGE_PCT * shares
         commission = COMMISSION_PER_ORDER
 
+        from database import ensure_trading_tables
+        from services.fx_rates import (
+            get_units_per_usd_snapshot,
+            infer_native_currency,
+            parse_fx_rates_anchor,
+            serialize_fx_rates_anchor,
+        )
+
+        ensure_trading_tables()
+        native_ccy = infer_native_currency(symbol)
+        fx_snap = get_units_per_usd_snapshot()
+        fx_anchor_str = serialize_fx_rates_anchor(fx_snap["rates_per_usd"])
+
         if side == "BUY":
             required = notional + slippage_cost + commission
             if required > cash + 1e-6:
@@ -303,6 +316,8 @@ def confirm_order(order_payload: Dict[str, Any] = Body(...)):
             if not holding:
                 holding = PortfolioHolding(
                     symbol=symbol,
+                    currency=native_ccy,
+                    entry_fx_json=fx_anchor_str,
                     quantity=shares,
                     avg_cost=price,
                     current_price=price,
@@ -313,8 +328,20 @@ def confirm_order(order_payload: Dict[str, Any] = Body(...)):
                 )
                 db.add(holding)
             else:
+                prev_cost_notional = holding.quantity * holding.avg_cost
                 total_qty = holding.quantity + shares
-                total_cost = (holding.quantity * holding.avg_cost) + notional
+                total_cost = prev_cost_notional + notional
+                prev_fx = parse_fx_rates_anchor(getattr(holding, "entry_fx_json", None))
+                if prev_fx is not None and total_cost > 0:
+                    cur_fx = fx_snap["rates_per_usd"]
+                    blended_fx = {
+                        k: (prev_fx.get(k, 1.0) * prev_cost_notional + cur_fx.get(k, 1.0) * notional) / total_cost
+                        for k in cur_fx
+                    }
+                    holding.entry_fx_json = serialize_fx_rates_anchor(blended_fx)
+                elif not getattr(holding, "entry_fx_json", None):
+                    holding.entry_fx_json = fx_anchor_str
+                holding.currency = getattr(holding, "currency", None) or native_ccy
                 holding.quantity = total_qty
                 holding.avg_cost = total_cost / total_qty
                 holding.current_price = price
@@ -364,6 +391,8 @@ def confirm_order(order_payload: Dict[str, Any] = Body(...)):
             slippage=round(slippage_cost, 2),
             notional=round(notional, 2),
             cash_after=round(cash_after, 2),
+            currency=native_ccy,
+            entry_fx_json=fx_anchor_str,
             idempotency_key=idem,
             note=order_payload.get("note"),
         )
@@ -377,6 +406,7 @@ def confirm_order(order_payload: Dict[str, Any] = Body(...)):
             "duplicate": False,
             "order_id": order.id,
             "symbol": symbol,
+            "currency": native_ccy,
             "side": side,
             "shares": shares,
             "filled_price": round(price, 4),
@@ -409,24 +439,49 @@ def confirm_order(order_payload: Dict[str, Any] = Body(...)):
 
 
 @router.get("/portfolio")
-def get_portfolio():
+def get_portfolio(
+    base_currency: Optional[str] = Query(
+        default=None,
+        description="Display currency (`CNY` / `USD` / `HKD`). Defaults to account.base_currency when omitted; frontend defaults to `CNY`.",
+    ),
+):
     """
-    Simulated account summary backed by the persisted cash ledger.
+    Simulated account summary backed by the persisted cash ledger + multi-currency FX attribution.
+    """
+    from database import ensure_trading_tables
+    from services.fx_rates import (
+        SUPPORTED_DISPLAY_CURRENCIES,
+        cross_rate,
+        decompose_fx_position_pnl,
+        get_units_per_usd_snapshot,
+        infer_native_currency,
+        normalize_currency_code,
+        parse_fx_rates_anchor,
+    )
 
-    No value is synthesized: cash, starting cash and NAV all come from the
-    database. If the account row is missing the endpoint returns
-    `account_available: false` instead of a made-up 100,000.
-    """
+    ensure_trading_tables()
     db = SessionLocal()
     try:
         account = db.query(SimulatedAccount).order_by(SimulatedAccount.id.asc()).first()
         holdings = db.query(PortfolioHolding).all()
 
-        result = []
-        holdings_value = 0.0
-        total_unrealized = 0.0
-        price_errors: List[Dict[str, str]] = []
+        acct_ccy = normalize_currency_code(account.base_currency if account else "USD", fallback="USD")
+        if base_currency and base_currency.strip():
+            req_ccy = normalize_currency_code(base_currency, fallback="CNY")
+            if req_ccy not in SUPPORTED_DISPLAY_CURRENCIES:
+                raise HTTPException(
+                    status_code=400,
+                    detail={"code": "INVALID_BASE_CURRENCY", "message": "base_currency 仅支持 CNY、USD 或 HKD。"},
+                )
+            display_ccy = req_ccy
+        else:
+            display_ccy = acct_ccy
 
+        fx_snap = get_units_per_usd_snapshot()
+        spot_rates = fx_snap["rates_per_usd"]
+
+        raw_quotes: List[Dict[str, Any]] = []
+        price_errors: List[Dict[str, str]] = []
         for h in holdings:
             quote = gateway.get_quote(h.symbol)
             quality = quote.get("quality_status")
@@ -435,28 +490,114 @@ def get_portfolio():
                 price_errors.append({"symbol": h.symbol, "message": "最新报价不可用，按成本价估值"})
                 cur_p = h.avg_cost
                 quality = "UNAVAILABLE"
-
-            mkt_val = h.quantity * cur_p
-            cost_basis = h.quantity * h.avg_cost
-            pnl = mkt_val - cost_basis
-            pnl_pct = (pnl / cost_basis * 100.0) if cost_basis > 0 else 0.0
-
-            result.append(
+            native_ccy = infer_native_currency(h.symbol, getattr(h, "currency", None) or quote.get("currency"))
+            entry_rates = parse_fx_rates_anchor(getattr(h, "entry_fx_json", None))
+            raw_quotes.append(
                 {
-                    "symbol": h.symbol,
-                    "shares": h.quantity,
-                    "avg_cost": round(h.avg_cost, 2),
-                    "current_price": round(cur_p, 2),
-                    "market_value": round(mkt_val, 2),
-                    "unrealized_pnl": round(pnl, 2),
-                    "pnl_percent": round(pnl_pct, 2),
-                    "price_quality": quality,
-                    "price_as_of": quote.get("updated_at"),
+                    "holding": h,
+                    "cur_p": float(cur_p),
+                    "quality": quality,
+                    "updated_at": quote.get("updated_at"),
+                    "native_ccy": native_ccy,
+                    "entry_rates": entry_rates,
                 }
             )
-            holdings_value += mkt_val
-            total_unrealized += pnl
 
+        def _build_view_for_currency(target_ccy: str) -> Dict[str, Any]:
+            view_holdings: List[Dict[str, Any]] = []
+            holdings_val_base = 0.0
+            total_unrealized_base = 0.0
+            total_asset_alpha_base = 0.0
+            by_native_val: Dict[str, float] = {}
+
+            for item in raw_quotes:
+                h = item["holding"]
+                cur_p = item["cur_p"]
+                native_ccy = item["native_ccy"]
+                native_mkt_val = float(h.quantity) * cur_p
+                native_cost = float(h.quantity) * float(h.avg_cost)
+                native_pnl = native_mkt_val - native_cost
+                native_pnl_pct = (native_pnl / native_cost * 100.0) if native_cost > 0 else 0.0
+
+                decomp = decompose_fx_position_pnl(
+                    quantity=float(h.quantity),
+                    entry_price=float(h.avg_cost),
+                    current_price=cur_p,
+                    native_currency=native_ccy,
+                    base_currency=target_ccy,
+                    spot_rates_per_usd=spot_rates,
+                    entry_rates_per_usd=item["entry_rates"],
+                )
+                holdings_val_base += decomp["market_value_base"]
+                total_unrealized_base += decomp["total_pnl_base"]
+                total_asset_alpha_base += decomp["asset_alpha_pnl_base"]
+                by_native_val[native_ccy] = by_native_val.get(native_ccy, 0.0) + decomp["market_value_base"]
+
+                view_holdings.append(
+                    {
+                        "symbol": h.symbol,
+                        "currency": native_ccy,
+                        "display_currency": target_ccy,
+                        "shares": h.quantity,
+                        "avg_cost": round(float(h.avg_cost), 2),
+                        "current_price": round(cur_p, 2),
+                        "native_market_value": round(native_mkt_val, 2),
+                        "native_unrealized_pnl": round(native_pnl, 2),
+                        "market_value": decomp["market_value_base"],
+                        "cost_basis_base": decomp["cost_basis_base"],
+                        "unrealized_pnl": decomp["total_pnl_base"],
+                        "asset_alpha_pnl": decomp["asset_alpha_pnl_base"],
+                        "fx_translation_pnl": decomp["fx_translation_pnl_base"],
+                        "fx_basis": decomp["fx_basis"],
+                        "spot_fx_rate": decomp["spot_fx_rate"],
+                        "entry_fx_rate": decomp["entry_fx_rate"],
+                        "pnl_percent": round(native_pnl_pct, 2),
+                        "base_return_pct": decomp["base_return_pct"],
+                        "price_quality": item["quality"],
+                        "price_as_of": item["updated_at"],
+                    }
+                )
+
+            cash_fx = cross_rate(acct_ccy, target_ccy, spot_rates)
+            cash_base = round(float(account.cash) * cash_fx, 2) if account is not None else None
+            start_base = round(float(account.starting_cash) * cash_fx, 2) if account is not None else None
+            nav_base = round((cash_base or 0.0) + holdings_val_base, 2) if account is not None else None
+            if account is not None and cash_base is not None and cash_base > 0:
+                by_native_val[acct_ccy] = by_native_val.get(acct_ccy, 0.0) + cash_base
+
+            denom = max(nav_base or holdings_val_base, 1e-9)
+            exposure = [
+                {
+                    "currency": ccy,
+                    "value_base": round(val, 2),
+                    "weight_pct": round(val / denom * 100.0, 1) if denom > 1e-8 else 0.0,
+                }
+                for ccy, val in sorted(by_native_val.items(), key=lambda kv: -kv[1])
+            ]
+
+            total_u = round(total_unrealized_base, 2)
+            asset_u = round(total_asset_alpha_base, 2)
+            fx_u = round(total_u - asset_u, 2)
+
+            return {
+                "display_currency": target_ccy,
+                "cash": cash_base,
+                "starting_cash": start_base,
+                "holdings_value": round(holdings_val_base, 2),
+                "total_nav": nav_base,
+                "total_unrealized_pnl": total_u,
+                "asset_alpha_pnl": asset_u,
+                "fx_translation_pnl": fx_u,
+                "realized_return_pct": (
+                    round(((nav_base - start_base) / start_base) * 100.0, 2)
+                    if (nav_base is not None and start_base)
+                    else None
+                ),
+                "currency_exposure": exposure,
+                "holdings": view_holdings,
+            }
+
+        active_view = _build_view_for_currency(display_ccy)
         orders = (
             db.query(SimulatedOrder)
             .order_by(SimulatedOrder.executed_at.desc())
@@ -467,38 +608,52 @@ def get_portfolio():
         if account is None:
             return {
                 "account_available": False,
+                "display_currency": display_ccy,
+                "account_base_currency": acct_ccy,
+                "fx_quality": fx_snap["fx_quality"],
                 "message": "模拟账户尚未初始化，暂无资金与净值数据。",
                 "cash": None,
                 "starting_cash": None,
-                "holdings_value": round(holdings_value, 2),
+                "holdings_value": active_view["holdings_value"],
                 "total_nav": None,
-                "total_unrealized_pnl": round(total_unrealized, 2),
-                "holdings": result,
+                "total_unrealized_pnl": active_view["total_unrealized_pnl"],
+                "asset_alpha_pnl": active_view["asset_alpha_pnl"],
+                "fx_translation_pnl": active_view["fx_translation_pnl"],
+                "currency_exposure": active_view["currency_exposure"],
+                "holdings": active_view["holdings"],
                 "recent_orders": [],
                 "price_errors": price_errors,
                 "as_of": datetime.now(timezone.utc).isoformat(),
             }
 
-        cash = float(account.cash)
+        precomputed_views = {}
+        for ccy in SUPPORTED_DISPLAY_CURRENCIES:
+            v = active_view if ccy == display_ccy else _build_view_for_currency(ccy)
+            precomputed_views[ccy] = {k: v[k] for k in v if k != "holdings"}
+
         return {
             "account_available": True,
             "cash_source": "ledger",
-            "cash": round(cash, 2),
-            "starting_cash": round(float(account.starting_cash), 2),
-            "holdings_value": round(holdings_value, 2),
-            "total_nav": round(cash + holdings_value, 2),
-            "total_unrealized_pnl": round(total_unrealized, 2),
-            "realized_return_pct": round(
-                ((cash + holdings_value) - float(account.starting_cash)) / float(account.starting_cash) * 100.0,
-                2,
-            )
-            if account.starting_cash
-            else None,
-            "holdings": result,
+            "account_base_currency": acct_ccy,
+            "display_currency": display_ccy,
+            "fx_quality": fx_snap["fx_quality"],
+            "fx_rates_per_usd": spot_rates,
+            "cash": active_view["cash"],
+            "starting_cash": active_view["starting_cash"],
+            "holdings_value": active_view["holdings_value"],
+            "total_nav": active_view["total_nav"],
+            "total_unrealized_pnl": active_view["total_unrealized_pnl"],
+            "asset_alpha_pnl": active_view["asset_alpha_pnl"],
+            "fx_translation_pnl": active_view["fx_translation_pnl"],
+            "realized_return_pct": active_view["realized_return_pct"],
+            "currency_exposure": active_view["currency_exposure"],
+            "multi_fx_views": precomputed_views,
+            "holdings": active_view["holdings"],
             "recent_orders": [
                 {
                     "order_id": o.id,
                     "symbol": o.symbol,
+                    "currency": getattr(o, "currency", None) or infer_native_currency(o.symbol),
                     "side": o.side,
                     "shares": o.quantity,
                     "filled_price": o.filled_price,

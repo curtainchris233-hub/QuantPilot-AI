@@ -218,14 +218,44 @@ export type DailyBrief = {
   generated_at?: string | null;
 };
 
+export type CurrencyExposureItem = {
+  currency: string;
+  value_base: number;
+  weight_pct: number;
+};
+
+export type MultiFxSummaryView = {
+  display_currency: "CNY" | "USD" | "HKD" | string;
+  cash: number | null;
+  starting_cash: number | null;
+  holdings_value: number;
+  total_nav: number | null;
+  total_unrealized_pnl: number;
+  asset_alpha_pnl: number;
+  fx_translation_pnl: number;
+  realized_return_pct?: number | null;
+  currency_exposure: CurrencyExposureItem[];
+};
+
 export type PortfolioHolding = {
   symbol: string;
+  currency?: string;
+  display_currency?: string;
   shares: number;
   avg_cost: number;
   current_price: number;
+  native_market_value?: number;
+  native_unrealized_pnl?: number;
   market_value: number;
+  cost_basis_base?: number;
   unrealized_pnl: number;
+  asset_alpha_pnl?: number;
+  fx_translation_pnl?: number;
+  fx_basis?: "RECORDED_ENTRY_FX" | "SAME_CURRENCY" | "SPOT_ASSUMED" | string;
+  spot_fx_rate?: number;
+  entry_fx_rate?: number;
   pnl_percent: number;
+  base_return_pct?: number;
   price_quality?: QualityStatus | string | null;
   price_as_of?: string | null;
 };
@@ -233,6 +263,7 @@ export type PortfolioHolding = {
 export type PortfolioOrder = {
   order_id: number;
   symbol: string;
+  currency?: string;
   side: "BUY" | "SELL" | string;
   shares: number;
   filled_price: number | null;
@@ -246,12 +277,20 @@ export type Portfolio = {
   account_available: boolean;
   message?: string;
   cash_source?: string;
+  account_base_currency?: string;
+  display_currency?: "CNY" | "USD" | "HKD" | string;
+  fx_quality?: "LIVE" | "PARTIAL_LIVE" | "STATIC_FALLBACK" | string;
+  fx_rates_per_usd?: Record<string, number>;
   cash: number | null;
   starting_cash: number | null;
   holdings_value: number;
   total_nav: number | null;
   total_unrealized_pnl: number;
+  asset_alpha_pnl?: number;
+  fx_translation_pnl?: number;
   realized_return_pct?: number | null;
+  currency_exposure?: CurrencyExposureItem[];
+  multi_fx_views?: Record<string, MultiFxSummaryView>;
   holdings: PortfolioHolding[];
   recent_orders: PortfolioOrder[];
   price_errors?: { symbol: string; message: string }[];
@@ -699,8 +738,9 @@ export function confirmOrder(
   });
 }
 
-export function fetchPortfolio(): Promise<Portfolio> {
-  return request<Portfolio>("/api/signals/portfolio");
+export function fetchPortfolio(baseCurrency: "CNY" | "USD" | "HKD" | string = "CNY"): Promise<Portfolio> {
+  const qs = baseCurrency ? `?base_currency=${encodeURIComponent(baseCurrency.trim().toUpperCase())}` : "";
+  return request<Portfolio>(`/api/signals/portfolio${qs}`);
 }
 
 export function fetchStrategies(): Promise<Strategy[]> {
@@ -2470,6 +2510,8 @@ export type TradingBotsListResponse = {
 };
 
 export type TradeJournalSummary = {
+  display_currency?: string;
+  fx_quality?: string;
   total_orders: number;
   filled_orders: number;
   closed_roundtrips: number;
@@ -2480,6 +2522,8 @@ export type TradeJournalSummary = {
   profit_factor: number | null;
   expectancy_pnl: number | null;
   total_realized_pnl: number;
+  total_asset_alpha_pnl?: number;
+  total_fx_translation_pnl?: number;
   total_fees: number;
   avg_slippage_bps: number | null;
   veto_blocked_count: number;
@@ -2524,6 +2568,7 @@ export type TradeJournalRoundtrip = {
   account_name: string;
   symbol: string;
   currency: string;
+  display_currency?: string;
   strategy_id: string;
   bot_id: number | null;
   quantity: number;
@@ -2531,7 +2576,11 @@ export type TradeJournalRoundtrip = {
   exit_price: number;
   stop_loss_price: number | null;
   take_profit_price: number | null;
+  native_realized_pnl?: number;
   realized_pnl: number;
+  asset_alpha_pnl?: number;
+  fx_translation_pnl?: number;
+  fx_basis?: string;
   pnl_pct: number;
   fees: number;
   entry_slippage_bps: number | null;
@@ -2572,6 +2621,8 @@ export type TradeJournalExecutionItem = {
 
 export type TradeJournalResponse = {
   generated_at: string;
+  display_currency?: string;
+  fx_quality?: string;
   summary: TradeJournalSummary;
   by_strategy: TradeJournalGroupRow[];
   by_symbol: TradeJournalGroupRow[];
@@ -2730,12 +2781,14 @@ export function fetchTradeJournal(params?: {
   account_id?: number;
   strategy_id?: string;
   symbol?: string;
+  base_currency?: "CNY" | "USD" | "HKD" | string;
   limit?: number;
 }): Promise<TradeJournalResponse> {
   const qs = new URLSearchParams();
   if (params?.account_id !== undefined) qs.set("account_id", String(params.account_id));
   if (params?.strategy_id) qs.set("strategy_id", params.strategy_id);
   if (params?.symbol) qs.set("symbol", params.symbol.trim().toUpperCase());
+  if (params?.base_currency) qs.set("base_currency", params.base_currency.trim().toUpperCase());
   if (params?.limit) qs.set("limit", String(params.limit));
   const suffix = qs.toString() ? `?${qs.toString()}` : "";
   return request(`/api/trading/journal${suffix}`);
@@ -4184,4 +4237,55 @@ export function runMonteCarloStress(payload: {
     timeoutMs: 60_000,
   });
 }
+
+/* ------------------------------------------- v3.7 PR-B: Orderflow ML Purged OOS Ablation */
+
+export type OrderflowAblationFeatureRow = {
+  feature: string;
+  label_zh: string;
+  importance_share_pct: number;
+  rank_of_28: number;
+};
+
+export type OrderflowAblationResponse = {
+  available: boolean;
+  generated_at?: string;
+  horizon_days?: number;
+  embargo_days: number;
+  train_rows?: number;
+  oos_rows?: number;
+  symbols_count?: number;
+  delta_source: string;
+  delta_source_badge_zh?: string;
+  fidelity_pct_range: string;
+  decision: "PROMOTE_28F" | "KEEP_24F" | string;
+  verdict_label_zh: string;
+  baseline_24f?: {
+    feature_count: number;
+    roc_auc: number | null;
+    brier_score: number | null;
+    top_quantile_hit_rate: number | null;
+  };
+  augmented_28f?: {
+    feature_count: number;
+    roc_auc: number | null;
+    brier_score: number | null;
+    top_quantile_hit_rate: number | null;
+  };
+  deltas?: {
+    roc_auc_delta: number;
+    brier_score_delta: number;
+    top_quantile_hit_rate_delta: number;
+    orderflow_total_importance_pct: number;
+  };
+  orderflow_features?: OrderflowAblationFeatureRow[];
+};
+
+export function fetchOrderflowAblation(refresh = false): Promise<OrderflowAblationResponse> {
+  const qs = refresh ? "?refresh=true" : "";
+  return request<OrderflowAblationResponse>(`/api/predictions/ablation${qs}`, {
+    timeoutMs: 60_000,
+  });
+}
+
 

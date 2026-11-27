@@ -5,6 +5,47 @@
  */
 
 export const RECENT_SYMBOLS_KEY = "qp.recentSymbols";
+export const BASE_CURRENCY_KEY = "qp.baseCurrency";
+
+export type DisplayCurrency = "CNY" | "USD" | "HKD";
+
+export function readSavedBaseCurrency(fallback: DisplayCurrency = "CNY"): DisplayCurrency {
+  if (typeof window === "undefined") return fallback;
+  try {
+    const raw = (window.localStorage.getItem(BASE_CURRENCY_KEY) || "").trim().toUpperCase();
+    if (raw === "CNY" || raw === "USD" || raw === "HKD") return raw;
+  } catch {
+    /* ignore */
+  }
+  return fallback;
+}
+
+export function saveBaseCurrency(ccy: DisplayCurrency): void {
+  if (typeof window === "undefined") return;
+  try {
+    window.localStorage.setItem(BASE_CURRENCY_KEY, ccy);
+  } catch {
+    /* ignore */
+  }
+}
+
+export function convertViaUsdRates(
+  amount: number | null | undefined,
+  fromCurrency?: string | null,
+  toCurrency?: string | null,
+  ratesPerUsd?: Record<string, number> | null,
+): number | null {
+  if (amount === null || amount === undefined || !Number.isFinite(amount)) return null;
+  const src = (fromCurrency || "USD").trim().toUpperCase();
+  const dst = (toCurrency || "USD").trim().toUpperCase();
+  if (src === dst) return amount;
+  const fallback: Record<string, number> = { USD: 1, USDT: 1, USDC: 1, CNY: 7.22, HKD: 7.78 };
+  const table = ratesPerUsd && Object.keys(ratesPerUsd).length > 0 ? ratesPerUsd : fallback;
+  const rSrc = table[src] ?? fallback[src] ?? 1;
+  const rDst = table[dst] ?? fallback[dst] ?? 1;
+  if (rSrc <= 0 || rDst <= 0) return amount;
+  return (amount / rSrc) * rDst;
+}
 
 export type PopularSymbolOption = {
   symbol: string;

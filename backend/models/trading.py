@@ -114,6 +114,7 @@ class ExecutionOrder(Base):
     veto_json = Column(Text, nullable=True)
     laws_json = Column(Text, nullable=True)
     entry_snapshot_json = Column(Text, nullable=True)
+    fx_rates_json = Column(String(255), nullable=True)
     note = Column(String(255), nullable=True)
     created_at = Column(DateTime, default=_utcnow, index=True, nullable=False)
     updated_at = Column(DateTime, default=_utcnow, onupdate=_utcnow, nullable=False)

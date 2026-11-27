@@ -81,9 +81,27 @@ def get_trade_journal(
     strategy_id: Optional[str] = None,
     symbol: Optional[str] = None,
     limit: int = 100,
+    base_currency: Optional[str] = None,
 ) -> Dict[str, Any]:
-    """Build complete FIFO trade journal, realized slippage metrics, and attribution breakdowns."""
+    """Build complete FIFO trade journal, realized slippage metrics, and multi-FX attribution breakdowns."""
+    from services.fx_rates import (
+        SUPPORTED_DISPLAY_CURRENCIES,
+        cross_rate,
+        decompose_fx_position_pnl,
+        get_units_per_usd_snapshot,
+        infer_native_currency,
+        normalize_currency_code,
+        parse_fx_rates_anchor,
+    )
+
     ensure_trading_tables()
+    fx_snap = get_units_per_usd_snapshot()
+    spot_rates = fx_snap["rates_per_usd"]
+    target_ccy: Optional[str] = None
+    if base_currency and base_currency.strip():
+        cand = normalize_currency_code(base_currency, fallback="CNY")
+        target_ccy = cand if cand in SUPPORTED_DISPLAY_CURRENCIES else "CNY"
+
     db = SessionLocal()
     try:
         q = db.query(ExecutionOrder)
@@ -125,6 +143,9 @@ def get_trade_journal(
             if slip_bps is not None:
                 slippage_samples.append(slip_bps)
 
+            native_ccy = infer_native_currency(ord_row.symbol, ord_row.currency)
+            ord_fx_rates = parse_fx_rates_anchor(getattr(ord_row, "fx_rates_json", None))
+
             if ord_row.status in ("FILLED", "VETO_BLOCKED", "RISK_REJECTED"):
                 recent_executions.append(
                     {
@@ -143,7 +164,7 @@ def get_trade_journal(
                         "filled_avg_price": exec_price,
                         "slippage_bps": slip_bps,
                         "fee": round(float(ord_row.fee or 0.0), 4),
-                        "currency": ord_row.currency,
+                        "currency": native_ccy,
                         "close_reason": ord_row.close_reason,
                         "reject_reason": ord_row.reject_reason,
                         "veto": _parse_json(ord_row.veto_json, None),
@@ -160,7 +181,8 @@ def get_trade_journal(
             if qty <= 0 or exec_price is None:
                 continue
             fee = float(ord_row.fee or 0.0)
-            total_fees += fee
+            fee_conv = fee * cross_rate(native_ccy, target_ccy, spot_rates) if target_ccy else fee
+            total_fees += fee_conv
             key = (ord_row.account_id, ord_row.symbol)
 
             if ord_row.side == "BUY":
@@ -176,7 +198,8 @@ def get_trade_journal(
                         "take_profit_price": float(ord_row.take_profit_price) if ord_row.take_profit_price is not None else None,
                         "strategy_id": ord_row.strategy_id or "manual",
                         "bot_id": ord_row.bot_id,
-                        "currency": ord_row.currency,
+                        "currency": native_ccy,
+                        "entry_fx_rates": ord_fx_rates,
                         "created_at": ord_row.created_at,
                         "entry_snapshot": _parse_json(ord_row.entry_snapshot_json, None),
                         "veto": _parse_json(ord_row.veto_json, None),
@@ -186,13 +209,15 @@ def get_trade_journal(
             elif ord_row.side == "SELL":
                 remaining = qty
                 queue = open_lots[key]
+                exit_fx_rates = ord_fx_rates or spot_rates
                 while remaining > 1e-9 and queue:
                     lot = queue[0]
                     matched = min(remaining, lot["qty"])
                     entry_fee_share = lot["fee"] * (matched / max(lot["orig_qty"], 1e-9))
                     exit_fee_share = fee * (matched / max(qty, 1e-9))
+                    total_rt_fee = entry_fee_share + exit_fee_share
                     gross_pnl = (exec_price - lot["entry_price"]) * matched
-                    net_pnl = gross_pnl - entry_fee_share - exit_fee_share
+                    net_pnl = gross_pnl - total_rt_fee
                     cost_basis = max(lot["entry_price"] * matched, 1e-9)
                     pnl_pct = (net_pnl / cost_basis) * 100.0
                     hold_hours = (
@@ -206,6 +231,27 @@ def get_trade_journal(
                     if s_parts:
                         avg_rt_slip = round(sum(s_parts) / len(s_parts), 2)
 
+                    if target_ccy:
+                        decomp = decompose_fx_position_pnl(
+                            quantity=matched,
+                            entry_price=lot["entry_price"],
+                            current_price=exec_price,
+                            native_currency=lot["currency"],
+                            base_currency=target_ccy,
+                            spot_rates_per_usd=exit_fx_rates,
+                            entry_rates_per_usd=lot.get("entry_fx_rates"),
+                            fees_native=total_rt_fee,
+                        )
+                        eff_pnl = decomp["total_pnl_base"]
+                        eff_alpha = decomp["asset_alpha_pnl_base"]
+                        eff_fx = decomp["fx_translation_pnl_base"]
+                        fx_basis = decomp["fx_basis"]
+                    else:
+                        eff_pnl = round(net_pnl, 2)
+                        eff_alpha = round(net_pnl, 2)
+                        eff_fx = 0.0
+                        fx_basis = "NATIVE_CURRENCY"
+
                     roundtrips.append(
                         {
                             "entry_order_id": lot["order_id"],
@@ -214,6 +260,7 @@ def get_trade_journal(
                             "account_name": acct_map.get(ord_row.account_id, f"账户 #{ord_row.account_id}"),
                             "symbol": ord_row.symbol,
                             "currency": lot["currency"],
+                            "display_currency": target_ccy or lot["currency"],
                             "strategy_id": lot["strategy_id"],
                             "bot_id": lot["bot_id"] or ord_row.bot_id,
                             "quantity": round(matched, 6),
@@ -221,9 +268,13 @@ def get_trade_journal(
                             "exit_price": round(exec_price, 4),
                             "stop_loss_price": lot["stop_loss_price"],
                             "take_profit_price": lot["take_profit_price"],
-                            "realized_pnl": round(net_pnl, 2),
+                            "native_realized_pnl": round(net_pnl, 2),
+                            "realized_pnl": eff_pnl,
+                            "asset_alpha_pnl": eff_alpha,
+                            "fx_translation_pnl": eff_fx,
+                            "fx_basis": fx_basis,
                             "pnl_pct": round(pnl_pct, 2),
-                            "fees": round(entry_fee_share + exit_fee_share, 4),
+                            "fees": round(total_rt_fee, 4),
                             "entry_slippage_bps": lot.get("entry_slippage_bps"),
                             "exit_slippage_bps": slip_bps,
                             "avg_slippage_bps": avg_rt_slip,
@@ -243,6 +294,7 @@ def get_trade_journal(
 
         # Build cumulative realized PnL curve & breakdowns
         cumulative = 0.0
+        total_alpha = 0.0
         pnl_curve: List[Dict[str, Any]] = []
         strat_agg: Dict[str, List[Dict[str, Any]]] = defaultdict(list)
         sym_agg: Dict[str, List[Dict[str, Any]]] = defaultdict(list)
@@ -250,6 +302,7 @@ def get_trade_journal(
 
         for rt in roundtrips:
             cumulative = round(cumulative + rt["realized_pnl"], 2)
+            total_alpha = round(total_alpha + rt["asset_alpha_pnl"], 2)
             pnl_curve.append(
                 {
                     "timestamp": rt["exit_at"],
@@ -350,6 +403,8 @@ def get_trade_journal(
         avg_slippage = round(sum(slippage_samples) / len(slippage_samples), 2) if slippage_samples else None
 
         summary = {
+            "display_currency": target_ccy or "MIXED",
+            "fx_quality": fx_snap["fx_quality"],
             "total_orders": len(orders),
             "filled_orders": filled_orders_count,
             "closed_roundtrips": closed_n,
@@ -360,6 +415,8 @@ def get_trade_journal(
             "profit_factor": round(gp / gl, 2) if gl > 1e-9 else None,
             "expectancy_pnl": round(cumulative / closed_n, 2) if closed_n > 0 else None,
             "total_realized_pnl": round(cumulative, 2),
+            "total_asset_alpha_pnl": round(total_alpha, 2),
+            "total_fx_translation_pnl": round(cumulative - total_alpha, 2) if target_ccy else 0.0,
             "total_fees": round(total_fees, 4),
             "avg_slippage_bps": avg_slippage,
             "veto_blocked_count": veto_blocked_count,
@@ -369,6 +426,8 @@ def get_trade_journal(
         clamped = max(1, min(int(limit), 200))
         return {
             "generated_at": datetime.now(timezone.utc).isoformat(),
+            "display_currency": target_ccy or "MIXED",
+            "fx_quality": fx_snap["fx_quality"],
             "summary": summary,
             "by_strategy": by_strategy,
             "by_symbol": by_symbol,

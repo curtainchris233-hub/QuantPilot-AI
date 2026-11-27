@@ -34,6 +34,9 @@ import {
   labelOrderSide,
   labelOrderStatus,
   normalizeSymbolInput,
+  readSavedBaseCurrency,
+  saveBaseCurrency,
+  type DisplayCurrency,
 } from "@/lib/format";
 import { usePrefersReducedMotion } from "@/lib/motion";
 import {
@@ -146,6 +149,9 @@ export default function TradeJournalPanel({
   const [error, setError] = useState<string | null>(null);
   const [journal, setJournal] = useState<TradeJournalResponse | null>(null);
 
+  const [baseCurrency, setBaseCurrency] = useState<DisplayCurrency>(() =>
+    readSavedBaseCurrency("CNY"),
+  );
   const [accountFilter, setAccountFilter] = useState<string>("");
   const [symbolInput, setSymbolInput] = useState<string>("");
   const [debouncedSymbol, setDebouncedSymbol] = useState<string>("");
@@ -175,6 +181,7 @@ export default function TradeJournalPanel({
         const res = await fetchTradeJournal({
           account_id: accountFilter ? Number(accountFilter) : undefined,
           symbol: debouncedSymbol || undefined,
+          base_currency: baseCurrency,
           limit: 120,
         });
         setJournal(res);
@@ -185,7 +192,7 @@ export default function TradeJournalPanel({
         setRefreshing(false);
       }
     },
-    [accountFilter, debouncedSymbol],
+    [accountFilter, debouncedSymbol, baseCurrency],
   );
 
   useEffect(() => {
@@ -200,6 +207,11 @@ export default function TradeJournalPanel({
       loadJournal(true);
     }
   }, [refreshSignal, loadJournal]);
+
+  const handleCurrencyChange = (next: DisplayCurrency) => {
+    saveBaseCurrency(next);
+    setBaseCurrency(next);
+  };
 
   const handleGenerateReview = async () => {
     setGeneratingReview(true);
@@ -237,6 +249,8 @@ export default function TradeJournalPanel({
   }
 
   const s = journal?.summary;
+  const displayCcy: DisplayCurrency =
+    (journal?.display_currency as DisplayCurrency | undefined) || baseCurrency;
   const pnlCurve = journal?.pnl_curve ?? [];
 
   return (
@@ -244,6 +258,17 @@ export default function TradeJournalPanel({
       {/* Filter & Actions Bar */}
       <div className="flex flex-wrap items-center justify-between gap-2 rounded-control border border-line bg-white px-3 py-2">
         <div className="flex flex-wrap items-center gap-2">
+          <SegmentedTabs
+            ariaLabel="复盘折算本位币"
+            size="xs"
+            value={baseCurrency}
+            onChange={(v) => handleCurrencyChange(v as DisplayCurrency)}
+            items={[
+              { id: "CNY", label: "¥ CNY" },
+              { id: "USD", label: "$ USD" },
+              { id: "HKD", label: "HK$" },
+            ]}
+          />
           <select
             value={accountFilter}
             onChange={(e) => setAccountFilter(e.target.value)}
@@ -303,8 +328,8 @@ export default function TradeJournalPanel({
           <Card className="p-3">
             <div className="flex items-center justify-between">
               <span className="inline-flex items-center gap-1 text-micro font-medium text-muted">
-                <span>累计已实现净盈亏</span>
-                <InfoTip text="按先进先出（FIFO，先买先卖）规则自动配对每笔买入与卖出成交，已扣除手续费。" />
+                <span>累计已实现净盈亏 ({displayCcy})</span>
+                <InfoTip text="按先进先出（FIFO）规则自动配对买卖成交并折算至当前本位币，同时拆解原币资产 Alpha 与建仓-平仓汇率损益。" />
               </span>
               <TrendingUp className="h-3.5 w-3.5 text-accent" aria-hidden />
             </div>
@@ -320,11 +345,19 @@ export default function TradeJournalPanel({
             >
               <AnimatedNumber
                 value={s.total_realized_pnl}
-                format={(v) => `${v >= 0 ? "+" : ""}${fmtNumber(v, 2)}`}
+                format={(v) => `${v > 0 ? "+" : ""}${fmtMoney(v, 2, displayCcy)}`}
               />
             </div>
             <div className="num mt-1 text-nano text-muted">
-              已平仓 {s.closed_roundtrips} 回合 · 持仓中批次 {s.open_lots_count} · 累计手续费 {fmtNumber(s.total_fees, 2)}
+              Alpha{" "}
+              {s.total_asset_alpha_pnl !== undefined
+                ? `${s.total_asset_alpha_pnl > 0 ? "+" : ""}${fmtMoney(s.total_asset_alpha_pnl, 2, displayCcy)}`
+                : "—"}{" "}
+              · 汇率{" "}
+              {s.total_fx_translation_pnl !== undefined
+                ? `${s.total_fx_translation_pnl > 0 ? "+" : ""}${fmtMoney(s.total_fx_translation_pnl, 2, displayCcy)}`
+                : "—"}{" "}
+              · 手续费 {fmtMoney(s.total_fees, 2, displayCcy)}
             </div>
           </Card>
 
@@ -340,7 +373,9 @@ export default function TradeJournalPanel({
             </div>
             <div className="num mt-1 text-nano text-muted">
               盈利 {s.winning_trades} 笔 · 亏损 {s.losing_trades} 笔 · 单笔期望{" "}
-              {s.expectancy_pnl !== null ? `${s.expectancy_pnl >= 0 ? "+" : ""}${s.expectancy_pnl.toFixed(2)}` : "—"}
+              {s.expectancy_pnl !== null
+                ? `${s.expectancy_pnl > 0 ? "+" : ""}${fmtMoney(s.expectancy_pnl, 2, displayCcy)}`
+                : "—"}
             </div>
           </Card>
 
@@ -486,7 +521,10 @@ export default function TradeJournalPanel({
                   />
                   <YAxis tick={{ fontSize: 11, fill: "#536C8A" }} tickLine={false} width={58} />
                   <Tooltip
-                    formatter={(val) => [Number(val).toFixed(2), "累计净盈亏"]}
+                    formatter={(val) => [
+                      `${Number(val) > 0 ? "+" : ""}${fmtMoney(Number(val), 2, displayCcy)}`,
+                      `累计净盈亏 (${displayCcy})`,
+                    ]}
                     labelFormatter={(lbl, payload) => {
                       const pt = payload?.[0]?.payload as { symbol?: string; strategy_id?: string } | undefined;
                       return pt ? `${pt.symbol} (${pt.strategy_id})` : String(lbl);
@@ -537,8 +575,8 @@ export default function TradeJournalPanel({
                       row.total_pnl > 0 ? "text-positive" : row.total_pnl < 0 ? "text-negative" : "text-ink",
                     )}
                   >
-                    {row.total_pnl >= 0 ? "+" : ""}
-                    {row.total_pnl.toFixed(2)}
+                    {row.total_pnl > 0 ? "+" : ""}
+                    {fmtMoney(row.total_pnl, 2, displayCcy)}
                   </span>
                 </div>
               ))}
@@ -570,7 +608,7 @@ export default function TradeJournalPanel({
                 <Th align="right">平均滑点</Th>
                 <Th align="right">实盘 t-stat</Th>
                 <Th align="right">建议资金乘数</Th>
-                <Th align="right">净盈亏</Th>
+                <Th align="right">净盈亏 ({displayCcy})</Th>
               </tr>
             </thead>
             <tbody>
@@ -607,8 +645,8 @@ export default function TradeJournalPanel({
                         row.total_pnl > 0 ? "text-positive" : row.total_pnl < 0 ? "text-negative" : "text-ink",
                       )}
                     >
-                      {row.total_pnl >= 0 ? "+" : ""}
-                      {row.total_pnl.toFixed(2)}
+                      {row.total_pnl > 0 ? "+" : ""}
+                      {fmtMoney(row.total_pnl, 2, displayCcy)}
                     </Td>
                   </tr>
                 );
@@ -651,7 +689,7 @@ export default function TradeJournalPanel({
                     <Th>标的 / 策略</Th>
                     <Th align="right">数量</Th>
                     <Th align="right">入场 → 离场价</Th>
-                    <Th align="right">净盈亏 / 收益率</Th>
+                    <Th align="right">净盈亏 ({displayCcy}) / 收益率</Th>
                     <Th align="right">平均滑点</Th>
                     <Th>平仓归因</Th>
                     <Th align="right">快照</Th>
@@ -661,7 +699,8 @@ export default function TradeJournalPanel({
                   {journal.roundtrips.map((rt) => {
                     const rowKey = `rt-${rt.entry_order_id}-${rt.exit_order_id}`;
                     const open = expandedKey === rowKey;
-                    const ccy = inferCurrencyFromSymbol(rt.symbol, rt.currency);
+                    const nativeCcy = inferCurrencyFromSymbol(rt.symbol, rt.currency);
+                    const pnlCcy = rt.display_currency || displayCcy;
                     return (
                       <Fragment key={rowKey}>
                         <tr
@@ -682,7 +721,7 @@ export default function TradeJournalPanel({
                           </Td>
                           <Td align="right" className="num">{fmtNumber(rt.quantity, 4)}</Td>
                           <Td align="right" className="num text-micro">
-                            {fmtMoney(rt.entry_price, 2, ccy)} → {fmtMoney(rt.exit_price, 2, ccy)}
+                            {fmtMoney(rt.entry_price, 2, nativeCcy)} → {fmtMoney(rt.exit_price, 2, nativeCcy)}
                             <div className="text-nano text-muted">持仓 {rt.hold_hours.toFixed(1)}h</div>
                           </Td>
                           <Td align="right">
@@ -692,8 +731,8 @@ export default function TradeJournalPanel({
                                 rt.realized_pnl >= 0 ? "text-positive" : "text-negative",
                               )}
                             >
-                              {rt.realized_pnl >= 0 ? "+" : ""}
-                              {fmtMoney(rt.realized_pnl, 2, ccy)}
+                              {rt.realized_pnl > 0 ? "+" : ""}
+                              {fmtMoney(rt.realized_pnl, 2, pnlCcy)}
                             </div>
                             <DeltaText value={rt.pnl_pct} />
                           </Td>
