@@ -5367,3 +5367,126 @@ export function triggerStrategyDriftCheck(): Promise<{
     timeoutMs: 20_000,
   });
 }
+
+// ---------------------------------------------------------------------------
+// Unified Causal Factor Engine & 8-Strategy-Family Arena (v4.2 · Milestone M2)
+// ---------------------------------------------------------------------------
+
+export interface CausalFactorEvalItem {
+  factor_id: string;
+  name_zh: string;
+  category: string;
+  formula: string;
+  economic_rationale?: string;
+  applicable_to_market: boolean;
+  observations: number;
+  ic: number | null;
+  rank_ic: number | null;
+  icir: number | null;
+  hac_t_stat: number | null;
+  p_value: number | null;
+  top_bottom_net_ann_pct: number | null;
+  turnover_autocorr: number | null;
+  verdict: "EFFECTIVE" | "WEAK" | "INVERTED" | "NOISE" | "NOT_APPLICABLE" | "INSUFFICIENT_SAMPLE";
+}
+
+export interface CausalFactorEvalResponse {
+  success: boolean;
+  symbol: string;
+  market: string;
+  bars_evaluated?: number;
+  horizon_bars?: number;
+  cost_bps?: number;
+  effective_count?: number;
+  reason?: string;
+  causality_audit?: {
+    passed: boolean;
+    checked_factors_count: number;
+    leaks_count: number;
+    reason_zh: string;
+  };
+  factors: CausalFactorEvalItem[];
+}
+
+export interface StrategyFamilySpec {
+  family_id: string;
+  name_zh: string;
+  primary_strategy_id: string;
+  strategy_ids: string[];
+  applicable_markets: string[];
+  economic_thesis: string;
+  strategies: Array<{
+    strategy_id: string;
+    name: string;
+    description: string;
+    applicable_markets: string[];
+    supported_intervals: string[];
+    risk_budget_pct: number;
+    execution_conditions: string;
+    invalidation_conditions: string;
+  }>;
+}
+
+export interface ArenaFamilyEntry {
+  family_id: string;
+  family_name_zh: string;
+  strategy_id: string;
+  strategy_name: string;
+  economic_thesis: string;
+  symbol_tested: string;
+  market_tested: string;
+  allowed_markets: string[];
+  overall_status: string;
+  core_10_passed: boolean;
+  passed_stages_count: number;
+  oos_return_pct: number | null;
+  oos_sharpe: number | null;
+  dsr_pct: number | null;
+  pbo: number | null;
+  stress_2x_return_pct: number | null;
+  validation_id: number | null;
+  failed_stages: Array<{ stage_num: number; key: string; name_zh: string; summary_zh: string }>;
+  failure_reasons: string[];
+  recommendation_zh: string;
+}
+
+export interface ArenaBenchmarkResponse {
+  primary_symbol: string;
+  primary_market: string;
+  interval: string;
+  families_total: number;
+  validated_count: number;
+  eliminated_count: number;
+  not_applicable_count: number;
+  honesty_statement_zh: string;
+  leaderboard: ArenaFamilyEntry[];
+}
+
+export function fetchStrategyFamilies(): Promise<{ count: number; items: StrategyFamilySpec[] }> {
+  return request("/api/strategy-lab/families", { timeoutMs: 12_000 });
+}
+
+export function evaluateCausalFactors(payload: {
+  symbol: string;
+  period?: string;
+  horizon?: number;
+  cost_bps?: number;
+}): Promise<CausalFactorEvalResponse> {
+  return request("/api/strategy-lab/factors/evaluate", {
+    method: "POST",
+    body: JSON.stringify(payload),
+    timeoutMs: 30_000,
+  });
+}
+
+export function run8FamilyArena(payload: {
+  symbol: string;
+  period?: string;
+  include_cross_market?: boolean;
+}): Promise<ArenaBenchmarkResponse> {
+  return request("/api/strategy-lab/arena/run", {
+    method: "POST",
+    body: JSON.stringify(payload),
+    timeoutMs: 90_000,
+  });
+}

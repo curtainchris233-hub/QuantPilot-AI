@@ -82,10 +82,58 @@ DEFAULT_STRATEGY_GRIDS: Dict[str, Dict[str, Any]] = {
         "x_param": "signal_fresh_bars",
         "x_label": "共振确认窗口",
         "x_values": [1, 2, 3, 4],
-        "y_param": "htf_trend_period",
+        "y_param": "ma_filter_period",
         "y_label": "高周期趋势锚窗口",
         "y_values": [30, 45, 60, 80],
         "fixed_overrides": {"lookback_window": 110},
+    },
+    "tsmom_vol_target": {
+        "x_param": "mom_period",
+        "x_label": "时序动量窗口",
+        "x_values": [12, 16, 20, 28, 36],
+        "y_param": "entry_z",
+        "y_label": "波动率缩放入场阈值",
+        "y_values": [0.35, 0.45, 0.55, 0.70, 0.85],
+    },
+    "multi_factor_alpha_rotation": {
+        "x_param": "mom_window",
+        "x_label": "多因子动量窗口",
+        "x_values": [12, 16, 20, 26, 32],
+        "y_param": "entry_score",
+        "y_label": "合成因子入场分",
+        "y_values": [0.35, 0.45, 0.55, 0.65, 0.80],
+    },
+    "etf_dual_momentum_regime": {
+        "x_param": "fast_mom",
+        "x_label": "短期动量窗口",
+        "x_values": [15, 21, 28, 35],
+        "y_param": "regime_sma",
+        "y_label": "体制防守均线窗口",
+        "y_values": [60, 80, 100, 120],
+    },
+    "squeeze_volatility_breakout": {
+        "x_param": "squeeze_window",
+        "x_label": "挤压观察窗口",
+        "x_values": [14, 18, 20, 24, 28],
+        "y_param": "kc_mult",
+        "y_label": "肯特纳通道宽度倍数",
+        "y_values": [1.25, 1.40, 1.50, 1.65, 1.80],
+    },
+    "pead_earnings_drift": {
+        "x_param": "gap_pct",
+        "x_label": "催化剂跳空阈值",
+        "x_values": [0.010, 0.013, 0.015, 0.018, 0.022],
+        "y_param": "hold_bars",
+        "y_label": "漂移持有交易日",
+        "y_values": [6, 8, 10, 14, 18],
+    },
+    "crypto_funding_liquidity": {
+        "x_param": "flow_window",
+        "x_label": "净流与流动性窗口",
+        "x_values": [10, 14, 16, 20, 24],
+        "y_param": "entry_z",
+        "y_label": "净吸收流 Z 入场线",
+        "y_values": [0.40, 0.50, 0.60, 0.75, 0.90],
     },
 }
 
@@ -104,6 +152,15 @@ def _is_valid_param_pair(strategy_id: str, params: Dict[str, Any], exec_kwargs: 
             return False
     elif strategy_id == "breakout_momentum":
         if float(params.get("exit_period", 10)) > float(params.get("breakout_period", 20)):
+            return False
+    elif strategy_id == "etf_dual_momentum_regime":
+        if float(params.get("fast_mom", 21)) >= float(params.get("slow_mom", 63)):
+            return False
+    elif strategy_id == "tsmom_vol_target":
+        if float(params.get("exit_z", -0.10)) >= float(params.get("entry_z", 0.55)):
+            return False
+    elif strategy_id == "multi_factor_alpha_rotation":
+        if float(params.get("exit_score", -0.15)) >= float(params.get("entry_score", 0.55)):
             return False
 
     sl = exec_kwargs.get("stop_loss_pct")
@@ -258,6 +315,16 @@ def run_2d_param_heatmap(
             "lookback_window",
             "signal_fresh_bars",
             "htf_trend_period",
+            "ma_filter_period",
+            "mom_period",
+            "mom_window",
+            "quality_window",
+            "fast_mom",
+            "slow_mom",
+            "regime_sma",
+            "squeeze_window",
+            "hold_bars",
+            "flow_window",
             "cooldown_bars",
         }:
             return int(round(val))

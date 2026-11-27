@@ -44,6 +44,8 @@ PUBLIC_READ_ROUTES = {
     "/api/strategy-lab/validations",
     "/api/strategy-lab/validations/{report_id}",
     "/api/strategy-lab/experiments",
+    "/api/strategy-lab/factors",
+    "/api/strategy-lab/families",
     "/api/screener/universe",
 }
 PUBLIC_COMPUTE_ROUTES = {
@@ -53,6 +55,7 @@ PUBLIC_COMPUTE_ROUTES = {
     "/api/backtest/cash-parking",
     "/api/backtest/param-heatmap",
     "/api/backtest/monte-carlo",
+    "/api/strategy-lab/factors/evaluate",
     "/api/trading/portfolio/diagnostics",
     "/api/screener/scan",
     "/api/scoring/custom-evaluate",

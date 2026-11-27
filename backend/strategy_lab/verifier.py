@@ -276,13 +276,24 @@ def run_12_stage_validation(
         if c0 > 0 and abs(c1 / c0 - 1.0) > 0.65:
             extreme_jumps += 1
 
+    allowed_mkts = list((catalog.get(strategy_id) or {}).get("applicable_markets") or ["CN", "HK", "US", "CRYPTO"])
+    mkt_applicable = True if strategy_cls_override is not None else (mkt in allowed_mkts)
+
     survivorship_note = (
         "宽基指数/主流加密现货，幸存者偏差较低"
         if canon_sym in {"SPY", "QQQ", "000300.SH", "510300.SH", "2800.HK", "BTC-USDT", "ETH-USDT"}
         else "单一现存个股样本存在潜在幸存者偏差，实盘前须结合批量标的池横向验证"
     )
-    s1_pass = n_bars >= min_bars_req and monotonic and (mkt == "CRYPTO" or zero_vol_ratio <= 0.20) and extreme_jumps == 0
-    if not s1_pass:
+    s1_pass = (
+        mkt_applicable
+        and n_bars >= min_bars_req
+        and monotonic
+        and (mkt == "CRYPTO" or zero_vol_ratio <= 0.20)
+        and extreme_jumps == 0
+    )
+    if not mkt_applicable:
+        failure_reasons.append("STAGE_1_MARKET_NOT_APPLICABLE")
+    elif not s1_pass:
         failure_reasons.append("STAGE_1_DATA_QUALITY_FAILED")
     stages.append(
         _stage(
@@ -291,12 +302,16 @@ def run_12_stage_validation(
             "数据质量与历史时点可用性检查",
             "PASS" if s1_pass else "FAIL",
             (
-                f"闭合 K 线 {n_bars} 根（要求 ≥{min_bars_req}），时序单调={monotonic}，"
+                f"市场适用性拦截：策略 {strategy_id} 仅适用于 {allowed_mkts}，不支持当前 {mkt} 市场标的 {canon_sym}！"
+                if not mkt_applicable
+                else f"闭合 K 线 {n_bars} 根（要求 ≥{min_bars_req}），时序单调={monotonic}，"
                 f"停牌/零量占比 {zero_vol_ratio * 100:.1f}%，未复权异常跳变 {extreme_jumps} 处。{survivorship_note}。"
             ),
             {
                 "closed_bars": n_bars,
                 "min_bars_required": min_bars_req,
+                "market_applicable": mkt_applicable,
+                "allowed_markets": allowed_mkts,
                 "monotonic_timestamps": monotonic,
                 "zero_volume_ratio": zero_vol_ratio,
                 "unadjusted_jump_anomalies": extreme_jumps,
@@ -336,8 +351,8 @@ def run_12_stage_validation(
         )
     )
 
-    # Short-circuit into honest failure report if data is too short (<90 bars) or leaky
-    if n_bars < 140 or strategy_cls_override is not None:
+    # Short-circuit into honest failure report if market inapplicable, data too short, or leaky override
+    if not mkt_applicable or n_bars < 140 or strategy_cls_override is not None:
         for idx_rest, (k_rest, n_rest) in enumerate(
             [
                 ("REALISTIC_MARKET_BACKTEST", "真实市场规则历史回测"),
@@ -353,8 +368,25 @@ def run_12_stage_validation(
             ],
             start=3,
         ):
-            stages.append(_stage(idx_rest, k_rest, n_rest, "FAIL", "前置数据质量或未来函数检测未通过，已阻断后续寻优与实盘准入。", {}))
+            stages.append(_stage(idx_rest, k_rest, n_rest, "FAIL", "前置市场适用性、数据质量或未来函数检测未通过，已阻断后续寻优与实盘准入。", {}))
+        if strategy_cls_override is None and ver_info.get("id"):
+            record_experiment_trial(
+                strategy_id=strategy_id,
+                strategy_version_id=ver_info["id"],
+                experiment_type="FULL_12_STAGE",
+                symbol=canon_sym,
+                timeframe=tf,
+                params=strategy_params,
+                trial_count_added=1,
+                status="ELIMINATED" if not s2_pass else "FAIL",
+                failure_reasons=failure_reasons,
+                summary={"overall_status": "REJECTED", "short_circuit": True},
+            )
         return {
+            "strategy_version_id": ver_info.get("id"),
+            "strategy_id": strategy_id,
+            "symbol": canon_sym,
+            "market": mkt,
             "overall_status": "REJECTED",
             "core_10_passed": False,
             "passed_stages_count": sum(1 for s in stages if s["status"] == "PASS"),

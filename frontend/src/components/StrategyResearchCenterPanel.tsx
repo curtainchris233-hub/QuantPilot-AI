@@ -20,14 +20,20 @@ import {
 import {
   ApiError,
   approveVersionForLive,
+  evaluateCausalFactors,
   fetchExperimentTrials,
+  fetchStrategyFamilies,
   fetchStrategyLabOverview,
   fetchValidationReport,
   promoteVersionToShadow,
   retireStrategyVersionApi,
   run12StageVerification,
+  run8FamilyArena,
   triggerStrategyDriftCheck,
+  type ArenaBenchmarkResponse,
+  type CausalFactorEvalResponse,
   type StrategyExperimentItem,
+  type StrategyFamilySpec,
   type StrategyLabOverviewResponse,
   type StrategyLeaderboardRow,
   type StrategyValidationReport,
@@ -108,7 +114,7 @@ export function StrategyResearchCenterPanel({
   cooldownBars,
 }: Props) {
   const { toast } = useToast();
-  const [subView, setSubView] = useState<"leaderboard" | "scorecard" | "experiments">("leaderboard");
+  const [subView, setSubView] = useState<"leaderboard" | "scorecard" | "factors_arena" | "experiments">("leaderboard");
   const [triageFilter, setTriageFilter] = useState<"ALL" | "VERIFIED_ACTIVE" | "CONTINUE_RESEARCH" | "RETIRE_RECOMMENDED">("ALL");
 
   const [overview, setOverview] = useState<StrategyLabOverviewResponse | null>(null);
@@ -118,6 +124,12 @@ export function StrategyResearchCenterPanel({
   const [experiments, setExperiments] = useState<StrategyExperimentItem[]>([]);
   const [expTotalTrials, setExpTotalTrials] = useState(0);
   const [expFailedCount, setExpFailedCount] = useState(0);
+
+  const [families, setFamilies] = useState<StrategyFamilySpec[]>([]);
+  const [factorEval, setFactorEval] = useState<CausalFactorEvalResponse | null>(null);
+  const [evaluatingFactors, setEvaluatingFactors] = useState(false);
+  const [arenaResult, setArenaResult] = useState<ArenaBenchmarkResponse | null>(null);
+  const [runningArena, setRunningArena] = useState(false);
 
   const [activeReport, setActiveReport] = useState<StrategyValidationReport | null>(null);
   const [verifying, setVerifying] = useState(false);
@@ -132,14 +144,16 @@ export function StrategyResearchCenterPanel({
     setLoadingOverview(true);
     setOverviewError(null);
     try {
-      const [ov, exps] = await Promise.all([
+      const [ov, exps, fams] = await Promise.all([
         fetchStrategyLabOverview(),
         fetchExperimentTrials(45),
+        fetchStrategyFamilies().catch(() => ({ count: 0, items: [] as StrategyFamilySpec[] })),
       ]);
       setOverview(ov);
       setExperiments(exps.items || []);
       setExpTotalTrials(exps.total_trials_searched || 0);
       setExpFailedCount(exps.failed_or_eliminated_count || 0);
+      setFamilies(fams.items || []);
     } catch (e) {
       setOverviewError((e as ApiError).message || "加载策略研究中心失败");
     } finally {
@@ -150,6 +164,57 @@ export function StrategyResearchCenterPanel({
   useEffect(() => {
     void loadAll();
   }, [loadAll]);
+
+  const handleEvaluateFactors = async () => {
+    const cleanSym = symbol.trim().toUpperCase() || "NVDA";
+    setEvaluatingFactors(true);
+    try {
+      const effPeriod = period === "6mo" || period === "1y" ? "2y" : period;
+      const res = await evaluateCausalFactors({ symbol: cleanSym, period: effPeriod, horizon: 5, cost_bps: 10 });
+      setFactorEval(res);
+      setSubView("factors_arena");
+      toast({
+        tone: res.success ? "success" : "warn",
+        title: `${cleanSym} 因果因子 IC / RankIC 检验完成`,
+        description: res.success
+          ? `共发现 ${res.effective_count || 0} 个显著有效因子 · ${res.causality_audit?.reason_zh || ""}`
+          : res.reason || "样本不足",
+      });
+    } catch (e) {
+      toast({
+        tone: "danger",
+        title: "因果因子检验失败",
+        description: (e as ApiError).message,
+      });
+    } finally {
+      setEvaluatingFactors(false);
+    }
+  };
+
+  const handleRunArena = async () => {
+    const cleanSym = symbol.trim().toUpperCase() || "QQQ";
+    setRunningArena(true);
+    try {
+      const effPeriod = period === "6mo" || period === "1y" ? "2y" : period;
+      const res = await run8FamilyArena({ symbol: cleanSym, period: effPeriod, include_cross_market: true });
+      setArenaResult(res);
+      setSubView("factors_arena");
+      await loadAll();
+      toast({
+        tone: res.validated_count > 0 ? "success" : "warn",
+        title: `八大策略族 12 阶同台比武完成 (${res.validated_count}/${res.families_total} 通过)`,
+        description: res.honesty_statement_zh,
+      });
+    } catch (e) {
+      toast({
+        tone: "danger",
+        title: "八大策略族比武失败",
+        description: (e as ApiError).message,
+      });
+    } finally {
+      setRunningArena(false);
+    }
+  };
 
   const handleRun12Stage = async () => {
     const cleanSym = symbol.trim().toUpperCase();
@@ -333,6 +398,24 @@ export function StrategyResearchCenterPanel({
               <Button
                 size="sm"
                 variant="secondary"
+                loading={evaluatingFactors}
+                onClick={handleEvaluateFactors}
+                icon={<FlaskConical className="h-3.5 w-3.5" aria-hidden />}
+              >
+                因子 IC 检验
+              </Button>
+              <Button
+                size="sm"
+                variant="secondary"
+                loading={runningArena}
+                onClick={handleRunArena}
+                icon={<ShieldCheck className="h-3.5 w-3.5 text-accent" aria-hidden />}
+              >
+                八大策略族比武
+              </Button>
+              <Button
+                size="sm"
+                variant="secondary"
                 loading={checkingDrift}
                 onClick={handleDriftCheck}
                 icon={<Activity className="h-3.5 w-3.5" aria-hidden />}
@@ -403,6 +486,10 @@ export function StrategyResearchCenterPanel({
             {
               id: "scorecard",
               label: activeReport ? `12 阶验真报告 (${activeReport.symbol})` : "12 阶验真逐项审计卡",
+            },
+            {
+              id: "factors_arena",
+              label: `因果因子 & 八大策略族 (${families.length || 8})`,
             },
             { id: "experiments", label: `不可删改研究试验台账 (${experiments.length})` },
           ]}
@@ -757,6 +844,303 @@ export function StrategyResearchCenterPanel({
             </div>
           )}
         </Card>
+      ) : null}
+
+      {/* ================================================= VIEW 2.5: CAUSAL FACTORS & 8-FAMILY ARENA */}
+      {subView === "factors_arena" ? (
+        <div className="space-y-3">
+          {/* Card A: 8 Priority Strategy Families & 12-Stage Honest Benchmark Arena */}
+          <Card>
+            <CardHeader
+              icon={<ShieldCheck className="h-4 w-4 text-accent" aria-hidden />}
+              title={
+                <span className="flex flex-wrap items-center gap-2">
+                  <span>八大优先策略家族统一契约 & 12 阶同台比武</span>
+                  <Badge tone="accent">冻结门槛不可调降</Badge>
+                  <Pill tone="neutral">诚实披露通过与淘汰</Pill>
+                </span>
+              }
+              description="覆盖趋势动量、多因子轮动、ETF 资产配置、波动率压缩放量突破、多周期均值回归、缠论结构（支持新笔/严格五K口径）、时点财报漂移 PEAD 与加密零杠杆资金费率流动性八大家族。"
+              aside={
+                <Button
+                  size="sm"
+                  variant="primary"
+                  loading={runningArena}
+                  onClick={handleRunArena}
+                  icon={<Play className="h-3.5 w-3.5" aria-hidden />}
+                >
+                  对 {symbol || "QQQ"} 启动八大策略族 12 阶比武
+                </Button>
+              }
+            />
+
+            {arenaResult ? (
+              <div className="space-y-3 p-4">
+                <Notice
+                  tone={arenaResult.validated_count > 0 ? "success" : "info"}
+                  title={`同台实测基准：${arenaResult.primary_symbol} (${arenaResult.primary_market}) · 共 ${arenaResult.families_total} 大策略族`}
+                >
+                  {arenaResult.honesty_statement_zh}
+                </Notice>
+
+                <div className="grid grid-cols-2 gap-px border border-line bg-line lg:grid-cols-4 [&>div]:bg-panel">
+                  <Metric
+                    label="参评策略家族"
+                    value={String(arenaResult.families_total)}
+                    hint="统一 BaseStrategy + StrategySpec"
+                  />
+                  <Metric
+                    label="1–10 阶硬门槛通过"
+                    value={String(arenaResult.validated_count)}
+                    hint="可晋级第 11 阶实时影子盘"
+                  />
+                  <Metric
+                    label="诚实淘汰 / 待改进"
+                    value={String(arenaResult.eliminated_count)}
+                    hint="全部试错已记入 N 惩罚 DSR"
+                  />
+                  <Metric
+                    label="跨市场经济逻辑隔离"
+                    value={String(arenaResult.not_applicable_count)}
+                    hint="严禁跨市场强行错配"
+                  />
+                </div>
+
+                <TableWrap>
+                  <table className="w-full min-w-[900px] border-collapse text-left">
+                    <thead>
+                      <tr className="border-b border-line bg-panelAlt/60">
+                        <Th>策略家族 / 代表策略</Th>
+                        <Th>实测标的 / 适用市场</Th>
+                        <Th>12 阶结论</Th>
+                        <Th className="text-right">净 OOS Sharpe</Th>
+                        <Th className="text-right">DSR / PBO</Th>
+                        <Th className="text-right">2x 摩擦收益</Th>
+                        <Th>淘汰阶段 / 经济归因</Th>
+                        <Th className="text-right">详情</Th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-line">
+                      {arenaResult.leaderboard.map((item) => {
+                        const passTone: PillTone = item.core_10_passed
+                          ? "positive"
+                          : item.overall_status === "NOT_APPLICABLE_MARKET"
+                            ? "neutral"
+                            : "negative";
+                        return (
+                          <tr key={item.family_id} className="hover:bg-accent/[0.025]">
+                            <Td>
+                              <div className="font-semibold text-ink">{item.family_name_zh}</div>
+                              <div className="text-nano text-muted">{item.strategy_name}</div>
+                              <div className="line-clamp-1 max-w-[270px] text-nano text-inkSoft" title={item.economic_thesis}>
+                                {item.economic_thesis}
+                              </div>
+                            </Td>
+                            <Td>
+                              <div className="num text-micro font-semibold text-ink">
+                                {item.symbol_tested} ({item.market_tested})
+                              </div>
+                              <div className="text-nano text-muted">适用: {item.allowed_markets.join(" / ")}</div>
+                            </Td>
+                            <Td>
+                              <div className="flex flex-wrap items-center gap-1">
+                                <Pill tone={passTone}>{item.overall_status}</Pill>
+                                <span className="num text-nano text-muted">{item.passed_stages_count}/12</span>
+                              </div>
+                            </Td>
+                            <Td className="num text-right font-semibold text-ink">
+                              {item.oos_sharpe != null ? fmtNumber(item.oos_sharpe, 2) : "—"}
+                            </Td>
+                            <Td className="num text-right text-micro">
+                              {item.dsr_pct != null ? `${fmtNumber(item.dsr_pct, 1)}%` : "—"} /{" "}
+                              {item.pbo != null ? `${fmtNumber(item.pbo * 100, 1)}%` : "—"}
+                            </Td>
+                            <Td className="num text-right text-micro">
+                              {item.stress_2x_return_pct != null ? fmtPct(item.stress_2x_return_pct) : "—"}
+                            </Td>
+                            <Td>
+                              {item.core_10_passed ? (
+                                <span className="text-nano text-up">前 10 阶全部达标，待影子盘考核</span>
+                              ) : item.failed_stages.length > 0 ? (
+                                <div className="max-w-[260px] text-nano text-inkSoft">
+                                  未过阶段:{" "}
+                                  {item.failed_stages
+                                    .slice(0, 3)
+                                    .map((s) => `S${s.stage_num}(${s.name_zh})`)
+                                    .join("、")}
+                                </div>
+                              ) : (
+                                <span className="text-nano text-muted">
+                                  {item.failure_reasons[0] || item.recommendation_zh}
+                                </span>
+                              )}
+                            </Td>
+                            <Td className="text-right">
+                              {item.validation_id ? (
+                                <Button
+                                  size="sm"
+                                  variant="secondary"
+                                  onClick={() => void handleInspectReport(item.validation_id!)}
+                                  icon={<FileSearch className="h-3 w-3" aria-hidden />}
+                                >
+                                  报告
+                                </Button>
+                              ) : null}
+                            </Td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </TableWrap>
+              </div>
+            ) : families.length > 0 ? (
+              <div className="grid gap-2.5 p-4 sm:grid-cols-2 lg:grid-cols-4">
+                {families.map((fam) => {
+                  const primary = fam.strategies[0];
+                  return (
+                    <div key={fam.family_id} className="rounded-subcard border border-line bg-panelAlt/35 p-3">
+                      <div className="flex flex-wrap items-center justify-between gap-1">
+                        <span className="text-micro font-semibold text-ink">{fam.name_zh}</span>
+                        <Pill tone="neutral">{fam.applicable_markets.join("/")}</Pill>
+                      </div>
+                      <p className="mt-1.5 line-clamp-2 text-nano leading-relaxed text-inkSoft" title={fam.economic_thesis}>
+                        {fam.economic_thesis}
+                      </p>
+                      <div className="mt-2 flex flex-wrap items-center justify-between gap-1 border-t border-line/70 pt-1.5 text-nano text-muted">
+                        <span>含 {fam.strategy_ids.length} 款策略</span>
+                        {primary ? <span className="num">单笔风险 {primary.risk_budget_pct}%</span> : null}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            ) : (
+              <EmptyBlock
+                title="点击右上角启动八大策略族 12 阶同台比武"
+                description="系统将对全部 8 大策略家族在同一预冻结标准下运行样本外、WFO、参数高原、2x 成本与 DSR/PBO 检验。"
+              />
+            )}
+          </Card>
+
+          {/* Card B: Clean-Room Causal Factor Catalog & NEXT_OPEN IC / RankIC Suite */}
+          <Card>
+            <CardHeader
+              icon={<FlaskConical className="h-4 w-4 text-accent" aria-hidden />}
+              title={
+                <span className="flex flex-wrap items-center gap-2">
+                  <span>无尘因果因子库 (Alpha101 + Qlib PIT 算子) · NEXT_OPEN IC 审计</span>
+                  <Badge tone="positive">前缀截断 0 泄漏</Badge>
+                </span>
+              }
+              description="全部因子仅使用 t 及历史已闭合 K 线与时点数据；前向收益严格按 open[t+1] → open[t+1+H] 可成交口径计算 IC、RankIC、ICIR、Newey-West HAC t 统计量及扣费多空分层超额。"
+              aside={
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  loading={evaluatingFactors}
+                  onClick={handleEvaluateFactors}
+                  icon={<FlaskConical className="h-3.5 w-3.5" aria-hidden />}
+                >
+                  对 {symbol || "NVDA"} 运行 12 因子 IC 审计
+                </Button>
+              }
+            />
+
+            {!factorEval ? (
+              <EmptyBlock
+                title="尚未运行当前标的因果因子 IC / RankIC 审计"
+                description="点击上方「运行 12 因子 IC 审计」，自动检验全部 12 个无尘因果因子的预测区分度、换手磨损与前缀截断零泄漏证明。"
+                action={
+                  <Button
+                    size="sm"
+                    variant="primary"
+                    loading={evaluatingFactors}
+                    onClick={handleEvaluateFactors}
+                    icon={<Play className="h-3.5 w-3.5" aria-hidden />}
+                  >
+                    立即运行 12 因子 IC / RankIC 检验
+                  </Button>
+                }
+              />
+            ) : !factorEval.success ? (
+              <div className="p-4">
+                <Notice tone="warn" title="因子检验未完成">
+                  {factorEval.reason || "当前标的历史闭合 K 线不足 80 根。"}
+                </Notice>
+              </div>
+            ) : (
+              <div className="space-y-3 p-4">
+                {factorEval.causality_audit ? (
+                  <Notice
+                    tone={factorEval.causality_audit.passed ? "success" : "danger"}
+                    title={`因果不变性证明 (${factorEval.symbol} · ${factorEval.market}) · 显著有效因子 ${factorEval.effective_count ?? 0}/${factorEval.factors.length}`}
+                  >
+                    {factorEval.causality_audit.reason_zh}（前向窗口 H={factorEval.horizon_bars ?? 5} 根 NEXT_OPEN · 单边成本 {factorEval.cost_bps ?? 10} bps）
+                  </Notice>
+                ) : null}
+
+                <TableWrap>
+                  <table className="w-full min-w-[880px] border-collapse text-left">
+                    <thead>
+                      <tr className="border-b border-line bg-panelAlt/60">
+                        <Th>因子名称 / 表达式</Th>
+                        <Th>类别</Th>
+                        <Th className="text-right">RankIC / IC</Th>
+                        <Th className="text-right">ICIR / HAC t</Th>
+                        <Th className="text-right">多空扣费年化</Th>
+                        <Th className="text-right">换手自相关</Th>
+                        <Th>检验结论</Th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-line">
+                      {factorEval.factors.map((f) => {
+                        const vTone: PillTone =
+                          f.verdict === "EFFECTIVE"
+                            ? "positive"
+                            : f.verdict === "WEAK" || f.verdict === "INVERTED"
+                              ? "caution"
+                              : f.verdict === "NOT_APPLICABLE"
+                                ? "neutral"
+                                : "negative";
+                        return (
+                          <tr key={f.factor_id} className="hover:bg-accent/[0.025]">
+                            <Td>
+                              <div className="font-semibold text-ink">{f.name_zh}</div>
+                              <div className="num text-nano text-muted">{f.formula}</div>
+                            </Td>
+                            <Td>
+                              <Pill tone="neutral">{f.category}</Pill>
+                            </Td>
+                            <Td className="num text-right font-semibold text-ink">
+                              {f.rank_ic != null ? fmtNumber(f.rank_ic, 3) : "—"} /{" "}
+                              <span className="font-normal text-muted">
+                                {f.ic != null ? fmtNumber(f.ic, 3) : "—"}
+                              </span>
+                            </Td>
+                            <Td className="num text-right text-micro">
+                              {f.icir != null ? fmtNumber(f.icir, 2) : "—"} /{" "}
+                              {f.hac_t_stat != null ? fmtNumber(f.hac_t_stat, 2) : "—"}
+                            </Td>
+                            <Td className="num text-right text-micro">
+                              {f.top_bottom_net_ann_pct != null ? fmtPct(f.top_bottom_net_ann_pct) : "—"}
+                            </Td>
+                            <Td className="num text-right text-micro">
+                              {f.turnover_autocorr != null ? fmtNumber(f.turnover_autocorr, 2) : "—"}
+                            </Td>
+                            <Td>
+                              <Pill tone={vTone}>{f.verdict}</Pill>
+                            </Td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </TableWrap>
+              </div>
+            )}
+          </Card>
+        </div>
       ) : null}
 
       {/* ================================================= VIEW 3: APPEND-ONLY EXPERIMENT LEDGER */}
