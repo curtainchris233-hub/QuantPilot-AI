@@ -3972,3 +3972,216 @@ export function fetchOrderflowAnalysis(
     timeoutMs: 35_000,
   });
 }
+
+/* ------------------------------------------- v3.7 PR-A: Cash-Parking & Strategy Robustness */
+
+export type CashParkingPoint = {
+  date: string;
+  equity: number;
+  unparked_equity: number;
+  benchmark: number | null;
+  sleeve_state: "SATELLITE" | "PARKED_ETF" | "DEFENSIVE_CASH" | string;
+  drawdown_pct: number;
+};
+
+export type CashParkingResponse = {
+  success: boolean;
+  mode: "single" | "rotation" | string;
+  symbol: string;
+  satellite_symbols: string[];
+  strategy_id?: string;
+  top_k?: number;
+  rebalance_days?: number;
+  period?: string;
+  completed_at?: string;
+  parking: {
+    symbol: string;
+    available: boolean;
+    requested_sma_window: number;
+    sma_window_used: number;
+    risk_free_annual_pct: number;
+    parking_switches: number;
+    switching_cost_total: number;
+  };
+  attribution: {
+    parked_total_return_pct: number;
+    unparked_return_pct: number;
+    parking_alpha_contribution_pct: number;
+    parked_sharpe: number | null;
+    unparked_sharpe: number | null;
+    parked_max_dd_pct: number;
+    unparked_max_dd_pct: number;
+    satellite_active_days: number;
+    parked_etf_days: number;
+    defensive_cash_days: number;
+    satellite_exposure_pct: number;
+    parked_etf_exposure_pct: number;
+    defensive_cash_exposure_pct: number;
+  };
+  parked_metrics: BacktestMetrics;
+  unparked_metrics: BacktestMetrics;
+  rebalance_log?: {
+    date: string;
+    selected_symbols: string[];
+    idle_weight: number;
+    parked_in_etf: boolean;
+  }[];
+  equity_curve: CashParkingPoint[];
+};
+
+export type ParamHeatmapCell = {
+  row: number;
+  col: number;
+  x_value: number;
+  y_value: number;
+  valid: boolean;
+  classification: "ROBUST_PLATEAU" | "ACCEPTABLE" | "ISOLATED_SPIKE" | "UNPROFITABLE" | "INVALID_PAIR" | string;
+  sharpe_ratio: number | null;
+  total_return_pct: number | null;
+  max_drawdown_pct: number | null;
+  trade_count: number;
+  oos_return_pct: number | null;
+  neighbor_mean_sharpe: number | null;
+  neighbor_std_sharpe: number | null;
+  plateau_score: number | null;
+};
+
+export type ParamHeatmapResponse = {
+  success: boolean;
+  symbol: string;
+  strategy_id: string;
+  period?: string;
+  x_param: string;
+  x_label: string;
+  x_values: number[];
+  y_param: string;
+  y_label: string;
+  y_values: number[];
+  oos_evaluated: boolean;
+  counts: Record<string, number>;
+  plateau_ratio_pct: number;
+  verdict: "ROBUST_SURFACE" | "SPIKE_OVERFIT_RISK" | "NARROW_VIABLE" | "UNPROFITABLE_SURFACE" | string;
+  verdict_label_zh: string;
+  recommended_cell: ParamHeatmapCell | null;
+  cells: ParamHeatmapCell[];
+};
+
+export type MonteCarloFanPoint = {
+  trade_step: number;
+  p5: number;
+  p25: number;
+  p50: number;
+  p75: number;
+  p95: number;
+};
+
+export type MonteCarloHistogramBin = {
+  bin_label: string;
+  dd_low: number;
+  dd_high: number;
+  count: number;
+  freq_pct: number;
+};
+
+export type MonteCarloStressResponse = {
+  success: boolean;
+  symbol?: string | null;
+  strategy_id?: string;
+  verdict: "RESILIENT" | "MODERATE_TAIL_RISK" | "FRAGILE" | "INSUFFICIENT_TRADES" | string;
+  verdict_label_zh: string;
+  trade_count: number;
+  n_sims: number;
+  stress_params?: {
+    slippage_shock_bps: number;
+    skip_prob: number;
+    dd_threshold_pct: number;
+    seed: number;
+  };
+  summary: {
+    p5_return_pct: number;
+    p50_return_pct: number;
+    p95_return_pct: number;
+    p50_max_dd_pct: number;
+    p95_max_dd_pct: number;
+    p99_max_dd_pct: number;
+    prob_dd_exceeds_threshold_pct: number;
+    prob_loss_pct: number;
+    p5_terminal_equity: number;
+    p50_terminal_equity: number;
+    p95_terminal_equity: number;
+  } | null;
+  fan_curve: MonteCarloFanPoint[];
+  dd_histogram: MonteCarloHistogramBin[];
+};
+
+export function runCashParkingBacktest(payload: {
+  mode?: "single" | "rotation";
+  symbol?: string;
+  satellite_symbols?: string[] | string;
+  parking_symbol?: string;
+  strategy_id?: string;
+  params?: Record<string, unknown>;
+  period?: string;
+  sma_window?: number;
+  top_k?: number;
+  rebalance_days?: number;
+  risk_free_annual_pct?: number;
+  initial_capital?: number;
+  commission?: number;
+  slippage_pct?: number;
+  stop_loss_pct?: number | null;
+  take_profit_pct?: number | null;
+  cooldown_bars?: number;
+  trailing_stop_pct?: number | null;
+  partial_tp_pct?: number | null;
+  closed_bars_only?: boolean;
+}): Promise<CashParkingResponse> {
+  return request("/api/backtest/cash-parking", {
+    method: "POST",
+    body: JSON.stringify(payload),
+    timeoutMs: 90_000,
+  });
+}
+
+export function runParamHeatmap(payload: {
+  symbol: string;
+  strategy_id: string;
+  period?: string;
+  params?: Record<string, unknown>;
+  x_param?: string;
+  x_values?: number[];
+  y_param?: string;
+  y_values?: number[];
+  initial_capital?: number;
+  commission?: number;
+  slippage_pct?: number;
+  stop_loss_pct?: number | null;
+  take_profit_pct?: number | null;
+  cooldown_bars?: number;
+}): Promise<ParamHeatmapResponse> {
+  return request("/api/backtest/param-heatmap", {
+    method: "POST",
+    body: JSON.stringify(payload),
+    timeoutMs: 90_000,
+  });
+}
+
+export function runMonteCarloStress(payload: {
+  trades?: unknown[];
+  symbol?: string;
+  strategy_id?: string;
+  period?: string;
+  initial_capital?: number;
+  n_sims?: number;
+  slippage_shock_bps?: number;
+  skip_prob?: number;
+  dd_threshold_pct?: number;
+  seed?: number;
+}): Promise<MonteCarloStressResponse> {
+  return request("/api/backtest/monte-carlo", {
+    method: "POST",
+    body: JSON.stringify(payload),
+    timeoutMs: 60_000,
+  });
+}
+

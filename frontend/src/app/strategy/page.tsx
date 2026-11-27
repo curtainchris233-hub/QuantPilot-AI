@@ -5,6 +5,7 @@ import { useSearchParams } from "next/navigation";
 import clsx from "clsx";
 import {
   FlaskConical,
+  Grid3X3,
   Layers,
   LineChart,
   Play,
@@ -13,6 +14,7 @@ import {
   ShieldCheck,
   SlidersHorizontal,
   Sparkles,
+  TrendingUp,
   X,
 } from "lucide-react";
 import {
@@ -38,6 +40,8 @@ import {
   rememberSymbolGlobal,
 } from "@/lib/format";
 import { BacktestEquityChart } from "@/components/BacktestEquityChart";
+import { CashParkingPanel } from "@/components/CashParkingPanel";
+import { StrategyRobustnessPanel } from "@/components/StrategyRobustnessPanel";
 import {
   ChevronToggle,
   Collapsible,
@@ -72,7 +76,7 @@ const DENSE_TABLE = "[&_th]:py-1";
 const METRIC_GRID =
   "grid grid-cols-2 gap-px border-y border-line bg-line lg:grid-cols-4 [&>div]:bg-panel";
 
-type LabTab = "single" | "walk_forward" | "batch";
+type LabTab = "single" | "cash_parking" | "robustness" | "walk_forward" | "batch";
 
 type LoadState<T> =
   | { state: "idle" }
@@ -131,8 +135,16 @@ function StrategyLabInner() {
   const { toast } = useToast();
   const searchParams = useSearchParams();
   const querySym = searchParams.get("symbol")?.trim() || "";
+  const queryTab = searchParams.get("tab")?.trim() || "";
 
-  const [tab, setTab] = useState<LabTab>("single");
+  const [tab, setTab] = useState<LabTab>(() =>
+    queryTab === "cash_parking" ||
+    queryTab === "robustness" ||
+    queryTab === "walk_forward" ||
+    queryTab === "batch"
+      ? queryTab
+      : "single",
+  );
   const [strategies, setStrategies] = useState<LoadState<Strategy[]>>({ state: "loading" });
   const [form, setForm] = useState<Form>(() => ({
     ...DEFAULT_FORM,
@@ -409,13 +421,23 @@ function StrategyLabInner() {
             icon: <LineChart className="h-3.5 w-3.5" aria-hidden />,
           },
           {
+            id: "cash_parking" as LabTab,
+            label: "双轨底仓停泊 (SMA200)",
+            icon: <TrendingUp className="h-3.5 w-3.5" aria-hidden />,
+          },
+          {
+            id: "robustness" as LabTab,
+            label: "参数高原 & 蒙特卡洛",
+            icon: <Grid3X3 className="h-3.5 w-3.5" aria-hidden />,
+          },
+          {
             id: "walk_forward" as LabTab,
-            label: "样本外滚动检验 (WFO)",
+            label: "样本外检验 (WFO)",
             icon: <FlaskConical className="h-3.5 w-3.5" aria-hidden />,
           },
           {
             id: "batch" as LabTab,
-            label: "多标的扫描 & 风险平价",
+            label: "多标扫描 & 风险平价",
             icon: <Scale className="h-3.5 w-3.5" aria-hidden />,
           },
         ]}
@@ -458,7 +480,7 @@ function StrategyLabInner() {
                   >
                     运行样本外检验
                   </Button>
-                ) : (
+                ) : tab === "batch" ? (
                   <Button
                     type="submit"
                     variant="primary"
@@ -468,7 +490,7 @@ function StrategyLabInner() {
                   >
                     扫描并计算风险平价
                   </Button>
-                )}
+                ) : null}
               </div>
             }
           />
@@ -768,6 +790,7 @@ function StrategyLabInner() {
                 <BacktestView
                   result={result.data}
                   onDeployShadow={() => deployToShadow(result.data.request.symbol)}
+                  onOpenRobustness={() => setTab("robustness")}
                   deployingShadow={deployingShadow}
                 />
               </>
@@ -1111,6 +1134,32 @@ function StrategyLabInner() {
             ) : null}
           </>
         ) : null}
+
+        {/* ================================================= TAB 4: SMA200 CASH PARKING */}
+        {tab === "cash_parking" ? (
+          <CashParkingPanel
+            symbol={form.symbol}
+            strategyId={form.strategy_id}
+            period={form.period}
+            execPayload={commonExecPayload()}
+          />
+        ) : null}
+
+        {/* ================================================= TAB 5: 2D PLATEAU & MONTE CARLO */}
+        {tab === "robustness" ? (
+          <StrategyRobustnessPanel
+            symbol={form.symbol}
+            strategyId={form.strategy_id}
+            period={form.period}
+            initialCapital={commonExecPayload().initial_capital}
+            commission={commonExecPayload().commission}
+            slippagePct={commonExecPayload().slippage_pct}
+            stopLossPct={commonExecPayload().stop_loss_pct}
+            takeProfitPct={commonExecPayload().take_profit_pct}
+            cooldownBars={commonExecPayload().cooldown_bars}
+            preloadedTrades={result.state === "ready" ? result.data.trades : undefined}
+          />
+        ) : null}
       </MotionPanel>
     </div>
   );
@@ -1127,10 +1176,12 @@ export default function StrategyPage() {
 function BacktestView({
   result,
   onDeployShadow,
+  onOpenRobustness,
   deployingShadow,
 }: {
   result: BacktestResult;
   onDeployShadow: () => void;
+  onOpenRobustness?: () => void;
   deployingShadow: boolean;
 }) {
   const { metrics, benchmark, request } = result;
@@ -1156,6 +1207,16 @@ function BacktestView({
           aside={
             <div className="flex flex-wrap items-center gap-1.5">
               <Pill tone="neutral">历史回测 · 非预测</Pill>
+              {onOpenRobustness ? (
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  onClick={onOpenRobustness}
+                  icon={<Grid3X3 className="h-3.5 w-3.5 text-accent" aria-hidden />}
+                >
+                  参数高原 & 蒙特卡洛压测
+                </Button>
+              ) : null}
               <Button
                 size="sm"
                 variant="primary"
