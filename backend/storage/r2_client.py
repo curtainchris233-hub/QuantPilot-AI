@@ -1,10 +1,25 @@
 import json
 import logging
+import os
+import tempfile
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 from config import BASE_DIR, settings
 
 logger = logging.getLogger(__name__)
+
+
+def _default_writable_r2_root() -> Path:
+    preferred = (BASE_DIR / "data" / "r2_local").resolve()
+    try:
+        preferred.mkdir(parents=True, exist_ok=True)
+        if os.access(preferred, os.W_OK):
+            return preferred
+    except OSError:
+        pass
+    fallback = (Path(tempfile.gettempdir()) / "quantpilot_r2_local").resolve()
+    fallback.mkdir(parents=True, exist_ok=True)
+    return fallback
 
 
 class R2StorageClient:
@@ -28,7 +43,7 @@ class R2StorageClient:
             else secret_access_key
         ).strip()
         self.bucket = (settings.R2_BUCKET if bucket is None else bucket).strip()
-        self.local_root = Path(local_root or (BASE_DIR / "data" / "r2_local")).resolve()
+        self.local_root = Path(local_root).resolve() if local_root else _default_writable_r2_root()
 
     @property
     def is_configured(self) -> bool:

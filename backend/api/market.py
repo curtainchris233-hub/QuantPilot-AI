@@ -1,4 +1,4 @@
-from typing import Optional
+from typing import Any, Dict, Optional
 
 from fastapi import APIRouter, HTTPException, Query
 
@@ -379,4 +379,35 @@ def get_symbol_guards(symbol: str):
         }
     except InvalidSymbolError as exc:
         raise _invalid_symbol_http(exc)
+
+
+@router.get("/sr-anchors/{symbol}")
+def get_symbol_sr_anchors(
+    symbol: str,
+    refresh: bool = Query(False, description="Force recompute daily static S/R anchors"),
+):
+    """
+    Daily static-locked S1/S2/R1/R2 chip & structure anchors with 5-state S/R polarity flip
+    and macro VIX / crash-halt bottom suppression. Never drifts intraday with spot ticks.
+    """
+    from services.sr_anchor import get_or_lock_daily_sr_anchors
+
+    try:
+        return get_or_lock_daily_sr_anchors(symbol, force_recompute=refresh)
+    except InvalidSymbolError as exc:
+        raise _invalid_symbol_http(exc)
+
+
+@router.get("/temperature")
+def get_market_temperature(
+    refresh: bool = Query(False, description="Force refresh NQ=F/ES=F sentinel & 4D thermometer"),
+):
+    """
+    24H Index-Futures Lead Sentinel (NQ=F / ES=F) + Pure-US-Equity 4D Bubble/Bottom Thermometer.
+    Strictly excludes Crypto, Commodities, Bonds, and Inverse/Volatility ETFs (0.0 contamination).
+    """
+    from services.market_temperature import get_market_temperature_snapshot
+
+    return get_market_temperature_snapshot(force_refresh=refresh)
+
 

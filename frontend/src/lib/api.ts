@@ -329,6 +329,11 @@ export type BacktestMetrics = {
   sharpe_ratio: number | null;
   sortino_ratio: number | null;
   calmar_ratio: number | null;
+  omega_ratio?: number | null;
+  tail_ratio?: number | null;
+  probabilistic_sharpe_pct?: number | null;
+  return_t_stat?: number | null;
+  return_p_value?: number | null;
   win_rate_pct: number | null;
   profit_factor: number | null;
   payoff_ratio: number | null;
@@ -348,6 +353,18 @@ export type BacktestMetrics = {
   benchmark_curve_used: boolean;
   benchmark_return_pct: number | null;
   alpha_pct: number | null;
+  beta?: number | null;
+  alpha_annualized_pct?: number | null;
+  information_ratio?: number | null;
+  monthly_returns_matrix?: {
+    year: number;
+    months: Record<string, number | null>;
+    ytd_pct: number;
+  }[];
+  underwater_series?: {
+    date: string;
+    drawdown_pct: number;
+  }[];
   metric_notes?: Record<string, string>;
 };
 
@@ -1997,21 +2014,23 @@ export type BatchLeaderboardRow = {
   trade_count?: number;
 };
 
+export type PortfolioWeightBucket = {
+  weights: Record<string, number>;
+  risk_shares: Record<string, number>;
+  annualized_volatility_pct: number;
+  cvar_95_1d_pct?: number | null;
+};
+
 export type LedoitWolfAllocation = {
   symbols: string[];
   aligned_observations: number;
   date_range: string;
+  engine?: string;
   ledoit_wolf_shrinkage: number;
-  risk_parity: {
-    weights: Record<string, number>;
-    risk_shares: Record<string, number>;
-    annualized_volatility_pct: number;
-  };
-  min_variance: {
-    weights: Record<string, number>;
-    risk_shares: Record<string, number>;
-    annualized_volatility_pct: number;
-  };
+  risk_parity: PortfolioWeightBucket;
+  hrp?: PortfolioWeightBucket;
+  min_variance: PortfolioWeightBucket;
+  min_cvar?: PortfolioWeightBucket;
   correlation_matrix: Record<string, Record<string, number>>;
   note: string;
 };
@@ -3227,3 +3246,281 @@ export function backfillSignalLedger(): Promise<{
 }> {
   return request("/api/signals/ledger/backfill", { method: "POST", timeoutMs: 30_000 });
 }
+
+// ---------------------------------------------------------------------------
+// QuantPilot v3.5: 5Y Calibrated LightGBM + 15D Spacetime + Static S/R + 4D Thermometer
+// ---------------------------------------------------------------------------
+
+export type CycleWindowTag = {
+  step: number;
+  date: string;
+  price: number;
+  ret_pct: number;
+};
+
+export type SpacetimePoint = {
+  step: number;
+  date: string;
+  p25_ret_pct: number;
+  p50_ret_pct: number;
+  p75_ret_pct: number;
+  p25_price: number;
+  p50_price: number;
+  p75_price: number;
+};
+
+export type SpacetimeProjection15d = {
+  available: boolean;
+  symbol: string;
+  reason?: string;
+  calendar_mode: "CONTINUOUS_24X7" | "TRADING_DAYS" | string;
+  calendar_label_zh?: string;
+  anchor_date?: string;
+  anchor_price?: number;
+  model_anchor_price?: number;
+  reanchored_live?: boolean;
+  horizon_days: number;
+  k_neighbors?: number;
+  analog_match_dates?: string[];
+  mean_neighbor_distance?: number;
+  dominant_cycle_days?: number[];
+  fft_weight?: number;
+  regime_brake_applied?: boolean;
+  cycle_resistance_window?: CycleWindowTag | null;
+  cycle_support_window?: CycleWindowTag | null;
+  history_tail?: { date: string; close: number }[];
+  points: SpacetimePoint[];
+};
+
+export type PredictionRadarItem = {
+  symbol: string;
+  market: string;
+  sector: string;
+  as_of_date: string;
+  last_close: number;
+  live_price?: number;
+  reanchored_live?: boolean;
+  horizon_days: number;
+  up_probability: number;
+  down_probability: number;
+  net_edge: number;
+  confidence_pct: number;
+  direction: "BULLISH_SWING" | "BEARISH_RISK" | "CAUTIOUS_HOLD" | "NEUTRAL_RANGE" | string;
+  direction_label_zh: string;
+  expected_return_low_pct: number;
+  expected_return_high_pct: number;
+  atr_pct_14: number;
+  cycle_support_window?: CycleWindowTag | null;
+  cycle_resistance_window?: CycleWindowTag | null;
+  calendar_mode?: string;
+};
+
+export type OosScorecard = {
+  train_samples: number;
+  oos_samples: number;
+  embargo_days: number;
+  long_roc_auc: number | null;
+  long_brier_score: number | null;
+  short_roc_auc: number | null;
+  short_brier_score: number | null;
+  top_conviction_hit_rate_pct: number | null;
+  top_conviction_count: number;
+  base_long_rate_pct: number;
+};
+
+export type FeatureImportanceItem = {
+  feature: string;
+  importance_pct: number;
+};
+
+export type PredictionsRadarResponse = {
+  available: boolean;
+  model_version: string;
+  generated_at?: string;
+  data_cutoff_date?: string;
+  horizon_days?: number;
+  features_count?: number;
+  regime_brake_active?: boolean;
+  parquet_lake?: {
+    available?: boolean;
+    rows?: number;
+    symbols_count?: number;
+    size_bytes?: number;
+    date_min?: string | null;
+    date_max?: string | null;
+  } | null;
+  oos_scorecard: OosScorecard | null;
+  feature_importance: FeatureImportanceItem[];
+  items: PredictionRadarItem[];
+  reason?: string;
+  disclaimer?: string;
+};
+
+export type SymbolPredictionResponse = {
+  available: boolean;
+  source?: "PRECOMPUTED_SNAPSHOT" | "ON_DEMAND_SINGLE_SYMBOL" | string;
+  symbol: string;
+  market: string;
+  model_version: string;
+  generated_at?: string;
+  data_cutoff_date?: string | null;
+  reason?: string;
+  prediction: PredictionRadarItem | null;
+  spacetime_15d: SpacetimeProjection15d | null;
+  oos_scorecard: OosScorecard | null;
+  feature_importance: FeatureImportanceItem[];
+  disclaimer?: string;
+};
+
+export type SrAnchorLevel = {
+  level: "R2" | "R1" | "S1" | "S2" | string;
+  role_zh: string;
+  dynamic_role_zh?: string;
+  price: number;
+  distance_from_ref_pct: number;
+  distance_from_spot_pct?: number;
+  source: "REAL_CHIPS" | "GAP_PULLBACK" | "ATR_ESTIMATE" | string;
+  source_label_zh: string;
+  strength: number;
+};
+
+export type SrAnchorResponse = {
+  available: boolean;
+  symbol: string;
+  market: string;
+  trading_date: string;
+  settled_as_of_date?: string;
+  settled_bars_used?: number;
+  reference_close?: number;
+  spot_price?: number;
+  atr_14?: number;
+  atr_pct_14?: number;
+  static_locked?: boolean;
+  s1?: number;
+  s2?: number;
+  r1?: number;
+  r2?: number;
+  flip_state?:
+    | "INTACT"
+    | "S1_BREACHED"
+    | "ALL_SUPPORT_BREACHED"
+    | "R1_BROKEN"
+    | "ALL_RESISTANCE_BROKEN"
+    | string;
+  state_label_zh?: string;
+  tone?: "positive" | "negative" | "caution" | "neutral" | string;
+  flipped_resistance?: number | null;
+  flipped_support?: number | null;
+  near_support_zone?: boolean;
+  support_rebound_watch?: boolean;
+  bottom_signal_suppressed?: boolean;
+  suppression_reason_zh?: string | null;
+  action_hint_zh?: string;
+  levels?: Record<"R2" | "R1" | "S1" | "S2" | string, SrAnchorLevel>;
+  reason?: string;
+  locked_at?: string;
+};
+
+export type FuturesSentinelContract = {
+  symbol: string;
+  name_zh: string;
+  available: boolean;
+  spot: number | null;
+  change_1d_pct: number | null;
+  change_5d_pct: number | null;
+  sma20_gap_pct: number | null;
+  atr_proxy_pct: number | null;
+  as_of: string | null;
+};
+
+export type MarketTemperatureDimension = {
+  key:
+    | "macro_bubble_score"
+    | "intraday_bubble_score"
+    | "macro_bottom_score"
+    | "intraday_bottom_score"
+    | string;
+  title_zh: string;
+  score: number;
+  zone: string;
+  status_zh: string;
+  capped: boolean;
+};
+
+export type MarketTemperatureResponse = {
+  available: boolean;
+  degraded: boolean;
+  session_code: string;
+  basis: string;
+  basis_label_zh?: string;
+  tradable_universe_contaminated: boolean;
+  pure_equity_count: number;
+  excluded_non_equity_symbols: string[];
+  vix_hard_brake_active?: boolean;
+  futures_sentinel: {
+    available: boolean;
+    lead_state: "RISK_ON_LEAD" | "RISK_OFF_LEAD" | "NEUTRAL" | "UNAVAILABLE" | string;
+    lead_badge_zh: string;
+    mean_change_1d_pct?: number | null;
+    contracts: FuturesSentinelContract[];
+  };
+  scores: {
+    macro_bubble_score: number;
+    intraday_bubble_score: number;
+    macro_bottom_score: number;
+    intraday_bottom_score: number;
+  } | null;
+  dimensions?: MarketTemperatureDimension[];
+  breadth_snapshot?: {
+    mean_change_1d_pct: number;
+    mean_change_5d_pct: number;
+    mean_sma20_gap_pct: number;
+    mean_rsi_14: number;
+    up_breadth_pct: number;
+    overbought_pct: number;
+    oversold_pct: number;
+  };
+  reason?: string;
+  updated_at: string;
+};
+
+export function fetchPredictionsRadar(reanchorLive = true): Promise<PredictionsRadarResponse> {
+  return request(
+    `/api/predictions/radar?reanchor_live=${reanchorLive ? "true" : "false"}`,
+    { timeoutMs: 25_000 },
+  );
+}
+
+export function fetchSymbolPrediction(
+  symbol: string,
+  reanchorLive = true,
+): Promise<SymbolPredictionResponse> {
+  return request(
+    `/api/predictions/${encodeURIComponent(symbol)}?reanchor_live=${reanchorLive ? "true" : "false"}`,
+    { timeoutMs: 35_000 },
+  );
+}
+
+export function triggerPredictionsTraining(payload?: {
+  symbols?: string[];
+  period?: "1y" | "2y" | "3y" | "5y";
+  horizon?: number;
+}): Promise<PredictionsRadarResponse> {
+  return request("/api/predictions/train", {
+    method: "POST",
+    body: JSON.stringify(payload || { period: "5y", horizon: 10 }),
+    timeoutMs: 120_000,
+  });
+}
+
+export function fetchSrAnchors(symbol: string, refresh = false): Promise<SrAnchorResponse> {
+  return request(
+    `/api/market/sr-anchors/${encodeURIComponent(symbol)}${refresh ? "?refresh=true" : ""}`,
+    { timeoutMs: 20_000 },
+  );
+}
+
+export function fetchMarketTemperature(refresh = false): Promise<MarketTemperatureResponse> {
+  return request(`/api/market/temperature${refresh ? "?refresh=true" : ""}`, { timeoutMs: 25_000 });
+}
+

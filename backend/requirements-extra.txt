@@ -1,0 +1,5 @@
+# Optional heavy / regional MIT-licensed connectors (lazy-loaded at runtime when installed)
+# Install via: pip install -r requirements-extra.txt
+ccxt>=4.4.0
+akshare>=1.15.0
+edgartools>=3.0.0

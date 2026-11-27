@@ -46,6 +46,7 @@ backend/data/*.sqlite3
 *.sqlite
 *.sqlite3
 data_cache/
+backend/data/r2_local/
 postgres_data/
 redis_data/
 

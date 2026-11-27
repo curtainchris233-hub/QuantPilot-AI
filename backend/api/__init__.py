@@ -9,6 +9,7 @@ from api.intelligence import router as intelligence_router
 from api.trend import router as trend_router
 from api.trading import router as trading_router
 from api.alerts import router as alerts_router
+from api.predictions import router as predictions_router
 
 __all__ = [
     "market_router",
@@ -22,4 +23,5 @@ __all__ = [
     "trend_router",
     "trading_router",
     "alerts_router",
+    "predictions_router",
 ]

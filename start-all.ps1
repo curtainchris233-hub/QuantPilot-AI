@@ -1,5 +1,5 @@
 Write-Host "==========================================================" -ForegroundColor Cyan
-Write-Host "   Starting QuantPilot AI v3.3 (Dual Mode Development)    " -ForegroundColor Green
+Write-Host "   Starting QuantPilot AI v3.5 (Dual Mode Development)    " -ForegroundColor Green
 Write-Host "==========================================================" -ForegroundColor Cyan
 
 # 1. Start Backend in separate job/window

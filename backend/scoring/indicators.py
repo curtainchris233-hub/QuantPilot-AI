@@ -19,6 +19,7 @@ from typing import Any, Dict, List, Optional, Sequence
 
 import numpy as np
 import pandas as pd
+import ta
 
 from adapters.vibe_research_adapter import vibe_research_adapter
 
@@ -88,6 +89,10 @@ def _empty_snapshot(bars_count: int = 0) -> Dict[str, Any]:
         "volume_ratio_20d": None,
         "atr_14": None,
         "atr_pct": None,
+        "adx_14": None,
+        "bb_width_pct": None,
+        "stoch_k": None,
+        "obv_slope_20d": None,
         "annual_volatility_60d": None,
         "max_drawdown_252d": None,
         "high_52w": None,
@@ -221,6 +226,45 @@ def compute_technical_indicators(
             atr_14 = atr_val
             atr_pct = _clean_num(atr_val / last_close, 6)
 
+    # Standardized institutional TA metrics via `ta` (MIT) with strict finite & length guards
+    adx_14: Optional[float] = None
+    bb_width_pct: Optional[float] = None
+    stoch_k: Optional[float] = None
+    obv_slope_20d: Optional[float] = None
+
+    if n >= 28 and has_hl:
+        try:
+            adx_s = ta.trend.ADXIndicator(high=high, low=low, close=close, window=14).adx()
+            adx_14 = _clean_num(adx_s.iloc[-1], 2)
+        except Exception:
+            adx_14 = None
+
+    if n >= 20 and last_close > 0:
+        try:
+            bb = ta.volatility.BollingerBands(close=close, window=20, window_dev=2)
+            bb_width_pct = _clean_num(bb.bollinger_wband().iloc[-1], 4)
+        except Exception:
+            bb_width_pct = None
+
+    if n >= 16 and has_hl:
+        try:
+            stoch_s = ta.momentum.StochasticOscillator(
+                high=high, low=low, close=close, window=14, smooth_window=3
+            ).stoch()
+            stoch_k = _clean_num(stoch_s.iloc[-1], 2)
+        except Exception:
+            stoch_k = None
+
+    if n >= 21 and df["volume"].notna().all():
+        try:
+            vol_s = df["volume"].astype(float)
+            if float(vol_s.tail(20).sum()) > 0:
+                obv_s = ta.volume.OnBalanceVolumeIndicator(close=close, volume=vol_s).on_balance_volume()
+                obv_diff = float(obv_s.iloc[-1] - obv_s.iloc[-20])
+                obv_slope_20d = _clean_num(obv_diff / max(float(vol_s.tail(20).sum()), 1.0), 6)
+        except Exception:
+            obv_slope_20d = None
+
     # Annualized 60d Volatility (strictly requires >= 10 daily returns; None otherwise)
     daily_rets = close.pct_change().dropna()
     annual_vol_60d: Optional[float] = None
@@ -318,6 +362,10 @@ def compute_technical_indicators(
         "volume_ratio_20d": volume_ratio_20d,
         "atr_14": atr_14,
         "atr_pct": atr_pct,
+        "adx_14": adx_14,
+        "bb_width_pct": bb_width_pct,
+        "stoch_k": stoch_k,
+        "obv_slope_20d": obv_slope_20d,
         "annual_volatility_60d": annual_vol_60d,
         "max_drawdown_252d": max_drawdown_252d,
         "high_52w": high_52w,

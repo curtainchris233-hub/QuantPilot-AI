@@ -59,6 +59,7 @@ import { GlacierCardWatermark, GlacierHeroBackdrop } from "@/components/GlacierA
 import { rememberSymbol } from "@/components/Navbar";
 import { NewsFeedPanel } from "@/components/NewsFeedPanel";
 import { PortfolioPerformanceCard } from "@/components/PortfolioPerformanceCard";
+import { MarketThermometerCard } from "@/components/MarketThermometerCard";
 import { SectorHeatmapCard } from "@/components/SectorHeatmapCard";
 import TradePlanModal from "@/components/TradePlanModal";
 import {
@@ -763,6 +764,10 @@ export default function GlacierWorkbenchPage() {
                   aria-hidden
                 />
                 风险提示 ({l1Items.length})
+              </Button>
+              <Button variant="secondary" size="sm" href="/predictions" className="rounded-pill">
+                <Sparkles className="h-3.5 w-3.5 text-accent" aria-hidden />
+                AI 预测
               </Button>
               <Button variant="secondary" size="sm" href="/trend" className="rounded-pill">
                 <Zap className="h-3.5 w-3.5 text-accent" aria-hidden />
@@ -1474,6 +1479,9 @@ export default function GlacierWorkbenchPage() {
               ) : null}
             </div>
           </Card>
+
+          {/* 24H Index-Futures Lead Sentinel (NQ=F / ES=F) & 4D Pure-Equity Thermometer */}
+          <MarketThermometerCard refreshSignal={refreshTick} />
 
           {/* Real Equal-Weight US Sector ETF Heatmap */}
           <SectorHeatmapCard refreshSignal={refreshTick} />
