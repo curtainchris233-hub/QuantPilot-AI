@@ -49,6 +49,18 @@ def sync_market_data_job():
             backfill_open_signals()
         except Exception as e:
             logger.warning(f"Error backfilling signal ledger: {e}")
+        try:
+            from datetime import datetime, timezone
+            from services.realtime_monitor import record_job_run
+
+            record_job_run(
+                "market_sync",
+                status="OK",
+                started_at=datetime.now(timezone.utc),
+                scanned_count=len(universe),
+            )
+        except Exception:  # noqa: BLE001
+            pass
         logger.info("Scheduled market data sync completed successfully.")
     except Exception as e:
         logger.error(f"Error in background sync job: {e}")

@@ -162,7 +162,60 @@ services:
       DAILY_REPORT_RECIPIENTS: ${DAILY_REPORT_RECIPIENTS:-}
       PUBLIC_BASE_URL: ${PUBLIC_BASE_URL:-}
       PUSHPLUS_TOKEN: ${PUSHPLUS_TOKEN:-}
+      TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
+      TELEGRAM_CHAT_ID: ${TELEGRAM_CHAT_ID:-}
+      BARK_DEVICE_KEY: ${BARK_DEVICE_KEY:-}
+      BARK_SERVER_URL: ${BARK_SERVER_URL:-https://api.day.app}
       DISCORD_WEBHOOK_URL: ${DISCORD_WEBHOOK_URL:-}
+    volumes:
+      - backend_prod_data:/app/data
+    networks:
+      - app_internal
+      - edge_net
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      backend:
+        condition: service_healthy
+
+  monitor:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: quantpilot_monitor_prod
+    restart: always
+    mem_limit: 512m
+    command: ["python", "worker.py", "--mode", "monitor"]
+    environment:
+      ENVIRONMENT: production
+      DEBUG: "false"
+      ENABLE_SCHEDULER: "false"
+      DATABASE_URL: postgresql+psycopg2://${POSTGRES_USER:-quantpilot}:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set in .env}@db:5432/${POSTGRES_DB:-quantpilot}
+      REDIS_URL: redis://redis:6379/0
+      USE_REDIS: "true"
+      FINNHUB_API_KEY: ${FINNHUB_API_KEY:-}
+      EMAIL_PROVIDER: ${EMAIL_PROVIDER:-auto}
+      RESEND_API_KEY: ${RESEND_API_KEY:-}
+      ALERT_EMAIL_FROM: ${ALERT_EMAIL_FROM:-}
+      ALERT_EMAIL_TO: ${ALERT_EMAIL_TO:-}
+      SMTP_HOST: ${SMTP_HOST:-}
+      SMTP_PORT: ${SMTP_PORT:-465}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+      SMTP_USE_SSL: ${SMTP_USE_SSL:-auto}
+      SMTP_FROM: ${SMTP_FROM:-}
+      PUBLIC_BASE_URL: ${PUBLIC_BASE_URL:-}
+      PUSHPLUS_TOKEN: ${PUSHPLUS_TOKEN:-}
+      TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
+      TELEGRAM_CHAT_ID: ${TELEGRAM_CHAT_ID:-}
+      BARK_DEVICE_KEY: ${BARK_DEVICE_KEY:-}
+      BARK_SERVER_URL: ${BARK_SERVER_URL:-https://api.day.app}
+      DISCORD_WEBHOOK_URL: ${DISCORD_WEBHOOK_URL:-}
+      MONITOR_ENABLED: ${MONITOR_ENABLED:-true}
+      MONITOR_INTERVAL_SECONDS: ${MONITOR_INTERVAL_SECONDS:-60}
+      MONITOR_MAX_STALE_SECONDS: ${MONITOR_MAX_STALE_SECONDS:-900}
     volumes:
       - backend_prod_data:/app/data
     networks:

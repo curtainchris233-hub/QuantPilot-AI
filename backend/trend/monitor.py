@@ -169,7 +169,20 @@ def dispatch_webhook_message(
     if not url.startswith(("http://", "https://")):
         return {"ok": False, "provider": provider, "message": "Webhook URL 必须以 http:// 或 https:// 开头。"}
 
-    full_text = f"【QuantPilot 趋势异动】{title}\n{summary}"
+    ct_upper = str(change_type or "").strip().upper()
+    if ct_upper == "KILL_SWITCH":
+        prefix = "【QuantPilot L1 紧急熔断】"
+    elif ct_upper == "PENDING_CONFIRM":
+        prefix = "【QuantPilot 待人工确认委托】"
+    elif ct_upper.startswith(("PRICE_", "SMA_")):
+        prefix = "【QuantPilot 价格/均线提醒】"
+    elif ct_upper == "TEST_PING":
+        prefix = "【QuantPilot 通知连通性测试】"
+    else:
+        prefix = "【QuantPilot 缠论结构信号】"
+
+    full_text = title if title.startswith("【") else f"{prefix}{title}"
+    full_text = f"{full_text}\n{summary}"
     if provider == "feishu":
         body: Dict[str, Any] = {"msg_type": "text", "content": {"text": full_text}}
     elif provider == "dingtalk":
@@ -180,7 +193,7 @@ def dispatch_webhook_message(
         body = {"chat_id": chat_id, "text": full_text}
     else:
         body = {
-            "event": "quantpilot.trend_delta",
+            "event": f"quantpilot.{ct_upper.lower() or 'trend_delta'}",
             "symbol": symbol,
             "change_type": change_type,
             "title": title,
@@ -217,58 +230,89 @@ def _compute_fingerprint(snapshot: Dict[str, Any]) -> str:
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:24]
 
 
-def _classify_delta(prev: Dict[str, Any], curr: Dict[str, Any]) -> Optional[Dict[str, str]]:
-    """Determine the primary structural change between `prev` and `curr` snapshots."""
+def trend_alert_level(change_type: str, severity: str, stance: Optional[str] = None) -> str:
+    """Map Chanlun trend delta severity onto the unified L1 / L2 / L3 alert hierarchy."""
+    ct = str(change_type or "").upper()
+    sev = str(severity or "").upper()
+    if ct in ("NEW_SELL_POINT", "ZHONGSHU_BREAKDOWN") or (ct == "RESONANCE_FLIP" and stance == "BEARISH" and sev == "HIGH"):
+        return "L1"
+    if ct in ("NEW_BUY_POINT", "ZHONGSHU_BREAKOUT") or (ct == "RESONANCE_FLIP" and sev == "HIGH"):
+        return "L2"
+    if ct == "PENDING_TRIGGER_NEAR" or sev == "MEDIUM":
+        return "L3"
+    return "L3"
+
+
+def _classify_deltas(prev: Dict[str, Any], curr: Dict[str, Any]) -> List[Dict[str, str]]:
+    """Collect ALL simultaneous structural changes between `prev` and `curr` snapshots."""
     sym = curr["symbol"]
+    deltas: List[Dict[str, str]] = []
+
     # 1. Fresh Chanlun Buy/Sell Point appeared
     if curr["latest_signal_key"] and curr["latest_signal_key"] != prev.get("latest_signal_key"):
         sig = curr.get("latest_signal") or {}
         code = sig.get("code") or ""
         is_buy = sig.get("side") == "BUY"
-        return {
-            "change_type": "NEW_BUY_POINT" if is_buy else "NEW_SELL_POINT",
-            "severity": "HIGH",
-            "title": f"{sym} 出现日线新{sig.get('name', code)}",
-            "summary": sig.get("reason") or f"{sym} 在 {sig.get('label')} 确认 {code} 结构信号，当前判定：{curr['verdict_label']}。",
-        }
+        deltas.append(
+            {
+                "change_type": "NEW_BUY_POINT" if is_buy else "NEW_SELL_POINT",
+                "severity": "HIGH",
+                "level": "L2" if is_buy else "L1",
+                "title": f"{sym} 出现日线新{sig.get('name', code)}",
+                "summary": sig.get("reason") or f"{sym} 在 {sig.get('label')} 确认 {code} 结构信号，当前判定：{curr['verdict_label']}。",
+            }
+        )
 
     # 2. Zhongshu breakout / breakdown
     prev_zs = prev.get("zhongshu_relation")
     curr_zs = curr.get("zhongshu_relation")
     if curr_zs != prev_zs:
         if curr_zs == "ABOVE_ZG":
-            return {
-                "change_type": "ZHONGSHU_BREAKOUT",
-                "severity": "HIGH",
-                "title": f"{sym} 向上突破日线中枢上沿 ZG",
-                "summary": f"{sym} 收盘 ({curr['last_close']}) 站上日线中枢上沿，由「{prev.get('daily_stage_label', prev_zs)}」转为「{curr['daily_stage_label']}」。",
-            }
-        if curr_zs == "BELOW_ZD":
-            return {
-                "change_type": "ZHONGSHU_BREAKDOWN",
-                "severity": "HIGH",
-                "title": f"{sym} 跌破日线中枢下沿 ZD",
-                "summary": f"{sym} 收盘 ({curr['last_close']}) 失守日线中枢下沿，结构转弱为「{curr['daily_stage_label']}」，注意防守。",
-            }
+            deltas.append(
+                {
+                    "change_type": "ZHONGSHU_BREAKOUT",
+                    "severity": "HIGH",
+                    "level": "L2",
+                    "title": f"{sym} 向上突破日线中枢上沿 ZG",
+                    "summary": f"{sym} 收盘 ({curr['last_close']}) 站上日线中枢上沿，由「{prev.get('daily_stage_label', prev_zs)}」转为「{curr['daily_stage_label']}」。",
+                }
+            )
+        elif curr_zs == "BELOW_ZD":
+            deltas.append(
+                {
+                    "change_type": "ZHONGSHU_BREAKDOWN",
+                    "severity": "HIGH",
+                    "level": "L1",
+                    "title": f"{sym} 跌破日线中枢下沿 ZD",
+                    "summary": f"{sym} 收盘 ({curr['last_close']}) 失守日线中枢下沿，结构转弱为「{curr['daily_stage_label']}」，注意防守。",
+                }
+            )
 
-    # 3. Multi-timeframe resonance flip
-    if curr["verdict"] != prev.get("verdict"):
+    # 3. Multi-timeframe resonance flip (only when not already covered by a primary signal/Zhongshu event)
+    if not deltas and curr["verdict"] != prev.get("verdict"):
         sev = "HIGH" if curr["verdict"] in ("STRONG_BULL", "STRONG_BEAR") else "MEDIUM"
-        return {
-            "change_type": "RESONANCE_FLIP",
-            "severity": sev,
-            "title": f"{sym} 多周期共振切换 → {curr['verdict_label']}",
-            "summary": f"多周期态势由「{prev.get('verdict_label', prev.get('verdict'))}」切换为「{curr['verdict_label']}」（{curr['levels_summary']}）。",
-        }
+        deltas.append(
+            {
+                "change_type": "RESONANCE_FLIP",
+                "severity": sev,
+                "level": trend_alert_level("RESONANCE_FLIP", sev, curr.get("stance")),
+                "title": f"{sym} 多周期共振切换 → {curr['verdict_label']}",
+                "summary": f"多周期态势由「{prev.get('verdict_label', prev.get('verdict'))}」切换为「{curr['verdict_label']}」（{curr['levels_summary']}）。",
+            }
+        )
 
-    # 4. Actionable plan shift (e.g. WAIT_PULLBACK -> LONG_SETUP)
-    if curr["plan_action"] != prev.get("plan_action"):
-        return {
-            "change_type": "PLAN_SHIFT",
-            "severity": "MEDIUM" if curr["plan_action"] in ("LONG_SETUP", "SHORT_SETUP") else "INFO",
-            "title": f"{sym} 交易计划状态更新 → {curr['plan_action_label']}",
-            "summary": f"最新应对策略变更为「{curr['plan_action_label']}」。",
-        }
+    # 4. Actionable plan shift (only when no higher-order structural delta already explained it)
+    if not deltas and curr["plan_action"] != prev.get("plan_action"):
+        sev = "MEDIUM" if curr["plan_action"] in ("LONG_SETUP", "SHORT_SETUP") else "INFO"
+        deltas.append(
+            {
+                "change_type": "PLAN_SHIFT",
+                "severity": sev,
+                "level": "L3",
+                "title": f"{sym} 交易计划状态更新 → {curr['plan_action_label']}",
+                "summary": f"最新应对策略变更为「{curr['plan_action_label']}」。",
+            }
+        )
 
     # 5. Live pending Chanlun trigger entered <= 0.5% proximity watch zone
     prev_near_set = set(prev.get("pending_near_keys") or [])
@@ -278,22 +322,31 @@ def _classify_delta(prev: Dict[str, Any], curr: Dict[str, Any]) -> Optional[Dict
         for p in curr_near_items
         if f"{p['code']}@{round(float(p['trigger_price']), 2)}" not in prev_near_set
     ]
-    if fresh_near:
+    if fresh_near and not deltas:
         top_p = min(fresh_near, key=lambda x: abs(float(x.get("abs_distance_pct") or 0.0)))
         trig_px = float(top_p["trigger_price"])
         dist_abs = float(top_p.get("abs_distance_pct") or 0.0)
         stop_ref = float(top_p.get("stop_ref") or 0.0)
-        return {
-            "change_type": "PENDING_TRIGGER_NEAR",
-            "severity": "MEDIUM",
-            "title": f"{sym} 临近{top_p['code']}触发价 ({trig_px:.2f})",
-            "summary": (
-                f"{sym} 现价 ({curr.get('last_close')}) 距 {top_p.get('name', top_p['code'])} 触发位 "
-                f"{trig_px:.2f} 仅 {dist_abs:.2f}%，参考止损 {stop_ref:.2f}（{top_p.get('status_label_zh', '临近触发')}）。"
-            ),
-        }
+        deltas.append(
+            {
+                "change_type": "PENDING_TRIGGER_NEAR",
+                "severity": "MEDIUM",
+                "level": "L3",
+                "title": f"{sym} 临近{top_p['code']}触发价 ({trig_px:.2f})",
+                "summary": (
+                    f"{sym} 现价 ({curr.get('last_close')}) 距 {top_p.get('name', top_p['code'])} 触发位 "
+                    f"{trig_px:.2f} 仅 {dist_abs:.2f}%，参考止损 {stop_ref:.2f}（{top_p.get('status_label_zh', '临近触发')}）。"
+                ),
+            }
+        )
 
-    return None
+    return deltas
+
+
+def _classify_delta(prev: Dict[str, Any], curr: Dict[str, Any]) -> Optional[Dict[str, str]]:
+    """Determine the primary structural change between `prev` and `curr` snapshots."""
+    deltas = _classify_deltas(prev, curr)
+    return deltas[0] if deltas else None
 
 
 def scan_watchlist_trends(
@@ -440,6 +493,8 @@ def scan_watchlist_trends(
             )
 
     # Phase 2: Short, fast DB transaction to persist state deltas and alert rows.
+    pending_ledger_writes: List[Dict[str, Any]] = []
+    pending_dispatches: List[Dict[str, Any]] = []
     db = SessionLocal()
     try:
         existing_states = {
@@ -471,9 +526,11 @@ def scan_watchlist_trends(
                     )
                     if fresh_2bar:
                         is_buy = fresh_2bar["side"] == "BUY"
+                        ct = "NEW_BUY_POINT" if is_buy else "NEW_SELL_POINT"
+                        lvl = "L2" if is_buy else "L1"
                         alert_obj = TrendAlertEvent(
                             symbol=sym,
-                            change_type="NEW_BUY_POINT" if is_buy else "NEW_SELL_POINT",
+                            change_type=ct,
                             severity="HIGH",
                             title=f"{sym} 近端确认{fresh_2bar['name']}",
                             summary=fresh_2bar["reason"],
@@ -491,36 +548,34 @@ def scan_watchlist_trends(
                                 "symbol": sym,
                                 "change_type": alert_obj.change_type,
                                 "severity": alert_obj.severity,
+                                "level": lvl,
                                 "title": alert_obj.title,
                                 "summary": alert_obj.summary,
                                 "new_state_label": alert_obj.new_state_label,
+                                "snapshot": snapshot,
                             }
                         )
-                        try:
-                            from services.signal_ledger import record_signal_event
-
-                            record_signal_event(
-                                dedupe_key=f"trend:{sym}:{alert_obj.change_type}:{fp[:12]}",
-                                source="TREND_ALERT",
-                                signal_type=alert_obj.change_type,
-                                direction="LONG" if is_buy else "BEAR_DEFENSE",
-                                symbol=sym,
-                                market=snapshot.get("market") or "us_equity",
-                                title=alert_obj.title,
-                                entry_price=float(snapshot.get("last_close") or 0.0),
-                                p_pred=snapshot.get("confidence"),
-                                stop_loss_price=snapshot.get("stop_loss") if is_buy else None,
-                                target_1_price=snapshot.get("target_1") if is_buy else None,
-                            )
-                        except Exception:
-                            pass
+                        pending_ledger_writes.append(
+                            {
+                                "dedupe_key": f"trend:{sym}:{ct}:{datetime.now(timezone.utc).strftime('%Y-%m-%d')}:{fp[:12]}",
+                                "signal_type": ct,
+                                "direction": "LONG" if is_buy else "BEAR_DEFENSE",
+                                "symbol": sym,
+                                "market": snapshot.get("market") or "us_equity",
+                                "title": alert_obj.title,
+                                "entry_price": float(snapshot.get("last_close") or 0.0),
+                                "p_pred": snapshot.get("confidence"),
+                                "stop_loss_price": snapshot.get("stop_loss") if is_buy else None,
+                                "target_1_price": snapshot.get("target_1") if is_buy else None,
+                            }
+                        )
                 elif prev_row.fingerprint != fp:
                     try:
                         prev_snap = json.loads(prev_row.state_json or "{}")
                     except json.JSONDecodeError:
                         prev_snap = {}
 
-                    delta = _classify_delta(prev_snap, snapshot)
+                    deltas = _classify_deltas(prev_snap, snapshot)
                     prev_label = prev_snap.get("verdict_label") or prev_row.verdict
                     prev_row.fingerprint = fp
                     prev_row.verdict = snapshot["verdict"]
@@ -530,20 +585,12 @@ def scan_watchlist_trends(
                     prev_row.plan_action = snapshot["plan_action"]
                     prev_row.state_json = json.dumps(snapshot, ensure_ascii=False)
 
-                    if delta is not None:
-                        sent_wh = False
-                        if webhook_enabled and delta["severity"] in ("HIGH", "MEDIUM"):
-                            wh_res = dispatch_webhook_message(
-                                title=delta["title"],
-                                summary=delta["summary"],
-                                symbol=sym,
-                                change_type=delta["change_type"],
-                            )
-                            sent_wh = bool(wh_res.get("ok"))
-
+                    for delta in deltas:
+                        ct = delta["change_type"]
+                        lvl = delta.get("level") or trend_alert_level(ct, delta["severity"], snapshot.get("stance"))
                         alert_obj = TrendAlertEvent(
                             symbol=sym,
-                            change_type=delta["change_type"],
+                            change_type=ct,
                             severity=delta["severity"],
                             title=delta["title"],
                             summary=delta["summary"],
@@ -551,7 +598,7 @@ def scan_watchlist_trends(
                             new_state_label=snapshot["verdict_label"][:120],
                             fingerprint=fp,
                             is_read=False,
-                            webhook_sent=sent_wh,
+                            webhook_sent=False,
                         )
                         db.add(alert_obj)
                         db.flush()
@@ -559,36 +606,46 @@ def scan_watchlist_trends(
                             {
                                 "id": alert_obj.id,
                                 "symbol": sym,
-                                "change_type": alert_obj.change_type,
-                                "severity": alert_obj.severity,
-                                "title": alert_obj.title,
-                                "summary": alert_obj.summary,
+                                "change_type": ct,
+                                "severity": delta["severity"],
+                                "level": lvl,
+                                "title": delta["title"],
+                                "summary": delta["summary"],
                                 "new_state_label": alert_obj.new_state_label,
+                                "snapshot": snapshot,
                             }
                         )
-                        try:
-                            from services.signal_ledger import record_signal_event
-
-                            ct = alert_obj.change_type
-                            if ct != "PENDING_TRIGGER_NEAR":
-                                is_long_delta = ct in ("NEW_BUY_POINT", "ZHONGSHU_BREAKOUT") or (
-                                    ct == "RESONANCE_FLIP" and snapshot.get("stance") == "BULLISH"
-                                )
-                                record_signal_event(
-                                    dedupe_key=f"trend:{sym}:{ct}:{fp[:12]}",
-                                    source="TREND_ALERT",
-                                    signal_type=ct,
-                                    direction="LONG" if is_long_delta else "BEAR_DEFENSE",
-                                    symbol=sym,
-                                    market=snapshot.get("market") or "us_equity",
-                                    title=alert_obj.title,
-                                    entry_price=float(snapshot.get("last_close") or 0.0),
-                                    p_pred=snapshot.get("confidence"),
-                                    stop_loss_price=snapshot.get("stop_loss") if is_long_delta else None,
-                                    target_1_price=snapshot.get("target_1") if is_long_delta else None,
-                                )
-                        except Exception:
-                            pass
+                        if delta["severity"] in ("HIGH", "MEDIUM"):
+                            pending_dispatches.append(
+                                {
+                                    "alert_id": alert_obj.id,
+                                    "symbol": sym,
+                                    "change_type": ct,
+                                    "level": lvl,
+                                    "title": delta["title"],
+                                    "summary": delta["summary"],
+                                    "snapshot": snapshot,
+                                    "fp": fp,
+                                }
+                            )
+                        if ct != "PENDING_TRIGGER_NEAR":
+                            is_long_delta = ct in ("NEW_BUY_POINT", "ZHONGSHU_BREAKOUT") or (
+                                ct == "RESONANCE_FLIP" and snapshot.get("stance") == "BULLISH"
+                            )
+                            pending_ledger_writes.append(
+                                {
+                                    "dedupe_key": f"trend:{sym}:{ct}:{datetime.now(timezone.utc).strftime('%Y-%m-%d')}:{fp[:12]}",
+                                    "signal_type": ct,
+                                    "direction": "LONG" if is_long_delta else "BEAR_DEFENSE",
+                                    "symbol": sym,
+                                    "market": snapshot.get("market") or "us_equity",
+                                    "title": delta["title"],
+                                    "entry_price": float(snapshot.get("last_close") or 0.0),
+                                    "p_pred": snapshot.get("confidence"),
+                                    "stop_loss_price": snapshot.get("stop_loss") if is_long_delta else None,
+                                    "target_1_price": snapshot.get("target_1") if is_long_delta else None,
+                                }
+                            )
 
         db.commit()
         unread_total = db.query(TrendAlertEvent).filter_by(is_read=False).count()
@@ -597,6 +654,81 @@ def scan_watchlist_trends(
         raise
     finally:
         db.close()
+
+    # Phase 3 (Outbox — strictly AFTER DB commit so zero SQLite lock contention & zero duplicate push on rollback)
+    for lw in pending_ledger_writes:
+        try:
+            from services.signal_ledger import record_signal_event
+
+            record_signal_event(
+                dedupe_key=lw["dedupe_key"],
+                source="TREND_ALERT",
+                signal_type=lw["signal_type"],
+                direction=lw["direction"],
+                symbol=lw["symbol"],
+                market=lw["market"],
+                title=lw["title"],
+                entry_price=lw["entry_price"],
+                p_pred=lw["p_pred"],
+                stop_loss_price=lw["stop_loss_price"],
+                target_1_price=lw["target_1_price"],
+            )
+        except Exception as exc:  # noqa: BLE001
+            logger.debug("Signal ledger write skipped for trend %s: %s", lw["symbol"], exc)
+
+    sent_ids: List[int] = []
+    for pd in pending_dispatches:
+        snap = pd["snapshot"]
+        extra_lines = []
+        if snap.get("last_close"):
+            extra_lines.append(f"参考价：{snap['last_close']}")
+        if snap.get("entry_zone"):
+            ez = snap["entry_zone"]
+            extra_lines.append(f"参考入场区间：{ez[0]}–{ez[1]}")
+        if snap.get("stop_loss"):
+            extra_lines.append(f"止损参考：{snap['stop_loss']}")
+        if snap.get("target_1"):
+            extra_lines.append(f"第一目标：{snap['target_1']}")
+        enriched_summary = pd["summary"] + ("\n" + " | ".join(extra_lines) if extra_lines else "")
+
+        if webhook_enabled:
+            wh_res = dispatch_webhook_message(
+                title=pd["title"],
+                summary=enriched_summary,
+                symbol=pd["symbol"],
+                change_type=pd["change_type"],
+            )
+            if wh_res.get("ok"):
+                sent_ids.append(pd["alert_id"])
+
+        try:
+            from sentinel.notify import dispatch_unified_notification
+
+            dispatch_unified_notification(
+                event_category="TREND_ALERT",
+                level=pd["level"],
+                symbol=pd["symbol"],
+                title=pd["title"],
+                text_body=enriched_summary,
+                dedupe_base=f"TREND:{pd['symbol']}:{pd['change_type']}:{pd['fp'][:12]}",
+                channels=["email", "pushplus", "telegram", "bark", "discord"],
+            )
+        except Exception as exc:  # noqa: BLE001
+            logger.debug("Unified trend notify skipped for %s: %s", pd["symbol"], exc)
+
+    if sent_ids:
+        db = SessionLocal()
+        try:
+            db.query(TrendAlertEvent).filter(TrendAlertEvent.id.in_(sent_ids)).update(
+                {"webhook_sent": True}, synchronize_session=False
+            )
+            db.commit()
+        finally:
+            db.close()
+
+    # Strip internal snapshot from returned new_alerts list to preserve lean API schema
+    clean_alerts = [{k: v for k, v in a.items() if k != "snapshot"} for a in new_alerts]
+    new_alerts = clean_alerts
 
     return {
         "scanned_at": datetime.now(timezone.utc).isoformat(),

@@ -353,9 +353,35 @@ def ensure_alert_tables(target_engine=None) -> None:
             _alert_tables_ready_engine_id = id(eng)
 
 
+_monitor_tables_ready_engine_id: Optional[int] = None
+
+
+def ensure_monitor_tables(target_engine=None) -> None:
+    """Idempotently create unified monitoring, notification outbox & job-run tables."""
+    global _monitor_tables_ready_engine_id
+    eng = target_engine or engine
+    if target_engine is None and _monitor_tables_ready_engine_id == id(eng):
+        return
+    with _schema_lock:
+        if target_engine is None and _monitor_tables_ready_engine_id == id(eng):
+            return
+        from models.monitor import BackgroundJobRun, NotificationDelivery, SignalEvent
+
+        Base.metadata.create_all(
+            bind=eng,
+            tables=[
+                SignalEvent.__table__,
+                NotificationDelivery.__table__,
+                BackgroundJobRun.__table__,
+            ],
+        )
+        if target_engine is None:
+            _monitor_tables_ready_engine_id = id(eng)
+
+
 def init_db():
-    global _market_tables_ready_engine_id, _intelligence_tables_ready_engine_id, _trend_tables_ready_engine_id, _trading_tables_ready_engine_id, _shadow_tables_ready_engine_id, _bot_tables_ready_engine_id, _alert_tables_ready_engine_id
-    from models import market, score, setting, signal, signal_ledger, trade, intelligence, trend, trading, shadow, bot, alerts, alert  # noqa: F401
+    global _market_tables_ready_engine_id, _intelligence_tables_ready_engine_id, _trend_tables_ready_engine_id, _trading_tables_ready_engine_id, _shadow_tables_ready_engine_id, _bot_tables_ready_engine_id, _alert_tables_ready_engine_id, _monitor_tables_ready_engine_id
+    from models import market, score, setting, signal, signal_ledger, trade, intelligence, trend, trading, shadow, bot, alerts, alert, monitor  # noqa: F401
     from sentinel import lease_lock  # noqa: F401
     from services import tv_webhook  # noqa: F401
 
@@ -369,6 +395,7 @@ def init_db():
         _shadow_tables_ready_engine_id = id(engine)
         _bot_tables_ready_engine_id = id(engine)
         _alert_tables_ready_engine_id = id(engine)
+        _monitor_tables_ready_engine_id = id(engine)
     ensure_default_account()
     logger.info("Database tables initialized successfully.")
 

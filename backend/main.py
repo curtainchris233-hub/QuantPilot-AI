@@ -22,6 +22,7 @@ from api import (
     predictions_router,
     orderflow_router,
     reports_router,
+    monitor_router,
 )
 
 # Configure logging
@@ -86,6 +87,7 @@ app.include_router(alerts_router)
 app.include_router(predictions_router)
 app.include_router(orderflow_router)
 app.include_router(reports_router)
+app.include_router(monitor_router)
 
 @app.get("/healthz", include_in_schema=False)
 def healthz(response: Response):

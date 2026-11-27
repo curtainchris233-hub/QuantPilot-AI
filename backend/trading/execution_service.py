@@ -691,6 +691,19 @@ def set_kill_switch(
             except Exception:
                 pass
             try:
+                from sentinel.notify import dispatch_unified_notification
+
+                dispatch_unified_notification(
+                    event_category="KILL_SWITCH",
+                    level="L1",
+                    symbol="RISK",
+                    title="全局 Kill-Switch 急停已触发",
+                    text_body=f"原因：{policy.kill_switch_reason}；已撤销/中止 {cancelled_count} 笔挂单，暂停 {halted_bots} 个自动机器人。",
+                    channels=["email", "pushplus", "telegram", "bark", "discord"],
+                )
+            except Exception:
+                pass
+            try:
                 from trend.monitor import dispatch_webhook_message, get_webhook_settings_public
 
                 wh = get_webhook_settings_public()
@@ -1148,6 +1161,24 @@ def submit_order_intent(payload: Dict[str, Any]) -> Dict[str, Any]:
 
         if needs_human:
             if source == "BOT":
+                summary_txt = (
+                    f"机器人 {strategy_id or ''} 触发 {side} {quantity} {canonical} @ {ref_price:.2f}，"
+                    f"止损 {stop_loss or '—'} / 止盈 {take_profit or '—'}，请前往 /trading 审批执行。"
+                )
+                try:
+                    from sentinel.notify import dispatch_unified_notification
+
+                    dispatch_unified_notification(
+                        event_category="PENDING_CONFIRM",
+                        level="L2",
+                        symbol=canonical,
+                        title=f"待人工确认委托：{side} {canonical}",
+                        text_body=summary_txt,
+                        dedupe_base=f"PENDING_CONFIRM:{order_row.client_order_id}",
+                        channels=["email", "pushplus", "telegram", "bark", "discord"],
+                    )
+                except Exception:
+                    pass
                 try:
                     from trend.monitor import dispatch_webhook_message, get_webhook_settings_public
 
@@ -1155,10 +1186,7 @@ def submit_order_intent(payload: Dict[str, Any]) -> Dict[str, Any]:
                     if wh.get("enabled") and wh.get("configured"):
                         dispatch_webhook_message(
                             title=f"待人工确认委托：{side} {canonical}",
-                            summary=(
-                                f"机器人 {strategy_id or ''} 触发 {side} {quantity} {canonical} @ {ref_price:.2f}，"
-                                f"止损 {stop_loss or '—'} / 止盈 {take_profit or '—'}，请前往 /trading 审批执行。"
-                            ),
+                            summary=summary_txt,
                             symbol=canonical,
                             change_type="PENDING_CONFIRM",
                         )

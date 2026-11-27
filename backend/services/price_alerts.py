@@ -113,7 +113,7 @@ def _fetch_live_price_and_sma(
     sma_val: Optional[float] = None
     try:
         q = gateway.get_quote(symbol, force_refresh=force_refresh)
-        if q.get("quality_status") != QualityStatus.UNAVAILABLE:
+        if q.get("quality_status") not in (QualityStatus.UNAVAILABLE, QualityStatus.STALE):
             p = q.get("price")
             if isinstance(p, (int, float)) and math.isfinite(float(p)) and float(p) > 0:
                 price = float(p)
@@ -392,6 +392,7 @@ def check_all_price_alerts(
     expired_count = 0
     triggered_items: List[Dict[str, Any]] = []
     webhook_results: List[Dict[str, Any]] = []
+    pending_post_commit: List[Any] = []
 
     try:
         q = db.query(PriceAlert).filter(
@@ -480,32 +481,7 @@ def check_all_price_alerts(
                 row.updated_at = now_naive
                 serialized = _serialize_alert(row, current_price=price, current_sma=sma_val)
                 triggered_items.append(serialized)
-
-                # Record triggered alert into zero-lookahead signal verification ledger
-                try:
-                    from services.signal_ledger import record_signal_event
-
-                    sig_src = "SMA_ALERT" if row.target_type == "SMA" else "PRICE_ALERT"
-                    sig_type = f"{row.target_type}_{row.condition}"
-                    direction = "LONG" if row.condition == "ABOVE" else "BEAR_DEFENSE"
-                    record_signal_event(
-                        dedupe_key=f"alert:{row.id}:{now_naive.strftime('%Y-%m-%d')}",
-                        source=sig_src,
-                        signal_type=sig_type,
-                        direction=direction,
-                        symbol=row.symbol,
-                        market=row.market,
-                        title=serialized.get("label") or f"{row.symbol} {sig_type}",
-                        entry_price=price,
-                        reference_level=ref_level,
-                        triggered_at=now_naive,
-                    )
-                except Exception as exc:  # noqa: BLE001
-                    logger.debug("Signal ledger write skipped for alert #%s: %s", row.id, exc)
-
-                if row.notify_webhook:
-                    wh = _dispatch_alert_webhook(row, price, ref_level)
-                    webhook_results.append({"alert_id": row.id, "symbol": row.symbol, **wh})
+                pending_post_commit.append((row.id, row.symbol, row.market, row.target_type, row.condition, row.sma_period, row.note, row.notify_webhook, price, ref_level, serialized))
             else:
                 row.updated_at = now_naive
 
@@ -515,6 +491,62 @@ def check_all_price_alerts(
         raise
     finally:
         db.close()
+
+    # Outbox Phase: execute signal_ledger writes & outbound notifications strictly AFTER commit
+    for alert_id, sym, mkt, target_type, condition, sma_period, note, notify_wh, price, ref_level, serialized in pending_post_commit:
+        sig_src = "SMA_ALERT" if target_type == "SMA" else "PRICE_ALERT"
+        sig_type = f"{target_type}_{condition}"
+        direction = "LONG" if condition == "ABOVE" else "BEAR_DEFENSE"
+        title_txt = serialized.get("condition_label") or f"{sym} {sig_type}"
+        try:
+            from services.signal_ledger import record_signal_event
+
+            record_signal_event(
+                dedupe_key=f"alert:{alert_id}:{now_naive.strftime('%Y-%m-%dT%H:%M')}",
+                source=sig_src,
+                signal_type=sig_type,
+                direction=direction,
+                symbol=sym,
+                market=mkt,
+                title=title_txt,
+                entry_price=price,
+                reference_level=ref_level,
+                triggered_at=now_naive,
+            )
+        except Exception as exc:  # noqa: BLE001
+            logger.debug("Signal ledger write skipped for alert #%s: %s", alert_id, exc)
+
+        if notify_wh:
+            from types import SimpleNamespace
+
+            row_snap = SimpleNamespace(
+                id=alert_id,
+                symbol=sym,
+                target_type=target_type,
+                condition=condition,
+                sma_period=sma_period,
+                note=note,
+            )
+            wh = _dispatch_alert_webhook(row_snap, price, ref_level)  # type: ignore[arg-type]
+            webhook_results.append({"alert_id": alert_id, "symbol": sym, **wh})
+            try:
+                from sentinel.notify import dispatch_unified_notification
+
+                dispatch_unified_notification(
+                    event_category="PRICE_ALERT",
+                    level="L1" if condition == "BELOW" else "L2",
+                    symbol=sym,
+                    title=f"{sym} {title_txt} @ {price:.2f}",
+                    text_body=(
+                        f"标的：{sym} | 触发价：{price:.2f} | 目标位：{ref_level:.2f} | 条件：{title_txt}"
+                        + (f"\n备注：{note}" if note else "")
+                    ),
+                    dedupe_base=f"PRICE_ALERT:{alert_id}:{now_naive.strftime('%Y-%m-%dT%H:%M')}",
+                    channels=["email", "pushplus", "telegram", "bark", "discord"],
+                    confirmed_ts=now_naive,
+                )
+            except Exception as exc:  # noqa: BLE001
+                logger.debug("Unified notification for price alert #%s skipped: %s", alert_id, exc)
 
     return {
         "checked": checked,

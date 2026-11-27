@@ -4906,3 +4906,173 @@ export function updateReportSettings(payload: {
   });
 }
 
+// ---------------------------------------------------------------------------
+// Independent Real-Time Monitor, Unified Notification Ledger & System Status (v4.0)
+// ---------------------------------------------------------------------------
+
+export type MonitorSignalEvent = {
+  id: number;
+  event_key: string;
+  series_key: string;
+  episode_id: number;
+  symbol: string;
+  market: string;
+  category: string;
+  strategy_name: string;
+  direction: string;
+  level: "L1" | "L2" | "L3" | string;
+  state: "DETECTED" | "CONFIRMED" | "NOTIFIED" | "ESCALATED" | "INVALIDATED" | "EXPIRED" | "RESOLVED" | string;
+  title: string;
+  trigger_price: number | null;
+  currency: string;
+  trigger_basis: string;
+  entry_low: number | null;
+  entry_high: number | null;
+  stop_loss: number | null;
+  target_1: number | null;
+  target_2: number | null;
+  risk_reward_ratio: number | null;
+  risk_budget_pct: number | null;
+  invalidation_condition: string | null;
+  valid_until: string | null;
+  data_source: string | null;
+  data_quality: string | null;
+  data_delay_seconds: number | null;
+  historical_stats: {
+    win_rate_pct?: number | null;
+    settled?: number;
+    brier_score?: number | null;
+  } | null;
+  risk_note: string | null;
+  detail_url: string | null;
+  confirmed_ts: string | null;
+  handed_to_notifier_ts: string | null;
+  notified_ts: string | null;
+  confirm_to_handoff_ms: number | null;
+  confirm_to_sent_ms: number | null;
+  event_to_sent_ms: number | null;
+  invalidated_at: string | null;
+  invalidation_reason: string | null;
+};
+
+export type MonitorEventsResponse = {
+  total: number;
+  active_counts: { L1: number; L2: number; L3: number };
+  items: MonitorSignalEvent[];
+};
+
+export type UnifiedNotificationDelivery = {
+  id: number;
+  event_id: number | null;
+  event_category: string;
+  level: string;
+  symbol: string;
+  title: string;
+  channel: string;
+  provider: string | null;
+  target_masked: string | null;
+  status: "PENDING" | "SENT" | "FAILED" | "NOT_CONFIGURED" | string;
+  attempts: number;
+  provider_message_id: string | null;
+  error_detail: string | null;
+  confirmed_ts: string | null;
+  handed_ts: string | null;
+  sent_at: string | null;
+  latency_ms: number | null;
+  confirm_to_handoff_ms: number | null;
+  confirm_to_sent_ms: number | null;
+};
+
+export type SystemReliabilityStatus = {
+  monitor_enabled: boolean;
+  monitor_interval_seconds: number;
+  data_cache_ttl_minutes: number;
+  interval_decoupled_from_cache: boolean;
+  active_signal_counts: { L1: number; L2: number; L3: number };
+  latency_sla: {
+    target_handoff_ms: number;
+    sample_count: number;
+    handoff_p50_ms: number | null;
+    handoff_p95_ms: number | null;
+    sent_p50_ms: number | null;
+    sent_p95_ms: number | null;
+    within_60s_pct: number | null;
+  };
+  jobs: Array<{
+    job_name: string;
+    latest_status: string;
+    latest_run_at: string | null;
+    last_success_at: string | null;
+    duration_ms: number | null;
+    scanned_count: number;
+    errors_count: number;
+    error_detail: string | null;
+  }>;
+  channels: Record<
+    string,
+    {
+      configured: boolean;
+      provider: string | null;
+      target_masked: string | null;
+    }
+  >;
+  recent_deliveries: UnifiedNotificationDelivery[];
+  as_of: string;
+};
+
+export function fetchMonitorEvents(params?: {
+  level?: string;
+  state?: string;
+  limit?: number;
+}): Promise<MonitorEventsResponse> {
+  const qs = new URLSearchParams();
+  if (params?.level) qs.set("level", params.level);
+  if (params?.state) qs.set("state", params.state);
+  if (params?.limit) qs.set("limit", String(params.limit));
+  const suffix = qs.toString() ? `?${qs.toString()}` : "";
+  return request<MonitorEventsResponse>(`/api/monitor/events${suffix}`, { timeoutMs: 15_000 });
+}
+
+export function triggerMonitorScan(payload?: {
+  force_all_markets?: boolean;
+  dispatch_notifications?: boolean;
+}): Promise<{
+  status: string;
+  scanned_count: number;
+  events_count: number;
+  invalidated_count: number;
+  notifications_sent: number;
+  stale_symbols: string[];
+}> {
+  return request("/api/monitor/scan", {
+    method: "POST",
+    body: JSON.stringify(payload || { force_all_markets: true, dispatch_notifications: true }),
+    timeoutMs: 85_000,
+  });
+}
+
+export function fetchUnifiedDeliveries(limit = 30): Promise<{
+  total: number;
+  items: UnifiedNotificationDelivery[];
+}> {
+  return request(`/api/monitor/deliveries?limit=${limit}`, { timeoutMs: 15_000 });
+}
+
+export function testUnifiedNotification(channels?: string[]): Promise<{
+  sent_count: number;
+  failed_count: number;
+  unconfigured_count: number;
+  results: Array<{ channel: string; status: string; delivery: UnifiedNotificationDelivery | null }>;
+}> {
+  return request("/api/monitor/notify/test", {
+    method: "POST",
+    body: JSON.stringify(channels ? { channels } : {}),
+    timeoutMs: 30_000,
+  });
+}
+
+export function fetchSystemReliabilityStatus(): Promise<SystemReliabilityStatus> {
+  return request<SystemReliabilityStatus>("/api/monitor/status", { timeoutMs: 15_000 });
+}
+
+

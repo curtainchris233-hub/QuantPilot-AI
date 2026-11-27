@@ -7,7 +7,7 @@ BASE_DIR = Path(__file__).resolve().parent
 
 class Settings(BaseSettings):
     APP_NAME: str = "QuantPilot AI"
-    APP_VERSION: str = "3.9.0"
+    APP_VERSION: str = "4.0.0"
     ENVIRONMENT: str = "development"
     DEBUG: bool = True
     HOST: str = "127.0.0.1"
@@ -46,6 +46,10 @@ class Settings(BaseSettings):
     ALERT_EMAIL_TO: str = ""
     PUSHPLUS_TOKEN: str = ""
     DISCORD_WEBHOOK_URL: str = ""
+    TELEGRAM_BOT_TOKEN: str = ""
+    TELEGRAM_CHAT_ID: str = ""
+    BARK_DEVICE_KEY: str = ""
+    BARK_SERVER_URL: str = "https://api.day.app"
     TRADINGVIEW_WEBHOOK_SECRET: str = ""
 
     # Daily research email delivery (v3.9). Credentials are env-only and never returned by any API.
@@ -63,6 +67,13 @@ class Settings(BaseSettings):
     DAILY_REPORT_RECIPIENTS: str = ""  # falls back to ALERT_EMAIL_TO
     DAILY_REPORT_MAX_ATTEMPTS: int = 3
     PUBLIC_BASE_URL: str = ""
+
+    # Independent Real-Time Opportunity & Risk Monitor (v4.0 — decoupled from DATA_CACHE_TTL_MINUTES)
+    MONITOR_ENABLED: bool = True
+    MONITOR_INTERVAL_SECONDS: int = 60
+    MONITOR_COOLDOWN_MINUTES: int = 120
+    MONITOR_MAX_STALE_SECONDS: int = 900
+    MONITOR_NOTIFY_CHANNELS: str = "email,pushplus,telegram,bark,discord,webhook"
 
     # Upstream Adapters
     ADAPTERS_VR_PATH: str = str(BASE_DIR.parent.parent / "Vibe-Research")
