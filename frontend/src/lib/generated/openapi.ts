@@ -324,6 +324,30 @@ export interface components {
       warnings?: Array<string>;
       [key: string]: unknown;
     };
+    DiagnosticsExportResponse: {
+      app_name: string;
+      app_version?: string | null;
+      auth_context?: Record<string, unknown>;
+      cache?: Record<string, unknown>;
+      correlation?: Record<string, unknown>;
+      database?: Record<string, unknown>;
+      environment: string;
+      exported_at_utc: string;
+      metrics?: Record<string, unknown>;
+      oms_summary?: Record<string, unknown>;
+      otel?: Record<string, unknown>;
+      recent_events?: Array<Record<string, unknown>>;
+      redaction_applied?: boolean;
+      runtime_mode: string;
+      schema_version?: string;
+      status: string;
+      subsystems?: Record<string, unknown>;
+      subsystems_v2?: components["schemas"]["SubsystemsV2MatrixSchema"] | null;
+      telemetry?: Record<string, unknown>;
+      version: string;
+      worker_summary?: Record<string, unknown>;
+      [key: string]: unknown;
+    };
     EventAnalysisResponse: {
       affected_assets?: Array<Record<string, unknown>> | null;
       ai_interpretation?: Record<string, unknown> | null;
@@ -347,6 +371,30 @@ export interface components {
       count: number;
       orders?: Array<Record<string, unknown>>;
       pending_confirm_count?: number;
+      [key: string]: unknown;
+    };
+    ExperimentSubmissionListResponse: {
+      count?: number;
+      items?: Array<components["schemas"]["ExperimentSubmitResponse"]>;
+      [key: string]: unknown;
+    };
+    ExperimentSubmitRequest: {
+      client_claimed_metrics?: Record<string, unknown> | null;
+      manifest: Record<string, unknown>;
+      strategy_spec?: Record<string, unknown>;
+      [key: string]: unknown;
+    };
+    ExperimentSubmitResponse: {
+      approved_live?: boolean;
+      client_claims_ignored?: boolean;
+      client_result_sha256: string;
+      cloud_result_sha256?: string | null;
+      created_at_utc: string;
+      experiment_id: string;
+      manifest_sha256: string;
+      parity_report?: Record<string, unknown>;
+      submission_id: string;
+      verification_status: "REVERIFIED_MATCH" | "REVERIFIED_DRIFT" | "REJECTED_UNREPRODUCIBLE";
       [key: string]: unknown;
     };
     ExperimentTrialsListResponse: {
@@ -627,6 +675,79 @@ export interface components {
       zone_label_zh?: string | null;
       [key: string]: unknown;
     };
+    ModelCard: {
+      calibration: components["schemas"]["ModelCardCalibration"];
+      confidence_interval_95: components["schemas"]["ModelCardConfidenceInterval95"];
+      data_cutoff_date?: string | null;
+      direction_models?: Record<string, unknown>;
+      formal_signal_block_reason?: string;
+      formal_signal_eligible?: boolean;
+      generated_at?: string | null;
+      market_breakdown?: Record<string, unknown>;
+      missingness: components["schemas"]["ModelCardMissingness"];
+      model_version: string;
+      null_baseline: components["schemas"]["ModelCardNullBaseline"];
+      oos_window: components["schemas"]["ModelCardWindow"];
+      prediction_horizon_days?: number;
+      quality_gate_passed?: boolean;
+      quality_gate_status?: "VERIFIED" | "WEAK_EDGE" | "FAILED_VALIDATION" | "INSUFFICIENT_OOS";
+      roc_auc_disclaimer?: string;
+      sample_count: components["schemas"]["ModelCardSampleCounts"];
+      schema_version?: string;
+      target_definition: string;
+      train_window: components["schemas"]["ModelCardWindow"];
+      [key: string]: unknown;
+    };
+    ModelCardCalibration: {
+      calibration_quality?: "GOOD" | "MODERATE" | "POOR" | "INSUFFICIENT";
+      long_brier_score?: number | null;
+      long_ece?: number | null;
+      method?: string;
+      short_brier_score?: number | null;
+      short_ece?: number | null;
+      [key: string]: unknown;
+    };
+    ModelCardConfidenceInterval95: {
+      long_brier_ci_95?: Array<number> | null;
+      long_roc_auc_ci_95?: Array<number> | null;
+      method?: string;
+      n_bootstrap?: number;
+      short_brier_ci_95?: Array<number> | null;
+      short_roc_auc_ci_95?: Array<number> | null;
+      [key: string]: unknown;
+    };
+    ModelCardMissingness: {
+      feature_missing_rate?: number;
+      label_unsettled_rate?: number;
+      per_feature_max_missing_rate?: number;
+      [key: string]: unknown;
+    };
+    ModelCardNullBaseline: {
+      beats_null_baseline?: boolean;
+      brier_skill_score_long?: number | null;
+      brier_skill_score_short?: number | null;
+      method?: string;
+      null_brier_long?: number | null;
+      null_brier_short?: number | null;
+      null_roc_auc?: number;
+      prior_long_rate?: number | null;
+      prior_short_rate?: number | null;
+      [key: string]: unknown;
+    };
+    ModelCardSampleCounts: {
+      oos_samples?: number;
+      symbols_count?: number;
+      total_settled?: number;
+      train_samples?: number;
+      [key: string]: unknown;
+    };
+    ModelCardWindow: {
+      embargo_days?: number | null;
+      end_date?: string | null;
+      sample_count?: number;
+      start_date?: string | null;
+      [key: string]: unknown;
+    };
     MonitorEventsListResponse: {
       active_counts?: Record<string, number>;
       items?: Array<Record<string, unknown>>;
@@ -818,8 +939,10 @@ export interface components {
     PredictionsRadarResponse: {
       available: boolean;
       feature_importance?: Array<Record<string, unknown>> | null;
+      formal_signal_eligible?: boolean | null;
       generated_at?: string | null;
       items?: Array<Record<string, unknown>>;
+      model_card?: components["schemas"]["ModelCard"] | null;
       model_version: string;
       oos_scorecard?: Record<string, unknown> | null;
       quality_gate?: Record<string, unknown> | null;
@@ -830,8 +953,10 @@ export interface components {
     };
     PredictionsTrainResponse: {
       available?: boolean | null;
+      formal_signal_eligible?: boolean | null;
       generated_at?: string | null;
       items?: Array<Record<string, unknown>> | null;
+      model_card?: components["schemas"]["ModelCard"] | null;
       model_version?: string | null;
       oos_scorecard?: Record<string, unknown> | null;
       quality_gate?: Record<string, unknown> | null;
@@ -1097,6 +1222,147 @@ export interface components {
       symbol: string;
       timing_score: number;
       valuation_digestion?: Record<string, unknown> | null;
+      [key: string]: unknown;
+    };
+    ScorecardEvaluateRequest: {
+      judgment_id?: string | null;
+      symbol?: string | null;
+      timeframe?: "1h" | "60m" | "4h" | "240m" | "1d" | "1wk" | "1w" | "1mo" | null;
+      [key: string]: unknown;
+    };
+    ScorecardEvaluateResponse: {
+      evaluated_at_utc: string;
+      evaluated_count: number;
+      insufficient_data_count?: number;
+      items?: Array<components["schemas"]["ScorecardJudgmentItem"]>;
+      matured_count: number;
+      non_trading_count?: number;
+      pending_count: number;
+      [key: string]: unknown;
+    };
+    ScorecardFreezeRequest: {
+      anchor_price: number;
+      direction: "UP" | "DOWN" | "NEUTRAL";
+      evidence?: Record<string, unknown> | null;
+      invalidation_condition?: string | null;
+      published_at_utc?: string | null;
+      replay_cutoff_utc?: string | null;
+      rule_version?: string;
+      snapshot_sha256?: string;
+      stop_price?: number | null;
+      symbol: string;
+      target_price?: number | null;
+      timeframe?: "1h" | "60m" | "4h" | "240m" | "1d" | "1wk" | "1w" | "1mo";
+      [key: string]: unknown;
+    };
+    ScorecardFreezeResponse: {
+      ambiguous_touch?: boolean;
+      anchor_price: number;
+      chart_deeplink: string;
+      completed_bars_count?: number;
+      created_at_utc: string;
+      direction: "UP" | "DOWN" | "NEUTRAL";
+      eval_close_price?: number | null;
+      eval_detail?: Record<string, unknown> | null;
+      eval_horizon_bars?: number;
+      eval_status?: "PENDING" | "MATURED" | "INSUFFICIENT_DATA" | "NON_TRADING" | "INVALIDATED";
+      evaluated_at_utc?: string | null;
+      evidence?: Record<string, unknown> | null;
+      first_touch?: string | null;
+      hit?: boolean | null;
+      id: string;
+      invalidation_condition?: string | null;
+      judgment: components["schemas"]["ScorecardJudgmentItem"];
+      judgment_id: string;
+      mae?: number | null;
+      market: string;
+      matured_bar_date?: string | null;
+      mfe?: number | null;
+      naive_up_hit?: boolean | null;
+      published_at_utc: string;
+      replay_cutoff_utc: string;
+      return_pct?: number | null;
+      rule_version: string;
+      signed_return_pct?: number | null;
+      snapshot_sha256: string;
+      status?: "PENDING" | "MATURED" | "INSUFFICIENT_DATA" | "NON_TRADING" | "INVALIDATED";
+      stop_price?: number | null;
+      symbol: string;
+      target_price?: number | null;
+      timeframe: string;
+      [key: string]: unknown;
+    };
+    ScorecardJudgmentItem: {
+      ambiguous_touch?: boolean;
+      anchor_price: number;
+      chart_deeplink: string;
+      completed_bars_count?: number;
+      created_at_utc: string;
+      direction: "UP" | "DOWN" | "NEUTRAL";
+      eval_close_price?: number | null;
+      eval_detail?: Record<string, unknown> | null;
+      eval_horizon_bars?: number;
+      eval_status?: "PENDING" | "MATURED" | "INSUFFICIENT_DATA" | "NON_TRADING" | "INVALIDATED";
+      evaluated_at_utc?: string | null;
+      evidence?: Record<string, unknown> | null;
+      first_touch?: string | null;
+      hit?: boolean | null;
+      id: string;
+      invalidation_condition?: string | null;
+      judgment_id: string;
+      mae?: number | null;
+      market: string;
+      matured_bar_date?: string | null;
+      mfe?: number | null;
+      naive_up_hit?: boolean | null;
+      published_at_utc: string;
+      replay_cutoff_utc: string;
+      return_pct?: number | null;
+      rule_version: string;
+      signed_return_pct?: number | null;
+      snapshot_sha256: string;
+      status?: "PENDING" | "MATURED" | "INSUFFICIENT_DATA" | "NON_TRADING" | "INVALIDATED";
+      stop_price?: number | null;
+      symbol: string;
+      target_price?: number | null;
+      timeframe: string;
+      [key: string]: unknown;
+    };
+    ScorecardListResponse: {
+      count?: number;
+      eval_horizon_bars?: number;
+      hit_rate?: number | null;
+      items?: Array<components["schemas"]["ScorecardJudgmentItem"]>;
+      judgments?: Array<components["schemas"]["ScorecardJudgmentItem"]>;
+      neutral_count?: number;
+      summary: components["schemas"]["ScorecardSummary"];
+      symbol?: string | null;
+      timeframe?: string | null;
+      [key: string]: unknown;
+    };
+    ScorecardSummary: {
+      ambiguous_touch_count?: number;
+      avg_mae_pct?: number | null;
+      avg_mfe_pct?: number | null;
+      denominator_policy?: string;
+      directional_matured_count?: number;
+      eval_horizon_bars?: number;
+      hit_count?: number;
+      hit_rate?: number | null;
+      insufficient_data_count?: number;
+      invalidated_count?: number;
+      matured_count?: number;
+      matured_neutral_count?: number;
+      mean_signed_return_pct?: number | null;
+      median_signed_return_pct?: number | null;
+      miss_count?: number;
+      naive_baseline?: Record<string, unknown>;
+      neutral_count?: number;
+      non_trading_count?: number;
+      pending_count?: number;
+      sl_first_count?: number;
+      total_count?: number;
+      tp_first_count?: number;
       [key: string]: unknown;
     };
     ScreenerItemSchema: {
@@ -1384,6 +1650,31 @@ export interface components {
       items?: Array<Record<string, unknown>>;
       [key: string]: unknown;
     };
+    SubsystemV2ItemSchema: {
+      blocks_operations?: boolean;
+      data_freshness?: string | null;
+      details?: Record<string, unknown>;
+      error?: string | null;
+      freshness_seconds?: number | null;
+      key: string;
+      label_zh: string;
+      last_success_at?: string | null;
+      next_action_zh?: string | null;
+      status: string;
+      [key: string]: unknown;
+    };
+    SubsystemsV2MatrixSchema: {
+      auth: components["schemas"]["SubsystemV2ItemSchema"];
+      background_scan: components["schemas"]["SubsystemV2ItemSchema"];
+      broker_execution: components["schemas"]["SubsystemV2ItemSchema"];
+      cloud_api: components["schemas"]["SubsystemV2ItemSchema"];
+      daily_report_scheduler: components["schemas"]["SubsystemV2ItemSchema"];
+      data_feeds: components["schemas"]["SubsystemV2ItemSchema"];
+      database: components["schemas"]["SubsystemV2ItemSchema"];
+      local_engine: components["schemas"]["SubsystemV2ItemSchema"];
+      notification_channels: components["schemas"]["SubsystemV2ItemSchema"];
+      [key: string]: unknown;
+    };
     SymbolGuardsResponse: {
       crash_halt: Record<string, unknown>;
       market: string;
@@ -1395,8 +1686,10 @@ export interface components {
       available: boolean;
       data_cutoff_date?: string | null;
       feature_importance?: Array<Record<string, unknown>> | null;
+      formal_signal_eligible?: boolean | null;
       generated_at?: string | null;
       market?: string | null;
+      model_card?: components["schemas"]["ModelCard"] | null;
       model_version: string;
       oos_scorecard?: Record<string, unknown> | null;
       prediction?: Record<string, unknown> | null;
@@ -1407,6 +1700,66 @@ export interface components {
       spacetime_15d?: Record<string, unknown> | null;
       symbol: string;
       triple_barrier_spec?: Record<string, unknown> | null;
+      [key: string]: unknown;
+    };
+    SyncDeltaItem: {
+      object_id: string;
+      object_type: string;
+      operation_id: string;
+      payload: Record<string, unknown>;
+      payload_sha256: string;
+      seq: number;
+      updated_at_utc: string;
+      version: number;
+      [key: string]: unknown;
+    };
+    SyncHandshakeRequest: {
+      client_id?: string | null;
+      client_version?: string;
+      runtime_mode?: string | null;
+      schema_version?: string;
+      [key: string]: unknown;
+    };
+    SyncHandshakeResponse: {
+      allowed_sync_objects: Array<string>;
+      client_version: string;
+      compatible: boolean;
+      degraded_features?: Array<string>;
+      min_client_version: string;
+      readonly_cloud_objects: Array<string>;
+      schema_version: string;
+      server_version: string;
+      session_scope: string;
+      [key: string]: unknown;
+    };
+    SyncPullResponse: {
+      count?: number;
+      has_more?: boolean;
+      items?: Array<components["schemas"]["SyncDeltaItem"]>;
+      next_cursor: string;
+      server_time_utc: string;
+      [key: string]: unknown;
+    };
+    SyncPushRequest: {
+      base_version: number;
+      object_id: string;
+      object_type: string;
+      operation_id: string;
+      payload?: Record<string, unknown>;
+      [key: string]: unknown;
+    };
+    SyncPushResponse: {
+      cloud_version: number;
+      cursor: string;
+      idempotent_replay?: boolean;
+      object_id: string;
+      object_type: string;
+      operation_id: string;
+      payload: Record<string, unknown>;
+      payload_sha256: string;
+      status?: string;
+      updated_at_utc: string;
+      version: number;
       [key: string]: unknown;
     };
     SystemHealthResponse: {
@@ -1428,6 +1781,7 @@ export interface components {
       runtime_mode?: string | null;
       status: string;
       subsystems?: Record<string, unknown>;
+      subsystems_v2?: components["schemas"]["SubsystemsV2MatrixSchema"] | null;
       version: string;
       [key: string]: unknown;
     };
@@ -1797,8 +2151,12 @@ export type DailyReportsListResponse = components["schemas"]["DailyReportsListRe
 export type DataSourceHealthItem = components["schemas"]["DataSourceHealthItem"];
 export type DatasetImportResponse = components["schemas"]["DatasetImportResponse"];
 export type DexPretradeCheckResponse = components["schemas"]["DexPretradeCheckResponse"];
+export type DiagnosticsExportResponse = components["schemas"]["DiagnosticsExportResponse"];
 export type EventAnalysisResponse = components["schemas"]["EventAnalysisResponse"];
 export type ExecutionOrdersListResponse = components["schemas"]["ExecutionOrdersListResponse"];
+export type ExperimentSubmissionListResponse = components["schemas"]["ExperimentSubmissionListResponse"];
+export type ExperimentSubmitRequest = components["schemas"]["ExperimentSubmitRequest"];
+export type ExperimentSubmitResponse = components["schemas"]["ExperimentSubmitResponse"];
 export type ExperimentTrialsListResponse = components["schemas"]["ExperimentTrialsListResponse"];
 export type FactorCatalogListResponse = components["schemas"]["FactorCatalogListResponse"];
 export type FactorEvaluationResponse = components["schemas"]["FactorEvaluationResponse"];
@@ -1823,6 +2181,13 @@ export type MarketOverviewResponse = components["schemas"]["MarketOverviewRespon
 export type MarketRegimeResponse = components["schemas"]["MarketRegimeResponse"];
 export type MarketSnapshotResponse = components["schemas"]["MarketSnapshotResponse"];
 export type MarketTemperatureResponse = components["schemas"]["MarketTemperatureResponse"];
+export type ModelCard = components["schemas"]["ModelCard"];
+export type ModelCardCalibration = components["schemas"]["ModelCardCalibration"];
+export type ModelCardConfidenceInterval95 = components["schemas"]["ModelCardConfidenceInterval95"];
+export type ModelCardMissingness = components["schemas"]["ModelCardMissingness"];
+export type ModelCardNullBaseline = components["schemas"]["ModelCardNullBaseline"];
+export type ModelCardSampleCounts = components["schemas"]["ModelCardSampleCounts"];
+export type ModelCardWindow = components["schemas"]["ModelCardWindow"];
 export type MonitorEventsListResponse = components["schemas"]["MonitorEventsListResponse"];
 export type MonitorReliabilityStatusResponse = components["schemas"]["MonitorReliabilityStatusResponse"];
 export type MonitorScanResponse = components["schemas"]["MonitorScanResponse"];
@@ -1865,6 +2230,13 @@ export type RiskPolicyResponse = components["schemas"]["RiskPolicyResponse"];
 export type RootStatusResponse = components["schemas"]["RootStatusResponse"];
 export type ScoreHistoryItem = components["schemas"]["ScoreHistoryItem"];
 export type ScoreResultResponse = components["schemas"]["ScoreResultResponse"];
+export type ScorecardEvaluateRequest = components["schemas"]["ScorecardEvaluateRequest"];
+export type ScorecardEvaluateResponse = components["schemas"]["ScorecardEvaluateResponse"];
+export type ScorecardFreezeRequest = components["schemas"]["ScorecardFreezeRequest"];
+export type ScorecardFreezeResponse = components["schemas"]["ScorecardFreezeResponse"];
+export type ScorecardJudgmentItem = components["schemas"]["ScorecardJudgmentItem"];
+export type ScorecardListResponse = components["schemas"]["ScorecardListResponse"];
+export type ScorecardSummary = components["schemas"]["ScorecardSummary"];
 export type ScreenerItemSchema = components["schemas"]["ScreenerItemSchema"];
 export type ScreenerNearMissSchema = components["schemas"]["ScreenerNearMissSchema"];
 export type ScreenerScanResponse = components["schemas"]["ScreenerScanResponse"];
@@ -1894,8 +2266,16 @@ export type StrategyPositionsListResponse = components["schemas"]["StrategyPosit
 export type StrategySpecItem = components["schemas"]["StrategySpecItem"];
 export type StrategyVersionEnvelopeResponse = components["schemas"]["StrategyVersionEnvelopeResponse"];
 export type StrategyVersionsListResponse = components["schemas"]["StrategyVersionsListResponse"];
+export type SubsystemV2ItemSchema = components["schemas"]["SubsystemV2ItemSchema"];
+export type SubsystemsV2MatrixSchema = components["schemas"]["SubsystemsV2MatrixSchema"];
 export type SymbolGuardsResponse = components["schemas"]["SymbolGuardsResponse"];
 export type SymbolPredictionResponse = components["schemas"]["SymbolPredictionResponse"];
+export type SyncDeltaItem = components["schemas"]["SyncDeltaItem"];
+export type SyncHandshakeRequest = components["schemas"]["SyncHandshakeRequest"];
+export type SyncHandshakeResponse = components["schemas"]["SyncHandshakeResponse"];
+export type SyncPullResponse = components["schemas"]["SyncPullResponse"];
+export type SyncPushRequest = components["schemas"]["SyncPushRequest"];
+export type SyncPushResponse = components["schemas"]["SyncPushResponse"];
 export type SystemHealthResponse = components["schemas"]["SystemHealthResponse"];
 export type ThesisStressTestResponse = components["schemas"]["ThesisStressTestResponse"];
 export type TradeJournalResponse = components["schemas"]["TradeJournalResponse"];
@@ -3424,6 +3804,30 @@ export interface operations {
       };
     };
   };
+  api_reconcile_account_orders_api_trading_accounts__account_id__reconcile_post: {
+    parameters: {
+      path: {
+        account_id: number;
+      };
+      query?: {
+        expire_pending?: boolean;
+      };
+      header?: never;
+    };
+    requestBody?: never;
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["OrdersReconcileResponse"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
   api_reconcile_orders_api_trading_orders_reconcile_post: {
     parameters: {
       path?: never;
@@ -4187,6 +4591,30 @@ export interface operations {
       };
     };
   };
+  evaluate_scorecard_judgments_api_trend_scorecard_evaluate_post: {
+    parameters: {
+      path?: never;
+      query?: never;
+      header?: never;
+    };
+    requestBody?: {
+      content: {
+        "application/json": components["schemas"]["ScorecardEvaluateRequest"] | null;
+      };
+    };
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["ScorecardEvaluateResponse"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
   evaluate_symbol_api_scoring_evaluate__symbol__get: {
     parameters: {
       path: {
@@ -4232,6 +4660,45 @@ export interface operations {
         content: {
           "application/octet-stream": string;
           "text/csv": string;
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  export_redacted_diagnostics_api_settings_diagnostics_export_get: {
+    parameters: {
+      path?: never;
+      query?: never;
+      header?: never;
+    };
+    requestBody?: never;
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["DiagnosticsExportResponse"];
+        };
+      };
+    };
+  };
+  freeze_scorecard_judgment_api_trend_scorecard_freeze_post: {
+    parameters: {
+      path?: never;
+      query?: never;
+      header?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["ScorecardFreezeRequest"];
+      };
+    };
+    responses: {
+      "201": {
+        content: {
+          "application/json": components["schemas"]["ScorecardFreezeResponse"];
         };
       };
       "422": {
@@ -4777,6 +5244,28 @@ export interface operations {
       };
     };
   };
+  get_scorecard_judgment_detail_api_trend_scorecard__judgment_id__get: {
+    parameters: {
+      path: {
+        judgment_id: string;
+      };
+      query?: never;
+      header?: never;
+    };
+    requestBody?: never;
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["ScorecardJudgmentItem"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
   get_sector_heatmap_api_market_sectors_get: {
     parameters: {
       path?: never;
@@ -5226,6 +5715,31 @@ export interface operations {
       };
     };
   };
+  list_scorecard_judgments_api_trend_scorecard_get: {
+    parameters: {
+      path?: never;
+      query?: {
+        limit?: number;
+        status?: string | null;
+        symbol?: string | null;
+        timeframe?: string | null;
+      };
+      header?: never;
+    };
+    requestBody?: never;
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["ScorecardListResponse"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
   list_strategies_api_backtest_strategies_get: {
     parameters: {
       path?: never;
@@ -5391,6 +5905,146 @@ export interface operations {
       "202": {
         content: {
           "application/json": components["schemas"]["JobSubmittedResponse"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  sync_get_experiment_api_sync_experiments__submission_id__get: {
+    parameters: {
+      path: {
+        submission_id: string;
+      };
+      query?: never;
+      header?: never;
+    };
+    requestBody?: never;
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["ExperimentSubmitResponse"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  sync_handshake_api_sync_handshake_post: {
+    parameters: {
+      path?: never;
+      query?: never;
+      header?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["SyncHandshakeRequest"];
+      };
+    };
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["SyncHandshakeResponse"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  sync_list_experiments_api_sync_experiments_get: {
+    parameters: {
+      path?: never;
+      query?: {
+        limit?: number;
+      };
+      header?: never;
+    };
+    requestBody?: never;
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["ExperimentSubmissionListResponse"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  sync_pull_api_sync_pull_get: {
+    parameters: {
+      path?: never;
+      query?: {
+        cursor?: string | null;
+        limit?: number;
+        types?: string | null;
+      };
+      header?: never;
+    };
+    requestBody?: never;
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["SyncPullResponse"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  sync_push_api_sync_push_post: {
+    parameters: {
+      path?: never;
+      query?: never;
+      header?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["SyncPushRequest"];
+      };
+    };
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["SyncPushResponse"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  sync_submit_experiment_api_sync_experiments_submit_post: {
+    parameters: {
+      path?: never;
+      query?: never;
+      header?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["ExperimentSubmitRequest"];
+      };
+    };
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["ExperimentSubmitResponse"];
         };
       };
       "422": {
@@ -6031,6 +6685,9 @@ export interface paths {
     get: operations["get_app_config_api_settings_config_get"];
     post: operations["update_app_config_api_settings_config_post"];
   };
+  "/api/settings/diagnostics/export": {
+    get: operations["export_redacted_diagnostics_api_settings_diagnostics_export_get"];
+  };
   "/api/settings/health": {
     get: operations["get_system_health_api_settings_health_get"];
   };
@@ -6164,6 +6821,24 @@ export interface paths {
   "/api/strategy-lab/versions/{version_id}/retire": {
     post: operations["api_retire_version_api_strategy_lab_versions__version_id__retire_post"];
   };
+  "/api/sync/experiments": {
+    get: operations["sync_list_experiments_api_sync_experiments_get"];
+  };
+  "/api/sync/experiments/submit": {
+    post: operations["sync_submit_experiment_api_sync_experiments_submit_post"];
+  };
+  "/api/sync/experiments/{submission_id}": {
+    get: operations["sync_get_experiment_api_sync_experiments__submission_id__get"];
+  };
+  "/api/sync/handshake": {
+    post: operations["sync_handshake_api_sync_handshake_post"];
+  };
+  "/api/sync/pull": {
+    get: operations["sync_pull_api_sync_pull_get"];
+  };
+  "/api/sync/push": {
+    post: operations["sync_push_api_sync_push_post"];
+  };
   "/api/trading/accounts": {
     get: operations["api_list_accounts_api_trading_accounts_get"];
     post: operations["api_create_account_api_trading_accounts_post"];
@@ -6171,6 +6846,9 @@ export interface paths {
   "/api/trading/accounts/{account_id}": {
     delete: operations["api_delete_account_api_trading_accounts__account_id__delete"];
     patch: operations["api_update_account_api_trading_accounts__account_id__patch"];
+  };
+  "/api/trading/accounts/{account_id}/reconcile": {
+    post: operations["api_reconcile_account_orders_api_trading_accounts__account_id__reconcile_post"];
   };
   "/api/trading/accounts/{account_id}/sync": {
     post: operations["api_sync_account_api_trading_accounts__account_id__sync_post"];
@@ -6280,6 +6958,18 @@ export interface paths {
   };
   "/api/trend/analyze/{symbol}": {
     get: operations["get_symbol_trend_analysis_api_trend_analyze__symbol__get"];
+  };
+  "/api/trend/scorecard": {
+    get: operations["list_scorecard_judgments_api_trend_scorecard_get"];
+  };
+  "/api/trend/scorecard/evaluate": {
+    post: operations["evaluate_scorecard_judgments_api_trend_scorecard_evaluate_post"];
+  };
+  "/api/trend/scorecard/freeze": {
+    post: operations["freeze_scorecard_judgment_api_trend_scorecard_freeze_post"];
+  };
+  "/api/trend/scorecard/{judgment_id}": {
+    get: operations["get_scorecard_judgment_detail_api_trend_scorecard__judgment_id__get"];
   };
   "/api/trend/watchlist/scan": {
     post: operations["trigger_watchlist_delta_scan_api_trend_watchlist_scan_post"];

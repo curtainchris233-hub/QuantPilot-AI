@@ -1,37 +1,32 @@
 # QuantPilot AI `v4.5.0` 开发进度总结与 AI 交接手册（Handoff Dossier）
 
-> **交接日期（UTC）**：`2026-11-28`  
-> **适用对象**：接手继续开发 QuantPilot AI `v4.5.0`（桌面端本地量化工作站 + 云端量化服务，依据《开发实施手册 v1.1》）的开发者或其他 AI 编程助手  
-> **权威基线与分支拓扑**：
-> - `origin/main`：`4e51a9d`（`PR #36`，`v4.3` 收口基线）
-> - `feat/v44-fullsite-ux-reliability-and-m4`：`efb445d`（**`v4.4.0`**，**PR #37 已开启且 GitHub Actions CI `3/3` 全绿**，等待仓库所有者确认合并，**切勿未经授权擅自合并**）
-> - `feat/v45-desktop-local-and-cloud-workstation`（**当前活跃开发分支**，直接从 `efb445d` 切出，100% 保留 `v4.4.0` 全站体验升级与 M4 实盘/链上风控，**严禁回退至 `4e51a9d`**）
+> **更新日期（UTC）**：`2026-11-28`  
+> **适用对象**：后续维护、扩展或接手开发 QuantPilot AI 的工程师及其他 AI 编程助手  
+> **分支与版本状态**：
+> - `v4.4.0`（`PR #37`，`efb445d`）：**已合并至 `main`（`cbc0ed8`）**
+> - `v4.5.0`（分支 `feat/v45-desktop-local-and-cloud-workstation`）：**`M1–M7` 全部里程碑已完成实现与联调**，准备通过 PR + GitHub Actions CI 全绿后合入 `main`
 
 ---
 
 ## 1. 全局开发进度总览
 
-### 1.1 已完成版本（`v3.3.0 → v4.4.0`）
+### 1.1 已合入主干版本（`v3.3.0 → v4.4.0`）
 
-- **`v3.3.0 → v4.3.0`**（`PR #1–#36`）：已全部合入 `main`。
-- **`v4.4.0`**（`PR #37`，分支 `feat/v44-fullsite-ux-reliability-and-m4` @ `efb445d`）：
-  - 完成全站 29 项体验与数据可靠性升级（`P0-01..P3-02`）及量化策略有效性第四里程碑 **M4**（分策略实盘独立授权 `StrategyApproval`、单调 `PARTIALLY_FILLED` OMS 对账与 `StrategyPosition` 跨策略持仓隔离、`(chain, contract_address)` 复合主键链上资产库与 `1.0x` 无杠杆现货 DEX 六维交易前风控 `UNSIGNED_INTENT_ONLY`）。
-  - GitHub Actions CI（Zero-Secret Scan + Backend Pytest + Frontend Typecheck & Build）**`3/3` 全绿**，处于 `MERGEABLE` 待合并状态。
+- **`v3.3.0 → v4.4.0`**（`PR #1–#39`）：已全部合入 `main`，包含全站 29 项体验与数据可靠性升级、12 阶策略验真、受控 RD-Agent 沙箱、M4 分策略实盘独立授权、部分成交 OMS 对账与链上现货 DEX 六维风控。
 
-### 1.2 `v4.5.0` 里程碑进度矩阵（分支 `feat/v45-desktop-local-and-cloud-workstation`）
+### 1.2 `v4.5.0` 里程碑完成矩阵（`M1–M7` + 黑盒 `E2E` 轨道）
 
-《开发实施手册 v1.1》共定义 14 章、30 个工作包（`B01–E08`）、23 项核心特性（`F01–F23`）与 48 个验收场景（`A01–A48`），划分为 `M1–M7` + 独立黑盒 `E2E` 轨道：
+《开发实施手册 v1.1》共定义 14 章、30 个工作包（`B01–E08`）、23 项核心特性（`F01–F23`）与 48 个验收场景（`A01–A48`）：
 
-| 轨道 / 里程碑 | 覆盖工作包与特性 | 当前状态 | 关键证据与未完结项 |
+| 轨道 / 里程碑 | 覆盖工作包与特性 | 当前状态 | 关键证据与诚实说明 |
 |---|---|---|---|
-| **M1**：运行时安全隔离、基准测试与 OpenAPI 契约权威 | `B01, B02, D02-backend, D06, E01, E02-foundation`（`F02, F03, F05, F06, F09, F13`） | **✅ 已完成并提交**（`eb558e2` → `0ffc952`，5 路独立复核全票 `PASS`） | `local_research` vs `cloud` 隔离、OS `QUANTPILOT_USER_DATA_DIR`（支持空格/中文/`>200` 字符）、`127.0.0.1` + `X-QuantPilot-Local-Token` + `Origin` 校验、`local_owner` 禁触实盘与云端配置、PIT `disclosed_at_utc`/`available_at_utc`、SQLite WAL 迁移前备份恢复、OpenAPI 3.1 零漂移代码生成、`docs/V45_BASELINE_AND_BENCHMARKS.md` |
-| **E2E 验收轨**：黑盒端到端验收测试集 | 全量 `F01–F23`、`A01–A48`、`B01–E08` | **✅ 已完成并提交**（`backend/tests/e2e_v45/`，5 路独立复核全票 `PASS`） | 共 **`269` 个独立顶层 `def test_*`**（Tier 1 `115` + Tier 2 `115` + Tier 3 `25` + Tier 4 `14`，零跳过、零内部白盒导入/mock）。用于 `M7` 终检与各里程碑按 `-k` 抽测；**`M2–M6` 常规回归请加 `--ignore=backend/tests/e2e_v45`** |
-| **M2**：本地分析存储（`BarIdentity` / Parquet / DuckDB）、异步任务与算力热点 | `D03, D04-backend, D05, E03, E04, E05`（`F04, F08, F10, F11, F12, F13`） | **🟡 代码与单元测试已落地并推送（待收尾验证）** | 已完成 18 字段 `BarIdentity`、`4h/240m`、`backend/storage/local_market_store.py`（`float64` 分区 Parquet + SQLite WAL 清单 + DuckDB 参数化下推）、CSV/Parquet 导入导出（`USER_IMPORTED` 隔离）、`backend/jobs/` + `/api/jobs/*` 异步队列与取消/重启恢复、`Polars LazyFrame` 12 因子 `max_diff=0.0`、`E05` 回测等价加速、OpenAPI 三模式零漂移（`173` ops / `164` schemas）、前端 `tsc --noEmit` 与 `next build`（`17/17` 路由）全通、`bench_baseline.py --mode quick` 实测提速显著（`factor_pool_1000` `416ms`、`grid_backtest` `373ms`、`single_backtest` `36ms`，`network_calls=0`）。**接手第一步需完成**：① 独占跑 `bench_baseline.py --mode full` 并将 `E03/E04/E05` 前后实测对比与 `>=20%` P95 留存裁决追加至 `docs/V45_BASELINE_AND_BENCHMARKS.md`；② 跑 M2 对应 `e2e_v45` 切片并补做独立复核 |
-| **M3**：本地-云端版本化同步、12-Bar 方向记分卡与量化治理等价 | `S01–S03, Q01–Q04`（`F16, F17, F18, F19`） | **⬜ 待开发** | 见 §3.2 详细清单 |
-| **M4**：云端 Worker 持久化租约、投递幂等、9 子系统健康/OTel 与 OMS 混沌安全 | `B03, E06, E07, T01, T02`（`F20, F21, F22`） | **⬜ 待开发** | 见 §3.3 详细清单 |
-| **M5**：桌面端 Electron 壳、PyInstaller Python Sidecar 与跨系统打包 CI | `D01, D02-desktop, R01-packaging`（`F01–F04, F14, F23`） | **⬜ 待开发** | 见 §3.4 详细清单 |
-| **M6**：前端统一 Query 缓存层、`2,000` 根增量 MTF 图表、同步/任务/记分卡 UI 与前端测试 | `B04, D04, D06, E02-frontend`（`F06, F07, F11, F12, F14–F17, F19, F21, F23`） | **⬜ 待开发** | 见 §3.5 详细清单 |
-| **M7**：供应链锁文件/SBOM、迁移恢复演练、E2E Tiers 1–5 全绿与 `A01–A48` 验收矩阵 | `E08, R01–R03`（`F23` + 全量收口） | **⬜ 待开发** | 见 §3.6 详细清单 |
+| **M1**：运行时安全隔离、基准测试与 OpenAPI 契约权威 | `B01, B02, D02-backend, D06, E01, E02-foundation`（`F02, F03, F05, F06, F09, F13`） | **✅ 已完成** | `local_research` vs `cloud` 隔离、`QUANTPILOT_USER_DATA_DIR`（中文/空格/`>200` 字符）、环回 `X-QuantPilot-Local-Token` + `Origin`、配置作用域、PIT 基本面、SQLite WAL 热备与 OpenAPI 3.1 代码生成 |
+| **M2**：本地分析存储（`BarIdentity` / Parquet / DuckDB）、异步任务与算力热点 | `D03, D04-backend, D05, E03, E04, E05`（`F04, F08, F10, F11, F12, F13`） | **✅ 已完成** | 18 字段 `BarIdentity`、`4h/240m`、分区 `float64` Parquet + DuckDB 下推（P95 `-51.3%`）、CSV/Parquet `USER_IMPORTED` 隔离、异步 `/api/jobs`、`Polars` 1,000 标的提速 `38.3×`（`max_diff=0.0`）、回测网格提速 `4.8×`（见 `docs/V45_BASELINE_AND_BENCHMARKS.md` §4） |
+| **M3**：本地-云端版本化同步、12-Bar 方向记分卡与量化治理等价 | `S01–S03, Q01–Q04`（`F16, F17, F18, F19`） | **✅ 已完成** | `/api/sync/{handshake,pull,push,experiments/submit}`（`409` 冲突左右草稿 + `403` 禁改正式对象 + 15 字段独立复验）、`/api/trend/scorecard/*`（12 根完整 K 线评估）、卖出流动性部分成交 + 同 K 线止损优先 `ambiguous_bars_count`、标准化 `ModelCard` 与弱模型阻断 |
+| **M4**：云端 Worker 持久化租约、投递幂等、9 子系统健康/OTel 与 OMS 混沌安全 | `B03, E06, E07, T01, T02`（`F20, F21, F22`） | **✅ 已完成** | 持久化 `BackgroundJobRun` 租约/心跳、Resend 稳定 `Idempotency-Key` + 先查后重试、9 键 `subsystems_v2`、OTel `X-Request-Id/X-Trace-Id` 与脱敏诊断导出、OMS `UNKNOWN_OUTCOME` 超时冻结 + `CANCEL_PENDING` + `ExecutionFill` `venue_fill_id` 去重 + 纸面混沌压测 |
+| **M5**：桌面端 Electron 壳、PyInstaller Python Sidecar 与跨系统打包 CI | `D01, D02-desktop, R01-packaging`（`F01–F04, F14, F23`） | **✅ 代码、测试与 CI 流水线已完成** | `desktop/` 沙箱主/预加载进程、单实例锁、多屏恢复、OS `safeStorage`、零孤儿退出、`quantpilot_local.spec`、`build_python_sidecar.py`、`.github/workflows/desktop_packaging.yml`（物理 Apple Silicon / Win11 真机双击运行诚实标为「待目标真机验证」） |
+| **M6**：前端统一 Query 缓存层、`2,000` 根增量 MTF 图表、同步/任务/记分卡 UI 与测试 | `B04, D04, D06, E02-frontend`（`F06, F07, F11, F12, F14–F17, F19, F21, F23`） | **✅ 已完成** | `@tanstack/react-query` + `AbortSignal` 防串台、`@tanstack/react-virtual` 虚拟滚动、`2,000/10,000` 根增量图表与 `1d/4h/1h` 联动、回放实盘锁、记分卡/任务抽屉/409 冲突/数据导入导出/9 子系统健康 UI、Vitest (`13/13`) + Playwright 桌面与 390px 移动实跑 (`8/8`) + `.github/workflows/ci.yml`（完整保留 Vercel `deploy` 作业） |
+| **M7 & E2E 验收轨**：供应链锁文件/SBOM、迁移恢复演练、Hypothesis、Tier 5 对抗与全量 `A01–A48` 验收 | `E08, R01–R03` + 全量 `backend/tests/e2e_v45/`（Tiers 1–5） | **✅ 已完成** | `backend/requirements.lock`、`scripts/generate_sbom.py`、`scripts/verify_migration_backup.py`、`test_v45_hypothesis_properties.py`、`test_v45_tier5_adversarial.py`（`16/16`）、`docs/V45_ACCEPTANCE_MATRIX_A01_A48.md`、OpenAPI `185` ops / `190` schemas 零漂移与全部 `269/269` Tier 1–4 黑盒 E2E 通过 |
 
 ---
 

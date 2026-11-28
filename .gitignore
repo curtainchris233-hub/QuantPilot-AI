@@ -71,3 +71,9 @@ Thumbs.db
 *.swo
 .agents/
 
+# Playwright & Desktop Packaging Artifacts
+frontend/test-results/
+frontend/playwright-report/
+desktop/dist/
+desktop/release/
+desktop/resources/

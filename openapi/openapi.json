@@ -2125,6 +2125,145 @@
         "title": "DexPretradeCheckResponse",
         "type": "object"
       },
+      "DiagnosticsExportResponse": {
+        "additionalProperties": true,
+        "properties": {
+          "app_name": {
+            "title": "App Name",
+            "type": "string"
+          },
+          "app_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "App Version"
+          },
+          "auth_context": {
+            "additionalProperties": true,
+            "default": {},
+            "title": "Auth Context",
+            "type": "object"
+          },
+          "cache": {
+            "additionalProperties": true,
+            "default": {},
+            "title": "Cache",
+            "type": "object"
+          },
+          "correlation": {
+            "additionalProperties": true,
+            "default": {},
+            "title": "Correlation",
+            "type": "object"
+          },
+          "database": {
+            "additionalProperties": true,
+            "default": {},
+            "title": "Database",
+            "type": "object"
+          },
+          "environment": {
+            "title": "Environment",
+            "type": "string"
+          },
+          "exported_at_utc": {
+            "title": "Exported At Utc",
+            "type": "string"
+          },
+          "metrics": {
+            "additionalProperties": true,
+            "default": {},
+            "title": "Metrics",
+            "type": "object"
+          },
+          "oms_summary": {
+            "additionalProperties": true,
+            "default": {},
+            "title": "Oms Summary",
+            "type": "object"
+          },
+          "otel": {
+            "additionalProperties": true,
+            "default": {},
+            "title": "Otel",
+            "type": "object"
+          },
+          "recent_events": {
+            "default": [],
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Recent Events",
+            "type": "array"
+          },
+          "redaction_applied": {
+            "default": true,
+            "title": "Redaction Applied",
+            "type": "boolean"
+          },
+          "runtime_mode": {
+            "title": "Runtime Mode",
+            "type": "string"
+          },
+          "schema_version": {
+            "default": "1.0",
+            "title": "Schema Version",
+            "type": "string"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "subsystems": {
+            "additionalProperties": true,
+            "default": {},
+            "title": "Subsystems",
+            "type": "object"
+          },
+          "subsystems_v2": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SubsystemsV2MatrixSchema"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "telemetry": {
+            "additionalProperties": true,
+            "default": {},
+            "title": "Telemetry",
+            "type": "object"
+          },
+          "version": {
+            "title": "Version",
+            "type": "string"
+          },
+          "worker_summary": {
+            "additionalProperties": true,
+            "default": {},
+            "title": "Worker Summary",
+            "type": "object"
+          }
+        },
+        "required": [
+          "exported_at_utc",
+          "app_name",
+          "version",
+          "environment",
+          "runtime_mode",
+          "status"
+        ],
+        "title": "DiagnosticsExportResponse",
+        "type": "object"
+      },
       "EventAnalysisResponse": {
         "additionalProperties": true,
         "properties": {
@@ -2349,6 +2488,128 @@
           "count"
         ],
         "title": "ExecutionOrdersListResponse",
+        "type": "object"
+      },
+      "ExperimentSubmissionListResponse": {
+        "additionalProperties": true,
+        "properties": {
+          "count": {
+            "default": 0,
+            "title": "Count",
+            "type": "integer"
+          },
+          "items": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/ExperimentSubmitResponse"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "title": "ExperimentSubmissionListResponse",
+        "type": "object"
+      },
+      "ExperimentSubmitRequest": {
+        "additionalProperties": true,
+        "properties": {
+          "client_claimed_metrics": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Client Claimed Metrics"
+          },
+          "manifest": {
+            "additionalProperties": true,
+            "title": "Manifest",
+            "type": "object"
+          },
+          "strategy_spec": {
+            "additionalProperties": true,
+            "title": "Strategy Spec",
+            "type": "object"
+          }
+        },
+        "required": [
+          "manifest"
+        ],
+        "title": "ExperimentSubmitRequest",
+        "type": "object"
+      },
+      "ExperimentSubmitResponse": {
+        "additionalProperties": true,
+        "properties": {
+          "approved_live": {
+            "default": false,
+            "title": "Approved Live",
+            "type": "boolean"
+          },
+          "client_claims_ignored": {
+            "default": true,
+            "title": "Client Claims Ignored",
+            "type": "boolean"
+          },
+          "client_result_sha256": {
+            "title": "Client Result Sha256",
+            "type": "string"
+          },
+          "cloud_result_sha256": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cloud Result Sha256"
+          },
+          "created_at_utc": {
+            "title": "Created At Utc",
+            "type": "string"
+          },
+          "experiment_id": {
+            "title": "Experiment Id",
+            "type": "string"
+          },
+          "manifest_sha256": {
+            "title": "Manifest Sha256",
+            "type": "string"
+          },
+          "parity_report": {
+            "additionalProperties": true,
+            "title": "Parity Report",
+            "type": "object"
+          },
+          "submission_id": {
+            "title": "Submission Id",
+            "type": "string"
+          },
+          "verification_status": {
+            "enum": [
+              "REVERIFIED_MATCH",
+              "REVERIFIED_DRIFT",
+              "REJECTED_UNREPRODUCIBLE"
+            ],
+            "title": "Verification Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "submission_id",
+          "experiment_id",
+          "verification_status",
+          "manifest_sha256",
+          "client_result_sha256",
+          "created_at_utc"
+        ],
+        "title": "ExperimentSubmitResponse",
         "type": "object"
       },
       "ExperimentTrialsListResponse": {
@@ -4453,6 +4714,451 @@
         "title": "MarketTemperatureResponse",
         "type": "object"
       },
+      "ModelCard": {
+        "additionalProperties": true,
+        "description": "Standardized ML ModelCard required on all /api/predictions/* responses (Manual v1.1 §8.5 / F19).",
+        "properties": {
+          "calibration": {
+            "$ref": "#/components/schemas/ModelCardCalibration"
+          },
+          "confidence_interval_95": {
+            "$ref": "#/components/schemas/ModelCardConfidenceInterval95"
+          },
+          "data_cutoff_date": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Data Cutoff Date"
+          },
+          "direction_models": {
+            "additionalProperties": true,
+            "default": {},
+            "title": "Direction Models",
+            "type": "object"
+          },
+          "formal_signal_block_reason": {
+            "default": "MODEL_QUALITY_GATE_FAILED",
+            "title": "Formal Signal Block Reason",
+            "type": "string"
+          },
+          "formal_signal_eligible": {
+            "default": false,
+            "title": "Formal Signal Eligible",
+            "type": "boolean"
+          },
+          "generated_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Generated At"
+          },
+          "market_breakdown": {
+            "additionalProperties": true,
+            "default": {},
+            "title": "Market Breakdown",
+            "type": "object"
+          },
+          "missingness": {
+            "$ref": "#/components/schemas/ModelCardMissingness"
+          },
+          "model_version": {
+            "title": "Model Version",
+            "type": "string"
+          },
+          "null_baseline": {
+            "$ref": "#/components/schemas/ModelCardNullBaseline"
+          },
+          "oos_window": {
+            "$ref": "#/components/schemas/ModelCardWindow"
+          },
+          "prediction_horizon_days": {
+            "default": 10,
+            "title": "Prediction Horizon Days",
+            "type": "integer"
+          },
+          "quality_gate_passed": {
+            "default": false,
+            "title": "Quality Gate Passed",
+            "type": "boolean"
+          },
+          "quality_gate_status": {
+            "default": "INSUFFICIENT_OOS",
+            "enum": [
+              "VERIFIED",
+              "WEAK_EDGE",
+              "FAILED_VALIDATION",
+              "INSUFFICIENT_OOS"
+            ],
+            "title": "Quality Gate Status",
+            "type": "string"
+          },
+          "roc_auc_disclaimer": {
+            "default": "ROC-AUC 仅衡量历史排序区分能力，不等同于未来预测胜率，亦不构成自动交易或正式信号资格。",
+            "title": "Roc Auc Disclaimer",
+            "type": "string"
+          },
+          "sample_count": {
+            "$ref": "#/components/schemas/ModelCardSampleCounts"
+          },
+          "schema_version": {
+            "default": "1.1",
+            "title": "Schema Version",
+            "type": "string"
+          },
+          "target_definition": {
+            "title": "Target Definition",
+            "type": "string"
+          },
+          "train_window": {
+            "$ref": "#/components/schemas/ModelCardWindow"
+          }
+        },
+        "required": [
+          "model_version",
+          "target_definition",
+          "train_window",
+          "oos_window",
+          "sample_count",
+          "missingness",
+          "calibration",
+          "null_baseline",
+          "confidence_interval_95"
+        ],
+        "title": "ModelCard",
+        "type": "object"
+      },
+      "ModelCardCalibration": {
+        "additionalProperties": true,
+        "properties": {
+          "calibration_quality": {
+            "default": "INSUFFICIENT",
+            "enum": [
+              "GOOD",
+              "MODERATE",
+              "POOR",
+              "INSUFFICIENT"
+            ],
+            "title": "Calibration Quality",
+            "type": "string"
+          },
+          "long_brier_score": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Long Brier Score"
+          },
+          "long_ece": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Long Ece"
+          },
+          "method": {
+            "default": "platt_sigmoid_chrono_cv",
+            "title": "Method",
+            "type": "string"
+          },
+          "short_brier_score": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Short Brier Score"
+          },
+          "short_ece": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Short Ece"
+          }
+        },
+        "title": "ModelCardCalibration",
+        "type": "object"
+      },
+      "ModelCardConfidenceInterval95": {
+        "additionalProperties": true,
+        "properties": {
+          "long_brier_ci_95": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "number"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Long Brier Ci 95"
+          },
+          "long_roc_auc_ci_95": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "number"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Long Roc Auc Ci 95"
+          },
+          "method": {
+            "default": "deterministic_bootstrap_200",
+            "title": "Method",
+            "type": "string"
+          },
+          "n_bootstrap": {
+            "default": 200,
+            "title": "N Bootstrap",
+            "type": "integer"
+          },
+          "short_brier_ci_95": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "number"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Short Brier Ci 95"
+          },
+          "short_roc_auc_ci_95": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "number"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Short Roc Auc Ci 95"
+          }
+        },
+        "title": "ModelCardConfidenceInterval95",
+        "type": "object"
+      },
+      "ModelCardMissingness": {
+        "additionalProperties": true,
+        "properties": {
+          "feature_missing_rate": {
+            "default": 0.0,
+            "title": "Feature Missing Rate",
+            "type": "number"
+          },
+          "label_unsettled_rate": {
+            "default": 0.0,
+            "title": "Label Unsettled Rate",
+            "type": "number"
+          },
+          "per_feature_max_missing_rate": {
+            "default": 0.0,
+            "title": "Per Feature Max Missing Rate",
+            "type": "number"
+          }
+        },
+        "title": "ModelCardMissingness",
+        "type": "object"
+      },
+      "ModelCardNullBaseline": {
+        "additionalProperties": true,
+        "properties": {
+          "beats_null_baseline": {
+            "default": false,
+            "title": "Beats Null Baseline",
+            "type": "boolean"
+          },
+          "brier_skill_score_long": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Brier Skill Score Long"
+          },
+          "brier_skill_score_short": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Brier Skill Score Short"
+          },
+          "method": {
+            "default": "constant_train_prior",
+            "title": "Method",
+            "type": "string"
+          },
+          "null_brier_long": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Null Brier Long"
+          },
+          "null_brier_short": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Null Brier Short"
+          },
+          "null_roc_auc": {
+            "default": 0.5,
+            "title": "Null Roc Auc",
+            "type": "number"
+          },
+          "prior_long_rate": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Prior Long Rate"
+          },
+          "prior_short_rate": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Prior Short Rate"
+          }
+        },
+        "title": "ModelCardNullBaseline",
+        "type": "object"
+      },
+      "ModelCardSampleCounts": {
+        "additionalProperties": true,
+        "properties": {
+          "oos_samples": {
+            "default": 0,
+            "title": "Oos Samples",
+            "type": "integer"
+          },
+          "symbols_count": {
+            "default": 0,
+            "title": "Symbols Count",
+            "type": "integer"
+          },
+          "total_settled": {
+            "default": 0,
+            "title": "Total Settled",
+            "type": "integer"
+          },
+          "train_samples": {
+            "default": 0,
+            "title": "Train Samples",
+            "type": "integer"
+          }
+        },
+        "title": "ModelCardSampleCounts",
+        "type": "object"
+      },
+      "ModelCardWindow": {
+        "additionalProperties": true,
+        "properties": {
+          "embargo_days": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Embargo Days"
+          },
+          "end_date": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "End Date"
+          },
+          "sample_count": {
+            "default": 0,
+            "title": "Sample Count",
+            "type": "integer"
+          },
+          "start_date": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Start Date"
+          }
+        },
+        "title": "ModelCardWindow",
+        "type": "object"
+      },
       "MonitorEventsListResponse": {
         "additionalProperties": true,
         "properties": {
@@ -5784,6 +6490,17 @@
             ],
             "title": "Feature Importance"
           },
+          "formal_signal_eligible": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Formal Signal Eligible"
+          },
           "generated_at": {
             "anyOf": [
               {
@@ -5803,6 +6520,16 @@
             },
             "title": "Items",
             "type": "array"
+          },
+          "model_card": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ModelCard"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "model_version": {
             "title": "Model Version",
@@ -5889,6 +6616,17 @@
             ],
             "title": "Available"
           },
+          "formal_signal_eligible": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Formal Signal Eligible"
+          },
           "generated_at": {
             "anyOf": [
               {
@@ -5914,6 +6652,16 @@
               }
             ],
             "title": "Items"
+          },
+          "model_card": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ModelCard"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "model_version": {
             "anyOf": [
@@ -7857,6 +8605,1032 @@
           "composite_score"
         ],
         "title": "ScoreResultResponse",
+        "type": "object"
+      },
+      "ScorecardEvaluateRequest": {
+        "additionalProperties": true,
+        "properties": {
+          "judgment_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Judgment Id"
+          },
+          "symbol": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Symbol"
+          },
+          "timeframe": {
+            "anyOf": [
+              {
+                "enum": [
+                  "1h",
+                  "60m",
+                  "4h",
+                  "240m",
+                  "1d",
+                  "1wk",
+                  "1w",
+                  "1mo"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Timeframe"
+          }
+        },
+        "title": "ScorecardEvaluateRequest",
+        "type": "object"
+      },
+      "ScorecardEvaluateResponse": {
+        "additionalProperties": true,
+        "properties": {
+          "evaluated_at_utc": {
+            "title": "Evaluated At Utc",
+            "type": "string"
+          },
+          "evaluated_count": {
+            "title": "Evaluated Count",
+            "type": "integer"
+          },
+          "insufficient_data_count": {
+            "default": 0,
+            "title": "Insufficient Data Count",
+            "type": "integer"
+          },
+          "items": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/ScorecardJudgmentItem"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "matured_count": {
+            "title": "Matured Count",
+            "type": "integer"
+          },
+          "non_trading_count": {
+            "default": 0,
+            "title": "Non Trading Count",
+            "type": "integer"
+          },
+          "pending_count": {
+            "title": "Pending Count",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "evaluated_count",
+          "matured_count",
+          "pending_count",
+          "evaluated_at_utc"
+        ],
+        "title": "ScorecardEvaluateResponse",
+        "type": "object"
+      },
+      "ScorecardFreezeRequest": {
+        "additionalProperties": true,
+        "properties": {
+          "anchor_price": {
+            "exclusiveMinimum": 0.0,
+            "title": "Anchor Price",
+            "type": "number"
+          },
+          "direction": {
+            "enum": [
+              "UP",
+              "DOWN",
+              "NEUTRAL"
+            ],
+            "title": "Direction",
+            "type": "string"
+          },
+          "evidence": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Evidence"
+          },
+          "invalidation_condition": {
+            "anyOf": [
+              {
+                "maxLength": 255,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Invalidation Condition"
+          },
+          "published_at_utc": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Published At Utc"
+          },
+          "replay_cutoff_utc": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Replay Cutoff Utc"
+          },
+          "rule_version": {
+            "default": "chanlun_v45",
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Rule Version",
+            "type": "string"
+          },
+          "snapshot_sha256": {
+            "default": "",
+            "maxLength": 64,
+            "title": "Snapshot Sha256",
+            "type": "string"
+          },
+          "stop_price": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stop Price"
+          },
+          "symbol": {
+            "maxLength": 32,
+            "minLength": 1,
+            "title": "Symbol",
+            "type": "string"
+          },
+          "target_price": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target Price"
+          },
+          "timeframe": {
+            "default": "1d",
+            "enum": [
+              "1h",
+              "60m",
+              "4h",
+              "240m",
+              "1d",
+              "1wk",
+              "1w",
+              "1mo"
+            ],
+            "title": "Timeframe",
+            "type": "string"
+          }
+        },
+        "required": [
+          "symbol",
+          "direction",
+          "anchor_price"
+        ],
+        "title": "ScorecardFreezeRequest",
+        "type": "object"
+      },
+      "ScorecardFreezeResponse": {
+        "additionalProperties": true,
+        "properties": {
+          "ambiguous_touch": {
+            "default": false,
+            "title": "Ambiguous Touch",
+            "type": "boolean"
+          },
+          "anchor_price": {
+            "title": "Anchor Price",
+            "type": "number"
+          },
+          "chart_deeplink": {
+            "title": "Chart Deeplink",
+            "type": "string"
+          },
+          "completed_bars_count": {
+            "default": 0,
+            "title": "Completed Bars Count",
+            "type": "integer"
+          },
+          "created_at_utc": {
+            "title": "Created At Utc",
+            "type": "string"
+          },
+          "direction": {
+            "enum": [
+              "UP",
+              "DOWN",
+              "NEUTRAL"
+            ],
+            "title": "Direction",
+            "type": "string"
+          },
+          "eval_close_price": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Eval Close Price"
+          },
+          "eval_detail": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Eval Detail"
+          },
+          "eval_horizon_bars": {
+            "default": 12,
+            "title": "Eval Horizon Bars",
+            "type": "integer"
+          },
+          "eval_status": {
+            "default": "PENDING",
+            "enum": [
+              "PENDING",
+              "MATURED",
+              "INSUFFICIENT_DATA",
+              "NON_TRADING",
+              "INVALIDATED"
+            ],
+            "title": "Eval Status",
+            "type": "string"
+          },
+          "evaluated_at_utc": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Evaluated At Utc"
+          },
+          "evidence": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Evidence"
+          },
+          "first_touch": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "First Touch"
+          },
+          "hit": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Hit"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "invalidation_condition": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Invalidation Condition"
+          },
+          "judgment": {
+            "$ref": "#/components/schemas/ScorecardJudgmentItem"
+          },
+          "judgment_id": {
+            "title": "Judgment Id",
+            "type": "string"
+          },
+          "mae": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mae"
+          },
+          "market": {
+            "title": "Market",
+            "type": "string"
+          },
+          "matured_bar_date": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Matured Bar Date"
+          },
+          "mfe": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mfe"
+          },
+          "naive_up_hit": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Naive Up Hit"
+          },
+          "published_at_utc": {
+            "title": "Published At Utc",
+            "type": "string"
+          },
+          "replay_cutoff_utc": {
+            "title": "Replay Cutoff Utc",
+            "type": "string"
+          },
+          "return_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Return Pct"
+          },
+          "rule_version": {
+            "title": "Rule Version",
+            "type": "string"
+          },
+          "signed_return_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Signed Return Pct"
+          },
+          "snapshot_sha256": {
+            "title": "Snapshot Sha256",
+            "type": "string"
+          },
+          "status": {
+            "default": "PENDING",
+            "enum": [
+              "PENDING",
+              "MATURED",
+              "INSUFFICIENT_DATA",
+              "NON_TRADING",
+              "INVALIDATED"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "stop_price": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stop Price"
+          },
+          "symbol": {
+            "title": "Symbol",
+            "type": "string"
+          },
+          "target_price": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target Price"
+          },
+          "timeframe": {
+            "title": "Timeframe",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "judgment_id",
+          "symbol",
+          "market",
+          "timeframe",
+          "direction",
+          "anchor_price",
+          "rule_version",
+          "snapshot_sha256",
+          "published_at_utc",
+          "replay_cutoff_utc",
+          "chart_deeplink",
+          "created_at_utc",
+          "judgment"
+        ],
+        "title": "ScorecardFreezeResponse",
+        "type": "object"
+      },
+      "ScorecardJudgmentItem": {
+        "additionalProperties": true,
+        "properties": {
+          "ambiguous_touch": {
+            "default": false,
+            "title": "Ambiguous Touch",
+            "type": "boolean"
+          },
+          "anchor_price": {
+            "title": "Anchor Price",
+            "type": "number"
+          },
+          "chart_deeplink": {
+            "title": "Chart Deeplink",
+            "type": "string"
+          },
+          "completed_bars_count": {
+            "default": 0,
+            "title": "Completed Bars Count",
+            "type": "integer"
+          },
+          "created_at_utc": {
+            "title": "Created At Utc",
+            "type": "string"
+          },
+          "direction": {
+            "enum": [
+              "UP",
+              "DOWN",
+              "NEUTRAL"
+            ],
+            "title": "Direction",
+            "type": "string"
+          },
+          "eval_close_price": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Eval Close Price"
+          },
+          "eval_detail": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Eval Detail"
+          },
+          "eval_horizon_bars": {
+            "default": 12,
+            "title": "Eval Horizon Bars",
+            "type": "integer"
+          },
+          "eval_status": {
+            "default": "PENDING",
+            "enum": [
+              "PENDING",
+              "MATURED",
+              "INSUFFICIENT_DATA",
+              "NON_TRADING",
+              "INVALIDATED"
+            ],
+            "title": "Eval Status",
+            "type": "string"
+          },
+          "evaluated_at_utc": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Evaluated At Utc"
+          },
+          "evidence": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Evidence"
+          },
+          "first_touch": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "First Touch"
+          },
+          "hit": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Hit"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "invalidation_condition": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Invalidation Condition"
+          },
+          "judgment_id": {
+            "title": "Judgment Id",
+            "type": "string"
+          },
+          "mae": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mae"
+          },
+          "market": {
+            "title": "Market",
+            "type": "string"
+          },
+          "matured_bar_date": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Matured Bar Date"
+          },
+          "mfe": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mfe"
+          },
+          "naive_up_hit": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Naive Up Hit"
+          },
+          "published_at_utc": {
+            "title": "Published At Utc",
+            "type": "string"
+          },
+          "replay_cutoff_utc": {
+            "title": "Replay Cutoff Utc",
+            "type": "string"
+          },
+          "return_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Return Pct"
+          },
+          "rule_version": {
+            "title": "Rule Version",
+            "type": "string"
+          },
+          "signed_return_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Signed Return Pct"
+          },
+          "snapshot_sha256": {
+            "title": "Snapshot Sha256",
+            "type": "string"
+          },
+          "status": {
+            "default": "PENDING",
+            "enum": [
+              "PENDING",
+              "MATURED",
+              "INSUFFICIENT_DATA",
+              "NON_TRADING",
+              "INVALIDATED"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "stop_price": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stop Price"
+          },
+          "symbol": {
+            "title": "Symbol",
+            "type": "string"
+          },
+          "target_price": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target Price"
+          },
+          "timeframe": {
+            "title": "Timeframe",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "judgment_id",
+          "symbol",
+          "market",
+          "timeframe",
+          "direction",
+          "anchor_price",
+          "rule_version",
+          "snapshot_sha256",
+          "published_at_utc",
+          "replay_cutoff_utc",
+          "chart_deeplink",
+          "created_at_utc"
+        ],
+        "title": "ScorecardJudgmentItem",
+        "type": "object"
+      },
+      "ScorecardListResponse": {
+        "additionalProperties": true,
+        "properties": {
+          "count": {
+            "default": 0,
+            "title": "Count",
+            "type": "integer"
+          },
+          "eval_horizon_bars": {
+            "default": 12,
+            "title": "Eval Horizon Bars",
+            "type": "integer"
+          },
+          "hit_rate": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Hit Rate"
+          },
+          "items": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/ScorecardJudgmentItem"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "judgments": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/ScorecardJudgmentItem"
+            },
+            "title": "Judgments",
+            "type": "array"
+          },
+          "neutral_count": {
+            "default": 0,
+            "title": "Neutral Count",
+            "type": "integer"
+          },
+          "summary": {
+            "$ref": "#/components/schemas/ScorecardSummary"
+          },
+          "symbol": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Symbol"
+          },
+          "timeframe": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Timeframe"
+          }
+        },
+        "required": [
+          "summary"
+        ],
+        "title": "ScorecardListResponse",
+        "type": "object"
+      },
+      "ScorecardSummary": {
+        "additionalProperties": true,
+        "properties": {
+          "ambiguous_touch_count": {
+            "default": 0,
+            "title": "Ambiguous Touch Count",
+            "type": "integer"
+          },
+          "avg_mae_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Avg Mae Pct"
+          },
+          "avg_mfe_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Avg Mfe Pct"
+          },
+          "denominator_policy": {
+            "default": "ALL_MATURED_DIRECTIONAL_RETAINED_NEUTRAL_SEPARATED",
+            "title": "Denominator Policy",
+            "type": "string"
+          },
+          "directional_matured_count": {
+            "default": 0,
+            "title": "Directional Matured Count",
+            "type": "integer"
+          },
+          "eval_horizon_bars": {
+            "default": 12,
+            "title": "Eval Horizon Bars",
+            "type": "integer"
+          },
+          "hit_count": {
+            "default": 0,
+            "title": "Hit Count",
+            "type": "integer"
+          },
+          "hit_rate": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Hit Rate"
+          },
+          "insufficient_data_count": {
+            "default": 0,
+            "title": "Insufficient Data Count",
+            "type": "integer"
+          },
+          "invalidated_count": {
+            "default": 0,
+            "title": "Invalidated Count",
+            "type": "integer"
+          },
+          "matured_count": {
+            "default": 0,
+            "title": "Matured Count",
+            "type": "integer"
+          },
+          "matured_neutral_count": {
+            "default": 0,
+            "title": "Matured Neutral Count",
+            "type": "integer"
+          },
+          "mean_signed_return_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mean Signed Return Pct"
+          },
+          "median_signed_return_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Median Signed Return Pct"
+          },
+          "miss_count": {
+            "default": 0,
+            "title": "Miss Count",
+            "type": "integer"
+          },
+          "naive_baseline": {
+            "additionalProperties": true,
+            "default": {},
+            "title": "Naive Baseline",
+            "type": "object"
+          },
+          "neutral_count": {
+            "default": 0,
+            "title": "Neutral Count",
+            "type": "integer"
+          },
+          "non_trading_count": {
+            "default": 0,
+            "title": "Non Trading Count",
+            "type": "integer"
+          },
+          "pending_count": {
+            "default": 0,
+            "title": "Pending Count",
+            "type": "integer"
+          },
+          "sl_first_count": {
+            "default": 0,
+            "title": "Sl First Count",
+            "type": "integer"
+          },
+          "total_count": {
+            "default": 0,
+            "title": "Total Count",
+            "type": "integer"
+          },
+          "tp_first_count": {
+            "default": 0,
+            "title": "Tp First Count",
+            "type": "integer"
+          }
+        },
+        "title": "ScorecardSummary",
         "type": "object"
       },
       "ScreenerItemSchema": {
@@ -9820,6 +11594,141 @@
         "title": "StrategyVersionsListResponse",
         "type": "object"
       },
+      "SubsystemV2ItemSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "blocks_operations": {
+            "default": false,
+            "title": "Blocks Operations",
+            "type": "boolean"
+          },
+          "data_freshness": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Data Freshness"
+          },
+          "details": {
+            "additionalProperties": true,
+            "default": {},
+            "title": "Details",
+            "type": "object"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "freshness_seconds": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Freshness Seconds"
+          },
+          "key": {
+            "title": "Key",
+            "type": "string"
+          },
+          "label_zh": {
+            "title": "Label Zh",
+            "type": "string"
+          },
+          "last_success_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Success At"
+          },
+          "next_action_zh": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Action Zh"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "key",
+          "status",
+          "label_zh"
+        ],
+        "title": "SubsystemV2ItemSchema",
+        "type": "object"
+      },
+      "SubsystemsV2MatrixSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "auth": {
+            "$ref": "#/components/schemas/SubsystemV2ItemSchema"
+          },
+          "background_scan": {
+            "$ref": "#/components/schemas/SubsystemV2ItemSchema"
+          },
+          "broker_execution": {
+            "$ref": "#/components/schemas/SubsystemV2ItemSchema"
+          },
+          "cloud_api": {
+            "$ref": "#/components/schemas/SubsystemV2ItemSchema"
+          },
+          "daily_report_scheduler": {
+            "$ref": "#/components/schemas/SubsystemV2ItemSchema"
+          },
+          "data_feeds": {
+            "$ref": "#/components/schemas/SubsystemV2ItemSchema"
+          },
+          "database": {
+            "$ref": "#/components/schemas/SubsystemV2ItemSchema"
+          },
+          "local_engine": {
+            "$ref": "#/components/schemas/SubsystemV2ItemSchema"
+          },
+          "notification_channels": {
+            "$ref": "#/components/schemas/SubsystemV2ItemSchema"
+          }
+        },
+        "required": [
+          "auth",
+          "local_engine",
+          "data_feeds",
+          "cloud_api",
+          "background_scan",
+          "daily_report_scheduler",
+          "notification_channels",
+          "broker_execution",
+          "database"
+        ],
+        "title": "SubsystemsV2MatrixSchema",
+        "type": "object"
+      },
       "SymbolGuardsResponse": {
         "additionalProperties": true,
         "properties": {
@@ -9890,6 +11799,17 @@
             ],
             "title": "Feature Importance"
           },
+          "formal_signal_eligible": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Formal Signal Eligible"
+          },
           "generated_at": {
             "anyOf": [
               {
@@ -9911,6 +11831,16 @@
               }
             ],
             "title": "Market"
+          },
+          "model_card": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ModelCard"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "model_version": {
             "title": "Model Version",
@@ -10023,6 +11953,307 @@
         "title": "SymbolPredictionResponse",
         "type": "object"
       },
+      "SyncDeltaItem": {
+        "additionalProperties": true,
+        "properties": {
+          "object_id": {
+            "title": "Object Id",
+            "type": "string"
+          },
+          "object_type": {
+            "title": "Object Type",
+            "type": "string"
+          },
+          "operation_id": {
+            "title": "Operation Id",
+            "type": "string"
+          },
+          "payload": {
+            "additionalProperties": true,
+            "title": "Payload",
+            "type": "object"
+          },
+          "payload_sha256": {
+            "title": "Payload Sha256",
+            "type": "string"
+          },
+          "seq": {
+            "title": "Seq",
+            "type": "integer"
+          },
+          "updated_at_utc": {
+            "title": "Updated At Utc",
+            "type": "string"
+          },
+          "version": {
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "seq",
+          "operation_id",
+          "object_type",
+          "object_id",
+          "version",
+          "payload",
+          "payload_sha256",
+          "updated_at_utc"
+        ],
+        "title": "SyncDeltaItem",
+        "type": "object"
+      },
+      "SyncHandshakeRequest": {
+        "additionalProperties": true,
+        "properties": {
+          "client_id": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Client Id"
+          },
+          "client_version": {
+            "default": "4.5.0",
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Client Version",
+            "type": "string"
+          },
+          "runtime_mode": {
+            "anyOf": [
+              {
+                "maxLength": 32,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Runtime Mode"
+          },
+          "schema_version": {
+            "default": "1.1",
+            "maxLength": 32,
+            "minLength": 1,
+            "title": "Schema Version",
+            "type": "string"
+          }
+        },
+        "title": "SyncHandshakeRequest",
+        "type": "object"
+      },
+      "SyncHandshakeResponse": {
+        "additionalProperties": true,
+        "properties": {
+          "allowed_sync_objects": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Allowed Sync Objects",
+            "type": "array"
+          },
+          "client_version": {
+            "title": "Client Version",
+            "type": "string"
+          },
+          "compatible": {
+            "title": "Compatible",
+            "type": "boolean"
+          },
+          "degraded_features": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Degraded Features",
+            "type": "array"
+          },
+          "min_client_version": {
+            "title": "Min Client Version",
+            "type": "string"
+          },
+          "readonly_cloud_objects": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Readonly Cloud Objects",
+            "type": "array"
+          },
+          "schema_version": {
+            "title": "Schema Version",
+            "type": "string"
+          },
+          "server_version": {
+            "title": "Server Version",
+            "type": "string"
+          },
+          "session_scope": {
+            "title": "Session Scope",
+            "type": "string"
+          }
+        },
+        "required": [
+          "compatible",
+          "min_client_version",
+          "server_version",
+          "schema_version",
+          "client_version",
+          "session_scope",
+          "allowed_sync_objects",
+          "readonly_cloud_objects"
+        ],
+        "title": "SyncHandshakeResponse",
+        "type": "object"
+      },
+      "SyncPullResponse": {
+        "additionalProperties": true,
+        "properties": {
+          "count": {
+            "default": 0,
+            "title": "Count",
+            "type": "integer"
+          },
+          "has_more": {
+            "default": false,
+            "title": "Has More",
+            "type": "boolean"
+          },
+          "items": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/SyncDeltaItem"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "next_cursor": {
+            "title": "Next Cursor",
+            "type": "string"
+          },
+          "server_time_utc": {
+            "title": "Server Time Utc",
+            "type": "string"
+          }
+        },
+        "required": [
+          "next_cursor",
+          "server_time_utc"
+        ],
+        "title": "SyncPullResponse",
+        "type": "object"
+      },
+      "SyncPushRequest": {
+        "additionalProperties": true,
+        "properties": {
+          "base_version": {
+            "minimum": 0.0,
+            "title": "Base Version",
+            "type": "integer"
+          },
+          "object_id": {
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Object Id",
+            "type": "string"
+          },
+          "object_type": {
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Object Type",
+            "type": "string"
+          },
+          "operation_id": {
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Operation Id",
+            "type": "string"
+          },
+          "payload": {
+            "additionalProperties": true,
+            "title": "Payload",
+            "type": "object"
+          }
+        },
+        "required": [
+          "operation_id",
+          "object_type",
+          "object_id",
+          "base_version"
+        ],
+        "title": "SyncPushRequest",
+        "type": "object"
+      },
+      "SyncPushResponse": {
+        "additionalProperties": true,
+        "properties": {
+          "cloud_version": {
+            "title": "Cloud Version",
+            "type": "integer"
+          },
+          "cursor": {
+            "title": "Cursor",
+            "type": "string"
+          },
+          "idempotent_replay": {
+            "default": false,
+            "title": "Idempotent Replay",
+            "type": "boolean"
+          },
+          "object_id": {
+            "title": "Object Id",
+            "type": "string"
+          },
+          "object_type": {
+            "title": "Object Type",
+            "type": "string"
+          },
+          "operation_id": {
+            "title": "Operation Id",
+            "type": "string"
+          },
+          "payload": {
+            "additionalProperties": true,
+            "title": "Payload",
+            "type": "object"
+          },
+          "payload_sha256": {
+            "title": "Payload Sha256",
+            "type": "string"
+          },
+          "status": {
+            "default": "APPLIED",
+            "title": "Status",
+            "type": "string"
+          },
+          "updated_at_utc": {
+            "title": "Updated At Utc",
+            "type": "string"
+          },
+          "version": {
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "operation_id",
+          "object_type",
+          "object_id",
+          "version",
+          "cloud_version",
+          "cursor",
+          "payload",
+          "payload_sha256",
+          "updated_at_utc"
+        ],
+        "title": "SyncPushResponse",
+        "type": "object"
+      },
       "SystemHealthResponse": {
         "additionalProperties": true,
         "properties": {
@@ -10133,6 +12364,16 @@
             "default": {},
             "title": "Subsystems",
             "type": "object"
+          },
+          "subsystems_v2": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SubsystemsV2MatrixSchema"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "version": {
             "title": "Version",
@@ -16022,9 +18263,31 @@
         ]
       }
     },
+    "/api/settings/diagnostics/export": {
+      "get": {
+        "description": "Export a secret-redacted diagnostics & 7-domain OTel telemetry bundle (zero secrets/tokens/cookies/tracebacks).",
+        "operationId": "export_redacted_diagnostics_api_settings_diagnostics_export_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DiagnosticsExportResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Export Redacted Diagnostics",
+        "tags": [
+          "System Settings"
+        ]
+      }
+    },
     "/api/settings/health": {
       "get": {
-        "description": "Public-safe unified health check of database, cache, and 5 independent subsystems (P0-03).\nRedacts internal DB hostnames when accessed by unauthenticated public visitors.",
+        "description": "Public-safe unified health check of database, cache, legacy 5 subsystems, and 9-key `subsystems_v2` (P0-03 / F21).\nRedacts internal DB hostnames when accessed by unauthenticated public visitors.",
         "operationId": "get_system_health_api_settings_health_get",
         "responses": {
           "200": {
@@ -18140,6 +20403,308 @@
         ]
       }
     },
+    "/api/sync/experiments": {
+      "get": {
+        "description": "List recent ExperimentManifest submissions and independent cloud re-verification results.",
+        "operationId": "sync_list_experiments_api_sync_experiments_get",
+        "parameters": [
+          {
+            "description": "Max experiment submissions returned",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "description": "Max experiment submissions returned",
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExperimentSubmissionListResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Sync List Experiments",
+        "tags": [
+          "Local-Cloud Sync"
+        ]
+      }
+    },
+    "/api/sync/experiments/submit": {
+      "post": {
+        "description": "Submit a 15-field ExperimentManifest for independent cloud re-verification (client claims ignored).",
+        "operationId": "sync_submit_experiment_api_sync_experiments_submit_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ExperimentSubmitRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExperimentSubmitResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Sync Submit Experiment",
+        "tags": [
+          "Local-Cloud Sync"
+        ]
+      }
+    },
+    "/api/sync/experiments/{submission_id}": {
+      "get": {
+        "description": "Fetch an individual experiment submission and its cloud parity report.",
+        "operationId": "sync_get_experiment_api_sync_experiments__submission_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "submission_id",
+            "required": true,
+            "schema": {
+              "title": "Submission Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExperimentSubmitResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Sync Get Experiment",
+        "tags": [
+          "Local-Cloud Sync"
+        ]
+      }
+    },
+    "/api/sync/handshake": {
+      "post": {
+        "description": "Negotiate schema 1.1 compatibility, allowed sync scopes, readonly cloud objects, and degraded features.",
+        "operationId": "sync_handshake_api_sync_handshake_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SyncHandshakeRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SyncHandshakeResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Sync Handshake",
+        "tags": [
+          "Local-Cloud Sync"
+        ]
+      }
+    },
+    "/api/sync/pull": {
+      "get": {
+        "description": "Pull ordered incremental sync deltas after the given monotonic cursor.",
+        "operationId": "sync_pull_api_sync_pull_get",
+        "parameters": [
+          {
+            "description": "Monotonic sequence cursor from previous pull",
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": "",
+              "description": "Monotonic sequence cursor from previous pull",
+              "title": "Cursor"
+            }
+          },
+          {
+            "description": "Comma-separated object types to filter",
+            "in": "query",
+            "name": "types",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Comma-separated object types to filter",
+              "title": "Types"
+            }
+          },
+          {
+            "description": "Max delta records per page",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 100,
+              "description": "Max delta records per page",
+              "maximum": 500,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SyncPullResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Sync Pull",
+        "tags": [
+          "Local-Cloud Sync"
+        ]
+      }
+    },
+    "/api/sync/push": {
+      "post": {
+        "description": "Push a versioned syncable object with operation_id idempotency, 409 diff conflict, and 403 formal guard.",
+        "operationId": "sync_push_api_sync_push_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SyncPushRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SyncPushResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Sync Push",
+        "tags": [
+          "Local-Cloud Sync"
+        ]
+      }
+    },
     "/api/trading/accounts": {
       "get": {
         "operationId": "api_list_accounts_api_trading_accounts_get",
@@ -18291,6 +20856,58 @@
           }
         },
         "summary": "Api Update Account",
+        "tags": [
+          "AI Trading & Broker Hub"
+        ]
+      }
+    },
+    "/api/trading/accounts/{account_id}/reconcile": {
+      "post": {
+        "operationId": "api_reconcile_account_orders_api_trading_accounts__account_id__reconcile_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "account_id",
+            "required": true,
+            "schema": {
+              "title": "Account Id",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "expire_pending",
+            "required": false,
+            "schema": {
+              "default": true,
+              "title": "Expire Pending",
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OrdersReconcileResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Api Reconcile Account Orders",
         "tags": [
           "AI Trading & Broker Hub"
         ]
@@ -20411,6 +23028,242 @@
           }
         },
         "summary": "Get Symbol Trend Analysis",
+        "tags": [
+          "K-Line Trend Workbench"
+        ]
+      }
+    },
+    "/api/trend/scorecard": {
+      "get": {
+        "description": "Retrieve Frozen 12-Bar Direction Scorecard summary (neutral separated, misses retained) and ledger items.",
+        "operationId": "list_scorecard_judgments_api_trend_scorecard_get",
+        "parameters": [
+          {
+            "description": "Optional symbol filter",
+            "in": "query",
+            "name": "symbol",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Optional symbol filter",
+              "title": "Symbol"
+            }
+          },
+          {
+            "description": "Optional timeframe filter (1h | 4h | 1d | 1wk | 1mo)",
+            "in": "query",
+            "name": "timeframe",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Optional timeframe filter (1h | 4h | 1d | 1wk | 1mo)",
+              "title": "Timeframe"
+            }
+          },
+          {
+            "description": "Optional eval_status filter",
+            "in": "query",
+            "name": "status",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Optional eval_status filter",
+              "title": "Status"
+            }
+          },
+          {
+            "description": "Max scorecard entries returned",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 200,
+              "description": "Max scorecard entries returned",
+              "maximum": 500,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScorecardListResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Scorecard Judgments",
+        "tags": [
+          "K-Line Trend Workbench"
+        ]
+      }
+    },
+    "/api/trend/scorecard/evaluate": {
+      "post": {
+        "description": "Evaluate pending directional judgments strictly after 12 completed post-publish bars.",
+        "operationId": "evaluate_scorecard_judgments_api_trend_scorecard_evaluate_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/ScorecardEvaluateRequest"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Body"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScorecardEvaluateResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Evaluate Scorecard Judgments",
+        "tags": [
+          "K-Line Trend Workbench"
+        ]
+      }
+    },
+    "/api/trend/scorecard/freeze": {
+      "post": {
+        "description": "Freeze an immutable publish-time directional judgment for 12-complete-bar evaluation (Q02 / F16).",
+        "operationId": "freeze_scorecard_judgment_api_trend_scorecard_freeze_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ScorecardFreezeRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScorecardFreezeResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Freeze Scorecard Judgment",
+        "tags": [
+          "K-Line Trend Workbench"
+        ]
+      }
+    },
+    "/api/trend/scorecard/{judgment_id}": {
+      "get": {
+        "description": "Retrieve a single immutable frozen directional judgment (append-only; DELETE/PUT/PATCH return 405).",
+        "operationId": "get_scorecard_judgment_detail_api_trend_scorecard__judgment_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "judgment_id",
+            "required": true,
+            "schema": {
+              "title": "Judgment Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScorecardJudgmentItem"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Scorecard Judgment Detail",
         "tags": [
           "K-Line Trend Workbench"
         ]
