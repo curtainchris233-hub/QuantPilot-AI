@@ -130,14 +130,15 @@ def get_trade_journal(
             elif ord_row.status == "RISK_REJECTED":
                 risk_rejected_count += 1
 
+            has_fill = ord_row.status == "FILLED" or float(ord_row.filled_qty or 0.0) > 1e-9
             exec_price = (
                 float(ord_row.filled_avg_price)
                 if ord_row.filled_avg_price is not None and float(ord_row.filled_avg_price) > 0
-                else (float(ord_row.reference_price) if ord_row.status == "FILLED" else None)
+                else (float(ord_row.reference_price) if has_fill else None)
             )
             slip_bps = (
                 compute_signed_slippage_bps(ord_row.side, float(ord_row.reference_price), exec_price)
-                if ord_row.status == "FILLED"
+                if has_fill
                 else None
             )
             if slip_bps is not None:
@@ -146,7 +147,7 @@ def get_trade_journal(
             native_ccy = infer_native_currency(ord_row.symbol, ord_row.currency)
             ord_fx_rates = parse_fx_rates_anchor(getattr(ord_row, "fx_rates_json", None))
 
-            if ord_row.status in ("FILLED", "VETO_BLOCKED", "RISK_REJECTED"):
+            if has_fill or ord_row.status in ("VETO_BLOCKED", "RISK_REJECTED", "PARTIALLY_FILLED"):
                 recent_executions.append(
                     {
                         "order_id": ord_row.id,
@@ -159,7 +160,9 @@ def get_trade_journal(
                         "bot_id": ord_row.bot_id,
                         "source": ord_row.source,
                         "status": ord_row.status,
-                        "quantity": float(ord_row.filled_qty or ord_row.quantity),
+                        "quantity": float(ord_row.filled_qty if float(ord_row.filled_qty or 0.0) > 0 else ord_row.quantity),
+                        "ordered_quantity": float(ord_row.quantity),
+                        "filled_qty": float(ord_row.filled_qty or 0.0),
                         "reference_price": float(ord_row.reference_price),
                         "filled_avg_price": exec_price,
                         "slippage_bps": slip_bps,
@@ -173,11 +176,11 @@ def get_trade_journal(
                     }
                 )
 
-            if ord_row.status != "FILLED":
+            if not has_fill:
                 continue
 
             filled_orders_count += 1
-            qty = float(ord_row.filled_qty or ord_row.quantity)
+            qty = float(ord_row.filled_qty) if float(ord_row.filled_qty or 0.0) > 0 else float(ord_row.quantity)
             if qty <= 0 or exec_price is None:
                 continue
             fee = float(ord_row.fee or 0.0)

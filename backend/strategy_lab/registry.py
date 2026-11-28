@@ -16,6 +16,7 @@ from database import SessionLocal, ensure_bot_tables, ensure_monitor_tables, ens
 from models.bot import TradingBot
 from models.shadow import ShadowSession, ShadowTrade
 from models.strategy_registry import (
+    StrategyApproval,
     StrategyDriftEvent,
     StrategyExperiment,
     StrategyValidationReport,
@@ -146,7 +147,52 @@ def serialize_experiment(row: StrategyExperiment) -> Dict[str, Any]:
     }
 
 
+def build_6_stage_promotion_summary(stages: Sequence[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """Map the 12 granular audit checks into 6 zero-duplication user-facing promotion gates (P1-04)."""
+    by_idx = {int(st.get("index") or 0): st for st in (stages or []) if isinstance(st, dict)}
+    groups = [
+        (1, "DATA_AND_NO_LOOKAHEAD", "数据质量与防未来函数", (1, 2)),
+        (2, "REALISTIC_OOS_EDGE", "真实规则回测与独立样本外", (3, 4)),
+        (3, "WFO_PARAM_REGIME", "滚动窗口·参数高原·牛熊适应", (5, 6, 7)),
+        (4, "STRESS_AND_DE_OVERFIT", "双倍摩擦压力·重采样·DSR/PBO", (8, 9, 10)),
+        (5, "FORWARD_SHADOW_PROOF", "实时影子盘前向验证", (11,)),
+        (6, "HUMAN_LIVE_APPROVAL", "人工复核与分策略实盘授权", (12,)),
+    ]
+    out: List[Dict[str, Any]] = []
+    for g_idx, code, name_zh, sub_nums in groups:
+        subs = [by_idx[n] for n in sub_nums if n in by_idx]
+        statuses = [str(s.get("status") or "PENDING").upper() for s in subs]
+        if not statuses:
+            g_status = "PENDING"
+        elif all(st == "PASS" for st in statuses):
+            g_status = "PASS"
+        elif "FAIL" in statuses:
+            g_status = "FAIL"
+        else:
+            g_status = "PENDING"
+        out.append(
+            {
+                "gate_index": g_idx,
+                "code": code,
+                "name_zh": name_zh,
+                "status": g_status,
+                "passed_sub_count": sum(1 for st in statuses if st == "PASS"),
+                "total_sub_count": len(sub_nums),
+                "sub_stage_indices": list(sub_nums),
+            }
+        )
+    return out
+
+
 def serialize_validation_report(row: StrategyValidationReport) -> Dict[str, Any]:
+    stages = _parse_json(row.stages_json, [])
+    rec = str(row.recommendation or "CONTINUE_RESEARCH").upper()
+    if rec in ("APPROVED_LIVE", "READY_FOR_HUMAN_APPROVAL", "PROMOTE_TO_SHADOW"):
+        verdict_code = "READY_FOR_NEXT_STAGE_SIM"
+    elif rec == "RETIRE" or row.overall_status == "HOLDOUT_CONTAMINATED":
+        verdict_code = "ELIMINATED_OR_BELOW_THRESHOLD"
+    else:
+        verdict_code = "CONTINUE_RESEARCH"
     return {
         "id": row.id,
         "strategy_version_id": row.strategy_version_id,
@@ -155,7 +201,9 @@ def serialize_validation_report(row: StrategyValidationReport) -> Dict[str, Any]
         "market": row.market,
         "timeframe": row.timeframe,
         "frozen_thresholds": _parse_json(row.frozen_thresholds_json, DEFAULT_FROZEN_THRESHOLDS),
-        "stages": _parse_json(row.stages_json, []),
+        "stages": stages,
+        "six_stage_summary": build_6_stage_promotion_summary(stages),
+        "research_verdict_code": verdict_code,
         "overall_status": row.overall_status,
         "passed_stages_count": int(row.passed_stages_count or 0),
         "core_10_passed": bool(row.core_10_passed),
@@ -634,8 +682,324 @@ def approve_strategy_version_for_live(
         db.close()
 
 
+def serialize_strategy_approval(
+    row: StrategyApproval,
+    *,
+    version_tag: Optional[str] = None,
+    account_name: Optional[str] = None,
+) -> Dict[str, Any]:
+    now_naive = _utc_naive_now()
+    expired = bool(row.expires_at is not None and row.expires_at <= now_naive)
+    revoked = row.revoked_at is not None
+    status = "REVOKED" if revoked else ("EXPIRED" if expired else "ACTIVE")
+    return {
+        "id": row.id,
+        "approval_uid": row.approval_uid,
+        "strategy_version_id": row.strategy_version_id,
+        "version_tag": version_tag,
+        "strategy_id": row.strategy_id,
+        "account_id": row.account_id,
+        "account_name": account_name,
+        "allowed_symbols": _parse_json(row.allowed_symbols_json, []),
+        "max_capital": round(float(row.max_capital or 0.0), 2),
+        "max_risk_per_trade_pct": round(float(row.max_risk_per_trade_pct or 1.0), 2),
+        "status": status,
+        "is_active": status == "ACTIVE",
+        "approved_by": row.approved_by,
+        "approval_note": row.approval_note,
+        "issued_at": _iso_utc(row.issued_at),
+        "expires_at": _iso_utc(row.expires_at),
+        "revoked_at": _iso_utc(row.revoked_at),
+        "revoked_by": row.revoked_by,
+        "revoke_reason": row.revoke_reason,
+    }
+
+
+def create_strategy_approval(payload: Dict[str, Any]) -> Dict[str, Any]:
+    """Issue a scoped per-strategy live authorization `(strategy_version_id, account_id, allowed_symbols, max_capital)`."""
+    from datetime import timedelta
+    from database import ensure_trading_tables
+    from models.trading import BrokerAccount
+
+    ensure_strategy_tables()
+    ensure_trading_tables()
+    ensure_bot_tables()
+
+    ver_id_raw = payload.get("strategy_version_id")
+    acct_id_raw = payload.get("account_id")
+    if ver_id_raw in (None, "") or acct_id_raw in (None, ""):
+        raise ValueError("签发分策略实盘授权必须指定 strategy_version_id 与 account_id。")
+    ver_id = int(ver_id_raw)
+    acct_id = int(acct_id_raw)
+
+    reviewer = str(payload.get("approved_by") or "").strip()
+    if len(reviewer) < 2:
+        raise ValueError("签发分策略实盘授权必须提供审核人标识（approved_by）。")
+
+    raw_syms = payload.get("allowed_symbols")
+    if isinstance(raw_syms, str):
+        tokens = [s.strip() for s in raw_syms.replace("，", ",").split(",") if s.strip()]
+    elif isinstance(raw_syms, list):
+        tokens = [str(s).strip() for s in raw_syms if str(s).strip()]
+    else:
+        tokens = []
+    allowed_symbols: List[str] = []
+    for tok in tokens:
+        canon = resolve_symbol_identity(tok)["canonical"]
+        if canon not in allowed_symbols:
+            allowed_symbols.append(canon)
+    if not allowed_symbols:
+        raise ValueError("分策略实盘授权必须至少限定 1 只白名单标的（allowed_symbols）。")
+
+    max_capital = float(payload.get("max_capital") or 0.0)
+    if max_capital <= 0:
+        raise ValueError("策略最大分配本金（max_capital）必须大于 0。")
+
+    max_risk_pct = float(payload.get("max_risk_per_trade_pct") if payload.get("max_risk_per_trade_pct") is not None else 1.0)
+    if not (0.1 <= max_risk_pct <= 5.0):
+        raise ValueError("单笔风险上限（max_risk_per_trade_pct）须在 0.1% ~ 5.0% 之间。")
+
+    valid_days_raw = payload.get("valid_days")
+    expires_at: Optional[datetime] = None
+    if valid_days_raw not in (None, ""):
+        vd = int(valid_days_raw)
+        if vd <= 0 or vd > 365:
+            raise ValueError("授权有效天数（valid_days）须在 1 ~ 365 天之间。")
+        expires_at = _utc_naive_now() + timedelta(days=vd)
+
+    db = SessionLocal()
+    try:
+        ver = db.query(StrategyVersion).filter_by(id=ver_id).first()
+        if ver is None:
+            raise LookupError("策略版本不存在。")
+        if ver.lifecycle_state != "APPROVED_LIVE":
+            raise ValueError(
+                f"策略版本 {ver.version_tag} 当前状态为 {ver.lifecycle_state}（尚未通过 12 阶全链路准入 APPROVED_LIVE），"
+                "禁止签发分策略实盘资金授权！"
+            )
+        acct = db.query(BrokerAccount).filter_by(id=acct_id).first()
+        if acct is None:
+            raise LookupError("指定的交易账户不存在。")
+
+        # Supersede any prior active approval on the same (strategy_version_id, account_id)
+        now_naive = _utc_naive_now()
+        for prev in (
+            db.query(StrategyApproval)
+            .filter(
+                StrategyApproval.strategy_version_id == ver.id,
+                StrategyApproval.account_id == acct.id,
+                StrategyApproval.revoked_at.is_(None),
+            )
+            .all()
+        ):
+            prev.revoked_at = now_naive
+            prev.revoked_by = reviewer[:64]
+            prev.revoke_reason = "由新签发授权记录自动替换"
+
+        uid = f"APPR-{ver.strategy_id[:16].upper()}-{uuid.uuid4().hex[:10].upper()}"
+        row = StrategyApproval(
+            approval_uid=uid,
+            strategy_version_id=ver.id,
+            strategy_id=ver.strategy_id,
+            account_id=acct.id,
+            allowed_symbols_json=json.dumps(allowed_symbols, ensure_ascii=False),
+            max_capital=max_capital,
+            max_risk_per_trade_pct=max_risk_pct,
+            approved_by=reviewer[:64],
+            approval_note=str(payload.get("approval_note") or "人工签署分策略实盘独立授权")[:350],
+            issued_at=now_naive,
+            expires_at=expires_at,
+        )
+        db.add(row)
+        db.commit()
+        db.refresh(row)
+        return serialize_strategy_approval(row, version_tag=ver.version_tag, account_name=acct.name)
+    except Exception:
+        db.rollback()
+        raise
+    finally:
+        db.close()
+
+
+def revoke_strategy_approval(
+    approval_id: int,
+    *,
+    revoked_by: str = "admin",
+    reason: str = "人工主动吊销分策略实盘授权",
+) -> Dict[str, Any]:
+    """Revoke a StrategyApproval and immediately halt any RUNNING live bots bound to it."""
+    from database import ensure_trading_tables
+    from models.trading import BrokerAccount
+
+    ensure_strategy_tables()
+    ensure_trading_tables()
+    ensure_bot_tables()
+
+    db = SessionLocal()
+    try:
+        row = db.query(StrategyApproval).filter_by(id=int(approval_id)).first()
+        if row is None:
+            raise LookupError("实盘授权记录不存在。")
+        if row.revoked_at is None:
+            row.revoked_at = _utc_naive_now()
+            row.revoked_by = str(revoked_by or "admin").strip()[:64]
+            row.revoke_reason = str(reason or "人工主动吊销分策略实盘授权").strip()[:350]
+
+        halted = 0
+        for bot in (
+            db.query(TradingBot)
+            .filter(
+                TradingBot.account_id == row.account_id,
+                TradingBot.strategy_version_id == row.strategy_version_id,
+                TradingBot.status == "RUNNING",
+            )
+            .all()
+        ):
+            bot.status = "HALTED_BY_RISK"
+            bot.halt_reason = f"分策略实盘授权 {row.approval_uid} 已吊销：{row.revoke_reason}"[:300]
+            halted += 1
+
+        ver = db.query(StrategyVersion).filter_by(id=row.strategy_version_id).first()
+        acct = db.query(BrokerAccount).filter_by(id=row.account_id).first()
+        db.commit()
+        db.refresh(row)
+        out = serialize_strategy_approval(
+            row,
+            version_tag=ver.version_tag if ver else None,
+            account_name=acct.name if acct else None,
+        )
+        out["halted_bots"] = halted
+        return out
+    except Exception:
+        db.rollback()
+        raise
+    finally:
+        db.close()
+
+
+def list_strategy_approvals(
+    *,
+    account_id: Optional[int] = None,
+    strategy_version_id: Optional[int] = None,
+    active_only: bool = False,
+) -> Dict[str, Any]:
+    from database import ensure_trading_tables
+    from models.trading import BrokerAccount
+
+    ensure_strategy_tables()
+    ensure_trading_tables()
+    db = SessionLocal()
+    try:
+        q = db.query(StrategyApproval)
+        if account_id is not None:
+            q = q.filter(StrategyApproval.account_id == int(account_id))
+        if strategy_version_id is not None:
+            q = q.filter(StrategyApproval.strategy_version_id == int(strategy_version_id))
+        rows = q.order_by(StrategyApproval.id.desc()).limit(200).all()
+        ver_map = {v.id: v.version_tag for v in db.query(StrategyVersion).all()}
+        acct_map = {a.id: a.name for a in db.query(BrokerAccount).all()}
+        items = [
+            serialize_strategy_approval(
+                r,
+                version_tag=ver_map.get(r.strategy_version_id),
+                account_name=acct_map.get(r.account_id),
+            )
+            for r in rows
+        ]
+        if active_only:
+            items = [it for it in items if it["is_active"]]
+        return {
+            "count": len(items),
+            "active_count": sum(1 for it in items if it["is_active"]),
+            "items": items,
+        }
+    finally:
+        db.close()
+
+
+def verify_strategy_live_approval(
+    db,
+    *,
+    account_id: int,
+    account_environment: str,
+    strategy_id: Optional[str],
+    strategy_version_id: Optional[int] = None,
+    approval_id: Optional[int] = None,
+    symbol: Optional[str] = None,
+    symbols: Optional[Sequence[str]] = None,
+    order_notional: Optional[float] = None,
+    risk_per_trade_pct: Optional[float] = None,
+) -> Optional[Dict[str, Any]]:
+    """Non-bypassable M4 gate: LIVE strategy orders/bots require an ACTIVE scoped StrategyApproval."""
+    if str(account_environment or "").upper() != "LIVE":
+        return None
+    if not strategy_id and strategy_version_id is None and approval_id is None:
+        return None
+
+    ensure_strategy_tables()
+    ver: Optional[StrategyVersion] = None
+    if strategy_version_id is not None:
+        ver = db.query(StrategyVersion).filter_by(id=int(strategy_version_id)).first()
+    if ver is None and strategy_id:
+        ver = (
+            db.query(StrategyVersion)
+            .filter_by(strategy_id=strategy_id, lifecycle_state="APPROVED_LIVE")
+            .order_by(StrategyVersion.id.desc())
+            .first()
+        )
+    if ver is None or ver.lifecycle_state != "APPROVED_LIVE":
+        cur_state = ver.lifecycle_state if ver is not None else "UNVALIDATED"
+        raise ValueError(
+            f"实盘准入拦截：策略 {strategy_id or strategy_version_id} 当前状态为 {cur_state}（未完成 12 阶验真与人工签署 APPROVED_LIVE），"
+            "严禁接入真实资金账户（LIVE）！"
+        )
+
+    q = db.query(StrategyApproval).filter(
+        StrategyApproval.strategy_version_id == ver.id,
+        StrategyApproval.account_id == int(account_id),
+        StrategyApproval.revoked_at.is_(None),
+    )
+    if approval_id is not None:
+        q = q.filter(StrategyApproval.id == int(approval_id))
+    appr = q.order_by(StrategyApproval.id.desc()).first()
+    if appr is None:
+        raise ValueError(
+            f"实盘策略独立授权拦截：策略版本 {ver.version_tag} 尚未针对实盘账户 #{account_id} 签发有效 StrategyApproval（全局 LIVE_AUTO 不能替代分策略独立授权）！"
+        )
+
+    now_naive = _utc_naive_now()
+    if appr.expires_at is not None and appr.expires_at <= now_naive:
+        raise ValueError(
+            f"实盘策略独立授权拦截：授权单 {appr.approval_uid} 已过期（{_iso_utc(appr.expires_at)}），请重新审核续签。"
+        )
+
+    allowed_syms = [str(s).upper() for s in _parse_json(appr.allowed_symbols_json, [])]
+    check_syms: List[str] = []
+    if symbol:
+        check_syms.append(str(symbol).strip().upper())
+    if symbols:
+        check_syms.extend(str(s).strip().upper() for s in symbols if str(s).strip())
+    for cs in check_syms:
+        if cs not in allowed_syms:
+            raise ValueError(
+                f"实盘策略独立授权拦截：标的 {cs} 不在授权单 {appr.approval_uid} 的允许范围（{', '.join(allowed_syms)}）内。"
+            )
+
+    if order_notional is not None and float(order_notional) > float(appr.max_capital) + 1e-6:
+        raise ValueError(
+            f"实盘策略独立授权拦截：委托名义金额 {float(order_notional):,.2f} 超过该策略授权上限 {float(appr.max_capital):,.2f}（{appr.approval_uid}）。"
+        )
+
+    if risk_per_trade_pct is not None and float(risk_per_trade_pct) > float(appr.max_risk_per_trade_pct) + 1e-6:
+        raise ValueError(
+            f"实盘策略独立授权拦截：单笔风险比例 {float(risk_per_trade_pct):.2f}% 超过授权上限 {float(appr.max_risk_per_trade_pct):.2f}%（{appr.approval_uid}）。"
+        )
+
+    return serialize_strategy_approval(appr, version_tag=ver.version_tag)
+
+
 def retire_strategy_version(version_id: int, *, reason: str) -> Dict[str, Any]:
-    """Retire an invalidated or underperforming StrategyVersion and pause bound shadow/bot sessions."""
+    """Retire an invalidated or underperforming StrategyVersion, revoke approvals & pause bound shadow/bot sessions."""
     ensure_strategy_tables()
     ensure_shadow_tables()
     ensure_bot_tables()
@@ -648,6 +1012,12 @@ def retire_strategy_version(version_id: int, *, reason: str) -> Dict[str, Any]:
             raise LookupError("策略版本不存在。")
         ver.lifecycle_state = "RETIRED"
         ver.retired_reason = why
+
+        now_naive = _utc_naive_now()
+        for appr in db.query(StrategyApproval).filter_by(strategy_version_id=ver.id, revoked_at=None).all():
+            appr.revoked_at = now_naive
+            appr.revoked_by = "system:retire"
+            appr.revoke_reason = f"策略版本已退役：{why}"[:350]
 
         for sess in db.query(ShadowSession).filter_by(strategy_version_id=ver.id, status="RUNNING").all():
             sess.status = "PAUSED"
@@ -670,8 +1040,8 @@ def retire_strategy_version(version_id: int, *, reason: str) -> Dict[str, Any]:
 def evaluate_strategy_drift_and_health(*, dispatch_notifications: bool = True) -> Dict[str, Any]:
     """Compare real-time Shadow & Signal Ledger outcomes against OOS expected metrics.
 
-    Automatically pauses drifting versions (`PAUSED_DRIFT`), halts bound running bots,
-    and dispatches immediate L1 `STRATEGY_INVALIDATION` notifications.
+    Automatically pauses drifting versions (`PAUSED_DRIFT`), revokes active StrategyApprovals,
+    halts bound running bots, and dispatches immediate L1 `STRATEGY_INVALIDATION` notifications.
     """
     ensure_strategy_tables()
     ensure_shadow_tables()
@@ -722,14 +1092,19 @@ def evaluate_strategy_drift_and_health(*, dispatch_notifications: bool = True) -
 
                 if killed or dd_breach or ret_breach:
                     severity = "CRITICAL_AUTO_PAUSED"
-                    action_taken = "VERSION_PAUSED_AND_BOTS_HALTED"
+                    action_taken = "VERSION_PAUSED_APPROVALS_REVOKED_AND_BOTS_HALTED"
                     detail = (
                         f"策略 {ver.version_tag} 在 {sess.symbol} 发生严重实盘/影子负向漂移："
                         f"实际收益 {act_ret:+.2f}% vs 样本外预期 {exp_ret:+.2f}%（偏差 {ret_drift:+.2f}%），"
-                        f"实际回撤 {act_dd:.2f}% vs 预期回撤 {exp_dd:.2f}%。已自动冻结策略版本并停机关联机器人。"
+                        f"实际回撤 {act_dd:.2f}% vs 预期回撤 {exp_dd:.2f}%。已自动冻结策略版本、吊销实盘授权并停机关联机器人。"
                     )
                     ver.lifecycle_state = "PAUSED_DRIFT"
                     auto_paused_versions.append(ver.version_tag)
+                    now_naive = _utc_naive_now()
+                    for appr in db.query(StrategyApproval).filter_by(strategy_version_id=ver.id, revoked_at=None).all():
+                        appr.revoked_at = now_naive
+                        appr.revoked_by = "system:drift_guard"
+                        appr.revoke_reason = detail[:350]
                     for bot in db.query(TradingBot).filter_by(strategy_version_id=ver.id, status="RUNNING").all():
                         bot.status = "HALTED_BY_RISK"
                         bot.halt_reason = detail[:300]

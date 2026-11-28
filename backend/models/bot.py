@@ -21,6 +21,7 @@ class TradingBot(Base):
     account_id = Column(Integer, index=True, nullable=False)
     strategy_id = Column(String(64), default="chanlun_structure", nullable=False)
     strategy_version_id = Column(Integer, index=True, nullable=True)
+    approval_id = Column(Integer, index=True, nullable=True)
     strategy_params_json = Column(Text, default="{}", nullable=False)
     symbols_json = Column(Text, default='["BTC-USDT"]', nullable=False)
     interval = Column(String(16), default="1d", nullable=False)  # 1d | 60m
@@ -32,8 +33,9 @@ class TradingBot(Base):
     cooldown_bars = Column(Integer, default=2, nullable=False)
     closed_bars_only = Column(Boolean, default=True, nullable=False)
 
-    # AI Black-Swan & Devil's Advocate Veto configuration
+    # AI Black-Swan & Devil's Advocate Veto + deterministic Trade Laws configuration
     enable_ai_veto = Column(Boolean, default=True, nullable=False)
+    enforce_trade_laws = Column(Boolean, default=False, nullable=False)
     veto_fail_safe_mode = Column(String(32), default="DETERMINISTIC_ONLY", nullable=False)
     # DETERMINISTIC_ONLY | FORCE_SEMI_AUTO
 

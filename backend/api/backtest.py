@@ -53,7 +53,9 @@ def _resolve_benchmark_symbol(symbol: str, explicit_benchmark: Optional[str] = N
     return str(get_runtime_config().get("benchmark") or settings.DEFAULT_BENCHMARK).upper()
 
 
-def _safe_log_experiment(**kwargs: Any) -> Optional[Dict[str, Any]]:
+def _safe_log_experiment(*, request: Optional[Request] = None, **kwargs: Any) -> Optional[Dict[str, Any]]:
+    if request is not None and not bool(getattr(request.state, "can_access_private_data", True)):
+        return None
     try:
         from strategy_lab.registry import record_experiment_trial
 
@@ -62,15 +64,69 @@ def _safe_log_experiment(**kwargs: Any) -> Optional[Dict[str, Any]]:
         return None
 
 
+def build_backtest_research_verdict(metrics: Optional[Dict[str, Any]]) -> Dict[str, Any]:
+    """Canonical 4-state post-backtest research verdict for immediate user decisioning (P1-04)."""
+    m = metrics or {}
+    trades = int(m.get("trade_count") or 0)
+    ret = float(m.get("total_return_pct") or 0.0)
+    sharpe = float(m.get("sharpe_ratio") or 0.0)
+    dsr = float(m.get("deflated_sharpe_pct") or 0.0)
+    mdd = abs(float(m.get("max_drawdown_pct") or 0.0))
+
+    if trades < 10:
+        return {
+            "code": "INSUFFICIENT_EVIDENCE",
+            "label_zh": "样本证据不足",
+            "tone": "warning",
+            "summary_zh": f"区间闭环成交仅 {trades} 笔（建议 ≥15 笔），统计显著性不足，建议拉长回测区间至 2 年以上或扩展多标的组合检验。",
+            "next_step_zh": "放宽区间至 2Y/5Y 或执行滚动样本外验证（Walk-Forward）",
+            "can_send_to_shadow_sandbox": True,
+            "requires_12_stage_for_formal": True,
+        }
+    if ret <= 0.0 or sharpe < 0.30 or mdd > 30.0:
+        return {
+            "code": "ELIMINATED_OR_BELOW_THRESHOLD",
+            "label_zh": "不达标 / 建议淘汰或重设",
+            "tone": "danger",
+            "summary_zh": f"扣费净收益 {ret:+.2f}%、Sharpe {sharpe:.2f}、最大回撤 {mdd:.2f}%，风险调整后收益不具备正期望，不建议进入下一阶段。",
+            "next_step_zh": "调整策略逻辑/风控边界，避免在原区间反复调参拟合",
+            "can_send_to_shadow_sandbox": False,
+            "requires_12_stage_for_formal": True,
+        }
+    if trades >= 15 and sharpe >= 0.80 and dsr >= 75.0 and mdd <= 22.0:
+        return {
+            "code": "READY_FOR_NEXT_STAGE_SIM",
+            "label_zh": "建议进入 12 阶验真与影子验证",
+            "tone": "positive",
+            "summary_zh": f"扣费净收益 {ret:+.2f}%、Sharpe {sharpe:.2f}、去偏 DSR {dsr:.1f}%、成交 {trades} 笔，单标初筛达标，建议提交完整 12 阶验真或启动探索影子观察。",
+            "next_step_zh": "前往「策略中心 → 验真与治理」执行独立保留集与压力测试",
+            "can_send_to_shadow_sandbox": True,
+            "requires_12_stage_for_formal": True,
+        }
+    return {
+        "code": "CONTINUE_RESEARCH",
+        "label_zh": "继续研究（需样本外稳健性复核）",
+        "tone": "neutral",
+        "summary_zh": f"扣费净收益 {ret:+.2f}%、Sharpe {sharpe:.2f}（DSR {dsr:.1f}%），具备初步边际但尚未达到高置信准入门槛，建议执行参数高原与蒙特卡洛检验。",
+        "next_step_zh": "运行滚动 Walk-Forward 与参数敏感性扫描排查单点过拟合",
+        "can_send_to_shadow_sandbox": True,
+        "requires_12_stage_for_formal": True,
+    }
+
+
 @router.post("/run")
-def run_backtest(payload: Dict[str, Any] = Body(...)):
+def run_backtest(request: Request, payload: Dict[str, Any] = Body(...)):
     """
     Executes a backtest with gate check, realistic market rules (`NEXT_OPEN` + taxes/lots/limits),
     and institutional metrics (Sharpe, DSR, Regime Split, Sortino, Calmar, 95% VaR, CVaR).
     """
-    symbol = str(payload.get("symbol", "")).upper().strip()
-    if not symbol:
+    raw_symbol = str(payload.get("symbol", "")).upper().strip()
+    if not raw_symbol:
         raise HTTPException(status_code=400, detail={"code": "MISSING_SYMBOL", "message": "请选择回测标的。"})
+    try:
+        symbol = resolve_symbol_identity(raw_symbol)["canonical"]
+    except InvalidSymbolError as exc:
+        raise HTTPException(status_code=400, detail={"code": "INVALID_SYMBOL", "message": str(exc)}) from exc
 
     strategy_id = payload.get("strategy_id", "3d_multi_factor")
     params = payload.get("params", {}) or {}
@@ -122,12 +178,27 @@ def run_backtest(payload: Dict[str, Any] = Body(...)):
     benchmark_symbol = _resolve_benchmark_symbol(symbol, payload.get("benchmark_symbol"))
     benchmark_bars = []
     benchmark_error = None
-    if symbol != benchmark_symbol:
+    benchmark_mode = "MARKET_INDEX"
+    if symbol == benchmark_symbol:
+        # Target symbol IS the market benchmark (e.g. BTC-USDT, SPY, 000300.SH, 2800.HK):
+        # compare strategy active timing directly against buy-and-hold of itself!
+        benchmark_bars = list(bars)
+        benchmark_mode = "SELF_BUY_AND_HOLD"
+    else:
         try:
-            benchmark_bars = gateway.get_historical_bars(benchmark_symbol, period=period)
+            benchmark_bars = gateway.get_historical_bars(benchmark_symbol, period=period) or []
         except Exception as e:  # pragma: no cover - upstream failure
             benchmark_error = str(e)
             benchmark_bars = []
+        if not benchmark_bars and benchmark_symbol == "000300.SH" and symbol != "510300.SH":
+            try:
+                alt_bars = gateway.get_historical_bars("510300.SH", period=period) or []
+                if alt_bars:
+                    benchmark_symbol = "510300.SH"
+                    benchmark_bars = alt_bars
+                    benchmark_error = None
+            except Exception:
+                pass
     if not benchmark_bars:
         benchmark_error = benchmark_error or "指数基准行情不可用"
 
@@ -163,6 +234,7 @@ def run_backtest(payload: Dict[str, Any] = Body(...)):
     if not result["success"]:
         gate = result.get("gate_error", {}) or {}
         _safe_log_experiment(
+            request=request,
             strategy_id=strategy_id,
             experiment_type="SINGLE_BACKTEST",
             symbol=symbol,
@@ -183,6 +255,7 @@ def run_backtest(payload: Dict[str, Any] = Body(...)):
 
     m = result.get("metrics") or {}
     exp_logged = _safe_log_experiment(
+        request=request,
         strategy_id=strategy_id,
         experiment_type="SINGLE_BACKTEST",
         symbol=symbol,
@@ -198,17 +271,23 @@ def run_backtest(payload: Dict[str, Any] = Body(...)):
     )
     result["experiment_trial"] = exp_logged
     result["request"] = request_snapshot
+    result["benchmark_mode"] = benchmark_mode
     result["benchmark_error"] = benchmark_error
+    result["research_verdict"] = build_backtest_research_verdict(m)
     result["completed_at"] = datetime.now(timezone.utc).isoformat()
     return result
 
 
 @router.post("/walk-forward")
-def api_walk_forward(payload: Dict[str, Any] = Body(...)):
+def api_walk_forward(request: Request, payload: Dict[str, Any] = Body(...)):
     """Run rolling Walk-Forward In-Sample -> Out-of-Sample validation to detect overfitting."""
-    symbol = str(payload.get("symbol", "")).upper().strip()
-    if not symbol:
+    raw_symbol = str(payload.get("symbol", "")).upper().strip()
+    if not raw_symbol:
         raise HTTPException(status_code=400, detail={"code": "MISSING_SYMBOL", "message": "请选择验证标的。"})
+    try:
+        symbol = resolve_symbol_identity(raw_symbol)["canonical"]
+    except InvalidSymbolError as exc:
+        raise HTTPException(status_code=400, detail={"code": "INVALID_SYMBOL", "message": str(exc)}) from exc
 
     strategy_id = str(payload.get("strategy_id") or "chanlun_structure")
     period = str(payload.get("period") or "2y")
@@ -244,6 +323,7 @@ def api_walk_forward(payload: Dict[str, Any] = Body(...)):
     )
     wsum = res.get("summary") or {}
     _safe_log_experiment(
+        request=request,
         strategy_id=strategy_id,
         experiment_type="WALK_FORWARD",
         symbol=symbol,
@@ -320,6 +400,7 @@ def api_batch_validate(request: Request, payload: Dict[str, Any] = Body(...)):
         partial_tp_pct=partial_tp,
     )
     _safe_log_experiment(
+        request=request,
         strategy_id=strategy_id,
         experiment_type="BATCH_SCAN",
         symbol=cleaned_symbols[0],
@@ -334,7 +415,7 @@ def api_batch_validate(request: Request, payload: Dict[str, Any] = Body(...)):
 
 
 @router.post("/cash-parking")
-def api_cash_parking_backtest(payload: Dict[str, Any] = Body(...)):
+def api_cash_parking_backtest(request: Request, payload: Dict[str, Any] = Body(...)):
     """Run zero-lookahead Core-Satellite SMA200 Dynamic Cash-Parking (`single` or `rotation`)."""
     from backtest.cash_parking import default_parking_symbol_for_market, run_cash_parking_backtest
 
@@ -478,6 +559,7 @@ def api_cash_parking_backtest(payload: Dict[str, Any] = Body(...)):
         )
     pm = res.get("parked_metrics") or {}
     _safe_log_experiment(
+        request=request,
         strategy_id=str(res.get("strategy_id") or "rotation_cash_parking"),
         experiment_type="CASH_PARKING",
         symbol=str(res.get("symbol") or "PORTFOLIO"),
@@ -494,7 +576,7 @@ def api_cash_parking_backtest(payload: Dict[str, Any] = Body(...)):
 
 
 @router.post("/param-heatmap")
-def api_param_heatmap(payload: Dict[str, Any] = Body(...)):
+def api_param_heatmap(request: Request, payload: Dict[str, Any] = Body(...)):
     """Run bounded 2D parameter plateau scan (`<= 81` cells) with anti-overfit spike detection."""
     from backtest.robustness import run_2d_param_heatmap
 
@@ -538,6 +620,7 @@ def api_param_heatmap(payload: Dict[str, Any] = Body(...)):
 
     rec = res.get("recommended_cell") or {}
     _safe_log_experiment(
+        request=request,
         strategy_id=strat_id,
         experiment_type="PARAM_GRID",
         symbol=symbol,

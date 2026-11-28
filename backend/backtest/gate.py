@@ -33,13 +33,39 @@ class BacktestGate:
         initial_capital: float,
         strategy_name: str,
         start_date: Optional[str] = None,
-        end_date: Optional[str] = None
+        end_date: Optional[str] = None,
+        *,
+        applicable_markets: Optional[List[str]] = None,
+        supported_intervals: Optional[List[str]] = None,
+        interval: str = "1d",
     ) -> GateCheckResult:
         if not symbol or not isinstance(symbol, str):
-            return GateCheckResult(False, "标的代码为空或非法", "请输入合规的股票代码 (例如 NVDA, AAPL)")
+            return GateCheckResult(False, "标的代码为空或非法", "请输入合规的股票或加密资产代码 (例如 NVDA, 600519.SH, BTC-USDT)")
 
         if initial_capital <= 0:
             return GateCheckResult(False, f"初始资金 (${initial_capital}) 必须为正数", "建议设置初始本金为 $10,000 以上")
+
+        if applicable_markets:
+            from strategy_lab.indicators import normalize_market_code
+
+            sym_mkt = normalize_market_code(symbol)
+            allowed_mkts = [str(m).strip().upper() for m in applicable_markets if str(m).strip()]
+            if allowed_mkts and sym_mkt not in allowed_mkts:
+                return GateCheckResult(
+                    False,
+                    f"策略适用市场不匹配：当前标的 {symbol} 属于 {sym_mkt} 市场，而策略 {strategy_name} 仅适用于 {', '.join(allowed_mkts)}",
+                    f"请切换至 {', '.join(allowed_mkts)} 市场标的，或选择支持 {sym_mkt} 市场的通用策略",
+                )
+
+        if supported_intervals:
+            norm_iv = str(interval or "1d").strip().lower()
+            allowed_ivs = [str(iv).strip().lower() for iv in supported_intervals if str(iv).strip()]
+            if allowed_ivs and norm_iv not in allowed_ivs:
+                return GateCheckResult(
+                    False,
+                    f"策略周期不匹配：当前选择 {norm_iv}，而策略 {strategy_name} 仅支持 {', '.join(allowed_ivs)}",
+                    f"请将回测周期切换为 {allowed_ivs[0]}",
+                )
 
         if not bars:
             return GateCheckResult(False, f"未拉取到 {symbol} 的历史行情数据", "检查网络或标的是否处于退市/代码变更状态")

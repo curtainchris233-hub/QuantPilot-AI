@@ -123,30 +123,26 @@ def _verify_live_bot_strategy_admission(
     acct: BrokerAccount,
     strategy_id: str,
     strategy_version_id: Optional[int],
-) -> None:
-    """Hard gate: LIVE broker accounts ONLY accept StrategyVersions with `lifecycle_state == 'APPROVED_LIVE'`."""
+    *,
+    approval_id: Optional[int] = None,
+    symbols: Optional[List[str]] = None,
+    risk_per_trade_pct: Optional[float] = None,
+) -> Optional[Dict[str, Any]]:
+    """Hard M4 gate: LIVE broker accounts require BOTH `APPROVED_LIVE` AND an active `StrategyApproval`."""
     if str(getattr(acct, "environment", "") or "").upper() != "LIVE":
-        return
-    from database import ensure_strategy_tables
-    from models.strategy_registry import StrategyVersion
+        return None
+    from strategy_lab.registry import verify_strategy_live_approval
 
-    ensure_strategy_tables()
-    ver: Optional[StrategyVersion] = None
-    if strategy_version_id is not None:
-        ver = db.query(StrategyVersion).filter_by(id=int(strategy_version_id)).first()
-    if ver is None:
-        ver = (
-            db.query(StrategyVersion)
-            .filter_by(strategy_id=strategy_id, lifecycle_state="APPROVED_LIVE")
-            .order_by(StrategyVersion.id.desc())
-            .first()
-        )
-    if ver is None or ver.lifecycle_state != "APPROVED_LIVE":
-        cur_state = ver.lifecycle_state if ver is not None else "UNVALIDATED"
-        raise ValueError(
-            f"实盘准入拦截：策略 {strategy_id} 当前验证状态为 {cur_state}（未完成 12 阶可信验证与人工签署 APPROVED_LIVE），"
-            "严禁接入真实资金账户（LIVE）！"
-        )
+    return verify_strategy_live_approval(
+        db,
+        account_id=int(acct.id),
+        account_environment=acct.environment,
+        strategy_id=strategy_id,
+        strategy_version_id=strategy_version_id,
+        approval_id=approval_id,
+        symbols=symbols,
+        risk_per_trade_pct=risk_per_trade_pct,
+    )
 
 
 def _serialize_bot(
@@ -166,6 +162,7 @@ def _serialize_bot(
         "access_mode": account.access_mode if account else None,
         "strategy_id": bot.strategy_id,
         "strategy_version_id": getattr(bot, "strategy_version_id", None),
+        "approval_id": getattr(bot, "approval_id", None),
         "strategy_params": _parse_json(getattr(bot, "strategy_params_json", "{}"), {}),
         "strategy_name": strat_meta["name"],
         "symbols": _parse_json(bot.symbols_json, []),
@@ -176,6 +173,7 @@ def _serialize_bot(
         "cooldown_bars": int(bot.cooldown_bars),
         "closed_bars_only": bool(bot.closed_bars_only),
         "enable_ai_veto": bool(bot.enable_ai_veto),
+        "enforce_trade_laws": bool(getattr(bot, "enforce_trade_laws", True)),
         "veto_fail_safe_mode": bot.veto_fail_safe_mode,
         "status": bot.status,
         "halt_reason": bot.halt_reason,
@@ -252,6 +250,7 @@ def create_trading_bot(payload: Dict[str, Any]) -> Dict[str, Any]:
     cooldown_bars = max(0, min(int(payload.get("cooldown_bars") if payload.get("cooldown_bars") is not None else 2), 30))
     closed_bars_only = bool(payload.get("closed_bars_only", True))
     enable_ai_veto = bool(payload.get("enable_ai_veto", True))
+    explicit_laws = payload.get("enforce_trade_laws")
     fail_safe = str(payload.get("veto_fail_safe_mode") or "DETERMINISTIC_ONLY").strip().upper()
     if fail_safe not in VALID_FAIL_SAFE_MODES:
         fail_safe = "DETERMINISTIC_ONLY"
@@ -265,6 +264,8 @@ def create_trading_bot(payload: Dict[str, Any]) -> Dict[str, Any]:
         strat_params = {}
     ver_id_raw = payload.get("strategy_version_id")
     ver_id: Optional[int] = int(ver_id_raw) if ver_id_raw not in (None, "") else None
+    appr_id_raw = payload.get("approval_id")
+    appr_id: Optional[int] = int(appr_id_raw) if appr_id_raw not in (None, "") else None
     if ver_id is None and strategy_id in get_available_strategies():
         try:
             from strategy_lab.registry import get_or_create_strategy_version
@@ -290,8 +291,22 @@ def create_trading_bot(payload: Dict[str, Any]) -> Dict[str, Any]:
         else:
             acct = default_acct
 
-        # Non-bypassable Stage 12 check on LIVE capital accounts
-        _verify_live_bot_strategy_admission(db, acct, strategy_id, ver_id)
+        is_live_acct = str(getattr(acct, "environment", "") or "").upper() == "LIVE"
+        enforce_trade_laws = bool(explicit_laws) if explicit_laws is not None else is_live_acct
+
+        # Non-bypassable Stage 12 + M4 StrategyApproval check on LIVE capital accounts
+        appr_meta = _verify_live_bot_strategy_admission(
+            db,
+            acct,
+            strategy_id,
+            ver_id,
+            approval_id=appr_id,
+            symbols=symbols,
+            risk_per_trade_pct=risk_pct,
+        )
+        if appr_meta and appr_id is None:
+            appr_id = int(appr_meta["id"])
+            ver_id = int(appr_meta["strategy_version_id"])
 
         name = str(payload.get("name") or "").strip()
         if not name:
@@ -303,6 +318,7 @@ def create_trading_bot(payload: Dict[str, Any]) -> Dict[str, Any]:
             account_id=acct.id,
             strategy_id=strategy_id,
             strategy_version_id=ver_id,
+            approval_id=appr_id,
             strategy_params_json=json.dumps(strat_params, ensure_ascii=False),
             symbols_json=json.dumps(symbols, ensure_ascii=False),
             interval=interval,
@@ -312,6 +328,7 @@ def create_trading_bot(payload: Dict[str, Any]) -> Dict[str, Any]:
             cooldown_bars=cooldown_bars,
             closed_bars_only=closed_bars_only,
             enable_ai_veto=enable_ai_veto,
+            enforce_trade_laws=enforce_trade_laws,
             veto_fail_safe_mode=fail_safe,
             status=init_status,
         )
@@ -358,6 +375,21 @@ def update_trading_bot(bot_id: int, payload: Dict[str, Any]) -> Dict[str, Any]:
             raise LookupError("交易机器人不存在。")
         acct = db.query(BrokerAccount).filter_by(id=bot.account_id).first()
 
+        if "approval_id" in payload:
+            bot.approval_id = int(payload["approval_id"]) if payload["approval_id"] not in (None, "") else None
+        if "enforce_trade_laws" in payload and payload["enforce_trade_laws"] is not None:
+            bot.enforce_trade_laws = bool(payload["enforce_trade_laws"])
+        if "symbols" in payload and payload["symbols"] is not None:
+            syms = _parse_symbols_input(payload["symbols"])
+            if not syms:
+                raise ValueError("监控标的列表不能为空。")
+            bot.symbols_json = json.dumps(syms, ensure_ascii=False)
+        if "risk_per_trade_pct" in payload and payload["risk_per_trade_pct"] is not None:
+            rp = float(payload["risk_per_trade_pct"])
+            if not (0.1 <= rp <= 5.0):
+                raise ValueError("单笔风险比例须在 0.1% ~ 5.0% 之间。")
+            bot.risk_per_trade_pct = rp
+
         if "status" in payload and payload["status"] is not None:
             nxt = str(payload["status"]).strip().upper()
             if nxt not in ("PAUSED", "RUNNING"):
@@ -365,9 +397,17 @@ def update_trading_bot(bot_id: int, payload: Dict[str, Any]) -> Dict[str, Any]:
             if nxt == "RUNNING" and policy.kill_switch_active:
                 raise ValueError("全局 Kill-Switch 急停锁定中，请先解除急停后再恢复机器人运行。")
             if nxt == "RUNNING" and acct is not None:
-                _verify_live_bot_strategy_admission(
-                    db, acct, bot.strategy_id, getattr(bot, "strategy_version_id", None)
+                appr_meta = _verify_live_bot_strategy_admission(
+                    db,
+                    acct,
+                    bot.strategy_id,
+                    getattr(bot, "strategy_version_id", None),
+                    approval_id=getattr(bot, "approval_id", None),
+                    symbols=_parse_json(bot.symbols_json, []),
+                    risk_per_trade_pct=float(bot.risk_per_trade_pct),
                 )
+                if appr_meta and getattr(bot, "approval_id", None) is None:
+                    bot.approval_id = int(appr_meta["id"])
             bot.status = nxt
             if nxt == "RUNNING":
                 bot.halt_reason = None
@@ -375,22 +415,12 @@ def update_trading_bot(bot_id: int, payload: Dict[str, Any]) -> Dict[str, Any]:
 
         if "name" in payload and str(payload["name"]).strip():
             bot.name = str(payload["name"]).strip()[:120]
-        if "symbols" in payload and payload["symbols"] is not None:
-            syms = _parse_symbols_input(payload["symbols"])
-            if not syms:
-                raise ValueError("监控标的列表不能为空。")
-            bot.symbols_json = json.dumps(syms, ensure_ascii=False)
         if "enable_ai_veto" in payload and payload["enable_ai_veto"] is not None:
             bot.enable_ai_veto = bool(payload["enable_ai_veto"])
         if "veto_fail_safe_mode" in payload and payload["veto_fail_safe_mode"]:
             fs = str(payload["veto_fail_safe_mode"]).strip().upper()
             if fs in VALID_FAIL_SAFE_MODES:
                 bot.veto_fail_safe_mode = fs
-        if "risk_per_trade_pct" in payload and payload["risk_per_trade_pct"] is not None:
-            rp = float(payload["risk_per_trade_pct"])
-            if not (0.1 <= rp <= 5.0):
-                raise ValueError("单笔风险比例须在 0.1% ~ 5.0% 之间。")
-            bot.risk_per_trade_pct = rp
 
         db.commit()
         db.refresh(bot)
@@ -674,17 +704,21 @@ def run_bot_once(
         policy_dict = _serialize_policy(policy)
 
         if not dry_run and bot.status != "RUNNING":
-            if policy.kill_switch_active:
-                pass  # handled immediately below with HALTED log
-            else:
-                raise ValueError(
-                    f"机器人当前状态为 {bot.status}（非 RUNNING），已拦截直接下单执行；如需测试信号请使用试跑（dry_run=True）。"
-                )
+            raise ValueError(
+                f"机器人当前状态为 {bot.status}（非 RUNNING），已拦截直接下单执行；如需测试信号请使用试跑（dry_run=True）。"
+            )
 
+        symbols = _parse_json(bot.symbols_json, [])
         if not dry_run and str(getattr(acct, "environment", "") or "").upper() == "LIVE":
             try:
                 _verify_live_bot_strategy_admission(
-                    db, acct, bot.strategy_id, getattr(bot, "strategy_version_id", None)
+                    db,
+                    acct,
+                    bot.strategy_id,
+                    getattr(bot, "strategy_version_id", None),
+                    approval_id=getattr(bot, "approval_id", None),
+                    symbols=symbols,
+                    risk_per_trade_pct=float(bot.risk_per_trade_pct),
                 )
             except ValueError as exc:
                 reason = str(exc)
@@ -708,7 +742,7 @@ def run_bot_once(
                     "run_log": _serialize_run_log(log),
                 }
 
-        # Hard Kill-Switch check -> immediately halt live bot execution
+        # Hard Kill-Switch check -> immediately halt RUNNING bot execution
         if policy.kill_switch_active and not dry_run:
             reason = f"全局 Kill-Switch 急停锁定中：{policy.kill_switch_reason or '已禁止新开仓'}"
             bot.status = "HALTED_BY_RISK"
@@ -731,7 +765,6 @@ def run_bot_once(
                 "run_log": _serialize_run_log(log),
             }
 
-        symbols = _parse_json(bot.symbols_json, [])
         details: List[Dict[str, Any]] = []
         signals_detected = 0
         veto_blocked = 0
@@ -751,6 +784,9 @@ def run_bot_once(
                 psym = str(p.get("symbol") or "").upper()
                 if psym:
                     pos_map[psym] = p
+
+        from models.trading import StrategyPosition
+        from trading.execution_service import _estimate_20d_adv
 
         for sym in symbols:
             ident = resolve_symbol_identity(sym)
@@ -786,11 +822,28 @@ def run_bot_once(
             sl_price = sig_eval.get("stop_loss")
             tp_price = sig_eval.get("take_profit")
             ctx = _load_account_risk_context(db, acct, canonical)
-            existing_qty = float(ctx["existing_qty"])
+            acct_existing_qty = float(ctx["existing_qty"])
+
+            # StrategyPosition attribution: if StrategyPosition ledger has any records on (acct.id, canonical),
+            # scope this bot's exit strictly to its own attributed strategy quantity!
+            any_strat_rows = (
+                db.query(StrategyPosition)
+                .filter_by(account_id=acct.id, symbol=canonical)
+                .all()
+            )
+            own_strat_row = next((r for r in any_strat_rows if r.strategy_id == bot.strategy_id), None)
+            if any_strat_rows:
+                existing_qty = min(acct_existing_qty, max(0.0, float(own_strat_row.quantity if own_strat_row else 0.0)))
+            else:
+                existing_qty = acct_existing_qty
 
             # 1) Active holding exit management (Stop-Loss / Take-Profit / Signal Exit)
             if existing_qty > 0:
-                avg_cost = float((pos_map.get(canonical) or {}).get("avg_cost") or price)
+                avg_cost = float(
+                    (own_strat_row.avg_entry_price if (own_strat_row and float(own_strat_row.avg_entry_price or 0.0) > 0) else None)
+                    or (pos_map.get(canonical) or {}).get("avg_cost")
+                    or price
+                )
                 active_sl, active_tp = _find_position_entry_guards(
                     db, acct.id, canonical, float(bot.stop_loss_pct), float(bot.take_profit_pct), avg_cost
                 )
@@ -833,6 +886,8 @@ def run_bot_once(
                                 "client_order_id": cid,
                                 "source": "BOT",
                                 "strategy_id": bot.strategy_id,
+                                "strategy_version_id": getattr(bot, "strategy_version_id", None),
+                                "approval_id": getattr(bot, "approval_id", None),
                                 "bot_id": bot.id,
                                 "close_reason": exit_reason,
                                 "entry_snapshot": sig_eval.get("entry_snapshot"),
@@ -840,7 +895,7 @@ def run_bot_once(
                             }
                         )
                         ord_data = order_res["order"]
-                        if ord_data["status"] in ("FILLED", "SUBMITTED", "PENDING_CONFIRM"):
+                        if ord_data["status"] in ("FILLED", "PARTIALLY_FILLED", "SUBMITTED", "PENDING_CONFIRM"):
                             orders_submitted += 1
                         details.append(
                             {
@@ -866,7 +921,7 @@ def run_bot_once(
                         "signal": signal,
                         "price": price,
                         "status": "HOLDING",
-                        "message": f"持仓观察中（数量 {existing_qty}，保护止损 {active_sl:.2f} / 止盈 {active_tp:.2f}）",
+                        "message": f"持仓观察中（本策略持仓 {existing_qty}，保护止损 {active_sl:.2f} / 止盈 {active_tp:.2f}）",
                     }
                 )
                 continue
@@ -991,6 +1046,8 @@ def run_bot_once(
                 if veto_res["decision"] == "VETO_BLOCK":
                     veto_blocked += 1
 
+            adv_20d = _estimate_20d_adv(canonical)
+            use_laws = bool(getattr(bot, "enforce_trade_laws", False))
             bar_tag = re.sub(r"[^A-Za-z0-9]", "", bar_label)[:14] or "NOW"
             cid = f"BOT{bot.id}-{canonical}-{bar_tag}-BUY"
             snapshot = dict(sig_eval.get("entry_snapshot") or {})
@@ -1043,10 +1100,35 @@ def run_bot_once(
                         current_equity=ctx["current_equity"],
                         existing_symbol_qty=ctx["existing_qty"],
                         existing_symbol_value=ctx["existing_val"],
+                        total_holdings_value=ctx["total_holdings_value"],
+                        avg_daily_volume=adv_20d,
+                        same_day_bought_qty=ctx["same_day_bought_qty"],
                         day_start_equity=ctx["day_start_equity"],
                         peak_equity=ctx["peak_equity"],
                         today_order_count=ctx["today_order_count"],
+                        held_symbols=ctx["held_symbols"],
                     )
+                    appr_ok = True
+                    appr_err = None
+                    if str(getattr(acct, "environment", "") or "").upper() == "LIVE":
+                        try:
+                            from strategy_lab.registry import verify_strategy_live_approval
+
+                            verify_strategy_live_approval(
+                                db,
+                                account_id=int(acct.id),
+                                account_environment=acct.environment,
+                                strategy_id=bot.strategy_id,
+                                strategy_version_id=getattr(bot, "strategy_version_id", None),
+                                approval_id=getattr(bot, "approval_id", None),
+                                symbol=canonical,
+                                order_notional=sim_qty * price,
+                                risk_per_trade_pct=float(bot.risk_per_trade_pct),
+                            )
+                        except ValueError as exc:
+                            appr_ok = False
+                            appr_err = str(exc)
+                    eff_allowed = rg.allowed and appr_ok
                     details.append(
                         {
                             "symbol": canonical,
@@ -1058,20 +1140,25 @@ def run_bot_once(
                             "stop_loss_price": eff_sl,
                             "take_profit_price": eff_tp,
                             "veto": veto_res,
-                            "risk_allowed": rg.allowed,
+                            "risk_allowed": eff_allowed,
                             "requires_human_confirm": rg.requires_human_confirmation or bool(veto_res and veto_res.get("force_human_confirm")),
-                            "status": "DRY_RUN_READY" if rg.allowed else "DRY_RUN_RISK_REJECTED",
+                            "status": "DRY_RUN_READY" if eff_allowed else "DRY_RUN_RISK_REJECTED",
                             "message": (
                                 f"[试跑] 通过 Veto({veto_res['decision'] if veto_res else 'OFF'}) & RiskGuard，"
                                 f"拟买入 {sim_qty} {canonical} @ {price:.2f}（SL {eff_sl:.2f} / TP {eff_tp:.2f}）"
-                                if rg.allowed
-                                else f"[试跑] 被硬风控拦截：{rg.summary}"
+                                if eff_allowed
+                                else f"[试跑] 被风控/实盘授权拦截：{appr_err or rg.summary}"
                             ),
                         }
                     )
                 continue
 
             # Live / Paper / Semi-Auto execution through unified submit_order_intent
+            strat_spec = get_available_strategies().get(bot.strategy_id) or {}
+            bot_thesis = str(sig_eval.get("rationale") or strat_spec.get("description") or f"{bot.strategy_id} 量化开仓信号")[:240]
+            bot_invalidation = str(
+                strat_spec.get("invalidation_conditions") or f"跌破保护止损价 {eff_sl:.2f} 或趋势结构破坏"
+            )[:240]
             order_res = submit_order_intent(
                 {
                     "account_id": acct.id,
@@ -1082,11 +1169,18 @@ def run_bot_once(
                     "reference_price": price,
                     "stop_loss_price": eff_sl,
                     "take_profit_price": eff_tp,
+                    "avg_daily_volume": adv_20d,
+                    "account_equity": ctx["current_equity"],
+                    "thesis": bot_thesis,
+                    "invalidation": bot_invalidation,
                     "currency": currency,
                     "client_order_id": cid,
                     "source": "BOT",
                     "strategy_id": bot.strategy_id,
+                    "strategy_version_id": getattr(bot, "strategy_version_id", None),
+                    "approval_id": getattr(bot, "approval_id", None),
                     "bot_id": bot.id,
+                    "enforce_trade_laws": use_laws,
                     "veto_result": veto_res,
                     "entry_snapshot": snapshot,
                     "note": f"Bot #{bot.id} ({bot.strategy_id}) 信号触发",

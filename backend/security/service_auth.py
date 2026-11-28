@@ -51,6 +51,7 @@ PUBLIC_READ_ROUTES = {
     "/api/screener/universe",
     "/api/settings/health",
     "/api/settings/reachability",
+    "/api/trading/onchain/assets",
 }
 PUBLIC_COMPUTE_ROUTES = {
     "/api/backtest/run",
@@ -61,6 +62,7 @@ PUBLIC_COMPUTE_ROUTES = {
     "/api/backtest/monte-carlo",
     "/api/strategy-lab/factors/evaluate",
     "/api/trading/portfolio/diagnostics",
+    "/api/trading/onchain/pretrade-check",
     "/api/screener/scan",
     "/api/scoring/custom-evaluate",
 }

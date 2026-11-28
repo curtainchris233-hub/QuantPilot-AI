@@ -111,6 +111,27 @@ def _serialize_trade(t: ShadowTrade) -> Dict[str, Any]:
 
 def _serialize_session(session: ShadowSession, trades: List[ShadowTrade], include_trades: bool = False) -> Dict[str, Any]:
     stats = _compute_session_stats(session, trades)
+    ver_id = getattr(session, "strategy_version_id", None)
+    track = "SANDBOX_EXPLORATORY"
+    ver_state = "RESEARCH"
+    if ver_id:
+        try:
+            from database import ensure_strategy_tables
+            from models.strategy_registry import StrategyVersion
+            from strategy_lab.registry import FORMAL_SIGNAL_STATES
+
+            ensure_strategy_tables()
+            db_v = SessionLocal()
+            try:
+                v_row = db_v.query(StrategyVersion).filter_by(id=int(ver_id)).first()
+                if v_row is not None:
+                    ver_state = str(v_row.lifecycle_state or "RESEARCH")
+                    if ver_state in FORMAL_SIGNAL_STATES:
+                        track = "FORMAL_VALIDATION"
+            finally:
+                db_v.close()
+        except Exception:
+            pass
     out = {
         "id": session.id,
         "name": session.name,
@@ -118,7 +139,10 @@ def _serialize_session(session: ShadowSession, trades: List[ShadowTrade], includ
         "market": session.market,
         "currency": session.currency,
         "strategy_id": session.strategy_id,
-        "strategy_version_id": getattr(session, "strategy_version_id", None),
+        "strategy_version_id": ver_id,
+        "strategy_lifecycle_state": ver_state,
+        "track": track,
+        "track_label_zh": "正式前向验证轨（已过10阶）" if track == "FORMAL_VALIDATION" else "探索沙盒观察轨（未计入实盘晋级）",
         "strategy_params": _parse_json(session.strategy_params_json, {}),
         "interval": session.interval,
         "initial_capital": round(float(session.initial_capital), 2),

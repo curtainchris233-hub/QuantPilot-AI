@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any, Dict, List, Optional
 
-from fastapi import APIRouter, Body, Depends, HTTPException, Query
+from fastapi import APIRouter, Body, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, Field
 
 from data_gateway.symbols import InvalidSymbolError, resolve_symbol_identity
@@ -83,9 +83,18 @@ def trigger_predictions_training(
 
 @router.get("/ablation")
 def get_orderflow_ml_ablation(
+    request: Request,
     refresh: bool = Query(False, description="Force recompute 24F vs 28F purged OOS orderflow ablation"),
 ) -> Dict[str, Any]:
     """Return Purged OOS Ablation scorecard comparing 24-feature baseline vs 28-feature orderflow LightGBM."""
+    if refresh and not bool(getattr(request.state, "can_access_private_data", True)):
+        raise HTTPException(
+            status_code=403,
+            detail={
+                "code": "ADMIN_REQUIRED",
+                "message": "重算 24F vs 28F 订单流消融实验需管理员权限；公开访客可直接查看已缓存基准结果。",
+            },
+        )
     from ml.ablation import get_or_compute_orderflow_ablation
 
     return get_or_compute_orderflow_ablation(force_refresh=refresh)
