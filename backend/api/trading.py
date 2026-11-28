@@ -579,6 +579,23 @@ def api_reconcile_orders(
     return reconcile_open_orders(account_id=account_id, expire_pending=expire_pending)
 
 
+@router.post(
+    "/accounts/{account_id}/reconcile",
+    response_model=OrdersReconcileResponse,
+    response_model_exclude_unset=True,
+)
+def api_reconcile_account_orders(
+    account_id: int,
+    expire_pending: bool = Query(default=True),
+):
+    from trading.execution_service import reconcile_account_orders
+
+    try:
+        return reconcile_account_orders(account_id=account_id, expire_pending=expire_pending)
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+
+
 @router.get(
     "/protections/status",
     response_model=ProtectionsStatusResponse,

@@ -40,6 +40,7 @@ from api import (
     monitor_router,
     strategy_lab_router,
     jobs_router,
+    sync_router,
 )
 
 # Configure logging
@@ -160,6 +161,11 @@ async def local_research_origin_guard_middleware(request: Request, call_next):
     return await call_next(request)
 
 
+from observability.telemetry import install_telemetry_middleware
+
+install_telemetry_middleware(app)
+
+
 # Mount all Routers
 app.include_router(market_router)
 app.include_router(scoring_router)
@@ -178,6 +184,7 @@ app.include_router(reports_router)
 app.include_router(monitor_router)
 app.include_router(strategy_lab_router)
 app.include_router(jobs_router)
+app.include_router(sync_router)
 
 
 @app.get("/healthz", include_in_schema=False)
@@ -212,6 +219,7 @@ def root():
             "/api/trend/analyze/{symbol}",
             "/api/trend/watchlist/summary",
             "/api/trend/alerts",
+            "/api/trend/scorecard",
             "/api/trading/accounts",
             "/api/trading/portfolio/overview",
             "/api/trading/risk-policy",
@@ -243,6 +251,10 @@ def root():
             "/api/market/datasets/import",
             "/api/market/datasets/export",
             "/api/jobs",
+            "/api/sync/handshake",
+            "/api/sync/pull",
+            "/api/sync/push",
+            "/api/sync/experiments/submit",
         ]
     }
 

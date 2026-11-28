@@ -315,6 +315,17 @@ _ADDED_COLUMNS = {
     "alert_ledger": {
         "updated_at": ("DATETIME", "TIMESTAMP"),
     },
+    "background_job_runs": {
+        "business_key": ("VARCHAR(128)", "VARCHAR(128)"),
+        "stage": ("VARCHAR(40)", "VARCHAR(40)"),
+        "input_version": ("VARCHAR(64)", "VARCHAR(64)"),
+        "attempts": ("INTEGER DEFAULT 1", "INTEGER DEFAULT 1"),
+        "lease_owner": ("VARCHAR(128)", "VARCHAR(128)"),
+        "heartbeat_at": ("DATETIME", "TIMESTAMP"),
+        "lease_expires_at": ("DATETIME", "TIMESTAMP"),
+        "next_run_at": ("DATETIME", "TIMESTAMP"),
+        "trace_id": ("VARCHAR(64)", "VARCHAR(64)"),
+    },
 }
 
 
@@ -633,7 +644,15 @@ def ensure_trading_tables(target_engine=None) -> None:
     with _schema_lock:
         if target_engine is None and _trading_tables_ready_engine_id == id(eng):
             return
-        from models.trading import BrokerAccount, AccountSnapshot, RiskPolicy, ExecutionOrder, StrategyPosition
+        from models.trading import (
+            BrokerAccount,
+            AccountSnapshot,
+            RiskPolicy,
+            ExecutionOrder,
+            ExecutionFill,
+            ExecutorLease,
+            StrategyPosition,
+        )
         from models.trade import SimulatedAccount, SimulatedOrder, PortfolioHolding
 
         Base.metadata.create_all(
@@ -643,6 +662,8 @@ def ensure_trading_tables(target_engine=None) -> None:
                 AccountSnapshot.__table__,
                 RiskPolicy.__table__,
                 ExecutionOrder.__table__,
+                ExecutionFill.__table__,
+                ExecutorLease.__table__,
                 StrategyPosition.__table__,
                 SimulatedAccount.__table__,
                 SimulatedOrder.__table__,
@@ -819,7 +840,7 @@ def ensure_local_job_tables(target_engine=None) -> None:
 
 def init_db():
     global _settings_tables_ready_engine_id, _market_tables_ready_engine_id, _intelligence_tables_ready_engine_id, _trend_tables_ready_engine_id, _trading_tables_ready_engine_id, _shadow_tables_ready_engine_id, _bot_tables_ready_engine_id, _alert_tables_ready_engine_id, _monitor_tables_ready_engine_id, _strategy_tables_ready_engine_id, _onchain_tables_ready_engine_id, _local_job_tables_ready_engine_id
-    from models import market, market_manifest, local_job, score, setting, signal, signal_ledger, trade, intelligence, trend, trading, shadow, bot, alerts, alert, monitor, strategy_registry, onchain  # noqa: F401
+    from models import market, market_manifest, local_job, sync, direction_scorecard, score, setting, signal, signal_ledger, trade, intelligence, trend, trading, shadow, bot, alerts, alert, monitor, strategy_registry, onchain  # noqa: F401
     from sentinel import lease_lock  # noqa: F401
     from services import tv_webhook  # noqa: F401
 

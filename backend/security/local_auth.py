@@ -156,6 +156,7 @@ LOCAL_ADMIN_FORBIDDEN_ROUTES: FrozenSet[Tuple[str, str]] = frozenset(
         ("POST", "/api/trading/orders/{order_id}/confirm"),
         ("POST", "/api/trading/orders/{order_id}/cancel"),
         ("POST", "/api/trading/orders/reconcile"),
+        ("POST", "/api/trading/accounts/{account_id}/reconcile"),
         ("POST", "/api/signals/confirm-order"),
         # Autonomous trading bots & formal live approvals
         ("POST", "/api/trading/bots"),

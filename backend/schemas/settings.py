@@ -26,6 +26,31 @@ class AdaptersStatusResponse(FlexibleSchema):
     adapters: Dict[str, AdapterInfoSchema] = {}
 
 
+class SubsystemV2ItemSchema(FlexibleSchema):
+    key: str
+    status: str
+    label_zh: str
+    last_success_at: Optional[str] = None
+    freshness_seconds: Optional[float] = None
+    data_freshness: Optional[str] = None
+    error: Optional[str] = None
+    next_action_zh: Optional[str] = None
+    blocks_operations: bool = False
+    details: Dict[str, Any] = {}
+
+
+class SubsystemsV2MatrixSchema(FlexibleSchema):
+    auth: SubsystemV2ItemSchema
+    local_engine: SubsystemV2ItemSchema
+    data_feeds: SubsystemV2ItemSchema
+    cloud_api: SubsystemV2ItemSchema
+    background_scan: SubsystemV2ItemSchema
+    daily_report_scheduler: SubsystemV2ItemSchema
+    notification_channels: SubsystemV2ItemSchema
+    broker_execution: SubsystemV2ItemSchema
+    database: SubsystemV2ItemSchema
+
+
 class SystemHealthResponse(FlexibleSchema):
     app_name: str
     version: str
@@ -43,9 +68,34 @@ class SystemHealthResponse(FlexibleSchema):
     resilience: Dict[str, Any] = {}
     auth_context: Dict[str, Any] = {}
     subsystems: Dict[str, Any] = {}
+    subsystems_v2: Optional[SubsystemsV2MatrixSchema] = None
     probe_latency_ms: float
     status: str
     checked_at: str
+
+
+class DiagnosticsExportResponse(FlexibleSchema):
+    schema_version: str = "1.0"
+    exported_at_utc: str
+    app_name: str
+    version: str
+    app_version: Optional[str] = None
+    environment: str
+    runtime_mode: str
+    status: str
+    redaction_applied: bool = True
+    correlation: Dict[str, Any] = {}
+    otel: Dict[str, Any] = {}
+    auth_context: Dict[str, Any] = {}
+    subsystems_v2: Optional[SubsystemsV2MatrixSchema] = None
+    subsystems: Dict[str, Any] = {}
+    database: Dict[str, Any] = {}
+    cache: Dict[str, Any] = {}
+    metrics: Dict[str, Any] = {}
+    telemetry: Dict[str, Any] = {}
+    worker_summary: Dict[str, Any] = {}
+    oms_summary: Dict[str, Any] = {}
+    recent_events: List[Dict[str, Any]] = []
 
 
 class ReachabilityStageOkSchema(FlexibleSchema):

@@ -4,7 +4,7 @@ import time
 from datetime import datetime, timezone
 from typing import Any, Dict, List
 
-from fastapi import APIRouter, Body, HTTPException, Request
+from fastapi import APIRouter, Body, HTTPException, Request, Response
 
 from adapters.detector import AdaptersDetector
 from config import get_effective_runtime_mode, mask_secret, settings
@@ -20,6 +20,10 @@ from models.setting import (
     normalize_canonical_setting_key,
     resolve_setting_scope,
 )
+from observability.telemetry import (
+    build_diagnostics_bundle,
+    get_or_init_request_correlation,
+)
 from runtime_config import (
     ConfigValidationError,
     load_runtime_config,
@@ -29,6 +33,7 @@ from schemas.settings import (
     AdaptersStatusResponse,
     AppConfigEnvelopeResponse,
     AppConfigUpdateResponse,
+    DiagnosticsExportResponse,
     LlmConnectionTestResponse,
     LlmSettingsPublicResponse,
     LlmSettingsUpdateResponse,
@@ -438,16 +443,540 @@ def _build_public_safe_subsystems(
     }
 
 
-@router.get(
-    "/health",
-    response_model=SystemHealthResponse,
-    response_model_exclude_unset=True,
-)
-def get_system_health(request: Request):
+def _build_subsystems_v2(
+    *,
+    db_ok: bool,
+    db_error: Any,
+    persistence_backend: str,
+    redis_info: Dict[str, Any],
+    is_private: bool,
+    auth_summary: Dict[str, Any],
+    legacy_subsystems: Dict[str, Any],
+) -> Dict[str, Dict[str, Any]]:
+    """Build the authoritative 9-subsystem health matrix (`subsystems_v2`, Contract 5 / F21).
+
+    Exact 9 keys:
+      auth, local_engine, data_feeds, cloud_api, background_scan,
+      daily_report_scheduler, notification_channels, broker_execution, database
     """
-    Public-safe unified health check of database, cache, and 5 independent subsystems (P0-03).
-    Redacts internal DB hostnames when accessed by unauthenticated public visitors.
-    """
+    now_dt = datetime.now(timezone.utc)
+    now_iso = now_dt.isoformat()
+    now_naive = now_dt.replace(tzinfo=None)
+    runtime_mode = str(auth_summary.get("runtime_mode") or get_effective_runtime_mode())
+    access_tier = str(auth_summary.get("access_tier") or "LOCAL_DEV")
+    viewer_role = str(auth_summary.get("viewer_role") or "public")
+
+    # 1. auth — permission restriction is NEVER reported as offline
+    if access_tier == "PUBLIC_READ_ONLY":
+        auth_entry = {
+            "key": "auth",
+            "status": "restricted",
+            "label_zh": "公开只读访客模式（未登录管理员，非系统离线）",
+            "last_success_at": now_iso,
+            "freshness_seconds": 0.0,
+            "data_freshness": "fresh",
+            "error": None,
+            "next_action_zh": "如需修改配置、生成日报或管理交易，请登录管理员账号。",
+            "blocks_operations": False,
+            "details": {
+                "viewer_role": viewer_role,
+                "access_tier": access_tier,
+                "gateway_auth_enabled": bool(auth_summary.get("gateway_auth_enabled")),
+                "can_mutate": False,
+            },
+        }
+    elif access_tier == "LOCAL_RESEARCH":
+        auth_entry = {
+            "key": "auth",
+            "status": "healthy",
+            "label_zh": "本地研究会话已鉴权（local_owner，已隔离云端管理权）",
+            "last_success_at": now_iso,
+            "freshness_seconds": 0.0,
+            "data_freshness": "fresh",
+            "error": None,
+            "next_action_zh": None,
+            "blocks_operations": False,
+            "details": {
+                "viewer_role": "local_owner",
+                "access_tier": "LOCAL_RESEARCH",
+                "local_auth_enabled": True,
+                "cloud_admin_isolated": True,
+            },
+        }
+    else:
+        auth_entry = {
+            "key": "auth",
+            "status": "healthy",
+            "label_zh": "管理员授权有效" if access_tier == "ADMIN" else "本地开发模式已就绪",
+            "last_success_at": now_iso,
+            "freshness_seconds": 0.0,
+            "data_freshness": "fresh",
+            "error": None,
+            "next_action_zh": None,
+            "blocks_operations": False,
+            "details": {
+                "viewer_role": viewer_role,
+                "access_tier": access_tier,
+                "gateway_auth_enabled": bool(auth_summary.get("gateway_auth_enabled")),
+            },
+        }
+
+    # 2. local_engine — DuckDB / Parquet / Polars / local job engine readiness
+    duckdb_ok = False
+    polars_ok = False
+    try:
+        import duckdb  # noqa: F401
+
+        duckdb_ok = True
+    except Exception:  # noqa: BLE001
+        duckdb_ok = False
+    try:
+        import polars  # noqa: F401
+
+        polars_ok = True
+    except Exception:  # noqa: BLE001
+        polars_ok = False
+    local_eng_status = "healthy" if db_ok else "degraded"
+    local_engine_entry = {
+        "key": "local_engine",
+        "status": local_eng_status,
+        "label_zh": "本地量化计算与存储引擎就绪" if local_eng_status == "healthy" else "本地计算引擎依赖数据库异常",
+        "last_success_at": now_iso if db_ok else None,
+        "freshness_seconds": 0.0 if db_ok else None,
+        "data_freshness": "fresh" if db_ok else "unknown",
+        "error": None if db_ok else str(db_error or "DB_UNAVAILABLE"),
+        "next_action_zh": None if db_ok else "请检查本地 SQLite/DuckDB 数据目录权限与磁盘空间。",
+        "blocks_operations": not db_ok,
+        "details": {
+            "runtime_mode": runtime_mode,
+            "duckdb_available": duckdb_ok,
+            "polars_available": polars_ok,
+            "cache_mode": redis_info.get("cache_type"),
+        },
+    }
+
+    # 3. data_feeds — upstream market data providers & cooldown resilience
+    mkt_legacy = legacy_subsystems.get("market_data") or {}
+    cooldown_cnt = int(mkt_legacy.get("cooldown_providers") or 0)
+    healthy_src = int(mkt_legacy.get("healthy_sources") or 0)
+    degraded_src = int(mkt_legacy.get("degraded_sources") or 0)
+    latest_sync = mkt_legacy.get("latest_sync_at")
+    if not db_ok:
+        df_status = "offline"
+        df_fresh = "unknown"
+        df_label = "数据库不可达，行情缓存离线"
+        df_next = "请恢复数据库连接后重试行情拉取。"
+        df_blocks = True
+    elif cooldown_cnt > 0 or degraded_src > 0:
+        df_status = "degraded"
+        df_fresh = "stale" if healthy_src == 0 else "fresh"
+        df_label = f"部分行情源降级/冷却中（冷却 {cooldown_cnt}，异常 {degraded_src}）"
+        df_next = "已自动切换备用行情源或回退本地缓存；待冷却期满后自动恢复。"
+        df_blocks = False
+    else:
+        df_status = "healthy"
+        df_fresh = "fresh" if latest_sync else "no_sample"
+        df_label = "行情与数据网关正常"
+        df_next = None
+        df_blocks = False
+    data_feeds_entry = {
+        "key": "data_feeds",
+        "status": df_status,
+        "label_zh": df_label,
+        "last_success_at": latest_sync,
+        "freshness_seconds": None,
+        "data_freshness": df_fresh,
+        "error": "UPSTREAM_COOLDOWN" if cooldown_cnt > 0 else (str(db_error) if not db_ok else None),
+        "next_action_zh": df_next,
+        "blocks_operations": df_blocks,
+        "details": {
+            "healthy_sources": healthy_src,
+            "degraded_sources": degraded_src,
+            "cooldown_providers": cooldown_cnt,
+            "redis_configured": bool(redis_info.get("redis_configured")),
+            "redis_connected": redis_info.get("redis_connected"),
+        },
+    }
+
+    # 4. cloud_api — cloud service availability vs local offline research mode
+    if runtime_mode == "local_research":
+        public_base = (settings.PUBLIC_BASE_URL or "").strip()
+        cloud_api_entry = {
+            "key": "cloud_api",
+            "status": "offline",
+            "label_zh": "本地研究工作站模式（未强制依赖云端 API）",
+            "last_success_at": None,
+            "freshness_seconds": None,
+            "data_freshness": "not_applicable",
+            "error": None,
+            "next_action_zh": "本地离线研究不受影响；如需同步草稿至云端，请配置云端连接与登录凭证。",
+            "blocks_operations": False,
+            "details": {
+                "runtime_mode": runtime_mode,
+                "cloud_sync_configured": bool(public_base),
+            },
+        }
+    else:
+        c_status = "healthy" if db_ok else "degraded"
+        cloud_api_entry = {
+            "key": "cloud_api",
+            "status": c_status,
+            "label_zh": "云端 API 服务在线" if c_status == "healthy" else "云端 API 在线但数据库异常",
+            "last_success_at": now_iso if db_ok else None,
+            "freshness_seconds": 0.0 if db_ok else None,
+            "data_freshness": "fresh" if db_ok else "unknown",
+            "error": None if db_ok else str(db_error or "DB_UNAVAILABLE"),
+            "next_action_zh": None if db_ok else "请检查云端数据库连接池与网络连通性。",
+            "blocks_operations": not db_ok,
+            "details": {
+                "runtime_mode": runtime_mode,
+                "environment": settings.ENVIRONMENT,
+            },
+        }
+
+    # Gather durable BackgroundJobRun & delivery snapshots once
+    mon_latest = None
+    mon_last_ok = None
+    rep_latest = None
+    rep_last_ok = None
+    latest_deliv_stage = None
+    latest_deliv_at = None
+    if db_ok:
+        try:
+            from models.monitor import BackgroundJobRun
+            from services.realtime_monitor import ensure_durable_job_run_schema
+
+            ensure_durable_job_run_schema()
+            with database.SessionLocal() as db:
+                mon_latest = (
+                    db.query(BackgroundJobRun)
+                    .filter_by(job_name="monitor_cycle")
+                    .order_by(BackgroundJobRun.id.desc())
+                    .first()
+                )
+                mon_last_ok = (
+                    db.query(BackgroundJobRun)
+                    .filter(BackgroundJobRun.job_name == "monitor_cycle", BackgroundJobRun.status == "OK")
+                    .order_by(BackgroundJobRun.id.desc())
+                    .first()
+                )
+                rep_latest = (
+                    db.query(BackgroundJobRun)
+                    .filter_by(job_name="daily_report")
+                    .order_by(BackgroundJobRun.id.desc())
+                    .first()
+                )
+                rep_last_ok = (
+                    db.query(BackgroundJobRun)
+                    .filter(BackgroundJobRun.job_name == "daily_report", BackgroundJobRun.status == "OK")
+                    .order_by(BackgroundJobRun.id.desc())
+                    .first()
+                )
+        except Exception:  # noqa: BLE001
+            pass
+        try:
+            from models.signal import DailyReportDelivery
+            from sentinel.email_providers import classify_delivery_stage
+
+            with database.SessionLocal() as db:
+                d_row = db.query(DailyReportDelivery).order_by(DailyReportDelivery.id.desc()).first()
+                if d_row is not None:
+                    latest_deliv_stage = classify_delivery_stage(
+                        d_row.status,
+                        d_row.error_detail,
+                        provider_message_id=d_row.provider_message_id,
+                    )["delivery_stage"]
+                    dt_ref = d_row.sent_at or d_row.updated_at or d_row.created_at
+                    latest_deliv_at = dt_ref.isoformat() if dt_ref else None
+        except Exception:  # noqa: BLE001
+            pass
+
+    # 5. background_scan — 60s independent monitor & worker heartbeat
+    mon_interval_s = max(15, int(getattr(settings, "MONITOR_INTERVAL_SECONDS", 60) or 60))
+    if runtime_mode == "local_research":
+        bg_entry = {
+            "key": "background_scan",
+            "status": "disabled",
+            "label_zh": "本地研究工作站已禁用云端 60s 后台扫描",
+            "last_success_at": None,
+            "freshness_seconds": None,
+            "data_freshness": "not_applicable",
+            "error": None,
+            "next_action_zh": "后台实时巡检由云端独立 Worker 单权威执行，防止重复通知。",
+            "blocks_operations": False,
+            "details": {"monitor_enabled": False, "interval_seconds": mon_interval_s},
+        }
+    else:
+        mon_age: Any = None
+        mon_ref = (mon_latest.finished_at or getattr(mon_latest, "heartbeat_at", None)) if mon_latest else None
+        if mon_ref is not None:
+            mon_age = max(0.0, round((now_naive - mon_ref).total_seconds(), 1))
+        stale_limit = max(mon_interval_s * 2.5, 300.0)
+        if not db_ok:
+            bg_status, bg_fresh, bg_label = "offline", "unknown", "数据库离线，无法读取后台巡检状态"
+            bg_err = str(db_error or "DB_UNAVAILABLE")
+            bg_next = "请先恢复数据库连接。"
+        elif mon_latest is None:
+            bg_status, bg_fresh, bg_label = "idle", "no_sample", "后台 60s 巡检尚未产生执行记录"
+            bg_err = None
+            bg_next = "如在生产环境运行，请确认独立 worker.py --mode monitor 进程已启动。"
+        elif mon_latest.status == "FAILED":
+            bg_status, bg_fresh, bg_label = "degraded", "stale", "最近一次后台巡检失败"
+            bg_err = mon_latest.error_detail
+            bg_next = "请检查行情源或导出诊断包排查最近一次巡检错误。"
+        elif mon_latest.status == "DEGRADED":
+            bg_status, bg_fresh, bg_label = "degraded", "stale", "最近一次后台巡检部分降级"
+            bg_err = mon_latest.error_detail
+            bg_next = "部分标的行情缺失，已跳过异常标的正式信号。"
+        elif mon_age is not None and mon_age > stale_limit:
+            bg_status, bg_fresh, bg_label = "stale", "stale", "后台巡检心跳已超过预期周期"
+            bg_err = "HEARTBEAT_STALE"
+            bg_next = "请检查云端监控 Worker 进程与租约心跳状态。"
+        else:
+            bg_status, bg_fresh, bg_label = "healthy", "fresh", "60s 独立后台巡检正常"
+            bg_err = None
+            bg_next = None
+
+        bg_entry = {
+            "key": "background_scan",
+            "status": bg_status,
+            "label_zh": bg_label,
+            "last_success_at": mon_last_ok.finished_at.isoformat() if (mon_last_ok and mon_last_ok.finished_at) else None,
+            "freshness_seconds": mon_age,
+            "data_freshness": bg_fresh,
+            "error": bg_err,
+            "next_action_zh": bg_next,
+            "blocks_operations": False,
+            "details": {
+                "monitor_enabled": bool(settings.MONITOR_ENABLED),
+                "interval_seconds": mon_interval_s,
+                "latest_status": mon_latest.status if mon_latest else "NEVER_RUN",
+                "lease_owner": getattr(mon_latest, "lease_owner", None) if (mon_latest and is_private) else None,
+                "heartbeat_at": (
+                    mon_latest.heartbeat_at.isoformat()
+                    if (mon_latest and getattr(mon_latest, "heartbeat_at", None))
+                    else None
+                ),
+            },
+        }
+
+    # 6. daily_report_scheduler — explicitly separates heartbeat vs successful report generation/delivery
+    report_enabled = bool(getattr(settings, "DAILY_REPORT_ENABLED", True))
+    send_time = str(getattr(settings, "DAILY_REPORT_TIME", "08:00") or "08:00")
+    report_tz = str(getattr(settings, "DAILY_REPORT_TIMEZONE", "Asia/Shanghai") or "Asia/Shanghai")
+    if db_ok:
+        try:
+            from services.report_delivery import get_report_settings
+
+            rcfg = get_report_settings()
+            report_enabled = bool(rcfg.get("enabled", report_enabled))
+            send_time = str(rcfg.get("send_time") or send_time)
+            report_tz = str(rcfg.get("timezone") or report_tz)
+        except Exception:  # noqa: BLE001
+            pass
+
+    if runtime_mode == "local_research":
+        rep_entry = {
+            "key": "daily_report_scheduler",
+            "status": "disabled",
+            "label_zh": "本地研究模式已禁用云端 08:00 日报调度",
+            "last_success_at": None,
+            "freshness_seconds": None,
+            "data_freshness": "not_applicable",
+            "error": None,
+            "next_action_zh": "每日 08:00 BJT 日报由云端单权威 Worker 定时生成与投递。",
+            "blocks_operations": False,
+            "details": {"enabled": False, "send_time": send_time, "timezone": report_tz},
+        }
+    else:
+        rep_age: Any = None
+        if rep_latest and rep_latest.finished_at:
+            rep_age = max(0.0, round((now_naive - rep_latest.finished_at).total_seconds(), 1))
+        if not db_ok:
+            r_status, r_fresh, r_label, r_err = "offline", "unknown", "数据库离线，日报调度不可用", str(db_error)
+            r_next = "请先恢复数据库连接。"
+        elif not report_enabled:
+            r_status, r_fresh, r_label, r_err = "disabled", "not_applicable", "定时日报外发已在设置中关闭", None
+            r_next = "如需恢复每日 08:00 自动外发，请在设置中开启日报调度。"
+        elif rep_latest and rep_latest.status == "FAILED":
+            r_status, r_fresh, r_label, r_err = "degraded", "stale", "最近一次日报调度执行失败", rep_latest.error_detail
+            r_next = "请查看投递记录并手动触发重试（保持稳定幂等键）。"
+        elif rep_latest and rep_latest.status in ("OK", "DEGRADED"):
+            r_status = "healthy" if rep_latest.status == "OK" else "degraded"
+            r_fresh = "fresh" if (rep_age is not None and rep_age <= 129_600) else "stale"
+            r_label = "08:00 BJT 日报调度正常" if r_status == "healthy" else "日报调度已运行但存在数据降级"
+            r_err = rep_latest.error_detail if r_status != "healthy" else None
+            r_next = None if r_status == "healthy" else "请核对当日数据覆盖缺口。"
+        else:
+            r_status, r_fresh, r_label, r_err = "idle", "no_sample", f"等待下一调度窗口（{send_time} {report_tz}）", None
+            r_next = None
+
+        rep_entry = {
+            "key": "daily_report_scheduler",
+            "status": r_status,
+            "label_zh": r_label,
+            "last_success_at": rep_last_ok.finished_at.isoformat() if (rep_last_ok and rep_last_ok.finished_at) else None,
+            "freshness_seconds": rep_age,
+            "data_freshness": r_fresh,
+            "error": r_err,
+            "next_action_zh": r_next,
+            "blocks_operations": False,
+            "details": {
+                "enabled": report_enabled,
+                "send_time": send_time,
+                "timezone": report_tz,
+                "latest_job_status": rep_latest.status if rep_latest else "NEVER_RUN",
+                "latest_delivery_stage": latest_deliv_stage,
+                "latest_delivery_at": latest_deliv_at,
+            },
+        }
+
+    # 7. notification_channels — email & push channels (zero credentials/addresses exposed)
+    email_legacy = legacy_subsystems.get("email_push") or {}
+    configured_ch = int(email_legacy.get("configured_channels_count") or 0)
+    nc_status = "healthy" if configured_ch > 0 else "unconfigured"
+    nc_entry = {
+        "key": "notification_channels",
+        "status": nc_status,
+        "label_zh": f"已就绪 {configured_ch} 路外发通知通道" if configured_ch > 0 else "未配置外发通知通道（仅站内归档）",
+        "last_success_at": latest_deliv_at if latest_deliv_stage in ("PROVIDER_ACCEPTED", "DELIVERED") else None,
+        "freshness_seconds": None,
+        "data_freshness": "fresh" if configured_ch > 0 else "not_applicable",
+        "error": None,
+        "next_action_zh": None if configured_ch > 0 else "请在服务端环境变量配置 Resend/SMTP 或推送通道凭据。",
+        "blocks_operations": False,
+        "details": {
+            "configured_channels_count": configured_ch,
+            "latest_delivery_stage": latest_deliv_stage,
+        },
+    }
+
+    # 8. broker_execution — OMS risk gate, Kill-Switch, UNKNOWN_OUTCOME freeze & single-executor status
+    broker_legacy = legacy_subsystems.get("broker_trading") or {}
+    kill_active = bool(broker_legacy.get("kill_switch_active"))
+    exec_mode = str(broker_legacy.get("execution_mode") or "READ_ONLY_PAPER")
+    unknown_cnt = 0
+    cancel_pending_cnt = 0
+    if db_ok and runtime_mode != "local_research":
+        try:
+            from models.trading import ExecutionOrder
+
+            with database.SessionLocal() as db:
+                unknown_cnt = db.query(ExecutionOrder).filter_by(status="UNKNOWN_OUTCOME").count()
+                cancel_pending_cnt = db.query(ExecutionOrder).filter_by(status="CANCEL_PENDING").count()
+        except Exception:  # noqa: BLE001
+            pass
+
+    if runtime_mode == "local_research":
+        brk_entry = {
+            "key": "broker_execution",
+            "status": "restricted",
+            "label_zh": "桌面端本地研究模式已硬隔离实盘执行（仅云端权威）",
+            "last_success_at": None,
+            "freshness_seconds": None,
+            "data_freshness": "not_applicable",
+            "error": None,
+            "next_action_zh": "桌面端仅用于研究分析，所有模拟/实盘委托均在云端统一风控执行。",
+            "blocks_operations": True,
+            "details": {"execution_mode": "LOCAL_RESEARCH_ONLY", "kill_switch_active": False},
+        }
+    elif not db_ok:
+        brk_entry = {
+            "key": "broker_execution",
+            "status": "offline",
+            "label_zh": "数据库不可达，交易执行闸门锁定",
+            "last_success_at": None,
+            "freshness_seconds": None,
+            "data_freshness": "unknown",
+            "error": str(db_error or "DB_UNAVAILABLE"),
+            "next_action_zh": "数据库恢复前拒绝一切新委托。",
+            "blocks_operations": True,
+            "details": {"execution_mode": exec_mode, "kill_switch_active": kill_active},
+        }
+    elif kill_active:
+        brk_entry = {
+            "key": "broker_execution",
+            "status": "halted",
+            "label_zh": "全局 Kill-Switch 急停锁定中（禁止新增风险敞口）",
+            "last_success_at": now_iso,
+            "freshness_seconds": 0.0,
+            "data_freshness": "fresh",
+            "error": "KILL_SWITCH_ACTIVE",
+            "next_action_zh": "请核对挂单与持仓状态后，经人工确认解除 Kill-Switch。",
+            "blocks_operations": True,
+            "details": {
+                "execution_mode": exec_mode,
+                "kill_switch_active": True,
+                "unknown_outcome_orders": unknown_cnt,
+                "cancel_pending_orders": cancel_pending_cnt,
+            },
+        }
+    elif unknown_cnt > 0:
+        brk_entry = {
+            "key": "broker_execution",
+            "status": "degraded",
+            "label_zh": f"存在 {unknown_cnt} 笔 UNKNOWN_OUTCOME 超时冻结委托，待对账查证",
+            "last_success_at": now_iso,
+            "freshness_seconds": 0.0,
+            "data_freshness": "stale",
+            "error": "UNKNOWN_OUTCOME_FREEZE",
+            "next_action_zh": "请先执行账户对账（reconcile）按 client_order_id 核实券商状态后再恢复下单。",
+            "blocks_operations": True,
+            "details": {
+                "execution_mode": exec_mode,
+                "kill_switch_active": False,
+                "unknown_outcome_orders": unknown_cnt,
+                "cancel_pending_orders": cancel_pending_cnt,
+            },
+        }
+    else:
+        brk_entry = {
+            "key": "broker_execution",
+            "status": "healthy",
+            "label_zh": f"OMS 风控闸门在线（{exec_mode}）",
+            "last_success_at": now_iso,
+            "freshness_seconds": 0.0,
+            "data_freshness": "fresh",
+            "error": None,
+            "next_action_zh": None,
+            "blocks_operations": False,
+            "details": {
+                "execution_mode": exec_mode,
+                "kill_switch_active": False,
+                "unknown_outcome_orders": 0,
+                "cancel_pending_orders": cancel_pending_cnt,
+            },
+        }
+
+    # 9. database — persistence engine connectivity
+    db_entry = {
+        "key": "database",
+        "status": "healthy" if db_ok else "offline",
+        "label_zh": f"持久化数据库连通正常（{persistence_backend}）" if db_ok else "持久化数据库连接异常",
+        "last_success_at": now_iso if db_ok else None,
+        "freshness_seconds": 0.0 if db_ok else None,
+        "data_freshness": "fresh" if db_ok else "unknown",
+        "error": None if db_ok else str(db_error or "DB_UNAVAILABLE"),
+        "next_action_zh": None if db_ok else "请检查 DATABASE_URL 配置与数据库实例状态。",
+        "blocks_operations": not db_ok,
+        "details": {"persistence_backend": persistence_backend},
+    }
+
+    return {
+        "auth": auth_entry,
+        "local_engine": local_engine_entry,
+        "data_feeds": data_feeds_entry,
+        "cloud_api": cloud_api_entry,
+        "background_scan": bg_entry,
+        "daily_report_scheduler": rep_entry,
+        "notification_channels": nc_entry,
+        "broker_execution": brk_entry,
+        "database": db_entry,
+    }
+
+
+def _collect_health_snapshot(request: Request) -> Dict[str, Any]:
+    """Single-source-of-truth health assessment shared by /health and /diagnostics/export."""
     t0 = time.perf_counter()
     is_private = bool(getattr(request.state, "can_access_private_data", True))
     auth_summary = _resolve_viewer_auth_summary(request, is_private)
@@ -485,6 +1014,15 @@ def get_system_health(request: Request):
         is_private=is_private,
         auth_summary=auth_summary,
     )
+    subsystems_v2 = _build_subsystems_v2(
+        db_ok=db_ok,
+        db_error=db_error,
+        persistence_backend=persistence_backend,
+        redis_info=redis_info,
+        is_private=is_private,
+        auth_summary=auth_summary,
+        legacy_subsystems=subsystems,
+    )
     probe_ms = round((time.perf_counter() - t0) * 1000.0, 2)
 
     return {
@@ -504,10 +1042,110 @@ def get_system_health(request: Request):
         "resilience": resilience_payload,
         "auth_context": auth_summary,
         "subsystems": subsystems,
+        "subsystems_v2": subsystems_v2,
         "probe_latency_ms": probe_ms,
         "status": "HEALTHY" if db_ok else "DEGRADED",
         "checked_at": datetime.now(timezone.utc).isoformat(),
     }
+
+
+def _collect_safe_worker_and_oms_summaries(db_ok: bool) -> tuple[Dict[str, Any], Dict[str, Any]]:
+    """Collect aggregate non-secret worker & OMS counts for diagnostics export (zero credentials/PII)."""
+    worker_summary: Dict[str, Any] = {"jobs": {}, "active_leases_count": 0}
+    oms_summary: Dict[str, Any] = {"order_status_counts": {}, "execution_fills_count": 0}
+    if not db_ok:
+        return worker_summary, oms_summary
+
+    try:
+        from models.monitor import BackgroundJobRun
+        from services.realtime_monitor import ensure_durable_job_run_schema
+
+        ensure_durable_job_run_schema()
+        with database.SessionLocal() as db:
+            for jn in ("monitor_cycle", "daily_report", "market_sync", "weekly_digest", "train_ml"):
+                row = (
+                    db.query(BackgroundJobRun)
+                    .filter_by(job_name=jn)
+                    .order_by(BackgroundJobRun.id.desc())
+                    .first()
+                )
+                if row is not None:
+                    worker_summary["jobs"][jn] = {
+                        "status": row.status,
+                        "stage": getattr(row, "stage", None),
+                        "attempts": int(getattr(row, "attempts", 1) or 1),
+                        "heartbeat_at": row.heartbeat_at.isoformat() if getattr(row, "heartbeat_at", None) else None,
+                        "finished_at": row.finished_at.isoformat() if row.finished_at else None,
+                        "duration_ms": row.duration_ms,
+                    }
+    except Exception:  # noqa: BLE001
+        pass
+
+    try:
+        from models.trading import ExecutionFill, ExecutionOrder
+
+        with database.SessionLocal() as db:
+            counts: Dict[str, int] = {}
+            for st in (
+                "PENDING_CONFIRM",
+                "SUBMITTED",
+                "PARTIALLY_FILLED",
+                "FILLED",
+                "UNKNOWN_OUTCOME",
+                "CANCEL_PENDING",
+                "CANCEL_FAILED",
+                "CANCELLED",
+                "RISK_REJECTED",
+                "FAILED",
+            ):
+                c = db.query(ExecutionOrder).filter_by(status=st).count()
+                if c > 0:
+                    counts[st] = c
+            oms_summary["order_status_counts"] = counts
+            try:
+                oms_summary["execution_fills_count"] = db.query(ExecutionFill).count()
+            except Exception:  # noqa: BLE001
+                oms_summary["execution_fills_count"] = 0
+    except Exception:  # noqa: BLE001
+        pass
+
+    return worker_summary, oms_summary
+
+
+@router.get(
+    "/health",
+    response_model=SystemHealthResponse,
+    response_model_exclude_unset=True,
+)
+def get_system_health(request: Request, response: Response):
+    """
+    Public-safe unified health check of database, cache, legacy 5 subsystems, and 9-key `subsystems_v2` (P0-03 / F21).
+    Redacts internal DB hostnames when accessed by unauthenticated public visitors.
+    """
+    req_id, trace_id = get_or_init_request_correlation(request)
+    response.headers["X-Request-Id"] = req_id
+    response.headers["X-Trace-Id"] = trace_id
+    return _collect_health_snapshot(request)
+
+
+@router.get(
+    "/diagnostics/export",
+    response_model=DiagnosticsExportResponse,
+    response_model_exclude_unset=True,
+)
+def export_redacted_diagnostics(request: Request, response: Response):
+    """Export a secret-redacted diagnostics & 7-domain OTel telemetry bundle (zero secrets/tokens/cookies/tracebacks)."""
+    req_id, trace_id = get_or_init_request_correlation(request)
+    response.headers["X-Request-Id"] = req_id
+    response.headers["X-Trace-Id"] = trace_id
+    health_snap = _collect_health_snapshot(request)
+    worker_sum, oms_sum = _collect_safe_worker_and_oms_summaries(bool(health_snap.get("database_connected")))
+    return build_diagnostics_bundle(
+        health_snapshot=health_snap,
+        request=request,
+        worker_summary=worker_sum,
+        oms_summary=oms_sum,
+    )
 
 
 @router.get(

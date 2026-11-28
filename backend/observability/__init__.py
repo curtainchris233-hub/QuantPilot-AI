@@ -1,0 +1,43 @@
+"""Observability package for QuantPilot AI (v4.5 E07 / F21)."""
+
+from observability.telemetry import (
+    ALLOWED_METRIC_LABELS,
+    OTEL_METRIC_DOMAINS,
+    BoundedMetricsRegistry,
+    StructuredJsonFormatter,
+    build_diagnostics_bundle,
+    correlation_scope,
+    emit_structured_event,
+    get_correlation_context,
+    get_or_init_request_correlation,
+    get_recent_structured_events,
+    install_telemetry_middleware,
+    metrics_registry,
+    redact_sensitive_payload,
+    redact_sensitive_text,
+    resolve_trace_id,
+    sanitize_metric_labels,
+    sanitize_request_id,
+    telemetry_http_middleware,
+)
+
+__all__ = [
+    "ALLOWED_METRIC_LABELS",
+    "OTEL_METRIC_DOMAINS",
+    "BoundedMetricsRegistry",
+    "StructuredJsonFormatter",
+    "build_diagnostics_bundle",
+    "correlation_scope",
+    "emit_structured_event",
+    "get_correlation_context",
+    "get_or_init_request_correlation",
+    "get_recent_structured_events",
+    "install_telemetry_middleware",
+    "metrics_registry",
+    "redact_sensitive_payload",
+    "redact_sensitive_text",
+    "resolve_trace_id",
+    "sanitize_metric_labels",
+    "sanitize_request_id",
+    "telemetry_http_middleware",
+]

@@ -110,7 +110,7 @@ class ExecutionOrder(Base):
     fee = Column(Float, default=0.0, nullable=False)
     currency = Column(String(16), default="USD", nullable=False)
     status = Column(String(32), index=True, nullable=False)
-    # Status values: PENDING_CONFIRM | RISK_REJECTED | VETO_BLOCKED | LAWS_BLOCKED | SUBMITTED | PARTIALLY_FILLED | FILLED | CANCELLED | EXPIRED | FAILED
+    # Status values: PENDING_CONFIRM | CONFIRMING | RISK_REJECTED | VETO_BLOCKED | LAWS_BLOCKED | SUBMITTED | PARTIALLY_FILLED | FILLED | UNKNOWN_OUTCOME | CANCEL_PENDING | CANCEL_FAILED | CANCELLED | EXPIRED | FAILED
     reject_reason = Column(String(320), nullable=True)
     close_reason = Column(String(48), nullable=True)  # HIT_T1 | HIT_T2 | STOP_LOSS | SIGNAL_EXIT | KILL_SWITCH | MANUAL_CLOSE
     risk_check_json = Column(Text, nullable=True)
@@ -145,4 +145,47 @@ class StrategyPosition(Base):
     avg_entry_price = Column(Float, default=0.0, nullable=False)
     realized_pnl = Column(Float, default=0.0, nullable=False)
     updated_at = Column(DateTime, default=_utcnow, onupdate=_utcnow, nullable=False)
+
+
+class ExecutionFill(Base):
+    """Individual venue execution fill ledger with unique `venue_fill_id` deduplication (v4.5 T01 / F22).
+
+    Guarantees duplicate REST/WebSocket fill callbacks for the same venue trade/fill ID
+    are strictly deduplicated and never double-counted into filled_qty or StrategyPosition.
+    """
+
+    __tablename__ = "execution_fills"
+    __table_args__ = (
+        UniqueConstraint("account_id", "venue_fill_id", name="uq_execution_fill_acct_venue_id"),
+    )
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    order_id = Column(Integer, index=True, nullable=False)
+    account_id = Column(Integer, index=True, nullable=False)
+    broker = Column(String(32), nullable=False)
+    client_order_id = Column(String(96), index=True, nullable=True)
+    broker_order_id = Column(String(128), index=True, nullable=True)
+    venue_fill_id = Column(String(128), unique=True, index=True, nullable=False)
+    symbol = Column(String(32), index=True, nullable=False)
+    side = Column(String(16), nullable=False)
+    fill_qty = Column(Float, nullable=False)
+    fill_price = Column(Float, nullable=False)
+    fee = Column(Float, default=0.0, nullable=False)
+    fee_currency = Column(String(16), default="USD", nullable=True)
+    filled_at = Column(DateTime, default=_utcnow, nullable=False)
+    raw_json = Column(Text, nullable=True)
+    created_at = Column(DateTime, default=_utcnow, nullable=False)
+
+
+class ExecutorLease(Base):
+    """Database-backed single-executor lease with monotonic fencing token (v4.5 T01 / F22)."""
+
+    __tablename__ = "executor_leases"
+
+    lease_key = Column(String(96), primary_key=True, index=True)
+    owner_id = Column(String(128), nullable=False, default="")
+    fencing_token = Column(Integer, default=0, nullable=False)
+    acquired_at = Column(DateTime, default=_utcnow, nullable=False)
+    heartbeat_at = Column(DateTime, default=_utcnow, nullable=False)
+    expires_at = Column(DateTime, default=lambda: datetime(1970, 1, 1, 0, 0, 0), nullable=False)
 

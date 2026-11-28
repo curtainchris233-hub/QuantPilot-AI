@@ -17,22 +17,33 @@ Key guarantees:
 
 from __future__ import annotations
 
+import contextvars
 import json
 import logging
 import math
+import threading
 import time
+from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
-from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
+from typing import Any, Dict, Generator, List, Optional, Sequence, Set, Tuple
 from zoneinfo import ZoneInfo
 
+from sqlalchemy import inspect as sa_inspect, text as sa_text
+
+import database
 from config import settings
 from data_gateway.gateway import gateway
 from data_gateway.quality import QualityStatus
 from data_gateway.symbols import InvalidSymbolError, resolve_symbol_identity
-from database import SessionLocal, ensure_monitor_tables
 from decision.matrix import DecisionMatrixEngine
 from decision.plan_generator import TradePlanGenerator
 from models.monitor import BackgroundJobRun, NotificationDelivery, SignalEvent
+from observability.telemetry import (
+    correlation_scope,
+    emit_structured_event,
+    get_correlation_context,
+    metrics_registry,
+)
 from scoring.fusion import ScoreFusionEngine
 from sentinel.notify import (
     dispatch_unified_notification,
@@ -49,10 +60,75 @@ from services.market_calendar import (
 
 logger = logging.getLogger(__name__)
 
+# C03 authoritative signal tier rank: L1 (Critical Risk/Exit) > L2 (Confirmed Review Opportunity) > L3 (Watch)
 LEVEL_RANK = {"L3": 1, "L2": 2, "L1": 3}
 ACTIVE_STATES = ("DETECTED", "CONFIRMED", "NOTIFIED")
 MAX_MONITOR_SYMBOLS = 28
 DEFAULT_CRYPTO_MONITOR = ("BTC-USDT", "ETH-USDT", "SOL-USDT")
+
+_durable_monitor_schema_lock = threading.Lock()
+_durable_monitor_ready_engine_id: Optional[int] = None
+_active_job_run_var: contextvars.ContextVar[Optional[Dict[str, Any]]] = contextvars.ContextVar(
+    "qp_active_job_run", default=None
+)
+
+_BACKGROUND_JOB_RUN_MIGRATIONS: Dict[str, Tuple[str, str]] = {
+    "business_key": ("VARCHAR(128)", "VARCHAR(128)"),
+    "stage": ("VARCHAR(32) DEFAULT 'COMPLETED'", "VARCHAR(32) DEFAULT 'COMPLETED'"),
+    "input_version": ("VARCHAR(64)", "VARCHAR(64)"),
+    "attempts": ("INTEGER DEFAULT 1", "INTEGER DEFAULT 1"),
+    "lease_owner": ("VARCHAR(128)", "VARCHAR(128)"),
+    "heartbeat_at": ("DATETIME", "TIMESTAMP"),
+    "lease_expires_at": ("DATETIME", "TIMESTAMP"),
+    "next_run_at": ("DATETIME", "TIMESTAMP"),
+    "trace_id": ("VARCHAR(64)", "VARCHAR(64)"),
+}
+
+
+def ensure_durable_job_run_schema(target_engine=None) -> None:
+    """Idempotently ensure monitor tables and M4 durable BackgroundJobRun lease/heartbeat columns exist."""
+    global _durable_monitor_ready_engine_id
+    eng = target_engine or database.engine
+    if target_engine is None and _durable_monitor_ready_engine_id == id(eng):
+        return
+    with _durable_monitor_schema_lock:
+        if target_engine is None and _durable_monitor_ready_engine_id == id(eng):
+            return
+        database.ensure_monitor_tables(eng)
+        try:
+            insp = sa_inspect(eng)
+            if "background_job_runs" in insp.get_table_names():
+                present = {c["name"] for c in insp.get_columns("background_job_runs")}
+                is_pg = getattr(eng.dialect, "name", "") == "postgresql"
+                missing = [
+                    (col, ddl_pair[1] if is_pg else ddl_pair[0])
+                    for col, ddl_pair in _BACKGROUND_JOB_RUN_MIGRATIONS.items()
+                    if col not in present
+                ]
+                if missing:
+                    with eng.begin() as conn:
+                        for col, ddl in missing:
+                            try:
+                                with conn.begin_nested():
+                                    conn.execute(sa_text(f"ALTER TABLE background_job_runs ADD COLUMN {col} {ddl}"))
+                            except Exception as exc:  # noqa: BLE001
+                                msg = str(exc).lower()
+                                if "duplicate column" not in msg and "already exists" not in msg:
+                                    logger.warning("Could not add background_job_runs.%s: %s", col, exc)
+        except Exception as exc:  # noqa: BLE001
+            logger.debug("ensure_durable_job_run_schema inspection skipped: %s", exc)
+        if target_engine is None:
+            _durable_monitor_ready_engine_id = id(eng)
+
+
+def ensure_monitor_tables(target_engine=None) -> None:
+    """Delegate to durable monitor schema check so all callers get M4 columns automatically."""
+    ensure_durable_job_run_schema(target_engine=target_engine)
+
+
+def SessionLocal():
+    """Dynamic proxy to database.SessionLocal() so engine rebinds always take effect."""
+    return database.SessionLocal()
 
 
 def _utc_now() -> datetime:
@@ -191,7 +267,19 @@ def serialize_signal_event(row: SignalEvent) -> Dict[str, Any]:
             hist = json.loads(row.historical_stats_json)
         except Exception:  # noqa: BLE001
             hist = None
+    payload_meta: Dict[str, Any] = {}
+    if row.payload_json:
+        try:
+            parsed_p = json.loads(row.payload_json)
+            if isinstance(parsed_p, dict):
+                payload_meta = parsed_p
+        except Exception:  # noqa: BLE001
+            payload_meta = {}
     tier = getattr(row, "signal_tier", None) or "RESEARCH_CANDIDATE"
+    market_ts_iso = row.market_event_ts.isoformat() if row.market_event_ts else None
+    confirmed_ts_iso = row.confirmed_ts.isoformat() if row.confirmed_ts else None
+    handoff_ts_iso = row.handed_to_notifier_ts.isoformat() if row.handed_to_notifier_ts else None
+    notified_ts_iso = row.notified_ts.isoformat() if row.notified_ts else None
     return {
         "id": row.id,
         "event_key": row.event_key,
@@ -207,6 +295,7 @@ def serialize_signal_event(row: SignalEvent) -> Dict[str, Any]:
         "strategy_name": row.strategy_name,
         "direction": row.direction,
         "level": row.level,
+        "level_rank": LEVEL_RANK.get(row.level, 1),
         "state": row.state,
         "title": row.title,
         "trigger_price": row.trigger_price,
@@ -227,13 +316,21 @@ def serialize_signal_event(row: SignalEvent) -> Dict[str, Any]:
         "historical_stats": hist,
         "risk_note": row.risk_note,
         "detail_url": row.detail_url,
-        "market_event_ts": row.market_event_ts.isoformat() if row.market_event_ts else None,
-        "confirmed_ts": row.confirmed_ts.isoformat() if row.confirmed_ts else None,
-        "handed_to_notifier_ts": row.handed_to_notifier_ts.isoformat() if row.handed_to_notifier_ts else None,
-        "notified_ts": row.notified_ts.isoformat() if row.notified_ts else None,
+        "market_event_ts": market_ts_iso,
+        "confirmed_ts": confirmed_ts_iso,
+        "handed_to_notifier_ts": handoff_ts_iso,
+        "notified_ts": notified_ts_iso,
         "confirm_to_handoff_ms": row.confirm_to_handoff_ms,
         "confirm_to_sent_ms": row.confirm_to_sent_ms,
         "event_to_sent_ms": row.event_to_sent_ms,
+        "latency_stages": {
+            "market_event_ts": market_ts_iso,
+            "scan_ts": payload_meta.get("scan_ts") or confirmed_ts_iso,
+            "confirmed_ts": confirmed_ts_iso,
+            "handed_to_notifier_ts": handoff_ts_iso,
+            "provider_accepted_ts": notified_ts_iso,
+            "terminal_delivery_verifiable": False,
+        },
         "invalidated_at": row.invalidated_at.isoformat() if row.invalidated_at else None,
         "invalidation_reason": row.invalidation_reason,
         "created_at": row.created_at.isoformat() if row.created_at else None,
@@ -368,47 +465,69 @@ def upsert_signal_event(
     finally:
         db.close()
 
-    # Dispatch immediately ONLY for formal L1 / L2 signals (L3 enters observation pool & daily report)
+    # Dispatch immediately ONLY for formal L1 / L2 signals (L3 enters observation pool & daily report; L3 NEVER pushes urgent exit)
     notif_res = None
-    if dispatch_notifications and level in ("L1", "L2"):
-        formatted = format_signal_event_payload(
-            {**candidate, **ev_dict, "confirmed_ts": confirmed_ts}
+    with correlation_scope(event_id=str(ev_id)):
+        metrics_registry.increment(
+            "opportunity_alerts",
+            "opportunity_alerts_total",
+            1.0,
+            labels={"tier": level, "market": ev_dict.get("market") or "US", "outcome": action.lower()},
         )
-        cat_map = {
-            "HOLDING_RISK": "HOLDING_RISK",
-            "VOLUME_VOLATILITY": "VOLUME_VOLATILITY",
-            "NEWS_CATALYST": "NEWS_CATALYST",
-            "PRICE_ALERT": "PRICE_ALERT",
-            "TREND_STRUCTURE": "TREND_ALERT",
-        }
-        ev_cat = cat_map.get(ev_dict["category"], "SIGNAL_L1" if level == "L1" else "SIGNAL_L2")
-        title_out = ev_dict["title"]
-        if action == "ESCALATED":
-            title_out = f"[风险升级] {title_out}"
-        elif action == "RETRIGGERED":
-            title_out = f"[重新触发] {title_out}"
+        if dispatch_notifications and level in ("L1", "L2"):
+            formatted = format_signal_event_payload(
+                {**candidate, **ev_dict, "confirmed_ts": confirmed_ts}
+            )
+            cat_map = {
+                "HOLDING_RISK": "HOLDING_RISK",
+                "VOLUME_VOLATILITY": "VOLUME_VOLATILITY",
+                "NEWS_CATALYST": "NEWS_CATALYST",
+                "PRICE_ALERT": "PRICE_ALERT",
+                "TREND_STRUCTURE": "TREND_ALERT",
+            }
+            ev_cat = cat_map.get(ev_dict["category"], "SIGNAL_L1" if level == "L1" else "SIGNAL_L2")
+            title_out = ev_dict["title"]
+            if action == "ESCALATED":
+                title_out = f"[风险升级] {title_out}"
+            elif action == "RETRIGGERED":
+                title_out = f"[重新触发] {title_out}"
 
-        notif_res = dispatch_unified_notification(
-            event_category=ev_cat,
-            level=level,
-            symbol=sym,
-            title=title_out,
-            text_body=formatted["text"],
-            html_body=formatted["html"],
-            event_id=ev_id,
-            dedupe_base=event_key,
-            channels=channels,
-            confirmed_ts=confirmed_ts,
-            detail_url=ev_dict.get("detail_url") or "",
-        )
-        # Re-read updated latency fields
-        db = SessionLocal()
-        try:
-            refreshed = db.query(SignalEvent).filter_by(id=ev_id).first()
-            if refreshed is not None:
-                ev_dict = serialize_signal_event(refreshed)
-        finally:
-            db.close()
+            notif_res = dispatch_unified_notification(
+                event_category=ev_cat,
+                level=level,
+                symbol=sym,
+                title=title_out,
+                text_body=formatted["text"],
+                html_body=formatted["html"],
+                event_id=ev_id,
+                dedupe_base=event_key,
+                channels=channels,
+                confirmed_ts=confirmed_ts,
+                detail_url=ev_dict.get("detail_url") or "",
+            )
+            # Re-read updated latency fields
+            db = SessionLocal()
+            try:
+                refreshed = db.query(SignalEvent).filter_by(id=ev_id).first()
+                if refreshed is not None:
+                    ev_dict = serialize_signal_event(refreshed)
+            finally:
+                db.close()
+
+            if ev_dict.get("confirm_to_handoff_ms") is not None:
+                metrics_registry.observe(
+                    "opportunity_alerts",
+                    "handoff_latency_ms",
+                    float(ev_dict["confirm_to_handoff_ms"]),
+                    labels={"tier": level, "market": ev_dict.get("market") or "US"},
+                )
+            if notif_res and int(notif_res.get("sent_count") or 0) > 0:
+                metrics_registry.increment(
+                    "opportunity_alerts",
+                    "opportunity_alerts_sent_total",
+                    float(notif_res["sent_count"]),
+                    labels={"tier": level, "market": ev_dict.get("market") or "US"},
+                )
 
     return {"action": action, "event": ev_dict, "notification": notif_res}
 
@@ -489,6 +608,395 @@ def invalidate_active_events(
     return invalidated
 
 
+def _job_metric_domain(job_name: str) -> str:
+    jn = str(job_name or "").lower()
+    if jn in ("daily_report", "weekly_digest"):
+        return "daily_report"
+    if jn in ("train_ml", "rd_discover"):
+        return "research_compute"
+    if jn == "market_sync":
+        return "data_requests"
+    return "background_scan"
+
+
+def recover_stale_job_runs(
+    job_name: Optional[str] = None,
+    *,
+    now_utc: Optional[datetime] = None,
+    stale_fallback_seconds: int = 600,
+) -> List[Dict[str, Any]]:
+    """Safely mark expired RUNNING BackgroundJobRun rows as FAILED (RECOVERED_STALE)."""
+    ensure_durable_job_run_schema()
+    now_naive = _utc_naive(now_utc)
+    fallback_cutoff = now_naive - timedelta(seconds=max(30, int(stale_fallback_seconds or 600)))
+    recovered: List[Dict[str, Any]] = []
+    db = SessionLocal()
+    try:
+        q = db.query(BackgroundJobRun).filter(BackgroundJobRun.status == "RUNNING")
+        if job_name:
+            q = q.filter(BackgroundJobRun.job_name == job_name)
+        running_rows = q.all()
+        for row in running_rows:
+            expired = (
+                (row.lease_expires_at is not None and row.lease_expires_at <= now_naive)
+                or (row.lease_expires_at is None and row.started_at is not None and row.started_at <= fallback_cutoff)
+            )
+            if not expired:
+                continue
+            row.status = "FAILED"
+            row.stage = "RECOVERED_STALE"
+            row.finished_at = now_naive
+            if row.started_at is not None:
+                row.duration_ms = max(0.0, round((now_naive - row.started_at).total_seconds() * 1000.0, 1))
+            row.errors_count = int(row.errors_count or 0) + 1
+            row.error_detail = (
+                f"STALE_LEASE_RECOVERED: previous worker {row.lease_owner or 'unknown'} "
+                "heartbeat expired before completion"
+            )[:480]
+            recovered.append(
+                {
+                    "run_id": row.id,
+                    "job_name": row.job_name,
+                    "business_key": row.business_key,
+                    "previous_owner": row.lease_owner,
+                    "recovered_at": now_naive.isoformat(),
+                }
+            )
+        if recovered:
+            db.commit()
+            for rec in recovered:
+                metrics_registry.increment(
+                    _job_metric_domain(rec["job_name"]),
+                    "stale_leases_recovered_total",
+                    1.0,
+                    labels={"stage": "recovered_stale"},
+                )
+            emit_structured_event(
+                "background_scan",
+                "stale_job_runs_recovered",
+                level="WARNING",
+                fields={"count": len(recovered), "job_name": job_name or "all"},
+            )
+        return recovered
+    except Exception:
+        db.rollback()
+        raise
+    finally:
+        db.close()
+
+
+def claim_durable_job_run(
+    job_name: str,
+    *,
+    business_key: Optional[str] = None,
+    owner_id: Optional[str] = None,
+    ttl_seconds: int = 180,
+    input_version: Optional[str] = None,
+    trace_id: Optional[str] = None,
+    force: bool = False,
+    now_utc: Optional[datetime] = None,
+) -> Dict[str, Any]:
+    """Atomically claim a durable BackgroundJobRun lease with stale-lease recovery and takeover protection."""
+    ensure_durable_job_run_schema()
+    from sentinel.lease_lock import acquire_worker_lease, make_worker_owner_id
+
+    now_naive = _utc_naive(now_utc)
+    ttl = max(5, int(ttl_seconds or 180))
+    exp_naive = now_naive + timedelta(seconds=ttl)
+    eff_owner = (owner_id or "").strip() or make_worker_owner_id(f"job:{job_name[:20]}")
+    eff_bkey = (business_key or "").strip()[:128] or None
+    lease_name = f"job:{eff_bkey[:56]}" if eff_bkey else f"job:{job_name[:56]}"
+    eff_trace = (trace_id or get_correlation_context().get("trace_id") or "")[:64] or None
+
+    claim = acquire_worker_lease(
+        lease_name=lease_name,
+        ttl_seconds=ttl,
+        owner_id=eff_owner,
+        force=force,
+        target_engine=database.engine,
+        now_override=now_naive,
+    )
+    if not claim.get("acquired"):
+        metrics_registry.increment(
+            _job_metric_domain(job_name),
+            "job_lease_contentions_total",
+            1.0,
+            labels={"outcome": "lease_held"},
+        )
+        return {
+            "acquired": False,
+            "reason": "LEASE_HELD",
+            "job_name": job_name,
+            "business_key": eff_bkey,
+            "lease_name": lease_name,
+            "lease_owner": eff_owner,
+            "holder": claim.get("holder"),
+            "run_id": None,
+        }
+
+    recovered = recover_stale_job_runs(job_name=job_name, now_utc=now_naive)
+
+    db = SessionLocal()
+    try:
+        if force:
+            # Mark any previously active RUNNING rows for this job/business_key as force-taken-over
+            fq = db.query(BackgroundJobRun).filter(
+                BackgroundJobRun.job_name == job_name,
+                BackgroundJobRun.status == "RUNNING",
+            )
+            if eff_bkey:
+                fq = fq.filter(BackgroundJobRun.business_key == eff_bkey)
+            for stale_r in fq.all():
+                stale_r.status = "FAILED"
+                stale_r.stage = "FORCE_TAKEN_OVER"
+                stale_r.finished_at = now_naive
+                stale_r.error_detail = f"FORCE_TAKEN_OVER by {eff_owner}"[:480]
+
+        attempts = 1
+        if eff_bkey:
+            prev_cnt = (
+                db.query(BackgroundJobRun)
+                .filter(
+                    BackgroundJobRun.job_name == job_name,
+                    BackgroundJobRun.business_key == eff_bkey,
+                )
+                .count()
+            )
+            attempts = prev_cnt + 1
+
+        row = BackgroundJobRun(
+            job_name=job_name,
+            business_key=eff_bkey,
+            status="RUNNING",
+            stage="RUNNING",
+            input_version=(input_version or "")[:64] or None,
+            attempts=attempts,
+            lease_owner=eff_owner,
+            heartbeat_at=now_naive,
+            lease_expires_at=exp_naive,
+            trace_id=eff_trace,
+            started_at=now_naive,
+        )
+        db.add(row)
+        db.commit()
+        db.refresh(row)
+        return {
+            "acquired": True,
+            "run_id": row.id,
+            "job_name": job_name,
+            "business_key": eff_bkey,
+            "lease_name": lease_name,
+            "lease_owner": eff_owner,
+            "heartbeat_at": now_naive.isoformat(),
+            "lease_expires_at": exp_naive.isoformat(),
+            "attempts": attempts,
+            "recovered_stale_count": len(recovered),
+            "trace_id": eff_trace,
+        }
+    except Exception:
+        db.rollback()
+        try:
+            from sentinel.lease_lock import release_worker_lease
+
+            release_worker_lease(lease_name, eff_owner, target_engine=database.engine)
+        except Exception:  # noqa: BLE001
+            pass
+        raise
+    finally:
+        db.close()
+
+
+def heartbeat_durable_job_run(
+    run_id: int,
+    owner_id: str,
+    *,
+    ttl_seconds: int = 180,
+    stage: Optional[str] = None,
+    lease_name: Optional[str] = None,
+    now_utc: Optional[datetime] = None,
+) -> bool:
+    """Atomically extend lease_expires_at & heartbeat_at iff `owner_id` still owns `run_id`."""
+    ensure_durable_job_run_schema()
+    now_naive = _utc_naive(now_utc)
+    ttl = max(5, int(ttl_seconds or 180))
+    exp_naive = now_naive + timedelta(seconds=ttl)
+
+    if lease_name:
+        from sentinel.lease_lock import renew_worker_lease
+
+        if not renew_worker_lease(
+            lease_name,
+            owner_id,
+            ttl_seconds=ttl,
+            target_engine=database.engine,
+            now_override=now_naive,
+        ):
+            return False
+
+    params: Dict[str, Any] = {
+        "id": int(run_id),
+        "owner": owner_id,
+        "now": now_naive,
+        "exp": exp_naive,
+    }
+    set_stage = ""
+    if stage:
+        set_stage = ", stage = :stage"
+        params["stage"] = str(stage)[:32]
+
+    with database.engine.begin() as conn:
+        res = conn.execute(
+            sa_text(
+                f"UPDATE background_job_runs "
+                f"SET heartbeat_at = :now, lease_expires_at = :exp{set_stage} "
+                "WHERE id = :id AND lease_owner = :owner AND status = 'RUNNING'"
+            ),
+            params,
+        )
+        return (res.rowcount or 0) == 1
+
+
+def complete_durable_job_run(
+    run_id: int,
+    owner_id: str,
+    *,
+    status: str,
+    stage: Optional[str] = None,
+    scanned_count: int = 0,
+    events_created: int = 0,
+    notifications_sent: int = 0,
+    errors_count: int = 0,
+    summary: Optional[Dict[str, Any]] = None,
+    error_detail: Optional[str] = None,
+    next_run_at: Optional[datetime] = None,
+    lease_name: Optional[str] = None,
+    now_utc: Optional[datetime] = None,
+) -> bool:
+    """Atomically finalize a claimed BackgroundJobRun row and release its WorkerLease."""
+    ensure_durable_job_run_schema()
+    finished = _utc_naive(now_utc)
+    eff_stage = (stage or ("COMPLETED" if status == "OK" else status))[:32]
+    updated = False
+    job_name = "monitor_cycle"
+    dur_ms = 0.0
+
+    db = SessionLocal()
+    try:
+        row = (
+            db.query(BackgroundJobRun)
+            .filter(
+                BackgroundJobRun.id == int(run_id),
+                BackgroundJobRun.lease_owner == owner_id,
+            )
+            .first()
+        )
+        if row is not None:
+            job_name = row.job_name
+            start_ref = row.started_at or finished
+            dur_ms = max(0.0, round((finished - start_ref).total_seconds() * 1000.0, 1))
+            row.status = status
+            row.stage = eff_stage
+            row.finished_at = finished
+            row.heartbeat_at = finished
+            row.lease_expires_at = finished
+            row.duration_ms = dur_ms
+            row.scanned_count = int(scanned_count or 0)
+            row.events_created = int(events_created or 0)
+            row.notifications_sent = int(notifications_sent or 0)
+            row.errors_count = int(errors_count or 0)
+            if summary is not None:
+                row.summary_json = json.dumps(summary, ensure_ascii=False)
+            row.error_detail = (error_detail or "")[:480] or None
+            if next_run_at is not None:
+                row.next_run_at = _utc_naive(next_run_at)
+            db.commit()
+            updated = True
+    except Exception:
+        db.rollback()
+        raise
+    finally:
+        db.close()
+
+    if lease_name:
+        try:
+            from sentinel.lease_lock import release_worker_lease
+
+            release_worker_lease(lease_name, owner_id, target_engine=database.engine)
+        except Exception:  # noqa: BLE001
+            pass
+
+    if updated:
+        dom = _job_metric_domain(job_name)
+        metrics_registry.increment(dom, f"{job_name}_runs_total", 1.0, labels={"status": str(status).lower()})
+        metrics_registry.observe(dom, f"{job_name}_duration_ms", dur_ms, labels={"status": str(status).lower()})
+    return updated
+
+
+@contextmanager
+def durable_job_run_guard(
+    job_name: str,
+    *,
+    business_key: Optional[str] = None,
+    owner_id: Optional[str] = None,
+    ttl_seconds: int = 180,
+    input_version: Optional[str] = None,
+    force: bool = False,
+) -> Generator[Dict[str, Any], None, None]:
+    """Context manager claiming a durable BackgroundJobRun lease with automatic error finalization."""
+    claim = claim_durable_job_run(
+        job_name=job_name,
+        business_key=business_key,
+        owner_id=owner_id,
+        ttl_seconds=ttl_seconds,
+        input_version=input_version,
+        force=force,
+    )
+    if not claim.get("acquired"):
+        yield claim
+        return
+
+    ctx_state: Dict[str, Any] = {
+        "run_id": claim["run_id"],
+        "job_name": job_name,
+        "owner_id": claim["lease_owner"],
+        "lease_name": claim["lease_name"],
+        "completed": False,
+    }
+    tok = _active_job_run_var.set(ctx_state)
+    try:
+        with correlation_scope(job_id=f"{job_name}:{claim['run_id']}", trace_id=claim.get("trace_id")):
+            yield claim
+    except Exception as exc:
+        if not ctx_state["completed"]:
+            try:
+                complete_durable_job_run(
+                    claim["run_id"],
+                    claim["lease_owner"],
+                    status="FAILED",
+                    stage="FAILED",
+                    errors_count=1,
+                    error_detail=f"{type(exc).__name__}: {exc}",
+                    lease_name=claim["lease_name"],
+                )
+                ctx_state["completed"] = True
+            except Exception:  # noqa: BLE001
+                pass
+        raise
+    finally:
+        _active_job_run_var.reset(tok)
+        if not ctx_state["completed"]:
+            try:
+                complete_durable_job_run(
+                    claim["run_id"],
+                    claim["lease_owner"],
+                    status="OK",
+                    stage="COMPLETED",
+                    lease_name=claim["lease_name"],
+                )
+            except Exception:  # noqa: BLE001
+                pass
+
+
 def record_job_run(
     job_name: str,
     *,
@@ -500,16 +1008,54 @@ def record_job_run(
     errors_count: int = 0,
     summary: Optional[Dict[str, Any]] = None,
     error_detail: Optional[str] = None,
+    business_key: Optional[str] = None,
+    lease_owner: Optional[str] = None,
 ) -> int:
-    ensure_monitor_tables()
+    ensure_durable_job_run_schema()
     finished = _utc_naive()
     start_naive = _utc_naive(started_at)
     dur = max(0.0, round((finished - start_naive).total_seconds() * 1000.0, 1))
+
+    active_ctx = _active_job_run_var.get()
+    if (
+        isinstance(active_ctx, dict)
+        and not active_ctx.get("completed")
+        and active_ctx.get("job_name") == job_name
+        and active_ctx.get("run_id") is not None
+    ):
+        ok = complete_durable_job_run(
+            int(active_ctx["run_id"]),
+            str(active_ctx["owner_id"]),
+            status=status,
+            stage="COMPLETED" if status == "OK" else status,
+            scanned_count=scanned_count,
+            events_created=events_created,
+            notifications_sent=notifications_sent,
+            errors_count=errors_count,
+            summary=summary,
+            error_detail=error_detail,
+            lease_name=active_ctx.get("lease_name"),
+        )
+        if ok:
+            active_ctx["completed"] = True
+            return int(active_ctx["run_id"])
+
+    from sentinel.lease_lock import make_worker_owner_id
+
+    eff_owner = (lease_owner or "").strip() or make_worker_owner_id(f"run:{job_name[:16]}")
+    eff_trace = (get_correlation_context().get("trace_id") or "")[:64] or None
     db = SessionLocal()
     try:
         row = BackgroundJobRun(
             job_name=job_name,
+            business_key=(business_key or "")[:128] or None,
             status=status,
+            stage="COMPLETED" if status == "OK" else status,
+            attempts=1,
+            lease_owner=eff_owner,
+            heartbeat_at=finished,
+            lease_expires_at=finished,
+            trace_id=eff_trace,
             started_at=start_naive,
             finished_at=finished,
             duration_ms=dur,
@@ -523,6 +1069,9 @@ def record_job_run(
         db.add(row)
         db.commit()
         db.refresh(row)
+        dom = _job_metric_domain(job_name)
+        metrics_registry.increment(dom, f"{job_name}_runs_total", 1.0, labels={"status": str(status).lower()})
+        metrics_registry.observe(dom, f"{job_name}_duration_ms", dur, labels={"status": str(status).lower()})
         return row.id
     finally:
         db.close()
@@ -1250,7 +1799,22 @@ def get_system_reliability_status() -> Dict[str, Any]:
             jobs_status.append(
                 {
                     "job_name": jn,
+                    "business_key": getattr(latest, "business_key", None) if latest else None,
                     "latest_status": latest.status if latest else "NEVER_RUN",
+                    "stage": getattr(latest, "stage", None) if latest else None,
+                    "attempts": int(getattr(latest, "attempts", 1) or 1) if latest else 0,
+                    "lease_owner": getattr(latest, "lease_owner", None) if latest else None,
+                    "heartbeat_at": (
+                        latest.heartbeat_at.isoformat()
+                        if (latest and getattr(latest, "heartbeat_at", None))
+                        else (latest.finished_at.isoformat() if (latest and latest.finished_at) else None)
+                    ),
+                    "lease_expires_at": (
+                        latest.lease_expires_at.isoformat()
+                        if (latest and getattr(latest, "lease_expires_at", None))
+                        else None
+                    ),
+                    "trace_id": getattr(latest, "trace_id", None) if latest else None,
                     "latest_run_at": latest.finished_at.isoformat() if (latest and latest.finished_at) else None,
                     "last_success_at": last_ok.finished_at.isoformat() if (last_ok and last_ok.finished_at) else None,
                     "expected_interval_seconds": exp_s,
@@ -1265,6 +1829,12 @@ def get_system_reliability_status() -> Dict[str, Any]:
                     "summary": parsed_summary,
                 }
             )
+
+        stale_recovered_count = (
+            db.query(BackgroundJobRun)
+            .filter(BackgroundJobRun.stage == "RECOVERED_STALE")
+            .count()
+        )
 
         # Latency SLA stats (last 100 deliveries)
         recent_deliv = (
@@ -1287,7 +1857,7 @@ def get_system_reliability_status() -> Dict[str, Any]:
     try:
         from sentinel.lease_lock import WorkerLease, ensure_worker_lease_table
 
-        ensure_worker_lease_table()
+        ensure_worker_lease_table(database.engine)
         db_l = SessionLocal()
         try:
             for lr in db_l.query(WorkerLease).filter(WorkerLease.expires_at > now_naive).all():
@@ -1304,6 +1874,12 @@ def get_system_reliability_status() -> Dict[str, Any]:
     except Exception:  # noqa: BLE001
         active_leases = []
 
+    latest_hb = None
+    for j in jobs_status:
+        hb = j.get("heartbeat_at")
+        if hb and (latest_hb is None or hb > latest_hb):
+            latest_hb = hb
+
     sched_running = False
     try:
         from data_gateway.scheduler import scheduler
@@ -1319,6 +1895,12 @@ def get_system_reliability_status() -> Dict[str, Any]:
         "interval_decoupled_from_cache": True,
         "scheduler_running": sched_running,
         "active_leases": active_leases,
+        "worker_lease_summary": {
+            "active_leases_count": len(active_leases),
+            "stale_recovered_count": stale_recovered_count,
+            "latest_heartbeat_at": latest_hb,
+        },
+        "signal_tier_rank_policy": dict(LEVEL_RANK),
         "active_signal_counts": {"L1": active_l1, "L2": active_l2, "L3": active_l3},
         "latency_sla": {
             "target_handoff_ms": 60_000,
