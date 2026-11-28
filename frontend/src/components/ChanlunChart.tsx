@@ -15,6 +15,7 @@ import {
   type Time,
 } from "lightweight-charts";
 import clsx from "clsx";
+import { Maximize2, Minimize2 } from "lucide-react";
 import {
   type ChanlunBar,
   type ChanlunFractal,
@@ -26,7 +27,7 @@ import {
   type GhostBar,
   type StructuralPlan,
 } from "@/lib/api";
-import { EmptyBlock, fmtMoney, fmtNumber, fmtPct } from "@/components/ui";
+import { Badge, EmptyBlock, fmtMoney, fmtNumber, fmtPct } from "@/components/ui";
 import { usePreferences } from "@/lib/preferences";
 
 export type ChanlunLayerToggles = {
@@ -72,6 +73,7 @@ export function ChanlunChart({
   plan,
   layers,
   currency = "USD",
+  intervalLabel = "日线",
   isIntraday = false,
   height = 410,
 }: {
@@ -86,6 +88,7 @@ export function ChanlunChart({
   plan: StructuralPlan;
   layers: ChanlunLayerToggles;
   currency?: string | null;
+  intervalLabel?: string;
   isIntraday?: boolean;
   height?: number;
 }) {
@@ -100,6 +103,17 @@ export function ChanlunChart({
   const prevBarsSigRef = useRef<string>("");
 
   const [hover, setHover] = useState<HoverBarInfo | null>(null);
+  const [fullscreen, setFullscreen] = useState(false);
+  const effectiveHeight = fullscreen ? 540 : height;
+
+  useEffect(() => {
+    if (!fullscreen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setFullscreen(false);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [fullscreen]);
 
   const latestReadout = useMemo<HoverBarInfo | null>(() => {
     if (!bars.length) return null;
@@ -134,7 +148,7 @@ export function ChanlunChart({
     // 1. Main K-Line Chart
     const mainChart: IChartApi = createChart(mainEl, {
       width: initialWidth,
-      height,
+      height: effectiveHeight,
       layout: {
         background: { type: ColorType.Solid, color: isDark ? "#0C1829" : "#ffffff" },
         textColor: isDark ? "#8BA7C7" : "#64748b",
@@ -483,7 +497,7 @@ export function ChanlunChart({
     // Coordinate-Synchronized HiDPI Overlay Canvas for Zhongshu Boxes `[ZD, ZG]`, Entry Band & Replay Cutoff Line
     const drawCanvasOverlay = () => {
       const w = mainEl.clientWidth;
-      const h = height;
+      const h = effectiveHeight;
       const dpr = window.devicePixelRatio || 1;
       if (canvasEl.width !== Math.floor(w * dpr) || canvasEl.height !== Math.floor(h * dpr)) {
         canvasEl.width = Math.floor(w * dpr);
@@ -592,9 +606,11 @@ export function ChanlunChart({
           ctx.stroke();
           ctx.restore();
 
-          // Frosted corner pill badge `Z# [ZD~ZG]`
+          // Compact corner pill on narrow views (`Z#`), full range on wider Zhongshu boxes
+          const zsBadgeText =
+            boxW >= 92 ? `Z${zs.index} [${zs.zd.toFixed(1)}~${zs.zg.toFixed(1)}]` : `Z${zs.index}`;
           drawPillLabel(
-            `Z${zs.index} [${zs.zd.toFixed(2)}~${zs.zg.toFixed(2)}]`,
+            zsBadgeText,
             left + 3,
             Math.max(16, top - 3),
             isDown ? "#C73249" : isUp ? "#13834F" : "#1969C9",
@@ -627,7 +643,6 @@ export function ChanlunChart({
           ctx.stroke();
           ctx.restore();
 
-          // Nudge label vertically if overlapping another pending label
           let labelY = py - 2;
           for (const usedY of drawnYs) {
             if (Math.abs(labelY - usedY) < 17) {
@@ -736,7 +751,7 @@ export function ChanlunChart({
     pending,
     plan,
     layers,
-    height,
+    effectiveHeight,
     isIntraday,
     isDark,
   ]);
@@ -753,11 +768,20 @@ export function ChanlunChart({
   const active = hover || latestReadout;
 
   return (
-    <div ref={mainWrapRef} className="w-full min-w-0 select-none">
+    <div
+      ref={mainWrapRef}
+      onMouseLeave={() => setHover(null)}
+      className={clsx(
+        "w-full min-w-0 select-none",
+        fullscreen &&
+          "fixed inset-3 z-50 flex flex-col justify-between overflow-y-auto rounded-card border border-lineStrong bg-panelSolid p-4 shadow-2xl",
+      )}
+    >
       {/* Live OHLC + MACD Readout Bar */}
       {active ? (
         <div className="mb-2 flex flex-wrap items-center justify-between gap-2 border-b border-line/70 pb-1.5 text-micro">
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+            <Badge tone="neutral">{intervalLabel}</Badge>
             <span className="num font-semibold text-ink">{active.label}</span>
             <span className="text-muted">
               开 <strong className="num text-inkSoft">{fmtMoney(active.open, 2, currency)}</strong>
@@ -799,10 +823,19 @@ export function ChanlunChart({
                 mainChartRef.current?.timeScale().fitContent();
                 macdChartRef.current?.timeScale().fitContent();
               }}
-              className="pressable rounded-pill border border-line bg-white/85 px-2 py-0.5 text-nano font-medium text-inkSoft hover:border-accent/40 hover:text-accentStrong"
+              className="pressable rounded-pill border border-line bg-panelSolid px-2 py-0.5 text-nano font-medium text-inkSoft hover:border-accent/40 hover:text-accentStrong"
               title="重置双图缩放视野"
             >
               重置视野
+            </button>
+            <button
+              type="button"
+              onClick={() => setFullscreen((v) => !v)}
+              className="pressable inline-flex items-center gap-1 rounded-pill border border-line bg-panelSolid px-2 py-0.5 text-nano font-medium text-inkSoft hover:border-accent/40 hover:text-accentStrong"
+              title={fullscreen ? "退出全屏（Esc）" : "全屏放大缠论结构双图"}
+            >
+              {fullscreen ? <Minimize2 className="h-3 w-3" aria-hidden /> : <Maximize2 className="h-3 w-3" aria-hidden />}
+              {fullscreen ? "退出全屏" : "全屏"}
             </button>
           </div>
         </div>
@@ -810,7 +843,7 @@ export function ChanlunChart({
 
       {/* Main Candlestick + Coordinate-Synced ChanlunZhongshu/Plan Overlay */}
       <div className="relative w-full overflow-hidden rounded-t-control border border-line">
-        <div ref={mainContainerRef} className="w-full" style={{ height }} />
+        <div ref={mainContainerRef} className="w-full" style={{ height: effectiveHeight }} />
         <canvas
           ref={overlayCanvasRef}
           className="pointer-events-none absolute left-0 top-0 z-10"

@@ -13,9 +13,10 @@ import {
   type Time,
 } from "lightweight-charts";
 import clsx from "clsx";
+import { Maximize2, Minimize2 } from "lucide-react";
 import { type Bar } from "@/lib/api";
 import { usePreferences } from "@/lib/preferences";
-import { EmptyBlock, fmtMoney, fmtNumber, fmtPct } from "@/components/ui";
+import { Badge, EmptyBlock, fmtMoney, fmtNumber, fmtPct } from "@/components/ui";
 
 type HoverReadout = {
   date: string;
@@ -60,10 +61,12 @@ function fmtVol(v: number): string {
 export function CandlestickChart({
   bars,
   currency = "USD",
+  intervalLabel = "日线",
   height = 380,
 }: {
   bars: Bar[];
   currency?: string | null;
+  intervalLabel?: string;
   height?: number;
 }) {
   const { isDark } = usePreferences();
@@ -72,6 +75,17 @@ export function CandlestickChart({
   const [showMa20, setShowMa20] = useState(true);
   const [showMa60, setShowMa60] = useState(true);
   const [hover, setHover] = useState<HoverReadout | null>(null);
+  const [fullscreen, setFullscreen] = useState(false);
+  const effectiveHeight = fullscreen ? 580 : height;
+
+  useEffect(() => {
+    if (!fullscreen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setFullscreen(false);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [fullscreen]);
 
   const cleanBars = useMemo(() => {
     const byDate = new Map<string, Bar>();
@@ -123,7 +137,7 @@ export function CandlestickChart({
 
     const chart: IChartApi = createChart(el, {
       width: el.clientWidth || 640,
-      height,
+      height: effectiveHeight,
       layout: {
         background: { type: ColorType.Solid, color: isDark ? "#0C1829" : "#ffffff" },
         textColor: isDark ? "#8BA7C7" : "#64748b",
@@ -169,7 +183,6 @@ export function CandlestickChart({
     }));
     candleSeries.setData(candleData);
 
-    // Volume histogram at bottom 20%
     const volSeries = chart.addHistogramSeries({
       priceFormat: { type: "volume" },
       priceScaleId: "",
@@ -184,7 +197,6 @@ export function CandlestickChart({
     }));
     volSeries.setData(volData);
 
-    // Mount MA series once and toggle visibility in place so zoom/pan is NEVER lost
     if (cleanBars.length >= 5) {
       const ma5 = chart.addLineSeries({
         color: "#2486EC",
@@ -215,7 +227,7 @@ export function CandlestickChart({
 
     if (cleanBars.length >= 60) {
       const ma60 = chart.addLineSeries({
-        color: "#475569",
+        color: "#64748b",
         lineWidth: 1,
         lineStyle: LineStyle.Dotted,
         priceLineVisible: false,
@@ -279,9 +291,8 @@ export function CandlestickChart({
       chart.remove();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [cleanBars, height]);
+  }, [cleanBars, effectiveHeight]);
 
-  // Toggle MA series visibility and Glacier Dark theme instantaneously without tearing down canvas or losing zoom
   useEffect(() => {
     chartRef.current?.applyOptions({
       layout: {
@@ -323,11 +334,18 @@ export function CandlestickChart({
   const active = hover || latestReadout;
 
   return (
-    <div>
+    <div
+      className={clsx(
+        fullscreen &&
+          "fixed inset-3 z-50 flex flex-col justify-between rounded-card border border-lineStrong bg-panelSolid p-4 shadow-2xl",
+      )}
+      onMouseLeave={() => setHover(null)}
+    >
       {/* Interactive OHLCV Readout & MA Toggles */}
       <div className="mb-2 flex flex-wrap items-center justify-between gap-2 border-b border-line/70 pb-2 text-micro">
         {active ? (
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+            <Badge tone="neutral">{intervalLabel}</Badge>
             <span className="num font-semibold text-ink">{active.date}</span>
             <span className="text-muted">
               开 <strong className="num text-inkSoft">{fmtMoney(active.open, 2, currency)}</strong>
@@ -357,11 +375,11 @@ export function CandlestickChart({
           </div>
         ) : null}
 
-        <div className="flex items-center gap-1.5">
+        <div className="flex flex-wrap items-center gap-1.5">
           {[
             { label: "MA5", active: showMa5, toggle: () => setShowMa5((v) => !v), color: "bg-accent" },
             { label: "MA20", active: showMa20, toggle: () => setShowMa20((v) => !v), color: "bg-[#d97706]" },
-            { label: "MA60", active: showMa60, toggle: () => setShowMa60((v) => !v), color: "bg-[#475569]" },
+            { label: "MA60", active: showMa60, toggle: () => setShowMa60((v) => !v), color: "bg-[#64748b]" },
           ].map((m) => (
             <button
               key={m.label}
@@ -371,8 +389,8 @@ export function CandlestickChart({
               className={clsx(
                 "pressable inline-flex items-center gap-1 rounded-pill border px-2 py-0.5 text-nano font-medium",
                 m.active
-                  ? "border-lineStrong bg-white text-ink shadow-sm"
-                  : "border-transparent bg-canvas text-mutedSoft hover:text-inkSoft",
+                  ? "border-lineStrong bg-panelSolid text-ink shadow-sm"
+                  : "border-transparent bg-panelAlt text-mutedSoft hover:text-inkSoft",
               )}
             >
               <span className={clsx("h-1.5 w-1.5 rounded-full", m.color)} aria-hidden />
@@ -382,10 +400,19 @@ export function CandlestickChart({
           <button
             type="button"
             onClick={() => chartRef.current?.timeScale().fitContent()}
-            className="pressable rounded-pill border border-line bg-white/85 px-2 py-0.5 text-nano font-medium text-inkSoft hover:border-accent/40 hover:text-accentStrong"
+            className="pressable rounded-pill border border-line bg-panelSolid px-2 py-0.5 text-nano font-medium text-inkSoft hover:border-accent/40 hover:text-accentStrong"
             title="恢复默认缩放视野"
           >
             重置视野
+          </button>
+          <button
+            type="button"
+            onClick={() => setFullscreen((v) => !v)}
+            className="pressable inline-flex items-center gap-1 rounded-pill border border-line bg-panelSolid px-2 py-0.5 text-nano font-medium text-inkSoft hover:border-accent/40 hover:text-accentStrong"
+            title={fullscreen ? "退出全屏（Esc）" : "全屏放大 K 线图"}
+          >
+            {fullscreen ? <Minimize2 className="h-3 w-3" aria-hidden /> : <Maximize2 className="h-3 w-3" aria-hidden />}
+            {fullscreen ? "退出全屏" : "全屏"}
           </button>
         </div>
       </div>
@@ -393,12 +420,12 @@ export function CandlestickChart({
       <div
         ref={containerRef}
         className="w-full overflow-hidden rounded-control"
-        style={{ height }}
+        style={{ height: effectiveHeight }}
         aria-label="交互式 K 线与成交量图"
       />
 
       <div className="mt-1.5 flex flex-wrap items-center justify-between gap-2 text-nano text-muted">
-        <span>支持滚轮缩放与拖拽浏览 · 绿涨红跌 · 缺失交易日不插值</span>
+        <span>支持滚轮缩放与拖拽浏览 · 绿涨红跌 · 移出图表自动回到最新 K 线</span>
         <span className="num">共 {fmtNumber(cleanBars.length, 0)} 根真实 K 线</span>
       </div>
     </div>
