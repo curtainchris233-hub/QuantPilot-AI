@@ -149,6 +149,7 @@ def main(argv: list[str] | None = None) -> int:
     os.environ["RUNTIME_MODE"] = "local_research"
     os.environ["ENABLE_SCHEDULER"] = "false"
     os.environ["DEBUG"] = "false"
+    os.environ.setdefault("MPLBACKEND", "Agg")
     os.environ["HOST"] = host
     os.environ["PORT"] = str(args.port)
     if args.user_data_dir:

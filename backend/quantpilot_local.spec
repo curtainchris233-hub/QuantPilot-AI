@@ -126,8 +126,10 @@ CORE_THIRD_PARTY_HIDDEN_IMPORTS = [
     "pyarrow",
     "polars",
     "numpy",
+    "numpy.testing",
     "pandas",
     "scipy",
+    "scipy._external",
     "sklearn",
     "lightgbm",
     "exchange_calendars",
@@ -157,6 +159,7 @@ for pkg in (
     "duckdb",
     "exchange_calendars",
     "opentelemetry",
+    "scipy._external",
 ):
     hiddenimports.extend(_safe_collect_submodules(pkg))
 
@@ -190,9 +193,6 @@ a = Analysis(  # type: ignore[name-defined]  # noqa: F821
         "hypothesis",
         "tkinter",
         "_tkinter",
-        "matplotlib.tests",
-        "numpy.testing",
-        "pandas.tests",
         "IPython",
         "jupyter",
         "notebook",

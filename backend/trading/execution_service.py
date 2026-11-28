@@ -556,7 +556,11 @@ def record_execution_fills(
                 labels={"broker": order_row.broker, "environment": order_row.environment},
             )
 
-    all_fills = db.query(ExecutionFill).filter_by(order_id=order_row.id).all()
+    all_fills = (
+        db.query(ExecutionFill)
+        .filter_by(order_id=order_row.id, client_order_id=order_row.client_order_id)
+        .all()
+    )
     if all_fills:
         expected_qty = max(0.0, float(order_row.quantity or 0.0))
         sum_qty = sum(float(r.fill_qty or 0.0) for r in all_fills)
@@ -2119,7 +2123,10 @@ def _execute_order_row(
             ack_raw = ack.raw if isinstance(ack.raw, dict) else {}
             explicit_fill_id = ack_raw.get("tradeId") or ack_raw.get("fillId") or ack_raw.get("venue_fill_id")
             if ack_filled > 1e-9 and (explicit_fill_id or acct.broker == "local_paper"):
-                vf_id = str(explicit_fill_id or f"local_paper:{ack.broker_order_id or order_row.client_order_id}:fill")
+                vf_id = str(
+                    explicit_fill_id
+                    or f"local_paper:{order_row.client_order_id}:{ack.broker_order_id or 'fill'}"
+                )
                 record_execution_fills(
                     db,
                     order_row,
