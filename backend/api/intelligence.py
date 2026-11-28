@@ -292,7 +292,17 @@ def intelligence_analyze_event(payload: Dict[str, Any] = Body(...)):
 def intelligence_data_catalog():
     """Plain-language transparency catalog of free public, optional user-key, and unlicensed paid data sources."""
     try:
-        health = gateway.get_provider_health()
+        catalog = gateway.get_provider_catalog_with_health()
+        health = {
+            "providers": [
+                {
+                    "id": provider["id"],
+                    "status": provider["runtime_status"],
+                    "last_sync": provider.get("last_sync"),
+                }
+                for provider in catalog["providers"]
+            ]
+        }
     except Exception:  # noqa: BLE001
         health = {}
     return build_data_source_catalog_report(gateway_health=health)
