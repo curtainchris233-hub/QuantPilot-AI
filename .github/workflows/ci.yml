@@ -4,6 +4,7 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_dispatch:
 
 jobs:
   security-scan:
@@ -61,3 +62,47 @@ jobs:
 
       - name: Production build
         run: npm run build
+
+  deploy:
+    name: Deploy production to Vercel
+    needs: [security-scan, backend, frontend]
+    if: >-
+      github.repository == 'curtainchris233-hub/QuantPilot-AI' &&
+      github.ref == 'refs/heads/main' &&
+      (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    permissions:
+      contents: read
+    concurrency:
+      group: quantpilot-production
+      cancel-in-progress: false
+    steps:
+      - name: Check publishing credentials
+        id: credentials
+        env:
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+        run: |
+          if [[ -n "$VERCEL_TOKEN" ]]; then
+            echo 'configured=true' >> "$GITHUB_OUTPUT"
+          else
+            echo '::notice::Production deployment needs the VERCEL_TOKEN Actions secret.'
+          fi
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        if: steps.credentials.outputs.configured == 'true'
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        if: steps.credentials.outputs.configured == 'true'
+        with:
+          node-version: "22"
+      - name: Install Vercel CLI
+        if: steps.credentials.outputs.configured == 'true'
+        run: npm install --global vercel@68.0.0
+      - name: Stage, verify and release
+        if: steps.credentials.outputs.configured == 'true'
+        env:
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
+          VERCEL_TELEMETRY_DISABLED: "1"
+        run: bash scripts/deploy_vercel.sh
