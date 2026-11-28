@@ -172,17 +172,17 @@ export interface MessageBoxReturnValue {
 
 export interface Dialog {
   showOpenDialog(
-    browserWindow: BrowserWindow | undefined,
+    browserWindow: BrowserWindow,
     options: OpenDialogOptions,
   ): Promise<OpenDialogReturnValue>;
   showOpenDialog(options: OpenDialogOptions): Promise<OpenDialogReturnValue>;
   showSaveDialog(
-    browserWindow: BrowserWindow | undefined,
+    browserWindow: BrowserWindow,
     options: SaveDialogOptions,
   ): Promise<SaveDialogReturnValue>;
   showSaveDialog(options: SaveDialogOptions): Promise<SaveDialogReturnValue>;
   showMessageBox(
-    browserWindow: BrowserWindow | undefined,
+    browserWindow: BrowserWindow,
     options: MessageBoxOptions,
   ): Promise<MessageBoxReturnValue>;
   showMessageBox(options: MessageBoxOptions): Promise<MessageBoxReturnValue>;

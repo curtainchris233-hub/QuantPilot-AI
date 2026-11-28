@@ -294,8 +294,8 @@ async function bootstrapDesktopWorkstation(): Promise<void> {
     persistWindowState: () => persistPrimaryWindowState(),
     stopAllChildren: () => sidecarManager!.stopAllChildren(),
     confirmQuitWithActiveJobs: async (jobs) => {
-      const res = await dialog.showMessageBox(primaryWindow ?? undefined, {
-        type: "warning",
+      const boxOpts = {
+        type: "warning" as const,
         title: "本地研究任务仍在运行",
         message: `当前有 ${jobs.length} 个本地研究任务正在执行，确定要退出桌面端吗？`,
         detail:
@@ -304,7 +304,10 @@ async function bootstrapDesktopWorkstation(): Promise<void> {
         defaultId: 0,
         cancelId: 0,
         noLink: true,
-      });
+      };
+      const res = primaryWindow
+        ? await dialog.showMessageBox(primaryWindow, boxOpts)
+        : await dialog.showMessageBox(boxOpts);
       return res.response === 1;
     },
     completeQuit: () => {
