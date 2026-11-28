@@ -64,9 +64,13 @@ class ScoreFusionEngine:
         _prefetched: Optional[Dict[str, Any]] = None,
         as_of_utc: Optional[str] = None,
     ) -> Dict[str, Any]:
+        from data_gateway.pit_fundamentals import apply_fundamentals_pit_guard, validate_as_of_utc
+
         ident = resolve_symbol_identity(symbol)
         canonical = ident["canonical"]
         market = ident["market"]
+        normalized_as_of = validate_as_of_utc(as_of_utc)
+        has_as_of_cutoff = normalized_as_of is not None
 
         pre = _prefetched if isinstance(_prefetched, dict) else {}
 
@@ -102,16 +106,14 @@ class ScoreFusionEngine:
             except Exception:
                 bench_bars = []
 
-        from data_gateway.pit_fundamentals import apply_fundamentals_pit_guard
-
         fundamentals = pre.get("fundamentals")
         if fundamentals is None and "fundamentals" not in pre:
             if hasattr(gateway, "get_fundamentals"):
                 try:
-                    if as_of_utc is not None:
+                    if has_as_of_cutoff:
                         try:
                             fundamentals = gateway.get_fundamentals(
-                                canonical, force_refresh=force_refresh, as_of_utc=as_of_utc
+                                canonical, force_refresh=force_refresh, as_of_utc=normalized_as_of
                             )
                         except TypeError:
                             fundamentals = gateway.get_fundamentals(
@@ -121,13 +123,31 @@ class ScoreFusionEngine:
                         fundamentals = gateway.get_fundamentals(
                             canonical, force_refresh=force_refresh
                         )
+                except ValueError:
+                    raise
                 except Exception as exc:
                     logger.warning("Fundamentals fetch failed for %s: %s", canonical, exc)
                     fundamentals = None
             else:
                 fundamentals = None
-        if isinstance(fundamentals, dict) and as_of_utc is not None:
-            fundamentals = apply_fundamentals_pit_guard(fundamentals, as_of_utc=as_of_utc)
+        if isinstance(fundamentals, dict) and has_as_of_cutoff:
+            fundamentals = apply_fundamentals_pit_guard(fundamentals, as_of_utc=normalized_as_of)
+        elif has_as_of_cutoff and not isinstance(fundamentals, dict):
+            fundamentals = {
+                "symbol": canonical,
+                "canonical_symbol": canonical,
+                "market": market,
+                "as_of_utc": normalized_as_of,
+                "pit_filtered": True,
+                "pit_status": "UNAVAILABLE_AT_AS_OF",
+                "provenance": {
+                    "source": None,
+                    "quality_status": "UNAVAILABLE",
+                    "as_of_utc": normalized_as_of,
+                    "pit_filtered": True,
+                    "pit_status": "UNAVAILABLE_AT_AS_OF",
+                },
+            }
 
         overview = pre.get("overview")
         if overview is None:
@@ -160,12 +180,18 @@ class ScoreFusionEngine:
             technicals=indicators,
         )
 
-        # Valuation digestion from real PE & growth rate (zero sentinels, zero live quote leak on PIT filter!)
+        # Valuation digestion from real PE & growth rate (zero sentinels, zero live quote leak on PIT/as_of_utc!)
         fund_dict = fundamentals if isinstance(fundamentals, dict) else {}
         fund_prov_early = fund_dict.get("provenance") if isinstance(fund_dict.get("provenance"), dict) else {}
         is_pit_filtered = bool(fund_dict.get("pit_filtered") or fund_prov_early.get("pit_filtered"))
+        block_live_valuation = bool(
+            is_pit_filtered
+            or has_as_of_cutoff
+            or fund_dict.get("as_of_utc")
+            or fund_prov_early.get("as_of_utc")
+        )
         pe_for_digestion = fund_dict.get("pe_ttm")
-        if pe_for_digestion is None and not is_pit_filtered:
+        if pe_for_digestion is None and not block_live_valuation:
             pe_for_digestion = quote.get("pe_ratio")
         growth_for_digestion = fund_dict.get("earnings_growth_yoy")
         if growth_for_digestion is None:
@@ -183,6 +209,7 @@ class ScoreFusionEngine:
             custom_weights=custom_weights.get("investment") if isinstance(custom_weights, dict) else None,
             fundamentals=fundamentals,
             uzi_modifier=consensus["investment_modifier"],
+            as_of_utc=normalized_as_of,
         )
         tim = TimingScorer.evaluate(
             canonical,
@@ -200,6 +227,7 @@ class ScoreFusionEngine:
             custom_weights=custom_weights.get("risk") if isinstance(custom_weights, dict) else None,
             fundamentals=fundamentals,
             indicators=indicators,
+            as_of_utc=normalized_as_of,
         )
 
         inv_score = inv["score"]
@@ -237,10 +265,10 @@ class ScoreFusionEngine:
         fundamentals_summary = {
             "sector": fund_dict.get("sector"),
             "industry": fund_dict.get("industry"),
-            "market_cap": fund_dict.get("market_cap") if (fund_dict.get("market_cap") is not None or is_pit_filtered) else quote.get("market_cap"),
+            "market_cap": fund_dict.get("market_cap") if (fund_dict.get("market_cap") is not None or block_live_valuation) else quote.get("market_cap"),
             "pe_ttm": pe_for_digestion,
             "forward_pe": fund_dict.get("forward_pe"),
-            "pb": fund_dict.get("pb") if (fund_dict.get("pb") is not None or is_pit_filtered) else quote.get("pb_ratio"),
+            "pb": fund_dict.get("pb") if (fund_dict.get("pb") is not None or block_live_valuation) else quote.get("pb_ratio"),
             "peg_ratio": fund_dict.get("peg_ratio"),
             "roe": fund_dict.get("roe"),
             "gross_margin": fund_dict.get("gross_margin"),

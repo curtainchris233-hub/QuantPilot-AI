@@ -826,3 +826,648 @@ def test_e01_a37_bench_baseline_quick_reproducible_metrics(tmp_path: Path):
         assert 0.0 < m["p50_ms"] <= m["p75_ms"] <= m["p95_ms"], (name, m)
         assert m["rss_mb"] > 0.0, name
         assert len(m["raw_samples_ms"]) == m["sample_count"], name
+
+
+# ---------------------------------------------------------------------------
+# 8. Iteration 2 Boundary Hardening Regressions (Fix Groups A, B, C & D)
+# ---------------------------------------------------------------------------
+
+
+def test_a02_env_template_sqlite_relocation_and_dynamic_rebind_zero_legacy_leak(
+    tmp_path: Path,
+    monkeypatch,
+    restore_global_db_and_settings,
+):
+    # 1. Copying .env.example (DATABASE_URL=sqlite:///./data/quantpilot.db) must still relocate to userData
+    env_copy = tmp_path / "copied.env"
+    env_copy.write_text((REPO_ROOT / ".env.example").read_text(encoding="utf-8"), encoding="utf-8")
+    udir = tmp_path / "userdata_量化工作站 模板测试"
+    monkeypatch.delenv("DATABASE_URL", raising=False)
+    monkeypatch.setenv("QUANTPILOT_USER_DATA_DIR", str(udir))
+
+    s_relocated = Settings(_env_file=str(env_copy))
+    assert s_relocated.DATABASE_URL == sqlite_url_for_path(udir / "state" / "quantpilot_local.db")
+
+    # Explicit non-default custom DB URL override must still be respected
+    custom_db = tmp_path / "explicit_custom.db"
+    s_custom = Settings(
+        _env_file=str(env_copy),
+        DATABASE_URL=sqlite_url_for_path(custom_db),
+    )
+    assert s_custom.DATABASE_URL == sqlite_url_for_path(custom_db)
+
+    # 2. In-process dynamic QP_DATA_DIR + rebind_database_engine() must leave ZERO files in legacy dir
+    legacy_dir = tmp_path / "fake_legacy_data"
+    legacy_dir.mkdir(parents=True, exist_ok=True)
+    legacy_db = legacy_dir / "quantpilot.db"
+
+    monkeypatch.delenv("QUANTPILOT_USER_DATA_DIR", raising=False)
+    monkeypatch.delenv("QP_DATA_DIR", raising=False)
+    monkeypatch.delenv("DATABASE_URL", raising=False)
+    monkeypatch.setattr(settings, "QUANTPILOT_USER_DATA_DIR", "")
+    rebind_database_engine(sqlite_url_for_path(legacy_db))
+    assert list(legacy_dir.glob("*")) == []
+
+    dyn_udir = tmp_path / "dynamic_rebind_量化工作站 測試"
+    dyn_tok = "dyn-test_token-0123456789abcdef0123456789"
+    monkeypatch.setenv("QP_DATA_DIR", str(dyn_udir))
+    monkeypatch.setenv("RUNTIME_MODE", "local-research")
+    monkeypatch.setenv("LOCAL_SESSION_TOKEN", dyn_tok)
+    rebind_database_engine()
+
+    client = TestClient(main_mod.app)
+    hdrs = {"X-QuantPilot-Local-Token": dyn_tok}
+
+    r_cfg_get = client.get("/api/settings/config", headers=hdrs)
+    assert r_cfg_get.status_code == 200
+    assert r_cfg_get.json()["persisted"] is True
+
+    r_cfg_post = client.post(
+        "/api/settings/config",
+        json={"scoring_weights": {"investment_weight": 0.55, "timing_weight": 0.45}},
+        headers=hdrs,
+    )
+    assert r_cfg_post.status_code == 200
+    assert r_cfg_post.json()["persisted"] is True
+
+    for endpoint in (
+        "/api/settings/report",
+        "/api/signals/ledger",
+        "/api/signals/daily-brief",
+        "/api/signals/webhook/events",
+    ):
+        resp = client.get(endpoint, headers=hdrs)
+        assert resp.status_code == 200, (endpoint, resp.status_code, resp.text)
+
+    assert list(legacy_dir.glob("*")) == []
+    assert (dyn_udir / "state" / "quantpilot_local.db").is_file()
+
+
+def test_a04_strict_token_floor_whitespace_padding_env_override_and_whitespace_origin(
+    tmp_path: Path,
+    monkeypatch,
+    restore_global_db_and_settings,
+):
+    import asyncio
+    from security.local_auth import QuantPilotHttpError, verify_local_session_token
+
+    monkeypatch.setenv("RUNTIME_MODE", "local-research")
+    monkeypatch.setenv("QUANTPILOT_USER_DATA_DIR", str(tmp_path / "auth_strict_ws"))
+    rebind_database_engine()
+    init_db()
+
+    client = TestClient(main_mod.app)
+
+    # 1. Short (<32-char) LOCAL_SESSION_TOKEN must fail closed with 401
+    for weak_tok in ("", "x", "short", "a" * 31):
+        monkeypatch.setenv("LOCAL_SESSION_TOKEN", weak_tok)
+        monkeypatch.setattr(settings, "LOCAL_SESSION_TOKEN", weak_tok)
+        r_weak = client.get(
+            "/api/settings/reachability",
+            headers={"X-QuantPilot-Local-Token": weak_tok} if weak_tok else {},
+        )
+        assert r_weak.status_code == 401
+        assert r_weak.json()["code"] == "LOCAL_SESSION_UNAUTHORIZED"
+
+    # 2. Valid >=32-char token: leading/trailing ASCII & Unicode whitespace must be rejected with 401
+    valid_tok = "qp-local-test_token-0123456789abcdef0123456789"
+    assert len(valid_tok) >= 32
+    monkeypatch.setenv("LOCAL_SESSION_TOKEN", valid_tok)
+    monkeypatch.setattr(settings, "LOCAL_SESSION_TOKEN", valid_tok)
+
+    for padded in (f"  {valid_tok}  ", f" {valid_tok}", f"{valid_tok} "):
+        r_pad = client.get(
+            "/api/settings/reachability",
+            headers={"X-QuantPilot-Local-Token": padded},
+        )
+        assert r_pad.status_code == 401
+        assert r_pad.json()["code"] == "LOCAL_SESSION_UNAUTHORIZED"
+
+    for direct_bad in (f"\xa0{valid_tok}\xa0", f"\t{valid_tok}\t", f"{valid_tok}\n"):
+        with pytest.raises(QuantPilotHttpError) as exc_info:
+            verify_local_session_token(direct_bad, valid_tok)
+        assert exc_info.value.status_code == 401
+
+    # Raw ASGI scope probe with \t padding and duplicate token headers
+    async def _run_raw_asgi(raw_headers):
+        captured = {}
+
+        async def receive():
+            return {"type": "http.request", "body": b"", "more_body": False}
+
+        async def send(message):
+            if message["type"] == "http.response.start":
+                captured["status"] = message["status"]
+            elif message["type"] == "http.response.body":
+                captured["body"] = captured.get("body", b"") + message.get("body", b"")
+
+        scope = {
+            "type": "http",
+            "asgi": {"version": "3.0"},
+            "http_version": "1.1",
+            "method": "GET",
+            "scheme": "http",
+            "path": "/api/settings/reachability",
+            "raw_path": b"/api/settings/reachability",
+            "query_string": b"",
+            "headers": raw_headers,
+            "client": ("127.0.0.1", 50000),
+            "server": ("127.0.0.1", 8000),
+        }
+        await main_mod.app(scope, receive, send)
+        return captured["status"], json.loads(captured["body"].decode("utf-8"))
+
+    st_tab, body_tab = asyncio.run(
+        _run_raw_asgi([(b"x-quantpilot-local-token", f"\t{valid_tok}\t".encode("utf-8"))])
+    )
+    assert st_tab == 401 and body_tab["code"] == "LOCAL_SESSION_UNAUTHORIZED"
+
+    st_dup, body_dup = asyncio.run(
+        _run_raw_asgi(
+            [
+                (b"x-quantpilot-local-token", valid_tok.encode("utf-8")),
+                (b"x-quantpilot-local-token", valid_tok.encode("utf-8")),
+            ]
+        )
+    )
+    assert st_dup == 401 and body_dup["code"] == "LOCAL_SESSION_UNAUTHORIZED"
+
+    # 3. Whitespace-only / empty / newline-suffixed Origin headers -> 403 ORIGIN_FORBIDDEN on GET & OPTIONS
+    for bad_origin in ("", "   ", "\t"):
+        r_get_origin = client.get(
+            "/api/settings/reachability",
+            headers={"X-QuantPilot-Local-Token": valid_tok, "Origin": bad_origin},
+        )
+        assert r_get_origin.status_code == 403
+        assert r_get_origin.json() == {"detail": "ORIGIN_FORBIDDEN", "code": "ORIGIN_FORBIDDEN"}
+
+        r_opt_origin = client.options(
+            "/api/settings/reachability",
+            headers={"Origin": bad_origin, "Access-Control-Request-Method": "POST"},
+        )
+        assert r_opt_origin.status_code == 403
+        assert r_opt_origin.json() == {"detail": "ORIGIN_FORBIDDEN", "code": "ORIGIN_FORBIDDEN"}
+
+    st_nl, body_nl = asyncio.run(
+        _run_raw_asgi(
+            [
+                (b"origin", b"http://127.0.0.1:3000\n"),
+                (b"x-quantpilot-local-token", valid_tok.encode("utf-8")),
+            ]
+        )
+    )
+    assert st_nl == 403 and body_nl["code"] == "ORIGIN_FORBIDDEN"
+
+    # 4. Clearing os.environ["LOCAL_SESSION_TOKEN"] = "" must immediately revoke stale settings.LOCAL_SESSION_TOKEN
+    monkeypatch.setattr(settings, "LOCAL_SESSION_TOKEN", valid_tok)
+    monkeypatch.setenv("LOCAL_SESSION_TOKEN", "")
+    r_revoked = client.get(
+        "/api/settings/reachability",
+        headers={"X-QuantPilot-Local-Token": valid_tok},
+    )
+    assert r_revoked.status_code == 401
+    assert r_revoked.json()["code"] == "LOCAL_SESSION_UNAUTHORIZED"
+
+
+def test_d06_case_insensitive_setting_scopes_and_orm_auto_population(
+    tmp_path: Path,
+    monkeypatch,
+    restore_global_db_and_settings,
+):
+    valid_tok = "scope-test_token-0123456789abcdef0123456789"
+    monkeypatch.setenv("RUNTIME_MODE", "local_research")
+    monkeypatch.setenv("QUANTPILOT_USER_DATA_DIR", str(tmp_path / "scope_ws"))
+    monkeypatch.setenv("LOCAL_SESSION_TOKEN", valid_tok)
+    rebind_database_engine()
+    init_db()
+
+    client = TestClient(main_mod.app)
+    hdrs = {"X-QuantPilot-Local-Token": valid_tok}
+
+    for mixed_cloud_key in (
+        "DAILY_REPORT_CONFIG",
+        "Risk_Policy",
+        "Trend_Webhook_Config",
+        "TV_WEBHOOK_BRIDGE_CONFIG",
+        "Kill_Switch",
+        "Strategy_Approval",
+    ):
+        assert resolve_setting_scope(mixed_cloud_key) == CLOUD_AUTHORITATIVE
+        resp = client.put(
+            f"/api/settings/{mixed_cloud_key}",
+            json={"value": {"enabled": False}},
+            headers=hdrs,
+        )
+        assert resp.status_code == 403, mixed_cloud_key
+        assert resp.json()["code"] == "CLOUD_SCOPE_REQUIRED"
+
+    r_cfg_cloud_key = client.post(
+        "/api/settings/config",
+        json={"DAILY_REPORT_CONFIG": {"enabled": False}},
+        headers=hdrs,
+    )
+    assert r_cfg_cloud_key.status_code == 403
+    assert r_cfg_cloud_key.json()["code"] == "CLOUD_SCOPE_REQUIRED"
+
+    # Mixed-case SYNCABLE key normalizes to canonical lowercase key with SYNCABLE scope
+    r_wl = client.put(
+        "/api/settings/Personal_Watchlist",
+        json={"value": ["NVDA", "AAPL"]},
+        headers=hdrs,
+    )
+    assert r_wl.status_code == 200
+    assert r_wl.json()["key"] == "personal_watchlist"
+    assert r_wl.json()["scope"] == SYNCABLE
+
+    # Direct ORM insert without explicit scope auto-populates canonical scope via SQLAlchemy listener
+    with SessionLocal() as db:
+        db.merge(AppSetting(key="daily_report_config", value_json="{}"))
+        db.merge(AppSetting(key="watchlist_groups", value_json="[]"))
+        db.commit()
+        r1 = db.query(AppSetting).filter_by(key="daily_report_config").one()
+        r2 = db.query(AppSetting).filter_by(key="watchlist_groups").one()
+        assert r1.scope == CLOUD_AUTHORITATIVE
+        assert r2.scope == SYNCABLE
+
+
+def test_a34_restore_sqlite_backup_mandatory_sidecar_and_corrupt_header_rejection(tmp_path: Path):
+    src_db = tmp_path / "orig.db"
+    conn = sqlite3.connect(str(src_db))
+    try:
+        conn.execute("CREATE TABLE items (id INTEGER PRIMARY KEY, name TEXT)")
+        conn.execute("INSERT INTO items (name) VALUES ('keep_me')")
+        conn.commit()
+    finally:
+        conn.close()
+
+    bak = backup_sqlite_before_migration(src_db, backup_dir=tmp_path / "baks")
+
+    # 1. Missing .sha256 sidecar must raise ValueError by default
+    rogue_bak = tmp_path / "rogue_without_sidecar.bak.db"
+    rogue_bak.write_bytes(bak.read_bytes())
+    with pytest.raises(ValueError, match="sidecar"):
+        restore_sqlite_backup(rogue_bak, tmp_path / "out1.db")
+
+    # 2. Corrupted SQLite header bytes must raise ValueError (never raw sqlite3.DatabaseError)
+    corrupt_bak = tmp_path / "corrupt_header.bak.db"
+    raw_bytes = bytearray(bak.read_bytes())
+    raw_bytes[:16] = b"CORRUPTED_HEADER"
+    corrupt_bak.write_bytes(bytes(raw_bytes))
+    digest = db_mod._sha256_file(corrupt_bak)
+    Path(f"{corrupt_bak}.sha256").write_text(f"{digest}  {corrupt_bak.name}\n", encoding="utf-8")
+
+    with pytest.raises(ValueError, match="integrity"):
+        restore_sqlite_backup(corrupt_bak, tmp_path / "out2.db")
+    with pytest.raises(ValueError, match="integrity"):
+        restore_sqlite_backup(corrupt_bak, tmp_path / "out3.db", require_checksum=False)
+
+
+def test_b02_a12_research_brief_pit_isolation_malformed_as_of_and_unavailable_404(
+    tmp_path: Path,
+    monkeypatch,
+    restore_global_db_and_settings,
+):
+    from data_gateway.gateway import gateway
+
+    pit_dir = tmp_path / "pit_full_isolation"
+    monkeypatch.setenv("QUANTPILOT_USER_DATA_DIR", str(pit_dir))
+    monkeypatch.delenv("RUNTIME_MODE", raising=False)
+    rebind_database_engine()
+    init_db()
+    gateway.cache.invalidate_prefix("fundamentals:")
+
+    # Seed NVDA fundamental snapshot disclosed at 2026-05-15T20:00:00Z
+    with SessionLocal() as db:
+        db.merge(
+            FundamentalSnapshotRecord(
+                symbol="NVDA",
+                canonical_symbol="NVDA",
+                name="NVIDIA Corporation",
+                market="us_equity",
+                market_timezone="America/New_York",
+                currency="USD",
+                sector="Technology",
+                industry="Semiconductors",
+                market_cap=2_500_000_000_000.0,
+                pe_ttm=18.5,
+                pb=4.2,
+                roe=0.32,
+                gross_margin=0.74,
+                operating_margin=0.60,
+                revenue_growth_yoy=0.55,
+                earnings_growth_yoy=0.62,
+                source="sec_edgar+yfinance",
+                quality_status="DELAYED",
+                disclosed_at_utc=datetime(2026, 5, 15, 20, 0, 0),
+                available_at_utc=datetime(2026, 5, 15, 20, 0, 0),
+                fetched_at=datetime(2026, 5, 15, 21, 0, 0),
+                updated_at=datetime(2026, 5, 15, 21, 0, 0),
+            )
+        )
+        db.commit()
+
+    live_quote_stub = {
+        "symbol": "NVDA",
+        "canonical_symbol": "NVDA",
+        "name": "NVIDIA Corporation",
+        "market": "us_equity",
+        "currency": "USD",
+        "price": 140.0,
+        "change_percent": 1.5,
+        "pe_ratio": 42.5,
+        "pb_ratio": 9.8,
+        "market_cap": 3_450_000_000_000.0,
+        "quality_status": "REALTIME",
+        "source": "mock_live_quote",
+        "updated_at": "2026-06-01T15:00:00Z",
+    }
+    bars_stub = [
+        {
+            "date": f"2026-03-{(i % 28) + 1:02d}",
+            "open": 110.0 + i * 0.5,
+            "high": 112.0 + i * 0.5,
+            "low": 109.0 + i * 0.5,
+            "close": 111.0 + i * 0.5,
+            "volume": 10_000_000.0,
+        }
+        for i in range(45)
+    ]
+    monkeypatch.setattr(gateway, "get_quote", lambda sym, force_refresh=False: dict(live_quote_stub, symbol=sym, canonical_symbol=sym))
+    monkeypatch.setattr(
+        gateway,
+        "get_bars_with_provenance",
+        lambda sym, period="2y", interval="1d", force_refresh=False: (list(bars_stub), {"source": "mock_bars", "quality_status": "DELAYED"}),
+    )
+    monkeypatch.setattr(
+        gateway,
+        "get_market_overview",
+        lambda: {"vix_level": 17.5, "vix_available": True, "indices": {}},
+    )
+
+    client = TestClient(main_mod.app)
+
+    # 1. Historical as_of_utc BEFORE disclosure (including +08:00 timezone boundary 23:00+08:00 == 15:00Z < 20:00Z):
+    #    ZERO live quote pe_ratio (42.5) or market_cap (3.45T / 2.50T) may leak into /api/research/NVDA!
+    for cutoff in ("2026-05-01T12:00:00+08:00", "2026-05-15T23:00:00+08:00"):
+        r_res = client.get("/api/research/NVDA", params={"as_of_utc": cutoff})
+        assert r_res.status_code == 200, (cutoff, r_res.text)
+        brief = r_res.json()
+        assert brief["provenance"]["fundamentals_pit_filtered"] is True
+        serialized = json.dumps(
+            {
+                "evidences": brief["evidences"],
+                "ten_dimensions": brief["ten_dimensions"],
+                "facts": brief["facts"],
+                "executive_summary": brief["executive_summary"],
+            },
+            ensure_ascii=False,
+        )
+        assert "42.5" not in serialized
+        assert "18.5" not in serialized
+        assert "3.45T" not in serialized
+        assert "2.50T" not in serialized
+        assert "当前市值 数据暂缺" in brief["ten_dimensions"][0]["content"]
+        assert "PE(TTM) 数据暂缺" in brief["ten_dimensions"][4]["content"]
+
+    # After disclosure (2026-05-16T00:00:00Z): disclosed fundamentals (18.50x, 2.50T) pass cleanly
+    r_after = client.get("/api/research/NVDA", params={"as_of_utc": "2026-05-16T00:00:00Z"})
+    assert r_after.status_code == 200
+    after_brief = r_after.json()
+    assert after_brief["provenance"]["fundamentals_pit_filtered"] is False
+    assert "2.50T" in after_brief["ten_dimensions"][0]["content"]
+    assert "18.50x" in after_brief["ten_dimensions"][4]["content"]
+
+    # 2. Malformed as_of_utc -> HTTP 400 INVALID_PARAMETER across fundamentals, scoring & research
+    for bad_ts in ("not-a-valid-iso-date", "   "):
+        for url in (
+            "/api/market/fundamentals/NVDA",
+            "/api/scoring/evaluate/NVDA",
+            "/api/research/NVDA",
+        ):
+            r_bad = client.get(url, params={"as_of_utc": bad_ts})
+            assert r_bad.status_code == 400, (url, bad_ts, r_bad.status_code, r_bad.text)
+            assert r_bad.json()["code"] == "INVALID_PARAMETER"
+
+        r_custom_bad = client.post(
+            "/api/scoring/custom-evaluate",
+            json={"symbol": "NVDA", "as_of_utc": bad_ts},
+        )
+        assert r_custom_bad.status_code == 400
+        assert r_custom_bad.json()["code"] == "INVALID_PARAMETER"
+
+    # 3. UNAVAILABLE fundamentals must still return HTTP 404 even when historical as_of_utc is supplied
+    monkeypatch.setattr(
+        gateway,
+        "get_fundamentals",
+        lambda sym, force_refresh=False, as_of_utc=None: apply_fundamentals_pit_guard(
+            {
+                "symbol": sym,
+                "canonical_symbol": sym,
+                "market": "us_equity",
+                "provenance": {"source": "none", "quality_status": "UNAVAILABLE", "fetched_at": "2026-06-01T00:00:00Z"},
+            },
+            as_of_utc=as_of_utc,
+        ),
+    )
+    r_unavail = client.get(
+        "/api/market/fundamentals/AAPL",
+        params={"as_of_utc": "2020-01-01T00:00:00Z"},
+    )
+    assert r_unavail.status_code == 404
+    assert r_unavail.json()["code"] == "FUNDAMENTALS_UNAVAILABLE"
+
+    # 4. get_fundamentals runtime timeout/failure under valid historical as_of_utc must NEVER leak live quote valuation
+    def _timeout_fundamentals(*_args, **_kwargs):
+        raise TimeoutError("simulated upstream/DB timeout")
+
+    monkeypatch.setattr(gateway, "get_fundamentals", _timeout_fundamentals)
+
+    r_score_timeout = client.get(
+        "/api/scoring/evaluate/NVDA",
+        params={"as_of_utc": "2026-05-01T12:00:00+08:00"},
+    )
+    assert r_score_timeout.status_code == 200
+    st_body = r_score_timeout.json()
+    assert st_body["fundamentals_summary"]["pit_filtered"] is True
+    assert st_body["fundamentals_summary"]["pit_status"] == "UNAVAILABLE_AT_AS_OF"
+    assert st_body["fundamentals_summary"]["pe_ttm"] is None
+    assert st_body["fundamentals_summary"]["pb"] is None
+    assert st_body["fundamentals_summary"]["market_cap"] is None
+    assert st_body["provenance"]["investment"]["measured_inputs"] == {}
+    assert st_body["provenance"]["risk"]["measured_inputs"]["pe_ratio"] is None
+
+    r_res_timeout = client.get(
+        "/api/research/NVDA",
+        params={"as_of_utc": "2026-05-01T12:00:00+08:00"},
+    )
+    assert r_res_timeout.status_code == 200
+    rt_body = r_res_timeout.json()
+    assert rt_body["provenance"]["fundamentals_pit_status"] == "UNAVAILABLE_AT_AS_OF"
+    assert "42.5" not in json.dumps(rt_body["ten_dimensions"], ensure_ascii=False)
+    assert "3.45T" not in json.dumps(rt_body["ten_dimensions"], ensure_ascii=False)
+
+
+def test_a04_bff_route_ts_origin_token_floor_and_cloud_fallback(tmp_path: Path):
+    """Execute compiled Next.js BFF route.ts against NextRequest in Node to verify Origin, >=32 token floor, and cloud fallback."""
+    src_route = REPO_ROOT / "frontend" / "src" / "app" / "api" / "qp" / "[...path]" / "route.ts"
+    harness_dir = tmp_path / "bff_harness"
+    (harness_dir / "lib").mkdir(parents=True, exist_ok=True)
+    (harness_dir / "node_modules").symlink_to(REPO_ROOT / "frontend" / "node_modules")
+
+    # Rewrite @/lib/* imports for standalone CommonJS compilation against frontend/node_modules
+    route_code = (
+        src_route.read_text(encoding="utf-8")
+        .replace('from "@/lib/auth"', 'from "./lib/auth"')
+        .replace('from "@/lib/redis"', 'from "./lib/redis"')
+    )
+    (harness_dir / "route.ts").write_text(route_code, encoding="utf-8")
+    (harness_dir / "lib" / "auth.ts").write_text(
+        "export type StubSession = { user?: { name?: string; email?: string; role?: string } } | null;\n"
+        "export async function getServerSession(_h: unknown): Promise<StubSession> { return null; }\n"
+        "export function isAdminSession(_s: StubSession): boolean { return false; }\n",
+        encoding="utf-8",
+    )
+    (harness_dir / "lib" / "redis.ts").write_text(
+        "export async function checkRateLimit(_k: string, _o: unknown) { return { success: true, limit: 60, remaining: 59 }; }\n",
+        encoding="utf-8",
+    )
+    (harness_dir / "tsconfig.json").write_text(
+        json.dumps(
+            {
+                "compilerOptions": {
+                    "target": "ES2022",
+                    "module": "CommonJS",
+                    "moduleResolution": "node",
+                    "strict": True,
+                    "esModuleInterop": True,
+                    "skipLibCheck": True,
+                    "outDir": str(harness_dir / "dist"),
+                },
+                "files": [
+                    str(harness_dir / "route.ts"),
+                    str(harness_dir / "lib" / "auth.ts"),
+                    str(harness_dir / "lib" / "redis.ts"),
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    tsc_bin = REPO_ROOT / "frontend" / "node_modules" / ".bin" / "tsc"
+    compile_res = subprocess.run(
+        [str(tsc_bin), "-p", str(harness_dir / "tsconfig.json")],
+        cwd=str(harness_dir),
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert compile_res.returncode == 0, compile_res.stdout + compile_res.stderr
+
+    probe_js = harness_dir / "run_probe.cjs"
+    probe_js.write_text(
+        r"""
+const assert = require("node:assert/strict");
+const { NextRequest } = require("next/server");
+const route = require("./dist/route.js");
+
+(async () => {
+  const ctxSession = { params: Promise.resolve({ path: ["session"] }) };
+  const ctxUnknown = { params: Promise.resolve({ path: ["disallowed-prefix"] }) };
+
+  // 1. local_research with invalid/empty/whitespace Origin -> 403 ORIGIN_FORBIDDEN on GET & OPTIONS
+  process.env.RUNTIME_MODE = "local_research";
+  process.env.LOCAL_SESSION_TOKEN = "bff-test_token-0123456789abcdef0123456789";
+  delete process.env.INTERNAL_SERVICE_SECRET;
+
+  for (const badOrigin of ["https://evil.example", "null", "", "   ", "http://127.0.0.1.evil.com"]) {
+    const rGet = await route.GET(
+      new NextRequest("http://127.0.0.1:3000/api/qp/session", { headers: { origin: badOrigin } }),
+      ctxSession,
+    );
+    assert.equal(rGet.status, 403, `GET origin=${badOrigin}`);
+    assert.deepEqual(await rGet.json(), { detail: "ORIGIN_FORBIDDEN", code: "ORIGIN_FORBIDDEN" });
+
+    const rEarly = await route.GET(
+      new NextRequest("http://127.0.0.1:3000/api/qp/disallowed-prefix", { headers: { origin: badOrigin } }),
+      ctxUnknown,
+    );
+    assert.equal(rEarly.status, 403, `GET early prefix origin=${badOrigin}`);
+
+    const rOpt = await route.OPTIONS(
+      new NextRequest("http://127.0.0.1:3000/api/qp/session", { method: "OPTIONS", headers: { origin: badOrigin } }),
+      ctxSession,
+    );
+    assert.equal(rOpt.status, 403, `OPTIONS origin=${badOrigin}`);
+    assert.deepEqual(await rOpt.json(), { detail: "ORIGIN_FORBIDDEN", code: "ORIGIN_FORBIDDEN" });
+  }
+
+  // 2. Valid loopback Origin + >=32-char token -> authenticated: true, local_owner, can_execute_live: false
+  const rValid = await route.GET(
+    new NextRequest("http://127.0.0.1:3000/api/qp/session", {
+      headers: { origin: "http://127.0.0.1:43123" },
+    }),
+    ctxSession,
+  );
+  assert.equal(rValid.status, 200);
+  const validBody = await rValid.json();
+  assert.equal(validBody.authenticated, true);
+  assert.equal(validBody.role, "local_owner");
+  assert.equal(validBody.access_tier, "LOCAL_RESEARCH");
+  assert.equal(validBody.can_mutate, true);
+  assert.equal(validBody.can_mutate_local_research, true);
+  assert.equal(validBody.can_execute_live, false);
+
+  // 3. Short (<32 chars) or whitespace-padded LOCAL_SESSION_TOKEN -> authenticated: false, can_mutate: false
+  for (const weakTok of ["", "short", "x".repeat(31), "  " + "y".repeat(34) + "  "]) {
+    process.env.LOCAL_SESSION_TOKEN = weakTok;
+    const rWeak = await route.GET(
+      new NextRequest("http://127.0.0.1:3000/api/qp/session"),
+      ctxSession,
+    );
+    assert.equal(rWeak.status, 200);
+    const weakBody = await rWeak.json();
+    assert.equal(weakBody.authenticated, false);
+    assert.equal(weakBody.can_mutate, false);
+    assert.equal(weakBody.can_mutate_local_research, false);
+    assert.equal(weakBody.can_execute_live, false);
+  }
+
+  // 4. Cloud mode offline fallback (no INTERNAL_SERVICE_SECRET, unreachable backend) -> PUBLIC_READ_ONLY (never LOCAL_DEV)
+  process.env.RUNTIME_MODE = "cloud";
+  delete process.env.LOCAL_SESSION_TOKEN;
+  delete process.env.INTERNAL_SERVICE_SECRET;
+  process.env.BACKEND_URL = "http://127.0.0.1:1";
+  const rCloud = await route.GET(
+    new NextRequest("http://127.0.0.1:3000/api/qp/session"),
+    ctxSession,
+  );
+  assert.equal(rCloud.status, 200);
+  const cloudBody = await rCloud.json();
+  assert.equal(cloudBody.runtime_mode, "cloud");
+  assert.equal(cloudBody.role, "public");
+  assert.equal(cloudBody.access_tier, "PUBLIC_READ_ONLY");
+  assert.equal(cloudBody.authenticated, false);
+  assert.equal(cloudBody.can_mutate, false);
+  assert.equal(cloudBody.can_execute_live, false);
+
+  console.log("BFF_PROBE_OK");
+})().catch((err) => {
+  console.error(err);
+  process.exit(1);
+});
+""",
+        encoding="utf-8",
+    )
+
+    run_res = subprocess.run(
+        ["node", str(probe_js)],
+        cwd=str(REPO_ROOT / "frontend"),
+        env={**os.environ, "NODE_PATH": str(REPO_ROOT / "frontend" / "node_modules")},
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert run_res.returncode == 0, run_res.stdout + run_res.stderr
+    assert "BFF_PROBE_OK" in run_res.stdout
+
+

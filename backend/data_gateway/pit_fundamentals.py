@@ -168,26 +168,50 @@ def attach_pit_metadata(
     return out
 
 
+def validate_as_of_utc(as_of_utc: Optional[Any]) -> Optional[str]:
+    """Validate optional as_of_utc cutoff; return normalized ISO-8601 UTC string or None."""
+    if as_of_utc is None:
+        return None
+    if isinstance(as_of_utc, str) and as_of_utc.strip() == "":
+        raise ValueError(f"Invalid as_of_utc timestamp: {as_of_utc!r}")
+    cutoff_dt = parse_utc_datetime(as_of_utc, end_of_day_if_date=True)
+    if cutoff_dt is None:
+        raise ValueError(f"Invalid as_of_utc timestamp: {as_of_utc!r}")
+    return cutoff_dt.isoformat()
+
+
 def apply_fundamentals_pit_guard(
     snapshot: Optional[Dict[str, Any]],
     as_of_utc: Optional[Any] = None,
 ) -> Optional[Dict[str, Any]]:
     """Enforce point-in-time cutoff on a fundamentals snapshot without ever coercing None to 0."""
+    cutoff_iso = validate_as_of_utc(as_of_utc)
     if not isinstance(snapshot, dict):
         return snapshot
 
     out = attach_pit_metadata(snapshot)
-    if as_of_utc is None or str(as_of_utc).strip() == "":
+    if cutoff_iso is None:
         return out
 
-    cutoff_dt = parse_utc_datetime(as_of_utc, end_of_day_if_date=True)
-    if cutoff_dt is None:
-        raise ValueError(f"Invalid as_of_utc timestamp: {as_of_utc!r}")
-
-    cutoff_iso = cutoff_dt.isoformat()
+    cutoff_dt = parse_utc_datetime(cutoff_iso)
+    assert cutoff_dt is not None
     prov = dict(out.get("provenance") or {})
     out["as_of_utc"] = cutoff_iso
     prov["as_of_utc"] = cutoff_iso
+
+    q_upper = str(prov.get("quality_status") or out.get("quality_status") or "").upper()
+    src_lower = str(prov.get("source") or out.get("source") or "").strip().lower()
+    has_any_metric = any(out.get(k) is not None for k in FUNDAMENTAL_METRIC_KEYS)
+    if q_upper == "UNAVAILABLE" or (src_lower in ("none", "unavailable") and not has_any_metric):
+        for k in FUNDAMENTAL_METRIC_KEYS:
+            out[k] = None
+        out["pit_filtered"] = False
+        out["pit_status"] = "UNAVAILABLE"
+        prov["quality_status"] = "UNAVAILABLE"
+        prov["pit_filtered"] = False
+        prov["pit_status"] = "UNAVAILABLE"
+        out["provenance"] = prov
+        return out
 
     mkt_lower = str(out.get("market") or "").lower()
     disc_dt = parse_utc_datetime(out.get("disclosed_at_utc"))
@@ -229,3 +253,4 @@ def apply_fundamentals_pit_guard(
 
 
 enforce_fundamentals_pit = apply_fundamentals_pit_guard
+

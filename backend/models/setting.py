@@ -1,7 +1,7 @@
 from typing import Dict
 
 from datetime import datetime, timezone
-from sqlalchemy import Column, DateTime, String, Text
+from sqlalchemy import Column, DateTime, String, Text, event
 from database import Base
 
 LOCAL_AUTHORITATIVE = "LOCAL_AUTHORITATIVE"
@@ -41,14 +41,23 @@ SETTING_SCOPE_MAP: Dict[str, str] = {
 }
 
 
+def normalize_canonical_setting_key(key: str) -> str:
+    """Normalize known canonical setting keys to lowercase while preserving custom keys."""
+    clean = str(key or "").strip()
+    lower = clean.lower()
+    if lower in SETTING_SCOPE_MAP:
+        return lower
+    return clean
+
+
 def resolve_setting_scope(key: str) -> str:
-    """Resolve canonical authority scope for a setting key."""
+    """Resolve canonical authority scope for a setting key (case-insensitive)."""
     clean = str(key or "").strip()
     if not clean:
         return LOCAL_AUTHORITATIVE
-    if clean in SETTING_SCOPE_MAP:
-        return SETTING_SCOPE_MAP[clean]
     lower = clean.lower()
+    if lower in SETTING_SCOPE_MAP:
+        return SETTING_SCOPE_MAP[lower]
     if lower.startswith(("cloud.", "cloud_", "prod.", "prod_", "broker.", "broker_", "formal.", "formal_")):
         return CLOUD_AUTHORITATIVE
     if lower.startswith(("sync.", "sync_", "pref.", "pref_", "watchlist.", "watchlist_")):
@@ -69,3 +78,11 @@ class AppSetting(Base):
     value_json = Column(Text, nullable=False)
     scope = Column(String(32), nullable=False, default=LOCAL_AUTHORITATIVE)
     updated_at = Column(DateTime, default=_utc_now, onupdate=_utc_now)
+
+
+@event.listens_for(AppSetting, "before_insert")
+@event.listens_for(AppSetting, "before_update")
+def _populate_app_setting_scope(_mapper, _connection, target: AppSetting) -> None:
+    if getattr(target, "key", None):
+        target.scope = resolve_setting_scope(target.key)
+

@@ -228,11 +228,15 @@ def generate_research_brief(
     as_of_utc: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Build a single-pass evidence-grounded 10-dimension research brief."""
+    from data_gateway.pit_fundamentals import apply_fundamentals_pit_guard, validate_as_of_utc
+
     ident = resolve_symbol_identity(raw_symbol)
     canonical = ident["canonical"]
     market = ident["market"]
     currency = ident["currency"]
     market_tz = ident["timezone"]
+    normalized_as_of = validate_as_of_utc(as_of_utc)
+    has_as_of_cutoff = normalized_as_of is not None
     generated_at = datetime.now(timezone.utc).isoformat()
 
     # 1. Single-pass upstream data fetch (AI-5)
@@ -262,23 +266,40 @@ def generate_research_brief(
         except Exception:
             bench_bars = []
 
-    from data_gateway.pit_fundamentals import apply_fundamentals_pit_guard
-
     try:
-        if as_of_utc is not None:
+        if has_as_of_cutoff:
             try:
                 fundamentals = gateway.get_fundamentals(
-                    canonical, force_refresh=force_refresh, as_of_utc=as_of_utc
+                    canonical, force_refresh=force_refresh, as_of_utc=normalized_as_of
                 )
             except TypeError:
                 fundamentals = gateway.get_fundamentals(canonical, force_refresh=force_refresh)
         else:
             fundamentals = gateway.get_fundamentals(canonical, force_refresh=force_refresh)
-        if isinstance(fundamentals, dict) and as_of_utc is not None:
-            fundamentals = apply_fundamentals_pit_guard(fundamentals, as_of_utc=as_of_utc)
+        if isinstance(fundamentals, dict) and has_as_of_cutoff:
+            fundamentals = apply_fundamentals_pit_guard(fundamentals, as_of_utc=normalized_as_of)
+    except ValueError:
+        raise
     except Exception as exc:
         logger.warning("Fundamentals fetch failed during research brief for %s: %s", canonical, exc)
         fundamentals = None
+
+    if has_as_of_cutoff and not isinstance(fundamentals, dict):
+        fundamentals = {
+            "symbol": canonical,
+            "canonical_symbol": canonical,
+            "market": market,
+            "as_of_utc": normalized_as_of,
+            "pit_filtered": True,
+            "pit_status": "UNAVAILABLE_AT_AS_OF",
+            "provenance": {
+                "source": "unavailable",
+                "quality_status": QualityStatus.UNAVAILABLE,
+                "as_of_utc": normalized_as_of,
+                "pit_filtered": True,
+                "pit_status": "UNAVAILABLE_AT_AS_OF",
+            },
+        }
 
     overview = gateway.get_market_overview()
     indicators = compute_technical_indicators(bars, benchmark_bars=bench_bars)
@@ -287,7 +308,7 @@ def generate_research_brief(
         canonical,
         save_to_db=False,
         force_refresh=force_refresh,
-        as_of_utc=as_of_utc,
+        as_of_utc=normalized_as_of,
         _prefetched={
             "quote": quote,
             "bars": bars,
@@ -303,6 +324,22 @@ def generate_research_brief(
     fund = fundamentals if isinstance(fundamentals, dict) else {}
     fund_prov = fund.get("provenance") if isinstance(fund.get("provenance"), dict) else {}
     is_pit_filtered = bool(fund.get("pit_filtered") or fund_prov.get("pit_filtered"))
+    block_live_valuation = bool(
+        is_pit_filtered
+        or has_as_of_cutoff
+        or fund.get("as_of_utc")
+        or fund_prov.get("as_of_utc")
+    )
+    resolved_pe_ttm = (
+        fund.get("pe_ttm")
+        if (fund.get("pe_ttm") is not None or block_live_valuation)
+        else quote.get("pe_ratio")
+    )
+    resolved_market_cap = (
+        fund.get("market_cap")
+        if (fund.get("market_cap") is not None or block_live_valuation)
+        else quote.get("market_cap")
+    )
     fund_src = str(fund_prov.get("source") or "unavailable")
     fund_as_of = str(fund_prov.get("fetched_at") or generated_at)
     quote_src = str(quote.get("source") or "unknown")
@@ -363,7 +400,7 @@ def generate_research_brief(
             "fact": (
                 f"营收同比 {_fmt_pct(fund.get('revenue_growth_yoy'), signed=True)}，"
                 f"利润同比 {_fmt_pct(fund.get('earnings_growth_yoy'), signed=True)}，"
-                f"PE(TTM) {_fmt_num(fund.get('pe_ttm') if (fund.get('pe_ttm') is not None or is_pit_filtered) else quote.get('pe_ratio'), 'x')}，"
+                f"PE(TTM) {_fmt_num(resolved_pe_ttm, 'x')}，"
                 f"Forward PE {_fmt_num(fund.get('forward_pe'), 'x')}，"
                 f"PEG {_fmt_num(fund.get('peg_ratio'))}，"
                 f"25x PE 估值消化年限 {dig_str}"
@@ -376,7 +413,7 @@ def generate_research_brief(
             "category": "Financial Health & Profile",
             "fact": (
                 f"行业 {fund.get('sector') or '未披露'} / {fund.get('industry') or '未披露'}，"
-                f"市值 {_fmt_mcap(fund.get('market_cap') if (fund.get('market_cap') is not None or is_pit_filtered) else quote.get('market_cap'), currency)}，"
+                f"市值 {_fmt_mcap(resolved_market_cap, currency)}，"
                 f"资产负债比(D/E) {_fmt_num(fund.get('debt_to_equity'), '%')}，"
                 f"流动比率 {_fmt_num(fund.get('current_ratio'))}"
             ),
@@ -440,7 +477,7 @@ def generate_research_brief(
             "type": "fact",
             "content": (
                 f"{name} ({canonical}) 所属板块为 {fund.get('sector') or '未披露'} / {fund.get('industry') or '未披露'}，"
-                f"当前市值 {_fmt_mcap(fund.get('market_cap') if fund.get('market_cap') is not None else quote.get('market_cap'), currency)}，交易币种 {currency} [E4]。"
+                f"当前市值 {_fmt_mcap(resolved_market_cap, currency)}，交易币种 {currency} [E4]。"
             ),
             "evidence_refs": ["E4"],
         },
@@ -480,7 +517,7 @@ def generate_research_brief(
             "title": "估值水平与安全边际",
             "type": "fact",
             "content": (
-                f"PE(TTM) {_fmt_num(fund.get('pe_ttm') if fund.get('pe_ttm') is not None else quote.get('pe_ratio'), 'x')}，"
+                f"PE(TTM) {_fmt_num(resolved_pe_ttm, 'x')}，"
                 f"Forward PE {_fmt_num(fund.get('forward_pe'), 'x')}，PEG {_fmt_num(fund.get('peg_ratio'))}，"
                 f"锚定 25x PE 消化年限 {dig_str} [E3]；估值风险子分 {_fmt_num(rsk_bd.get('valuation_risk'), digits=1)}/100 [E5]。"
             ),
@@ -607,7 +644,7 @@ def generate_research_brief(
     rs_60d = _finite(indicators.get("relative_strength_60d"))
     vol_60d = _finite(indicators.get("annual_volatility_60d"))
     mdd_252d = _finite(indicators.get("max_drawdown_252d"))
-    pe_eff = _finite(fund.get("pe_ttm") if fund.get("pe_ttm") is not None else quote.get("pe_ratio"))
+    pe_eff = _finite(resolved_pe_ttm)
     fpe_eff = _finite(fund.get("forward_pe"))
     gm_eff = _finite(fund.get("gross_margin"))
     roe_eff = _finite(fund.get("roe"))
@@ -747,6 +784,9 @@ def generate_research_brief(
             "bars_quality": (bar_prov or {}).get("quality_status"),
             "fundamentals_source": fund_src,
             "fundamentals_quality": fund_prov.get("quality_status"),
+            "fundamentals_pit_filtered": is_pit_filtered,
+            "fundamentals_pit_status": fund.get("pit_status") or fund_prov.get("pit_status"),
+            "as_of_utc": normalized_as_of,
             "scoring": score_res.get("provenance"),
         },
         "unavailable_metrics": unavailable_metrics,

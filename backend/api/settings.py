@@ -17,6 +17,7 @@ from models.setting import (
     LOCAL_AUTHORITATIVE,
     SETTING_SCOPE_MAP,
     SYNCABLE,
+    normalize_canonical_setting_key,
     resolve_setting_scope,
 )
 from runtime_config import (
@@ -163,6 +164,8 @@ def list_scoped_settings():
     try:
         rows = db.query(AppSetting).order_by(AppSetting.key.asc()).all()
         for row in rows:
+            canonical_k = normalize_canonical_setting_key(row.key)
+            seen_keys.add(canonical_k)
             seen_keys.add(row.key)
             try:
                 parsed = json.loads(row.value_json) if row.value_json else None
@@ -916,6 +919,7 @@ def upsert_scoped_setting(key: str, payload: Dict[str, Any] = Body(...)):
             detail={"code": "INVALID_SETTING_KEY", "message": "配置项键名无效。"},
         )
     scope = enforce_setting_write_scope(clean_key)
+    canonical_key = normalize_canonical_setting_key(clean_key)
     value = payload.get("value") if isinstance(payload, dict) and "value" in payload else payload
 
     ensure_settings_tables()
@@ -923,9 +927,9 @@ def upsert_scoped_setting(key: str, payload: Dict[str, Any] = Body(...)):
     serialized = json.dumps(value, ensure_ascii=False)
     db = SessionLocal()
     try:
-        row = db.query(AppSetting).filter_by(key=clean_key).first()
+        row = db.query(AppSetting).filter_by(key=canonical_key).first()
         if row is None:
-            row = AppSetting(key=clean_key, value_json=serialized, scope=scope, updated_at=now_dt)
+            row = AppSetting(key=canonical_key, value_json=serialized, scope=scope, updated_at=now_dt)
             db.add(row)
         else:
             row.value_json = serialized
@@ -940,8 +944,8 @@ def upsert_scoped_setting(key: str, payload: Dict[str, Any] = Body(...)):
 
     return {
         "status": "UPDATED",
-        "key": clean_key,
+        "key": canonical_key,
         "scope": scope,
-        "value": _sanitize_setting_value_for_response(clean_key, value),
+        "value": _sanitize_setting_value_for_response(canonical_key, value),
         "updated_at": now_dt.isoformat(),
     }

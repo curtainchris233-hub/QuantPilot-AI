@@ -8,6 +8,15 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 BASE_DIR = Path(__file__).resolve().parent
 _DEFAULT_SQLITE_URL = f"sqlite:///{BASE_DIR}/data/quantpilot.db"
+_DEFAULT_REPO_SQLITE_LITERALS = frozenset(
+    {
+        _DEFAULT_SQLITE_URL,
+        "sqlite:///./data/quantpilot.db",
+        "sqlite:///data/quantpilot.db",
+        "sqlite:///./backend/data/quantpilot.db",
+        "sqlite:///backend/data/quantpilot.db",
+    }
+)
 
 VALID_RUNTIME_MODES = frozenset({"cloud", "local_research", "development"})
 
@@ -34,6 +43,31 @@ def sqlite_url_for_path(db_path: Path | str) -> str:
     """Construct a POSIX-normalized SQLite SQLAlchemy URL without percent-encoding CJK characters."""
     resolved = Path(db_path).expanduser().resolve()
     return f"sqlite:///{resolved.as_posix()}"
+
+
+def _is_default_repo_sqlite_url(url: Optional[str]) -> bool:
+    """Return True if url is empty or points to the default repo/template quantpilot.db file."""
+    cleaned = str(url or "").strip()
+    if not cleaned:
+        return True
+    if cleaned in _DEFAULT_REPO_SQLITE_LITERALS:
+        return True
+    if not cleaned.lower().startswith("sqlite:///"):
+        return False
+    raw_path = cleaned[len("sqlite:///") :].split("?", 1)[0].strip()
+    if not raw_path or raw_path == ":memory:" or raw_path.startswith("file::memory:"):
+        return False
+    default_targets = {
+        (BASE_DIR / "data" / "quantpilot.db").resolve(),
+        (BASE_DIR.parent / "data" / "quantpilot.db").resolve(),
+    }
+    candidate = Path(raw_path).expanduser()
+    if candidate.is_absolute():
+        return candidate.resolve() in default_targets
+    for anchor in (Path.cwd(), BASE_DIR, BASE_DIR.parent):
+        if (anchor / candidate).resolve() in default_targets:
+            return True
+    return False
 
 
 class Settings(BaseSettings):
@@ -175,14 +209,10 @@ class Settings(BaseSettings):
             for sub in ("state", "market_parquet", "logs", "backups"):
                 (user_dir / sub).mkdir(parents=True, exist_ok=True)
             self.QUANTPILOT_USER_DATA_DIR = str(user_dir)
-            db_explicit = (
-                "DATABASE_URL" in self.model_fields_set
-                and self.DATABASE_URL != _DEFAULT_SQLITE_URL
-            ) or (
-                bool(os.environ.get("DATABASE_URL", "").strip())
-                and os.environ.get("DATABASE_URL", "").strip() != _DEFAULT_SQLITE_URL
-            )
-            if not db_explicit and self.DATABASE_URL == _DEFAULT_SQLITE_URL:
+            env_db = os.environ.get("DATABASE_URL", "").strip()
+            has_custom_env_db = bool(env_db) and not _is_default_repo_sqlite_url(env_db)
+            has_custom_self_db = not _is_default_repo_sqlite_url(self.DATABASE_URL)
+            if not has_custom_env_db and not has_custom_self_db:
                 self.DATABASE_URL = sqlite_url_for_path(user_dir / "state" / "quantpilot_local.db")
         return self
 

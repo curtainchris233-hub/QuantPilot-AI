@@ -16,7 +16,11 @@ from database import init_db
 from sqlalchemy.exc import SQLAlchemyError
 from data_gateway.scheduler import start_scheduler, stop_scheduler
 from schemas.common import RootStatusResponse
-from security.local_auth import QuantPilotHttpError, is_valid_loopback_origin
+from security.local_auth import (
+    QuantPilotHttpError,
+    is_request_loopback_origin_valid,
+    is_valid_loopback_origin,
+)
 from security.service_auth import gateway_auth_enabled, require_gateway_access
 from api import (
     market_router,
@@ -137,7 +141,7 @@ async def quantpilot_http_exception_handler(_request: Request, exc: StarletteHTT
 app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.CORS_ORIGINS,
-    allow_origin_regex=r"^http://(127\.0\.0\.1|localhost)(:[1-9]\d{0,4})?$",
+    allow_origin_regex=r"^http://(127\.0\.0\.1|localhost)(:[1-9]\d{0,4})?\Z",
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -147,7 +151,7 @@ app.add_middleware(
 @app.middleware("http")
 async def local_research_origin_guard_middleware(request: Request, call_next):
     if get_effective_runtime_mode() == "local_research":
-        if not is_valid_loopback_origin(request.headers.get("origin")):
+        if not is_request_loopback_origin_valid(request):
             return JSONResponse(
                 status_code=403,
                 content={"detail": "ORIGIN_FORBIDDEN", "code": "ORIGIN_FORBIDDEN"},

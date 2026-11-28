@@ -13,6 +13,7 @@ from sqlalchemy.orm import declarative_base, sessionmaker
 
 from config import (
     BASE_DIR,
+    _is_default_repo_sqlite_url,
     configure_local_file_logging,
     get_backups_dir,
     get_sqlite_db_path,
@@ -89,13 +90,16 @@ def _sha256_file(path: Path) -> str:
 
 
 def _verify_sqlite_integrity(path: Path) -> None:
-    conn = sqlite3.connect(str(path), timeout=30.0)
     try:
-        row = conn.execute("PRAGMA integrity_check").fetchone()
-        if not row or str(row[0]).strip().lower() != "ok":
-            raise ValueError(f"SQLite integrity_check failed for {path}: {row}")
-    finally:
-        conn.close()
+        conn = sqlite3.connect(str(path), timeout=30.0)
+        try:
+            row = conn.execute("PRAGMA integrity_check").fetchone()
+            if not row or str(row[0]).strip().lower() != "ok":
+                raise ValueError(f"SQLite integrity_check failed for {path}: {row}")
+        finally:
+            conn.close()
+    except sqlite3.Error as exc:
+        raise ValueError(f"SQLite integrity verification failed for {path}: {exc}") from exc
 
 
 def backup_sqlite_before_migration(
@@ -142,6 +146,7 @@ def restore_sqlite_backup(
     db_path: str | Path,
     *,
     engine_to_dispose: Optional[Any] = None,
+    require_checksum: bool = True,
 ) -> Path:
     """Verify SHA-256 + SQLite integrity, unlink stale WAL/SHM sidecars, and atomically restore DB (A34)."""
     bak = Path(backup_path).expanduser().resolve()
@@ -150,11 +155,16 @@ def restore_sqlite_backup(
         raise FileNotFoundError(f"SQLite backup file not found or empty: {bak}")
 
     sidecar = Path(f"{bak}.sha256")
+    if require_checksum and not sidecar.is_file():
+        raise ValueError(f"Missing SQLite backup SHA-256 sidecar: {sidecar}")
     if sidecar.is_file():
-        recorded = sidecar.read_text(encoding="utf-8").strip().split()
+        raw_sidecar = sidecar.read_text(encoding="utf-8").strip()
+        if not raw_sidecar:
+            raise ValueError(f"Empty SQLite backup SHA-256 sidecar: {sidecar}")
+        recorded = raw_sidecar.split()
         expected_hash = recorded[0].lower() if recorded else ""
         actual_hash = _sha256_file(bak).lower()
-        if not expected_hash or actual_hash != expected_hash:
+        if len(expected_hash) != 64 or actual_hash != expected_hash:
             raise ValueError("SQLite backup SHA-256 verification failed")
 
     _verify_sqlite_integrity(bak)
@@ -452,27 +462,52 @@ def _reset_ready_engine_flags() -> None:
 
 
 def rebind_database_engine(database_url: Optional[str] = None):
-    """Dispose current SQLAlchemy engine and rebind SessionLocal + module engine in-place."""
+    """Dispose current SQLAlchemy engine and rebind SessionLocal + all imported module engine refs in-place."""
+    import sys
+
     global engine, is_sqlite, connect_args
     target_url = (database_url or "").strip()
     if not target_url:
-        if resolve_user_data_dir() is not None:
+        env_db = os.environ.get("DATABASE_URL", "").strip()
+        if resolve_user_data_dir() is not None and (not env_db or _is_default_repo_sqlite_url(env_db)):
             target_url = sqlite_url_for_path(get_sqlite_db_path(ensure_dirs=True))
+        elif env_db:
+            target_url = env_db
         else:
             target_url = settings.DATABASE_URL
 
     with _schema_lock:
-        try:
-            engine.dispose()
-        except Exception:
-            pass
+        old_engine = engine
         new_eng, sqlite_mode = _create_configured_engine(target_url)
+        new_c_args = {"check_same_thread": False, "timeout": 30} if sqlite_mode else {}
+
+        for mod in list(sys.modules.values()):
+            if mod is None:
+                continue
+            try:
+                if getattr(mod, "engine", None) is old_engine:
+                    setattr(mod, "engine", new_eng)
+                mod_dict = getattr(mod, "__dict__", None)
+                if isinstance(mod_dict, dict):
+                    for attr_name, attr_val in list(mod_dict.items()):
+                        if attr_name.endswith("_ready_engine_id"):
+                            setattr(mod, attr_name, None)
+                        elif attr_name in ("_table_ready", "_tables_ready") and isinstance(attr_val, bool):
+                            setattr(mod, attr_name, False)
+            except Exception:
+                continue
+
         engine = new_eng
         is_sqlite = sqlite_mode
-        connect_args = {"check_same_thread": False, "timeout": 30} if sqlite_mode else {}
+        connect_args = new_c_args
         SessionLocal.configure(bind=new_eng)
         settings.DATABASE_URL = target_url
         _reset_ready_engine_flags()
+        if old_engine is not new_eng:
+            try:
+                old_engine.dispose()
+            except Exception:
+                pass
     return engine
 
 
@@ -755,14 +790,24 @@ def init_db():
 
     if resolve_user_data_dir() is not None:
         configure_local_file_logging()
-        default_legacy_db = (BASE_DIR / "data" / "quantpilot.db").resolve()
+        env_db = os.environ.get("DATABASE_URL", "").strip()
+        has_custom_env_db = bool(env_db) and not _is_default_repo_sqlite_url(env_db)
+        default_legacy_dbs = {
+            (BASE_DIR / "data" / "quantpilot.db").resolve(),
+            (BASE_DIR.parent / "data" / "quantpilot.db").resolve(),
+            (Path.cwd() / "data" / "quantpilot.db").resolve(),
+            (Path.cwd() / "backend" / "data" / "quantpilot.db").resolve(),
+        }
         current_sqlite = _sqlite_path_from_engine(engine)
         target_sqlite = get_sqlite_db_path(ensure_dirs=True)
         if (
-            not os.environ.get("DATABASE_URL", "").strip()
+            not has_custom_env_db
             and current_sqlite is not None
             and current_sqlite != target_sqlite
-            and current_sqlite == default_legacy_db
+            and (
+                current_sqlite in default_legacy_dbs
+                or _is_default_repo_sqlite_url(str(engine.url))
+            )
         ):
             rebind_database_engine(sqlite_url_for_path(target_sqlite))
 

@@ -12,7 +12,8 @@ from fastapi import HTTPException, Request
 
 from config import get_effective_runtime_mode, settings
 
-_LOOPBACK_ORIGIN_RE = re.compile(r"^http://(127\.0\.0\.1|localhost)(?::([1-9]\d{0,4}))?$")
+MIN_LOCAL_SESSION_TOKEN_LENGTH = 32
+_LOOPBACK_ORIGIN_RE = re.compile(r"^http://(127\.0\.0\.1|localhost)(?::([1-9]\d{0,4}))?\Z")
 
 
 class QuantPilotHttpError(HTTPException):
@@ -39,7 +40,7 @@ def generate_local_session_token(nbytes: int = 32) -> str:
     """Mint a cryptographically random per-launch loopback token (>=32 chars)."""
     raw_bytes = max(24, int(nbytes))
     token = secrets.token_urlsafe(raw_bytes)
-    if len(token) < 32:
+    if len(token) < MIN_LOCAL_SESSION_TOKEN_LENGTH:
         token = secrets.token_hex(24)
     return token
 
@@ -48,22 +49,20 @@ mint_local_session_token = generate_local_session_token
 
 
 def resolve_expected_local_token() -> str:
-    """Resolve configured LOCAL_SESSION_TOKEN from runtime settings or environment."""
-    attr_val = str(getattr(settings, "LOCAL_SESSION_TOKEN", "") or "").strip()
-    env_val = os.environ.get("LOCAL_SESSION_TOKEN", "").strip()
-    if attr_val:
-        return attr_val
-    return env_val
+    """Resolve configured LOCAL_SESSION_TOKEN, prioritizing os.environ when present."""
+    if "LOCAL_SESSION_TOKEN" in os.environ:
+        return str(os.environ["LOCAL_SESSION_TOKEN"])
+    attr_val = getattr(settings, "LOCAL_SESSION_TOKEN", "")
+    return str(attr_val) if attr_val is not None else ""
 
 
 def is_valid_loopback_origin(origin: Optional[str]) -> bool:
-    """Return True iff Origin is absent/empty or strictly http://127.0.0.1(:port) / http://localhost(:port)."""
+    """Return True iff Origin is absent (None) or strictly http://127.0.0.1(:port) / http://localhost(:port)."""
     if origin is None:
         return True
-    cleaned = str(origin).strip()
-    if not cleaned:
-        return True
-    m = _LOOPBACK_ORIGIN_RE.match(cleaned)
+    if not isinstance(origin, str) or origin != origin.strip():
+        return False
+    m = _LOOPBACK_ORIGIN_RE.match(origin)
     if not m:
         return False
     port_str = m.group(2)
@@ -74,8 +73,29 @@ def is_valid_loopback_origin(origin: Optional[str]) -> bool:
     return True
 
 
+def is_request_loopback_origin_valid(request: Request) -> bool:
+    """Validate raw ASGI and Starlette Origin headers strictly without whitespace stripping."""
+    raw_headers = request.scope.get("headers") or []
+    raw_origins = [
+        bytes(v)
+        for k, v in raw_headers
+        if isinstance(k, (bytes, bytearray)) and bytes(k).lower() == b"origin"
+    ]
+    if len(raw_origins) > 1:
+        return False
+    if len(raw_origins) == 1:
+        try:
+            decoded_origin = raw_origins[0].decode("utf-8")
+        except UnicodeDecodeError:
+            return False
+        return is_valid_loopback_origin(decoded_origin)
+    if "origin" in request.headers:
+        return is_valid_loopback_origin(request.headers.get("origin"))
+    return True
+
+
 def validate_loopback_origin(origin: Optional[str]) -> None:
-    """Enforce loopback Origin allowlist, rejecting external/null/HTTPS/spoofed origins with 403 ORIGIN_FORBIDDEN."""
+    """Enforce loopback Origin allowlist, rejecting external/empty/whitespace/spoofed origins with 403."""
     if not is_valid_loopback_origin(origin):
         raise QuantPilotHttpError(
             status_code=403,
@@ -88,20 +108,29 @@ def verify_local_session_token(
     provided_token: Optional[str],
     expected_token: Optional[str] = None,
 ) -> None:
-    """Verify X-QuantPilot-Local-Token via constant-time hmac.compare_digest."""
-    expected = (
-        str(expected_token).strip()
-        if expected_token is not None
-        else resolve_expected_local_token()
-    )
-    provided = str(provided_token or "").strip()
-    if not expected or not provided:
+    """Verify X-QuantPilot-Local-Token (>=32 chars, zero padding) via constant-time hmac.compare_digest."""
+    expected = expected_token if expected_token is not None else resolve_expected_local_token()
+    if (
+        not isinstance(expected, str)
+        or expected != expected.strip()
+        or len(expected) < MIN_LOCAL_SESSION_TOKEN_LENGTH
+    ):
         raise QuantPilotHttpError(
             status_code=401,
             code="LOCAL_SESSION_UNAUTHORIZED",
             detail="LOCAL_SESSION_UNAUTHORIZED",
         )
-    if not hmac.compare_digest(provided.encode("utf-8"), expected.encode("utf-8")):
+    if (
+        not isinstance(provided_token, str)
+        or provided_token != provided_token.strip()
+        or len(provided_token) < MIN_LOCAL_SESSION_TOKEN_LENGTH
+    ):
+        raise QuantPilotHttpError(
+            status_code=401,
+            code="LOCAL_SESSION_UNAUTHORIZED",
+            detail="LOCAL_SESSION_UNAUTHORIZED",
+        )
+    if not hmac.compare_digest(provided_token.encode("utf-8"), expected.encode("utf-8")):
         raise QuantPilotHttpError(
             status_code=401,
             code="LOCAL_SESSION_UNAUTHORIZED",
@@ -157,10 +186,48 @@ LOCAL_ADMIN_FORBIDDEN_ROUTES: FrozenSet[Tuple[str, str]] = frozenset(
 )
 
 
+def _extract_strict_local_token_from_request(request: Request) -> Optional[str]:
+    """Extract X-QuantPilot-Local-Token from raw ASGI bytes, rejecting duplicates/non-UTF8/padding."""
+    raw_headers = request.scope.get("headers") or []
+    raw_tokens = [
+        bytes(v)
+        for k, v in raw_headers
+        if isinstance(k, (bytes, bytearray)) and bytes(k).lower() == b"x-quantpilot-local-token"
+    ]
+    if len(raw_tokens) > 1:
+        raise QuantPilotHttpError(
+            status_code=401,
+            code="LOCAL_SESSION_UNAUTHORIZED",
+            detail="LOCAL_SESSION_UNAUTHORIZED",
+        )
+    if len(raw_tokens) == 1:
+        try:
+            decoded = raw_tokens[0].decode("utf-8")
+        except UnicodeDecodeError as exc:
+            raise QuantPilotHttpError(
+                status_code=401,
+                code="LOCAL_SESSION_UNAUTHORIZED",
+                detail="LOCAL_SESSION_UNAUTHORIZED",
+            ) from exc
+        if decoded != decoded.strip():
+            raise QuantPilotHttpError(
+                status_code=401,
+                code="LOCAL_SESSION_UNAUTHORIZED",
+                detail="LOCAL_SESSION_UNAUTHORIZED",
+            )
+        return decoded
+    return request.headers.get("X-QuantPilot-Local-Token")
+
+
 def enforce_local_research_access(request: Request, route_template: str) -> None:
     """Enforce Origin allowlist, X-QuantPilot-Local-Token, and local_owner boundary in local_research mode."""
     # 1. Origin check runs FIRST so untrusted cross-origin probes always get 403 ORIGIN_FORBIDDEN (A04).
-    validate_loopback_origin(request.headers.get("origin"))
+    if not is_request_loopback_origin_valid(request):
+        raise QuantPilotHttpError(
+            status_code=403,
+            code="ORIGIN_FORBIDDEN",
+            detail="ORIGIN_FORBIDDEN",
+        )
 
     # 2. Allow unauthenticated container/process liveness probe on /healthz only.
     if route_template == "/healthz":
@@ -170,8 +237,8 @@ def enforce_local_research_access(request: Request, route_template: str) -> None
         request.state.can_access_private_data = True
         return
 
-    # 3. Verify per-launch loopback token via constant-time hmac.compare_digest.
-    verify_local_session_token(request.headers.get("X-QuantPilot-Local-Token"))
+    # 3. Verify per-launch loopback token via constant-time hmac.compare_digest (zero padding allowed).
+    verify_local_session_token(_extract_strict_local_token_from_request(request))
 
     # 4. Bind immutable local_owner identity (spoofed X-QuantPilot-User-Role: admin is ignored).
     request.state.viewer_role = "local_owner"

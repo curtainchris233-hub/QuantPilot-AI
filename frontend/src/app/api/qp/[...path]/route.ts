@@ -28,6 +28,33 @@ const ALLOWED_PREFIXES = new Set([
 
 type ServerRuntimeMode = "local_research" | "cloud" | "development";
 
+const MIN_LOCAL_SESSION_TOKEN_LENGTH = 32;
+const LOOPBACK_ORIGIN_RE = /^http:\/\/(127\.0\.0\.1|localhost)(?::([1-9]\d{0,4}))?$/;
+
+function isValidLocalSessionToken(token: string | undefined): token is string {
+  return Boolean(
+    token &&
+      token === token.trim() &&
+      token.length >= MIN_LOCAL_SESSION_TOKEN_LENGTH,
+  );
+}
+
+function isValidLoopbackOrigin(origin: string | null): boolean {
+  if (origin === null) return true;
+  if (origin !== origin.trim() || origin.includes("\n") || origin.includes("\r")) {
+    return false;
+  }
+  const m = LOOPBACK_ORIGIN_RE.exec(origin);
+  if (!m) return false;
+  if (m[2] !== undefined) {
+    const port = Number(m[2]);
+    if (!Number.isInteger(port) || port < 1 || port > 65535) {
+      return false;
+    }
+  }
+  return true;
+}
+
 function resolveServerRuntimeMode(): ServerRuntimeMode {
   const rawMode = (process.env.RUNTIME_MODE || "").trim().toLowerCase().replace(/-/g, "_");
   if (rawMode === "local_research") return "local_research";
@@ -36,8 +63,8 @@ function resolveServerRuntimeMode(): ServerRuntimeMode {
     return "development";
   }
   const serviceSecret = process.env.INTERNAL_SERVICE_SECRET?.trim();
-  const localToken = process.env.LOCAL_SESSION_TOKEN?.trim();
-  if (!serviceSecret && localToken) return "local_research";
+  const rawLocalToken = process.env.LOCAL_SESSION_TOKEN;
+  if (!serviceSecret && isValidLocalSessionToken(rawLocalToken)) return "local_research";
   if (serviceSecret || process.env.NODE_ENV === "production") return "cloud";
   return "development";
 }
@@ -55,6 +82,16 @@ async function proxyRequest(
   req: NextRequest,
   context: { params: Promise<{ path: string[] }> },
 ) {
+  const runtimeMode = resolveServerRuntimeMode();
+  if (runtimeMode === "local_research" && req.headers.has("origin")) {
+    if (!isValidLoopbackOrigin(req.headers.get("origin"))) {
+      return NextResponse.json(
+        { detail: "ORIGIN_FORBIDDEN", code: "ORIGIN_FORBIDDEN" },
+        { status: 403 },
+      );
+    }
+  }
+
   const { path } = await context.params;
   if (!Array.isArray(path) || path.length === 0) {
     return NextResponse.json(
@@ -73,22 +110,23 @@ async function proxyRequest(
   }
 
   const rootSegment = path[0];
-  const runtimeMode = resolveServerRuntimeMode();
   const serviceSecret = process.env.INTERNAL_SERVICE_SECRET?.trim();
-  const localSessionToken = process.env.LOCAL_SESSION_TOKEN?.trim();
+  const rawLocalSessionToken = process.env.LOCAL_SESSION_TOKEN;
+  const hasValidLocalToken = isValidLocalSessionToken(rawLocalSessionToken);
+  const localSessionToken = hasValidLocalToken ? rawLocalSessionToken : "";
 
   if (rootSegment === "session" && path.length === 1 && req.method.toUpperCase() === "GET") {
     if (runtimeMode === "local_research") {
       return NextResponse.json(
         {
-          authenticated: Boolean(localSessionToken),
+          authenticated: hasValidLocalToken,
           gateway_auth_enabled: false,
           role: "local_owner",
           access_tier: "LOCAL_RESEARCH",
           runtime_mode: "local_research",
-          can_access_private: true,
-          can_mutate: true,
-          can_mutate_local_research: true,
+          can_access_private: hasValidLocalToken,
+          can_mutate: hasValidLocalToken,
+          can_mutate_local_research: hasValidLocalToken,
           can_execute_live: false,
           user: null,
         },
@@ -130,7 +168,7 @@ async function proxyRequest(
     ).replace(/\/+$/, "");
     try {
       const probeHeaders = new Headers();
-      if (localSessionToken) {
+      if (hasValidLocalToken) {
         probeHeaders.set("X-QuantPilot-Local-Token", localSessionToken);
       }
       const probe = await fetch(`${backendBase}/api/settings/reachability`, {
@@ -181,7 +219,24 @@ async function proxyRequest(
         );
       }
     } catch {
-      /* backend offline — fall back to local_owner capabilities so real offline state surfaces cleanly */
+      /* backend offline — fall back safely per configured runtimeMode */
+    }
+    if (runtimeMode === "cloud") {
+      return NextResponse.json(
+        {
+          authenticated: false,
+          gateway_auth_enabled: true,
+          role: "public",
+          access_tier: "PUBLIC_READ_ONLY",
+          runtime_mode: "cloud",
+          can_access_private: false,
+          can_mutate: false,
+          can_mutate_local_research: false,
+          can_execute_live: false,
+          user: null,
+        },
+        { headers: { "cache-control": "no-store" } },
+      );
     }
     return NextResponse.json(
       {
@@ -266,11 +321,13 @@ async function proxyRequest(
   // Strip any client-supplied internal headers and attach authoritative server-side credentials.
   if (runtimeMode === "local_research") {
     forwardHeaders.set("X-QuantPilot-User-Role", "local_owner");
-    const reqOrigin = req.headers.get("origin");
-    if (reqOrigin) {
-      forwardHeaders.set("origin", reqOrigin);
+    if (req.headers.has("origin")) {
+      const reqOrigin = req.headers.get("origin");
+      if (reqOrigin !== null) {
+        forwardHeaders.set("origin", reqOrigin);
+      }
     }
-    if (localSessionToken) {
+    if (hasValidLocalToken) {
       forwardHeaders.set("X-QuantPilot-Local-Token", localSessionToken);
     }
   } else {
@@ -278,7 +335,7 @@ async function proxyRequest(
     if (serviceSecret) {
       forwardHeaders.set("X-QuantPilot-Service-Secret", serviceSecret);
     }
-    if (localSessionToken) {
+    if (hasValidLocalToken) {
       forwardHeaders.set("X-QuantPilot-Local-Token", localSessionToken);
     }
   }
@@ -359,4 +416,20 @@ export async function PATCH(req: NextRequest, ctx: { params: Promise<{ path: str
 
 export async function DELETE(req: NextRequest, ctx: { params: Promise<{ path: string[] }> }) {
   return proxyRequest(req, ctx);
+}
+
+export async function OPTIONS(req: NextRequest, _ctx: { params: Promise<{ path: string[] }> }) {
+  const runtimeMode = resolveServerRuntimeMode();
+  if (runtimeMode === "local_research" && req.headers.has("origin")) {
+    if (!isValidLoopbackOrigin(req.headers.get("origin"))) {
+      return NextResponse.json(
+        { detail: "ORIGIN_FORBIDDEN", code: "ORIGIN_FORBIDDEN" },
+        { status: 403 },
+      );
+    }
+  }
+  return new NextResponse(null, {
+    status: 204,
+    headers: { "cache-control": "no-store" },
+  });
 }
