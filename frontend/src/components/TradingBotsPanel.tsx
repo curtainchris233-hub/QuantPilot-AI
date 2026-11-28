@@ -66,7 +66,7 @@ import {
 } from "@/components/ui";
 
 const INPUT =
-  "w-full rounded-control border border-lineStrong bg-white px-2.5 py-1.5 text-label text-ink outline-none transition-colors duration-fast focus:border-accent focus-visible:ring-2 focus-visible:ring-focus/30";
+  "w-full rounded-control border border-lineStrong bg-panelSolid px-2.5 py-1.5 text-label text-ink outline-none transition-colors duration-fast focus:border-accent focus-visible:ring-2 focus-visible:ring-focus/30";
 
 export type BotPrefillDraft = {
   symbol: string;
@@ -651,7 +651,7 @@ export default function TradingBotsPanel({
             </div>
 
             {/* Collapsible advanced risk parameters */}
-            <div className="rounded-control border border-line bg-white/75 px-3 py-2">
+            <div className="rounded-control border border-line bg-panelSolid px-3 py-2">
               <button
                 type="button"
                 onClick={() => setShowAdvancedCreate((v) => !v)}
@@ -772,7 +772,7 @@ export default function TradingBotsPanel({
                   <select
                     value={form.status}
                     onChange={(e) => setForm((p) => ({ ...p, status: e.target.value as "PAUSED" | "RUNNING" }))}
-                    className="rounded-control border border-lineStrong bg-white px-2 py-0.5 text-micro text-ink"
+                    className="rounded-control border border-lineStrong bg-panelSolid px-2 py-0.5 text-micro text-ink"
                   >
                     <option value="PAUSED">创建后暂停（先试跑预览）</option>
                     <option value="RUNNING">立即投入调度运行</option>
@@ -822,7 +822,7 @@ export default function TradingBotsPanel({
                 <div
                   key={bot.id}
                   className={clsx(
-                    "rounded-control border bg-white p-3 transition-colors duration-fast",
+                    "rounded-control border bg-panelSolid p-3 transition-colors duration-fast",
                     bot.status === "HALTED_BY_RISK"
                       ? "border-negative/45 bg-negativeSoft/15"
                       : bot.status === "RUNNING"
@@ -836,6 +836,19 @@ export default function TradingBotsPanel({
                         <span className="text-body font-semibold text-ink">{bot.name}</span>
                         <Pill tone={sm.tone}>{sm.label}</Pill>
                         <Badge tone="neutral">{bot.interval === "1d" ? "日线" : bot.interval}</Badge>
+                        {bot.strategy_version_id ? (
+                          <Badge tone="accent" className="num">
+                            策略版本 v#{bot.strategy_version_id}
+                          </Badge>
+                        ) : null}
+                        {bot.approval_id ? (
+                          <Pill tone="positive" className="num">
+                            实盘授权 #{bot.approval_id}
+                          </Pill>
+                        ) : null}
+                        {bot.enforce_trade_laws ? (
+                          <Badge tone="neutral">18 条铁律必检</Badge>
+                        ) : null}
                         {bot.enable_ai_veto ? (
                           <Pill tone="accent">
                             <ShieldCheck className="h-3 w-3" aria-hidden />
@@ -982,7 +995,7 @@ export default function TradingBotsPanel({
                                   return next;
                                 })
                               }
-                              className="pressable rounded-full p-0.5 text-muted hover:bg-white/80 hover:text-ink"
+                              className="pressable rounded-full p-0.5 text-muted hover:bg-panelAlt hover:text-ink"
                             >
                               <X className="h-3.5 w-3.5" aria-hidden />
                             </button>
@@ -992,7 +1005,7 @@ export default function TradingBotsPanel({
                           {latestLog.details.map((d, idx) => (
                             <div
                               key={`${d.symbol}-${idx}`}
-                              className="flex flex-wrap items-center justify-between gap-2 rounded border border-line bg-white px-2.5 py-1.5 text-nano"
+                              className="flex flex-wrap items-center justify-between gap-2 rounded border border-line bg-panelSolid px-2.5 py-1.5 text-nano"
                             >
                               <div className="flex flex-wrap items-center gap-1.5">
                                 <span className="num font-semibold text-ink">{d.symbol}</span>
@@ -1159,7 +1172,7 @@ export default function TradingBotsPanel({
                     type="button"
                     aria-label="收起审查结果"
                     onClick={() => setVetoResult(null)}
-                    className="pressable rounded-full p-1 text-muted hover:bg-white hover:text-ink"
+                    className="pressable rounded-full p-1 text-muted hover:bg-panelAlt hover:text-ink"
                   >
                     <X className="h-3.5 w-3.5" aria-hidden />
                   </button>

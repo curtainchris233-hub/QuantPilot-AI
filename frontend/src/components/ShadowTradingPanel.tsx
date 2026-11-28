@@ -65,7 +65,7 @@ import {
 import type { BotPrefillDraft } from "@/components/TradingBotsPanel";
 
 const INPUT =
-  "w-full rounded-control border border-lineStrong bg-white px-2.5 py-1.5 text-label text-ink outline-none transition-colors duration-fast focus:border-accent focus-visible:ring-2 focus-visible:ring-focus/30";
+  "w-full rounded-control border border-lineStrong bg-panelSolid px-2.5 py-1.5 text-label text-ink outline-none transition-colors duration-fast focus:border-accent focus-visible:ring-2 focus-visible:ring-focus/30";
 
 type StatusFilter = "ALL" | "RUNNING" | "GRADUATION_READY" | "KILLED";
 
@@ -559,7 +559,7 @@ export default function ShadowTradingPanel({
             </div>
 
             {/* Collapsible Advanced Shadow Rules */}
-            <div className="rounded-control border border-line bg-white/75 px-3 py-2">
+            <div className="rounded-control border border-line bg-panelSolid px-3 py-2">
               <button
                 type="button"
                 onClick={() => setShowAdvancedCreate((v) => !v)}
@@ -691,9 +691,12 @@ export default function ShadowTradingPanel({
                     max={50}
                     value={form.min_graduation_trades}
                     onChange={(e) => setForm((p) => ({ ...p, min_graduation_trades: e.target.value }))}
-                    className="w-16 rounded-control border border-lineStrong bg-white px-2 py-0.5 text-micro text-ink"
+                    className="w-16 rounded-control border border-lineStrong bg-panelSolid px-2 py-0.5 text-micro text-ink"
                   />
                 </label>
+                <span className="text-nano text-muted">
+                  注：此处手动新建会话归属「研究探索沙盒」；实盘准入考核须由策略中心已验真版本发起。
+                </span>
               </div>
               <div className="flex items-center gap-2">
                 <Button type="button" size="sm" variant="secondary" onClick={() => setShowCreate(false)}>
@@ -735,7 +738,7 @@ export default function ShadowTradingPanel({
             ]}
           />
           <span className="text-nano text-muted">
-            后台调度器每轮行情同步时也会自动推进运行中的影子盘
+            双轨隔离：「正式准入考核」绑定 12 阶段验真版本，「研究探索沙盒」供自由推演
           </span>
         </div>
 
@@ -746,7 +749,7 @@ export default function ShadowTradingPanel({
               title={sessions.length === 0 ? "尚未启动零资金影子盘" : "当前筛选条件下无影子盘会话"}
               description={
                 sessions.length === 0
-                  ? "点击上方「新建影子盘」，或前往策略实验室通过样本外检验后一键部署。"
+                  ? "点击上方「新建影子盘」，或前往策略中心通过样本外检验后一键部署。"
                   : "可切换上方状态筛选，或新建一个策略影子盘。"
               }
             />
@@ -769,12 +772,17 @@ export default function ShadowTradingPanel({
                       ? "bg-caution"
                       : "bg-gradient-to-r from-[#26C9BF] to-[#2486EC]";
                 const sessionTrades = tradesBySession[s.id];
+                const isFormalTrack =
+                  s.track === "FORMAL_VALIDATION" || Boolean(s.strategy_version_id);
+                const trackLabel =
+                  s.track_label_zh ||
+                  (isFormalTrack ? "正式准入考核" : "研究探索沙盒");
 
                 return (
                   <div
                     key={s.id}
                     className={clsx(
-                      "rounded-control border bg-white p-3 transition-colors duration-fast",
+                      "rounded-control border bg-panelSolid p-3 transition-colors duration-fast",
                       isKilled
                         ? "border-negative/40 bg-negativeSoft/15"
                         : s.stats.graduation_ready
@@ -788,10 +796,11 @@ export default function ShadowTradingPanel({
                         <div className="flex flex-wrap items-center gap-1.5">
                           <span className="text-body font-semibold text-ink">{s.name}</span>
                           <Pill tone={sm.tone}>{sm.label}</Pill>
+                          <Pill tone={isFormalTrack ? "accent" : "neutral"}>{trackLabel}</Pill>
                           {s.stats.graduation_ready ? (
                             <Pill tone="positive">
                               <Award className="h-3 w-3" aria-hidden />
-                              可晋级实盘
+                              {isFormalTrack ? "准入达标" : "沙盒达标"}
                             </Pill>
                           ) : null}
                           <Badge tone="neutral">{s.interval === "1d" ? "日线" : s.interval}</Badge>
@@ -1009,7 +1018,7 @@ export default function ShadowTradingPanel({
                         </div>
 
                         {s.obituary.worst_trade ? (
-                          <div className="mt-1.5 rounded border border-negative/25 bg-white/80 px-2.5 py-1.5 text-nano text-inkSoft">
+                          <div className="mt-1.5 rounded border border-negative/25 bg-panelSolid px-2.5 py-1.5 text-nano text-inkSoft">
                             <span className="font-semibold text-negative">最大单笔亏损：</span>
                             <span className="num">
                               {s.obituary.worst_trade.bar_label} · {tradeActionMeta(s.obituary.worst_trade.action).label} · 盈亏{" "}

@@ -38,7 +38,7 @@ const WEBHOOK_PLACEHOLDERS: Record<string, string> = {
 };
 
 const INPUT =
-  "w-full rounded-control border border-lineStrong bg-white px-2.5 py-1.5 text-label text-ink outline-none focus:border-accent focus-visible:ring-2 focus-visible:ring-focus/30";
+  "w-full rounded-control border border-lineStrong bg-panelSolid px-2.5 py-1.5 text-label text-ink outline-none focus:border-accent focus-visible:ring-2 focus-visible:ring-focus/30";
 
 export function WebhookSettingsCard() {
   const { toast } = useToast();

@@ -1,14 +1,16 @@
 "use client";
 
-import { Suspense, useCallback, useEffect, useMemo, useState } from "react";
+import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
-import { useSearchParams } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import clsx from "clsx";
 import {
+  AlertTriangle,
   ArrowUpRight,
   BookOpenText,
   Cpu,
   Database,
+  Lock,
   RefreshCw,
   Search,
   ShieldCheck,
@@ -28,9 +30,11 @@ import {
   POPULAR_SYMBOLS,
   getLastSymbol,
   inferCurrencyFromSymbol,
+  isValidNavigableSymbol,
   normalizeSymbolInput,
   rememberSymbolGlobal,
 } from "@/lib/format";
+import { useViewer } from "@/lib/viewer";
 import { SpacetimeProjectionChart } from "@/components/SpacetimeProjectionChart";
 import { OrderflowAblationCard } from "@/components/OrderflowAblationCard";
 import { InfoTip, MotionBar, MotionPanel, useToast } from "@/components/motion";
@@ -95,15 +99,29 @@ function directionTone(dir?: string): PillTone {
   return "neutral";
 }
 
+function qualityGateTone(status?: string, passed?: boolean): PillTone {
+  if (passed) return "positive";
+  if (status === "WEAK_EDGE") return "caution";
+  if (status === "FAILED_VALIDATION") return "negative";
+  return "neutral";
+}
+
 function PredictionsWorkbenchInner() {
   const { toast } = useToast();
+  const router = useRouter();
   const searchParams = useSearchParams();
+  const { canAccessPrivate } = useViewer();
   const querySym = searchParams.get("symbol")?.trim() || "";
 
-  const [selectedSymbol, setSelectedSymbol] = useState<string>(() =>
-    querySym ? normalizeSymbolInput(querySym) : getLastSymbol("NVDA"),
-  );
+  const [selectedSymbol, setSelectedSymbol] = useState<string>(() => {
+    if (querySym) {
+      const check = isValidNavigableSymbol(querySym);
+      if (check.valid) return check.normalized;
+    }
+    return getLastSymbol("NVDA");
+  });
   const [symbolInput, setSymbolInput] = useState<string>(selectedSymbol);
+  const [inputError, setInputError] = useState<string | null>(null);
   const [dirFilter, setDirFilter] = useState<DirectionFilter>("all");
 
   const [radar, setRadar] = useState<PredictionsRadarResponse | null>(null);
@@ -113,9 +131,21 @@ function PredictionsWorkbenchInner() {
   const [detail, setDetail] = useState<SymbolPredictionResponse | null>(null);
   const [detailLoading, setDetailLoading] = useState(true);
   const [detailError, setDetailError] = useState<string | null>(null);
+  const detailAbortRef = useRef<AbortController | null>(null);
 
   const [training, setTraining] = useState(false);
   const [reanchoring, setReanchoring] = useState(false);
+
+  const syncSymbolUrl = useCallback(
+    (sym: string) => {
+      const current = searchParams.get("symbol")?.trim().toUpperCase() || "";
+      if (current === sym.toUpperCase()) return;
+      const params = new URLSearchParams(searchParams.toString());
+      params.set("symbol", sym);
+      router.replace(`/predictions?${params.toString()}`, { scroll: false });
+    },
+    [router, searchParams],
+  );
 
   const loadRadar = useCallback(async (reanchor = true) => {
     setRadarError(null);
@@ -123,39 +153,64 @@ function PredictionsWorkbenchInner() {
       const snap = await fetchPredictionsRadar(reanchor);
       setRadar(snap);
     } catch (e) {
-      setRadarError((e as ApiError)?.message || "读取 5Y 预测雷达快照失败");
+      const err = e as ApiError;
+      if (err?.code === "ABORTED") return;
+      setRadarError(err?.message || "读取 5Y 预测雷达快照失败");
     } finally {
       setRadarLoading(false);
     }
   }, []);
 
   const loadSymbolDetail = useCallback(async (sym: string, reanchor = true) => {
-    const clean = normalizeSymbolInput(sym);
-    if (!clean) return;
+    const check = isValidNavigableSymbol(sym);
+    if (!check.valid) {
+      setDetailError(check.reason || `未识别标的代码「${sym}」`);
+      setDetailLoading(false);
+      return;
+    }
+    const clean = check.normalized;
+    detailAbortRef.current?.abort();
+    const controller = new AbortController();
+    detailAbortRef.current = controller;
+
     setDetailLoading(true);
     setDetailError(null);
+    setDetail((prev) => (prev && prev.symbol.toUpperCase() === clean.toUpperCase() ? prev : null));
+
     try {
-      const res = await fetchSymbolPrediction(clean, reanchor);
+      const res = await fetchSymbolPrediction(clean, reanchor, { signal: controller.signal });
+      if (controller.signal.aborted) return;
       setDetail(res);
       rememberSymbolGlobal(res.symbol || clean);
     } catch (e) {
-      setDetailError((e as ApiError)?.message || `拉取 ${clean} 时空推演失败`);
+      const err = e as ApiError;
+      if (err?.code === "ABORTED" || controller.signal.aborted) return;
+      setDetailError(err?.message || `拉取 ${clean} 时空推演失败`);
     } finally {
-      setDetailLoading(false);
+      if (!controller.signal.aborted) {
+        setDetailLoading(false);
+      }
     }
   }, []);
 
   useEffect(() => {
     void loadRadar(true);
+    return () => {
+      detailAbortRef.current?.abort();
+    };
   }, [loadRadar]);
 
   useEffect(() => {
-    if (querySym) {
-      const clean = normalizeSymbolInput(querySym);
-      if (clean && clean !== selectedSymbol) {
-        setSelectedSymbol(clean);
-        setSymbolInput(clean);
-      }
+    if (!querySym) return;
+    const check = isValidNavigableSymbol(querySym);
+    if (!check.valid) {
+      setInputError(check.reason || null);
+      return;
+    }
+    setInputError(null);
+    if (check.normalized !== selectedSymbol) {
+      setSelectedSymbol(check.normalized);
+      setSymbolInput(check.normalized);
     }
   }, [querySym, selectedSymbol]);
 
@@ -164,17 +219,28 @@ function PredictionsWorkbenchInner() {
   }, [selectedSymbol, loadSymbolDetail]);
 
   const handleSelectSymbol = (sym: string) => {
-    const clean = normalizeSymbolInput(sym);
-    if (!clean) return;
-    setSelectedSymbol(clean);
-    setSymbolInput(clean);
+    const check = isValidNavigableSymbol(sym);
+    if (!check.valid) {
+      setInputError(check.reason || null);
+      return;
+    }
+    setInputError(null);
+    setSelectedSymbol(check.normalized);
+    setSymbolInput(check.normalized);
+    syncSymbolUrl(check.normalized);
   };
 
   const handleSearchSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    const clean = normalizeSymbolInput(symbolInput);
-    if (!clean) return;
-    setSelectedSymbol(clean);
+    const check = isValidNavigableSymbol(symbolInput);
+    if (!check.valid) {
+      setInputError(check.reason || "请输入有效股票或加密资产代码");
+      return;
+    }
+    setInputError(null);
+    setSelectedSymbol(check.normalized);
+    setSymbolInput(check.normalized);
+    syncSymbolUrl(check.normalized);
   };
 
   const handleRefreshReanchor = async () => {
@@ -184,12 +250,16 @@ function PredictionsWorkbenchInner() {
     toast({
       tone: "info",
       title: "已完成实时现价重锚定",
-      description: `已将 ${selectedSymbol} 与观察榜推演走廊对齐至最新报价。`,
+      description: `已将 ${selectedSymbol} 与观察榜推演走廊对齐至最新已收盘/实时参考价。`,
       durationMs: 2400,
     });
   };
 
   const handleTrainSnapshot = async () => {
+    if (!canAccessPrivate) {
+      router.push(`/login?next=${encodeURIComponent(`/predictions?symbol=${selectedSymbol}`)}`);
+      return;
+    }
     setTraining(true);
     try {
       const snap = await triggerPredictionsTraining({ period: "5y", horizon: 10 });
@@ -215,7 +285,7 @@ function PredictionsWorkbenchInner() {
         title: err.status === 401 || err.status === 403 ? "仅限管理员或本地模式触发重算" : "触发训练失败",
         description:
           err.status === 401 || err.status === 403
-            ? "云端生产环境由 GitHub Actions 离线定时更新模型，公开访客可直接查询任意单标的推演。"
+            ? "公开访客可直接查询任意单标的推演；刷新全市场快照请先登录管理员会话。"
             : err.message,
       });
     } finally {
@@ -233,19 +303,35 @@ function PredictionsWorkbenchInner() {
     return list;
   }, [radar, dirFilter]);
 
-  const activeScorecard = radar?.oos_scorecard || detail?.oos_scorecard || null;
+  const matchedDetail = useMemo(() => {
+    if (!detail) return null;
+    const normDetail = normalizeSymbolInput(detail.symbol);
+    const normSelected = normalizeSymbolInput(selectedSymbol);
+    return normDetail === normSelected ? detail : null;
+  }, [detail, selectedSymbol]);
+
+  const activeScorecard = matchedDetail?.oos_scorecard || radar?.oos_scorecard || null;
+  const activeQualityGate = matchedDetail?.quality_gate || radar?.quality_gate || null;
+  const activeBarrierSpec = matchedDetail?.triple_barrier_spec || radar?.triple_barrier_spec || null;
+  const activeSnapshotMeta = radar?.snapshot_meta || matchedDetail?.snapshot_meta || null;
   const activeImportance =
     radar?.feature_importance && radar.feature_importance.length > 0
       ? radar.feature_importance
-      : detail?.feature_importance || [];
-  const activePred: PredictionRadarItem | null = detail?.prediction || null;
-  const ccy = inferCurrencyFromSymbol(detail?.symbol || selectedSymbol);
+      : matchedDetail?.feature_importance || [];
+  const activePred: PredictionRadarItem | null = matchedDetail?.prediction || null;
+  const ccy = inferCurrencyFromSymbol(matchedDetail?.symbol || selectedSymbol);
+
+  const upAtrMult = activeBarrierSpec?.up_atr_mult ?? activePred?.up_atr_mult ?? 1.8;
+  const downAtrMult = activeBarrierSpec?.down_atr_mult ?? activePred?.down_atr_mult ?? 1.3;
+  const horizonDays = activeBarrierSpec?.horizon_days ?? activePred?.horizon_days ?? 10;
+  const activeNetEdgePp =
+    activePred != null ? (activePred.net_edge_pp ?? activePred.net_edge * 100) : null;
 
   return (
     <div className="space-y-3.5">
       <PageHead
         title="AI 5Y 预测与时空周期雷达"
-        subtitle="基于 5 年长面板 24 维因果特征、NEXT_OPEN 三重屏障标注与 Platt 概率校准 LightGBM，融合 KNN-5 历史相似形态与零漂移 FFT 15 日推演。"
+        subtitle={`基于 5 年长面板因果特征、已收盘日线 NEXT_OPEN 三重屏障标注（+${upAtrMult.toFixed(1)}×ATR / -${downAtrMult.toFixed(1)}×ATR）与 Platt 校准 LightGBM，融合非重叠 KNN-5 历史相似形态与 15 日情景区间。`}
         action={
           <div className="flex flex-wrap items-center gap-2">
             <Button
@@ -259,42 +345,71 @@ function PredictionsWorkbenchInner() {
             </Button>
             <Button
               size="sm"
-              variant="primary"
+              variant={canAccessPrivate ? "primary" : "secondary"}
               loading={training}
               onClick={handleTrainSnapshot}
-              icon={<Cpu className="h-3.5 w-3.5" aria-hidden />}
+              icon={
+                canAccessPrivate ? (
+                  <Cpu className="h-3.5 w-3.5" aria-hidden />
+                ) : (
+                  <Lock className="h-3.5 w-3.5" aria-hidden />
+                )
+              }
             >
-              生成/刷新 5Y 校准快照
+              {canAccessPrivate ? "生成/刷新 5Y 校准快照" : "登录刷新 5Y 快照"}
             </Button>
           </div>
         }
       />
 
       {/* Mandatory Probabilistic Honesty Banner */}
-      <Notice tone="info" title="概率校准推演声明（严格零未来函数）">
+      <Notice tone="info" title="概率校准推演声明（严格零未来函数 · 仅基于已闭合日线）">
         <span className="text-micro">
           {radar?.disclaimer ||
-            detail?.disclaimer ||
-            "本页所有上涨/回撤概率均经时间序列隔离带（Purged Embargo = 11 交易日）与 Platt Sigmoid 校准评估，仅反映历史相似量价结构下的条件概率分布，绝不构成确定性涨跌承诺或自动下单指令。"}
+            matchedDetail?.disclaimer ||
+            "本页所有上涨/回撤概率均在已收盘日线与时间序列隔离带（Purged Embargo = 11 交易日）下经 Platt Sigmoid 校准评估，仅反映历史相似量价结构下的条件概率分布，绝不构成确定性涨跌承诺或自动下单指令。"}
         </span>
       </Notice>
+
+      {/* OOS Quality Gate Warning Banner when ROC-AUC <= 0.52 or Brier >= 0.25 */}
+      {activeQualityGate && !activeQualityGate.passed ? (
+        <Notice
+          tone="warn"
+          title={`模型未通过样本外质量闸门（${activeQualityGate.label_zh}）· 仅作研究参考`}
+        >
+          <div className="flex flex-wrap items-center gap-1.5 text-micro">
+            <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-caution" aria-hidden />
+            <span>
+              {activeQualityGate.reason_zh ||
+                "当前样本外区分度（ROC-AUC ≤ 0.52）或概率校准误差未达可交易阈值，方向倾向与情景带仅作历史形态对比，不作为交易信号依据。"}
+            </span>
+          </div>
+        </Notice>
+      ) : null}
 
       {/* Row 1: Out-of-Sample Purged Scorecard & Parquet Lake Telemetry */}
       <Card>
         <CardHeader
           className="!px-3.5 !pb-2 !pt-2.5"
           title={
-            <span className="inline-flex items-center gap-1.5">
+            <span className="inline-flex flex-wrap items-center gap-1.5">
               <ShieldCheck className="h-4 w-4 text-accent" aria-hidden />
               <span>样本外（OOS）真实校准记分卡 & 列式数据湖</span>
-              <InfoTip text="训练集与样本外验证集之间强制留出 11 个交易日隔离带（Embargo），彻底杜绝 10 日三重屏障标签跨越边界泄漏；Brier 分数越低代表校准概率越诚实。" />
+              <InfoTip text="训练集与样本外验证集之间强制留出 11 个交易日隔离带（Embargo），彻底杜绝 10 日三重屏障标签跨越边界泄漏；仅当 OOS ROC-AUC > 0.52 且 Brier < 0.25 时标记通过质量闸门。" />
+              {activeQualityGate ? (
+                <Pill tone={qualityGateTone(activeQualityGate.status, activeQualityGate.passed)}>
+                  {activeQualityGate.label_zh}
+                </Pill>
+              ) : null}
             </span>
           }
           aside={
             <div className="flex flex-wrap items-center gap-1.5 text-nano">
-              <Pill tone="accent">{radar?.model_version || detail?.model_version || "lgbm_calibrated_5y_v3.5"}</Pill>
+              <Pill tone="accent">
+                {radar?.model_version || matchedDetail?.model_version || "lgbm_calibrated_5y_v4.4"}
+              </Pill>
               {radar?.parquet_lake?.available ? (
-                <span className="inline-flex items-center gap-1 rounded-pill border border-line bg-white/80 px-2 py-0.5 text-inkSoft">
+                <span className="inline-flex items-center gap-1 rounded-pill border border-line bg-panelSolid px-2 py-0.5 text-inkSoft">
                   <Database className="h-3 w-3 text-accent" aria-hidden />
                   Parquet {radar.parquet_lake.rows?.toLocaleString("en-US")} 行
                 </span>
@@ -312,12 +427,14 @@ function PredictionsWorkbenchInner() {
             }
             sub={
               activeScorecard?.long_brier_score != null
-                ? `Brier 校准误差 ${activeScorecard.long_brier_score.toFixed(4)}`
+                ? `Brier 校准误差 ${activeScorecard.long_brier_score.toFixed(4)}（阈值 >0.520）`
                 : "待生成全池快照"
             }
             tone={
-              activeScorecard?.long_roc_auc != null && activeScorecard.long_roc_auc >= 0.53
-                ? "positive"
+              activeScorecard?.long_roc_auc != null
+                ? activeScorecard.long_roc_auc > 0.52
+                  ? "positive"
+                  : "negative"
                 : "neutral"
             }
           />
@@ -375,28 +492,48 @@ function PredictionsWorkbenchInner() {
                 <div className="flex flex-wrap items-center gap-2">
                   <Sparkles className="h-4 w-4 text-accent" aria-hidden />
                   <span>
-                    单标校准概率 & 15 日时空推演 · <span className="num font-bold">{selectedSymbol}</span>
+                    单标校准概率 & 15 日历史相似情景带 ·{" "}
+                    <span className="num font-bold">{selectedSymbol}</span>
                   </span>
                   {activePred ? (
-                    <Pill tone={directionTone(activePred.direction)}>{activePred.direction_label_zh}</Pill>
+                    <Pill
+                      tone={
+                        activeQualityGate && !activeQualityGate.passed
+                          ? "neutral"
+                          : directionTone(activePred.direction)
+                      }
+                    >
+                      {activeQualityGate && !activeQualityGate.passed
+                        ? `${activePred.direction_label_zh}（研究参考）`
+                        : activePred.direction_label_zh}
+                    </Pill>
                   ) : null}
                 </div>
               }
               aside={
-                <form onSubmit={handleSearchSubmit} className="flex items-center gap-1.5">
-                  <div className="flex h-8 items-center gap-1.5 rounded-pill border border-lineStrong bg-white px-2.5">
-                    <Search className="h-3.5 w-3.5 text-muted" aria-hidden />
-                    <input
-                      id="predictions-symbol-input"
-                      value={symbolInput}
-                      onChange={(e) => setSymbolInput(e.target.value)}
-                      placeholder="NVDA / 0700.HK / BTC-USDT"
-                      className="num w-36 bg-transparent text-micro text-ink placeholder:text-mutedSoft focus:outline-none"
-                    />
+                <form onSubmit={handleSearchSubmit} className="flex flex-col items-end gap-1">
+                  <div className="flex items-center gap-1.5">
+                    <div className="flex h-8 items-center gap-1.5 rounded-pill border border-lineStrong bg-panelSolid px-2.5">
+                      <Search className="h-3.5 w-3.5 text-muted" aria-hidden />
+                      <input
+                        id="predictions-symbol-input"
+                        value={symbolInput}
+                        onChange={(e) => {
+                          setSymbolInput(e.target.value);
+                          if (inputError) setInputError(null);
+                        }}
+                        placeholder="NVDA / 0700.HK / BTC-USDT"
+                        aria-label="输入预测标的代码"
+                        className="num w-36 bg-transparent text-micro text-ink placeholder:text-mutedSoft focus:outline-none"
+                      />
+                    </div>
+                    <Button type="submit" size="sm" variant="secondary">
+                      推演
+                    </Button>
                   </div>
-                  <Button type="submit" size="sm" variant="secondary">
-                    推演
-                  </Button>
+                  {inputError ? (
+                    <span className="text-[11px] text-negative">{inputError}</span>
+                  ) : null}
                 </form>
               }
             />
@@ -413,7 +550,7 @@ function PredictionsWorkbenchInner() {
                     "num pressable rounded-pill border px-2.5 py-0.5 font-medium transition-colors duration-fast",
                     selectedSymbol === sym
                       ? "border-accent bg-accentSoft text-accentStrong"
-                      : "border-line bg-white/80 text-inkSoft hover:border-accent/40 hover:text-ink",
+                      : "border-line bg-panelSolid text-inkSoft hover:border-accent/40 hover:text-ink",
                   )}
                 >
                   {sym}
@@ -421,22 +558,24 @@ function PredictionsWorkbenchInner() {
               ))}
             </div>
 
-            {detailLoading ? (
-              <LoadingBlock label={`正在计算 ${selectedSymbol} 的因果校准概率与 15 日时空走廊…`} rows={5} />
-            ) : detailError ? (
-              <ErrorBlock
-                title={`${selectedSymbol} 预测加载失败`}
-                message={detailError}
-                onRetry={() => loadSymbolDetail(selectedSymbol, true)}
-              />
-            ) : detail ? (
+            {detailLoading || !matchedDetail ? (
+              detailError ? (
+                <ErrorBlock
+                  title={`${selectedSymbol} 预测加载失败`}
+                  message={detailError}
+                  onRetry={() => loadSymbolDetail(selectedSymbol, true)}
+                />
+              ) : (
+                <LoadingBlock label={`正在计算 ${selectedSymbol} 的因果校准概率与 15 日情景走廊…`} rows={5} />
+              )
+            ) : (
               <div className="space-y-3 border-t border-line px-4 py-3.5">
                 {/* Bidirectional Calibrated Probabilities */}
                 {activePred ? (
                   <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
                     <div className="glass-subcard p-3">
                       <div className="flex items-center justify-between text-micro">
-                        <span className="text-muted">10日突破上轨概率</span>
+                        <span className="text-muted">{horizonDays}日先触上轨概率</span>
                         <strong className="num text-[16px] text-positive">
                           {(activePred.up_probability * 100).toFixed(1)}%
                         </strong>
@@ -447,13 +586,13 @@ function PredictionsWorkbenchInner() {
                         barClassName="bg-gradient-to-r from-[#26C9BF] to-[#13834F]"
                       />
                       <div className="mt-1 text-[10.5px] text-muted">
-                        止盈屏障 +{(activePred.atr_pct_14 * 2).toFixed(1)}%（2.0×ATR）
+                        止盈屏障 +{(activePred.atr_pct_14 * upAtrMult).toFixed(1)}%（{upAtrMult.toFixed(1)}×ATR）
                       </div>
                     </div>
 
                     <div className="glass-subcard p-3">
                       <div className="flex items-center justify-between text-micro">
-                        <span className="text-muted">10日触及止损概率</span>
+                        <span className="text-muted">{horizonDays}日先触止损概率</span>
                         <strong className="num text-[16px] text-negative">
                           {(activePred.down_probability * 100).toFixed(1)}%
                         </strong>
@@ -464,29 +603,33 @@ function PredictionsWorkbenchInner() {
                         barClassName="bg-gradient-to-r from-[#F59E0B] to-[#C73249]"
                       />
                       <div className="mt-1 text-[10.5px] text-muted">
-                        防守下轨 -{(activePred.atr_pct_14 * 1.5).toFixed(1)}%（双触止损优先）
+                        防守下轨 -{(activePred.atr_pct_14 * downAtrMult).toFixed(1)}%（{downAtrMult.toFixed(1)}×ATR · 双触止损优先）
                       </div>
                     </div>
 
                     <div className="glass-subcard flex flex-col justify-between p-3">
                       <div className="flex items-center justify-between text-micro">
-                        <span className="text-muted">多空概率净优势</span>
+                        <span className="inline-flex items-center gap-1 text-muted">
+                          <span>多空概率净差</span>
+                          <InfoTip text="净差 = 10日先触上轨概率 − 10日先触止损概率，单位为百分点（pp），衡量概率差而非预期涨跌幅。" />
+                        </span>
                         <strong
                           className={clsx(
                             "num text-[16px]",
-                            activePred.net_edge > 0.04
+                            (activeNetEdgePp ?? 0) > 4
                               ? "text-positive"
-                              : activePred.net_edge < -0.04
+                              : (activeNetEdgePp ?? 0) < -4
                                 ? "text-negative"
                                 : "text-ink",
                           )}
                         >
-                          {activePred.net_edge >= 0 ? "+" : ""}
-                          {(activePred.net_edge * 100).toFixed(1)}%
+                          {(activeNetEdgePp ?? 0) >= 0 ? "+" : ""}
+                          {(activeNetEdgePp ?? 0).toFixed(1)} pp
                         </strong>
                       </div>
                       <div className="num text-micro font-medium text-inkSoft">
-                        预期走廊：{activePred.expected_return_low_pct >= 0 ? "+" : ""}
+                        15日历史相似情景区间（非{horizonDays}日期望收益）：
+                        {activePred.expected_return_low_pct >= 0 ? "+" : ""}
                         {activePred.expected_return_low_pct}% ~{" "}
                         {activePred.expected_return_high_pct >= 0 ? "+" : ""}
                         {activePred.expected_return_high_pct}%
@@ -500,34 +643,37 @@ function PredictionsWorkbenchInner() {
 
                 {/* 15D Spacetime Cycle Projection Chart */}
                 <SpacetimeProjectionChart
-                  projection={detail.spacetime_15d}
-                  symbol={detail.symbol}
+                  projection={matchedDetail.spacetime_15d}
+                  symbol={matchedDetail.symbol}
                   height={305}
+                  qualityPassed={activeQualityGate?.passed !== false}
                 />
 
                 {/* Action Links to Cross-Verify with Deterministic Engines */}
                 <div className="flex flex-wrap items-center justify-between gap-2 border-t border-line/70 pt-2.5 text-micro">
                   <span className="text-nano text-muted">
-                    数据截止 {detail.data_cutoff_date || "—"} · 来源{" "}
-                    {detail.source === "PRECOMPUTED_SNAPSHOT" ? "R2/本地预计算快照 (<50ms)" : "单标的实时因果推演"}
+                    已闭合日线截止 {matchedDetail.data_cutoff_date || "—"} · 来源{" "}
+                    {matchedDetail.source === "PRECOMPUTED_SNAPSHOT"
+                      ? "预计算校准快照 (<50ms)"
+                      : "单标的已收盘因果推演"}
                   </span>
                   <div className="flex flex-wrap items-center gap-2">
                     <Link
-                      href={`/stock/${encodeURIComponent(detail.symbol)}`}
+                      href={`/stock/${encodeURIComponent(matchedDetail.symbol)}`}
                       className="inline-flex items-center gap-1 font-medium text-accentStrong hover:underline"
                     >
                       个股详情 & S/R 锚点
                       <ArrowUpRight className="h-3.5 w-3.5" aria-hidden />
                     </Link>
                     <Link
-                      href={`/trend?symbol=${encodeURIComponent(detail.symbol)}`}
+                      href={`/trend?symbol=${encodeURIComponent(matchedDetail.symbol)}`}
                       className="inline-flex items-center gap-1 font-medium text-accentStrong hover:underline"
                     >
                       <TrendingUp className="h-3.5 w-3.5" aria-hidden />
                       缠论结构核验
                     </Link>
                     <Link
-                      href={`/research?symbol=${encodeURIComponent(detail.symbol)}`}
+                      href={`/research?symbol=${encodeURIComponent(matchedDetail.symbol)}`}
                       className="inline-flex items-center gap-1 font-medium text-accentStrong hover:underline"
                     >
                       <BookOpenText className="h-3.5 w-3.5" aria-hidden />
@@ -536,7 +682,7 @@ function PredictionsWorkbenchInner() {
                   </div>
                 </div>
               </div>
-            ) : null}
+            )}
           </Card>
         </div>
 
@@ -544,11 +690,26 @@ function PredictionsWorkbenchInner() {
         <div className="space-y-3.5 xl:col-span-5">
           <Card>
             <CardHeader
-              title="多标的 5Y 校准概率观察榜"
+              title={
+                <span className="inline-flex flex-wrap items-center gap-1.5">
+                  <span>多标的 5Y 校准概率观察榜</span>
+                  {activeSnapshotMeta ? (
+                    <Pill tone={activeSnapshotMeta.is_stale ? "caution" : "neutral"}>
+                      {activeSnapshotMeta.status_label_zh}
+                    </Pill>
+                  ) : null}
+                </span>
+              }
               description={
                 radar?.generated_at
-                  ? `快照更新于 ${formatDateTime(radar.generated_at)}`
-                  : "按多空概率净优势（Net Edge）排序，点击任意行切换左侧 15D 走廊"
+                  ? `快照生成于 ${formatDateTime(radar.generated_at)}${
+                      radar.data_cutoff_date ? ` · 日线截止 ${radar.data_cutoff_date}` : ""
+                    }${
+                      activeSnapshotMeta?.age_hours != null
+                        ? ` · 距今 ${activeSnapshotMeta.age_hours.toFixed(1)}h`
+                        : ""
+                    }`
+                  : "按多空概率净差（百分点 pp）排序，点击任意行切换左侧 15 日情景带"
               }
               aside={
                 <SegmentedTabs
@@ -575,18 +736,31 @@ function PredictionsWorkbenchInner() {
                 title="尚未生成全市场 5Y 预计算快照"
                 description={
                   radar?.reason ||
-                  "左侧已自动为您实时计算单标的推演；点击下方按钮或执行 worker.py --mode train-ml 即可一键生成多标的横截面快照。"
+                  (canAccessPrivate
+                    ? "左侧已自动为您实时计算单标的推演；点击下方按钮或执行 worker.py --mode train-ml 即可一键生成多标的横截面快照。"
+                    : "当前服务实例尚未缓存多标的预计算快照，您仍可在左侧直接输入任意美股/港股/A股/加密代码实时推演。")
                 }
                 action={
-                  <Button
-                    size="sm"
-                    variant="primary"
-                    loading={training}
-                    onClick={handleTrainSnapshot}
-                    icon={<Cpu className="h-3.5 w-3.5" aria-hidden />}
-                  >
-                    立即生成 5Y 校准快照
-                  </Button>
+                  canAccessPrivate ? (
+                    <Button
+                      size="sm"
+                      variant="primary"
+                      loading={training}
+                      onClick={handleTrainSnapshot}
+                      icon={<Cpu className="h-3.5 w-3.5" aria-hidden />}
+                    >
+                      立即生成 5Y 校准快照
+                    </Button>
+                  ) : (
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      onClick={handleTrainSnapshot}
+                      icon={<Lock className="h-3.5 w-3.5" aria-hidden />}
+                    >
+                      管理员登录以生成全池快照
+                    </Button>
+                  )
                 }
               />
             ) : (
@@ -602,13 +776,14 @@ function PredictionsWorkbenchInner() {
                       <tr>
                         <Th>标的</Th>
                         <Th align="right">上行 / 回撤</Th>
-                        <Th align="right">净优势</Th>
+                        <Th align="right">净差 (pp)</Th>
                         <Th align="right">倾向</Th>
                       </tr>
                     </thead>
                     <tbody>
                       {filteredItems.map((item) => {
                         const active = item.symbol === selectedSymbol;
+                        const edgePp = item.net_edge_pp ?? item.net_edge * 100;
                         return (
                           <tr
                             key={item.symbol}
@@ -640,18 +815,26 @@ function PredictionsWorkbenchInner() {
                               align="right"
                               className={clsx(
                                 "num font-semibold",
-                                item.net_edge > 0.04
+                                edgePp > 4
                                   ? "text-positive"
-                                  : item.net_edge < -0.04
+                                  : edgePp < -4
                                     ? "text-negative"
                                     : "text-inkSoft",
                               )}
                             >
-                              {item.net_edge >= 0 ? "+" : ""}
-                              {(item.net_edge * 100).toFixed(1)}%
+                              {edgePp >= 0 ? "+" : ""}
+                              {edgePp.toFixed(1)} pp
                             </Td>
                             <Td align="right">
-                              <Pill tone={directionTone(item.direction)}>{item.direction_label_zh}</Pill>
+                              <Pill
+                                tone={
+                                  radar?.quality_gate && !radar.quality_gate.passed
+                                    ? "neutral"
+                                    : directionTone(item.direction)
+                                }
+                              >
+                                {item.direction_label_zh}
+                              </Pill>
                             </Td>
                           </tr>
                         );
@@ -711,3 +894,4 @@ export default function PredictionsPage() {
     </Suspense>
   );
 }
+

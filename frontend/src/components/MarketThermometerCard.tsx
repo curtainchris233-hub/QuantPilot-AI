@@ -133,7 +133,7 @@ export function MarketThermometerCard({ refreshSignal = 0 }: { refreshSignal?: n
             </div>
           </div>
         ) : !loading ? (
-          <div className="rounded-subcard border border-line bg-white/65 px-3 py-2 text-micro text-muted">
+          <div className="rounded-subcard border border-line bg-panelSolid px-3 py-2 text-micro text-muted">
             {data?.reason || "纯美股基准序列暂不可用，已静默降级不伪造市场温度。"}
           </div>
         ) : null}

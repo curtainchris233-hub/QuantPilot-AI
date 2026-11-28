@@ -229,7 +229,7 @@ export function EventAnalysisDrawer({
               ) : null}
 
               {/* 1. Original Fact */}
-              <section className="rounded-subcard border border-line bg-white/85 p-3">
+              <section className="rounded-subcard border border-line bg-panelSolid p-3">
                 <div className="mb-1.5 flex items-center justify-between gap-2">
                   <span className="text-micro font-semibold uppercase tracking-wide text-muted">
                     ① 新闻原文事实
@@ -265,7 +265,7 @@ export function EventAnalysisDrawer({
                           key={ref}
                           type="button"
                           onClick={() => jumpToEvidence(ref)}
-                          className="num pressable rounded bg-white/85 px-1.5 py-0.5 text-nano font-semibold text-accentStrong hover:bg-accent hover:text-white"
+                          className="num pressable rounded bg-panelSolid px-1.5 py-0.5 text-nano font-semibold text-accentStrong hover:bg-accent hover:text-white"
                           title="点击定位对应原始证据"
                         >
                           [{ref.replace(/^\[|\]$/g, "")}]
@@ -280,7 +280,7 @@ export function EventAnalysisDrawer({
               ) : null}
 
               {/* 3. Affected Assets Snapshot */}
-              <section className="rounded-subcard border border-line bg-white/85 p-3">
+              <section className="rounded-subcard border border-line bg-panelSolid p-3">
                 <div className="mb-2 flex items-center justify-between">
                   <span className="text-micro font-semibold uppercase tracking-wide text-muted">
                     ③ 关联标的实盘与你的敞口
@@ -348,7 +348,7 @@ export function EventAnalysisDrawer({
               </section>
 
               {/* 4. Deterministic Inference & Falsification */}
-              <section className="space-y-2.5 rounded-subcard border border-line bg-white/85 p-3">
+              <section className="space-y-2.5 rounded-subcard border border-line bg-panelSolid p-3">
                 <div className="text-micro font-semibold uppercase tracking-wide text-muted">
                   ④ 规则化推演与证伪观察点
                 </div>
@@ -384,7 +384,7 @@ export function EventAnalysisDrawer({
               </section>
 
               {/* 5. Evidence Chain Anchors */}
-              <section className="rounded-subcard border border-line bg-white/85 p-3">
+              <section className="rounded-subcard border border-line bg-panelSolid p-3">
                 <div className="mb-2 flex items-center gap-1.5 text-micro font-semibold uppercase tracking-wide text-muted">
                   <ShieldCheck className="h-3.5 w-3.5 text-accent" aria-hidden />
                   ⑤ 可核验证据链（{readyData.evidences.length} 条）

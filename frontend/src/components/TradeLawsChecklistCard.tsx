@@ -24,7 +24,7 @@ function statusTone(st: TradeLawCheckItem["status"]): PillTone {
 }
 
 const INPUT_CLS =
-  "w-full rounded-control border border-lineStrong bg-white px-2.5 py-1.5 text-micro text-ink outline-none transition-colors focus:border-accent";
+  "w-full rounded-control border border-lineStrong bg-panelSolid px-2.5 py-1.5 text-micro text-ink outline-none transition-colors focus:border-accent";
 
 export function TradeLawsChecklistCard({
   symbol,
@@ -268,7 +268,7 @@ export function TradeLawsChecklistCard({
             {/* Key Quantitative Readouts */}
             {nums ? (
               <div className="num grid grid-cols-2 gap-2 text-micro sm:grid-cols-3 lg:grid-cols-6">
-                <div className="rounded-control border border-line/70 bg-white px-2.5 py-1.5">
+                <div className="rounded-control border border-line/70 bg-panelSolid px-2.5 py-1.5">
                   <div className="text-nano text-muted">净期望 EV (扣费滑点)</div>
                   <div
                     className={clsx(
@@ -279,13 +279,13 @@ export function TradeLawsChecklistCard({
                     {nums.ev_r != null ? `${nums.ev_r >= 0 ? "+" : ""}${nums.ev_r.toFixed(2)}R` : "—"}
                   </div>
                 </div>
-                <div className="rounded-control border border-line/70 bg-white px-2.5 py-1.5">
+                <div className="rounded-control border border-line/70 bg-panelSolid px-2.5 py-1.5">
                   <div className="text-nano text-muted">保守公允价值</div>
                   <div className="font-semibold text-ink">
                     {nums.fair_value != null ? nums.fair_value.toFixed(2) : "—"}
                   </div>
                 </div>
-                <div className="rounded-control border border-line/70 bg-white px-2.5 py-1.5">
+                <div className="rounded-control border border-line/70 bg-panelSolid px-2.5 py-1.5">
                   <div className="text-nano text-muted">¼ Kelly 风险上限</div>
                   <div className="font-semibold text-ink">
                     {nums.kelly_quarter_risk_pct != null
@@ -293,7 +293,7 @@ export function TradeLawsChecklistCard({
                       : "—"}
                   </div>
                 </div>
-                <div className="rounded-control border border-line/70 bg-white px-2.5 py-1.5">
+                <div className="rounded-control border border-line/70 bg-panelSolid px-2.5 py-1.5">
                   <div className="text-nano text-muted">偏离收盘 (ATR)</div>
                   <div className="font-semibold text-ink">
                     {nums.entry_vs_last_atr != null
@@ -301,13 +301,13 @@ export function TradeLawsChecklistCard({
                       : "—"}
                   </div>
                 </div>
-                <div className="rounded-control border border-line/70 bg-white px-2.5 py-1.5">
+                <div className="rounded-control border border-line/70 bg-panelSolid px-2.5 py-1.5">
                   <div className="text-nano text-muted">2-ATR 跳空最大亏损</div>
                   <div className="font-semibold text-ink">
                     {nums.gap_loss_pct != null ? `${nums.gap_loss_pct.toFixed(2)}%` : "—"}
                   </div>
                 </div>
-                <div className="rounded-control border border-line/70 bg-white px-2.5 py-1.5">
+                <div className="rounded-control border border-line/70 bg-panelSolid px-2.5 py-1.5">
                   <div className="text-nano text-muted">建议折算数量</div>
                   <div className="font-semibold text-accentStrong">
                     {nums.recommended_quantity != null ? nums.recommended_quantity : "—"}
@@ -321,7 +321,7 @@ export function TradeLawsChecklistCard({
               {latestEvaluation.results.map((item) => (
                 <div
                   key={item.law}
-                  className="flex items-start justify-between gap-2 rounded-control border border-line/70 bg-white px-2.5 py-2 text-nano"
+                  className="flex items-start justify-between gap-2 rounded-control border border-line/70 bg-panelSolid px-2.5 py-2 text-nano"
                 >
                   <div className="min-w-0 space-y-0.5">
                     <div className="flex items-center gap-1.5 font-semibold text-ink">

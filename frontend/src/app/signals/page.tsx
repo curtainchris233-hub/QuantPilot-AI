@@ -5,16 +5,20 @@ import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import {
   AlertTriangle,
+  ArrowUpRight,
   BarChart3,
   BellPlus,
   BellRing,
   ClipboardCheck,
   Compass,
+  Eye,
   FileText,
+  Lock,
   Pause,
   Play,
   RefreshCw,
   RotateCcw,
+  Scale,
   ShieldAlert,
   Trash2,
 } from "lucide-react";
@@ -25,15 +29,18 @@ import {
   deletePriceAlert,
   fetchActiveSignals,
   fetchPriceAlerts,
+  fetchSignalCalibration,
   fetchSignalLedger,
   updatePriceAlert,
   type ActiveSignals,
   type PriceAlertItem,
   type PriceAlertsListResponse,
+  type SignalCalibrationReportResponse,
   type SignalItem,
   type SignalLedgerSummaryResponse,
   type TradePlan,
 } from "@/lib/api";
+import { useViewer } from "@/lib/viewer";
 import { BrierCalibrationCard } from "@/components/BrierCalibrationCard";
 import { DailyReportCenter } from "@/components/DailyReportCenter";
 import { PineWebhookBridgeCard } from "@/components/PineWebhookBridgeCard";
@@ -74,6 +81,8 @@ const CARD_HEAD = "!px-4 !pb-2.5 !pt-3";
 type Tab = "risk" | "plans" | "watch" | "alerts" | "ledger" | "brief";
 const VALID_TABS = new Set<Tab>(["risk", "plans", "watch", "alerts", "ledger", "brief"]);
 
+type VisitorTab = "workflow" | "calibration" | "weekly";
+
 type LoadState<T> =
   | { state: "loading" }
   | { state: "ready"; data: T }
@@ -113,10 +122,212 @@ function labelClean(map: Record<string, string>, raw?: string) {
   return map[raw] || raw;
 }
 
+function PublicSignalsVisitorHub({ initialTab }: { initialTab: VisitorTab }) {
+  const [visitorTab, setVisitorTab] = useState<VisitorTab>(initialTab);
+  const [calibration, setCalibration] = useState<SignalCalibrationReportResponse | null>(null);
+  const [calLoading, setCalLoading] = useState(true);
+
+  useEffect(() => {
+    let active = true;
+    setCalLoading(true);
+    fetchSignalCalibration({ days: 90 })
+      .then((res) => {
+        if (active) setCalibration(res);
+      })
+      .catch(() => {
+        /* calibration optional if fresh empty DB */
+      })
+      .finally(() => {
+        if (active) setCalLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  return (
+    <div className="space-y-4">
+      <PageHead
+        title="信号中心"
+        subtitle={
+          <span className="inline-flex flex-wrap items-center gap-1.5">
+            <span>按 L1 风险退出、L2 待复核计划与 L3 持续观察三级纪律运行；未登录时不伪造「0 条活跃风险」。</span>
+            <Pill tone="neutral">公开只读模式</Pill>
+          </span>
+        }
+        action={
+          <Button
+            href="/login?next=%2Fsignals"
+            variant="primary"
+            size="sm"
+            icon={<Lock className="h-3.5 w-3.5" aria-hidden />}
+          >
+            管理员登录查看实时信号
+          </Button>
+        }
+      />
+
+      <Notice
+        tone="info"
+        title="公开只读访问说明：账户持仓级实时信号与私有邮件日报受权限保护"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-2 text-micro">
+          <span>
+            实时持仓风控（L1）、待复核委托计划（L2）、自选观察池预警（L3）及每日收件箱投递回执绑定私有账户，未登录状态下不请求私有接口，也绝不将「未授权访问」伪装成「今日 0 条风险提醒」。下方为您开放真实的{" "}
+            <strong>Brier 概率校准统计</strong>、<strong>TradingView 三闸联审审计</strong>、
+            <strong>每周归因复盘周报（公开脱敏版）</strong>及三级信号工作流示例。
+          </span>
+          <div className="flex shrink-0 items-center gap-2">
+            <Button href="/screener" size="sm" variant="secondary">
+              公开选股雷达
+            </Button>
+            <Button href="/strategy" size="sm" variant="secondary">
+              策略中心验真
+            </Button>
+          </div>
+        </div>
+      </Notice>
+
+      <SegmentedTabs<VisitorTab>
+        ariaLabel="公开访客信号中心视图"
+        variant="underline"
+        value={visitorTab}
+        onChange={setVisitorTab}
+        items={[
+          {
+            id: "workflow",
+            label: "三级信号与人工复核机制（演示）",
+            icon: <Eye className="h-3.5 w-3.5" aria-hidden />,
+          },
+          {
+            id: "calibration",
+            label: "Brier 概率校准与 TradingView 三闸审计",
+            icon: <Scale className="h-3.5 w-3.5" aria-hidden />,
+          },
+          {
+            id: "weekly",
+            label: "每周归因复盘周报（公开版）",
+            icon: <FileText className="h-3.5 w-3.5" aria-hidden />,
+          },
+        ]}
+      />
+
+      <MotionPanel panelKey={visitorTab}>
+        {visitorTab === "workflow" ? (
+          <Card>
+            <CardHeader
+              className={CARD_HEAD}
+              title={
+                <span className="flex flex-wrap items-center gap-2">
+                  <span>三级信号纪律与人工复核工作流展示</span>
+                  <Badge tone="caution">演示数据 · 非实时行情或当前账户信号</Badge>
+                </span>
+              }
+              description="以下卡片仅用于展示 QuantPilot AI 的信号分层、止损硬约束与失效条件字段结构，不构成任何证券买卖建议，亦不附带下单入口。"
+            />
+            <div className="grid grid-cols-1 gap-3 border-t border-line p-4 lg:grid-cols-3">
+              <div className="space-y-2 rounded-subcard border border-negative/25 bg-panelSolid p-3.5">
+                <div className="flex items-center justify-between gap-2">
+                  <Pill tone="negative">L1 风险退出 · 演示样例</Pill>
+                  <span className="text-nano text-muted">最高优先级</span>
+                </div>
+                <div className="text-label font-semibold text-ink">
+                  示例：持仓跌破日线中枢下沿 ZD 或波动率急升
+                </div>
+                <p className="text-micro leading-relaxed text-inkSoft">
+                  当已持仓标的触发硬止损、缠论三卖（3S）反抽不过中枢下沿或财报前高风险黑窗时，优先上升至 L1 提示人工核查减仓或防守退出。
+                </p>
+                <div className="rounded-control border border-line/70 bg-panelAlt/65 px-2.5 py-2 text-nano text-muted">
+                  <div>处置原则：风控防守信号拥有独立高优通道，不受开仓额度限制</div>
+                  <div className="mt-0.5">通知策略：确认后目标 60 秒内移交统一推送队列</div>
+                </div>
+              </div>
+
+              <div className="space-y-2 rounded-subcard border border-caution/30 bg-panelSolid p-3.5">
+                <div className="flex items-center justify-between gap-2">
+                  <Pill tone="caution">L2 待复核计划 · 演示样例</Pill>
+                  <span className="text-nano text-muted">强制人工确认</span>
+                </div>
+                <div className="text-label font-semibold text-ink">
+                  示例：已通过 12 阶段验真策略触发次日开盘候选计划
+                </div>
+                <p className="text-micro leading-relaxed text-inkSoft">
+                  仅限生命周期处于已验真（VALIDATED / SHADOW_PASSED / APPROVED_LIVE）的策略可生成正式候选计划；未经充分验证的策略一律标记为「研究候选」。
+                </p>
+                <div className="num rounded-control border border-line/70 bg-panelAlt/65 px-2.5 py-2 text-nano text-muted">
+                  <div>必备字段：参考入场带 · 硬止损位 · T1/T2 · 预计 R:R · 风险预算%</div>
+                  <div className="mt-0.5">失效条件：跌破结构防守位或超出有效时间窗自动闭环</div>
+                </div>
+              </div>
+
+              <div className="space-y-2 rounded-subcard border border-line bg-panelSolid p-3.5">
+                <div className="flex items-center justify-between gap-2">
+                  <Pill tone="neutral">L3 持续观察 · 演示样例</Pill>
+                  <span className="text-nano text-muted">未达入场阈值</span>
+                </div>
+                <div className="text-label font-semibold text-ink">
+                  示例：基本面评分居前但多周期结构仍在盘整
+                </div>
+                <p className="text-micro leading-relaxed text-inkSoft">
+                  综合评分或行业景气占优，但尚未出现放量突破或回踩确认信号时归入 L3 观察池，支持联动价格阈值与 MA20/50/200 真实穿越提醒。
+                </p>
+                <div className="flex flex-wrap items-center gap-2 pt-1">
+                  <Link
+                    href="/trend?symbol=NVDA"
+                    className="inline-flex items-center gap-1 text-micro font-medium text-accentStrong hover:underline"
+                  >
+                    体验公开缠论工作台
+                    <ArrowUpRight className="h-3.5 w-3.5" aria-hidden />
+                  </Link>
+                  <Link
+                    href="/research?symbol=NVDA"
+                    className="inline-flex items-center gap-1 text-micro font-medium text-accentStrong hover:underline"
+                  >
+                    查看 3 分钟证据链研报
+                    <ArrowUpRight className="h-3.5 w-3.5" aria-hidden />
+                  </Link>
+                </div>
+              </div>
+            </div>
+          </Card>
+        ) : null}
+
+        {visitorTab === "calibration" ? (
+          <div className="space-y-4">
+            <Card>
+              <CardHeader
+                className={CARD_HEAD}
+                title="历史信号 Brier 概率校准与止盈/止损竞速审计（公开实测）"
+                description="严格基于触发日之后的已收盘日线零未来函数结算：同日双触一律按保守原则记为止损，满样本后只向下修正高估概率。"
+              />
+              <div className="border-t border-line p-4">
+                {calLoading ? (
+                  <LoadingBlock label="正在读取公开 Brier 概率校准记分卡…" rows={3} />
+                ) : calibration ? (
+                  <BrierCalibrationCard calibration={calibration} />
+                ) : (
+                  <EmptyBlock
+                    title="暂无公开信号校准统计样本"
+                    description="待历史信号达到结算周期后将自动展示分桶校准曲线与 Brier 分数。"
+                  />
+                )}
+              </div>
+            </Card>
+            <PineWebhookBridgeCard />
+          </div>
+        ) : null}
+
+        {visitorTab === "weekly" ? <WeeklyDigestCard /> : null}
+      </MotionPanel>
+    </div>
+  );
+}
+
 function SignalCenterContent() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const { toast } = useToast();
+  const { ready, canAccessPrivate } = useViewer();
 
   const urlTabRaw = searchParams.get("tab") as Tab | null;
   const urlReportRaw = searchParams.get("report");
@@ -233,10 +444,25 @@ function SignalCenterContent() {
   }, []);
 
   useEffect(() => {
-    loadSignals(false);
-    loadAlerts();
-    loadLedger();
-  }, [loadSignals, loadAlerts, loadLedger]);
+    if (!ready || !canAccessPrivate) return;
+    void loadSignals(false);
+    void loadAlerts();
+    void loadLedger();
+  }, [ready, canAccessPrivate, loadSignals, loadAlerts, loadLedger]);
+
+  if (!ready) {
+    return <LoadingBlock label="正在初始化信号中心访问权限…" rows={4} />;
+  }
+
+  if (!canAccessPrivate) {
+    const initialVisitorTab: VisitorTab =
+      urlTabRaw === "brief" || urlReportRaw === "weekly"
+        ? "weekly"
+        : urlTabRaw === "ledger" || urlTabRaw === "alerts"
+          ? "calibration"
+          : "workflow";
+    return <PublicSignalsVisitorHub initialTab={initialVisitorTab} />;
+  }
 
   const handleBackfillLedger = async () => {
     setBackfillingLedger(true);

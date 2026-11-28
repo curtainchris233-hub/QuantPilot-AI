@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import {
   Area,
   ComposedChart,
@@ -11,7 +11,7 @@ import {
   XAxis,
   YAxis,
 } from "recharts";
-import { Layers, Play, ShieldCheck, TrendingUp } from "lucide-react";
+import { Layers, Play, TrendingUp } from "lucide-react";
 import {
   ApiError,
   runCashParkingBacktest,
@@ -36,6 +36,14 @@ import {
 const INPUT =
   "num w-full rounded-control border border-lineStrong bg-panelSolid px-2.5 py-1.5 text-label text-ink outline-none transition-colors duration-fast focus:border-accent focus-visible:ring-2 focus-visible:ring-focus/30";
 
+function defaultParkingForSymbol(sym: string): string {
+  const s = normalizeSymbolInput(sym).toUpperCase();
+  if (s.endsWith(".HK")) return "2800.HK";
+  if (/\.(SH|SS|SZ|BJ)$/.test(s)) return "510300.SH";
+  if (s.includes("-USDT") || s.includes("-USD")) return "BTC-USDT";
+  return "QQQ";
+}
+
 export function CashParkingPanel({
   symbol,
   strategyId,
@@ -58,12 +66,19 @@ export function CashParkingPanel({
   };
 }) {
   const [mode, setMode] = useState<"single" | "rotation">("single");
-  const [parkingSymbol, setParkingSymbol] = useState("QQQ");
+  const [parkingSymbol, setParkingSymbol] = useState(() => defaultParkingForSymbol(symbol));
+  const [parkingManuallySet, setParkingManuallySet] = useState(false);
   const [smaWindow, setSmaWindow] = useState("200");
   const [rfAnnual, setRfAnnual] = useState("2.0");
   const [satSymbols, setSatSymbols] = useState("NVDA, AAPL, MSFT, META, AMZN");
   const [topK, setTopK] = useState("2");
   const [rebalanceDays, setRebalanceDays] = useState("10");
+
+  useEffect(() => {
+    if (!parkingManuallySet && mode === "single") {
+      setParkingSymbol(defaultParkingForSymbol(symbol));
+    }
+  }, [symbol, mode, parkingManuallySet]);
 
   const [state, setState] = useState<
     | { status: "idle" }
@@ -106,7 +121,7 @@ export function CashParkingPanel({
           title={
             <span className="flex flex-wrap items-center gap-2">
               <span>SMA200 动态底仓停泊与卫星轮动</span>
-              <InfoTip text="严格依据 t-1 日收盘判据（parking_close[t-1] > SMA200[t-1]）在卫星策略空仓期将闲置现金停泊至宽基 ETF（如 QQQ/SPY），跌破均线自动退守现金池，零未来函数。" />
+              <InfoTip text="严格依据 t-1 日收盘判据（parking_close[t-1] > SMA200[t-1]）在卫星策略空仓期将闲置现金停泊至同市场宽基 ETF（如美股 QQQ/SPY、港股 2800.HK、A 股 510300.SH），跌破均线自动退守现金池，零未来函数。" />
             </span>
           }
           description="消除择时策略空仓期资金闲置拖累，精确拆解「卫星本身收益」与「底仓停泊增量贡献」。"
@@ -137,16 +152,21 @@ export function CashParkingPanel({
 
         <div className="grid gap-2.5 border-t border-line px-3.5 py-3 sm:grid-cols-2 lg:grid-cols-4">
           <label className="block">
-            <span className="text-label font-medium text-inkSoft">底仓停泊宽基 ETF</span>
+            <span className="text-label font-medium text-inkSoft">底仓停泊基准资产</span>
             <select
               className={`${INPUT} mt-0.5`}
               value={parkingSymbol}
-              onChange={(e) => setParkingSymbol(e.target.value)}
+              onChange={(e) => {
+                setParkingManuallySet(true);
+                setParkingSymbol(e.target.value);
+              }}
             >
-              <option value="QQQ">QQQ · 纳指 100 ETF</option>
-              <option value="SPY">SPY · 标普 500 ETF</option>
-              <option value="2800.HK">2800.HK · 盈富基金</option>
-              <option value="000300.SH">000300.SH · 沪深 300</option>
+              <option value="QQQ">QQQ · 美股纳指 100 ETF</option>
+              <option value="SPY">SPY · 美股标普 500 ETF</option>
+              <option value="2800.HK">2800.HK · 港股盈富基金</option>
+              <option value="510300.SH">510300.SH · A 股沪深 300 ETF</option>
+              <option value="000300.SH">000300.SH · 沪深 300 指数</option>
+              <option value="BTC-USDT">BTC-USDT · 加密现货核心锚</option>
             </select>
           </label>
 

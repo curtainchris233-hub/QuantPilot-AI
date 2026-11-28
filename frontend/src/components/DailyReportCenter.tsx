@@ -2,15 +2,16 @@
 
 import { useCallback, useEffect, useState } from "react";
 import {
+  AlertTriangle,
   CheckCircle2,
   Clock,
   FileText,
+  Lock,
   Mail,
   RefreshCw,
   Send,
   Smartphone,
   Sparkles,
-  AlertTriangle,
 } from "lucide-react";
 import {
   ApiError,
@@ -23,6 +24,7 @@ import {
   type DailyReportDetailResponse,
   type DailyReportHistoryItem,
 } from "@/lib/api";
+import { useViewer } from "@/lib/viewer";
 import { BriefMarkdown } from "@/components/BriefMarkdown";
 import {
   Badge,
@@ -41,45 +43,64 @@ import { useToast } from "@/components/motion";
 
 const CARD_HEAD = "border-b border-line";
 
-function deliveryTone(status: string): "positive" | "negative" | "caution" | "neutral" {
-  switch (status) {
-    case "SENT":
+function deliveryTone(
+  stageOrStatus: string,
+): "positive" | "negative" | "caution" | "neutral" | "accent" {
+  switch (stageOrStatus) {
+    case "DELIVERED":
       return "positive";
+    case "PROVIDER_ACCEPTED":
+    case "SENT":
+      return "accent";
+    case "BOUNCED":
+    case "TIMEOUT":
     case "FAILED":
       return "negative";
     case "NOT_CONFIGURED":
     case "PENDING":
       return "caution";
+    case "GENERATED_ONLY":
+    case "NOT_SENT":
     default:
       return "neutral";
   }
 }
 
-function deliveryLabel(status: string): string {
-  switch (status) {
+function deliveryLabel(stageOrStatus: string, explicitLabelZh?: string | null): string {
+  if (explicitLabelZh && explicitLabelZh.trim()) return explicitLabelZh.trim();
+  switch (stageOrStatus) {
+    case "DELIVERED":
+      return "收件箱已送达";
+    case "PROVIDER_ACCEPTED":
     case "SENT":
-      return "邮件已送达";
+      return "服务商已受理";
+    case "BOUNCED":
+      return "退信/收件人被拒";
+    case "TIMEOUT":
+      return "连接超时";
     case "FAILED":
       return "发送失败";
     case "PENDING":
-      return "发送中";
+      return "发送排队中";
     case "NOT_CONFIGURED":
-      return "未配置通道";
+      return "未配置邮件通道";
+    case "GENERATED_ONLY":
     case "NOT_SENT":
-      return "未发送";
+      return "仅站内生成";
     default:
-      return status;
+      return stageOrStatus;
   }
 }
 
 function kindLabel(kind: string): string {
   if (kind === "SCHEDULED") return "定时 08:00";
-  if (kind === "TEST") return "测试邮件";
-  return "手动/补发";
+  if (kind === "TEST") return "连通测试邮件";
+  return "手动外发/补发";
 }
 
 export function DailyReportCenter() {
   const { toast } = useToast();
+  const { ready, canAccessPrivate } = useViewer();
   const [history, setHistory] = useState<DailyReportHistoryItem[]>([]);
   const [histLoading, setHistLoading] = useState(true);
   const [histError, setHistError] = useState<string | null>(null);
@@ -134,8 +155,38 @@ export function DailyReportCenter() {
   );
 
   useEffect(() => {
+    if (!ready || !canAccessPrivate) return;
     void loadHistory();
-  }, [loadHistory]);
+  }, [ready, canAccessPrivate, loadHistory]);
+
+  if (!ready) {
+    return (
+      <Card>
+        <LoadingBlock label="正在核验每日投研日报访问权限…" rows={3} />
+      </Card>
+    );
+  }
+
+  if (!canAccessPrivate) {
+    return (
+      <Card>
+        <EmptyBlock
+          title="每日私有投研日报与邮件投递记录仅向管理员开放"
+          description="每日日报包含私有观察池、正式交易信号与收件箱投递回执；公开访客可切至「每周复盘归因周报」查看脱敏公开版。"
+          action={
+            <Button
+              size="sm"
+              variant="primary"
+              href="/login?next=%2Fsignals%3Ftab%3Dbrief"
+              icon={<Lock className="h-3.5 w-3.5" />}
+            >
+              管理员登录查看每日日报
+            </Button>
+          }
+        />
+      </Card>
+    );
+  }
 
   const handleSelectDate = (dateStr: string) => {
     setSelectedDate(dateStr);
@@ -148,8 +199,8 @@ export function DailyReportCenter() {
       const res = await generateDailyReportNow();
       toast({
         tone: "success",
-        title: "每日投研日报已生成",
-        description: `已按北京时间 ${res.date} 更新跨市场投研日报与手机端 HTML 邮件模板。`,
+        title: "站内投研日报已生成（未触发外部邮件发送）",
+        description: `已按北京时间 ${res.date} 生成站内 Markdown 与 HTML 预览；如需外发至邮箱请点击「发送至授权邮箱」。`,
       });
       await loadHistory(res.date);
     } catch (e) {
@@ -170,31 +221,35 @@ export function DailyReportCenter() {
       const res = await sendDailyReportEmail(selectedDate, { force_resend: forceResend });
       const first = res.results[0];
       const msgId = first?.delivery?.provider_message_id;
+      const stageLabel = deliveryLabel(
+        first?.delivery?.delivery_stage || first?.status || "",
+        first?.delivery?.delivery_stage_label_zh,
+      );
       if (res.sent_count > 0) {
         toast({
           tone: "success",
-          title: forceResend ? "已重新发送日报邮件" : "日报邮件已送达服务商",
+          title: forceResend ? `已重新提交日报邮件（${stageLabel}）` : `日报邮件已提交（${stageLabel}）`,
           description: msgId
-            ? `Provider Message ID: ${msgId}`
-            : `已完成 ${res.sent_count} 个通道投递。`,
+            ? `Provider Message ID: ${msgId}（服务商已受理投递，最终入箱取决于收件端策略）`
+            : `已完成 ${res.sent_count} 个通知通道提交。`,
         });
       } else if (res.deduped_count > 0) {
         toast({
           tone: "info",
-          title: "今日日报此前已送达",
-          description: "为防止重复刷屏已跳过；如需再次发送请点击「强制重发」。",
+          title: "今日日报此前已提交外发",
+          description: "为防止重复刷屏已幂等跳过；如需再次发送请点击「强制重发」。",
         });
       } else if (res.unconfigured_count > 0) {
         toast({
           tone: "warn",
-          title: "邮件通道尚未配置",
-          description: first?.delivery?.error_detail || "请先在服务端 .env 配置 Resend 或 SMTP 凭据。",
+          title: "邮件通道尚未配置（仅站内保留）",
+          description: first?.delivery?.error_detail || "请先在服务端配置 Resend 或 SMTP 凭据。",
         });
       } else {
         toast({
           tone: "danger",
-          title: "日报邮件发送失败",
-          description: first?.delivery?.error_detail || "请查看下方投递记录中的失败原因。",
+          title: `日报邮件外发未成功（${stageLabel}）`,
+          description: first?.delivery?.error_detail || "请查看下方投递记录中的失败或退信原因。",
         });
       }
       await loadHistory(selectedDate);
@@ -214,24 +269,28 @@ export function DailyReportCenter() {
     try {
       const res = await testSendDailyReportEmail({ date: selectedDate || undefined });
       const first = res.results[0];
+      const stageLabel = deliveryLabel(
+        first?.delivery?.delivery_stage || first?.status || "",
+        first?.delivery?.delivery_stage_label_zh,
+      );
       if (res.sent_count > 0) {
         toast({
           tone: "success",
-          title: "测试邮件已发出",
+          title: `测试邮件已提交（${stageLabel}）`,
           description: first?.delivery?.provider_message_id
-            ? `已发送至配置邮箱（ID: ${first.delivery.provider_message_id}），请检查收件箱或垃圾箱。`
-            : "测试邮件已提交至邮件服务商，请检查收件箱。",
+            ? `Provider Message ID: ${first.delivery.provider_message_id}，请检查授权收件箱或垃圾箱。`
+            : "测试邮件已由邮件服务商受理，请检查收件箱。",
         });
       } else if (res.unconfigured_count > 0) {
         toast({
           tone: "warn",
-          title: "未配置邮件服务",
-          description: first?.delivery?.error_detail || "需在服务端 .env 配置 Resend 或 SMTP。",
+          title: "未配置外部邮件服务",
+          description: first?.delivery?.error_detail || "需在服务端配置 Resend 或 SMTP。",
         });
       } else {
         toast({
           tone: "danger",
-          title: "测试邮件发送失败",
+          title: `测试邮件未成功（${stageLabel}）`,
           description: first?.delivery?.error_detail || "请查看投递记录排查。",
         });
       }
@@ -253,10 +312,16 @@ export function DailyReportCenter() {
 
   const selectedHist = history.find((h) => h.date === selectedDate) || null;
   const deliveries: DailyReportDeliveryItem[] = detail?.deliveries || [];
+  const selectedStage = selectedHist?.delivery_stage || selectedHist?.delivery_status || "GENERATED_ONLY";
   const hasFailedDelivery =
+    ["FAILED", "BOUNCED", "TIMEOUT"].includes(selectedStage) ||
     selectedHist?.delivery_status === "FAILED" ||
-    deliveries.some((d) => d.kind !== "TEST" && d.status === "FAILED");
-  const isAlreadySent = selectedHist?.delivery_status === "SENT";
+    deliveries.some(
+      (d) => d.kind !== "TEST" && (d.status === "FAILED" || ["BOUNCED", "TIMEOUT", "FAILED"].includes(d.delivery_stage || "")),
+    );
+  const isAlreadySent =
+    selectedHist?.delivery_status === "SENT" ||
+    ["PROVIDER_ACCEPTED", "DELIVERED"].includes(selectedStage);
 
   return (
     <div className="space-y-3">
@@ -266,25 +331,25 @@ export function DailyReportCenter() {
           title={
             <span className="flex flex-wrap items-center gap-2">
               <Mail className="h-4 w-4 text-accent" aria-hidden />
-              每日投研日报与邮件投递中心
+              <span>每日投研日报与邮件投递中心</span>
               {selectedHist ? (
-                <Pill tone={deliveryTone(selectedHist.delivery_status)}>
-                  {deliveryLabel(selectedHist.delivery_status)}
+                <Pill tone={deliveryTone(selectedStage)}>
+                  {deliveryLabel(selectedStage, selectedHist.delivery_stage_label_zh)}
                 </Pill>
               ) : null}
             </span>
           }
-          description="默认每日北京时间 08:00 自动生成并发送多市场（A股 / 港股 / 美股 / 加密）中文投研邮件，非交易日不重复包装旧行情。"
+          description="严格区分「仅站内生成」与「外部邮件投递（排队中 / 服务商已受理 / 已送达 / 退信 / 超时）」；非交易日或行情中断绝不伪造正常信号。"
           aside={
             <div className="flex flex-wrap items-center gap-1.5">
               <Button
                 size="sm"
                 variant="secondary"
-                onClick={handleTestSend}
-                loading={testing}
-                icon={<Send className="h-3.5 w-3.5" />}
+                onClick={handleGenerate}
+                loading={generating}
+                icon={<Sparkles className="h-3.5 w-3.5" />}
               >
-                测试发送
+                仅站内生成（不外发）
               </Button>
               {selectedDate ? (
                 <Button
@@ -297,18 +362,18 @@ export function DailyReportCenter() {
                   {hasFailedDelivery
                     ? "补发失败邮件"
                     : isAlreadySent
-                      ? "强制重发"
-                      : "发送本期日报"}
+                      ? "强制重发至邮箱"
+                      : "发送至授权邮箱"}
                 </Button>
               ) : null}
               <Button
                 size="sm"
-                variant="primary"
-                onClick={handleGenerate}
-                loading={generating}
-                icon={<Sparkles className="h-3.5 w-3.5" />}
+                variant="ghost"
+                onClick={handleTestSend}
+                loading={testing}
+                icon={<Send className="h-3.5 w-3.5" />}
               >
-                生成今日日报
+                发送连通测试
               </Button>
             </div>
           }
@@ -321,10 +386,10 @@ export function DailyReportCenter() {
         ) : history.length === 0 ? (
           <EmptyBlock
             title="尚未生成任何投研日报"
-            description="点击「生成今日日报」，系统将按最新跨市场交易日历与实测数据生成十节投研日报及手机端邮件。"
+            description="点击「仅站内生成（不外发）」，系统将按最新跨市场交易日历与实测数据生成十节投研日报及手机端 HTML 预览，不会擅自发送外部邮件。"
             action={
               <Button size="sm" variant="primary" onClick={handleGenerate} loading={generating}>
-                立即生成今日日报
+                立即站内生成今日日报
               </Button>
             }
           />
@@ -339,6 +404,7 @@ export function DailyReportCenter() {
               <div className="max-h-[540px] space-y-1.5 overflow-y-auto pr-0.5">
                 {history.map((item) => {
                   const active = item.date === selectedDate;
+                  const itemStage = item.delivery_stage || item.delivery_status;
                   return (
                     <button
                       key={item.date}
@@ -352,14 +418,14 @@ export function DailyReportCenter() {
                     >
                       <div className="flex items-center justify-between gap-1">
                         <span className="num text-label font-semibold text-ink">{item.date}</span>
-                        <Badge tone={deliveryTone(item.delivery_status)}>
-                          {deliveryLabel(item.delivery_status)}
+                        <Badge tone={deliveryTone(itemStage)}>
+                          {deliveryLabel(itemStage, item.delivery_stage_label_zh)}
                         </Badge>
                       </div>
                       {item.headline ? (
                         <p className="mt-1 line-clamp-2 text-nano text-muted">{item.headline}</p>
                       ) : null}
-                      <div className="mt-1.5 flex items-center gap-2 text-nano text-inkSoft num">
+                      <div className="num mt-1.5 flex items-center gap-2 text-nano text-inkSoft">
                         <span>L1 {item.l1_count}</span>
                         <span>·</span>
                         <span>重点 {item.focus_picks_count}</span>
@@ -382,7 +448,7 @@ export function DailyReportCenter() {
                   ) : null}
                   {detail?.generated_at ? (
                     <span className="text-nano text-muted">
-                      更新于 {formatDateTime(detail.generated_at)}
+                      生成于 {formatDateTime(detail.generated_at)}
                     </span>
                   ) : null}
                 </div>
@@ -400,54 +466,59 @@ export function DailyReportCenter() {
 
               {/* Delivery Audit Strip */}
               <div className="rounded-control border border-line bg-surface/60 p-3">
-                <div className="mb-2 flex items-center justify-between">
+                <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
                   <span className="flex items-center gap-1.5 text-micro font-semibold text-ink">
                     <CheckCircle2 className="h-3.5 w-3.5 text-accent" aria-hidden />
-                    本期邮件投递状态与审计记录（{deliveries.length} 条）
+                    本期邮件投递全链路审计（{deliveries.length} 条记录）
                   </span>
                   {hasFailedDelivery ? (
                     <span className="flex items-center gap-1 text-nano text-negative">
                       <AlertTriangle className="h-3 w-3" aria-hidden />
-                      存在失败投递，可点击右上角「补发失败邮件」
+                      存在退信/超时/失败投递，可点击右上角「补发失败邮件」
                     </span>
                   ) : null}
                 </div>
                 {deliveries.length === 0 ? (
                   <p className="text-micro text-muted">
-                    本期尚未触发邮件投递。每日 08:00 BJT 将由后台任务自动发送，或可点击右上角手动发送/测试发送。
+                    当前处于「仅站内生成」状态，尚未向外发通道提交。定时任务每日 08:00 BJT 自动投递，或可点击右上角「发送至授权邮箱」。
                   </p>
                 ) : (
                   <div className="space-y-1.5">
-                    {deliveries.slice(0, 6).map((d) => (
-                      <div
-                        key={d.id}
-                        className="flex flex-wrap items-center justify-between gap-2 rounded border border-line/70 bg-card px-2.5 py-1.5 text-nano"
-                      >
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          <Badge tone={deliveryTone(d.status)}>{deliveryLabel(d.status)}</Badge>
-                          <span className="font-medium text-ink">{kindLabel(d.kind)}</span>
-                          <span className="text-muted">
-                            {d.provider || d.channel}
-                            {d.recipients_masked ? ` → ${d.recipients_masked}` : ""}
-                          </span>
-                        </div>
-                        <div className="flex flex-wrap items-center gap-2 text-muted num">
-                          {d.provider_message_id ? (
-                            <span title={d.provider_message_id}>
-                              ID: {d.provider_message_id.slice(0, 14)}…
+                    {deliveries.slice(0, 6).map((d) => {
+                      const st = d.delivery_stage || d.status;
+                      return (
+                        <div
+                          key={d.id}
+                          className="flex flex-wrap items-center justify-between gap-2 rounded border border-line/70 bg-card px-2.5 py-1.5 text-nano"
+                        >
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <Badge tone={deliveryTone(st)}>
+                              {deliveryLabel(st, d.delivery_stage_label_zh)}
+                            </Badge>
+                            <span className="font-medium text-ink">{kindLabel(d.kind)}</span>
+                            <span className="text-muted">
+                              {d.provider || d.channel}
+                              {d.recipients_masked ? ` → ${d.recipients_masked}` : ""}
                             </span>
-                          ) : null}
-                          <span>尝试 {d.attempts} 次</span>
-                          {d.latency_ms != null ? <span>{Math.round(d.latency_ms)} ms</span> : null}
-                          {d.sent_at ? <span>{formatDateTime(d.sent_at)}</span> : null}
-                        </div>
-                        {d.error_detail ? (
-                          <div className="w-full text-nano text-negative">
-                            失败原因：{d.error_detail}
                           </div>
-                        ) : null}
-                      </div>
-                    ))}
+                          <div className="num flex flex-wrap items-center gap-2 text-muted">
+                            {d.provider_message_id ? (
+                              <span title={d.provider_message_id}>
+                                回执 ID: {d.provider_message_id.slice(0, 14)}…
+                              </span>
+                            ) : null}
+                            <span>尝试 {d.attempts} 次</span>
+                            {d.latency_ms != null ? <span>{Math.round(d.latency_ms)} ms</span> : null}
+                            {d.sent_at ? <span>{formatDateTime(d.sent_at)}</span> : null}
+                          </div>
+                          {d.error_detail ? (
+                            <div className="w-full text-nano text-negative">
+                              原因详情：{d.error_detail}
+                            </div>
+                          ) : null}
+                        </div>
+                      );
+                    })}
                   </div>
                 )}
               </div>
@@ -467,7 +538,7 @@ export function DailyReportCenter() {
                       <Notice tone="info">
                         <span className="inline-flex items-center gap-1.5">
                           <Smartphone className="h-3.5 w-3.5" aria-hidden />
-                          下方为发往用户邮箱的真实移动端内联 CSS HTML 邮件预览（安全沙箱隔离，禁止脚本执行）。
+                          下方为发往授权邮箱的移动端内联 CSS HTML 邮件沙箱预览（禁止脚本执行）。
                         </span>
                       </Notice>
                       <div className="flex justify-center rounded-control border border-line bg-surface p-3">
@@ -475,12 +546,13 @@ export function DailyReportCenter() {
                           title={`QuantPilot 每日投研邮件预览 ${detail.date}`}
                           srcDoc={detail.html}
                           sandbox=""
-                          className="h-[680px] w-full max-w-[660px] rounded-lg border border-line bg-white"
+                          style={{ backgroundColor: "#ffffff" }}
+                          className="h-[680px] w-full max-w-[660px] rounded-lg border border-line"
                         />
                       </div>
                     </div>
                   ) : (
-                    <Notice tone="warn">该历史快照为旧版本生成，暂无 HTML 邮件正文，请重新生成今日日报。</Notice>
+                    <Notice tone="warn">该历史快照为旧版本生成，暂无 HTML 邮件正文，请重新站内生成今日日报。</Notice>
                   )
                 ) : (
                   <div className="rounded-control border border-line bg-card px-4 py-3">
@@ -499,3 +571,4 @@ export function DailyReportCenter() {
     </div>
   );
 }
+

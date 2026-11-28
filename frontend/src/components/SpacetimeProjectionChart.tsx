@@ -40,10 +40,12 @@ function compactAxisPrice(v: number): string {
 export function SpacetimeProjectionChart({
   projection,
   symbol,
+  qualityPassed = true,
   height = 290,
 }: {
   projection: SpacetimeProjection15d | null | undefined;
   symbol: string;
+  qualityPassed?: boolean;
   height?: number;
 }) {
   const { isDark } = usePreferences();
@@ -52,7 +54,7 @@ export function SpacetimeProjectionChart({
   if (!projection || !projection.available || !projection.points?.length) {
     return (
       <EmptyBlock
-        title="暂无法生成 15 日时空周期推演"
+        title="暂无法生成 15 日历史相似情景带"
         description={
           projection?.reason || "该标的已完成历史日线不足 55 根，系统拒绝伪造推演扇形。"
         }
@@ -131,8 +133,13 @@ export function SpacetimeProjectionChart({
       {/* Metadata & Honesty Pills */}
       <div className="flex flex-wrap items-center justify-between gap-2 text-micro">
         <div className="flex flex-wrap items-center gap-1.5">
+          {!qualityPassed ? (
+            <Pill tone="caution" title="样本外 AUC/Brier 未达强门槛，仅展示历史相似走势区间供研究参考，不做点预测">
+              仅作历史相似情景带参考
+            </Pill>
+          ) : null}
           <Pill tone={is24x7 ? "accent" : "neutral"}>
-            {projection.calendar_label_zh || (is24x7 ? "7×24 连续自然日推演" : "交易日推演（跳过周末）")}
+            {projection.calendar_label_zh || (is24x7 ? "7×24 连续自然日情景带" : "交易日情景带（跳过周末）")}
           </Pill>
           {projection.reanchored_live ? (
             <Pill tone="positive" title="已按毫秒级最新实时价等比平移锚定 T+0 起点">
@@ -144,15 +151,15 @@ export function SpacetimeProjectionChart({
               风控压制谐波反弹
             </Pill>
           ) : projection.dominant_cycle_days && projection.dominant_cycle_days.length > 0 ? (
-            <span className="num rounded-pill border border-line bg-white/80 px-2 py-0.5 text-[10.5px] text-inkSoft">
+            <span className="num rounded-pill border border-line bg-panelSolid px-2 py-0.5 text-[10.5px] text-inkSoft">
               FFT 主频：{projection.dominant_cycle_days.map((d) => `${d}d`).join(" / ")}
             </span>
           ) : null}
         </div>
 
         <span className="inline-flex items-center gap-1 text-nano text-muted">
-          <span>KNN-{projection.k_neighbors ?? 5} 历史相似窗 × 零漂移 FFT</span>
-          <InfoTip text="仅检索历史已完成周期（严格 i + 15 < t，零未来函数泄漏），叠加去趋势短周期谐波并施以 0.55 样本外收缩。" />
+          <span>非重叠 KNN-{projection.k_neighbors ?? 5} 历史相似窗 × 0.55 收缩</span>
+          <InfoTip text="仅检索互不重叠的历史已完成周期（最小间隔 ≥15 日且严格 i + 15 < t，零未来函数泄漏），全部 P25/P50/P75 分位数统一施以 0.55 样本外收缩。" />
         </span>
       </div>
 
@@ -201,7 +208,7 @@ export function SpacetimeProjectionChart({
                     {row.p50 !== null ? (
                       <div className="mt-1 space-y-0.5">
                         <div className="flex items-center justify-between gap-4">
-                          <span className="text-accentStrong">推演中枢 P50</span>
+                          <span className="text-accentStrong">相似情景中位 P50</span>
                           <strong className="num text-ink">
                             {fmtMoney(row.p50, 2, ccy)}
                             {row.ret50Pct !== null ? ` (${fmtPct(row.ret50Pct)})` : ""}
@@ -209,7 +216,7 @@ export function SpacetimeProjectionChart({
                         </div>
                         {row.p25 !== null && row.p75 !== null && row.corridorBand !== 0 ? (
                           <div className="flex items-center justify-between gap-4 text-nano text-muted">
-                            <span>P25 ~ P75 走廊</span>
+                            <span>15日相似情景带 (P25~P75)</span>
                             <span className="num">
                               {fmtMoney(row.p25, 2, ccy)} ~ {fmtMoney(row.p75, 2, ccy)}
                             </span>
@@ -227,7 +234,6 @@ export function SpacetimeProjectionChart({
               strokeDasharray="3 3"
               strokeOpacity={0.65}
             />
-            {/* Stacked transparent base + corridor band renders clean P25-P75 shaded fan */}
             <Area
               type="monotone"
               dataKey="corridorBase"
@@ -279,7 +285,8 @@ export function SpacetimeProjectionChart({
               type="monotone"
               dataKey="p50"
               stroke="#2474E9"
-              strokeWidth={2.4}
+              strokeWidth={qualityPassed ? 2.2 : 1.4}
+              strokeOpacity={qualityPassed ? 0.95 : 0.48}
               strokeDasharray="5 3"
               dot={false}
               connectNulls={false}
@@ -296,7 +303,7 @@ export function SpacetimeProjectionChart({
           <strong className="num text-ink">{fmtMoney(anchorPrice, 2, ccy)}</strong>
         </div>
         <div className="glass-subcard flex items-center justify-between px-3 py-2 text-micro">
-          <span className="text-muted">周期回踩窗 (P50 低点)</span>
+          <span className="text-muted">相似情景回踩窗</span>
           {supWin ? (
             <span className="num font-semibold text-ink">
               T+{supWin.step} ({supWin.date.slice(5)}) ·{" "}
@@ -309,7 +316,7 @@ export function SpacetimeProjectionChart({
           )}
         </div>
         <div className="glass-subcard flex items-center justify-between px-3 py-2 text-micro">
-          <span className="text-muted">周期阻力窗 (P50 峰值)</span>
+          <span className="text-muted">相似情景上沿窗</span>
           {resWin ? (
             <span className="num font-semibold text-ink">
               T+{resWin.step} ({resWin.date.slice(5)}) ·{" "}
@@ -325,11 +332,11 @@ export function SpacetimeProjectionChart({
 
       {projection.analog_match_dates && projection.analog_match_dates.length > 0 ? (
         <div className="flex flex-wrap items-center gap-1.5 text-[10.5px] text-muted">
-          <span>历史相似形态锚点日：</span>
+          <span>非重叠历史相似形态锚点日：</span>
           {projection.analog_match_dates.map((d) => (
             <span
               key={d}
-              className="num rounded-pill border border-line bg-white/75 px-2 py-0.5 text-inkSoft"
+              className="num rounded-pill border border-line bg-panelSolid px-2 py-0.5 text-inkSoft"
             >
               {d}
             </span>

@@ -352,7 +352,7 @@ export default function TradePlanModal({ plan: rawPlan, open, onClose, onExecute
                     disabled={submitting || !executable}
                     aria-invalid={showValidation && validation.some((v) => v.includes("股数"))}
                     className={clsx(
-                      "num mt-1 w-full rounded-control border bg-white/90 px-2.5 py-1.5 text-right text-label tabular-nums focus:border-accent focus:outline-none focus:ring-2 focus:ring-focus/30",
+                      "num mt-1 w-full rounded-control border bg-panelSolid px-2.5 py-1.5 text-right text-label tabular-nums focus:border-accent focus:outline-none focus:ring-2 focus:ring-focus/30",
                       showValidation && validation.some((v) => v.includes("股数"))
                         ? "border-negative/50"
                         : "border-lineStrong",
@@ -378,7 +378,7 @@ export default function TradePlanModal({ plan: rawPlan, open, onClose, onExecute
                     disabled={submitting || !executable}
                     aria-invalid={showValidation && validation.some((v) => v.includes("价格"))}
                     className={clsx(
-                      "num mt-1 w-full rounded-control border bg-white/90 px-2.5 py-1.5 text-right text-label tabular-nums focus:border-accent focus:outline-none focus:ring-2 focus:ring-focus/30",
+                      "num mt-1 w-full rounded-control border bg-panelSolid px-2.5 py-1.5 text-right text-label tabular-nums focus:border-accent focus:outline-none focus:ring-2 focus:ring-focus/30",
                       showValidation && validation.some((v) => v.includes("价格"))
                         ? "border-negative/50"
                         : "border-lineStrong",
