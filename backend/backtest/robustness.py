@@ -18,11 +18,13 @@ Anti-Overfitting Design:
 from __future__ import annotations
 
 import math
-from typing import Any, Dict, List, Optional, Sequence, Tuple
+from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
 import numpy as np
 
-from backtest.engine import BacktestEngine
+from backtest.engine import BacktestEngine, prepare_backtest_frame
+from backtest.gate import BacktestGate
+from backtest.strategies import get_available_strategies
 
 EXECUTION_RISK_PARAMS = frozenset(
     {"stop_loss_pct", "take_profit_pct", "trailing_stop_pct", "cooldown_bars", "partial_tp_pct"}
@@ -264,6 +266,9 @@ def run_2d_param_heatmap(
     stop_loss_pct: Optional[float] = 0.06,
     take_profit_pct: Optional[float] = 0.15,
     cooldown_bars: int = 0,
+    engine_mode: str = "accelerated",
+    cancel_check: Optional[Callable[[], bool]] = None,
+    on_cell_complete: Optional[Callable[[int, int], None]] = None,
 ) -> Dict[str, Any]:
     """Sweep a bounded 2D parameter grid strictly on IS bars for blind selection, then audit on warmed-up OOS."""
     preset = DEFAULT_STRATEGY_GRIDS.get(strategy_id, DEFAULT_STRATEGY_GRIDS["ma_trend_cross"])
@@ -289,6 +294,7 @@ def run_2d_param_heatmap(
 
     rows = len(yv)
     cols = len(xv)
+    total_cells = rows * cols
     sharpe_grid = np.zeros((rows, cols), dtype=float)
     return_grid = np.zeros((rows, cols), dtype=float)
     dd_grid = np.zeros((rows, cols), dtype=float)
@@ -298,6 +304,44 @@ def run_2d_param_heatmap(
     valid_mask = np.zeros((rows, cols), dtype=bool)
 
     fixed_overrides = dict(preset.get("fixed_overrides") or {})
+    use_acc = str(engine_mode or "accelerated").lower() != "baseline"
+
+    is_prep: Optional[Dict[str, Any]] = None
+    is_gate: Optional[Any] = None
+    oos_prep: Optional[Dict[str, Any]] = None
+    oos_gate: Optional[Any] = None
+
+    if use_acc:
+        available = get_available_strategies()
+        strat_meta = available.get(strategy_id)
+        if strat_meta is not None:
+            is_prep = prepare_backtest_frame(symbol, is_bars, interval="1d", closed_bars_only=False)
+            is_gate = BacktestGate.validate(
+                symbol,
+                is_prep["eval_bars"],
+                initial_capital,
+                strategy_id,
+                applicable_markets=strat_meta.get("applicable_markets"),
+                supported_intervals=strat_meta.get("supported_intervals"),
+                interval="1d",
+            )
+            if oos_bars is not None:
+                oos_prep = prepare_backtest_frame(
+                    symbol,
+                    oos_bars,
+                    warmup_bars=oos_warmup,
+                    interval="1d",
+                    closed_bars_only=False,
+                )
+                oos_gate = BacktestGate.validate(
+                    symbol,
+                    oos_prep["eval_bars"],
+                    initial_capital,
+                    strategy_id,
+                    applicable_markets=strat_meta.get("applicable_markets"),
+                    supported_intervals=strat_meta.get("supported_intervals"),
+                    interval="1d",
+                )
 
     def _cast_val(name: str, val: float) -> Any:
         if name in {
@@ -330,8 +374,12 @@ def run_2d_param_heatmap(
             return int(round(val))
         return round(float(val), 4)
 
+    done_cells = 0
     for r, y_val in enumerate(yv):
         for c, x_val in enumerate(xv):
+            if cancel_check is not None and cancel_check():
+                raise RuntimeError("JOB_CANCELLED")
+
             s_params = {**(base_params or {}), **fixed_overrides}
             exec_kw: Dict[str, Any] = {
                 "stop_loss_pct": stop_loss_pct,
@@ -346,6 +394,9 @@ def run_2d_param_heatmap(
                     s_params[pname] = casted
 
             if not _is_valid_param_pair(strategy_id, s_params, exec_kw):
+                done_cells += 1
+                if on_cell_complete is not None:
+                    on_cell_complete(done_cells, total_cells)
                 continue
 
             # Primary grid is strictly In-Sample (`is_bars`) so OOS never contaminates grid scores
@@ -357,9 +408,15 @@ def run_2d_param_heatmap(
                 initial_capital=initial_capital,
                 commission_per_trade=commission_per_trade,
                 slippage_pct=slippage_pct,
+                _prepared_slice=is_prep,
+                _prevalidated_gate=is_gate,
+                engine_mode=engine_mode,
                 **exec_kw,
             )
             if not res.get("success") or not res.get("metrics"):
+                done_cells += 1
+                if on_cell_complete is not None:
+                    on_cell_complete(done_cells, total_cells)
                 continue
 
             m = res["metrics"]
@@ -379,12 +436,19 @@ def run_2d_param_heatmap(
                     initial_capital=initial_capital,
                     commission_per_trade=commission_per_trade,
                     slippage_pct=slippage_pct,
+                    _prepared_slice=oos_prep,
+                    _prevalidated_gate=oos_gate,
+                    engine_mode=engine_mode,
                     **exec_kw,
                 )
                 if oos_res.get("success") and oos_res.get("metrics"):
                     oos_return_grid[r, c] = float(oos_res["metrics"].get("total_return_pct") or 0.0)
                     if oos_res["metrics"].get("sharpe_ratio") is not None:
                         oos_sharpe_grid[r, c] = float(oos_res["metrics"]["sharpe_ratio"])
+
+            done_cells += 1
+            if on_cell_complete is not None:
+                on_cell_complete(done_cells, total_cells)
 
     # Blind IS-only classification & plateau score for parameter recommendation (ZERO OOS peeking!)
     is_plateau_scores, is_classes, _, _ = classify_parameter_grid_cells(

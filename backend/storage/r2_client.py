@@ -10,6 +10,11 @@ logger = logging.getLogger(__name__)
 
 
 def _default_writable_r2_root() -> Path:
+    from config import get_local_parquet_dir, resolve_user_data_dir
+
+    if resolve_user_data_dir() is not None:
+        return get_local_parquet_dir(ensure_dirs=True)
+
     preferred = (BASE_DIR / "data" / "r2_local").resolve()
     try:
         preferred.mkdir(parents=True, exist_ok=True)
@@ -43,7 +48,20 @@ class R2StorageClient:
             else secret_access_key
         ).strip()
         self.bucket = (settings.R2_BUCKET if bucket is None else bucket).strip()
-        self.local_root = Path(local_root).resolve() if local_root else _default_writable_r2_root()
+        self._explicit_local_root: Optional[Path] = (
+            Path(local_root).resolve() if local_root else None
+        )
+
+    @property
+    def local_root(self) -> Path:
+        if self._explicit_local_root is not None:
+            return self._explicit_local_root
+        return _default_writable_r2_root()
+
+    @local_root.setter
+    def local_root(self, value: Optional[Path]) -> None:
+        self._explicit_local_root = Path(value).resolve() if value is not None else None
+
 
     @property
     def is_configured(self) -> bool:

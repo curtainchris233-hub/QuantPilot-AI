@@ -3,6 +3,8 @@
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
+import { useQuery } from "@tanstack/react-query";
+import type { Time } from "lightweight-charts";
 import clsx from "clsx";
 import {
   Activity,
@@ -16,6 +18,7 @@ import {
   EyeOff,
   History,
   Layers,
+  Link2,
   Lock,
   Pause,
   Play,
@@ -66,9 +69,12 @@ import {
   normalizeSymbolInput,
   relativeTimeZh,
 } from "@/lib/format";
+import { guardSymbolIdentity, queryKeys } from "@/lib/queryClient";
+import { evaluateReplayOrderLock } from "@/lib/syncConflict";
 import { useViewer } from "@/lib/viewer";
 import { ChanlunChart, type ChanlunLayerToggles } from "@/components/ChanlunChart";
 import { ChanlunPendingCard } from "@/components/ChanlunPendingCard";
+import { DirectionScorecardPanel } from "@/components/DirectionScorecardPanel";
 import { rememberSymbol } from "@/components/Navbar";
 import { PineExportAction } from "@/components/PineExportModal";
 import { SymbolTabStrip } from "@/components/SymbolTabStrip";
@@ -109,6 +115,7 @@ type LeftTab = "radar" | "alerts";
 const INTERVAL_OPTIONS = [
   { id: "1wk", label: "周线", period: "5y" },
   { id: "1d", label: "日线", period: "1y" },
+  { id: "4h", label: "4小时", period: "180d" },
   { id: "60m", label: "60分钟", period: "60d" },
   { id: "1mo", label: "月线", period: "10y" },
 ] as const;
@@ -180,7 +187,13 @@ function severityTone(sev?: string | null): PillTone {
 function TrendWorkbenchInner() {
   const router = useRouter();
   const { toast } = useToast();
-  const { canAccessPrivate, ready: viewerReady } = useViewer();
+  const {
+    canAccessPrivate,
+    canMutateLocalResearch,
+    canExecuteLive,
+    runtimeMode,
+    ready: viewerReady,
+  } = useViewer();
   const searchParams = useSearchParams();
   const rawQuerySym = searchParams.get("symbol")?.trim() || "";
 
@@ -193,6 +206,8 @@ function TrendWorkbenchInner() {
   const [searchErr, setSearchErr] = useState<string | null>(null);
 
   const [interval, setIntervalState] = useState<string>("1d");
+  const [linkedMtf, setLinkedMtf] = useState<boolean>(false);
+  const [linkedCrosshairTime, setLinkedCrosshairTime] = useState<Time | null>(null);
   const [preset, setPreset] = useState<ChanlunPreset>("practical");
   const [maFilter, setMaFilter] = useState<boolean>(false);
   const [allowShort, setAllowShort] = useState<boolean>(false);
@@ -246,18 +261,45 @@ function TrendWorkbenchInner() {
   const reqSeqRef = useRef(0);
   const abortRef = useRef<AbortController | null>(null);
 
-  // P0-05: Strict symbol match guard so stale NVDA payload can NEVER be displayed or submitted when symbol === TSLA
-  const matchedAnalysis = useMemo(() => {
-    if (!analysis) return null;
-    const target = symbol.toUpperCase();
-    if (
-      analysis.canonical_symbol.toUpperCase() === target ||
-      analysis.symbol.toUpperCase() === target
-    ) {
-      return analysis;
-    }
-    return null;
-  }, [analysis, symbol]);
+  // P0-05 / F07: Strict symbol identity guard so delayed NVDA payload can NEVER overwrite TSLA/BTC-USDT
+  const matchedAnalysis = useMemo(
+    () => guardSymbolIdentity(symbol, analysis),
+    [analysis, symbol],
+  );
+  const isReplayActive = Boolean(matchedAnalysis?.replay.is_replay && cutoffIndex !== null);
+
+  // Linked 1d / 4h / 1h companion timeframe query via TanStack Query + AbortSignal
+  const companionSpec = useMemo(() => {
+    if (interval === "1d") return { id: "4h", label: "4小时", period: "180d" };
+    if (interval === "4h" || interval === "240m") return { id: "60m", label: "60分钟", period: "60d" };
+    return { id: "1d", label: "日线", period: "1y" };
+  }, [interval]);
+
+  const linkedMtfQuery = useQuery({
+    queryKey: queryKeys.trend({
+      symbol,
+      interval: companionSpec.id,
+      period: companionSpec.period,
+      preset,
+      allowShort,
+      maFilter,
+      scope: runtimeMode,
+    }),
+    queryFn: ({ signal }) =>
+      fetchTrendAnalysis(symbol, {
+        interval: companionSpec.id,
+        period: companionSpec.period,
+        allow_short: allowShort,
+        preset,
+        ma_filter: maFilter,
+        signal,
+      }),
+    enabled: linkedMtf && Boolean(symbol),
+  });
+  const matchedLinkedAnalysis = useMemo(
+    () => guardSymbolIdentity(symbol, linkedMtfQuery.data || null),
+    [symbol, linkedMtfQuery.data],
+  );
 
   // Resolve URL ?symbol= or fallback to last visited symbol cleanly on mount
   useEffect(() => {
@@ -311,6 +353,14 @@ function TrendWorkbenchInner() {
   const nextLoginUrl = `/login?next=${encodeURIComponent(`/trend?symbol=${encodeURIComponent(symbol)}`)}`;
 
   const handleOpenSendPlan = () => {
+    if (isReplayActive || cutoffIndex !== null) {
+      toast({
+        tone: "warn",
+        title: "历史回放态已锁定下单",
+        description: "请先退出历史回放返回最新实时 K 线，再提交交易风控队列。",
+      });
+      return;
+    }
     if (!canAccessPrivate) {
       router.push(nextLoginUrl);
       return;
@@ -339,6 +389,21 @@ function TrendWorkbenchInner() {
 
   const executeSendPlanToRiskQueue = async () => {
     if (!matchedAnalysis || loading) return;
+    const replayLock = evaluateReplayOrderLock({
+      isReplayActive,
+      cutoffIndex,
+      canExecuteLive,
+      runtimeMode,
+      accountEnvironment: selectedSendAccount?.environment,
+    });
+    if (replayLock.locked || isReplayActive || cutoffIndex !== null) {
+      toast({
+        tone: "warn",
+        title: "回放/本地模式已锁定下单",
+        description: replayLock.reason || "历史回放态严禁提交委托。",
+      });
+      return;
+    }
     if (!canAccessPrivate) {
       router.push(nextLoginUrl);
       return;
@@ -355,6 +420,7 @@ function TrendWorkbenchInner() {
       ? Number(((matchedAnalysis.plan.entry_zone[0] + matchedAnalysis.plan.entry_zone[1]) / 2).toFixed(4))
       : matchedAnalysis.replay.cutoff_close;
     try {
+      if (isReplayActive || cutoffIndex !== null) return;
       const res = await submitOrderIntent({
         account_id: sendAccountId ? Number(sendAccountId) : undefined,
         symbol: matchedAnalysis.canonical_symbol,
@@ -625,7 +691,40 @@ function TrendWorkbenchInner() {
   );
 
   // Keyboard shortcuts during Historical Replay (ArrowLeft/Right, Space, Escape)
-  const isReplayActive = Boolean(matchedAnalysis?.replay.is_replay && cutoffIndex !== null);
+  const handleJumpToScorecardCutoff = useCallback(
+    (cutoffUtc: string, tf: string) => {
+      const normTf = tf === "1h" ? "60m" : tf === "240m" ? "4h" : tf;
+      if (normTf && normTf !== interval) {
+        setIntervalState(normTf);
+      }
+      if (!matchedAnalysis) return;
+      const targetDate = cutoffUtc.slice(0, 10);
+      const targetTs = Date.parse(cutoffUtc);
+      const barsList = matchedAnalysis.chanlun.bars || [];
+      let bestIdx = -1;
+      for (let i = 0; i < barsList.length; i += 1) {
+        const b = barsList[i];
+        const bDate = String(b.label || "").slice(0, 10);
+        if (bDate === targetDate) {
+          bestIdx = i;
+        } else if (typeof b.time === "number" && Number.isFinite(targetTs)) {
+          if (b.time * 1000 <= targetTs) bestIdx = i;
+        }
+      }
+      if (bestIdx >= 10) {
+        enterReplay(bestIdx);
+        toast({
+          tone: "info",
+          title: `已定位至记分卡历史截点 ${targetDate}`,
+          description: "已自动进入零未来函数历史回放并锁定实盘下单。",
+        });
+      } else {
+        enterReplay();
+      }
+    },
+    [interval, matchedAnalysis, enterReplay, toast],
+  );
+
   useEffect(() => {
     if (!isReplayActive) return;
     const onKeyDown = (e: KeyboardEvent) => {
@@ -1254,6 +1353,25 @@ function TrendWorkbenchInner() {
                     </button>
                     <InfoTip text="开启后不隐藏逆势买卖点，仅对低于 MA60 的买点或高于 MA60 的卖点附加逆势风险标签，兼顾抄底一买与顺势风控。" />
                   </div>
+
+                  <button
+                    type="button"
+                    aria-pressed={linkedMtf}
+                    onClick={() => {
+                      setLinkedMtf((v) => !v);
+                      setLinkedCrosshairTime(null);
+                    }}
+                    className={clsx(
+                      "pressable inline-flex items-center gap-1 rounded-pill border px-2 py-0.5 text-nano font-medium transition-colors duration-fast",
+                      linkedMtf
+                        ? "border-accent/45 bg-accentSoft text-accentStrong"
+                        : "border-line bg-panelSolid text-muted hover:text-ink",
+                    )}
+                    title="开启 1d / 4h / 1h 双周期因果联动十字准星对比"
+                  >
+                    <Link2 className="h-3 w-3" aria-hidden />
+                    MTF 联动 ({companionSpec.label})
+                  </button>
                 </div>
 
                 {matchedAnalysis ? (
@@ -1292,11 +1410,11 @@ function TrendWorkbenchInner() {
               </div>
             </div>
 
-            {/* P2-03: High-contrast Historical Replay Active Banner directly above K-line chart */}
+            {/* P2-03 / F15: High-contrast Historical Replay Active & Order-Lock Banner directly above K-line chart */}
             {isReplayActive && matchedAnalysis ? (
               <div className="flex flex-wrap items-center justify-between gap-2 border-b border-caution/40 bg-cautionSoft/45 px-3 py-2 text-micro">
                 <div className="flex flex-wrap items-center gap-2">
-                  <Pill tone="caution">历史回放模式生效中</Pill>
+                  <Pill tone="caution">历史回放模式生效中 · 下单已锁定</Pill>
                   <span className="font-semibold text-ink">
                     当前截断日期：<span className="num">{matchedAnalysis.replay.cutoff_label}</span>
                   </span>
@@ -1326,9 +1444,10 @@ function TrendWorkbenchInner() {
                 onRetry={() => loadAnalysis({ forceRefresh: true })}
               />
             ) : matchedAnalysis ? (
-              <div className={clsx("p-2.5 transition-opacity duration-fast", refreshing && "opacity-75")}>
+              <div className={clsx("space-y-3 p-2.5 transition-opacity duration-fast", refreshing && "opacity-75")}>
                 <ChanlunChart
                   bars={matchedAnalysis.chanlun.bars}
+                  symbol={matchedAnalysis.canonical_symbol}
                   ghostFutureBars={matchedAnalysis.replay.ghost_future_bars}
                   fractals={matchedAnalysis.chanlun.fractals}
                   strokes={matchedAnalysis.chanlun.strokes}
@@ -1340,9 +1459,56 @@ function TrendWorkbenchInner() {
                   layers={layers}
                   currency={ccy}
                   intervalLabel={matchedAnalysis.interval_label}
-                  isIntraday={matchedAnalysis.effective_interval === "60m"}
+                  isIntraday={
+                    matchedAnalysis.effective_interval === "60m" ||
+                    matchedAnalysis.effective_interval === "4h" ||
+                    matchedAnalysis.effective_interval === "240m"
+                  }
+                  replayMode={isReplayActive}
+                  replayCutoffLabel={matchedAnalysis.replay.cutoff_label}
+                  linkedCrosshairTime={linkedMtf ? linkedCrosshairTime : null}
+                  onCrosshairTimeChange={linkedMtf ? setLinkedCrosshairTime : undefined}
                   height={420}
                 />
+
+                {linkedMtf ? (
+                  <div className="rounded-subcard border border-accent/30 bg-panelAlt/40 p-2.5">
+                    <div className="mb-2 flex items-center justify-between text-nano">
+                      <span className="inline-flex items-center gap-1.5 font-semibold text-accentStrong">
+                        <Link2 className="h-3.5 w-3.5" aria-hidden />
+                        联动次周期（{companionSpec.label} · {companionSpec.id}）因果十字准星对齐
+                      </span>
+                      <span className="text-muted">仅对齐已闭合完成 K 线，杜绝高周期前视</span>
+                    </div>
+                    {linkedMtfQuery.isLoading ? (
+                      <LoadingBlock label={`正在同步 ${symbol} ${companionSpec.label} 结构…`} rows={3} />
+                    ) : matchedLinkedAnalysis ? (
+                      <ChanlunChart
+                        bars={matchedLinkedAnalysis.chanlun.bars}
+                        symbol={matchedLinkedAnalysis.canonical_symbol}
+                        fractals={matchedLinkedAnalysis.chanlun.fractals}
+                        strokes={matchedLinkedAnalysis.chanlun.strokes}
+                        segments={matchedLinkedAnalysis.chanlun.segments}
+                        zhongshu={matchedLinkedAnalysis.chanlun.zhongshu}
+                        signals={matchedLinkedAnalysis.chanlun.signals}
+                        pending={matchedLinkedAnalysis.chanlun.pending || []}
+                        plan={matchedLinkedAnalysis.plan}
+                        layers={layers}
+                        currency={ccy}
+                        intervalLabel={matchedLinkedAnalysis.interval_label}
+                        isIntraday={
+                          matchedLinkedAnalysis.effective_interval === "60m" ||
+                          matchedLinkedAnalysis.effective_interval === "4h" ||
+                          matchedLinkedAnalysis.effective_interval === "240m"
+                        }
+                        replayMode={isReplayActive}
+                        linkedCrosshairTime={linkedCrosshairTime}
+                        onCrosshairTimeChange={setLinkedCrosshairTime}
+                        height={280}
+                      />
+                    ) : null}
+                  </div>
+                ) : null}
               </div>
             ) : null}
           </Card>
@@ -1572,6 +1738,27 @@ function TrendWorkbenchInner() {
               </Collapsible>
             </Card>
           ) : null}
+
+          {/* Frozen 12-Bar Direction Scorecard Ledger & Bidirectional Chart Jump (F16) */}
+          {matchedAnalysis ? (
+            <DirectionScorecardPanel
+              symbol={matchedAnalysis.canonical_symbol}
+              interval={matchedAnalysis.effective_interval || interval}
+              anchorPrice={matchedAnalysis.replay.cutoff_close}
+              stopPrice={matchedAnalysis.plan.stop_loss}
+              targetPrice={matchedAnalysis.plan.target_1}
+              defaultDirection={
+                matchedAnalysis.resonance.stance === "BULLISH"
+                  ? "UP"
+                  : matchedAnalysis.resonance.stance === "BEARISH"
+                    ? "DOWN"
+                    : "NEUTRAL"
+              }
+              currency={ccy}
+              canMutate={canMutateLocalResearch}
+              onJumpToCutoffUtc={handleJumpToScorecardCutoff}
+            />
+          ) : null}
         </div>
 
         {/* ======================== RIGHT COLUMN: Multi-TF Verdict & Structural Plan */}
@@ -1762,6 +1949,17 @@ function TrendWorkbenchInner() {
                 ) : null}
 
                 <p className="text-nano leading-relaxed text-muted">{matchedAnalysis.plan.rationale}</p>
+
+                {/* Explicit Live-Order Action Lock when Replay Mode is active (F15) */}
+                {isReplayActive ? (
+                  <div className="flex items-start gap-2 rounded-control border border-caution/45 bg-cautionSoft/40 px-2.5 py-2 text-nano text-ink">
+                    <Lock className="mt-0.5 h-3.5 w-3.5 shrink-0 text-caution" aria-hidden />
+                    <span>
+                      <strong>历史回放已锁定下单动作：</strong>
+                      当前处于历史截点视角，严禁送入交易队列；退出回放后恢复。
+                    </span>
+                  </div>
+                ) : null}
 
                 {/* One-click bridge to /trading RiskGuard Queue (live view only, visitor-safe, stale-symbol guarded) */}
                 {!isReplayActive && matchedAnalysis.plan.entry_zone && matchedAnalysis.plan.stop_loss !== null ? (

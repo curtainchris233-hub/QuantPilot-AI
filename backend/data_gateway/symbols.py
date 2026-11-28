@@ -1,5 +1,5 @@
 import re
-from typing import Dict
+from typing import Dict, Optional
 
 
 class InvalidSymbolError(ValueError):
@@ -219,3 +219,73 @@ def default_exchange_for(ident: Dict[str, str]) -> str:
             return "BSE"
         return "CN"
     return "US"
+
+
+_MARKET_INTERNAL_TO_CODE: Dict[str, str] = {
+    "us_equity": "US",
+    "hk_equity": "HK",
+    "a_share": "CN",
+    "crypto": "CRYPTO",
+}
+_MARKET_OVERRIDE_MAP: Dict[str, str] = {
+    "US": "US",
+    "US_EQUITY": "US",
+    "HK": "HK",
+    "HK_EQUITY": "HK",
+    "CN": "CN",
+    "CN_EQUITY": "CN",
+    "A_SHARE": "CN",
+    "CRYPTO": "CRYPTO",
+    "CEX_CRYPTO": "CRYPTO",
+}
+
+
+def resolve_bar_instrument_meta(
+    raw_symbol: str,
+    market_override: Optional[str] = None,
+) -> Dict[str, str]:
+    """Return canonical BarIdentity instrument metadata alongside resolve_symbol_identity fields.
+
+    Leaves ``resolve_symbol_identity``'s exact 8-key contract untouched for legacy callers.
+    """
+    ident = resolve_symbol_identity(raw_symbol)
+    canonical = ident["canonical"]
+    mkt_internal = ident["market"]
+    mkt_code = _MARKET_INTERNAL_TO_CODE.get(mkt_internal, "US")
+    if market_override and str(market_override).strip():
+        mapped = _MARKET_OVERRIDE_MAP.get(str(market_override).strip().upper())
+        if mapped:
+            mkt_code = mapped
+
+    if canonical.startswith("^"):
+        venue, asset_type = "INDEX", "index"
+    elif "=" in canonical:
+        venue, asset_type = "CME", "futures"
+    elif mkt_internal == "crypto" or mkt_code == "CRYPTO":
+        venue, asset_type = "OKX", "crypto"
+    elif mkt_internal == "hk_equity" or mkt_code == "HK":
+        venue, asset_type = "HKEX", "equity"
+    elif mkt_internal == "a_share" or mkt_code == "CN":
+        if canonical.endswith(".SH"):
+            venue = "SSE"
+        elif canonical.endswith(".SZ"):
+            venue = "SZSE"
+        elif canonical.endswith(".BJ"):
+            venue = "BSE"
+        else:
+            venue = "SSE"
+        asset_type = "equity"
+    else:
+        venue, asset_type = "NMS", "equity"
+
+    instrument_id = f"{mkt_code}:{venue}:{canonical}"
+    return {
+        **ident,
+        "market_code": mkt_code,
+        "venue": venue,
+        "asset_type": asset_type,
+        "instrument_id": instrument_id,
+        "quote_currency": ident["currency"],
+        "exchange_timezone": ident["timezone"],
+    }
+

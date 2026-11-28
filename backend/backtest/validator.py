@@ -10,14 +10,120 @@ Absorbs institutional quantitative validation principles:
 
 from __future__ import annotations
 
+from concurrent.futures import ProcessPoolExecutor
 import math
+import os
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 import numpy as np
 
-from backtest.engine import BacktestEngine
+from backtest.engine import BacktestEngine, prepare_backtest_frame
+from backtest.gate import BacktestGate
 from backtest.robustness import DEFAULT_STRATEGY_GRIDS, EXECUTION_RISK_PARAMS, _is_valid_param_pair
+from backtest.strategies import get_available_strategies
 from strategy_lab.indicators import normalize_market_code, periods_per_year_for, risk_free_rate_for
+
+
+def _init_bounded_bt_worker() -> None:
+    """Enforce single-threaded BLAS/OpenMP inside worker processes (A44 resource bound)."""
+    os.environ["OMP_NUM_THREADS"] = "1"
+    os.environ["OPENBLAS_NUM_THREADS"] = "1"
+    os.environ["MKL_NUM_THREADS"] = "1"
+    os.environ["NUMEXPR_NUM_THREADS"] = "1"
+
+
+def _eval_single_grid_task(task: Dict[str, Any]) -> Dict[str, Any]:
+    return BacktestEngine.run_backtest(
+        symbol=task["symbol"],
+        bars=task["bars"],
+        warmup_bars=task.get("warmup_bars"),
+        interval=task.get("interval", "1d"),
+        strategy_id=task["strategy_id"],
+        strategy_params=task["strategy_params"],
+        initial_capital=task["initial_capital"],
+        commission_per_trade=task["commission_per_trade"],
+        slippage_pct=task["slippage_pct"],
+        engine_mode=task.get("engine_mode", "accelerated"),
+        **task["exec_kw"],
+    )
+
+
+def run_parameter_grid_accelerated(
+    *,
+    symbol: str,
+    bars: Sequence[Dict[str, Any]],
+    strategy_id: str,
+    param_candidates: Sequence[Tuple[Dict[str, Any], Dict[str, Any]]],
+    interval: str = "1d",
+    warmup_bars: Optional[Sequence[Dict[str, Any]]] = None,
+    initial_capital: float = 100000.0,
+    commission_per_trade: float = 1.0,
+    slippage_pct: float = 0.0005,
+    engine_mode: str = "accelerated",
+    max_workers: int = 1,
+) -> List[Dict[str, Any]]:
+    """Evaluate a batch of parameter candidates with pre-parsed frame reuse or bounded multiprocessing (max_workers <= 2)."""
+    bar_list = list(bars or [])
+    warm_list = list(warmup_bars) if warmup_bars is not None else None
+    capped_workers = min(max(1, int(max_workers)), 2, max(1, (os.cpu_count() or 1)))
+
+    if capped_workers > 1 and len(param_candidates) >= 6:
+        tasks = [
+            {
+                "symbol": symbol,
+                "bars": bar_list,
+                "warmup_bars": warm_list,
+                "interval": interval,
+                "strategy_id": strategy_id,
+                "strategy_params": dict(sp),
+                "initial_capital": initial_capital,
+                "commission_per_trade": commission_per_trade,
+                "slippage_pct": slippage_pct,
+                "engine_mode": engine_mode,
+                "exec_kw": dict(ek),
+            }
+            for sp, ek in param_candidates
+        ]
+        with ProcessPoolExecutor(max_workers=capped_workers, initializer=_init_bounded_bt_worker) as pool:
+            return list(pool.map(_eval_single_grid_task, tasks))
+
+    use_acc = str(engine_mode or "accelerated").lower() != "baseline"
+    prep: Optional[Dict[str, Any]] = None
+    gate: Optional[Any] = None
+    if use_acc:
+        strat_meta = get_available_strategies().get(strategy_id)
+        if strat_meta is not None:
+            prep = prepare_backtest_frame(
+                symbol, bar_list, warmup_bars=warm_list, interval=interval, closed_bars_only=False
+            )
+            gate = BacktestGate.validate(
+                symbol,
+                prep["eval_bars"],
+                initial_capital,
+                strategy_id,
+                applicable_markets=strat_meta.get("applicable_markets"),
+                supported_intervals=strat_meta.get("supported_intervals"),
+                interval=interval,
+            )
+
+    return [
+        BacktestEngine.run_backtest(
+            symbol=symbol,
+            bars=bar_list,
+            warmup_bars=warm_list,
+            interval=interval,
+            strategy_id=strategy_id,
+            strategy_params=sp,
+            initial_capital=initial_capital,
+            commission_per_trade=commission_per_trade,
+            slippage_pct=slippage_pct,
+            _prepared_slice=prep,
+            _prevalidated_gate=gate,
+            engine_mode=engine_mode,
+            **ek,
+        )
+        for sp, ek in param_candidates
+    ]
 
 
 def run_walk_forward_validation(
@@ -263,18 +369,17 @@ def run_cpcv_pbo_validation(
             break
 
     ret_cols: List[np.ndarray] = []
-    for sp, ek in candidate_specs:
-        res = BacktestEngine.run_backtest(
-            symbol=symbol,
-            bars=bar_list,
-            interval=interval,
-            strategy_id=strategy_id,
-            strategy_params=sp,
-            initial_capital=initial_capital,
-            commission_per_trade=commission_per_trade,
-            slippage_pct=slippage_pct,
-            **ek,
-        )
+    batch_results = run_parameter_grid_accelerated(
+        symbol=symbol,
+        bars=bar_list,
+        strategy_id=strategy_id,
+        param_candidates=candidate_specs,
+        interval=interval,
+        initial_capital=initial_capital,
+        commission_per_trade=commission_per_trade,
+        slippage_pct=slippage_pct,
+    )
+    for res in batch_results:
         if not res.get("success") or not res.get("equity_curve"):
             continue
         eq = np.asarray([float(pt["equity"]) for pt in res["equity_curve"]], dtype=np.float64)

@@ -7,6 +7,13 @@ from typing import Any, Dict, List, Optional
 
 from fastapi import APIRouter, Body, HTTPException, Query
 
+from schemas.monitor import (
+    MonitorEventsListResponse,
+    MonitorReliabilityStatusResponse,
+    MonitorScanResponse,
+    UnifiedDeliveriesListResponse,
+    UnifiedNotifyDispatchResponse,
+)
 from sentinel.notify import (
     SUPPORTED_UNIFIED_CHANNELS,
     dispatch_unified_notification,
@@ -23,7 +30,11 @@ logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/monitor", tags=["Real-Time Opportunity & Risk Monitor"])
 
 
-@router.get("/events")
+@router.get(
+    "/events",
+    response_model=MonitorEventsListResponse,
+    response_model_exclude_unset=True,
+)
 def api_list_monitor_events(
     level: Optional[str] = Query(default=None, description="L1 | L2 | L3"),
     state: Optional[str] = Query(default=None, description="CONFIRMED | NOTIFIED | ESCALATED | INVALIDATED | EXPIRED"),
@@ -43,7 +54,11 @@ def api_list_monitor_events(
     )
 
 
-@router.post("/scan")
+@router.post(
+    "/scan",
+    response_model=MonitorScanResponse,
+    response_model_exclude_unset=True,
+)
 def api_trigger_monitor_scan(payload: Optional[Dict[str, Any]] = Body(default=None)):
     """Trigger an immediate multi-market opportunity & risk monitoring sweep."""
     body = dict(payload or {})
@@ -70,7 +85,11 @@ def api_trigger_monitor_scan(payload: Optional[Dict[str, Any]] = Body(default=No
         )
 
 
-@router.get("/deliveries")
+@router.get(
+    "/deliveries",
+    response_model=UnifiedDeliveriesListResponse,
+    response_model_exclude_unset=True,
+)
 def api_list_unified_deliveries(
     limit: int = Query(default=50, ge=1, le=200),
     channel: Optional[str] = Query(default=None),
@@ -81,7 +100,11 @@ def api_list_unified_deliveries(
     return list_notification_deliveries(limit=limit, channel=channel, status=status, category=category)
 
 
-@router.post("/notify/test")
+@router.post(
+    "/notify/test",
+    response_model=UnifiedNotifyDispatchResponse,
+    response_model_exclude_unset=True,
+)
 def api_test_unified_notification(payload: Optional[Dict[str, Any]] = Body(default=None)):
     """Send a real test notification across selected or all configured channels and log into the unified ledger."""
     body = dict(payload or {})
@@ -110,7 +133,11 @@ def api_test_unified_notification(payload: Optional[Dict[str, Any]] = Body(defau
     )
 
 
-@router.get("/status")
+@router.get(
+    "/status",
+    response_model=MonitorReliabilityStatusResponse,
+    response_model_exclude_unset=True,
+)
 def api_get_system_reliability_status():
     """Return background job heartbeats, latency SLA (P50/P95 <= 60s), channel status & recent deliveries."""
     return get_system_reliability_status()

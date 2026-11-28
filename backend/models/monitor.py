@@ -113,13 +113,22 @@ class NotificationDelivery(Base):
 
 
 class BackgroundJobRun(Base):
-    """Heartbeat & reliability log for independent background jobs."""
+    """Heartbeat, atomic lease & durable reliability ledger for independent background jobs (v4.5 E06)."""
 
     __tablename__ = "background_job_runs"
 
     id = Column(Integer, primary_key=True, autoincrement=True)
     job_name = Column(String(48), index=True, nullable=False)  # monitor_cycle | daily_report | market_sync | weekly_digest | train_ml
+    business_key = Column(String(128), index=True, nullable=True)  # e.g. daily_report:2026-11-28 or monitor_cycle:<slot>
     status = Column(String(24), index=True, default="RUNNING", nullable=False)  # RUNNING | OK | DEGRADED | FAILED
+    stage = Column(String(32), default="RUNNING", nullable=True)  # CLAIMED | RUNNING | COMPLETED | DEGRADED | FAILED | RECOVERED_STALE | FORCE_TAKEN_OVER
+    input_version = Column(String(64), nullable=True)
+    attempts = Column(Integer, default=1, nullable=True)
+    lease_owner = Column(String(128), index=True, nullable=True)
+    heartbeat_at = Column(DateTime, nullable=True)
+    lease_expires_at = Column(DateTime, index=True, nullable=True)
+    next_run_at = Column(DateTime, nullable=True)
+    trace_id = Column(String(64), nullable=True)
     started_at = Column(DateTime, default=_utc_naive_now, nullable=False)
     finished_at = Column(DateTime, nullable=True)
     duration_ms = Column(Float, nullable=True)

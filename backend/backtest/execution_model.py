@@ -181,6 +181,9 @@ def round_market_price(price: float, market: str) -> float:
     return round(price, 6 if price < 1.0 else 4)
 
 
+EXECUTION_MODEL_VERSION = "conservative_v45_1"
+
+
 def round_buy_quantity(raw_qty: float, spec: MarketExecutionSpec) -> float:
     """Round buy order size down to market board lot / step and enforce minimum lot."""
     if raw_qty <= 0 or not math.isfinite(raw_qty):
@@ -195,6 +198,25 @@ def round_buy_quantity(raw_qty: float, spec: MarketExecutionSpec) -> float:
     # STAR Market (`min_buy_qty=200, qty_step=1`) vs Main Board (`min_buy_qty=100, qty_step=100`)
     lots = math.floor(raw_qty / spec.qty_step)
     return float(lots * spec.qty_step)
+
+
+def round_sell_quantity(
+    raw_qty: float,
+    spec: MarketExecutionSpec,
+    *,
+    allow_odd_lot: bool = True,
+) -> float:
+    """Round sell order quantity down to valid tradable increments under liquidity constraints."""
+    if raw_qty <= 0 or not math.isfinite(raw_qty):
+        return 0.0
+    if spec.market == "CRYPTO":
+        q = math.floor(raw_qty * 1_000_000.0) / 1_000_000.0
+        return q if q >= spec.min_buy_qty else 0.0
+    if not allow_odd_lot and spec.qty_step > 1.0:
+        lots = math.floor(raw_qty / spec.qty_step)
+        return float(lots * spec.qty_step)
+    floored = math.floor(raw_qty)
+    return float(floored) if floored >= 1 else 0.0
 
 
 def is_bar_suspended(bar: Dict[str, Any]) -> bool:
@@ -241,18 +263,40 @@ def compute_leg_execution(
     custom_commission: float = 1.0,
     custom_slippage_pct: float = 0.0005,
     enforce_volume_cap: bool = True,
-) -> Dict[str, float]:
-    """Compute realistic filled quantity, slipped price, slippage cost, and single-leg total fee/tax."""
-    qty = float(desired_qty)
+) -> Dict[str, Any]:
+    """Compute realistic filled quantity (with BUY & SELL max_bar_volume_pct partial fills), slipped price, and fee."""
+    side_norm = str(side or "").strip().upper()
+    desired = max(0.0, float(desired_qty or 0.0))
+    qty = desired
+    max_liq_qty: Optional[float] = None
+    liquidity_capped = False
+
     if enforce_volume_cap and bar_volume > 0:
-        max_liq_qty = bar_volume * spec.max_bar_volume_pct
-        if side == "BUY":
-            if qty > max_liq_qty:
+        max_liq_qty = float(bar_volume) * float(spec.max_bar_volume_pct)
+        if qty > max_liq_qty:
+            liquidity_capped = True
+            if side_norm == "BUY":
                 qty = round_buy_quantity(max_liq_qty, spec)
-        # Note: on full SELL liquidation we still charge impact slippage if size > 5% volume rather than leaving stuck tiny odd-lots, unless volume == 0 (handled by suspension check).
+            else:
+                qty = round_sell_quantity(max_liq_qty, spec, allow_odd_lot=True)
+
+    unfilled_qty = max(0.0, desired - qty)
+    partial_fill = bool(liquidity_capped and qty > 0.0 and unfilled_qty > 0.0)
 
     if qty <= 0 or raw_exec_price <= 0:
-        return {"qty": 0.0, "fill_price": 0.0, "notional": 0.0, "fee": 0.0, "slippage_cost": 0.0}
+        return {
+            "qty": 0.0,
+            "desired_qty": desired,
+            "unfilled_qty": desired,
+            "partial_fill": False,
+            "liquidity_capped": liquidity_capped,
+            "max_liq_qty": max_liq_qty,
+            "fill_price": 0.0,
+            "notional": 0.0,
+            "fee": 0.0,
+            "slippage_cost": 0.0,
+            "eff_slippage_pct": 0.0,
+        }
 
     participation = (qty / max(bar_volume, 1.0)) if bar_volume > 0 else 0.0
     if realistic_costs:
@@ -262,7 +306,7 @@ def compute_leg_execution(
     else:
         eff_slip = max(0.0, float(custom_slippage_pct or 0.0))
 
-    if side == "BUY":
+    if side_norm == "BUY":
         fill_price = raw_exec_price * (1.0 + eff_slip)
     else:
         fill_price = raw_exec_price * max(0.01, 1.0 - eff_slip)
@@ -272,7 +316,7 @@ def compute_leg_execution(
 
     if realistic_costs:
         comm = max(notional * spec.commission_rate, spec.min_commission) if notional > 0 else 0.0
-        tax_rate = spec.buy_tax_rate if side == "BUY" else spec.sell_tax_rate
+        tax_rate = spec.buy_tax_rate if side_norm == "BUY" else spec.sell_tax_rate
         tax = notional * (tax_rate + spec.transfer_fee_rate)
         fee = comm + tax
     else:
@@ -280,9 +324,145 @@ def compute_leg_execution(
 
     return {
         "qty": qty,
+        "desired_qty": desired,
+        "unfilled_qty": unfilled_qty,
+        "partial_fill": partial_fill,
+        "liquidity_capped": liquidity_capped,
+        "max_liq_qty": max_liq_qty,
         "fill_price": fill_price,
         "notional": notional,
         "fee": fee,
         "slippage_cost": slippage_cost,
         "eff_slippage_pct": eff_slip,
     }
+
+
+def resolve_intrabar_stop_and_target(
+    *,
+    open_price: float,
+    high_price: float,
+    low_price: float,
+    stop_price: Optional[float] = None,
+    target_price: Optional[float] = None,
+    partial_target_price: Optional[float] = None,
+    side: str = "LONG",
+) -> Dict[str, Any]:
+    """Resolve intrabar stop/target triggers using strictly conservative dual-touch stop-first & gap-fill rules.
+
+    - Never awards optimistic take-profit when a single bar touches BOTH stop and target (`ambiguous_bar=True`).
+    - When price gaps past the stop at bar open, fills at realistic `min(open, stop)` (LONG) or
+      `max(open, stop)` (SHORT) rather than the unachievable stop trigger price (`gap_fill=True`).
+    """
+    side_norm = str(side or "LONG").strip().upper()
+    is_short = side_norm in ("SHORT", "DOWN")
+    o = float(open_price)
+    h = float(high_price)
+    l = float(low_price)
+
+    if is_short:
+        stop_touched = (stop_price is not None) and (h >= float(stop_price))
+        target_touched = (target_price is not None) and (l <= float(target_price))
+        partial_touched = (partial_target_price is not None) and (l <= float(partial_target_price))
+    else:
+        stop_touched = (stop_price is not None) and (l <= float(stop_price))
+        target_touched = (target_price is not None) and (h >= float(target_price))
+        partial_touched = (partial_target_price is not None) and (h >= float(partial_target_price))
+
+    ambiguous_bar = bool(stop_touched and (target_touched or partial_touched))
+    gap_fill = False
+    raw_fill_price: Optional[float] = None
+    outcome = "NONE"
+    resolution_rule = "NO_TRIGGER"
+
+    if stop_touched and stop_price is not None:
+        sp = float(stop_price)
+        if is_short:
+            raw_fill_price = max(o, sp)
+            gap_fill = o > sp
+        else:
+            raw_fill_price = min(o, sp)
+            gap_fill = o < sp
+        outcome = "STOP_FIRST"
+        if ambiguous_bar:
+            resolution_rule = "CONSERVATIVE_STOP_FIRST"
+        elif gap_fill:
+            resolution_rule = "GAP_THROUGH_STOP"
+        else:
+            resolution_rule = "UNAMBIGUOUS_STOP"
+    elif partial_touched and partial_target_price is not None:
+        ptp = float(partial_target_price)
+        if is_short:
+            raw_fill_price = min(o, ptp)
+            gap_fill = o < ptp
+        else:
+            raw_fill_price = max(o, ptp)
+            gap_fill = o > ptp
+        outcome = "PARTIAL_TARGET"
+        resolution_rule = "GAP_THROUGH_TARGET" if gap_fill else "UNAMBIGUOUS_TARGET"
+    elif target_touched and target_price is not None:
+        tp = float(target_price)
+        if is_short:
+            raw_fill_price = min(o, tp)
+            gap_fill = o < tp
+        else:
+            raw_fill_price = max(o, tp)
+            gap_fill = o > tp
+        outcome = "TARGET_HIT"
+        resolution_rule = "GAP_THROUGH_TARGET" if gap_fill else "UNAMBIGUOUS_TARGET"
+
+    return {
+        "outcome": outcome,
+        "stop_touched": stop_touched,
+        "target_touched": target_touched,
+        "partial_target_touched": partial_touched,
+        "ambiguous_bar": ambiguous_bar,
+        "gap_fill": gap_fill,
+        "raw_fill_price": raw_fill_price,
+        "resolution_rule": resolution_rule,
+    }
+
+
+@dataclass
+class ExecutionDiagnosticsTracker:
+    """Mutable per-backtest diagnostics accumulator for conservative fill auditing (Q01 / F18)."""
+
+    ambiguous_bars_count: int = 0
+    partial_fills_count: int = 0
+    buy_partial_fills_count: int = 0
+    sell_partial_fills_count: int = 0
+    sell_liquidity_capped: bool = False
+    gap_stop_fills_count: int = 0
+    unfilled_liquidity_events_count: int = 0
+    execution_model_version: str = EXECUTION_MODEL_VERSION
+
+    def record_leg(self, side: str, leg: Dict[str, Any]) -> None:
+        side_norm = str(side or "").strip().upper()
+        if leg.get("liquidity_capped"):
+            if side_norm == "SELL":
+                self.sell_liquidity_capped = True
+            if leg.get("partial_fill"):
+                self.partial_fills_count += 1
+                if side_norm == "SELL":
+                    self.sell_partial_fills_count += 1
+                else:
+                    self.buy_partial_fills_count += 1
+            elif float(leg.get("qty") or 0.0) <= 0.0 and float(leg.get("desired_qty") or 0.0) > 0.0:
+                self.unfilled_liquidity_events_count += 1
+
+    def record_intrabar_resolution(self, resolution: Dict[str, Any]) -> None:
+        if resolution.get("ambiguous_bar"):
+            self.ambiguous_bars_count += 1
+        if resolution.get("outcome") == "STOP_FIRST" and resolution.get("gap_fill"):
+            self.gap_stop_fills_count += 1
+
+    def to_dict(self) -> Dict[str, Any]:
+        return {
+            "execution_model_version": self.execution_model_version,
+            "ambiguous_bars_count": int(self.ambiguous_bars_count),
+            "partial_fills_count": int(self.partial_fills_count),
+            "buy_partial_fills_count": int(self.buy_partial_fills_count),
+            "sell_partial_fills_count": int(self.sell_partial_fills_count),
+            "sell_liquidity_capped": bool(self.sell_liquidity_capped),
+            "gap_stop_fills_count": int(self.gap_stop_fills_count),
+            "unfilled_liquidity_events_count": int(self.unfilled_liquidity_events_count),
+        }

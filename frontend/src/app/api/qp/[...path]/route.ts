@@ -22,7 +22,52 @@ const ALLOWED_PREFIXES = new Set([
   "reports",
   "monitor",
   "strategy-lab",
+  "jobs",
+  "sync",
 ]);
+
+type ServerRuntimeMode = "local_research" | "cloud" | "development";
+
+const MIN_LOCAL_SESSION_TOKEN_LENGTH = 32;
+const LOOPBACK_ORIGIN_RE = /^http:\/\/(127\.0\.0\.1|localhost)(?::([1-9]\d{0,4}))?$/;
+
+function isValidLocalSessionToken(token: string | undefined): token is string {
+  return Boolean(
+    token &&
+      token === token.trim() &&
+      token.length >= MIN_LOCAL_SESSION_TOKEN_LENGTH,
+  );
+}
+
+function isValidLoopbackOrigin(origin: string | null): boolean {
+  if (origin === null) return true;
+  if (origin !== origin.trim() || origin.includes("\n") || origin.includes("\r")) {
+    return false;
+  }
+  const m = LOOPBACK_ORIGIN_RE.exec(origin);
+  if (!m) return false;
+  if (m[2] !== undefined) {
+    const port = Number(m[2]);
+    if (!Number.isInteger(port) || port < 1 || port > 65535) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function resolveServerRuntimeMode(): ServerRuntimeMode {
+  const rawMode = (process.env.RUNTIME_MODE || "").trim().toLowerCase().replace(/-/g, "_");
+  if (rawMode === "local_research") return "local_research";
+  if (rawMode === "cloud" || rawMode === "production" || rawMode === "prod") return "cloud";
+  if (rawMode === "development" || rawMode === "dev" || rawMode === "local_dev") {
+    return "development";
+  }
+  const serviceSecret = process.env.INTERNAL_SERVICE_SECRET?.trim();
+  const rawLocalToken = process.env.LOCAL_SESSION_TOKEN;
+  if (!serviceSecret && isValidLocalSessionToken(rawLocalToken)) return "local_research";
+  if (serviceSecret || process.env.NODE_ENV === "production") return "cloud";
+  return "development";
+}
 
 function getClientIp(req: NextRequest): string {
   const fwd = req.headers.get("x-forwarded-for");
@@ -37,6 +82,16 @@ async function proxyRequest(
   req: NextRequest,
   context: { params: Promise<{ path: string[] }> },
 ) {
+  const runtimeMode = resolveServerRuntimeMode();
+  if (runtimeMode === "local_research" && req.headers.has("origin")) {
+    if (!isValidLoopbackOrigin(req.headers.get("origin"))) {
+      return NextResponse.json(
+        { detail: "ORIGIN_FORBIDDEN", code: "ORIGIN_FORBIDDEN" },
+        { status: 403 },
+      );
+    }
+  }
+
   const { path } = await context.params;
   if (!Array.isArray(path) || path.length === 0) {
     return NextResponse.json(
@@ -55,18 +110,44 @@ async function proxyRequest(
   }
 
   const rootSegment = path[0];
+  const serviceSecret = process.env.INTERNAL_SERVICE_SECRET?.trim();
+  const rawLocalSessionToken = process.env.LOCAL_SESSION_TOKEN;
+  const hasValidLocalToken = isValidLocalSessionToken(rawLocalSessionToken);
+  const localSessionToken = hasValidLocalToken ? rawLocalSessionToken : "";
+
   if (rootSegment === "session" && path.length === 1 && req.method.toUpperCase() === "GET") {
-    const serviceSecret = process.env.INTERNAL_SERVICE_SECRET?.trim();
+    if (runtimeMode === "local_research") {
+      return NextResponse.json(
+        {
+          authenticated: hasValidLocalToken,
+          gateway_auth_enabled: false,
+          role: "local_owner",
+          access_tier: "LOCAL_RESEARCH",
+          runtime_mode: "local_research",
+          can_access_private: hasValidLocalToken,
+          can_mutate: hasValidLocalToken,
+          can_mutate_local_research: hasValidLocalToken,
+          can_execute_live: false,
+          user: null,
+        },
+        { headers: { "cache-control": "no-store" } },
+      );
+    }
+
     const session = serviceSecret ? await getServerSession(req.headers) : null;
     const admin = isAdminSession(session);
     if (serviceSecret) {
       return NextResponse.json(
         {
+          authenticated: admin,
           gateway_auth_enabled: true,
           role: admin ? "admin" : "public",
+          access_tier: admin ? "ADMIN" : "PUBLIC_READ_ONLY",
+          runtime_mode: "cloud",
           can_access_private: admin,
           can_mutate: admin,
-          access_tier: admin ? "ADMIN" : "PUBLIC_READ_ONLY",
+          can_mutate_local_research: admin,
+          can_execute_live: admin,
           user: session?.user
             ? {
                 name: session.user.name,
@@ -79,14 +160,19 @@ async function proxyRequest(
       );
     }
 
-    // Local dev mode without frontend INTERNAL_SERVICE_SECRET: verify if backend enforces gateway auth
+    // Local dev mode without frontend INTERNAL_SERVICE_SECRET: verify if backend enforces gateway or local auth
     const backendBase = (
       process.env.BACKEND_URL ||
       process.env.INTERNAL_API_BASE_URL ||
       "http://127.0.0.1:8000"
     ).replace(/\/+$/, "");
     try {
+      const probeHeaders = new Headers();
+      if (hasValidLocalToken) {
+        probeHeaders.set("X-QuantPilot-Local-Token", localSessionToken);
+      }
       const probe = await fetch(`${backendBase}/api/settings/reachability`, {
+        headers: probeHeaders,
         cache: "no-store",
         signal: AbortSignal.timeout(3_000),
       });
@@ -94,31 +180,75 @@ async function proxyRequest(
         const data = (await probe.json()) as {
           gateway_auth_enabled?: boolean;
           viewer_role?: string;
+          runtime_mode?: string;
+          access_tier?: string;
         };
+        if (data.runtime_mode === "local_research" || data.viewer_role === "local_owner") {
+          return NextResponse.json(
+            {
+              authenticated: true,
+              gateway_auth_enabled: false,
+              role: "local_owner",
+              access_tier: "LOCAL_RESEARCH",
+              runtime_mode: "local_research",
+              can_access_private: true,
+              can_mutate: true,
+              can_mutate_local_research: true,
+              can_execute_live: false,
+              user: null,
+            },
+            { headers: { "cache-control": "no-store" } },
+          );
+        }
         const backendAuth = Boolean(data.gateway_auth_enabled);
         const canPriv = !backendAuth || data.viewer_role === "admin";
         return NextResponse.json(
           {
+            authenticated: canPriv,
             gateway_auth_enabled: backendAuth,
             role: canPriv ? (backendAuth ? "admin" : "local_owner") : "public",
+            access_tier: !backendAuth ? "LOCAL_DEV" : canPriv ? "ADMIN" : "PUBLIC_READ_ONLY",
+            runtime_mode: data.runtime_mode || (backendAuth ? "cloud" : "development"),
             can_access_private: canPriv,
             can_mutate: canPriv,
-            access_tier: !backendAuth ? "LOCAL_DEV" : canPriv ? "ADMIN" : "PUBLIC_READ_ONLY",
+            can_mutate_local_research: canPriv,
+            can_execute_live: canPriv && (!backendAuth || data.viewer_role === "admin"),
             user: null,
           },
           { headers: { "cache-control": "no-store" } },
         );
       }
     } catch {
-      /* backend offline — fall back to local_owner capabilities so real offline state surfaces cleanly */
+      /* backend offline — fall back safely per configured runtimeMode */
+    }
+    if (runtimeMode === "cloud") {
+      return NextResponse.json(
+        {
+          authenticated: false,
+          gateway_auth_enabled: true,
+          role: "public",
+          access_tier: "PUBLIC_READ_ONLY",
+          runtime_mode: "cloud",
+          can_access_private: false,
+          can_mutate: false,
+          can_mutate_local_research: false,
+          can_execute_live: false,
+          user: null,
+        },
+        { headers: { "cache-control": "no-store" } },
+      );
     }
     return NextResponse.json(
       {
+        authenticated: true,
         gateway_auth_enabled: false,
         role: "local_owner",
+        access_tier: "LOCAL_DEV",
+        runtime_mode: "development",
         can_access_private: true,
         can_mutate: true,
-        access_tier: "LOCAL_DEV",
+        can_mutate_local_research: true,
+        can_execute_live: true,
         user: null,
       },
       { headers: { "cache-control": "no-store" } },
@@ -134,11 +264,13 @@ async function proxyRequest(
 
   const pathStr = path.map(encodeURIComponent).join("/");
   const method = req.method.toUpperCase();
-  const serviceSecret = process.env.INTERNAL_SERVICE_SECRET?.trim();
-  const session = serviceSecret ? await getServerSession(req.headers) : null;
+  const session =
+    runtimeMode !== "local_research" && serviceSecret
+      ? await getServerSession(req.headers)
+      : null;
   const admin = isAdminSession(session);
 
-  if (admin && method !== "GET" && method !== "HEAD") {
+  if (runtimeMode !== "local_research" && admin && method !== "GET" && method !== "HEAD") {
     const site = process.env.BETTER_AUTH_URL?.trim() || req.nextUrl.origin;
     if (req.headers.get("origin") !== new URL(site).origin) {
       return NextResponse.json(
@@ -148,7 +280,7 @@ async function proxyRequest(
     }
   }
 
-  if (serviceSecret && !admin) {
+  if (runtimeMode !== "local_research" && serviceSecret && !admin) {
     const rl = await checkRateLimit(`ip:${getClientIp(req)}`, {
       prefix: "qp:bff:public",
       limit: 60,
@@ -185,11 +317,31 @@ async function proxyRequest(
   if (contentType) forwardHeaders.set("content-type", contentType);
   const accept = req.headers.get("accept");
   if (accept) forwardHeaders.set("accept", accept);
+  const inboundReqId = req.headers.get("x-request-id")?.trim();
+  if (inboundReqId && inboundReqId.length <= 128 && !/[\r\n]/.test(inboundReqId)) {
+    forwardHeaders.set("x-request-id", inboundReqId);
+  }
 
-  // Strip any client-supplied internal headers and attach authoritative BFF credentials.
-  forwardHeaders.set("X-QuantPilot-User-Role", admin ? "admin" : "public");
-  if (serviceSecret) {
-    forwardHeaders.set("X-QuantPilot-Service-Secret", serviceSecret);
+  // Strip any client-supplied internal headers and attach authoritative server-side credentials.
+  if (runtimeMode === "local_research") {
+    forwardHeaders.set("X-QuantPilot-User-Role", "local_owner");
+    if (req.headers.has("origin")) {
+      const reqOrigin = req.headers.get("origin");
+      if (reqOrigin !== null) {
+        forwardHeaders.set("origin", reqOrigin);
+      }
+    }
+    if (hasValidLocalToken) {
+      forwardHeaders.set("X-QuantPilot-Local-Token", localSessionToken);
+    }
+  } else {
+    forwardHeaders.set("X-QuantPilot-User-Role", admin ? "admin" : "public");
+    if (serviceSecret) {
+      forwardHeaders.set("X-QuantPilot-Service-Secret", serviceSecret);
+    }
+    if (hasValidLocalToken) {
+      forwardHeaders.set("X-QuantPilot-Local-Token", localSessionToken);
+    }
   }
 
   const body =
@@ -200,6 +352,7 @@ async function proxyRequest(
       (req.headers.get("accept") || "").includes("text/event-stream") ||
       (path[0] === "market" && path[1] === "stream");
     const isLongRoute =
+      path[0] === "jobs" ||
       (path[0] === "reports" && path[1] === "daily" && path[2] === "generate") ||
       (path[0] === "monitor" && path[1] === "scan") ||
       (path[0] === "strategy-lab" && (path[1] === "verify" || path[1] === "arena" || path[1] === "rd"));
@@ -229,6 +382,10 @@ async function proxyRequest(
     const respHeaders = new Headers();
     if (respContentType) {
       respHeaders.set("content-type", respContentType);
+    }
+    for (const hdrName of ["x-request-id", "x-trace-id", "content-disposition"]) {
+      const val = upstream.headers.get(hdrName);
+      if (val) respHeaders.set(hdrName, val);
     }
     respHeaders.set("cache-control", "no-store");
 
@@ -267,4 +424,20 @@ export async function PATCH(req: NextRequest, ctx: { params: Promise<{ path: str
 
 export async function DELETE(req: NextRequest, ctx: { params: Promise<{ path: string[] }> }) {
   return proxyRequest(req, ctx);
+}
+
+export async function OPTIONS(req: NextRequest, _ctx: { params: Promise<{ path: string[] }> }) {
+  const runtimeMode = resolveServerRuntimeMode();
+  if (runtimeMode === "local_research" && req.headers.has("origin")) {
+    if (!isValidLoopbackOrigin(req.headers.get("origin"))) {
+      return NextResponse.json(
+        { detail: "ORIGIN_FORBIDDEN", code: "ORIGIN_FORBIDDEN" },
+        { status: 403 },
+      );
+    }
+  }
+  return new NextResponse(null, {
+    status: 204,
+    headers: { "cache-control": "no-store" },
+  });
 }

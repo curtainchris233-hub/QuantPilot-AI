@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
+import { useVirtualizer } from "@tanstack/react-virtual";
 import clsx from "clsx";
 import {
   AlertTriangle,
@@ -588,6 +589,20 @@ export default function ScreenerPage() {
     return items;
   }, [clientEval.matched, appliedForm.sort_by, appliedForm.sort_desc]);
 
+  const screenerScrollRef = useRef<HTMLDivElement | null>(null);
+  const rowVirtualizer = useVirtualizer({
+    count: sortedItems.length,
+    getScrollElement: () => screenerScrollRef.current,
+    estimateSize: () => 56,
+    overscan: 8,
+  });
+  const virtualRows = rowVirtualizer.getVirtualItems();
+  const virtualPaddingTop = virtualRows.length > 0 ? virtualRows[0].start : 0;
+  const virtualPaddingBottom =
+    virtualRows.length > 0
+      ? Math.max(0, rowVirtualizer.getTotalSize() - virtualRows[virtualRows.length - 1].end)
+      : 0;
+
   const excludedRows = useMemo(() => {
     return Object.entries(clientEval.excluded)
       .filter(([, v]) => v > 0)
@@ -1058,81 +1073,117 @@ export default function ScreenerPage() {
                 />
               </div>
             ) : (
-              <TableWrap>
-                <thead>
-                  <tr>
-                    <Th className="sticky left-0 z-10 bg-panelSolid/95 backdrop-blur-sm">标的与核心驱动</Th>
-                    <Th align="right">现价</Th>
-                    <Th align="right">涨跌</Th>
-                    <SortableTh
-                      label="市值"
-                      col="market_cap"
-                      activeCol={appliedForm.sort_by}
-                      desc={appliedForm.sort_desc}
-                      onToggle={toggleColumnSort}
-                    />
-                    <SortableTh
-                      label="PE"
-                      col="pe_ratio"
-                      activeCol={appliedForm.sort_by}
-                      desc={appliedForm.sort_desc}
-                      onToggle={toggleColumnSort}
-                    />
-                    <SortableTh
-                      label="PB"
-                      col="pb_ratio"
-                      activeCol={appliedForm.sort_by}
-                      desc={appliedForm.sort_desc}
-                      onToggle={toggleColumnSort}
-                    />
-                    <SortableTh
-                      label="投资"
-                      col="investment_score"
-                      activeCol={appliedForm.sort_by}
-                      desc={appliedForm.sort_desc}
-                      onToggle={toggleColumnSort}
-                    />
-                    <SortableTh
-                      label="时机"
-                      col="timing_score"
-                      activeCol={appliedForm.sort_by}
-                      desc={appliedForm.sort_desc}
-                      onToggle={toggleColumnSort}
-                    />
-                    <SortableTh
-                      label="风险"
-                      col="risk_score"
-                      activeCol={appliedForm.sort_by}
-                      desc={appliedForm.sort_desc}
-                      onToggle={toggleColumnSort}
-                    />
-                    <SortableTh
-                      label="综合"
-                      col="composite_score"
-                      activeCol={appliedForm.sort_by}
-                      desc={appliedForm.sort_desc}
-                      onToggle={toggleColumnSort}
-                    />
-                    <Th align="right">数据质量</Th>
-                    <Th align="right">自选</Th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {sortedItems.map((item) => {
-                    const key = item.symbol.toUpperCase();
-                    return (
-                      <ScreenerRow
-                        key={item.symbol}
-                        item={item}
-                        inWatch={watchSet.has(key)}
-                        watchBusy={watchBusySym === key}
-                        canAccessPrivate={canAccessPrivate}
-                        onToggleWatch={() => toggleWatch(item.symbol)}
+              <div
+                ref={screenerScrollRef}
+                className="max-h-[680px] w-full max-w-full overflow-auto"
+                data-virtualized-rows={sortedItems.length}
+              >
+                <table className="w-full min-w-[640px] border-collapse text-body">
+                  <thead className="sticky top-0 z-20">
+                    <tr>
+                      <Th className="sticky left-0 z-30 bg-panelSolid/95 backdrop-blur-sm">标的与核心驱动</Th>
+                      <Th align="right">现价</Th>
+                      <Th align="right">涨跌</Th>
+                      <SortableTh
+                        label="市值"
+                        col="market_cap"
+                        activeCol={appliedForm.sort_by}
+                        desc={appliedForm.sort_desc}
+                        onToggle={toggleColumnSort}
                       />
-                    );
-                  })}
-                </tbody>
-              </TableWrap>
+                      <SortableTh
+                        label="PE"
+                        col="pe_ratio"
+                        activeCol={appliedForm.sort_by}
+                        desc={appliedForm.sort_desc}
+                        onToggle={toggleColumnSort}
+                      />
+                      <SortableTh
+                        label="PB"
+                        col="pb_ratio"
+                        activeCol={appliedForm.sort_by}
+                        desc={appliedForm.sort_desc}
+                        onToggle={toggleColumnSort}
+                      />
+                      <SortableTh
+                        label="投资"
+                        col="investment_score"
+                        activeCol={appliedForm.sort_by}
+                        desc={appliedForm.sort_desc}
+                        onToggle={toggleColumnSort}
+                      />
+                      <SortableTh
+                        label="时机"
+                        col="timing_score"
+                        activeCol={appliedForm.sort_by}
+                        desc={appliedForm.sort_desc}
+                        onToggle={toggleColumnSort}
+                      />
+                      <SortableTh
+                        label="风险"
+                        col="risk_score"
+                        activeCol={appliedForm.sort_by}
+                        desc={appliedForm.sort_desc}
+                        onToggle={toggleColumnSort}
+                      />
+                      <SortableTh
+                        label="综合"
+                        col="composite_score"
+                        activeCol={appliedForm.sort_by}
+                        desc={appliedForm.sort_desc}
+                        onToggle={toggleColumnSort}
+                      />
+                      <Th align="right">数据质量</Th>
+                      <Th align="right">自选</Th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {virtualRows.length > 0 ? (
+                      <>
+                        {virtualPaddingTop > 0 ? (
+                          <tr aria-hidden>
+                            <td colSpan={12} style={{ height: `${virtualPaddingTop}px`, padding: 0, border: 0 }} />
+                          </tr>
+                        ) : null}
+                        {virtualRows.map((vRow) => {
+                          const item = sortedItems[vRow.index];
+                          if (!item) return null;
+                          const key = item.symbol.toUpperCase();
+                          return (
+                            <ScreenerRow
+                              key={item.symbol}
+                              item={item}
+                              inWatch={watchSet.has(key)}
+                              watchBusy={watchBusySym === key}
+                              canAccessPrivate={canAccessPrivate}
+                              onToggleWatch={() => toggleWatch(item.symbol)}
+                            />
+                          );
+                        })}
+                        {virtualPaddingBottom > 0 ? (
+                          <tr aria-hidden>
+                            <td colSpan={12} style={{ height: `${virtualPaddingBottom}px`, padding: 0, border: 0 }} />
+                          </tr>
+                        ) : null}
+                      </>
+                    ) : (
+                      sortedItems.slice(0, 40).map((item) => {
+                        const key = item.symbol.toUpperCase();
+                        return (
+                          <ScreenerRow
+                            key={item.symbol}
+                            item={item}
+                            inWatch={watchSet.has(key)}
+                            watchBusy={watchBusySym === key}
+                            canAccessPrivate={canAccessPrivate}
+                            onToggleWatch={() => toggleWatch(item.symbol)}
+                          />
+                        );
+                      })
+                    )}
+                  </tbody>
+                </table>
+              </div>
             )}
 
             {/* P1-03 / T12: Near-Miss Candidates when strict filters leave 0 or <= 2 matches */}

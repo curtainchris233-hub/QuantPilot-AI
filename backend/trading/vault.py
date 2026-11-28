@@ -59,7 +59,18 @@ def _resolve_master_key(key_path: Optional[Path] = None) -> bytes:
         return _coerce_fernet_key(env_key)
 
     env_path = os.environ.get("QUANTPILOT_VAULT_KEY_PATH", "").strip()
-    target = key_path or (Path(env_path) if env_path else _DEFAULT_KEY_PATH)
+    if key_path is not None:
+        target = Path(key_path)
+    elif env_path:
+        target = Path(env_path)
+    else:
+        from config import get_vault_key_path, resolve_user_data_dir
+
+        if resolve_user_data_dir() is not None:
+            target = get_vault_key_path(ensure_dirs=True)
+        else:
+            target = _DEFAULT_KEY_PATH
+
 
     with _key_lock:
         if target.exists():

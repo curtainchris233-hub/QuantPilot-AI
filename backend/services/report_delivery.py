@@ -19,22 +19,28 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional, Sequence
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
+import httpx
 from sqlalchemy.exc import IntegrityError
 
+import database
 from config import settings
-from database import Base, SessionLocal, engine
+from database import Base
 from decision.daily_report import ensure_daily_report_tables, generate_daily_report
 from decision.report_email import build_email_subject, render_daily_report_html, render_daily_report_text
 from models.setting import AppSetting
 from models.signal import DailyBrief, DailyReportDelivery
+from observability.telemetry import emit_structured_event, metrics_registry
 from sentinel.dispatcher import AlertDispatcher
 from sentinel.email_providers import (
+    RESEND_ENDPOINT,
+    EmailSendResult,
     OutgoingEmail,
     classify_delivery_stage,
     default_recipients,
     email_config_public,
     mask_email,
     parse_recipients,
+    resolve_email_provider,
     sanitize_provider_error,
     send_email,
 )
@@ -50,6 +56,11 @@ AUTO_RETRY_COOLDOWN_SECONDS = 600
 _TIME_RE = re.compile(r"^([01]\d|2[0-3]):([0-5]\d)$")
 
 
+def SessionLocal():
+    """Dynamic proxy to database.SessionLocal() so engine rebinds always apply."""
+    return database.SessionLocal()
+
+
 def _utc_now() -> datetime:
     return datetime.now(timezone.utc)
 
@@ -63,7 +74,7 @@ def _utc_naive(dt: Optional[datetime] = None) -> datetime:
 
 def _ensure_settings_table() -> None:
     try:
-        Base.metadata.create_all(bind=engine, tables=[AppSetting.__table__])
+        Base.metadata.create_all(bind=database.engine, tables=[AppSetting.__table__])
     except Exception:  # noqa: BLE001
         pass
 
@@ -354,21 +365,174 @@ def _load_or_build_brief(
     )
 
 
+def _build_provider_idempotency_key(
+    *,
+    date_str: str,
+    channel: str,
+    norm_kind: str,
+    dedupe_key: Optional[str],
+    row_id: int,
+) -> str:
+    """Derive a strictly stable provider Idempotency-Key across all retries for the same business slot (HZ-07).
+
+    NEVER appends attempt counters (`-aN`), so timeout retries and reclaimed stale slots always
+    send the exact same `Idempotency-Key` header to Resend.
+    """
+    if dedupe_key is not None:
+        return f"qp-daily-{date_str}-{channel}"
+    return f"qp-daily-{norm_kind.lower()}-{date_str}-{row_id}"
+
+
+def _is_uncertain_delivery_error(
+    error_detail: Optional[str],
+    delivery_stage: Optional[str] = None,
+) -> bool:
+    """True when an outbound send failed with an ambiguous transport/timeout error (provider may have accepted)."""
+    if str(delivery_stage or "").upper() == "TIMEOUT":
+        return True
+    err_l = str(error_detail or "").lower()
+    return any(
+        tok in err_l
+        for tok in (
+            "timeout",
+            "timed out",
+            "readtimeout",
+            "connecttimeout",
+            "writetimeout",
+            "pooltimeout",
+            "remoteprotocolerror",
+            "connection reset",
+            "网络错误",
+            "连接超时",
+            "超时",
+        )
+    )
+
+
+def _reconcile_resend_before_retry(
+    *,
+    idempotency_key: Optional[str],
+    provider_message_id: Optional[str] = None,
+    subject: Optional[str] = None,
+    recipients: Optional[Sequence[str]] = None,
+    timeout: float = 5.0,
+) -> Optional[EmailSendResult]:
+    """Query Resend before retrying an uncertain timeout/stale delivery to avoid duplicate sends (E06 / F20)."""
+    if resolve_email_provider() != "resend":
+        return None
+    api_key = (settings.RESEND_API_KEY or "").strip()
+    if not api_key or (not idempotency_key and not provider_message_id and not subject):
+        return None
+    headers = {
+        "Authorization": f"Bearer {api_key}",
+        "Accept": "application/json",
+    }
+    url = f"{RESEND_ENDPOINT}/{provider_message_id}" if provider_message_id else RESEND_ENDPOINT
+    t0 = time.perf_counter()
+    try:
+        resp = httpx.get(url, headers=headers, timeout=timeout)
+        if resp.status_code >= 300:
+            return None
+        body = resp.json()
+    except Exception:  # noqa: BLE001
+        return None
+
+    latency = round((time.perf_counter() - t0) * 1000.0, 1)
+    candidates: List[Dict[str, Any]] = []
+    if isinstance(body, dict):
+        if body.get("id"):
+            candidates.append(body)
+        if isinstance(body.get("data"), list):
+            candidates.extend(c for c in body["data"] if isinstance(c, dict))
+    elif isinstance(body, list):
+        candidates.extend(c for c in body if isinstance(c, dict))
+
+    norm_subject = (subject or "").strip()
+    norm_rcpts = {str(r).strip().lower() for r in (recipients or []) if str(r).strip()}
+
+    for rec in candidates:
+        rec_id = str(rec.get("id") or "").strip()
+        rec_idem = str(rec.get("idempotency_key") or "").strip()
+        rec_subj = str(rec.get("subject") or "").strip()
+        raw_to = rec.get("to")
+        if isinstance(raw_to, str):
+            rec_to = {raw_to.strip().lower()}
+        elif isinstance(raw_to, list):
+            rec_to = {str(x).strip().lower() for x in raw_to if str(x).strip()}
+        else:
+            rec_to = set()
+
+        subject_rcpt_match = (
+            bool(norm_subject)
+            and rec_subj == norm_subject
+            and (not norm_rcpts or bool(norm_rcpts & rec_to))
+        )
+        matched = (
+            (bool(provider_message_id) and rec_id == str(provider_message_id).strip())
+            or (bool(idempotency_key) and rec_idem == str(idempotency_key).strip())
+            or subject_rcpt_match
+        )
+        if not matched or not rec_id:
+            continue
+        last_ev = str(rec.get("last_event") or "accepted").strip().lower()
+        if last_ev in ("bounced", "failed", "complained", "suppressed"):
+            return None
+        stage = "DELIVERED" if last_ev == "delivered" else "PROVIDER_ACCEPTED"
+        metrics_registry.increment(
+            "daily_report",
+            "daily_report_reconciled_total",
+            1.0,
+            labels={"channel": "email", "outcome": "provider_accepted"},
+        )
+        return EmailSendResult(
+            ok=True,
+            status="SENT",
+            provider="resend",
+            message_id=rec_id[:128],
+            status_code=200,
+            latency_ms=latency,
+            delivery_stage=stage,
+        )
+    return None
+
+
 def _send_with_retries(
     msg: OutgoingEmail,
     *,
     max_attempts: int = 3,
     backoff_seconds: Sequence[float] = (1.0, 3.0),
+    reconcile_before_first: bool = False,
+    existing_provider_message_id: Optional[str] = None,
 ) -> tuple:
     attempts = 0
     last_res = None
     cap = max(1, min(int(max_attempts or 1), 5))
+
+    if reconcile_before_first and msg.idempotency_key:
+        reconciled = _reconcile_resend_before_retry(
+            idempotency_key=msg.idempotency_key,
+            provider_message_id=existing_provider_message_id,
+            subject=msg.subject,
+            recipients=msg.to,
+        )
+        if reconciled is not None and reconciled.ok:
+            return reconciled, 0
+
     for i in range(cap):
         attempts += 1
         last_res = send_email(msg)
         if last_res.ok or not last_res.retryable:
             break
         if i + 1 < cap:
+            if _is_uncertain_delivery_error(last_res.error, last_res.delivery_stage) and msg.idempotency_key:
+                reconciled = _reconcile_resend_before_retry(
+                    idempotency_key=msg.idempotency_key,
+                    provider_message_id=last_res.message_id or existing_provider_message_id,
+                    subject=msg.subject,
+                    recipients=msg.to,
+                )
+                if reconciled is not None and reconciled.ok:
+                    return reconciled, attempts
             delay = backoff_seconds[min(i, len(backoff_seconds) - 1)]
             if delay > 0:
                 time.sleep(delay)
@@ -481,11 +645,19 @@ def deliver_daily_report(
 
         db = SessionLocal()
         row: Optional[DailyReportDelivery] = None
+        reconcile_before_first = False
+        existing_provider_msg_id: Optional[str] = None
         try:
             if dedupe_key is not None:
                 existing = db.query(DailyReportDelivery).filter_by(dedupe_key=dedupe_key).first()
                 if existing is not None:
                     if existing.status == "SENT" and not force_resend:
+                        metrics_registry.increment(
+                            "daily_report",
+                            "daily_report_deduped_total",
+                            1.0,
+                            labels={"channel": ch, "outcome": "already_sent"},
+                        )
                         results.append(
                             {
                                 "channel": ch,
@@ -496,6 +668,12 @@ def deliver_daily_report(
                         )
                         continue
                     if existing.status == "PENDING" and not _is_stale_pending(existing, now_utc):
+                        metrics_registry.increment(
+                            "daily_report",
+                            "daily_report_deduped_total",
+                            1.0,
+                            labels={"channel": ch, "outcome": "in_flight"},
+                        )
                         results.append(
                             {
                                 "channel": ch,
@@ -505,7 +683,15 @@ def deliver_daily_report(
                             }
                         )
                         continue
-                    # Reclaim FAILED / NOT_CONFIGURED / stale PENDING slot
+                    # Reclaim FAILED / NOT_CONFIGURED / stale PENDING slot — capture uncertain prior state first
+                    prev_was_stale_pending = existing.status == "PENDING"
+                    prev_error = existing.error_detail
+                    existing_provider_msg_id = existing.provider_message_id
+                    reconcile_before_first = bool(
+                        prev_was_stale_pending
+                        or existing_provider_msg_id
+                        or _is_uncertain_delivery_error(prev_error)
+                    )
                     existing.status = "PENDING"
                     existing.brief_id = brief_id
                     existing.subject = subject[:255]
@@ -566,11 +752,12 @@ def deliver_daily_report(
 
             # Perform real outbound delivery
             if ch == "email":
-                attempt_no = int(row.attempts or 0) + 1
-                idem = (
-                    f"qp-daily-{date_str}-{ch}-a{attempt_no}"
-                    if norm_kind == "SCHEDULED"
-                    else f"qp-daily-{norm_kind.lower()}-{date_str}-{row.id}-a{attempt_no}"
+                idem = _build_provider_idempotency_key(
+                    date_str=date_str,
+                    channel=ch,
+                    norm_kind=norm_kind,
+                    dedupe_key=dedupe_key,
+                    row_id=int(row.id),
                 )
                 msg = OutgoingEmail(
                     subject=subject,
@@ -584,6 +771,8 @@ def deliver_daily_report(
                     msg,
                     max_attempts=1 if is_test else int(settings.DAILY_REPORT_MAX_ATTEMPTS or 3),
                     backoff_seconds=retry_backoff,
+                    reconcile_before_first=reconcile_before_first and not is_test,
+                    existing_provider_message_id=existing_provider_msg_id,
                 )
                 row.provider = send_res.provider
                 row.attempts = int(row.attempts or 0) + tries
@@ -612,6 +801,23 @@ def deliver_daily_report(
 
             db.commit()
             db.refresh(row)
+            metrics_registry.increment(
+                "daily_report",
+                "daily_report_deliveries_total",
+                1.0,
+                labels={"channel": ch, "status": str(row.status).lower()},
+            )
+            emit_structured_event(
+                "daily_report",
+                "report_delivery_completed",
+                level="INFO" if row.status == "SENT" else "WARNING",
+                fields={
+                    "channel": ch,
+                    "status": row.status,
+                    "attempts": row.attempts,
+                    "kind": norm_kind,
+                },
+            )
             results.append(
                 {
                     "channel": ch,

@@ -47,6 +47,8 @@ backend/data/*.sqlite3
 *.sqlite3
 data_cache/
 backend/data/r2_local/
+backend/data/backups/
+backend/data/logs/
 postgres_data/
 redis_data/
 
@@ -67,3 +69,11 @@ Thumbs.db
 .idea/
 *.swp
 *.swo
+.agents/
+
+# Playwright & Desktop Packaging Artifacts
+frontend/test-results/
+frontend/playwright-report/
+desktop/dist/
+desktop/release/
+desktop/resources/

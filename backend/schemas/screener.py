@@ -1,0 +1,61 @@
+"""Authoritative OpenAPI response schemas for /api/screener/*."""
+
+from __future__ import annotations
+
+from typing import Any, Dict, List, Optional
+from schemas.common import FlexibleSchema
+
+
+class ScreenerUniverseResponse(FlexibleSchema):
+    symbols: List[str] = []
+    count: int
+    markets: List[Dict[str, Any]] = []
+    themes: List[Dict[str, Any]] = []
+    capabilities: List[Dict[str, Any]] = []
+
+
+class ScreenerItemSchema(FlexibleSchema):
+    symbol: str
+    name: Optional[str] = None
+    market: Optional[str] = None
+    currency: Optional[str] = None
+    price: Optional[float] = None
+    change_percent: Optional[float] = None
+    investment_score: float
+    timing_score: float
+    risk_score: float
+    composite_score: float
+    market_cap: Optional[float] = None
+    pe_ratio: Optional[float] = None
+    pb_ratio: Optional[float] = None
+    valuation_applicable: Optional[bool] = None
+    quality_status: Optional[str] = None
+    summary_note: Optional[str] = None
+
+
+class ScreenerNearMissSchema(FlexibleSchema):
+    symbol: str
+    name: Optional[str] = None
+    composite_score: Optional[float] = None
+    failed_reasons: Optional[List[str]] = None
+
+
+class ScreenerScanResponse(FlexibleSchema):
+    status: str
+    coverage_status: str
+    pool: Dict[str, Any] = {}
+    total_scanned: int
+    evaluated_count: int
+    failed_count: int
+    partial_fundamentals_count: Optional[int] = None
+    degraded_inputs_count: Optional[int] = None
+    matches_count: int
+    excluded: Dict[str, int] = {}
+    score_formula: Dict[str, Any] = {}
+    filters_applied: Dict[str, Any] = {}
+    errors: List[Dict[str, Any]] = []
+    items: List[ScreenerItemSchema] = []
+    all_items: List[ScreenerItemSchema] = []
+    near_misses: List[ScreenerNearMissSchema] = []
+    score_note: Optional[str] = None
+    as_of: str

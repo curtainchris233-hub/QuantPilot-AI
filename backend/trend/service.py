@@ -20,7 +20,7 @@ from trend.planner import (
 
 logger = logging.getLogger(__name__)
 
-SUPPORTED_TREND_INTERVALS = ("1mo", "1wk", "1d", "60m")
+SUPPORTED_TREND_INTERVALS = ("1mo", "1wk", "1d", "4h", "60m")
 
 
 class TrendDataUnavailableError(RuntimeError):
@@ -102,6 +102,7 @@ def analyze_symbol_trend(
     force_refresh: bool = False,
     preset: str = "practical",
     ma_trend_filter: bool = False,
+    cutoff_ts: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Full Chanlun K-line decomposition, multi-timeframe verdict, structural plan & replay."""
     ident = resolve_symbol_identity(symbol)
@@ -112,6 +113,8 @@ def analyze_symbol_trend(
     req_iv = (interval or "1d").strip().lower()
     if req_iv == "1h":
         req_iv = "60m"
+    elif req_iv == "240m":
+        req_iv = "4h"
     elif req_iv == "1w":
         req_iv = "1wk"
     elif req_iv == "1m":
@@ -133,9 +136,10 @@ def analyze_symbol_trend(
         force_refresh=force_refresh,
     )
 
-    # Honest fallback when 60m is requested on a market/symbol without free 60m coverage (e.g. A-Shares)
-    if not full_bars and effective_iv == "60m":
-        reason = bar_prov.get("unavailable_reason") or "60分钟线暂不可用"
+    # Honest fallback when 60m/4h is requested on a market/symbol without free intraday coverage (e.g. A-Shares)
+    if not full_bars and effective_iv in ("60m", "4h"):
+        iv_zh = "4小时线" if effective_iv == "4h" else "60分钟线"
+        reason = bar_prov.get("unavailable_reason") or f"{iv_zh}暂不可用"
         effective_iv = "1d"
         full_bars, bar_prov = gateway.get_trend_bars(
             canonical,
@@ -156,9 +160,20 @@ def analyze_symbol_trend(
     if total_bars < 5:
         raise TrendDataUnavailableError(f"{canonical} 有效 K 线不足 5 根，无法生成趋势工作台视图。")
 
-    is_replay = cutoff_index is not None and cutoff_index < total_bars - 1
-    if cutoff_index is not None:
-        clamped_cutoff = max(9 if total_bars >= 10 else 0, min(int(cutoff_index), total_bars - 1))
+    resolved_cutoff_idx = cutoff_index
+    if resolved_cutoff_idx is None and cutoff_ts:
+        cutoff_clean = str(cutoff_ts).strip()
+        matched_indices = [
+            idx_b
+            for idx_b, cb in enumerate(clean_full_bars)
+            if str(cb.get("label") or "") <= cutoff_clean
+        ]
+        if matched_indices:
+            resolved_cutoff_idx = matched_indices[-1]
+
+    is_replay = resolved_cutoff_idx is not None and resolved_cutoff_idx < total_bars - 1
+    if resolved_cutoff_idx is not None:
+        clamped_cutoff = max(9 if total_bars >= 10 else 0, min(int(resolved_cutoff_idx), total_bars - 1))
     else:
         clamped_cutoff = total_bars - 1
 
@@ -168,8 +183,8 @@ def analyze_symbol_trend(
         future_slice = clean_full_bars[clamped_cutoff + 1 :]
         chanlun = analyze_chanlun(visible_slice, config=cfg)
         cutoff_date_str = str(visible_slice[-1]["label"])[:10]
-        if effective_iv == "60m":
-            # Higher-timeframe bars carry a session date but no closing timestamp.
+        if effective_iv in ("60m", "4h"):
+            # Higher-timeframe bars carry a session date but no closing timestamp; shift 1 day back to avoid lookahead.
             cutoff_date_str = (date.fromisoformat(cutoff_date_str) - timedelta(days=1)).isoformat()
         pre_map = {effective_iv: {"chanlun": chanlun, "prov": bar_prov}}
         resonance = build_multi_timeframe_resonance(

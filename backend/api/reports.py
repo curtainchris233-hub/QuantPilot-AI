@@ -8,6 +8,13 @@ from typing import Any, Dict, List, Optional
 from fastapi import APIRouter, Body, HTTPException, Query
 
 from decision.daily_report import generate_daily_report
+from schemas.reports import (
+    DailyReportDeliveriesResponse,
+    DailyReportDetailResponse,
+    DailyReportGenerateResponse,
+    DailyReportSendResponse,
+    DailyReportsListResponse,
+)
 from services.report_delivery import (
     deliver_daily_report,
     get_daily_report_detail,
@@ -22,7 +29,11 @@ logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/reports", tags=["Daily Research Reports"])
 
 
-@router.get("/daily")
+@router.get(
+    "/daily",
+    response_model=DailyReportsListResponse,
+    response_model_exclude_unset=True,
+)
 def api_list_daily_reports(
     limit: int = Query(default=30, ge=1, le=100),
     offset: int = Query(default=0, ge=0),
@@ -31,13 +42,21 @@ def api_list_daily_reports(
     return list_daily_reports(limit=limit, offset=offset)
 
 
-@router.get("/daily/deliveries")
+@router.get(
+    "/daily/deliveries",
+    response_model=DailyReportDeliveriesResponse,
+    response_model_exclude_unset=True,
+)
 def api_list_daily_deliveries(limit: int = Query(default=30, ge=1, le=200)):
     """Return recent daily report delivery records (email & secondary channels)."""
     return {"items": list_recent_deliveries(limit=limit)}
 
 
-@router.get("/daily/{date_str}")
+@router.get(
+    "/daily/{date_str}",
+    response_model=DailyReportDetailResponse,
+    response_model_exclude_unset=True,
+)
 def api_get_daily_report(date_str: str):
     """Return full daily report detail (structured JSON, Markdown, mobile HTML & deliveries)."""
     detail = get_daily_report_detail(date_str)
@@ -49,7 +68,11 @@ def api_get_daily_report(date_str: str):
     return detail
 
 
-@router.post("/daily/generate")
+@router.post(
+    "/daily/generate",
+    response_model=DailyReportGenerateResponse,
+    response_model_exclude_unset=True,
+)
 def api_generate_daily_report(payload: Optional[Dict[str, Any]] = Body(default=None)):
     """Generate (or regenerate) today's Asia/Shanghai multi-market research report."""
     body = dict(payload or {})
@@ -72,7 +95,11 @@ def api_generate_daily_report(payload: Optional[Dict[str, Any]] = Body(default=N
     }
 
 
-@router.post("/daily/{date_str}/send")
+@router.post(
+    "/daily/{date_str}/send",
+    response_model=DailyReportSendResponse,
+    response_model_exclude_unset=True,
+)
 def api_send_daily_report(
     date_str: str,
     payload: Optional[Dict[str, Any]] = Body(default=None),
@@ -100,7 +127,11 @@ def api_send_daily_report(
         )
 
 
-@router.post("/daily/test-send")
+@router.post(
+    "/daily/test-send",
+    response_model=DailyReportSendResponse,
+    response_model_exclude_unset=True,
+)
 def api_test_send_daily_report(payload: Optional[Dict[str, Any]] = Body(default=None)):
     """Send a clearly marked test email to verify real email delivery end-to-end."""
     body = dict(payload or {})

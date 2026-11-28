@@ -84,8 +84,12 @@ def sanitize_ohlcv_bar(
     close_val: Any,
     volume_val: Any,
     volume_multiplier: float = 1.0,
+    *,
+    price_decimals: int = 8,
+    volume_decimals: int = 8,
+    min_price: float = 5e-5,
 ) -> Optional[Dict[str, Any]]:
-    """Validate and sanitize a single OHLCV bar across all providers (MD-5)."""
+    """Validate and sanitize a single OHLCV bar across all providers while preserving float64 precision."""
     if not isinstance(date_str, str):
         return None
     d_clean = date_str.strip()[:10]
@@ -102,7 +106,7 @@ def sanitize_ohlcv_bar(
     c = safe_float(close_val)
     if o is None or h is None or l is None or c is None:
         return None
-    if o <= 0 or h <= 0 or l <= 0 or c <= 0:
+    if o < min_price or h < min_price or l < min_price or c < min_price:
         return None
     if h < l:
         return None
@@ -110,10 +114,10 @@ def sanitize_ohlcv_bar(
     h_clean = max(h, o, c)
     l_clean = min(l, o, c)
 
-    o_r = round(o, 4)
-    h_r = round(h_clean, 4)
-    l_r = round(l_clean, 4)
-    c_r = round(c, 4)
+    o_r = round(o, price_decimals)
+    h_r = round(h_clean, price_decimals)
+    l_r = round(l_clean, price_decimals)
+    c_r = round(c, price_decimals)
     if o_r <= 0 or h_r <= 0 or l_r <= 0 or c_r <= 0:
         return None
 
@@ -124,7 +128,7 @@ def sanitize_ohlcv_bar(
     else:
         v_scaled = v * mult
         v_clean = v_scaled if (math.isfinite(v_scaled) and v_scaled >= 0.0) else 0.0
-    v_r = round(v_clean, 2)
+    v_r = round(v_clean, volume_decimals)
     if not math.isfinite(v_r) or v_r < 0.0:
         v_r = 0.0
 
@@ -191,6 +195,8 @@ def _parse_tencent_timestamp(raw_ts: str, tz_name: str) -> Optional[str]:
 def _parse_yahoo_v8_bars_from_result(
     result_obj: Dict[str, Any],
     tz_name: str,
+    *,
+    prefer_raw: bool = False,
 ) -> tuple[List[Dict[str, Any]], str]:
     """Extract MD-1 adjustment-consistent, MD-3 localized, MD-5 sanitized bars from Yahoo v8 chart result."""
     if not isinstance(result_obj, dict):
@@ -255,19 +261,20 @@ def _parse_yahoo_v8_bars_from_result(
     valid_adj_flags = [(row[6] is not None and row[6] > 0) for row in candidates]
     valid_adj_count = sum(1 for flag in valid_adj_flags if flag)
     use_adjusted = False
-    if valid_adj_count == len(candidates):
-        use_adjusted = True
-    elif (
-        len(candidates) >= 2
-        and valid_adj_count == len(candidates) - 1
-        and not valid_adj_flags[-1]
-    ):
-        prev_c = candidates[-2][4]
-        prev_adj = candidates[-2][6]
-        if prev_adj is not None and prev_c > 0:
-            prev_ratio = prev_adj / prev_c
-            if 0.98 <= prev_ratio <= 1.02:
-                use_adjusted = True
+    if not prefer_raw:
+        if valid_adj_count == len(candidates):
+            use_adjusted = True
+        elif (
+            len(candidates) >= 2
+            and valid_adj_count == len(candidates) - 1
+            and not valid_adj_flags[-1]
+        ):
+            prev_c = candidates[-2][4]
+            prev_adj = candidates[-2][6]
+            if prev_adj is not None and prev_c > 0:
+                prev_ratio = prev_adj / prev_c
+                if 0.98 <= prev_ratio <= 1.02:
+                    use_adjusted = True
 
     adjustment_mode = "adjusted" if use_adjusted else "unadjusted"
     by_date: Dict[str, Dict[str, Any]] = {}
@@ -294,6 +301,8 @@ def fetch_yahoo_v8_bars(
     range_str: str = "2y",
     interval: str = "1d",
     timeout: float = 8.0,
+    *,
+    prefer_raw: bool = False,
 ) -> BarFetchResult:
     url = f"https://query1.finance.yahoo.com/v8/finance/chart/{ident['yahoo']}"
     resp = requests.get(
@@ -317,7 +326,9 @@ def fetch_yahoo_v8_bars(
         raise RuntimeError(f"Yahoo v8 returned no chart data: {err}")
 
     result_obj = results[0]
-    bars, adjustment_mode = _parse_yahoo_v8_bars_from_result(result_obj, ident["timezone"])
+    bars, adjustment_mode = _parse_yahoo_v8_bars_from_result(
+        result_obj, ident["timezone"], prefer_raw=prefer_raw
+    )
     if not bars:
         raise RuntimeError("Yahoo v8 returned zero valid OHLCV bars")
 
@@ -330,9 +341,14 @@ def fetch_yahoo_v8_bars(
     )
 
 
-def fetch_yfinance_bars(ident: Dict[str, str], period: str = "2y") -> BarFetchResult:
+def fetch_yfinance_bars(
+    ident: Dict[str, str],
+    period: str = "2y",
+    *,
+    prefer_raw: bool = False,
+) -> BarFetchResult:
     ticker = yf.Ticker(ident["yahoo"])
-    hist = ticker.history(period=period, interval="1d", auto_adjust=True)
+    hist = ticker.history(period=period, interval="1d", auto_adjust=not prefer_raw)
     if hist is None or hist.empty:
         raise RuntimeError(f"yfinance returned empty history for {ident['yahoo']}")
 
@@ -354,7 +370,11 @@ def fetch_yfinance_bars(ident: Dict[str, str], period: str = "2y") -> BarFetchRe
     if not bars:
         raise RuntimeError(f"yfinance produced zero valid bars for {ident['yahoo']}")
 
-    return BarFetchResult(bars=bars, source="yfinance", adjustment_mode="adjusted")
+    return BarFetchResult(
+        bars=bars,
+        source="yfinance",
+        adjustment_mode="unadjusted" if prefer_raw else "adjusted",
+    )
 
 
 def fetch_tencent_bars(
@@ -918,8 +938,11 @@ def sanitize_intraday_bar(
     low_val: Any,
     close_val: Any,
     volume_val: Any,
+    *,
+    price_decimals: int = 8,
+    volume_decimals: int = 8,
 ) -> Optional[Dict[str, Any]]:
-    """Validate and sanitize an intraday (e.g. 60m) OHLCV bar with Unix timestamp."""
+    """Validate and sanitize an intraday (e.g. 60m / 4h) OHLCV bar with Unix timestamp."""
     if ts_val is None or isinstance(ts_val, bool):
         return None
     try:
@@ -940,15 +963,15 @@ def sanitize_intraday_bar(
     if o <= 0 or h <= 0 or l <= 0 or c <= 0 or h < l:
         return None
 
-    o_r = round(o, 4)
-    h_r = round(max(h, o, c), 4)
-    l_r = round(min(l, o, c), 4)
-    c_r = round(c, 4)
+    o_r = round(o, price_decimals)
+    h_r = round(max(h, o, c), price_decimals)
+    l_r = round(min(l, o, c), price_decimals)
+    c_r = round(c, price_decimals)
     if o_r <= 0 or h_r <= 0 or l_r <= 0 or c_r <= 0:
         return None
 
     v = safe_float(volume_val)
-    v_r = round(v, 2) if (v is not None and v >= 0 and math.isfinite(v)) else 0.0
+    v_r = round(v, volume_decimals) if (v is not None and v >= 0 and math.isfinite(v)) else 0.0
 
     return {
         "time": ts_int,
@@ -962,24 +985,60 @@ def sanitize_intraday_bar(
     }
 
 
-def fetch_yahoo_v8_intraday_bars(
-    ident: Dict[str, str],
-    range_str: str = "3mo",
-    interval: str = "60m",
-    timeout: float = 8.0,
-) -> BarFetchResult:
-    """Fetch 60m intraday OHLCV bars from Yahoo Finance v8 chart API."""
-    url = f"https://query1.finance.yahoo.com/v8/finance/chart/{ident['yahoo']}"
-    resp = requests.get(
-        url,
-        params={"interval": interval, "range": range_str, "includePrePost": "false"},
-        headers=HTTP_HEADERS,
-        timeout=timeout,
-    )
-    if resp.status_code != 200:
-        raise RuntimeError(f"Yahoo v8 intraday HTTP {resp.status_code}")
+def aggregate_60m_bars_to_4h(
+    bars_60m: List[Dict[str, Any]],
+    tz_name: str,
+) -> List[Dict[str, Any]]:
+    """Causally aggregate ascending 60m bars into session-bounded 4h bars without cross-day leakage."""
+    if not bars_60m:
+        return []
+    now_sec = int(datetime.now(timezone.utc).timestamp())
+    is_utc_24h = tz_name == "UTC"
+    buckets: Dict[Any, List[Dict[str, Any]]] = {}
+    session_counts: Dict[str, int] = {}
 
-    payload = resp.json()
+    for b in sorted(bars_60m, key=lambda item: int(item["time"])):
+        ts_sec = int(b["time"])
+        if is_utc_24h:
+            b_start = (ts_sec // 14400) * 14400
+            bucket_key: Any = b_start
+        else:
+            day_str = str(b.get("label") or b.get("date") or "")[:10]
+            idx_in_day = session_counts.get(day_str, 0)
+            session_counts[day_str] = idx_in_day + 1
+            bucket_key = (day_str, idx_in_day // 4)
+        buckets.setdefault(bucket_key, []).append(b)
+
+    out: List[Dict[str, Any]] = []
+    for grp in buckets.values():
+        first = grp[0]
+        last = grp[-1]
+        all_closed = all(
+            bool(x.get("closed") if "closed" in x else x.get("is_closed", True))
+            for x in grp
+        ) and ((int(last["time"]) + 3600) <= now_sec)
+        agg_bar = sanitize_intraday_bar(
+            first["time"],
+            tz_name,
+            first["open"],
+            max(float(x["high"]) for x in grp),
+            min(float(x["low"]) for x in grp),
+            last["close"],
+            sum(float(x.get("volume", 0.0) or 0.0) for x in grp),
+        )
+        if agg_bar is not None:
+            agg_bar["closed"] = bool(all_closed)
+            agg_bar["is_closed"] = bool(all_closed)
+            out.append(agg_bar)
+    out.sort(key=lambda item: int(item["time"]))
+    return out
+
+
+def _parse_yahoo_v8_intraday_payload(
+    payload: Any,
+    tz_name: str,
+    span_sec: int,
+) -> tuple[List[Dict[str, Any]], Dict[str, Any]]:
     chart = payload.get("chart") if isinstance(payload, dict) else None
     results = chart.get("result") if isinstance(chart, dict) else None
     if not isinstance(results, list) or not results or not isinstance(results[0], dict):
@@ -999,12 +1058,15 @@ def fetch_yahoo_v8_intraday_bars(
     lows = q_obj.get("low") or []
     closes = q_obj.get("close") or []
     volumes = q_obj.get("volume") or []
+    closed_arr = q_obj.get("closed") if isinstance(q_obj.get("closed"), list) else None
+    is_closed_arr = q_obj.get("is_closed") if isinstance(q_obj.get("is_closed"), list) else None
+    now_sec = int(datetime.now(timezone.utc).timestamp())
 
     by_ts: Dict[int, Dict[str, Any]] = {}
     for i, ts in enumerate(timestamps):
         bar = sanitize_intraday_bar(
             ts,
-            ident["timezone"],
+            tz_name,
             opens[i] if i < len(opens) else None,
             highs[i] if i < len(highs) else None,
             lows[i] if i < len(lows) else None,
@@ -1012,18 +1074,78 @@ def fetch_yahoo_v8_intraday_bars(
             volumes[i] if i < len(volumes) else 0.0,
         )
         if bar is not None:
+            if closed_arr is not None and i < len(closed_arr) and closed_arr[i] is not None:
+                c_flag = bool(closed_arr[i])
+            elif is_closed_arr is not None and i < len(is_closed_arr) and is_closed_arr[i] is not None:
+                c_flag = bool(is_closed_arr[i])
+            else:
+                c_flag = (int(bar["time"]) + span_sec) <= now_sec
+            bar["closed"] = c_flag
+            bar["is_closed"] = c_flag
             by_ts[bar["time"]] = bar
 
     bars = [by_ts[k] for k in sorted(by_ts.keys())]
     if not bars:
         raise RuntimeError("Yahoo v8 intraday produced zero valid bars")
-
     meta = result_obj.get("meta")
+    return bars, (meta if isinstance(meta, dict) else {})
+
+
+def fetch_yahoo_v8_intraday_bars(
+    ident: Dict[str, str],
+    range_str: str = "3mo",
+    interval: str = "60m",
+    timeout: float = 8.0,
+) -> BarFetchResult:
+    """Fetch 60m/1h or 4h/240m intraday OHLCV bars from Yahoo v8 (with causal 60m->4h fallback)."""
+    url = f"https://query1.finance.yahoo.com/v8/finance/chart/{ident['yahoo']}"
+    want_4h = str(interval).strip().lower() in ("4h", "240m")
+    span_sec = 14400 if want_4h else 3600
+
+    resp = requests.get(
+        url,
+        params={"interval": interval, "range": range_str, "includePrePost": "false"},
+        headers=HTTP_HEADERS,
+        timeout=timeout,
+    )
+    if resp.status_code == 200:
+        try:
+            bars, meta = _parse_yahoo_v8_intraday_payload(resp.json(), ident["timezone"], span_sec)
+            if want_4h and len(bars) >= 4:
+                diffs = [bars[i + 1]["time"] - bars[i]["time"] for i in range(min(8, len(bars) - 1))]
+                if diffs and min(diffs) <= 3700:
+                    bars = aggregate_60m_bars_to_4h(bars, ident["timezone"])
+            return BarFetchResult(
+                bars=bars,
+                source="yahoo_v8",
+                adjustment_mode="unadjusted",
+                meta=meta,
+            )
+        except Exception:
+            if not want_4h:
+                raise
+
+    if not want_4h:
+        raise RuntimeError(f"Yahoo v8 intraday HTTP {resp.status_code}")
+
+    # Causal fallback: fetch 60m and aggregate strictly within sessions into 4h bars
+    resp_60 = requests.get(
+        url,
+        params={"interval": "60m", "range": range_str, "includePrePost": "false"},
+        headers=HTTP_HEADERS,
+        timeout=timeout,
+    )
+    if resp_60.status_code != 200:
+        raise RuntimeError(f"Yahoo v8 intraday 60m fallback HTTP {resp_60.status_code}")
+    bars_60, meta_60 = _parse_yahoo_v8_intraday_payload(resp_60.json(), ident["timezone"], 3600)
+    bars_4h = aggregate_60m_bars_to_4h(bars_60, ident["timezone"])
+    if not bars_4h:
+        raise RuntimeError("Yahoo v8 60m->4h aggregation produced zero bars")
     return BarFetchResult(
-        bars=bars,
+        bars=bars_4h,
         source="yahoo_v8",
         adjustment_mode="unadjusted",
-        meta=meta if isinstance(meta, dict) else {},
+        meta=meta_60,
     )
 
 
@@ -1032,12 +1154,26 @@ def fetch_yfinance_intraday_bars(
     period: str = "3mo",
     interval: str = "60m",
 ) -> BarFetchResult:
-    """Fallback 60m intraday OHLCV fetcher via yfinance."""
+    """Fallback 60m/1h or 4h/240m intraday OHLCV fetcher via yfinance (with causal 60m->4h fallback)."""
     ticker = yf.Ticker(ident["yahoo"])
-    hist = ticker.history(period=period, interval=interval, auto_adjust=True)
+    want_4h = str(interval).strip().lower() in ("4h", "240m")
+    span_sec = 14400 if want_4h else 3600
+    used_fallback_60m = False
+
+    try:
+        hist = ticker.history(period=period, interval=interval, auto_adjust=True)
+    except Exception:
+        hist = None
+
+    if (hist is None or hist.empty) and want_4h:
+        hist = ticker.history(period=period, interval="60m", auto_adjust=True)
+        used_fallback_60m = True
+        span_sec = 3600
+
     if hist is None or hist.empty:
         raise RuntimeError(f"yfinance intraday returned empty history for {ident['yahoo']}")
 
+    now_sec = int(datetime.now(timezone.utc).timestamp())
     by_ts: Dict[int, Dict[str, Any]] = {}
     for idx, row in hist.iterrows():
         if getattr(idx, "tzinfo", None) is not None:
@@ -1056,9 +1192,18 @@ def fetch_yfinance_intraday_bars(
             row.get("Volume"),
         )
         if bar is not None:
+            raw_cl = row.get("closed") if "closed" in row else row.get("is_closed")
+            if raw_cl is not None and not (isinstance(raw_cl, float) and math.isnan(raw_cl)):
+                c_flag = bool(raw_cl)
+            else:
+                c_flag = (bar["time"] + span_sec) <= now_sec
+            bar["closed"] = c_flag
+            bar["is_closed"] = c_flag
             by_ts[bar["time"]] = bar
 
     bars = [by_ts[k] for k in sorted(by_ts.keys())]
+    if want_4h and (used_fallback_60m or (len(bars) >= 4 and (bars[1]["time"] - bars[0]["time"]) <= 3700)):
+        bars = aggregate_60m_bars_to_4h(bars, ident["timezone"])
     if not bars:
         raise RuntimeError(f"yfinance intraday produced zero valid bars for {ident['yahoo']}")
 
@@ -1185,9 +1330,22 @@ def fetch_okx_public_bars(
     limit: int = 300,
     timeout: float = 8.0,
 ) -> BarFetchResult:
-    """Fetch crypto spot OHLCV candles from OKX public REST API (supports 1d and 60m)."""
+    """Fetch crypto spot OHLCV candles from OKX public REST API (supports 1d, 4h/240m, and 60m/1h)."""
     inst_id = crypto_okx_inst_id(ident["canonical"])
-    bar_param = "1H" if interval in ("60m", "1h") else "1Dutc"
+    iv_low = str(interval or "1d").strip().lower()
+    if iv_low in ("4h", "240m"):
+        bar_param = "4H"
+        is_intraday = True
+        bar_span_sec = 14400
+    elif iv_low in ("60m", "1h"):
+        bar_param = "1H"
+        is_intraday = True
+        bar_span_sec = 3600
+    else:
+        bar_param = "1Dutc"
+        is_intraday = False
+        bar_span_sec = 86400
+
     req_limit = max(30, min(int(limit), 300))
     resp = requests.get(
         "https://www.okx.com/api/v5/market/candles",
@@ -1202,9 +1360,7 @@ def fetch_okx_public_bars(
     if not isinstance(rows, list) or not rows:
         raise RuntimeError(f"OKX public candles empty for {inst_id}")
 
-    is_intraday = interval in ("60m", "1h")
     now_sec = int(datetime.now(timezone.utc).timestamp())
-    bar_span_sec = 3600 if is_intraday else 86400
     by_key: Dict[Any, Dict[str, Any]] = {}
     for item in rows:
         if not isinstance(item, list) or len(item) < 6:
@@ -1218,12 +1374,14 @@ def fetch_okx_public_bars(
             bar = sanitize_intraday_bar(ts_sec, "UTC", item[1], item[2], item[3], item[4], item[5])
             if bar is not None:
                 bar["is_closed"] = bool(is_closed)
+                bar["closed"] = bool(is_closed)
                 by_key[bar["time"]] = bar
         else:
             d_str = datetime.fromtimestamp(ts_sec, tz=timezone.utc).strftime("%Y-%m-%d")
-            bar = sanitize_ohlcv_bar(d_str, item[1], item[2], item[3], item[4], item[5])
+            bar = sanitize_ohlcv_bar(d_str, item[1], item[2], item[3], item[4], item[5], min_price=1e-9)
             if bar is not None:
                 bar["is_closed"] = bool(is_closed)
+                bar["closed"] = bool(is_closed)
                 by_key[bar["date"]] = bar
 
     bars = [by_key[k] for k in sorted(by_key.keys())]
@@ -1238,9 +1396,22 @@ def fetch_binance_public_bars(
     limit: int = 365,
     timeout: float = 8.0,
 ) -> BarFetchResult:
-    """Fetch crypto spot OHLCV klines from Binance public REST API (supports 1d and 60m)."""
+    """Fetch crypto spot OHLCV klines from Binance public REST API (supports 1d, 4h/240m, and 60m/1h)."""
     pair = crypto_binance_symbol(ident["canonical"])
-    iv_param = "1h" if interval in ("60m", "1h") else "1d"
+    iv_low = str(interval or "1d").strip().lower()
+    if iv_low in ("4h", "240m"):
+        iv_param = "4h"
+        is_intraday = True
+        bar_span_ms = 14_400_000.0
+    elif iv_low in ("60m", "1h"):
+        iv_param = "1h"
+        is_intraday = True
+        bar_span_ms = 3_600_000.0
+    else:
+        iv_param = "1d"
+        is_intraday = False
+        bar_span_ms = 86_400_000.0
+
     req_limit = max(30, min(int(limit), 1000))
     resp = requests.get(
         "https://api.binance.com/api/v3/klines",
@@ -1254,9 +1425,7 @@ def fetch_binance_public_bars(
     if not isinstance(rows, list) or not rows:
         raise RuntimeError(f"Binance public klines empty for {pair}")
 
-    is_intraday = interval in ("60m", "1h")
     now_ms = datetime.now(timezone.utc).timestamp() * 1000.0
-    bar_span_ms = 3_600_000.0 if is_intraday else 86_400_000.0
     by_key: Dict[Any, Dict[str, Any]] = {}
     for item in rows:
         if not isinstance(item, list) or len(item) < 6:
@@ -1271,12 +1440,14 @@ def fetch_binance_public_bars(
             bar = sanitize_intraday_bar(ts_sec, "UTC", item[1], item[2], item[3], item[4], item[5])
             if bar is not None:
                 bar["is_closed"] = bool(is_closed)
+                bar["closed"] = bool(is_closed)
                 by_key[bar["time"]] = bar
         else:
             d_str = datetime.fromtimestamp(ts_sec, tz=timezone.utc).strftime("%Y-%m-%d")
-            bar = sanitize_ohlcv_bar(d_str, item[1], item[2], item[3], item[4], item[5])
+            bar = sanitize_ohlcv_bar(d_str, item[1], item[2], item[3], item[4], item[5], min_price=1e-9)
             if bar is not None:
                 bar["is_closed"] = bool(is_closed)
+                bar["closed"] = bool(is_closed)
                 by_key[bar["date"]] = bar
 
     bars = [by_key[k] for k in sorted(by_key.keys())]

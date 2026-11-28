@@ -1,25 +1,44 @@
-from fastapi import APIRouter, HTTPException, Body
-from typing import Dict, Any
+from typing import Any, Dict, List, Optional
+from fastapi import APIRouter, Body, HTTPException, Query
 from data_gateway.symbols import InvalidSymbolError, resolve_symbol_identity
-from scoring.fusion import ScoreFusionEngine
 from database import SessionLocal
 from models.score import ScoreRecord
+from schemas.scoring import ScoreHistoryItem, ScoreResultResponse
+from scoring.fusion import ScoreFusionEngine
 
 router = APIRouter(prefix="/api/scoring", tags=["3D Scoring"])
 
 
-@router.get("/evaluate/{symbol}")
-def evaluate_symbol(symbol: str):
+@router.get(
+    "/evaluate/{symbol}",
+    response_model=ScoreResultResponse,
+    response_model_exclude_unset=True,
+)
+def evaluate_symbol(
+    symbol: str,
+    as_of_utc: Optional[str] = Query(
+        None,
+        description="Optional point-in-time UTC cutoff excluding later-disclosed fundamentals",
+    ),
+):
     """
     Computes 3D Scores (Investment Value, Timing, Risk, Composite) with full
     calculation trace, input provenance and data-quality flags.
     """
     try:
-        result = ScoreFusionEngine.evaluate_symbol(symbol)
+        if as_of_utc is not None:
+            result = ScoreFusionEngine.evaluate_symbol(symbol, save_to_db=False, as_of_utc=as_of_utc)
+        else:
+            result = ScoreFusionEngine.evaluate_symbol(symbol)
     except InvalidSymbolError as e:
         raise HTTPException(
             status_code=400,
             detail={"code": "INVALID_SYMBOL", "message": str(e)},
+        )
+    except ValueError as e:
+        raise HTTPException(
+            status_code=400,
+            detail={"code": "INVALID_PARAMETER", "message": str(e)},
         )
     except Exception as e:
         raise HTTPException(
@@ -37,19 +56,41 @@ def evaluate_symbol(symbol: str):
     return result
 
 
-@router.post("/custom-evaluate")
+@router.post(
+    "/custom-evaluate",
+    response_model=ScoreResultResponse,
+    response_model_exclude_unset=True,
+)
 def custom_evaluate(payload: Dict[str, Any] = Body(...)):
     """
     Computes 3D Scores with custom user weight overrides without persisting to history.
     """
     symbol = payload.get("symbol", "NVDA")
     weights = payload.get("weights", {})
+    as_of_utc = payload.get("as_of_utc")
     try:
-        result = ScoreFusionEngine.evaluate_symbol(symbol, custom_weights=weights, save_to_db=False)
+        if as_of_utc is not None:
+            result = ScoreFusionEngine.evaluate_symbol(
+                symbol,
+                custom_weights=weights,
+                save_to_db=False,
+                as_of_utc=str(as_of_utc),
+            )
+        else:
+            result = ScoreFusionEngine.evaluate_symbol(
+                symbol,
+                custom_weights=weights,
+                save_to_db=False,
+            )
     except InvalidSymbolError as e:
         raise HTTPException(
             status_code=400,
             detail={"code": "INVALID_SYMBOL", "message": str(e)},
+        )
+    except ValueError as e:
+        raise HTTPException(
+            status_code=400,
+            detail={"code": "INVALID_PARAMETER", "message": str(e)},
         )
     except Exception as e:
         raise HTTPException(
@@ -67,7 +108,11 @@ def custom_evaluate(payload: Dict[str, Any] = Body(...)):
     return result
 
 
-@router.get("/history/{symbol}")
+@router.get(
+    "/history/{symbol}",
+    response_model=List[ScoreHistoryItem],
+    response_model_exclude_unset=True,
+)
 def get_score_history(symbol: str, limit: int = 30):
     """
     Get historical score changes for a symbol to evaluate score stability.

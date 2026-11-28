@@ -1,0 +1,25 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "CommonJS",
+    "moduleResolution": "Node",
+    "lib": ["ES2022", "DOM"],
+    "outDir": "dist",
+    "rootDir": ".",
+    "strict": true,
+    "esModuleInterop": true,
+    "forceConsistentCasingInFileNames": true,
+    "resolveJsonModule": true,
+    "skipLibCheck": true,
+    "noImplicitReturns": true,
+    "noUnusedLocals": true,
+    "noUnusedParameters": true,
+    "baseUrl": ".",
+    "typeRoots": ["./node_modules/@types", "../frontend/node_modules/@types"],
+    "paths": {
+      "electron": ["./node_modules/electron", "./types/electron-ambient.d.ts"]
+    }
+  },
+  "include": ["main/**/*.ts", "preload/**/*.ts", "types/**/*.d.ts"],
+  "exclude": ["node_modules", "dist", "release", "resources", "tests"]
+}

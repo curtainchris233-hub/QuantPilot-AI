@@ -7,13 +7,26 @@ from backtest.validator import run_batch_strategy_scan, run_walk_forward_validat
 from data_gateway.gateway import gateway
 from data_gateway.symbols import InvalidSymbolError, resolve_symbol_identity
 from config import settings
+from schemas.backtest import (
+    BacktestRunResponse,
+    BatchValidateResponse,
+    CashParkingResponse,
+    MonteCarloResponse,
+    ParamHeatmapResponse,
+    StrategySpecItem,
+    WalkForwardResponse,
+)
 
 router = APIRouter(prefix="/api/backtest", tags=["Strategy & Backtest"])
 
 MAX_PERIOD = "5y"
 
 
-@router.get("/strategies")
+@router.get(
+    "/strategies",
+    response_model=List[StrategySpecItem],
+    response_model_exclude_unset=True,
+)
 def list_strategies():
     """
     List all registered backtest strategies and full institutional specifications.
@@ -114,7 +127,11 @@ def build_backtest_research_verdict(metrics: Optional[Dict[str, Any]]) -> Dict[s
     }
 
 
-@router.post("/run")
+@router.post(
+    "/run",
+    response_model=BacktestRunResponse,
+    response_model_exclude_unset=True,
+)
 def run_backtest(request: Request, payload: Dict[str, Any] = Body(...)):
     """
     Executes a backtest with gate check, realistic market rules (`NEXT_OPEN` + taxes/lots/limits),
@@ -168,7 +185,37 @@ def run_backtest(request: Request, payload: Dict[str, Any] = Body(...)):
         "requested_at": datetime.now(timezone.utc).isoformat(),
     }
 
-    bars = gateway.get_historical_bars(symbol, period=period)
+    source_id = str(payload.get("source_id") or "").strip() or None
+    adjustment = str(payload.get("adjustment") or "raw").strip()
+    if source_id:
+        request_snapshot["source_id"] = source_id
+        from storage.local_market_store import local_market_store
+
+        snap = local_market_store.query_snapshot(
+            symbol,
+            interval=interval,
+            adjustment=adjustment,
+            source_id=source_id,
+            include_user_imported=True,
+        )
+        bars = list(snap["bars"]) if snap and snap.get("bars") else []
+    else:
+        if interval in ("1d", "1D", ""):
+            bars = gateway.get_historical_bars(symbol, period=period)
+        else:
+            bars = gateway.get_historical_bars(symbol, period=period, interval=interval)
+
+    if closed_bars_only and bars:
+        bars = [
+            b
+            for b in bars
+            if bool(
+                b.get("closed")
+                if ("closed" in b and b["closed"] is not None)
+                else b.get("is_closed", True)
+            )
+        ]
+
     if not bars:
         raise HTTPException(
             status_code=400,
@@ -211,6 +258,8 @@ def run_backtest(request: Request, payload: Dict[str, Any] = Body(...)):
         except Exception:
             pass
 
+    max_bar_volume_pct = float(payload.get("max_bar_volume_pct") or 0.05)
+
     result = BacktestEngine.run_backtest(
         symbol=symbol,
         bars=bars,
@@ -229,6 +278,7 @@ def run_backtest(request: Request, payload: Dict[str, Any] = Body(...)):
         partial_tp_pct=partial_tp,
         partial_tp_ratio=partial_tp_ratio,
         closed_bars_only=closed_bars_only,
+        max_bar_volume_pct=max_bar_volume_pct,
         n_trials=cum_trials,
     )
 
@@ -279,7 +329,11 @@ def run_backtest(request: Request, payload: Dict[str, Any] = Body(...)):
     return result
 
 
-@router.post("/walk-forward")
+@router.post(
+    "/walk-forward",
+    response_model=WalkForwardResponse,
+    response_model_exclude_unset=True,
+)
 def api_walk_forward(request: Request, payload: Dict[str, Any] = Body(...)):
     """Run rolling Walk-Forward In-Sample -> Out-of-Sample validation to detect overfitting."""
     raw_symbol = str(payload.get("symbol", "")).upper().strip()
@@ -342,7 +396,11 @@ def api_walk_forward(request: Request, payload: Dict[str, Any] = Body(...)):
     return res
 
 
-@router.post("/batch-validate")
+@router.post(
+    "/batch-validate",
+    response_model=BatchValidateResponse,
+    response_model_exclude_unset=True,
+)
 def api_batch_validate(request: Request, payload: Dict[str, Any] = Body(...)):
     """Batch-run a strategy across multiple symbols and compute Ledoit-Wolf Risk-Parity portfolio weights."""
     raw_symbols = payload.get("symbols")
@@ -415,7 +473,11 @@ def api_batch_validate(request: Request, payload: Dict[str, Any] = Body(...)):
     return res
 
 
-@router.post("/cash-parking")
+@router.post(
+    "/cash-parking",
+    response_model=CashParkingResponse,
+    response_model_exclude_unset=True,
+)
 def api_cash_parking_backtest(request: Request, payload: Dict[str, Any] = Body(...)):
     """Run zero-lookahead Core-Satellite SMA200 Dynamic Cash-Parking (`single` or `rotation`)."""
     from backtest.cash_parking import default_parking_symbol_for_market, run_cash_parking_backtest
@@ -576,7 +638,11 @@ def api_cash_parking_backtest(request: Request, payload: Dict[str, Any] = Body(.
     return res
 
 
-@router.post("/param-heatmap")
+@router.post(
+    "/param-heatmap",
+    response_model=ParamHeatmapResponse,
+    response_model_exclude_unset=True,
+)
 def api_param_heatmap(request: Request, payload: Dict[str, Any] = Body(...)):
     """Run bounded 2D parameter plateau scan (`<= 81` cells) with anti-overfit spike detection."""
     from backtest.robustness import run_2d_param_heatmap
@@ -642,7 +708,11 @@ def api_param_heatmap(request: Request, payload: Dict[str, Any] = Body(...)):
     return res
 
 
-@router.post("/monte-carlo")
+@router.post(
+    "/monte-carlo",
+    response_model=MonteCarloResponse,
+    response_model_exclude_unset=True,
+)
 def api_monte_carlo(payload: Dict[str, Any] = Body(...)):
     """Run vectorized Monte Carlo trade-order, slippage & missed-trade stress test (`50..2000` sims)."""
     from backtest.robustness import run_monte_carlo_stress

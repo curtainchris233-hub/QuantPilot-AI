@@ -12,16 +12,31 @@ import signal
 import sys
 import time
 from datetime import datetime, timezone
+from pathlib import Path
 from typing import Any, Dict, List, Optional
 
+_BACKEND_DIR = str(Path(__file__).resolve().parent)
+if _BACKEND_DIR not in sys.path:
+    sys.path.insert(0, _BACKEND_DIR)
+
 from runtime_config import get_runtime_config
-from config import settings
+from config import get_effective_runtime_mode, settings
 from data_gateway.gateway import gateway
 from data_gateway.scheduler import start_scheduler, stop_scheduler
 from database import init_db
 from decision.daily_brief import DailyBriefGenerator
+from observability.telemetry import emit_structured_event
 from sentinel.dispatcher import dispatcher
 from sentinel.lease_lock import renew_worker_lease, worker_lease_guard
+from services.realtime_monitor import (
+    claim_durable_job_run,
+    complete_durable_job_run,
+    durable_job_run_guard,
+    ensure_durable_job_run_schema,
+    heartbeat_durable_job_run,
+    record_job_run,
+    recover_stale_job_runs,
+)
 from storage.r2_client import r2_client
 
 logging.basicConfig(
@@ -29,6 +44,16 @@ logging.basicConfig(
     format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
 )
 logger = logging.getLogger("QuantPilotWorker")
+
+
+def _prepare_worker_db() -> None:
+    """Initialize DB tables, durable BackgroundJobRun lease schema, and recover any expired runs."""
+    init_db()
+    ensure_durable_job_run_schema()
+    try:
+        recover_stale_job_runs()
+    except Exception as exc:  # noqa: BLE001
+        logger.debug("Stale job recovery skipped: %s", exc)
 
 
 def _combined_universe() -> List[str]:
@@ -45,7 +70,7 @@ def run_sync(
     archive_r2: bool = True,
     force_lease: bool = False,
 ) -> Dict[str, Any]:
-    init_db()
+    _prepare_worker_db()
     with worker_lease_guard("worker:sync", ttl_seconds=600, force=force_lease) as lease:
         if not lease["acquired"]:
             holder = lease.get("holder") or {}
@@ -64,79 +89,107 @@ def run_sync(
             }
 
         started_at = datetime.now(timezone.utc)
-        symbols = _combined_universe()
-        synced: List[Dict[str, Any]] = []
-        failed: List[Dict[str, str]] = []
+        bkey = f"market_sync:{started_at.strftime('%Y-%m-%dT%H')}"
+        with durable_job_run_guard(
+            "market_sync",
+            business_key=bkey,
+            owner_id=lease["owner_id"],
+            ttl_seconds=600,
+            force=force_lease,
+        ) as job_claim:
+            if not job_claim.get("acquired"):
+                return {
+                    "mode": "sync",
+                    "skipped": True,
+                    "reason": "LEASE_HELD",
+                    "synced_count": 0,
+                    "failed_count": 0,
+                    "holder": job_claim.get("holder"),
+                }
 
-        overview = gateway.get_market_overview()
+            symbols = _combined_universe()
+            synced: List[Dict[str, Any]] = []
+            failed: List[Dict[str, str]] = []
 
-        for sym in symbols:
-            try:
-                q = gateway.get_quote(sym, force_refresh=True)
-                bars = gateway.get_historical_bars(sym, period="3mo")
-                if q.get("quality_status") == "UNAVAILABLE":
-                    failed.append({"symbol": sym, "reason": "QUOTE_UNAVAILABLE"})
-                else:
-                    synced.append(
-                        {
-                            "symbol": sym,
-                            "price": q.get("price"),
-                            "source": q.get("source"),
-                            "quality_status": q.get("quality_status"),
-                            "bars_count": len(bars),
-                        }
-                    )
-            except Exception as e:
-                logger.warning("Sync failed for %s: %s", sym, type(e).__name__)
-                failed.append({"symbol": sym, "reason": type(e).__name__})
+            overview = gateway.get_market_overview()
 
-        date_str = datetime.now(timezone.utc).strftime("%Y-%m-%d")
-        snapshot_payload = {
-            "date": date_str,
-            "generated_at": datetime.now(timezone.utc).isoformat(),
-            "market_overview": {
-                "market_regime": overview.get("market_regime"),
-                "vix_level": overview.get("vix_level"),
-            },
-            "synced": synced,
-            "failed": failed,
-        }
+            for sym in symbols:
+                try:
+                    q = gateway.get_quote(sym, force_refresh=True)
+                    bars = gateway.get_historical_bars(sym, period="3mo")
+                    if q.get("quality_status") == "UNAVAILABLE":
+                        failed.append({"symbol": sym, "reason": "QUOTE_UNAVAILABLE"})
+                    else:
+                        synced.append(
+                            {
+                                "symbol": sym,
+                                "price": q.get("price"),
+                                "source": q.get("source"),
+                                "quality_status": q.get("quality_status"),
+                                "bars_count": len(bars),
+                            }
+                        )
+                except Exception as e:
+                    logger.warning("Sync failed for %s: %s", sym, type(e).__name__)
+                    failed.append({"symbol": sym, "reason": type(e).__name__})
 
-        r2_meta = None
-        if archive_r2:
-            try:
-                r2_meta = r2_client.put_json(f"snapshots/sync_{date_str}.json", snapshot_payload)
-            except Exception as e:
-                logger.warning("R2 sync snapshot skipped: %s", type(e).__name__)
-
-        alert_summary = None
-        if include_alerts:
-            alert_summary = dispatcher.scan_and_dispatch_signals(market_date=date_str)
-
-        try:
-            from services.realtime_monitor import record_job_run
-
-            job_st = "FAILED" if (symbols and len(synced) == 0) else ("DEGRADED" if failed else "OK")
-            record_job_run(
-                "market_sync",
-                status=job_st,
-                started_at=started_at,
-                scanned_count=len(symbols),
-                errors_count=len(failed),
-                summary={"synced_count": len(synced), "failed_count": len(failed)},
-                error_detail=(f"{len(failed)}/{len(symbols)} 标的同步失败" if failed else None),
+            heartbeat_durable_job_run(
+                job_claim["run_id"],
+                lease["owner_id"],
+                ttl_seconds=600,
+                stage="ARCHIVING",
+                lease_name=job_claim["lease_name"],
             )
-        except Exception:  # noqa: BLE001
-            pass
 
-        return {
-            "mode": "sync",
-            "skipped": False,
-            "synced_count": len(synced),
-            "failed_count": len(failed),
-            "r2": r2_meta,
-            "alerts": alert_summary,
-        }
+            date_str = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+            snapshot_payload = {
+                "date": date_str,
+                "generated_at": datetime.now(timezone.utc).isoformat(),
+                "market_overview": {
+                    "market_regime": overview.get("market_regime"),
+                    "vix_level": overview.get("vix_level"),
+                },
+                "synced": synced,
+                "failed": failed,
+            }
+
+            r2_meta = None
+            if archive_r2:
+                try:
+                    r2_meta = r2_client.put_json(f"snapshots/sync_{date_str}.json", snapshot_payload)
+                except Exception as e:
+                    logger.warning("R2 sync snapshot skipped: %s", type(e).__name__)
+
+            alert_summary = None
+            if include_alerts:
+                alert_summary = dispatcher.scan_and_dispatch_signals(market_date=date_str)
+
+            try:
+                job_st = "FAILED" if (symbols and len(synced) == 0) else ("DEGRADED" if failed else "OK")
+                record_job_run(
+                    "market_sync",
+                    status=job_st,
+                    started_at=started_at,
+                    scanned_count=len(symbols),
+                    errors_count=len(failed),
+                    summary={"synced_count": len(synced), "failed_count": len(failed)},
+                    error_detail=(f"{len(failed)}/{len(symbols)} 标的同步失败" if failed else None),
+                    business_key=bkey,
+                    lease_owner=lease["owner_id"],
+                )
+            except Exception:  # noqa: BLE001
+                pass
+
+            return {
+                "mode": "sync",
+                "skipped": False,
+                "synced_count": len(synced),
+                "failed_count": len(failed),
+                "r2": r2_meta,
+                "alerts": alert_summary,
+                "job_run_id": job_claim.get("run_id"),
+                "lease_owner": lease["owner_id"],
+            }
 
 
 def run_brief(
@@ -245,11 +298,12 @@ def run_daily_report(
     trigger: str = "worker",
 ) -> Dict[str, Any]:
     """Generate and deliver today's Asia/Shanghai multi-market daily research report."""
-    init_db()
+    _prepare_worker_db()
     from services.market_calendar import bjt_today
     from services.report_delivery import deliver_daily_report, get_report_settings
 
     today_str = bjt_today().isoformat()
+    bkey = f"daily_report:{today_str}"
     with worker_lease_guard("worker:daily-report", ttl_seconds=600, force=force_lease) as lease:
         if not lease["acquired"]:
             holder = lease.get("holder") or {}
@@ -267,72 +321,106 @@ def run_daily_report(
             }
 
         started_at = datetime.now(timezone.utc)
-        cfg = get_report_settings()
-        brief = DailyBriefGenerator.generate(markets=cfg["markets"])
-        date_str = brief.get("date") or today_str
-
-        r2_meta = None
-        if archive_r2 and brief.get("markdown"):
-            try:
-                r2_meta = r2_client.put_bytes(
-                    f"briefs/daily_brief_{date_str}.md",
-                    brief["markdown"].encode("utf-8"),
-                    content_type="text/markdown; charset=utf-8",
-                )
-            except Exception as e:  # noqa: BLE001
-                logger.warning("R2 daily report archive skipped: %s", type(e).__name__)
-
-        delivery = None
-        if include_alerts:
-            if cfg.get("enabled", True):
-                delivery = deliver_daily_report(
-                    report_date=date_str,
-                    kind="SCHEDULED",
-                    channels=cfg["channels"],
-                    force_regenerate=False,
-                    force_resend=False,
-                    trigger=trigger,
-                    brief_payload=brief,
-                )
-            else:
-                delivery = {
-                    "sent_count": 0,
-                    "failed_count": 0,
-                    "unconfigured_count": 0,
-                    "skipped_reason": "REPORT_DELIVERY_DISABLED",
+        with durable_job_run_guard(
+            "daily_report",
+            business_key=bkey,
+            owner_id=lease["owner_id"],
+            ttl_seconds=600,
+            force=force_lease,
+        ) as job_claim:
+            if not job_claim.get("acquired"):
+                return {
+                    "mode": "daily-report",
+                    "skipped": True,
+                    "reason": "LEASE_HELD",
+                    "date": today_str,
+                    "holder": job_claim.get("holder"),
                 }
 
-        try:
-            from services.realtime_monitor import record_job_run
+            cfg = get_report_settings()
+            brief = DailyBriefGenerator.generate(markets=cfg["markets"])
+            date_str = brief.get("date") or today_str
 
-            failed_d = int((delivery or {}).get("failed_count", 0))
-            eval_cnt = int((brief.get("report") or {}).get("counts", {}).get("evaluated", 0))
-            fail_cnt = int((brief.get("report") or {}).get("counts", {}).get("failed", 0))
-            job_st = "FAILED" if failed_d > 0 else ("DEGRADED" if (eval_cnt == 0 and fail_cnt > 0) else "OK")
-            record_job_run(
-                "daily_report",
-                status=job_st,
-                started_at=started_at,
-                scanned_count=eval_cnt + fail_cnt,
-                events_created=int(brief.get("l1_count", 0)) + int(brief.get("l2_count", 0)),
-                notifications_sent=int((delivery or {}).get("sent_count", 0)),
-                errors_count=failed_d + fail_cnt,
-                summary={"date": date_str, "evaluated": eval_cnt, "failed_quotes": fail_cnt},
+            heartbeat_durable_job_run(
+                job_claim["run_id"],
+                lease["owner_id"],
+                ttl_seconds=600,
+                stage="ARCHIVING",
+                lease_name=job_claim["lease_name"],
             )
-        except Exception:  # noqa: BLE001
-            pass
 
-        return {
-            "mode": "daily-report",
-            "skipped": False,
-            "date": date_str,
-            "l1_count": brief.get("l1_count", 0),
-            "l2_count": brief.get("l2_count", 0),
-            "l3_count": brief.get("l3_count", 0),
-            "focus_picks_count": len(brief.get("focus_picks") or []),
-            "r2": r2_meta,
-            "delivery": delivery,
-        }
+            r2_meta = None
+            if archive_r2 and brief.get("markdown"):
+                try:
+                    r2_meta = r2_client.put_bytes(
+                        f"briefs/daily_brief_{date_str}.md",
+                        brief["markdown"].encode("utf-8"),
+                        content_type="text/markdown; charset=utf-8",
+                    )
+                except Exception as e:  # noqa: BLE001
+                    logger.warning("R2 daily report archive skipped: %s", type(e).__name__)
+
+            heartbeat_durable_job_run(
+                job_claim["run_id"],
+                lease["owner_id"],
+                ttl_seconds=600,
+                stage="DELIVERING",
+                lease_name=job_claim["lease_name"],
+            )
+
+            delivery = None
+            if include_alerts:
+                if cfg.get("enabled", True):
+                    delivery = deliver_daily_report(
+                        report_date=date_str,
+                        kind="SCHEDULED",
+                        channels=cfg["channels"],
+                        force_regenerate=False,
+                        force_resend=False,
+                        trigger=trigger,
+                        brief_payload=brief,
+                    )
+                else:
+                    delivery = {
+                        "sent_count": 0,
+                        "failed_count": 0,
+                        "unconfigured_count": 0,
+                        "skipped_reason": "REPORT_DELIVERY_DISABLED",
+                    }
+
+            try:
+                failed_d = int((delivery or {}).get("failed_count", 0))
+                eval_cnt = int((brief.get("report") or {}).get("counts", {}).get("evaluated", 0))
+                fail_cnt = int((brief.get("report") or {}).get("counts", {}).get("failed", 0))
+                job_st = "FAILED" if failed_d > 0 else ("DEGRADED" if (eval_cnt == 0 and fail_cnt > 0) else "OK")
+                record_job_run(
+                    "daily_report",
+                    status=job_st,
+                    started_at=started_at,
+                    scanned_count=eval_cnt + fail_cnt,
+                    events_created=int(brief.get("l1_count", 0)) + int(brief.get("l2_count", 0)),
+                    notifications_sent=int((delivery or {}).get("sent_count", 0)),
+                    errors_count=failed_d + fail_cnt,
+                    summary={"date": date_str, "evaluated": eval_cnt, "failed_quotes": fail_cnt},
+                    business_key=bkey,
+                    lease_owner=lease["owner_id"],
+                )
+            except Exception:  # noqa: BLE001
+                pass
+
+            return {
+                "mode": "daily-report",
+                "skipped": False,
+                "date": date_str,
+                "l1_count": brief.get("l1_count", 0),
+                "l2_count": brief.get("l2_count", 0),
+                "l3_count": brief.get("l3_count", 0),
+                "focus_picks_count": len(brief.get("focus_picks") or []),
+                "r2": r2_meta,
+                "delivery": delivery,
+                "job_run_id": job_claim.get("run_id"),
+                "lease_owner": lease["owner_id"],
+            }
 
 
 def run_train_ml(
@@ -502,19 +590,57 @@ def run_monitor_daemon(
     include_alerts: bool = True,
 ) -> Dict[str, Any]:
     """Run the independent real-time opportunity & risk monitor (decoupled from cache TTL & daily report)."""
-    init_db()
+    if get_effective_runtime_mode() == "local_research":
+        logger.info("Skipping monitor worker: RUNTIME_MODE=local_research disables cloud background workers.")
+        return {"mode": "monitor", "skipped": True, "reason": "LOCAL_RESEARCH_WORKER_DISABLED"}
+    _prepare_worker_db()
     from services.realtime_monitor import run_monitor_cycle
 
     interval_s = max(15, int(settings.MONITOR_INTERVAL_SECONDS or 60))
     if once:
         with worker_lease_guard("worker:monitor", ttl_seconds=120, force=force_lease) as lease:
             if not lease["acquired"]:
-                return {"mode": "monitor", "skipped": True, "reason": "LEASE_HELD"}
-            res = run_monitor_cycle(
-                force_all_markets=force_all_markets,
-                dispatch_notifications=include_alerts,
-            )
-            return {"mode": "monitor", "skipped": False, "once": True, **res}
+                return {"mode": "monitor", "skipped": True, "reason": "LEASE_HELD", "holder": lease.get("holder")}
+            slot_key = f"monitor_cycle:{datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%S')}"
+            with durable_job_run_guard(
+                "monitor_cycle",
+                business_key=slot_key,
+                owner_id=lease["owner_id"],
+                ttl_seconds=120,
+                force=force_lease,
+            ) as job_claim:
+                if not job_claim.get("acquired"):
+                    return {"mode": "monitor", "skipped": True, "reason": "LEASE_HELD", "holder": job_claim.get("holder")}
+                res = run_monitor_cycle(
+                    force_all_markets=force_all_markets,
+                    dispatch_notifications=include_alerts,
+                )
+                # Ensure mocked run_monitor_cycle calls also persist final durable job metrics
+                if not res.get("job_run_id"):
+                    complete_durable_job_run(
+                        job_claim["run_id"],
+                        lease["owner_id"],
+                        status=str(res.get("status") or "OK"),
+                        stage="COMPLETED" if str(res.get("status") or "OK") == "OK" else str(res.get("status") or "OK"),
+                        scanned_count=int(res.get("scanned_count") or 0),
+                        events_created=int(res.get("events_count") or 0),
+                        notifications_sent=int(res.get("notifications_sent") or 0),
+                        errors_count=len(res.get("errors") or []) if isinstance(res.get("errors"), list) else 0,
+                        lease_name=job_claim["lease_name"],
+                    )
+                emit_structured_event(
+                    "background_scan",
+                    "monitor_once_completed",
+                    fields={"status": res.get("status"), "scanned_count": res.get("scanned_count", 0)},
+                )
+                return {
+                    "mode": "monitor",
+                    "skipped": False,
+                    "once": True,
+                    "lease_owner": lease["owner_id"],
+                    "heartbeat_at": job_claim.get("heartbeat_at"),
+                    **res,
+                }
 
     with worker_lease_guard("worker:monitor", ttl_seconds=90, force=force_lease) as lease:
         if not lease["acquired"]:
@@ -555,20 +681,29 @@ def run_monitor_daemon(
 
                 if now_m >= next_sweep:
                     try:
-                        res = run_monitor_cycle(
-                            force_all_markets=force_all_markets,
-                            dispatch_notifications=include_alerts,
-                        )
-                        cycles += 1
-                        logger.info(
-                            "Monitor cycle #%s status=%s scanned=%s events=%s sent=%s invalidated=%s",
-                            cycles,
-                            res["status"],
-                            res["scanned_count"],
-                            res["events_count"],
-                            res["notifications_sent"],
-                            res["invalidated_count"],
-                        )
+                        slot_key = f"monitor_cycle:{datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%S')}"
+                        with durable_job_run_guard(
+                            "monitor_cycle",
+                            business_key=slot_key,
+                            owner_id=lease["owner_id"],
+                            ttl_seconds=max(90, interval_s * 2),
+                            force=False,
+                        ) as job_claim:
+                            if job_claim.get("acquired"):
+                                res = run_monitor_cycle(
+                                    force_all_markets=force_all_markets,
+                                    dispatch_notifications=include_alerts,
+                                )
+                                cycles += 1
+                                logger.info(
+                                    "Monitor cycle #%s status=%s scanned=%s events=%s sent=%s invalidated=%s",
+                                    cycles,
+                                    res["status"],
+                                    res["scanned_count"],
+                                    res["events_count"],
+                                    res["notifications_sent"],
+                                    res["invalidated_count"],
+                                )
                     except Exception as exc:  # noqa: BLE001
                         logger.error("Monitor cycle raised %s: %s", type(exc).__name__, exc)
                     next_sweep = time.monotonic() + interval_s
@@ -576,7 +711,7 @@ def run_monitor_daemon(
                 time.sleep(1.0)
         finally:
             logger.info("QuantPilot real-time monitor stopped after %s cycle(s).", cycles)
-        return {"mode": "monitor", "skipped": False, "cycles": cycles}
+        return {"mode": "monitor", "skipped": False, "cycles": cycles, "lease_owner": lease["owner_id"]}
 
 
 def run_rd_discover(

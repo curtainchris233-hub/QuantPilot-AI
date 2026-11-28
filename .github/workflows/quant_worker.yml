@@ -65,8 +65,11 @@ jobs:
         env:
           PYTHONPATH: backend
           ENVIRONMENT: production
+          RUNTIME_MODE: cloud
           ENABLE_SCHEDULER: "false"
           HAS_SHARED_DB: ${{ secrets.DATABASE_URL != '' && 'true' || 'false' }}
+          HAS_EMAIL_CONFIG: ${{ (secrets.RESEND_API_KEY != '' || secrets.SMTP_HOST != '') && 'true' || 'false' }}
+          HAS_R2_CONFIG: ${{ (secrets.R2_ENDPOINT != '' && secrets.R2_ACCESS_KEY_ID != '' && secrets.R2_SECRET_ACCESS_KEY != '') && 'true' || 'false' }}
           DATABASE_URL: ${{ secrets.DATABASE_URL || 'sqlite:///./backend/data/quantpilot.db' }}
           DIRECT_DATABASE_URL: ${{ secrets.DIRECT_DATABASE_URL }}
           UPSTASH_REDIS_REST_URL: ${{ secrets.UPSTASH_REDIS_REST_URL }}
@@ -96,6 +99,7 @@ jobs:
           LLM_MODEL: ${{ secrets.LLM_MODEL }}
           LLM_API_KEY: ${{ secrets.LLM_API_KEY }}
         run: |
+          set -euo pipefail
           MODE="${{ github.event.inputs.mode }}"
           if [ -z "${MODE}" ]; then
             if [ "${{ github.event.schedule }}" = "0 0 * * *" ]; then
@@ -109,6 +113,39 @@ jobs:
             fi
           fi
 
+          DELIVERY_POLICY="enabled"
+          if [ "${HAS_SHARED_DB}" != "true" ] && [ "${{ github.event_name }}" != "workflow_dispatch" ]; then
+            DELIVERY_POLICY="suppressed (--no-alerts: ephemeral SQLite fallback without shared DATABASE_URL)"
+          elif [ "${HAS_EMAIL_CONFIG}" != "true" ]; then
+            DELIVERY_POLICY="unconfigured (no RESEND_API_KEY or SMTP_HOST secret; persisted without outbound email)"
+          fi
+
+          DB_AUTHORITY="ephemeral_sqlite_fallback"
+          if [ "${HAS_SHARED_DB}" = "true" ]; then
+            DB_AUTHORITY="shared_database_url"
+          fi
+
+          R2_STATUS="unconfigured_skipped"
+          if [ "${HAS_R2_CONFIG}" = "true" ]; then
+            R2_STATUS="configured"
+          fi
+
+          if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
+            {
+              echo "## QuantPilot Scheduled Worker Status"
+              echo ""
+              echo "| Dimension | Value |"
+              echo "| --- | --- |"
+              echo "| Trigger Event | \`${{ github.event_name }}\` |"
+              echo "| Resolved Mode | \`${MODE}\` |"
+              echo "| Shared DB Secret (\`HAS_SHARED_DB\`) | \`${HAS_SHARED_DB}\` (\`${DB_AUTHORITY}\`) |"
+              echo "| Email Provider Secret (\`HAS_EMAIL_CONFIG\`) | \`${HAS_EMAIL_CONFIG}\` |"
+              echo "| R2 Archive Secrets (\`HAS_R2_CONFIG\`) | \`${HAS_R2_CONFIG}\` (\`${R2_STATUS}\`) |"
+              echo "| Daily Report Alert Policy | ${DELIVERY_POLICY} |"
+              echo ""
+            } >> "${GITHUB_STEP_SUMMARY}"
+          fi
+
           if [ "${MODE}" = "both" ]; then
             python backend/worker.py --mode sync
             if [ "${HAS_SHARED_DB}" = "true" ] || [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
@@ -117,6 +154,14 @@ jobs:
               echo "WARNING: DATABASE_URL secret is not configured; generating daily report without email send to avoid duplicate sends against VPS."
               python backend/worker.py --mode daily-report --no-alerts
             fi
+          elif [ "${MODE}" = "daily-report" ]; then
+            if [ "${HAS_SHARED_DB}" = "true" ] || [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+              python backend/worker.py --mode daily-report
+            else
+              echo "WARNING: DATABASE_URL secret is not configured; running daily-report with --no-alerts."
+              python backend/worker.py --mode daily-report --no-alerts
+            fi
           else
             python backend/worker.py --mode "${MODE}"
           fi
+

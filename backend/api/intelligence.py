@@ -19,6 +19,16 @@ from intelligence.workbench_service import (
     remove_watchlist_item,
     replace_watchlist,
 )
+from schemas.intelligence import (
+    EventAnalysisResponse,
+    MarketNewsResponse,
+    WatchlistGroupMutationResponse,
+    WatchlistGroupsResponse,
+    WatchlistItemMutationResponse,
+    WatchlistRemoveItemResponse,
+    WatchlistResponse,
+    WorkbenchPulseResponse,
+)
 
 router = APIRouter(tags=["Workbench & Market Intelligence"])
 
@@ -30,19 +40,31 @@ def _invalid_symbol_http(exc: InvalidSymbolError) -> HTTPException:
     )
 
 
-@router.get("/api/workbench/pulse")
+@router.get(
+    "/api/workbench/pulse",
+    response_model=WorkbenchPulseResponse,
+    response_model_exclude_unset=True,
+)
 def workbench_pulse(request: Request, refresh: bool = Query(False, description="Force refresh live quotes")):
     """Cross-market global pulse (US/HK/CN/Macro), session clocks, watchlist quotes, movers, and earnings radar."""
     return get_workbench_pulse(refresh=refresh, public_only=not request.state.can_access_private_data)
 
 
-@router.get("/api/workbench/watchlist")
+@router.get(
+    "/api/workbench/watchlist",
+    response_model=WatchlistResponse,
+    response_model_exclude_unset=True,
+)
 def workbench_get_watchlist():
     """Return persisted personal multi-market watchlist."""
     return get_watchlist()
 
 
-@router.put("/api/workbench/watchlist")
+@router.put(
+    "/api/workbench/watchlist",
+    response_model=WatchlistResponse,
+    response_model_exclude_unset=True,
+)
 def workbench_replace_watchlist(payload: Dict[str, Any] = Body(...)):
     """Replace the entire personal watchlist with validated multi-market entries."""
     items = payload.get("items")
@@ -57,7 +79,11 @@ def workbench_replace_watchlist(payload: Dict[str, Any] = Body(...)):
         )
 
 
-@router.post("/api/workbench/watchlist/items")
+@router.post(
+    "/api/workbench/watchlist/items",
+    response_model=WatchlistItemMutationResponse,
+    response_model_exclude_unset=True,
+)
 def workbench_add_watchlist_item(payload: Dict[str, Any] = Body(...)):
     """Add or update a single symbol in the personal watchlist."""
     symbol = str(payload.get("symbol") or "").strip()
@@ -88,7 +114,11 @@ def workbench_add_watchlist_item(payload: Dict[str, Any] = Body(...)):
     }
 
 
-@router.delete("/api/workbench/watchlist/items/{symbol}")
+@router.delete(
+    "/api/workbench/watchlist/items/{symbol}",
+    response_model=WatchlistRemoveItemResponse,
+    response_model_exclude_unset=True,
+)
 def workbench_remove_watchlist_item(symbol: str):
     """Remove a symbol from the personal watchlist."""
     try:
@@ -101,13 +131,21 @@ def workbench_remove_watchlist_item(symbol: str):
     }
 
 
-@router.get("/api/workbench/watchlist/groups")
+@router.get(
+    "/api/workbench/watchlist/groups",
+    response_model=WatchlistGroupsResponse,
+    response_model_exclude_unset=True,
+)
 def workbench_list_watchlist_groups():
     """List custom named watchlist groups."""
     return list_watchlist_groups()
 
 
-@router.post("/api/workbench/watchlist/groups")
+@router.post(
+    "/api/workbench/watchlist/groups",
+    response_model=WatchlistGroupMutationResponse,
+    response_model_exclude_unset=True,
+)
 def workbench_create_watchlist_group(payload: Dict[str, Any] = Body(...)):
     """Create a new custom named watchlist group."""
     try:
@@ -123,7 +161,11 @@ def workbench_create_watchlist_group(payload: Dict[str, Any] = Body(...)):
         raise HTTPException(status_code=400, detail={"code": "INVALID_GROUP", "message": str(exc)})
 
 
-@router.delete("/api/workbench/watchlist/groups/{group_id}")
+@router.delete(
+    "/api/workbench/watchlist/groups/{group_id}",
+    response_model=WatchlistGroupMutationResponse,
+    response_model_exclude_unset=True,
+)
 def workbench_delete_watchlist_group(group_id: str):
     """Delete a custom named watchlist group."""
     saved, removed = delete_watchlist_group(group_id)
@@ -132,7 +174,11 @@ def workbench_delete_watchlist_group(group_id: str):
     return {"status": "DELETED", **saved}
 
 
-@router.post("/api/workbench/watchlist/groups/{group_id}/items")
+@router.post(
+    "/api/workbench/watchlist/groups/{group_id}/items",
+    response_model=WatchlistGroupMutationResponse,
+    response_model_exclude_unset=True,
+)
 def workbench_add_symbol_to_group(group_id: str, payload: Dict[str, Any] = Body(...)):
     """Add a symbol to a custom named watchlist group."""
     symbol = str(payload.get("symbol") or "").strip()
@@ -149,7 +195,11 @@ def workbench_add_symbol_to_group(group_id: str, payload: Dict[str, Any] = Body(
         raise HTTPException(status_code=400, detail={"code": "GROUP_LIMIT", "message": str(exc)})
 
 
-@router.delete("/api/workbench/watchlist/groups/{group_id}/items/{symbol}")
+@router.delete(
+    "/api/workbench/watchlist/groups/{group_id}/items/{symbol}",
+    response_model=WatchlistGroupMutationResponse,
+    response_model_exclude_unset=True,
+)
 def workbench_remove_symbol_from_group(group_id: str, symbol: str):
     """Remove a symbol from a custom named watchlist group."""
     try:
@@ -161,7 +211,11 @@ def workbench_remove_symbol_from_group(group_id: str, symbol: str):
         raise _invalid_symbol_http(exc)
 
 
-@router.get("/api/intelligence/news")
+@router.get(
+    "/api/intelligence/news",
+    response_model=MarketNewsResponse,
+    response_model_exclude_unset=True,
+)
 def intelligence_market_news(
     request: Request,
     scope: str = Query("all", description="all | watchlist | us | hk | cn | macro"),
@@ -184,7 +238,11 @@ def intelligence_market_news(
         )
 
 
-@router.post("/api/intelligence/analyze-event")
+@router.post(
+    "/api/intelligence/analyze-event",
+    response_model=EventAnalysisResponse,
+    response_model_exclude_unset=True,
+)
 def intelligence_analyze_event(payload: Dict[str, Any] = Body(...)):
     """Generate an evidence-grounded impact analysis for a news item or market dynamic."""
     raw_syms = payload.get("symbols") or payload.get("affected_symbols")

@@ -62,6 +62,7 @@ class RiskScorer:
         fundamentals: Optional[Dict[str, Any]] = None,
         next_earnings_days: Optional[int] = None,
         indicators: Optional[Dict[str, Any]] = None,
+        as_of_utc: Optional[str] = None,
     ) -> Dict[str, Any]:
         weights = {**cls.DEFAULT_WEIGHTS, **(custom_weights or {})}
         q = quote if isinstance(quote, dict) else {}
@@ -96,9 +97,17 @@ class RiskScorer:
             else cls.NEUTRAL_RISK
         )
 
-        # 3. Valuation Risk (PE_TTM from fundamentals, falling back to quote pe_ratio)
+        # 3. Valuation Risk (PE_TTM from fundamentals, falling back to quote pe_ratio unless PIT/as_of_utc active)
+        f_prov = f.get("provenance") if isinstance(f.get("provenance"), dict) else {}
+        block_live_valuation = bool(
+            f.get("pit_filtered")
+            or f_prov.get("pit_filtered")
+            or f.get("as_of_utc")
+            or f_prov.get("as_of_utc")
+            or (as_of_utc is not None and str(as_of_utc).strip() != "")
+        )
         pe_raw = _finite(f.get("pe_ttm"))
-        if pe_raw is None:
+        if pe_raw is None and not block_live_valuation:
             pe_raw = _finite(q.get("pe_ratio"))
 
         if pe_raw is None:

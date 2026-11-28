@@ -1,11 +1,26 @@
 import logging
 from contextlib import asynccontextmanager
-from fastapi import Depends, FastAPI, Response, status
+from fastapi import Depends, FastAPI, Request, Response, status
 from fastapi.middleware.cors import CORSMiddleware
-from config import settings
-from database import engine, init_db
+from fastapi.responses import JSONResponse
+from starlette.exceptions import HTTPException as StarletteHTTPException
+
+from config import (
+    configure_local_file_logging,
+    get_effective_runtime_mode,
+    is_scheduler_enabled,
+    settings,
+)
+import database
+from database import init_db
 from sqlalchemy.exc import SQLAlchemyError
 from data_gateway.scheduler import start_scheduler, stop_scheduler
+from schemas.common import RootStatusResponse
+from security.local_auth import (
+    QuantPilotHttpError,
+    is_request_loopback_origin_valid,
+    is_valid_loopback_origin,
+)
 from security.service_auth import gateway_auth_enabled, require_gateway_access
 from api import (
     market_router,
@@ -24,6 +39,8 @@ from api import (
     reports_router,
     monitor_router,
     strategy_lab_router,
+    jobs_router,
+    sync_router,
 )
 
 # Configure logging
@@ -33,18 +50,22 @@ logging.basicConfig(
 )
 logger = logging.getLogger("QuantPilot")
 
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     # Startup:
-    logger.info(f"Starting {settings.APP_NAME} v{settings.APP_VERSION}...")
+    configure_local_file_logging()
+    logger.info(
+        f"Starting {settings.APP_NAME} v{settings.APP_VERSION} (runtime_mode={get_effective_runtime_mode()})..."
+    )
     init_db()
-    if settings.ENABLE_SCHEDULER:
+    if is_scheduler_enabled():
         try:
             start_scheduler()
         except Exception as e:
             logger.warning(f"Background scheduler start skipped: {e}")
     else:
-        logger.info("Background scheduler disabled in API process (ENABLE_SCHEDULER=false).")
+        logger.info("Background scheduler disabled in API process.")
     yield
     # Shutdown:
     logger.info("Shutting down QuantPilot AI...")
@@ -52,6 +73,7 @@ async def lifespan(app: FastAPI):
         stop_scheduler()
     except Exception:
         pass
+
 
 app = FastAPI(
     title=settings.APP_NAME,
@@ -64,14 +86,85 @@ app = FastAPI(
     openapi_url=None if gateway_auth_enabled() else "/openapi.json",
 )
 
-# CORS Setup
+
+def _quantpilot_custom_openapi():
+    if app.openapi_schema:
+        return app.openapi_schema
+    from fastapi.openapi.utils import get_openapi
+    from schemas.common import ApiErrorDetail
+    from schemas.market import BarIdentity
+
+    schema = get_openapi(
+        title=app.title,
+        version="4.4.0",
+        description=app.description,
+        routes=app.routes,
+    )
+    comps = schema.setdefault("components", {}).setdefault("schemas", {})
+    for extra_model in (BarIdentity, ApiErrorDetail):
+        model_schema = extra_model.model_json_schema(
+            ref_template="#/components/schemas/{model}"
+        )
+        defs = model_schema.pop("$defs", None)
+        if isinstance(defs, dict):
+            for def_name, def_body in defs.items():
+                comps.setdefault(def_name, def_body)
+        comps.setdefault(extra_model.__name__, model_schema)
+    app.openapi_schema = schema
+    return app.openapi_schema
+
+
+app.openapi = _quantpilot_custom_openapi  # type: ignore[method-assign]
+
+
+
+@app.exception_handler(StarletteHTTPException)
+async def quantpilot_http_exception_handler(_request: Request, exc: StarletteHTTPException):
+    if isinstance(exc, QuantPilotHttpError):
+        return JSONResponse(
+            status_code=exc.status_code,
+            content={"detail": exc.detail, "code": exc.code, **exc.extra},
+            headers=exc.headers,
+        )
+    if isinstance(exc.detail, dict) and "code" in exc.detail:
+        return JSONResponse(
+            status_code=exc.status_code,
+            content={"detail": exc.detail, "code": exc.detail["code"]},
+            headers=exc.headers,
+        )
+    return JSONResponse(
+        status_code=exc.status_code,
+        content={"detail": exc.detail},
+        headers=exc.headers,
+    )
+
+
+# CORS Setup (supports dynamic loopback ports in desktop local_research mode)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.CORS_ORIGINS,
+    allow_origin_regex=r"^http://(127\.0\.0\.1|localhost)(:[1-9]\d{0,4})?\Z",
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+
+@app.middleware("http")
+async def local_research_origin_guard_middleware(request: Request, call_next):
+    if get_effective_runtime_mode() == "local_research":
+        if not is_request_loopback_origin_valid(request):
+            return JSONResponse(
+                status_code=403,
+                content={"detail": "ORIGIN_FORBIDDEN", "code": "ORIGIN_FORBIDDEN"},
+            )
+    return await call_next(request)
+
+
+from observability.telemetry import install_telemetry_middleware
+
+install_telemetry_middleware(app)
+
 
 # Mount all Routers
 app.include_router(market_router)
@@ -90,18 +183,22 @@ app.include_router(orderflow_router)
 app.include_router(reports_router)
 app.include_router(monitor_router)
 app.include_router(strategy_lab_router)
+app.include_router(jobs_router)
+app.include_router(sync_router)
+
 
 @app.get("/healthz", include_in_schema=False)
 def healthz(response: Response):
     try:
-        with engine.connect() as connection:
+        with database.engine.connect() as connection:
             connection.exec_driver_sql("SELECT 1")
     except SQLAlchemyError:
         response.status_code = status.HTTP_503_SERVICE_UNAVAILABLE
         return {"status": "DEGRADED"}
     return {"status": "HEALTHY"}
 
-@app.get("/")
+
+@app.get("/", response_model=RootStatusResponse, response_model_exclude_unset=True)
 def root():
     return {
         "name": settings.APP_NAME,
@@ -122,6 +219,7 @@ def root():
             "/api/trend/analyze/{symbol}",
             "/api/trend/watchlist/summary",
             "/api/trend/alerts",
+            "/api/trend/scorecard",
             "/api/trading/accounts",
             "/api/trading/portfolio/overview",
             "/api/trading/risk-policy",
@@ -148,9 +246,18 @@ def root():
             "/api/screener/scan",
             "/api/settings/health",
             "/api/settings/llm",
-            "/api/settings/webhook"
+            "/api/settings/webhook",
+            "/api/market/snapshots/{symbol}",
+            "/api/market/datasets/import",
+            "/api/market/datasets/export",
+            "/api/jobs",
+            "/api/sync/handshake",
+            "/api/sync/pull",
+            "/api/sync/push",
+            "/api/sync/experiments/submit",
         ]
     }
+
 
 if __name__ == "__main__":
     import uvicorn

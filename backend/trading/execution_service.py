@@ -4,16 +4,38 @@ from __future__ import annotations
 
 import json
 import logging
+import os
+import socket
+import threading
+import time
 import uuid
+from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
-from typing import Any, Callable, Dict, List, Optional
+from typing import Any, Callable, Dict, Generator, List, Optional
 
 import httpx
+from sqlalchemy import text as sa_text
+from sqlalchemy.exc import IntegrityError
 
+import database
 from data_gateway.gateway import gateway
-from data_gateway.symbols import resolve_symbol_identity
-from database import SessionLocal, ensure_default_account, ensure_trading_tables
-from models.trading import AccountSnapshot, BrokerAccount, ExecutionOrder, RiskPolicy, StrategyPosition
+from data_gateway.symbols import crypto_okx_inst_id, resolve_symbol_identity
+from database import Base, ensure_default_account
+from models.trading import (
+    AccountSnapshot,
+    BrokerAccount,
+    ExecutionFill,
+    ExecutionOrder,
+    ExecutorLease,
+    RiskPolicy,
+    StrategyPosition,
+)
+from observability.telemetry import (
+    emit_structured_event,
+    get_correlation_context,
+    metrics_registry,
+    resolve_trace_id,
+)
 from trading.brokers.base import (
     BaseBrokerAdapter,
     BrokerAdapterError,
@@ -37,6 +59,32 @@ logger = logging.getLogger(__name__)
 
 # Optional test-injection hook for custom httpx.Client per broker
 _ADAPTER_HTTP_CLIENT_FACTORY: Optional[Callable[[BrokerAccount], Optional[httpx.Client]]] = None
+_oms_m4_schema_lock = threading.Lock()
+_oms_m4_ready_engine_id: Optional[int] = None
+_EXECUTOR_LEASE_EPOCH = datetime(1970, 1, 1, 0, 0, 0)
+
+
+def SessionLocal():
+    """Dynamic proxy to database.SessionLocal() so engine rebinds always apply."""
+    return database.SessionLocal()
+
+
+def ensure_trading_tables(target_engine=None) -> None:
+    """Ensure core trading tables plus M4 `execution_fills` and `executor_leases` tables exist."""
+    global _oms_m4_ready_engine_id
+    eng = target_engine or database.engine
+    if target_engine is None and _oms_m4_ready_engine_id == id(eng):
+        return
+    with _oms_m4_schema_lock:
+        if target_engine is None and _oms_m4_ready_engine_id == id(eng):
+            return
+        database.ensure_trading_tables(eng)
+        Base.metadata.create_all(
+            bind=eng,
+            tables=[ExecutionFill.__table__, ExecutorLease.__table__],
+        )
+        if target_engine is None:
+            _oms_m4_ready_engine_id = id(eng)
 
 
 def set_adapter_http_client_factory(
@@ -64,6 +112,514 @@ def _parse_json(raw: Optional[str], fallback: Any) -> Any:
         return json.loads(raw)
     except Exception:
         return fallback
+
+
+def _make_executor_owner_id(prefix: str = "oms") -> str:
+    host = socket.gethostname()[:32] or "host"
+    return f"{prefix}:{host}:{os.getpid()}:{uuid.uuid4().hex[:8]}"
+
+
+# ------------------------------------------------------------------
+# Database Single-Executor Lease with Monotonic Fencing Token (T01 / F22)
+# ------------------------------------------------------------------
+
+
+def get_executor_lease_status(lease_key: str, target_engine=None) -> Optional[Dict[str, Any]]:
+    eng = target_engine or database.engine
+    ensure_trading_tables(eng)
+    now_dt = _utcnow_naive()
+    with eng.connect() as conn:
+        row = conn.execute(
+            sa_text(
+                "SELECT lease_key, owner_id, fencing_token, acquired_at, heartbeat_at, expires_at "
+                "FROM executor_leases WHERE lease_key = :key"
+            ),
+            {"key": lease_key},
+        ).mappings().first()
+    if not row:
+        return None
+    exp_raw = row["expires_at"]
+    active = False
+    if isinstance(exp_raw, datetime):
+        active = exp_raw > now_dt
+    elif isinstance(exp_raw, str):
+        try:
+            active = datetime.fromisoformat(exp_raw.replace("Z", "+00:00")).replace(tzinfo=None) > now_dt
+        except Exception:  # noqa: BLE001
+            active = False
+    return {
+        "lease_key": row["lease_key"],
+        "owner_id": row["owner_id"],
+        "fencing_token": int(row["fencing_token"] or 0),
+        "acquired_at": str(row["acquired_at"]) if row["acquired_at"] else None,
+        "heartbeat_at": str(row["heartbeat_at"]) if row["heartbeat_at"] else None,
+        "expires_at": str(row["expires_at"]) if row["expires_at"] else None,
+        "active": active,
+    }
+
+
+def acquire_executor_lease(
+    lease_key: str,
+    *,
+    owner_id: Optional[str] = None,
+    ttl_seconds: int = 30,
+    force: bool = False,
+    target_engine=None,
+    now_override: Optional[datetime] = None,
+) -> Dict[str, Any]:
+    """Atomically claim a single-executor DB lease and increment its monotonic fencing token."""
+    eng = target_engine or database.engine
+    ensure_trading_tables(eng)
+    eff_owner = (owner_id or "").strip() or _make_executor_owner_id()
+    ttl = max(1, int(ttl_seconds or 30))
+    now_dt = (
+        now_override.astimezone(timezone.utc).replace(tzinfo=None)
+        if (now_override is not None and now_override.tzinfo is not None)
+        else (now_override or _utcnow_naive())
+    )
+    exp_dt = now_dt + timedelta(seconds=ttl)
+    is_pg = getattr(eng.dialect, "name", "") == "postgresql"
+
+    seed_sql = (
+        "INSERT INTO executor_leases (lease_key, owner_id, fencing_token, acquired_at, heartbeat_at, expires_at) "
+        "VALUES (:key, '', 0, :epoch, :epoch, :epoch) "
+        "ON CONFLICT (lease_key) DO NOTHING"
+        if is_pg
+        else "INSERT OR IGNORE INTO executor_leases (lease_key, owner_id, fencing_token, acquired_at, heartbeat_at, expires_at) "
+        "VALUES (:key, '', 0, :epoch, :epoch, :epoch)"
+    )
+    update_sql = (
+        "UPDATE executor_leases "
+        "SET owner_id = :owner, fencing_token = fencing_token + 1, "
+        "    acquired_at = :now, heartbeat_at = :now, expires_at = :exp "
+        "WHERE lease_key = :key "
+        "AND (:force = 1 OR expires_at <= :now OR owner_id = :owner)"
+    )
+
+    with eng.begin() as conn:
+        conn.execute(sa_text(seed_sql), {"key": lease_key, "epoch": _EXECUTOR_LEASE_EPOCH})
+        res = conn.execute(
+            sa_text(update_sql),
+            {
+                "key": lease_key,
+                "owner": eff_owner,
+                "now": now_dt,
+                "exp": exp_dt,
+                "force": 1 if force else 0,
+            },
+        )
+        acquired = (res.rowcount or 0) == 1
+        token_val = 0
+        if acquired:
+            tok_row = conn.execute(
+                sa_text("SELECT fencing_token FROM executor_leases WHERE lease_key = :key"),
+                {"key": lease_key},
+            ).first()
+            token_val = int(tok_row[0]) if tok_row else 1
+
+    holder = None if acquired else get_executor_lease_status(lease_key, target_engine=eng)
+    return {
+        "acquired": acquired,
+        "lease_key": lease_key,
+        "owner_id": eff_owner,
+        "fencing_token": token_val if acquired else 0,
+        "expires_at": exp_dt.isoformat() + "Z",
+        "holder": holder,
+    }
+
+
+def renew_executor_lease(
+    lease_key: str,
+    owner_id: str,
+    *,
+    ttl_seconds: int = 30,
+    target_engine=None,
+    now_override: Optional[datetime] = None,
+) -> bool:
+    """Renew an active single-executor lease iff still held by `owner_id`."""
+    eng = target_engine or database.engine
+    ensure_trading_tables(eng)
+    now_dt = (
+        now_override.astimezone(timezone.utc).replace(tzinfo=None)
+        if (now_override is not None and now_override.tzinfo is not None)
+        else (now_override or _utcnow_naive())
+    )
+    exp_dt = now_dt + timedelta(seconds=max(1, int(ttl_seconds or 30)))
+    with eng.begin() as conn:
+        res = conn.execute(
+            sa_text(
+                "UPDATE executor_leases SET heartbeat_at = :now, expires_at = :exp "
+                "WHERE lease_key = :key AND owner_id = :owner"
+            ),
+            {"key": lease_key, "owner": owner_id, "now": now_dt, "exp": exp_dt},
+        )
+        return (res.rowcount or 0) == 1
+
+
+def release_executor_lease(lease_key: str, owner_id: str, target_engine=None) -> bool:
+    """Release `lease_key` immediately iff still held by `owner_id`."""
+    eng = target_engine or database.engine
+    ensure_trading_tables(eng)
+    with eng.begin() as conn:
+        res = conn.execute(
+            sa_text(
+                "UPDATE executor_leases SET expires_at = :epoch "
+                "WHERE lease_key = :key AND owner_id = :owner"
+            ),
+            {"key": lease_key, "owner": owner_id, "epoch": _EXECUTOR_LEASE_EPOCH},
+        )
+        return (res.rowcount or 0) == 1
+
+
+@contextmanager
+def executor_lease_guard(
+    lease_key: str,
+    *,
+    owner_id: Optional[str] = None,
+    ttl_seconds: int = 30,
+    force: bool = False,
+    wait_seconds: float = 0.0,
+) -> Generator[Dict[str, Any], None, None]:
+    """Acquire and automatically release a DB-backed single-executor lease."""
+    deadline = time.monotonic() + max(0.0, float(wait_seconds or 0.0))
+    claim = acquire_executor_lease(lease_key, owner_id=owner_id, ttl_seconds=ttl_seconds, force=force)
+    while not claim["acquired"] and time.monotonic() < deadline:
+        time.sleep(0.025)
+        claim = acquire_executor_lease(lease_key, owner_id=owner_id, ttl_seconds=ttl_seconds, force=force)
+    try:
+        yield claim
+    finally:
+        if claim.get("acquired"):
+            try:
+                release_executor_lease(lease_key, claim["owner_id"])
+            except Exception as exc:  # noqa: BLE001
+                logger.warning("Failed to release executor lease %s: %s", lease_key, type(exc).__name__)
+
+
+# ------------------------------------------------------------------
+# Freeze-on-Unknown, Fill Deduplication & Venue Query Helpers (T01 / F22)
+# ------------------------------------------------------------------
+
+
+def _is_unknown_outcome_exception(exc: Exception) -> bool:
+    """Classify ambiguous transport/timeout failures that MUST freeze the order as UNKNOWN_OUTCOME (HZ-08)."""
+    ambiguous_types = (
+        httpx.TimeoutException,
+        httpx.ReadError,
+        httpx.RemoteProtocolError,
+        httpx.WriteError,
+        TimeoutError,
+        ConnectionResetError,
+        BrokenPipeError,
+    )
+    if isinstance(exc, ambiguous_types) or isinstance(exc.__cause__, ambiguous_types):
+        return True
+    if isinstance(exc, BrokerAdapterError):
+        code_u = str(exc.code or "").upper()
+        if code_u in (
+            "OKX_ORDER_REJECTED",
+            "OKX_API_ERROR",
+            "MISSING_CREDENTIALS",
+            "MISSING_SYMBOL",
+            "OKX_CANCEL_FAILED",
+            "BINANCE_API_ERROR",
+        ) or code_u.endswith(("_400", "_401", "_403", "_404", "_422")):
+            return False
+        if code_u in (
+            "OKX_NETWORK_ERROR",
+            "BINANCE_NETWORK_ERROR",
+            "NETWORK_ERROR",
+            "UPSTREAM_5XX",
+            "TIMEOUT",
+            "UNKNOWN_OUTCOME",
+        ) or code_u.endswith(("_NETWORK_ERROR", "_502", "_503", "_504")):
+            return True
+    msg_l = str(exc or "").lower()
+    return any(
+        tok in msg_l
+        for tok in (
+            "timeout",
+            "timed out",
+            "readtimeout",
+            "connecttimeout",
+            "writetimeout",
+            "pooltimeout",
+            "remoteprotocolerror",
+            "connection reset",
+            "broken pipe",
+            "http 502",
+            "http 503",
+            "http 504",
+        )
+    )
+
+
+def _find_frozen_unknown_orders(db, account_id: int, symbol: str) -> List[ExecutionOrder]:
+    """Return any unresolved UNKNOWN_OUTCOME orders freezing new submissions for (account_id, symbol)."""
+    return (
+        db.query(ExecutionOrder)
+        .filter(
+            ExecutionOrder.account_id == int(account_id),
+            ExecutionOrder.symbol == str(symbol).strip().upper(),
+            ExecutionOrder.status == "UNKNOWN_OUTCOME",
+        )
+        .order_by(ExecutionOrder.id.asc())
+        .all()
+    )
+
+
+def _normalize_okx_cl_ord_id(client_order_id: Optional[str]) -> str:
+    return "".join(ch for ch in str(client_order_id or "") if ch.isalnum())[:32]
+
+
+def _query_venue_order(adapter: Any, ord_row: ExecutionOrder) -> Optional[Dict[str, Any]]:
+    """Query authoritative order state from venue by broker_order_id or client_order_id."""
+    if hasattr(adapter, "fetch_order"):
+        try:
+            res = adapter.fetch_order(
+                broker_order_id=ord_row.broker_order_id,
+                client_order_id=ord_row.client_order_id,
+                symbol=ord_row.symbol,
+            )
+            if isinstance(res, dict):
+                return res
+        except Exception:  # noqa: BLE001
+            return None
+
+    if getattr(adapter, "broker_id", "") == "okx" and hasattr(adapter, "_request"):
+        inst_id = crypto_okx_inst_id(ord_row.symbol)
+        cl_id = _normalize_okx_cl_ord_id(ord_row.client_order_id)
+        params: Dict[str, str] = {"instId": inst_id}
+        if ord_row.broker_order_id:
+            params["ordId"] = str(ord_row.broker_order_id)
+        elif cl_id:
+            params["clOrdId"] = cl_id
+        else:
+            return None
+        try:
+            payload = adapter._request("GET", "/api/v5/trade/order", params=params)
+            rows = payload.get("data") or []
+            if not rows:
+                return {"_not_found": True}
+            r = rows[0]
+            return {
+                "broker_order_id": str(r.get("ordId") or ""),
+                "client_order_id": str(r.get("clOrdId") or ""),
+                "state": str(r.get("state") or "").lower(),
+                "filled_qty": float(r.get("accFillSz") or 0.0),
+                "filled_avg_price": float(r.get("avgPx") or 0.0) if float(r.get("avgPx") or 0.0) > 0 else None,
+                "quantity": float(r.get("sz") or 0.0),
+                "raw": r,
+            }
+        except BrokerAdapterError as exc:
+            msg = str(exc)
+            if "51603" in msg or "does not exist" in msg.lower():
+                return {"_not_found": True}
+            return None
+        except Exception:  # noqa: BLE001
+            return None
+    return None
+
+
+def _query_venue_fills(adapter: Any, ord_row: ExecutionOrder) -> List[Dict[str, Any]]:
+    """Query individual venue fills for an order so `ExecutionFill` can deduplicate by `venue_fill_id`."""
+    if hasattr(adapter, "fetch_order_fills"):
+        try:
+            rows = adapter.fetch_order_fills(
+                broker_order_id=ord_row.broker_order_id,
+                client_order_id=ord_row.client_order_id,
+                symbol=ord_row.symbol,
+            )
+            return [r for r in (rows or []) if isinstance(r, dict)]
+        except Exception:  # noqa: BLE001
+            return []
+
+    if getattr(adapter, "broker_id", "") == "okx" and hasattr(adapter, "_request"):
+        params: Dict[str, str] = {"instType": "SPOT"}
+        if ord_row.broker_order_id:
+            params["ordId"] = str(ord_row.broker_order_id)
+        try:
+            payload = adapter._request("GET", "/api/v5/trade/fills", params=params)
+            raw_rows = payload.get("data") or []
+        except Exception:  # noqa: BLE001
+            return []
+
+        norm_cl = _normalize_okx_cl_ord_id(ord_row.client_order_id)
+        out: List[Dict[str, Any]] = []
+        for r in raw_rows:
+            if not isinstance(r, dict):
+                continue
+            r_ord_id = str(r.get("ordId") or "")
+            r_cl_id = str(r.get("clOrdId") or "")
+            if ord_row.broker_order_id and r_ord_id and r_ord_id != str(ord_row.broker_order_id):
+                continue
+            if not ord_row.broker_order_id and norm_cl and r_cl_id and r_cl_id != norm_cl:
+                continue
+            vf_id = str(r.get("tradeId") or r.get("fillId") or r.get("billId") or "").strip()
+            if not vf_id:
+                continue
+            try:
+                f_qty = float(r.get("fillSz") or r.get("fill_qty") or 0.0)
+                f_px = float(r.get("fillPx") or r.get("fill_price") or 0.0)
+                f_fee = abs(float(r.get("fee") or 0.0))
+            except (TypeError, ValueError):
+                continue
+            if f_qty <= 0:
+                continue
+            out.append(
+                {
+                    "venue_fill_id": vf_id,
+                    "broker_order_id": r_ord_id or ord_row.broker_order_id,
+                    "client_order_id": r_cl_id or ord_row.client_order_id,
+                    "fill_qty": f_qty,
+                    "fill_price": f_px,
+                    "fee": f_fee,
+                    "fee_currency": str(r.get("feeCcy") or ord_row.currency or "USDT"),
+                    "ts": r.get("ts"),
+                    "raw": r,
+                }
+            )
+        return out
+    return []
+
+
+def record_execution_fills(
+    db,
+    order_row: ExecutionOrder,
+    fills: List[Dict[str, Any]],
+) -> Dict[str, Any]:
+    """Insert venue fills into `execution_fills` deduplicated strictly by unique `venue_fill_id`."""
+    inserted = 0
+    deduped = 0
+    for f in fills or []:
+        vf_id = str(f.get("venue_fill_id") or f.get("tradeId") or f.get("fillId") or "").strip()[:128]
+        if not vf_id:
+            continue
+        try:
+            f_qty = float(f.get("fill_qty") or f.get("fillSz") or 0.0)
+            f_px = float(f.get("fill_price") or f.get("fillPx") or order_row.filled_avg_price or order_row.limit_price or order_row.reference_price or 0.0)
+            f_fee = abs(float(f.get("fee") or 0.0))
+        except (TypeError, ValueError):
+            continue
+        if f_qty <= 0:
+            continue
+
+        existing_fill = db.query(ExecutionFill).filter_by(venue_fill_id=vf_id).first()
+        if existing_fill is not None:
+            deduped += 1
+            metrics_registry.increment(
+                "trading",
+                "oms_fills_deduped_total",
+                1.0,
+                labels={"broker": order_row.broker, "environment": order_row.environment},
+            )
+            continue
+
+        filled_dt = _utcnow_naive()
+        raw_ts = f.get("ts")
+        if raw_ts is not None:
+            try:
+                ts_num = float(raw_ts)
+                if ts_num > 1e11:
+                    ts_num /= 1000.0
+                filled_dt = datetime.fromtimestamp(ts_num, tz=timezone.utc).replace(tzinfo=None)
+            except Exception:  # noqa: BLE001
+                pass
+
+        fill_row = ExecutionFill(
+            order_id=order_row.id,
+            account_id=order_row.account_id,
+            broker=order_row.broker,
+            client_order_id=order_row.client_order_id,
+            broker_order_id=str(f.get("broker_order_id") or order_row.broker_order_id or "") or None,
+            venue_fill_id=vf_id,
+            symbol=order_row.symbol.upper(),
+            side=order_row.side.upper(),
+            fill_qty=round(f_qty, 8),
+            fill_price=round(f_px, 8),
+            fee=round(f_fee, 8),
+            fee_currency=str(f.get("fee_currency") or order_row.currency or "USD")[:16],
+            filled_at=filled_dt,
+            raw_json=json.dumps(f.get("raw") or f, ensure_ascii=False)[:1000],
+        )
+        try:
+            with db.begin_nested():
+                db.add(fill_row)
+                db.flush()
+            inserted += 1
+        except IntegrityError:
+            deduped += 1
+            metrics_registry.increment(
+                "trading",
+                "oms_fills_deduped_total",
+                1.0,
+                labels={"broker": order_row.broker, "environment": order_row.environment},
+            )
+
+    all_fills = (
+        db.query(ExecutionFill)
+        .filter_by(order_id=order_row.id, client_order_id=order_row.client_order_id)
+        .all()
+    )
+    if all_fills:
+        expected_qty = max(0.0, float(order_row.quantity or 0.0))
+        sum_qty = sum(float(r.fill_qty or 0.0) for r in all_fills)
+        sum_notional = sum(float(r.fill_qty or 0.0) * float(r.fill_price or 0.0) for r in all_fills)
+        sum_fee = sum(float(r.fee or 0.0) for r in all_fills)
+        capped_qty = min(expected_qty, round(sum_qty, 8)) if expected_qty > 0 else round(sum_qty, 8)
+        order_row.filled_qty = max(float(order_row.filled_qty or 0.0), capped_qty)
+        if sum_qty > 1e-12 and sum_notional > 0:
+            order_row.filled_avg_price = round(sum_notional / sum_qty, 6)
+        order_row.fee = max(float(order_row.fee or 0.0), round(sum_fee, 8))
+        _apply_order_fill_delta_to_strategy_position(db, order_row)
+
+    return {
+        "inserted": inserted,
+        "deduped": deduped,
+        "total_fills_count": len(all_fills),
+        "total_filled_qty": float(order_row.filled_qty or 0.0),
+    }
+
+
+def list_execution_fills(
+    *,
+    account_id: Optional[int] = None,
+    order_id: Optional[int] = None,
+    limit: int = 100,
+) -> Dict[str, Any]:
+    """List deduplicated `ExecutionFill` records for audit and reconciliation inspection."""
+    ensure_trading_tables()
+    db = SessionLocal()
+    try:
+        q = db.query(ExecutionFill)
+        if account_id is not None:
+            q = q.filter(ExecutionFill.account_id == int(account_id))
+        if order_id is not None:
+            q = q.filter(ExecutionFill.order_id == int(order_id))
+        rows = q.order_by(ExecutionFill.id.desc()).limit(max(1, min(int(limit or 100), 500))).all()
+        items = [
+            {
+                "id": r.id,
+                "order_id": r.order_id,
+                "account_id": r.account_id,
+                "broker": r.broker,
+                "client_order_id": r.client_order_id,
+                "broker_order_id": r.broker_order_id,
+                "venue_fill_id": r.venue_fill_id,
+                "symbol": r.symbol,
+                "side": r.side,
+                "fill_qty": float(r.fill_qty),
+                "fill_price": float(r.fill_price),
+                "fee": float(r.fee or 0.0),
+                "fee_currency": r.fee_currency,
+                "filled_at": _iso_utc(r.filled_at),
+                "created_at": _iso_utc(r.created_at),
+            }
+            for r in rows
+        ]
+        return {"count": len(items), "items": items}
+    finally:
+        db.close()
 
 
 def _ensure_defaults(db) -> tuple[BrokerAccount, RiskPolicy]:
@@ -745,6 +1301,9 @@ def set_kill_switch(
     ensure_trading_tables()
     db = SessionLocal()
     cancelled_count = 0
+    cancelled_order_ids: List[int] = []
+    cancel_pending_ids: List[int] = []
+    unknown_frozen_ids: List[int] = []
     try:
         _, policy = _ensure_defaults(db)
         policy.kill_switch_active = bool(active)
@@ -755,6 +1314,11 @@ def set_kill_switch(
             # Also downgrade LIVE_AUTO -> SEMI_AUTO immediately for safety
             if policy.execution_mode == "LIVE_AUTO":
                 policy.execution_mode = "SEMI_AUTO"
+
+            unknown_frozen_ids = [
+                r.id
+                for r in db.query(ExecutionOrder).filter(ExecutionOrder.status == "UNKNOWN_OUTCOME").all()
+            ]
             if cancel_open_orders:
                 pending = (
                     db.query(ExecutionOrder)
@@ -762,24 +1326,59 @@ def set_kill_switch(
                     .all()
                 )
                 for ord_row in pending:
+                    final_status = "CANCELLED"
                     if ord_row.status in ("SUBMITTED", "PARTIALLY_FILLED") and ord_row.broker_order_id:
                         acct = db.query(BrokerAccount).filter_by(id=ord_row.account_id).first()
                         if acct is not None:
                             try:
                                 adapter = _build_adapter(acct)
-                                adapter.cancel_order(ord_row.broker_order_id, symbol=ord_row.symbol)
+                                cancel_res = adapter.cancel_order(ord_row.broker_order_id, symbol=ord_row.symbol)
+                                if isinstance(cancel_res, dict) and (
+                                    str(cancel_res.get("state") or "").lower() in ("cancelling", "canceling", "cancel_pending")
+                                    or cancel_res.get("cancel_pending") is True
+                                ):
+                                    final_status = "CANCEL_PENDING"
                             except Exception as exc:
                                 logger.warning("Kill-switch remote cancel failed for %s: %s", ord_row.id, exc)
+                                if _is_unknown_outcome_exception(exc):
+                                    final_status = "CANCEL_PENDING"
+                                elif "already filled" in str(exc).lower():
+                                    final_status = "FILLED"
                     _apply_order_fill_delta_to_strategy_position(db, ord_row)
-                    ord_row.status = "CANCELLED"
-                    ord_row.reject_reason = f"Kill-Switch 急停自动撤单：{policy.kill_switch_reason}"
-                    cancelled_count += 1
+                    ord_row.status = final_status
+                    if final_status == "CANCELLED":
+                        ord_row.reject_reason = f"Kill-Switch 急停自动撤单：{policy.kill_switch_reason}"
+                        cancelled_count += 1
+                        cancelled_order_ids.append(ord_row.id)
+                    elif final_status == "CANCEL_PENDING":
+                        ord_row.reject_reason = f"Kill-Switch 撤单挂起（CANCEL_PENDING）：{policy.kill_switch_reason}"
+                        cancel_pending_ids.append(ord_row.id)
         else:
             policy.kill_switch_reason = None
             policy.kill_switch_triggered_at = None
 
         db.commit()
         db.refresh(policy)
+
+        corr = get_correlation_context()
+        metrics_registry.increment(
+            "trading",
+            "oms_kill_switch_trips_total",
+            1.0,
+            labels={"status": "activated" if active else "deactivated"},
+        )
+        emit_structured_event(
+            "trading",
+            "kill_switch_state_changed",
+            level="WARNING" if active else "INFO",
+            fields={
+                "active": bool(active),
+                "cancelled_orders": cancelled_count,
+                "cancel_pending_orders": len(cancel_pending_ids),
+                "unknown_frozen_orders": len(unknown_frozen_ids),
+                "liquidates_existing_positions": False,
+            },
+        )
 
         halted_bots = 0
         if active:
@@ -820,6 +1419,17 @@ def set_kill_switch(
             "policy": _serialize_policy(policy),
             "cancelled_orders": cancelled_count,
             "halted_bots": halted_bots,
+            "audit": {
+                "active": bool(active),
+                "reason": policy.kill_switch_reason,
+                "triggered_at": _iso_utc(policy.kill_switch_triggered_at),
+                "recorded_at_utc": datetime.now(timezone.utc).isoformat(),
+                "trace_id": corr.get("trace_id") or resolve_trace_id(None),
+                "request_id": corr.get("request_id"),
+                "cancelled_order_ids": cancelled_order_ids,
+                "cancel_pending_order_ids": cancel_pending_ids,
+                "unknown_frozen_order_ids": unknown_frozen_ids,
+            },
             "scope": {
                 "blocks_new_entries": bool(active),
                 "cancels_open_and_partial_orders": bool(active and cancel_open_orders),
@@ -1057,6 +1667,68 @@ def submit_order_intent(payload: Dict[str, Any]) -> Dict[str, Any]:
                 raise LookupError("指定的交易账户不存在。")
         else:
             acct = default_acct
+
+        # M4 Freeze-on-Unknown Guard (HZ-08 / T01 / F22): block duplicate submissions while any
+        # UNKNOWN_OUTCOME order exists for (account_id, symbol) until reconciled against venue!
+        frozen_unknown = _find_frozen_unknown_orders(db, acct.id, canonical)
+        if frozen_unknown:
+            frozen_ids = [o.id for o in frozen_unknown]
+            freeze_msg = (
+                f"UNKNOWN_OUTCOME_FREEZE: 账户 {acct.name} 标的 {canonical} 存在未核实的超时冻结委托"
+                f"（order_ids={frozen_ids}），已禁止重复提交，请先执行账户对账（reconcile）按 client_order_id 查证。"
+            )[:300]
+            freeze_eval = {
+                "allowed": False,
+                "code": "UNKNOWN_OUTCOME_FREEZE",
+                "summary": freeze_msg,
+                "frozen_order_ids": frozen_ids,
+            }
+            frozen_blocked = ExecutionOrder(
+                client_order_id=client_order_id,
+                account_id=acct.id,
+                broker=acct.broker,
+                environment=acct.environment,
+                strategy_id=strategy_id,
+                strategy_version_id=strategy_version_id,
+                approval_id=approval_id,
+                bot_id=bot_id,
+                source=source,
+                symbol=canonical,
+                market=market,
+                side=side,
+                order_type=order_type,
+                quantity=quantity,
+                limit_price=limit_price,
+                reference_price=ref_price,
+                stop_loss_price=stop_loss,
+                take_profit_price=take_profit,
+                currency=currency,
+                status="RISK_REJECTED",
+                reject_reason=freeze_msg,
+                close_reason=close_reason,
+                risk_check_json=json.dumps(freeze_eval, ensure_ascii=False),
+                veto_json=json.dumps(veto_result, ensure_ascii=False) if veto_result else None,
+                laws_json=json.dumps(laws_result, ensure_ascii=False) if laws_result else None,
+                entry_snapshot_json=json.dumps(entry_snapshot, ensure_ascii=False) if entry_snapshot else None,
+                note=note,
+            )
+            db.add(frozen_blocked)
+            db.commit()
+            db.refresh(frozen_blocked)
+            metrics_registry.increment(
+                "trading",
+                "oms_unknown_outcome_freeze_blocks_total",
+                1.0,
+                labels={"broker": acct.broker, "environment": acct.environment},
+            )
+            return {
+                "duplicate": False,
+                "frozen_by_unknown_outcome": True,
+                "order": _serialize_order(frozen_blocked),
+                "risk_evaluation": freeze_eval,
+                "veto_evaluation": veto_result,
+                "laws_evaluation": laws_result,
+            }
 
         # M4 Non-bypassable Per-Strategy Independent Live Approval Gate on LIVE opening strategy orders
         if (
@@ -1405,35 +2077,126 @@ def _execute_order_row(
     risk_dict: Dict[str, Any],
 ) -> Dict[str, Any]:
     creds = vault.decrypt_dict(acct.credentials_encrypted) if acct.credentials_encrypted else {}
-    try:
-        adapter = _build_adapter(acct)
-        ack = adapter.place_order(req)
-        ack_filled = max(0.0, float(ack.filled_qty or 0.0))
-        expected_qty = max(0.0, float(order_row.quantity or 0.0))
-        order_row.broker_order_id = ack.broker_order_id
-        if ack.status == "SUBMITTED" and 1e-9 < ack_filled < expected_qty - 1e-9:
-            order_row.status = "PARTIALLY_FILLED"
-        elif ack_filled >= expected_qty - 1e-9 and expected_qty > 0 and ack.status in ("SUBMITTED", "PARTIALLY_FILLED", "FILLED"):
-            order_row.status = "FILLED"
-        else:
-            order_row.status = ack.status
-        order_row.filled_qty = max(float(order_row.filled_qty or 0.0), ack_filled)
-        order_row.filled_avg_price = ack.filled_avg_price
-        order_row.fee = float(ack.fee or 0.0)
-        order_row.reject_reason = None
-        _apply_order_fill_delta_to_strategy_position(db, order_row)
-        db.commit()
-        db.refresh(order_row)
+    lease_key = f"oms:account:{acct.id}"
+    with executor_lease_guard(lease_key, ttl_seconds=30, wait_seconds=0.25) as exec_lease:
+        if not exec_lease.get("acquired"):
+            holder = exec_lease.get("holder") or {}
+            lease_msg = (
+                f"EXECUTOR_LEASE_CONFLICT: 账户 {acct.name} 执行权租约正被其他执行器"
+                f"（{holder.get('owner_id', 'another-executor')}）持有，已拒绝并发下单。"
+            )[:300]
+            order_row.status = "RISK_REJECTED"
+            order_row.reject_reason = lease_msg
+            db.commit()
+            db.refresh(order_row)
+            metrics_registry.increment(
+                "trading",
+                "oms_lease_conflicts_total",
+                1.0,
+                labels={"broker": acct.broker, "environment": acct.environment},
+            )
+            return {
+                "duplicate": False,
+                "lease_conflict": True,
+                "order": _serialize_order(order_row),
+                "risk_evaluation": {"allowed": False, "code": "EXECUTOR_LEASE_CONFLICT", "summary": lease_msg},
+            }
 
-        # Refresh local_paper snapshot immediately so RiskGuard sees updated positions/cash
-        if acct.broker == "local_paper":
-            _persist_snapshot(db, acct, adapter.fetch_balances(), adapter.fetch_positions())
-    except BrokerAdapterError as exc:
-        safe_err = sanitize_broker_error(str(exc), creds.values())
-        order_row.status = "FAILED"
-        order_row.reject_reason = safe_err[:300]
-        db.commit()
-        db.refresh(order_row)
+        try:
+            adapter = _build_adapter(acct)
+            ack = adapter.place_order(req)
+            ack_filled = max(0.0, float(ack.filled_qty or 0.0))
+            expected_qty = max(0.0, float(order_row.quantity or 0.0))
+            order_row.broker_order_id = ack.broker_order_id
+            if ack.status == "SUBMITTED" and 1e-9 < ack_filled < expected_qty - 1e-9:
+                order_row.status = "PARTIALLY_FILLED"
+            elif ack_filled >= expected_qty - 1e-9 and expected_qty > 0 and ack.status in ("SUBMITTED", "PARTIALLY_FILLED", "FILLED"):
+                order_row.status = "FILLED"
+            else:
+                order_row.status = ack.status
+            order_row.filled_qty = max(float(order_row.filled_qty or 0.0), ack_filled)
+            order_row.filled_avg_price = ack.filled_avg_price
+            order_row.fee = float(ack.fee or 0.0)
+            order_row.reject_reason = None
+
+            # Record explicit venue fill ID or local_paper immediate fill in ExecutionFill ledger
+            ack_raw = ack.raw if isinstance(ack.raw, dict) else {}
+            explicit_fill_id = ack_raw.get("tradeId") or ack_raw.get("fillId") or ack_raw.get("venue_fill_id")
+            if ack_filled > 1e-9 and (explicit_fill_id or acct.broker == "local_paper"):
+                vf_id = str(
+                    explicit_fill_id
+                    or f"local_paper:{order_row.client_order_id}:{ack.broker_order_id or 'fill'}"
+                )
+                record_execution_fills(
+                    db,
+                    order_row,
+                    [
+                        {
+                            "venue_fill_id": vf_id,
+                            "broker_order_id": ack.broker_order_id,
+                            "client_order_id": order_row.client_order_id,
+                            "fill_qty": ack_filled,
+                            "fill_price": float(ack.filled_avg_price or order_row.limit_price or order_row.reference_price),
+                            "fee": float(ack.fee or 0.0),
+                            "fee_currency": order_row.currency,
+                        }
+                    ],
+                )
+            else:
+                _apply_order_fill_delta_to_strategy_position(db, order_row)
+
+            db.commit()
+            db.refresh(order_row)
+            metrics_registry.increment(
+                "trading",
+                "oms_orders_total",
+                1.0,
+                labels={"broker": acct.broker, "environment": acct.environment, "status": str(order_row.status).lower()},
+            )
+
+            # Refresh local_paper snapshot immediately so RiskGuard sees updated positions/cash
+            if acct.broker == "local_paper":
+                _persist_snapshot(db, acct, adapter.fetch_balances(), adapter.fetch_positions())
+        except (BrokerAdapterError, httpx.HTTPError, TimeoutError, OSError) as exc:
+            safe_err = sanitize_broker_error(str(exc), creds.values())
+            if _is_unknown_outcome_exception(exc):
+                # HZ-08 Freeze-on-Unknown: NEVER mark transport timeout as FAILED or retry blindly!
+                order_row.status = "UNKNOWN_OUTCOME"
+                order_row.reject_reason = f"UNKNOWN_OUTCOME_TIMEOUT: {safe_err}"[:300]
+                db.commit()
+                db.refresh(order_row)
+                metrics_registry.increment(
+                    "trading",
+                    "oms_unknown_outcome_total",
+                    1.0,
+                    labels={"broker": acct.broker, "environment": acct.environment},
+                )
+                emit_structured_event(
+                    "trading",
+                    "order_unknown_outcome_frozen",
+                    level="WARNING",
+                    fields={
+                        "broker": acct.broker,
+                        "environment": acct.environment,
+                        "status": "UNKNOWN_OUTCOME",
+                    },
+                )
+                return {
+                    "duplicate": False,
+                    "unknown_outcome_frozen": True,
+                    "order": _serialize_order(order_row),
+                    "risk_evaluation": risk_dict,
+                }
+            order_row.status = "FAILED"
+            order_row.reject_reason = safe_err[:300]
+            db.commit()
+            db.refresh(order_row)
+            metrics_registry.increment(
+                "trading",
+                "oms_orders_total",
+                1.0,
+                labels={"broker": acct.broker, "environment": acct.environment, "status": "failed"},
+            )
 
     return {
         "duplicate": False,
@@ -1443,7 +2206,7 @@ def _execute_order_row(
 
 
 def confirm_pending_order(order_id: int) -> Dict[str, Any]:
-    """Human confirmation of a `PENDING_CONFIRM` order with idempotent replay, TTL, protections & M4 approval recheck."""
+    """Human confirmation of a `PENDING_CONFIRM` order with atomic SQL CAS, idempotent replay, freeze check & M4 approval recheck."""
     ensure_trading_tables()
     db = SessionLocal()
     try:
@@ -1452,8 +2215,8 @@ def confirm_pending_order(order_id: int) -> Dict[str, Any]:
         if order_row is None:
             raise LookupError("委托单不存在。")
 
-        # P0-08 / T08 Idempotent double-confirm replay: never double-submit or error on already-dispatched orders!
-        if order_row.status in ("SUBMITTED", "PARTIALLY_FILLED", "FILLED"):
+        # P0-08 / T08 / F22 Idempotent double-confirm replay: never double-submit or error on already-dispatched orders!
+        if order_row.status in ("CONFIRMING", "SUBMITTED", "PARTIALLY_FILLED", "FILLED"):
             return {
                 "duplicate": True,
                 "duplicate_confirm": True,
@@ -1461,8 +2224,38 @@ def confirm_pending_order(order_id: int) -> Dict[str, Any]:
                 "order": _serialize_order(order_row),
                 "risk_evaluation": _parse_json(order_row.risk_check_json, None),
             }
+        if order_row.status == "UNKNOWN_OUTCOME":
+            raise ValueError("当前订单状态为 UNKNOWN_OUTCOME（已冻结），必须先执行对账查证，禁止重复确认提交。")
         if order_row.status != "PENDING_CONFIRM":
             raise ValueError(f"当前订单状态为 {order_row.status}，无法确认执行。")
+
+        # Atomic Compare-And-Swap (`PENDING_CONFIRM` -> `CONFIRMING`) guarantees concurrent confirms
+        # submit at most ONE broker order (T01 / F22).
+        cas_res = db.execute(
+            sa_text(
+                "UPDATE execution_orders SET status = 'CONFIRMING', updated_at = :now "
+                "WHERE id = :oid AND status = 'PENDING_CONFIRM'"
+            ),
+            {"oid": int(order_id), "now": _utcnow_naive()},
+        )
+        db.commit()
+        if (cas_res.rowcount or 0) != 1:
+            db.expire_all()
+            fresh = db.query(ExecutionOrder).filter_by(id=order_id).first()
+            if fresh is not None and fresh.status in ("CONFIRMING", "SUBMITTED", "PARTIALLY_FILLED", "FILLED"):
+                return {
+                    "duplicate": True,
+                    "duplicate_confirm": True,
+                    "idempotent_replay": True,
+                    "order": _serialize_order(fresh),
+                    "risk_evaluation": _parse_json(fresh.risk_check_json, None),
+                }
+            raise ValueError(f"当前订单状态为 {fresh.status if fresh else 'UNKNOWN'}，无法确认执行。")
+
+        db.expire_all()
+        order_row = db.query(ExecutionOrder).filter_by(id=order_id).first()
+        if order_row is None:
+            raise LookupError("委托单不存在。")
 
         ttl_mins = int(getattr(policy, "pending_order_ttl_minutes", 60) or 60)
         if order_row.created_at is not None and (_utcnow_naive() - order_row.created_at) > timedelta(minutes=ttl_mins):
@@ -1474,7 +2267,29 @@ def confirm_pending_order(order_id: int) -> Dict[str, Any]:
 
         acct = db.query(BrokerAccount).filter_by(id=order_row.account_id).first()
         if acct is None:
+            order_row.status = "FAILED"
+            order_row.reject_reason = "订单所属账户不存在。"
+            db.commit()
             raise LookupError("订单所属账户不存在。")
+
+        # Freeze-on-Unknown recheck right before confirmation dispatch
+        frozen_unknown = _find_frozen_unknown_orders(db, acct.id, order_row.symbol)
+        if frozen_unknown:
+            frozen_ids = [o.id for o in frozen_unknown]
+            freeze_msg = (
+                f"UNKNOWN_OUTCOME_FREEZE: 账户 {acct.name} 标的 {order_row.symbol} 存在未核实的超时冻结委托"
+                f"（order_ids={frozen_ids}），已拦截确认提交，请先执行账户对账（reconcile）。"
+            )[:300]
+            order_row.status = "RISK_REJECTED"
+            order_row.reject_reason = freeze_msg
+            db.commit()
+            db.refresh(order_row)
+            return {
+                "duplicate": False,
+                "frozen_by_unknown_outcome": True,
+                "order": _serialize_order(order_row),
+                "risk_evaluation": {"allowed": False, "code": "UNKNOWN_OUTCOME_FREEZE", "summary": freeze_msg},
+            }
 
         if str(acct.environment or "").upper() == "LIVE" and acct.status == "ERROR" and order_row.side == "BUY":
             reason_err = "实盘账户对账状态异常（ERROR），请先执行账户同步/挂单对账恢复一致后再确认开仓。"
@@ -1576,6 +2391,7 @@ def confirm_pending_order(order_id: int) -> Dict[str, Any]:
 
 
 def cancel_execution_order(order_id: int) -> Dict[str, Any]:
+    """Cancel an order with full fill-race awareness (`CANCEL_PENDING` / `CANCEL_FAILED` / `FILLED` preservation)."""
     ensure_trading_tables()
     db = SessionLocal()
     try:
@@ -1584,12 +2400,124 @@ def cancel_execution_order(order_id: int) -> Dict[str, Any]:
             raise LookupError("委托单不存在。")
         if order_row.status in ("FILLED", "CANCELLED", "RISK_REJECTED", "EXPIRED"):
             raise ValueError(f"订单当前状态为 {order_row.status}，不可撤销。")
+        if order_row.status == "UNKNOWN_OUTCOME":
+            raise ValueError("订单当前处于 UNKNOWN_OUTCOME 超时冻结态，请先执行账户对账核实券商状态后再决定撤单。")
 
-        if order_row.status in ("SUBMITTED", "PARTIALLY_FILLED") and order_row.broker_order_id:
+        if order_row.status in ("SUBMITTED", "PARTIALLY_FILLED", "CANCEL_PENDING", "CANCEL_FAILED") and order_row.broker_order_id:
             acct = db.query(BrokerAccount).filter_by(id=order_row.account_id).first()
             if acct is not None:
+                creds = vault.decrypt_dict(acct.credentials_encrypted) if acct.credentials_encrypted else {}
                 adapter = _build_adapter(acct)
-                adapter.cancel_order(order_row.broker_order_id, symbol=order_row.symbol)
+                try:
+                    cancel_res = adapter.cancel_order(order_row.broker_order_id, symbol=order_row.symbol)
+                except (BrokerAdapterError, httpx.HTTPError, TimeoutError, OSError) as exc:
+                    safe_err = sanitize_broker_error(str(exc), creds.values())
+                    if _is_unknown_outcome_exception(exc):
+                        order_row.status = "CANCEL_PENDING"
+                        order_row.reject_reason = f"撤单请求超时，挂起等待对账确认：{safe_err}"[:300]
+                        db.commit()
+                        db.refresh(order_row)
+                        return {"order": _serialize_order(order_row), "cancel_outcome": "CANCEL_PENDING"}
+
+                    # Cancel rejected by venue (e.g. already filled during cancel-vs-fill race!):
+                    # Query venue state & fills before concluding status so fills are NEVER overwritten!
+                    venue_ord = _query_venue_order(adapter, order_row)
+                    venue_fills = _query_venue_fills(adapter, order_row)
+                    if venue_fills:
+                        record_execution_fills(db, order_row, venue_fills)
+
+                    v_state = str((venue_ord or {}).get("state") or "").lower()
+                    v_filled = float((venue_ord or {}).get("filled_qty") or 0.0)
+                    v_avg_px = (venue_ord or {}).get("filled_avg_price")
+                    expected_qty = max(0.0, float(order_row.quantity or 0.0))
+
+                    if v_filled > float(order_row.filled_qty or 0.0) + 1e-9:
+                        order_row.filled_qty = min(expected_qty, v_filled) if expected_qty > 0 else v_filled
+                        if v_avg_px and float(v_avg_px) > 0:
+                            order_row.filled_avg_price = float(v_avg_px)
+                        _apply_order_fill_delta_to_strategy_position(db, order_row)
+
+                    if (
+                        v_state == "filled"
+                        or (expected_qty > 0 and float(order_row.filled_qty or 0.0) >= expected_qty - 1e-9)
+                        or "already filled" in str(exc).lower()
+                    ):
+                        if expected_qty > 0 and float(order_row.filled_qty or 0.0) < expected_qty - 1e-9:
+                            order_row.filled_qty = expected_qty
+                            if order_row.filled_avg_price is None or order_row.filled_avg_price <= 0:
+                                order_row.filled_avg_price = float(order_row.limit_price or order_row.reference_price)
+                            _apply_order_fill_delta_to_strategy_position(db, order_row)
+                        order_row.status = "FILLED"
+                        order_row.reject_reason = None
+                        db.commit()
+                        db.refresh(order_row)
+                        return {"order": _serialize_order(order_row), "cancel_outcome": "ALREADY_FILLED"}
+
+                    if v_state in ("cancelling", "canceling", "cancel_pending", "pending_cancel"):
+                        order_row.status = "CANCEL_PENDING"
+                        order_row.reject_reason = "交易所正在撤单处理中（CANCEL_PENDING），待对账确认。"
+                        db.commit()
+                        db.refresh(order_row)
+                        return {"order": _serialize_order(order_row), "cancel_outcome": "CANCEL_PENDING"}
+
+                    if v_state in ("canceled", "cancelled"):
+                        _apply_order_fill_delta_to_strategy_position(db, order_row)
+                        order_row.status = "CANCELLED"
+                        order_row.reject_reason = "交易所已确认撤单完成"
+                        db.commit()
+                        db.refresh(order_row)
+                        return {"order": _serialize_order(order_row), "cancel_outcome": "CANCELLED"}
+
+                    order_row.status = "CANCEL_FAILED"
+                    order_row.reject_reason = f"撤单被拒（需对账核实）：{safe_err}"[:300]
+                    db.commit()
+                    db.refresh(order_row)
+                    return {"order": _serialize_order(order_row), "cancel_outcome": "CANCEL_FAILED"}
+
+                # Cancel call succeeded — inspect explicit cancel_res state AND venue state for cancelling/fill race
+                res_state = str(cancel_res.get("state") or "").lower() if isinstance(cancel_res, dict) else ""
+                if res_state in ("cancelling", "canceling", "cancel_pending", "pending_cancel") or (
+                    isinstance(cancel_res, dict) and cancel_res.get("cancel_pending") is True
+                ):
+                    order_row.status = "CANCEL_PENDING"
+                    order_row.reject_reason = "交易所已受理撤单请求，等待最终撤单/成交结果对账（CANCEL_PENDING）。"
+                    db.commit()
+                    db.refresh(order_row)
+                    return {"order": _serialize_order(order_row), "cancel_outcome": "CANCEL_PENDING"}
+
+                if getattr(adapter, "broker_id", "") == "okx" or hasattr(adapter, "fetch_order"):
+                    venue_ord = _query_venue_order(adapter, order_row)
+                    venue_fills = _query_venue_fills(adapter, order_row)
+                    if venue_fills:
+                        record_execution_fills(db, order_row, venue_fills)
+                    if isinstance(venue_ord, dict) and not venue_ord.get("_not_found"):
+                        v_state = str(venue_ord.get("state") or "").lower()
+                        expected_qty = max(0.0, float(order_row.quantity or 0.0))
+                        v_filled = float(venue_ord.get("filled_qty") or 0.0)
+                        if v_filled > float(order_row.filled_qty or 0.0) + 1e-9:
+                            order_row.filled_qty = min(expected_qty, v_filled) if expected_qty > 0 else v_filled
+                            if venue_ord.get("filled_avg_price"):
+                                order_row.filled_avg_price = float(venue_ord["filled_avg_price"])
+                            _apply_order_fill_delta_to_strategy_position(db, order_row)
+                        if v_state in ("cancelling", "canceling", "cancel_pending", "pending_cancel"):
+                            order_row.status = "CANCEL_PENDING"
+                            order_row.reject_reason = "交易所已受理撤单请求，当前处于 CANCEL_PENDING，待对账确认。"
+                            db.commit()
+                            db.refresh(order_row)
+                            return {"order": _serialize_order(order_row), "cancel_outcome": "CANCEL_PENDING"}
+                        if v_state == "filled" or (
+                            expected_qty > 0 and float(order_row.filled_qty or 0.0) >= expected_qty - 1e-9
+                        ):
+                            if expected_qty > 0 and float(order_row.filled_qty or 0.0) < expected_qty - 1e-9:
+                                order_row.filled_qty = expected_qty
+                            if venue_ord.get("filled_avg_price"):
+                                order_row.filled_avg_price = float(venue_ord["filled_avg_price"])
+                            _apply_order_fill_delta_to_strategy_position(db, order_row)
+                            order_row.status = "FILLED"
+                            order_row.reject_reason = None
+                            db.commit()
+                            db.refresh(order_row)
+                            return {"order": _serialize_order(order_row), "cancel_outcome": "ALREADY_FILLED"}
 
         _apply_order_fill_delta_to_strategy_position(db, order_row)
         order_row.status = "CANCELLED"
@@ -1600,7 +2528,7 @@ def cancel_execution_order(order_id: int) -> Dict[str, Any]:
         )
         db.commit()
         db.refresh(order_row)
-        return {"order": _serialize_order(order_row)}
+        return {"order": _serialize_order(order_row), "cancel_outcome": "CANCELLED"}
     finally:
         db.close()
 
@@ -1702,7 +2630,7 @@ def reconcile_open_orders(
     account_id: Optional[int] = None,
     expire_pending: bool = True,
 ) -> Dict[str, Any]:
-    """Authoritatively reconcile local `SUBMITTED` & `PARTIALLY_FILLED` orders against venue state (vn.py / Nautilus OMS pattern)."""
+    """Authoritatively reconcile local open / UNKNOWN_OUTCOME / CANCEL_PENDING orders against venue state (T01 / F22)."""
     ensure_trading_tables()
     exp_res = expire_stale_pending_orders() if expire_pending else {"expired_count": 0, "expired_order_ids": []}
 
@@ -1711,13 +2639,24 @@ def reconcile_open_orders(
     reconciled_filled = 0
     reconciled_partial = 0
     reconciled_cancelled = 0
+    reconciled_unknown = 0
+    fills_inserted = 0
+    fills_deduped = 0
     still_open = 0
     accounts_synced = 0
     details: List[Dict[str, Any]] = []
     errors: List[str] = []
 
     try:
-        q = db.query(ExecutionOrder).filter(ExecutionOrder.status.in_(["SUBMITTED", "PARTIALLY_FILLED"]))
+        reconcilable_statuses = [
+            "SUBMITTED",
+            "PARTIALLY_FILLED",
+            "UNKNOWN_OUTCOME",
+            "CANCEL_PENDING",
+            "CANCEL_FAILED",
+            "CONFIRMING",
+        ]
+        q = db.query(ExecutionOrder).filter(ExecutionOrder.status.in_(reconcilable_statuses))
         if account_id is not None:
             q = q.filter(ExecutionOrder.account_id == int(account_id))
         submitted_rows = q.order_by(ExecutionOrder.account_id.asc(), ExecutionOrder.id.asc()).all()
@@ -1778,24 +2717,206 @@ def reconcile_open_orders(
                     for k in ("broker_order_id", "order_id", "ordId", "orderId", "client_order_id", "clOrdId", "clientOrderId"):
                         v = vo.get(k)
                         if v:
-                            open_by_id[str(v)] = vo
+                            sv = str(v)
+                            open_by_id[sv] = vo
+                            norm_sv = _normalize_okx_cl_ord_id(sv)
+                            if norm_sv:
+                                open_by_id.setdefault(norm_sv, vo)
 
                 for ord_row in ord_list:
                     checked_count += 1
+                    prev_status = str(ord_row.status or "")
                     matched_vo = None
                     if ord_row.broker_order_id and str(ord_row.broker_order_id) in open_by_id:
                         matched_vo = open_by_id[str(ord_row.broker_order_id)]
                     elif ord_row.client_order_id and str(ord_row.client_order_id) in open_by_id:
                         matched_vo = open_by_id[str(ord_row.client_order_id)]
+                    else:
+                        norm_cl = _normalize_okx_cl_ord_id(ord_row.client_order_id)
+                        if norm_cl and norm_cl in open_by_id:
+                            matched_vo = open_by_id[norm_cl]
 
                     expected_qty = max(0.0, float(ord_row.quantity or 0.0))
                     prev_filled = max(0.0, float(ord_row.filled_qty or 0.0))
 
+                    # 1) Authoritative venue single-order & fill-ledger reconciliation (queries by ordId or clOrdId)
+                    venue_ord = _query_venue_order(adapter, ord_row)
+                    if isinstance(venue_ord, dict) and not venue_ord.get("_not_found"):
+                        v_ord_id = str(venue_ord.get("broker_order_id") or "").strip()
+                        if v_ord_id and not ord_row.broker_order_id:
+                            ord_row.broker_order_id = v_ord_id
+
+                        venue_fills = _query_venue_fills(adapter, ord_row)
+                        if venue_fills:
+                            fill_res = record_execution_fills(db, ord_row, venue_fills)
+                            fills_inserted += int(fill_res.get("inserted") or 0)
+                            fills_deduped += int(fill_res.get("deduped") or 0)
+
+                        vo_filled = venue_ord.get("filled_qty")
+                        vo_avg_px = venue_ord.get("filled_avg_price")
+                        curr_filled = max(0.0, float(ord_row.filled_qty or 0.0))
+                        if vo_filled is not None and float(vo_filled) > curr_filled + 1e-9:
+                            eff_filled = min(expected_qty, float(vo_filled)) if expected_qty > 0 else float(vo_filled)
+                            ord_row.filled_qty = round(eff_filled, 8)
+                            if vo_avg_px and float(vo_avg_px) > 0:
+                                ord_row.filled_avg_price = float(vo_avg_px)
+                            elif ord_row.filled_avg_price is None or ord_row.filled_avg_price <= 0:
+                                ord_row.filled_avg_price = float(ord_row.limit_price or ord_row.reference_price)
+                            _apply_order_fill_delta_to_strategy_position(db, ord_row)
+
+                        eff_filled = max(0.0, float(ord_row.filled_qty or 0.0))
+                        v_state = str(venue_ord.get("state") or "").strip().lower()
+
+                        if v_state in ("filled", "done", "closed_filled") or (
+                            expected_qty > 0 and eff_filled >= expected_qty - 1e-9
+                        ):
+                            ord_row.status = "FILLED"
+                            if expected_qty > 0 and eff_filled < expected_qty - 1e-9:
+                                ord_row.filled_qty = expected_qty
+                                _apply_order_fill_delta_to_strategy_position(db, ord_row)
+                            if ord_row.filled_avg_price is None or ord_row.filled_avg_price <= 0:
+                                ord_row.filled_avg_price = float(ord_row.limit_price or ord_row.reference_price)
+                            ord_row.reject_reason = None
+                            reconciled_filled += 1
+                            note = "交易所按订单标识查证确认为全部成交"
+                        elif v_state in ("cancelling", "canceling", "pending_cancel"):
+                            ord_row.status = "CANCEL_PENDING"
+                            still_open += 1
+                            note = "交易所撤单处理中（CANCEL_PENDING）"
+                        elif v_state in ("canceled", "cancelled", "mmp_canceled"):
+                            ord_row.status = "CANCELLED"
+                            if eff_filled > 1e-9:
+                                ord_row.reject_reason = (
+                                    f"交易所查证：部分成交 {eff_filled:.4g}/{expected_qty:.4g} 后剩余挂单已撤销。"
+                                )
+                            else:
+                                ord_row.reject_reason = "交易所查证：该委托已撤销。"
+                            reconciled_cancelled += 1
+                            note = ord_row.reject_reason
+                        elif v_state in ("rejected", "failed"):
+                            ord_row.status = "FAILED"
+                            ord_row.reject_reason = "交易所查证：该委托已被拒绝。"
+                            note = ord_row.reject_reason
+                        elif v_state in ("expired",):
+                            ord_row.status = "EXPIRED"
+                            ord_row.reject_reason = "交易所查证：该委托已过期。"
+                            note = ord_row.reject_reason
+                        elif v_state in ("partially_filled",) or (1e-9 < eff_filled < expected_qty - 1e-9):
+                            ord_row.status = "PARTIALLY_FILLED"
+                            ord_row.reject_reason = None
+                            reconciled_partial += 1
+                            still_open += 1
+                            note = f"交易所查证：部分成交 {eff_filled:.4g}/{expected_qty:.4g}，剩余继续挂单"
+                        else:
+                            ord_row.status = "SUBMITTED"
+                            ord_row.reject_reason = None
+                            still_open += 1
+                            note = "交易所按 client_order_id/ordId 查证确认挂单存活（SUBMITTED）"
+
+                        if prev_status in ("UNKNOWN_OUTCOME", "CONFIRMING"):
+                            reconciled_unknown += 1
+                            metrics_registry.increment(
+                                "trading",
+                                "oms_unknown_outcome_resolved_total",
+                                1.0,
+                                labels={"broker": acct.broker, "resolved_status": ord_row.status},
+                            )
+                            emit_structured_event(
+                                "trading",
+                                "oms_unknown_outcome_resolved",
+                                fields={
+                                    "order_id": ord_row.id,
+                                    "account_id": acct.id,
+                                    "symbol": ord_row.symbol,
+                                    "client_order_id": ord_row.client_order_id,
+                                    "broker_order_id": ord_row.broker_order_id,
+                                    "resolved_status": ord_row.status,
+                                },
+                            )
+
+                        details.append(
+                            {
+                                "order_id": ord_row.id,
+                                "symbol": ord_row.symbol,
+                                "status": ord_row.status,
+                                "filled_qty": float(ord_row.filled_qty or 0.0),
+                                "note": note,
+                            }
+                        )
+                        continue
+
+                    # 2) Authoritative venue confirmation that order does not exist (e.g., OKX 51603)
+                    if isinstance(venue_ord, dict) and venue_ord.get("_not_found") and matched_vo is None:
+                        if prev_status in ("UNKNOWN_OUTCOME", "CONFIRMING"):
+                            ord_row.status = "FAILED"
+                            ord_row.reject_reason = (
+                                "交易所按 client_order_id 查证确认未受理该委托（51603），已解除 UNKNOWN_OUTCOME 冻结。"
+                            )
+                            reconciled_unknown += 1
+                            metrics_registry.increment(
+                                "trading",
+                                "oms_unknown_outcome_resolved_total",
+                                1.0,
+                                labels={"broker": acct.broker, "resolved_status": "FAILED"},
+                            )
+                            details.append(
+                                {
+                                    "order_id": ord_row.id,
+                                    "symbol": ord_row.symbol,
+                                    "status": "FAILED",
+                                    "note": ord_row.reject_reason,
+                                }
+                            )
+                            continue
+                        if prev_status in ("CANCEL_PENDING", "CANCEL_FAILED"):
+                            venue_fills = _query_venue_fills(adapter, ord_row)
+                            if venue_fills:
+                                fill_res = record_execution_fills(db, ord_row, venue_fills)
+                                fills_inserted += int(fill_res.get("inserted") or 0)
+                                fills_deduped += int(fill_res.get("deduped") or 0)
+                            eff_filled = max(0.0, float(ord_row.filled_qty or 0.0))
+                            if expected_qty > 0 and eff_filled >= expected_qty - 1e-9:
+                                ord_row.status = "FILLED"
+                                ord_row.reject_reason = None
+                                reconciled_filled += 1
+                            else:
+                                ord_row.status = "CANCELLED"
+                                ord_row.reject_reason = "交易所查证：挂单已撤销完成。"
+                                reconciled_cancelled += 1
+                            details.append(
+                                {
+                                    "order_id": ord_row.id,
+                                    "symbol": ord_row.symbol,
+                                    "status": ord_row.status,
+                                    "filled_qty": float(ord_row.filled_qty or 0.0),
+                                    "note": ord_row.reject_reason or "已成交",
+                                }
+                            )
+                            continue
+
+                    # 3) Fallback: matched in venue open-orders snapshot (preserves mock/legacy adapters)
                     if matched_vo is not None:
+                        vo_broker_id = str(
+                            matched_vo.get("broker_order_id")
+                            or matched_vo.get("ordId")
+                            or matched_vo.get("order_id")
+                            or matched_vo.get("orderId")
+                            or ""
+                        ).strip()
+                        if vo_broker_id and not ord_row.broker_order_id:
+                            ord_row.broker_order_id = vo_broker_id
+
+                        venue_fills = _query_venue_fills(adapter, ord_row)
+                        if venue_fills:
+                            fill_res = record_execution_fills(db, ord_row, venue_fills)
+                            fills_inserted += int(fill_res.get("inserted") or 0)
+                            fills_deduped += int(fill_res.get("deduped") or 0)
+
                         vo_filled, vo_avg_px = _extract_venue_fill_info(matched_vo)
+                        curr_filled = max(0.0, float(ord_row.filled_qty or 0.0))
                         # Monotonic non-decreasing fill guard (prevents out-of-order WS/REST packet regression!)
-                        eff_filled = prev_filled
-                        if vo_filled is not None and vo_filled > prev_filled + 1e-9:
+                        eff_filled = curr_filled
+                        if vo_filled is not None and vo_filled > curr_filled + 1e-9:
                             eff_filled = min(expected_qty, vo_filled)
                             if vo_avg_px and vo_avg_px > 0:
                                 ord_row.filled_avg_price = vo_avg_px
@@ -1804,7 +2925,24 @@ def reconcile_open_orders(
                             ord_row.filled_qty = eff_filled
                             _apply_order_fill_delta_to_strategy_position(db, ord_row)
 
-                        if 1e-9 < eff_filled < expected_qty - 1e-9:
+                        vo_status = str(matched_vo.get("status") or matched_vo.get("state") or "").strip().lower()
+                        if prev_status in ("UNKNOWN_OUTCOME", "CONFIRMING"):
+                            reconciled_unknown += 1
+                            ord_row.reject_reason = None
+
+                        if vo_status in ("cancelling", "canceling", "pending_cancel"):
+                            ord_row.status = "CANCEL_PENDING"
+                            still_open += 1
+                            details.append(
+                                {
+                                    "order_id": ord_row.id,
+                                    "symbol": ord_row.symbol,
+                                    "status": "CANCEL_PENDING",
+                                    "filled_qty": eff_filled,
+                                    "note": "交易所撤单处理中（CANCEL_PENDING）",
+                                }
+                            )
+                        elif 1e-9 < eff_filled < expected_qty - 1e-9:
                             ord_row.status = "PARTIALLY_FILLED"
                             reconciled_partial += 1
                             still_open += 1
@@ -1819,6 +2957,8 @@ def reconcile_open_orders(
                                 }
                             )
                         else:
+                            if prev_status in ("UNKNOWN_OUTCOME", "CONFIRMING"):
+                                ord_row.status = "SUBMITTED"
                             still_open += 1
                             details.append(
                                 {
@@ -1828,6 +2968,20 @@ def reconcile_open_orders(
                                     "note": "交易所仍在挂单队列中",
                                 }
                             )
+                        continue
+
+                    # 4) Freeze-on-Unknown invariant: never silently cancel UNKNOWN_OUTCOME/CONFIRMING when venue state is unverified
+                    if prev_status in ("UNKNOWN_OUTCOME", "CONFIRMING"):
+                        ord_row.status = "UNKNOWN_OUTCOME"
+                        still_open += 1
+                        details.append(
+                            {
+                                "order_id": ord_row.id,
+                                "symbol": ord_row.symbol,
+                                "status": "UNKNOWN_OUTCOME",
+                                "note": "交易所暂未返回明确订单状态，保持 UNKNOWN_OUTCOME 冻结以防重复下单。",
+                            }
+                        )
                         continue
 
                     sym = ord_row.symbol.upper()
@@ -1890,6 +3044,12 @@ def reconcile_open_orders(
                 safe = sanitize_broker_error(str(exc), creds.values())
                 errors.append(f"{acct.name}: {safe}")
 
+        metrics_registry.increment(
+            "trading",
+            "oms_reconcile_runs_total",
+            1.0,
+            labels={"status": "error" if errors else "ok"},
+        )
         return {
             "reconciled_at": datetime.now(timezone.utc).isoformat(),
             "expired_pending_count": exp_res["expired_count"],
@@ -1898,6 +3058,9 @@ def reconcile_open_orders(
             "reconciled_filled_count": reconciled_filled,
             "reconciled_partial_count": reconciled_partial,
             "reconciled_cancelled_count": reconciled_cancelled,
+            "reconciled_unknown_count": reconciled_unknown,
+            "fills_inserted_count": fills_inserted,
+            "fills_deduped_count": fills_deduped,
             "still_open_count": still_open,
             "accounts_synced": accounts_synced,
             "details": details,
@@ -1905,3 +3068,23 @@ def reconcile_open_orders(
         }
     finally:
         db.close()
+
+
+def reconcile_account_orders(
+    account_id: int,
+    *,
+    expire_pending: bool = True,
+) -> Dict[str, Any]:
+    """Account-scoped OMS reconciliation entrypoint (`POST /api/trading/accounts/{account_id}/reconcile`)."""
+    ensure_trading_tables()
+    db = SessionLocal()
+    try:
+        acct = db.query(BrokerAccount).filter_by(id=int(account_id)).first()
+        if acct is None:
+            raise LookupError(f"Broker account #{account_id} not found")
+    finally:
+        db.close()
+    res = reconcile_open_orders(account_id=int(account_id), expire_pending=expire_pending)
+    res["account_id"] = int(account_id)
+    return res
+

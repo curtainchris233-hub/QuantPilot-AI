@@ -5,6 +5,12 @@ from typing import Any, Dict, Optional
 from fastapi import APIRouter, Body, HTTPException, Query
 
 from data_gateway.symbols import InvalidSymbolError
+from schemas.alerts import (
+    PriceAlertDeleteResponse,
+    PriceAlertMutationResponse,
+    PriceAlertsCheckResponse,
+    PriceAlertsListResponse,
+)
 from services.price_alerts import (
     check_all_price_alerts,
     create_price_alert,
@@ -16,7 +22,11 @@ from services.price_alerts import (
 router = APIRouter(prefix="/api/alerts", tags=["Price & SMA Alerts"])
 
 
-@router.get("")
+@router.get(
+    "",
+    response_model=PriceAlertsListResponse,
+    response_model_exclude_unset=True,
+)
 def api_list_alerts(
     symbol: Optional[str] = Query(None, description="Optional symbol filter"),
     active_only: bool = Query(False, description="Only return active alerts"),
@@ -27,7 +37,11 @@ def api_list_alerts(
         raise HTTPException(status_code=400, detail={"code": "INVALID_SYMBOL", "message": str(exc)})
 
 
-@router.post("")
+@router.post(
+    "",
+    response_model=PriceAlertMutationResponse,
+    response_model_exclude_unset=True,
+)
 def api_create_alert(payload: Dict[str, Any] = Body(...)):
     symbol = str(payload.get("symbol") or "").strip()
     if not symbol:
@@ -53,7 +67,11 @@ def api_create_alert(payload: Dict[str, Any] = Body(...)):
         raise HTTPException(status_code=400, detail={"code": "INVALID_ALERT", "message": str(exc)})
 
 
-@router.patch("/{alert_id}")
+@router.patch(
+    "/{alert_id}",
+    response_model=PriceAlertMutationResponse,
+    response_model_exclude_unset=True,
+)
 def api_update_alert(alert_id: int, payload: Dict[str, Any] = Body(...)):
     try:
         updated = update_price_alert(
@@ -71,7 +89,11 @@ def api_update_alert(alert_id: int, payload: Dict[str, Any] = Body(...)):
     return {"status": "UPDATED", "alert": updated}
 
 
-@router.delete("/{alert_id}")
+@router.delete(
+    "/{alert_id}",
+    response_model=PriceAlertDeleteResponse,
+    response_model_exclude_unset=True,
+)
 def api_delete_alert(alert_id: int):
     deleted = delete_price_alert(alert_id)
     if not deleted:
@@ -79,7 +101,11 @@ def api_delete_alert(alert_id: int):
     return {"status": "DELETED", "id": alert_id}
 
 
-@router.post("/check")
+@router.post(
+    "/check",
+    response_model=PriceAlertsCheckResponse,
+    response_model_exclude_unset=True,
+)
 def api_check_alerts(
     refresh: bool = Query(False, description="Force refresh live quotes before checking"),
     symbol: Optional[str] = Query(None, description="Optional single symbol check"),

@@ -147,28 +147,19 @@ def compute_regime_split_metrics(
     per_yr = max(12, int(periods_per_year or 252))
     daily_rf = (1.0 + float(risk_free_rate)) ** (1.0 / float(per_yr)) - 1.0
 
-    trend_labels: List[str] = []
-    vol_labels: List[str] = []
     thresh = 0.05 if win >= 45 else 0.03
-    for idx in range(n):
-        rv = ret_roll.iloc[idx + 1]
-        if pd.isna(rv):
-            trend_labels.append("WARMUP")
-        elif float(rv) >= thresh:
-            trend_labels.append("BULL")
-        elif float(rv) <= -thresh:
-            trend_labels.append("BEAR")
-        else:
-            trend_labels.append("SIDEWAYS")
+    rv_arr = ret_roll.to_numpy(dtype=np.float64)[1 : n + 1]
+    vv_arr = vol_roll.to_numpy(dtype=np.float64)[1 : n + 1]
+    vm_arr = vol_med.to_numpy(dtype=np.float64)[1 : n + 1]
 
-        vv = vol_roll.iloc[idx + 1]
-        vm = vol_med.iloc[idx + 1]
-        if pd.isna(vv) or pd.isna(vm):
-            vol_labels.append("WARMUP")
-        elif float(vv) >= float(vm):
-            vol_labels.append("HIGH_VOL")
-        else:
-            vol_labels.append("LOW_VOL")
+    rv_valid = ~np.isnan(rv_arr)
+    bull_mask = rv_valid & (rv_arr >= thresh)
+    bear_mask = rv_valid & (rv_arr <= -thresh)
+    sideways_mask = rv_valid & (~bull_mask) & (~bear_mask)
+
+    vol_valid = (~np.isnan(vv_arr)) & (~np.isnan(vm_arr))
+    high_vol_mask = vol_valid & (vv_arr >= vm_arr)
+    low_vol_mask = vol_valid & (vv_arr < vm_arr)
 
     def _summarize(mask: np.ndarray) -> Dict[str, Any]:
         sub = strat_rets[mask]
@@ -189,14 +180,12 @@ def compute_regime_split_metrics(
             "max_drawdown_pct": round(dd, 2),
         }
 
-    t_arr = np.array(trend_labels)
-    v_arr = np.array(vol_labels)
     return {
-        "BULL": _summarize(t_arr == "BULL"),
-        "BEAR": _summarize(t_arr == "BEAR"),
-        "SIDEWAYS": _summarize(t_arr == "SIDEWAYS"),
-        "HIGH_VOL": _summarize(v_arr == "HIGH_VOL"),
-        "LOW_VOL": _summarize(v_arr == "LOW_VOL"),
+        "BULL": _summarize(bull_mask),
+        "BEAR": _summarize(bear_mask),
+        "SIDEWAYS": _summarize(sideways_mask),
+        "HIGH_VOL": _summarize(high_vol_mask),
+        "LOW_VOL": _summarize(low_vol_mask),
     }
 
 
@@ -215,16 +204,27 @@ def _build_monthly_returns_matrix(dates: List[str], equities: np.ndarray) -> Lis
     if daily_ret.empty:
         return []
 
-    monthly = daily_ret.resample("ME").apply(lambda x: float(np.prod(1.0 + x.values) - 1.0) if len(x) > 0 else np.nan)
-    monthly = monthly.dropna()
-    if monthly.empty:
-        return []
+    idx_dt = daily_ret.index
+    yrs = idx_dt.year.to_numpy(dtype=np.int64)
+    mos = idx_dt.month.to_numpy(dtype=np.int64)
+    r_vals = daily_ret.to_numpy(dtype=np.float64)
 
     by_year: Dict[int, Dict[int, float]] = {}
-    for dt_idx, val in monthly.items():
-        yr = int(dt_idx.year)
-        mo = int(dt_idx.month)
-        by_year.setdefault(yr, {})[mo] = round(float(val) * 100.0, 2)
+    n_r = len(r_vals)
+    pos = 0
+    while pos < n_r:
+        yr_cur = int(yrs[pos])
+        mo_cur = int(mos[pos])
+        end_pos = pos + 1
+        while end_pos < n_r and yrs[end_pos] == yr_cur and mos[end_pos] == mo_cur:
+            end_pos += 1
+        m_val = float(np.prod(1.0 + r_vals[pos:end_pos]) - 1.0)
+        if math.isfinite(m_val):
+            by_year.setdefault(yr_cur, {})[mo_cur] = round(m_val * 100.0, 2)
+        pos = end_pos
+
+    if not by_year:
+        return []
 
     rows: List[Dict[str, Any]] = []
     for yr in sorted(by_year.keys()):

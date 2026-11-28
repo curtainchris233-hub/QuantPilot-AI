@@ -14,6 +14,8 @@ from api.orderflow import router as orderflow_router
 from api.reports import router as reports_router
 from api.monitor import router as monitor_router
 from api.strategy_lab import router as strategy_lab_router
+from api.jobs import router as jobs_router
+from api.sync import router as sync_router
 
 __all__ = [
     "market_router",
@@ -32,4 +34,6 @@ __all__ = [
     "reports_router",
     "monitor_router",
     "strategy_lab_router",
+    "jobs_router",
+    "sync_router",
 ]

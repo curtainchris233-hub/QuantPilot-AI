@@ -2,12 +2,15 @@
 
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
+import { useVirtualizer } from "@tanstack/react-virtual";
 import clsx from "clsx";
 import {
   FlaskConical,
+  GitCompareArrows,
   Grid3X3,
   Layers,
   LineChart,
+  ListTodo,
   Lock,
   Play,
   Rocket,
@@ -27,6 +30,7 @@ import {
   runBacktest,
   runBatchStrategyScan,
   runWalkForwardValidation,
+  submitLocalJob,
   type BacktestResult,
   type BatchValidateResponse,
   type Strategy,
@@ -41,10 +45,12 @@ import {
   rememberSymbolGlobal,
 } from "@/lib/format";
 import { useViewer } from "@/lib/viewer";
+import { AsyncJobsDrawer } from "@/components/AsyncJobsDrawer";
 import { BacktestEquityChart } from "@/components/BacktestEquityChart";
 import { CashParkingPanel } from "@/components/CashParkingPanel";
 import { StrategyResearchCenterPanel } from "@/components/StrategyResearchCenterPanel";
 import { StrategyRobustnessPanel } from "@/components/StrategyRobustnessPanel";
+import { SyncConflictModal } from "@/components/SyncConflictModal";
 import {
   ChevronToggle,
   Collapsible,
@@ -178,7 +184,13 @@ function parseLabTab(raw: string): LabTab | null {
 function StrategyLabInner() {
   const router = useRouter();
   const { toast } = useToast();
-  const { canAccessPrivate, ready: viewerReady } = useViewer();
+  const {
+    canAccessPrivate,
+    canMutateLocalResearch,
+    runtimeMode,
+    accessTier,
+    ready: viewerReady,
+  } = useViewer();
   const searchParams = useSearchParams();
   const querySym = searchParams.get("symbol")?.trim() || "";
   const queryTab = searchParams.get("tab")?.trim() || "";
@@ -485,6 +497,49 @@ function StrategyLabInner() {
     }
   };
 
+  const [jobsDrawerOpen, setJobsDrawerOpen] = useState(false);
+  const [syncModalOpen, setSyncModalOpen] = useState(false);
+  const [queuingJob, setQueuingJob] = useState(false);
+
+  const handleQueueAsyncJob = async () => {
+    const cleanSym = normalizeSymbolInput(form.symbol) || DEFAULT_FORM.symbol;
+    setQueuingJob(true);
+    try {
+      const jobType =
+        tab === "robustness"
+          ? "parameter_sweep"
+          : tab === "batch"
+            ? "screener_scan"
+            : "backtest";
+      const created = await submitLocalJob({
+        job_type: jobType,
+        payload: {
+          symbol: cleanSym,
+          strategy_id: form.strategy_id,
+          period: form.period,
+          ...commonExecPayload(),
+          ...(tab === "walk_forward" ? { n_splits: Number(wfSplits) || 3 } : {}),
+          ...(tab === "batch" ? { symbols: batchSymbols } : {}),
+        },
+      });
+      toast({
+        tone: "success",
+        title: `已提交至异步任务队列（${jobType}）`,
+        description: `Job #${created.job_id.slice(0, 8)}（/api/jobs）· 支持取消与崩溃恢复，可在队列抽屉实时跟踪进度。`,
+      });
+      setJobsDrawerOpen(true);
+    } catch (e) {
+      const err = e as ApiError;
+      toast({
+        tone: "danger",
+        title: "异步队列提交失败",
+        description: err.message || "请检查本地研究引擎 /api/jobs 连接状态。",
+      });
+    } finally {
+      setQueuingJob(false);
+    }
+  };
+
   const selectedStrategy =
     strategies.state === "ready"
       ? strategies.data.find((s) => s.id === form.strategy_id)
@@ -507,25 +562,43 @@ function StrategyLabInner() {
         title="策略中心"
         subtitle="以扣除真实交易成本后的独立样本外风险调整收益（OOS Sharpe / DSR / PBO）、2x 摩擦压力、实时影子盘与实盘可执行性为唯一准入标准。"
         action={
-          canAccessPrivate ? (
+          <div className="flex flex-wrap items-center gap-1.5">
             <Button
               variant="secondary"
               size="sm"
-              href="/trading?tab=shadow"
-              icon={<Rocket className="h-3.5 w-3.5 text-accent" aria-hidden />}
+              onClick={() => setJobsDrawerOpen(true)}
+              icon={<ListTodo className="h-3.5 w-3.5 text-accent" aria-hidden />}
             >
-              查看运行中的影子盘
+              异步队列
             </Button>
-          ) : (
             <Button
               variant="secondary"
               size="sm"
-              href={`/login?next=${encodeURIComponent("/trading?tab=shadow")}`}
-              icon={<Lock className="h-3.5 w-3.5 text-muted" aria-hidden />}
+              onClick={() => setSyncModalOpen(true)}
+              icon={<GitCompareArrows className="h-3.5 w-3.5 text-accent" aria-hidden />}
             >
-              登录查看实时影子盘
+              草稿云同步
             </Button>
-          )
+            {canAccessPrivate ? (
+              <Button
+                variant="secondary"
+                size="sm"
+                href="/trading?tab=shadow"
+                icon={<Rocket className="h-3.5 w-3.5 text-accent" aria-hidden />}
+              >
+                查看运行中的影子盘
+              </Button>
+            ) : (
+              <Button
+                variant="secondary"
+                size="sm"
+                href={`/login?next=${encodeURIComponent("/trading?tab=shadow")}`}
+                icon={<Lock className="h-3.5 w-3.5 text-muted" aria-hidden />}
+              >
+                登录查看实时影子盘
+              </Button>
+            )}
+          </div>
         }
       />
 
@@ -587,6 +660,16 @@ function StrategyLabInner() {
             }
             aside={
               <div className="flex flex-wrap items-center gap-1.5">
+                <Button
+                  type="button"
+                  variant="secondary"
+                  size="sm"
+                  loading={queuingJob}
+                  onClick={handleQueueAsyncJob}
+                  icon={<ListTodo className="h-3.5 w-3.5" aria-hidden />}
+                >
+                  加入异步队列
+                </Button>
                 {tab === "single" ? (
                   <Button
                     type="submit"
@@ -1322,6 +1405,19 @@ function StrategyLabInner() {
           />
         ) : null}
       </MotionPanel>
+
+      <AsyncJobsDrawer
+        open={jobsDrawerOpen}
+        onClose={() => setJobsDrawerOpen(false)}
+        canMutate={canMutateLocalResearch}
+        scope={accessTier}
+      />
+
+      <SyncConflictModal
+        open={syncModalOpen}
+        onClose={() => setSyncModalOpen(false)}
+        runtimeMode={runtimeMode}
+      />
     </div>
   );
 }
@@ -1355,6 +1451,20 @@ function BacktestView({
   const degraded = benchmark.source === "BUY_AND_HOLD_SELF";
   const noBenchmark = benchmark.source === "NONE" || !benchmark.available;
   const dd = metrics.drawdown_detail;
+
+  const tradesScrollRef = useRef<HTMLDivElement | null>(null);
+  const tradesVirtualizer = useVirtualizer({
+    count: result.trades.length,
+    getScrollElement: () => tradesScrollRef.current,
+    estimateSize: () => 40,
+    overscan: 8,
+  });
+  const virtualTrades = tradesVirtualizer.getVirtualItems();
+  const tradePadTop = virtualTrades.length > 0 ? virtualTrades[0].start : 0;
+  const tradePadBottom =
+    virtualTrades.length > 0
+      ? Math.max(0, tradesVirtualizer.getTotalSize() - virtualTrades[virtualTrades.length - 1].end)
+      : 0;
 
   const rvNoticeTone =
     rv?.tone === "positive"
@@ -1799,64 +1909,131 @@ function BacktestView({
         {result.trades.length === 0 ? (
           <EmptyBlock title="本次回测没有产生交易" description="策略在该区间内未触发任何买卖条件。" />
         ) : (
-          <TableWrap>
-            <thead>
-              <tr>
-                <Th>日期</Th>
-                <Th>动作 / 原因</Th>
-                <Th align="right">价格</Th>
-                <Th align="right">数量</Th>
-                <Th align="right">金额</Th>
-                <Th align="right">手续费</Th>
-                <Th align="right">滑点</Th>
-                <Th align="right">已实现盈亏</Th>
-              </tr>
-            </thead>
-            <tbody>
-              {result.trades.map((t, i) => (
-                <tr key={`${t.date}-${t.action}-${i}`} className="hover:bg-panelAlt">
-                  <Td className="num text-muted">{t.date}</Td>
-                  <Td>
-                    <div className="flex items-center gap-1.5">
-                      <Pill
-                        tone={
-                          t.action === "BUY"
-                            ? "accent"
-                            : t.action === "SELL_PARTIAL"
-                              ? "positive"
-                              : "neutral"
-                        }
-                      >
-                        {t.action === "BUY"
-                          ? "买入"
-                          : t.action === "SELL_PARTIAL"
-                            ? "T1 分批止盈"
-                            : "平仓卖出"}
-                      </Pill>
-                      {t.exit_reason ? (
-                        <span className="text-nano text-muted">{t.exit_reason}</span>
-                      ) : null}
-                    </div>
-                  </Td>
-                  <Td align="right" className="num text-inkSoft">{fmtMoney(t.price, 2, ccy)}</Td>
-                  <Td align="right" className="num text-inkSoft">{t.shares}</Td>
-                  <Td align="right" className="num text-inkSoft">{fmtMoney(t.amount ?? t.price * t.shares, 2, ccy)}</Td>
-                  <Td align="right" className="num text-muted">{fmtMoney(t.commission, 2, ccy)}</Td>
-                  <Td align="right" className="num text-muted">{fmtMoney(t.slippage, 2, ccy)}</Td>
-                  <Td align="right" className="num">
-                    {t.pnl == null ? (
-                      <span className="text-muted">—</span>
-                    ) : (
-                      <span className={t.pnl >= 0 ? "text-positive" : "text-negative"}>
-                        {fmtMoney(t.pnl, 2, ccy)}
-                        {t.pnl_pct != null ? `（${fmtPct(t.pnl_pct)}）` : ""}
-                      </span>
-                    )}
-                  </Td>
+          <div
+            ref={tradesScrollRef}
+            className="max-h-[480px] w-full max-w-full overflow-auto"
+            data-virtualized-trades={result.trades.length}
+          >
+            <table className="w-full min-w-[640px] border-collapse text-body">
+              <thead className="sticky top-0 z-10">
+                <tr>
+                  <Th>日期</Th>
+                  <Th>动作 / 原因</Th>
+                  <Th align="right">价格</Th>
+                  <Th align="right">数量</Th>
+                  <Th align="right">金额</Th>
+                  <Th align="right">手续费</Th>
+                  <Th align="right">滑点</Th>
+                  <Th align="right">已实现盈亏</Th>
                 </tr>
-              ))}
-            </tbody>
-          </TableWrap>
+              </thead>
+              <tbody>
+                {virtualTrades.length > 0 ? (
+                  <>
+                    {tradePadTop > 0 ? (
+                      <tr aria-hidden>
+                        <td colSpan={8} style={{ height: `${tradePadTop}px`, padding: 0, border: 0 }} />
+                      </tr>
+                    ) : null}
+                    {virtualTrades.map((vRow) => {
+                      const t = result.trades[vRow.index];
+                      if (!t) return null;
+                      return (
+                        <tr key={`${t.date}-${t.action}-${vRow.index}`} className="hover:bg-panelAlt">
+                          <Td className="num text-muted">{t.date}</Td>
+                          <Td>
+                            <div className="flex items-center gap-1.5">
+                              <Pill
+                                tone={
+                                  t.action === "BUY"
+                                    ? "accent"
+                                    : t.action === "SELL_PARTIAL"
+                                      ? "positive"
+                                      : "neutral"
+                                }
+                              >
+                                {t.action === "BUY"
+                                  ? "买入"
+                                  : t.action === "SELL_PARTIAL"
+                                    ? "T1 分批止盈"
+                                    : "平仓卖出"}
+                              </Pill>
+                              {t.exit_reason ? (
+                                <span className="text-nano text-muted">{t.exit_reason}</span>
+                              ) : null}
+                            </div>
+                          </Td>
+                          <Td align="right" className="num text-inkSoft">{fmtMoney(t.price, 2, ccy)}</Td>
+                          <Td align="right" className="num text-inkSoft">{t.shares}</Td>
+                          <Td align="right" className="num text-inkSoft">{fmtMoney(t.amount ?? t.price * t.shares, 2, ccy)}</Td>
+                          <Td align="right" className="num text-muted">{fmtMoney(t.commission, 2, ccy)}</Td>
+                          <Td align="right" className="num text-muted">{fmtMoney(t.slippage, 2, ccy)}</Td>
+                          <Td align="right" className="num">
+                            {t.pnl == null ? (
+                              <span className="text-muted">—</span>
+                            ) : (
+                              <span className={t.pnl >= 0 ? "text-positive" : "text-negative"}>
+                                {fmtMoney(t.pnl, 2, ccy)}
+                                {t.pnl_pct != null ? `（${fmtPct(t.pnl_pct)}）` : ""}
+                              </span>
+                            )}
+                          </Td>
+                        </tr>
+                      );
+                    })}
+                    {tradePadBottom > 0 ? (
+                      <tr aria-hidden>
+                        <td colSpan={8} style={{ height: `${tradePadBottom}px`, padding: 0, border: 0 }} />
+                      </tr>
+                    ) : null}
+                  </>
+                ) : (
+                  result.trades.slice(0, 40).map((t, i) => (
+                    <tr key={`${t.date}-${t.action}-${i}`} className="hover:bg-panelAlt">
+                      <Td className="num text-muted">{t.date}</Td>
+                      <Td>
+                        <div className="flex items-center gap-1.5">
+                          <Pill
+                            tone={
+                              t.action === "BUY"
+                                ? "accent"
+                                : t.action === "SELL_PARTIAL"
+                                  ? "positive"
+                                  : "neutral"
+                            }
+                          >
+                            {t.action === "BUY"
+                              ? "买入"
+                              : t.action === "SELL_PARTIAL"
+                                ? "T1 分批止盈"
+                                : "平仓卖出"}
+                          </Pill>
+                          {t.exit_reason ? (
+                            <span className="text-nano text-muted">{t.exit_reason}</span>
+                          ) : null}
+                        </div>
+                      </Td>
+                      <Td align="right" className="num text-inkSoft">{fmtMoney(t.price, 2, ccy)}</Td>
+                      <Td align="right" className="num text-inkSoft">{t.shares}</Td>
+                      <Td align="right" className="num text-inkSoft">{fmtMoney(t.amount ?? t.price * t.shares, 2, ccy)}</Td>
+                      <Td align="right" className="num text-muted">{fmtMoney(t.commission, 2, ccy)}</Td>
+                      <Td align="right" className="num text-muted">{fmtMoney(t.slippage, 2, ccy)}</Td>
+                      <Td align="right" className="num">
+                        {t.pnl == null ? (
+                          <span className="text-muted">—</span>
+                        ) : (
+                          <span className={t.pnl >= 0 ? "text-positive" : "text-negative"}>
+                            {fmtMoney(t.pnl, 2, ccy)}
+                            {t.pnl_pct != null ? `（${fmtPct(t.pnl_pct)}）` : ""}
+                          </span>
+                        )}
+                      </Td>
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </table>
+          </div>
         )}
       </Card>
     </>

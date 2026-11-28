@@ -9,14 +9,24 @@ import {
   type CandlestickData,
   type HistogramData,
   type IChartApi,
+  type ISeriesApi,
   type LineData,
   type Time,
 } from "lightweight-charts";
 import clsx from "clsx";
-import { Maximize2, Minimize2 } from "lucide-react";
-import { type Bar } from "@/lib/api";
+import { ExternalLink, Lock, Maximize2, Minimize2 } from "lucide-react";
+import { getDesktopBridge, type Bar } from "@/lib/api";
+import {
+  LEFT_PAN_TRIGGER_THRESHOLD,
+  classifyBarSeriesDiff,
+  computeNextExpandedWindowSize,
+  sliceActiveChartWindow,
+} from "@/lib/chartWindow";
 import { usePreferences } from "@/lib/preferences";
-import { Badge, EmptyBlock, fmtMoney, fmtNumber, fmtPct } from "@/components/ui";
+import { Badge, EmptyBlock, Pill, fmtMoney, fmtNumber, fmtPct } from "@/components/ui";
+
+const ACTIVE_VIEWPORT_WINDOW = 2000;
+const MAX_PAN_HISTORY_WINDOW = 10000;
 
 type HoverReadout = {
   date: string;
@@ -28,10 +38,7 @@ type HoverReadout = {
   changePct: number | null;
 };
 
-function computeSma(
-  bars: Bar[],
-  windowSize: number,
-): LineData<Time>[] {
+function computeSma(bars: Bar[], windowSize: number): LineData<Time>[] {
   const out: LineData<Time>[] = [];
   if (bars.length < windowSize) return out;
   let sum = 0;
@@ -50,6 +57,18 @@ function computeSma(
   return out;
 }
 
+function computeTailSmaPoint(bars: Bar[], windowSize: number): LineData<Time> | null {
+  if (bars.length < windowSize) return null;
+  let sum = 0;
+  for (let i = bars.length - windowSize; i < bars.length; i += 1) {
+    sum += bars[i].close;
+  }
+  return {
+    time: bars[bars.length - 1].date as Time,
+    value: Number((sum / windowSize).toFixed(4)),
+  };
+}
+
 function fmtVol(v: number): string {
   if (!Number.isFinite(v) || v <= 0) return "—";
   if (v >= 1e9) return `${(v / 1e9).toFixed(2)}B`;
@@ -60,14 +79,26 @@ function fmtVol(v: number): string {
 
 export function CandlestickChart({
   bars,
+  symbol,
   currency = "USD",
   intervalLabel = "日线",
   height = 380,
+  replayMode = false,
+  replayCutoffLabel = null,
+  linkedCrosshairTime = null,
+  onCrosshairTimeChange,
+  onRequestMoreHistory,
 }: {
   bars: Bar[];
+  symbol?: string;
   currency?: string | null;
   intervalLabel?: string;
   height?: number;
+  replayMode?: boolean;
+  replayCutoffLabel?: string | null;
+  linkedCrosshairTime?: Time | null;
+  onCrosshairTimeChange?: (time: Time | null) => void;
+  onRequestMoreHistory?: (requestedWindowBars: number) => void;
 }) {
   const { isDark } = usePreferences();
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -76,6 +107,7 @@ export function CandlestickChart({
   const [showMa60, setShowMa60] = useState(true);
   const [hover, setHover] = useState<HoverReadout | null>(null);
   const [fullscreen, setFullscreen] = useState(false);
+  const [windowLimit, setWindowLimit] = useState<number>(ACTIVE_VIEWPORT_WINDOW);
   const effectiveHeight = fullscreen ? 580 : height;
 
   useEffect(() => {
@@ -93,7 +125,7 @@ export function CandlestickChart({
       if (
         !b ||
         typeof b.date !== "string" ||
-        !/^\d{4}-\d{2}-\d{2}$/.test(b.date) ||
+        !/^\d{4}-\d{2}-\d{2}/.test(b.date) ||
         !Number.isFinite(b.open) ||
         !Number.isFinite(b.high) ||
         !Number.isFinite(b.low) ||
@@ -110,10 +142,22 @@ export function CandlestickChart({
     return Array.from(byDate.values()).sort((a, b) => a.date.localeCompare(b.date));
   }, [bars]);
 
+  const windowSlice = useMemo(
+    () => sliceActiveChartWindow(cleanBars, windowLimit, MAX_PAN_HISTORY_WINDOW),
+    [cleanBars, windowLimit],
+  );
+  const visibleBars = windowSlice.visibleBars;
+
+  // Reset active window size back to 2,000 bars when switching symbol/dataset
+  const datasetAnchor = cleanBars[0]?.date || "";
+  useEffect(() => {
+    setWindowLimit(ACTIVE_VIEWPORT_WINDOW);
+  }, [symbol, datasetAnchor]);
+
   const latestReadout = useMemo<HoverReadout | null>(() => {
-    if (!cleanBars.length) return null;
-    const last = cleanBars[cleanBars.length - 1];
-    const prev = cleanBars.length >= 2 ? cleanBars[cleanBars.length - 2] : null;
+    if (!visibleBars.length) return null;
+    const last = visibleBars[visibleBars.length - 1];
+    const prev = visibleBars.length >= 2 ? visibleBars[visibleBars.length - 2] : null;
     const chg = prev && prev.close > 0 ? ((last.close - prev.close) / prev.close) * 100 : null;
     return {
       date: last.date,
@@ -124,16 +168,29 @@ export function CandlestickChart({
       volume: Number.isFinite(last.volume) ? last.volume : 0,
       changePct: chg,
     };
-  }, [cleanBars]);
+  }, [visibleBars]);
 
   const chartRef = useRef<IChartApi | null>(null);
-  const ma5Ref = useRef<ReturnType<IChartApi["addLineSeries"]> | null>(null);
-  const ma20Ref = useRef<ReturnType<IChartApi["addLineSeries"]> | null>(null);
-  const ma60Ref = useRef<ReturnType<IChartApi["addLineSeries"]> | null>(null);
+  const candleSeriesRef = useRef<ISeriesApi<"Candlestick"> | null>(null);
+  const volSeriesRef = useRef<ISeriesApi<"Histogram"> | null>(null);
+  const ma5Ref = useRef<ISeriesApi<"Line"> | null>(null);
+  const ma20Ref = useRef<ISeriesApi<"Line"> | null>(null);
+  const ma60Ref = useRef<ISeriesApi<"Line"> | null>(null);
+  const renderedBarsRef = useRef<Bar[]>([]);
+  const barMapRef = useRef<Map<string, { bar: Bar; prev: Bar | null }>>(new Map());
+  const windowSliceRef = useRef(windowSlice);
+  windowSliceRef.current = windowSlice;
+  const onCrosshairRef = useRef(onCrosshairTimeChange);
+  onCrosshairRef.current = onCrosshairTimeChange;
+  const onMoreHistoryRef = useRef(onRequestMoreHistory);
+  onMoreHistoryRef.current = onRequestMoreHistory;
+  const isExternalCrosshairRef = useRef(false);
 
+  // Mount chart instance once per container/height lifecycle (incremental updates preserve chart instance!)
+  const hasEnoughBars = visibleBars.length >= 2;
   useEffect(() => {
     const el = containerRef.current;
-    if (!el || cleanBars.length < 2) return;
+    if (!el || !hasEnoughBars) return;
 
     const chart: IChartApi = createChart(el, {
       width: el.clientWidth || 640,
@@ -173,15 +230,7 @@ export function CandlestickChart({
       wickUpColor: "#13834F",
       wickDownColor: "#D74459",
     });
-
-    const candleData: CandlestickData<Time>[] = cleanBars.map((b) => ({
-      time: b.date as Time,
-      open: b.open,
-      high: b.high,
-      low: b.low,
-      close: b.close,
-    }));
-    candleSeries.setData(candleData);
+    candleSeriesRef.current = candleSeries;
 
     const volSeries = chart.addHistogramSeries({
       priceFormat: { type: "volume" },
@@ -190,69 +239,68 @@ export function CandlestickChart({
     volSeries.priceScale().applyOptions({
       scaleMargins: { top: 0.8, bottom: 0 },
     });
-    const volData: HistogramData<Time>[] = cleanBars.map((b) => ({
-      time: b.date as Time,
-      value: Number.isFinite(b.volume) && b.volume > 0 ? b.volume : 0,
-      color: b.close >= b.open ? "rgba(19, 131, 79, 0.26)" : "rgba(215, 68, 89, 0.26)",
-    }));
-    volSeries.setData(volData);
+    volSeriesRef.current = volSeries;
 
-    if (cleanBars.length >= 5) {
-      const ma5 = chart.addLineSeries({
-        color: "#2486EC",
-        lineWidth: 1,
-        priceLineVisible: false,
-        lastValueVisible: false,
-        visible: showMa5,
-      });
-      ma5.setData(computeSma(cleanBars, 5));
-      ma5Ref.current = ma5;
-    } else {
-      ma5Ref.current = null;
-    }
+    const ma5 = chart.addLineSeries({
+      color: "#2486EC",
+      lineWidth: 1,
+      priceLineVisible: false,
+      lastValueVisible: false,
+      visible: showMa5,
+    });
+    ma5Ref.current = ma5;
 
-    if (cleanBars.length >= 20) {
-      const ma20 = chart.addLineSeries({
-        color: "#d97706",
-        lineWidth: 2,
-        priceLineVisible: false,
-        lastValueVisible: false,
-        visible: showMa20,
-      });
-      ma20.setData(computeSma(cleanBars, 20));
-      ma20Ref.current = ma20;
-    } else {
-      ma20Ref.current = null;
-    }
+    const ma20 = chart.addLineSeries({
+      color: "#d97706",
+      lineWidth: 2,
+      priceLineVisible: false,
+      lastValueVisible: false,
+      visible: showMa20,
+    });
+    ma20Ref.current = ma20;
 
-    if (cleanBars.length >= 60) {
-      const ma60 = chart.addLineSeries({
-        color: "#64748b",
-        lineWidth: 1,
-        lineStyle: LineStyle.Dotted,
-        priceLineVisible: false,
-        lastValueVisible: false,
-        visible: showMa60,
-      });
-      ma60.setData(computeSma(cleanBars, 60));
-      ma60Ref.current = ma60;
-    } else {
-      ma60Ref.current = null;
-    }
+    const ma60 = chart.addLineSeries({
+      color: "#64748b",
+      lineWidth: 1,
+      lineStyle: LineStyle.Dotted,
+      priceLineVisible: false,
+      lastValueVisible: false,
+      visible: showMa60,
+    });
+    ma60Ref.current = ma60;
 
-    chart.timeScale().fitContent();
-
-    const barMap = new Map<string, { bar: Bar; prev: Bar | null }>();
-    cleanBars.forEach((b, i) => {
-      barMap.set(b.date, { bar: b, prev: i > 0 ? cleanBars[i - 1] : null });
+    // 10,000-bar historical pan lazy-loading via visible logical range subscription
+    chart.timeScale().subscribeVisibleLogicalRangeChange((range) => {
+      if (!range) return;
+      const snap = windowSliceRef.current;
+      if (range.from < LEFT_PAN_TRIGGER_THRESHOLD && snap.hasOlderHistory) {
+        setWindowLimit((prev) => {
+          const next = computeNextExpandedWindowSize(
+            prev,
+            snap.totalAvailable,
+            1000,
+            MAX_PAN_HISTORY_WINDOW,
+          );
+          if (next > prev) {
+            onMoreHistoryRef.current?.(next);
+          }
+          return next;
+        });
+      }
     });
 
     chart.subscribeCrosshairMove((param) => {
       if (!param.time || typeof param.time !== "string") {
         setHover(null);
+        if (!isExternalCrosshairRef.current) {
+          onCrosshairRef.current?.(null);
+        }
         return;
       }
-      const entry = barMap.get(param.time);
+      if (!isExternalCrosshairRef.current) {
+        onCrosshairRef.current?.(param.time);
+      }
+      const entry = barMapRef.current.get(param.time);
       if (!entry) {
         setHover(null);
         return;
@@ -285,13 +333,102 @@ export function CandlestickChart({
       if (resizeRaf) window.cancelAnimationFrame(resizeRaf);
       ro.disconnect();
       chartRef.current = null;
+      candleSeriesRef.current = null;
+      volSeriesRef.current = null;
       ma5Ref.current = null;
       ma20Ref.current = null;
       ma60Ref.current = null;
+      renderedBarsRef.current = [];
       chart.remove();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [cleanBars, effectiveHeight]);
+  }, [hasEnoughBars, effectiveHeight]);
+
+  // Incremental series.update() on live bar tick/append vs full setData() on symbol/window reset
+  useEffect(() => {
+    const chart = chartRef.current;
+    const candleSeries = candleSeriesRef.current;
+    const volSeries = volSeriesRef.current;
+    if (!chart || !candleSeries || !volSeries || visibleBars.length < 2) return;
+
+    const nextMap = new Map<string, { bar: Bar; prev: Bar | null }>();
+    visibleBars.forEach((b, i) => {
+      nextMap.set(b.date, { bar: b, prev: i > 0 ? visibleBars[i - 1] : null });
+    });
+    barMapRef.current = nextMap;
+
+    const diff = classifyBarSeriesDiff(renderedBarsRef.current, visibleBars, (b) => b.date);
+    if (diff.mode === "noop") return;
+
+    if (diff.mode === "update_tail") {
+      const tail = visibleBars[diff.tailIndex];
+      candleSeries.update({
+        time: tail.date as Time,
+        open: tail.open,
+        high: tail.high,
+        low: tail.low,
+        close: tail.close,
+      });
+      volSeries.update({
+        time: tail.date as Time,
+        value: Number.isFinite(tail.volume) && tail.volume > 0 ? tail.volume : 0,
+        color: tail.close >= tail.open ? "rgba(19, 131, 79, 0.26)" : "rgba(215, 68, 89, 0.26)",
+      });
+      const ma5Pt = computeTailSmaPoint(visibleBars, 5);
+      if (ma5Pt && ma5Ref.current) ma5Ref.current.update(ma5Pt);
+      const ma20Pt = computeTailSmaPoint(visibleBars, 20);
+      if (ma20Pt && ma20Ref.current) ma20Ref.current.update(ma20Pt);
+      const ma60Pt = computeTailSmaPoint(visibleBars, 60);
+      if (ma60Pt && ma60Ref.current) ma60Ref.current.update(ma60Pt);
+      renderedBarsRef.current = visibleBars;
+      return;
+    }
+
+    const candleData: CandlestickData<Time>[] = visibleBars.map((b) => ({
+      time: b.date as Time,
+      open: b.open,
+      high: b.high,
+      low: b.low,
+      close: b.close,
+    }));
+    candleSeries.setData(candleData);
+
+    const volData: HistogramData<Time>[] = visibleBars.map((b) => ({
+      time: b.date as Time,
+      value: Number.isFinite(b.volume) && b.volume > 0 ? b.volume : 0,
+      color: b.close >= b.open ? "rgba(19, 131, 79, 0.26)" : "rgba(215, 68, 89, 0.26)",
+    }));
+    volSeries.setData(volData);
+
+    ma5Ref.current?.setData(computeSma(visibleBars, 5));
+    ma20Ref.current?.setData(computeSma(visibleBars, 20));
+    ma60Ref.current?.setData(computeSma(visibleBars, 60));
+
+    renderedBarsRef.current = visibleBars;
+    chart.timeScale().fitContent();
+  }, [visibleBars]);
+
+  // Linked MTF external crosshair synchronization
+  useEffect(() => {
+    const chart = chartRef.current;
+    const candleSeries = candleSeriesRef.current;
+    if (!chart || !candleSeries) return;
+    isExternalCrosshairRef.current = true;
+    try {
+      if (linkedCrosshairTime === null || linkedCrosshairTime === undefined) {
+        chart.clearCrosshairPosition();
+      } else {
+        const entry = barMapRef.current.get(String(linkedCrosshairTime));
+        if (entry) {
+          chart.setCrosshairPosition(entry.bar.close, entry.bar.date as Time, candleSeries);
+        }
+      }
+    } catch {
+      /* ignore out-of-range crosshair sync */
+    } finally {
+      isExternalCrosshairRef.current = false;
+    }
+  }, [linkedCrosshairTime]);
 
   useEffect(() => {
     chartRef.current?.applyOptions({
@@ -332,6 +469,7 @@ export function CandlestickChart({
   }
 
   const active = hover || latestReadout;
+  const desktopBridge = getDesktopBridge();
 
   return (
     <div
@@ -341,6 +479,20 @@ export function CandlestickChart({
       )}
       onMouseLeave={() => setHover(null)}
     >
+      {replayMode ? (
+        <div
+          role="status"
+          className="mb-2 flex flex-wrap items-center justify-between gap-2 rounded-control border border-caution/45 bg-cautionSoft/45 px-2.5 py-1.5 text-nano text-ink"
+        >
+          <span className="inline-flex items-center gap-1.5 font-semibold">
+            <Lock className="h-3.5 w-3.5 text-caution" aria-hidden />
+            回放态已自动锁定实盘下单操作
+            {replayCutoffLabel ? `（截点 ${replayCutoffLabel}）` : ""}
+          </span>
+          <Pill tone="caution">REPLAY LOCKED</Pill>
+        </div>
+      ) : null}
+
       {/* Interactive OHLCV Readout & MA Toggles */}
       <div className="mb-2 flex flex-wrap items-center justify-between gap-2 border-b border-line/70 pb-2 text-micro">
         {active ? (
@@ -397,6 +549,17 @@ export function CandlestickChart({
               {m.label}
             </button>
           ))}
+          {symbol && desktopBridge ? (
+            <button
+              type="button"
+              onClick={() => void desktopBridge.openSecondaryChartWindow(symbol, intervalLabel)}
+              className="pressable inline-flex items-center gap-1 rounded-pill border border-line bg-panelSolid px-2 py-0.5 text-nano font-medium text-inkSoft hover:border-accent/40 hover:text-accentStrong"
+              title="在桌面端独立副屏图表窗口打开"
+            >
+              <ExternalLink className="h-3 w-3" aria-hidden />
+              副屏窗口
+            </button>
+          ) : null}
           <button
             type="button"
             onClick={() => chartRef.current?.timeScale().fitContent()}
@@ -425,8 +588,12 @@ export function CandlestickChart({
       />
 
       <div className="mt-1.5 flex flex-wrap items-center justify-between gap-2 text-nano text-muted">
-        <span>支持滚轮缩放与拖拽浏览 · 绿涨红跌 · 移出图表自动回到最新 K 线</span>
-        <span className="num">共 {fmtNumber(cleanBars.length, 0)} 根真实 K 线</span>
+        <span>
+          增量渲染 · 活动窗口 {ACTIVE_VIEWPORT_WINDOW} 根（左拖自动懒加载至 {MAX_PAN_HISTORY_WINDOW} 根）· 绿涨红跌
+        </span>
+        <span className="num">
+          当前窗口 {fmtNumber(visibleBars.length, 0)} / 共 {fmtNumber(cleanBars.length, 0)} 根真实 K 线
+        </span>
       </div>
     </div>
   );

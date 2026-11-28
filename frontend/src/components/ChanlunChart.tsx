@@ -15,8 +15,9 @@ import {
   type Time,
 } from "lightweight-charts";
 import clsx from "clsx";
-import { Maximize2, Minimize2 } from "lucide-react";
+import { ExternalLink, Link2, Lock, Maximize2, Minimize2 } from "lucide-react";
 import {
+  getDesktopBridge,
   type ChanlunBar,
   type ChanlunFractal,
   type ChanlunPendingSignal,
@@ -27,8 +28,17 @@ import {
   type GhostBar,
   type StructuralPlan,
 } from "@/lib/api";
-import { Badge, EmptyBlock, fmtMoney, fmtNumber, fmtPct } from "@/components/ui";
+import {
+  LEFT_PAN_TRIGGER_THRESHOLD,
+  classifyBarSeriesDiff,
+  computeNextExpandedWindowSize,
+  sliceActiveChartWindow,
+} from "@/lib/chartWindow";
+import { Badge, EmptyBlock, Pill, fmtMoney, fmtNumber, fmtPct } from "@/components/ui";
 import { usePreferences } from "@/lib/preferences";
+
+const ACTIVE_VIEWPORT_WINDOW = 2000;
+const MAX_PAN_HISTORY_WINDOW = 10000;
 
 export type ChanlunLayerToggles = {
   fractals: boolean;
@@ -63,6 +73,7 @@ function compareChartTime(a: Time, b: Time): number {
 
 export function ChanlunChart({
   bars,
+  symbol,
   ghostFutureBars = [],
   fractals,
   strokes,
@@ -76,8 +87,13 @@ export function ChanlunChart({
   intervalLabel = "日线",
   isIntraday = false,
   height = 410,
+  replayMode = false,
+  replayCutoffLabel = null,
+  linkedCrosshairTime = null,
+  onCrosshairTimeChange,
 }: {
   bars: ChanlunBar[];
+  symbol?: string;
   ghostFutureBars?: GhostBar[];
   fractals: ChanlunFractal[];
   strokes: ChanlunStroke[];
@@ -91,6 +107,10 @@ export function ChanlunChart({
   intervalLabel?: string;
   isIntraday?: boolean;
   height?: number;
+  replayMode?: boolean;
+  replayCutoffLabel?: string | null;
+  linkedCrosshairTime?: Time | null;
+  onCrosshairTimeChange?: (time: Time | null) => void;
 }) {
   const { isDark } = usePreferences();
   const mainWrapRef = useRef<HTMLDivElement | null>(null);
@@ -99,11 +119,20 @@ export function ChanlunChart({
   const macdContainerRef = useRef<HTMLDivElement | null>(null);
   const mainChartRef = useRef<IChartApi | null>(null);
   const macdChartRef = useRef<IChartApi | null>(null);
+  const candleSeriesRef = useRef<ISeriesApi<"Candlestick"> | null>(null);
+  const volSeriesRef = useRef<ISeriesApi<"Histogram"> | null>(null);
+  const macdHistSeriesRef = useRef<ISeriesApi<"Histogram"> | null>(null);
+  const difSeriesRef = useRef<ISeriesApi<"Line"> | null>(null);
+  const deaSeriesRef = useRef<ISeriesApi<"Line"> | null>(null);
   const savedRangeRef = useRef<{ from: number; to: number } | null>(null);
   const prevBarsSigRef = useRef<string>("");
+  const renderedBarsRef = useRef<ChanlunBar[]>([]);
+  const barMapRef = useRef<Map<string, { bar: ChanlunBar; prev: ChanlunBar | null }>>(new Map());
+  const isExternalCrosshairRef = useRef(false);
 
   const [hover, setHover] = useState<HoverBarInfo | null>(null);
   const [fullscreen, setFullscreen] = useState(false);
+  const [windowLimit, setWindowLimit] = useState<number>(ACTIVE_VIEWPORT_WINDOW);
   const effectiveHeight = fullscreen ? 540 : height;
 
   useEffect(() => {
@@ -115,10 +144,26 @@ export function ChanlunChart({
     return () => window.removeEventListener("keydown", onKey);
   }, [fullscreen]);
 
+  const windowSlice = useMemo(
+    () => sliceActiveChartWindow(bars, windowLimit, MAX_PAN_HISTORY_WINDOW),
+    [bars, windowLimit],
+  );
+  const visibleBars = windowSlice.visibleBars;
+  const windowSliceRef = useRef(windowSlice);
+  windowSliceRef.current = windowSlice;
+
+  const onCrosshairRef = useRef(onCrosshairTimeChange);
+  onCrosshairRef.current = onCrosshairTimeChange;
+
+  const anchorTime = bars[0]?.time ?? "";
+  useEffect(() => {
+    setWindowLimit(ACTIVE_VIEWPORT_WINDOW);
+  }, [symbol, intervalLabel, anchorTime]);
+
   const latestReadout = useMemo<HoverBarInfo | null>(() => {
-    if (!bars.length) return null;
-    const last = bars[bars.length - 1];
-    const prev = bars.length >= 2 ? bars[bars.length - 2] : null;
+    if (!visibleBars.length) return null;
+    const last = visibleBars[visibleBars.length - 1];
+    const prev = visibleBars.length >= 2 ? visibleBars[visibleBars.length - 2] : null;
     const chg = prev && prev.close > 0 ? ((last.close - prev.close) / prev.close) * 100 : null;
     return {
       label: last.label,
@@ -131,14 +176,113 @@ export function ChanlunChart({
       macd_hist: last.macd_hist,
       changePct: chg,
     };
-  }, [bars]);
+  }, [visibleBars]);
+
+  // Structural signature excludes tail-only OHLCV tick changes so live bar updates use series.update()
+  const overlayStructureSig = useMemo(
+    () =>
+      JSON.stringify({
+        g: ghostFutureBars.length,
+        f: fractals.length,
+        st: strokes.length,
+        sg: segments.length,
+        z: zhongshu.length,
+        si: signals.length,
+        p: pending.length,
+        sl: plan.stop_loss,
+        t1: plan.target_1,
+        t2: plan.target_2,
+        ez: plan.entry_zone,
+        layers,
+        isIntraday,
+        isDark,
+        effectiveHeight,
+        windowStart: windowSlice.windowStartIndex,
+      }),
+    [
+      ghostFutureBars.length,
+      fractals.length,
+      strokes.length,
+      segments.length,
+      zhongshu.length,
+      signals.length,
+      pending.length,
+      plan.stop_loss,
+      plan.target_1,
+      plan.target_2,
+      plan.entry_zone,
+      layers,
+      isIntraday,
+      isDark,
+      effectiveHeight,
+      windowSlice.windowStartIndex,
+    ],
+  );
+  const prevOverlaySigRef = useRef<string>("");
 
   useEffect(() => {
     const mainEl = mainContainerRef.current;
     const macdEl = macdContainerRef.current;
     const canvasEl = overlayCanvasRef.current;
     const wrapEl = mainWrapRef.current;
-    if (!mainEl || !macdEl || !canvasEl || !wrapEl || bars.length < 5) return;
+    if (!mainEl || !macdEl || !canvasEl || !wrapEl || visibleBars.length < 5) return;
+
+    // Fast path: if only the latest bar's OHLCV/MACD updated and structural layers are unchanged,
+    // use incremental series.update() without tearing down the WebGL/canvas chart instances.
+    const diff = classifyBarSeriesDiff(renderedBarsRef.current, visibleBars, (b) => String(b.time));
+    if (
+      mainChartRef.current &&
+      candleSeriesRef.current &&
+      volSeriesRef.current &&
+      macdHistSeriesRef.current &&
+      difSeriesRef.current &&
+      deaSeriesRef.current &&
+      prevOverlaySigRef.current === overlayStructureSig &&
+      ghostFutureBars.length === 0 &&
+      diff.mode === "update_tail"
+    ) {
+      const tail = visibleBars[diff.tailIndex];
+      const t = toChartTime(tail.time);
+      candleSeriesRef.current.update({
+        time: t,
+        open: tail.open,
+        high: tail.high,
+        low: tail.low,
+        close: tail.close,
+      });
+      volSeriesRef.current.update({
+        time: t,
+        value: tail.volume > 0 ? tail.volume : 0,
+        color: tail.close >= tail.open ? "rgba(4, 120, 87, 0.24)" : "rgba(185, 28, 28, 0.24)",
+      });
+      macdHistSeriesRef.current.update({
+        time: t,
+        value: tail.macd_hist,
+        color:
+          tail.macd_hist >= 0
+            ? "rgba(19, 131, 79, 0.72)"
+            : "rgba(215, 68, 89, 0.72)",
+      });
+      difSeriesRef.current.update({ time: t, value: tail.dif });
+      deaSeriesRef.current.update({ time: t, value: tail.dea });
+      const nextMap = new Map<string, { bar: ChanlunBar; prev: ChanlunBar | null }>();
+      visibleBars.forEach((b, i) => {
+        nextMap.set(String(b.time), { bar: b, prev: i > 0 ? visibleBars[i - 1] : null });
+      });
+      barMapRef.current = nextMap;
+      renderedBarsRef.current = visibleBars;
+      return;
+    }
+
+    // Tear down any previous instances before full structural rebuild
+    if (mainChartRef.current) {
+      mainChartRef.current.remove();
+      mainChartRef.current = null;
+    }
+    if (macdChartRef.current) {
+      macdChartRef.current.remove();
+      macdChartRef.current = null;
+    }
 
     const initialWidth = wrapEl.clientWidth || 720;
     const borderCol = isDark ? "rgba(62, 102, 146, 0.28)" : "#DCEAF8";
@@ -214,7 +358,7 @@ export function ChanlunChart({
       },
     });
 
-    // Candlesticks (visible + optional ghost future candles when reveal_outcome=true)
+    // Candlesticks (visible window + optional ghost future candles when reveal_outcome=true)
     const candleSeries: ISeriesApi<"Candlestick"> = mainChart.addCandlestickSeries({
       upColor: "#13834F",
       downColor: "#D74459",
@@ -225,7 +369,7 @@ export function ChanlunChart({
     });
 
     const candleData: CandlestickData<Time>[] = [
-      ...bars.map((b) => ({
+      ...visibleBars.map((b) => ({
         time: toChartTime(b.time),
         open: b.open,
         high: b.high,
@@ -258,7 +402,7 @@ export function ChanlunChart({
       scaleMargins: { top: 0.83, bottom: 0 },
     });
     const volData: HistogramData<Time>[] = [
-      ...bars.map((b) => ({
+      ...visibleBars.map((b) => ({
         time: toChartTime(b.time),
         value: b.volume > 0 ? b.volume : 0,
         color: b.close >= b.open ? "rgba(4, 120, 87, 0.24)" : "rgba(185, 28, 28, 0.24)",
@@ -271,38 +415,51 @@ export function ChanlunChart({
     ];
     volSeries.setData(volData);
 
+    const visibleTimeSet = new Set(visibleBars.map((b) => String(b.time)));
+
     // Chanlun Confirmed Strokes (实线已确认笔) & Unconfirmed Forming Stroke (虚线生长中笔)
     if (layers.strokes && strokes.length > 0) {
-      const confirmedStrokes = strokes.filter((s) => s.confirmed);
+      const confirmedStrokes = strokes.filter(
+        (s) => s.confirmed && (visibleTimeSet.has(String(s.start_time)) || visibleTimeSet.has(String(s.end_time))),
+      );
       if (confirmedStrokes.length > 0) {
         const strokePts = new Map<string, LineData<Time>>();
         confirmedStrokes.forEach((s, i) => {
-          if (i === 0) {
+          if (i === 0 && visibleTimeSet.has(String(s.start_time))) {
             strokePts.set(String(s.start_time), {
               time: toChartTime(s.start_time),
               value: s.start_price,
             });
           }
-          strokePts.set(String(s.end_time), {
-            time: toChartTime(s.end_time),
-            value: s.end_price,
-          });
+          if (visibleTimeSet.has(String(s.end_time))) {
+            strokePts.set(String(s.end_time), {
+              time: toChartTime(s.end_time),
+              value: s.end_price,
+            });
+          }
         });
         const sortedPts = Array.from(strokePts.values()).sort((a, b) =>
           compareChartTime(a.time, b.time),
         );
-        const biSeries = mainChart.addLineSeries({
-          color: "#2486EC",
-          lineWidth: 2,
-          priceLineVisible: false,
-          lastValueVisible: false,
-          crosshairMarkerVisible: false,
-        });
-        biSeries.setData(sortedPts);
+        if (sortedPts.length >= 2) {
+          const biSeries = mainChart.addLineSeries({
+            color: "#2486EC",
+            lineWidth: 2,
+            priceLineVisible: false,
+            lastValueVisible: false,
+            crosshairMarkerVisible: false,
+          });
+          biSeries.setData(sortedPts);
+        }
       }
 
       const forming = strokes.find((s) => !s.confirmed);
-      if (forming && String(forming.start_time) !== String(forming.end_time)) {
+      if (
+        forming &&
+        String(forming.start_time) !== String(forming.end_time) &&
+        visibleTimeSet.has(String(forming.start_time)) &&
+        visibleTimeSet.has(String(forming.end_time))
+      ) {
         const formingSeries = mainChart.addLineSeries({
           color: "#D97706",
           lineWidth: 2,
@@ -323,16 +480,18 @@ export function ChanlunChart({
     if (layers.segments && segments.length > 0) {
       const segMap = new Map<string, LineData<Time>>();
       segments.forEach((seg, idx) => {
-        if (idx === 0) {
+        if (idx === 0 && visibleTimeSet.has(String(seg.start_time))) {
           segMap.set(String(seg.start_time), {
             time: toChartTime(seg.start_time),
             value: seg.start_price,
           });
         }
-        segMap.set(String(seg.end_time), {
-          time: toChartTime(seg.end_time),
-          value: seg.end_price,
-        });
+        if (visibleTimeSet.has(String(seg.end_time))) {
+          segMap.set(String(seg.end_time), {
+            time: toChartTime(seg.end_time),
+            value: seg.end_price,
+          });
+        }
       });
       const segPts = Array.from(segMap.values()).sort((a, b) =>
         compareChartTime(a.time, b.time),
@@ -384,7 +543,6 @@ export function ChanlunChart({
     }
 
     // Series Markers: Fractals (顶/底) + Buy/Sell Points (1B/2B/3B/1S/2S/3S)
-    // Anti-overlap rule: on dense views (> 80 bars), only annotate stroke-pivot fractals to prevent label crowding.
     const markers: SeriesMarker<Time>[] = [];
     const sigTimeSet = new Set(signals.map((s) => String(s.time)));
     const strokePivotTimes = new Set<string>();
@@ -392,11 +550,12 @@ export function ChanlunChart({
       strokePivotTimes.add(String(st.start_time));
       strokePivotTimes.add(String(st.end_time));
     }
-    const denseView = bars.length > 80 && strokePivotTimes.size > 0;
+    const denseView = visibleBars.length > 80 && strokePivotTimes.size > 0;
 
     if (layers.fractals) {
       for (const f of fractals) {
         const key = String(f.time);
+        if (!visibleTimeSet.has(key)) continue;
         if (layers.signals && sigTimeSet.has(key)) continue;
         if (denseView && !strokePivotTimes.has(key)) continue;
         markers.push({
@@ -412,6 +571,7 @@ export function ChanlunChart({
 
     if (layers.signals) {
       for (const sig of signals) {
+        if (!visibleTimeSet.has(String(sig.time))) continue;
         const isBuy = sig.side === "BUY";
         const q = sig.quality_score;
         const markerText = q != null && q >= 75 ? `${sig.code} ★${q}` : sig.code;
@@ -435,7 +595,7 @@ export function ChanlunChart({
       lastValueVisible: false,
     });
     macdHistSeries.setData(
-      bars.map((b) => ({
+      visibleBars.map((b) => ({
         time: toChartTime(b.time),
         value: b.macd_hist,
         color:
@@ -451,7 +611,7 @@ export function ChanlunChart({
       priceLineVisible: false,
       lastValueVisible: false,
     });
-    difSeries.setData(bars.map((b) => ({ time: toChartTime(b.time), value: b.dif })));
+    difSeries.setData(visibleBars.map((b) => ({ time: toChartTime(b.time), value: b.dif })));
 
     const deaSeries = macdChart.addLineSeries({
       color: "#D97706",
@@ -459,12 +619,19 @@ export function ChanlunChart({
       priceLineVisible: false,
       lastValueVisible: false,
     });
-    deaSeries.setData(bars.map((b) => ({ time: toChartTime(b.time), value: b.dea })));
+    deaSeries.setData(visibleBars.map((b) => ({ time: toChartTime(b.time), value: b.dea })));
 
     mainChartRef.current = mainChart;
     macdChartRef.current = macdChart;
+    candleSeriesRef.current = candleSeries;
+    volSeriesRef.current = volSeries;
+    macdHistSeriesRef.current = macdHistSeries;
+    difSeriesRef.current = difSeries;
+    deaSeriesRef.current = deaSeries;
+    renderedBarsRef.current = visibleBars;
+    prevOverlaySigRef.current = overlayStructureSig;
 
-    const barsSig = `${bars.length}:${bars[0]?.time ?? ""}:${bars[bars.length - 1]?.time ?? ""}:${ghostFutureBars?.length ?? 0}`;
+    const barsSig = `${visibleBars.length}:${visibleBars[0]?.time ?? ""}:${visibleBars[visibleBars.length - 1]?.time ?? ""}:${ghostFutureBars?.length ?? 0}`;
     if (barsSig === prevBarsSigRef.current && savedRangeRef.current) {
       mainChart.timeScale().setVisibleLogicalRange(savedRangeRef.current);
       macdChart.timeScale().setVisibleLogicalRange(savedRangeRef.current);
@@ -474,25 +641,6 @@ export function ChanlunChart({
       mainChart.timeScale().fitContent();
       macdChart.timeScale().fitContent();
     }
-
-    // Bidirectional Logical Range Lock between Main K-Line & MACD Sub-Chart
-    let syncing = false;
-    mainChart.timeScale().subscribeVisibleLogicalRangeChange((range) => {
-      if (syncing || !range) return;
-      savedRangeRef.current = { from: range.from, to: range.to };
-      syncing = true;
-      macdChart.timeScale().setVisibleLogicalRange(range);
-      syncing = false;
-      drawCanvasOverlay();
-    });
-    macdChart.timeScale().subscribeVisibleLogicalRangeChange((range) => {
-      if (syncing || !range) return;
-      savedRangeRef.current = { from: range.from, to: range.to };
-      syncing = true;
-      mainChart.timeScale().setVisibleLogicalRange(range);
-      syncing = false;
-      drawCanvasOverlay();
-    });
 
     // Coordinate-Synchronized HiDPI Overlay Canvas for Zhongshu Boxes `[ZD, ZG]`, Entry Band & Replay Cutoff Line
     const drawCanvasOverlay = () => {
@@ -594,7 +742,6 @@ export function ChanlunChart({
           ctx.fillRect(left, top, boxW, boxH);
           ctx.strokeRect(left, top, boxW, boxH);
 
-          // Center axis line (中枢中轴)
           const yMid = (top + (top + boxH)) / 2;
           ctx.save();
           ctx.setLineDash([3, 3]);
@@ -606,7 +753,6 @@ export function ChanlunChart({
           ctx.stroke();
           ctx.restore();
 
-          // Compact corner pill on narrow views (`Z#`), full range on wider Zhongshu boxes
           const zsBadgeText =
             boxW >= 92 ? `Z${zs.index} [${zs.zd.toFixed(1)}~${zs.zg.toFixed(1)}]` : `Z${zs.index}`;
           drawPillLabel(
@@ -619,7 +765,7 @@ export function ChanlunChart({
         }
       }
 
-      // C. Draw Live Pending Trigger Reference Lines (up to 3 closest non-triggered levels)
+      // C. Draw Live Pending Trigger Reference Lines
       if (layers.pending && pending && pending.length > 0) {
         const activePending = pending.filter((p) => p.status !== "TRIGGERED").slice(0, 3);
         const startX = Math.max(16, plotRight * 0.56);
@@ -662,8 +808,8 @@ export function ChanlunChart({
       }
 
       // D. Replay Cutoff Vertical Line when ghost future candles are revealed
-      if (ghostFutureBars.length > 0 && bars.length > 0) {
-        const cutoffTime = toChartTime(bars[bars.length - 1].time);
+      if (ghostFutureBars.length > 0 && visibleBars.length > 0) {
+        const cutoffTime = toChartTime(visibleBars[visibleBars.length - 1].time);
         const xCut = mainChart.timeScale().timeToCoordinate(cutoffTime);
         if (xCut !== null) {
           ctx.save();
@@ -684,21 +830,53 @@ export function ChanlunChart({
       ctx.restore();
     };
 
-    // Redraw overlay after initial layout & on pointer/wheel interactions
+    // Bidirectional Logical Range Lock + 10,000-bar Historical Pan Expansion
+    let syncing = false;
+    mainChart.timeScale().subscribeVisibleLogicalRangeChange((range) => {
+      if (syncing || !range) return;
+      savedRangeRef.current = { from: range.from, to: range.to };
+      syncing = true;
+      macdChart.timeScale().setVisibleLogicalRange(range);
+      syncing = false;
+      drawCanvasOverlay();
+
+      const snap = windowSliceRef.current;
+      if (range.from < LEFT_PAN_TRIGGER_THRESHOLD && snap.hasOlderHistory) {
+        setWindowLimit((prev) =>
+          computeNextExpandedWindowSize(prev, snap.totalAvailable, 1000, MAX_PAN_HISTORY_WINDOW),
+        );
+      }
+    });
+    macdChart.timeScale().subscribeVisibleLogicalRangeChange((range) => {
+      if (syncing || !range) return;
+      savedRangeRef.current = { from: range.from, to: range.to };
+      syncing = true;
+      mainChart.timeScale().setVisibleLogicalRange(range);
+      syncing = false;
+      drawCanvasOverlay();
+    });
+
     const raf = window.requestAnimationFrame(drawCanvasOverlay);
 
     const barMap = new Map<string, { bar: ChanlunBar; prev: ChanlunBar | null }>();
-    bars.forEach((b, i) => {
-      barMap.set(String(b.time), { bar: b, prev: i > 0 ? bars[i - 1] : null });
+    visibleBars.forEach((b, i) => {
+      barMap.set(String(b.time), { bar: b, prev: i > 0 ? visibleBars[i - 1] : null });
     });
+    barMapRef.current = barMap;
 
     mainChart.subscribeCrosshairMove((param) => {
       drawCanvasOverlay();
       if (param.time === undefined) {
         setHover(null);
+        if (!isExternalCrosshairRef.current) {
+          onCrosshairRef.current?.(null);
+        }
         return;
       }
-      const entry = barMap.get(String(param.time));
+      if (!isExternalCrosshairRef.current) {
+        onCrosshairRef.current?.(param.time);
+      }
+      const entry = barMapRef.current.get(String(param.time));
       if (!entry) {
         setHover(null);
         return;
@@ -737,11 +915,17 @@ export function ChanlunChart({
       ro.disconnect();
       mainChartRef.current = null;
       macdChartRef.current = null;
+      candleSeriesRef.current = null;
+      volSeriesRef.current = null;
+      macdHistSeriesRef.current = null;
+      difSeriesRef.current = null;
+      deaSeriesRef.current = null;
+      renderedBarsRef.current = [];
       mainChart.remove();
       macdChart.remove();
     };
   }, [
-    bars,
+    visibleBars,
     ghostFutureBars,
     fractals,
     strokes,
@@ -754,7 +938,50 @@ export function ChanlunChart({
     effectiveHeight,
     isIntraday,
     isDark,
+    overlayStructureSig,
   ]);
+
+  // Causal linked multi-timeframe crosshair synchronization (1d / 4h / 1h)
+  useEffect(() => {
+    const mainChart = mainChartRef.current;
+    const candleSeries = candleSeriesRef.current;
+    if (!mainChart || !candleSeries) return;
+    isExternalCrosshairRef.current = true;
+    try {
+      if (linkedCrosshairTime === null || linkedCrosshairTime === undefined) {
+        mainChart.clearCrosshairPosition();
+      } else {
+        const direct = barMapRef.current.get(String(linkedCrosshairTime));
+        if (direct) {
+          mainChart.setCrosshairPosition(
+            direct.bar.close,
+            toChartTime(direct.bar.time),
+            candleSeries,
+          );
+        } else {
+          // Causal floor alignment: match latest bar whose timestamp/date <= linkedCrosshairTime
+          const targetKey = String(linkedCrosshairTime);
+          let matchedBar: ChanlunBar | null = null;
+          for (const b of visibleBars) {
+            if (String(b.time) <= targetKey || b.label.slice(0, 10) <= targetKey.slice(0, 10)) {
+              matchedBar = b;
+            }
+          }
+          if (matchedBar) {
+            mainChart.setCrosshairPosition(
+              matchedBar.close,
+              toChartTime(matchedBar.time),
+              candleSeries,
+            );
+          }
+        }
+      }
+    } catch {
+      /* ignore out-of-range crosshair sync */
+    } finally {
+      isExternalCrosshairRef.current = false;
+    }
+  }, [linkedCrosshairTime, visibleBars]);
 
   if (bars.length < 5) {
     return (
@@ -766,17 +993,35 @@ export function ChanlunChart({
   }
 
   const active = hover || latestReadout;
+  const desktopBridge = getDesktopBridge();
 
   return (
     <div
       ref={mainWrapRef}
-      onMouseLeave={() => setHover(null)}
+      onMouseLeave={() => {
+        setHover(null);
+        onCrosshairRef.current?.(null);
+      }}
       className={clsx(
         "w-full min-w-0 select-none",
         fullscreen &&
           "fixed inset-3 z-50 flex flex-col justify-between overflow-y-auto rounded-card border border-lineStrong bg-panelSolid p-4 shadow-2xl",
       )}
     >
+      {replayMode ? (
+        <div
+          role="status"
+          className="mb-2 flex flex-wrap items-center justify-between gap-2 rounded-control border border-caution/45 bg-cautionSoft/45 px-2.5 py-1.5 text-nano text-ink"
+        >
+          <span className="inline-flex items-center gap-1.5 font-semibold">
+            <Lock className="h-3.5 w-3.5 text-caution" aria-hidden />
+            历史回放进行中 · 所有实盘/模拟下单动作已自动锁定
+            {replayCutoffLabel ? `（截点 ${replayCutoffLabel}）` : ""}
+          </span>
+          <Pill tone="caution">REPLAY ORDER LOCK</Pill>
+        </div>
+      ) : null}
+
       {/* Live OHLC + MACD Readout Bar */}
       {active ? (
         <div className="mb-2 flex flex-wrap items-center justify-between gap-2 border-b border-line/70 pb-1.5 text-micro">
@@ -816,6 +1061,23 @@ export function ChanlunChart({
             <span className={active.macd_hist >= 0 ? "text-positive" : "text-negative"}>
               MACD <strong className="num">{fmtNumber(active.macd_hist, 3)}</strong>
             </span>
+            {linkedCrosshairTime !== null ? (
+              <span className="inline-flex items-center gap-1 text-accentStrong">
+                <Link2 className="h-3 w-3" aria-hidden />
+                MTF 联动
+              </span>
+            ) : null}
+            {symbol && desktopBridge ? (
+              <button
+                type="button"
+                onClick={() => void desktopBridge.openSecondaryChartWindow(symbol, intervalLabel)}
+                className="pressable inline-flex items-center gap-1 rounded-pill border border-line bg-panelSolid px-2 py-0.5 text-nano font-medium text-inkSoft hover:border-accent/40 hover:text-accentStrong"
+                title="打开桌面端副屏独立图表窗口"
+              >
+                <ExternalLink className="h-3 w-3" aria-hidden />
+                副屏
+              </button>
+            ) : null}
             <button
               type="button"
               onClick={() => {
@@ -854,7 +1116,9 @@ export function ChanlunChart({
       {/* Synced MACD (12, 26, 9) Sub-Chart for Divergence Inspection */}
       <div className="w-full overflow-hidden rounded-b-control border-x border-b border-line bg-panelAlt">
         <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5 border-b border-line/60 px-2.5 py-1 text-nano text-muted">
-          <span>MACD (12, 26, 9) · 面积背驰辅助研判</span>
+          <span>
+            MACD (12, 26, 9) · 窗口 {visibleBars.length}/{bars.length}（上限 {ACTIVE_VIEWPORT_WINDOW}→{MAX_PAN_HISTORY_WINDOW}）
+          </span>
           <span>
             实线青=已确认笔 · 虚线橙=当下生长笔 · 深蓝粗线=线段 · 矩形框=笔中枢 [ZD, ZG]
           </span>

@@ -7,6 +7,43 @@ from typing import Any, Dict, Optional
 from fastapi import APIRouter, Body, HTTPException, Query, Request
 
 from data_gateway.symbols import InvalidSymbolError
+from schemas.trading import (
+    AggregatedPortfolioResponse,
+    ArchiveDeleteResponse,
+    BatchRunSummaryResponse,
+    BrokerAccountDeleteResponse,
+    BrokerAccountMutationResponse,
+    BrokerAccountSyncResponse,
+    BrokerAccountTestResponse,
+    BrokerAccountsListResponse,
+    DexPretradeCheckResponse,
+    ExecutionOrdersListResponse,
+    KillSwitchResponse,
+    OnchainAssetMutationResponse,
+    OnchainAssetsListResponse,
+    OrderCancelResponse,
+    OrderExecutionOutcomeResponse,
+    OrdersReconcileResponse,
+    PortfolioDiagnosticsResponse,
+    ProtectionsStatusResponse,
+    RiskPolicyMutationResponse,
+    RiskPolicyResponse,
+    ShadowSessionDetailResponse,
+    ShadowSessionMutationResponse,
+    ShadowSessionStepResponse,
+    ShadowSessionsListResponse,
+    StrategyApprovalMutationResponse,
+    StrategyApprovalsListResponse,
+    StrategyPositionsListResponse,
+    TradeJournalResponse,
+    TradeJournalReviewResponse,
+    TradeLawsEvaluationResponse,
+    TradeVetoEvaluationResponse,
+    TradingBotDetailResponse,
+    TradingBotMutationResponse,
+    TradingBotRunResponse,
+    TradingBotsListResponse,
+)
 from trading.brokers.base import BrokerAdapterError
 from trading.execution_service import (
     cancel_execution_order,
@@ -29,12 +66,20 @@ from trading.execution_service import (
 router = APIRouter(prefix="/api/trading", tags=["AI Trading & Broker Hub"])
 
 
-@router.get("/accounts")
+@router.get(
+    "/accounts",
+    response_model=BrokerAccountsListResponse,
+    response_model_exclude_unset=True,
+)
 def api_list_accounts():
     return list_broker_accounts()
 
 
-@router.post("/accounts")
+@router.post(
+    "/accounts",
+    response_model=BrokerAccountMutationResponse,
+    response_model_exclude_unset=True,
+)
 def api_create_account(payload: Dict[str, Any] = Body(...)):
     try:
         return {"status": "CREATED", "account": create_broker_account(payload)}
@@ -42,7 +87,11 @@ def api_create_account(payload: Dict[str, Any] = Body(...)):
         raise HTTPException(status_code=400, detail={"code": "INVALID_ACCOUNT", "message": str(exc)}) from exc
 
 
-@router.patch("/accounts/{account_id}")
+@router.patch(
+    "/accounts/{account_id}",
+    response_model=BrokerAccountMutationResponse,
+    response_model_exclude_unset=True,
+)
 def api_update_account(account_id: int, payload: Dict[str, Any] = Body(...)):
     try:
         return {"status": "UPDATED", "account": update_broker_account(account_id, payload)}
@@ -52,7 +101,11 @@ def api_update_account(account_id: int, payload: Dict[str, Any] = Body(...)):
         raise HTTPException(status_code=400, detail={"code": "INVALID_ACCOUNT", "message": str(exc)}) from exc
 
 
-@router.delete("/accounts/{account_id}")
+@router.delete(
+    "/accounts/{account_id}",
+    response_model=BrokerAccountDeleteResponse,
+    response_model_exclude_unset=True,
+)
 def api_delete_account(account_id: int):
     try:
         return delete_broker_account(account_id)
@@ -62,7 +115,11 @@ def api_delete_account(account_id: int):
         raise HTTPException(status_code=400, detail={"code": "CANNOT_DELETE", "message": str(exc)}) from exc
 
 
-@router.post("/accounts/{account_id}/test")
+@router.post(
+    "/accounts/{account_id}/test",
+    response_model=BrokerAccountTestResponse,
+    response_model_exclude_unset=True,
+)
 def api_test_account(account_id: int):
     try:
         return test_broker_account(account_id)
@@ -70,7 +127,11 @@ def api_test_account(account_id: int):
         raise HTTPException(status_code=404, detail={"code": "NOT_FOUND", "message": str(exc)}) from exc
 
 
-@router.post("/accounts/{account_id}/sync")
+@router.post(
+    "/accounts/{account_id}/sync",
+    response_model=BrokerAccountSyncResponse,
+    response_model_exclude_unset=True,
+)
 def api_sync_account(account_id: int):
     try:
         return sync_broker_account(account_id)
@@ -80,12 +141,20 @@ def api_sync_account(account_id: int):
         raise HTTPException(status_code=502, detail={"code": exc.code, "message": str(exc)}) from exc
 
 
-@router.get("/portfolio/overview")
+@router.get(
+    "/portfolio/overview",
+    response_model=AggregatedPortfolioResponse,
+    response_model_exclude_unset=True,
+)
 def api_portfolio_overview():
     return get_aggregated_portfolio()
 
 
-@router.get("/portfolio/diagnostics")
+@router.get(
+    "/portfolio/diagnostics",
+    response_model=PortfolioDiagnosticsResponse,
+    response_model_exclude_unset=True,
+)
 def api_portfolio_diagnostics(
     request: Request,
     base_currency: str = Query(default="CNY", description="Display currency: CNY, USD, or HKD"),
@@ -99,7 +168,11 @@ def api_portfolio_diagnostics(
     )
 
 
-@router.post("/portfolio/diagnostics")
+@router.post(
+    "/portfolio/diagnostics",
+    response_model=PortfolioDiagnosticsResponse,
+    response_model_exclude_unset=True,
+)
 def api_custom_portfolio_diagnostics(payload: Dict[str, Any] = Body(...)):
     from trading.portfolio_diagnostics import compute_portfolio_diagnostics
 
@@ -123,12 +196,20 @@ def api_custom_portfolio_diagnostics(payload: Dict[str, Any] = Body(...)):
         ) from exc
 
 
-@router.get("/risk-policy")
+@router.get(
+    "/risk-policy",
+    response_model=RiskPolicyResponse,
+    response_model_exclude_unset=True,
+)
 def api_get_risk_policy():
     return get_risk_policy()
 
 
-@router.post("/risk-policy")
+@router.post(
+    "/risk-policy",
+    response_model=RiskPolicyMutationResponse,
+    response_model_exclude_unset=True,
+)
 def api_update_risk_policy(payload: Dict[str, Any] = Body(...)):
     try:
         return {"status": "UPDATED", "policy": update_risk_policy(payload)}
@@ -136,7 +217,11 @@ def api_update_risk_policy(payload: Dict[str, Any] = Body(...)):
         raise HTTPException(status_code=400, detail={"code": "INVALID_POLICY", "message": str(exc)}) from exc
 
 
-@router.post("/unlock-live")
+@router.post(
+    "/unlock-live",
+    response_model=RiskPolicyMutationResponse,
+    response_model_exclude_unset=True,
+)
 def api_unlock_live(payload: Dict[str, Any] = Body(...)):
     phrase = str(payload.get("confirmation_phrase") or "")
     try:
@@ -145,7 +230,11 @@ def api_unlock_live(payload: Dict[str, Any] = Body(...)):
         raise HTTPException(status_code=400, detail={"code": "INVALID_PHRASE", "message": str(exc)}) from exc
 
 
-@router.post("/kill-switch")
+@router.post(
+    "/kill-switch",
+    response_model=KillSwitchResponse,
+    response_model_exclude_unset=True,
+)
 def api_kill_switch(payload: Dict[str, Any] = Body(...)):
     active = bool(payload.get("active", True))
     reason = str(payload.get("reason") or "")
@@ -153,7 +242,11 @@ def api_kill_switch(payload: Dict[str, Any] = Body(...)):
     return set_kill_switch(active=active, reason=reason, cancel_open_orders=cancel_open)
 
 
-@router.get("/orders")
+@router.get(
+    "/orders",
+    response_model=ExecutionOrdersListResponse,
+    response_model_exclude_unset=True,
+)
 def api_list_orders(
     account_id: Optional[int] = Query(default=None),
     status: Optional[str] = Query(default=None),
@@ -162,7 +255,11 @@ def api_list_orders(
     return list_execution_orders(account_id=account_id, status=status, limit=limit)
 
 
-@router.post("/orders/intent")
+@router.post(
+    "/orders/intent",
+    response_model=OrderExecutionOutcomeResponse,
+    response_model_exclude_unset=True,
+)
 def api_submit_order_intent(payload: Dict[str, Any] = Body(...)):
     try:
         return submit_order_intent(payload)
@@ -172,7 +269,11 @@ def api_submit_order_intent(payload: Dict[str, Any] = Body(...)):
         raise HTTPException(status_code=400, detail={"code": "INVALID_ORDER", "message": str(exc)}) from exc
 
 
-@router.post("/orders/{order_id}/confirm")
+@router.post(
+    "/orders/{order_id}/confirm",
+    response_model=OrderExecutionOutcomeResponse,
+    response_model_exclude_unset=True,
+)
 def api_confirm_order(order_id: int):
     try:
         return confirm_pending_order(order_id)
@@ -182,7 +283,11 @@ def api_confirm_order(order_id: int):
         raise HTTPException(status_code=400, detail={"code": "INVALID_STATE", "message": str(exc)}) from exc
 
 
-@router.post("/orders/{order_id}/cancel")
+@router.post(
+    "/orders/{order_id}/cancel",
+    response_model=OrderCancelResponse,
+    response_model_exclude_unset=True,
+)
 def api_cancel_order(order_id: int):
     try:
         return cancel_execution_order(order_id)
@@ -197,13 +302,21 @@ def api_cancel_order(order_id: int):
 # ------------------------------------------------------------------
 
 
-@router.get("/shadow/sessions")
+@router.get(
+    "/shadow/sessions",
+    response_model=ShadowSessionsListResponse,
+    response_model_exclude_unset=True,
+)
 def api_list_shadow_sessions():
     from trading.shadow_engine import list_shadow_sessions
     return list_shadow_sessions()
 
 
-@router.post("/shadow/sessions")
+@router.post(
+    "/shadow/sessions",
+    response_model=ShadowSessionMutationResponse,
+    response_model_exclude_unset=True,
+)
 def api_create_shadow_session(payload: Dict[str, Any] = Body(...)):
     from trading.shadow_engine import create_shadow_session
     try:
@@ -212,7 +325,11 @@ def api_create_shadow_session(payload: Dict[str, Any] = Body(...)):
         raise HTTPException(status_code=400, detail={"code": "INVALID_SHADOW", "message": str(exc)}) from exc
 
 
-@router.get("/shadow/sessions/{session_id}")
+@router.get(
+    "/shadow/sessions/{session_id}",
+    response_model=ShadowSessionDetailResponse,
+    response_model_exclude_unset=True,
+)
 def api_get_shadow_session(session_id: int):
     from trading.shadow_engine import get_shadow_session_detail
     try:
@@ -221,7 +338,11 @@ def api_get_shadow_session(session_id: int):
         raise HTTPException(status_code=404, detail={"code": "NOT_FOUND", "message": str(exc)}) from exc
 
 
-@router.post("/shadow/sessions/{session_id}/step")
+@router.post(
+    "/shadow/sessions/{session_id}/step",
+    response_model=ShadowSessionStepResponse,
+    response_model_exclude_unset=True,
+)
 def api_step_shadow_session(session_id: int, force_refresh: bool = Query(default=False)):
     from trading.shadow_engine import step_shadow_session
     try:
@@ -230,13 +351,21 @@ def api_step_shadow_session(session_id: int, force_refresh: bool = Query(default
         raise HTTPException(status_code=404, detail={"code": "NOT_FOUND", "message": str(exc)}) from exc
 
 
-@router.post("/shadow/sessions/step-all")
+@router.post(
+    "/shadow/sessions/step-all",
+    response_model=BatchRunSummaryResponse,
+    response_model_exclude_unset=True,
+)
 def api_step_all_shadow_sessions(force_refresh: bool = Query(default=False)):
     from trading.shadow_engine import step_all_running_shadow_sessions
     return step_all_running_shadow_sessions(force_refresh=force_refresh)
 
 
-@router.patch("/shadow/sessions/{session_id}")
+@router.patch(
+    "/shadow/sessions/{session_id}",
+    response_model=ShadowSessionMutationResponse,
+    response_model_exclude_unset=True,
+)
 def api_update_shadow_session(session_id: int, payload: Dict[str, Any] = Body(...)):
     from trading.shadow_engine import update_shadow_session_status
     try:
@@ -247,7 +376,11 @@ def api_update_shadow_session(session_id: int, payload: Dict[str, Any] = Body(..
         raise HTTPException(status_code=400, detail={"code": "INVALID_STATE", "message": str(exc)}) from exc
 
 
-@router.delete("/shadow/sessions/{session_id}")
+@router.delete(
+    "/shadow/sessions/{session_id}",
+    response_model=ArchiveDeleteResponse,
+    response_model_exclude_unset=True,
+)
 def api_delete_shadow_session(session_id: int):
     from trading.shadow_engine import delete_shadow_session
     try:
@@ -261,7 +394,11 @@ def api_delete_shadow_session(session_id: int):
 # ------------------------------------------------------------------
 
 
-@router.post("/veto/evaluate")
+@router.post(
+    "/veto/evaluate",
+    response_model=TradeVetoEvaluationResponse,
+    response_model_exclude_unset=True,
+)
 def api_evaluate_trade_veto(payload: Dict[str, Any] = Body(...)):
     from trading.ai_veto import evaluate_trade_veto
     try:
@@ -279,7 +416,11 @@ def api_evaluate_trade_veto(payload: Dict[str, Any] = Body(...)):
         raise HTTPException(status_code=400, detail={"code": "INVALID_VETO_INPUT", "message": str(exc)}) from exc
 
 
-@router.post("/laws/evaluate")
+@router.post(
+    "/laws/evaluate",
+    response_model=TradeLawsEvaluationResponse,
+    response_model_exclude_unset=True,
+)
 def api_evaluate_trade_laws(payload: Dict[str, Any] = Body(...)):
     """Evaluate all 18 post-LLM stricter-only deterministic trading laws and Brier calibration."""
     from trading.trade_laws import evaluate_symbol_trade_laws
@@ -290,13 +431,21 @@ def api_evaluate_trade_laws(payload: Dict[str, Any] = Body(...)):
         raise HTTPException(status_code=400, detail={"code": "INVALID_LAWS_INPUT", "message": str(exc)}) from exc
 
 
-@router.get("/bots")
+@router.get(
+    "/bots",
+    response_model=TradingBotsListResponse,
+    response_model_exclude_unset=True,
+)
 def api_list_trading_bots():
     from trading.bot_runner import list_trading_bots
     return list_trading_bots()
 
 
-@router.post("/bots")
+@router.post(
+    "/bots",
+    response_model=TradingBotMutationResponse,
+    response_model_exclude_unset=True,
+)
 def api_create_trading_bot(payload: Dict[str, Any] = Body(...)):
     from trading.bot_runner import create_trading_bot
     try:
@@ -307,13 +456,21 @@ def api_create_trading_bot(payload: Dict[str, Any] = Body(...)):
         raise HTTPException(status_code=400, detail={"code": "INVALID_BOT", "message": str(exc)}) from exc
 
 
-@router.post("/bots/run-all")
+@router.post(
+    "/bots/run-all",
+    response_model=BatchRunSummaryResponse,
+    response_model_exclude_unset=True,
+)
 def api_run_all_trading_bots(force_refresh: bool = Query(default=False)):
     from trading.bot_runner import run_all_active_bots
     return run_all_active_bots(force_refresh=force_refresh)
 
 
-@router.get("/bots/{bot_id}")
+@router.get(
+    "/bots/{bot_id}",
+    response_model=TradingBotDetailResponse,
+    response_model_exclude_unset=True,
+)
 def api_get_trading_bot(bot_id: int):
     from trading.bot_runner import get_trading_bot_detail
     try:
@@ -322,7 +479,11 @@ def api_get_trading_bot(bot_id: int):
         raise HTTPException(status_code=404, detail={"code": "NOT_FOUND", "message": str(exc)}) from exc
 
 
-@router.patch("/bots/{bot_id}")
+@router.patch(
+    "/bots/{bot_id}",
+    response_model=TradingBotMutationResponse,
+    response_model_exclude_unset=True,
+)
 def api_update_trading_bot(bot_id: int, payload: Dict[str, Any] = Body(...)):
     from trading.bot_runner import update_trading_bot
     try:
@@ -333,7 +494,11 @@ def api_update_trading_bot(bot_id: int, payload: Dict[str, Any] = Body(...)):
         raise HTTPException(status_code=400, detail={"code": "INVALID_BOT_UPDATE", "message": str(exc)}) from exc
 
 
-@router.delete("/bots/{bot_id}")
+@router.delete(
+    "/bots/{bot_id}",
+    response_model=ArchiveDeleteResponse,
+    response_model_exclude_unset=True,
+)
 def api_delete_trading_bot(bot_id: int):
     from trading.bot_runner import delete_trading_bot
     try:
@@ -342,7 +507,11 @@ def api_delete_trading_bot(bot_id: int):
         raise HTTPException(status_code=404, detail={"code": "NOT_FOUND", "message": str(exc)}) from exc
 
 
-@router.post("/bots/{bot_id}/run")
+@router.post(
+    "/bots/{bot_id}/run",
+    response_model=TradingBotRunResponse,
+    response_model_exclude_unset=True,
+)
 def api_run_trading_bot(
     bot_id: int,
     dry_run: bool = Query(default=False),
@@ -355,7 +524,11 @@ def api_run_trading_bot(
         raise HTTPException(status_code=404, detail={"code": "NOT_FOUND", "message": str(exc)}) from exc
 
 
-@router.get("/journal")
+@router.get(
+    "/journal",
+    response_model=TradeJournalResponse,
+    response_model_exclude_unset=True,
+)
 def api_get_trade_journal(
     account_id: Optional[int] = Query(default=None),
     strategy_id: Optional[str] = Query(default=None),
@@ -373,7 +546,11 @@ def api_get_trade_journal(
     )
 
 
-@router.post("/journal/review")
+@router.post(
+    "/journal/review",
+    response_model=TradeJournalReviewResponse,
+    response_model_exclude_unset=True,
+)
 def api_generate_journal_review(payload: Dict[str, Any] = Body(default={})):
     from trading.journal import generate_journal_review
     acct_raw = payload.get("account_id") if isinstance(payload, dict) else None
@@ -389,7 +566,11 @@ def api_generate_journal_review(payload: Dict[str, Any] = Body(default={})):
 # ------------------------------------------------------------------
 
 
-@router.post("/orders/reconcile")
+@router.post(
+    "/orders/reconcile",
+    response_model=OrdersReconcileResponse,
+    response_model_exclude_unset=True,
+)
 def api_reconcile_orders(
     account_id: Optional[int] = Query(default=None),
     expire_pending: bool = Query(default=True),
@@ -398,7 +579,28 @@ def api_reconcile_orders(
     return reconcile_open_orders(account_id=account_id, expire_pending=expire_pending)
 
 
-@router.get("/protections/status")
+@router.post(
+    "/accounts/{account_id}/reconcile",
+    response_model=OrdersReconcileResponse,
+    response_model_exclude_unset=True,
+)
+def api_reconcile_account_orders(
+    account_id: int,
+    expire_pending: bool = Query(default=True),
+):
+    from trading.execution_service import reconcile_account_orders
+
+    try:
+        return reconcile_account_orders(account_id=account_id, expire_pending=expire_pending)
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+
+
+@router.get(
+    "/protections/status",
+    response_model=ProtectionsStatusResponse,
+    response_model_exclude_unset=True,
+)
 def api_protections_status(account_id: Optional[int] = Query(default=None)):
     from trading.protections import get_protections_status
     return get_protections_status(account_id=account_id)
@@ -409,14 +611,22 @@ def api_protections_status(account_id: Optional[int] = Query(default=None)):
 # ------------------------------------------------------------------
 
 
-@router.get("/strategy-positions")
+@router.get(
+    "/strategy-positions",
+    response_model=StrategyPositionsListResponse,
+    response_model_exclude_unset=True,
+)
 def api_list_strategy_positions(account_id: Optional[int] = Query(default=None)):
     from trading.execution_service import list_strategy_positions
 
     return list_strategy_positions(account_id=account_id)
 
 
-@router.get("/approvals")
+@router.get(
+    "/approvals",
+    response_model=StrategyApprovalsListResponse,
+    response_model_exclude_unset=True,
+)
 def api_list_strategy_approvals(
     account_id: Optional[int] = Query(default=None),
     strategy_version_id: Optional[int] = Query(default=None),
@@ -431,7 +641,11 @@ def api_list_strategy_approvals(
     )
 
 
-@router.post("/approvals")
+@router.post(
+    "/approvals",
+    response_model=StrategyApprovalMutationResponse,
+    response_model_exclude_unset=True,
+)
 def api_create_strategy_approval(payload: Dict[str, Any] = Body(...)):
     from strategy_lab.registry import create_strategy_approval
 
@@ -443,7 +657,11 @@ def api_create_strategy_approval(payload: Dict[str, Any] = Body(...)):
         raise HTTPException(status_code=400, detail={"code": "INVALID_APPROVAL", "message": str(exc)}) from exc
 
 
-@router.post("/approvals/{approval_id}/revoke")
+@router.post(
+    "/approvals/{approval_id}/revoke",
+    response_model=StrategyApprovalMutationResponse,
+    response_model_exclude_unset=True,
+)
 def api_revoke_strategy_approval(approval_id: int, payload: Optional[Dict[str, Any]] = Body(default=None)):
     from strategy_lab.registry import revoke_strategy_approval
 
@@ -461,7 +679,11 @@ def api_revoke_strategy_approval(approval_id: int, payload: Optional[Dict[str, A
         raise HTTPException(status_code=404, detail={"code": "NOT_FOUND", "message": str(exc)}) from exc
 
 
-@router.get("/onchain/assets")
+@router.get(
+    "/onchain/assets",
+    response_model=OnchainAssetsListResponse,
+    response_model_exclude_unset=True,
+)
 def api_list_onchain_assets(
     chain: Optional[str] = Query(default=None),
     symbol: Optional[str] = Query(default=None),
@@ -472,7 +694,11 @@ def api_list_onchain_assets(
     return list_onchain_assets(chain=chain, symbol=symbol, whitelisted_only=whitelisted_only)
 
 
-@router.post("/onchain/assets")
+@router.post(
+    "/onchain/assets",
+    response_model=OnchainAssetMutationResponse,
+    response_model_exclude_unset=True,
+)
 def api_upsert_onchain_asset(payload: Dict[str, Any] = Body(...)):
     from onchain.registry import register_or_update_onchain_asset
 
@@ -482,7 +708,11 @@ def api_upsert_onchain_asset(payload: Dict[str, Any] = Body(...)):
         raise HTTPException(status_code=400, detail={"code": "INVALID_ONCHAIN_ASSET", "message": str(exc)}) from exc
 
 
-@router.post("/onchain/pretrade-check")
+@router.post(
+    "/onchain/pretrade-check",
+    response_model=DexPretradeCheckResponse,
+    response_model_exclude_unset=True,
+)
 def api_onchain_pretrade_check(payload: Dict[str, Any] = Body(...)):
     from onchain.dex_risk import evaluate_dex_spot_pretrade_risk
 
@@ -490,7 +720,3 @@ def api_onchain_pretrade_check(payload: Dict[str, Any] = Body(...)):
         return evaluate_dex_spot_pretrade_risk(payload)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail={"code": "INVALID_DEX_CHECK", "message": str(exc)}) from exc
-
-
-
-

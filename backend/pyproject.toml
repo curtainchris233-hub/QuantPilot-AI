@@ -36,10 +36,15 @@ dependencies = [
     "skfolio>=0.8.0",
     "ta>=0.11.0",
     "exchange_calendars>=4.5",
+    "polars>=1.12.0",
+    "python-multipart>=0.0.18",
+    "opentelemetry-api>=1.28.0",
+    "opentelemetry-sdk>=1.28.0",
+    "pyyaml>=6.0.0",
 ]
 
 [project.optional-dependencies]
-dev = ["pytest>=8.3.0"]
+dev = ["pytest>=8.3.0", "hypothesis>=6.100.0"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

@@ -7,6 +7,7 @@ import {
   BellRing,
   CheckCircle2,
   Database,
+  Download,
   Eye,
   EyeOff,
   Layers,
@@ -24,19 +25,23 @@ import {
 } from "lucide-react";
 import {
   ApiError,
+  exportDiagnosticsBundle,
   fetchAdaptersStatus,
   fetchConfig,
   fetchDataStatus,
   fetchHealth,
   fetchProviderCatalog,
   fetchReachability,
+  getDesktopBridge,
   updateConfig,
   type AdapterStatus,
   type AppConfig,
   type ProviderCatalogResponse,
   type ReachabilityProbe,
+  type SubsystemV2Key,
 } from "@/lib/api";
 import { DailyReportSettingsCard } from "@/components/DailyReportSettingsCard";
+import { DatasetImportExportCard } from "@/components/DatasetImportExportCard";
 import { LlmSettingsCard } from "@/components/LlmSettingsCard";
 import { SystemReliabilityCard } from "@/components/SystemReliabilityCard";
 import { WebhookSettingsCard } from "@/components/WebhookSettingsCard";
@@ -97,12 +102,24 @@ const THRESHOLD_LABEL: Record<string, string> = {
   l1_max_risk_trigger: "L1 风险触发阈值",
 };
 
+const SUBSYSTEM_V2_LIST: { key: SubsystemV2Key; label: string; desc: string }[] = [
+  { key: "auth", label: "认证与权限", desc: "本地研究/管理员会话闸门" },
+  { key: "local_engine", label: "本地量化引擎", desc: "内嵌回测/缠论/异步作业" },
+  { key: "data_feeds", label: "多市场行情源", desc: "美/港/A/加密行情与数据韧性" },
+  { key: "cloud_api", label: "云端同步网关", desc: "可选云端草稿/实验同步" },
+  { key: "background_scan", label: "后台扫描任务", desc: "全池定时信号扫描与缓存" },
+  { key: "daily_report_scheduler", label: "每日投研调度", desc: "08:00 BJT 自动日报调度器" },
+  { key: "notification_channels", label: "通知推送通道", desc: "邮件与 Webhook 推送网关" },
+  { key: "broker_execution", label: "券商实盘通道", desc: "仅云端授权后启用实盘路由" },
+  { key: "database", label: "持久化数据库", desc: "SQLite/PostgreSQL 状态落盘" },
+];
+
 const INPUT =
   "num w-full rounded-control border border-lineStrong bg-panelSolid px-2 py-1 text-label text-ink outline-none focus-visible:ring-2 focus-visible:ring-focus/30";
 
 export default function SettingsPage() {
   const { toast } = useToast();
-  const { ready, canAccessPrivate, refreshHealth } = useViewer();
+  const { ready, canAccessPrivate, canMutateLocalResearch, runtimeMode, refreshHealth } = useViewer();
   const {
     theme,
     setTheme,
@@ -146,6 +163,44 @@ export default function SettingsPage() {
   const [refreshing, setRefreshing] = useState(false);
   const [showDevDiag, setShowDevDiag] = useState(false);
   const [savedTick, setSavedTick] = useState(false);
+  const [exportingDiag, setExportingDiag] = useState(false);
+
+  const handleExportDiagnostics = useCallback(async () => {
+    setExportingDiag(true);
+    try {
+      const bundle = await exportDiagnosticsBundle();
+      const desktopBridge = getDesktopBridge();
+      if (desktopBridge?.exportDiagnosticsFile) {
+        await desktopBridge.exportDiagnosticsFile(bundle);
+      } else {
+        const blob = new Blob([JSON.stringify(bundle, null, 2)], {
+          type: "application/json;charset=utf-8",
+        });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = `quantpilot-diagnostics-redacted-${new Date().toISOString().slice(0, 10)}.json`;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        URL.revokeObjectURL(url);
+      }
+      toast({
+        tone: "success",
+        title: "已导出脱敏诊断包（零密钥泄露）",
+        description: "诊断包仅包含版本、9 子系统健康快照与脱敏运行遥测，不含 API Key、Cookie 或 Token。",
+      });
+    } catch (e) {
+      const err = e as ApiError;
+      toast({
+        tone: "danger",
+        title: "导出诊断包失败",
+        description: err?.message || "请检查后端 /api/settings/diagnostics/export 服务状态。",
+      });
+    } finally {
+      setExportingDiag(false);
+    }
+  }, [toast]);
 
   const runReachabilityProbe = useCallback(
     async (notify = false) => {
@@ -154,12 +209,12 @@ export default function SettingsPage() {
         const probe = await fetchReachability();
         setReachability({ state: "ready", data: probe });
         if (notify) {
+          const isHealthyProbe = probe.status === "REACHABLE" || probe.status === "OK";
           toast({
-            tone: probe.status === "OK" ? "success" : "warn",
-            title:
-              probe.status === "OK"
-                ? `三段式连通诊断通过（总耗时 ${Math.round(probe.total_latency_ms)} ms）`
-                : `连通诊断发现部分子阶段降级（${probe.status}）`,
+            tone: isHealthyProbe ? "success" : "warn",
+            title: isHealthyProbe
+              ? `三段式连通诊断通过（总耗时 ${Math.round(probe.total_latency_ms)} ms）`
+              : `连通诊断发现部分子阶段降级（${probe.status}）`,
           });
         }
       } catch (e) {
@@ -387,6 +442,15 @@ export default function SettingsPage() {
                 管理员登录管理全局配置
               </Button>
             ) : null}
+            <Button
+              variant="secondary"
+              size="sm"
+              loading={exportingDiag}
+              icon={<Download className="h-3.5 w-3.5" aria-hidden />}
+              onClick={() => void handleExportDiagnostics()}
+            >
+              导出脱敏诊断包
+            </Button>
             <Button
               variant="secondary"
               size="sm"
@@ -808,7 +872,11 @@ export default function SettingsPage() {
                   </div>
                   <div className="num mt-1 text-nano text-muted">
                     版本 v{reachability.data.version} · 角色{" "}
-                    {reachability.data.viewer_role === "admin" ? "管理员" : "公开只读"}
+                    {reachability.data.viewer_role === "admin"
+                      ? "管理员"
+                      : reachability.data.viewer_role === "local_owner"
+                        ? "本地研究所有者"
+                        : "公开只读"}
                   </div>
                 </div>
 
@@ -845,6 +913,79 @@ export default function SettingsPage() {
               </div>
             )}
           </Card>
+
+          {/* Unified 9-Subsystem Health Matrix (subsystems_v2) + Redacted Diagnostics Export */}
+          <Card className="min-w-0 overflow-hidden">
+            <CardHeader
+              title={
+                <span className="flex flex-wrap items-center gap-2 text-body">
+                  <Activity className="h-4 w-4 text-accent" aria-hidden />
+                  <span>统一 9 子系统健康矩阵（subsystems_v2）</span>
+                  <Pill tone={runtimeMode === "local_research" ? "accent" : "positive"}>
+                    {runtimeMode === "local_research" ? "本地研究模式" : runtimeMode}
+                  </Pill>
+                </span>
+              }
+              description="覆盖 auth / local_engine / data_feeds / cloud_api / background_scan / daily_report_scheduler / notification_channels / broker_execution / database 九大子系统实时健康态。"
+              aside={
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  loading={exportingDiag}
+                  onClick={() => void handleExportDiagnostics()}
+                  icon={<Download className="h-3.5 w-3.5" aria-hidden />}
+                >
+                  导出脱敏诊断包
+                </Button>
+              }
+            />
+            {health.state === "loading" ? (
+              <LoadingBlock label="正在读取 9 子系统健康矩阵…" rows={3} />
+            ) : health.state === "error" ? (
+              <ErrorBlock
+                title="9 子系统健康读取失败"
+                message={health.error}
+                retrying={refreshing}
+                onRetry={() => void loadAll(true, canAccessPrivate)}
+              />
+            ) : (
+              <div className="grid grid-cols-1 gap-2 border-t border-line p-4 sm:grid-cols-2 lg:grid-cols-3">
+                {SUBSYSTEM_V2_LIST.map((meta) => {
+                  const sub = health.data.subsystems_v2?.[meta.key];
+                  const rawStatus = (sub?.status || (meta.key === "database" ? (health.data.database_connected ? "OK" : "OFFLINE") : "UNKNOWN")).toUpperCase();
+                  const tone =
+                    rawStatus === "OK" || rawStatus === "HEALTHY" || rawStatus === "REACHABLE"
+                      ? "positive"
+                      : rawStatus === "DEGRADED" || rawStatus === "WARN" || rawStatus === "COOLDOWN"
+                        ? "caution"
+                        : rawStatus === "DISABLED" || rawStatus === "STANDBY" || rawStatus === "UNKNOWN"
+                          ? "neutral"
+                          : "negative";
+                  const labelText = sub?.label_zh || labelHealthStatus(rawStatus);
+                  return (
+                    <div
+                      key={meta.key}
+                      className="rounded-subcard border border-line bg-panelSolid p-2.5"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="truncate text-micro font-semibold text-ink">
+                          {meta.label}
+                        </span>
+                        <Pill tone={tone}>{labelText}</Pill>
+                      </div>
+                      <div className="mt-1 flex items-center justify-between gap-2 text-nano text-muted">
+                        <span className="truncate">{sub?.detail || sub?.message || meta.desc}</span>
+                        <code className="shrink-0 font-mono text-[10px] text-mutedSoft">{meta.key}</code>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </Card>
+
+          {/* Local CSV / Parquet Dataset Import & Export (USER_IMPORTED) */}
+          <DatasetImportExportCard canMutate={canMutateLocalResearch} />
 
           {canAccessPrivate ? (
             <div className="space-y-3">
@@ -899,7 +1040,9 @@ export default function SettingsPage() {
                           health.data.subsystems.market_data.status === "OK"
                             ? "positive"
                             : "caution",
-                        text: health.data.subsystems.market_data.label_zh,
+                        text:
+                          health.data.subsystems.market_data.label_zh ||
+                          labelHealthStatus(health.data.subsystems.market_data.status),
                       }}
                     />
                   ) : null}
@@ -911,7 +1054,9 @@ export default function SettingsPage() {
                           health.data.subsystems.scheduler_worker.status === "OK"
                             ? "positive"
                             : "neutral",
-                        text: health.data.subsystems.scheduler_worker.label_zh,
+                        text:
+                          health.data.subsystems.scheduler_worker.label_zh ||
+                          labelHealthStatus(health.data.subsystems.scheduler_worker.status),
                       }}
                     />
                   ) : null}
