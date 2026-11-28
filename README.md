@@ -226,7 +226,7 @@ flowchart TD
 
 ## 开发进度与演进路线
 
-当前版本 **`v4.4.0`**（含 **PR #1–#36**）已完成 **全站体验与数据可靠性专项升级（`P0-01..P3-02`）** 及量化策略有效性专项升级第四里程碑 **M4：「分策略实盘独立授权、部分成交 OMS 对账与链上现货 DEX 六维风控」**（100% MIT 净室实现，前端采用 Next.js 15、服务端采用 FastAPI，致谢详见 [NOTICE](NOTICE)），涵盖 **13 个前端页面路由**、**4 组服务端安全网关路由**、**19 个后端业务包**、**469+ 项离线自动化测试**与 **33 张实测截图**，支持本地零配置即开即用、VPS 常驻进程与免费云原生（Vercel + Supabase + Upstash + Cloudflare R2 + GitHub Actions）混合部署：
+当前版本 **`v4.4.0`**（含 **PR #1–#37**）已完成 **全站体验与数据可靠性专项升级（`P0-01..P3-02`）** 及量化策略有效性专项升级第四里程碑 **M4：「分策略实盘独立授权、部分成交 OMS 对账与链上现货 DEX 六维风控」**（100% MIT 净室实现，前端采用 Next.js 15、服务端采用 FastAPI，致谢详见 [NOTICE](NOTICE)），涵盖 **13 个前端页面路由**、**4 组服务端安全网关路由**、**19 个后端业务包**、**471+ 项离线自动化测试**与 **33 张实测截图**，支持本地零配置即开即用、VPS 常驻进程与免费云原生（Vercel + Supabase + Upstash + Cloudflare R2 + GitHub Actions）混合部署：
 
 | 模块领域 | 主要代码与页面入口 | 当前状态 | 运行前提与说明 |
 | --- | --- | --- | --- |
@@ -259,8 +259,8 @@ flowchart TD
 12. **独立多市场实时监控、信号生命周期与统一即时推送（v4.0 · PR #32）**：拆出独立 `worker.py --mode monitor` 守护进程、统一 `SignalEvent` `episode` 级 `L1/L2/L3` 生命周期与 `NotificationDelivery` 多通道 Outbox（`≤60s` SLA）。
 13. **不可绕过 12 阶可信策略验证、真实成本撮合与正式信号治理（v4.1 · PR #33）**：建成不可变 `StrategyVersion`、只增 `StrategyExperiment` 试验账本、12 阶验证流水线（[verifier.py](backend/strategy_lab/verifier.py)）、`NEXT_OPEN` 跨市场真实成本撮合引擎、`FORMAL` vs `RESEARCH_CANDIDATE` 信号分层与 `PAUSED_DRIFT` 自动暂停。
 14. **无尘因果因子引擎与八大核心策略家族 12 阶实测（v4.2 · PR #34）**：建成 100% MIT 净室因果因子引擎（[factors.py](backend/strategy_lab/factors.py)）与覆盖八大优先策略家族的 12 阶同台比武场（[family_arena.py](backend/strategy_lab/family_arena.py)）。
-15. **受控 RD-Agent 自动化策略研发闭环与 AST 因果白名单沙箱（v4.3 · PR #35）**：建成纯 AST 白名单安全因果沙箱（[ast_sandbox.py](backend/strategy_lab/ast_sandbox.py)）与单次 25% 密封保留集拆封锁受控 RD-Agent 研发闭环（[rd_loop.py](backend/strategy_lab/rd_loop.py)）。
-16. **全站体验可靠性升级与 M4 分策略实盘授权 / 部分成交 OMS / 链上现货风控（v4.4 · PR #36，当前版本）**：
+15. **受控 RD-Agent 自动化策略研发闭环与 AST 因果白名单沙箱（v4.3 · PR #35–#36）**：建成纯 AST 白名单安全因果沙箱（[ast_sandbox.py](backend/strategy_lab/ast_sandbox.py)）、单次 25% 密封保留集拆封锁受控 RD-Agent 研发闭环（[rd_loop.py](backend/strategy_lab/rd_loop.py)）及研究账本私有隔离与小时线回放防前视加固。
+16. **全站体验可靠性升级与 M4 分策略实盘授权 / 部分成交 OMS / 链上现货风控（v4.4 · PR #37，当前版本）**：
     - 完成全站 29 项体验与数据可靠性升级：公开只读访客与管理员零 `403` 隔离、单主导航架构、四态（`Light/Dark × Glass/Crisp`）WCAG AA 高对比度与零白盒眩光、`exchange_calendars` 实时开休市/午休/早盘收盘时钟、股息率量纲自愈与负 `PB` 防误判、多市场/六大主题池选股雷达、实体级新闻相关性匹配、3 分钟研报执行摘要、缠论 `3S` 方向性止损与 `NEXT_OPEN` 事件统计、非重叠 `KNN-5` 与模型预测效力门控、回测市场适用性门禁与访客试验隔离，以及 7 态邮件投递阶段机与 `DATA_OUTAGE` 诚实披露。
     - 完成里程碑 **M4**：上线 `StrategyApproval` 分策略实盘独立资金/标的/有效期授权契约、`PARTIALLY_FILLED` 单调防回退 OMS 对账与 `StrategyPosition` 跨策略仓位归因隔离、幂等双击委托确认，以及 `(chain, contract_address)` 复合主键链上资产注册表与 `1.0x` 无杠杆现货 DEX 六维交易前风控门禁（仅输出 `UNSIGNED_INTENT_ONLY` 未签名交易意图）。
 

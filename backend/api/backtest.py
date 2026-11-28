@@ -53,7 +53,7 @@ def _resolve_benchmark_symbol(symbol: str, explicit_benchmark: Optional[str] = N
     return str(get_runtime_config().get("benchmark") or settings.DEFAULT_BENCHMARK).upper()
 
 
-def _safe_log_experiment(*, request: Optional[Request] = None, **kwargs: Any) -> Optional[Dict[str, Any]]:
+def _safe_log_experiment(request: Optional[Request] = None, **kwargs: Any) -> Optional[Dict[str, Any]]:
     if request is not None and not bool(getattr(request.state, "can_access_private_data", True)):
         return None
     try:
@@ -203,12 +203,13 @@ def run_backtest(request: Request, payload: Dict[str, Any] = Body(...)):
         benchmark_error = benchmark_error or "指数基准行情不可用"
 
     cum_trials = 1
-    try:
-        from strategy_lab.registry import get_cumulative_trials
+    if bool(getattr(request.state, "can_access_private_data", True)):
+        try:
+            from strategy_lab.registry import get_cumulative_trials
 
-        cum_trials = get_cumulative_trials(strategy_id) + 1
-    except Exception:
-        cum_trials = 1
+            cum_trials = get_cumulative_trials(strategy_id) + 1
+        except Exception:
+            pass
 
     result = BacktestEngine.run_backtest(
         symbol=symbol,
@@ -234,7 +235,7 @@ def run_backtest(request: Request, payload: Dict[str, Any] = Body(...)):
     if not result["success"]:
         gate = result.get("gate_error", {}) or {}
         _safe_log_experiment(
-            request=request,
+            request,
             strategy_id=strategy_id,
             experiment_type="SINGLE_BACKTEST",
             symbol=symbol,
@@ -255,7 +256,7 @@ def run_backtest(request: Request, payload: Dict[str, Any] = Body(...)):
 
     m = result.get("metrics") or {}
     exp_logged = _safe_log_experiment(
-        request=request,
+        request,
         strategy_id=strategy_id,
         experiment_type="SINGLE_BACKTEST",
         symbol=symbol,
@@ -323,7 +324,7 @@ def api_walk_forward(request: Request, payload: Dict[str, Any] = Body(...)):
     )
     wsum = res.get("summary") or {}
     _safe_log_experiment(
-        request=request,
+        request,
         strategy_id=strategy_id,
         experiment_type="WALK_FORWARD",
         symbol=symbol,
@@ -400,7 +401,7 @@ def api_batch_validate(request: Request, payload: Dict[str, Any] = Body(...)):
         partial_tp_pct=partial_tp,
     )
     _safe_log_experiment(
-        request=request,
+        request,
         strategy_id=strategy_id,
         experiment_type="BATCH_SCAN",
         symbol=cleaned_symbols[0],
@@ -559,7 +560,7 @@ def api_cash_parking_backtest(request: Request, payload: Dict[str, Any] = Body(.
         )
     pm = res.get("parked_metrics") or {}
     _safe_log_experiment(
-        request=request,
+        request,
         strategy_id=str(res.get("strategy_id") or "rotation_cash_parking"),
         experiment_type="CASH_PARKING",
         symbol=str(res.get("symbol") or "PORTFOLIO"),
@@ -620,7 +621,7 @@ def api_param_heatmap(request: Request, payload: Dict[str, Any] = Body(...)):
 
     rec = res.get("recommended_cell") or {}
     _safe_log_experiment(
-        request=request,
+        request,
         strategy_id=strat_id,
         experiment_type="PARAM_GRID",
         symbol=symbol,
