@@ -651,17 +651,26 @@ export type SystemHealth = {
 };
 
 export type ReachabilityProbe = {
-  status: string;
+  status: "REACHABLE" | "OK" | "DEGRADED_DB" | "DEGRADED" | "OFFLINE" | (string & {});
   version: string;
+  runtime_mode?: string | null;
+  access_tier?: string | null;
   gateway_auth_enabled: boolean;
   viewer_role: string;
   stages: {
     api_process: { ok: boolean };
-    database: { ok: boolean; latency_ms: number | null };
-    cache: { ok: boolean; latency_ms: number | null };
+    database: { ok: boolean; latency_ms?: number | null };
+    cache: { ok: boolean; latency_ms?: number | null };
   };
+  stages_ms?: {
+    db_ping_ms?: number | null;
+    cache_probe_ms?: number | null;
+    total_backend_ms: number;
+  } | null;
   total_latency_ms: number;
+  capabilities?: Record<string, unknown> | null;
   checked_at: string;
+  server_time_utc?: string | null;
 };
 
 export type DataSourceHealth = {

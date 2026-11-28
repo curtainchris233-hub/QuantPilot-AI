@@ -692,6 +692,32 @@ def parse_sec_companyfacts(payload: Dict[str, Any]) -> Dict[str, Any]:
         else None
     )
 
+    latest_filed_date: Optional[str] = None
+    for tag_info in us_gaap.values():
+        if not isinstance(tag_info, dict):
+            continue
+        units_map = tag_info.get("units")
+        if not isinstance(units_map, dict):
+            continue
+        for entries in units_map.values():
+            if not isinstance(entries, list):
+                continue
+            for item in entries:
+                if not isinstance(item, dict):
+                    continue
+                form = str(item.get("form") or "").upper()
+                fp = str(item.get("fp") or "").upper()
+                if form not in ("10-K", "10-K/A", "20-F") and fp != "FY":
+                    continue
+                filed_d = str(item.get("filed") or "")[:10]
+                if len(filed_d) == 10 and filed_d[4] == "-" and filed_d[7] == "-":
+                    if latest_filed_date is None or filed_d > latest_filed_date:
+                        latest_filed_date = filed_d
+
+    disclosed_at_utc = (
+        f"{latest_filed_date}T23:59:59+00:00" if latest_filed_date else None
+    )
+
     return {
         "name": safe_str(payload.get("entityName")),
         "total_revenue": revenue,
@@ -703,7 +729,10 @@ def parse_sec_companyfacts(payload: Dict[str, Any]) -> Dict[str, Any]:
         "free_cash_flow": free_cash_flow,
         "revenue_growth_yoy": revenue_growth_yoy,
         "earnings_growth_yoy": earnings_growth_yoy,
+        "disclosed_at_utc": disclosed_at_utc,
+        "available_at_utc": disclosed_at_utc,
     }
+
 
 
 def fetch_sec_edgar_fundamentals(ident: Dict[str, str], timeout: float = 8.0) -> Dict[str, Any]:

@@ -1,0 +1,6168 @@
+/* eslint-disable */
+/* AUTO-GENERATED FROM openapi/openapi.json — DO NOT EDIT MANUALLY */
+
+export const OPENAPI_VERSION = "3.1.0" as const;
+export const OPENAPI_INFO = {
+  title: "QuantPilot AI",
+  version: "4.4.0",
+} as const;
+
+export interface components {
+  schemas: {
+    ActiveSignalsResponse: {
+      account_equity?: number | null;
+      as_of?: string | null;
+      errors?: Array<Record<string, unknown>>;
+      evaluated_count?: number;
+      failed_count?: number;
+      l1_risk_exits?: Array<components["schemas"]["SignalItemSchema"]>;
+      l2_trade_opportunities?: Array<components["schemas"]["SignalItemSchema"]>;
+      l3_watchlist?: Array<components["schemas"]["SignalItemSchema"]>;
+      total_count?: number;
+      [key: string]: unknown;
+    };
+    AdapterInfoSchema: {
+      available?: boolean | null;
+      mode?: string | null;
+      path?: string | null;
+      [key: string]: unknown;
+    };
+    AdaptersStatusResponse: {
+      adapters?: Record<string, components["schemas"]["AdapterInfoSchema"]>;
+      checked_at: string;
+      [key: string]: unknown;
+    };
+    AggregatedPortfolioResponse: {
+      accounts?: Array<Record<string, unknown>>;
+      accounts_count: number;
+      as_of: string;
+      pending_confirm_count?: number;
+      positions?: Array<Record<string, unknown>>;
+      risk_policy?: Record<string, unknown>;
+      totals_by_currency?: Record<string, unknown>;
+      [key: string]: unknown;
+    };
+    ApiErrorDetail: {
+      code?: string | null;
+      message?: string | null;
+      [key: string]: unknown;
+    };
+    ApiErrorEnvelope: {
+      code?: string | null;
+      detail: components["schemas"]["ApiErrorDetail"] | string | Array<Record<string, unknown>>;
+      [key: string]: unknown;
+    };
+    AppConfigEnvelopeResponse: {
+      config?: Record<string, unknown>;
+      persisted: boolean;
+      scope?: "LOCAL_AUTHORITATIVE" | "CLOUD_AUTHORITATIVE" | "SYNCABLE" | (string & {}) | null;
+      setting_scopes?: Record<string, "LOCAL_AUTHORITATIVE" | "CLOUD_AUTHORITATIVE" | "SYNCABLE" | (string & {})> | null;
+      [key: string]: unknown;
+    };
+    AppConfigUpdateResponse: {
+      config?: Record<string, unknown>;
+      message: string;
+      persisted: boolean;
+      rejected_keys?: unknown | null;
+      scope?: "LOCAL_AUTHORITATIVE" | "CLOUD_AUTHORITATIVE" | "SYNCABLE" | (string & {}) | null;
+      status: string;
+      [key: string]: unknown;
+    };
+    ArchiveDeleteResponse: {
+      archived?: boolean | null;
+      bot_id?: number | null;
+      deleted: boolean;
+      preserved_in_ledger?: boolean | null;
+      session_id?: number | null;
+      [key: string]: unknown;
+    };
+    BacktestRunResponse: {
+      benchmark?: Record<string, unknown>;
+      benchmark_error?: string | null;
+      benchmark_mode?: string | null;
+      completed_at?: string | null;
+      equity_curve?: Array<Record<string, unknown>>;
+      execution_rules?: Record<string, unknown> | null;
+      experiment_trial?: Record<string, unknown> | null;
+      gate?: Record<string, unknown> | null;
+      metrics?: Record<string, unknown>;
+      period?: unknown;
+      request?: Record<string, unknown> | null;
+      research_verdict?: Record<string, unknown> | null;
+      strategy?: Record<string, unknown>;
+      success: boolean;
+      trades?: Array<Record<string, unknown>>;
+      [key: string]: unknown;
+    };
+    BarIdentity: {
+      adjustment: string;
+      asset_type: string;
+      available_at_utc: string;
+      bar_end_utc: string;
+      bar_start_utc: string;
+      closed: boolean;
+      dataset_version: string;
+      exchange_timezone: string;
+      fetched_at_utc: string;
+      instrument_id: string;
+      interval: string;
+      market: string;
+      quality: "REALTIME" | "DELAYED" | "EOD" | "STALE" | "UNAVAILABLE" | "PIT_FILTERED" | (string & {});
+      quote_currency: string;
+      session_date: string;
+      source_id: string;
+      symbol: string;
+      venue: string;
+      [key: string]: unknown;
+    };
+    BarItem: {
+      adj_close?: number | null;
+      adjustment?: string | null;
+      asset_type?: string | null;
+      available_at_utc?: string | null;
+      bar_end_utc?: string | null;
+      bar_start_utc?: string | null;
+      close: number;
+      closed?: boolean | null;
+      dataset_version?: string | null;
+      date: string;
+      exchange_timezone?: string | null;
+      fetched_at_utc?: string | null;
+      high: number;
+      instrument_id?: string | null;
+      interval?: string | null;
+      low: number;
+      market?: string | null;
+      open: number;
+      quality?: "REALTIME" | "DELAYED" | "EOD" | "STALE" | "UNAVAILABLE" | "PIT_FILTERED" | (string & {}) | null;
+      quote_currency?: string | null;
+      session_date?: string | null;
+      source_id?: string | null;
+      symbol?: string | null;
+      venue?: string | null;
+      volume: number;
+      [key: string]: unknown;
+    };
+    BatchRunSummaryResponse: {
+      processed: number;
+      results?: Array<Record<string, unknown>>;
+      [key: string]: unknown;
+    };
+    BatchValidateResponse: {
+      completed_at: string;
+      count: number;
+      leaderboard?: Array<Record<string, unknown>>;
+      period: string;
+      portfolio_allocation?: Record<string, unknown> | null;
+      strategy_id: string;
+      succeeded_count: number;
+      [key: string]: unknown;
+    };
+    BrokerAccountDeleteResponse: {
+      account_id: number;
+      deleted: boolean;
+      [key: string]: unknown;
+    };
+    BrokerAccountMutationResponse: {
+      account: Record<string, unknown>;
+      status: string;
+      [key: string]: unknown;
+    };
+    BrokerAccountSyncResponse: {
+      account: Record<string, unknown>;
+      ok: boolean;
+      snapshot?: Record<string, unknown> | null;
+      [key: string]: unknown;
+    };
+    BrokerAccountTestResponse: {
+      broker_type?: string | null;
+      environment?: string | null;
+      latency_ms?: number | null;
+      message?: string | null;
+      ok: boolean;
+      [key: string]: unknown;
+    };
+    BrokerAccountsListResponse: {
+      accounts?: Array<Record<string, unknown>>;
+      catalog?: Array<Record<string, unknown>>;
+      count: number;
+      [key: string]: unknown;
+    };
+    CashParkingResponse: {
+      attribution?: Record<string, unknown>;
+      completed_at: string;
+      equity_curve?: Array<Record<string, unknown>>;
+      mode: string;
+      parked_metrics?: Record<string, unknown>;
+      parking?: Record<string, unknown>;
+      period: string;
+      satellite_symbols?: Array<string> | null;
+      strategy_id?: string | null;
+      success: boolean;
+      symbol?: string | null;
+      unparked_metrics?: Record<string, unknown>;
+      [key: string]: unknown;
+    };
+    DailyBriefResponse: {
+      calendar_mode?: string | null;
+      data_note?: string | null;
+      date?: string | null;
+      deliveries?: Array<Record<string, unknown>> | null;
+      generated_at?: string | null;
+      html?: string | null;
+      l1_count?: number | null;
+      l2_count?: number | null;
+      l3_count?: number | null;
+      markdown?: string | null;
+      market_overview?: Record<string, unknown> | null;
+      message?: string | null;
+      report?: Record<string, unknown> | null;
+      status: string;
+      [key: string]: unknown;
+    };
+    DailyReportDeliveriesResponse: {
+      items?: Array<Record<string, unknown>>;
+      [key: string]: unknown;
+    };
+    DailyReportDetailResponse: {
+      calendar_mode?: string | null;
+      date: string;
+      deliveries?: Array<Record<string, unknown>>;
+      generated_at?: string | null;
+      html?: string | null;
+      id: number;
+      l1_count?: number;
+      l2_count?: number;
+      l3_count?: number;
+      markdown?: string | null;
+      market_overview?: Record<string, unknown> | null;
+      report?: Record<string, unknown> | null;
+      text?: string | null;
+      [key: string]: unknown;
+    };
+    DailyReportGenerateResponse: {
+      calendar_mode?: string | null;
+      date: string;
+      date_bjt?: string | null;
+      delivery_stage: string;
+      delivery_stage_label_zh: string;
+      generated_at?: string | null;
+      html?: string | null;
+      id?: number | null;
+      l1_count?: number;
+      l2_count?: number;
+      l3_count?: number;
+      markdown?: string | null;
+      market_overview?: Record<string, unknown> | null;
+      status: string;
+      subject?: string | null;
+      [key: string]: unknown;
+    };
+    DailyReportSendResponse: {
+      brief_id?: number | null;
+      deduped_count?: number;
+      failed_count?: number;
+      kind: string;
+      ok: boolean;
+      report_date: string;
+      results?: Array<Record<string, unknown>>;
+      sent_count?: number;
+      subject?: string | null;
+      unconfigured_count?: number;
+      [key: string]: unknown;
+    };
+    DailyReportsListResponse: {
+      items?: Array<Record<string, unknown>>;
+      limit: number;
+      offset: number;
+      total: number;
+      [key: string]: unknown;
+    };
+    DataSourceHealthItem: {
+      details?: string | null;
+      error_count?: number;
+      last_sync?: string | null;
+      latency_ms?: number | null;
+      source: string;
+      status: string;
+      [key: string]: unknown;
+    };
+    DexPretradeCheckResponse: {
+      allowed: boolean;
+      asset?: Record<string, unknown>;
+      auto_broadcast: boolean;
+      block_reasons?: Array<string>;
+      checked_at: string;
+      checks?: Array<Record<string, unknown>>;
+      composite_identity: Record<string, unknown> | string;
+      metrics?: Record<string, unknown>;
+      private_key_touched: boolean;
+      signing_mode: string;
+      unsigned_intent?: Record<string, unknown> | null;
+      verdict: string;
+      verdict_label_zh: string;
+      warnings?: Array<string>;
+      [key: string]: unknown;
+    };
+    EventAnalysisResponse: {
+      affected_assets?: Array<Record<string, unknown>> | null;
+      ai_interpretation?: Record<string, unknown> | null;
+      cache_hit?: boolean | null;
+      deterministic_analysis?: Record<string, unknown> | null;
+      disclaimer?: string | null;
+      event?: Record<string, unknown> | null;
+      event_fact?: Record<string, unknown> | null;
+      evidences?: Array<Record<string, unknown>> | null;
+      generated_at?: string | null;
+      generation_mode?: string | null;
+      llm_configured?: boolean | null;
+      llm_error?: string | null;
+      llm_model?: string | null;
+      llm_provider?: string | null;
+      llm_status?: string | null;
+      unavailable_metrics?: Array<string> | null;
+      [key: string]: unknown;
+    };
+    ExecutionOrdersListResponse: {
+      count: number;
+      orders?: Array<Record<string, unknown>>;
+      pending_confirm_count?: number;
+      [key: string]: unknown;
+    };
+    ExperimentTrialsListResponse: {
+      append_only?: boolean;
+      failed_or_eliminated_count?: number;
+      items?: Array<Record<string, unknown>>;
+      total_records: number;
+      total_trials_searched: number;
+      [key: string]: unknown;
+    };
+    FactorCatalogListResponse: {
+      count: number;
+      items?: Array<Record<string, unknown>>;
+      [key: string]: unknown;
+    };
+    FactorEvaluationResponse: {
+      bars_evaluated?: number | null;
+      causality_audit?: Record<string, unknown> | null;
+      cost_bps?: number | null;
+      effective_count?: number | null;
+      factors?: Array<Record<string, unknown>>;
+      horizon_bars?: number | null;
+      market?: string | null;
+      reason?: string | null;
+      success?: boolean | null;
+      symbol?: string | null;
+      symbols?: Array<string> | null;
+      symbols_count?: number | null;
+      [key: string]: unknown;
+    };
+    FamilyArenaRunResponse: {
+      eliminated_count?: number;
+      families_total: number;
+      frozen_thresholds?: Record<string, unknown>;
+      honesty_statement_zh?: string | null;
+      interval: string;
+      leaderboard?: Array<Record<string, unknown>>;
+      not_applicable_count?: number;
+      primary_market: string;
+      primary_symbol: string;
+      validated_count?: number;
+      [key: string]: unknown;
+    };
+    FundamentalsProvenance: {
+      as_of_utc?: string | null;
+      available_at_utc?: string | null;
+      cache_hit?: boolean | null;
+      disclosed_at_utc?: string | null;
+      fallback_chain_tried?: Array<string> | null;
+      fetched_at?: string | null;
+      note?: string | null;
+      pit_filtered?: boolean | null;
+      pit_status?: string | null;
+      quality_status?: "REALTIME" | "DELAYED" | "EOD" | "STALE" | "UNAVAILABLE" | "PIT_FILTERED" | (string & {}) | null;
+      source?: string | null;
+      [key: string]: unknown;
+    };
+    FundamentalsResponse: {
+      as_of_utc?: string | null;
+      asset_class?: string | null;
+      available_at_utc?: string | null;
+      beta?: number | null;
+      canonical_symbol?: string | null;
+      currency?: string | null;
+      current_ratio?: number | null;
+      debt_to_equity?: number | null;
+      disclosed_at_utc?: string | null;
+      dividend_yield?: number | null;
+      earnings_growth_yoy?: number | null;
+      ev_ebitda?: number | null;
+      fcf_to_revenue?: number | null;
+      financial_currency?: string | null;
+      forward_pe?: number | null;
+      free_cash_flow?: number | null;
+      gross_margin?: number | null;
+      industry?: string | null;
+      market?: string | null;
+      market_cap?: number | null;
+      market_timezone?: string | null;
+      name?: string | null;
+      next_earnings_days?: number | null;
+      not_applicable_fields?: Array<string> | null;
+      operating_margin?: number | null;
+      pb?: number | null;
+      pe_ttm?: number | null;
+      peg_ratio?: number | null;
+      pit_filtered?: boolean | null;
+      pit_status?: string | null;
+      provenance?: components["schemas"]["FundamentalsProvenance"] | null;
+      ps_ttm?: number | null;
+      revenue_growth_yoy?: number | null;
+      roe?: number | null;
+      sector?: string | null;
+      symbol: string;
+      total_revenue?: number | null;
+      [key: string]: unknown;
+    };
+    FxRatesResponse: {
+      as_of: string;
+      base_currency: string;
+      fx_quality: string;
+      rates_per_usd?: Record<string, number>;
+      rates_to_base?: Record<string, number>;
+      sources?: Record<string, unknown> | null;
+      supported_base_currencies?: Array<string>;
+      [key: string]: unknown;
+    };
+    HTTPValidationError: {
+      detail?: Array<components["schemas"]["ValidationError"]>;
+    };
+    KillSwitchResponse: {
+      cancelled_orders?: number;
+      halted_bots?: number;
+      policy: components["schemas"]["RiskPolicyResponse"];
+      scope?: Record<string, unknown> | string | null;
+      [key: string]: unknown;
+    };
+    LlmConnectionTestResponse: {
+      latency_ms: number;
+      message: string;
+      model: string;
+      ok: boolean;
+      provider: string;
+      [key: string]: unknown;
+    };
+    LlmSettingsPublicResponse: {
+      api_key_masked: string;
+      base_url: string;
+      configured: boolean;
+      key_source?: string | null;
+      model: string;
+      provider: string;
+      provider_defaults?: Record<string, unknown>;
+      scope?: "LOCAL_AUTHORITATIVE" | "CLOUD_AUTHORITATIVE" | "SYNCABLE" | (string & {}) | null;
+      supported_providers?: Array<string>;
+      timeout_seconds: number;
+      updated_at?: string | null;
+      [key: string]: unknown;
+    };
+    LlmSettingsUpdateResponse: {
+      llm: components["schemas"]["LlmSettingsPublicResponse"];
+      message: string;
+      scope?: "LOCAL_AUTHORITATIVE" | "CLOUD_AUTHORITATIVE" | "SYNCABLE" | (string & {}) | null;
+      status: string;
+      [key: string]: unknown;
+    };
+    MacroCalendarResponse: {
+      active_event?: Record<string, unknown> | null;
+      as_of?: string | null;
+      blackout_active?: boolean;
+      events?: Array<Record<string, unknown>>;
+      next_event?: Record<string, unknown> | null;
+      source?: string | null;
+      [key: string]: unknown;
+    };
+    MacroRatesResponse: {
+      as_of?: string | null;
+      available?: boolean | null;
+      curve_inverted?: boolean | null;
+      quality_status?: "REALTIME" | "DELAYED" | "EOD" | "STALE" | "UNAVAILABLE" | "PIT_FILTERED" | (string & {}) | null;
+      sofr?: Record<string, unknown> | null;
+      source?: string | null;
+      spread_10y_2y?: number | null;
+      treasury_yields?: Record<string, number | null> | null;
+      [key: string]: unknown;
+    };
+    MarketNewsResponse: {
+      as_of: string;
+      cache_hit: boolean;
+      count: number;
+      items?: Array<Record<string, unknown>>;
+      quality_status: string;
+      scope: string;
+      sentiment_summary?: Record<string, unknown>;
+      source_errors?: Array<string | Record<string, unknown>>;
+      sources_used?: Array<string>;
+      symbol?: string | null;
+      [key: string]: unknown;
+    };
+    MarketOverviewResponse: {
+      indices?: Record<string, components["schemas"]["QuoteResponse"]>;
+      market_regime?: string | null;
+      sessions?: Array<Record<string, unknown>> | Record<string, unknown> | null;
+      timestamp?: string | null;
+      vix_available?: boolean | null;
+      vix_level?: number | null;
+      [key: string]: unknown;
+    };
+    MarketRegimeResponse: {
+      cross_market_liquidity?: Record<string, unknown> | null;
+      defensive_flight?: Record<string, unknown> | null;
+      macro_calendar?: Record<string, unknown> | null;
+      risk_lock?: Record<string, unknown> | null;
+      updated_at?: string | null;
+      vix_regime?: Record<string, unknown> | null;
+      [key: string]: unknown;
+    };
+    MarketTemperatureResponse: {
+      available?: boolean | null;
+      contamination_audit?: Record<string, unknown> | null;
+      dimensions?: Array<Record<string, unknown>> | Record<string, unknown> | null;
+      lead_sentinel?: Record<string, unknown> | null;
+      temperature_score?: number | null;
+      updated_at?: string | null;
+      zone?: string | null;
+      zone_label_zh?: string | null;
+      [key: string]: unknown;
+    };
+    MonitorEventsListResponse: {
+      active_counts?: Record<string, number>;
+      items?: Array<Record<string, unknown>>;
+      total: number;
+      [key: string]: unknown;
+    };
+    MonitorReliabilityStatusResponse: {
+      active_leases?: Array<Record<string, unknown>>;
+      active_signal_counts?: Record<string, number>;
+      as_of: string;
+      channels?: Record<string, unknown> | Array<Record<string, unknown>>;
+      data_cache_ttl_minutes: number;
+      interval_decoupled_from_cache: boolean;
+      jobs?: Array<Record<string, unknown>> | Record<string, unknown>;
+      latency_sla?: Record<string, unknown>;
+      monitor_enabled: boolean;
+      monitor_interval_seconds: number;
+      recent_deliveries?: Array<Record<string, unknown>>;
+      scheduler_running: boolean;
+      [key: string]: unknown;
+    };
+    MonitorScanResponse: {
+      coverage_status?: string | null;
+      coverage_summary_zh?: string | null;
+      data_outage?: boolean;
+      evaluated_count?: number;
+      events?: Array<Record<string, unknown>>;
+      events_count?: number;
+      invalidated?: Array<Record<string, unknown>>;
+      invalidated_count?: number;
+      job_run_id?: number | null;
+      scanned_count?: number;
+      skipped_closed_count?: number;
+      stale_symbols?: Array<string>;
+      status: string;
+      total_universe_count?: number;
+      [key: string]: unknown;
+    };
+    MonteCarloResponse: {
+      completed_at: string;
+      dd_histogram?: Array<Record<string, unknown>>;
+      fan_curve?: Array<Record<string, unknown>>;
+      n_sims: number;
+      strategy_id: string;
+      success: boolean;
+      summary?: Record<string, unknown>;
+      symbol?: string | null;
+      trade_count: number;
+      verdict: string;
+      verdict_label_zh: string;
+      [key: string]: unknown;
+    };
+    OnchainAssetMutationResponse: {
+      asset: Record<string, unknown>;
+      status: string;
+      [key: string]: unknown;
+    };
+    OnchainAssetsListResponse: {
+      count: number;
+      identity_rule?: string | null;
+      items?: Array<Record<string, unknown>>;
+      supported_chains?: Array<string>;
+      [key: string]: unknown;
+    };
+    OptionsWallResponse: {
+      anomalies?: Array<Record<string, unknown>> | null;
+      atm_iv_pct?: number | null;
+      available: boolean;
+      call_wall?: Record<string, unknown> | number | null;
+      degraded?: boolean | null;
+      dollar_pcr?: number | null;
+      expected_move_pct?: number | null;
+      expiry?: string | null;
+      market?: string | null;
+      put_wall?: Record<string, unknown> | number | null;
+      reason?: string | null;
+      spot_price?: number | null;
+      supported: boolean;
+      symbol: string;
+      [key: string]: unknown;
+    };
+    OrderCancelResponse: {
+      order: Record<string, unknown>;
+      [key: string]: unknown;
+    };
+    OrderExecutionOutcomeResponse: {
+      duplicate?: boolean | null;
+      duplicate_confirm?: boolean | null;
+      idempotent_replay?: boolean | null;
+      laws_evaluation?: Record<string, unknown> | null;
+      order: Record<string, unknown>;
+      risk_evaluation?: Record<string, unknown> | null;
+      veto_evaluation?: Record<string, unknown> | null;
+      [key: string]: unknown;
+    };
+    OrderflowAblationResponse: {
+      augmented_28f?: Record<string, unknown> | null;
+      available: boolean;
+      baseline_24f?: Record<string, unknown> | null;
+      decision?: string | null;
+      delta_source?: string | null;
+      deltas?: Record<string, unknown> | null;
+      embargo_days?: number | null;
+      generated_at?: string | null;
+      horizon_days?: number | null;
+      oos_rows?: number | null;
+      orderflow_features?: Array<unknown> | null;
+      symbols_count?: number | null;
+      train_rows?: number | null;
+      verdict_label_zh?: string | null;
+      [key: string]: unknown;
+    };
+    OrderflowAnalysisResponse: {
+      anchor?: string | null;
+      canonical_symbol: string;
+      currency?: string | null;
+      delta_source?: string | null;
+      delta_source_badge_zh?: string | null;
+      effective_interval: string;
+      generated_at: string;
+      leg_profile?: Record<string, unknown> | null;
+      market: string;
+      requested_interval: string;
+      series?: Array<Record<string, unknown>> | null;
+      summary?: Record<string, unknown> | null;
+      symbol: string;
+      [key: string]: unknown;
+    };
+    OrdersReconcileResponse: {
+      accounts_synced?: number | Array<number>;
+      checked_submitted_count?: number;
+      details?: Array<Record<string, unknown>>;
+      errors?: Array<Record<string, unknown>>;
+      expired_order_ids?: Array<number>;
+      expired_pending_count?: number;
+      reconciled_at: string;
+      reconciled_cancelled_count?: number;
+      reconciled_filled_count?: number;
+      reconciled_partial_count?: number;
+      still_open_count?: number;
+      [key: string]: unknown;
+    };
+    ParamHeatmapResponse: {
+      cells?: Array<Record<string, unknown>> | null;
+      completed_at: string;
+      period: string;
+      plateau_ratio_pct?: number | null;
+      recommended_cell?: Record<string, unknown> | null;
+      strategy_id: string;
+      success: boolean;
+      symbol: string;
+      verdict?: string | null;
+      x_label?: string | null;
+      x_param: string;
+      x_values?: Array<unknown>;
+      y_label?: string | null;
+      y_param: string;
+      y_values?: Array<unknown>;
+      [key: string]: unknown;
+    };
+    PineScriptExportResponse: {
+      direction: string;
+      filename: string;
+      interval: string;
+      levels?: Record<string, number | null>;
+      pine_version: string;
+      preset: string;
+      script: string;
+      symbol: string;
+      verdict: string;
+      webhook_template?: Record<string, unknown>;
+      zhongshu_count?: number;
+      [key: string]: unknown;
+    };
+    PortfolioDiagnosticsResponse: {
+      aligned_days?: number | null;
+      alignment_mode?: string | null;
+      as_of: string;
+      available: boolean;
+      display_currency: string;
+      fx_quality: string;
+      fx_rates_per_usd?: Record<string, number>;
+      reason?: string | null;
+      source_mode: string;
+      source_note_zh?: string | null;
+      summary?: Record<string, unknown> | null;
+      [key: string]: unknown;
+    };
+    PredictionsRadarResponse: {
+      available: boolean;
+      feature_importance?: Array<Record<string, unknown>> | null;
+      generated_at?: string | null;
+      items?: Array<Record<string, unknown>>;
+      model_version: string;
+      oos_scorecard?: Record<string, unknown> | null;
+      quality_gate?: Record<string, unknown> | null;
+      reason?: string | null;
+      snapshot_meta?: Record<string, unknown> | null;
+      triple_barrier_spec?: Record<string, unknown> | null;
+      [key: string]: unknown;
+    };
+    PredictionsTrainResponse: {
+      available?: boolean | null;
+      generated_at?: string | null;
+      items?: Array<Record<string, unknown>> | null;
+      model_version?: string | null;
+      oos_scorecard?: Record<string, unknown> | null;
+      quality_gate?: Record<string, unknown> | null;
+      snapshot_meta?: Record<string, unknown> | null;
+      [key: string]: unknown;
+    };
+    PriceAlertDeleteResponse: {
+      id: number;
+      status: string;
+      [key: string]: unknown;
+    };
+    PriceAlertItem: {
+      active?: boolean;
+      condition: string;
+      created_at?: string | null;
+      current_price?: number | null;
+      current_sma?: number | null;
+      distance_pct?: number | null;
+      expires_at?: string | null;
+      id: number;
+      last_side?: string | null;
+      market?: string | null;
+      note?: string | null;
+      notify_webhook?: boolean | null;
+      sma_period?: number | null;
+      symbol: string;
+      target_price?: number | null;
+      target_type: string;
+      triggered_at?: string | null;
+      triggered_price?: number | null;
+      triggered_reference?: number | null;
+      [key: string]: unknown;
+    };
+    PriceAlertMutationResponse: {
+      alert: components["schemas"]["PriceAlertItem"];
+      status: string;
+      [key: string]: unknown;
+    };
+    PriceAlertsCheckResponse: {
+      checked: number;
+      checked_at: string;
+      expired?: number;
+      triggered?: Array<components["schemas"]["PriceAlertItem"]>;
+      triggered_count?: number;
+      webhook_dispatches?: Array<Record<string, unknown>>;
+      [key: string]: unknown;
+    };
+    PriceAlertsListResponse: {
+      active_count?: number;
+      count: number;
+      items?: Array<components["schemas"]["PriceAlertItem"]>;
+      triggered_count?: number;
+      [key: string]: unknown;
+    };
+    PromoteShadowResponse: {
+      shadow_session: Record<string, unknown>;
+      version: Record<string, unknown>;
+      [key: string]: unknown;
+    };
+    ProtectionsStatusResponse: {
+      active_count?: number;
+      checked_at: string;
+      global_locks?: Array<Record<string, unknown>>;
+      rules?: Array<Record<string, unknown>> | Record<string, unknown>;
+      symbol_locks?: Array<Record<string, unknown>>;
+      [key: string]: unknown;
+    };
+    ProviderCatalogResponse: {
+      as_of?: string | null;
+      fallback_chains?: Record<string, Array<string>>;
+      providers?: Array<Record<string, unknown>>;
+      resilience?: Record<string, unknown>;
+      [key: string]: unknown;
+    };
+    QuoteResponse: {
+      canonical_symbol?: string | null;
+      change?: number | null;
+      change_percent?: number | null;
+      currency?: string | null;
+      dividend_yield?: number | null;
+      error?: string | null;
+      exchange?: string | null;
+      fifty_two_week_high?: number | null;
+      fifty_two_week_low?: number | null;
+      high?: number | null;
+      low?: number | null;
+      market?: string | null;
+      market_cap?: number | null;
+      name?: string | null;
+      open?: number | null;
+      pb_ratio?: number | null;
+      pe_ratio?: number | null;
+      previous_close?: number | null;
+      price?: number | null;
+      quality_status?: "REALTIME" | "DELAYED" | "EOD" | "STALE" | "UNAVAILABLE" | "PIT_FILTERED" | (string & {}) | null;
+      source?: string | null;
+      symbol?: string | null;
+      updated_at?: string | null;
+      volume?: number | null;
+      [key: string]: unknown;
+    };
+    RdDiscoveryRunResponse: {
+      cumulative_rd_trials?: number | null;
+      governance_guarantees?: Record<string, unknown> | null;
+      hypotheses?: Array<Record<string, unknown>> | null;
+      hypothesis?: Record<string, unknown> | null;
+      session?: Record<string, unknown> | null;
+      [key: string]: unknown;
+    };
+    RdOverviewResponse: {
+      append_only?: boolean;
+      counts?: Record<string, number>;
+      frozen_thresholds?: Record<string, unknown>;
+      hypotheses?: Array<Record<string, unknown>>;
+      sandbox_spec?: Record<string, unknown>;
+      sessions?: Array<Record<string, unknown>>;
+      [key: string]: unknown;
+    };
+    RdSandboxSpecResponse: {
+      frozen_thresholds?: Record<string, unknown>;
+      governance_rules_zh?: Array<string>;
+      sandbox?: Record<string, unknown>;
+      [key: string]: unknown;
+    };
+    ReachabilityProbeResponse: {
+      access_tier?: string | null;
+      capabilities?: Record<string, unknown> | null;
+      checked_at: string;
+      gateway_auth_enabled: boolean;
+      runtime_mode?: string | null;
+      server_time_utc?: string | null;
+      stages: components["schemas"]["ReachabilityStagesSchema"];
+      stages_ms?: components["schemas"]["ReachabilityStagesMsSchema"] | null;
+      status: "REACHABLE" | "OK" | "DEGRADED_DB" | "DEGRADED" | "OFFLINE" | (string & {});
+      total_latency_ms: number;
+      version: string;
+      viewer_role: string;
+      [key: string]: unknown;
+    };
+    ReachabilityStageOkSchema: {
+      ok: boolean;
+      [key: string]: unknown;
+    };
+    ReachabilityStageTimedSchema: {
+      latency_ms?: number | null;
+      ok: boolean;
+      [key: string]: unknown;
+    };
+    ReachabilityStagesMsSchema: {
+      cache_probe_ms?: number | null;
+      db_ping_ms?: number | null;
+      total_backend_ms: number;
+      [key: string]: unknown;
+    };
+    ReachabilityStagesSchema: {
+      api_process: components["schemas"]["ReachabilityStageOkSchema"];
+      cache: components["schemas"]["ReachabilityStageTimedSchema"];
+      database: components["schemas"]["ReachabilityStageTimedSchema"];
+      [key: string]: unknown;
+    };
+    ReportSettingsPublicResponse: {
+      channels?: Array<string>;
+      email_provider?: Record<string, unknown>;
+      enabled: boolean;
+      markets?: Array<string>;
+      max_attempts?: number;
+      other_channels?: Record<string, unknown>;
+      recipients?: Array<string> | null;
+      recipients_masked?: Array<string>;
+      scope?: "LOCAL_AUTHORITATIVE" | "CLOUD_AUTHORITATIVE" | "SYNCABLE" | (string & {}) | null;
+      send_time: string;
+      supported_channels?: Array<string>;
+      supported_markets?: Array<string>;
+      timezone: string;
+      updated_at?: string | null;
+      [key: string]: unknown;
+    };
+    ReportSettingsUpdateResponse: {
+      message: string;
+      report: components["schemas"]["ReportSettingsPublicResponse"];
+      scope?: "LOCAL_AUTHORITATIVE" | "CLOUD_AUTHORITATIVE" | "SYNCABLE" | (string & {}) | null;
+      status: string;
+      [key: string]: unknown;
+    };
+    ResearchBriefResponse: {
+      ai_interpretation?: Record<string, unknown> | null;
+      asset_class?: string | null;
+      canonical_symbol?: string | null;
+      currency?: string | null;
+      facts?: Array<Record<string, unknown>>;
+      falsification_conditions?: Array<unknown>;
+      financial_currency?: string | null;
+      generated_at: string;
+      generation_mode: string;
+      inferences?: Array<Record<string, unknown>>;
+      llm_configured?: boolean | null;
+      llm_model?: string | null;
+      llm_provider?: string | null;
+      llm_status?: string | null;
+      market?: string | null;
+      market_timezone?: string | null;
+      name?: string | null;
+      symbol: string;
+      ten_dimensions?: Array<Record<string, unknown>> | null;
+      [key: string]: unknown;
+    };
+    RiskPolicyMutationResponse: {
+      policy: components["schemas"]["RiskPolicyResponse"];
+      status: string;
+      [key: string]: unknown;
+    };
+    RiskPolicyResponse: {
+      execution_mode: string;
+      kill_switch_active: boolean;
+      kill_switch_reason?: string | null;
+      live_unlocked?: boolean | null;
+      max_daily_loss_pct?: number | null;
+      max_gross_exposure_pct?: number | null;
+      max_single_order_pct?: number | null;
+      max_symbol_weight_pct?: number | null;
+      [key: string]: unknown;
+    };
+    RootStatusResponse: {
+      docs_url?: string | null;
+      endpoints: Array<string>;
+      name: string;
+      status: string;
+      version: string;
+      [key: string]: unknown;
+    };
+    ScoreHistoryItem: {
+      composite_score?: number | null;
+      created_at?: string | null;
+      date?: string | null;
+      id: number;
+      investment_score?: number | null;
+      risk_score?: number | null;
+      symbol: string;
+      timing_score?: number | null;
+      [key: string]: unknown;
+    };
+    ScoreResultResponse: {
+      adapters?: Record<string, unknown> | null;
+      breakdown?: Record<string, unknown> | null;
+      calculation_trace?: Record<string, unknown> | null;
+      canonical_symbol?: string | null;
+      change_percent?: number | null;
+      composite_score: number;
+      consensus?: Record<string, unknown> | null;
+      currency?: string | null;
+      data_quality?: Record<string, unknown> | null;
+      date?: string | null;
+      fundamentals_summary?: Record<string, unknown> | null;
+      indicators_summary?: Record<string, unknown> | null;
+      investment_score: number;
+      market?: string | null;
+      market_timezone?: string | null;
+      name?: string | null;
+      price?: number | null;
+      price_as_of?: string | null;
+      provenance?: Record<string, unknown> | null;
+      risk_score: number;
+      symbol: string;
+      timing_score: number;
+      valuation_digestion?: Record<string, unknown> | null;
+      [key: string]: unknown;
+    };
+    ScreenerItemSchema: {
+      change_percent?: number | null;
+      composite_score: number;
+      currency?: string | null;
+      investment_score: number;
+      market?: string | null;
+      market_cap?: number | null;
+      name?: string | null;
+      pb_ratio?: number | null;
+      pe_ratio?: number | null;
+      price?: number | null;
+      quality_status?: string | null;
+      risk_score: number;
+      summary_note?: string | null;
+      symbol: string;
+      timing_score: number;
+      valuation_applicable?: boolean | null;
+      [key: string]: unknown;
+    };
+    ScreenerNearMissSchema: {
+      composite_score?: number | null;
+      failed_reasons?: Array<string> | null;
+      name?: string | null;
+      symbol: string;
+      [key: string]: unknown;
+    };
+    ScreenerScanResponse: {
+      all_items?: Array<components["schemas"]["ScreenerItemSchema"]>;
+      as_of: string;
+      coverage_status: string;
+      degraded_inputs_count?: number | null;
+      errors?: Array<Record<string, unknown>>;
+      evaluated_count: number;
+      excluded?: Record<string, number>;
+      failed_count: number;
+      filters_applied?: Record<string, unknown>;
+      items?: Array<components["schemas"]["ScreenerItemSchema"]>;
+      matches_count: number;
+      near_misses?: Array<components["schemas"]["ScreenerNearMissSchema"]>;
+      partial_fundamentals_count?: number | null;
+      pool?: Record<string, unknown>;
+      score_formula?: Record<string, unknown>;
+      score_note?: string | null;
+      status: string;
+      total_scanned: number;
+      [key: string]: unknown;
+    };
+    ScreenerUniverseResponse: {
+      capabilities?: Array<Record<string, unknown>>;
+      count: number;
+      markets?: Array<Record<string, unknown>>;
+      symbols?: Array<string>;
+      themes?: Array<Record<string, unknown>>;
+      [key: string]: unknown;
+    };
+    SectorHeatmapItem: {
+      as_of?: string | null;
+      available: boolean;
+      bars_used?: number | null;
+      change_percent?: number | null;
+      en_name: string;
+      name: string;
+      price?: number | null;
+      quality_status?: "REALTIME" | "DELAYED" | "EOD" | "STALE" | "UNAVAILABLE" | "PIT_FILTERED" | (string & {}) | null;
+      source?: string | null;
+      symbol: string;
+      [key: string]: unknown;
+    };
+    SectorHeatmapResponse: {
+      as_of: string;
+      basis: string;
+      items: Array<components["schemas"]["SectorHeatmapItem"]>;
+      period: string;
+      [key: string]: unknown;
+    };
+    SettingItemSchema: {
+      key: string;
+      persisted: boolean;
+      scope: "LOCAL_AUTHORITATIVE" | "CLOUD_AUTHORITATIVE" | "SYNCABLE" | (string & {});
+      updated_at?: string | null;
+      value?: unknown;
+      [key: string]: unknown;
+    };
+    SettingMutationResponse: {
+      key: string;
+      scope: "LOCAL_AUTHORITATIVE" | "CLOUD_AUTHORITATIVE" | "SYNCABLE" | (string & {});
+      status: string;
+      updated_at?: string | null;
+      value?: unknown;
+      [key: string]: unknown;
+    };
+    SettingsListResponse: {
+      items?: Array<components["schemas"]["SettingItemSchema"]>;
+      runtime_mode: string;
+      scopes?: Record<string, "LOCAL_AUTHORITATIVE" | "CLOUD_AUTHORITATIVE" | "SYNCABLE" | (string & {})>;
+      [key: string]: unknown;
+    };
+    ShadowSessionDetailResponse: {
+      id: number;
+      status: string;
+      strategy_id: string;
+      symbol: string;
+      trades?: Array<Record<string, unknown>> | null;
+      [key: string]: unknown;
+    };
+    ShadowSessionMutationResponse: {
+      session: Record<string, unknown>;
+      status: string;
+      [key: string]: unknown;
+    };
+    ShadowSessionStepResponse: {
+      event_note?: string | null;
+      killed_by_mortality?: boolean | null;
+      reason?: string | null;
+      session: Record<string, unknown>;
+      stepped: boolean;
+      [key: string]: unknown;
+    };
+    ShadowSessionsListResponse: {
+      archived_count?: number;
+      count: number;
+      graduation_ready_count?: number;
+      killed_count?: number;
+      running_count?: number;
+      sessions?: Array<Record<string, unknown>>;
+      [key: string]: unknown;
+    };
+    SignalCalibrationResponse: {
+      bins?: Array<Record<string, unknown>> | null;
+      brier_score?: number | null;
+      days: number;
+      filters?: Record<string, unknown>;
+      resolved_count?: number | null;
+      total_ledger_records?: number;
+      [key: string]: unknown;
+    };
+    SignalItemSchema: {
+      action?: string | null;
+      composite_score?: number | null;
+      level?: string | null;
+      market?: string | null;
+      name?: string | null;
+      price?: number | null;
+      reason?: string | null;
+      signal_tier?: string | null;
+      symbol?: string | null;
+      [key: string]: unknown;
+    };
+    SignalLedgerBackfillResponse: {
+      backfill: Record<string, unknown>;
+      ledger: components["schemas"]["SignalLedgerResponse"];
+      [key: string]: unknown;
+    };
+    SignalLedgerResponse: {
+      avg_expectation_drift_pct?: number | null;
+      calibration?: Record<string, unknown> | null;
+      days: number;
+      defense_stats?: Record<string, unknown>;
+      formal_signals_count?: number | null;
+      items?: Array<Record<string, unknown>>;
+      long_stats?: Record<string, unknown>;
+      research_candidates_count?: number | null;
+      settled_total?: number;
+      simulations_excluded?: number | null;
+      total_records: number;
+      [key: string]: unknown;
+    };
+    SimulatedOrderResultResponse: {
+      cash_after?: number | null;
+      cash_before?: number | null;
+      commission?: number | null;
+      currency?: string | null;
+      duplicate?: boolean;
+      executed_at?: string | null;
+      filled_price?: number | null;
+      message?: string | null;
+      notional?: number | null;
+      order_id: number;
+      shares: number;
+      side: string;
+      slippage?: number | null;
+      status: string;
+      symbol: string;
+      [key: string]: unknown;
+    };
+    SimulatedPortfolioResponse: {
+      account_available: boolean;
+      account_base_currency?: string | null;
+      as_of: string;
+      asset_alpha_pnl?: number | null;
+      cash?: number | null;
+      cash_source?: string | null;
+      currency_exposure?: Array<Record<string, unknown>>;
+      display_currency: string;
+      fx_quality?: string | null;
+      fx_rates_per_usd?: Record<string, number> | null;
+      fx_translation_pnl?: number | null;
+      holdings?: Array<Record<string, unknown>>;
+      holdings_value?: number;
+      message?: string | null;
+      multi_fx_views?: Record<string, unknown> | null;
+      price_errors?: Array<Record<string, unknown>>;
+      realized_return_pct?: number | null;
+      recent_orders?: Array<Record<string, unknown>>;
+      starting_cash?: number | null;
+      total_nav?: number | null;
+      total_unrealized_pnl?: number;
+      [key: string]: unknown;
+    };
+    SrAnchorsResponse: {
+      anchors?: Array<Record<string, unknown>> | null;
+      available?: boolean | null;
+      bottom_fishing_suppressed?: boolean | null;
+      delta_confirmation?: Record<string, unknown> | null;
+      locked_date?: string | null;
+      market?: string | null;
+      r1?: Record<string, unknown> | number | null;
+      r2?: Record<string, unknown> | number | null;
+      s1?: Record<string, unknown> | number | null;
+      s2?: Record<string, unknown> | number | null;
+      spot_price?: number | null;
+      symbol: string;
+      [key: string]: unknown;
+    };
+    StrategyApprovalMutationResponse: {
+      approval: Record<string, unknown>;
+      status: string;
+      [key: string]: unknown;
+    };
+    StrategyApprovalsListResponse: {
+      active_count?: number;
+      count: number;
+      items?: Array<Record<string, unknown>>;
+      [key: string]: unknown;
+    };
+    StrategyDriftCheckResponse: {
+      auto_paused_versions?: Array<unknown>;
+      checked_at: string;
+      events?: Array<Record<string, unknown>>;
+      events_count?: number;
+      [key: string]: unknown;
+    };
+    StrategyFamiliesListResponse: {
+      count: number;
+      items?: Array<Record<string, unknown>>;
+      [key: string]: unknown;
+    };
+    StrategyLabOverviewResponse: {
+      counts?: Record<string, number>;
+      frozen_default_thresholds?: Record<string, unknown>;
+      generated_at: string;
+      leaderboard?: Array<Record<string, unknown>>;
+      recent_drift_events?: Array<Record<string, unknown>>;
+      triage?: Record<string, unknown>;
+      [key: string]: unknown;
+    };
+    StrategyPositionsListResponse: {
+      count: number;
+      items?: Array<Record<string, unknown>>;
+      [key: string]: unknown;
+    };
+    StrategySpecItem: {
+      applicable_markets?: Array<string> | null;
+      default_params?: Record<string, unknown>;
+      description: string;
+      economic_rationale?: string | null;
+      execution_conditions?: string | null;
+      family?: string | null;
+      id: string;
+      invalidation_conditions?: string | null;
+      name: string;
+      param_bounds?: Record<string, unknown> | null;
+      risk_budget_pct?: number | null;
+      supported_intervals?: Array<string> | null;
+      [key: string]: unknown;
+    };
+    StrategyVersionEnvelopeResponse: {
+      version: Record<string, unknown>;
+      [key: string]: unknown;
+    };
+    StrategyVersionsListResponse: {
+      count: number;
+      items?: Array<Record<string, unknown>>;
+      [key: string]: unknown;
+    };
+    SymbolGuardsResponse: {
+      crash_halt: Record<string, unknown>;
+      market: string;
+      split_guard?: Record<string, unknown> | null;
+      symbol: string;
+      [key: string]: unknown;
+    };
+    SymbolPredictionResponse: {
+      available: boolean;
+      data_cutoff_date?: string | null;
+      feature_importance?: Array<Record<string, unknown>> | null;
+      generated_at?: string | null;
+      market?: string | null;
+      model_version: string;
+      oos_scorecard?: Record<string, unknown> | null;
+      prediction?: Record<string, unknown> | null;
+      quality_gate?: Record<string, unknown> | null;
+      reason?: string | null;
+      snapshot_meta?: Record<string, unknown> | null;
+      source?: string | null;
+      spacetime_15d?: Record<string, unknown> | null;
+      symbol: string;
+      triple_barrier_spec?: Record<string, unknown> | null;
+      [key: string]: unknown;
+    };
+    SystemHealthResponse: {
+      app_name: string;
+      auth_context?: Record<string, unknown>;
+      cache_stats?: Record<string, unknown>;
+      cache_type: string;
+      checked_at: string;
+      database_connected: boolean;
+      database_error?: string | null;
+      database_url_masked: string;
+      environment: string;
+      persistence_backend: string;
+      probe_latency_ms: number;
+      redis_configured: boolean;
+      redis_connected?: boolean | null;
+      redis_error?: string | null;
+      resilience?: Record<string, unknown>;
+      runtime_mode?: string | null;
+      status: string;
+      subsystems?: Record<string, unknown>;
+      version: string;
+      [key: string]: unknown;
+    };
+    ThesisStressTestResponse: {
+      bull_case?: unknown;
+      canonical_symbol?: string | null;
+      devils_advocate?: unknown;
+      generated_at: string;
+      llm_error?: string | null;
+      llm_status?: string | null;
+      market?: string | null;
+      name?: string | null;
+      pre_mortem_scenarios?: Array<Record<string, unknown>>;
+      symbol: string;
+      verdict: string;
+      verdict_label?: string | null;
+      veto_snapshot?: Record<string, unknown> | null;
+      vulnerability_score: number;
+      [key: string]: unknown;
+    };
+    TradeJournalResponse: {
+      by_attribution?: unknown;
+      by_strategy?: Array<Record<string, unknown>>;
+      by_symbol?: Array<Record<string, unknown>>;
+      display_currency: string;
+      fx_quality: string;
+      generated_at: string;
+      pnl_curve?: Array<Record<string, unknown>>;
+      recent_executions?: Array<Record<string, unknown>>;
+      roundtrips?: Array<Record<string, unknown>>;
+      summary?: Record<string, unknown>;
+      [key: string]: unknown;
+    };
+    TradeJournalReviewResponse: {
+      ai_coach?: unknown | null;
+      findings?: Array<unknown>;
+      generated_at: string;
+      llm_error?: string | null;
+      llm_status?: string | null;
+      recommendations?: Array<unknown>;
+      summary?: Record<string, unknown>;
+      [key: string]: unknown;
+    };
+    TradeLawsEvaluationResponse: {
+      decision?: string | null;
+      equity?: number | null;
+      laws?: Array<Record<string, unknown>> | null;
+      market: string;
+      metrics?: Record<string, unknown>;
+      side: string;
+      symbol: string;
+      [key: string]: unknown;
+    };
+    TradePlanResponse: {
+      account_equity?: number | null;
+      cash_available?: number | null;
+      entry_price?: number | null;
+      estimated_allocation?: number | null;
+      expiry_date?: string | null;
+      horizon?: string | null;
+      invalidation_condition?: string | null;
+      max_risk_dollars?: number | null;
+      method?: string | null;
+      missing_fields?: Array<string> | null;
+      position_cap_dollars?: number | null;
+      price_as_of?: string | null;
+      price_quality?: string | null;
+      price_source?: string | null;
+      reason?: string | null;
+      risk_budget_pct?: number | null;
+      risk_reward_ratio?: number | null;
+      score_provenance?: Record<string, unknown> | null;
+      scores?: Record<string, number> | null;
+      side?: string | null;
+      status: string;
+      stop_loss?: number | null;
+      suggested_shares?: number | null;
+      symbol: string;
+      target_1?: number | null;
+      target_2?: number | null;
+      thesis?: string | null;
+      thesis_type?: string | null;
+      [key: string]: unknown;
+    };
+    TradeVetoEvaluationResponse: {
+      decision: string;
+      deterministic_decision: string;
+      devils_advocate?: unknown;
+      market?: string | null;
+      reason: string;
+      risk_score: number;
+      side: string;
+      strategy_id: string;
+      symbol: string;
+      triggered_rules?: Array<unknown>;
+      [key: string]: unknown;
+    };
+    TradingBotDetailResponse: {
+      id: number;
+      logs?: Array<Record<string, unknown>> | null;
+      name?: string | null;
+      status: string;
+      strategy_id: string;
+      symbol?: string | null;
+      [key: string]: unknown;
+    };
+    TradingBotMutationResponse: {
+      bot: Record<string, unknown>;
+      status: string;
+      [key: string]: unknown;
+    };
+    TradingBotRunResponse: {
+      bot: Record<string, unknown>;
+      run_log: Record<string, unknown>;
+      [key: string]: unknown;
+    };
+    TradingBotsListResponse: {
+      archived_count?: number;
+      bots?: Array<Record<string, unknown>>;
+      count: number;
+      halted_count?: number;
+      running_count?: number;
+      strategies?: Array<unknown>;
+      total_signals?: number;
+      total_veto_blocks?: number;
+      [key: string]: unknown;
+    };
+    TrainRadarRequest: {
+      horizon?: number;
+      period?: string;
+      symbols?: Array<string> | null;
+    };
+    TrendAlertsListResponse: {
+      count?: number;
+      items?: Array<Record<string, unknown>>;
+      unread_count?: number;
+      [key: string]: unknown;
+    };
+    TrendAlertsMarkReadResponse: {
+      unread_count: number;
+      updated: number;
+      [key: string]: unknown;
+    };
+    TrendAnalysisResponse: {
+      canonical_symbol: string;
+      chanlun?: Record<string, unknown>;
+      currency?: string | null;
+      data_quality?: Record<string, unknown> | null;
+      degraded_interval_note?: string | null;
+      effective_interval: string;
+      generated_at: string;
+      interval_label?: string | null;
+      ma_trend_filter: boolean;
+      market: string;
+      market_timezone?: string | null;
+      name?: string | null;
+      plan?: Record<string, unknown> | null;
+      preset: string;
+      primary_stage?: Record<string, unknown> | null;
+      replay?: Record<string, unknown> | null;
+      requested_interval: string;
+      resonance?: Record<string, unknown> | null;
+      symbol: string;
+      [key: string]: unknown;
+    };
+    UnifiedDeliveriesListResponse: {
+      items?: Array<Record<string, unknown>>;
+      total: number;
+      [key: string]: unknown;
+    };
+    UnifiedNotifyDispatchResponse: {
+      deduped_count?: number;
+      event_category: string;
+      event_id: string;
+      failed_count?: number;
+      level: string;
+      results?: Array<Record<string, unknown>>;
+      sent_count?: number;
+      symbol: string;
+      unconfigured_count?: number;
+      [key: string]: unknown;
+    };
+    ValidationError: {
+      ctx?: Record<string, unknown>;
+      input?: unknown;
+      loc: Array<string | number>;
+      msg: string;
+      type: string;
+    };
+    ValidationReportResponse: {
+      core_10_passed: boolean;
+      failure_reasons?: Array<string> | null;
+      id?: number | null;
+      market: string;
+      overall_status: string;
+      passed_stages_count: number;
+      recommendation?: string | null;
+      recommendation_zh?: string | null;
+      stages?: Array<Record<string, unknown>>;
+      strategy_id: string;
+      strategy_version_id?: number | null;
+      symbol: string;
+      [key: string]: unknown;
+    };
+    ValidationReportsListResponse: {
+      count: number;
+      items?: Array<components["schemas"]["ValidationReportResponse"]>;
+      [key: string]: unknown;
+    };
+    WalkForwardResponse: {
+      completed_at: string;
+      folds?: Array<Record<string, unknown>>;
+      period: string;
+      strategy_id: string;
+      success: boolean;
+      summary?: Record<string, unknown>;
+      symbol: string;
+      verdict: string;
+      verdict_label?: string | null;
+      [key: string]: unknown;
+    };
+    WatchlistGroupMutationResponse: {
+      count: number;
+      group?: Record<string, unknown> | null;
+      groups?: Array<Record<string, unknown>>;
+      persisted?: boolean | null;
+      status: string;
+      updated_at?: string | null;
+      [key: string]: unknown;
+    };
+    WatchlistGroupsResponse: {
+      count: number;
+      groups?: Array<Record<string, unknown>>;
+      persisted: boolean;
+      updated_at?: string | null;
+      [key: string]: unknown;
+    };
+    WatchlistItemMutationResponse: {
+      item: Record<string, unknown>;
+      status: string;
+      watchlist: components["schemas"]["WatchlistResponse"];
+      [key: string]: unknown;
+    };
+    WatchlistRemoveItemResponse: {
+      status: string;
+      watchlist: components["schemas"]["WatchlistResponse"];
+      [key: string]: unknown;
+    };
+    WatchlistResponse: {
+      count: number;
+      items?: Array<Record<string, unknown>>;
+      persisted: boolean;
+      updated_at?: string | null;
+      [key: string]: unknown;
+    };
+    WatchlistTrendSummaryResponse: {
+      count: number;
+      items?: Array<Record<string, unknown>>;
+      new_alerts?: Array<Record<string, unknown>>;
+      new_alerts_count?: number;
+      scanned_at: string;
+      unread_alerts_count?: number;
+      [key: string]: unknown;
+    };
+    WebhookEventsListResponse: {
+      bridge: Record<string, unknown>;
+      items?: Array<Record<string, unknown>>;
+      summary: Record<string, unknown>;
+      [key: string]: unknown;
+    };
+    WebhookIngestResponse: {
+      auto_executed?: boolean;
+      duplicate?: boolean;
+      event: Record<string, unknown>;
+      human_confirm_required?: boolean;
+      [key: string]: unknown;
+    };
+    WebhookPushTestResponse: {
+      message?: string | null;
+      ok: boolean;
+      provider?: string | null;
+      [key: string]: unknown;
+    };
+    WebhookSecretStatusResponse: {
+      configured?: boolean | null;
+      secret_masked?: string | null;
+      status?: string | null;
+      updated_at?: string | null;
+      [key: string]: unknown;
+    };
+    WebhookSettingsPublicResponse: {
+      configured: boolean;
+      enabled: boolean;
+      provider: string;
+      scope?: "LOCAL_AUTHORITATIVE" | "CLOUD_AUTHORITATIVE" | "SYNCABLE" | (string & {}) | null;
+      supported_providers?: Array<string>;
+      telegram_chat_id?: string | null;
+      updated_at?: string | null;
+      url_masked: string;
+      [key: string]: unknown;
+    };
+    WebhookSettingsUpdateResponse: {
+      message: string;
+      scope?: "LOCAL_AUTHORITATIVE" | "CLOUD_AUTHORITATIVE" | "SYNCABLE" | (string & {}) | null;
+      status: string;
+      webhook: components["schemas"]["WebhookSettingsPublicResponse"];
+      [key: string]: unknown;
+    };
+    WeeklyDigestPushResponse: {
+      digest_status: string;
+      dispatch: Record<string, unknown>;
+      period_key: string;
+      week_end: string;
+      week_start: string;
+      [key: string]: unknown;
+    };
+    WeeklyDigestResponse: {
+      base_currency?: string | null;
+      generated_at?: string | null;
+      markdown?: string | null;
+      period_key?: string | null;
+      sections?: Record<string, unknown> | null;
+      status: string;
+      week_end?: string | null;
+      week_start?: string | null;
+      [key: string]: unknown;
+    };
+    WorkbenchPulseResponse: {
+      as_of?: string | null;
+      earnings_radar?: Array<Record<string, unknown>> | Record<string, unknown> | null;
+      macro?: Record<string, unknown> | null;
+      markets?: unknown;
+      movers?: Array<Record<string, unknown>> | Record<string, unknown> | null;
+      sessions?: Array<Record<string, unknown>> | Record<string, unknown> | null;
+      watchlist?: Array<Record<string, unknown>> | Record<string, unknown> | null;
+      [key: string]: unknown;
+    };
+  };
+}
+
+export type ActiveSignalsResponse = components["schemas"]["ActiveSignalsResponse"];
+export type AdapterInfoSchema = components["schemas"]["AdapterInfoSchema"];
+export type AdaptersStatusResponse = components["schemas"]["AdaptersStatusResponse"];
+export type AggregatedPortfolioResponse = components["schemas"]["AggregatedPortfolioResponse"];
+export type ApiErrorDetail = components["schemas"]["ApiErrorDetail"];
+export type ApiErrorEnvelope = components["schemas"]["ApiErrorEnvelope"];
+export type AppConfigEnvelopeResponse = components["schemas"]["AppConfigEnvelopeResponse"];
+export type AppConfigUpdateResponse = components["schemas"]["AppConfigUpdateResponse"];
+export type ArchiveDeleteResponse = components["schemas"]["ArchiveDeleteResponse"];
+export type BacktestRunResponse = components["schemas"]["BacktestRunResponse"];
+export type BarIdentity = components["schemas"]["BarIdentity"];
+export type BarItem = components["schemas"]["BarItem"];
+export type BatchRunSummaryResponse = components["schemas"]["BatchRunSummaryResponse"];
+export type BatchValidateResponse = components["schemas"]["BatchValidateResponse"];
+export type BrokerAccountDeleteResponse = components["schemas"]["BrokerAccountDeleteResponse"];
+export type BrokerAccountMutationResponse = components["schemas"]["BrokerAccountMutationResponse"];
+export type BrokerAccountSyncResponse = components["schemas"]["BrokerAccountSyncResponse"];
+export type BrokerAccountTestResponse = components["schemas"]["BrokerAccountTestResponse"];
+export type BrokerAccountsListResponse = components["schemas"]["BrokerAccountsListResponse"];
+export type CashParkingResponse = components["schemas"]["CashParkingResponse"];
+export type DailyBriefResponse = components["schemas"]["DailyBriefResponse"];
+export type DailyReportDeliveriesResponse = components["schemas"]["DailyReportDeliveriesResponse"];
+export type DailyReportDetailResponse = components["schemas"]["DailyReportDetailResponse"];
+export type DailyReportGenerateResponse = components["schemas"]["DailyReportGenerateResponse"];
+export type DailyReportSendResponse = components["schemas"]["DailyReportSendResponse"];
+export type DailyReportsListResponse = components["schemas"]["DailyReportsListResponse"];
+export type DataSourceHealthItem = components["schemas"]["DataSourceHealthItem"];
+export type DexPretradeCheckResponse = components["schemas"]["DexPretradeCheckResponse"];
+export type EventAnalysisResponse = components["schemas"]["EventAnalysisResponse"];
+export type ExecutionOrdersListResponse = components["schemas"]["ExecutionOrdersListResponse"];
+export type ExperimentTrialsListResponse = components["schemas"]["ExperimentTrialsListResponse"];
+export type FactorCatalogListResponse = components["schemas"]["FactorCatalogListResponse"];
+export type FactorEvaluationResponse = components["schemas"]["FactorEvaluationResponse"];
+export type FamilyArenaRunResponse = components["schemas"]["FamilyArenaRunResponse"];
+export type FundamentalsProvenance = components["schemas"]["FundamentalsProvenance"];
+export type FundamentalsResponse = components["schemas"]["FundamentalsResponse"];
+export type FxRatesResponse = components["schemas"]["FxRatesResponse"];
+export type HTTPValidationError = components["schemas"]["HTTPValidationError"];
+export type KillSwitchResponse = components["schemas"]["KillSwitchResponse"];
+export type LlmConnectionTestResponse = components["schemas"]["LlmConnectionTestResponse"];
+export type LlmSettingsPublicResponse = components["schemas"]["LlmSettingsPublicResponse"];
+export type LlmSettingsUpdateResponse = components["schemas"]["LlmSettingsUpdateResponse"];
+export type MacroCalendarResponse = components["schemas"]["MacroCalendarResponse"];
+export type MacroRatesResponse = components["schemas"]["MacroRatesResponse"];
+export type MarketNewsResponse = components["schemas"]["MarketNewsResponse"];
+export type MarketOverviewResponse = components["schemas"]["MarketOverviewResponse"];
+export type MarketRegimeResponse = components["schemas"]["MarketRegimeResponse"];
+export type MarketTemperatureResponse = components["schemas"]["MarketTemperatureResponse"];
+export type MonitorEventsListResponse = components["schemas"]["MonitorEventsListResponse"];
+export type MonitorReliabilityStatusResponse = components["schemas"]["MonitorReliabilityStatusResponse"];
+export type MonitorScanResponse = components["schemas"]["MonitorScanResponse"];
+export type MonteCarloResponse = components["schemas"]["MonteCarloResponse"];
+export type OnchainAssetMutationResponse = components["schemas"]["OnchainAssetMutationResponse"];
+export type OnchainAssetsListResponse = components["schemas"]["OnchainAssetsListResponse"];
+export type OptionsWallResponse = components["schemas"]["OptionsWallResponse"];
+export type OrderCancelResponse = components["schemas"]["OrderCancelResponse"];
+export type OrderExecutionOutcomeResponse = components["schemas"]["OrderExecutionOutcomeResponse"];
+export type OrderflowAblationResponse = components["schemas"]["OrderflowAblationResponse"];
+export type OrderflowAnalysisResponse = components["schemas"]["OrderflowAnalysisResponse"];
+export type OrdersReconcileResponse = components["schemas"]["OrdersReconcileResponse"];
+export type ParamHeatmapResponse = components["schemas"]["ParamHeatmapResponse"];
+export type PineScriptExportResponse = components["schemas"]["PineScriptExportResponse"];
+export type PortfolioDiagnosticsResponse = components["schemas"]["PortfolioDiagnosticsResponse"];
+export type PredictionsRadarResponse = components["schemas"]["PredictionsRadarResponse"];
+export type PredictionsTrainResponse = components["schemas"]["PredictionsTrainResponse"];
+export type PriceAlertDeleteResponse = components["schemas"]["PriceAlertDeleteResponse"];
+export type PriceAlertItem = components["schemas"]["PriceAlertItem"];
+export type PriceAlertMutationResponse = components["schemas"]["PriceAlertMutationResponse"];
+export type PriceAlertsCheckResponse = components["schemas"]["PriceAlertsCheckResponse"];
+export type PriceAlertsListResponse = components["schemas"]["PriceAlertsListResponse"];
+export type PromoteShadowResponse = components["schemas"]["PromoteShadowResponse"];
+export type ProtectionsStatusResponse = components["schemas"]["ProtectionsStatusResponse"];
+export type ProviderCatalogResponse = components["schemas"]["ProviderCatalogResponse"];
+export type QuoteResponse = components["schemas"]["QuoteResponse"];
+export type RdDiscoveryRunResponse = components["schemas"]["RdDiscoveryRunResponse"];
+export type RdOverviewResponse = components["schemas"]["RdOverviewResponse"];
+export type RdSandboxSpecResponse = components["schemas"]["RdSandboxSpecResponse"];
+export type ReachabilityProbeResponse = components["schemas"]["ReachabilityProbeResponse"];
+export type ReachabilityStageOkSchema = components["schemas"]["ReachabilityStageOkSchema"];
+export type ReachabilityStageTimedSchema = components["schemas"]["ReachabilityStageTimedSchema"];
+export type ReachabilityStagesMsSchema = components["schemas"]["ReachabilityStagesMsSchema"];
+export type ReachabilityStagesSchema = components["schemas"]["ReachabilityStagesSchema"];
+export type ReportSettingsPublicResponse = components["schemas"]["ReportSettingsPublicResponse"];
+export type ReportSettingsUpdateResponse = components["schemas"]["ReportSettingsUpdateResponse"];
+export type ResearchBriefResponse = components["schemas"]["ResearchBriefResponse"];
+export type RiskPolicyMutationResponse = components["schemas"]["RiskPolicyMutationResponse"];
+export type RiskPolicyResponse = components["schemas"]["RiskPolicyResponse"];
+export type RootStatusResponse = components["schemas"]["RootStatusResponse"];
+export type ScoreHistoryItem = components["schemas"]["ScoreHistoryItem"];
+export type ScoreResultResponse = components["schemas"]["ScoreResultResponse"];
+export type ScreenerItemSchema = components["schemas"]["ScreenerItemSchema"];
+export type ScreenerNearMissSchema = components["schemas"]["ScreenerNearMissSchema"];
+export type ScreenerScanResponse = components["schemas"]["ScreenerScanResponse"];
+export type ScreenerUniverseResponse = components["schemas"]["ScreenerUniverseResponse"];
+export type SectorHeatmapItem = components["schemas"]["SectorHeatmapItem"];
+export type SectorHeatmapResponse = components["schemas"]["SectorHeatmapResponse"];
+export type SettingItemSchema = components["schemas"]["SettingItemSchema"];
+export type SettingMutationResponse = components["schemas"]["SettingMutationResponse"];
+export type SettingsListResponse = components["schemas"]["SettingsListResponse"];
+export type ShadowSessionDetailResponse = components["schemas"]["ShadowSessionDetailResponse"];
+export type ShadowSessionMutationResponse = components["schemas"]["ShadowSessionMutationResponse"];
+export type ShadowSessionStepResponse = components["schemas"]["ShadowSessionStepResponse"];
+export type ShadowSessionsListResponse = components["schemas"]["ShadowSessionsListResponse"];
+export type SignalCalibrationResponse = components["schemas"]["SignalCalibrationResponse"];
+export type SignalItemSchema = components["schemas"]["SignalItemSchema"];
+export type SignalLedgerBackfillResponse = components["schemas"]["SignalLedgerBackfillResponse"];
+export type SignalLedgerResponse = components["schemas"]["SignalLedgerResponse"];
+export type SimulatedOrderResultResponse = components["schemas"]["SimulatedOrderResultResponse"];
+export type SimulatedPortfolioResponse = components["schemas"]["SimulatedPortfolioResponse"];
+export type SrAnchorsResponse = components["schemas"]["SrAnchorsResponse"];
+export type StrategyApprovalMutationResponse = components["schemas"]["StrategyApprovalMutationResponse"];
+export type StrategyApprovalsListResponse = components["schemas"]["StrategyApprovalsListResponse"];
+export type StrategyDriftCheckResponse = components["schemas"]["StrategyDriftCheckResponse"];
+export type StrategyFamiliesListResponse = components["schemas"]["StrategyFamiliesListResponse"];
+export type StrategyLabOverviewResponse = components["schemas"]["StrategyLabOverviewResponse"];
+export type StrategyPositionsListResponse = components["schemas"]["StrategyPositionsListResponse"];
+export type StrategySpecItem = components["schemas"]["StrategySpecItem"];
+export type StrategyVersionEnvelopeResponse = components["schemas"]["StrategyVersionEnvelopeResponse"];
+export type StrategyVersionsListResponse = components["schemas"]["StrategyVersionsListResponse"];
+export type SymbolGuardsResponse = components["schemas"]["SymbolGuardsResponse"];
+export type SymbolPredictionResponse = components["schemas"]["SymbolPredictionResponse"];
+export type SystemHealthResponse = components["schemas"]["SystemHealthResponse"];
+export type ThesisStressTestResponse = components["schemas"]["ThesisStressTestResponse"];
+export type TradeJournalResponse = components["schemas"]["TradeJournalResponse"];
+export type TradeJournalReviewResponse = components["schemas"]["TradeJournalReviewResponse"];
+export type TradeLawsEvaluationResponse = components["schemas"]["TradeLawsEvaluationResponse"];
+export type TradePlanResponse = components["schemas"]["TradePlanResponse"];
+export type TradeVetoEvaluationResponse = components["schemas"]["TradeVetoEvaluationResponse"];
+export type TradingBotDetailResponse = components["schemas"]["TradingBotDetailResponse"];
+export type TradingBotMutationResponse = components["schemas"]["TradingBotMutationResponse"];
+export type TradingBotRunResponse = components["schemas"]["TradingBotRunResponse"];
+export type TradingBotsListResponse = components["schemas"]["TradingBotsListResponse"];
+export type TrainRadarRequest = components["schemas"]["TrainRadarRequest"];
+export type TrendAlertsListResponse = components["schemas"]["TrendAlertsListResponse"];
+export type TrendAlertsMarkReadResponse = components["schemas"]["TrendAlertsMarkReadResponse"];
+export type TrendAnalysisResponse = components["schemas"]["TrendAnalysisResponse"];
+export type UnifiedDeliveriesListResponse = components["schemas"]["UnifiedDeliveriesListResponse"];
+export type UnifiedNotifyDispatchResponse = components["schemas"]["UnifiedNotifyDispatchResponse"];
+export type ValidationError = components["schemas"]["ValidationError"];
+export type ValidationReportResponse = components["schemas"]["ValidationReportResponse"];
+export type ValidationReportsListResponse = components["schemas"]["ValidationReportsListResponse"];
+export type WalkForwardResponse = components["schemas"]["WalkForwardResponse"];
+export type WatchlistGroupMutationResponse = components["schemas"]["WatchlistGroupMutationResponse"];
+export type WatchlistGroupsResponse = components["schemas"]["WatchlistGroupsResponse"];
+export type WatchlistItemMutationResponse = components["schemas"]["WatchlistItemMutationResponse"];
+export type WatchlistRemoveItemResponse = components["schemas"]["WatchlistRemoveItemResponse"];
+export type WatchlistResponse = components["schemas"]["WatchlistResponse"];
+export type WatchlistTrendSummaryResponse = components["schemas"]["WatchlistTrendSummaryResponse"];
+export type WebhookEventsListResponse = components["schemas"]["WebhookEventsListResponse"];
+export type WebhookIngestResponse = components["schemas"]["WebhookIngestResponse"];
+export type WebhookPushTestResponse = components["schemas"]["WebhookPushTestResponse"];
+export type WebhookSecretStatusResponse = components["schemas"]["WebhookSecretStatusResponse"];
+export type WebhookSettingsPublicResponse = components["schemas"]["WebhookSettingsPublicResponse"];
+export type WebhookSettingsUpdateResponse = components["schemas"]["WebhookSettingsUpdateResponse"];
+export type WeeklyDigestPushResponse = components["schemas"]["WeeklyDigestPushResponse"];
+export type WeeklyDigestResponse = components["schemas"]["WeeklyDigestResponse"];
+export type WorkbenchPulseResponse = components["schemas"]["WorkbenchPulseResponse"];
+
+export interface operations {
+  api_approve_version_live_api_strategy_lab_versions__version_id__approve_live_post: {
+    parameters: {
+      path: {
+        version_id: number;
+      };
+      query?: never;
+      header?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": Record<string, unknown>;
+      };
+    };
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["StrategyVersionEnvelopeResponse"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  api_backfill_signal_ledger_api_signals_ledger_backfill_post: {
+    parameters: {
+      path?: never;
+      query?: never;
+      header?: never;
+    };
+    requestBody?: never;
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["SignalLedgerBackfillResponse"];
+        };
+      };
+    };
+  };
+  api_batch_validate_api_backtest_batch_validate_post: {
+    parameters: {
+      path?: never;
+      query?: never;
+      header?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": Record<string, unknown>;
+      };
+    };
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["BatchValidateResponse"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  api_cancel_order_api_trading_orders__order_id__cancel_post: {
+    parameters: {
+      path: {
+        order_id: number;
+      };
+      query?: never;
+      header?: never;
+    };
+    requestBody?: never;
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["OrderCancelResponse"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  api_cash_parking_backtest_api_backtest_cash_parking_post: {
+    parameters: {
+      path?: never;
+      query?: never;
+      header?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": Record<string, unknown>;
+      };
+    };
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["CashParkingResponse"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  api_check_alerts_api_alerts_check_post: {
+    parameters: {
+      path?: never;
+      query?: {
+        refresh?: boolean;
+        symbol?: string | null;
+      };
+      header?: never;
+    };
+    requestBody?: never;
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["PriceAlertsCheckResponse"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  api_confirm_order_api_trading_orders__order_id__confirm_post: {
+    parameters: {
+      path: {
+        order_id: number;
+      };
+      query?: never;
+      header?: never;
+    };
+    requestBody?: never;
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["OrderExecutionOutcomeResponse"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  api_create_account_api_trading_accounts_post: {
+    parameters: {
+      path?: never;
+      query?: never;
+      header?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": Record<string, unknown>;
+      };
+    };
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["BrokerAccountMutationResponse"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  api_create_alert_api_alerts_post: {
+    parameters: {
+      path?: never;
+      query?: never;
+      header?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": Record<string, unknown>;
+      };
+    };
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["PriceAlertMutationResponse"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  api_create_shadow_session_api_trading_shadow_sessions_post: {
+    parameters: {
+      path?: never;
+      query?: never;
+      header?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": Record<string, unknown>;
+      };
+    };
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["ShadowSessionMutationResponse"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  api_create_strategy_approval_api_trading_approvals_post: {
+    parameters: {
+      path?: never;
+      query?: never;
+      header?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": Record<string, unknown>;
+      };
+    };
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["StrategyApprovalMutationResponse"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  api_create_trading_bot_api_trading_bots_post: {
+    parameters: {
+      path?: never;
+      query?: never;
+      header?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": Record<string, unknown>;
+      };
+    };
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["TradingBotMutationResponse"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  api_custom_portfolio_diagnostics_api_trading_portfolio_diagnostics_post: {
+    parameters: {
+      path?: never;
+      query?: never;
+      header?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": Record<string, unknown>;
+      };
+    };
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["PortfolioDiagnosticsResponse"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  api_delete_account_api_trading_accounts__account_id__delete: {
+    parameters: {
+      path: {
+        account_id: number;
+      };
+      query?: never;
+      header?: never;
+    };
+    requestBody?: never;
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["BrokerAccountDeleteResponse"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  api_delete_alert_api_alerts__alert_id__delete: {
+    parameters: {
+      path: {
+        alert_id: number;
+      };
+      query?: never;
+      header?: never;
+    };
+    requestBody?: never;
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["PriceAlertDeleteResponse"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  api_delete_experiment_forbidden_api_strategy_lab_experiments__experiment_id__delete: {
+    parameters: {
+      path: {
+        experiment_id: number;
+      };
+      query?: never;
+      header?: never;
+    };
+    requestBody?: never;
+    responses: {
+      "405": {
+        content: {
+          "application/json": components["schemas"]["ApiErrorEnvelope"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  api_delete_shadow_session_api_trading_shadow_sessions__session_id__delete: {
+    parameters: {
+      path: {
+        session_id: number;
+      };
+      query?: never;
+      header?: never;
+    };
+    requestBody?: never;
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["ArchiveDeleteResponse"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  api_delete_trading_bot_api_trading_bots__bot_id__delete: {
+    parameters: {
+      path: {
+        bot_id: number;
+      };
+      query?: never;
+      header?: never;
+    };
+    requestBody?: never;
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["ArchiveDeleteResponse"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  api_evaluate_causal_factors_api_strategy_lab_factors_evaluate_post: {
+    parameters: {
+      path?: never;
+      query?: never;
+      header?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": Record<string, unknown>;
+      };
+    };
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["FactorEvaluationResponse"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  api_evaluate_trade_laws_api_trading_laws_evaluate_post: {
+    parameters: {
+      path?: never;
+      query?: never;
+      header?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": Record<string, unknown>;
+      };
+    };
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["TradeLawsEvaluationResponse"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  api_evaluate_trade_veto_api_trading_veto_evaluate_post: {
+    parameters: {
+      path?: never;
+      query?: never;
+      header?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": Record<string, unknown>;
+      };
+    };
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["TradeVetoEvaluationResponse"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  api_forbid_delete_rd_archive_api_strategy_lab_rd_hypotheses__hypothesis_id__delete: {
+    parameters: {
+      path: {
+        hypothesis_id: number | null;
+      };
+      query?: {
+        session_id?: number | null;
+      };
+      header?: never;
+    };
+    requestBody?: never;
+    responses: {
+      "405": {
+        content: {
+          "application/json": components["schemas"]["ApiErrorEnvelope"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  api_forbid_delete_rd_archive_api_strategy_lab_rd_sessions__session_id__delete: {
+    parameters: {
+      path: {
+        session_id: number | null;
+      };
+      query?: {
+        hypothesis_id?: number | null;
+      };
+      header?: never;
+    };
+    requestBody?: never;
+    responses: {
+      "405": {
+        content: {
+          "application/json": components["schemas"]["ApiErrorEnvelope"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  api_generate_daily_report_api_reports_daily_generate_post: {
+    parameters: {
+      path?: never;
+      query?: never;
+      header?: never;
+    };
+    requestBody?: {
+      content: {
+        "application/json": Record<string, unknown> | null;
+      };
+    };
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["DailyReportGenerateResponse"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  api_generate_journal_review_api_trading_journal_review_post: {
+    parameters: {
+      path?: never;
+      query?: never;
+      header?: never;
+    };
+    requestBody?: {
+      content: {
+        "application/json": Record<string, unknown>;
+      };
+    };
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["TradeJournalReviewResponse"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  api_get_daily_report_api_reports_daily__date_str__get: {
+    parameters: {
+      path: {
+        date_str: string;
+      };
+      query?: never;
+      header?: never;
+    };
+    requestBody?: never;
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["DailyReportDetailResponse"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  api_get_risk_policy_api_trading_risk_policy_get: {
+    parameters: {
+      path?: never;
+      query?: never;
+      header?: never;
+    };
+    requestBody?: never;
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["RiskPolicyResponse"];
+        };
+      };
+    };
+  };
+  api_get_shadow_session_api_trading_shadow_sessions__session_id__get: {
+    parameters: {
+      path: {
+        session_id: number;
+      };
+      query?: never;
+      header?: never;
+    };
+    requestBody?: never;
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["ShadowSessionDetailResponse"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  api_get_signal_calibration_api_signals_calibration_get: {
+    parameters: {
+      path?: never;
+      query?: {
+        days?: number;
+        min_resolved?: number;
+        signal_type?: string | null;
+        source?: string | null;
+        symbol?: string | null;
+      };
+      header?: never;
+    };
+    requestBody?: never;
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["SignalCalibrationResponse"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  api_get_signal_ledger_api_signals_ledger_get: {
+    parameters: {
+      path?: never;
+      query?: {
+        days?: number;
+        limit?: number;
+      };
+      header?: never;
+    };
+    requestBody?: never;
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["SignalLedgerResponse"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  api_get_system_reliability_status_api_monitor_status_get: {
+    parameters: {
+      path?: never;
+      query?: never;
+      header?: never;
+    };
+    requestBody?: never;
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["MonitorReliabilityStatusResponse"];
+        };
+      };
+    };
+  };
+  api_get_trade_journal_api_trading_journal_get: {
+    parameters: {
+      path?: never;
+      query?: {
+        account_id?: number | null;
+        base_currency?: string | null;
+        limit?: number;
+        strategy_id?: string | null;
+        symbol?: string | null;
+      };
+      header?: never;
+    };
+    requestBody?: never;
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["TradeJournalResponse"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  api_get_trading_bot_api_trading_bots__bot_id__get: {
+    parameters: {
+      path: {
+        bot_id: number;
+      };
+      query?: never;
+      header?: never;
+    };
+    requestBody?: never;
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["TradingBotDetailResponse"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  api_get_validation_report_api_strategy_lab_validations__report_id__get: {
+    parameters: {
+      path: {
+        report_id: number;
+      };
+      query?: never;
+      header?: never;
+    };
+    requestBody?: never;
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["ValidationReportResponse"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  api_get_weekly_digest_api_signals_weekly_digest_get: {
+    parameters: {
+      path?: never;
+      query?: {
+        base_currency?: string;
+        force_regenerate?: boolean;
+      };
+      header?: never;
+    };
+    requestBody?: never;
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["WeeklyDigestResponse"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  api_ingest_tradingview_webhook_api_signals_webhook_tradingview_post: {
+    parameters: {
+      path?: never;
+      query?: never;
+      header?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": Record<string, unknown>;
+      };
+    };
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["WebhookIngestResponse"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  api_kill_switch_api_trading_kill_switch_post: {
+    parameters: {
+      path?: never;
+      query?: never;
+      header?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": Record<string, unknown>;
+      };
+    };
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["KillSwitchResponse"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  api_list_accounts_api_trading_accounts_get: {
+    parameters: {
+      path?: never;
+      query?: never;
+      header?: never;
+    };
+    requestBody?: never;
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["BrokerAccountsListResponse"];
+        };
+      };
+    };
+  };
+  api_list_alerts_api_alerts_get: {
+    parameters: {
+      path?: never;
+      query?: {
+        active_only?: boolean;
+        symbol?: string | null;
+      };
+      header?: never;
+    };
+    requestBody?: never;
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["PriceAlertsListResponse"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  api_list_causal_factors_api_strategy_lab_factors_get: {
+    parameters: {
+      path?: never;
+      query?: never;
+      header?: never;
+    };
+    requestBody?: never;
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["FactorCatalogListResponse"];
+        };
+      };
+    };
+  };
+  api_list_daily_deliveries_api_reports_daily_deliveries_get: {
+    parameters: {
+      path?: never;
+      query?: {
+        limit?: number;
+      };
+      header?: never;
+    };
+    requestBody?: never;
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["DailyReportDeliveriesResponse"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  api_list_daily_reports_api_reports_daily_get: {
+    parameters: {
+      path?: never;
+      query?: {
+        limit?: number;
+        offset?: number;
+      };
+      header?: never;
+    };
+    requestBody?: never;
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["DailyReportsListResponse"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  api_list_experiments_api_strategy_lab_experiments_get: {
+    parameters: {
+      path?: never;
+      query?: {
+        limit?: number;
+        status?: string | null;
+        strategy_id?: string | null;
+      };
+      header?: never;
+    };
+    requestBody?: never;
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["ExperimentTrialsListResponse"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  api_list_monitor_events_api_monitor_events_get: {
+    parameters: {
+      path?: never;
+      query?: {
+        level?: string | null;
+        limit?: number;
+        market?: string | null;
+        signal_tier?: string | null;
+        state?: string | null;
+        symbol?: string | null;
+      };
+      header?: never;
+    };
+    requestBody?: never;
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["MonitorEventsListResponse"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  api_list_onchain_assets_api_trading_onchain_assets_get: {
+    parameters: {
+      path?: never;
+      query?: {
+        chain?: string | null;
+        symbol?: string | null;
+        whitelisted_only?: boolean;
+      };
+      header?: never;
+    };
+    requestBody?: never;
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["OnchainAssetsListResponse"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  api_list_orders_api_trading_orders_get: {
+    parameters: {
+      path?: never;
+      query?: {
+        account_id?: number | null;
+        limit?: number;
+        status?: string | null;
+      };
+      header?: never;
+    };
+    requestBody?: never;
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["ExecutionOrdersListResponse"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  api_list_shadow_sessions_api_trading_shadow_sessions_get: {
+    parameters: {
+      path?: never;
+      query?: never;
+      header?: never;
+    };
+    requestBody?: never;
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["ShadowSessionsListResponse"];
+        };
+      };
+    };
+  };
+  api_list_strategy_approvals_api_trading_approvals_get: {
+    parameters: {
+      path?: never;
+      query?: {
+        account_id?: number | null;
+        active_only?: boolean;
+        strategy_version_id?: number | null;
+      };
+      header?: never;
+    };
+    requestBody?: never;
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["StrategyApprovalsListResponse"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  api_list_strategy_families_api_strategy_lab_families_get: {
+    parameters: {
+      path?: never;
+      query?: never;
+      header?: never;
+    };
+    requestBody?: never;
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["StrategyFamiliesListResponse"];
+        };
+      };
+    };
+  };
+  api_list_strategy_positions_api_trading_strategy_positions_get: {
+    parameters: {
+      path?: never;
+      query?: {
+        account_id?: number | null;
+      };
+      header?: never;
+    };
+    requestBody?: never;
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["StrategyPositionsListResponse"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  api_list_strategy_versions_api_strategy_lab_versions_get: {
+    parameters: {
+      path?: never;
+      query?: {
+        lifecycle_state?: string | null;
+        strategy_id?: string | null;
+      };
+      header?: never;
+    };
+    requestBody?: never;
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["StrategyVersionsListResponse"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  api_list_trading_bots_api_trading_bots_get: {
+    parameters: {
+      path?: never;
+      query?: never;
+      header?: never;
+    };
+    requestBody?: never;
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["TradingBotsListResponse"];
+        };
+      };
+    };
+  };
+  api_list_unified_deliveries_api_monitor_deliveries_get: {
+    parameters: {
+      path?: never;
+      query?: {
+        category?: string | null;
+        channel?: string | null;
+        limit?: number;
+        status?: string | null;
+      };
+      header?: never;
+    };
+    requestBody?: never;
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["UnifiedDeliveriesListResponse"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  api_list_validation_reports_api_strategy_lab_validations_get: {
+    parameters: {
+      path?: never;
+      query?: {
+        limit?: number;
+        strategy_id?: string | null;
+      };
+      header?: never;
+    };
+    requestBody?: never;
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["ValidationReportsListResponse"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  api_list_webhook_events_api_signals_webhook_events_get: {
+    parameters: {
+      path?: never;
+      query?: {
+        limit?: number;
+      };
+      header?: never;
+    };
+    requestBody?: never;
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["WebhookEventsListResponse"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  api_monte_carlo_api_backtest_monte_carlo_post: {
+    parameters: {
+      path?: never;
+      query?: never;
+      header?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": Record<string, unknown>;
+      };
+    };
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["MonteCarloResponse"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  api_onchain_pretrade_check_api_trading_onchain_pretrade_check_post: {
+    parameters: {
+      path?: never;
+      query?: never;
+      header?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": Record<string, unknown>;
+      };
+    };
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["DexPretradeCheckResponse"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  api_param_heatmap_api_backtest_param_heatmap_post: {
+    parameters: {
+      path?: never;
+      query?: never;
+      header?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": Record<string, unknown>;
+      };
+    };
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["ParamHeatmapResponse"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  api_portfolio_diagnostics_api_trading_portfolio_diagnostics_get: {
+    parameters: {
+      path?: never;
+      query?: {
+        base_currency?: string;
+      };
+      header?: never;
+    };
+    requestBody?: never;
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["PortfolioDiagnosticsResponse"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  api_portfolio_overview_api_trading_portfolio_overview_get: {
+    parameters: {
+      path?: never;
+      query?: never;
+      header?: never;
+    };
+    requestBody?: never;
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["AggregatedPortfolioResponse"];
+        };
+      };
+    };
+  };
+  api_promote_version_shadow_api_strategy_lab_versions__version_id__promote_shadow_post: {
+    parameters: {
+      path: {
+        version_id: number;
+      };
+      query?: never;
+      header?: never;
+    };
+    requestBody?: {
+      content: {
+        "application/json": Record<string, unknown> | null;
+      };
+    };
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["PromoteShadowResponse"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  api_protections_status_api_trading_protections_status_get: {
+    parameters: {
+      path?: never;
+      query?: {
+        account_id?: number | null;
+      };
+      header?: never;
+    };
+    requestBody?: never;
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["ProtectionsStatusResponse"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  api_push_weekly_digest_api_signals_weekly_digest_push_post: {
+    parameters: {
+      path?: never;
+      query?: never;
+      header?: never;
+    };
+    requestBody?: {
+      content: {
+        "application/json": Record<string, unknown> | null;
+      };
+    };
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["WeeklyDigestPushResponse"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  api_rd_evaluate_expression_api_strategy_lab_rd_evaluate_expression_post: {
+    parameters: {
+      path?: never;
+      query?: never;
+      header?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": Record<string, unknown>;
+      };
+    };
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["RdDiscoveryRunResponse"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  api_rd_overview_api_strategy_lab_rd_overview_get: {
+    parameters: {
+      path?: never;
+      query?: {
+        limit_hypotheses?: number;
+        limit_sessions?: number;
+      };
+      header?: never;
+    };
+    requestBody?: never;
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["RdOverviewResponse"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  api_rd_run_discovery_api_strategy_lab_rd_run_post: {
+    parameters: {
+      path?: never;
+      query?: never;
+      header?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": Record<string, unknown>;
+      };
+    };
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["RdDiscoveryRunResponse"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  api_rd_sandbox_spec_api_strategy_lab_rd_sandbox_spec_get: {
+    parameters: {
+      path?: never;
+      query?: never;
+      header?: never;
+    };
+    requestBody?: never;
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["RdSandboxSpecResponse"];
+        };
+      };
+    };
+  };
+  api_reconcile_orders_api_trading_orders_reconcile_post: {
+    parameters: {
+      path?: never;
+      query?: {
+        account_id?: number | null;
+        expire_pending?: boolean;
+      };
+      header?: never;
+    };
+    requestBody?: never;
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["OrdersReconcileResponse"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  api_register_strategy_version_api_strategy_lab_versions_post: {
+    parameters: {
+      path?: never;
+      query?: never;
+      header?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": Record<string, unknown>;
+      };
+    };
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["StrategyVersionEnvelopeResponse"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  api_retire_version_api_strategy_lab_versions__version_id__retire_post: {
+    parameters: {
+      path: {
+        version_id: number;
+      };
+      query?: never;
+      header?: never;
+    };
+    requestBody?: {
+      content: {
+        "application/json": Record<string, unknown> | null;
+      };
+    };
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["StrategyVersionEnvelopeResponse"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  api_revoke_strategy_approval_api_trading_approvals__approval_id__revoke_post: {
+    parameters: {
+      path: {
+        approval_id: number;
+      };
+      query?: never;
+      header?: never;
+    };
+    requestBody?: {
+      content: {
+        "application/json": Record<string, unknown> | null;
+      };
+    };
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["StrategyApprovalMutationResponse"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  api_run_12_stage_verification_api_strategy_lab_verify_post: {
+    parameters: {
+      path?: never;
+      query?: never;
+      header?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": Record<string, unknown>;
+      };
+    };
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["ValidationReportResponse"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  api_run_8_family_arena_api_strategy_lab_arena_run_post: {
+    parameters: {
+      path?: never;
+      query?: never;
+      header?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": Record<string, unknown>;
+      };
+    };
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["FamilyArenaRunResponse"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  api_run_all_trading_bots_api_trading_bots_run_all_post: {
+    parameters: {
+      path?: never;
+      query?: {
+        force_refresh?: boolean;
+      };
+      header?: never;
+    };
+    requestBody?: never;
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["BatchRunSummaryResponse"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  api_run_trading_bot_api_trading_bots__bot_id__run_post: {
+    parameters: {
+      path: {
+        bot_id: number;
+      };
+      query?: {
+        dry_run?: boolean;
+        force_refresh?: boolean;
+      };
+      header?: never;
+    };
+    requestBody?: never;
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["TradingBotRunResponse"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  api_save_webhook_secret_api_signals_webhook_secret_post: {
+    parameters: {
+      path?: never;
+      query?: never;
+      header?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": Record<string, unknown>;
+      };
+    };
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["WebhookSecretStatusResponse"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  api_send_daily_report_api_reports_daily__date_str__send_post: {
+    parameters: {
+      path: {
+        date_str: string;
+      };
+      query?: never;
+      header?: never;
+    };
+    requestBody?: {
+      content: {
+        "application/json": Record<string, unknown> | null;
+      };
+    };
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["DailyReportSendResponse"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  api_simulate_tradingview_webhook_api_signals_webhook_test_post: {
+    parameters: {
+      path?: never;
+      query?: never;
+      header?: never;
+    };
+    requestBody?: {
+      content: {
+        "application/json": Record<string, unknown> | null;
+      };
+    };
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["WebhookIngestResponse"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  api_step_all_shadow_sessions_api_trading_shadow_sessions_step_all_post: {
+    parameters: {
+      path?: never;
+      query?: {
+        force_refresh?: boolean;
+      };
+      header?: never;
+    };
+    requestBody?: never;
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["BatchRunSummaryResponse"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  api_step_shadow_session_api_trading_shadow_sessions__session_id__step_post: {
+    parameters: {
+      path: {
+        session_id: number;
+      };
+      query?: {
+        force_refresh?: boolean;
+      };
+      header?: never;
+    };
+    requestBody?: never;
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["ShadowSessionStepResponse"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  api_strategy_lab_overview_api_strategy_lab_overview_get: {
+    parameters: {
+      path?: never;
+      query?: never;
+      header?: never;
+    };
+    requestBody?: never;
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["StrategyLabOverviewResponse"];
+        };
+      };
+    };
+  };
+  api_submit_order_intent_api_trading_orders_intent_post: {
+    parameters: {
+      path?: never;
+      query?: never;
+      header?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": Record<string, unknown>;
+      };
+    };
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["OrderExecutionOutcomeResponse"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  api_sync_account_api_trading_accounts__account_id__sync_post: {
+    parameters: {
+      path: {
+        account_id: number;
+      };
+      query?: never;
+      header?: never;
+    };
+    requestBody?: never;
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["BrokerAccountSyncResponse"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  api_test_account_api_trading_accounts__account_id__test_post: {
+    parameters: {
+      path: {
+        account_id: number;
+      };
+      query?: never;
+      header?: never;
+    };
+    requestBody?: never;
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["BrokerAccountTestResponse"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  api_test_send_daily_report_api_reports_daily_test_send_post: {
+    parameters: {
+      path?: never;
+      query?: never;
+      header?: never;
+    };
+    requestBody?: {
+      content: {
+        "application/json": Record<string, unknown> | null;
+      };
+    };
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["DailyReportSendResponse"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  api_test_unified_notification_api_monitor_notify_test_post: {
+    parameters: {
+      path?: never;
+      query?: never;
+      header?: never;
+    };
+    requestBody?: {
+      content: {
+        "application/json": Record<string, unknown> | null;
+      };
+    };
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["UnifiedNotifyDispatchResponse"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  api_trigger_drift_check_api_strategy_lab_drift_check_post: {
+    parameters: {
+      path?: never;
+      query?: never;
+      header?: never;
+    };
+    requestBody?: {
+      content: {
+        "application/json": Record<string, unknown> | null;
+      };
+    };
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["StrategyDriftCheckResponse"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  api_trigger_monitor_scan_api_monitor_scan_post: {
+    parameters: {
+      path?: never;
+      query?: never;
+      header?: never;
+    };
+    requestBody?: {
+      content: {
+        "application/json": Record<string, unknown> | null;
+      };
+    };
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["MonitorScanResponse"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  api_unlock_live_api_trading_unlock_live_post: {
+    parameters: {
+      path?: never;
+      query?: never;
+      header?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": Record<string, unknown>;
+      };
+    };
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["RiskPolicyMutationResponse"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  api_update_account_api_trading_accounts__account_id__patch: {
+    parameters: {
+      path: {
+        account_id: number;
+      };
+      query?: never;
+      header?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": Record<string, unknown>;
+      };
+    };
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["BrokerAccountMutationResponse"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  api_update_alert_api_alerts__alert_id__patch: {
+    parameters: {
+      path: {
+        alert_id: number;
+      };
+      query?: never;
+      header?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": Record<string, unknown>;
+      };
+    };
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["PriceAlertMutationResponse"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  api_update_risk_policy_api_trading_risk_policy_post: {
+    parameters: {
+      path?: never;
+      query?: never;
+      header?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": Record<string, unknown>;
+      };
+    };
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["RiskPolicyMutationResponse"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  api_update_shadow_session_api_trading_shadow_sessions__session_id__patch: {
+    parameters: {
+      path: {
+        session_id: number;
+      };
+      query?: never;
+      header?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": Record<string, unknown>;
+      };
+    };
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["ShadowSessionMutationResponse"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  api_update_trading_bot_api_trading_bots__bot_id__patch: {
+    parameters: {
+      path: {
+        bot_id: number;
+      };
+      query?: never;
+      header?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": Record<string, unknown>;
+      };
+    };
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["TradingBotMutationResponse"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  api_upsert_onchain_asset_api_trading_onchain_assets_post: {
+    parameters: {
+      path?: never;
+      query?: never;
+      header?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": Record<string, unknown>;
+      };
+    };
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["OnchainAssetMutationResponse"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  api_walk_forward_api_backtest_walk_forward_post: {
+    parameters: {
+      path?: never;
+      query?: never;
+      header?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": Record<string, unknown>;
+      };
+    };
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["WalkForwardResponse"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  confirm_order_api_signals_confirm_order_post: {
+    parameters: {
+      path?: never;
+      query?: never;
+      header?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": Record<string, unknown>;
+      };
+    };
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["SimulatedOrderResultResponse"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  custom_evaluate_api_scoring_custom_evaluate_post: {
+    parameters: {
+      path?: never;
+      query?: never;
+      header?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": Record<string, unknown>;
+      };
+    };
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["ScoreResultResponse"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  evaluate_symbol_api_scoring_evaluate__symbol__get: {
+    parameters: {
+      path: {
+        symbol: string;
+      };
+      query?: {
+        as_of_utc?: string | null;
+      };
+      header?: never;
+    };
+    requestBody?: never;
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["ScoreResultResponse"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  generate_trade_plan_api_signals_generate_plan__symbol__post: {
+    parameters: {
+      path: {
+        symbol: string;
+      };
+      query?: {
+        risk_budget_pct?: number;
+      };
+      header?: never;
+    };
+    requestBody?: never;
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["TradePlanResponse"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  get_active_signals_api_signals_active_get: {
+    parameters: {
+      path?: never;
+      query?: never;
+      header?: never;
+    };
+    requestBody?: never;
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["ActiveSignalsResponse"];
+        };
+      };
+    };
+  };
+  get_adapters_status_api_settings_adapters_get: {
+    parameters: {
+      path?: never;
+      query?: never;
+      header?: never;
+    };
+    requestBody?: never;
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["AdaptersStatusResponse"];
+        };
+      };
+    };
+  };
+  get_app_config_api_settings_config_get: {
+    parameters: {
+      path?: never;
+      query?: never;
+      header?: never;
+    };
+    requestBody?: never;
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["AppConfigEnvelopeResponse"];
+        };
+      };
+    };
+  };
+  get_bars_api_market_bars__symbol__get: {
+    parameters: {
+      path: {
+        symbol: string;
+      };
+      query?: {
+        interval?: string;
+        period?: string;
+      };
+      header?: never;
+    };
+    requestBody?: never;
+    responses: {
+      "200": {
+        content: {
+          "application/json": Array<components["schemas"]["BarItem"]>;
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  get_batch_quotes_api_market_quotes_get: {
+    parameters: {
+      path?: never;
+      query?: {
+        symbols?: string | null;
+      };
+      header?: never;
+    };
+    requestBody?: never;
+    responses: {
+      "200": {
+        content: {
+          "application/json": Array<components["schemas"]["QuoteResponse"]>;
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  get_daily_brief_api_signals_daily_brief_get: {
+    parameters: {
+      path?: never;
+      query?: {
+        force_regenerate?: boolean;
+      };
+      header?: never;
+    };
+    requestBody?: never;
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["DailyBriefResponse"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  get_daily_report_settings_api_settings_report_get: {
+    parameters: {
+      path?: never;
+      query?: never;
+      header?: never;
+    };
+    requestBody?: never;
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["ReportSettingsPublicResponse"];
+        };
+      };
+    };
+  };
+  get_data_health_api_market_status_get: {
+    parameters: {
+      path?: never;
+      query?: never;
+      header?: never;
+    };
+    requestBody?: never;
+    responses: {
+      "200": {
+        content: {
+          "application/json": Array<components["schemas"]["DataSourceHealthItem"]>;
+        };
+      };
+    };
+  };
+  get_fundamentals_api_market_fundamentals__symbol__get: {
+    parameters: {
+      path: {
+        symbol: string;
+      };
+      query?: {
+        as_of_utc?: string | null;
+        refresh?: boolean;
+      };
+      header?: never;
+    };
+    requestBody?: never;
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["FundamentalsResponse"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  get_llm_settings_api_settings_llm_get: {
+    parameters: {
+      path?: never;
+      query?: never;
+      header?: never;
+    };
+    requestBody?: never;
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["LlmSettingsPublicResponse"];
+        };
+      };
+    };
+  };
+  get_macro_rates_api_market_macro_get: {
+    parameters: {
+      path?: never;
+      query?: {
+        refresh?: boolean;
+      };
+      header?: never;
+    };
+    requestBody?: never;
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["MacroRatesResponse"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  get_market_fx_rates_api_market_fx_rates_get: {
+    parameters: {
+      path?: never;
+      query?: {
+        base?: string;
+        refresh?: boolean;
+      };
+      header?: never;
+    };
+    requestBody?: never;
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["FxRatesResponse"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  get_market_overview_api_market_overview_get: {
+    parameters: {
+      path?: never;
+      query?: never;
+      header?: never;
+    };
+    requestBody?: never;
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["MarketOverviewResponse"];
+        };
+      };
+    };
+  };
+  get_market_providers_catalog_api_market_providers_catalog_get: {
+    parameters: {
+      path?: never;
+      query?: never;
+      header?: never;
+    };
+    requestBody?: never;
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["ProviderCatalogResponse"];
+        };
+      };
+    };
+  };
+  get_market_regime_api_market_regime_get: {
+    parameters: {
+      path?: never;
+      query?: {
+        refresh?: boolean;
+      };
+      header?: never;
+    };
+    requestBody?: never;
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["MarketRegimeResponse"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  get_market_temperature_api_market_temperature_get: {
+    parameters: {
+      path?: never;
+      query?: {
+        refresh?: boolean;
+      };
+      header?: never;
+    };
+    requestBody?: never;
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["MarketTemperatureResponse"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  get_orderflow_ml_ablation_api_predictions_ablation_get: {
+    parameters: {
+      path?: never;
+      query?: {
+        refresh?: boolean;
+      };
+      header?: never;
+    };
+    requestBody?: never;
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["OrderflowAblationResponse"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  get_portfolio_api_signals_portfolio_get: {
+    parameters: {
+      path?: never;
+      query?: {
+        base_currency?: string | null;
+      };
+      header?: never;
+    };
+    requestBody?: never;
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["SimulatedPortfolioResponse"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  get_predictions_radar_api_predictions_radar_get: {
+    parameters: {
+      path?: never;
+      query?: {
+        reanchor_live?: boolean;
+      };
+      header?: never;
+    };
+    requestBody?: never;
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["PredictionsRadarResponse"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  get_quote_api_market_quote__symbol__get: {
+    parameters: {
+      path: {
+        symbol: string;
+      };
+      query?: {
+        refresh?: boolean;
+      };
+      header?: never;
+    };
+    requestBody?: never;
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["QuoteResponse"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  get_reachability_probe_api_settings_reachability_get: {
+    parameters: {
+      path?: never;
+      query?: never;
+      header?: never;
+    };
+    requestBody?: never;
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["ReachabilityProbeResponse"];
+        };
+      };
+    };
+  };
+  get_research_brief_api_research__symbol__get: {
+    parameters: {
+      path: {
+        symbol: string;
+      };
+      query?: {
+        as_of_utc?: string | null;
+        refresh?: boolean;
+      };
+      header?: never;
+    };
+    requestBody?: never;
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["ResearchBriefResponse"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  get_score_history_api_scoring_history__symbol__get: {
+    parameters: {
+      path: {
+        symbol: string;
+      };
+      query?: {
+        limit?: number;
+      };
+      header?: never;
+    };
+    requestBody?: never;
+    responses: {
+      "200": {
+        content: {
+          "application/json": Array<components["schemas"]["ScoreHistoryItem"]>;
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  get_sector_heatmap_api_market_sectors_get: {
+    parameters: {
+      path?: never;
+      query?: {
+        period?: string;
+        refresh?: boolean;
+      };
+      header?: never;
+    };
+    requestBody?: never;
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["SectorHeatmapResponse"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  get_symbol_guards_api_market_guards__symbol__get: {
+    parameters: {
+      path: {
+        symbol: string;
+      };
+      query?: never;
+      header?: never;
+    };
+    requestBody?: never;
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["SymbolGuardsResponse"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  get_symbol_options_wall_api_market_options__symbol__get: {
+    parameters: {
+      path: {
+        symbol: string;
+      };
+      query?: {
+        refresh?: boolean;
+      };
+      header?: never;
+    };
+    requestBody?: never;
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["OptionsWallResponse"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  get_symbol_orderflow_api_orderflow__symbol__get: {
+    parameters: {
+      path: {
+        symbol: string;
+      };
+      query?: {
+        anchor?: string;
+        interval?: string;
+        lookback?: number;
+        refresh?: boolean;
+      };
+      header?: never;
+    };
+    requestBody?: never;
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["OrderflowAnalysisResponse"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  get_symbol_pine_script_api_trend__symbol__pine_get: {
+    parameters: {
+      path: {
+        symbol: string;
+      };
+      query?: {
+        allow_short?: boolean;
+        entry?: number | null;
+        ev_r?: number | null;
+        interval?: string;
+        p_win?: number | null;
+        preset?: string;
+        refresh?: boolean;
+        stop_loss?: number | null;
+        target_1?: number | null;
+        target_2?: number | null;
+        verdict?: string | null;
+      };
+      header?: never;
+    };
+    requestBody?: never;
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["PineScriptExportResponse"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  get_symbol_prediction_api_predictions__symbol__get: {
+    parameters: {
+      path: {
+        symbol: string;
+      };
+      query?: {
+        reanchor_live?: boolean;
+        refresh_live?: boolean | null;
+      };
+      header?: never;
+    };
+    requestBody?: never;
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["SymbolPredictionResponse"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  get_symbol_sr_anchors_api_market_sr_anchors__symbol__get: {
+    parameters: {
+      path: {
+        symbol: string;
+      };
+      query?: {
+        refresh?: boolean;
+      };
+      header?: never;
+    };
+    requestBody?: never;
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["SrAnchorsResponse"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  get_symbol_trend_analysis_api_trend_analyze__symbol__get: {
+    parameters: {
+      path: {
+        symbol: string;
+      };
+      query?: {
+        allow_short?: boolean;
+        cutoff_index?: number | null;
+        interval?: string;
+        ma_filter?: boolean;
+        period?: string | null;
+        preset?: string;
+        refresh?: boolean;
+        reveal_outcome?: boolean;
+      };
+      header?: never;
+    };
+    requestBody?: never;
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["TrendAnalysisResponse"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  get_system_health_api_settings_health_get: {
+    parameters: {
+      path?: never;
+      query?: never;
+      header?: never;
+    };
+    requestBody?: never;
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["SystemHealthResponse"];
+        };
+      };
+    };
+  };
+  get_trend_alerts_api_trend_alerts_get: {
+    parameters: {
+      path?: never;
+      query?: {
+        limit?: number;
+        unread_only?: boolean;
+      };
+      header?: never;
+    };
+    requestBody?: never;
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["TrendAlertsListResponse"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  get_universe_api_screener_universe_get: {
+    parameters: {
+      path?: never;
+      query?: never;
+      header?: never;
+    };
+    requestBody?: never;
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["ScreenerUniverseResponse"];
+        };
+      };
+    };
+  };
+  get_us_macro_calendar_api_market_macro_calendar_get: {
+    parameters: {
+      path?: never;
+      query?: {
+        refresh?: boolean;
+      };
+      header?: never;
+    };
+    requestBody?: never;
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["MacroCalendarResponse"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  get_watchlist_trend_summary_api_trend_watchlist_summary_get: {
+    parameters: {
+      path?: never;
+      query?: {
+        refresh?: boolean;
+      };
+      header?: never;
+    };
+    requestBody?: never;
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["WatchlistTrendSummaryResponse"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  get_webhook_settings_api_settings_webhook_get: {
+    parameters: {
+      path?: never;
+      query?: never;
+      header?: never;
+    };
+    requestBody?: never;
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["WebhookSettingsPublicResponse"];
+        };
+      };
+    };
+  };
+  intelligence_analyze_event_api_intelligence_analyze_event_post: {
+    parameters: {
+      path?: never;
+      query?: never;
+      header?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": Record<string, unknown>;
+      };
+    };
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["EventAnalysisResponse"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  intelligence_market_news_api_intelligence_news_get: {
+    parameters: {
+      path?: never;
+      query?: {
+        limit?: number;
+        refresh?: boolean;
+        scope?: string;
+        symbol?: string | null;
+      };
+      header?: never;
+    };
+    requestBody?: never;
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["MarketNewsResponse"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  list_scoped_settings_api_settings_get: {
+    parameters: {
+      path?: never;
+      query?: never;
+      header?: never;
+    };
+    requestBody?: never;
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["SettingsListResponse"];
+        };
+      };
+    };
+  };
+  list_strategies_api_backtest_strategies_get: {
+    parameters: {
+      path?: never;
+      query?: never;
+      header?: never;
+    };
+    requestBody?: never;
+    responses: {
+      "200": {
+        content: {
+          "application/json": Array<components["schemas"]["StrategySpecItem"]>;
+        };
+      };
+    };
+  };
+  mark_alerts_read_api_trend_alerts_mark_read_post: {
+    parameters: {
+      path?: never;
+      query?: never;
+      header?: never;
+    };
+    requestBody?: {
+      content: {
+        "application/json": Record<string, unknown>;
+      };
+    };
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["TrendAlertsMarkReadResponse"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  post_research_stress_test_api_research__symbol__stress_test_post: {
+    parameters: {
+      path: {
+        symbol: string;
+      };
+      query?: {
+        refresh?: boolean;
+      };
+      header?: never;
+    };
+    requestBody?: never;
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["ThesisStressTestResponse"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  root__get: {
+    parameters: {
+      path?: never;
+      query?: never;
+      header?: never;
+    };
+    requestBody?: never;
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["RootStatusResponse"];
+        };
+      };
+    };
+  };
+  run_backtest_api_backtest_run_post: {
+    parameters: {
+      path?: never;
+      query?: never;
+      header?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": Record<string, unknown>;
+      };
+    };
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["BacktestRunResponse"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  scan_stocks_api_screener_scan_post: {
+    parameters: {
+      path?: never;
+      query?: never;
+      header?: never;
+    };
+    requestBody?: {
+      content: {
+        "application/json": Record<string, unknown> | null;
+      };
+    };
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["ScreenerScanResponse"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  stream_market_quotes_api_market_stream_get: {
+    parameters: {
+      path?: never;
+      query?: {
+        interval?: number;
+        max_events?: number;
+        symbols?: string | null;
+      };
+      header?: never;
+    };
+    requestBody?: never;
+    responses: {
+      "200": {
+        content: {
+          "text/event-stream": string;
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  test_llm_connection_api_settings_llm_test_post: {
+    parameters: {
+      path?: never;
+      query?: never;
+      header?: never;
+    };
+    requestBody?: {
+      content: {
+        "application/json": Record<string, unknown>;
+      };
+    };
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["LlmConnectionTestResponse"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  test_webhook_push_api_settings_webhook_test_post: {
+    parameters: {
+      path?: never;
+      query?: never;
+      header?: never;
+    };
+    requestBody?: {
+      content: {
+        "application/json": Record<string, unknown>;
+      };
+    };
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["WebhookPushTestResponse"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  trigger_predictions_training_api_predictions_train_post: {
+    parameters: {
+      path?: never;
+      query?: never;
+      header?: {
+        "X-QuantPilot-Service-Secret"?: string | null;
+        "X-QuantPilot-User-Role"?: string | null;
+      };
+    };
+    requestBody?: {
+      content: {
+        "application/json": components["schemas"]["TrainRadarRequest"] | null;
+      };
+    };
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["PredictionsTrainResponse"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  trigger_watchlist_delta_scan_api_trend_watchlist_scan_post: {
+    parameters: {
+      path?: never;
+      query?: never;
+      header?: never;
+    };
+    requestBody?: {
+      content: {
+        "application/json": Record<string, unknown>;
+      };
+    };
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["WatchlistTrendSummaryResponse"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  update_app_config_api_settings_config_post: {
+    parameters: {
+      path?: never;
+      query?: never;
+      header?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": Record<string, unknown>;
+      };
+    };
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["AppConfigUpdateResponse"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  update_daily_report_settings_api_settings_report_put: {
+    parameters: {
+      path?: never;
+      query?: never;
+      header?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": Record<string, unknown>;
+      };
+    };
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["ReportSettingsUpdateResponse"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  update_llm_settings_api_settings_llm_post: {
+    parameters: {
+      path?: never;
+      query?: never;
+      header?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": Record<string, unknown>;
+      };
+    };
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["LlmSettingsUpdateResponse"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  update_webhook_settings_api_settings_webhook_post: {
+    parameters: {
+      path?: never;
+      query?: never;
+      header?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": Record<string, unknown>;
+      };
+    };
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["WebhookSettingsUpdateResponse"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  upsert_scoped_setting_api_settings__key__put: {
+    parameters: {
+      path: {
+        key: string;
+      };
+      query?: never;
+      header?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": Record<string, unknown>;
+      };
+    };
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["SettingMutationResponse"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  workbench_add_symbol_to_group_api_workbench_watchlist_groups__group_id__items_post: {
+    parameters: {
+      path: {
+        group_id: string;
+      };
+      query?: never;
+      header?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": Record<string, unknown>;
+      };
+    };
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["WatchlistGroupMutationResponse"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  workbench_add_watchlist_item_api_workbench_watchlist_items_post: {
+    parameters: {
+      path?: never;
+      query?: never;
+      header?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": Record<string, unknown>;
+      };
+    };
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["WatchlistItemMutationResponse"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  workbench_create_watchlist_group_api_workbench_watchlist_groups_post: {
+    parameters: {
+      path?: never;
+      query?: never;
+      header?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": Record<string, unknown>;
+      };
+    };
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["WatchlistGroupMutationResponse"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  workbench_delete_watchlist_group_api_workbench_watchlist_groups__group_id__delete: {
+    parameters: {
+      path: {
+        group_id: string;
+      };
+      query?: never;
+      header?: never;
+    };
+    requestBody?: never;
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["WatchlistGroupMutationResponse"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  workbench_get_watchlist_api_workbench_watchlist_get: {
+    parameters: {
+      path?: never;
+      query?: never;
+      header?: never;
+    };
+    requestBody?: never;
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["WatchlistResponse"];
+        };
+      };
+    };
+  };
+  workbench_list_watchlist_groups_api_workbench_watchlist_groups_get: {
+    parameters: {
+      path?: never;
+      query?: never;
+      header?: never;
+    };
+    requestBody?: never;
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["WatchlistGroupsResponse"];
+        };
+      };
+    };
+  };
+  workbench_pulse_api_workbench_pulse_get: {
+    parameters: {
+      path?: never;
+      query?: {
+        refresh?: boolean;
+      };
+      header?: never;
+    };
+    requestBody?: never;
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["WorkbenchPulseResponse"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  workbench_remove_symbol_from_group_api_workbench_watchlist_groups__group_id__items__symbol__delete: {
+    parameters: {
+      path: {
+        group_id: string;
+        symbol: string;
+      };
+      query?: never;
+      header?: never;
+    };
+    requestBody?: never;
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["WatchlistGroupMutationResponse"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  workbench_remove_watchlist_item_api_workbench_watchlist_items__symbol__delete: {
+    parameters: {
+      path: {
+        symbol: string;
+      };
+      query?: never;
+      header?: never;
+    };
+    requestBody?: never;
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["WatchlistRemoveItemResponse"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  workbench_replace_watchlist_api_workbench_watchlist_put: {
+    parameters: {
+      path?: never;
+      query?: never;
+      header?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": Record<string, unknown>;
+      };
+    };
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["WatchlistResponse"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+}
+
+export interface paths {
+  "/": {
+    get: operations["root__get"];
+  };
+  "/api/alerts": {
+    get: operations["api_list_alerts_api_alerts_get"];
+    post: operations["api_create_alert_api_alerts_post"];
+  };
+  "/api/alerts/check": {
+    post: operations["api_check_alerts_api_alerts_check_post"];
+  };
+  "/api/alerts/{alert_id}": {
+    delete: operations["api_delete_alert_api_alerts__alert_id__delete"];
+    patch: operations["api_update_alert_api_alerts__alert_id__patch"];
+  };
+  "/api/backtest/batch-validate": {
+    post: operations["api_batch_validate_api_backtest_batch_validate_post"];
+  };
+  "/api/backtest/cash-parking": {
+    post: operations["api_cash_parking_backtest_api_backtest_cash_parking_post"];
+  };
+  "/api/backtest/monte-carlo": {
+    post: operations["api_monte_carlo_api_backtest_monte_carlo_post"];
+  };
+  "/api/backtest/param-heatmap": {
+    post: operations["api_param_heatmap_api_backtest_param_heatmap_post"];
+  };
+  "/api/backtest/run": {
+    post: operations["run_backtest_api_backtest_run_post"];
+  };
+  "/api/backtest/strategies": {
+    get: operations["list_strategies_api_backtest_strategies_get"];
+  };
+  "/api/backtest/walk-forward": {
+    post: operations["api_walk_forward_api_backtest_walk_forward_post"];
+  };
+  "/api/intelligence/analyze-event": {
+    post: operations["intelligence_analyze_event_api_intelligence_analyze_event_post"];
+  };
+  "/api/intelligence/news": {
+    get: operations["intelligence_market_news_api_intelligence_news_get"];
+  };
+  "/api/market/bars/{symbol}": {
+    get: operations["get_bars_api_market_bars__symbol__get"];
+  };
+  "/api/market/fundamentals/{symbol}": {
+    get: operations["get_fundamentals_api_market_fundamentals__symbol__get"];
+  };
+  "/api/market/fx-rates": {
+    get: operations["get_market_fx_rates_api_market_fx_rates_get"];
+  };
+  "/api/market/guards/{symbol}": {
+    get: operations["get_symbol_guards_api_market_guards__symbol__get"];
+  };
+  "/api/market/macro": {
+    get: operations["get_macro_rates_api_market_macro_get"];
+  };
+  "/api/market/macro-calendar": {
+    get: operations["get_us_macro_calendar_api_market_macro_calendar_get"];
+  };
+  "/api/market/options/{symbol}": {
+    get: operations["get_symbol_options_wall_api_market_options__symbol__get"];
+  };
+  "/api/market/overview": {
+    get: operations["get_market_overview_api_market_overview_get"];
+  };
+  "/api/market/providers/catalog": {
+    get: operations["get_market_providers_catalog_api_market_providers_catalog_get"];
+  };
+  "/api/market/quote/{symbol}": {
+    get: operations["get_quote_api_market_quote__symbol__get"];
+  };
+  "/api/market/quotes": {
+    get: operations["get_batch_quotes_api_market_quotes_get"];
+  };
+  "/api/market/regime": {
+    get: operations["get_market_regime_api_market_regime_get"];
+  };
+  "/api/market/sectors": {
+    get: operations["get_sector_heatmap_api_market_sectors_get"];
+  };
+  "/api/market/sr-anchors/{symbol}": {
+    get: operations["get_symbol_sr_anchors_api_market_sr_anchors__symbol__get"];
+  };
+  "/api/market/status": {
+    get: operations["get_data_health_api_market_status_get"];
+  };
+  "/api/market/stream": {
+    get: operations["stream_market_quotes_api_market_stream_get"];
+  };
+  "/api/market/temperature": {
+    get: operations["get_market_temperature_api_market_temperature_get"];
+  };
+  "/api/monitor/deliveries": {
+    get: operations["api_list_unified_deliveries_api_monitor_deliveries_get"];
+  };
+  "/api/monitor/events": {
+    get: operations["api_list_monitor_events_api_monitor_events_get"];
+  };
+  "/api/monitor/notify/test": {
+    post: operations["api_test_unified_notification_api_monitor_notify_test_post"];
+  };
+  "/api/monitor/scan": {
+    post: operations["api_trigger_monitor_scan_api_monitor_scan_post"];
+  };
+  "/api/monitor/status": {
+    get: operations["api_get_system_reliability_status_api_monitor_status_get"];
+  };
+  "/api/orderflow/{symbol}": {
+    get: operations["get_symbol_orderflow_api_orderflow__symbol__get"];
+  };
+  "/api/predictions/ablation": {
+    get: operations["get_orderflow_ml_ablation_api_predictions_ablation_get"];
+  };
+  "/api/predictions/radar": {
+    get: operations["get_predictions_radar_api_predictions_radar_get"];
+  };
+  "/api/predictions/train": {
+    post: operations["trigger_predictions_training_api_predictions_train_post"];
+  };
+  "/api/predictions/{symbol}": {
+    get: operations["get_symbol_prediction_api_predictions__symbol__get"];
+  };
+  "/api/reports/daily": {
+    get: operations["api_list_daily_reports_api_reports_daily_get"];
+  };
+  "/api/reports/daily/deliveries": {
+    get: operations["api_list_daily_deliveries_api_reports_daily_deliveries_get"];
+  };
+  "/api/reports/daily/generate": {
+    post: operations["api_generate_daily_report_api_reports_daily_generate_post"];
+  };
+  "/api/reports/daily/test-send": {
+    post: operations["api_test_send_daily_report_api_reports_daily_test_send_post"];
+  };
+  "/api/reports/daily/{date_str}": {
+    get: operations["api_get_daily_report_api_reports_daily__date_str__get"];
+  };
+  "/api/reports/daily/{date_str}/send": {
+    post: operations["api_send_daily_report_api_reports_daily__date_str__send_post"];
+  };
+  "/api/research/{symbol}": {
+    get: operations["get_research_brief_api_research__symbol__get"];
+  };
+  "/api/research/{symbol}/stress-test": {
+    post: operations["post_research_stress_test_api_research__symbol__stress_test_post"];
+  };
+  "/api/scoring/custom-evaluate": {
+    post: operations["custom_evaluate_api_scoring_custom_evaluate_post"];
+  };
+  "/api/scoring/evaluate/{symbol}": {
+    get: operations["evaluate_symbol_api_scoring_evaluate__symbol__get"];
+  };
+  "/api/scoring/history/{symbol}": {
+    get: operations["get_score_history_api_scoring_history__symbol__get"];
+  };
+  "/api/screener/scan": {
+    post: operations["scan_stocks_api_screener_scan_post"];
+  };
+  "/api/screener/universe": {
+    get: operations["get_universe_api_screener_universe_get"];
+  };
+  "/api/settings": {
+    get: operations["list_scoped_settings_api_settings_get"];
+  };
+  "/api/settings/adapters": {
+    get: operations["get_adapters_status_api_settings_adapters_get"];
+  };
+  "/api/settings/config": {
+    get: operations["get_app_config_api_settings_config_get"];
+    post: operations["update_app_config_api_settings_config_post"];
+  };
+  "/api/settings/health": {
+    get: operations["get_system_health_api_settings_health_get"];
+  };
+  "/api/settings/llm": {
+    get: operations["get_llm_settings_api_settings_llm_get"];
+    post: operations["update_llm_settings_api_settings_llm_post"];
+  };
+  "/api/settings/llm/test": {
+    post: operations["test_llm_connection_api_settings_llm_test_post"];
+  };
+  "/api/settings/reachability": {
+    get: operations["get_reachability_probe_api_settings_reachability_get"];
+  };
+  "/api/settings/report": {
+    get: operations["get_daily_report_settings_api_settings_report_get"];
+    put: operations["update_daily_report_settings_api_settings_report_put"];
+  };
+  "/api/settings/webhook": {
+    get: operations["get_webhook_settings_api_settings_webhook_get"];
+    post: operations["update_webhook_settings_api_settings_webhook_post"];
+  };
+  "/api/settings/webhook/test": {
+    post: operations["test_webhook_push_api_settings_webhook_test_post"];
+  };
+  "/api/settings/{key}": {
+    put: operations["upsert_scoped_setting_api_settings__key__put"];
+  };
+  "/api/signals/active": {
+    get: operations["get_active_signals_api_signals_active_get"];
+  };
+  "/api/signals/calibration": {
+    get: operations["api_get_signal_calibration_api_signals_calibration_get"];
+  };
+  "/api/signals/confirm-order": {
+    post: operations["confirm_order_api_signals_confirm_order_post"];
+  };
+  "/api/signals/daily-brief": {
+    get: operations["get_daily_brief_api_signals_daily_brief_get"];
+  };
+  "/api/signals/generate-plan/{symbol}": {
+    post: operations["generate_trade_plan_api_signals_generate_plan__symbol__post"];
+  };
+  "/api/signals/ledger": {
+    get: operations["api_get_signal_ledger_api_signals_ledger_get"];
+  };
+  "/api/signals/ledger/backfill": {
+    post: operations["api_backfill_signal_ledger_api_signals_ledger_backfill_post"];
+  };
+  "/api/signals/portfolio": {
+    get: operations["get_portfolio_api_signals_portfolio_get"];
+  };
+  "/api/signals/webhook/events": {
+    get: operations["api_list_webhook_events_api_signals_webhook_events_get"];
+  };
+  "/api/signals/webhook/secret": {
+    post: operations["api_save_webhook_secret_api_signals_webhook_secret_post"];
+  };
+  "/api/signals/webhook/test": {
+    post: operations["api_simulate_tradingview_webhook_api_signals_webhook_test_post"];
+  };
+  "/api/signals/webhook/tradingview": {
+    post: operations["api_ingest_tradingview_webhook_api_signals_webhook_tradingview_post"];
+  };
+  "/api/signals/weekly-digest": {
+    get: operations["api_get_weekly_digest_api_signals_weekly_digest_get"];
+  };
+  "/api/signals/weekly-digest/push": {
+    post: operations["api_push_weekly_digest_api_signals_weekly_digest_push_post"];
+  };
+  "/api/strategy-lab/arena/run": {
+    post: operations["api_run_8_family_arena_api_strategy_lab_arena_run_post"];
+  };
+  "/api/strategy-lab/drift/check": {
+    post: operations["api_trigger_drift_check_api_strategy_lab_drift_check_post"];
+  };
+  "/api/strategy-lab/experiments": {
+    get: operations["api_list_experiments_api_strategy_lab_experiments_get"];
+  };
+  "/api/strategy-lab/experiments/{experiment_id}": {
+    delete: operations["api_delete_experiment_forbidden_api_strategy_lab_experiments__experiment_id__delete"];
+  };
+  "/api/strategy-lab/factors": {
+    get: operations["api_list_causal_factors_api_strategy_lab_factors_get"];
+  };
+  "/api/strategy-lab/factors/evaluate": {
+    post: operations["api_evaluate_causal_factors_api_strategy_lab_factors_evaluate_post"];
+  };
+  "/api/strategy-lab/families": {
+    get: operations["api_list_strategy_families_api_strategy_lab_families_get"];
+  };
+  "/api/strategy-lab/overview": {
+    get: operations["api_strategy_lab_overview_api_strategy_lab_overview_get"];
+  };
+  "/api/strategy-lab/rd/evaluate-expression": {
+    post: operations["api_rd_evaluate_expression_api_strategy_lab_rd_evaluate_expression_post"];
+  };
+  "/api/strategy-lab/rd/hypotheses/{hypothesis_id}": {
+    delete: operations["api_forbid_delete_rd_archive_api_strategy_lab_rd_hypotheses__hypothesis_id__delete"];
+  };
+  "/api/strategy-lab/rd/overview": {
+    get: operations["api_rd_overview_api_strategy_lab_rd_overview_get"];
+  };
+  "/api/strategy-lab/rd/run": {
+    post: operations["api_rd_run_discovery_api_strategy_lab_rd_run_post"];
+  };
+  "/api/strategy-lab/rd/sandbox-spec": {
+    get: operations["api_rd_sandbox_spec_api_strategy_lab_rd_sandbox_spec_get"];
+  };
+  "/api/strategy-lab/rd/sessions/{session_id}": {
+    delete: operations["api_forbid_delete_rd_archive_api_strategy_lab_rd_sessions__session_id__delete"];
+  };
+  "/api/strategy-lab/validations": {
+    get: operations["api_list_validation_reports_api_strategy_lab_validations_get"];
+  };
+  "/api/strategy-lab/validations/{report_id}": {
+    get: operations["api_get_validation_report_api_strategy_lab_validations__report_id__get"];
+  };
+  "/api/strategy-lab/verify": {
+    post: operations["api_run_12_stage_verification_api_strategy_lab_verify_post"];
+  };
+  "/api/strategy-lab/versions": {
+    get: operations["api_list_strategy_versions_api_strategy_lab_versions_get"];
+    post: operations["api_register_strategy_version_api_strategy_lab_versions_post"];
+  };
+  "/api/strategy-lab/versions/{version_id}/approve-live": {
+    post: operations["api_approve_version_live_api_strategy_lab_versions__version_id__approve_live_post"];
+  };
+  "/api/strategy-lab/versions/{version_id}/promote-shadow": {
+    post: operations["api_promote_version_shadow_api_strategy_lab_versions__version_id__promote_shadow_post"];
+  };
+  "/api/strategy-lab/versions/{version_id}/retire": {
+    post: operations["api_retire_version_api_strategy_lab_versions__version_id__retire_post"];
+  };
+  "/api/trading/accounts": {
+    get: operations["api_list_accounts_api_trading_accounts_get"];
+    post: operations["api_create_account_api_trading_accounts_post"];
+  };
+  "/api/trading/accounts/{account_id}": {
+    delete: operations["api_delete_account_api_trading_accounts__account_id__delete"];
+    patch: operations["api_update_account_api_trading_accounts__account_id__patch"];
+  };
+  "/api/trading/accounts/{account_id}/sync": {
+    post: operations["api_sync_account_api_trading_accounts__account_id__sync_post"];
+  };
+  "/api/trading/accounts/{account_id}/test": {
+    post: operations["api_test_account_api_trading_accounts__account_id__test_post"];
+  };
+  "/api/trading/approvals": {
+    get: operations["api_list_strategy_approvals_api_trading_approvals_get"];
+    post: operations["api_create_strategy_approval_api_trading_approvals_post"];
+  };
+  "/api/trading/approvals/{approval_id}/revoke": {
+    post: operations["api_revoke_strategy_approval_api_trading_approvals__approval_id__revoke_post"];
+  };
+  "/api/trading/bots": {
+    get: operations["api_list_trading_bots_api_trading_bots_get"];
+    post: operations["api_create_trading_bot_api_trading_bots_post"];
+  };
+  "/api/trading/bots/run-all": {
+    post: operations["api_run_all_trading_bots_api_trading_bots_run_all_post"];
+  };
+  "/api/trading/bots/{bot_id}": {
+    get: operations["api_get_trading_bot_api_trading_bots__bot_id__get"];
+    delete: operations["api_delete_trading_bot_api_trading_bots__bot_id__delete"];
+    patch: operations["api_update_trading_bot_api_trading_bots__bot_id__patch"];
+  };
+  "/api/trading/bots/{bot_id}/run": {
+    post: operations["api_run_trading_bot_api_trading_bots__bot_id__run_post"];
+  };
+  "/api/trading/journal": {
+    get: operations["api_get_trade_journal_api_trading_journal_get"];
+  };
+  "/api/trading/journal/review": {
+    post: operations["api_generate_journal_review_api_trading_journal_review_post"];
+  };
+  "/api/trading/kill-switch": {
+    post: operations["api_kill_switch_api_trading_kill_switch_post"];
+  };
+  "/api/trading/laws/evaluate": {
+    post: operations["api_evaluate_trade_laws_api_trading_laws_evaluate_post"];
+  };
+  "/api/trading/onchain/assets": {
+    get: operations["api_list_onchain_assets_api_trading_onchain_assets_get"];
+    post: operations["api_upsert_onchain_asset_api_trading_onchain_assets_post"];
+  };
+  "/api/trading/onchain/pretrade-check": {
+    post: operations["api_onchain_pretrade_check_api_trading_onchain_pretrade_check_post"];
+  };
+  "/api/trading/orders": {
+    get: operations["api_list_orders_api_trading_orders_get"];
+  };
+  "/api/trading/orders/intent": {
+    post: operations["api_submit_order_intent_api_trading_orders_intent_post"];
+  };
+  "/api/trading/orders/reconcile": {
+    post: operations["api_reconcile_orders_api_trading_orders_reconcile_post"];
+  };
+  "/api/trading/orders/{order_id}/cancel": {
+    post: operations["api_cancel_order_api_trading_orders__order_id__cancel_post"];
+  };
+  "/api/trading/orders/{order_id}/confirm": {
+    post: operations["api_confirm_order_api_trading_orders__order_id__confirm_post"];
+  };
+  "/api/trading/portfolio/diagnostics": {
+    get: operations["api_portfolio_diagnostics_api_trading_portfolio_diagnostics_get"];
+    post: operations["api_custom_portfolio_diagnostics_api_trading_portfolio_diagnostics_post"];
+  };
+  "/api/trading/portfolio/overview": {
+    get: operations["api_portfolio_overview_api_trading_portfolio_overview_get"];
+  };
+  "/api/trading/protections/status": {
+    get: operations["api_protections_status_api_trading_protections_status_get"];
+  };
+  "/api/trading/risk-policy": {
+    get: operations["api_get_risk_policy_api_trading_risk_policy_get"];
+    post: operations["api_update_risk_policy_api_trading_risk_policy_post"];
+  };
+  "/api/trading/shadow/sessions": {
+    get: operations["api_list_shadow_sessions_api_trading_shadow_sessions_get"];
+    post: operations["api_create_shadow_session_api_trading_shadow_sessions_post"];
+  };
+  "/api/trading/shadow/sessions/step-all": {
+    post: operations["api_step_all_shadow_sessions_api_trading_shadow_sessions_step_all_post"];
+  };
+  "/api/trading/shadow/sessions/{session_id}": {
+    get: operations["api_get_shadow_session_api_trading_shadow_sessions__session_id__get"];
+    delete: operations["api_delete_shadow_session_api_trading_shadow_sessions__session_id__delete"];
+    patch: operations["api_update_shadow_session_api_trading_shadow_sessions__session_id__patch"];
+  };
+  "/api/trading/shadow/sessions/{session_id}/step": {
+    post: operations["api_step_shadow_session_api_trading_shadow_sessions__session_id__step_post"];
+  };
+  "/api/trading/strategy-positions": {
+    get: operations["api_list_strategy_positions_api_trading_strategy_positions_get"];
+  };
+  "/api/trading/unlock-live": {
+    post: operations["api_unlock_live_api_trading_unlock_live_post"];
+  };
+  "/api/trading/veto/evaluate": {
+    post: operations["api_evaluate_trade_veto_api_trading_veto_evaluate_post"];
+  };
+  "/api/trend/alerts": {
+    get: operations["get_trend_alerts_api_trend_alerts_get"];
+  };
+  "/api/trend/alerts/mark-read": {
+    post: operations["mark_alerts_read_api_trend_alerts_mark_read_post"];
+  };
+  "/api/trend/analyze/{symbol}": {
+    get: operations["get_symbol_trend_analysis_api_trend_analyze__symbol__get"];
+  };
+  "/api/trend/watchlist/scan": {
+    post: operations["trigger_watchlist_delta_scan_api_trend_watchlist_scan_post"];
+  };
+  "/api/trend/watchlist/summary": {
+    get: operations["get_watchlist_trend_summary_api_trend_watchlist_summary_get"];
+  };
+  "/api/trend/{symbol}/pine": {
+    get: operations["get_symbol_pine_script_api_trend__symbol__pine_get"];
+  };
+  "/api/workbench/pulse": {
+    get: operations["workbench_pulse_api_workbench_pulse_get"];
+  };
+  "/api/workbench/watchlist": {
+    get: operations["workbench_get_watchlist_api_workbench_watchlist_get"];
+    put: operations["workbench_replace_watchlist_api_workbench_watchlist_put"];
+  };
+  "/api/workbench/watchlist/groups": {
+    get: operations["workbench_list_watchlist_groups_api_workbench_watchlist_groups_get"];
+    post: operations["workbench_create_watchlist_group_api_workbench_watchlist_groups_post"];
+  };
+  "/api/workbench/watchlist/groups/{group_id}": {
+    delete: operations["workbench_delete_watchlist_group_api_workbench_watchlist_groups__group_id__delete"];
+  };
+  "/api/workbench/watchlist/groups/{group_id}/items": {
+    post: operations["workbench_add_symbol_to_group_api_workbench_watchlist_groups__group_id__items_post"];
+  };
+  "/api/workbench/watchlist/groups/{group_id}/items/{symbol}": {
+    delete: operations["workbench_remove_symbol_from_group_api_workbench_watchlist_groups__group_id__items__symbol__delete"];
+  };
+  "/api/workbench/watchlist/items": {
+    post: operations["workbench_add_watchlist_item_api_workbench_watchlist_items_post"];
+  };
+  "/api/workbench/watchlist/items/{symbol}": {
+    delete: operations["workbench_remove_watchlist_item_api_workbench_watchlist_items__symbol__delete"];
+  };
+}
+
+export type Schema<K extends keyof components["schemas"]> = components["schemas"][K];
+
+type JsonResponseOf<Op> = Op extends { responses: infer R }
+  ? "200" extends keyof R
+    ? R["200"] extends { content: { "application/json": infer J } }
+      ? J
+      : unknown
+    : "201" extends keyof R
+      ? R["201"] extends { content: { "application/json": infer J2 } }
+        ? J2
+        : unknown
+      : unknown
+  : unknown;
+
+export type ApiJsonResponse<
+  P extends keyof paths,
+  M extends keyof paths[P],
+> = JsonResponseOf<paths[P][M]>;
+
+/**
+ * Safely narrow or degrade unknown enum values in UI rendering without throwing (A39).
+ * Formal execution callers should still reject `UNKNOWN` explicitly.
+ */
+export function coerceKnownEnum<const T extends readonly string[]>(
+  value: string | null | undefined,
+  allowed: T,
+  fallback: T[number] | "UNKNOWN" = "UNKNOWN",
+): T[number] | "UNKNOWN" {
+  if (typeof value === "string" && (allowed as readonly string[]).includes(value)) {
+    return value as T[number];
+  }
+  return fallback;
+}
+
+/**
+ * Preserve nullable numbers strictly (`null` stays `null`, never coerced to `0` — A39).
+ */
+export function preserveNullableNumber(value: unknown): number | null {
+  if (value === null || value === undefined) return null;
+  if (typeof value === "number" && Number.isFinite(value)) return value;
+  return null;
+}
+
+export class OpenApiClientError extends Error {
+  readonly status: number;
+  readonly code: string;
+  readonly detail: unknown;
+  readonly payload: unknown;
+
+  constructor(status: number, code: string, message: string, detail?: unknown, payload?: unknown) {
+    super(message);
+    this.name = "OpenApiClientError";
+    this.status = status;
+    this.code = code;
+    this.detail = detail;
+    this.payload = payload;
+  }
+}
+
+export function buildOpenApiPath(
+  pathTemplate: string,
+  pathParams?: Record<string, string | number>,
+  query?: Record<string, string | number | boolean | null | undefined>,
+): string {
+  let resolved = pathTemplate;
+  if (pathParams) {
+    for (const [k, v] of Object.entries(pathParams)) {
+      resolved = resolved.replace(`{${k}}`, encodeURIComponent(String(v)));
+    }
+  }
+  if (query) {
+    const sp = new URLSearchParams();
+    for (const [k, v] of Object.entries(query)) {
+      if (v !== undefined && v !== null) {
+        sp.set(k, String(v));
+      }
+    }
+    const qs = sp.toString();
+    if (qs) resolved = `${resolved}?${qs}`;
+  }
+  return resolved;
+}
+
+export interface OpenApiRequestOptions {
+  baseUrl?: string;
+  mapToBffGateway?: boolean;
+  pathParams?: Record<string, string | number>;
+  query?: Record<string, string | number | boolean | null | undefined>;
+  body?: unknown;
+  headers?: HeadersInit;
+  signal?: AbortSignal;
+  fetchImpl?: typeof fetch;
+}
+
+export async function openapiFetch<
+  P extends keyof paths & string,
+  M extends keyof paths[P] & string,
+>(
+  path: P,
+  method: M,
+  options: OpenApiRequestOptions = {},
+): Promise<ApiJsonResponse<P, M>> {
+  const fetchFn = options.fetchImpl ?? fetch;
+  const rawPath = buildOpenApiPath(path, options.pathParams, options.query);
+  const useBff = options.mapToBffGateway ?? !options.baseUrl;
+  const finalUrl = useBff && rawPath.startsWith("/api/")
+    ? `/api/qp/${rawPath.slice(5)}`
+    : `${(options.baseUrl ?? "").replace(/\/+$/, "")}${rawPath}`;
+
+  const headers = new Headers(options.headers);
+  let serializedBody: BodyInit | undefined;
+  if (options.body !== undefined) {
+    if (!headers.has("content-type")) {
+      headers.set("content-type", "application/json");
+    }
+    serializedBody = JSON.stringify(options.body);
+  }
+
+  const resp = await fetchFn(finalUrl, {
+    method: method.toUpperCase(),
+    headers,
+    body: serializedBody,
+    cache: "no-store",
+    signal: options.signal,
+  });
+
+  const contentType = resp.headers.get("content-type") || "";
+  const data: unknown = contentType.includes("application/json")
+    ? await resp.json()
+    : await resp.text();
+
+  if (!resp.ok) {
+    const obj = typeof data === "object" && data !== null ? (data as Record<string, unknown>) : {};
+    const detail = obj.detail;
+    const detailObj =
+      typeof detail === "object" && detail !== null ? (detail as Record<string, unknown>) : null;
+    const code =
+      (typeof obj.code === "string" && obj.code) ||
+      (detailObj && typeof detailObj.code === "string" ? detailObj.code : "HTTP_ERROR");
+    const msg =
+      (detailObj && typeof detailObj.message === "string" && detailObj.message) ||
+      (typeof detail === "string" && detail) ||
+      `HTTP ${resp.status}`;
+    throw new OpenApiClientError(resp.status, code, msg, detail, data);
+  }
+
+  return data as ApiJsonResponse<P, M>;
+}
+
+export function createQuantPilotOpenApiClient(defaults: Omit<OpenApiRequestOptions, "pathParams" | "query" | "body" | "signal"> = {}) {
+  return {
+    request<P extends keyof paths & string, M extends keyof paths[P] & string>(
+      path: P,
+      method: M,
+      options: OpenApiRequestOptions = {},
+    ): Promise<ApiJsonResponse<P, M>> {
+      return openapiFetch(path, method, { ...defaults, ...options });
+    },
+  };
+}

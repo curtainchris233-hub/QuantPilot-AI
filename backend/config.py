@@ -1,21 +1,60 @@
+import logging
 import os
 from pathlib import Path
-from typing import List
+from typing import Dict, List, Optional
+
+from pydantic import AliasChoices, Field, PrivateAttr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 BASE_DIR = Path(__file__).resolve().parent
+_DEFAULT_SQLITE_URL = f"sqlite:///{BASE_DIR}/data/quantpilot.db"
+
+VALID_RUNTIME_MODES = frozenset({"cloud", "local_research", "development"})
+
+
+def normalize_runtime_mode(raw: Optional[str], environment: Optional[str] = None) -> str:
+    """Normalize runtime mode into canonical 'cloud' | 'local_research' | 'development'."""
+    cleaned = str(raw or "").strip()
+    if cleaned:
+        norm = cleaned.lower().replace("-", "_")
+        if norm == "local_research":
+            return "local_research"
+        if norm in ("cloud", "production", "prod"):
+            return "cloud"
+        if norm in ("development", "dev", "local_dev"):
+            return "development"
+        raise ValueError(
+            f"Unsupported RUNTIME_MODE: {raw!r}. Expected 'cloud', 'local_research', or 'development'."
+        )
+    env_norm = str(environment or "development").strip().lower()
+    return "cloud" if env_norm == "production" else "development"
+
+
+def sqlite_url_for_path(db_path: Path | str) -> str:
+    """Construct a POSIX-normalized SQLite SQLAlchemy URL without percent-encoding CJK characters."""
+    resolved = Path(db_path).expanduser().resolve()
+    return f"sqlite:///{resolved.as_posix()}"
+
 
 class Settings(BaseSettings):
     APP_NAME: str = "QuantPilot AI"
     APP_VERSION: str = "4.4.0"
     ENVIRONMENT: str = "development"
+    RUNTIME_MODE: str = ""
     DEBUG: bool = True
     HOST: str = "127.0.0.1"
     PORT: int = 8000
 
+    # Desktop / Local Research OS UserData directory & per-launch loopback session token (v4.5 D02)
+    QUANTPILOT_USER_DATA_DIR: str = Field(
+        default="",
+        validation_alias=AliasChoices("QUANTPILOT_USER_DATA_DIR", "QP_DATA_DIR"),
+    )
+    LOCAL_SESSION_TOKEN: str = ""
+
     # Database
-    DATABASE_URL: str = f"sqlite:///{BASE_DIR}/data/quantpilot.db"
-    
+    DATABASE_URL: str = _DEFAULT_SQLITE_URL
+
     # Cache
     REDIS_URL: str = "redis://localhost:6379/0"
     USE_REDIS: bool = False
@@ -104,11 +143,48 @@ class Settings(BaseSettings):
         "http://127.0.0.1:8000"
     ]
 
+    _runtime_mode_explicit: bool = PrivateAttr(default=False)
+    _initial_default_runtime_mode: Optional[str] = PrivateAttr(default=None)
+    _initial_user_data_dir: str = PrivateAttr(default="")
+
     model_config = SettingsConfigDict(
         env_file=str(BASE_DIR / ".env"),
         env_file_encoding="utf-8",
-        extra="ignore"
+        extra="ignore",
+        populate_by_name=True,
     )
+
+    @model_validator(mode="after")
+    def _finalize_runtime_and_user_data_paths(self) -> "Settings":
+        was_explicit = bool(self.RUNTIME_MODE.strip()) or (
+            "RUNTIME_MODE" in self.model_fields_set and bool(str(self.RUNTIME_MODE or "").strip())
+        )
+        resolved_mode = normalize_runtime_mode(self.RUNTIME_MODE, self.ENVIRONMENT)
+        self._runtime_mode_explicit = was_explicit
+        self._initial_default_runtime_mode = None if was_explicit else resolved_mode
+        self.RUNTIME_MODE = resolved_mode
+
+        if self.RUNTIME_MODE == "local_research":
+            # Desktop local research mode MUST NEVER run cloud cron/monitor schedulers (Manual §9.1)
+            self.ENABLE_SCHEDULER = False
+
+        raw_udir = str(self.QUANTPILOT_USER_DATA_DIR or "").strip()
+        self._initial_user_data_dir = raw_udir
+        if raw_udir:
+            user_dir = Path(raw_udir).expanduser().resolve()
+            for sub in ("state", "market_parquet", "logs", "backups"):
+                (user_dir / sub).mkdir(parents=True, exist_ok=True)
+            self.QUANTPILOT_USER_DATA_DIR = str(user_dir)
+            db_explicit = (
+                "DATABASE_URL" in self.model_fields_set
+                and self.DATABASE_URL != _DEFAULT_SQLITE_URL
+            ) or (
+                bool(os.environ.get("DATABASE_URL", "").strip())
+                and os.environ.get("DATABASE_URL", "").strip() != _DEFAULT_SQLITE_URL
+            )
+            if not db_explicit and self.DATABASE_URL == _DEFAULT_SQLITE_URL:
+                self.DATABASE_URL = sqlite_url_for_path(user_dir / "state" / "quantpilot_local.db")
+        return self
 
 
 def mask_secret(secret: str | None) -> str:
@@ -151,10 +227,10 @@ def _load_saved_llm_row() -> dict:
     """Safely load persisted server-side LLM overrides from app_settings if available."""
     try:
         import json
-        from database import Base, SessionLocal, engine
+        from database import SessionLocal, ensure_settings_tables
         from models.setting import AppSetting
 
-        Base.metadata.create_all(bind=engine, tables=[AppSetting.__table__])
+        ensure_settings_tables()
         db = SessionLocal()
         try:
             row = db.query(AppSetting).filter_by(key=LLM_SETTING_ROW_KEY).first()
@@ -173,8 +249,8 @@ def save_llm_settings(payload: dict) -> dict:
     """Validate and persist server-side LLM configuration without ever returning raw keys."""
     import json
     from datetime import datetime, timezone
-    from database import Base, SessionLocal, engine
-    from models.setting import AppSetting
+    from database import SessionLocal, ensure_settings_tables
+    from models.setting import AppSetting, LOCAL_AUTHORITATIVE
 
     existing = _load_saved_llm_row()
     provider = str(
@@ -229,15 +305,22 @@ def save_llm_settings(payload: dict) -> dict:
         "updated_at": now_iso,
     }
 
-    Base.metadata.create_all(bind=engine, tables=[AppSetting.__table__])
+    ensure_settings_tables()
     db = SessionLocal()
     try:
         row = db.query(AppSetting).filter_by(key=LLM_SETTING_ROW_KEY).first()
         serialized = json.dumps(record, ensure_ascii=False)
         if row is None:
-            db.add(AppSetting(key=LLM_SETTING_ROW_KEY, value_json=serialized))
+            db.add(
+                AppSetting(
+                    key=LLM_SETTING_ROW_KEY,
+                    value_json=serialized,
+                    scope=LOCAL_AUTHORITATIVE,
+                )
+            )
         else:
             row.value_json = serialized
+            row.scope = LOCAL_AUTHORITATIVE
         db.commit()
     except Exception:
         db.rollback()
@@ -324,9 +407,154 @@ def get_llm_settings_public() -> dict:
             for k, v in _LLM_PROVIDER_DEFAULTS.items()
         },
         "updated_at": cfg["updated_at"],
+        "scope": "LOCAL_AUTHORITATIVE",
     }
 
 
+def get_effective_runtime_mode(cfg: Optional[Settings] = None) -> str:
+    """Resolve active runtime mode dynamically, honoring both env overrides and monkeypatches."""
+    s = cfg or settings
+    if cfg is None:
+        env_raw = os.environ.get("RUNTIME_MODE", "").strip()
+        if env_raw:
+            return normalize_runtime_mode(env_raw, s.ENVIRONMENT)
+    raw_attr = str(getattr(s, "RUNTIME_MODE", "") or "").strip()
+    init_default = getattr(s, "_initial_default_runtime_mode", None)
+    if init_default is not None and raw_attr == init_default:
+        return normalize_runtime_mode("", s.ENVIRONMENT)
+    return normalize_runtime_mode(raw_attr, s.ENVIRONMENT)
+
+
+def get_runtime_mode(cfg: Optional[Settings] = None) -> str:
+    """Alias for get_effective_runtime_mode."""
+    return get_effective_runtime_mode(cfg)
+
+
+def is_scheduler_enabled(cfg: Optional[Settings] = None) -> bool:
+    """Return False unconditionally in local_research mode; otherwise honor ENABLE_SCHEDULER."""
+    if get_effective_runtime_mode(cfg) == "local_research":
+        return False
+    s = cfg or settings
+    return bool(getattr(s, "ENABLE_SCHEDULER", True))
+
+
+def resolve_user_data_dir(cfg: Optional[Settings] = None) -> Optional[Path]:
+    """Resolve optional OS user-data directory from QUANTPILOT_USER_DATA_DIR or QP_DATA_DIR."""
+    if cfg is not None:
+        raw = str(getattr(cfg, "QUANTPILOT_USER_DATA_DIR", "") or "").strip()
+        return Path(raw).expanduser().resolve() if raw else None
+
+    init_val = getattr(settings, "_initial_user_data_dir", "")
+    attr_val = str(getattr(settings, "QUANTPILOT_USER_DATA_DIR", "") or "").strip()
+    if attr_val and attr_val != init_val:
+        return Path(attr_val).expanduser().resolve()
+
+    env_val = (
+        os.environ.get("QUANTPILOT_USER_DATA_DIR", "").strip()
+        or os.environ.get("QP_DATA_DIR", "").strip()
+    )
+    if env_val:
+        return Path(env_val).expanduser().resolve()
+
+    if attr_val:
+        return Path(attr_val).expanduser().resolve()
+    return None
+
+
+def get_user_data_paths(cfg: Optional[Settings] = None, *, ensure_dirs: bool = True) -> Dict[str, Path]:
+    """Resolve canonical local state/market_parquet/vault/logs/backups paths."""
+    user_dir = resolve_user_data_dir(cfg)
+    if user_dir is not None:
+        state_dir = user_dir / "state"
+        market_parquet_dir = user_dir / "market_parquet"
+        logs_dir = user_dir / "logs"
+        backups_dir = user_dir / "backups"
+        if ensure_dirs:
+            for d in (user_dir, state_dir, market_parquet_dir, logs_dir, backups_dir):
+                d.mkdir(parents=True, exist_ok=True)
+        return {
+            "root": user_dir,
+            "state_dir": state_dir,
+            "sqlite_db": state_dir / "quantpilot_local.db",
+            "market_parquet_dir": market_parquet_dir,
+            "vault_key_path": state_dir / "vault.key",
+            "logs_dir": logs_dir,
+            "log_file": logs_dir / "quantpilot_local.log",
+            "backups_dir": backups_dir,
+        }
+
+    legacy_root = (BASE_DIR / "data").resolve()
+    if ensure_dirs:
+        legacy_root.mkdir(parents=True, exist_ok=True)
+    return {
+        "root": legacy_root,
+        "state_dir": legacy_root,
+        "sqlite_db": legacy_root / "quantpilot.db",
+        "market_parquet_dir": legacy_root / "r2_local",
+        "vault_key_path": legacy_root / "vault.key",
+        "logs_dir": legacy_root / "logs",
+        "log_file": legacy_root / "logs" / "quantpilot.log",
+        "backups_dir": legacy_root / "backups",
+    }
+
+
+def resolve_user_data_paths(cfg: Optional[Settings] = None, *, ensure_dirs: bool = True) -> Dict[str, Path]:
+    """Alias for get_user_data_paths."""
+    return get_user_data_paths(cfg, ensure_dirs=ensure_dirs)
+
+
+def get_sqlite_db_path(cfg: Optional[Settings] = None, *, ensure_dirs: bool = True) -> Path:
+    return get_user_data_paths(cfg, ensure_dirs=ensure_dirs)["sqlite_db"]
+
+
+def get_local_parquet_dir(cfg: Optional[Settings] = None, *, ensure_dirs: bool = True) -> Path:
+    return get_user_data_paths(cfg, ensure_dirs=ensure_dirs)["market_parquet_dir"]
+
+
+def get_vault_key_path(cfg: Optional[Settings] = None, *, ensure_dirs: bool = True) -> Path:
+    return get_user_data_paths(cfg, ensure_dirs=ensure_dirs)["vault_key_path"]
+
+
+def get_logs_dir(cfg: Optional[Settings] = None, *, ensure_dirs: bool = True) -> Path:
+    return get_user_data_paths(cfg, ensure_dirs=ensure_dirs)["logs_dir"]
+
+
+def get_backups_dir(cfg: Optional[Settings] = None, *, ensure_dirs: bool = True) -> Path:
+    return get_user_data_paths(cfg, ensure_dirs=ensure_dirs)["backups_dir"]
+
+
+def configure_local_file_logging(cfg: Optional[Settings] = None) -> Optional[Path]:
+    """Attach an idempotent UTF-8 FileHandler into <user_data_dir>/logs when configured."""
+    if resolve_user_data_dir(cfg) is None:
+        return None
+    paths = get_user_data_paths(cfg, ensure_dirs=True)
+    log_file = paths["log_file"]
+    root_logger = logging.getLogger()
+
+    for handler in list(root_logger.handlers):
+        existing_target = getattr(handler, "_quantpilot_user_log_path", None)
+        if existing_target is not None:
+            if Path(existing_target) == log_file:
+                return log_file
+            root_logger.removeHandler(handler)
+            try:
+                handler.close()
+            except Exception:
+                pass
+
+    file_handler = logging.FileHandler(str(log_file), encoding="utf-8")
+    file_handler.setFormatter(
+        logging.Formatter("%(asctime)s [%(levelname)s] %(name)s: %(message)s")
+    )
+    setattr(file_handler, "_quantpilot_user_log_path", str(log_file))
+    root_logger.addHandler(file_handler)
+    logging.getLogger("QuantPilot").info(
+        "Initialized local workstation file logging at userData logs directory."
+    )
+    file_handler.flush()
+    return log_file
+
+
 settings = Settings()
-if settings.DATABASE_URL.startswith("sqlite"):
+if settings.DATABASE_URL.startswith("sqlite") and not settings.QUANTPILOT_USER_DATA_DIR.strip():
     os.makedirs(BASE_DIR / "data", exist_ok=True)

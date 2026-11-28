@@ -14,6 +14,12 @@ from ml.predictor_5y import (
     get_symbol_prediction_and_projection,
     train_and_snapshot_5y_radar,
 )
+from schemas.predictions import (
+    OrderflowAblationResponse,
+    PredictionsRadarResponse,
+    PredictionsTrainResponse,
+    SymbolPredictionResponse,
+)
 from security.service_auth import require_admin_service
 
 router = APIRouter(prefix="/api/predictions", tags=["AI Predictions & 15D Spacetime"])
@@ -36,7 +42,11 @@ class TrainRadarRequest(BaseModel):
     )
 
 
-@router.get("/radar")
+@router.get(
+    "/radar",
+    response_model=PredictionsRadarResponse,
+    response_model_exclude_unset=True,
+)
 def get_predictions_radar(
     reanchor_live: bool = Query(
         True,
@@ -47,7 +57,11 @@ def get_predictions_radar(
     return get_cached_radar_snapshot(reanchor_live=reanchor_live)
 
 
-@router.post("/train")
+@router.post(
+    "/train",
+    response_model=PredictionsTrainResponse,
+    response_model_exclude_unset=True,
+)
 def trigger_predictions_training(
     payload: Optional[TrainRadarRequest] = Body(default=None),
     _admin: Dict[str, str] = Depends(require_admin_service),
@@ -81,7 +95,11 @@ def trigger_predictions_training(
     return {k: v for k, v in snap.items() if k != "projections"}
 
 
-@router.get("/ablation")
+@router.get(
+    "/ablation",
+    response_model=OrderflowAblationResponse,
+    response_model_exclude_unset=True,
+)
 def get_orderflow_ml_ablation(
     request: Request,
     refresh: bool = Query(False, description="Force recompute 24F vs 28F purged OOS orderflow ablation"),
@@ -100,7 +118,11 @@ def get_orderflow_ml_ablation(
     return get_or_compute_orderflow_ablation(force_refresh=refresh)
 
 
-@router.get("/{symbol}")
+@router.get(
+    "/{symbol}",
+    response_model=SymbolPredictionResponse,
+    response_model_exclude_unset=True,
+)
 def get_symbol_prediction(
     symbol: str,
     reanchor_live: bool = Query(

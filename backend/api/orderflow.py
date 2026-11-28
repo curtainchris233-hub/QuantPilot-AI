@@ -9,11 +9,16 @@ from fastapi import APIRouter, HTTPException, Query
 
 from data_gateway.symbols import InvalidSymbolError
 from orderflow.service import OrderflowDataUnavailableError, analyze_symbol_orderflow
+from schemas.orderflow import OrderflowAnalysisResponse
 
 router = APIRouter(prefix="/api/orderflow", tags=["Orderflow Lens"])
 
 
-@router.get("/{symbol}")
+@router.get(
+    "/{symbol}",
+    response_model=OrderflowAnalysisResponse,
+    response_model_exclude_unset=True,
+)
 def get_symbol_orderflow(
     symbol: str,
     interval: str = Query("1d", description="1d | 60m"),

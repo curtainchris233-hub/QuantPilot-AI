@@ -1,0 +1,45 @@
+"""Authoritative OpenAPI response schemas for /api/research/*."""
+
+from __future__ import annotations
+
+from typing import Any, Dict, List, Optional
+from schemas.common import FlexibleSchema
+
+
+class ResearchBriefResponse(FlexibleSchema):
+    symbol: str
+    canonical_symbol: Optional[str] = None
+    name: Optional[str] = None
+    market: Optional[str] = None
+    asset_class: Optional[str] = None
+    currency: Optional[str] = None
+    financial_currency: Optional[str] = None
+    market_timezone: Optional[str] = None
+    generated_at: str
+    generation_mode: str
+    llm_configured: Optional[bool] = None
+    llm_provider: Optional[str] = None
+    llm_model: Optional[str] = None
+    llm_status: Optional[str] = None
+    facts: List[Dict[str, Any]] = []
+    inferences: List[Dict[str, Any]] = []
+    falsification_conditions: List[Any] = []
+    ten_dimensions: Optional[List[Dict[str, Any]]] = None
+    ai_interpretation: Optional[Dict[str, Any]] = None
+
+
+class ThesisStressTestResponse(FlexibleSchema):
+    symbol: str
+    canonical_symbol: Optional[str] = None
+    name: Optional[str] = None
+    market: Optional[str] = None
+    generated_at: str
+    vulnerability_score: float
+    verdict: str
+    verdict_label: Optional[str] = None
+    bull_case: Any = None
+    devils_advocate: Any = None
+    pre_mortem_scenarios: List[Dict[str, Any]] = []
+    veto_snapshot: Optional[Dict[str, Any]] = None
+    llm_status: Optional[str] = None
+    llm_error: Optional[str] = None

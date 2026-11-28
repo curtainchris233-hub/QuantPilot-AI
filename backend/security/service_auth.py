@@ -1,7 +1,8 @@
 import hmac
 from typing import Dict, Optional
 from fastapi import Header, HTTPException, Request
-from config import settings
+from config import get_effective_runtime_mode, settings
+from security.local_auth import QuantPilotHttpError, enforce_local_research_access
 
 
 # Routes not listed here require an administrator, including new routes.
@@ -67,8 +68,12 @@ WEBHOOK_HMAC_ROUTES = {
 
 
 def gateway_auth_enabled() -> bool:
+    mode = get_effective_runtime_mode()
+    if mode == "local_research":
+        return False
     return (
-        settings.ENVIRONMENT.strip().lower() != "development"
+        mode == "cloud"
+        or settings.ENVIRONMENT.strip().lower() != "development"
         or bool(settings.INTERNAL_SERVICE_SECRET.strip())
     )
 
@@ -93,14 +98,26 @@ def _require_gateway_secret(service_secret: Optional[str]) -> None:
 
 
 def require_gateway_access(request: Request) -> None:
-    """Authenticate the gateway first, then enforce the role on the matched route."""
+    """Authenticate the gateway or local session first, then enforce the role on the matched route."""
     route = request.scope["route"].path
+    runtime_mode = get_effective_runtime_mode()
+
+    if runtime_mode == "local_research":
+        enforce_local_research_access(request, route)
+        return
+
     if not gateway_auth_enabled() or route == "/healthz":
+        request.state.viewer_role = "admin"
+        request.state.access_tier = "LOCAL_DEV"
+        request.state.runtime_mode = runtime_mode
         request.state.can_access_private_data = True
         return
 
     _require_gateway_secret(request.headers.get("X-QuantPilot-Service-Secret"))
     is_admin = request.headers.get("X-QuantPilot-User-Role") == "admin"
+    request.state.viewer_role = "admin" if is_admin else "public"
+    request.state.access_tier = "ADMIN" if is_admin else "PUBLIC_READ_ONLY"
+    request.state.runtime_mode = runtime_mode
     request.state.can_access_private_data = is_admin
     if is_admin:
         return
@@ -126,6 +143,7 @@ def check_admin_credentials(
 ) -> Dict[str, str]:
     """Validate internal BFF service secret and admin role.
 
+    - In ``local_research`` mode, NEVER elevates to ``admin``; raises 403 LOCAL_ADMIN_FORBIDDEN.
     - When ``settings.INTERNAL_SERVICE_SECRET`` is configured, requires both
       constant-time match on ``X-QuantPilot-Service-Secret`` and
       ``X-QuantPilot-User-Role == "admin"``.
@@ -133,6 +151,13 @@ def check_admin_credentials(
       ``settings.ENVIRONMENT == "development"``, allows local zero-config testing.
     - Otherwise fails closed with HTTP 401.
     """
+    if get_effective_runtime_mode() == "local_research":
+        raise QuantPilotHttpError(
+            status_code=403,
+            code="LOCAL_ADMIN_FORBIDDEN",
+            detail="LOCAL_ADMIN_FORBIDDEN",
+        )
+
     expected_secret = (settings.INTERNAL_SERVICE_SECRET or "").strip()
     env_name = (settings.ENVIRONMENT or "development").strip().lower()
 

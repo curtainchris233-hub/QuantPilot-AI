@@ -26,17 +26,43 @@ from strategy_lab.registry import (
     serialize_validation_report,
 )
 from strategy_lab.verifier import run_12_stage_validation
+from schemas.common import ApiErrorEnvelope
+from schemas.strategy_lab import (
+    ExperimentTrialsListResponse,
+    FactorCatalogListResponse,
+    FactorEvaluationResponse,
+    FamilyArenaRunResponse,
+    PromoteShadowResponse,
+    RdDiscoveryRunResponse,
+    RdOverviewResponse,
+    RdSandboxSpecResponse,
+    StrategyDriftCheckResponse,
+    StrategyFamiliesListResponse,
+    StrategyLabOverviewResponse,
+    StrategyVersionEnvelopeResponse,
+    StrategyVersionsListResponse,
+    ValidationReportResponse,
+    ValidationReportsListResponse,
+)
 
 router = APIRouter(prefix="/api/strategy-lab", tags=["Credible Strategy Validation & Governance"])
 
 
-@router.get("/overview")
+@router.get(
+    "/overview",
+    response_model=StrategyLabOverviewResponse,
+    response_model_exclude_unset=True,
+)
 def api_strategy_lab_overview():
     """Return Strategy Leaderboard, Continue-vs-Retire triage, trial counts & drift warnings."""
     return build_strategy_leaderboard_and_triage()
 
 
-@router.get("/versions")
+@router.get(
+    "/versions",
+    response_model=StrategyVersionsListResponse,
+    response_model_exclude_unset=True,
+)
 def api_list_strategy_versions(
     strategy_id: Optional[str] = Query(default=None),
     lifecycle_state: Optional[str] = Query(default=None),
@@ -56,7 +82,11 @@ def api_list_strategy_versions(
         db.close()
 
 
-@router.post("/versions")
+@router.post(
+    "/versions",
+    response_model=StrategyVersionEnvelopeResponse,
+    response_model_exclude_unset=True,
+)
 def api_register_strategy_version(payload: Dict[str, Any] = Body(...)):
     """Create or retrieve an immutable StrategyVersion snapshot with frozen admission thresholds."""
     strategy_id = str(payload.get("strategy_id") or "").strip()
@@ -75,7 +105,11 @@ def api_register_strategy_version(payload: Dict[str, Any] = Body(...)):
         raise HTTPException(status_code=400, detail={"code": "INVALID_STRATEGY", "message": str(exc)})
 
 
-@router.post("/verify")
+@router.post(
+    "/verify",
+    response_model=ValidationReportResponse,
+    response_model_exclude_unset=True,
+)
 def api_run_12_stage_verification(payload: Dict[str, Any] = Body(...)):
     """Run & persist the non-bypassable 12-Stage Credible Strategy Validation Pipeline."""
     sym_raw = str(payload.get("symbol") or "").strip().upper()
@@ -129,7 +163,11 @@ def api_run_12_stage_verification(payload: Dict[str, Any] = Body(...)):
         raise HTTPException(status_code=400, detail={"code": "INVALID_VERIFY_REQUEST", "message": str(exc)})
 
 
-@router.get("/validations")
+@router.get(
+    "/validations",
+    response_model=ValidationReportsListResponse,
+    response_model_exclude_unset=True,
+)
 def api_list_validation_reports(
     strategy_id: Optional[str] = Query(default=None),
     limit: int = Query(default=25, ge=1, le=100),
@@ -146,7 +184,11 @@ def api_list_validation_reports(
         db.close()
 
 
-@router.get("/validations/{report_id}")
+@router.get(
+    "/validations/{report_id}",
+    response_model=ValidationReportResponse,
+    response_model_exclude_unset=True,
+)
 def api_get_validation_report(report_id: int):
     ensure_strategy_tables()
     db = SessionLocal()
@@ -159,7 +201,11 @@ def api_get_validation_report(report_id: int):
         db.close()
 
 
-@router.get("/experiments")
+@router.get(
+    "/experiments",
+    response_model=ExperimentTrialsListResponse,
+    response_model_exclude_unset=True,
+)
 def api_list_experiments(
     strategy_id: Optional[str] = Query(default=None),
     status: Optional[str] = Query(default=None),
@@ -169,7 +215,11 @@ def api_list_experiments(
     return list_experiment_trials(strategy_id=strategy_id, status=status, limit=limit)
 
 
-@router.delete("/experiments/{experiment_id}")
+@router.delete(
+    "/experiments/{experiment_id}",
+    status_code=405,
+    response_model=ApiErrorEnvelope,
+)
 def api_delete_experiment_forbidden(experiment_id: int):
     """Hard immutability rule: research trials (including failures) can NEVER be deleted."""
     raise HTTPException(
@@ -181,7 +231,11 @@ def api_delete_experiment_forbidden(experiment_id: int):
     )
 
 
-@router.post("/versions/{version_id}/promote-shadow")
+@router.post(
+    "/versions/{version_id}/promote-shadow",
+    response_model=PromoteShadowResponse,
+    response_model_exclude_unset=True,
+)
 def api_promote_version_shadow(version_id: int, payload: Optional[Dict[str, Any]] = Body(default=None)):
     body = dict(payload or {})
     try:
@@ -197,7 +251,11 @@ def api_promote_version_shadow(version_id: int, payload: Optional[Dict[str, Any]
         raise HTTPException(status_code=400, detail={"code": "PROMOTE_DENIED", "message": str(exc)})
 
 
-@router.post("/versions/{version_id}/approve-live")
+@router.post(
+    "/versions/{version_id}/approve-live",
+    response_model=StrategyVersionEnvelopeResponse,
+    response_model_exclude_unset=True,
+)
 def api_approve_version_live(version_id: int, payload: Dict[str, Any] = Body(...)):
     """Stage 12 Human Sign-Off for Live Capital Admission (strictly blocks if Stages 1–11 incomplete)."""
     try:
@@ -213,7 +271,11 @@ def api_approve_version_live(version_id: int, payload: Dict[str, Any] = Body(...
         raise HTTPException(status_code=400, detail={"code": "LIVE_ADMISSION_BLOCKED", "message": str(exc)})
 
 
-@router.post("/versions/{version_id}/retire")
+@router.post(
+    "/versions/{version_id}/retire",
+    response_model=StrategyVersionEnvelopeResponse,
+    response_model_exclude_unset=True,
+)
 def api_retire_version(version_id: int, payload: Optional[Dict[str, Any]] = Body(default=None)):
     body = dict(payload or {})
     try:
@@ -223,14 +285,22 @@ def api_retire_version(version_id: int, payload: Optional[Dict[str, Any]] = Body
         raise HTTPException(status_code=404, detail={"code": "NOT_FOUND", "message": str(exc)})
 
 
-@router.post("/drift/check")
+@router.post(
+    "/drift/check",
+    response_model=StrategyDriftCheckResponse,
+    response_model_exclude_unset=True,
+)
 def api_trigger_drift_check(payload: Optional[Dict[str, Any]] = Body(default=None)):
     body = dict(payload or {})
     notify = bool(body.get("dispatch_notifications", True))
     return evaluate_strategy_drift_and_health(dispatch_notifications=notify)
 
 
-@router.get("/factors")
+@router.get(
+    "/factors",
+    response_model=FactorCatalogListResponse,
+    response_model_exclude_unset=True,
+)
 def api_list_causal_factors():
     """List the clean-room Kakushadze Alpha101 + Qlib PIT causal factor catalog (`v4.2`)."""
     from strategy_lab.factors import list_factor_catalog
@@ -239,7 +309,11 @@ def api_list_causal_factors():
     return {"count": len(items), "items": items}
 
 
-@router.post("/factors/evaluate")
+@router.post(
+    "/factors/evaluate",
+    response_model=FactorEvaluationResponse,
+    response_model_exclude_unset=True,
+)
 def api_evaluate_causal_factors(payload: Dict[str, Any] = Body(...)):
     """Evaluate causal factor IC, RankIC, ICIR, HAC t-stat, cost-adjusted spread & zero-leakage proof."""
     from strategy_lab.factors import evaluate_cross_sectional_panel_factors, evaluate_factor_ic_suite
@@ -276,7 +350,11 @@ def api_evaluate_causal_factors(payload: Dict[str, Any] = Body(...)):
     return evaluate_factor_ic_suite(canon_sym, bars, horizon=horizon, cost_bps=cost_bps)
 
 
-@router.get("/families")
+@router.get(
+    "/families",
+    response_model=StrategyFamiliesListResponse,
+    response_model_exclude_unset=True,
+)
 def api_list_strategy_families():
     """Return all 8 canonical quantitative strategy families & their StrategySpec contracts (`v4.2`)."""
     from backtest.strategies import list_strategy_families
@@ -285,7 +363,11 @@ def api_list_strategy_families():
     return {"count": len(items), "items": items}
 
 
-@router.post("/arena/run")
+@router.post(
+    "/arena/run",
+    response_model=FamilyArenaRunResponse,
+    response_model_exclude_unset=True,
+)
 def api_run_8_family_arena(payload: Dict[str, Any] = Body(...)):
     """Run all 8 priority strategy families honestly through the frozen 12-stage verifier (`v4.2`)."""
     from strategy_lab.family_arena import run_8_family_benchmark_arena
@@ -342,7 +424,11 @@ def api_run_8_family_arena(payload: Dict[str, Any] = Body(...)):
 # =============================================================================
 
 
-@router.get("/rd/sandbox-spec")
+@router.get(
+    "/rd/sandbox-spec",
+    response_model=RdSandboxSpecResponse,
+    response_model_exclude_unset=True,
+)
 def api_rd_sandbox_spec():
     """Return the immutable AST causal whitelist sandbox policy & frozen M1 thresholds."""
     from strategy_lab.ast_sandbox import get_sandbox_specification
@@ -360,7 +446,11 @@ def api_rd_sandbox_spec():
     }
 
 
-@router.get("/rd/overview")
+@router.get(
+    "/rd/overview",
+    response_model=RdOverviewResponse,
+    response_model_exclude_unset=True,
+)
 def api_rd_overview(
     limit_sessions: int = Query(12, ge=1, le=50),
     limit_hypotheses: int = Query(30, ge=1, le=100),
@@ -371,7 +461,11 @@ def api_rd_overview(
     return get_rd_agent_overview(limit_sessions=limit_sessions, limit_hypotheses=limit_hypotheses)
 
 
-@router.post("/rd/run")
+@router.post(
+    "/rd/run",
+    response_model=RdDiscoveryRunResponse,
+    response_model_exclude_unset=True,
+)
 def api_rd_run_discovery(payload: Dict[str, Any] = Body(...)):
     """Launch a controlled RD-Agent discovery session with Sealed Holdout Vault isolation."""
     from strategy_lab.rd_loop import ThresholdTamperingError, run_controlled_rd_discovery
@@ -408,7 +502,11 @@ def api_rd_run_discovery(payload: Dict[str, Any] = Body(...)):
         raise HTTPException(status_code=400, detail={"code": "RD_RUN_INVALID", "message": str(exc)})
 
 
-@router.post("/rd/evaluate-expression")
+@router.post(
+    "/rd/evaluate-expression",
+    response_model=RdDiscoveryRunResponse,
+    response_model_exclude_unset=True,
+)
 def api_rd_evaluate_expression(payload: Dict[str, Any] = Body(...)):
     """Safely evaluate one custom AST causal factor expression against the dev set (or 1-shot holdout)."""
     from strategy_lab.rd_loop import ThresholdTamperingError, evaluate_single_rd_expression
@@ -446,8 +544,16 @@ def api_rd_evaluate_expression(payload: Dict[str, Any] = Body(...)):
         raise HTTPException(status_code=400, detail={"code": "RD_EVAL_INVALID", "message": str(exc)})
 
 
-@router.delete("/rd/sessions/{session_id}")
-@router.delete("/rd/hypotheses/{hypothesis_id}")
+@router.delete(
+    "/rd/sessions/{session_id}",
+    status_code=405,
+    response_model=ApiErrorEnvelope,
+)
+@router.delete(
+    "/rd/hypotheses/{hypothesis_id}",
+    status_code=405,
+    response_model=ApiErrorEnvelope,
+)
 def api_forbid_delete_rd_archive(session_id: Optional[int] = None, hypothesis_id: Optional[int] = None):
     """RD-Agent research sessions & hypotheses are strictly append-only (HTTP 405)."""
     raise HTTPException(

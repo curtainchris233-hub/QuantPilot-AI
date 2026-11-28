@@ -1,0 +1,279 @@
+"""Authoritative OpenAPI response schemas for /api/market/* and canonical 18-field BarIdentity (E02 / F08 / A39)."""
+
+from __future__ import annotations
+
+from typing import Any, Dict, List, Literal, Optional, Union
+from schemas.common import FlexibleSchema
+
+QualityStatusType = Union[
+    Literal["REALTIME", "DELAYED", "EOD", "STALE", "UNAVAILABLE", "PIT_FILTERED"],
+    str,
+]
+
+
+class BarIdentity(FlexibleSchema):
+    """Canonical 18-field bar identity contract (PROJECT.md § Contract 3)."""
+
+    instrument_id: str
+    market: str
+    symbol: str
+    venue: str
+    quote_currency: str
+    asset_type: str
+    interval: str
+    source_id: str
+    adjustment: str
+    exchange_timezone: str
+    session_date: str
+    bar_start_utc: str
+    bar_end_utc: str
+    available_at_utc: str
+    fetched_at_utc: str
+    closed: bool
+    quality: QualityStatusType
+    dataset_version: str
+
+
+class BarItem(FlexibleSchema):
+    """Historical OHLCV bar preserving bare 6-field compatibility plus optional 18-field BarIdentity metadata."""
+
+    date: str
+    open: float
+    high: float
+    low: float
+    close: float
+    volume: float
+    adj_close: Optional[float] = None
+    instrument_id: Optional[str] = None
+    market: Optional[str] = None
+    symbol: Optional[str] = None
+    venue: Optional[str] = None
+    quote_currency: Optional[str] = None
+    asset_type: Optional[str] = None
+    interval: Optional[str] = None
+    source_id: Optional[str] = None
+    adjustment: Optional[str] = None
+    exchange_timezone: Optional[str] = None
+    session_date: Optional[str] = None
+    bar_start_utc: Optional[str] = None
+    bar_end_utc: Optional[str] = None
+    available_at_utc: Optional[str] = None
+    fetched_at_utc: Optional[str] = None
+    closed: Optional[bool] = None
+    quality: Optional[QualityStatusType] = None
+    dataset_version: Optional[str] = None
+
+
+class QuoteResponse(FlexibleSchema):
+    symbol: Optional[str] = None
+    canonical_symbol: Optional[str] = None
+    name: Optional[str] = None
+    market: Optional[str] = None
+    exchange: Optional[str] = None
+    currency: Optional[str] = None
+    price: Optional[float] = None
+    change: Optional[float] = None
+    change_percent: Optional[float] = None
+    open: Optional[float] = None
+    high: Optional[float] = None
+    low: Optional[float] = None
+    previous_close: Optional[float] = None
+    volume: Optional[float] = None
+    market_cap: Optional[float] = None
+    pe_ratio: Optional[float] = None
+    pb_ratio: Optional[float] = None
+    dividend_yield: Optional[float] = None
+    fifty_two_week_high: Optional[float] = None
+    fifty_two_week_low: Optional[float] = None
+    source: Optional[str] = None
+    quality_status: Optional[QualityStatusType] = None
+    updated_at: Optional[str] = None
+    error: Optional[str] = None
+
+
+class MarketOverviewResponse(FlexibleSchema):
+    indices: Dict[str, QuoteResponse] = {}
+    sessions: Optional[Union[List[Dict[str, Any]], Dict[str, Any]]] = None
+    market_regime: Optional[str] = None
+    vix_level: Optional[float] = None
+    vix_available: Optional[bool] = None
+    timestamp: Optional[str] = None
+
+
+class FundamentalsProvenance(FlexibleSchema):
+    source: Optional[str] = None
+    quality_status: Optional[QualityStatusType] = None
+    fetched_at: Optional[str] = None
+    disclosed_at_utc: Optional[str] = None
+    available_at_utc: Optional[str] = None
+    as_of_utc: Optional[str] = None
+    pit_filtered: Optional[bool] = None
+    pit_status: Optional[str] = None
+    fallback_chain_tried: Optional[List[str]] = None
+    cache_hit: Optional[bool] = None
+    note: Optional[str] = None
+
+
+class FundamentalsResponse(FlexibleSchema):
+    symbol: str
+    canonical_symbol: Optional[str] = None
+    name: Optional[str] = None
+    market: Optional[str] = None
+    asset_class: Optional[str] = None
+    market_timezone: Optional[str] = None
+    currency: Optional[str] = None
+    financial_currency: Optional[str] = None
+    sector: Optional[str] = None
+    industry: Optional[str] = None
+    market_cap: Optional[float] = None
+    pe_ttm: Optional[float] = None
+    forward_pe: Optional[float] = None
+    pb: Optional[float] = None
+    ps_ttm: Optional[float] = None
+    ev_ebitda: Optional[float] = None
+    peg_ratio: Optional[float] = None
+    roe: Optional[float] = None
+    gross_margin: Optional[float] = None
+    operating_margin: Optional[float] = None
+    revenue_growth_yoy: Optional[float] = None
+    earnings_growth_yoy: Optional[float] = None
+    debt_to_equity: Optional[float] = None
+    current_ratio: Optional[float] = None
+    free_cash_flow: Optional[float] = None
+    total_revenue: Optional[float] = None
+    fcf_to_revenue: Optional[float] = None
+    dividend_yield: Optional[float] = None
+    beta: Optional[float] = None
+    next_earnings_days: Optional[int] = None
+    not_applicable_fields: Optional[List[str]] = None
+    disclosed_at_utc: Optional[str] = None
+    available_at_utc: Optional[str] = None
+    as_of_utc: Optional[str] = None
+    pit_filtered: Optional[bool] = None
+    pit_status: Optional[str] = None
+    provenance: Optional[FundamentalsProvenance] = None
+
+
+class DataSourceHealthItem(FlexibleSchema):
+    source: str
+    status: str
+    latency_ms: Optional[float] = None
+    error_count: int = 0
+    last_sync: Optional[str] = None
+    details: Optional[str] = None
+
+
+class MacroRatesResponse(FlexibleSchema):
+    available: Optional[bool] = None
+    as_of: Optional[str] = None
+    treasury_yields: Optional[Dict[str, Optional[float]]] = None
+    spread_10y_2y: Optional[float] = None
+    curve_inverted: Optional[bool] = None
+    sofr: Optional[Dict[str, Any]] = None
+    source: Optional[str] = None
+    quality_status: Optional[QualityStatusType] = None
+
+
+class ProviderCatalogResponse(FlexibleSchema):
+    providers: List[Dict[str, Any]] = []
+    fallback_chains: Dict[str, List[str]] = {}
+    resilience: Dict[str, Any] = {}
+    as_of: Optional[str] = None
+
+
+class SectorHeatmapItem(FlexibleSchema):
+    symbol: str
+    name: str
+    en_name: str
+    price: Optional[float] = None
+    change_percent: Optional[float] = None
+    quality_status: Optional[QualityStatusType] = None
+    source: Optional[str] = None
+    as_of: Optional[str] = None
+    bars_used: Optional[int] = None
+    available: bool
+
+
+class SectorHeatmapResponse(FlexibleSchema):
+    period: str
+    basis: str
+    as_of: str
+    items: List[SectorHeatmapItem]
+
+
+class MarketRegimeResponse(FlexibleSchema):
+    vix_regime: Optional[Dict[str, Any]] = None
+    cross_market_liquidity: Optional[Dict[str, Any]] = None
+    defensive_flight: Optional[Dict[str, Any]] = None
+    macro_calendar: Optional[Dict[str, Any]] = None
+    risk_lock: Optional[Dict[str, Any]] = None
+    updated_at: Optional[str] = None
+
+
+class OptionsWallResponse(FlexibleSchema):
+    symbol: str
+    market: Optional[str] = None
+    supported: bool
+    available: bool
+    degraded: Optional[bool] = None
+    reason: Optional[str] = None
+    spot_price: Optional[float] = None
+    expiry: Optional[str] = None
+    atm_iv_pct: Optional[float] = None
+    expected_move_pct: Optional[float] = None
+    dollar_pcr: Optional[float] = None
+    call_wall: Optional[Union[Dict[str, Any], float]] = None
+    put_wall: Optional[Union[Dict[str, Any], float]] = None
+    anomalies: Optional[List[Dict[str, Any]]] = None
+
+
+class MacroCalendarResponse(FlexibleSchema):
+    as_of: Optional[str] = None
+    blackout_active: bool = False
+    active_event: Optional[Dict[str, Any]] = None
+    next_event: Optional[Dict[str, Any]] = None
+    events: List[Dict[str, Any]] = []
+    source: Optional[str] = None
+
+
+class SymbolGuardsResponse(FlexibleSchema):
+    symbol: str
+    market: str
+    crash_halt: Dict[str, Any]
+    split_guard: Optional[Dict[str, Any]] = None
+
+
+class SrAnchorsResponse(FlexibleSchema):
+    symbol: str
+    market: Optional[str] = None
+    available: Optional[bool] = None
+    locked_date: Optional[str] = None
+    spot_price: Optional[float] = None
+    anchors: Optional[List[Dict[str, Any]]] = None
+    s1: Optional[Union[float, Dict[str, Any]]] = None
+    s2: Optional[Union[float, Dict[str, Any]]] = None
+    r1: Optional[Union[float, Dict[str, Any]]] = None
+    r2: Optional[Union[float, Dict[str, Any]]] = None
+    delta_confirmation: Optional[Dict[str, Any]] = None
+    bottom_fishing_suppressed: Optional[bool] = None
+
+
+class MarketTemperatureResponse(FlexibleSchema):
+    available: Optional[bool] = None
+    temperature_score: Optional[float] = None
+    zone: Optional[str] = None
+    zone_label_zh: Optional[str] = None
+    lead_sentinel: Optional[Dict[str, Any]] = None
+    dimensions: Optional[Union[List[Dict[str, Any]], Dict[str, Any]]] = None
+    contamination_audit: Optional[Dict[str, Any]] = None
+    updated_at: Optional[str] = None
+
+
+class FxRatesResponse(FlexibleSchema):
+    base_currency: str
+    supported_base_currencies: List[str] = []
+    fx_quality: str
+    as_of: str
+    rates_to_base: Dict[str, float] = {}
+    rates_per_usd: Dict[str, float] = {}
+    sources: Optional[Dict[str, Any]] = None

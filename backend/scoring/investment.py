@@ -79,6 +79,8 @@ class InvestmentScorer:
         weights = {**cls.DEFAULT_WEIGHTS, **(custom_weights or {})}
         q = quote if isinstance(quote, dict) else {}
         f = fundamentals if isinstance(fundamentals, dict) else {}
+        f_prov = f.get("provenance") if isinstance(f.get("provenance"), dict) else {}
+        pit_filtered = bool(f.get("pit_filtered") or f_prov.get("pit_filtered"))
 
         gm = _finite(f.get("gross_margin"))
         om = _finite(f.get("operating_margin"))
@@ -88,15 +90,15 @@ class InvestmentScorer:
         dte = _finite(f.get("debt_to_equity"))
         cr = _finite(f.get("current_ratio"))
         pe_ttm = _finite(f.get("pe_ttm"))
-        if pe_ttm is None:
+        if pe_ttm is None and not pit_filtered:
             pe_ttm = _finite(q.get("pe_ratio"))
         peg = _finite(f.get("peg_ratio"))
         fcf_rev = _finite(f.get("fcf_to_revenue"))
         pb = _finite(f.get("pb"))
-        if pb is None:
+        if pb is None and not pit_filtered:
             pb = _finite(q.get("pb_ratio"))
         mkt_cap = _finite(f.get("market_cap"))
-        if mkt_cap is None:
+        if mkt_cap is None and not pit_filtered:
             mkt_cap = _finite(q.get("market_cap"))
 
         measured_inputs: Dict[str, Any] = {}

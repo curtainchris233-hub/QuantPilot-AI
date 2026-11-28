@@ -1494,9 +1494,19 @@ class MarketDataGateway:
         return normalized, prov_out
 
     # ------------------------------------------------------------------
-    # Real Financial Fundamentals Snapshot (F7 + MD-6)
+    # Real Financial Fundamentals Snapshot (F7 + MD-6 + v4.5 B02 PIT)
     # ------------------------------------------------------------------
-    def get_fundamentals(self, symbol: str, force_refresh: bool = False) -> Dict[str, Any]:
+    def get_fundamentals(
+        self,
+        symbol: str,
+        force_refresh: bool = False,
+        as_of_utc: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        from data_gateway.pit_fundamentals import (
+            apply_fundamentals_pit_guard,
+            attach_pit_metadata,
+        )
+
         ident = resolve_symbol_identity(symbol)
         canonical = ident["canonical"]
         cache_key = f"fundamentals:{canonical}"
@@ -1509,7 +1519,11 @@ class MarketDataGateway:
                 prov = dict(out.get("provenance") or {})
                 prov["cache_hit"] = True
                 out["provenance"] = prov
-                return out
+                return apply_fundamentals_pit_guard(out, as_of_utc=as_of_utc)
+            if as_of_utc is not None:
+                db_pit_snap = self._get_fundamentals_from_db(ident, ["local_db_pit"])
+                if db_pit_snap is not None:
+                    return apply_fundamentals_pit_guard(db_pit_snap, as_of_utc=as_of_utc)
 
         if ident["market"] == "crypto":
             # Crypto spot assets have no corporate 10-K/PE/PB/ROE/earnings statements.
@@ -1526,30 +1540,32 @@ class MarketDataGateway:
             not_applicable = [
                 k for k in FUNDAMENTAL_22_FIELDS if k not in ("market_cap", "beta")
             ]
-            crypto_payload: Dict[str, Any] = {
-                "symbol": ident["input"],
-                "canonical_symbol": canonical,
-                "name": crypto_name,
-                "market": "crypto",
-                "asset_class": "crypto",
-                "market_timezone": ident["timezone"],
-                "currency": ident["currency"],
-                "financial_currency": ident["currency"],
-                **{k: None for k in FUNDAMENTAL_22_FIELDS},
-                "market_cap": crypto_mcap,
-                "beta": crypto_beta,
-                "not_applicable_fields": not_applicable,
-                "provenance": {
-                    "source": "crypto_spot_profile",
-                    "quality_status": QualityStatus.EOD if crypto_mcap is not None else QualityStatus.DELAYED,
-                    "note": "加密现货资产无公司财报估值指标（PE/PB/ROE/股息/财报日均标为 N/A）",
-                    "fetched_at": datetime.now(timezone.utc).isoformat(),
-                    "fallback_chain_tried": ["crypto_spot_profile"],
-                    "cache_hit": False,
-                },
-            }
+            crypto_payload: Dict[str, Any] = attach_pit_metadata(
+                {
+                    "symbol": ident["input"],
+                    "canonical_symbol": canonical,
+                    "name": crypto_name,
+                    "market": "crypto",
+                    "asset_class": "crypto",
+                    "market_timezone": ident["timezone"],
+                    "currency": ident["currency"],
+                    "financial_currency": ident["currency"],
+                    **{k: None for k in FUNDAMENTAL_22_FIELDS},
+                    "market_cap": crypto_mcap,
+                    "beta": crypto_beta,
+                    "not_applicable_fields": not_applicable,
+                    "provenance": {
+                        "source": "crypto_spot_profile",
+                        "quality_status": QualityStatus.EOD if crypto_mcap is not None else QualityStatus.DELAYED,
+                        "note": "加密现货资产无公司财报估值指标（PE/PB/ROE/股息/财报日均标为 N/A）",
+                        "fetched_at": datetime.now(timezone.utc).isoformat(),
+                        "fallback_chain_tried": ["crypto_spot_profile"],
+                        "cache_hit": False,
+                    },
+                }
+            )
             self.cache.set(cache_key, crypto_payload, ttl_seconds=TTL_FUNDAMENTALS)
-            return dict(crypto_payload)
+            return apply_fundamentals_pit_guard(dict(crypto_payload), as_of_utc=as_of_utc)
 
         tried: List[str] = []
         info: Dict[str, Any] = {}
@@ -1822,52 +1838,61 @@ class MarketDataGateway:
             # Trading currency applies to market_cap & share price; financial_currency applies to GAAP/IFRS revenue & FCF.
             currency = safe_str(info.get("currency")) or ident["currency"]
             financial_currency = safe_str(info.get("financialCurrency")) or currency
-            payload: Dict[str, Any] = {
+            now_iso = datetime.now(timezone.utc).isoformat()
+            sec_disclosed = sec_fields.get("disclosed_at_utc") if isinstance(sec_fields, dict) else None
+            payload: Dict[str, Any] = attach_pit_metadata(
+                {
+                    "symbol": ident["input"],
+                    "canonical_symbol": canonical,
+                    "name": name,
+                    "market": ident["market"],
+                    "asset_class": "equity",
+                    "market_timezone": ident["timezone"],
+                    "currency": currency,
+                    "financial_currency": financial_currency,
+                    **fields,
+                    "provenance": {
+                        "source": source,
+                        "quality_status": QualityStatus.DELAYED,
+                        "fetched_at": now_iso,
+                        "fallback_chain_tried": tried,
+                        "cache_hit": False,
+                    },
+                },
+                disclosed_at_utc=sec_disclosed,
+                available_at_utc=sec_disclosed or now_iso,
+            )
+            self._upsert_fundamentals_to_db(payload)
+            self.cache.set(cache_key, payload, ttl_seconds=TTL_FUNDAMENTALS)
+            return apply_fundamentals_pit_guard(dict(payload), as_of_utc=as_of_utc)
+
+        # Tier 3: SQLAlchemy DB STALE fallback
+        db_snapshot = self._get_fundamentals_from_db(ident, tried)
+        if db_snapshot is not None:
+            return apply_fundamentals_pit_guard(db_snapshot, as_of_utc=as_of_utc)
+
+        # Tier 4: Explicit UNAVAILABLE with all 22 fields strictly None (INV-02)
+        unavailable_payload = attach_pit_metadata(
+            {
                 "symbol": ident["input"],
                 "canonical_symbol": canonical,
-                "name": name,
+                "name": canonical,
                 "market": ident["market"],
                 "asset_class": "equity",
                 "market_timezone": ident["timezone"],
-                "currency": currency,
-                "financial_currency": financial_currency,
-                **fields,
+                "currency": ident["currency"],
+                "financial_currency": ident["currency"],
+                **{k: None for k in FUNDAMENTAL_22_FIELDS},
                 "provenance": {
-                    "source": source,
-                    "quality_status": QualityStatus.DELAYED,
+                    "source": "none",
+                    "quality_status": QualityStatus.UNAVAILABLE,
                     "fetched_at": datetime.now(timezone.utc).isoformat(),
                     "fallback_chain_tried": tried,
                     "cache_hit": False,
                 },
             }
-            self._upsert_fundamentals_to_db(payload)
-            self.cache.set(cache_key, payload, ttl_seconds=TTL_FUNDAMENTALS)
-            return dict(payload)
-
-        # Tier 3: SQLAlchemy DB STALE fallback
-        db_snapshot = self._get_fundamentals_from_db(ident, tried)
-        if db_snapshot is not None:
-            return db_snapshot
-
-        # Tier 4: Explicit UNAVAILABLE with all 22 fields strictly None (INV-02)
-        return {
-            "symbol": ident["input"],
-            "canonical_symbol": canonical,
-            "name": canonical,
-            "market": ident["market"],
-            "asset_class": "equity",
-            "market_timezone": ident["timezone"],
-            "currency": ident["currency"],
-            "financial_currency": ident["currency"],
-            **{k: None for k in FUNDAMENTAL_22_FIELDS},
-            "provenance": {
-                "source": "none",
-                "quality_status": QualityStatus.UNAVAILABLE,
-                "fetched_at": datetime.now(timezone.utc).isoformat(),
-                "fallback_chain_tried": tried,
-                "cache_hit": False,
-            },
-        }
+        )
+        return apply_fundamentals_pit_guard(unavailable_payload, as_of_utc=as_of_utc)
 
     # ------------------------------------------------------------------
     # Market Overview (Phase 1 VIX honesty preserved verbatim)
@@ -2378,6 +2403,15 @@ class MarketDataGateway:
             except ValueError:
                 fetched_naive = now_naive
 
+        from data_gateway.pit_fundamentals import attach_pit_metadata, to_naive_utc
+
+        disclosed_naive = to_naive_utc(
+            snapshot.get("disclosed_at_utc") or prov.get("disclosed_at_utc")
+        )
+        available_naive = to_naive_utc(
+            snapshot.get("available_at_utc") or prov.get("available_at_utc")
+        ) or disclosed_naive or fetched_naive
+
         row: Dict[str, Any] = {
             "symbol": canonical,
             "canonical_symbol": canonical,
@@ -2387,6 +2421,8 @@ class MarketDataGateway:
             "currency": snapshot.get("currency"),
             "source": prov.get("source") or "yfinance",
             "quality_status": normalize_quality_status(prov.get("quality_status")),
+            "disclosed_at_utc": disclosed_naive,
+            "available_at_utc": available_naive,
             "fetched_at": fetched_naive,
             "updated_at": now_naive,
         }
@@ -2422,6 +2458,8 @@ class MarketDataGateway:
     def _get_fundamentals_from_db(
         self, ident: Dict[str, str], tried: List[str]
     ) -> Optional[Dict[str, Any]]:
+        from data_gateway.pit_fundamentals import attach_pit_metadata
+
         ensure_market_tables()
         db = SessionLocal()
         try:
@@ -2437,6 +2475,16 @@ class MarketDataGateway:
                 rec.fetched_at.replace(tzinfo=timezone.utc).isoformat()
                 if rec.fetched_at is not None
                 else datetime.now(timezone.utc).isoformat()
+            )
+            disclosed_iso = (
+                rec.disclosed_at_utc.replace(tzinfo=timezone.utc).isoformat()
+                if getattr(rec, "disclosed_at_utc", None) is not None
+                else None
+            )
+            available_iso = (
+                rec.available_at_utc.replace(tzinfo=timezone.utc).isoformat()
+                if getattr(rec, "available_at_utc", None) is not None
+                else None
             )
             mkt = rec.market or ident["market"]
             trading_ccy = ident["currency"] if mkt == "hk_equity" else (rec.currency or ident["currency"])
@@ -2467,7 +2515,11 @@ class MarketDataGateway:
                 "fallback_chain_tried": _merge_unique(tried, ["local_db_cache"]),
                 "cache_hit": True,
             }
-            return payload
+            return attach_pit_metadata(
+                payload,
+                disclosed_at_utc=disclosed_iso,
+                available_at_utc=available_iso,
+            )
         finally:
             db.close()
 

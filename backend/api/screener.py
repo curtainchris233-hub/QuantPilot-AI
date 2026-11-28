@@ -267,7 +267,14 @@ def _build_primary_driver_zh(
     return "；".join(notes)
 
 
-@router.get("/universe")
+from schemas.screener import ScreenerScanResponse, ScreenerUniverseResponse
+
+
+@router.get(
+    "/universe",
+    response_model=ScreenerUniverseResponse,
+    response_model_exclude_unset=True,
+)
 def get_universe():
     """Return default universe plus multi-market pools, industry theme pools, and capability matrix."""
     return {
@@ -279,7 +286,11 @@ def get_universe():
     }
 
 
-@router.post("/scan")
+@router.post(
+    "/scan",
+    response_model=ScreenerScanResponse,
+    response_model_exclude_unset=True,
+)
 def scan_stocks(filters: Optional[Dict[str, Any]] = Body(default={})):
     """
     Filters the selected market/theme universe by 3D score, PE and sort order.

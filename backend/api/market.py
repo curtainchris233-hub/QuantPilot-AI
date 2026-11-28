@@ -13,6 +13,23 @@ from data_gateway.symbols import (
 )
 from database import SessionLocal, ensure_market_tables
 from models.market import DataSourceHealth
+from schemas.market import (
+    BarItem,
+    DataSourceHealthItem,
+    FundamentalsResponse,
+    FxRatesResponse,
+    MacroCalendarResponse,
+    MacroRatesResponse,
+    MarketOverviewResponse,
+    MarketRegimeResponse,
+    MarketTemperatureResponse,
+    OptionsWallResponse,
+    ProviderCatalogResponse,
+    QuoteResponse,
+    SectorHeatmapResponse,
+    SrAnchorsResponse,
+    SymbolGuardsResponse,
+)
 
 router = APIRouter(prefix="/api/market", tags=["Market Data"])
 
@@ -24,7 +41,11 @@ def _invalid_symbol_http(exc: InvalidSymbolError) -> HTTPException:
     )
 
 
-@router.get("/overview")
+@router.get(
+    "/overview",
+    response_model=MarketOverviewResponse,
+    response_model_exclude_unset=True,
+)
 def get_market_overview():
     """
     Get top global market indices (SPY, QQQ, DIA, ^VIX) and sentiment regime.
@@ -32,7 +53,11 @@ def get_market_overview():
     return gateway.get_market_overview()
 
 
-@router.get("/quote/{symbol}")
+@router.get(
+    "/quote/{symbol}",
+    response_model=QuoteResponse,
+    response_model_exclude_unset=True,
+)
 def get_quote(symbol: str, refresh: bool = False):
     """
     Get real-time / delayed quote with quality status and source provenance.
@@ -53,7 +78,11 @@ def get_quote(symbol: str, refresh: bool = False):
     return quote
 
 
-@router.get("/quotes")
+@router.get(
+    "/quotes",
+    response_model=List[QuoteResponse],
+    response_model_exclude_unset=True,
+)
 def get_batch_quotes(symbols: Optional[str] = Query(None, description="Comma-separated symbols")):
     """
     Get batch quotes for stock ticker ribbon or watchlist.
@@ -88,7 +117,11 @@ def get_batch_quotes(symbols: Optional[str] = Query(None, description="Comma-sep
     return results
 
 
-@router.get("/bars/{symbol}")
+@router.get(
+    "/bars/{symbol}",
+    response_model=List[BarItem],
+    response_model_exclude_unset=True,
+)
 def get_bars(
     symbol: str,
     period: str = Query("1y", description="5d, 1mo, 3mo, 6mo, 1y, 2y, 3y, 5y"),
@@ -119,15 +152,42 @@ def get_bars(
     return bars
 
 
-@router.get("/fundamentals/{symbol}")
-def get_fundamentals(symbol: str, refresh: bool = False):
+@router.get(
+    "/fundamentals/{symbol}",
+    response_model=FundamentalsResponse,
+    response_model_exclude_unset=True,
+)
+def get_fundamentals(
+    symbol: str,
+    refresh: bool = False,
+    as_of_utc: Optional[str] = Query(
+        None,
+        description="Optional point-in-time UTC cutoff (ISO-8601) excluding later-disclosed filings",
+    ),
+):
     """
-    Get real financial fundamental metrics snapshot (22 nullable fields) with provenance.
+    Get real financial fundamental metrics snapshot (22 nullable fields) with provenance & PIT guard.
     """
+    from data_gateway.pit_fundamentals import apply_fundamentals_pit_guard
+
     try:
-        snapshot = gateway.get_fundamentals(symbol, force_refresh=refresh)
+        if as_of_utc is not None:
+            try:
+                snapshot = gateway.get_fundamentals(
+                    symbol, force_refresh=refresh, as_of_utc=as_of_utc
+                )
+            except TypeError:
+                snapshot = gateway.get_fundamentals(symbol, force_refresh=refresh)
+            snapshot = apply_fundamentals_pit_guard(snapshot, as_of_utc=as_of_utc)
+        else:
+            snapshot = gateway.get_fundamentals(symbol, force_refresh=refresh)
     except InvalidSymbolError as exc:
         raise _invalid_symbol_http(exc)
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=400,
+            detail={"code": "INVALID_PARAMETER", "message": str(exc)},
+        )
 
     prov = snapshot.get("provenance") or {}
     if prov.get("quality_status") == QualityStatus.UNAVAILABLE:
@@ -142,7 +202,11 @@ def get_fundamentals(symbol: str, refresh: bool = False):
     return snapshot
 
 
-@router.get("/status")
+@router.get(
+    "/status",
+    response_model=List[DataSourceHealthItem],
+    response_model_exclude_unset=True,
+)
 def get_data_health():
     """
     Get data source health monitoring statistics.
@@ -170,7 +234,11 @@ def get_data_health():
         db.close()
 
 
-@router.get("/macro")
+@router.get(
+    "/macro",
+    response_model=MacroRatesResponse,
+    response_model_exclude_unset=True,
+)
 def get_macro_rates(refresh: bool = Query(False, description="Force refresh Fed H.15 yield curve & SOFR")):
     """
     Authoritative Federal Reserve H.15 US Treasury Yield Curve (3M-30Y, 10Y-2Y spread)
@@ -179,7 +247,11 @@ def get_macro_rates(refresh: bool = Query(False, description="Force refresh Fed 
     return gateway.get_macro_rates(force_refresh=refresh)
 
 
-@router.get("/providers/catalog")
+@router.get(
+    "/providers/catalog",
+    response_model=ProviderCatalogResponse,
+    response_model_exclude_unset=True,
+)
 def get_market_providers_catalog():
     """
     Full catalog of integrated zero-key & optional-key market data providers
@@ -200,7 +272,11 @@ _SECTOR_BENCHMARKS = [
 ]
 
 
-@router.get("/sectors")
+@router.get(
+    "/sectors",
+    response_model=SectorHeatmapResponse,
+    response_model_exclude_unset=True,
+)
 def get_sector_heatmap(
     period: str = Query("1d", description="1d | 5d | 1m"),
     refresh: bool = Query(False, description="Force refresh underlying sector ETF quotes"),
@@ -317,7 +393,11 @@ def get_sector_heatmap(
     }
 
 
-@router.get("/regime")
+@router.get(
+    "/regime",
+    response_model=MarketRegimeResponse,
+    response_model_exclude_unset=True,
+)
 def get_market_regime(
     refresh: bool = Query(False, description="Force refresh VIX term structure, liquidity & macro calendar"),
 ):
@@ -333,7 +413,11 @@ def get_market_regime(
     return get_full_market_regime(force_refresh=refresh)
 
 
-@router.get("/options/{symbol}")
+@router.get(
+    "/options/{symbol}",
+    response_model=OptionsWallResponse,
+    response_model_exclude_unset=True,
+)
 def get_symbol_options_wall(
     symbol: str,
     refresh: bool = Query(False, description="Force refresh options chain cache"),
@@ -358,7 +442,11 @@ def get_symbol_options_wall(
         raise _invalid_symbol_http(exc)
 
 
-@router.get("/macro-calendar")
+@router.get(
+    "/macro-calendar",
+    response_model=MacroCalendarResponse,
+    response_model_exclude_unset=True,
+)
 def get_us_macro_calendar(
     refresh: bool = Query(False, description="Force refresh Tier-1 US macro calendar"),
 ):
@@ -371,7 +459,11 @@ def get_us_macro_calendar(
     return get_macro_calendar_snapshot(force_refresh=refresh)
 
 
-@router.get("/guards/{symbol}")
+@router.get(
+    "/guards/{symbol}",
+    response_model=SymbolGuardsResponse,
+    response_model_exclude_unset=True,
+)
 def get_symbol_guards(symbol: str):
     """
     Single-stock defensive guard status across all markets:
@@ -411,7 +503,11 @@ def get_symbol_guards(symbol: str):
         raise _invalid_symbol_http(exc)
 
 
-@router.get("/sr-anchors/{symbol}")
+@router.get(
+    "/sr-anchors/{symbol}",
+    response_model=SrAnchorsResponse,
+    response_model_exclude_unset=True,
+)
 def get_symbol_sr_anchors(
     symbol: str,
     refresh: bool = Query(False, description="Force recompute daily static S/R anchors"),
@@ -428,7 +524,11 @@ def get_symbol_sr_anchors(
         raise _invalid_symbol_http(exc)
 
 
-@router.get("/temperature")
+@router.get(
+    "/temperature",
+    response_model=MarketTemperatureResponse,
+    response_model_exclude_unset=True,
+)
 def get_market_temperature(
     refresh: bool = Query(False, description="Force refresh NQ=F/ES=F sentinel & 4D thermometer"),
 ):
@@ -441,7 +541,11 @@ def get_market_temperature(
     return get_market_temperature_snapshot(force_refresh=refresh)
 
 
-@router.get("/fx-rates")
+@router.get(
+    "/fx-rates",
+    response_model=FxRatesResponse,
+    response_model_exclude_unset=True,
+)
 def get_market_fx_rates(
     base: str = Query("CNY", description="Target display base currency: CNY | USD | HKD"),
     refresh: bool = Query(False, description="Force refresh live FX rates"),
@@ -452,7 +556,16 @@ def get_market_fx_rates(
     return get_fx_matrix_response(base=base, force_refresh=refresh)
 
 
-@router.get("/stream")
+@router.get(
+    "/stream",
+    response_class=StreamingResponse,
+    responses={
+        200: {
+            "description": "Server-Sent Events (SSE) market quote burst stream",
+            "content": {"text/event-stream": {"schema": {"type": "string"}}},
+        }
+    },
+)
 async def stream_market_quotes(
     request: Request,
     symbols: Optional[str] = Query(None, description="Comma-separated symbols (max 12)"),

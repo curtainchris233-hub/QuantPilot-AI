@@ -154,12 +154,12 @@ export default function SettingsPage() {
         const probe = await fetchReachability();
         setReachability({ state: "ready", data: probe });
         if (notify) {
+          const isHealthyProbe = probe.status === "REACHABLE" || probe.status === "OK";
           toast({
-            tone: probe.status === "OK" ? "success" : "warn",
-            title:
-              probe.status === "OK"
-                ? `三段式连通诊断通过（总耗时 ${Math.round(probe.total_latency_ms)} ms）`
-                : `连通诊断发现部分子阶段降级（${probe.status}）`,
+            tone: isHealthyProbe ? "success" : "warn",
+            title: isHealthyProbe
+              ? `三段式连通诊断通过（总耗时 ${Math.round(probe.total_latency_ms)} ms）`
+              : `连通诊断发现部分子阶段降级（${probe.status}）`,
           });
         }
       } catch (e) {
@@ -808,7 +808,11 @@ export default function SettingsPage() {
                   </div>
                   <div className="num mt-1 text-nano text-muted">
                     版本 v{reachability.data.version} · 角色{" "}
-                    {reachability.data.viewer_role === "admin" ? "管理员" : "公开只读"}
+                    {reachability.data.viewer_role === "admin"
+                      ? "管理员"
+                      : reachability.data.viewer_role === "local_owner"
+                        ? "本地研究所有者"
+                        : "公开只读"}
                   </div>
                 </div>
 

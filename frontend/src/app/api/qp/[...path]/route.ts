@@ -22,7 +22,25 @@ const ALLOWED_PREFIXES = new Set([
   "reports",
   "monitor",
   "strategy-lab",
+  "jobs",
+  "sync",
 ]);
+
+type ServerRuntimeMode = "local_research" | "cloud" | "development";
+
+function resolveServerRuntimeMode(): ServerRuntimeMode {
+  const rawMode = (process.env.RUNTIME_MODE || "").trim().toLowerCase().replace(/-/g, "_");
+  if (rawMode === "local_research") return "local_research";
+  if (rawMode === "cloud" || rawMode === "production" || rawMode === "prod") return "cloud";
+  if (rawMode === "development" || rawMode === "dev" || rawMode === "local_dev") {
+    return "development";
+  }
+  const serviceSecret = process.env.INTERNAL_SERVICE_SECRET?.trim();
+  const localToken = process.env.LOCAL_SESSION_TOKEN?.trim();
+  if (!serviceSecret && localToken) return "local_research";
+  if (serviceSecret || process.env.NODE_ENV === "production") return "cloud";
+  return "development";
+}
 
 function getClientIp(req: NextRequest): string {
   const fwd = req.headers.get("x-forwarded-for");
@@ -55,18 +73,43 @@ async function proxyRequest(
   }
 
   const rootSegment = path[0];
+  const runtimeMode = resolveServerRuntimeMode();
+  const serviceSecret = process.env.INTERNAL_SERVICE_SECRET?.trim();
+  const localSessionToken = process.env.LOCAL_SESSION_TOKEN?.trim();
+
   if (rootSegment === "session" && path.length === 1 && req.method.toUpperCase() === "GET") {
-    const serviceSecret = process.env.INTERNAL_SERVICE_SECRET?.trim();
+    if (runtimeMode === "local_research") {
+      return NextResponse.json(
+        {
+          authenticated: Boolean(localSessionToken),
+          gateway_auth_enabled: false,
+          role: "local_owner",
+          access_tier: "LOCAL_RESEARCH",
+          runtime_mode: "local_research",
+          can_access_private: true,
+          can_mutate: true,
+          can_mutate_local_research: true,
+          can_execute_live: false,
+          user: null,
+        },
+        { headers: { "cache-control": "no-store" } },
+      );
+    }
+
     const session = serviceSecret ? await getServerSession(req.headers) : null;
     const admin = isAdminSession(session);
     if (serviceSecret) {
       return NextResponse.json(
         {
+          authenticated: admin,
           gateway_auth_enabled: true,
           role: admin ? "admin" : "public",
+          access_tier: admin ? "ADMIN" : "PUBLIC_READ_ONLY",
+          runtime_mode: "cloud",
           can_access_private: admin,
           can_mutate: admin,
-          access_tier: admin ? "ADMIN" : "PUBLIC_READ_ONLY",
+          can_mutate_local_research: admin,
+          can_execute_live: admin,
           user: session?.user
             ? {
                 name: session.user.name,
@@ -79,14 +122,19 @@ async function proxyRequest(
       );
     }
 
-    // Local dev mode without frontend INTERNAL_SERVICE_SECRET: verify if backend enforces gateway auth
+    // Local dev mode without frontend INTERNAL_SERVICE_SECRET: verify if backend enforces gateway or local auth
     const backendBase = (
       process.env.BACKEND_URL ||
       process.env.INTERNAL_API_BASE_URL ||
       "http://127.0.0.1:8000"
     ).replace(/\/+$/, "");
     try {
+      const probeHeaders = new Headers();
+      if (localSessionToken) {
+        probeHeaders.set("X-QuantPilot-Local-Token", localSessionToken);
+      }
       const probe = await fetch(`${backendBase}/api/settings/reachability`, {
+        headers: probeHeaders,
         cache: "no-store",
         signal: AbortSignal.timeout(3_000),
       });
@@ -94,16 +142,39 @@ async function proxyRequest(
         const data = (await probe.json()) as {
           gateway_auth_enabled?: boolean;
           viewer_role?: string;
+          runtime_mode?: string;
+          access_tier?: string;
         };
+        if (data.runtime_mode === "local_research" || data.viewer_role === "local_owner") {
+          return NextResponse.json(
+            {
+              authenticated: true,
+              gateway_auth_enabled: false,
+              role: "local_owner",
+              access_tier: "LOCAL_RESEARCH",
+              runtime_mode: "local_research",
+              can_access_private: true,
+              can_mutate: true,
+              can_mutate_local_research: true,
+              can_execute_live: false,
+              user: null,
+            },
+            { headers: { "cache-control": "no-store" } },
+          );
+        }
         const backendAuth = Boolean(data.gateway_auth_enabled);
         const canPriv = !backendAuth || data.viewer_role === "admin";
         return NextResponse.json(
           {
+            authenticated: canPriv,
             gateway_auth_enabled: backendAuth,
             role: canPriv ? (backendAuth ? "admin" : "local_owner") : "public",
+            access_tier: !backendAuth ? "LOCAL_DEV" : canPriv ? "ADMIN" : "PUBLIC_READ_ONLY",
+            runtime_mode: data.runtime_mode || (backendAuth ? "cloud" : "development"),
             can_access_private: canPriv,
             can_mutate: canPriv,
-            access_tier: !backendAuth ? "LOCAL_DEV" : canPriv ? "ADMIN" : "PUBLIC_READ_ONLY",
+            can_mutate_local_research: canPriv,
+            can_execute_live: canPriv && (!backendAuth || data.viewer_role === "admin"),
             user: null,
           },
           { headers: { "cache-control": "no-store" } },
@@ -114,11 +185,15 @@ async function proxyRequest(
     }
     return NextResponse.json(
       {
+        authenticated: true,
         gateway_auth_enabled: false,
         role: "local_owner",
+        access_tier: "LOCAL_DEV",
+        runtime_mode: "development",
         can_access_private: true,
         can_mutate: true,
-        access_tier: "LOCAL_DEV",
+        can_mutate_local_research: true,
+        can_execute_live: true,
         user: null,
       },
       { headers: { "cache-control": "no-store" } },
@@ -134,11 +209,13 @@ async function proxyRequest(
 
   const pathStr = path.map(encodeURIComponent).join("/");
   const method = req.method.toUpperCase();
-  const serviceSecret = process.env.INTERNAL_SERVICE_SECRET?.trim();
-  const session = serviceSecret ? await getServerSession(req.headers) : null;
+  const session =
+    runtimeMode !== "local_research" && serviceSecret
+      ? await getServerSession(req.headers)
+      : null;
   const admin = isAdminSession(session);
 
-  if (admin && method !== "GET" && method !== "HEAD") {
+  if (runtimeMode !== "local_research" && admin && method !== "GET" && method !== "HEAD") {
     const site = process.env.BETTER_AUTH_URL?.trim() || req.nextUrl.origin;
     if (req.headers.get("origin") !== new URL(site).origin) {
       return NextResponse.json(
@@ -148,7 +225,7 @@ async function proxyRequest(
     }
   }
 
-  if (serviceSecret && !admin) {
+  if (runtimeMode !== "local_research" && serviceSecret && !admin) {
     const rl = await checkRateLimit(`ip:${getClientIp(req)}`, {
       prefix: "qp:bff:public",
       limit: 60,
@@ -186,10 +263,24 @@ async function proxyRequest(
   const accept = req.headers.get("accept");
   if (accept) forwardHeaders.set("accept", accept);
 
-  // Strip any client-supplied internal headers and attach authoritative BFF credentials.
-  forwardHeaders.set("X-QuantPilot-User-Role", admin ? "admin" : "public");
-  if (serviceSecret) {
-    forwardHeaders.set("X-QuantPilot-Service-Secret", serviceSecret);
+  // Strip any client-supplied internal headers and attach authoritative server-side credentials.
+  if (runtimeMode === "local_research") {
+    forwardHeaders.set("X-QuantPilot-User-Role", "local_owner");
+    const reqOrigin = req.headers.get("origin");
+    if (reqOrigin) {
+      forwardHeaders.set("origin", reqOrigin);
+    }
+    if (localSessionToken) {
+      forwardHeaders.set("X-QuantPilot-Local-Token", localSessionToken);
+    }
+  } else {
+    forwardHeaders.set("X-QuantPilot-User-Role", admin ? "admin" : "public");
+    if (serviceSecret) {
+      forwardHeaders.set("X-QuantPilot-Service-Secret", serviceSecret);
+    }
+    if (localSessionToken) {
+      forwardHeaders.set("X-QuantPilot-Local-Token", localSessionToken);
+    }
   }
 
   const body =
@@ -200,6 +291,7 @@ async function proxyRequest(
       (req.headers.get("accept") || "").includes("text/event-stream") ||
       (path[0] === "market" && path[1] === "stream");
     const isLongRoute =
+      path[0] === "jobs" ||
       (path[0] === "reports" && path[1] === "daily" && path[2] === "generate") ||
       (path[0] === "monitor" && path[1] === "scan") ||
       (path[0] === "strategy-lab" && (path[1] === "verify" || path[1] === "arena" || path[1] === "rd"));

@@ -13,6 +13,21 @@ from data_gateway.gateway import gateway
 from config import settings
 from database import SessionLocal, ensure_default_account
 from models.trade import SimulatedOrder, PortfolioHolding, SimulatedAccount
+from schemas.signals import (
+    ActiveSignalsResponse,
+    DailyBriefResponse,
+    SignalCalibrationResponse,
+    SignalLedgerBackfillResponse,
+    SignalLedgerResponse,
+    SimulatedOrderResultResponse,
+    SimulatedPortfolioResponse,
+    TradePlanResponse,
+    WebhookEventsListResponse,
+    WebhookIngestResponse,
+    WebhookSecretStatusResponse,
+    WeeklyDigestPushResponse,
+    WeeklyDigestResponse,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -36,7 +51,11 @@ def _get_account(db) -> SimulatedAccount:
     return account
 
 
-@router.get("/active")
+@router.get(
+    "/active",
+    response_model=ActiveSignalsResponse,
+    response_model_exclude_unset=True,
+)
 def get_active_signals():
     """
     Returns active signals categorized into L1 Risk Exits, L2 Trade Setups,
@@ -124,7 +143,11 @@ def get_active_signals():
     }
 
 
-@router.get("/daily-brief")
+@router.get(
+    "/daily-brief",
+    response_model=DailyBriefResponse,
+    response_model_exclude_unset=True,
+)
 def get_daily_brief(force_regenerate: bool = False):
     """
     Get the daily research brief (scheduled 08:00 Asia/Shanghai across CN/HK/US/Crypto).
@@ -201,7 +224,11 @@ def get_daily_brief(force_regenerate: bool = False):
         db.close()
 
 
-@router.post("/generate-plan/{symbol}")
+@router.post(
+    "/generate-plan/{symbol}",
+    response_model=TradePlanResponse,
+    response_model_exclude_unset=True,
+)
 def generate_trade_plan(symbol: str, risk_budget_pct: float = 1.5):
     """
     Generates a disciplined trade plan for a symbol using the live quote and
@@ -252,7 +279,11 @@ def generate_trade_plan(symbol: str, risk_budget_pct: float = 1.5):
     return plan
 
 
-@router.post("/confirm-order")
+@router.post(
+    "/confirm-order",
+    response_model=SimulatedOrderResultResponse,
+    response_model_exclude_unset=True,
+)
 def confirm_order(order_payload: Dict[str, Any] = Body(...)):
     """
     Executes a simulated order against the persisted cash ledger.
@@ -472,7 +503,11 @@ def confirm_order(order_payload: Dict[str, Any] = Body(...)):
         db.close()
 
 
-@router.get("/portfolio")
+@router.get(
+    "/portfolio",
+    response_model=SimulatedPortfolioResponse,
+    response_model_exclude_unset=True,
+)
 def get_portfolio(
     base_currency: Optional[str] = Query(
         default=None,
@@ -705,7 +740,11 @@ def get_portfolio(
         db.close()
 
 
-@router.get("/ledger")
+@router.get(
+    "/ledger",
+    response_model=SignalLedgerResponse,
+    response_model_exclude_unset=True,
+)
 def api_get_signal_ledger(days: int = 30, limit: int = 50):
     """
     Zero-lookahead signal verification ledger with strictly separated LONG win rate
@@ -716,7 +755,11 @@ def api_get_signal_ledger(days: int = 30, limit: int = 50):
     return get_signal_ledger_summary(days=days, limit=limit)
 
 
-@router.post("/ledger/backfill")
+@router.post(
+    "/ledger/backfill",
+    response_model=SignalLedgerBackfillResponse,
+    response_model_exclude_unset=True,
+)
 def api_backfill_signal_ledger():
     """
     Trigger strict zero-lookahead EOD / T+3 / T+5 / MAE / MFE return and T1-before-stop
@@ -732,7 +775,11 @@ def api_backfill_signal_ledger():
     }
 
 
-@router.get("/calibration")
+@router.get(
+    "/calibration",
+    response_model=SignalCalibrationResponse,
+    response_model_exclude_unset=True,
+)
 def api_get_signal_calibration(
     days: int = 180,
     symbol: Optional[str] = None,
@@ -760,7 +807,11 @@ def api_get_signal_calibration(
 # ---------------------------------------------------------------------------
 
 
-@router.post("/webhook/tradingview")
+@router.post(
+    "/webhook/tradingview",
+    response_model=WebhookIngestResponse,
+    response_model_exclude_unset=True,
+)
 def api_ingest_tradingview_webhook(payload: Dict[str, Any] = Body(...)):
     """Receive an external TradingView Pine v6 webhook alert.
 
@@ -790,7 +841,11 @@ def api_ingest_tradingview_webhook(payload: Dict[str, Any] = Body(...)):
         )
 
 
-@router.get("/webhook/events")
+@router.get(
+    "/webhook/events",
+    response_model=WebhookEventsListResponse,
+    response_model_exclude_unset=True,
+)
 def api_list_webhook_events(request: Request, limit: int = Query(default=25, ge=1, le=100)):
     """Return masked TradingView bridge status and recent 3-Gate audited webhook events."""
     from services.tv_webhook import list_webhook_events
@@ -799,7 +854,11 @@ def api_list_webhook_events(request: Request, limit: int = Query(default=25, ge=
     return list_webhook_events(limit=limit, redact_private=not can_private)
 
 
-@router.post("/webhook/secret")
+@router.post(
+    "/webhook/secret",
+    response_model=WebhookSecretStatusResponse,
+    response_model_exclude_unset=True,
+)
 def api_save_webhook_secret(payload: Dict[str, Any] = Body(...)):
     """Save, auto-generate, or clear the Fernet-encrypted TradingView webhook secret (admin only)."""
     from services.tv_webhook import save_or_rotate_webhook_secret
@@ -813,7 +872,11 @@ def api_save_webhook_secret(payload: Dict[str, Any] = Body(...)):
         )
 
 
-@router.post("/webhook/test")
+@router.post(
+    "/webhook/test",
+    response_model=WebhookIngestResponse,
+    response_model_exclude_unset=True,
+)
 def api_simulate_tradingview_webhook(payload: Optional[Dict[str, Any]] = Body(default=None)):
     """1-click local TradingView Pine webhook simulation through the full 3-Gate pipeline (admin only)."""
     from data_gateway.symbols import InvalidSymbolError
@@ -846,7 +909,11 @@ def api_simulate_tradingview_webhook(payload: Optional[Dict[str, Any]] = Body(de
 # ---------------------------------------------------------------------------
 
 
-@router.get("/weekly-digest")
+@router.get(
+    "/weekly-digest",
+    response_model=WeeklyDigestResponse,
+    response_model_exclude_unset=True,
+)
 def api_get_weekly_digest(
     request: Request,
     base_currency: str = Query(default="CNY", description="CNY | USD | HKD"),
@@ -875,7 +942,11 @@ def api_get_weekly_digest(
         )
 
 
-@router.post("/weekly-digest/push")
+@router.post(
+    "/weekly-digest/push",
+    response_model=WeeklyDigestPushResponse,
+    response_model_exclude_unset=True,
+)
 def api_push_weekly_digest(payload: Optional[Dict[str, Any]] = Body(default=None)):
     """Dispatch the ISO-week attribution digest across configured Resend / PushPlus / Discord channels."""
     from decision.weekly_digest import push_weekly_digest

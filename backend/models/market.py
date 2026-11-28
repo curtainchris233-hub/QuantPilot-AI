@@ -88,11 +88,14 @@ class FundamentalSnapshotRecord(Base):
     beta = Column(Float, nullable=True)
     next_earnings_days = Column(Integer, nullable=True)
 
-    # Provenance metadata
+    # Provenance & Point-in-Time (PIT) disclosure metadata (B02 / A12)
     source = Column(String(64), nullable=False, default="yfinance")
     quality_status = Column(String(32), nullable=False, default="DELAYED")  # UPPERCASE QualityStatus
+    disclosed_at_utc = Column(DateTime, nullable=True)
+    available_at_utc = Column(DateTime, nullable=True)
     fetched_at = Column(DateTime, nullable=False, default=_utc_now_naive)
     updated_at = Column(DateTime, nullable=False, default=_utc_now_naive, onupdate=_utc_now_naive)
+
 
 
 class DataSourceHealth(Base):

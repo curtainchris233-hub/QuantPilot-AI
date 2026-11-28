@@ -1,36 +1,61 @@
+from datetime import datetime, timezone
+import hashlib
 import logging
+import os
+from pathlib import Path
+import shutil
+import sqlite3
 import threading
-from typing import Optional
+from typing import Any, Callable, List, Optional, Sequence, Tuple
+
 from sqlalchemy import create_engine, event, inspect, text
 from sqlalchemy.orm import declarative_base, sessionmaker
-from config import settings
+
+from config import (
+    BASE_DIR,
+    configure_local_file_logging,
+    get_backups_dir,
+    get_sqlite_db_path,
+    resolve_user_data_dir,
+    settings,
+    sqlite_url_for_path,
+)
 
 logger = logging.getLogger(__name__)
 
-is_sqlite = settings.DATABASE_URL.startswith("sqlite")
-connect_args = {"check_same_thread": False, "timeout": 30} if is_sqlite else {}
 
-try:
-    engine = create_engine(
-        settings.DATABASE_URL,
-        connect_args=connect_args,
+def _attach_sqlite_pragmas(target_engine: Any) -> None:
+    @event.listens_for(target_engine, "connect")
+    def _set_sqlite_pragmas(dbapi_connection, _connection_record):
+        cursor = dbapi_connection.cursor()
+        try:
+            cursor.execute("PRAGMA busy_timeout=30000")
+            try:
+                cursor.execute("PRAGMA journal_mode=WAL")
+                cursor.execute("PRAGMA synchronous=NORMAL")
+            except Exception:
+                pass
+        finally:
+            cursor.close()
+
+
+def _create_configured_engine(database_url: str):
+    sqlite_mode = database_url.startswith("sqlite")
+    c_args = {"check_same_thread": False, "timeout": 30} if sqlite_mode else {}
+    eng = create_engine(
+        database_url,
+        connect_args=c_args,
         echo=False,
         future=True,
     )
-    if is_sqlite:
-        @event.listens_for(engine, "connect")
-        def _set_sqlite_pragmas(dbapi_connection, _connection_record):
-            cursor = dbapi_connection.cursor()
-            try:
-                cursor.execute("PRAGMA busy_timeout=30000")
-                try:
-                    cursor.execute("PRAGMA journal_mode=WAL")
-                    cursor.execute("PRAGMA synchronous=NORMAL")
-                except Exception:
-                    pass
-            finally:
-                cursor.close()
+    if sqlite_mode:
+        _attach_sqlite_pragmas(eng)
+    return eng, sqlite_mode
 
+
+try:
+    engine, is_sqlite = _create_configured_engine(settings.DATABASE_URL)
+    connect_args = {"check_same_thread": False, "timeout": 30} if is_sqlite else {}
     SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
     Base = declarative_base()
 except Exception as e:
@@ -46,10 +71,163 @@ def get_db():
         db.close()
 
 
+def _sqlite_path_from_engine(target_engine: Any) -> Optional[Path]:
+    if target_engine is None or getattr(target_engine.dialect, "name", "") != "sqlite":
+        return None
+    db_name = getattr(target_engine.url, "database", None)
+    if not db_name or db_name == ":memory:" or str(db_name).startswith("file::memory:"):
+        return None
+    return Path(str(db_name)).expanduser().resolve()
+
+
+def _sha256_file(path: Path) -> str:
+    h = hashlib.sha256()
+    with path.open("rb") as f:
+        for chunk in iter(lambda: f.read(1024 * 1024), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def _verify_sqlite_integrity(path: Path) -> None:
+    conn = sqlite3.connect(str(path), timeout=30.0)
+    try:
+        row = conn.execute("PRAGMA integrity_check").fetchone()
+        if not row or str(row[0]).strip().lower() != "ok":
+            raise ValueError(f"SQLite integrity_check failed for {path}: {row}")
+    finally:
+        conn.close()
+
+
+def backup_sqlite_before_migration(
+    db_path: str | Path,
+    backup_dir: Optional[str | Path] = None,
+) -> Path:
+    """Create a WAL-safe online SQLite backup + .sha256 sidecar before schema migration (A34)."""
+    src = Path(db_path).expanduser().resolve()
+    if not src.is_file() or src.stat().st_size == 0:
+        raise FileNotFoundError(f"SQLite database file not found or empty: {src}")
+
+    if backup_dir is not None:
+        bdir = Path(backup_dir).expanduser().resolve()
+    elif resolve_user_data_dir() is not None:
+        bdir = get_backups_dir(ensure_dirs=True)
+    else:
+        bdir = (src.parent / "backups").resolve()
+    bdir.mkdir(parents=True, exist_ok=True)
+
+    ts = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S_%fZ")
+    final_bak = bdir / f"{src.stem}.pre_migrate_{ts}.bak.db"
+    tmp_bak = bdir / f".{src.stem}.pre_migrate_{ts}.bak.db.tmp"
+
+    src_conn = sqlite3.connect(str(src), timeout=30.0)
+    try:
+        dst_conn = sqlite3.connect(str(tmp_bak), timeout=30.0)
+        try:
+            src_conn.backup(dst_conn)
+        finally:
+            dst_conn.close()
+    finally:
+        src_conn.close()
+
+    _verify_sqlite_integrity(tmp_bak)
+    digest = _sha256_file(tmp_bak)
+    os.replace(tmp_bak, final_bak)
+    sidecar = Path(f"{final_bak}.sha256")
+    sidecar.write_text(f"{digest}  {final_bak.name}\n", encoding="utf-8")
+    return final_bak
+
+
+def restore_sqlite_backup(
+    backup_path: str | Path,
+    db_path: str | Path,
+    *,
+    engine_to_dispose: Optional[Any] = None,
+) -> Path:
+    """Verify SHA-256 + SQLite integrity, unlink stale WAL/SHM sidecars, and atomically restore DB (A34)."""
+    bak = Path(backup_path).expanduser().resolve()
+    dst = Path(db_path).expanduser().resolve()
+    if not bak.is_file() or bak.stat().st_size == 0:
+        raise FileNotFoundError(f"SQLite backup file not found or empty: {bak}")
+
+    sidecar = Path(f"{bak}.sha256")
+    if sidecar.is_file():
+        recorded = sidecar.read_text(encoding="utf-8").strip().split()
+        expected_hash = recorded[0].lower() if recorded else ""
+        actual_hash = _sha256_file(bak).lower()
+        if not expected_hash or actual_hash != expected_hash:
+            raise ValueError("SQLite backup SHA-256 verification failed")
+
+    _verify_sqlite_integrity(bak)
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    tmp_restore = dst.parent / f".{dst.name}.restore.tmp"
+    shutil.copy2(bak, tmp_restore)
+    with tmp_restore.open("rb") as f:
+        os.fsync(f.fileno())
+
+    if engine_to_dispose is not None:
+        try:
+            engine_to_dispose.dispose()
+        except Exception:
+            pass
+    if _sqlite_path_from_engine(engine) == dst:
+        try:
+            engine.dispose()
+        except Exception:
+            pass
+
+    for suffix in ("-wal", "-shm"):
+        side_file = Path(f"{dst}{suffix}")
+        try:
+            side_file.unlink(missing_ok=True)
+        except OSError:
+            pass
+
+    os.replace(tmp_restore, dst)
+    _verify_sqlite_integrity(dst)
+    return dst
+
+
+def run_sqlite_migration_with_backup(
+    target_engine: Optional[Any] = None,
+    migration_fn: Optional[Callable[[Any], None]] = None,
+    *,
+    backup_dir: Optional[str | Path] = None,
+) -> Optional[Path]:
+    """Run a migration callable against target_engine with automatic SQLite backup & rollback on failure."""
+    eng = target_engine or engine
+    sqlite_path = _sqlite_path_from_engine(eng)
+    backup_path: Optional[Path] = None
+    if sqlite_path is not None and sqlite_path.is_file() and sqlite_path.stat().st_size > 0:
+        backup_path = backup_sqlite_before_migration(sqlite_path, backup_dir=backup_dir)
+
+    fn = migration_fn or (lambda e: _migrate_columns(e))
+    try:
+        fn(eng)
+        return backup_path
+    except Exception:
+        try:
+            eng.dispose()
+        except Exception:
+            pass
+        if backup_path is not None and sqlite_path is not None:
+            restore_sqlite_backup(backup_path, sqlite_path, engine_to_dispose=eng)
+        raise
+
+
 # Columns added after the initial release. SQLite/PostgreSQL tables created
 # before these columns existed are migrated in place via dialect-safe DDL.
 # Format: table -> column -> (sqlite_ddl, postgres_ddl)
 _ADDED_COLUMNS = {
+    "app_settings": {
+        "scope": (
+            "VARCHAR(32) DEFAULT 'LOCAL_AUTHORITATIVE'",
+            "VARCHAR(32) DEFAULT 'LOCAL_AUTHORITATIVE'",
+        ),
+    },
+    "fundamentals_snapshots": {
+        "disclosed_at_utc": ("DATETIME", "TIMESTAMP"),
+        "available_at_utc": ("DATETIME", "TIMESTAMP"),
+    },
     "simulated_orders": {
         "notional": ("FLOAT DEFAULT 0.0", "DOUBLE PRECISION DEFAULT 0.0"),
         "cash_after": ("FLOAT", "DOUBLE PRECISION"),
@@ -142,56 +320,177 @@ def _has_unique_symbol_date(inspector) -> bool:
     return False
 
 
-def _migrate_columns(target_engine=None):
+def _is_benign_idempotent_ddl_error(exc: Exception) -> bool:
+    msg = str(exc).lower()
+    return "duplicate column name" in msg or "already exists" in msg
+
+
+def _migrate_columns(target_engine=None, *, extra_ddl_steps: Optional[Sequence[str]] = None):
     eng = target_engine or engine
     is_pg = eng.dialect.name == "postgresql"
     inspector = inspect(eng)
     existing_tables = set(inspector.get_table_names())
 
-    with eng.begin() as conn:
-        for table, columns in _ADDED_COLUMNS.items():
-            if table not in existing_tables:
+    pending_columns: List[Tuple[str, str, str]] = []
+    for table, columns in _ADDED_COLUMNS.items():
+        if table not in existing_tables:
+            continue
+        present = {c["name"] for c in inspector.get_columns(table)}
+        for name, ddl_pair in columns.items():
+            if name in present:
                 continue
-            present = {c["name"] for c in inspector.get_columns(table)}
-            for name, ddl_pair in columns.items():
-                if name in present:
-                    continue
-                ddl = ddl_pair[1] if is_pg else ddl_pair[0]
+            ddl = ddl_pair[1] if is_pg else ddl_pair[0]
+            pending_columns.append((table, name, ddl))
+
+    needs_hist_unique_idx = (
+        "historical_bars" in existing_tables and not _has_unique_symbol_date(inspector)
+    )
+    extra_steps = [str(stmt) for stmt in (extra_ddl_steps or ()) if str(stmt).strip()]
+
+    if not pending_columns and not needs_hist_unique_idx and not extra_steps:
+        return
+
+    sqlite_path = _sqlite_path_from_engine(eng)
+    backup_path: Optional[Path] = None
+    if sqlite_path is not None and sqlite_path.is_file() and sqlite_path.stat().st_size > 0:
+        backup_path = backup_sqlite_before_migration(sqlite_path)
+
+    try:
+        with eng.begin() as conn:
+            for table, name, ddl in pending_columns:
                 try:
                     # Savepoint isolates any single DDL failure so a PostgreSQL transaction is never poisoned.
                     with conn.begin_nested():
                         conn.execute(text(f"ALTER TABLE {table} ADD COLUMN {name} {ddl}"))
                     logger.info("Migrated column %s.%s", table, name)
                 except Exception as e:  # pragma: no cover - dialect specific
+                    if _is_benign_idempotent_ddl_error(e):
+                        continue
+                    if sqlite_path is not None or extra_steps:
+                        raise
                     logger.warning("Could not add column %s.%s: %s", table, name, e)
 
-        if "historical_bars" in existing_tables and not _has_unique_symbol_date(inspector):
-            try:
+            if needs_hist_unique_idx:
+                try:
+                    with conn.begin_nested():
+                        # Collapse legacy duplicates keeping the newest (highest id) row per (symbol, date).
+                        conn.execute(
+                            text(
+                                "DELETE FROM historical_bars "
+                                "WHERE id NOT IN ("
+                                "  SELECT MAX(id) FROM historical_bars GROUP BY symbol, date"
+                                ")"
+                            )
+                        )
+                        conn.execute(
+                            text(
+                                "CREATE UNIQUE INDEX IF NOT EXISTS uq_historical_bars_symbol_date "
+                                "ON historical_bars (symbol, date)"
+                            )
+                        )
+                    logger.info("Deduplicated historical_bars and created uq_historical_bars_symbol_date")
+                except Exception as e:  # pragma: no cover - dialect specific
+                    if not _is_benign_idempotent_ddl_error(e):
+                        if sqlite_path is not None or extra_steps:
+                            raise
+                        logger.warning(
+                            "Could not create unique index on historical_bars(symbol, date): %s", e
+                        )
+
+            for raw_stmt in extra_steps:
                 with conn.begin_nested():
-                    # Collapse legacy duplicates keeping the newest (highest id) row per (symbol, date).
-                    conn.execute(
-                        text(
-                            "DELETE FROM historical_bars "
-                            "WHERE id NOT IN ("
-                            "  SELECT MAX(id) FROM historical_bars GROUP BY symbol, date"
-                            ")"
-                        )
-                    )
-                    conn.execute(
-                        text(
-                            "CREATE UNIQUE INDEX IF NOT EXISTS uq_historical_bars_symbol_date "
-                            "ON historical_bars (symbol, date)"
-                        )
-                    )
-                logger.info("Deduplicated historical_bars and created uq_historical_bars_symbol_date")
-            except Exception as e:  # pragma: no cover - dialect specific
-                logger.warning(
-                    "Could not create unique index on historical_bars(symbol, date): %s", e
-                )
+                    conn.execute(text(raw_stmt))
+    except Exception:
+        if sqlite_path is not None:
+            try:
+                eng.dispose()
+            except Exception:
+                pass
+            if backup_path is not None:
+                restore_sqlite_backup(backup_path, sqlite_path, engine_to_dispose=eng)
+        raise
 
 
 _schema_lock = threading.Lock()
+_settings_tables_ready_engine_id: Optional[int] = None
 _market_tables_ready_engine_id: Optional[int] = None
+_intelligence_tables_ready_engine_id: Optional[int] = None
+_trend_tables_ready_engine_id: Optional[int] = None
+_trading_tables_ready_engine_id: Optional[int] = None
+_shadow_tables_ready_engine_id: Optional[int] = None
+_bot_tables_ready_engine_id: Optional[int] = None
+_alert_tables_ready_engine_id: Optional[int] = None
+_monitor_tables_ready_engine_id: Optional[int] = None
+_strategy_tables_ready_engine_id: Optional[int] = None
+_onchain_tables_ready_engine_id: Optional[int] = None
+
+
+def _reset_ready_engine_flags() -> None:
+    global _settings_tables_ready_engine_id, _market_tables_ready_engine_id, _intelligence_tables_ready_engine_id
+    global _trend_tables_ready_engine_id, _trading_tables_ready_engine_id, _shadow_tables_ready_engine_id
+    global _bot_tables_ready_engine_id, _alert_tables_ready_engine_id, _monitor_tables_ready_engine_id
+    global _strategy_tables_ready_engine_id, _onchain_tables_ready_engine_id
+    _settings_tables_ready_engine_id = None
+    _market_tables_ready_engine_id = None
+    _intelligence_tables_ready_engine_id = None
+    _trend_tables_ready_engine_id = None
+    _trading_tables_ready_engine_id = None
+    _shadow_tables_ready_engine_id = None
+    _bot_tables_ready_engine_id = None
+    _alert_tables_ready_engine_id = None
+    _monitor_tables_ready_engine_id = None
+    _strategy_tables_ready_engine_id = None
+    _onchain_tables_ready_engine_id = None
+    try:
+        import sys
+
+        tv_mod = sys.modules.get("services.tv_webhook")
+        if tv_mod is not None and hasattr(tv_mod, "_tv_tables_ready_engine_id"):
+            setattr(tv_mod, "_tv_tables_ready_engine_id", None)
+    except Exception:
+        pass
+
+
+def rebind_database_engine(database_url: Optional[str] = None):
+    """Dispose current SQLAlchemy engine and rebind SessionLocal + module engine in-place."""
+    global engine, is_sqlite, connect_args
+    target_url = (database_url or "").strip()
+    if not target_url:
+        if resolve_user_data_dir() is not None:
+            target_url = sqlite_url_for_path(get_sqlite_db_path(ensure_dirs=True))
+        else:
+            target_url = settings.DATABASE_URL
+
+    with _schema_lock:
+        try:
+            engine.dispose()
+        except Exception:
+            pass
+        new_eng, sqlite_mode = _create_configured_engine(target_url)
+        engine = new_eng
+        is_sqlite = sqlite_mode
+        connect_args = {"check_same_thread": False, "timeout": 30} if sqlite_mode else {}
+        SessionLocal.configure(bind=new_eng)
+        settings.DATABASE_URL = target_url
+        _reset_ready_engine_flags()
+    return engine
+
+
+def ensure_settings_tables(target_engine=None) -> None:
+    """Idempotently create and migrate app_settings table."""
+    global _settings_tables_ready_engine_id
+    eng = target_engine or engine
+    if target_engine is None and _settings_tables_ready_engine_id == id(eng):
+        return
+    with _schema_lock:
+        if target_engine is None and _settings_tables_ready_engine_id == id(eng):
+            return
+        from models.setting import AppSetting
+
+        Base.metadata.create_all(bind=eng, tables=[AppSetting.__table__])
+        _migrate_columns(eng)
+        if target_engine is None:
+            _settings_tables_ready_engine_id = id(eng)
 
 
 def ensure_market_tables(target_engine=None) -> None:
@@ -224,9 +523,6 @@ def ensure_market_tables(target_engine=None) -> None:
             _market_tables_ready_engine_id = id(eng)
 
 
-_intelligence_tables_ready_engine_id: Optional[int] = None
-
-
 def ensure_intelligence_tables(target_engine=None) -> None:
     """Idempotently create intelligence tables when FastAPI lifespan has not run."""
     global _intelligence_tables_ready_engine_id
@@ -247,11 +543,9 @@ def ensure_intelligence_tables(target_engine=None) -> None:
                 AppSetting.__table__,
             ],
         )
+        _migrate_columns(eng)
         if target_engine is None:
             _intelligence_tables_ready_engine_id = id(eng)
-
-
-_trend_tables_ready_engine_id: Optional[int] = None
 
 
 def ensure_trend_tables(target_engine=None) -> None:
@@ -274,11 +568,9 @@ def ensure_trend_tables(target_engine=None) -> None:
                 AppSetting.__table__,
             ],
         )
+        _migrate_columns(eng)
         if target_engine is None:
             _trend_tables_ready_engine_id = id(eng)
-
-
-_trading_tables_ready_engine_id: Optional[int] = None
 
 
 def ensure_trading_tables(target_engine=None) -> None:
@@ -311,9 +603,6 @@ def ensure_trading_tables(target_engine=None) -> None:
             _trading_tables_ready_engine_id = id(eng)
 
 
-_shadow_tables_ready_engine_id: Optional[int] = None
-
-
 def ensure_shadow_tables(target_engine=None) -> None:
     """Idempotently create shadow trading tables when FastAPI lifespan has not run."""
     global _shadow_tables_ready_engine_id
@@ -335,9 +624,6 @@ def ensure_shadow_tables(target_engine=None) -> None:
         _migrate_columns(eng)
         if target_engine is None:
             _shadow_tables_ready_engine_id = id(eng)
-
-
-_bot_tables_ready_engine_id: Optional[int] = None
 
 
 def ensure_bot_tables(target_engine=None) -> None:
@@ -363,9 +649,6 @@ def ensure_bot_tables(target_engine=None) -> None:
             _bot_tables_ready_engine_id = id(eng)
 
 
-_alert_tables_ready_engine_id: Optional[int] = None
-
-
 def ensure_alert_tables(target_engine=None) -> None:
     """Idempotently create price alert tables when FastAPI lifespan has not run."""
     global _alert_tables_ready_engine_id
@@ -383,9 +666,6 @@ def ensure_alert_tables(target_engine=None) -> None:
         )
         if target_engine is None:
             _alert_tables_ready_engine_id = id(eng)
-
-
-_monitor_tables_ready_engine_id: Optional[int] = None
 
 
 def ensure_monitor_tables(target_engine=None) -> None:
@@ -410,9 +690,6 @@ def ensure_monitor_tables(target_engine=None) -> None:
         _migrate_columns(eng)
         if target_engine is None:
             _monitor_tables_ready_engine_id = id(eng)
-
-
-_strategy_tables_ready_engine_id: Optional[int] = None
 
 
 def ensure_strategy_tables(target_engine=None) -> None:
@@ -451,9 +728,6 @@ def ensure_strategy_tables(target_engine=None) -> None:
             _strategy_tables_ready_engine_id = id(eng)
 
 
-_onchain_tables_ready_engine_id: Optional[int] = None
-
-
 def ensure_onchain_tables(target_engine=None) -> None:
     """Idempotently create `(chain, contract_address)` OnchainAsset table."""
     global _onchain_tables_ready_engine_id
@@ -474,14 +748,28 @@ def ensure_onchain_tables(target_engine=None) -> None:
 
 
 def init_db():
-    global _market_tables_ready_engine_id, _intelligence_tables_ready_engine_id, _trend_tables_ready_engine_id, _trading_tables_ready_engine_id, _shadow_tables_ready_engine_id, _bot_tables_ready_engine_id, _alert_tables_ready_engine_id, _monitor_tables_ready_engine_id, _strategy_tables_ready_engine_id, _onchain_tables_ready_engine_id
+    global _settings_tables_ready_engine_id, _market_tables_ready_engine_id, _intelligence_tables_ready_engine_id, _trend_tables_ready_engine_id, _trading_tables_ready_engine_id, _shadow_tables_ready_engine_id, _bot_tables_ready_engine_id, _alert_tables_ready_engine_id, _monitor_tables_ready_engine_id, _strategy_tables_ready_engine_id, _onchain_tables_ready_engine_id
     from models import market, score, setting, signal, signal_ledger, trade, intelligence, trend, trading, shadow, bot, alerts, alert, monitor, strategy_registry, onchain  # noqa: F401
     from sentinel import lease_lock  # noqa: F401
     from services import tv_webhook  # noqa: F401
 
+    if resolve_user_data_dir() is not None:
+        configure_local_file_logging()
+        default_legacy_db = (BASE_DIR / "data" / "quantpilot.db").resolve()
+        current_sqlite = _sqlite_path_from_engine(engine)
+        target_sqlite = get_sqlite_db_path(ensure_dirs=True)
+        if (
+            not os.environ.get("DATABASE_URL", "").strip()
+            and current_sqlite is not None
+            and current_sqlite != target_sqlite
+            and current_sqlite == default_legacy_db
+        ):
+            rebind_database_engine(sqlite_url_for_path(target_sqlite))
+
     with _schema_lock:
         Base.metadata.create_all(bind=engine)
         _migrate_columns(engine)
+        _settings_tables_ready_engine_id = id(engine)
         _market_tables_ready_engine_id = id(engine)
         _intelligence_tables_ready_engine_id = id(engine)
         _trend_tables_ready_engine_id = id(engine)
@@ -585,3 +873,18 @@ def ensure_default_account(db=None):
         if owns_session:
             session.close()
 
+
+# Ensure any pre-existing local SQLite file (e.g. backend/data/quantpilot.db in test fixtures
+# that query AppSetting before init_db()) immediately has post-release columns migrated cleanly.
+_initial_sqlite_file = _sqlite_path_from_engine(engine)
+if (
+    is_sqlite
+    and resolve_user_data_dir() is None
+    and _initial_sqlite_file is not None
+    and _initial_sqlite_file.is_file()
+    and _initial_sqlite_file.stat().st_size > 0
+):
+    try:
+        _migrate_columns(engine)
+    except Exception as _mig_exc:  # pragma: no cover
+        logger.warning("Deferred initial SQLite column migration: %s", _mig_exc)

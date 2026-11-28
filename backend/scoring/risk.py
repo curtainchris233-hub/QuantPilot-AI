@@ -96,9 +96,11 @@ class RiskScorer:
             else cls.NEUTRAL_RISK
         )
 
-        # 3. Valuation Risk (PE_TTM from fundamentals, falling back to quote pe_ratio)
+        # 3. Valuation Risk (PE_TTM from fundamentals, falling back to quote pe_ratio unless PIT-filtered)
+        f_prov = f.get("provenance") if isinstance(f.get("provenance"), dict) else {}
+        pit_filtered = bool(f.get("pit_filtered") or f_prov.get("pit_filtered"))
         pe_raw = _finite(f.get("pe_ttm"))
-        if pe_raw is None:
+        if pe_raw is None and not pit_filtered:
             pe_raw = _finite(q.get("pe_ratio"))
 
         if pe_raw is None:

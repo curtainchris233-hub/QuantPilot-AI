@@ -225,6 +225,7 @@ def _call_llm_synthesis(
 def generate_research_brief(
     raw_symbol: str,
     force_refresh: bool = False,
+    as_of_utc: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Build a single-pass evidence-grounded 10-dimension research brief."""
     ident = resolve_symbol_identity(raw_symbol)
@@ -261,8 +262,20 @@ def generate_research_brief(
         except Exception:
             bench_bars = []
 
+    from data_gateway.pit_fundamentals import apply_fundamentals_pit_guard
+
     try:
-        fundamentals = gateway.get_fundamentals(canonical, force_refresh=force_refresh)
+        if as_of_utc is not None:
+            try:
+                fundamentals = gateway.get_fundamentals(
+                    canonical, force_refresh=force_refresh, as_of_utc=as_of_utc
+                )
+            except TypeError:
+                fundamentals = gateway.get_fundamentals(canonical, force_refresh=force_refresh)
+        else:
+            fundamentals = gateway.get_fundamentals(canonical, force_refresh=force_refresh)
+        if isinstance(fundamentals, dict) and as_of_utc is not None:
+            fundamentals = apply_fundamentals_pit_guard(fundamentals, as_of_utc=as_of_utc)
     except Exception as exc:
         logger.warning("Fundamentals fetch failed during research brief for %s: %s", canonical, exc)
         fundamentals = None
@@ -274,6 +287,7 @@ def generate_research_brief(
         canonical,
         save_to_db=False,
         force_refresh=force_refresh,
+        as_of_utc=as_of_utc,
         _prefetched={
             "quote": quote,
             "bars": bars,
@@ -288,6 +302,7 @@ def generate_research_brief(
 
     fund = fundamentals if isinstance(fundamentals, dict) else {}
     fund_prov = fund.get("provenance") if isinstance(fund.get("provenance"), dict) else {}
+    is_pit_filtered = bool(fund.get("pit_filtered") or fund_prov.get("pit_filtered"))
     fund_src = str(fund_prov.get("source") or "unavailable")
     fund_as_of = str(fund_prov.get("fetched_at") or generated_at)
     quote_src = str(quote.get("source") or "unknown")
@@ -348,7 +363,7 @@ def generate_research_brief(
             "fact": (
                 f"营收同比 {_fmt_pct(fund.get('revenue_growth_yoy'), signed=True)}，"
                 f"利润同比 {_fmt_pct(fund.get('earnings_growth_yoy'), signed=True)}，"
-                f"PE(TTM) {_fmt_num(fund.get('pe_ttm') if fund.get('pe_ttm') is not None else quote.get('pe_ratio'), 'x')}，"
+                f"PE(TTM) {_fmt_num(fund.get('pe_ttm') if (fund.get('pe_ttm') is not None or is_pit_filtered) else quote.get('pe_ratio'), 'x')}，"
                 f"Forward PE {_fmt_num(fund.get('forward_pe'), 'x')}，"
                 f"PEG {_fmt_num(fund.get('peg_ratio'))}，"
                 f"25x PE 估值消化年限 {dig_str}"
@@ -361,7 +376,7 @@ def generate_research_brief(
             "category": "Financial Health & Profile",
             "fact": (
                 f"行业 {fund.get('sector') or '未披露'} / {fund.get('industry') or '未披露'}，"
-                f"市值 {_fmt_mcap(fund.get('market_cap') if fund.get('market_cap') is not None else quote.get('market_cap'), currency)}，"
+                f"市值 {_fmt_mcap(fund.get('market_cap') if (fund.get('market_cap') is not None or is_pit_filtered) else quote.get('market_cap'), currency)}，"
                 f"资产负债比(D/E) {_fmt_num(fund.get('debt_to_equity'), '%')}，"
                 f"流动比率 {_fmt_num(fund.get('current_ratio'))}"
             ),
