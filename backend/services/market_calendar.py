@@ -289,3 +289,248 @@ def _parse_ts(raw: Any) -> Optional[datetime]:
         return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
     except Exception:  # noqa: BLE001
         return None
+
+
+_WORKBENCH_MARKET_KEY: Dict[str, str] = {
+    "US": "us_equity",
+    "HK": "hk_equity",
+    "CN": "a_share",
+    "CRYPTO": "crypto",
+}
+_WORKBENCH_LABEL_ZH: Dict[str, str] = {
+    "US": "美股",
+    "HK": "港股",
+    "CN": "A 股",
+    "CRYPTO": "加密资产",
+}
+
+
+def _session_bounds_utc(
+    mkt: str,
+    d: date,
+) -> Tuple[Optional[datetime], Optional[datetime], Optional[datetime], Optional[datetime], bool, str]:
+    """Return ``(open_utc, break_start_utc, break_end_utc, close_utc, is_early_close, mode)`` for session ``d``."""
+    ok, mode = is_trading_day(mkt, d)
+    if not ok or mkt == "CRYPTO":
+        return None, None, None, None, False, mode
+
+    tz = ZoneInfo(MARKET_TZ[mkt])
+    open_utc: Optional[datetime] = None
+    close_utc: Optional[datetime] = None
+    break_start_utc: Optional[datetime] = None
+    break_end_utc: Optional[datetime] = None
+
+    cal = _get_exchange_calendar(MARKET_EXCHANGE_CODE[mkt])
+    if cal is not None and _calendar_covers(cal, d):
+        try:
+            ds = d.isoformat()
+            if cal.is_session(ds):
+                open_utc = cal.session_open(ds).to_pydatetime().astimezone(timezone.utc)
+                close_utc = cal.session_close(ds).to_pydatetime().astimezone(timezone.utc)
+                try:
+                    bs = cal.session_break_start(ds)
+                    be = cal.session_break_end(ds)
+                    if bs is not None and be is not None and str(bs) != "NaT" and str(be) != "NaT":
+                        break_start_utc = bs.to_pydatetime().astimezone(timezone.utc)
+                        break_end_utc = be.to_pydatetime().astimezone(timezone.utc)
+                except Exception:  # noqa: BLE001
+                    pass
+        except Exception:  # noqa: BLE001
+            open_utc = None
+            close_utc = None
+
+    if open_utc is None or close_utc is None:
+        default_open = dtime(9, 30)
+        default_close = _FALLBACK_CLOSE[mkt]
+        open_utc = datetime.combine(d, default_open, tzinfo=tz).astimezone(timezone.utc)
+        close_utc = datetime.combine(d, default_close, tzinfo=tz).astimezone(timezone.utc)
+        mode = CALENDAR_MODE_FALLBACK
+
+    close_local = close_utc.astimezone(tz)
+    reg_close = _FALLBACK_CLOSE[mkt]
+    is_early_close = (close_local.hour, close_local.minute) < (reg_close.hour, reg_close.minute)
+
+    # Ensure standard midday lunch breaks for CN (11:30-13:00) and full-day HK (12:00-13:00)
+    if mkt == "CN" and break_start_utc is None:
+        bs_loc = datetime.combine(d, dtime(11, 30), tzinfo=tz).astimezone(timezone.utc)
+        be_loc = datetime.combine(d, dtime(13, 0), tzinfo=tz).astimezone(timezone.utc)
+        if open_utc < bs_loc < be_loc < close_utc:
+            break_start_utc, break_end_utc = bs_loc, be_loc
+    elif mkt == "HK" and break_start_utc is None and not is_early_close:
+        bs_loc = datetime.combine(d, dtime(12, 0), tzinfo=tz).astimezone(timezone.utc)
+        be_loc = datetime.combine(d, dtime(13, 0), tzinfo=tz).astimezone(timezone.utc)
+        if open_utc < bs_loc < be_loc < close_utc:
+            break_start_utc, break_end_utc = bs_loc, be_loc
+
+    return open_utc, break_start_utc, break_end_utc, close_utc, is_early_close, mode
+
+
+def _fmt_countdown_zh(seconds_left: float, prefix: str) -> str:
+    mins = max(1, int((seconds_left + 59) // 60))
+    if mins >= 60 * 24:
+        days = mins // (60 * 24)
+        rem_h = (mins % (60 * 24)) // 60
+        return f"{prefix} {days}天{rem_h}h" if rem_h else f"{prefix} {days}天"
+    if mins >= 60:
+        h, m = divmod(mins, 60)
+        return f"{prefix} {h}h {m:02d}m" if m else f"{prefix} {h}h"
+    return f"{prefix} {mins}m"
+
+
+def get_live_market_session(market: str, now_utc: Optional[datetime] = None) -> Dict[str, Any]:
+    """Authoritative live trading session clock honoring holidays, early closes, DST, lunch breaks & 24/7 crypto."""
+    mkt = normalize_market(market)
+    now = now_utc or datetime.now(timezone.utc)
+    if now.tzinfo is None:
+        now = now.replace(tzinfo=timezone.utc)
+    now = now.astimezone(timezone.utc)
+
+    if mkt == "CRYPTO":
+        return {
+            "market": "crypto",
+            "market_code": "CRYPTO",
+            "label": "加密资产",
+            "timezone": "UTC",
+            "local_time": now.strftime("%H:%M"),
+            "local_date": now.date().isoformat(),
+            "status": "OPEN",
+            "status_label": "7×24 连续交易",
+            "countdown_label": "全年无休实时监控",
+            "is_open": True,
+            "is_holiday": False,
+            "is_early_close": False,
+            "regular_close_local": None,
+            "session_open_utc": None,
+            "break_start_utc": None,
+            "break_end_utc": None,
+            "session_close_utc": None,
+            "next_transition_utc": None,
+            "next_transition_kind": None,
+            "last_completed_session": now.date().isoformat(),
+            "calendar_mode": CALENDAR_MODE_24X7,
+        }
+
+    tz = ZoneInfo(MARKET_TZ[mkt])
+    local = now.astimezone(tz)
+    local_today = local.date()
+    t_local = local.time()
+    today_ok, cal_mode = is_trading_day(mkt, local_today)
+
+    open_utc, bs_utc, be_utc, close_utc, is_early_close, bound_mode = _session_bounds_utc(mkt, local_today)
+    if bound_mode == CALENDAR_MODE_FALLBACK:
+        cal_mode = CALENDAR_MODE_FALLBACK
+
+    close_local_str = close_utc.astimezone(tz).strftime("%H:%M") if close_utc else None
+    is_holiday = bool(not today_ok and local_today.weekday() < 5)
+
+    next_transition_utc: Optional[datetime] = None
+    next_transition_kind: Optional[str] = None
+    countdown_label = ""
+    is_open = False
+
+    if not today_ok or open_utc is None or close_utc is None:
+        status = "CLOSED"
+        status_label = "法定节假日休市" if is_holiday else "周末休市"
+        nxt_d = next_session(mkt, local_today, inclusive=False)
+        if nxt_d is not None:
+            nxt_open, *_ = _session_bounds_utc(mkt, nxt_d)
+            if nxt_open is not None:
+                next_transition_utc = nxt_open
+                next_transition_kind = "OPEN"
+                countdown_label = _fmt_countdown_zh((nxt_open - now).total_seconds(), "距下轮开盘")
+    else:
+        # Today IS a scheduled trading day
+        pre_start_local = dtime(4, 0) if mkt == "US" else (dtime(9, 0) if mkt == "HK" else dtime(9, 15))
+        pre_start_utc = datetime.combine(local_today, pre_start_local, tzinfo=tz).astimezone(timezone.utc)
+
+        if now < pre_start_utc:
+            status = "CLOSED"
+            status_label = "未开盘"
+            next_transition_utc = open_utc
+            next_transition_kind = "OPEN"
+            countdown_label = _fmt_countdown_zh((open_utc - now).total_seconds(), "距开盘")
+        elif pre_start_utc <= now < open_utc:
+            status = "PRE_MARKET"
+            status_label = "盘前交易" if mkt == "US" else ("开市前竞价" if mkt == "HK" else "集合竞价")
+            next_transition_utc = open_utc
+            next_transition_kind = "OPEN"
+            countdown_label = _fmt_countdown_zh((open_utc - now).total_seconds(), "距常规开盘")
+        elif bs_utc is not None and be_utc is not None and bs_utc <= now < be_utc:
+            status = "LUNCH_BREAK"
+            resume_str = be_utc.astimezone(tz).strftime("%H:%M")
+            status_label = f"午间休市（{resume_str} 复盘）"
+            next_transition_utc = be_utc
+            next_transition_kind = "RESUME"
+            countdown_label = _fmt_countdown_zh((be_utc - now).total_seconds(), "距午后开盘")
+        elif open_utc <= now < close_utc:
+            status = "OPEN"
+            is_open = True
+            if is_early_close and close_local_str:
+                status_label = f"盘中交易（今日提前 {close_local_str} 收盘）"
+            else:
+                status_label = "盘中交易"
+            if bs_utc is not None and now < bs_utc:
+                next_transition_utc = bs_utc
+                next_transition_kind = "LUNCH_BREAK"
+                countdown_label = _fmt_countdown_zh((bs_utc - now).total_seconds(), "距午休")
+            else:
+                next_transition_utc = close_utc
+                next_transition_kind = "CLOSE"
+                countdown_label = _fmt_countdown_zh((close_utc - now).total_seconds(), "距收盘")
+        else:
+            # now >= close_utc on a trading day
+            post_end_utc = close_utc + timedelta(hours=4) if mkt == "US" else close_utc
+            if mkt == "US" and now < post_end_utc:
+                status = "AFTER_HOURS"
+                if is_early_close and close_local_str:
+                    status_label = f"提前收盘 · 盘后时段（常规盘 {close_local_str} 已收盘）"
+                else:
+                    status_label = "盘后交易"
+                next_transition_utc = post_end_utc
+                next_transition_kind = "POST_CLOSE"
+                countdown_label = _fmt_countdown_zh((post_end_utc - now).total_seconds(), "距盘后结束")
+            else:
+                status = "CLOSED"
+                if is_early_close and close_local_str:
+                    status_label = f"提前收盘已休市（{close_local_str}）"
+                else:
+                    status_label = "已收盘"
+                nxt_d = next_session(mkt, local_today, inclusive=False)
+                if nxt_d is not None:
+                    nxt_open, *_ = _session_bounds_utc(mkt, nxt_d)
+                    if nxt_open is not None:
+                        next_transition_utc = nxt_open
+                        next_transition_kind = "OPEN"
+                        countdown_label = _fmt_countdown_zh((nxt_open - now).total_seconds(), "距下轮开盘")
+
+    last_comp = local_today if (today_ok and close_utc is not None and now >= close_utc) else previous_session(mkt, local_today, inclusive=False)
+
+    return {
+        "market": _WORKBENCH_MARKET_KEY[mkt],
+        "market_code": mkt,
+        "label": _WORKBENCH_LABEL_ZH[mkt],
+        "timezone": MARKET_TZ[mkt],
+        "local_time": local.strftime("%H:%M"),
+        "local_date": local_today.isoformat(),
+        "status": status,
+        "status_label": status_label,
+        "countdown_label": countdown_label,
+        "is_open": is_open,
+        "is_holiday": is_holiday,
+        "is_early_close": is_early_close,
+        "regular_close_local": close_local_str,
+        "session_open_utc": open_utc.isoformat() if open_utc else None,
+        "break_start_utc": bs_utc.isoformat() if bs_utc else None,
+        "break_end_utc": be_utc.isoformat() if be_utc else None,
+        "session_close_utc": close_utc.isoformat() if close_utc else None,
+        "next_transition_utc": next_transition_utc.isoformat() if next_transition_utc else None,
+        "next_transition_kind": next_transition_kind,
+        "last_completed_session": last_comp.isoformat() if last_comp else None,
+        "calendar_mode": cal_mode,
+    }
+
+
+def get_all_live_market_sessions(now_utc: Optional[datetime] = None) -> List[Dict[str, Any]]:
+    """Return authoritative live session states for US, CN, HK, and 24/7 Crypto."""
+    return [get_live_market_session(m, now_utc=now_utc) for m in ("US", "CN", "HK", "CRYPTO")]
+

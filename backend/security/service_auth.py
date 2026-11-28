@@ -49,6 +49,8 @@ PUBLIC_READ_ROUTES = {
     "/api/strategy-lab/rd/sandbox-spec",
     "/api/strategy-lab/rd/overview",
     "/api/screener/universe",
+    "/api/settings/health",
+    "/api/settings/reachability",
 }
 PUBLIC_COMPUTE_ROUTES = {
     "/api/backtest/run",

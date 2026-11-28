@@ -156,6 +156,10 @@ class RiskScorer:
         # Optional measured beta (surfaced in provenance without distorting VIX sensitivity)
         beta_val = _finite(f.get("beta"))
 
+        is_crypto = str(f.get("asset_class") or f.get("market") or q.get("market") or "").lower() == "crypto" or (
+            "-" in str(symbol or "") and str(symbol or "").upper().endswith(("-USDT", "-USDC", "-USD", "-BTC"))
+        )
+
         sub_scores: Dict[str, float] = {
             "volatility": vol_risk,
             "max_drawdown": dd_risk,
@@ -164,10 +168,15 @@ class RiskScorer:
             "systemic_risk": sys_risk,
         }
 
-        total_weight = sum(weights[k] for k in sub_scores)
+        eff_weights = dict(weights)
+        if is_crypto:
+            eff_weights["valuation_risk"] = 0.0
+            eff_weights["event_risk"] = 0.0
+
+        total_weight = sum(eff_weights[k] for k in sub_scores)
         if total_weight <= 0:
             total_weight = 1.0
-        final_risk = sum(sub_scores[k] * weights[k] for k in sub_scores) / total_weight
+        final_risk = sum(sub_scores[k] * eff_weights[k] for k in sub_scores) / total_weight
 
         unavailable: List[str] = []
         heuristic_components: List[str] = []
@@ -179,14 +188,17 @@ class RiskScorer:
         if not dd_available:
             unavailable.append("最大回撤（历史数据不足 20 根）")
             heuristic_components.append("max_drawdown")
-        if pe_raw is None:
-            unavailable.append("PE 估值风险（PE 缺失，按中性 50 分处理）")
-            heuristic_components.append("valuation_risk")
-            assumptions.append("PE 缺失，估值风险按中性 50 分处理")
-        if earns_days is None:
-            unavailable.append("财报事件风险（未获取到未来财报日期，按中性 50 分处理）")
-            heuristic_components.append("event_risk")
-            assumptions.append("未来财报日期缺失，事件风险按中性 50 分处理")
+        if is_crypto:
+            assumptions.append("加密现货不适用股票 PE 估值与季报事件风险（权重已自动归零并重分配至波动率与最大回撤）")
+        else:
+            if pe_raw is None:
+                unavailable.append("PE 估值风险（PE 缺失，按中性 50 分处理）")
+                heuristic_components.append("valuation_risk")
+                assumptions.append("PE 缺失，估值风险按中性 50 分处理")
+            if earns_days is None:
+                unavailable.append("财报事件风险（未获取到未来财报日期，按中性 50 分处理）")
+                heuristic_components.append("event_risk")
+                assumptions.append("未来财报日期缺失，事件风险按中性 50 分处理")
         if not vix_available:
             unavailable.append("系统性风险（VIX 报价缺失，按中性 50 分处理）")
             heuristic_components.append("systemic_risk")
@@ -194,9 +206,9 @@ class RiskScorer:
 
         measured_inputs: Dict[str, Any] = {
             "bars_count": bars_count,
-            "pe_ratio": pe_raw,
+            "pe_ratio": None if is_crypto else pe_raw,
             "vix": vix_used,
-            "next_earnings_days": earns_days,
+            "next_earnings_days": None if is_crypto else earns_days,
         }
         if beta_val is not None:
             measured_inputs["beta"] = round(beta_val, 3)
@@ -206,19 +218,23 @@ class RiskScorer:
             "method": METHOD,
             "annualized_volatility": round(ann_vol * 100.0, 2) if vol_available else None,
             "max_drawdown_observed": round(max_dd * 100.0, 2) if dd_available else None,
-            "pe_ratio": pe_raw,
-            "next_earnings_days": earns_days,
+            "pe_ratio": None if is_crypto else pe_raw,
+            "next_earnings_days": None if is_crypto else earns_days,
             "vix_benchmark": vix_used,
             "beta": round(beta_val, 3) if beta_val is not None else None,
             "components": sub_scores,
-            "weights": {k: weights[k] for k in sub_scores},
+            "weights": {k: eff_weights[k] for k in sub_scores},
         }
 
-        prov_status = "OK" if not unavailable else "PARTIAL"
+        prov_status = ("NOT_APPLICABLE_CRYPTO" if not unavailable else "PARTIAL") if is_crypto else ("OK" if not unavailable else "PARTIAL")
         limitations = (
-            "风险评分基于真实历史波动率、最大回撤、PE、财报临近天数与 VIX 计算；不含个股突发监管或黑天鹅事件。"
-            if not unavailable
-            else "部分风险输入缺失（见 unavailable_inputs），缺失分项已按中性 50 分处理。"
+            "加密现货风险评分基于真实历史年化波动率、最大回撤与跨市场 VIX 计算（PE 与季报日期不适用）。"
+            if is_crypto and not unavailable
+            else (
+                "风险评分基于真实历史波动率、最大回撤、PE、财报临近天数与 VIX 计算；不含个股突发监管或黑天鹅事件。"
+                if not unavailable
+                else "部分风险输入缺失（见 unavailable_inputs），缺失分项已按中性 50 分处理。"
+            )
         )
 
         return {

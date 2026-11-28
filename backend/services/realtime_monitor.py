@@ -1006,11 +1006,34 @@ def run_monitor_cycle(
             except Exception as exc:  # noqa: BLE001
                 errors.append({"symbol": "TREND_MONITOR", "error": type(exc).__name__})
 
+        total_universe_count = len(target_universe)
+        skipped_closed_count = max(0, total_universe_count - scanned)
+        data_outage = scanned > 0 and len(evaluated_symbols) == 0
         degraded = scanned > 0 and (len(errors) / max(1, scanned)) >= 0.6
         job_status = "DEGRADED" if degraded else "OK"
+        if data_outage:
+            coverage_status = "DATA_OUTAGE"
+            coverage_summary_zh = f"数据异常：已巡检 {scanned} 只开盘标的但 0 只取得有效行情，暂无法得出无风险或机会结论"
+        elif degraded:
+            coverage_status = "DEGRADED"
+            coverage_summary_zh = f"部分数据降级：已巡检 {scanned} 只开盘标的（有效 {len(evaluated_symbols)} 只，异常 {len(errors)} 只）"
+        elif scanned == 0:
+            coverage_status = "IDLE_ALL_CLOSED"
+            coverage_summary_zh = f"目标市场当前休市：共 {total_universe_count} 只标的已按交易日历跳过"
+        else:
+            coverage_status = "OK"
+            coverage_summary_zh = (
+                f"巡检完成：已评估 {len(evaluated_symbols)}/{scanned} 只开盘标的"
+                + (f"（跳过休市 {skipped_closed_count} 只）" if skipped_closed_count > 0 else "")
+            )
         summary = {
+            "total_universe_count": total_universe_count,
+            "skipped_closed_count": skipped_closed_count,
             "scanned": scanned,
             "evaluated": len(evaluated_symbols),
+            "data_outage": data_outage,
+            "coverage_status": coverage_status,
+            "coverage_summary_zh": coverage_summary_zh,
             "stale_symbols": stale_symbols,
             "events_count": len(events_out),
             "invalidated_count": len(invalidated_out),
@@ -1046,8 +1069,13 @@ def run_monitor_cycle(
         return {
             "job_run_id": job_id,
             "status": job_status,
+            "total_universe_count": total_universe_count,
+            "skipped_closed_count": skipped_closed_count,
             "scanned_count": scanned,
             "evaluated_count": len(evaluated_symbols),
+            "data_outage": data_outage,
+            "coverage_status": coverage_status,
+            "coverage_summary_zh": coverage_summary_zh,
             "stale_symbols": stale_symbols,
             "events_count": len(events_out),
             "events": events_out,
@@ -1153,6 +1181,17 @@ def _percentile(values: List[float], pct: float) -> Optional[float]:
 def get_system_reliability_status() -> Dict[str, Any]:
     """Unified system reliability & monitoring health snapshot for /settings."""
     ensure_monitor_tables()
+    now_dt = _utc_now()
+    now_naive = _utc_naive(now_dt)
+    mon_interval_s = max(15, int(settings.MONITOR_INTERVAL_SECONDS or 60))
+    sync_interval_s = max(60, int(settings.DATA_CACHE_TTL_MINUTES or 15) * 60)
+    expected_intervals = {
+        "monitor_cycle": mon_interval_s,
+        "market_sync": sync_interval_s,
+        "daily_report": 86_400,
+        "weekly_digest": 7 * 86_400,
+        "train_ml": 7 * 86_400,
+    }
     tracked_jobs = ("monitor_cycle", "daily_report", "market_sync", "weekly_digest", "train_ml")
     db = SessionLocal()
     try:
@@ -1170,16 +1209,60 @@ def get_system_reliability_status() -> Dict[str, Any]:
                 .order_by(BackgroundJobRun.id.desc())
                 .first()
             )
+            exp_s = expected_intervals.get(jn, 3600)
+            age_s: Optional[float] = None
+            next_planned_iso: Optional[str] = None
+            is_stale = False
+            stale_reason_zh: Optional[str] = None
+            parsed_summary: Optional[Dict[str, Any]] = None
+            if latest and latest.summary_json:
+                try:
+                    parsed_summary = json.loads(latest.summary_json)
+                except Exception:  # noqa: BLE001
+                    parsed_summary = None
+            if latest and latest.finished_at:
+                age_s = max(0.0, round((now_naive - latest.finished_at).total_seconds(), 1))
+                next_planned_iso = (latest.finished_at + timedelta(seconds=exp_s)).replace(tzinfo=timezone.utc).isoformat()
+                stale_limit = max(exp_s * 2.5, 300.0)
+                if age_s > stale_limit:
+                    is_stale = True
+                    stale_reason_zh = f"距离上次执行已超过 {int(age_s // 60)} 分钟（预期周期 {int(exp_s // 60) or 1} 分钟）"
+            else:
+                is_stale = jn in ("monitor_cycle", "market_sync")
+                stale_reason_zh = "尚未产生后台调度记录（可能仅运行 API 进程，未启动独立监控/守护进程）" if is_stale else None
+            if jn == "daily_report":
+                try:
+                    from services.report_delivery import get_report_settings
+
+                    rcfg = get_report_settings()
+                    tz = ZoneInfo(rcfg["timezone"])
+                    lnow = now_dt.astimezone(tz)
+                    hh, mm = [int(x) for x in rcfg["send_time"].split(":")]
+                    cand = lnow.replace(hour=hh, minute=mm, second=0, microsecond=0)
+                    if cand <= lnow:
+                        cand = cand + timedelta(days=1)
+                    next_planned_iso = cand.astimezone(timezone.utc).isoformat()
+                    if not rcfg.get("enabled", True):
+                        is_stale = False
+                        stale_reason_zh = "定时邮件外发已在设置中关闭（仍可手动站内生成）"
+                except Exception:  # noqa: BLE001
+                    pass
             jobs_status.append(
                 {
                     "job_name": jn,
                     "latest_status": latest.status if latest else "NEVER_RUN",
                     "latest_run_at": latest.finished_at.isoformat() if (latest and latest.finished_at) else None,
                     "last_success_at": last_ok.finished_at.isoformat() if (last_ok and last_ok.finished_at) else None,
+                    "expected_interval_seconds": exp_s,
+                    "age_seconds": age_s,
+                    "next_planned_run_at": next_planned_iso,
+                    "is_stale": is_stale,
+                    "stale_reason_zh": stale_reason_zh,
                     "duration_ms": latest.duration_ms if latest else None,
                     "scanned_count": latest.scanned_count if latest else 0,
                     "errors_count": latest.errors_count if latest else 0,
                     "error_detail": latest.error_detail if (latest and latest.status != "OK") else None,
+                    "summary": parsed_summary,
                 }
             )
 
@@ -1200,11 +1283,42 @@ def get_system_reliability_status() -> Dict[str, Any]:
     finally:
         db.close()
 
+    active_leases: List[Dict[str, Any]] = []
+    try:
+        from sentinel.lease_lock import WorkerLease, ensure_worker_lease_table
+
+        ensure_worker_lease_table()
+        db_l = SessionLocal()
+        try:
+            for lr in db_l.query(WorkerLease).filter(WorkerLease.expires_at > now_naive).all():
+                active_leases.append(
+                    {
+                        "lease_name": lr.lease_name,
+                        "owner_id": lr.owner_id,
+                        "heartbeat_at": lr.heartbeat_at.isoformat() if lr.heartbeat_at else None,
+                        "expires_at": lr.expires_at.isoformat() if lr.expires_at else None,
+                    }
+                )
+        finally:
+            db_l.close()
+    except Exception:  # noqa: BLE001
+        active_leases = []
+
+    sched_running = False
+    try:
+        from data_gateway.scheduler import scheduler
+
+        sched_running = bool(scheduler.running)
+    except Exception:  # noqa: BLE001
+        sched_running = False
+
     return {
         "monitor_enabled": bool(settings.MONITOR_ENABLED),
-        "monitor_interval_seconds": int(settings.MONITOR_INTERVAL_SECONDS or 60),
+        "monitor_interval_seconds": mon_interval_s,
         "data_cache_ttl_minutes": int(settings.DATA_CACHE_TTL_MINUTES or 15),
         "interval_decoupled_from_cache": True,
+        "scheduler_running": sched_running,
+        "active_leases": active_leases,
         "active_signal_counts": {"L1": active_l1, "L2": active_l2, "L3": active_l3},
         "latency_sla": {
             "target_handoff_ms": 60_000,
@@ -1218,5 +1332,5 @@ def get_system_reliability_status() -> Dict[str, Any]:
         "jobs": jobs_status,
         "channels": unified_channels_status(),
         "recent_deliveries": list_notification_deliveries(limit=20)["items"],
-        "as_of": _utc_now().isoformat(),
+        "as_of": now_dt.isoformat(),
     }

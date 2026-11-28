@@ -497,14 +497,40 @@ def fetch_yahoo_v8_quote(ident: Dict[str, str], timeout: float = 8.0) -> Dict[st
     parsed_ts: Optional[str] = None
     has_upstream_ts = False
 
+    bars_for_fallback, _ = _parse_yahoo_v8_bars_from_result(result_obj, ident["timezone"])
+
     if price is not None and price > 0:
+        rmt = safe_float(meta.get("regularMarketTime"))
+        quote_local_date: Optional[str] = None
+        if rmt is not None and rmt > 0:
+            try:
+                dt_rmt = datetime.fromtimestamp(int(rmt), tz=timezone.utc)
+                parsed_ts = dt_rmt.isoformat()
+                quote_local_date = dt_rmt.astimezone(ZoneInfo(ident["timezone"])).date().isoformat()
+            except (ValueError, TypeError, OSError, OverflowError):
+                parsed_ts = None
+        has_upstream_ts = parsed_ts is not None
+        updated_at = parsed_ts if has_upstream_ts else datetime.now(timezone.utc).isoformat()
+
         prev_close = safe_float(meta.get("previousClose"))
+        if (prev_close is None or prev_close <= 0) and bars_for_fallback:
+            target_date = quote_local_date or str(bars_for_fallback[-1].get("date") or "")[:10]
+            prior_bars = [b for b in bars_for_fallback if str(b.get("date") or "")[:10] < target_date]
+            if prior_bars:
+                prev_close = safe_float(prior_bars[-1].get("close"))
+            elif len(bars_for_fallback) >= 2:
+                prev_close = safe_float(bars_for_fallback[-2].get("close"))
         if prev_close is None or prev_close <= 0:
             prev_close = safe_float(meta.get("chartPreviousClose"))
         if prev_close is None or prev_close <= 0:
             prev_close = price
 
         open_p = safe_float(meta.get("regularMarketOpen"))
+        if (open_p is None or open_p <= 0) and bars_for_fallback:
+            target_date = quote_local_date or str(bars_for_fallback[-1].get("date") or "")[:10]
+            same_day_bars = [b for b in bars_for_fallback if str(b.get("date") or "")[:10] == target_date]
+            if same_day_bars:
+                open_p = safe_float(same_day_bars[-1].get("open"))
         if open_p is None or open_p <= 0:
             open_p = price
         high_p = safe_float(meta.get("regularMarketDayHigh"))
@@ -513,17 +539,7 @@ def fetch_yahoo_v8_quote(ident: Dict[str, str], timeout: float = 8.0) -> Dict[st
         low_p = min(low_p, open_p, price) if (low_p is not None and low_p > 0) else min(open_p, price)
         vol = safe_float(meta.get("regularMarketVolume"))
         volume = max(0.0, vol) if vol is not None else 0.0
-
-        rmt = safe_float(meta.get("regularMarketTime"))
-        if rmt is not None and rmt > 0:
-            try:
-                parsed_ts = datetime.fromtimestamp(int(rmt), tz=timezone.utc).isoformat()
-            except (ValueError, TypeError, OSError, OverflowError):
-                parsed_ts = None
-        has_upstream_ts = parsed_ts is not None
-        updated_at = parsed_ts if has_upstream_ts else datetime.now(timezone.utc).isoformat()
     else:
-        bars_for_fallback, _ = _parse_yahoo_v8_bars_from_result(result_obj, ident["timezone"])
         if not bars_for_fallback:
             raise RuntimeError(f"Yahoo v8 returned no valid price or bars for {ident['yahoo']}")
         derived_from_bars = True
@@ -544,7 +560,8 @@ def fetch_yahoo_v8_quote(ident: Dict[str, str], timeout: float = 8.0) -> Dict[st
         assess_bar_series_quality(bars_for_fallback, ident["timezone"], from_db_cache=False)
         if derived_from_bars
         else assess_data_quality(
-            {"price": price, "updated_at": parsed_ts if has_upstream_ts else None}
+            {"price": price, "updated_at": parsed_ts if has_upstream_ts else None},
+            market_type=ident["market"],
         )
     )
 
@@ -664,7 +681,7 @@ def fetch_yfinance_quote(ident: Dict[str, str]) -> Dict[str, Any]:
     quality_status = (
         assess_bar_series_quality(history_bars, ident["timezone"], from_db_cache=False)
         if derived_from_history
-        else assess_data_quality({"price": price, "updated_at": updated_at})
+        else assess_data_quality({"price": price, "updated_at": updated_at}, market_type=ident["market"])
     )
 
     return {
@@ -683,13 +700,54 @@ def fetch_yfinance_quote(ident: Dict[str, str]) -> Dict[str, Any]:
         "market_cap": safe_float(info.get("marketCap")),
         "pe_ratio": pe_ratio,
         "pb_ratio": safe_float(info.get("priceToBook")),
-        "dividend_yield": safe_float(info.get("dividendYield")),
+        "dividend_yield": normalize_yf_dividend_yield(info, fallback_price=price),
         "fifty_two_week_high": safe_float(info.get("fiftyTwoWeekHigh")),
         "fifty_two_week_low": safe_float(info.get("fiftyTwoWeekLow")),
         "source": "yfinance",
         "quality_status": quality_status,
         "updated_at": updated_at,
     }
+
+
+def normalize_yf_dividend_yield(info: Dict[str, Any], fallback_price: Optional[float] = None) -> Optional[float]:
+    """Normalize yfinance dividendYield to a decimal ratio (e.g. 0.0067 for 0.67%).
+
+    yfinance >= 0.2.54 / 1.x returns ``dividendYield`` in percentage points (0.67 = 0.67%),
+    whereas legacy mocks and Nasdaq provider return decimal ratios (0.0067 = 0.67%).
+    Preserves real ``0.0`` and ``None`` strictly.
+    """
+    raw_dy = safe_float(info.get("dividendYield"))
+    if raw_dy is None:
+        return None
+    if raw_dy == 0.0:
+        return 0.0
+    if raw_dy < 0.0:
+        return None
+
+    trailing_dy = safe_float(info.get("trailingAnnualDividendYield"))
+    div_rate = safe_float(info.get("dividendRate"))
+    if div_rate is None:
+        div_rate = safe_float(info.get("trailingAnnualDividendRate"))
+    px = (
+        safe_float(info.get("currentPrice"))
+        or safe_float(info.get("regularMarketPrice"))
+        or safe_float(info.get("previousClose"))
+        or fallback_price
+    )
+    if div_rate is not None and div_rate > 0 and px is not None and px > 0:
+        implied = div_rate / px
+        cand_pct = raw_dy / 100.0
+        if abs(cand_pct - implied) < abs(raw_dy - implied) * 0.25:
+            return round(cand_pct, 6)
+        return round(raw_dy, 6)
+
+    if trailing_dy is not None and 0 < trailing_dy < 0.25 and raw_dy > trailing_dy * 20.0:
+        return round(raw_dy / 100.0, 6)
+
+    if raw_dy > 0.20:
+        return round(raw_dy / 100.0, 6)
+
+    return round(raw_dy, 6)
 
 
 def fetch_tencent_rt_quote(ident: Dict[str, str], timeout: float = 5.0) -> Dict[str, Any]:
@@ -746,10 +804,12 @@ def fetch_tencent_rt_quote(ident: Dict[str, str], timeout: float = 5.0) -> Dict[
         else:
             volume = 0.0
 
-        pe_ratio = safe_float(parts[39]) if len(parts) > 39 else None
+        raw_pe = safe_float(parts[39]) if len(parts) > 39 else None
+        pe_ratio = raw_pe if (raw_pe is not None and raw_pe != 0.0) else None
         raw_mcap = safe_float(parts[45]) if len(parts) > 45 else None
         market_cap = round(raw_mcap * 1e8, 2) if (raw_mcap is not None and raw_mcap > 0) else None
-        pb_ratio = safe_float(parts[46]) if len(parts) > 46 else None
+        raw_pb = safe_float(parts[46]) if len(parts) > 46 else None
+        pb_ratio = raw_pb if (raw_pb is not None and raw_pb > 0.0) else None
 
         name = safe_str(parts[1]) or ident["canonical"]
         parsed_ts = _parse_tencent_timestamp(parts[30] if len(parts) > 30 else "", ident["timezone"])
@@ -759,7 +819,8 @@ def fetch_tencent_rt_quote(ident: Dict[str, str], timeout: float = 5.0) -> Dict[
         change = price - prev_close
         change_pct = (change / prev_close * 100.0) if prev_close > 0 else 0.0
         quality_status = assess_data_quality(
-            {"price": price, "updated_at": parsed_ts if has_upstream_ts else None}
+            {"price": price, "updated_at": parsed_ts if has_upstream_ts else None},
+            market_type=ident["market"],
         )
 
         return {
@@ -828,10 +889,12 @@ def fetch_tencent_valuation(ident: Dict[str, str], timeout: float = 5.0) -> Dict
             continue
 
         name = safe_str(parts[1])
-        pe_ttm = safe_float(parts[39])
+        raw_pe = safe_float(parts[39])
+        pe_ttm = raw_pe if (raw_pe is not None and raw_pe != 0.0) else None
         raw_mcap = safe_float(parts[45])
         market_cap = round(raw_mcap * 1e8, 2) if (raw_mcap is not None and raw_mcap > 0) else None
-        pb = safe_float(parts[46])
+        raw_pb = safe_float(parts[46])
+        pb = raw_pb if (raw_pb is not None and raw_pb > 0.0) else None
 
         if pe_ttm is None and pb is None and market_cap is None:
             last_err = f"no valuation metrics ({code})"

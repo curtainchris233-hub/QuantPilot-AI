@@ -218,67 +218,91 @@ def get_sector_heatmap(
             detail={"code": "INVALID_PARAMETER", "message": "period must be one of: 1d, 5d, 1m"},
         )
 
+    from concurrent.futures import ThreadPoolExecutor
+    import os
+
     lookback_bars = 5 if norm_period == "5d" else (21 if norm_period == "1m" else 1)
-    items = []
-    for meta in _SECTOR_BENCHMARKS:
+    bar_period = "1mo" if norm_period == "5d" else "3mo"
+
+    def _eval_sector(meta: Dict[str, str]) -> Dict[str, Any]:
         sym = meta["symbol"]
         try:
-            q = gateway.get_quote(sym, force_refresh=refresh)
-            quality = q.get("quality_status") or QualityStatus.UNAVAILABLE
-            price = q.get("price")
-            usable = quality != QualityStatus.UNAVAILABLE and isinstance(price, (int, float)) and price > 0
-
-            chg_pct: Optional[float] = None
-            as_of = q.get("updated_at")
-            source = q.get("source")
-
-            if usable and norm_period == "1d":
-                raw_chg = q.get("change_percent")
-                if isinstance(raw_chg, (int, float)):
-                    chg_pct = round(float(raw_chg), 2)
-            elif norm_period in {"5d", "1m"}:
-                bars = gateway.get_historical_bars(sym, period="3mo", interval="1d") or []
-                closes = [
-                    float(b["close"])
-                    for b in bars
-                    if isinstance(b, dict) and isinstance(b.get("close"), (int, float)) and b["close"] > 0
-                ]
-                if len(closes) > lookback_bars:
-                    base = closes[-(lookback_bars + 1)]
-                    last = closes[-1]
-                    chg_pct = round(((last - base) / base) * 100.0, 2)
-                    price = round(last, 2)
-                    usable = True
-                    if quality == QualityStatus.UNAVAILABLE:
-                        quality = QualityStatus.EOD
-
-            items.append(
-                {
+            if norm_period == "1d":
+                q = gateway.get_quote(sym, force_refresh=refresh)
+                quality = q.get("quality_status") or QualityStatus.UNAVAILABLE
+                price = q.get("price")
+                usable = quality != QualityStatus.UNAVAILABLE and isinstance(price, (int, float)) and price > 0
+                raw_chg = q.get("change_percent") if usable else None
+                chg_pct = round(float(raw_chg), 2) if isinstance(raw_chg, (int, float)) else None
+                return {
                     "symbol": sym,
                     "name": meta["name"],
                     "en_name": meta["en_name"],
                     "price": round(float(price), 2) if usable and price is not None else None,
                     "change_percent": chg_pct,
                     "quality_status": quality,
-                    "source": source,
-                    "as_of": as_of,
+                    "source": q.get("source"),
+                    "as_of": q.get("updated_at"),
                     "available": usable and chg_pct is not None,
                 }
+
+            bars, bar_prov = (
+                gateway.get_bars_with_provenance(sym, period=bar_period, interval="1d", force_refresh=refresh)
+                if hasattr(gateway, "get_bars_with_provenance")
+                else (gateway.get_historical_bars(sym, period=bar_period, interval="1d") or [], {})
             )
-        except Exception:  # noqa: BLE001
-            items.append(
-                {
+            valid_bars = [
+                b
+                for b in (bars or [])
+                if isinstance(b, dict) and isinstance(b.get("close"), (int, float)) and float(b["close"]) > 0
+            ]
+            if len(valid_bars) >= 2:
+                idx = -(lookback_bars + 1) if len(valid_bars) > lookback_bars else 0
+                base = float(valid_bars[idx]["close"])
+                last = float(valid_bars[-1]["close"])
+                chg_pct = round(((last - base) / base) * 100.0, 2) if base > 0 else None
+                return {
                     "symbol": sym,
                     "name": meta["name"],
                     "en_name": meta["en_name"],
-                    "price": None,
-                    "change_percent": None,
-                    "quality_status": QualityStatus.UNAVAILABLE,
-                    "source": None,
-                    "as_of": None,
-                    "available": False,
+                    "price": round(last, 2),
+                    "change_percent": chg_pct,
+                    "quality_status": bar_prov.get("quality_status") or QualityStatus.EOD,
+                    "source": bar_prov.get("source") or "historical_bars",
+                    "as_of": str(valid_bars[-1].get("date") or ""),
+                    "bars_used": min(lookback_bars, len(valid_bars) - 1),
+                    "available": chg_pct is not None,
                 }
-            )
+
+            return {
+                "symbol": sym,
+                "name": meta["name"],
+                "en_name": meta["en_name"],
+                "price": None,
+                "change_percent": None,
+                "quality_status": QualityStatus.UNAVAILABLE,
+                "source": None,
+                "as_of": None,
+                "available": False,
+            }
+        except Exception:  # noqa: BLE001
+            return {
+                "symbol": sym,
+                "name": meta["name"],
+                "en_name": meta["en_name"],
+                "price": None,
+                "change_percent": None,
+                "quality_status": QualityStatus.UNAVAILABLE,
+                "source": None,
+                "as_of": None,
+                "available": False,
+            }
+
+    if not os.environ.get("PYTEST_CURRENT_TEST"):
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            items = list(pool.map(_eval_sector, _SECTOR_BENCHMARKS))
+    else:
+        items = [_eval_sector(m) for m in _SECTOR_BENCHMARKS]
 
     return {
         "period": norm_period,

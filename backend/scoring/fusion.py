@@ -283,7 +283,18 @@ class ScoreFusionEngine:
                 "vix_available": vix_available,
                 "vix_level": vix,
                 "price_available": bool(price and price > 0),
-                "score_status": cls._score_status(quote_quality, price, bars),
+                "inputs_complete": (
+                    (inv.get("provenance") or {}).get("status") in ("OK", "NOT_APPLICABLE_CRYPTO")
+                    and (rsk.get("provenance") or {}).get("status") in ("OK", "NOT_APPLICABLE_CRYPTO")
+                    and bool(bars and len(bars) >= 20)
+                ),
+                "score_status": cls._score_status(
+                    quote_quality,
+                    price,
+                    bars,
+                    inv_status=(inv.get("provenance") or {}).get("status"),
+                    rsk_status=(rsk.get("provenance") or {}).get("status"),
+                ),
             },
             "calculation_trace": {
                 "cache_key": cache_key,
@@ -310,13 +321,26 @@ class ScoreFusionEngine:
         return result
 
     @staticmethod
-    def _score_status(quote_quality: str, price: float, bars: Any) -> str:
+    def _score_status(
+        quote_quality: str,
+        price: float,
+        bars: Any,
+        *,
+        inv_status: Optional[str] = None,
+        rsk_status: Optional[str] = None,
+    ) -> str:
         if quote_quality == "UNAVAILABLE" or not price or price <= 0:
             return "UNAVAILABLE"
         if quote_quality == "STALE":
             return "STALE_INPUT"
         if not bars or len(bars) < 20:
             return "PARTIAL"
+        if inv_status not in (None, "OK", "NOT_APPLICABLE_CRYPTO") or rsk_status not in (
+            None,
+            "OK",
+            "NOT_APPLICABLE_CRYPTO",
+        ):
+            return "PARTIAL_INPUTS"
         return "OK"
 
     @classmethod

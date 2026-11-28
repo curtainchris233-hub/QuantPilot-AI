@@ -99,11 +99,193 @@ def get_adapters_status():
     }
 
 
+import time
+from fastapi import Request
+from security.service_auth import gateway_auth_enabled
+
+
+def _build_public_safe_subsystems(db_ok: bool, redis_info: Dict[str, Any], is_private: bool) -> Dict[str, Any]:
+    """Build 5 independent subsystem status summaries without leaking private credentials or addresses (P0-03)."""
+    auth_on = gateway_auth_enabled()
+    access_tier = "LOCAL_DEV" if not auth_on else ("ADMIN" if is_private else "PUBLIC_READ_ONLY")
+
+    # 1. Market data & provider resilience
+    res_snap = gateway.resilience.snapshot() or {}
+    providers_map = res_snap.get("providers") if isinstance(res_snap, dict) else {}
+    cooldown_cnt = 0
+    if isinstance(providers_map, dict):
+        cooldown_cnt = sum(1 for v in providers_map.values() if isinstance(v, dict) and v.get("in_cooldown"))
+    healthy_sources = 0
+    degraded_sources = cooldown_cnt
+    latest_source_sync = None
+    if db_ok:
+        try:
+            from database import SessionLocal
+            from models.market import DataSourceHealth
+
+            with SessionLocal() as db:
+                rows = db.query(DataSourceHealth).all()
+                for r in rows:
+                    st = str(getattr(r, "status", "") or "").upper()
+                    if st in ("HEALTHY", "OK", "ONLINE"):
+                        healthy_sources += 1
+                    elif st in ("DEGRADED", "ERROR", "DOWN"):
+                        degraded_sources += 1
+                    lu = getattr(r, "last_success_at", None) or getattr(r, "updated_at", None)
+                    if lu is not None:
+                        iso = lu.isoformat()
+                        if latest_source_sync is None or iso > latest_source_sync:
+                            latest_source_sync = iso
+        except Exception:  # noqa: BLE001
+            pass
+
+    mkt_status = "DOWN" if not db_ok else ("DEGRADED" if degraded_sources > 0 and healthy_sources == 0 else "HEALTHY")
+    market_sub = {
+        "status": mkt_status,
+        "label_zh": "行情与数据网关正常" if mkt_status == "HEALTHY" else ("部分上游源冷却降级" if mkt_status == "DEGRADED" else "数据库不可达"),
+        "healthy_sources": healthy_sources,
+        "degraded_sources": degraded_sources,
+        "cooldown_providers": cooldown_cnt,
+        "cache_mode": redis_info["cache_type"],
+        "latest_sync_at": latest_source_sync,
+    }
+
+    # 2. Scheduler & independent background worker
+    in_proc_running = False
+    try:
+        from data_gateway.scheduler import scheduler
+
+        in_proc_running = bool(getattr(scheduler, "running", False))
+    except Exception:  # noqa: BLE001
+        pass
+
+    last_monitor_at = None
+    last_report_at = None
+    last_monitor_status = "NEVER_RUN"
+    if db_ok:
+        try:
+            from database import SessionLocal
+            from models.monitor import BackgroundJobRun
+
+            with SessionLocal() as db:
+                m_row = (
+                    db.query(BackgroundJobRun)
+                    .filter_by(job_name="monitor_cycle")
+                    .order_by(BackgroundJobRun.id.desc())
+                    .first()
+                )
+                if m_row:
+                    last_monitor_status = m_row.status or "OK"
+                    if m_row.finished_at:
+                        last_monitor_at = m_row.finished_at.isoformat()
+                r_row = (
+                    db.query(BackgroundJobRun)
+                    .filter_by(job_name="daily_report")
+                    .order_by(BackgroundJobRun.id.desc())
+                    .first()
+                )
+                if r_row and r_row.finished_at:
+                    last_report_at = r_row.finished_at.isoformat()
+        except Exception:  # noqa: BLE001
+            pass
+
+    sched_active = in_proc_running or bool(settings.MONITOR_ENABLED) or last_monitor_at is not None
+    sched_status = "DEGRADED" if last_monitor_status == "FAILED" else ("HEALTHY" if sched_active else "IDLE")
+    sched_sub = {
+        "status": sched_status,
+        "label_zh": "调度与后台巡检就绪" if sched_status == "HEALTHY" else ("最近一次巡检异常" if sched_status == "DEGRADED" else "外部定时触发待命"),
+        "in_process_scheduler": in_proc_running,
+        "monitor_enabled": bool(settings.MONITOR_ENABLED),
+        "last_monitor_at": last_monitor_at,
+        "last_daily_report_at": last_report_at,
+    }
+
+    # 3. Email & multi-channel push readiness (no addresses leaked)
+    configured_channels = 0
+    report_enabled = bool(getattr(settings, "DAILY_REPORT_ENABLED", True))
+    send_time = str(getattr(settings, "DAILY_REPORT_TIME", "08:00") or "08:00")
+    report_tz = str(getattr(settings, "DAILY_REPORT_TIMEZONE", "Asia/Shanghai") or "Asia/Shanghai")
+    try:
+        from sentinel.notify import unified_channels_status
+
+        ch_stat = unified_channels_status()
+        configured_channels = sum(
+            1 for v in (ch_stat or {}).values() if isinstance(v, dict) and v.get("configured")
+        )
+    except Exception:  # noqa: BLE001
+        pass
+    if db_ok:
+        try:
+            from services.report_delivery import get_daily_report_settings
+
+            rcfg = get_daily_report_settings()
+            report_enabled = bool(rcfg.get("enabled", report_enabled))
+            send_time = str(rcfg.get("send_time") or send_time)
+            report_tz = str(rcfg.get("timezone") or report_tz)
+        except Exception:  # noqa: BLE001
+            pass
+
+    push_status = "READY" if configured_channels > 0 else "UNCONFIGURED"
+    email_sub = {
+        "status": push_status,
+        "label_zh": f"已就绪 {configured_channels} 路通知通道" if configured_channels > 0 else "本地归档模式（未配置外发密钥）",
+        "configured_channels_count": configured_channels,
+        "daily_report_enabled": report_enabled,
+        "send_time": send_time,
+        "timezone": report_tz,
+    }
+
+    # 4. Broker & risk execution gate (no account balances or keys leaked)
+    exec_mode = "READ_ONLY_PAPER"
+    kill_active = False
+    if db_ok:
+        try:
+            from database import SessionLocal
+            from models.trading import RiskPolicy
+
+            with SessionLocal() as db:
+                pol = db.query(RiskPolicy).order_by(RiskPolicy.id.asc()).first()
+                if pol is not None:
+                    exec_mode = str(pol.execution_mode or "READ_ONLY_PAPER")
+                    kill_active = bool(pol.kill_switch_active)
+        except Exception:  # noqa: BLE001
+            pass
+
+    broker_sub = {
+        "status": "HALTED" if kill_active else "READY",
+        "label_zh": "全局急停锁定中（Kill-Switch）" if kill_active else f"风控闸门在线（{exec_mode}）",
+        "execution_mode": exec_mode,
+        "kill_switch_active": kill_active,
+    }
+
+    # 5. Viewer auth & role tier
+    auth_sub = {
+        "status": access_tier,
+        "label_zh": (
+            "管理员已授权" if access_tier == "ADMIN"
+            else ("公开只读访客模式" if access_tier == "PUBLIC_READ_ONLY" else "本地单机完整模式")
+        ),
+        "gateway_auth_enabled": auth_on,
+        "viewer_role": "admin" if is_private else "public",
+    }
+
+    return {
+        "market_data": market_sub,
+        "scheduler_worker": sched_sub,
+        "email_push": email_sub,
+        "broker_trading": broker_sub,
+        "auth_role": auth_sub,
+    }
+
+
 @router.get("/health")
-def get_system_health():
+def get_system_health(request: Request):
     """
-    Health check of database, adapters, and server parameters.
+    Public-safe unified health check of database, cache, and 5 independent subsystems (P0-03).
+    Redacts internal DB hostnames when accessed by unauthenticated public visitors.
     """
+    t0 = time.perf_counter()
+    is_private = bool(getattr(request.state, "can_access_private_data", True))
     db_ok = True
     db_error = None
     try:
@@ -114,6 +296,22 @@ def get_system_health():
         db_error = type(e).__name__
 
     redis_info = _probe_redis()
+    persistence_backend = "postgresql" if "postgres" in settings.DATABASE_URL.lower() else "sqlite_local"
+    if is_private:
+        db_masked = settings.DATABASE_URL.split("@")[-1] if "@" in settings.DATABASE_URL else "sqlite_local"
+        resilience_payload = gateway.resilience.snapshot()
+    else:
+        db_masked = persistence_backend
+        snap = gateway.resilience.snapshot() or {}
+        prov = snap.get("providers") if isinstance(snap, dict) else {}
+        resilience_payload = {
+            "provider_count": len(prov) if isinstance(prov, dict) else 0,
+            "cooldown_count": sum(1 for v in prov.values() if isinstance(v, dict) and v.get("in_cooldown")) if isinstance(prov, dict) else 0,
+        }
+
+    subsystems = _build_public_safe_subsystems(db_ok=db_ok, redis_info=redis_info, is_private=is_private)
+    auth_on = gateway_auth_enabled()
+    probe_ms = round((time.perf_counter() - t0) * 1000.0, 2)
 
     return {
         "app_name": settings.APP_NAME,
@@ -121,15 +319,64 @@ def get_system_health():
         "environment": settings.ENVIRONMENT,
         "database_connected": db_ok,
         "database_error": db_error,
-        "database_url_masked": settings.DATABASE_URL.split("@")[-1] if "@" in settings.DATABASE_URL else "sqlite_local",
+        "database_url_masked": db_masked,
+        "persistence_backend": persistence_backend,
         "cache_type": redis_info["cache_type"],
         "redis_configured": redis_info["redis_configured"],
         "redis_connected": redis_info["redis_connected"],
         "redis_error": redis_info["redis_error"],
         "cache_stats": redis_info["cache_stats"],
-        "resilience": gateway.resilience.snapshot(),
+        "resilience": resilience_payload,
+        "auth_context": {
+            "gateway_auth_enabled": auth_on,
+            "viewer_role": "admin" if is_private else "public",
+            "access_tier": "LOCAL_DEV" if not auth_on else ("ADMIN" if is_private else "PUBLIC_READ_ONLY"),
+        },
+        "subsystems": subsystems,
+        "probe_latency_ms": probe_ms,
         "status": "HEALTHY" if db_ok else "DEGRADED",
         "checked_at": datetime.now(timezone.utc).isoformat(),
+    }
+
+
+@router.get("/reachability")
+def get_reachability_probe(request: Request):
+    """Lightweight multi-stage reachability & latency diagnostic probe (P0-01 / T01)."""
+    t0 = time.perf_counter()
+    db_ms = None
+    db_ok = True
+    t_db = time.perf_counter()
+    try:
+        with engine.connect() as conn:
+            conn.exec_driver_sql("SELECT 1")
+        db_ms = round((time.perf_counter() - t_db) * 1000.0, 2)
+    except Exception:  # noqa: BLE001
+        db_ok = False
+        db_ms = round((time.perf_counter() - t_db) * 1000.0, 2)
+
+    t_cache = time.perf_counter()
+    cache_stats = gateway.cache.stats()
+    cache_ms = round((time.perf_counter() - t_cache) * 1000.0, 2)
+    total_ms = round((time.perf_counter() - t0) * 1000.0, 2)
+    is_private = bool(getattr(request.state, "can_access_private_data", True))
+
+    return {
+        "status": "REACHABLE" if db_ok else "DEGRADED_DB",
+        "version": settings.APP_VERSION,
+        "viewer_role": "admin" if is_private else "public",
+        "stages_ms": {
+            "db_ping_ms": db_ms,
+            "cache_probe_ms": cache_ms,
+            "total_backend_ms": total_ms,
+        },
+        "capabilities": {
+            "public_research": True,
+            "public_screener": True,
+            "public_backtest": True,
+            "sse_quote_stream": True,
+            "cache_backend": cache_stats.get("backend_mode", "memory_lru"),
+        },
+        "server_time_utc": datetime.now(timezone.utc).isoformat(),
     }
 
 

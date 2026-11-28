@@ -1,21 +1,159 @@
 import logging
+import os
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timezone
-from typing import Dict, Any, List, Optional
+from typing import Any, Dict, List, Optional
 
-from fastapi import APIRouter, Body
+from fastapi import APIRouter, Body, HTTPException
 
-from scoring.fusion import ScoreFusionEngine
+from config import settings
 from data_gateway.gateway import gateway
+from data_gateway.symbols import InvalidSymbolError, resolve_symbol_identity
+from runtime_config import get_runtime_config
+from scoring.fusion import ScoreFusionEngine, _market_benchmark_symbol
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/screener", tags=["Stock Screener"])
 
-# Extended universe for screening
-SCREENER_UNIVERSE = [
+# Default core US universe (21 symbols — preserved as default scan pool)
+SCREENER_UNIVERSE: List[str] = [
     "NVDA", "AAPL", "MSFT", "AMZN", "GOOGL", "META", "TSLA",
     "AMD", "AVGO", "COST", "NFLX", "PLTR", "QCOM", "TXN",
     "CRM", "INTC", "MU", "SMCI", "UBER", "PANW", "COIN",
+]
+
+MARKET_POOLS: Dict[str, Dict[str, Any]] = {
+    "US": {
+        "id": "US",
+        "label_zh": "美股核心池",
+        "market": "us_equity",
+        "symbols": SCREENER_UNIVERSE,
+        "description_zh": "标普 500 与纳指 100 高流动性核心股票池（21 只）",
+    },
+    "CN": {
+        "id": "CN",
+        "label_zh": "A 股核心池",
+        "market": "a_share",
+        "symbols": [
+            "600519.SH", "300750.SZ", "000001.SZ", "600036.SH", "002594.SZ",
+            "601318.SH", "000858.SZ", "688981.SH", "300308.SZ", "600900.SH",
+            "510300.SH",
+        ],
+        "description_zh": "沪深龙头个股与核心宽基 ETF（T+1 / 涨跌停制度适配）",
+    },
+    "HK": {
+        "id": "HK",
+        "label_zh": "港股重点池",
+        "market": "hk_equity",
+        "symbols": [
+            "0700.HK", "9988.HK", "3690.HK", "1810.HK", "0981.HK",
+            "1211.HK", "9618.HK", "2800.HK", "3033.HK",
+        ],
+        "description_zh": "恒生科技与港股核心资产池（整手交易与印花税口径）",
+    },
+    "CRYPTO": {
+        "id": "CRYPTO",
+        "label_zh": "加密现货池",
+        "market": "crypto",
+        "symbols": ["BTC-USDT", "ETH-USDT", "SOL-USDT", "BNB-USDT"],
+        "description_zh": "主流加密现货交易对（7×24h 交易，不套用股票 PE/PB 财报指标）",
+    },
+}
+
+THEME_POOLS: Dict[str, Dict[str, Any]] = {
+    "semiconductor": {
+        "id": "semiconductor",
+        "label_zh": "半导体与晶圆设备",
+        "symbols": ["NVDA", "TSM", "AVGO", "AMD", "ASML", "QCOM", "TXN", "AMAT", "MU", "0981.HK", "688981.SH"],
+        "description_zh": "GPU/ASIC 设计、先进制程代工与半导体设备龙头",
+    },
+    "ai_infra": {
+        "id": "ai_infra",
+        "label_zh": "AI 算力基础设施",
+        "symbols": ["NVDA", "AVGO", "MSFT", "GOOGL", "AMZN", "META", "ORCL", "DELL", "SMCI", "0700.HK", "9988.HK"],
+        "description_zh": "超大规模云厂商、AI 服务器与算力网络基础设施",
+    },
+    "optical": {
+        "id": "optical",
+        "label_zh": "光通信与高速互联",
+        "symbols": ["COHR", "LITE", "ANET", "CIEN", "GLW", "300308.SZ", "300502.SZ", "002281.SZ"],
+        "description_zh": "800G/1.6T 光模块、交换机与数据中心高速互联",
+    },
+    "liquid_cooling": {
+        "id": "liquid_cooling",
+        "label_zh": "液冷与数据中心温控",
+        "symbols": ["VRT", "MOD", "TT", "JCI", "SMCI", "300499.SZ", "002837.SZ"],
+        "description_zh": "高功率机柜液冷散热与精密温控系统",
+    },
+    "power": {
+        "id": "power",
+        "label_zh": "电力电网与核能基荷",
+        "symbols": ["CEG", "VST", "NRG", "GEV", "ETN", "NEE", "600900.SH", "601985.SH"],
+        "description_zh": "AI 数据中心基荷电力、核电独立发电商与电网变压器",
+    },
+    "storage": {
+        "id": "storage",
+        "label_zh": "HBM 与企业级存储",
+        "symbols": ["MU", "WDC", "STX", "NTAP", "PSTG", "688525.SH", "603986.SH"],
+        "description_zh": "HBM 高带宽内存、NAND/HDD 与企业级全闪存储",
+    },
+}
+
+# Verifiable per-market capability manifest (P3-01 / T23)
+MARKET_CAPABILITY_MATRIX: List[Dict[str, Any]] = [
+    {
+        "market": "US",
+        "label_zh": "美股 (NYSE / NASDAQ)",
+        "searchable": True,
+        "quote": True,
+        "research": True,
+        "prediction_5y": True,
+        "screener": True,
+        "backtest": True,
+        "shadow_paper": True,
+        "valuation_applicable": True,
+        "notes_zh": "支持 Yahoo/Nasdaq/SEC EDGAR 财报与期权墙；遵循美东夏令时及提前收盘日历。",
+    },
+    {
+        "market": "CN",
+        "label_zh": "A 股 (沪深主板/科创/创业板)",
+        "searchable": True,
+        "quote": True,
+        "research": True,
+        "prediction_5y": True,
+        "screener": True,
+        "backtest": True,
+        "shadow_paper": True,
+        "valuation_applicable": True,
+        "notes_zh": "适配 T+1、±10%/±20% 涨跌停、科创板 200 股起购、印花税与午休 11:30–13:00。",
+    },
+    {
+        "market": "HK",
+        "label_zh": "港股 (HKEX)",
+        "searchable": True,
+        "quote": True,
+        "research": True,
+        "prediction_5y": True,
+        "screener": True,
+        "backtest": True,
+        "shadow_paper": True,
+        "valuation_applicable": True,
+        "notes_zh": "区分 HKD 市值币种与 CNY 财报币种，适配双边印花税、手数与半日市规则。",
+    },
+    {
+        "market": "CRYPTO",
+        "label_zh": "加密现货 & 链上资产",
+        "searchable": True,
+        "quote": True,
+        "research": True,
+        "prediction_5y": True,
+        "screener": True,
+        "backtest": True,
+        "shadow_paper": True,
+        "valuation_applicable": False,
+        "notes_zh": "7×24h 连续自然日交易；PE/PB/ROE 显式标为 N/A；链上资产按 (chain, contract_address) 独立执行 6 维现货前置风控。",
+    },
 ]
 
 SORTABLE_FIELDS = {
@@ -27,36 +165,242 @@ SORTABLE_FIELDS = {
     "change_percent",
     "market_cap",
     "pe_ratio",
+    "pb_ratio",
 }
+
+
+def _positive_or_none(val: Any) -> Optional[float]:
+    if val is None or isinstance(val, bool):
+        return None
+    try:
+        f = float(val)
+        return f if (f > 0.0 and f == f) else None
+    except (TypeError, ValueError):
+        return None
+
+
+def _nonzero_or_none(val: Any) -> Optional[float]:
+    if val is None or isinstance(val, bool):
+        return None
+    try:
+        f = float(val)
+        return f if (f != 0.0 and f == f) else None
+    except (TypeError, ValueError):
+        return None
+
+
+def _resolve_target_universe(filters: Dict[str, Any]) -> tuple[List[str], str, str]:
+    """Return ``(symbols, pool_id, pool_label_zh)``."""
+    custom_raw = filters.get("custom_symbols") or filters.get("symbols")
+    if isinstance(custom_raw, list) and custom_raw:
+        cleaned: List[str] = []
+        for raw_s in custom_raw[:40]:
+            s_str = str(raw_s or "").strip()
+            if not s_str:
+                continue
+            try:
+                ident = resolve_symbol_identity(s_str)
+                if ident["canonical"] not in cleaned:
+                    cleaned.append(ident["canonical"])
+            except InvalidSymbolError:
+                continue
+        if not cleaned:
+            raise HTTPException(
+                status_code=400,
+                detail={"code": "EMPTY_CUSTOM_UNIVERSE", "message": "自定义标的池未包含任何合法标的代码。"},
+            )
+        return cleaned, "CUSTOM", f"自定义标的池（{len(cleaned)} 只）"
+
+    theme_key = str(filters.get("theme") or "").strip().lower()
+    if theme_key and theme_key in THEME_POOLS:
+        tp = THEME_POOLS[theme_key]
+        return list(tp["symbols"]), f"theme:{theme_key}", tp["label_zh"]
+
+    market_key = str(filters.get("market") or "").strip().upper()
+    if market_key == "ALL":
+        merged: List[str] = []
+        for mp in MARKET_POOLS.values():
+            for s in mp["symbols"]:
+                if s not in merged:
+                    merged.append(s)
+        return merged, "ALL", f"跨市场综合池（{len(merged)} 只）"
+    if market_key in MARKET_POOLS:
+        mp = MARKET_POOLS[market_key]
+        return list(mp["symbols"]), market_key, mp["label_zh"]
+
+    return list(SCREENER_UNIVERSE), "US", "美股核心池"
+
+
+def _build_primary_driver_zh(
+    inv: float,
+    tim: float,
+    rsk: float,
+    comp: float,
+    is_crypto: bool,
+    inv_status: Optional[str],
+) -> str:
+    """Explain in one concise phrase why composite_score differs from individual dimensions (P1-03)."""
+    if is_crypto:
+        if rsk >= 68:
+            return f"高波动回撤风险 ({rsk:.1f}) 触发风险折价；加密资产不适用财报 PE/PB"
+        if tim >= 65:
+            return f"量价时机偏强 ({tim:.1f})；投资分固定中性 50（无公司财报）"
+        return f"量价时机 {tim:.1f} · 波动风险 {rsk:.1f}（财报维度 N/A）"
+
+    notes: List[str] = []
+    if inv >= 75 and tim < 45:
+        notes.append(f"基本面优异 ({inv:.1f})，但短线交易时机偏弱 ({tim:.1f}) 拉低综合分")
+    elif tim >= 70 and inv < 50:
+        notes.append(f"技术时机占优 ({tim:.1f})，但财报价值偏弱 ({inv:.1f})")
+    elif inv >= 70 and tim >= 60:
+        notes.append(f"基本面 ({inv:.1f}) 与技术时机 ({tim:.1f}) 双重占优")
+    else:
+        notes.append(f"价值 {inv:.1f} × 时机 {tim:.1f} 加权合成")
+
+    if rsk >= 65:
+        notes.append(f"风险指数偏高 ({rsk:.1f}) 扣减综合分")
+    elif rsk <= 35:
+        notes.append(f"低波动防守 ({rsk:.1f})")
+
+    if inv_status not in (None, "OK", "NOT_APPLICABLE_CRYPTO"):
+        notes.append("部分财报缺项按中性 50 降级")
+    return "；".join(notes)
 
 
 @router.get("/universe")
 def get_universe():
-    """The fixed symbol universe this screener scans."""
-    return {"symbols": SCREENER_UNIVERSE, "count": len(SCREENER_UNIVERSE)}
+    """Return default universe plus multi-market pools, industry theme pools, and capability matrix."""
+    return {
+        "symbols": SCREENER_UNIVERSE,
+        "count": len(SCREENER_UNIVERSE),
+        "markets": list(MARKET_POOLS.values()),
+        "themes": list(THEME_POOLS.values()),
+        "capabilities": MARKET_CAPABILITY_MATRIX,
+    }
 
 
 @router.post("/scan")
 def scan_stocks(filters: Optional[Dict[str, Any]] = Body(default={})):
     """
-    Filters the fixed universe by 3D score, PE and sort order.
+    Filters the selected market/theme universe by 3D score, PE and sort order.
 
-    Failures are never swallowed: each symbol that could not be evaluated is
-    returned in `errors` with a reason so the UI can say "scan partially failed"
-    instead of "no matches".
+    Honesty guarantees (P0-04, P1-03, P1-08, P3-01):
+    - Reads real market_cap / PE / PB from `scores.fundamentals_summary` with quote fallback;
+      missing values stay strictly `None` (never `0.0` / `$0`).
+    - Crypto assets mark `valuation_applicable=False` and `pe_ratio=None, pb_ratio=None` (`N/A`).
+    - Returns `all_items` alongside filtered `items` and top-5 `near_misses` so the UI can
+      re-sort, inspect excluded/near-miss candidates, or click "查看全部" in 0ms without re-scanning.
     """
     filters = filters or {}
-    min_inv = float(filters.get("min_investment_score", 0.0) or 0.0)
-    min_tim = float(filters.get("min_timing_score", 0.0) or 0.0)
-    max_risk = float(filters.get("max_risk_score", 100.0) or 100.0)
-    min_comp = float(filters.get("min_composite_score", 0.0) or 0.0)
-    max_pe = float(filters.get("max_pe", 999.0) or 999.0)
-    sort_by = filters.get("sort_by", "composite_score")
+    min_inv = float(filters.get("min_investment_score", 0.0) if filters.get("min_investment_score") is not None else 0.0)
+    min_tim = float(filters.get("min_timing_score", 0.0) if filters.get("min_timing_score") is not None else 0.0)
+    max_risk = float(filters.get("max_risk_score", 100.0) if filters.get("max_risk_score") is not None else 100.0)
+    min_comp = float(filters.get("min_composite_score", 0.0) if filters.get("min_composite_score") is not None else 0.0)
+    max_pe = float(filters.get("max_pe", 999.0) if filters.get("max_pe") is not None else 999.0)
+    sort_by = str(filters.get("sort_by") or "composite_score")
     sort_desc = bool(filters.get("sort_desc", True))
     if sort_by not in SORTABLE_FIELDS:
         sort_by = "composite_score"
 
-    results: List[Dict[str, Any]] = []
+    target_symbols, pool_id, pool_label = _resolve_target_universe(filters)
+
+    # Prefetch shared market overview and regional benchmark bars once outside per-symbol evaluation
+    try:
+        shared_overview = gateway.get_market_overview()
+    except Exception:  # noqa: BLE001
+        shared_overview = None
+
+    bench_cache: Dict[str, Any] = {}
+    for sym in target_symbols:
+        try:
+            m_type = resolve_symbol_identity(sym)["market"]
+            b_sym = _market_benchmark_symbol(m_type)
+            if b_sym not in bench_cache:
+                if hasattr(gateway, "get_bars_with_provenance"):
+                    b_bars, _ = gateway.get_bars_with_provenance(b_sym, period="1y", interval="1d", force_refresh=False)
+                else:
+                    b_bars = gateway.get_historical_bars(b_sym, period="1y")
+                bench_cache[b_sym] = b_bars or []
+        except Exception:  # noqa: BLE001
+            pass
+
+    def _eval_one(sym: str) -> Dict[str, Any]:
+        ident = resolve_symbol_identity(sym)
+        canonical = ident["canonical"]
+        quote = gateway.get_quote(canonical)
+        quality = quote.get("quality_status")
+        price = _positive_or_none(quote.get("price"))
+        if price is None or quality == "UNAVAILABLE":
+            return {"_kind": "no_price", "symbol": sym, "message": "行情不可用，已排除"}
+
+        b_sym = _market_benchmark_symbol(ident["market"])
+        pre: Dict[str, Any] = {"quote": quote}
+        if shared_overview is not None:
+            pre["overview"] = shared_overview
+        if canonical != b_sym and b_sym in bench_cache:
+            pre["benchmark_bars"] = bench_cache[b_sym]
+
+        scores = ScoreFusionEngine.evaluate_symbol(canonical, save_to_db=False, _prefetched=pre)
+        fund_sum = scores.get("fundamentals_summary") or {}
+        is_crypto = ident["market"] == "crypto"
+
+        mkt_cap = _positive_or_none(fund_sum.get("market_cap"))
+        if mkt_cap is None:
+            mkt_cap = _positive_or_none(quote.get("market_cap"))
+
+        if is_crypto:
+            pe_val: Optional[float] = None
+            pb_val: Optional[float] = None
+        else:
+            pe_val = _nonzero_or_none(fund_sum.get("pe_ttm"))
+            if pe_val is None:
+                pe_val = _nonzero_or_none(quote.get("pe_ratio"))
+            pb_val = _positive_or_none(fund_sum.get("pb"))
+            if pb_val is None:
+                pb_val = _positive_or_none(quote.get("pb_ratio"))
+
+        inv_prov = (scores.get("provenance") or {}).get("investment") or {}
+        rsk_prov = (scores.get("provenance") or {}).get("risk") or {}
+        score_method = inv_prov.get("method") or "measured_v2"
+        score_status = (scores.get("data_quality") or {}).get("score_status") or "OK"
+        inputs_complete = bool((scores.get("data_quality") or {}).get("inputs_complete", score_status == "OK"))
+
+        inv_s = float(scores["investment_score"])
+        tim_s = float(scores["timing_score"])
+        rsk_s = float(scores["risk_score"])
+        comp_s = float(scores["composite_score"])
+
+        return {
+            "_kind": "item",
+            "item": {
+                "symbol": canonical,
+                "name": quote.get("name") or scores.get("name") or canonical,
+                "market": ident["market"],
+                "currency": quote.get("currency") or ident["currency"],
+                "valuation_applicable": not is_crypto,
+                "price": round(price, 4),
+                "change_percent": round(float(quote.get("change_percent") or 0.0), 2),
+                "price_as_of": quote.get("updated_at"),
+                "price_quality": quality,
+                "market_cap": mkt_cap,
+                "pe_ratio": round(pe_val, 2) if pe_val is not None else None,
+                "pb_ratio": round(pb_val, 2) if pb_val is not None else None,
+                "investment_score": inv_s,
+                "timing_score": tim_s,
+                "risk_score": rsk_s,
+                "composite_score": comp_s,
+                "score_status": score_status,
+                "inputs_complete": inputs_complete,
+                "score_method": score_method,
+                "fundamentals_status": inv_prov.get("status"),
+                "risk_inputs_status": rsk_prov.get("status"),
+                "primary_driver_zh": _build_primary_driver_zh(
+                    inv_s, tim_s, rsk_s, comp_s, is_crypto, inv_prov.get("status")
+                ),
+            },
+        }
+
+    all_items: List[Dict[str, Any]] = []
     errors: List[Dict[str, str]] = []
     excluded: Dict[str, int] = {
         "investment": 0,
@@ -67,78 +411,131 @@ def scan_stocks(filters: Optional[Dict[str, Any]] = Body(default={})):
         "no_price": 0,
     }
 
-    for sym in SCREENER_UNIVERSE:
-        try:
-            scores = ScoreFusionEngine.evaluate_symbol(sym, save_to_db=False)
-            quote = gateway.get_quote(sym)
-            quality = quote.get("quality_status")
+    use_threads = (
+        len(target_symbols) > 1
+        and not os.environ.get("PYTEST_CURRENT_TEST")
+        and "sqlite" not in settings.DATABASE_URL.lower()
+    )
+    raw_outcomes: List[Dict[str, Any]] = []
+    if use_threads:
+        with ThreadPoolExecutor(max_workers=min(6, len(target_symbols))) as pool:
+            fut_map = {pool.submit(_eval_one, s): s for s in target_symbols}
+            ordered_res: Dict[str, Dict[str, Any]] = {}
+            for fut in as_completed(fut_map):
+                sym_k = fut_map[fut]
+                try:
+                    ordered_res[sym_k] = fut.result()
+                except Exception as exc:  # noqa: BLE001
+                    logger.warning("Screener evaluation failed for %s: %s", sym_k, exc)
+                    ordered_res[sym_k] = {"_kind": "error", "symbol": sym_k, "message": f"评估失败：{type(exc).__name__}"}
+            raw_outcomes = [ordered_res[s] for s in target_symbols]
+    else:
+        for s in target_symbols:
+            try:
+                raw_outcomes.append(_eval_one(s))
+            except Exception as exc:  # noqa: BLE001
+                logger.warning("Screener evaluation failed for %s: %s", s, exc)
+                raw_outcomes.append({"_kind": "error", "symbol": s, "message": f"评估失败：{type(exc).__name__}"})
 
-            price = quote.get("price") or 0.0
-            if not price:
-                errors.append({"symbol": sym, "message": "行情不可用，已排除"})
-                excluded["no_price"] += 1
-                continue
+    results: List[Dict[str, Any]] = []
+    near_miss_candidates: List[Dict[str, Any]] = []
 
-            pe_raw = quote.get("pe_ratio")
-            pe = float(pe_raw) if pe_raw else 0.0
-            mkt_cap = quote.get("market_cap") or 0.0
+    for out in raw_outcomes:
+        kind = out.get("_kind")
+        if kind == "no_price":
+            errors.append({"symbol": out["symbol"], "message": out["message"]})
+            excluded["no_price"] += 1
+            continue
+        if kind == "error":
+            errors.append({"symbol": out["symbol"], "message": out["message"]})
+            continue
 
-            if scores["investment_score"] < min_inv:
-                excluded["investment"] += 1
-                continue
-            if scores["timing_score"] < min_tim:
-                excluded["timing"] += 1
-                continue
-            if scores["risk_score"] > max_risk:
-                excluded["risk"] += 1
-                continue
-            if scores["composite_score"] < min_comp:
-                excluded["composite"] += 1
-                continue
-            if max_pe < 900 and pe > max_pe and pe > 0:
-                excluded["pe"] += 1
-                continue
+        row = out["item"]
+        all_items.append(row)
 
-            inv_prov = (scores.get("provenance") or {}).get("investment") or {}
-            score_method = inv_prov.get("method") or "measured_v2"
-            results.append(
+        # Evaluate ALL failed thresholds to support accurate Near-Miss ranking (P1-03)
+        miss_reasons: List[str] = []
+        gap_score = 0.0
+        first_bucket: Optional[str] = None
+
+        if row["investment_score"] < min_inv:
+            diff = round(min_inv - row["investment_score"], 1)
+            miss_reasons.append(f"投资价值差 {diff:.1f} 分（{row['investment_score']:.1f} < {min_inv:.0f}）")
+            gap_score += diff
+            first_bucket = first_bucket or "investment"
+        if row["timing_score"] < min_tim:
+            diff = round(min_tim - row["timing_score"], 1)
+            miss_reasons.append(f"交易时机差 {diff:.1f} 分（{row['timing_score']:.1f} < {min_tim:.0f}）")
+            gap_score += diff
+            first_bucket = first_bucket or "timing"
+        if row["risk_score"] > max_risk:
+            diff = round(row["risk_score"] - max_risk, 1)
+            miss_reasons.append(f"风险超标 {diff:.1f} 分（{row['risk_score']:.1f} > {max_risk:.0f}）")
+            gap_score += diff
+            first_bucket = first_bucket or "risk"
+        if row["composite_score"] < min_comp:
+            diff = round(min_comp - row["composite_score"], 1)
+            miss_reasons.append(f"综合评分差 {diff:.1f} 分（{row['composite_score']:.1f} < {min_comp:.0f}）")
+            gap_score += diff
+            first_bucket = first_bucket or "composite"
+
+        pe_r = row.get("pe_ratio")
+        if max_pe < 900 and row.get("valuation_applicable", True):
+            if pe_r is not None and (pe_r > max_pe or pe_r < 0):
+                miss_reasons.append(
+                    f"PE {'为负（亏损）' if pe_r < 0 else f'{pe_r:.1f}x 高于上限 {max_pe:.0f}x'}"
+                )
+                gap_score += 8.0 if pe_r < 0 else min(40.0, (pe_r - max_pe) * 0.5)
+                first_bucket = first_bucket or "pe"
+
+        if miss_reasons:
+            if first_bucket:
+                excluded[first_bucket] += 1
+            near_miss_candidates.append(
                 {
-                    "symbol": sym,
-                    "name": quote.get("name", sym),
-                    "price": price,
-                    "change_percent": quote.get("change_percent", 0.0),
-                    "price_as_of": quote.get("updated_at"),
-                    "price_quality": quality,
-                    "market_cap": mkt_cap,
-                    "pe_ratio": round(pe, 1) if pe else None,
-                    "pb_ratio": round(quote["pb_ratio"], 1) if quote.get("pb_ratio") else None,
-                    "investment_score": scores["investment_score"],
-                    "timing_score": scores["timing_score"],
-                    "risk_score": scores["risk_score"],
-                    "composite_score": scores["composite_score"],
-                    "score_status": scores.get("data_quality", {}).get("score_status"),
-                    "score_method": score_method,
-                    "fundamentals_status": inv_prov.get("status"),
+                    **row,
+                    "miss_reasons": miss_reasons,
+                    "gap_score": round(gap_score, 2),
                 }
             )
-        except Exception as e:  # noqa: BLE001 - surfaced to the client
-            logger.warning("Screener evaluation failed for %s: %s", sym, e)
-            errors.append({"symbol": sym, "message": f"评估失败：{type(e).__name__}"})
+        else:
+            results.append(row)
 
-    # Sort results
-    results.sort(
-        key=lambda x: (x.get(sort_by) is not None, x.get(sort_by) or 0.0),
-        reverse=sort_desc,
-    )
+    def _sort_rows(rows: List[Dict[str, Any]]) -> None:
+        # Always keep None values at the bottom regardless of ascending/descending order!
+        with_val = [r for r in rows if r.get(sort_by) is not None]
+        without_val = [r for r in rows if r.get(sort_by) is None]
+        with_val.sort(key=lambda x: float(x.get(sort_by) or 0.0), reverse=sort_desc)
+        rows[:] = with_val + without_val
+
+    _sort_rows(results)
+    _sort_rows(all_items)
+    near_miss_candidates.sort(key=lambda x: (x["gap_score"], -x["composite_score"]))
+    near_misses = near_miss_candidates[:5]
 
     failed_count = len(errors)
-    scanned_ok = len(SCREENER_UNIVERSE) - failed_count
-    methods_used = sorted({r.get("score_method", "measured_v2") for r in results}) or ["measured_v2"]
-    partial_fund_count = sum(1 for r in results if r.get("fundamentals_status") not in (None, "OK"))
-    if partial_fund_count:
+    scanned_ok = len(target_symbols) - failed_count
+    methods_used = sorted({r.get("score_method", "measured_v2") for r in all_items}) or ["measured_v2"]
+    partial_fund_count = sum(
+        1 for r in all_items if r.get("fundamentals_status") not in (None, "OK", "NOT_APPLICABLE_CRYPTO")
+    )
+    degraded_inputs_count = sum(1 for r in all_items if not r.get("inputs_complete", True))
+    coverage_status = (
+        "PARTIAL_SCAN_ERRORS"
+        if failed_count > 0
+        else ("PARTIAL_INPUTS" if degraded_inputs_count > 0 else "COMPLETE")
+    )
+
+    rcfg = get_runtime_config() or {}
+    sw = rcfg.get("scoring_weights") or {}
+    inv_w = float(sw.get("investment_weight", 0.55))
+    tim_w = float(sw.get("timing_weight", 0.45))
+    rsk_p = float(sw.get("risk_penalty", 0.25))
+
+    if degraded_inputs_count:
         score_note = (
             f"投资评分采用真实财报多因子模型（{', '.join(methods_used)}）；"
-            f"其中 {partial_fund_count} 只标的存在部分财报指标缺失并按中性 50 分降级，筛选结果不构成买入建议。"
+            f"本池共 {degraded_inputs_count} 只标的存在部分财报或未来财报日期缺口并按中性 50 分降级，筛选结果不构成买入建议。"
         )
     else:
         score_note = (
@@ -148,12 +545,24 @@ def scan_stocks(filters: Optional[Dict[str, Any]] = Body(default={})):
 
     return {
         "status": "PARTIAL" if failed_count else "OK",
-        "total_scanned": len(SCREENER_UNIVERSE),
+        "coverage_status": coverage_status,
+        "pool": {"id": pool_id, "label_zh": pool_label, "total_symbols": len(target_symbols)},
+        "total_scanned": len(target_symbols),
         "evaluated_count": scanned_ok,
         "failed_count": failed_count,
+        "partial_fundamentals_count": partial_fund_count,
+        "degraded_inputs_count": degraded_inputs_count,
         "matches_count": len(results),
         "excluded": excluded,
+        "score_formula": {
+            "investment_weight": round(inv_w, 2),
+            "timing_weight": round(tim_w, 2),
+            "risk_penalty": round(rsk_p, 2),
+            "description_zh": f"综合分 = (价值×{inv_w:.2f} + 时机×{tim_w:.2f}) × 风险折算系数（风险惩罚权重 {rsk_p:.2f}，风险越高越低）",
+        },
         "filters_applied": {
+            "market": filters.get("market"),
+            "theme": filters.get("theme"),
             "min_investment_score": min_inv,
             "min_timing_score": min_tim,
             "max_risk_score": max_risk,
@@ -164,6 +573,8 @@ def scan_stocks(filters: Optional[Dict[str, Any]] = Body(default={})):
         },
         "errors": errors,
         "items": results,
+        "all_items": all_items,
+        "near_misses": near_misses,
         "score_note": score_note,
         "as_of": datetime.now(timezone.utc).isoformat(),
     }

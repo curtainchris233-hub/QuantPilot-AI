@@ -586,12 +586,117 @@ def generate_research_brief(
         else "deterministic_evidence_brief"
     )
 
+    is_crypto = market == "crypto" or fund.get("asset_class") == "crypto"
+    fin_ccy = str(fund.get("financial_currency") or currency)
+    ret_20d = _finite(indicators.get("return_20d"))
+    rs_60d = _finite(indicators.get("relative_strength_60d"))
+    vol_60d = _finite(indicators.get("annual_volatility_60d"))
+    mdd_252d = _finite(indicators.get("max_drawdown_252d"))
+    pe_eff = _finite(fund.get("pe_ttm") if fund.get("pe_ttm") is not None else quote.get("pe_ratio"))
+    fpe_eff = _finite(fund.get("forward_pe"))
+    gm_eff = _finite(fund.get("gross_margin"))
+    roe_eff = _finite(fund.get("roe"))
+    rev_g_eff = _finite(fund.get("revenue_growth_yoy"))
+    fcf_r_eff = _finite(fund.get("fcf_to_revenue"))
+
+    # Build strictly evidence-backed 3-Minute Executive Summary (P1-10 / T26 — never pad unsupported bullets!)
+    opp_drivers: List[str] = []
+    if not is_crypto:
+        if gm_eff is not None and gm_eff >= 0.35:
+            opp_drivers.append(f"盈利壁垒扎实：毛利率 {_fmt_pct(gm_eff)}" + (f"、ROE {_fmt_pct(roe_eff)}" if roe_eff is not None else "") + " [E2]")
+        elif roe_eff is not None and roe_eff >= 0.14:
+            opp_drivers.append(f"资本回报稳健：ROE {_fmt_pct(roe_eff)} [E2]")
+        if rev_g_eff is not None and rev_g_eff >= 0.08:
+            opp_drivers.append(f"业务增长驱动：营收同比 {_fmt_pct(rev_g_eff, signed=True)} [E3]")
+        if fcf_r_eff is not None and fcf_r_eff >= 0.10 and len(opp_drivers) < 3:
+            opp_drivers.append(f"现金流转化健康：自由现金流/营收 {_fmt_pct(fcf_r_eff)} [E2]")
+    if rs_60d is not None and rs_60d > 0.02 and len(opp_drivers) < 3:
+        opp_drivers.append(f"中期相对强势：60 日相对基准超额 {_fmt_pct(rs_60d, signed=True)} [E1]")
+    elif ret_20d is not None and ret_20d > 0.03 and len(opp_drivers) < 3:
+        opp_drivers.append(f"近月量价动能改善：20 日涨跌幅 {_fmt_pct(ret_20d, signed=True)}，时机分 {tim_score:.1f} [E1][E6]")
+
+    key_risks: List[str] = []
+    if risk_lock.get("active"):
+        key_risks.append(f"硬风控锁定激活：{'；'.join(risk_lock.get('reasons') or [])} [E5]")
+    if mdd_252d is not None and abs(mdd_252d) >= 0.18:
+        key_risks.append(f"历史回撤幅度较大：近 252 日最大回撤 {_fmt_pct(mdd_252d)}" + (f"、60 日年化波动率 {_fmt_pct(vol_60d)}" if vol_60d is not None else "") + " [E5]")
+    elif vol_60d is not None and vol_60d >= 0.32:
+        key_risks.append(f"价格波动偏高：60 日年化波动率 {_fmt_pct(vol_60d)}，综合风险分 {rsk_score:.1f}/100 [E5]")
+    if not is_crypto and pe_eff is not None and pe_eff >= 35.0 and len(key_risks) < 3:
+        key_risks.append(f"估值容错率偏低：PE(TTM) {pe_eff:.1f}x，25x PE 消化年限 {dig_str}，业绩一旦减速易引发杀估值 [E3]")
+    if unavailable_metrics and len(key_risks) < 3:
+        key_risks.append(f"数据覆盖缺口：共 {len(unavailable_metrics)} 项指标暂缺（含{unavailable_metrics[0]}等），缺失子项按中性 50 分降级 [E5][E6]")
+    if not key_risks:
+        key_risks.append(f"常规市场波动约束：当前综合风险分 {rsk_score:.1f}/100，须严守止损与仓位上限 [E5][E6]")
+
+    if risk_lock.get("active") or decision["level"] == "L1":
+        worth_status = "PAUSE_HIGH_RISK"
+        worth_label = "暂缓介入 · 优先控险"
+        worth_reason = f"触发 {decision['level']} 风险约束或硬风控锁（风险分 {rsk_score:.1f}），等待波动收敛后再评估。"
+    elif decision["level"] == "L2" and comp_score >= 62.0:
+        worth_status = "YES_PRIORITY"
+        worth_label = "值得重点跟踪研究"
+        worth_reason = f"综合分 {comp_score:.1f}/100 达 L2 研究复核条件（价值 {inv_score:.1f} · 时机 {tim_score:.1f}），可结合策略回测与支撑阻力制定复核计划。"
+    elif len(unavailable_metrics) >= 5 and not is_crypto:
+        worth_status = "INSUFFICIENT_DATA"
+        worth_label = "关键数据不足 · 仅作观察"
+        worth_reason = f"缺少 {len(unavailable_metrics)} 项核心财报/事件数据，暂不具备高置信度定量决策条件。"
+    else:
+        worth_status = "YES_WATCH"
+        worth_label = "纳入观察池等待催化"
+        worth_reason = f"当前处于 {decision['level']} 观察档（综合 {comp_score:.1f} · 价值 {inv_score:.1f} · 时机 {tim_score:.1f}），等待赔率或趋势共振改善。"
+
+    bench_label = bench_sym
+    peer_parts: List[str] = []
+    if rs_60d is not None:
+        peer_parts.append(f"近 60 日相对市场基准 ({bench_label}) 超额收益 {_fmt_pct(rs_60d, signed=True)} [E1]")
+    if is_crypto:
+        peer_parts.append("加密现货不适用同行股票 PE/PB 比较，重点跟踪 BTC/ETH 相对强弱与链上/现货深度")
+    else:
+        if pe_eff is not None and fpe_eff is not None and pe_eff > 0 and fpe_eff > 0:
+            chg_pe = ((fpe_eff - pe_eff) / pe_eff) * 100.0
+            peer_parts.append(f"远期估值 Forward PE {fpe_eff:.1f}x 较 TTM {pe_eff:.1f}x 变动 {chg_pe:+.1f}% [E3]")
+        if _finite(dig_years) is not None:
+            peer_parts.append(f"按当前增长率锚定 25x 基准估值需消化 {dig_str} [E3]")
+    peer_context = "；".join(peer_parts) if peer_parts else f"所属 {fund.get('sector') or '未披露'} 板块，暂无完整同行相对估值分位数据 [E4]。"
+
+    if not is_crypto and isinstance(earns_days, int) and not isinstance(earns_days, bool):
+        next_event = f"未来 {int(earns_days)} 天内披露新一期财报（关注指引与毛利率变化）[E5]"
+    elif support_20d is not None:
+        next_event = f"跟踪 20 日关键支撑 {_fmt_num(support_20d)} {currency} 与阻力 {_fmt_num(indicators.get('resistance_20d'))} {currency} 的量价得失 [E1]"
+    else:
+        next_event = f"关注宏观利率日历及价格相对止损参考位 {stop_ref:.2f} {currency} 的结构表现 [E1][E5]"
+
+    one_line_conclusion = (
+        f"{name} ({canonical}) 当前综合评分 {comp_score:.1f}/100（{worth_label}）："
+        + (
+            f"加密现货时机 {tim_score:.1f}、波动风险 {rsk_score:.1f}（财报估值 N/A）[E1][E5][E6]。"
+            if is_crypto
+            else f"实测投资价值 {inv_score:.1f}、交易时机 {tim_score:.1f}、风险指数 {rsk_score:.1f}，触发 {decision['level']} 级研究裁决 [E2][E5][E6]。"
+        )
+    )
+
+    executive_summary: Dict[str, Any] = {
+        "one_line_conclusion": one_line_conclusion,
+        "worth_continuing_status": worth_status,
+        "worth_continuing_label_zh": worth_label,
+        "worth_continuing_reason_zh": worth_reason,
+        "opportunity_drivers": opp_drivers,
+        "opportunity_evidence_sufficient": len(opp_drivers) > 0,
+        "key_risks": key_risks[:3],
+        "peer_valuation_context": peer_context,
+        "next_watch_event": next_event,
+        "falsification_summary": falsification_conditions[:3],
+    }
+
     return {
         "symbol": canonical,
         "canonical_symbol": canonical,
         "name": name,
         "market": market,
+        "asset_class": "crypto" if is_crypto else "equity",
         "currency": currency,
+        "financial_currency": fin_ccy,
         "market_timezone": market_tz,
         "generated_at": generated_at,
         "generation_mode": generation_mode,
@@ -600,6 +705,7 @@ def generate_research_brief(
         "llm_model": llm_cfg["model"],
         "llm_status": llm_status,
         "llm_error": llm_error,
+        "executive_summary": executive_summary,
         "evidences": evidences,
         "ten_dimensions": ten_dimensions,
         "facts": facts,

@@ -30,6 +30,7 @@ from models.signal import DailyBrief, DailyReportDelivery
 from sentinel.dispatcher import AlertDispatcher
 from sentinel.email_providers import (
     OutgoingEmail,
+    classify_delivery_stage,
     default_recipients,
     email_config_public,
     mask_email,
@@ -248,6 +249,13 @@ def get_report_settings_public() -> Dict[str, Any]:
 
 
 def _serialize_delivery(row: DailyReportDelivery) -> Dict[str, Any]:
+    stale_p = row.status == "PENDING" and _is_stale_pending(row)
+    stage_meta = classify_delivery_stage(
+        row.status,
+        row.error_detail,
+        is_stale_pending=stale_p,
+        provider_message_id=row.provider_message_id,
+    )
     return {
         "id": row.id,
         "report_date": row.report_date,
@@ -259,6 +267,9 @@ def _serialize_delivery(row: DailyReportDelivery) -> Dict[str, Any]:
         "recipients_masked": row.recipients_masked,
         "subject": row.subject,
         "status": row.status,
+        "delivery_stage": stage_meta["delivery_stage"],
+        "delivery_stage_label_zh": stage_meta["delivery_stage_label_zh"],
+        "is_stale_pending": stale_p,
         "attempts": row.attempts,
         "provider_message_id": row.provider_message_id,
         "error_detail": row.error_detail,
@@ -685,13 +696,31 @@ def list_daily_reports(limit: int = 30, offset: int = 0) -> Dict[str, Any]:
             primary = next((d for d in non_test if d.channel == "email"), None) or (non_test[0] if non_test else (dlist[0] if dlist else None))
             headline = None
             focus_count = 0
+            evaluated_count: Optional[int] = None
+            failed_count: Optional[int] = None
             if r.report_json:
                 try:
                     rj = json.loads(r.report_json)
                     headline = (rj.get("three_minute_conclusion") or {}).get("headline")
-                    focus_count = int((rj.get("counts") or {}).get("focus_picks", 0))
+                    cnts = rj.get("counts") or {}
+                    focus_count = int(cnts.get("focus_picks", 0))
+                    if "evaluated" in cnts:
+                        evaluated_count = int(cnts.get("evaluated", 0))
+                    if "failed" in cnts:
+                        failed_count = int(cnts.get("failed", 0))
                 except Exception:  # noqa: BLE001
                     pass
+            stale_p = bool(primary and primary.status == "PENDING" and _is_stale_pending(primary))
+            stage_meta = (
+                classify_delivery_stage(
+                    primary.status,
+                    primary.error_detail,
+                    is_stale_pending=stale_p,
+                    provider_message_id=primary.provider_message_id,
+                )
+                if primary
+                else classify_delivery_stage("GENERATED_ONLY")
+            )
             items.append(
                 {
                     "id": r.id,
@@ -701,9 +730,14 @@ def list_daily_reports(limit: int = 30, offset: int = 0) -> Dict[str, Any]:
                     "l2_count": r.l2_count,
                     "l3_count": r.l3_count,
                     "focus_picks_count": focus_count,
+                    "evaluated_count": evaluated_count,
+                    "failed_count": failed_count,
+                    "data_outage": bool(evaluated_count == 0 and (failed_count or 0) > 0),
                     "calendar_mode": r.calendar_mode,
                     "generated_at": (r.generated_at or r.created_at).isoformat() if (r.generated_at or r.created_at) else None,
                     "delivery_status": primary.status if primary else "NOT_SENT",
+                    "delivery_stage": stage_meta["delivery_stage"],
+                    "delivery_stage_label_zh": stage_meta["delivery_stage_label_zh"],
                     "delivery_provider": primary.provider if primary else None,
                     "provider_message_id": primary.provider_message_id if primary else None,
                     "last_error": primary.error_detail if primary and primary.status != "SENT" else None,
@@ -828,6 +862,7 @@ def daily_report_due_job(now_utc: Optional[datetime] = None) -> Dict[str, Any]:
     with worker_lease_guard("worker:daily-report", ttl_seconds=600) as lease:
         if not lease["acquired"]:
             return {"ran": False, "reason": "LEASE_HELD", "date": date_str}
+        started_at = _utc_now()
         res = deliver_daily_report(
             report_date=date_str,
             kind="SCHEDULED",
@@ -837,6 +872,20 @@ def daily_report_due_job(now_utc: Optional[datetime] = None) -> Dict[str, Any]:
             trigger="scheduler",
             now_utc=now,
         )
+        try:
+            from services.realtime_monitor import record_job_run
+
+            failed_d = int(res.get("failed_count", 0))
+            record_job_run(
+                "daily_report",
+                status="FAILED" if failed_d > 0 else "OK",
+                started_at=started_at,
+                notifications_sent=int(res.get("sent_count", 0)),
+                errors_count=failed_d,
+                summary={"date": date_str, "trigger": "scheduler"},
+            )
+        except Exception:  # noqa: BLE001
+            pass
         logger.info(
             "Daily report scheduler run date=%s sent=%s failed=%s unconfigured=%s",
             date_str,

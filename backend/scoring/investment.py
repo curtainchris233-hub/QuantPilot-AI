@@ -224,10 +224,44 @@ class InvestmentScorer:
             assumptions.append("自由现金流/营收缺失，现金流质量按中性 50 分处理")
 
         # Optional supplemental measured fields (never added to unavailable_inputs)
-        if pb is not None:
+        if pb is not None and pb > 0:
             measured_inputs["pb_ratio"] = round(pb, 4)
-        if mkt_cap is not None:
+            measured_inputs["pb"] = round(pb, 4)
+        if mkt_cap is not None and mkt_cap > 0:
             measured_inputs["market_cap"] = mkt_cap
+
+        is_crypto = str(f.get("asset_class") or f.get("market") or q.get("market") or "").lower() == "crypto" or (
+            "-" in str(symbol or "") and str(symbol or "").upper().endswith(("-USDT", "-USDC", "-USD", "-BTC"))
+        )
+        if is_crypto:
+            na_factors = {k: "not_applicable" for k in cls.DEFAULT_WEIGHTS}
+            na_sub = {k: NEUTRAL_SCORE for k in cls.DEFAULT_WEIGHTS}
+            return {
+                "score": NEUTRAL_SCORE,
+                "breakdown": na_sub,
+                "trace": {
+                    "symbol": symbol,
+                    "method": METHOD,
+                    "base_score": NEUTRAL_SCORE,
+                    "uzi_modifier": 0.0,
+                    "formula": "NOT_APPLICABLE_CRYPTO (corporate accounting metrics N/A)",
+                    "components": na_sub,
+                    "factor_status": na_factors,
+                    "weights": {k: 0.0 for k in na_sub},
+                    "fundamentals_source": "crypto_spot_profile",
+                },
+                "provenance": {
+                    "method": METHOD,
+                    "status": "NOT_APPLICABLE_CRYPTO",
+                    "measured_inputs": measured_inputs,
+                    "measured_factor_count": 0,
+                    "factor_status": na_factors,
+                    "heuristic_components": [],
+                    "unavailable_inputs": [],
+                    "assumptions": ["加密现货资产无公司财报估值指标（PE/PB/ROE/营收/现金流均标为 N/A）"],
+                    "limitations": "加密现货不适用股票财报估值模型（PE/PB/ROE），请结合交易时机、波动回撤风险及链上/现货流动性综合判断。",
+                },
+            }
 
         sub_scores: Dict[str, float] = {
             "quality": quality_score,

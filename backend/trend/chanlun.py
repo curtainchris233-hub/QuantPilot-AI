@@ -844,20 +844,33 @@ def _compute_signal_stop_and_quality(
 
     if side == "BUY":
         if code == "3B" and zs is not None:
-            stop_ref = round(min(float(zs["zd"]), px - cushion * 0.65), 4)
+            raw_3b_stop = min(float(zs["zg"]) - cushion * 0.35, px - cushion * 0.65)
+            stop_ref = round(max(0.0001, max(raw_3b_stop, px * 0.85)), 4)
         elif code == "2B" and ref_price_override is not None and ref_price_override < px:
-            stop_ref = round(min(ref_price_override * 0.995, px - cushion * 0.7), 4)
+            stop_ref = round(max(0.0001, min(ref_price_override * 0.995, px - cushion * 0.7)), 4)
         else:
             stop_ref = round(max(0.0001, px - cushion), 4)
+        if stop_ref >= px:
+            stop_ref = round(max(0.0001, px * 0.97), 4)
         stop_dist_pct = round(((px - stop_ref) / px) * 100.0, 2) if px > 0 else 0.0
     else:
         if code == "3S" and zs is not None:
-            stop_ref = round(max(float(zs["zg"]), px + cushion * 0.65), 4)
+            raw_3s_stop = max(float(zs["zd"]) + cushion * 0.35, px + cushion * 0.65)
+            stop_ref = round(min(raw_3s_stop, px * 1.18), 4)
         elif code == "2S" and ref_price_override is not None and ref_price_override > px:
-            stop_ref = round(max(ref_price_override * 1.005, px + cushion * 0.7), 4)
+            stop_ref = round(min(max(ref_price_override * 1.005, px + cushion * 0.7), px * 1.20), 4)
         else:
             stop_ref = round(px + cushion, 4)
+        if stop_ref <= px:
+            stop_ref = round(px * 1.03, 4)
         stop_dist_pct = round(((stop_ref - px) / px) * 100.0, 2) if px > 0 else 0.0
+
+    stop_price_delta_pct = round(((stop_ref - px) / px) * 100.0, 2) if px > 0 else 0.0
+    stop_direction_label_zh = (
+        f"下方 {stop_price_delta_pct:+.1f}% 参考止损"
+        if side == "BUY"
+        else f"上方 {stop_price_delta_pct:+.1f}% 结构失效位"
+    )
 
     # 1) Divergence / structural geometry component (0..45 pts)
     area_ratio = sig.get("macd_area_ratio")
@@ -904,6 +917,8 @@ def _compute_signal_stop_and_quality(
         **sig,
         "stop_ref": stop_ref,
         "stop_distance_pct": stop_dist_pct,
+        "stop_price_delta_pct": stop_price_delta_pct,
+        "stop_direction_label_zh": stop_direction_label_zh,
         "quality_score": total_score,
         "quality_tier": tier,
         "quality_breakdown": {
@@ -1337,6 +1352,12 @@ def predict_pending_signals(
             if side == "BUY"
             else round(((stop_ref - cur_px) / cur_px) * 100.0, 2)
         )
+        stop_price_delta_pct = round(((stop_ref - cur_px) / cur_px) * 100.0, 2) if cur_px > 0 else 0.0
+        stop_dir_zh = (
+            f"现价下方 {stop_price_delta_pct:+.1f}% 止损"
+            if side == "BUY"
+            else f"现价上方 {stop_price_delta_pct:+.1f}% 失效位"
+        )
         is_near = bool(status != "TRIGGERED" and abs_dist <= cfg.proximity_alert_pct)
         pending.append(
             {
@@ -1349,6 +1370,8 @@ def predict_pending_signals(
                 "abs_distance_pct": round(abs_dist, 2),
                 "stop_ref": round(stop_ref, 4),
                 "stop_distance_pct": stop_dist_pct,
+                "stop_price_delta_pct": stop_price_delta_pct,
+                "stop_direction_label_zh": stop_dir_zh,
                 "status": status,
                 "status_label_zh": status_label_zh,
                 "condition_zh": condition_zh,
@@ -1363,6 +1386,8 @@ def predict_pending_signals(
         gg = float(last_zs["gg"])
         dd = float(last_zs["dd"])
         zs_lbl = last_zs["label"]
+        stop_3b = max(0.0001, max(min(zg - cushion * 0.35, cur_px - cushion * 0.65), min(zd, cur_px * 0.95) if cur_px > zd else trigger_floor)) if False else max(0.0001, max(zd, min(zg - cushion * 0.35, cur_px - cushion * 0.65)) if cur_px >= zg else max(0.0001, min(zd, zg - cushion * 0.65)))
+        stop_3s = min(max(zd + cushion * 0.35, cur_px + cushion * 0.65), cur_px * 1.18)
 
         # 1) 3B (三买预判): Breakout above ZG and pullback holding ZG
         if "3B" in recent_sig_codes:
@@ -1371,7 +1396,7 @@ def predict_pending_signals(
                 name="三买（回踩不进中枢）",
                 side="BUY",
                 trigger_price=zg,
-                stop_ref=zd,
+                stop_ref=stop_3b,
                 status="TRIGGERED",
                 status_label_zh="已触发",
                 condition_zh=f"近 3 根 K 线已确认站稳 {zs_lbl} 上沿 ZG ({zg:.2f}) 的三买结构。",
@@ -1383,7 +1408,7 @@ def predict_pending_signals(
                 name="三买（回踩不进中枢）",
                 side="BUY",
                 trigger_price=zg,
-                stop_ref=zd,
+                stop_ref=stop_3b,
                 status="FORMING",
                 status_label_zh="形成中",
                 condition_zh=f"现价已位于 {zs_lbl} 上沿 ZG ({zg:.2f}) 上方，观察次笔回踩不破 ZG 形成底分型。",
@@ -1395,7 +1420,7 @@ def predict_pending_signals(
                 name="三买（回踩不进中枢）",
                 side="BUY",
                 trigger_price=zg,
-                stop_ref=zd,
+                stop_ref=max(0.0001, max(zd, zg - cushion)),
                 status="WAITING",
                 status_label_zh="等待突破",
                 condition_zh=f"等待放量向上离开 {zs_lbl} 上沿 ZG ({zg:.2f}) 后，再观察回踩不进中枢。",
@@ -1485,7 +1510,7 @@ def predict_pending_signals(
                 name="三卖（反抽不回中枢）",
                 side="SELL",
                 trigger_price=zd,
-                stop_ref=zg,
+                stop_ref=stop_3s,
                 status="TRIGGERED",
                 status_label_zh="已触发",
                 condition_zh=f"近 3 根 K 线已确认反抽受阻于 {zs_lbl} 下沿 ZD ({zd:.2f}) 下方的三卖信号。",
@@ -1497,7 +1522,7 @@ def predict_pending_signals(
                 name="三卖（反抽不回中枢）",
                 side="SELL",
                 trigger_price=zd,
-                stop_ref=zg,
+                stop_ref=stop_3s,
                 status="FORMING",
                 status_label_zh="形成中",
                 condition_zh=f"现价位于 {zs_lbl} 下沿 ZD ({zd:.2f}) 下方，若次笔反抽受阻于 ZD 下方将确认三卖。",
@@ -1678,6 +1703,199 @@ def _apply_causal_orderflow_resonance(
     return enriched
 
 
+def compute_chanlun_signal_event_study(
+    bars: Sequence[Dict[str, Any]],
+    signals: Sequence[Dict[str, Any]],
+    fractals: Sequence[Dict[str, Any]],
+    *,
+    roundtrip_cost_pct: float = 0.25,
+) -> Dict[str, Any]:
+    """Evaluate historical Chanlun B/S signals strictly at post-confirmation NEXT_OPEN (`open[confirm_raw_idx + 1]`).
+
+    Never measures entry from the hindsight fractal extremum (`bar_idx`), eliminating
+    fractal-confirmation lookahead bias (P1-04).
+    """
+    n_bars = len(bars)
+    confirm_by_raw: Dict[int, int] = {}
+    for fr in fractals:
+        r_i = int(fr.get("raw_idx", -1))
+        c_i = int(fr.get("confirm_raw_idx", r_i + 1))
+        if r_i >= 0:
+            confirm_by_raw[r_i] = max(confirm_by_raw.get(r_i, 0), c_i)
+
+    horizons = (5, 10, 20)
+    by_code_rows: Dict[str, List[Dict[str, Any]]] = {}
+    unsettled_count = 0
+    lags: List[int] = []
+    extremum_slippages: List[float] = []
+
+    for sig in signals:
+        b_idx = int(sig.get("bar_idx", -1))
+        if b_idx < 0 or b_idx >= n_bars:
+            continue
+        conf_idx = max(b_idx + 1, confirm_by_raw.get(b_idx, b_idx + 1))
+        entry_idx = conf_idx + 1
+        if entry_idx >= n_bars:
+            unsettled_count += 1
+            continue
+
+        entry_px = float(bars[entry_idx].get("open") or bars[entry_idx].get("close") or 0.0)
+        ext_px = float(sig.get("price") or 0.0)
+        if entry_px <= 0 or ext_px <= 0:
+            continue
+
+        side = str(sig.get("side") or "BUY").upper()
+        code = str(sig.get("code") or "1B")
+        lag = conf_idx - b_idx
+        lags.append(lag)
+        slip_vs_ext = (
+            ((entry_px - ext_px) / ext_px) * 100.0
+            if side == "BUY"
+            else ((ext_px - entry_px) / ext_px) * 100.0
+        )
+        extremum_slippages.append(slip_vs_ext)
+
+        stop_ref = float(sig.get("stop_ref") or 0.0)
+        if side == "BUY":
+            eff_stop = stop_ref if 0 < stop_ref < entry_px else entry_px * 0.94
+            risk_unit = max(entry_px - eff_stop, entry_px * 0.01)
+            target_2r = entry_px + 2.0 * risk_unit
+        else:
+            eff_stop = stop_ref if stop_ref > entry_px else entry_px * 1.06
+            risk_unit = max(eff_stop - entry_px, entry_px * 0.01)
+            target_2r = max(0.0001, entry_px - 2.0 * risk_unit)
+
+        max_h_avail = n_bars - 1 - entry_idx
+        if max_h_avail < 5:
+            unsettled_count += 1
+            continue
+
+        horizon_rets: Dict[int, Optional[float]] = {}
+        for h in horizons:
+            if entry_idx + h < n_bars:
+                exit_px = float(bars[entry_idx + h]["close"])
+                gross = (
+                    ((exit_px - entry_px) / entry_px) * 100.0
+                    if side == "BUY"
+                    else ((entry_px - exit_px) / entry_px) * 100.0
+                )
+                horizon_rets[h] = round(gross - roundtrip_cost_pct, 3)
+            else:
+                horizon_rets[h] = None
+
+        window_end = min(n_bars, entry_idx + 21)
+        fwd_slice = bars[entry_idx:window_end]
+        if side == "BUY":
+            mfe = max(((float(b["high"]) - entry_px) / entry_px) * 100.0 for b in fwd_slice)
+            mae = min(((float(b["low"]) - entry_px) / entry_px) * 100.0 for b in fwd_slice)
+        else:
+            mfe = max(((entry_px - float(b["low"])) / entry_px) * 100.0 for b in fwd_slice)
+            mae = min(((entry_px - float(b["high"])) / entry_px) * 100.0 for b in fwd_slice)
+
+        # Conservative stop-first intrabar 2R check
+        outcome_2r = "OPEN"
+        for b in fwd_slice:
+            hi = float(b["high"])
+            lo = float(b["low"])
+            if side == "BUY":
+                if lo <= eff_stop:
+                    outcome_2r = "STOP"
+                    break
+                if hi >= target_2r:
+                    outcome_2r = "HIT_2R"
+                    break
+            else:
+                if hi >= eff_stop:
+                    outcome_2r = "STOP"
+                    break
+                if lo <= target_2r:
+                    outcome_2r = "HIT_2R"
+                    break
+
+        rec = {
+            "code": code,
+            "side": side,
+            "ret_5": horizon_rets[5],
+            "ret_10": horizon_rets[10],
+            "ret_20": horizon_rets[20],
+            "mfe_pct": round(mfe, 2),
+            "mae_pct": round(mae, 2),
+            "hit_2r": outcome_2r == "HIT_2R",
+            "hit_stop": outcome_2r == "STOP",
+        }
+        by_code_rows.setdefault(code, []).append(rec)
+
+    def _summarize(rows: List[Dict[str, Any]]) -> Dict[str, Any]:
+        n = len(rows)
+        if n == 0:
+            return {
+                "settled_count": 0,
+                "small_sample": True,
+                "win_rate_5b_pct": None,
+                "avg_net_ret_5b_pct": None,
+                "win_rate_10b_pct": None,
+                "avg_net_ret_10b_pct": None,
+                "win_rate_20b_pct": None,
+                "avg_net_ret_20b_pct": None,
+                "hit_2r_before_stop_pct": None,
+                "mean_mfe_pct": None,
+                "mean_mae_pct": None,
+            }
+
+        def _h_stats(key: str) -> tuple[Optional[float], Optional[float]]:
+            vals = [float(r[key]) for r in rows if r.get(key) is not None]
+            if not vals:
+                return None, None
+            wr = round((sum(1 for v in vals if v > 0) / len(vals)) * 100.0, 1)
+            avg = round(sum(vals) / len(vals), 2)
+            return wr, avg
+
+        wr5, avg5 = _h_stats("ret_5")
+        wr10, avg10 = _h_stats("ret_10")
+        wr20, avg20 = _h_stats("ret_20")
+        hit2r = round((sum(1 for r in rows if r["hit_2r"]) / n) * 100.0, 1)
+        mfe_avg = round(sum(float(r["mfe_pct"]) for r in rows) / n, 2)
+        mae_avg = round(sum(float(r["mae_pct"]) for r in rows) / n, 2)
+        return {
+            "settled_count": n,
+            "small_sample": n < 10,
+            "win_rate_5b_pct": wr5,
+            "avg_net_ret_5b_pct": avg5,
+            "win_rate_10b_pct": wr10,
+            "avg_net_ret_10b_pct": avg10,
+            "win_rate_20b_pct": wr20,
+            "avg_net_ret_20b_pct": avg20,
+            "hit_2r_before_stop_pct": hit2r,
+            "mean_mfe_pct": mfe_avg,
+            "mean_mae_pct": mae_avg,
+        }
+
+    all_rows = [r for sub in by_code_rows.values() for r in sub]
+    buy_rows = [r for r in all_rows if r["side"] == "BUY"]
+    sell_rows = [r for r in all_rows if r["side"] == "SELL"]
+    by_code_summary = {
+        c: _summarize(by_code_rows.get(c, []))
+        for c in ("1B", "2B", "3B", "1S", "2S", "3S")
+        if by_code_rows.get(c)
+    }
+
+    return {
+        "entry_basis": "POST_CONFIRMATION_NEXT_OPEN",
+        "entry_basis_label_zh": "分型确认后次根 K 线开盘可交易口径（已扣除双边摩擦成本，严禁按极值点事后计价）",
+        "roundtrip_cost_pct": round(roundtrip_cost_pct, 3),
+        "total_detected": len(signals),
+        "settled_count": len(all_rows),
+        "unsettled_count": unsettled_count,
+        "small_sample": len(all_rows) < 10,
+        "avg_confirmation_lag_bars": round(sum(lags) / len(lags), 2) if lags else None,
+        "avg_entry_vs_extremum_pct": round(sum(extremum_slippages) / len(extremum_slippages), 2) if extremum_slippages else None,
+        "overall": _summarize(all_rows),
+        "buy_signals": _summarize(buy_rows),
+        "sell_signals": _summarize(sell_rows),
+        "by_code": by_code_summary,
+    }
+
+
 def analyze_chanlun(
     raw_bars: Sequence[Dict[str, Any]],
     *,
@@ -1685,6 +1903,7 @@ def analyze_chanlun(
     config: Optional[ChanlunConfig] = None,
     ma_trend_filter: Optional[bool] = None,
     orderflow_events: Optional[Sequence[Dict[str, Any]]] = None,
+    roundtrip_cost_pct: float = 0.25,
 ) -> Dict[str, Any]:
     """Run complete anti-lookahead Chanlun structural decomposition on `raw_bars`."""
     cfg = config or resolve_chanlun_config(preset, ma_trend_filter=ma_trend_filter)
@@ -1715,6 +1934,7 @@ def analyze_chanlun(
             "divergences": [],
             "signals": [],
             "pending": [],
+            "signal_stats": compute_chanlun_signal_event_study([], [], [], roundtrip_cost_pct=roundtrip_cost_pct),
             "diagnostics": empty_diag,
         }
 
@@ -1760,6 +1980,12 @@ def analyze_chanlun(
         divergences=divergences,
         signals=signals,
     )
+    signal_stats = compute_chanlun_signal_event_study(
+        bars,
+        signals,
+        fractals,
+        roundtrip_cost_pct=roundtrip_cost_pct,
+    )
 
     return {
         "preset": cfg.preset,
@@ -1774,5 +2000,6 @@ def analyze_chanlun(
         "divergences": divergences,
         "signals": signals,
         "pending": pending,
+        "signal_stats": signal_stats,
         "diagnostics": diagnostics,
     }
