@@ -25,6 +25,7 @@ env:
   QUANTPILOT_AUTO_UPDATE_ENABLED: "false"
   CSC_IDENTITY_AUTO_DISCOVERY: "false"
   NEXT_TELEMETRY_DISABLED: "1"
+  PYTHONUTF8: "1"
 
 jobs:
   preflight-security-and-contracts:
@@ -137,8 +138,12 @@ jobs:
           python - <<'PY'
           import hashlib
           import json
+          import sys
           from datetime import datetime, timezone
           from pathlib import Path
+
+          if hasattr(sys.stdout, "reconfigure"):
+              sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 
           release_dir = Path("desktop/release")
           artifacts = sorted(
