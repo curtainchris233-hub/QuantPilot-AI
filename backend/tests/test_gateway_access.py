@@ -86,3 +86,40 @@ def test_hosted_guest_backtest_keeps_owner_trial_ledger_private(monkeypatch):
     assert private.json()["metrics"]["trial_count"] == 12
     assert private.json()["experiment_trial"]["id"] == 12
     assert len(trial_reads) == len(trial_writes) == 1
+
+
+def test_market_intelligence_is_public_without_exposing_the_owner_watchlist(monkeypatch):
+    from intelligence.sector_rotation import compute_theme_rotation_from_series
+
+    monkeypatch.setattr(settings, "ENVIRONMENT", "production")
+    monkeypatch.setattr(settings, "INTERNAL_SERVICE_SECRET", "test-gateway-secret")
+    monkeypatch.setattr(intelligence, "get_watchlist", lambda: {"items": [{"symbol": "NVDA"}]})
+    watched = []
+
+    def rotate(**kwargs):
+        watched.append(kwargs.pop("watchlist_symbols"))
+        kwargs.pop("refresh")
+        return compute_theme_rotation_from_series({}, **kwargs)
+
+    monkeypatch.setattr(intelligence, "get_theme_rotation", rotate)
+    monkeypatch.setattr(
+        intelligence.gateway,
+        "get_provider_catalog_with_health",
+        lambda: {"providers": [{
+            "id": "yahoo_v8", "runtime_status": "HEALTHY", "cooldown_reason": "private diagnostic",
+        }]},
+    )
+    client = TestClient(app)
+    guest = {"X-QuantPilot-Service-Secret": "test-gateway-secret"}
+    owner = {**guest, "X-QuantPilot-User-Role": "admin"}
+
+    assert client.get("/api/intelligence/themes", headers=guest).status_code == 200
+    assert client.get("/api/intelligence/rotation", headers=guest).status_code == 200
+    assert client.get("/api/intelligence/rotation", headers=owner).status_code == 200
+    assert watched == [[], ["NVDA"]]
+    catalog = client.get("/api/intelligence/data-catalog", headers=guest)
+    assert catalog.status_code == 200
+    assert catalog.json()["live_provider_health"]["providers"] == [
+        {"id": "yahoo_v8", "status": "HEALTHY", "last_sync": None},
+    ]
+    assert client.get("/api/workbench/watchlist", headers=guest).status_code == 403

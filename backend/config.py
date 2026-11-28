@@ -72,7 +72,7 @@ def _is_default_repo_sqlite_url(url: Optional[str]) -> bool:
 
 class Settings(BaseSettings):
     APP_NAME: str = "QuantPilot AI"
-    APP_VERSION: str = "4.4.0"
+    APP_VERSION: str = "4.6.0"
     ENVIRONMENT: str = "development"
     RUNTIME_MODE: str = ""
     DEBUG: bool = True
