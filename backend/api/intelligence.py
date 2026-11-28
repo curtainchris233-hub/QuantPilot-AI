@@ -4,9 +4,17 @@ from typing import Any, Dict, List, Optional
 
 from fastapi import APIRouter, Body, HTTPException, Query, Request
 
+from data_gateway.gateway import gateway
+from data_gateway.source_registry import build_data_source_catalog_report
 from data_gateway.symbols import InvalidSymbolError
+from intelligence.anomaly_radar import scan_anomaly_radar
+from intelligence.company_events import get_company_events_intelligence
 from intelligence.event_analyzer import analyze_market_event
+from intelligence.industry_kpi import get_industry_kpis
 from intelligence.news_service import get_market_news
+from intelligence.sector_rotation import get_theme_rotation
+from intelligence.short_otc import get_short_otc_intelligence
+from intelligence.themes import THEME_VERSION, compute_theme_overlap_warnings, list_versioned_themes
 from intelligence.workbench_service import (
     add_symbol_to_group,
     add_watchlist_item,
@@ -20,8 +28,16 @@ from intelligence.workbench_service import (
     replace_watchlist,
 )
 from schemas.intelligence import (
+    AnomalyRadarResponse,
+    CompanyEventsResponse,
+    DataSourceCatalogResponse,
     EventAnalysisResponse,
+    IndustryKpiResponse,
+    IntelligenceCandidateFactorsResponse,
     MarketNewsResponse,
+    ShortOtcResponse,
+    ThemeMasterListResponse,
+    ThemeRotationResponse,
     WatchlistGroupMutationResponse,
     WatchlistGroupsResponse,
     WatchlistItemMutationResponse,
@@ -29,6 +45,7 @@ from schemas.intelligence import (
     WatchlistResponse,
     WorkbenchPulseResponse,
 )
+from strategy_lab.factors import list_intelligence_candidate_factors
 
 router = APIRouter(tags=["Workbench & Market Intelligence"])
 
@@ -265,3 +282,140 @@ def intelligence_analyze_event(payload: Dict[str, Any] = Body(...)):
             status_code=400,
             detail={"code": "INVALID_EVENT", "message": str(exc)},
         )
+
+
+@router.get(
+    "/api/intelligence/data-catalog",
+    response_model=DataSourceCatalogResponse,
+    response_model_exclude_unset=True,
+)
+def intelligence_data_catalog():
+    """Plain-language transparency catalog of free public, optional user-key, and unlicensed paid data sources."""
+    try:
+        health = gateway.get_provider_health()
+    except Exception:  # noqa: BLE001
+        health = {}
+    return build_data_source_catalog_report(gateway_health=health)
+
+
+@router.get(
+    "/api/intelligence/themes",
+    response_model=ThemeMasterListResponse,
+    response_model_exclude_unset=True,
+)
+def intelligence_themes(
+    symbols: Optional[str] = Query(None, description="Comma-separated symbols to check duplicate theme exposure"),
+):
+    """Versioned thematic baskets with constituent evidence and duplicate-exposure warnings."""
+    themes = list_versioned_themes()
+    sym_list = [s.strip() for s in symbols.split(",") if s.strip()] if symbols else []
+    return {
+        "version": THEME_VERSION,
+        "count": len(themes),
+        "themes": themes,
+        "overlap_warnings": compute_theme_overlap_warnings(sym_list),
+    }
+
+
+@router.get(
+    "/api/intelligence/rotation",
+    response_model=ThemeRotationResponse,
+    response_model_exclude_unset=True,
+)
+def intelligence_theme_rotation(
+    request: Request,
+    horizon: str = Query("5d", description="1d | 5d | 20d | 60d"),
+    include_sectors: bool = Query(True, description="Include broad US sector ETFs"),
+    refresh: bool = Query(False, description="Force refresh underlying close series"),
+):
+    """Multi-horizon theme & sector rotation with RS vs benchmark, breadth, concentration, and coverage guards."""
+    wl_syms: List[str] = []
+    if getattr(request.state, "can_access_private_data", False):
+        try:
+            wl = get_watchlist()
+            wl_syms = [str(it.get("symbol") or "") for it in (wl.get("items") or []) if it.get("symbol")]
+        except Exception:  # noqa: BLE001
+            wl_syms = []
+    return get_theme_rotation(
+        horizon=horizon,
+        include_sectors=include_sectors,
+        watchlist_symbols=wl_syms,
+        refresh=refresh,
+    )
+
+
+@router.get(
+    "/api/intelligence/anomalies",
+    response_model=AnomalyRadarResponse,
+    response_model_exclude_unset=True,
+)
+def intelligence_anomaly_radar(
+    symbols: Optional[str] = Query(None, description="Optional comma-separated symbols to scan"),
+    only_notable: bool = Query(False, description="Return only notable volume/price anomalies"),
+    limit: int = Query(15, ge=1, le=50),
+):
+    """Volume & abnormal move/gap observation radar (strictly OBSERVATION, never formal trade orders)."""
+    sym_list = [s.strip() for s in symbols.split(",") if s.strip()] if symbols else None
+    return scan_anomaly_radar(symbols=sym_list, only_notable=only_notable, limit=limit)
+
+
+@router.get(
+    "/api/intelligence/company-events/{symbol}",
+    response_model=CompanyEventsResponse,
+    response_model_exclude_unset=True,
+)
+def intelligence_company_events(
+    symbol: str,
+    limit: int = Query(12, ge=1, le=30),
+):
+    """Official SEC EDGAR filings, Form 4 reading rules, A/H disclosure links, and honest consensus status."""
+    try:
+        return get_company_events_intelligence(symbol, limit=limit)
+    except InvalidSymbolError as exc:
+        raise _invalid_symbol_http(exc)
+
+
+@router.get(
+    "/api/intelligence/industry-kpis",
+    response_model=IndustryKpiResponse,
+    response_model_exclude_unset=True,
+)
+def intelligence_industry_kpis(
+    theme_id: Optional[str] = Query(None, description="Optional theme filter, e.g. ai_infra | storage | power"),
+    symbol: Optional[str] = Query(None, description="Optional symbol filter, e.g. NVDA | MU | CEG"),
+):
+    """Structured verifiable Industry KPI definitions & public-source observations."""
+    return get_industry_kpis(theme_id=theme_id, symbol=symbol)
+
+
+@router.get(
+    "/api/intelligence/short-otc/{symbol}",
+    response_model=ShortOtcResponse,
+    response_model_exclude_unset=True,
+)
+def intelligence_short_otc(symbol: str):
+    """Lag-aware FINRA Short Interest vs Daily Short Sale Volume vs Weekly ATS honesty report."""
+    try:
+        return get_short_otc_intelligence(symbol)
+    except InvalidSymbolError as exc:
+        raise _invalid_symbol_http(exc)
+
+
+@router.get(
+    "/api/intelligence/candidate-factors",
+    response_model=IntelligenceCandidateFactorsResponse,
+    response_model_exclude_unset=True,
+)
+def intelligence_candidate_factors():
+    """List isolated market-intelligence RESEARCH_CANDIDATE factors (never mutating formal scoring weights)."""
+    factors = list_intelligence_candidate_factors()
+    return {
+        "count": len(factors),
+        "lifecycle_stage": "RESEARCH_CANDIDATE",
+        "mutates_formal_scoring": False,
+        "plain_summary_zh": (
+            "这些市场情报候选因子目前仅用于研究回测，严格通过无未来函数校验，尚未改动正式策略评分权重。"
+        ),
+        "factors": factors,
+    }
+

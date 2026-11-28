@@ -57,6 +57,8 @@ import {
   inferCurrencyFromSymbol,
 } from "@/components/ui";
 import { ChevronToggle, Collapsible, useToast } from "@/components/motion";
+import { AnomalyRadarCard } from "@/components/AnomalyRadarCard";
+import { ThemeRotationCard } from "@/components/ThemeRotationCard";
 
 const DENSE_TABLE = "[&_th]:py-1.5";
 const SAVED_PRESETS_KEY = "qp.screener.savedPresets.v1";
@@ -1239,6 +1241,10 @@ export default function ScreenerPage() {
           </div>
         ) : null}
       </Card>
+
+      {/* v4.6 Multi-Horizon Theme Rotation & Volume/Price Anomaly Observation Radar */}
+      <ThemeRotationCard />
+      <AnomalyRadarCard limit={8} />
     </div>
   );
 }

@@ -42,6 +42,7 @@ import {
 } from "@/lib/api";
 import { DailyReportSettingsCard } from "@/components/DailyReportSettingsCard";
 import { DatasetImportExportCard } from "@/components/DatasetImportExportCard";
+import { DataSourceCatalogCard } from "@/components/DataSourceCatalogCard";
 import { LlmSettingsCard } from "@/components/LlmSettingsCard";
 import { SystemReliabilityCard } from "@/components/SystemReliabilityCard";
 import { WebhookSettingsCard } from "@/components/WebhookSettingsCard";
@@ -914,19 +915,19 @@ export default function SettingsPage() {
             )}
           </Card>
 
-          {/* Unified 9-Subsystem Health Matrix (subsystems_v2) + Redacted Diagnostics Export */}
+          {/* System Feature Health Status (backed by subsystems_v2) + Redacted Diagnostics Export */}
           <Card className="min-w-0 overflow-hidden">
             <CardHeader
               title={
                 <span className="flex flex-wrap items-center gap-2 text-body">
                   <Activity className="h-4 w-4 text-accent" aria-hidden />
-                  <span>统一 9 子系统健康矩阵（subsystems_v2）</span>
+                  <span>系统各项功能运行状态</span>
                   <Pill tone={runtimeMode === "local_research" ? "accent" : "positive"}>
-                    {runtimeMode === "local_research" ? "本地研究模式" : runtimeMode}
+                    {runtimeMode === "local_research" ? "本地研究模式" : "云端托管模式"}
                   </Pill>
                 </span>
               }
-              description="覆盖 auth / local_engine / data_feeds / cloud_api / background_scan / daily_report_scheduler / notification_channels / broker_execution / database 九大子系统实时健康态。"
+              description="一眼看清登录权限、本地计算、免费行情、云端连接、后台扫描、晨报提醒、通知推送、模拟交易和数据库是否正常运行。"
               aside={
                 <Button
                   size="sm"
@@ -940,10 +941,10 @@ export default function SettingsPage() {
               }
             />
             {health.state === "loading" ? (
-              <LoadingBlock label="正在读取 9 子系统健康矩阵…" rows={3} />
+              <LoadingBlock label="正在检查各项功能运行状态…" rows={3} />
             ) : health.state === "error" ? (
               <ErrorBlock
-                title="9 子系统健康读取失败"
+                title="功能状态读取失败"
                 message={health.error}
                 retrying={refreshing}
                 onRetry={() => void loadAll(true, canAccessPrivate)}
@@ -973,9 +974,8 @@ export default function SettingsPage() {
                         </span>
                         <Pill tone={tone}>{labelText}</Pill>
                       </div>
-                      <div className="mt-1 flex items-center justify-between gap-2 text-nano text-muted">
-                        <span className="truncate">{sub?.detail || sub?.message || meta.desc}</span>
-                        <code className="shrink-0 font-mono text-[10px] text-mutedSoft">{meta.key}</code>
+                      <div className="mt-1 text-nano text-muted">
+                        <span className="line-clamp-2">{sub?.detail || sub?.message || meta.desc}</span>
                       </div>
                     </div>
                   );
@@ -983,6 +983,9 @@ export default function SettingsPage() {
               </div>
             )}
           </Card>
+
+          {/* v4.6 Plain-Chinese Data Source Transparency (Free vs Unlicensed Paid) */}
+          <DataSourceCatalogCard />
 
           {/* Local CSV / Parquet Dataset Import & Export (USER_IMPORTED) */}
           <DatasetImportExportCard canMutate={canMutateLocalResearch} />

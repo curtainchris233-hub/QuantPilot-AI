@@ -12,26 +12,26 @@ const LEGACY_QUICK_START_KEY = "qp.quickStartDismissed";
 const ONBOARDING_STEPS = [
   {
     step: 1,
-    title: "免账号即开即用 · 跨市场快照",
-    summary: "无需注册登录，直接查询美股（NVDA）、港股（0700.HK）、A 股（600519.SH）与加密现货（BTC-USDT）行情、基本面与订单流。",
+    title: "打开就能用 · 先看热门主线与个股",
+    summary: "不用注册账号，直接看美股（NVDA）、港股（0700.HK）、A 股（600519.SH）与加密现货（BTC-USDT）的最新行情、主线强弱与官方公告。",
     href: "/stock/NVDA",
-    cta: "查 NVDA 个股与快照",
+    cta: "先看看 NVDA 详情",
     icon: Compass,
   },
   {
     step: 2,
-    title: "1d / 4h / 1h 缠论联动与 12-Bar 记分卡",
-    summary: "支持多周期联动十字准星、零未来函数历史回放（自动锁定下单），并将方向判断冻结入库，满 12 根完整 K 线后客观评估。",
+    title: "盯住放量异动与 K 线趋势复盘",
+    summary: "支持日线、4 小时、1 小时同步看图和历史回放，还能把你当下的看涨/看跌判断记下来，满 12 根 K 线后自动检验准不准。",
     href: "/trend?symbol=NVDA",
-    cta: "打开 K 线趋势与记分卡",
+    cta: "打开 K 线趋势与复盘本",
     icon: TrendingUp,
   },
   {
     step: 3,
-    title: "异步本地回测、样本外验真与按需云同步",
-    summary: "通过异步任务队列运行扣费回测与参数扫描，导出脱敏诊断包；如需云端备份自选与草稿，可随时按需连接云端。",
+    title: "先在后台模拟验证，靠谱再做决定",
+    summary: "所有策略先扣除手续费和滑点跑历史测试，在后台任务中心排队运行，绝不直接替你动真钱；想备份自选随时按需同步云端。",
     href: "/strategy?tab=single",
-    cta: "前往策略中心验真",
+    cta: "去策略中心测一测",
     icon: FlaskConical,
   },
 ] as const;
@@ -69,14 +69,14 @@ export function OnboardingGuide() {
 
   return (
     <section
-      aria-label="三步新手引导（零账号即可开始）"
+      aria-label="三步新手引导（免注册直接上手）"
       data-testid="onboarding-guide"
       className="glass-card border-accent/25 bg-panelSolid/90 px-4 py-3 text-micro"
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-2">
-          <Pill tone="accent">新手引导 · 零账号起步</Pill>
-          <span className="font-semibold text-ink">三步上手 QuantPilot AI v4.5</span>
+          <Pill tone="accent">新手引导 · 免注册起步</Pill>
+          <span className="font-semibold text-ink">三步轻松上手 QuantPilot AI v4.6</span>
           <div className="flex items-center gap-1">
             {ONBOARDING_STEPS.map((s, idx) => (
               <button

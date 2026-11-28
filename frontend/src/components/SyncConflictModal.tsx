@@ -125,8 +125,8 @@ export function SyncConflictModal({
         setConflict(parsedConflict);
         toast({
           tone: "warn",
-          title: "检测到版本冲突（HTTP 409 SYNC_VERSION_CONFLICT）",
-          description: "已并排展示本地草稿与云端版本，请人工裁决后重新提交。",
+          title: "本地与云端内容不一致",
+          description: "已把两份内容并排摆出来，请你确认保留哪一份。",
         });
       } else {
         setError(apiErr?.message || "同步推送失败");
@@ -205,7 +205,7 @@ export function SyncConflictModal({
       <div
         role="dialog"
         aria-modal="true"
-        aria-label="本地-云端版本化同步与 HTTP 409 冲突对比中心"
+        aria-label="本地与云端备份同步中心"
         className="glass-card-dense relative z-10 flex max-h-[88vh] w-full max-w-[780px] flex-col overflow-hidden border border-lineStrong bg-panelSolid shadow-raised"
       >
         <div className="flex items-center justify-between border-b border-line px-4 py-3">
@@ -213,10 +213,10 @@ export function SyncConflictModal({
             <ArrowLeftRight className="h-4 w-4 text-accent" aria-hidden />
             <div>
               <h2 className="text-body font-semibold text-ink">
-                本地-云端版本化同步（/api/sync · Schema v1.1）
+                本地与云端备份同步
               </h2>
               <p className="text-nano text-muted">
-                仅同步自选、偏好与研究草稿；策略版本、风控规则与实盘授权为云端权威只读（403 保护）
+                只同步你的自选股、显示偏好和研究笔记；正式策略、风控规则和交易开关受保护，不会从本地误覆盖
               </p>
             </div>
           </div>
@@ -228,7 +228,7 @@ export function SyncConflictModal({
               onClick={() => void runHandshakeAndPull()}
               icon={<RefreshCw className="h-3.5 w-3.5" aria-hidden />}
             >
-              增量拉取
+              检查云端更新
             </Button>
             <button
               type="button"
@@ -248,37 +248,37 @@ export function SyncConflictModal({
               <div className="flex flex-wrap items-center gap-2">
                 <Cloud className="h-4 w-4 text-accent" aria-hidden />
                 <Pill tone={handshake.compatible ? "positive" : "caution"}>
-                  {handshake.compatible ? "协议兼容" : "需升级客户端"}
+                  {handshake.compatible ? "云端已连接" : "建议更新客户端"}
                 </Pill>
                 <span className="num text-inkSoft">
-                  服务端 v{handshake.server_version} · Schema {handshake.schema_version}
+                  云端版本 v{handshake.server_version}
                 </span>
-                <Badge tone="neutral">游标 {cursor || "初始"}</Badge>
+                <Badge tone="neutral">同步进度 {cursor || "首次同步"}</Badge>
               </div>
               <div className="flex flex-wrap items-center gap-1 text-nano text-muted">
-                <span>可同步: {handshake.allowed_sync_objects.join(", ")}</span>
+                <span>支持同步：自选、偏好与研究笔记</span>
               </div>
             </div>
           ) : null}
 
           {error ? (
-            <Notice tone="warn" title="云端同步状态提示">
+            <Notice tone="warn" title="同步提醒">
               {error}
             </Notice>
           ) : null}
 
-          {/* HTTP 409 SYNC_VERSION_CONFLICT Side-by-Side Diff Panel */}
+          {/* Side-by-Side Conflict Diff Panel */}
           {conflict ? (
             <div className="space-y-3 rounded-subcard border border-caution/50 bg-cautionSoft/25 p-3.5">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
                   <GitCompare className="h-4 w-4 text-caution" aria-hidden />
                   <span className="text-label font-semibold text-ink">
-                    HTTP 409 版本冲突对比（SYNC_VERSION_CONFLICT）
+                    本地与云端内容不一致，请你选保留哪一份
                   </span>
                 </div>
                 <div className="flex items-center gap-1.5 text-nano">
-                  <Badge tone="caution">本地基线 v{conflict.base_version}</Badge>
+                  <Badge tone="caution">本地版本 v{conflict.base_version}</Badge>
                   <Badge tone="accent">云端最新 v{conflict.cloud_version}</Badge>
                 </div>
               </div>
@@ -287,10 +287,10 @@ export function SyncConflictModal({
                 <table className="w-full border-collapse text-left text-micro">
                   <thead>
                     <tr className="border-b border-line bg-panelAlt/80 text-nano text-muted">
-                      <th className="px-2.5 py-1.5">字段</th>
-                      <th className="px-2.5 py-1.5">本地草稿（Local Draft）</th>
-                      <th className="px-2.5 py-1.5">云端版本（Cloud Draft v{conflict.cloud_version}）</th>
-                      <th className="px-2.5 py-1.5">差异</th>
+                      <th className="px-2.5 py-1.5">项目</th>
+                      <th className="px-2.5 py-1.5">本地修改</th>
+                      <th className="px-2.5 py-1.5">云端最新（v{conflict.cloud_version}）</th>
+                      <th className="px-2.5 py-1.5">变化</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-line">
@@ -392,7 +392,7 @@ export function SyncConflictModal({
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-1.5 text-nano text-muted">
                 <ShieldAlert className="h-3.5 w-3.5 text-caution" aria-hidden />
-                <span>正式策略/风控/实盘对象禁止从本地直接覆盖（HTTP 403）</span>
+                <span>正式策略、风控和实盘开关受保护，不能从本地直接覆盖</span>
               </div>
               <Button
                 size="sm"
@@ -401,7 +401,7 @@ export function SyncConflictModal({
                 onClick={() => void handlePushDraft()}
                 icon={<Upload className="h-3.5 w-3.5" aria-hidden />}
               >
-                推送至云端同步
+                同步到云端备份
               </Button>
             </div>
           </div>
@@ -409,7 +409,7 @@ export function SyncConflictModal({
           {/* Pulled Incremental Deltas */}
           <div className="space-y-1.5">
             <div className="flex items-center justify-between text-nano font-medium text-muted">
-              <span>近期增量变更记录（/api/sync/pull）</span>
+              <span>最近的同步变更记录</span>
               <span className="num">共 {deltas.length} 条</span>
             </div>
             {deltas.length === 0 ? (

@@ -194,6 +194,64 @@
         "title": "AggregatedPortfolioResponse",
         "type": "object"
       },
+      "AnomalyRadarResponse": {
+        "additionalProperties": true,
+        "properties": {
+          "as_of": {
+            "title": "As Of",
+            "type": "string"
+          },
+          "evaluated_count": {
+            "title": "Evaluated Count",
+            "type": "integer"
+          },
+          "honesty_note_zh": {
+            "title": "Honesty Note Zh",
+            "type": "string"
+          },
+          "is_formal_signal": {
+            "title": "Is Formal Signal",
+            "type": "boolean"
+          },
+          "items": {
+            "default": [],
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "notable_count": {
+            "title": "Notable Count",
+            "type": "integer"
+          },
+          "plain_summary_zh": {
+            "title": "Plain Summary Zh",
+            "type": "string"
+          },
+          "research_state": {
+            "title": "Research State",
+            "type": "string"
+          },
+          "scanned_count": {
+            "title": "Scanned Count",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "as_of",
+          "scanned_count",
+          "evaluated_count",
+          "notable_count",
+          "research_state",
+          "is_formal_signal",
+          "plain_summary_zh",
+          "honesty_note_zh"
+        ],
+        "title": "AnomalyRadarResponse",
+        "type": "object"
+      },
       "ApiErrorDetail": {
         "additionalProperties": true,
         "properties": {
@@ -1301,6 +1359,103 @@
         "title": "CashParkingResponse",
         "type": "object"
       },
+      "CompanyEventsResponse": {
+        "additionalProperties": true,
+        "properties": {
+          "analyst_consensus": {
+            "additionalProperties": true,
+            "default": {},
+            "title": "Analyst Consensus",
+            "type": "object"
+          },
+          "as_of": {
+            "title": "As Of",
+            "type": "string"
+          },
+          "cik": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cik"
+          },
+          "filings": {
+            "default": [],
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Filings",
+            "type": "array"
+          },
+          "insider_reading_guide_zh": {
+            "title": "Insider Reading Guide Zh",
+            "type": "string"
+          },
+          "insider_transactions": {
+            "default": [],
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Insider Transactions",
+            "type": "array"
+          },
+          "market": {
+            "title": "Market",
+            "type": "string"
+          },
+          "official_links": {
+            "default": [],
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Official Links",
+            "type": "array"
+          },
+          "plain_summary_zh": {
+            "title": "Plain Summary Zh",
+            "type": "string"
+          },
+          "quality_status": {
+            "title": "Quality Status",
+            "type": "string"
+          },
+          "source_tier": {
+            "title": "Source Tier",
+            "type": "string"
+          },
+          "symbol": {
+            "title": "Symbol",
+            "type": "string"
+          },
+          "themes": {
+            "default": [],
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Themes",
+            "type": "array"
+          }
+        },
+        "required": [
+          "as_of",
+          "symbol",
+          "market",
+          "quality_status",
+          "source_tier",
+          "plain_summary_zh",
+          "insider_reading_guide_zh"
+        ],
+        "title": "CompanyEventsResponse",
+        "type": "object"
+      },
       "DailyBriefResponse": {
         "additionalProperties": true,
         "properties": {
@@ -1841,6 +1996,60 @@
           "offset"
         ],
         "title": "DailyReportsListResponse",
+        "type": "object"
+      },
+      "DataSourceCatalogResponse": {
+        "additionalProperties": true,
+        "properties": {
+          "as_of": {
+            "title": "As Of",
+            "type": "string"
+          },
+          "counts": {
+            "additionalProperties": true,
+            "default": {},
+            "title": "Counts",
+            "type": "object"
+          },
+          "honesty_pledge_zh": {
+            "title": "Honesty Pledge Zh",
+            "type": "string"
+          },
+          "live_provider_health": {
+            "additionalProperties": true,
+            "default": {},
+            "title": "Live Provider Health",
+            "type": "object"
+          },
+          "sources": {
+            "default": [],
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Sources",
+            "type": "array"
+          },
+          "summary_zh": {
+            "title": "Summary Zh",
+            "type": "string"
+          },
+          "tiers": {
+            "default": [],
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Tiers",
+            "type": "array"
+          }
+        },
+        "required": [
+          "as_of",
+          "summary_zh",
+          "honesty_pledge_zh"
+        ],
+        "title": "DataSourceCatalogResponse",
         "type": "object"
       },
       "DataSourceHealthItem": {
@@ -3509,6 +3718,82 @@
           }
         },
         "title": "HTTPValidationError",
+        "type": "object"
+      },
+      "IndustryKpiResponse": {
+        "additionalProperties": true,
+        "properties": {
+          "as_of": {
+            "title": "As Of",
+            "type": "string"
+          },
+          "count": {
+            "title": "Count",
+            "type": "integer"
+          },
+          "items": {
+            "default": [],
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "plain_summary_zh": {
+            "title": "Plain Summary Zh",
+            "type": "string"
+          },
+          "version": {
+            "title": "Version",
+            "type": "string"
+          }
+        },
+        "required": [
+          "as_of",
+          "version",
+          "count",
+          "plain_summary_zh"
+        ],
+        "title": "IndustryKpiResponse",
+        "type": "object"
+      },
+      "IntelligenceCandidateFactorsResponse": {
+        "additionalProperties": true,
+        "properties": {
+          "count": {
+            "title": "Count",
+            "type": "integer"
+          },
+          "factors": {
+            "default": [],
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Factors",
+            "type": "array"
+          },
+          "lifecycle_stage": {
+            "title": "Lifecycle Stage",
+            "type": "string"
+          },
+          "mutates_formal_scoring": {
+            "title": "Mutates Formal Scoring",
+            "type": "boolean"
+          },
+          "plain_summary_zh": {
+            "title": "Plain Summary Zh",
+            "type": "string"
+          }
+        },
+        "required": [
+          "count",
+          "lifecycle_stage",
+          "mutates_formal_scoring",
+          "plain_summary_zh"
+        ],
+        "title": "IntelligenceCandidateFactorsResponse",
         "type": "object"
       },
       "JobCancelResponse": {
@@ -10463,6 +10748,68 @@
         "title": "ShadowSessionsListResponse",
         "type": "object"
       },
+      "ShortOtcResponse": {
+        "additionalProperties": true,
+        "properties": {
+          "anti_misleading_warning_zh": {
+            "title": "Anti Misleading Warning Zh",
+            "type": "string"
+          },
+          "applicable": {
+            "title": "Applicable",
+            "type": "boolean"
+          },
+          "as_of": {
+            "title": "As Of",
+            "type": "string"
+          },
+          "market": {
+            "title": "Market",
+            "type": "string"
+          },
+          "plain_summary_zh": {
+            "title": "Plain Summary Zh",
+            "type": "string"
+          },
+          "quality_status": {
+            "title": "Quality Status",
+            "type": "string"
+          },
+          "short_interest": {
+            "additionalProperties": true,
+            "default": {},
+            "title": "Short Interest",
+            "type": "object"
+          },
+          "short_sale_volume": {
+            "additionalProperties": true,
+            "default": {},
+            "title": "Short Sale Volume",
+            "type": "object"
+          },
+          "symbol": {
+            "title": "Symbol",
+            "type": "string"
+          },
+          "weekly_ats": {
+            "additionalProperties": true,
+            "default": {},
+            "title": "Weekly Ats",
+            "type": "object"
+          }
+        },
+        "required": [
+          "as_of",
+          "symbol",
+          "market",
+          "applicable",
+          "quality_status",
+          "plain_summary_zh",
+          "anti_misleading_warning_zh"
+        ],
+        "title": "ShortOtcResponse",
+        "type": "object"
+      },
       "SignalCalibrationResponse": {
         "additionalProperties": true,
         "properties": {
@@ -12394,6 +12741,125 @@
           "checked_at"
         ],
         "title": "SystemHealthResponse",
+        "type": "object"
+      },
+      "ThemeMasterListResponse": {
+        "additionalProperties": true,
+        "properties": {
+          "count": {
+            "title": "Count",
+            "type": "integer"
+          },
+          "overlap_warnings": {
+            "default": [],
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Overlap Warnings",
+            "type": "array"
+          },
+          "themes": {
+            "default": [],
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Themes",
+            "type": "array"
+          },
+          "version": {
+            "title": "Version",
+            "type": "string"
+          }
+        },
+        "required": [
+          "version",
+          "count"
+        ],
+        "title": "ThemeMasterListResponse",
+        "type": "object"
+      },
+      "ThemeRotationResponse": {
+        "additionalProperties": true,
+        "properties": {
+          "as_of": {
+            "title": "As Of",
+            "type": "string"
+          },
+          "benchmark_return_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Benchmark Return Pct"
+          },
+          "benchmark_symbol": {
+            "title": "Benchmark Symbol",
+            "type": "string"
+          },
+          "honesty_note_zh": {
+            "title": "Honesty Note Zh",
+            "type": "string"
+          },
+          "horizon": {
+            "title": "Horizon",
+            "type": "string"
+          },
+          "horizon_label_zh": {
+            "title": "Horizon Label Zh",
+            "type": "string"
+          },
+          "overlap_warnings": {
+            "default": [],
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Overlap Warnings",
+            "type": "array"
+          },
+          "plain_takeaway_zh": {
+            "title": "Plain Takeaway Zh",
+            "type": "string"
+          },
+          "sectors": {
+            "default": [],
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Sectors",
+            "type": "array"
+          },
+          "theme_version": {
+            "title": "Theme Version",
+            "type": "string"
+          },
+          "themes": {
+            "default": [],
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Themes",
+            "type": "array"
+          }
+        },
+        "required": [
+          "as_of",
+          "theme_version",
+          "horizon",
+          "horizon_label_zh",
+          "benchmark_symbol",
+          "plain_takeaway_zh",
+          "honesty_note_zh"
+        ],
+        "title": "ThemeRotationResponse",
         "type": "object"
       },
       "ThesisStressTestResponse": {
@@ -15176,6 +15642,251 @@
         ]
       }
     },
+    "/api/intelligence/anomalies": {
+      "get": {
+        "description": "Volume & abnormal move/gap observation radar (strictly OBSERVATION, never formal trade orders).",
+        "operationId": "intelligence_anomaly_radar_api_intelligence_anomalies_get",
+        "parameters": [
+          {
+            "description": "Optional comma-separated symbols to scan",
+            "in": "query",
+            "name": "symbols",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Optional comma-separated symbols to scan",
+              "title": "Symbols"
+            }
+          },
+          {
+            "description": "Return only notable volume/price anomalies",
+            "in": "query",
+            "name": "only_notable",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "Return only notable volume/price anomalies",
+              "title": "Only Notable",
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 15,
+              "maximum": 50,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AnomalyRadarResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Intelligence Anomaly Radar",
+        "tags": [
+          "Workbench & Market Intelligence"
+        ]
+      }
+    },
+    "/api/intelligence/candidate-factors": {
+      "get": {
+        "description": "List isolated market-intelligence RESEARCH_CANDIDATE factors (never mutating formal scoring weights).",
+        "operationId": "intelligence_candidate_factors_api_intelligence_candidate_factors_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IntelligenceCandidateFactorsResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Intelligence Candidate Factors",
+        "tags": [
+          "Workbench & Market Intelligence"
+        ]
+      }
+    },
+    "/api/intelligence/company-events/{symbol}": {
+      "get": {
+        "description": "Official SEC EDGAR filings, Form 4 reading rules, A/H disclosure links, and honest consensus status.",
+        "operationId": "intelligence_company_events_api_intelligence_company_events__symbol__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "symbol",
+            "required": true,
+            "schema": {
+              "title": "Symbol",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 12,
+              "maximum": 30,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CompanyEventsResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Intelligence Company Events",
+        "tags": [
+          "Workbench & Market Intelligence"
+        ]
+      }
+    },
+    "/api/intelligence/data-catalog": {
+      "get": {
+        "description": "Plain-language transparency catalog of free public, optional user-key, and unlicensed paid data sources.",
+        "operationId": "intelligence_data_catalog_api_intelligence_data_catalog_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DataSourceCatalogResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Intelligence Data Catalog",
+        "tags": [
+          "Workbench & Market Intelligence"
+        ]
+      }
+    },
+    "/api/intelligence/industry-kpis": {
+      "get": {
+        "description": "Structured verifiable Industry KPI definitions & public-source observations.",
+        "operationId": "intelligence_industry_kpis_api_intelligence_industry_kpis_get",
+        "parameters": [
+          {
+            "description": "Optional theme filter, e.g. ai_infra | storage | power",
+            "in": "query",
+            "name": "theme_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Optional theme filter, e.g. ai_infra | storage | power",
+              "title": "Theme Id"
+            }
+          },
+          {
+            "description": "Optional symbol filter, e.g. NVDA | MU | CEG",
+            "in": "query",
+            "name": "symbol",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Optional symbol filter, e.g. NVDA | MU | CEG",
+              "title": "Symbol"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IndustryKpiResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Intelligence Industry Kpis",
+        "tags": [
+          "Workbench & Market Intelligence"
+        ]
+      }
+    },
     "/api/intelligence/news": {
       "get": {
         "description": "Multi-source market dynamics & watchlist-linked news feed with honest provenance.",
@@ -15257,6 +15968,171 @@
           }
         },
         "summary": "Intelligence Market News",
+        "tags": [
+          "Workbench & Market Intelligence"
+        ]
+      }
+    },
+    "/api/intelligence/rotation": {
+      "get": {
+        "description": "Multi-horizon theme & sector rotation with RS vs benchmark, breadth, concentration, and coverage guards.",
+        "operationId": "intelligence_theme_rotation_api_intelligence_rotation_get",
+        "parameters": [
+          {
+            "description": "1d | 5d | 20d | 60d",
+            "in": "query",
+            "name": "horizon",
+            "required": false,
+            "schema": {
+              "default": "5d",
+              "description": "1d | 5d | 20d | 60d",
+              "title": "Horizon",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Include broad US sector ETFs",
+            "in": "query",
+            "name": "include_sectors",
+            "required": false,
+            "schema": {
+              "default": true,
+              "description": "Include broad US sector ETFs",
+              "title": "Include Sectors",
+              "type": "boolean"
+            }
+          },
+          {
+            "description": "Force refresh underlying close series",
+            "in": "query",
+            "name": "refresh",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "Force refresh underlying close series",
+              "title": "Refresh",
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ThemeRotationResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Intelligence Theme Rotation",
+        "tags": [
+          "Workbench & Market Intelligence"
+        ]
+      }
+    },
+    "/api/intelligence/short-otc/{symbol}": {
+      "get": {
+        "description": "Lag-aware FINRA Short Interest vs Daily Short Sale Volume vs Weekly ATS honesty report.",
+        "operationId": "intelligence_short_otc_api_intelligence_short_otc__symbol__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "symbol",
+            "required": true,
+            "schema": {
+              "title": "Symbol",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ShortOtcResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Intelligence Short Otc",
+        "tags": [
+          "Workbench & Market Intelligence"
+        ]
+      }
+    },
+    "/api/intelligence/themes": {
+      "get": {
+        "description": "Versioned thematic baskets with constituent evidence and duplicate-exposure warnings.",
+        "operationId": "intelligence_themes_api_intelligence_themes_get",
+        "parameters": [
+          {
+            "description": "Comma-separated symbols to check duplicate theme exposure",
+            "in": "query",
+            "name": "symbols",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Comma-separated symbols to check duplicate theme exposure",
+              "title": "Symbols"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ThemeMasterListResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Intelligence Themes",
         "tags": [
           "Workbench & Market Intelligence"
         ]

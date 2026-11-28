@@ -44,6 +44,7 @@ import {
 import { guardSymbolIdentity } from "@/lib/queryClient";
 import { useViewer } from "@/lib/viewer";
 import { rememberSymbol } from "@/components/Navbar";
+import { CompanyIntelligencePanel } from "@/components/CompanyIntelligencePanel";
 import { NewsFeedPanel } from "@/components/NewsFeedPanel";
 import {
   ChevronToggle,
@@ -1102,7 +1103,12 @@ function ResearchWorkbenchInner() {
               )}
             </Card>
 
-            {/* 4. Linked News & Event Impact for this Symbol */}
+            {/* 4. Official Company Filings, Industry KPIs & Short/ATS Honesty (v4.6) */}
+            <div className="print:hidden">
+              <CompanyIntelligencePanel symbol={showingMatchedBrief.canonical_symbol} />
+            </div>
+
+            {/* 5. Linked News & Event Impact for this Symbol */}
             <div className="print:hidden">
               <NewsFeedPanel
                 symbol={showingMatchedBrief.canonical_symbol}

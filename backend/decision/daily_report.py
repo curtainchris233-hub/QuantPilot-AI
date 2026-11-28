@@ -994,6 +994,86 @@ def _collect_strategy_status(now_utc: datetime) -> Dict[str, Any]:
     }
 
 
+def build_plain_intelligence_digest(report: Dict[str, Any]) -> Dict[str, Any]:
+    """Build the 6-part plain-Chinese 3-minute Market Intelligence Digest (`v4.6.0` · I17).
+
+    Written strictly in everyday human language with clear separation between
+    observation reminders and verified strategy signals, plus honest data coverage notes.
+    """
+    conc = report.get("three_minute_conclusion") or {}
+    sec = report.get("sectors") or {}
+    opp = report.get("opportunities_and_risks") or {}
+    cal = report.get("event_calendar") or {}
+    strat = report.get("strategy_status") or {}
+    counts = report.get("counts") or {}
+    failed = report.get("failed_signals") or []
+    gov = strat.get("governance") or {}
+
+    # 1. Three-minute takeaway
+    takeaway = str(conc.get("headline") or "今日市场行情已汇总，请重点核对风险提醒与自选波动。")
+
+    # 2. Sector & theme rotation highlights
+    sec_lines: List[str] = []
+    for grp in (sec.get("groups") or []):
+        if grp.get("available"):
+            lead = "、".join(f"{x['name']}({x['change_percent']:+.2f}%)" for x in (grp.get("leaders") or [])[:2] if x.get("change_percent") is not None)
+            lag = "、".join(f"{x['name']}({x['change_percent']:+.2f}%)" for x in (grp.get("laggards") or [])[:2] if x.get("change_percent") is not None)
+            sec_lines.append(f"{grp['label_zh']}：走强 {lead or '暂无'}；偏弱 {lag or '暂无'}")
+    if not sec_lines:
+        sec_lines.append("今日暂无可用行业板块涨跌样本（可能休市或数据源暂不可用）。")
+
+    # 3. Watchlist highlights & anomaly observations
+    wl_highlights: List[str] = []
+    for item in (opp.get("l3_highlights") or [])[:4]:
+        wl_highlights.append(
+            f"{item['symbol']}（{item.get('change_pct', 0):+.2f}%）：{item.get('rationale') or '纳入日常观察'}"
+        )
+    if not wl_highlights:
+        wl_highlights.append("自选池今日整体波动平稳，暂无特别突出的放量或异常波动。")
+
+    # 4. Observation reminders vs verified formal signals
+    formal_cnt = len(gov.get("formal_signals") or [])
+    obs_cnt = int(counts.get("l3") or 0) + int(gov.get("research_candidates_active") or 0)
+    verified_vs_obs = (
+        f"已通过 12 阶验真的正式策略信号：{formal_cnt} 条；"
+        f"仅供参考的日常观察提醒：{obs_cnt} 条（两者严格分开，观察提醒不是买卖指令）。"
+    )
+
+    # 5. Risks & upcoming events
+    risk_items: List[str] = []
+    if cal.get("macro_blackout_banner"):
+        risk_items.append(str(cal["macro_blackout_banner"]))
+    for h in (opp.get("holding_risks") or [])[:3]:
+        risk_items.append(f"持仓留意 {h['symbol']}：{h.get('summary_zh') or '注意仓位与回撤控制'}")
+    for s in (opp.get("l1_exits") or [])[:3]:
+        risk_items.append(f"风险提醒 {s['symbol']}：{s.get('rationale') or '触发止损或风险阈值'}")
+    for ev in (cal.get("earnings_upcoming") or [])[:3]:
+        risk_items.append(f"即将发财报：{ev['symbol']}（距发布约 {ev['days']} 天）")
+    if not risk_items:
+        risk_items.append("近期未检测到紧急持仓止损或重磅宏观避险窗口。")
+
+    # 6. Honest data & system coverage status
+    evaluated_cnt = int(counts.get("evaluated") or 0)
+    failed_cnt = len(failed)
+    data_status = (
+        f"本次共核验 {evaluated_cnt} 只标的"
+        + (f"（其中 {failed_cnt} 只暂缺完整行情，已跳过不强行给分）" if failed_cnt else "，数据覆盖完整")
+        + "；未接入的付费实时暗池、逐笔大单与分析师目标价均保持诚实空缺，绝不编造。"
+    )
+
+    return {
+        "version": "4.6",
+        "plain_sections": [
+            {"id": "takeaway", "title_zh": "1. 今日三分钟结论", "summary_zh": takeaway, "items": list((conc.get("bullets") or [])[:3])},
+            {"id": "rotation", "title_zh": "2. 行业与热门主线强弱", "summary_zh": sec_lines[0], "items": sec_lines},
+            {"id": "watchlist_events", "title_zh": "3. 自选重点动态与观察异动", "summary_zh": wl_highlights[0], "items": wl_highlights},
+            {"id": "obs_vs_verified", "title_zh": "4. 观察提醒 vs 已验真策略信号", "summary_zh": verified_vs_obs, "items": [verified_vs_obs]},
+            {"id": "risks_events", "title_zh": "5. 风险提醒与近期大事", "summary_zh": risk_items[0], "items": risk_items},
+            {"id": "data_honesty", "title_zh": "6. 数据来源与覆盖情况", "summary_zh": data_status, "items": [data_status]},
+        ],
+    }
+
+
 def _render_markdown(report: Dict[str, Any]) -> str:
     date_bjt = report["date_bjt"]
     gen_bjt = report["generated_at_bjt"]
@@ -1007,6 +1087,12 @@ def _render_markdown(report: Dict[str, Any]) -> str:
     ]
     for b in conc["bullets"]:
         lines.append(f"- {b}")
+    plain_digest = report.get("intelligence_brief_v46")
+    if isinstance(plain_digest, dict) and plain_digest.get("plain_sections"):
+        lines.append("")
+        lines.append("### 正常人三分钟速读清单")
+        for ps_sec in plain_digest["plain_sections"]:
+            lines.append(f"- **{ps_sec['title_zh']}**：{ps_sec['summary_zh']}")
     p1 = conc["provenance"]
     lines.append(f"- *溯源*：来源 `{p1['source']}` | 时间 `{p1['as_of']}` | 依据：{p1['basis']} | 风险：{p1['risks']} | 失效条件：{p1['invalidation']}")
 
@@ -1512,6 +1598,7 @@ def generate_daily_report(
         "failed_signals": failed,
         "data_note": data_note,
     }
+    report["intelligence_brief_v46"] = build_plain_intelligence_digest(report)
 
     markdown = _render_markdown(report)
     report["markdown"] = markdown

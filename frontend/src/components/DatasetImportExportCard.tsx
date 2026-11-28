@@ -45,15 +45,15 @@ export function DatasetImportExportCard({ canMutate = true }: { canMutate?: bool
       setLastImport(res);
       toast({
         tone: "success",
-        title: `已导入 ${res.symbol} (${res.row_count} 行 · USER_IMPORTED)`,
-        description: `快照哈希 ${res.snapshot_sha256.slice(0, 12)} · 仅限本地研究，已禁止进入正式生产信号。`,
+        title: `已导入 ${res.symbol}（共 ${res.row_count} 行数据）`,
+        description: "已自动归档到你的本地研究目录，只供你自己回测研究，不会混进正式买卖信号。",
       });
     } catch (err) {
       const apiErr = err as ApiError;
-      setImportError(`${apiErr.message}${apiErr.code ? ` (${apiErr.code})` : ""}`);
+      setImportError(`${apiErr.message}${apiErr.code ? `（${apiErr.code}）` : ""}`);
       toast({
         tone: "danger",
-        title: "数据集导入校验未通过",
+        title: "表格格式检查未通过",
         description: apiErr.message,
       });
     } finally {
@@ -82,13 +82,13 @@ export function DatasetImportExportCard({ canMutate = true }: { canMutate?: bool
       toast({
         tone: "success",
         title: `已导出 ${res.filename}`,
-        description: `格式 ${exportFormat.toUpperCase()}（float64 精度保真）。`,
+        description: `已无损导出为 ${exportFormat.toUpperCase()} 格式文件。`,
       });
     } catch (err) {
       const apiErr = err as ApiError;
       toast({
         tone: "danger",
-        title: "数据集导出失败",
+        title: "导出失败",
         description: apiErr.message,
       });
     } finally {
@@ -102,11 +102,11 @@ export function DatasetImportExportCard({ canMutate = true }: { canMutate?: bool
         title={
           <span className="flex flex-wrap items-center gap-2 text-body">
             <FileSpreadsheet className="h-4 w-4 text-accent" aria-hidden />
-            <span>本地 CSV / Parquet 数据集导入导出（/api/market/datasets）</span>
-            <Pill tone="caution">USER_IMPORTED · 仅限本地研究</Pill>
+            <span>导入或导出你自己的行情表格（CSV / Parquet）</span>
+            <Pill tone="caution">仅自己研究用 · 不发交易信号</Pill>
           </span>
         }
-        description="严格校验 OHLCV 数值、时区与 BarIdentity 一致性（错误返回 422 INVALID_DATASET_SCHEMA / BAR_IDENTITY_MISMATCH），导入数据强制标记 allow_formal_signals=false。"
+        description="上传后会自动检查日期、开高低收价格和成交量是否完整无误。为了保护实盘安全，自己上传的数据只用来做本地回测，不会混进正式买卖信号里。"
       />
 
       <div className="space-y-3 border-t border-line p-4 text-micro">
@@ -209,15 +209,14 @@ export function DatasetImportExportCard({ canMutate = true }: { canMutate?: bool
               已归档 {lastImport.symbol} · {lastImport.row_count} 根 K 线 · 版本 {lastImport.dataset_version}
             </span>
             <span className="num text-muted">
-              source_id={lastImport.source_id} · allow_formal_signals={String(lastImport.allow_formal_signals)} · SHA256{" "}
-              {lastImport.snapshot_sha256.slice(0, 12)}
+              仅本地研究专用（不发正式信号） · 文件指纹 {lastImport.snapshot_sha256.slice(0, 10)}
             </span>
           </div>
         ) : null}
 
         <div className="flex items-center gap-1.5 text-nano text-muted">
           <ShieldAlert className="h-3.5 w-3.5 shrink-0 text-caution" aria-hidden />
-          <span>安全隔离：用户导入数据集与官方行情分目录存储，仅允许用于本地研究与回测，严禁触发正式 L1/L2 信号或晋级云端实盘。</span>
+          <span>安全隔离：你自己上传的行情表格会单独存放，只用来做本地回测研究，绝对不会混进正式买卖信号里。</span>
         </div>
       </div>
     </Card>

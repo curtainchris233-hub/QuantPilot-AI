@@ -42,6 +42,18 @@ export interface components {
       totals_by_currency?: Record<string, unknown>;
       [key: string]: unknown;
     };
+    AnomalyRadarResponse: {
+      as_of: string;
+      evaluated_count: number;
+      honesty_note_zh: string;
+      is_formal_signal: boolean;
+      items?: Array<Record<string, unknown>>;
+      notable_count: number;
+      plain_summary_zh: string;
+      research_state: string;
+      scanned_count: number;
+      [key: string]: unknown;
+    };
     ApiErrorDetail: {
       code?: string | null;
       message?: string | null;
@@ -203,6 +215,22 @@ export interface components {
       unparked_metrics?: Record<string, unknown>;
       [key: string]: unknown;
     };
+    CompanyEventsResponse: {
+      analyst_consensus?: Record<string, unknown>;
+      as_of: string;
+      cik?: string | null;
+      filings?: Array<Record<string, unknown>>;
+      insider_reading_guide_zh: string;
+      insider_transactions?: Array<Record<string, unknown>>;
+      market: string;
+      official_links?: Array<Record<string, unknown>>;
+      plain_summary_zh: string;
+      quality_status: string;
+      source_tier: string;
+      symbol: string;
+      themes?: Array<Record<string, unknown>>;
+      [key: string]: unknown;
+    };
     DailyBriefResponse: {
       calendar_mode?: string | null;
       data_note?: string | null;
@@ -276,6 +304,16 @@ export interface components {
       limit: number;
       offset: number;
       total: number;
+      [key: string]: unknown;
+    };
+    DataSourceCatalogResponse: {
+      as_of: string;
+      counts?: Record<string, unknown>;
+      honesty_pledge_zh: string;
+      live_provider_health?: Record<string, unknown>;
+      sources?: Array<Record<string, unknown>>;
+      summary_zh: string;
+      tiers?: Array<Record<string, unknown>>;
       [key: string]: unknown;
     };
     DataSourceHealthItem: {
@@ -504,6 +542,22 @@ export interface components {
     };
     HTTPValidationError: {
       detail?: Array<components["schemas"]["ValidationError"]>;
+    };
+    IndustryKpiResponse: {
+      as_of: string;
+      count: number;
+      items?: Array<Record<string, unknown>>;
+      plain_summary_zh: string;
+      version: string;
+      [key: string]: unknown;
+    };
+    IntelligenceCandidateFactorsResponse: {
+      count: number;
+      factors?: Array<Record<string, unknown>>;
+      lifecycle_stage: string;
+      mutates_formal_scoring: boolean;
+      plain_summary_zh: string;
+      [key: string]: unknown;
     };
     JobCancelResponse: {
       cancelled_at_utc: string;
@@ -1492,6 +1546,19 @@ export interface components {
       sessions?: Array<Record<string, unknown>>;
       [key: string]: unknown;
     };
+    ShortOtcResponse: {
+      anti_misleading_warning_zh: string;
+      applicable: boolean;
+      as_of: string;
+      market: string;
+      plain_summary_zh: string;
+      quality_status: string;
+      short_interest?: Record<string, unknown>;
+      short_sale_volume?: Record<string, unknown>;
+      symbol: string;
+      weekly_ats?: Record<string, unknown>;
+      [key: string]: unknown;
+    };
     SignalCalibrationResponse: {
       bins?: Array<Record<string, unknown>> | null;
       brier_score?: number | null;
@@ -1783,6 +1850,27 @@ export interface components {
       subsystems?: Record<string, unknown>;
       subsystems_v2?: components["schemas"]["SubsystemsV2MatrixSchema"] | null;
       version: string;
+      [key: string]: unknown;
+    };
+    ThemeMasterListResponse: {
+      count: number;
+      overlap_warnings?: Array<Record<string, unknown>>;
+      themes?: Array<Record<string, unknown>>;
+      version: string;
+      [key: string]: unknown;
+    };
+    ThemeRotationResponse: {
+      as_of: string;
+      benchmark_return_pct?: number | null;
+      benchmark_symbol: string;
+      honesty_note_zh: string;
+      horizon: string;
+      horizon_label_zh: string;
+      overlap_warnings?: Array<Record<string, unknown>>;
+      plain_takeaway_zh: string;
+      sectors?: Array<Record<string, unknown>>;
+      theme_version: string;
+      themes?: Array<Record<string, unknown>>;
       [key: string]: unknown;
     };
     ThesisStressTestResponse: {
@@ -2126,6 +2214,7 @@ export type ActiveSignalsResponse = components["schemas"]["ActiveSignalsResponse
 export type AdapterInfoSchema = components["schemas"]["AdapterInfoSchema"];
 export type AdaptersStatusResponse = components["schemas"]["AdaptersStatusResponse"];
 export type AggregatedPortfolioResponse = components["schemas"]["AggregatedPortfolioResponse"];
+export type AnomalyRadarResponse = components["schemas"]["AnomalyRadarResponse"];
 export type ApiErrorDetail = components["schemas"]["ApiErrorDetail"];
 export type ApiErrorEnvelope = components["schemas"]["ApiErrorEnvelope"];
 export type AppConfigEnvelopeResponse = components["schemas"]["AppConfigEnvelopeResponse"];
@@ -2142,12 +2231,14 @@ export type BrokerAccountSyncResponse = components["schemas"]["BrokerAccountSync
 export type BrokerAccountTestResponse = components["schemas"]["BrokerAccountTestResponse"];
 export type BrokerAccountsListResponse = components["schemas"]["BrokerAccountsListResponse"];
 export type CashParkingResponse = components["schemas"]["CashParkingResponse"];
+export type CompanyEventsResponse = components["schemas"]["CompanyEventsResponse"];
 export type DailyBriefResponse = components["schemas"]["DailyBriefResponse"];
 export type DailyReportDeliveriesResponse = components["schemas"]["DailyReportDeliveriesResponse"];
 export type DailyReportDetailResponse = components["schemas"]["DailyReportDetailResponse"];
 export type DailyReportGenerateResponse = components["schemas"]["DailyReportGenerateResponse"];
 export type DailyReportSendResponse = components["schemas"]["DailyReportSendResponse"];
 export type DailyReportsListResponse = components["schemas"]["DailyReportsListResponse"];
+export type DataSourceCatalogResponse = components["schemas"]["DataSourceCatalogResponse"];
 export type DataSourceHealthItem = components["schemas"]["DataSourceHealthItem"];
 export type DatasetImportResponse = components["schemas"]["DatasetImportResponse"];
 export type DexPretradeCheckResponse = components["schemas"]["DexPretradeCheckResponse"];
@@ -2165,6 +2256,8 @@ export type FundamentalsProvenance = components["schemas"]["FundamentalsProvenan
 export type FundamentalsResponse = components["schemas"]["FundamentalsResponse"];
 export type FxRatesResponse = components["schemas"]["FxRatesResponse"];
 export type HTTPValidationError = components["schemas"]["HTTPValidationError"];
+export type IndustryKpiResponse = components["schemas"]["IndustryKpiResponse"];
+export type IntelligenceCandidateFactorsResponse = components["schemas"]["IntelligenceCandidateFactorsResponse"];
 export type JobCancelResponse = components["schemas"]["JobCancelResponse"];
 export type JobCreateRequest = components["schemas"]["JobCreateRequest"];
 export type JobListResponse = components["schemas"]["JobListResponse"];
@@ -2250,6 +2343,7 @@ export type ShadowSessionDetailResponse = components["schemas"]["ShadowSessionDe
 export type ShadowSessionMutationResponse = components["schemas"]["ShadowSessionMutationResponse"];
 export type ShadowSessionStepResponse = components["schemas"]["ShadowSessionStepResponse"];
 export type ShadowSessionsListResponse = components["schemas"]["ShadowSessionsListResponse"];
+export type ShortOtcResponse = components["schemas"]["ShortOtcResponse"];
 export type SignalCalibrationResponse = components["schemas"]["SignalCalibrationResponse"];
 export type SignalItemSchema = components["schemas"]["SignalItemSchema"];
 export type SignalLedgerBackfillResponse = components["schemas"]["SignalLedgerBackfillResponse"];
@@ -2277,6 +2371,8 @@ export type SyncPullResponse = components["schemas"]["SyncPullResponse"];
 export type SyncPushRequest = components["schemas"]["SyncPushRequest"];
 export type SyncPushResponse = components["schemas"]["SyncPushResponse"];
 export type SystemHealthResponse = components["schemas"]["SystemHealthResponse"];
+export type ThemeMasterListResponse = components["schemas"]["ThemeMasterListResponse"];
+export type ThemeRotationResponse = components["schemas"]["ThemeRotationResponse"];
 export type ThesisStressTestResponse = components["schemas"]["ThesisStressTestResponse"];
 export type TradeJournalResponse = components["schemas"]["TradeJournalResponse"];
 export type TradeJournalReviewResponse = components["schemas"]["TradeJournalReviewResponse"];
@@ -5651,6 +5747,107 @@ export interface operations {
       };
     };
   };
+  intelligence_anomaly_radar_api_intelligence_anomalies_get: {
+    parameters: {
+      path?: never;
+      query?: {
+        limit?: number;
+        only_notable?: boolean;
+        symbols?: string | null;
+      };
+      header?: never;
+    };
+    requestBody?: never;
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["AnomalyRadarResponse"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  intelligence_candidate_factors_api_intelligence_candidate_factors_get: {
+    parameters: {
+      path?: never;
+      query?: never;
+      header?: never;
+    };
+    requestBody?: never;
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["IntelligenceCandidateFactorsResponse"];
+        };
+      };
+    };
+  };
+  intelligence_company_events_api_intelligence_company_events__symbol__get: {
+    parameters: {
+      path: {
+        symbol: string;
+      };
+      query?: {
+        limit?: number;
+      };
+      header?: never;
+    };
+    requestBody?: never;
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["CompanyEventsResponse"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  intelligence_data_catalog_api_intelligence_data_catalog_get: {
+    parameters: {
+      path?: never;
+      query?: never;
+      header?: never;
+    };
+    requestBody?: never;
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["DataSourceCatalogResponse"];
+        };
+      };
+    };
+  };
+  intelligence_industry_kpis_api_intelligence_industry_kpis_get: {
+    parameters: {
+      path?: never;
+      query?: {
+        symbol?: string | null;
+        theme_id?: string | null;
+      };
+      header?: never;
+    };
+    requestBody?: never;
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["IndustryKpiResponse"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
   intelligence_market_news_api_intelligence_news_get: {
     parameters: {
       path?: never;
@@ -5667,6 +5864,74 @@ export interface operations {
       "200": {
         content: {
           "application/json": components["schemas"]["MarketNewsResponse"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  intelligence_short_otc_api_intelligence_short_otc__symbol__get: {
+    parameters: {
+      path: {
+        symbol: string;
+      };
+      query?: never;
+      header?: never;
+    };
+    requestBody?: never;
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["ShortOtcResponse"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  intelligence_theme_rotation_api_intelligence_rotation_get: {
+    parameters: {
+      path?: never;
+      query?: {
+        horizon?: string;
+        include_sectors?: boolean;
+        refresh?: boolean;
+      };
+      header?: never;
+    };
+    requestBody?: never;
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["ThemeRotationResponse"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  intelligence_themes_api_intelligence_themes_get: {
+    parameters: {
+      path?: never;
+      query?: {
+        symbols?: string | null;
+      };
+      header?: never;
+    };
+    requestBody?: never;
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["ThemeMasterListResponse"];
         };
       };
       "422": {
@@ -6533,8 +6798,32 @@ export interface paths {
   "/api/intelligence/analyze-event": {
     post: operations["intelligence_analyze_event_api_intelligence_analyze_event_post"];
   };
+  "/api/intelligence/anomalies": {
+    get: operations["intelligence_anomaly_radar_api_intelligence_anomalies_get"];
+  };
+  "/api/intelligence/candidate-factors": {
+    get: operations["intelligence_candidate_factors_api_intelligence_candidate_factors_get"];
+  };
+  "/api/intelligence/company-events/{symbol}": {
+    get: operations["intelligence_company_events_api_intelligence_company_events__symbol__get"];
+  };
+  "/api/intelligence/data-catalog": {
+    get: operations["intelligence_data_catalog_api_intelligence_data_catalog_get"];
+  };
+  "/api/intelligence/industry-kpis": {
+    get: operations["intelligence_industry_kpis_api_intelligence_industry_kpis_get"];
+  };
   "/api/intelligence/news": {
     get: operations["intelligence_market_news_api_intelligence_news_get"];
+  };
+  "/api/intelligence/rotation": {
+    get: operations["intelligence_theme_rotation_api_intelligence_rotation_get"];
+  };
+  "/api/intelligence/short-otc/{symbol}": {
+    get: operations["intelligence_short_otc_api_intelligence_short_otc__symbol__get"];
+  };
+  "/api/intelligence/themes": {
+    get: operations["intelligence_themes_api_intelligence_themes_get"];
   };
   "/api/jobs": {
     get: operations["list_local_research_jobs_api_jobs_get"];

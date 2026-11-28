@@ -120,8 +120,8 @@ export function AsyncJobsDrawer({
     onSuccess: (res) => {
       toast({
         tone: "info",
-        title: `任务 ${res.job_id.slice(0, 12)} 已协作取消`,
-        description: "未完成计算不落盘半成品结果。",
+        title: `任务 ${res.job_id.slice(0, 10)} 已安全取消`,
+        description: "未算完的结果已自动清理，不会留下半截数据。",
       });
       void qc.invalidateQueries({ queryKey: queryKeys.jobs({ scope }) });
     },
@@ -130,7 +130,7 @@ export function AsyncJobsDrawer({
       toast({
         tone: "danger",
         title: "取消任务失败",
-        description: apiErr?.message || "任务可能已结束。",
+        description: apiErr?.message || "任务可能已经运行结束。",
       });
     },
   });
@@ -159,16 +159,16 @@ export function AsyncJobsDrawer({
       <aside
         role="dialog"
         aria-modal="true"
-        aria-label="异步本地研究任务队列"
+        aria-label="后台任务中心"
         className="glass-sidebar relative z-10 flex h-full w-full max-w-[440px] flex-col border-l border-lineStrong bg-panelSolid shadow-raised"
       >
         <div className="flex items-center justify-between border-b border-line px-4 py-3">
           <div className="flex items-center gap-2">
             <Cpu className="h-4 w-4 text-accent" aria-hidden />
             <div>
-              <h2 className="text-body font-semibold text-ink">异步研究任务队列（/api/jobs）</h2>
+              <h2 className="text-body font-semibold text-ink">后台任务中心（回测与扫描队列）</h2>
               <p className="text-nano text-muted">
-                有界并发执行 · 协作取消零半成品落盘 · 执行状态与策略裁决解耦
+                耗时的回测与选股扫描在这里排队运行，可随时取消，不会卡住页面也不会留下半截数据
               </p>
             </div>
           </div>
