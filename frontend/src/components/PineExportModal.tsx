@@ -1,6 +1,7 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { Check, Code2, Copy, Download, ShieldCheck, Webhook, X } from "lucide-react";
 import { fetchSymbolPineScript, type ChanlunPreset, type PineScriptExportResponse } from "@/lib/api";
 import { Button, Notice, Pill, SegmentedTabs } from "@/components/ui";
@@ -24,6 +25,44 @@ export function PineExportAction({
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [errMsg, setErrMsg] = useState<string | null>(null);
   const [data, setData] = useState<PineScriptExportResponse | null>(null);
+  const dialogRef = useRef<HTMLDivElement | null>(null);
+  const closeBtnRef = useRef<HTMLButtonElement | null>(null);
+
+  useEffect(() => {
+    if (!open || typeof document === "undefined") return;
+    const prevFocus = document.activeElement as HTMLElement | null;
+    const timer = window.setTimeout(() => closeBtnRef.current?.focus(), 20);
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        setOpen(false);
+        return;
+      }
+      if (e.key === "Tab" && dialogRef.current) {
+        const focusables = Array.from(
+          dialogRef.current.querySelectorAll<HTMLElement>(
+            'button:not([disabled]), a[href], input:not([disabled]), [tabindex]:not([tabindex="-1"])',
+          ),
+        );
+        if (!focusables.length) return;
+        const first = focusables[0];
+        const last = focusables[focusables.length - 1];
+        if (e.shiftKey && document.activeElement === first) {
+          e.preventDefault();
+          last.focus();
+        } else if (!e.shiftKey && document.activeElement === last) {
+          e.preventDefault();
+          first.focus();
+        }
+      }
+    };
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      window.clearTimeout(timer);
+      document.removeEventListener("keydown", onKeyDown);
+      prevFocus?.focus?.();
+    };
+  }, [open]);
 
   const handleExport = async () => {
     setOpen(true);
@@ -39,7 +78,7 @@ export function PineExportAction({
       });
       setData(res);
     } catch (err) {
-      setErrMsg(err instanceof Error ? err.message : "生成 Pine v6 脚本失败");
+      setErrMsg(err instanceof Error ? err.message : "生成 TradingView 脚本失败");
     } finally {
       setLoading(false);
     }
@@ -92,38 +131,49 @@ export function PineExportAction({
         onClick={handleExport}
         icon={<Code2 className="h-3.5 w-3.5 text-accent" aria-hidden />}
       >
-        导出 Pine v6 与双向 Webhook
+        导出图表脚本与双向 Webhook
       </Button>
 
-      {open ? (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/55 p-3 backdrop-blur-xs"
-          role="dialog"
-          aria-modal="true"
-          aria-label="导出 TradingView Pine v6 指标与双向 Webhook"
-        >
-          <div className="glass-card-dense flex max-h-[88vh] w-full max-w-2xl flex-col overflow-hidden rounded-card border border-line bg-panel shadow-glass">
-            <div className="flex items-center justify-between gap-2 border-b border-line px-4 py-3">
-              <div className="flex flex-wrap items-center gap-2">
-                <Code2 className="h-4 w-4 text-accent" aria-hidden />
-                <span className="text-body font-semibold text-ink">
-                  TradingView Pine v6 双向桥接导出
-                </span>
-                {data ? (
-                  <Pill tone="accent">
-                    {data.symbol} · {data.interval} · 中枢 {data.zhongshu_count} 个
-                  </Pill>
-                ) : null}
-              </div>
-              <button
-                type="button"
+      {open && typeof document !== "undefined"
+        ? createPortal(
+            <div
+              className="fixed inset-0 z-[80] flex items-center justify-center p-3"
+              role="presentation"
+            >
+              <div
                 onClick={() => setOpen(false)}
-                className="rounded-control p-1 text-muted transition-colors duration-fast hover:bg-panelAlt hover:text-ink"
-                aria-label="关闭窗口"
+                className="absolute inset-0 bg-slate-950/55 backdrop-blur-[2px]"
+                aria-hidden
+              />
+              <div
+                ref={dialogRef}
+                role="dialog"
+                aria-modal="true"
+                aria-label="导出 TradingView 指标与双向 Webhook"
+                className="glass-card-dense relative z-10 flex max-h-[88vh] w-full max-w-2xl flex-col overflow-hidden rounded-card border border-line bg-panel shadow-raised"
               >
-                <X className="h-4 w-4" aria-hidden />
-              </button>
-            </div>
+                <div className="flex items-center justify-between gap-2 border-b border-line px-4 py-3">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Code2 className="h-4 w-4 text-accent" aria-hidden />
+                    <span className="text-body font-semibold text-ink">
+                      TradingView 双向桥接导出
+                    </span>
+                    {data ? (
+                      <Pill tone="accent">
+                        {data.symbol} · {data.interval} · 中枢 {data.zhongshu_count} 个
+                      </Pill>
+                    ) : null}
+                  </div>
+                  <button
+                    ref={closeBtnRef}
+                    type="button"
+                    onClick={() => setOpen(false)}
+                    className="rounded-control p-1 text-muted transition-colors duration-fast hover:bg-panelAlt hover:text-ink"
+                    aria-label="关闭窗口"
+                  >
+                    <X className="h-4 w-4" aria-hidden />
+                  </button>
+                </div>
 
             <div className="border-b border-line/70 px-4 py-2">
               <SegmentedTabs<ModalTab>
@@ -301,9 +351,11 @@ export function PineExportAction({
                 </Button>
               </div>
             </div>
-          </div>
-        </div>
-      ) : null}
+              </div>
+            </div>,
+            document.body,
+          )
+        : null}
     </>
   );
 }

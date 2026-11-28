@@ -12,6 +12,7 @@ import {
 } from "recharts";
 import { type ScoreResult } from "@/lib/api";
 import { usePrefersReducedMotion } from "@/lib/motion";
+import { usePreferences } from "@/lib/preferences";
 
 const FACTOR_LABELS: Record<string, string> = {
   quality: "基本面质量",
@@ -33,20 +34,21 @@ const FACTOR_LABELS: Record<string, string> = {
   systemic_risk: "大盘系统",
 };
 
-function barColor(value: number, invertRisk: boolean): string {
+function barColor(value: number, invertRisk: boolean, isDark: boolean): string {
   if (invertRisk) {
-    if (value >= 70) return "#D74459";
-    if (value >= 50) return "#B86A15";
-    return "#13834F";
+    if (value >= 70) return isDark ? "#F46678" : "#C73249";
+    if (value >= 50) return isDark ? "#F7B644" : "#96540C";
+    return isDark ? "#2CD488" : "#13834F";
   }
-  if (value >= 75) return "#13834F";
-  if (value >= 55) return "#2486EC";
-  if (value >= 40) return "#B86A15";
-  return "#D74459";
+  if (value >= 75) return isDark ? "#2CD488" : "#13834F";
+  if (value >= 55) return isDark ? "#389BFF" : "#2486EC";
+  if (value >= 40) return isDark ? "#F7B644" : "#96540C";
+  return isDark ? "#F46678" : "#C73249";
 }
 
 export function ScoreBreakdownChart({ score }: { score: ScoreResult }) {
   const reduced = usePrefersReducedMotion();
+  const { isDark } = usePreferences();
   const invData = Object.entries(score.breakdown?.investment || {}).map(([k, v]) => ({
     key: k,
     label: FACTOR_LABELS[k] || k,
@@ -69,6 +71,10 @@ export function ScoreBreakdownChart({ score }: { score: ScoreResult }) {
     { title: "风险因子（高=风险大）", data: riskData, invert: true },
   ];
 
+  const axisTickColor = isDark ? "#B8CEE5" : "#2C4566";
+  const xTickColor = isDark ? "#92AECC" : "#445E7D";
+  const gridStroke = isDark ? "rgba(112,160,214,0.18)" : "rgba(98,132,169,0.18)";
+
   return (
     <div className="grid gap-3 md:grid-cols-3">
       {panels.map((p) => (
@@ -84,30 +90,35 @@ export function ScoreBreakdownChart({ score }: { score: ScoreResult }) {
                 layout="vertical"
                 margin={{ top: 2, right: 14, left: 4, bottom: 2 }}
               >
-                <CartesianGrid strokeDasharray="3 3" stroke="rgba(98,132,169,0.16)" horizontal={false} />
+                <CartesianGrid strokeDasharray="3 3" stroke={gridStroke} horizontal={false} />
                 <XAxis
                   type="number"
                   domain={[0, 100]}
-                  tick={{ fontSize: 10, fill: "#536C8A" }}
-                  axisLine={{ stroke: "rgba(98,132,169,0.18)" }}
+                  tick={{ fontSize: 10.5, fill: xTickColor }}
+                  axisLine={{ stroke: gridStroke }}
                   tickLine={false}
                 />
                 <YAxis
                   type="category"
                   dataKey="label"
-                  width={68}
-                  tick={{ fontSize: 11, fill: "#354F70" }}
+                  width={70}
+                  tick={{ fontSize: 11.5, fill: axisTickColor }}
                   axisLine={false}
                   tickLine={false}
                 />
                 <Tooltip
                   formatter={(val: unknown) => [`${val} / 100`, "分项得分"]}
+                  labelStyle={{ color: isDark ? "#EAF2FB" : "#112440", fontWeight: 600 }}
+                  itemStyle={{ color: isDark ? "#B8CEE5" : "#2C4566" }}
                   contentStyle={{
                     fontSize: 12,
                     borderRadius: 12,
-                    borderColor: "rgba(255,255,255,0.92)",
-                    background: "rgba(255,255,255,0.94)",
-                    boxShadow: "0 8px 24px rgba(50,96,150,0.12)",
+                    borderColor: isDark ? "rgba(112,160,214,0.28)" : "rgba(196,216,238,0.9)",
+                    background: isDark ? "rgba(13,24,41,0.96)" : "rgba(255,255,255,0.96)",
+                    color: isDark ? "#EAF2FB" : "#112440",
+                    boxShadow: isDark
+                      ? "0 10px 28px rgba(0,0,0,0.48)"
+                      : "0 8px 24px rgba(50,96,150,0.12)",
                   }}
                 />
                 <Bar
@@ -119,7 +130,7 @@ export function ScoreBreakdownChart({ score }: { score: ScoreResult }) {
                   animationEasing="ease-out"
                 >
                   {p.data.map((entry) => (
-                    <Cell key={entry.key} fill={barColor(entry.score, p.invert)} />
+                    <Cell key={entry.key} fill={barColor(entry.score, p.invert, isDark)} />
                   ))}
                 </Bar>
               </BarChart>

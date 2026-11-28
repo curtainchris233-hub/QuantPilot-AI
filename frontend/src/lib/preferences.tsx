@@ -12,8 +12,10 @@ import {
 import { useToast } from "@/components/motion";
 
 export type ThemeMode = "light" | "dark";
+export type ClarityMode = "glass" | "crisp";
 
 export const THEME_KEY = "qp.theme";
+export const CLARITY_KEY = "qp.glacierClarity";
 export const PRIVACY_KEY = "qp.privacyMask";
 
 export type PreferencesContextValue = {
@@ -21,6 +23,10 @@ export type PreferencesContextValue = {
   isDark: boolean;
   setTheme: (next: ThemeMode) => void;
   toggleTheme: () => void;
+  clarity: ClarityMode;
+  crispMode: boolean;
+  setClarity: (next: ClarityMode) => void;
+  toggleClarity: () => void;
   privacyMasked: boolean;
   setPrivacyMasked: (masked: boolean) => void;
   togglePrivacy: () => void;
@@ -31,6 +37,10 @@ const DEFAULT_PREFERENCES: PreferencesContextValue = {
   isDark: false,
   setTheme: () => {},
   toggleTheme: () => {},
+  clarity: "glass",
+  crispMode: false,
+  setClarity: () => {},
+  toggleClarity: () => {},
   privacyMasked: false,
   setPrivacyMasked: () => {},
   togglePrivacy: () => {},
@@ -45,6 +55,16 @@ function applyDomTheme(mode: ThemeMode) {
   root.classList.toggle("dark", mode === "dark");
 }
 
+function applyDomClarity(mode: ClarityMode) {
+  if (typeof document === "undefined") return;
+  const root = document.documentElement;
+  if (mode === "crisp") {
+    root.setAttribute("data-clarity", "crisp");
+  } else {
+    root.removeAttribute("data-clarity");
+  }
+}
+
 function applyDomPrivacy(masked: boolean) {
   if (typeof document === "undefined") return;
   document.documentElement.dataset.privacy = masked ? "masked" : "visible";
@@ -53,6 +73,7 @@ function applyDomPrivacy(masked: boolean) {
 export function PreferencesProvider({ children }: { children: ReactNode }) {
   const { toast } = useToast();
   const [theme, setThemeState] = useState<ThemeMode>("light");
+  const [clarity, setClarityState] = useState<ClarityMode>("glass");
   const [privacyMasked, setPrivacyState] = useState<boolean>(false);
 
   // Hydrate persisted preferences on mount without SSR mismatch
@@ -62,6 +83,11 @@ export function PreferencesProvider({ children }: { children: ReactNode }) {
       const initialTheme: ThemeMode = savedTheme === "dark" ? "dark" : "light";
       setThemeState(initialTheme);
       applyDomTheme(initialTheme);
+
+      const savedClarity = window.localStorage.getItem(CLARITY_KEY);
+      const initialClarity: ClarityMode = savedClarity === "crisp" ? "crisp" : "glass";
+      setClarityState(initialClarity);
+      applyDomClarity(initialClarity);
 
       const savedPrivacy = window.localStorage.getItem(PRIVACY_KEY);
       const initialMasked = savedPrivacy === "1" || savedPrivacy === "true";
@@ -93,12 +119,44 @@ export function PreferencesProvider({ children }: { children: ReactNode }) {
       }
       toast({
         tone: "info",
-        title: next === "dark" ? "已切换为 Glacier Dark 极地暗夜主题" : "已切回 Glacier Light 冰川晨光主题",
+        title: next === "dark" ? "已切换为极地暗夜主题" : "已切回冰川晨光主题",
         description:
           next === "dark"
-            ? "深海冰蓝低眩光护眼配色已同步至 K 线、缠论与订单流图表。"
-            : "恢复清透冰川晨光磨砂界面。",
-        durationMs: 2400,
+            ? "深海低眩光配色已同步至卡片、弹窗与全站图表。"
+            : "恢复清透冰川浅色界面。",
+        durationMs: 2200,
+      });
+      return next;
+    });
+  }, [toast]);
+
+  const setClarity = useCallback((next: ClarityMode) => {
+    setClarityState(next);
+    applyDomClarity(next);
+    try {
+      window.localStorage.setItem(CLARITY_KEY, next);
+    } catch {
+      /* ignore */
+    }
+  }, []);
+
+  const toggleClarity = useCallback(() => {
+    setClarityState((prev) => {
+      const next: ClarityMode = prev === "crisp" ? "glass" : "crisp";
+      applyDomClarity(next);
+      try {
+        window.localStorage.setItem(CLARITY_KEY, next);
+      } catch {
+        /* ignore */
+      }
+      toast({
+        tone: "info",
+        title: next === "crisp" ? "已切换为高清晰读数模式" : "已切回冰川通透模式",
+        description:
+          next === "crisp"
+            ? "已降低背景半透明感，提升密集金融表格与读数对比度。"
+            : "恢复冰川磨砂层次展示。",
+        durationMs: 2200,
       });
       return next;
     });
@@ -125,11 +183,11 @@ export function PreferencesProvider({ children }: { children: ReactNode }) {
       }
       toast({
         tone: "info",
-        title: next ? "已开启禅意金额脱敏（¥••••••）" : "已恢复账户真实金额显示",
+        title: next ? "已开启金额隐私脱敏（¥••••••）" : "已恢复账户真实金额显示",
         description: next
-          ? "账户净值、持仓市值与盈亏金额已隐藏，股票现价与涨跌幅正常展示，可安心截图分享（快捷键 ⌘+Shift+H）。"
+          ? "账户净值、持仓市值与盈亏金额已隐藏，标的价格与涨跌幅正常展示（快捷键 ⌘+Shift+H）。"
           : "所有组合净值与盈亏金额已恢复可见。",
-        durationMs: 2600,
+        durationMs: 2400,
       });
       return next;
     });
@@ -161,11 +219,25 @@ export function PreferencesProvider({ children }: { children: ReactNode }) {
       isDark: theme === "dark",
       setTheme,
       toggleTheme,
+      clarity,
+      crispMode: clarity === "crisp",
+      setClarity,
+      toggleClarity,
       privacyMasked,
       setPrivacyMasked,
       togglePrivacy,
     }),
-    [theme, setTheme, toggleTheme, privacyMasked, setPrivacyMasked, togglePrivacy],
+    [
+      theme,
+      setTheme,
+      toggleTheme,
+      clarity,
+      setClarity,
+      toggleClarity,
+      privacyMasked,
+      setPrivacyMasked,
+      togglePrivacy,
+    ],
   );
 
   return <PreferencesContext.Provider value={value}>{children}</PreferencesContext.Provider>;

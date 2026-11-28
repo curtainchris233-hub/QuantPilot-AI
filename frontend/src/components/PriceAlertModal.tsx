@@ -35,6 +35,7 @@ export function PriceAlertModal({
   const { mounted, state } = usePresence(open, 190);
   const titleId = useId();
   const inputRef = useRef<HTMLInputElement | null>(null);
+  const formRef = useRef<HTMLFormElement | null>(null);
 
   const [symbol, setSymbol] = useState(defaultSymbol.toUpperCase());
   const [targetType, setTargetType] = useState<"PRICE" | "SMA">("PRICE");
@@ -48,6 +49,7 @@ export function PriceAlertModal({
 
   useEffect(() => {
     if (!open) return;
+    const prevFocus = document.activeElement as HTMLElement | null;
     setSymbol(defaultSymbol.toUpperCase());
     setErrMsg(null);
     if (currentPrice && currentPrice > 0) {
@@ -58,12 +60,34 @@ export function PriceAlertModal({
     }
     const timer = window.setTimeout(() => inputRef.current?.focus(), 40);
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && !submitting) onClose();
+      if (e.key === "Escape" && !submitting) {
+        e.preventDefault();
+        onClose();
+        return;
+      }
+      if (e.key === "Tab" && formRef.current) {
+        const focusables = Array.from(
+          formRef.current.querySelectorAll<HTMLElement>(
+            'button:not([disabled]), a[href], input:not([disabled]), [tabindex]:not([tabindex="-1"])',
+          ),
+        );
+        if (!focusables.length) return;
+        const first = focusables[0];
+        const last = focusables[focusables.length - 1];
+        if (e.shiftKey && document.activeElement === first) {
+          e.preventDefault();
+          last.focus();
+        } else if (!e.shiftKey && document.activeElement === last) {
+          e.preventDefault();
+          first.focus();
+        }
+      }
     };
     document.addEventListener("keydown", onKey);
     return () => {
       window.clearTimeout(timer);
       document.removeEventListener("keydown", onKey);
+      prevFocus?.focus?.();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, defaultSymbol]);
@@ -150,6 +174,7 @@ export function PriceAlertModal({
         aria-hidden
       />
       <form
+        ref={formRef}
         onSubmit={handleSubmit}
         role="dialog"
         aria-modal="true"

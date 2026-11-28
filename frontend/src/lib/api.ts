@@ -541,6 +541,12 @@ export type AppConfig = {
   updated_at: string | null;
 };
 
+export type SubsystemHealthItem = {
+  status: string;
+  label_zh: string;
+  [key: string]: unknown;
+};
+
 export type SystemHealth = {
   app_name: string;
   version: string;
@@ -548,11 +554,39 @@ export type SystemHealth = {
   database_connected: boolean;
   database_error?: string | null;
   database_url_masked?: string;
+  persistence_backend?: "postgresql" | "sqlite_local" | string;
   cache_type: string;
   redis_configured?: boolean;
   redis_connected?: boolean | null;
   redis_error?: string | null;
+  probe_latency_ms?: number;
+  auth_context?: {
+    gateway_auth_enabled: boolean;
+    viewer_role: "admin" | "public" | string;
+    access_tier: "LOCAL_DEV" | "ADMIN" | "PUBLIC_READ_ONLY" | string;
+  };
+  subsystems?: {
+    market_data?: SubsystemHealthItem;
+    scheduler_worker?: SubsystemHealthItem;
+    email_push?: SubsystemHealthItem;
+    broker_trading?: SubsystemHealthItem;
+    auth_role?: SubsystemHealthItem;
+  };
   status: string;
+  checked_at: string;
+};
+
+export type ReachabilityProbe = {
+  status: string;
+  version: string;
+  gateway_auth_enabled: boolean;
+  viewer_role: string;
+  stages: {
+    api_process: { ok: boolean };
+    database: { ok: boolean; latency_ms: number | null };
+    cache: { ok: boolean; latency_ms: number | null };
+  };
+  total_latency_ms: number;
   checked_at: string;
 };
 
@@ -617,9 +651,22 @@ async function request<T>(
   path: string,
   init?: RequestInit & { timeoutMs?: number },
 ): Promise<T> {
-  const { timeoutMs = DEFAULT_TIMEOUT_MS, headers, ...rest } = init || {};
+  const { timeoutMs = DEFAULT_TIMEOUT_MS, headers, signal: externalSignal, ...rest } = init || {};
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  let timedOut = false;
+  const timer = setTimeout(() => {
+    timedOut = true;
+    controller.abort();
+  }, timeoutMs);
+
+  const onExternalAbort = () => controller.abort();
+  if (externalSignal) {
+    if (externalSignal.aborted) {
+      clearTimeout(timer);
+      throw new ApiError("请求已取消。", { code: "ABORTED" });
+    }
+    externalSignal.addEventListener("abort", onExternalAbort, { once: true });
+  }
 
   const url = `${API_BASE}${path}`;
   try {
@@ -663,6 +710,9 @@ async function request<T>(
   } catch (err) {
     if (err instanceof ApiError) throw err;
     if (err instanceof Error && err.name === "AbortError") {
+      if (externalSignal?.aborted && !timedOut) {
+        throw new ApiError("请求已取消。", { code: "ABORTED" });
+      }
       throw new ApiError("请求超时，后端未在规定时间内响应。", {
         code: "TIMEOUT",
       });
@@ -673,6 +723,9 @@ async function request<T>(
     });
   } finally {
     clearTimeout(timer);
+    if (externalSignal) {
+      externalSignal.removeEventListener("abort", onExternalAbort);
+    }
   }
 }
 
