@@ -187,6 +187,8 @@ def run_benchmark_suite(mode: str = "quick") -> Dict[str, Any]:
             bars_2200 = _build_synthetic_bars(rng, dates_2200, start_price=110.0)
             bars_500 = bars_2200[-500:]
 
+            from storage.local_market_store import local_market_store
+
             with SessionLocal() as db:
                 db.bulk_save_objects(
                     [
@@ -209,6 +211,18 @@ def run_benchmark_suite(mode: str = "quick") -> Dict[str, Any]:
                 )
                 db.commit()
 
+            local_market_store.commit_snapshot(
+                symbol="NVDA",
+                raw_bars=bars_2200,
+                interval="1d",
+                source_id="yahoo_v8",
+                adjustment="raw",
+                quality="EOD",
+                mode="replace",
+            )
+            start_2000 = dates_2200[-2000]
+            end_2000 = dates_2200[-1]
+
             factor_bar_len = 90 if mode == "full" else 72
             factor_dates = dates_2200[-factor_bar_len:]
             pool_1000 = _build_panel(rng, 1000, factor_dates)
@@ -217,14 +231,18 @@ def run_benchmark_suite(mode: str = "quick") -> Dict[str, Any]:
             pool_300 = {k: pool_1000[k] for k in keys_1000[:300]}
 
             def _bench_cached_bars_2000() -> int:
-                gateway.cache.invalidate_prefix("bars:NVDA:")
-                bars_out, meta = gateway._load_bars_from_db("NVDA")
-                if not meta:
-                    raise RuntimeError("Expected persisted local SQLite bars metadata")
-                window = bars_out[-2000:]
-                if len(window) != 2000:
-                    raise RuntimeError(f"Expected 2000 bars, got {len(window)}")
-                payload = json.dumps(window)
+                snap = local_market_store.query_snapshot(
+                    "NVDA",
+                    interval="1d",
+                    adjustment="raw",
+                    start=start_2000,
+                    end=end_2000,
+                )
+                if not snap or snap["row_count"] != 2000:
+                    raise RuntimeError(
+                        f"Expected 2000 DuckDB-pushed Parquet bars, got {snap['row_count'] if snap else None}"
+                    )
+                payload = json.dumps(snap["bars"])
                 return len(payload)
 
             def _bench_factor_30() -> int:

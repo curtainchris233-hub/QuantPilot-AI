@@ -965,8 +965,12 @@ def run_controlled_rd_discovery(
     ppy = periods_per_year_for(mkt, tf)
 
     raw_list = [dict(b) for b in (bars or ()) if isinstance(b, Mapping)]
-    if raw_list and any("is_closed" in b for b in raw_list):
-        closed_bars = [b for b in raw_list if b.get("is_closed", True)]
+    if raw_list and any(("closed" in b or "is_closed" in b) for b in raw_list):
+        closed_bars = [
+            b
+            for b in raw_list
+            if bool(b.get("closed") if ("closed" in b and b["closed"] is not None) else b.get("is_closed", True))
+        ]
     elif len(raw_list) > 30:
         closed_bars = raw_list[:-1]
     else:

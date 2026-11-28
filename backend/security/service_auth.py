@@ -13,6 +13,7 @@ PUBLIC_READ_ROUTES = {
     "/api/market/quote/{symbol}",
     "/api/market/quotes",
     "/api/market/bars/{symbol}",
+    "/api/market/snapshots/{symbol}",
     "/api/market/fundamentals/{symbol}",
     "/api/market/status",
     "/api/market/macro",

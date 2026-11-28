@@ -32,23 +32,135 @@ def _is_crypto_symbol(symbol: str) -> bool:
 def _select_closed_bars(bars: List[Dict[str, Any]], closed_bars_only: bool) -> List[Dict[str, Any]]:
     if not closed_bars_only or len(bars) <= 1:
         return list(bars)
-    if any("is_closed" in b for b in bars):
-        return [b for b in bars if bool(b.get("is_closed", True))]
+    if any(("closed" in b or "is_closed" in b) for b in bars):
+        return [
+            b
+            for b in bars
+            if bool(
+                b.get("closed")
+                if ("closed" in b and b["closed"] is not None)
+                else b.get("is_closed", True)
+            )
+        ]
     return list(bars[:-1])
+
+
+_INTRADAY_LABEL_INTERVALS = frozenset({"60m", "30m", "15m", "1h", "4h", "240m"})
+_DAILY_PLUS_INTERVALS = frozenset({"1d", "1wk", "1mo"})
 
 
 def _bar_timestamp_label(row: pd.Series, interval: str) -> str:
     raw_lbl = row.get("label")
     if raw_lbl is not None and str(raw_lbl).strip() and str(raw_lbl) != "nan":
         s = str(raw_lbl).strip()
-        if interval not in ("1d", "1wk", "1mo") or len(s) >= 10:
+        if interval not in _DAILY_PLUS_INTERVALS or len(s) >= 10:
             return s
     d_val = row["date"]
     if hasattr(d_val, "strftime"):
-        if interval in ("60m", "30m", "15m", "1h") and (getattr(d_val, "hour", 0) or getattr(d_val, "minute", 0)):
+        if interval in _INTRADAY_LABEL_INTERVALS and (getattr(d_val, "hour", 0) or getattr(d_val, "minute", 0)):
             return d_val.strftime("%Y-%m-%d %H:%M")
         return d_val.strftime("%Y-%m-%d")
-    return str(d_val)[:16] if interval in ("60m", "30m", "15m", "1h") else str(d_val)[:10]
+    return str(d_val)[:16] if interval in _INTRADAY_LABEL_INTERVALS else str(d_val)[:10]
+
+
+def _precompute_bar_labels(df: pd.DataFrame, interval: str) -> List[str]:
+    dates_col = df["date"].tolist()
+    is_intra = interval in _INTRADAY_LABEL_INTERVALS
+    is_daily_plus = interval in _DAILY_PLUS_INTERVALS
+    labels_col = df["label"].tolist() if "label" in df.columns else None
+    out: List[str] = []
+    for idx_r, d_val in enumerate(dates_col):
+        if labels_col is not None:
+            raw_lbl = labels_col[idx_r]
+            if raw_lbl is not None:
+                s = str(raw_lbl).strip()
+                if s and s != "nan" and (not is_daily_plus or len(s) >= 10):
+                    out.append(s)
+                    continue
+        if hasattr(d_val, "strftime"):
+            if is_intra and (getattr(d_val, "hour", 0) or getattr(d_val, "minute", 0)):
+                out.append(d_val.strftime("%Y-%m-%d %H:%M"))
+            else:
+                out.append(d_val.strftime("%Y-%m-%d"))
+        else:
+            out.append(str(d_val)[:16] if is_intra else str(d_val)[:10])
+    return out
+
+
+def prepare_backtest_frame(
+    symbol: str,
+    bars: List[Dict[str, Any]],
+    *,
+    warmup_bars: Optional[List[Dict[str, Any]]] = None,
+    interval: str = "1d",
+    closed_bars_only: bool = False,
+) -> Dict[str, Any]:
+    """Pre-parse DataFrame, C-contiguous OHLCV NumPy arrays, and labels once for multi-param sweeps (E05)."""
+    eval_bars = _select_closed_bars(bars, closed_bars_only)
+    mkt_code = normalize_market_code(symbol)
+    iv_low = str(interval or "1d").strip().lower()
+    if iv_low in ("4h", "240m"):
+        periods_per_year = max(12, periods_per_year_for(mkt_code, "60m") // 4)
+    else:
+        periods_per_year = periods_per_year_for(mkt_code, interval)
+
+    pre_bars = list(warmup_bars or [])
+    combined_bars = pre_bars + eval_bars
+    warmup_offset = len(pre_bars)
+
+    if not combined_bars:
+        return {
+            "eval_bars": eval_bars,
+            "warmup_offset": warmup_offset,
+            "df_all": pd.DataFrame(),
+            "df_eval": pd.DataFrame(),
+            "periods_per_year": periods_per_year,
+            "mkt_code": mkt_code,
+        }
+
+    df_all = pd.DataFrame(combined_bars)
+    df_all["date"] = pd.to_datetime(df_all["date"])
+    if warmup_offset == 0:
+        df_all = df_all.sort_values("date").reset_index(drop=True)
+    else:
+        df_all = df_all.reset_index(drop=True)
+    df_all.attrs["periods_per_year"] = periods_per_year
+    df_all.attrs["interval"] = interval
+    df_all.attrs["market"] = mkt_code
+
+    df_eval = df_all.iloc[warmup_offset:].reset_index(drop=True)
+    labels_list = _precompute_bar_labels(df_eval, interval)
+    eval_day_keys = [str(x)[:10] for x in df_eval["date"].tolist()]
+    opens_arr = df_eval["open"].to_numpy(dtype=np.float64)
+    highs_arr = df_eval["high"].to_numpy(dtype=np.float64)
+    lows_arr = df_eval["low"].to_numpy(dtype=np.float64)
+    closes_arr = df_eval["close"].to_numpy(dtype=np.float64)
+    if "volume" in df_eval.columns:
+        vols_arr = pd.to_numeric(df_eval["volume"], errors="coerce").fillna(0.0).to_numpy(dtype=np.float64)
+    else:
+        vols_arr = np.zeros(len(df_eval), dtype=np.float64)
+    warmup_prev_close = (
+        float(df_all["close"].to_numpy(dtype=np.float64)[warmup_offset - 1])
+        if warmup_offset > 0
+        else None
+    )
+
+    return {
+        "eval_bars": eval_bars,
+        "warmup_offset": warmup_offset,
+        "df_all": df_all,
+        "df_eval": df_eval,
+        "labels_list": labels_list,
+        "eval_day_keys": eval_day_keys,
+        "opens_arr": opens_arr,
+        "highs_arr": highs_arr,
+        "lows_arr": lows_arr,
+        "closes_arr": closes_arr,
+        "vols_arr": vols_arr,
+        "warmup_prev_close": warmup_prev_close,
+        "periods_per_year": periods_per_year,
+        "mkt_code": mkt_code,
+    }
 
 
 class BacktestEngine:
@@ -95,8 +207,15 @@ class BacktestEngine:
         n_trials: int = 1,
         trials_sharpe_std: Optional[float] = None,
         strategy_instance: Optional[BaseStrategy] = None,
+        _prepared_slice: Optional[Dict[str, Any]] = None,
+        _prevalidated_gate: Optional[Any] = None,
+        engine_mode: str = "accelerated",
     ) -> Dict[str, Any]:
-        eval_bars = _select_closed_bars(bars, closed_bars_only)
+        eval_bars = (
+            _prepared_slice["eval_bars"]
+            if _prepared_slice is not None
+            else _select_closed_bars(bars, closed_bars_only)
+        )
 
         if strategy_instance is not None:
             strategy: BaseStrategy = strategy_instance
@@ -128,15 +247,18 @@ class BacktestEngine:
             strategy = strat_cls(**params)
 
         # 1. Gate Check on target evaluation slice (including market & interval applicability)
-        gate_res = BacktestGate.validate(
-            symbol,
-            eval_bars,
-            initial_capital,
-            strategy_id,
-            applicable_markets=strat_meta.get("applicable_markets"),
-            supported_intervals=strat_meta.get("supported_intervals"),
-            interval=interval,
-        )
+        if _prevalidated_gate is not None:
+            gate_res = _prevalidated_gate
+        else:
+            gate_res = BacktestGate.validate(
+                symbol,
+                eval_bars,
+                initial_capital,
+                strategy_id,
+                applicable_markets=strat_meta.get("applicable_markets"),
+                supported_intervals=strat_meta.get("supported_intervals"),
+                interval=interval,
+            )
         if not gate_res.passed:
             return {
                 "success": False,
@@ -146,9 +268,20 @@ class BacktestEngine:
                 "trades": [],
             }
 
-        mkt_code = normalize_market_code(symbol)
+        prep = (
+            _prepared_slice
+            if _prepared_slice is not None
+            else prepare_backtest_frame(
+                symbol,
+                eval_bars,
+                warmup_bars=warmup_bars,
+                interval=interval,
+                closed_bars_only=False,
+            )
+        )
+        mkt_code = prep["mkt_code"]
         is_crypto = mkt_code == "CRYPTO"
-        periods_per_year = periods_per_year_for(mkt_code, interval)
+        periods_per_year = prep["periods_per_year"]
         rf_rate = risk_free_rate_for(mkt_code)
         spec = resolve_market_execution_spec(
             symbol,
@@ -156,23 +289,11 @@ class BacktestEngine:
             max_bar_volume_pct=max_bar_volume_pct,
         )
 
-        # Combine optional pre-slice warmup bars purely for causal indicator warmup
-        pre_bars = list(warmup_bars or [])
-        combined_bars = pre_bars + eval_bars
-        warmup_offset = len(pre_bars)
-
-        df_all = pd.DataFrame(combined_bars)
-        df_all["date"] = pd.to_datetime(df_all["date"])
-        if warmup_offset == 0:
-            df_all = df_all.sort_values("date").reset_index(drop=True)
-        else:
-            df_all = df_all.reset_index(drop=True)
-        df_all.attrs["periods_per_year"] = periods_per_year
-        df_all.attrs["interval"] = interval
-        df_all.attrs["market"] = mkt_code
+        warmup_offset = prep["warmup_offset"]
+        df_all = prep["df_all"]
+        df = prep["df_eval"]
 
         signals_all = strategy.generate_signals(df_all)
-        df = df_all.iloc[warmup_offset:].reset_index(drop=True)
         signals = signals_all.iloc[warmup_offset:].reset_index(drop=True)
 
         cooldown_n = max(0, int(cooldown_bars or 0))
@@ -199,7 +320,20 @@ class BacktestEngine:
         equity_series: List[Dict[str, Any]] = []
         blocked_fills_count = 0
 
-        initial_price = float(df.iloc[0]["close"])
+        opens_arr = prep["opens_arr"]
+        highs_arr = prep["highs_arr"]
+        lows_arr = prep["lows_arr"]
+        closes_arr = prep["closes_arr"]
+        vols_arr = prep["vols_arr"]
+        labels_list = prep["labels_list"]
+        eval_day_keys = prep["eval_day_keys"]
+        warmup_prev_close = prep["warmup_prev_close"]
+        sig_arr = signals.to_numpy(dtype=np.int64)
+        n_bars = len(closes_arr)
+        has_price_limit = spec.price_limit_pct is not None
+        use_baseline_iloc = str(engine_mode or "accelerated").lower() == "baseline"
+
+        initial_price = float(closes_arr[0])
 
         # Benchmark alignment
         bench_by_date: Dict[str, float] = {}
@@ -210,9 +344,8 @@ class BacktestEngine:
                 except (KeyError, TypeError, ValueError):
                     continue
 
-        eval_day_keys = [str(x)[:10] for x in df["date"]]
         bench_dates = [d for d in eval_day_keys if d in bench_by_date]
-        benchmark_available = len(bench_dates) >= max(2, int(len(df) * 0.6))
+        benchmark_available = len(bench_dates) >= max(2, int(n_bars * 0.6))
         if benchmark_available and benchmark_symbol:
             benchmark_source = "INDEX_BARS"
             benchmark_label = benchmark_symbol.upper()
@@ -224,22 +357,35 @@ class BacktestEngine:
 
         last_bench_val: Optional[float] = None
 
-        for i in range(len(df)):
-            row = df.iloc[i]
-            cur_label = _bar_timestamp_label(row, interval)
-            cur_day_key = cur_label[:10]
-            open_p = float(row["open"])
-            high_p = float(row["high"])
-            low_p = float(row["low"])
-            close_p = float(row["close"])
-            vol_p = float(row.get("volume", 0.0) or 0.0)
-            prev_close: Optional[float] = None
-            if i > 0:
-                prev_close = float(df.iloc[i - 1]["close"])
-            elif warmup_offset > 0:
-                prev_close = float(df_all.iloc[warmup_offset - 1]["close"])
+        for i in range(n_bars):
+            if use_baseline_iloc:
+                row = df.iloc[i]
+                cur_label = _bar_timestamp_label(row, interval)
+                cur_day_key = cur_label[:10]
+                open_p = float(row["open"])
+                high_p = float(row["high"])
+                low_p = float(row["low"])
+                close_p = float(row["close"])
+                vol_p = float(row.get("volume", 0.0) or 0.0)
+                if i > 0:
+                    prev_close: Optional[float] = float(df.iloc[i - 1]["close"])
+                elif warmup_offset > 0:
+                    prev_close = float(df_all.iloc[warmup_offset - 1]["close"])
+                else:
+                    prev_close = None
+                bar_for_limit: Any = row
+            else:
+                cur_label = labels_list[i]
+                cur_day_key = cur_label[:10]
+                open_p = float(opens_arr[i])
+                high_p = float(highs_arr[i])
+                low_p = float(lows_arr[i])
+                close_p = float(closes_arr[i])
+                vol_p = float(vols_arr[i])
+                prev_close = float(closes_arr[i - 1]) if i > 0 else warmup_prev_close
+                bar_for_limit = {"open": open_p, "high": high_p, "low": low_p} if has_price_limit else None
 
-            suspended = is_bar_suspended({"volume": vol_p})
+            suspended = vol_p <= 0.0
             if cooldown_left > 0 and shares <= 0:
                 cooldown_left -= 1
 
@@ -249,7 +395,8 @@ class BacktestEngine:
             if use_next_open and pending_signal != 0 and not suspended:
                 if pending_signal == -1 and shares > 0:
                     can_sell_today = (not spec.t_plus_one) or (entry_day_key != cur_day_key)
-                    if can_sell_today and not is_limit_locked(row, prev_close, spec, "SELL"):
+                    sell_locked = is_limit_locked(bar_for_limit, prev_close, spec, "SELL") if has_price_limit else False
+                    if can_sell_today and not sell_locked:
                         leg = compute_leg_execution(
                             side="SELL",
                             desired_qty=shares,
@@ -301,7 +448,8 @@ class BacktestEngine:
                         blocked_fills_count += 1
 
                 elif pending_signal == 1 and shares == 0 and cash > 0 and cooldown_left == 0:
-                    if not is_limit_locked(row, prev_close, spec, "BUY"):
+                    buy_locked = is_limit_locked(bar_for_limit, prev_close, spec, "BUY") if has_price_limit else False
+                    if not buy_locked:
                         est_slip = max(slippage_pct, spec.base_slippage_pct) if realistic_costs else slippage_pct
                         est_price = open_p * (1.0 + est_slip)
                         target_alloc = cash * 0.95
@@ -383,7 +531,8 @@ class BacktestEngine:
                 and not suspended
                 and ((not spec.t_plus_one) or (entry_day_key != cur_day_key))
             )
-            if can_exit_this_bar and not is_limit_locked(row, prev_close, spec, "SELL"):
+            exit_locked = is_limit_locked(bar_for_limit, prev_close, spec, "SELL") if (can_exit_this_bar and has_price_limit) else False
+            if can_exit_this_bar and not exit_locked:
                 stop_candidates: List[tuple[float, str]] = []
                 if stop_loss_pct:
                     stop_candidates.append((entry_price * (1.0 - float(stop_loss_pct)), "STOP_LOSS"))
@@ -565,7 +714,7 @@ class BacktestEngine:
             # -----------------------------------------------------------------
             # Phase C (Bar Close): Read causal signal `sig[i]` for bar `i + 1` open
             # -----------------------------------------------------------------
-            sig = int(signals.iloc[i]) if i < len(signals) else 0
+            sig = int(sig_arr[i]) if i < len(sig_arr) else 0
             if use_next_open:
                 if sig == 1 and shares == 0 and cooldown_left == 0:
                     pending_signal = 1
@@ -574,7 +723,9 @@ class BacktestEngine:
             else:
                 # Explicit legacy comparison mode ONLY (`fill_mode="same_close"`)
                 if not suspended:
-                    if sig == 1 and shares == 0 and cash > 0 and cooldown_left == 0 and not is_limit_locked(row, prev_close, spec, "BUY"):
+                    same_buy_locked = is_limit_locked(bar_for_limit, prev_close, spec, "BUY") if has_price_limit else False
+                    same_sell_locked = is_limit_locked(bar_for_limit, prev_close, spec, "SELL") if has_price_limit else False
+                    if sig == 1 and shares == 0 and cash > 0 and cooldown_left == 0 and not same_buy_locked:
                         buy_qty = round_buy_quantity((cash * 0.95) / max(close_p, 1e-9), spec)
                         if buy_qty > 0:
                             leg = compute_leg_execution(
@@ -613,7 +764,7 @@ class BacktestEngine:
                                         "pnl_pct": None,
                                     }
                                 )
-                    elif sig == -1 and shares > 0 and ((not spec.t_plus_one) or (entry_day_key != cur_day_key)) and not is_limit_locked(row, prev_close, spec, "SELL"):
+                    elif sig == -1 and shares > 0 and ((not spec.t_plus_one) or (entry_day_key != cur_day_key)) and not same_sell_locked:
                         leg = compute_leg_execution(
                             side="SELL",
                             desired_qty=shares,

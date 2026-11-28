@@ -1,6 +1,6 @@
 from typing import Any, Dict, List, Optional
 
-from fastapi import APIRouter, HTTPException, Query, Request
+from fastapi import APIRouter, HTTPException, Query, Request, Response
 from fastapi.responses import StreamingResponse
 
 from config import settings
@@ -16,12 +16,14 @@ from models.market import DataSourceHealth
 from schemas.market import (
     BarItem,
     DataSourceHealthItem,
+    DatasetImportResponse,
     FundamentalsResponse,
     FxRatesResponse,
     MacroCalendarResponse,
     MacroRatesResponse,
     MarketOverviewResponse,
     MarketRegimeResponse,
+    MarketSnapshotResponse,
     MarketTemperatureResponse,
     OptionsWallResponse,
     ProviderCatalogResponse,
@@ -30,6 +32,7 @@ from schemas.market import (
     SrAnchorsResponse,
     SymbolGuardsResponse,
 )
+from security.local_auth import QuantPilotHttpError
 
 router = APIRouter(prefix="/api/market", tags=["Market Data"])
 
@@ -125,7 +128,7 @@ def get_batch_quotes(symbols: Optional[str] = Query(None, description="Comma-sep
 def get_bars(
     symbol: str,
     period: str = Query("1y", description="5d, 1mo, 3mo, 6mo, 1y, 2y, 3y, 5y"),
-    interval: str = Query("1d", description="1d, 1wk, 1mo (case-insensitive: 1D, 1W, 1M)"),
+    interval: str = Query("1d", description="1d, 1h, 60m, 4h, 240m, 1wk, 1mo"),
 ):
     """
     Get historical OHLCV bars for candlestick charts and quantitative calculation.
@@ -650,6 +653,305 @@ async def stream_market_quotes(
             "X-Accel-Buffering": "no",
         },
     )
+
+
+@router.get(
+    "/snapshots/{symbol}",
+    response_model=MarketSnapshotResponse,
+    response_model_exclude_unset=True,
+)
+def get_market_snapshot(
+    request: Request,
+    symbol: str,
+    interval: str = Query("1d", description="1d | 1h | 60m | 4h | 240m | 1wk | 1mo"),
+    adjustment: str = Query("raw", description="raw | unadjusted | qfq | hfq | adjusted"),
+    period: Optional[str] = Query(None, description="Lookback window when cold or refresh=true"),
+    start: Optional[str] = Query(None, description="Optional ISO start date/timestamp"),
+    end: Optional[str] = Query(None, description="Optional ISO end date/timestamp"),
+    source_id: Optional[str] = Query(None, description="Optional source_id filter"),
+    quote_currency: Optional[str] = Query(None, description="Optional quote_currency assertion"),
+    dataset_version: Optional[str] = Query(None, description="Optional frozen dataset_version"),
+    snapshot_id: Optional[str] = Query(None, description="Optional frozen snapshot_id"),
+    refresh: bool = Query(False, description="Force upstream refresh"),
+):
+    """Read-through local float64 Parquet + DuckDB market snapshot with 18-field BarIdentity (D03 / E03 / A07)."""
+    from storage.local_market_store import BarIdentityMismatchError, InvalidSnapshotQueryError
+
+    clean_src = source_id.strip() if isinstance(source_id, str) and source_id.strip() else None
+    if clean_src == "USER_IMPORTED" and not bool(getattr(request.state, "can_access_private_data", True)):
+        raise QuantPilotHttpError(
+            status_code=403,
+            code="ADMIN_ROLE_REQUIRED",
+            detail="ADMIN_ROLE_REQUIRED",
+        )
+
+    try:
+        snap = gateway.get_or_fetch_market_snapshot(
+            symbol,
+            interval=interval,
+            adjustment=adjustment,
+            period=period,
+            start=start,
+            end=end,
+            source_id=clean_src,
+            quote_currency=quote_currency,
+            dataset_version=dataset_version,
+            snapshot_id=snapshot_id,
+            refresh=refresh,
+        )
+    except InvalidSymbolError as exc:
+        raise _invalid_symbol_http(exc)
+    except BarIdentityMismatchError:
+        raise QuantPilotHttpError(
+            status_code=422,
+            code="BAR_IDENTITY_MISMATCH",
+            detail="BAR_IDENTITY_MISMATCH",
+        )
+    except (InvalidSnapshotQueryError, ValueError) as exc:
+        raise QuantPilotHttpError(
+            status_code=400,
+            code="INVALID_PARAMETER",
+            detail=str(exc),
+        )
+
+    if snap is None:
+        raise QuantPilotHttpError(
+            status_code=404,
+            code="SNAPSHOT_UNAVAILABLE",
+            detail=f"Market snapshot unavailable for {symbol}",
+        )
+    return snap
+
+
+@router.post(
+    "/datasets/import",
+    response_model=DatasetImportResponse,
+    response_model_exclude_unset=True,
+    openapi_extra={
+        "requestBody": {
+            "required": True,
+            "content": {
+                "multipart/form-data": {
+                    "schema": {
+                        "type": "object",
+                        "required": ["symbol", "file"],
+                        "properties": {
+                            "symbol": {"type": "string"},
+                            "market": {"type": "string"},
+                            "interval": {"type": "string", "default": "1d"},
+                            "adjustment": {"type": "string", "default": "raw"},
+                            "quote_currency": {"type": "string"},
+                            "exchange_timezone": {"type": "string"},
+                            "format": {"type": "string", "enum": ["csv", "parquet"], "default": "csv"},
+                            "file": {"type": "string", "format": "binary"},
+                        },
+                    }
+                },
+                "application/json": {
+                    "schema": {
+                        "type": "object",
+                        "required": ["symbol"],
+                        "properties": {
+                            "symbol": {"type": "string"},
+                            "market": {"type": "string"},
+                            "interval": {"type": "string", "default": "1d"},
+                            "adjustment": {"type": "string", "default": "raw"},
+                            "quote_currency": {"type": "string"},
+                            "exchange_timezone": {"type": "string"},
+                            "format": {"type": "string", "enum": ["csv", "parquet"], "default": "csv"},
+                            "content": {"type": "string"},
+                            "content_base64": {"type": "string"},
+                        },
+                    }
+                },
+            },
+        }
+    },
+)
+async def import_market_dataset(request: Request):
+    """Import and validate a local CSV or Parquet research dataset tagged USER_IMPORTED (F11)."""
+    import base64
+    from storage.local_market_store import (
+        BarIdentityMismatchError,
+        InvalidDatasetSchemaError,
+        local_market_store,
+    )
+
+    content_type = (request.headers.get("content-type") or "").lower()
+    raw_bytes = b""
+    symbol = ""
+    market: Optional[str] = None
+    interval = "1d"
+    adjustment = "raw"
+    quote_currency: Optional[str] = None
+    exchange_timezone: Optional[str] = None
+    fmt = "csv"
+
+    if "multipart/form-data" in content_type:
+        form = await request.form()
+        symbol = str(form.get("symbol") or "").strip()
+        market = str(form.get("market") or "").strip() or None
+        interval = str(form.get("interval") or "1d").strip()
+        adjustment = str(form.get("adjustment") or "raw").strip()
+        quote_currency = str(form.get("quote_currency") or "").strip() or None
+        exchange_timezone = str(form.get("exchange_timezone") or "").strip() or None
+        fmt_raw = str(form.get("format") or "").strip().lower()
+        upload = form.get("file")
+        if upload is not None and hasattr(upload, "read"):
+            raw_bytes = await upload.read()
+            if not fmt_raw:
+                fname = str(getattr(upload, "filename", "") or "").lower()
+                fmt = "parquet" if fname.endswith((".parquet", ".pq")) else "csv"
+            else:
+                fmt = fmt_raw
+        else:
+            fmt = fmt_raw or "csv"
+            txt = form.get("content") or form.get("csv_content") or ""
+            raw_bytes = txt.encode("utf-8") if isinstance(txt, str) else bytes(txt)
+    else:
+        try:
+            body = await request.json()
+        except Exception as exc:
+            raise QuantPilotHttpError(
+                status_code=422,
+                code="INVALID_DATASET_SCHEMA",
+                detail="INVALID_DATASET_SCHEMA",
+                extra={"errors": [f"Malformed JSON request body: {exc}"]},
+            )
+        if not isinstance(body, dict):
+            raise QuantPilotHttpError(
+                status_code=422,
+                code="INVALID_DATASET_SCHEMA",
+                detail="INVALID_DATASET_SCHEMA",
+                extra={"errors": ["JSON body must be an object"]},
+            )
+        symbol = str(body.get("symbol") or "").strip()
+        market = str(body.get("market") or "").strip() or None
+        interval = str(body.get("interval") or "1d").strip()
+        adjustment = str(body.get("adjustment") or "raw").strip()
+        quote_currency = str(body.get("quote_currency") or "").strip() or None
+        exchange_timezone = str(body.get("exchange_timezone") or "").strip() or None
+        fmt = str(body.get("format") or "csv").strip().lower()
+        b64 = body.get("content_base64") or body.get("parquet_base64")
+        if isinstance(b64, str) and b64.strip():
+            try:
+                raw_bytes = base64.b64decode(b64.strip(), validate=True)
+            except Exception as exc:
+                raise QuantPilotHttpError(
+                    status_code=422,
+                    code="INVALID_DATASET_SCHEMA",
+                    detail="INVALID_DATASET_SCHEMA",
+                    extra={"errors": [f"Invalid base64 payload: {exc}"]},
+                )
+        else:
+            txt = body.get("content") or body.get("csv_content") or body.get("csv_text") or ""
+            raw_bytes = txt.encode("utf-8") if isinstance(txt, str) else b""
+
+    if not symbol:
+        raise QuantPilotHttpError(
+            status_code=400,
+            code="INVALID_SYMBOL",
+            detail="Missing symbol for dataset import",
+        )
+
+    try:
+        return local_market_store.import_dataset_bytes(
+            symbol=symbol,
+            raw_bytes=raw_bytes,
+            fmt=fmt,
+            market=market,
+            interval=interval,
+            adjustment=adjustment,
+            quote_currency=quote_currency,
+            exchange_timezone=exchange_timezone,
+        )
+    except InvalidSymbolError as exc:
+        raise _invalid_symbol_http(exc)
+    except BarIdentityMismatchError:
+        raise QuantPilotHttpError(
+            status_code=422,
+            code="BAR_IDENTITY_MISMATCH",
+            detail="BAR_IDENTITY_MISMATCH",
+        )
+    except InvalidDatasetSchemaError as exc:
+        raise QuantPilotHttpError(
+            status_code=422,
+            code="INVALID_DATASET_SCHEMA",
+            detail="INVALID_DATASET_SCHEMA",
+            extra={"errors": exc.errors},
+        )
+
+
+@router.get(
+    "/datasets/export",
+    response_class=Response,
+    responses={
+        200: {
+            "description": "Exported CSV or float64 Parquet dataset bytes",
+            "content": {
+                "text/csv": {"schema": {"type": "string"}},
+                "application/octet-stream": {"schema": {"type": "string", "format": "binary"}},
+            },
+        }
+    },
+)
+def export_market_dataset(
+    symbol: str = Query(..., description="Ticker symbol to export"),
+    interval: str = Query("1d", description="1d | 1h | 60m | 4h | 240m | 1wk | 1mo"),
+    source_id: str = Query("USER_IMPORTED", description="Dataset source_id"),
+    adjustment: str = Query("raw", description="raw | unadjusted | qfq | hfq | adjusted"),
+    format: str = Query("csv", description="csv | parquet"),
+    start: Optional[str] = Query(None, description="Optional ISO start date"),
+    end: Optional[str] = Query(None, description="Optional ISO end date"),
+    dataset_version: Optional[str] = Query(None, description="Optional frozen dataset_version"),
+):
+    """Export validated local dataset as UTF-8 CSV or float64 Parquet (F11)."""
+    from storage.local_market_store import (
+        BarIdentityMismatchError,
+        InvalidSnapshotQueryError,
+        local_market_store,
+    )
+
+    try:
+        exported = local_market_store.export_dataset_bytes(
+            symbol=symbol,
+            interval=interval,
+            source_id=source_id,
+            adjustment=adjustment,
+            fmt=format,
+            start=start,
+            end=end,
+            dataset_version=dataset_version,
+        )
+    except InvalidSymbolError as exc:
+        raise _invalid_symbol_http(exc)
+    except BarIdentityMismatchError:
+        raise QuantPilotHttpError(
+            status_code=422,
+            code="BAR_IDENTITY_MISMATCH",
+            detail="BAR_IDENTITY_MISMATCH",
+        )
+    except InvalidSnapshotQueryError as exc:
+        raise QuantPilotHttpError(
+            status_code=400,
+            code="INVALID_PARAMETER",
+            detail=str(exc),
+        )
+
+    if exported is None:
+        raise QuantPilotHttpError(
+            status_code=404,
+            code="DATASET_NOT_FOUND",
+            detail="DATASET_NOT_FOUND",
+        )
+
+    payload_bytes, media_type, filename = exported
+    return Response(
+        content=payload_bytes,
+        media_type=media_type,
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
+
 
 
 

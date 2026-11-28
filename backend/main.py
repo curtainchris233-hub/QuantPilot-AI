@@ -39,6 +39,7 @@ from api import (
     reports_router,
     monitor_router,
     strategy_lab_router,
+    jobs_router,
 )
 
 # Configure logging
@@ -176,6 +177,7 @@ app.include_router(orderflow_router)
 app.include_router(reports_router)
 app.include_router(monitor_router)
 app.include_router(strategy_lab_router)
+app.include_router(jobs_router)
 
 
 @app.get("/healthz", include_in_schema=False)
@@ -236,7 +238,11 @@ def root():
             "/api/screener/scan",
             "/api/settings/health",
             "/api/settings/llm",
-            "/api/settings/webhook"
+            "/api/settings/webhook",
+            "/api/market/snapshots/{symbol}",
+            "/api/market/datasets/import",
+            "/api/market/datasets/export",
+            "/api/jobs",
         ]
     }
 

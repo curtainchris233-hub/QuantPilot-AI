@@ -433,13 +433,14 @@ _alert_tables_ready_engine_id: Optional[int] = None
 _monitor_tables_ready_engine_id: Optional[int] = None
 _strategy_tables_ready_engine_id: Optional[int] = None
 _onchain_tables_ready_engine_id: Optional[int] = None
+_local_job_tables_ready_engine_id: Optional[int] = None
 
 
 def _reset_ready_engine_flags() -> None:
     global _settings_tables_ready_engine_id, _market_tables_ready_engine_id, _intelligence_tables_ready_engine_id
     global _trend_tables_ready_engine_id, _trading_tables_ready_engine_id, _shadow_tables_ready_engine_id
     global _bot_tables_ready_engine_id, _alert_tables_ready_engine_id, _monitor_tables_ready_engine_id
-    global _strategy_tables_ready_engine_id, _onchain_tables_ready_engine_id
+    global _strategy_tables_ready_engine_id, _onchain_tables_ready_engine_id, _local_job_tables_ready_engine_id
     _settings_tables_ready_engine_id = None
     _market_tables_ready_engine_id = None
     _intelligence_tables_ready_engine_id = None
@@ -451,6 +452,7 @@ def _reset_ready_engine_flags() -> None:
     _monitor_tables_ready_engine_id = None
     _strategy_tables_ready_engine_id = None
     _onchain_tables_ready_engine_id = None
+    _local_job_tables_ready_engine_id = None
     try:
         import sys
 
@@ -508,6 +510,18 @@ def rebind_database_engine(database_url: Optional[str] = None):
                 old_engine.dispose()
             except Exception:
                 pass
+    try:
+        from storage.local_market_store import cleanup_orphan_parquet_temps
+
+        cleanup_orphan_parquet_temps()
+    except Exception:
+        pass
+    try:
+        from jobs.runner import recover_interrupted_local_jobs
+
+        recover_interrupted_local_jobs(engine)
+    except Exception:
+        pass
     return engine
 
 
@@ -543,6 +557,7 @@ def ensure_market_tables(target_engine=None) -> None:
             DataSourceHealth,
             FundamentalSnapshotRecord,
         )
+        from models.market_manifest import ParquetSnapshotManifest
 
         Base.metadata.create_all(
             bind=eng,
@@ -551,6 +566,7 @@ def ensure_market_tables(target_engine=None) -> None:
                 HistoricalBar.__table__,
                 DataSourceHealth.__table__,
                 FundamentalSnapshotRecord.__table__,
+                ParquetSnapshotManifest.__table__,
             ],
         )
         _migrate_columns(eng)
@@ -782,9 +798,28 @@ def ensure_onchain_tables(target_engine=None) -> None:
             _onchain_tables_ready_engine_id = id(eng)
 
 
+def ensure_local_job_tables(target_engine=None) -> None:
+    """Idempotently create LocalResearchJob table for /api/jobs state machine."""
+    global _local_job_tables_ready_engine_id
+    eng = target_engine or engine
+    if target_engine is None and _local_job_tables_ready_engine_id == id(eng):
+        return
+    with _schema_lock:
+        if target_engine is None and _local_job_tables_ready_engine_id == id(eng):
+            return
+        from models.local_job import LocalResearchJob
+
+        Base.metadata.create_all(
+            bind=eng,
+            tables=[LocalResearchJob.__table__],
+        )
+        if target_engine is None:
+            _local_job_tables_ready_engine_id = id(eng)
+
+
 def init_db():
-    global _settings_tables_ready_engine_id, _market_tables_ready_engine_id, _intelligence_tables_ready_engine_id, _trend_tables_ready_engine_id, _trading_tables_ready_engine_id, _shadow_tables_ready_engine_id, _bot_tables_ready_engine_id, _alert_tables_ready_engine_id, _monitor_tables_ready_engine_id, _strategy_tables_ready_engine_id, _onchain_tables_ready_engine_id
-    from models import market, score, setting, signal, signal_ledger, trade, intelligence, trend, trading, shadow, bot, alerts, alert, monitor, strategy_registry, onchain  # noqa: F401
+    global _settings_tables_ready_engine_id, _market_tables_ready_engine_id, _intelligence_tables_ready_engine_id, _trend_tables_ready_engine_id, _trading_tables_ready_engine_id, _shadow_tables_ready_engine_id, _bot_tables_ready_engine_id, _alert_tables_ready_engine_id, _monitor_tables_ready_engine_id, _strategy_tables_ready_engine_id, _onchain_tables_ready_engine_id, _local_job_tables_ready_engine_id
+    from models import market, market_manifest, local_job, score, setting, signal, signal_ledger, trade, intelligence, trend, trading, shadow, bot, alerts, alert, monitor, strategy_registry, onchain  # noqa: F401
     from sentinel import lease_lock  # noqa: F401
     from services import tv_webhook  # noqa: F401
 
@@ -825,6 +860,19 @@ def init_db():
         _monitor_tables_ready_engine_id = id(engine)
         _strategy_tables_ready_engine_id = id(engine)
         _onchain_tables_ready_engine_id = id(engine)
+        _local_job_tables_ready_engine_id = id(engine)
+    try:
+        from storage.local_market_store import cleanup_orphan_parquet_temps
+
+        cleanup_orphan_parquet_temps()
+    except Exception:
+        pass
+    try:
+        from jobs.runner import recover_interrupted_local_jobs
+
+        recover_interrupted_local_jobs(engine)
+    except Exception:
+        pass
     ensure_default_account()
     logger.info("Database tables initialized successfully.")
 

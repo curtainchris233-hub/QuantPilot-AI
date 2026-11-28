@@ -18,6 +18,7 @@ from data_gateway.cache import (
     TTL_FUNDAMENTALS,
     TTL_KLINE,
     TTL_QUOTE,
+    build_composite_market_cache_key,
 )
 from data_gateway.providers import (
     BarFetchResult,
@@ -66,7 +67,11 @@ from data_gateway.quality import (
     normalize_quality_status,
 )
 from data_gateway.resilience import ProviderResilienceController
-from data_gateway.symbols import default_exchange_for, resolve_symbol_identity
+from data_gateway.symbols import (
+    default_exchange_for,
+    resolve_bar_instrument_meta,
+    resolve_symbol_identity,
+)
 from database import SessionLocal, engine, ensure_market_tables
 from models.market import (
     DataSourceHealth,
@@ -96,11 +101,20 @@ INTERVAL_MAP: Dict[str, str] = {
     "1d": "1d",
     "1D": "1d",
     "1wk": "1wk",
+    "1w": "1wk",
     "1W": "1wk",
     "1WK": "1wk",
     "1mo": "1mo",
     "1M": "1mo",
     "1MO": "1mo",
+    "1h": "60m",
+    "1H": "60m",
+    "60m": "60m",
+    "60M": "60m",
+    "4h": "4h",
+    "4H": "4h",
+    "240m": "4h",
+    "240M": "4h",
 }
 
 FUNDAMENTAL_22_FIELDS: Tuple[str, ...] = (
@@ -172,11 +186,13 @@ def _normalize_interval(interval: Optional[str]) -> str:
     if interval is None:
         return "1d"
     if not isinstance(interval, str):
-        raise ValueError(f"Unsupported interval {interval!r}; supported: 1d, 1wk, 1mo")
+        raise ValueError(f"Unsupported interval {interval!r}; supported: 1d, 1h, 60m, 4h, 240m, 1wk, 1mo")
     raw = interval.strip()
-    norm = INTERVAL_MAP.get(raw) or INTERVAL_MAP.get(raw.upper())
+    if not raw:
+        raise ValueError(f"Unsupported interval {interval!r}; supported: 1d, 1h, 60m, 4h, 240m, 1wk, 1mo")
+    norm = INTERVAL_MAP.get(raw) or INTERVAL_MAP.get(raw.upper()) or INTERVAL_MAP.get(raw.lower())
     if not norm:
-        raise ValueError(f"Unsupported interval {interval!r}; supported: 1d, 1wk, 1mo")
+        raise ValueError(f"Unsupported interval {interval!r}; supported: 1d, 1h, 60m, 4h, 240m, 1wk, 1mo")
     return norm
 
 
@@ -371,11 +387,11 @@ def _resample_bars(daily_bars: List[Dict[str, Any]], norm_interval: str) -> List
         return [
             {
                 "date": str(b["date"])[:10],
-                "open": round(float(b["open"]), 4),
-                "high": round(float(b["high"]), 4),
-                "low": round(float(b["low"]), 4),
-                "close": round(float(b["close"]), 4),
-                "volume": round(max(0.0, float(b["volume"])), 2),
+                "open": round(float(b["open"]), 8),
+                "high": round(float(b["high"]), 8),
+                "low": round(float(b["low"]), 8),
+                "close": round(float(b["close"]), 8),
+                "volume": round(max(0.0, float(b["volume"])), 8),
             }
             for b in daily_bars
         ]
@@ -402,11 +418,11 @@ def _resample_bars(daily_bars: List[Dict[str, Any]], norm_interval: str) -> List
     return [
         {
             "date": str(row["date"])[:10],
-            "open": round(float(row["open"]), 4),
-            "high": round(float(row["high"]), 4),
-            "low": round(float(row["low"]), 4),
-            "close": round(float(row["close"]), 4),
-            "volume": round(max(0.0, float(row["volume"])), 2),
+            "open": round(float(row["open"]), 8),
+            "high": round(float(row["high"]), 8),
+            "low": round(float(row["low"]), 8),
+            "close": round(float(row["close"]), 8),
+            "volume": round(max(0.0, float(row["volume"])), 8),
         }
         for _, row in agg.iterrows()
     ]
@@ -507,12 +523,25 @@ class MarketDataGateway:
     # Thin mockable provider wrapper seams (all live HTTP/yfinance lives in providers.py / openbb_providers.py)
     # ------------------------------------------------------------------
     def _fetch_yahoo_v8_bars(
-        self, ident: Dict[str, str], range_str: str = "2y", interval: str = "1d"
+        self,
+        ident: Dict[str, str],
+        range_str: str = "2y",
+        interval: str = "1d",
+        *,
+        prefer_raw: bool = False,
     ) -> BarFetchResult:
-        return fetch_yahoo_v8_bars(ident, range_str=range_str, interval=interval)
+        return fetch_yahoo_v8_bars(
+            ident, range_str=range_str, interval=interval, prefer_raw=prefer_raw
+        )
 
-    def _fetch_yfinance_bars(self, ident: Dict[str, str], period: str = "2y") -> BarFetchResult:
-        return fetch_yfinance_bars(ident, period=period)
+    def _fetch_yfinance_bars(
+        self,
+        ident: Dict[str, str],
+        period: str = "2y",
+        *,
+        prefer_raw: bool = False,
+    ) -> BarFetchResult:
+        return fetch_yfinance_bars(ident, period=period, prefer_raw=prefer_raw)
 
     def _fetch_cboe_bars(self, ident: Dict[str, str]) -> BarFetchResult:
         return fetch_cboe_bars(ident)
@@ -597,10 +626,24 @@ class MarketDataGateway:
         ident: Dict[str, str],
         yahoo_range: str,
         tencent_count: int,
+        *,
+        prefer_raw: bool = False,
     ) -> BarFetchResult:
         if prov_name == "yahoo_v8":
+            if prefer_raw:
+                try:
+                    return self._fetch_yahoo_v8_bars(
+                        ident, range_str=yahoo_range, interval="1d", prefer_raw=True
+                    )
+                except TypeError:
+                    return self._fetch_yahoo_v8_bars(ident, range_str=yahoo_range, interval="1d")
             return self._fetch_yahoo_v8_bars(ident, range_str=yahoo_range, interval="1d")
         if prov_name == "yfinance":
+            if prefer_raw:
+                try:
+                    return self._fetch_yfinance_bars(ident, period=yahoo_range, prefer_raw=True)
+                except TypeError:
+                    return self._fetch_yfinance_bars(ident, period=yahoo_range)
             return self._fetch_yfinance_bars(ident, period=yahoo_range)
         if prov_name == "cboe_cdn":
             return self._fetch_cboe_bars(ident)
@@ -750,6 +793,8 @@ class MarketDataGateway:
         tencent_count: int,
         skip_providers: Optional[Set[str]] = None,
         force_refresh: bool = False,
+        *,
+        prefer_raw: bool = False,
     ) -> Tuple[Optional[BarFetchResult], List[str]]:
         providers = MARKET_BAR_PROVIDERS.get(ident["market"], MARKET_BAR_PROVIDERS["us_equity"])
         skipped = skip_providers or set()
@@ -762,12 +807,21 @@ class MarketDataGateway:
             was_fallback = len(tried) > 1 or bool(skipped)
             try:
                 with self.resilience.acquire_slot(prov_name):
-                    result = self._dispatch_bar_provider(
-                        prov_name,
-                        ident,
-                        yahoo_range=yahoo_range,
-                        tencent_count=tencent_count,
-                    )
+                    if prefer_raw:
+                        result = self._dispatch_bar_provider(
+                            prov_name,
+                            ident,
+                            yahoo_range=yahoo_range,
+                            tencent_count=tencent_count,
+                            prefer_raw=True,
+                        )
+                    else:
+                        result = self._dispatch_bar_provider(
+                            prov_name,
+                            ident,
+                            yahoo_range=yahoo_range,
+                            tencent_count=tencent_count,
+                        )
                 elapsed_ms = (time.perf_counter() - t0) * 1000.0
                 if result and result.bars:
                     self.resilience.record_success(prov_name)
@@ -1098,10 +1152,54 @@ class MarketDataGateway:
         force_refresh: bool = False,
     ) -> Tuple[List[Dict[str, Any]], Dict[str, Any]]:
         ident = resolve_symbol_identity(symbol)
+        meta = resolve_bar_instrument_meta(symbol)
         norm_period = _normalize_period(period)
         norm_interval = _normalize_interval(interval)
         canonical = ident["canonical"]
-        cache_key = f"bars:{canonical}:{norm_period}:{norm_interval}"
+
+        # Intraday 1h/60m and 4h/240m route through multi-provider intraday + LocalMarketStore persistence
+        if norm_interval in ("60m", "4h"):
+            trend_bars, trend_prov = self.get_trend_bars(
+                symbol,
+                interval=norm_interval,
+                period=norm_period,
+                force_refresh=force_refresh,
+            )
+            now_utc = datetime.now(timezone.utc)
+            today_local = now_utc.astimezone(ZoneInfo(ident["timezone"])).date()
+            cutoff_date = _compute_target_start(norm_period, today_local).isoformat()
+            sliced_intra = [
+                b for b in trend_bars if str(b.get("date") or b.get("label") or "")[:10] >= cutoff_date
+            ]
+            if not sliced_intra:
+                sliced_intra = list(trend_bars)
+            clean_intra: List[Dict[str, Any]] = []
+            for b in sliced_intra:
+                item: Dict[str, Any] = {
+                    "date": str(b.get("date") or b.get("label") or ""),
+                    "open": round(float(b["open"]), 8),
+                    "high": round(float(b["high"]), 8),
+                    "low": round(float(b["low"]), 8),
+                    "close": round(float(b["close"]), 8),
+                    "volume": round(max(0.0, float(b.get("volume", 0.0) or 0.0)), 8),
+                }
+                if "closed" in b or "is_closed" in b:
+                    c_flag = bool(b.get("closed") if "closed" in b else b.get("is_closed", True))
+                    item["closed"] = c_flag
+                clean_intra.append(item)
+            return clean_intra, trend_prov
+
+        cache_key = build_composite_market_cache_key(
+            "bars",
+            canonical_symbol=canonical,
+            market=meta["market_code"],
+            instrument_id=meta["instrument_id"],
+            interval=norm_interval,
+            source_id="auto",
+            adjustment="default",
+            currency=ident["currency"],
+            range_or_version=norm_period,
+        )
 
         if force_refresh:
             self.cache.invalidate_prefix(f"bars:{canonical}:")
@@ -1195,9 +1293,6 @@ class MarketDataGateway:
                     else:
                         final_daily = list(bar_result.bars)
                 else:
-                    # Incompatible fallback (e.g. unadjusted Tencent tail when DB holds adjusted):
-                    # fetch a full self-consistent window from the winning provider and serve it
-                    # directly WITHOUT corrupting DB's existing consistent series.
                     self_consistent_bars = bar_result.bars
                     if plan["action"] == "fetch_incremental" and bar_result.source != "stooq":
                         full_spec = PERIOD_SPECS[norm_period]
@@ -1225,8 +1320,6 @@ class MarketDataGateway:
                         )
                         and _bars_cover_period_window(existing_bars, norm_period, today_local)
                     ):
-                        # Refuse to return or cache a truncated incompatible tail when DB
-                        # already holds complete history for the requested window.
                         use_live_result = False
                     else:
                         final_daily = self_consistent_bars
@@ -1248,8 +1341,6 @@ class MarketDataGateway:
                     and db_mode == fetched_mode
                     and not plan["replace_incompatible"]
                 ):
-                    # DB write failed transiently: merge existing DB bars + freshly fetched bars
-                    # in memory (new wins on overlap) so fresh bars are never silently discarded.
                     merged: Dict[str, Dict[str, Any]] = {
                         b["date"]: b for b in existing_bars
                     }
@@ -1329,6 +1420,50 @@ class MarketDataGateway:
             }
             return resampled, provenance
 
+        # Secondary offline fallback: warm LocalMarketStore Parquet snapshot (excluding USER_IMPORTED!)
+        try:
+            from storage.local_market_store import local_market_store
+
+            snap_fallback = local_market_store.query_snapshot(
+                canonical,
+                interval="1d",
+                adjustment=None,
+                include_user_imported=False,
+            )
+            if snap_fallback and snap_fallback.get("bars"):
+                pq_daily = [
+                    {
+                        "date": str(b.get("session_date") or b["date"])[:10],
+                        "open": float(b["open"]),
+                        "high": float(b["high"]),
+                        "low": float(b["low"]),
+                        "close": float(b["close"]),
+                        "volume": float(b["volume"]),
+                    }
+                    for b in snap_fallback["bars"]
+                ]
+                sliced_pq = _slice_bars_to_period(
+                    pq_daily, norm_period, today_local, allow_stale_anchor=True
+                )
+                resampled_pq = _resample_bars(sliced_pq, norm_interval)
+                tried = _merge_unique(tried, ["local_parquet_store"])
+                provenance = {
+                    "source": snap_fallback.get("source_id") or "local_parquet_store",
+                    "quality_status": QualityStatus.STALE,
+                    "fetched_at": snap_fallback.get("fetched_at_utc")
+                    or datetime.now(timezone.utc).isoformat(),
+                    "fallback_chain_tried": tried,
+                    "cache_hit": True,
+                    "canonical_symbol": canonical,
+                    "market": ident["market"],
+                    "timezone": ident["timezone"],
+                    "currency": ident["currency"],
+                    "adjustment_mode": snap_fallback.get("adjustment") or "raw",
+                }
+                return resampled_pq, provenance
+        except Exception:
+            pass
+
         # Cold empty DB + all live providers failed -> UNAVAILABLE (INV-01)
         provenance = {
             "source": "none",
@@ -1364,11 +1499,14 @@ class MarketDataGateway:
         now_utc = datetime.now(timezone.utc)
         out: List[Dict[str, Any]] = []
         for b in bars:
-            if "is_closed" in b:
-                if b["is_closed"]:
+            if "closed" in b and b["closed"] is not None:
+                if bool(b["closed"]):
+                    out.append(b)
+            elif "is_closed" in b and b["is_closed"] is not None:
+                if bool(b["is_closed"]):
                     out.append(b)
             elif _is_bar_closed_for_market(str(b.get("date") or ""), mkt, now_utc):
-                out.append({**b, "is_closed": True})
+                out.append({**b, "is_closed": True, "closed": True})
         return out
 
     def get_trend_bars(
@@ -1378,21 +1516,31 @@ class MarketDataGateway:
         period: Optional[str] = None,
         force_refresh: bool = False,
     ) -> Tuple[List[Dict[str, Any]], Dict[str, Any]]:
-        """Fetch multi-timeframe OHLCV bars (`1mo`, `1wk`, `1d`, `60m`) for Chanlun analysis.
-
-        Keeps `/api/market/bars/{symbol}` untouched while adding unified `time` and
-        `label` keys plus 60m intraday support with honest degradation provenance.
-        """
+        """Fetch multi-timeframe OHLCV bars (`1mo`, `1wk`, `1d`, `4h`/`240m`, `60m`/`1h`) for Chanlun & charts."""
         ident = resolve_symbol_identity(symbol)
+        meta = resolve_bar_instrument_meta(symbol)
         canonical = ident["canonical"]
         raw_iv = (interval or "1d").strip().lower()
 
-        if raw_iv in ("60m", "1h"):
+        if raw_iv in ("60m", "1h", "4h", "240m"):
+            target_iv = "4h" if raw_iv in ("4h", "240m") else "60m"
+            store_iv = "4h" if target_iv == "4h" else "1h"
             range_str = (period or "3mo").strip().lower()
             if range_str not in ("5d", "1mo", "3mo", "6mo"):
                 range_str = "3mo"
 
-            cache_key = f"trend_60m:{canonical}:{range_str}"
+            ns = "trend_4h" if target_iv == "4h" else "trend_60m"
+            cache_key = build_composite_market_cache_key(
+                ns,
+                canonical_symbol=canonical,
+                market=meta["market_code"],
+                instrument_id=meta["instrument_id"],
+                interval=target_iv,
+                source_id="auto",
+                adjustment="raw",
+                currency=ident["currency"],
+                range_or_version=range_str,
+            )
             if not force_refresh:
                 cached = self.cache.get(cache_key)
                 if isinstance(cached, dict) and isinstance(cached.get("bars"), list):
@@ -1405,15 +1553,15 @@ class MarketDataGateway:
             if ident["market"] == "crypto":
                 intraday_candidates.extend(
                     [
-                        ("okx_public", lambda: self._fetch_okx_public_bars(ident, interval="60m", limit=300)),
-                        ("binance_public", lambda: self._fetch_binance_public_bars(ident, interval="60m", limit=500)),
+                        ("okx_public", lambda: self._fetch_okx_public_bars(ident, interval=target_iv, limit=300)),
+                        ("binance_public", lambda: self._fetch_binance_public_bars(ident, interval=target_iv, limit=500)),
                     ]
                 )
             if ident.get("yahoo"):
                 intraday_candidates.extend(
                     [
-                        ("yahoo_v8", lambda: self._fetch_yahoo_v8_intraday_bars(ident, range_str=range_str, interval="60m")),
-                        ("yfinance", lambda: self._fetch_yfinance_intraday_bars(ident, period=range_str, interval="60m")),
+                        ("yahoo_v8", lambda: self._fetch_yahoo_v8_intraday_bars(ident, range_str=range_str, interval=target_iv)),
+                        ("yfinance", lambda: self._fetch_yfinance_intraday_bars(ident, period=range_str, interval=target_iv)),
                     ]
                 )
 
@@ -1425,33 +1573,102 @@ class MarketDataGateway:
                     elapsed_ms = (time.perf_counter() - t0) * 1000.0
                     if res.bars:
                         self._record_health(prov_name, elapsed_ms, True)
+                        fetched_iso = datetime.now(timezone.utc).isoformat()
+                        qual = (
+                            QualityStatus.REALTIME
+                            if prov_name in ("okx_public", "binance_public")
+                            else QualityStatus.DELAYED
+                        )
+                        try:
+                            from storage.local_market_store import local_market_store
+
+                            local_market_store.commit_snapshot(
+                                symbol=canonical,
+                                raw_bars=res.bars,
+                                interval=store_iv,
+                                source_id=res.source,
+                                adjustment="raw",
+                                fetched_at_utc=fetched_iso,
+                                quality=qual,
+                                mode="merge",
+                            )
+                        except Exception as store_exc:
+                            logger.debug("Intraday Parquet commit skipped for %s: %s", canonical, store_exc)
+
                         prov = {
                             "source": res.source,
-                            "quality_status": (
-                                QualityStatus.REALTIME
-                                if prov_name in ("okx_public", "binance_public")
-                                else QualityStatus.DELAYED
-                            ),
-                            "fetched_at": datetime.now(timezone.utc).isoformat(),
+                            "quality_status": qual,
+                            "fetched_at": fetched_iso,
                             "fallback_chain_tried": tried,
                             "cache_hit": False,
                             "canonical_symbol": canonical,
                             "market": ident["market"],
                             "timezone": ident["timezone"],
                             "currency": ident["currency"],
-                            "interval": "60m",
+                            "interval": target_iv,
                         }
                         self.cache.set(cache_key, {"bars": res.bars, "provenance": prov}, ttl_seconds=180)
                         return res.bars, prov
                 except Exception as exc:  # noqa: BLE001
                     elapsed_ms = (time.perf_counter() - t0) * 1000.0
                     self._record_health(prov_name, elapsed_ms, False, str(exc))
-                    logger.warning("60m bar fetch failed via %s for %s: %s", prov_name, canonical, exc)
+                    logger.warning("%s bar fetch failed via %s for %s: %s", target_iv, prov_name, canonical, exc)
 
+            # Offline fallback to persisted LocalMarketStore intraday snapshot
+            try:
+                from storage.local_market_store import local_market_store
+
+                snap_intra = local_market_store.query_snapshot(
+                    canonical,
+                    interval=store_iv,
+                    adjustment=None,
+                    include_user_imported=False,
+                )
+                if snap_intra and snap_intra.get("bars"):
+                    restored: List[Dict[str, Any]] = []
+                    for b in snap_intra["bars"]:
+                        ts_iso = str(b.get("bar_start_utc") or "").replace("Z", "+00:00")
+                        try:
+                            ts_int = int(datetime.fromisoformat(ts_iso).timestamp())
+                        except Exception:
+                            ts_int = 0
+                        lbl = str(b.get("date") or b.get("session_date") or "")
+                        c_flag = bool(b.get("closed", True))
+                        restored.append(
+                            {
+                                "time": ts_int or lbl,
+                                "label": lbl,
+                                "date": lbl,
+                                "open": float(b["open"]),
+                                "high": float(b["high"]),
+                                "low": float(b["low"]),
+                                "close": float(b["close"]),
+                                "volume": float(b["volume"]),
+                                "closed": c_flag,
+                                "is_closed": c_flag,
+                            }
+                        )
+                    tried = _merge_unique(tried, ["local_parquet_store"])
+                    return restored, {
+                        "source": snap_intra.get("source_id") or "local_parquet_store",
+                        "quality_status": QualityStatus.STALE,
+                        "fetched_at": snap_intra.get("fetched_at_utc") or datetime.now(timezone.utc).isoformat(),
+                        "fallback_chain_tried": tried,
+                        "cache_hit": True,
+                        "canonical_symbol": canonical,
+                        "market": ident["market"],
+                        "timezone": ident["timezone"],
+                        "currency": ident["currency"],
+                        "interval": target_iv,
+                    }
+            except Exception:
+                pass
+
+            label_zh = "4 小时" if target_iv == "4h" else "60 分钟"
             reason = (
-                "A 股免费源暂不提供稳定的 60 分钟复权数据"
+                f"A 股免费源暂不提供稳定的 {label_zh}复权数据"
                 if ident["market"] == "a_share"
-                else "当前上游 60 分钟 K 线暂不可用"
+                else f"当前上游 {label_zh} K 线暂不可用"
             )
             return [], {
                 "source": "none",
@@ -1463,7 +1680,7 @@ class MarketDataGateway:
                 "market": ident["market"],
                 "timezone": ident["timezone"],
                 "currency": ident["currency"],
-                "interval": "60m",
+                "interval": target_iv,
                 "unavailable_reason": reason,
             }
 
@@ -1492,6 +1709,192 @@ class MarketDataGateway:
         prov_out = dict(prov)
         prov_out["interval"] = norm_iv
         return normalized, prov_out
+
+    def get_or_fetch_market_snapshot(
+        self,
+        symbol: str,
+        *,
+        interval: str = "1d",
+        adjustment: str = "raw",
+        period: Optional[str] = None,
+        start: Optional[str] = None,
+        end: Optional[str] = None,
+        source_id: Optional[str] = None,
+        quote_currency: Optional[str] = None,
+        dataset_version: Optional[str] = None,
+        snapshot_id: Optional[str] = None,
+        refresh: bool = False,
+    ) -> Optional[Dict[str, Any]]:
+        """Snapshot-first local analytical market history reader with atomic Parquet write-through (D03 / E03 / A07)."""
+        from storage.local_market_store import (
+            BarIdentityMismatchError,
+            local_market_store,
+            normalize_adjustment_mode,
+            normalize_snapshot_interval,
+            validate_iso_date_or_timestamp,
+        )
+
+        ident = resolve_symbol_identity(symbol)
+        meta = resolve_bar_instrument_meta(symbol)
+        canonical = ident["canonical"]
+        norm_iv = normalize_snapshot_interval(interval)
+        norm_adj = normalize_adjustment_mode(adjustment)
+        validate_iso_date_or_timestamp(start, param_name="start")
+        validate_iso_date_or_timestamp(end, param_name="end")
+
+        if quote_currency and quote_currency.strip():
+            req_ccy = quote_currency.strip().upper()
+            if req_ccy != meta["quote_currency"].upper():
+                raise BarIdentityMismatchError(
+                    f"BAR_IDENTITY_MISMATCH: quote_currency={req_ccy!r} conflicts with {canonical} ({meta['quote_currency']!r})"
+                )
+
+        # Frozen version / explicit USER_IMPORTED lookup never triggers live provider overwrite
+        if source_id == "USER_IMPORTED" or dataset_version or snapshot_id:
+            return local_market_store.query_snapshot(
+                canonical,
+                interval=norm_iv,
+                adjustment=norm_adj,
+                source_id=source_id,
+                dataset_version=dataset_version,
+                snapshot_id=snapshot_id,
+                quote_currency=quote_currency,
+                start=start,
+                end=end,
+                include_user_imported=True,
+            )
+
+        if not refresh:
+            warm = local_market_store.query_snapshot(
+                canonical,
+                interval=norm_iv,
+                adjustment=norm_adj,
+                source_id=source_id,
+                quote_currency=quote_currency,
+                start=start,
+                end=end,
+                include_user_imported=False,
+            )
+            if warm is not None:
+                warm["cache_hit"] = True
+                return warm
+
+        # Cold or refresh=True -> fetch from live providers
+        fetched_bars: List[Dict[str, Any]] = []
+        eff_source = source_id or "yahoo_v8"
+        eff_quality = QualityStatus.EOD
+
+        if norm_iv in ("1h", "4h"):
+            target_iv = "4h" if norm_iv == "4h" else "60m"
+            use_range = (period or "3mo").strip().lower()
+            if use_range not in ("5d", "1mo", "3mo", "6mo"):
+                use_range = "3mo"
+            intraday_chain: List[Tuple[str, Any]] = []
+            if ident["market"] == "crypto":
+                intraday_chain.extend(
+                    [
+                        ("okx_public", lambda: self._fetch_okx_public_bars(ident, interval=target_iv, limit=300)),
+                        ("binance_public", lambda: self._fetch_binance_public_bars(ident, interval=target_iv, limit=500)),
+                    ]
+                )
+            if ident.get("yahoo"):
+                intraday_chain.extend(
+                    [
+                        ("yahoo_v8", lambda: self._fetch_yahoo_v8_intraday_bars(ident, range_str=use_range, interval=target_iv)),
+                        ("yfinance", lambda: self._fetch_yfinance_intraday_bars(ident, period=use_range, interval=target_iv)),
+                    ]
+                )
+            for pname, fn in intraday_chain:
+                if source_id and pname != source_id:
+                    continue
+                t0 = time.perf_counter()
+                try:
+                    res = fn()
+                    elapsed_ms = (time.perf_counter() - t0) * 1000.0
+                    if res and res.bars:
+                        self._record_health(pname, elapsed_ms, True)
+                        fetched_bars = list(res.bars)
+                        eff_source = res.source
+                        eff_quality = (
+                            QualityStatus.REALTIME
+                            if pname in ("okx_public", "binance_public")
+                            else QualityStatus.DELAYED
+                        )
+                        break
+                except Exception as exc:
+                    elapsed_ms = (time.perf_counter() - t0) * 1000.0
+                    self._record_health(pname, elapsed_ms, False, str(exc))
+        else:
+            default_p = "5y" if norm_iv == "1mo" else ("3y" if norm_iv == "1wk" else "2y")
+            norm_p = _normalize_period(period or default_p)
+            spec = PERIOD_SPECS[norm_p]
+            prefer_raw = norm_adj in ("raw", "unadjusted")
+            bar_res, _ = self._fetch_live_bars_chain(
+                ident,
+                yahoo_range=spec["yahoo_range"],
+                tencent_count=spec["tencent_count"],
+                force_refresh=True,
+                prefer_raw=prefer_raw,
+            )
+            if bar_res is not None and bar_res.bars:
+                from data_gateway.split_guard import detect_and_heal_bars
+
+                guarded, _ = detect_and_heal_bars(
+                    canonical,
+                    ident["market"],
+                    bar_res.bars,
+                    yahoo_symbol=ident["yahoo"],
+                    allow_network_lookup=True,
+                )
+                today_local = datetime.now(timezone.utc).astimezone(ZoneInfo(ident["timezone"])).date()
+                sliced = _slice_bars_to_period(guarded, norm_p, today_local, allow_stale_anchor=True)
+                fetched_bars = _resample_bars(sliced, norm_iv)
+                eff_source = bar_res.source
+                eff_quality = assess_bar_series_quality(sliced, ident["timezone"], from_db_cache=False)
+
+        if fetched_bars:
+            fetched_now = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
+            commit_meta = local_market_store.commit_snapshot(
+                symbol=canonical,
+                raw_bars=fetched_bars,
+                interval=norm_iv,
+                source_id=eff_source,
+                adjustment=norm_adj,
+                fetched_at_utc=fetched_now,
+                quality=eff_quality,
+                mode="merge",
+            )
+            fresh_snap = local_market_store.query_snapshot(
+                canonical,
+                interval=norm_iv,
+                adjustment=norm_adj,
+                source_id=commit_meta["source_id"],
+                dataset_version=commit_meta["dataset_version"],
+                start=start,
+                end=end,
+                include_user_imported=False,
+            )
+            if fresh_snap is not None:
+                fresh_snap["cache_hit"] = False
+                return fresh_snap
+
+        # Upstream failed during refresh or offline -> preserve prior snapshot & original fetched_at_utc!
+        fallback = local_market_store.query_snapshot(
+            canonical,
+            interval=norm_iv,
+            adjustment=norm_adj,
+            source_id=source_id,
+            quote_currency=quote_currency,
+            start=start,
+            end=end,
+            include_user_imported=False,
+        )
+        if fallback is not None:
+            fallback["cache_hit"] = True
+            fallback["quality"] = QualityStatus.STALE
+            return fallback
+
+        return None
 
     # ------------------------------------------------------------------
     # Real Financial Fundamentals Snapshot (F7 + MD-6 + v4.5 B02 PIT)
@@ -2217,13 +2620,17 @@ class MarketDataGateway:
                 continue
             if o <= 0 or h <= 0 or l <= 0 or c <= 0 or h < l:
                 continue
-            o_r = round(o, 4)
-            h_r = round(max(h, o, c), 4)
-            l_r = round(min(l, o, c), 4)
-            c_r = round(c, 4)
+            o_r = round(o, 8)
+            h_r = round(max(h, o, c), 8)
+            l_r = round(min(l, o, c), 8)
+            c_r = round(c, 8)
             if o_r <= 0 or h_r <= 0 or l_r <= 0 or c_r <= 0:
                 continue
-            v_r = round(max(0.0, v if v is not None else 0.0), 2)
+            if not canonical_symbol.endswith("-USDT") and (
+                round(o, 4) <= 0 or round(h, 4) <= 0 or round(l, 4) <= 0 or round(c, 4) <= 0
+            ):
+                continue
+            v_r = round(max(0.0, v if v is not None else 0.0), 8)
             if not math.isfinite(v_r) or v_r < 0.0:
                 v_r = 0.0
             deduped[d_str] = {
@@ -2340,10 +2747,10 @@ class MarketDataGateway:
                     continue
                 if o <= 0 or h <= 0 or l <= 0 or c <= 0 or h < l:
                     continue
-                o_r = round(o, 4)
-                h_r = round(max(h, o, c), 4)
-                l_r = round(min(l, o, c), 4)
-                c_r = round(c, 4)
+                o_r = round(o, 8)
+                h_r = round(max(h, o, c), 8)
+                l_r = round(min(l, o, c), 8)
+                c_r = round(c, 8)
                 if o_r <= 0 or h_r <= 0 or l_r <= 0 or c_r <= 0:
                     continue
                 bars.append(
@@ -2353,7 +2760,7 @@ class MarketDataGateway:
                         "high": h_r,
                         "low": l_r,
                         "close": c_r,
-                        "volume": round(max(0.0, v if v is not None else 0.0), 2),
+                        "volume": round(max(0.0, v if v is not None else 0.0), 8),
                     }
                 )
                 modes.add(r.adjustment_mode if r.adjustment_mode else "unknown")

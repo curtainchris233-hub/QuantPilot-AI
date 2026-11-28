@@ -287,6 +287,26 @@ export interface components {
       status: string;
       [key: string]: unknown;
     };
+    DatasetImportResponse: {
+      adjustment: string;
+      allow_formal_signals: boolean;
+      asset_type?: string | null;
+      bar_end_utc?: string | null;
+      bar_start_utc?: string | null;
+      dataset_version: string;
+      exchange_timezone: string;
+      fetched_at_utc: string;
+      instrument_id: string;
+      interval: string;
+      market: string;
+      quote_currency: string;
+      row_count: number;
+      snapshot_sha256: string;
+      source_id: string;
+      symbol: string;
+      venue?: string | null;
+      [key: string]: unknown;
+    };
     DexPretradeCheckResponse: {
       allowed: boolean;
       asset?: Record<string, unknown>;
@@ -437,6 +457,55 @@ export interface components {
     HTTPValidationError: {
       detail?: Array<components["schemas"]["ValidationError"]>;
     };
+    JobCancelResponse: {
+      cancelled_at_utc: string;
+      job_id: string;
+      status: "CANCELLED";
+      [key: string]: unknown;
+    };
+    JobCreateRequest: {
+      idempotency_key?: string | null;
+      job_type: "backtest" | "parameter_sweep" | "screener_scan" | "ml_evaluate";
+      payload?: Record<string, unknown>;
+    };
+    JobListResponse: {
+      count?: number;
+      items?: Array<components["schemas"]["JobRecordResponse"]>;
+      total?: number;
+      [key: string]: unknown;
+    };
+    JobRecordResponse: {
+      cancelled_at_utc?: string | null;
+      created_at_utc: string;
+      error_code?: string | null;
+      error_message?: string | null;
+      finished_at_utc?: string | null;
+      frozen_input_sha256: string;
+      idempotency_key?: string | null;
+      job_id: string;
+      job_type: "backtest" | "parameter_sweep" | "screener_scan" | "ml_evaluate";
+      progress_done: number;
+      progress_total: number;
+      result?: Record<string, unknown> | null;
+      result_sha256?: string | null;
+      stage: string;
+      started_at_utc?: string | null;
+      status: "QUEUED" | "RUNNING" | "SUCCEEDED" | "FAILED" | "CANCELLED";
+      validation_verdict?: string | null;
+      [key: string]: unknown;
+    };
+    JobSubmittedResponse: {
+      created_at_utc: string;
+      frozen_input_sha256: string;
+      idempotency_key?: string | null;
+      job_id: string;
+      job_type: "backtest" | "parameter_sweep" | "screener_scan" | "ml_evaluate";
+      progress_done: number;
+      progress_total: number;
+      stage: string;
+      status: "QUEUED" | "RUNNING" | "SUCCEEDED" | "FAILED" | "CANCELLED";
+      [key: string]: unknown;
+    };
     KillSwitchResponse: {
       cancelled_orders?: number;
       halted_bots?: number;
@@ -522,6 +591,29 @@ export interface components {
       risk_lock?: Record<string, unknown> | null;
       updated_at?: string | null;
       vix_regime?: Record<string, unknown> | null;
+      [key: string]: unknown;
+    };
+    MarketSnapshotResponse: {
+      adjustment: string;
+      asset_type: string;
+      available_at_utc?: string | null;
+      bar_end_utc?: string | null;
+      bar_start_utc?: string | null;
+      bars?: Array<components["schemas"]["BarItem"]>;
+      cache_hit: boolean;
+      dataset_version: string;
+      exchange_timezone: string;
+      fetched_at_utc: string;
+      instrument_id: string;
+      interval: string;
+      market: string;
+      quality: "REALTIME" | "DELAYED" | "EOD" | "STALE" | "UNAVAILABLE" | "PIT_FILTERED" | (string & {});
+      quote_currency: string;
+      row_count: number;
+      snapshot_sha256: string;
+      source_id: string;
+      symbol: string;
+      venue: string;
       [key: string]: unknown;
     };
     MarketTemperatureResponse: {
@@ -1703,6 +1795,7 @@ export type DailyReportGenerateResponse = components["schemas"]["DailyReportGene
 export type DailyReportSendResponse = components["schemas"]["DailyReportSendResponse"];
 export type DailyReportsListResponse = components["schemas"]["DailyReportsListResponse"];
 export type DataSourceHealthItem = components["schemas"]["DataSourceHealthItem"];
+export type DatasetImportResponse = components["schemas"]["DatasetImportResponse"];
 export type DexPretradeCheckResponse = components["schemas"]["DexPretradeCheckResponse"];
 export type EventAnalysisResponse = components["schemas"]["EventAnalysisResponse"];
 export type ExecutionOrdersListResponse = components["schemas"]["ExecutionOrdersListResponse"];
@@ -1714,6 +1807,11 @@ export type FundamentalsProvenance = components["schemas"]["FundamentalsProvenan
 export type FundamentalsResponse = components["schemas"]["FundamentalsResponse"];
 export type FxRatesResponse = components["schemas"]["FxRatesResponse"];
 export type HTTPValidationError = components["schemas"]["HTTPValidationError"];
+export type JobCancelResponse = components["schemas"]["JobCancelResponse"];
+export type JobCreateRequest = components["schemas"]["JobCreateRequest"];
+export type JobListResponse = components["schemas"]["JobListResponse"];
+export type JobRecordResponse = components["schemas"]["JobRecordResponse"];
+export type JobSubmittedResponse = components["schemas"]["JobSubmittedResponse"];
 export type KillSwitchResponse = components["schemas"]["KillSwitchResponse"];
 export type LlmConnectionTestResponse = components["schemas"]["LlmConnectionTestResponse"];
 export type LlmSettingsPublicResponse = components["schemas"]["LlmSettingsPublicResponse"];
@@ -1723,6 +1821,7 @@ export type MacroRatesResponse = components["schemas"]["MacroRatesResponse"];
 export type MarketNewsResponse = components["schemas"]["MarketNewsResponse"];
 export type MarketOverviewResponse = components["schemas"]["MarketOverviewResponse"];
 export type MarketRegimeResponse = components["schemas"]["MarketRegimeResponse"];
+export type MarketSnapshotResponse = components["schemas"]["MarketSnapshotResponse"];
 export type MarketTemperatureResponse = components["schemas"]["MarketTemperatureResponse"];
 export type MonitorEventsListResponse = components["schemas"]["MonitorEventsListResponse"];
 export type MonitorReliabilityStatusResponse = components["schemas"]["MonitorReliabilityStatusResponse"];
@@ -4018,6 +4117,28 @@ export interface operations {
       };
     };
   };
+  cancel_local_research_job_api_jobs__job_id__cancel_post: {
+    parameters: {
+      path: {
+        job_id: string;
+      };
+      query?: never;
+      header?: never;
+    };
+    requestBody?: never;
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["JobCancelResponse"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
   confirm_order_api_signals_confirm_order_post: {
     parameters: {
       path?: never;
@@ -4081,6 +4202,36 @@ export interface operations {
       "200": {
         content: {
           "application/json": components["schemas"]["ScoreResultResponse"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  export_market_dataset_api_market_datasets_export_get: {
+    parameters: {
+      path?: never;
+      query: {
+        adjustment?: string;
+        dataset_version?: string | null;
+        end?: string | null;
+        format?: string;
+        interval?: string;
+        source_id?: string;
+        start?: string | null;
+        symbol: string;
+      };
+      header?: never;
+    };
+    requestBody?: never;
+    responses: {
+      "200": {
+        content: {
+          "application/octet-stream": string;
+          "text/csv": string;
         };
       };
       "422": {
@@ -4298,6 +4449,28 @@ export interface operations {
       };
     };
   };
+  get_local_research_job_api_jobs__job_id__get: {
+    parameters: {
+      path: {
+        job_id: string;
+      };
+      query?: never;
+      header?: never;
+    };
+    requestBody?: never;
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["JobRecordResponse"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
   get_macro_rates_api_market_macro_get: {
     parameters: {
       path?: never;
@@ -4386,6 +4559,39 @@ export interface operations {
       "200": {
         content: {
           "application/json": components["schemas"]["MarketRegimeResponse"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  get_market_snapshot_api_market_snapshots__symbol__get: {
+    parameters: {
+      path: {
+        symbol: string;
+      };
+      query?: {
+        adjustment?: string;
+        dataset_version?: string | null;
+        end?: string | null;
+        interval?: string;
+        period?: string | null;
+        quote_currency?: string | null;
+        refresh?: boolean;
+        snapshot_id?: string | null;
+        source_id?: string | null;
+        start?: string | null;
+      };
+      header?: never;
+    };
+    requestBody?: never;
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["MarketSnapshotResponse"];
         };
       };
       "422": {
@@ -4893,6 +5099,45 @@ export interface operations {
       };
     };
   };
+  import_market_dataset_api_market_datasets_import_post: {
+    parameters: {
+      path?: never;
+      query?: never;
+      header?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": {
+          adjustment?: string;
+          content?: string;
+          content_base64?: string;
+          exchange_timezone?: string;
+          format?: "csv" | "parquet";
+          interval?: string;
+          market?: string;
+          quote_currency?: string;
+          symbol: string;
+        };
+        "multipart/form-data": {
+          adjustment?: string;
+          exchange_timezone?: string;
+          file: string;
+          format?: "csv" | "parquet";
+          interval?: string;
+          market?: string;
+          quote_currency?: string;
+          symbol: string;
+        };
+      };
+    };
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["DatasetImportResponse"];
+        };
+      };
+    };
+  };
   intelligence_analyze_event_api_intelligence_analyze_event_post: {
     parameters: {
       path?: never;
@@ -4933,6 +5178,30 @@ export interface operations {
       "200": {
         content: {
           "application/json": components["schemas"]["MarketNewsResponse"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  list_local_research_jobs_api_jobs_get: {
+    parameters: {
+      path?: never;
+      query?: {
+        job_type?: string | null;
+        limit?: number;
+        status?: string | null;
+      };
+      header?: never;
+    };
+    requestBody?: never;
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["JobListResponse"];
         };
       };
       "422": {
@@ -5098,6 +5367,30 @@ export interface operations {
       "200": {
         content: {
           "text/event-stream": string;
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  submit_local_research_job_api_jobs_post: {
+    parameters: {
+      path?: never;
+      query?: never;
+      header?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["JobCreateRequest"];
+      };
+    };
+    responses: {
+      "202": {
+        content: {
+          "application/json": components["schemas"]["JobSubmittedResponse"];
         };
       };
       "422": {
@@ -5589,8 +5882,24 @@ export interface paths {
   "/api/intelligence/news": {
     get: operations["intelligence_market_news_api_intelligence_news_get"];
   };
+  "/api/jobs": {
+    get: operations["list_local_research_jobs_api_jobs_get"];
+    post: operations["submit_local_research_job_api_jobs_post"];
+  };
+  "/api/jobs/{job_id}": {
+    get: operations["get_local_research_job_api_jobs__job_id__get"];
+  };
+  "/api/jobs/{job_id}/cancel": {
+    post: operations["cancel_local_research_job_api_jobs__job_id__cancel_post"];
+  };
   "/api/market/bars/{symbol}": {
     get: operations["get_bars_api_market_bars__symbol__get"];
+  };
+  "/api/market/datasets/export": {
+    get: operations["export_market_dataset_api_market_datasets_export_get"];
+  };
+  "/api/market/datasets/import": {
+    post: operations["import_market_dataset_api_market_datasets_import_post"];
   };
   "/api/market/fundamentals/{symbol}": {
     get: operations["get_fundamentals_api_market_fundamentals__symbol__get"];
@@ -5627,6 +5936,9 @@ export interface paths {
   };
   "/api/market/sectors": {
     get: operations["get_sector_heatmap_api_market_sectors_get"];
+  };
+  "/api/market/snapshots/{symbol}": {
+    get: operations["get_market_snapshot_api_market_snapshots__symbol__get"];
   };
   "/api/market/sr-anchors/{symbol}": {
     get: operations["get_symbol_sr_anchors_api_market_sr_anchors__symbol__get"];

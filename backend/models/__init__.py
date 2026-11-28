@@ -16,6 +16,8 @@ from models.bot import TradingBot, BotRunLog
 from models.alerts import PriceAlert
 from models.alert import AlertLedger
 from models.signal_ledger import SignalLedgerEntry
+from models.market_manifest import ParquetSnapshotManifest
+from models.local_job import LocalResearchJob
 
 __all__ = [
     "StockQuote",
@@ -45,5 +47,7 @@ __all__ = [
     "PriceAlert",
     "AlertLedger",
     "SignalLedgerEntry",
+    "ParquetSnapshotManifest",
+    "LocalResearchJob",
 ]
 

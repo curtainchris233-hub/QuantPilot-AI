@@ -1900,6 +1900,125 @@
         "title": "DataSourceHealthItem",
         "type": "object"
       },
+      "DatasetImportResponse": {
+        "additionalProperties": true,
+        "description": "Validated CSV / Parquet local research dataset import response (F11 / §5.2).",
+        "properties": {
+          "adjustment": {
+            "title": "Adjustment",
+            "type": "string"
+          },
+          "allow_formal_signals": {
+            "title": "Allow Formal Signals",
+            "type": "boolean"
+          },
+          "asset_type": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Asset Type"
+          },
+          "bar_end_utc": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Bar End Utc"
+          },
+          "bar_start_utc": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Bar Start Utc"
+          },
+          "dataset_version": {
+            "title": "Dataset Version",
+            "type": "string"
+          },
+          "exchange_timezone": {
+            "title": "Exchange Timezone",
+            "type": "string"
+          },
+          "fetched_at_utc": {
+            "title": "Fetched At Utc",
+            "type": "string"
+          },
+          "instrument_id": {
+            "title": "Instrument Id",
+            "type": "string"
+          },
+          "interval": {
+            "title": "Interval",
+            "type": "string"
+          },
+          "market": {
+            "title": "Market",
+            "type": "string"
+          },
+          "quote_currency": {
+            "title": "Quote Currency",
+            "type": "string"
+          },
+          "row_count": {
+            "title": "Row Count",
+            "type": "integer"
+          },
+          "snapshot_sha256": {
+            "title": "Snapshot Sha256",
+            "type": "string"
+          },
+          "source_id": {
+            "title": "Source Id",
+            "type": "string"
+          },
+          "symbol": {
+            "title": "Symbol",
+            "type": "string"
+          },
+          "venue": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Venue"
+          }
+        },
+        "required": [
+          "instrument_id",
+          "symbol",
+          "market",
+          "interval",
+          "source_id",
+          "adjustment",
+          "quote_currency",
+          "exchange_timezone",
+          "allow_formal_signals",
+          "row_count",
+          "dataset_version",
+          "snapshot_sha256",
+          "fetched_at_utc"
+        ],
+        "title": "DatasetImportResponse",
+        "type": "object"
+      },
       "DexPretradeCheckResponse": {
         "additionalProperties": true,
         "properties": {
@@ -3131,6 +3250,326 @@
         "title": "HTTPValidationError",
         "type": "object"
       },
+      "JobCancelResponse": {
+        "additionalProperties": true,
+        "properties": {
+          "cancelled_at_utc": {
+            "title": "Cancelled At Utc",
+            "type": "string"
+          },
+          "job_id": {
+            "title": "Job Id",
+            "type": "string"
+          },
+          "status": {
+            "const": "CANCELLED",
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "job_id",
+          "status",
+          "cancelled_at_utc"
+        ],
+        "title": "JobCancelResponse",
+        "type": "object"
+      },
+      "JobCreateRequest": {
+        "properties": {
+          "idempotency_key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Idempotency Key"
+          },
+          "job_type": {
+            "enum": [
+              "backtest",
+              "parameter_sweep",
+              "screener_scan",
+              "ml_evaluate"
+            ],
+            "title": "Job Type",
+            "type": "string"
+          },
+          "payload": {
+            "additionalProperties": true,
+            "title": "Payload",
+            "type": "object"
+          }
+        },
+        "required": [
+          "job_type"
+        ],
+        "title": "JobCreateRequest",
+        "type": "object"
+      },
+      "JobListResponse": {
+        "additionalProperties": true,
+        "properties": {
+          "count": {
+            "default": 0,
+            "title": "Count",
+            "type": "integer"
+          },
+          "items": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/JobRecordResponse"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "total": {
+            "default": 0,
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "title": "JobListResponse",
+        "type": "object"
+      },
+      "JobRecordResponse": {
+        "additionalProperties": true,
+        "properties": {
+          "cancelled_at_utc": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cancelled At Utc"
+          },
+          "created_at_utc": {
+            "title": "Created At Utc",
+            "type": "string"
+          },
+          "error_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error Code"
+          },
+          "error_message": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error Message"
+          },
+          "finished_at_utc": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finished At Utc"
+          },
+          "frozen_input_sha256": {
+            "title": "Frozen Input Sha256",
+            "type": "string"
+          },
+          "idempotency_key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Idempotency Key"
+          },
+          "job_id": {
+            "title": "Job Id",
+            "type": "string"
+          },
+          "job_type": {
+            "enum": [
+              "backtest",
+              "parameter_sweep",
+              "screener_scan",
+              "ml_evaluate"
+            ],
+            "title": "Job Type",
+            "type": "string"
+          },
+          "progress_done": {
+            "title": "Progress Done",
+            "type": "integer"
+          },
+          "progress_total": {
+            "title": "Progress Total",
+            "type": "integer"
+          },
+          "result": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Result"
+          },
+          "result_sha256": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Result Sha256"
+          },
+          "stage": {
+            "title": "Stage",
+            "type": "string"
+          },
+          "started_at_utc": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Started At Utc"
+          },
+          "status": {
+            "enum": [
+              "QUEUED",
+              "RUNNING",
+              "SUCCEEDED",
+              "FAILED",
+              "CANCELLED"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "validation_verdict": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Validation Verdict"
+          }
+        },
+        "required": [
+          "job_id",
+          "job_type",
+          "status",
+          "stage",
+          "progress_done",
+          "progress_total",
+          "frozen_input_sha256",
+          "created_at_utc"
+        ],
+        "title": "JobRecordResponse",
+        "type": "object"
+      },
+      "JobSubmittedResponse": {
+        "additionalProperties": true,
+        "properties": {
+          "created_at_utc": {
+            "title": "Created At Utc",
+            "type": "string"
+          },
+          "frozen_input_sha256": {
+            "title": "Frozen Input Sha256",
+            "type": "string"
+          },
+          "idempotency_key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Idempotency Key"
+          },
+          "job_id": {
+            "title": "Job Id",
+            "type": "string"
+          },
+          "job_type": {
+            "enum": [
+              "backtest",
+              "parameter_sweep",
+              "screener_scan",
+              "ml_evaluate"
+            ],
+            "title": "Job Type",
+            "type": "string"
+          },
+          "progress_done": {
+            "title": "Progress Done",
+            "type": "integer"
+          },
+          "progress_total": {
+            "title": "Progress Total",
+            "type": "integer"
+          },
+          "stage": {
+            "title": "Stage",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "QUEUED",
+              "RUNNING",
+              "SUCCEEDED",
+              "FAILED",
+              "CANCELLED"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "job_id",
+          "job_type",
+          "status",
+          "stage",
+          "progress_done",
+          "progress_total",
+          "frozen_input_sha256",
+          "created_at_utc"
+        ],
+        "title": "JobSubmittedResponse",
+        "type": "object"
+      },
       "KillSwitchResponse": {
         "additionalProperties": true,
         "properties": {
@@ -3761,6 +4200,152 @@
           }
         },
         "title": "MarketRegimeResponse",
+        "type": "object"
+      },
+      "MarketSnapshotResponse": {
+        "additionalProperties": true,
+        "description": "Canonical local analytical snapshot response (PROJECT.md § Contract 3 / D03 / E03).",
+        "properties": {
+          "adjustment": {
+            "title": "Adjustment",
+            "type": "string"
+          },
+          "asset_type": {
+            "title": "Asset Type",
+            "type": "string"
+          },
+          "available_at_utc": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Available At Utc"
+          },
+          "bar_end_utc": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Bar End Utc"
+          },
+          "bar_start_utc": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Bar Start Utc"
+          },
+          "bars": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/BarItem"
+            },
+            "title": "Bars",
+            "type": "array"
+          },
+          "cache_hit": {
+            "title": "Cache Hit",
+            "type": "boolean"
+          },
+          "dataset_version": {
+            "title": "Dataset Version",
+            "type": "string"
+          },
+          "exchange_timezone": {
+            "title": "Exchange Timezone",
+            "type": "string"
+          },
+          "fetched_at_utc": {
+            "title": "Fetched At Utc",
+            "type": "string"
+          },
+          "instrument_id": {
+            "title": "Instrument Id",
+            "type": "string"
+          },
+          "interval": {
+            "title": "Interval",
+            "type": "string"
+          },
+          "market": {
+            "title": "Market",
+            "type": "string"
+          },
+          "quality": {
+            "anyOf": [
+              {
+                "enum": [
+                  "REALTIME",
+                  "DELAYED",
+                  "EOD",
+                  "STALE",
+                  "UNAVAILABLE",
+                  "PIT_FILTERED"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "title": "Quality"
+          },
+          "quote_currency": {
+            "title": "Quote Currency",
+            "type": "string"
+          },
+          "row_count": {
+            "title": "Row Count",
+            "type": "integer"
+          },
+          "snapshot_sha256": {
+            "title": "Snapshot Sha256",
+            "type": "string"
+          },
+          "source_id": {
+            "title": "Source Id",
+            "type": "string"
+          },
+          "symbol": {
+            "title": "Symbol",
+            "type": "string"
+          },
+          "venue": {
+            "title": "Venue",
+            "type": "string"
+          }
+        },
+        "required": [
+          "instrument_id",
+          "market",
+          "symbol",
+          "venue",
+          "quote_currency",
+          "asset_type",
+          "interval",
+          "source_id",
+          "adjustment",
+          "exchange_timezone",
+          "dataset_version",
+          "snapshot_sha256",
+          "row_count",
+          "fetched_at_utc",
+          "quality",
+          "cache_hit"
+        ],
+        "title": "MarketSnapshotResponse",
         "type": "object"
       },
       "MarketTemperatureResponse": {
@@ -12436,6 +13021,216 @@
         ]
       }
     },
+    "/api/jobs": {
+      "get": {
+        "description": "List local research jobs ordered newest-first.",
+        "operationId": "list_local_research_jobs_api_jobs_get",
+        "parameters": [
+          {
+            "description": "Filter by job status",
+            "in": "query",
+            "name": "status",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Filter by job status",
+              "title": "Status"
+            }
+          },
+          {
+            "description": "Filter by job_type",
+            "in": "query",
+            "name": "job_type",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Filter by job_type",
+              "title": "Job Type"
+            }
+          },
+          {
+            "description": "Max jobs returned",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "description": "Max jobs returned",
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JobListResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Local Research Jobs",
+        "tags": [
+          "Local Research Jobs"
+        ]
+      },
+      "post": {
+        "description": "Enqueue an asynchronous local research job (backtest, parameter_sweep, screener_scan, ml_evaluate).",
+        "operationId": "submit_local_research_job_api_jobs_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/JobCreateRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JobSubmittedResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Submit Local Research Job",
+        "tags": [
+          "Local Research Jobs"
+        ]
+      }
+    },
+    "/api/jobs/{job_id}": {
+      "get": {
+        "description": "Retrieve status, honest x/y progress, validation_verdict, and result for a local research job.",
+        "operationId": "get_local_research_job_api_jobs__job_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "title": "Job Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JobRecordResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Local Research Job",
+        "tags": [
+          "Local Research Jobs"
+        ]
+      }
+    },
+    "/api/jobs/{job_id}/cancel": {
+      "post": {
+        "description": "Cooperatively cancel an in-flight local research job without committing partial results.",
+        "operationId": "cancel_local_research_job_api_jobs__job_id__cancel_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "title": "Job Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JobCancelResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Cancel Local Research Job",
+        "tags": [
+          "Local Research Jobs"
+        ]
+      }
+    },
     "/api/market/bars/{symbol}": {
       "get": {
         "description": "Get historical OHLCV bars for candlestick charts and quantitative calculation.\nPreserves bare Bar[] response shape (H3).",
@@ -12463,13 +13258,13 @@
             }
           },
           {
-            "description": "1d, 1wk, 1mo (case-insensitive: 1D, 1W, 1M)",
+            "description": "1d, 1h, 60m, 4h, 240m, 1wk, 1mo",
             "in": "query",
             "name": "interval",
             "required": false,
             "schema": {
               "default": "1d",
-              "description": "1d, 1wk, 1mo (case-insensitive: 1D, 1W, 1M)",
+              "description": "1d, 1h, 60m, 4h, 240m, 1wk, 1mo",
               "title": "Interval",
               "type": "string"
             }
@@ -12502,6 +13297,273 @@
           }
         },
         "summary": "Get Bars",
+        "tags": [
+          "Market Data"
+        ]
+      }
+    },
+    "/api/market/datasets/export": {
+      "get": {
+        "description": "Export validated local dataset as UTF-8 CSV or float64 Parquet (F11).",
+        "operationId": "export_market_dataset_api_market_datasets_export_get",
+        "parameters": [
+          {
+            "description": "Ticker symbol to export",
+            "in": "query",
+            "name": "symbol",
+            "required": true,
+            "schema": {
+              "description": "Ticker symbol to export",
+              "title": "Symbol",
+              "type": "string"
+            }
+          },
+          {
+            "description": "1d | 1h | 60m | 4h | 240m | 1wk | 1mo",
+            "in": "query",
+            "name": "interval",
+            "required": false,
+            "schema": {
+              "default": "1d",
+              "description": "1d | 1h | 60m | 4h | 240m | 1wk | 1mo",
+              "title": "Interval",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Dataset source_id",
+            "in": "query",
+            "name": "source_id",
+            "required": false,
+            "schema": {
+              "default": "USER_IMPORTED",
+              "description": "Dataset source_id",
+              "title": "Source Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "raw | unadjusted | qfq | hfq | adjusted",
+            "in": "query",
+            "name": "adjustment",
+            "required": false,
+            "schema": {
+              "default": "raw",
+              "description": "raw | unadjusted | qfq | hfq | adjusted",
+              "title": "Adjustment",
+              "type": "string"
+            }
+          },
+          {
+            "description": "csv | parquet",
+            "in": "query",
+            "name": "format",
+            "required": false,
+            "schema": {
+              "default": "csv",
+              "description": "csv | parquet",
+              "title": "Format",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Optional ISO start date",
+            "in": "query",
+            "name": "start",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Optional ISO start date",
+              "title": "Start"
+            }
+          },
+          {
+            "description": "Optional ISO end date",
+            "in": "query",
+            "name": "end",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Optional ISO end date",
+              "title": "End"
+            }
+          },
+          {
+            "description": "Optional frozen dataset_version",
+            "in": "query",
+            "name": "dataset_version",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Optional frozen dataset_version",
+              "title": "Dataset Version"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/octet-stream": {
+                "schema": {
+                  "format": "binary",
+                  "type": "string"
+                }
+              },
+              "text/csv": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Exported CSV or float64 Parquet dataset bytes"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Export Market Dataset",
+        "tags": [
+          "Market Data"
+        ]
+      }
+    },
+    "/api/market/datasets/import": {
+      "post": {
+        "description": "Import and validate a local CSV or Parquet research dataset tagged USER_IMPORTED (F11).",
+        "operationId": "import_market_dataset_api_market_datasets_import_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "properties": {
+                  "adjustment": {
+                    "default": "raw",
+                    "type": "string"
+                  },
+                  "content": {
+                    "type": "string"
+                  },
+                  "content_base64": {
+                    "type": "string"
+                  },
+                  "exchange_timezone": {
+                    "type": "string"
+                  },
+                  "format": {
+                    "default": "csv",
+                    "enum": [
+                      "csv",
+                      "parquet"
+                    ],
+                    "type": "string"
+                  },
+                  "interval": {
+                    "default": "1d",
+                    "type": "string"
+                  },
+                  "market": {
+                    "type": "string"
+                  },
+                  "quote_currency": {
+                    "type": "string"
+                  },
+                  "symbol": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "symbol"
+                ],
+                "type": "object"
+              }
+            },
+            "multipart/form-data": {
+              "schema": {
+                "properties": {
+                  "adjustment": {
+                    "default": "raw",
+                    "type": "string"
+                  },
+                  "exchange_timezone": {
+                    "type": "string"
+                  },
+                  "file": {
+                    "format": "binary",
+                    "type": "string"
+                  },
+                  "format": {
+                    "default": "csv",
+                    "enum": [
+                      "csv",
+                      "parquet"
+                    ],
+                    "type": "string"
+                  },
+                  "interval": {
+                    "default": "1d",
+                    "type": "string"
+                  },
+                  "market": {
+                    "type": "string"
+                  },
+                  "quote_currency": {
+                    "type": "string"
+                  },
+                  "symbol": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "symbol",
+                  "file"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DatasetImportResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Import Market Dataset",
         "tags": [
           "Market Data"
         ]
@@ -13078,6 +14140,211 @@
           }
         },
         "summary": "Get Sector Heatmap",
+        "tags": [
+          "Market Data"
+        ]
+      }
+    },
+    "/api/market/snapshots/{symbol}": {
+      "get": {
+        "description": "Read-through local float64 Parquet + DuckDB market snapshot with 18-field BarIdentity (D03 / E03 / A07).",
+        "operationId": "get_market_snapshot_api_market_snapshots__symbol__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "symbol",
+            "required": true,
+            "schema": {
+              "title": "Symbol",
+              "type": "string"
+            }
+          },
+          {
+            "description": "1d | 1h | 60m | 4h | 240m | 1wk | 1mo",
+            "in": "query",
+            "name": "interval",
+            "required": false,
+            "schema": {
+              "default": "1d",
+              "description": "1d | 1h | 60m | 4h | 240m | 1wk | 1mo",
+              "title": "Interval",
+              "type": "string"
+            }
+          },
+          {
+            "description": "raw | unadjusted | qfq | hfq | adjusted",
+            "in": "query",
+            "name": "adjustment",
+            "required": false,
+            "schema": {
+              "default": "raw",
+              "description": "raw | unadjusted | qfq | hfq | adjusted",
+              "title": "Adjustment",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Lookback window when cold or refresh=true",
+            "in": "query",
+            "name": "period",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Lookback window when cold or refresh=true",
+              "title": "Period"
+            }
+          },
+          {
+            "description": "Optional ISO start date/timestamp",
+            "in": "query",
+            "name": "start",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Optional ISO start date/timestamp",
+              "title": "Start"
+            }
+          },
+          {
+            "description": "Optional ISO end date/timestamp",
+            "in": "query",
+            "name": "end",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Optional ISO end date/timestamp",
+              "title": "End"
+            }
+          },
+          {
+            "description": "Optional source_id filter",
+            "in": "query",
+            "name": "source_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Optional source_id filter",
+              "title": "Source Id"
+            }
+          },
+          {
+            "description": "Optional quote_currency assertion",
+            "in": "query",
+            "name": "quote_currency",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Optional quote_currency assertion",
+              "title": "Quote Currency"
+            }
+          },
+          {
+            "description": "Optional frozen dataset_version",
+            "in": "query",
+            "name": "dataset_version",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Optional frozen dataset_version",
+              "title": "Dataset Version"
+            }
+          },
+          {
+            "description": "Optional frozen snapshot_id",
+            "in": "query",
+            "name": "snapshot_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Optional frozen snapshot_id",
+              "title": "Snapshot Id"
+            }
+          },
+          {
+            "description": "Force upstream refresh",
+            "in": "query",
+            "name": "refresh",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "Force upstream refresh",
+              "title": "Refresh",
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MarketSnapshotResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Market Snapshot",
         "tags": [
           "Market Data"
         ]

@@ -277,3 +277,51 @@ class FxRatesResponse(FlexibleSchema):
     rates_to_base: Dict[str, float] = {}
     rates_per_usd: Dict[str, float] = {}
     sources: Optional[Dict[str, Any]] = None
+
+
+class MarketSnapshotResponse(FlexibleSchema):
+    """Canonical local analytical snapshot response (PROJECT.md § Contract 3 / D03 / E03)."""
+
+    instrument_id: str
+    market: str
+    symbol: str
+    venue: str
+    quote_currency: str
+    asset_type: str
+    interval: str
+    source_id: str
+    adjustment: str
+    exchange_timezone: str
+    dataset_version: str
+    snapshot_sha256: str
+    row_count: int
+    bar_start_utc: Optional[str] = None
+    bar_end_utc: Optional[str] = None
+    available_at_utc: Optional[str] = None
+    fetched_at_utc: str
+    quality: QualityStatusType
+    cache_hit: bool
+    bars: List[BarItem] = []
+
+
+class DatasetImportResponse(FlexibleSchema):
+    """Validated CSV / Parquet local research dataset import response (F11 / §5.2)."""
+
+    instrument_id: str
+    symbol: str
+    market: str
+    venue: Optional[str] = None
+    asset_type: Optional[str] = None
+    interval: str
+    source_id: str
+    adjustment: str
+    quote_currency: str
+    exchange_timezone: str
+    allow_formal_signals: bool
+    row_count: int
+    dataset_version: str
+    snapshot_sha256: str
+    bar_start_utc: Optional[str] = None
+    bar_end_utc: Optional[str] = None
+    fetched_at_utc: str
+

@@ -6,15 +6,36 @@ from schemas.common import (
     FlexibleSchema,
     RootStatusResponse,
 )
-from schemas.market import BarIdentity, BarItem, FundamentalsResponse, QuoteResponse
+from schemas.jobs import (
+    JobCancelResponse,
+    JobCreateRequest,
+    JobListResponse,
+    JobRecordResponse,
+    JobSubmittedResponse,
+)
+from schemas.market import (
+    BarIdentity,
+    BarItem,
+    DatasetImportResponse,
+    FundamentalsResponse,
+    MarketSnapshotResponse,
+    QuoteResponse,
+)
 
 __all__ = [
     "ApiErrorDetail",
     "ApiErrorEnvelope",
     "BarIdentity",
     "BarItem",
+    "DatasetImportResponse",
     "FlexibleSchema",
     "FundamentalsResponse",
+    "JobCancelResponse",
+    "JobCreateRequest",
+    "JobListResponse",
+    "JobRecordResponse",
+    "JobSubmittedResponse",
+    "MarketSnapshotResponse",
     "QuoteResponse",
     "RootStatusResponse",
 ]

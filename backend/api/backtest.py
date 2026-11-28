@@ -185,7 +185,33 @@ def run_backtest(request: Request, payload: Dict[str, Any] = Body(...)):
         "requested_at": datetime.now(timezone.utc).isoformat(),
     }
 
-    bars = gateway.get_historical_bars(symbol, period=period)
+    source_id = str(payload.get("source_id") or "").strip() or None
+    adjustment = str(payload.get("adjustment") or "raw").strip()
+    if source_id:
+        request_snapshot["source_id"] = source_id
+        from storage.local_market_store import local_market_store
+
+        snap = local_market_store.query_snapshot(
+            symbol,
+            interval=interval,
+            adjustment=adjustment,
+            source_id=source_id,
+            include_user_imported=True,
+        )
+        bars = list(snap["bars"]) if snap and snap.get("bars") else []
+        if closed_bars_only and bars:
+            bars = [
+                b
+                for b in bars
+                if bool(
+                    b.get("closed")
+                    if ("closed" in b and b["closed"] is not None)
+                    else b.get("is_closed", True)
+                )
+            ]
+    else:
+        bars = gateway.get_historical_bars(symbol, period=period)
+
     if not bars:
         raise HTTPException(
             status_code=400,

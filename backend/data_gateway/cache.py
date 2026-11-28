@@ -20,6 +20,62 @@ TTL_FUNDAMENTALS: int = 21600
 TTL_SCORES: int = 300
 
 
+def _resolve_cache_permission_scope(permission_scope: Optional[str] = None) -> str:
+    if permission_scope and str(permission_scope).strip():
+        return str(permission_scope).strip().upper()
+    try:
+        from config import get_effective_runtime_mode
+
+        mode = get_effective_runtime_mode()
+        if mode == "local_research":
+            return "LOCAL_RESEARCH"
+        if mode == "cloud":
+            return "CLOUD"
+        return "DEV"
+    except Exception:
+        return "PUBLIC"
+
+
+def build_composite_market_cache_key(
+    namespace: str,
+    *,
+    canonical_symbol: str,
+    market: str,
+    instrument_id: str,
+    interval: str = "1d",
+    source_id: str = "auto",
+    adjustment: str = "raw",
+    currency: str = "USD",
+    range_or_version: str = "latest",
+    permission_scope: Optional[str] = None,
+) -> str:
+    """Build prefix-compatible composite market cache key (Manual v1.1 §5.2.1 L372 / A40)."""
+    scope = _resolve_cache_permission_cache(permission_scope)
+    return (
+        f"{namespace}:{canonical_symbol}:{market}:{instrument_id}:"
+        f"{interval}:{source_id}:{adjustment}:{currency}:{range_or_version}:{scope}"
+    )
+
+
+def _resolve_cache_permission_cache(permission_scope: Optional[str] = None) -> str:
+    return _resolve_cache_permission_scope(permission_scope)
+
+
+def build_composite_compute_cache_key(
+    engine_or_strategy: str,
+    *,
+    params_hash: str,
+    calendar_version: str = "v1",
+    cost_spec: str = "default",
+    input_snapshot_sha256: str = "latest",
+) -> str:
+    """Build deterministic composite compute cache key isolating params, calendar, costs & snapshot."""
+    return (
+        f"compute:{engine_or_strategy}:{params_hash}:"
+        f"{calendar_version}:{cost_spec}:{input_snapshot_sha256}"
+    )
+
+
 def _json_default(obj: Any) -> Any:
     if isinstance(obj, (datetime, date)):
         return obj.isoformat()
