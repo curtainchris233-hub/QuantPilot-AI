@@ -5,7 +5,7 @@ set -euo pipefail
 : "${GH_TOKEN:?GitHub token required to verify the main branch}"
 : "${GITHUB_REPOSITORY:?Run from GitHub Actions}"
 
-scope=justinchrisfreshmans-projects
+team_id=team_XHtnVdtkrPxi0ZWWTzJO3tAo
 web_host=quantpilot-ai-kappa.vercel.app
 engine_host=quantpilot-ai-engine.vercel.app
 commit=$(git rev-parse HEAD)
@@ -33,12 +33,16 @@ git archive "$commit" backend frontend vercel.json | tar -x -C "$staging"
 rm -rf -- "$staging/backend/tests"
 rm -f -- "$staging/backend/pyproject.toml" "$staging/backend/.env.example" "$staging/frontend/.env.example"
 
-python3 - "$staging" <<'PY'
+python3 - "$staging" "$team_id" <<'PY'
 import json
+import os
 import sys
 from pathlib import Path
+from urllib.error import HTTPError
+from urllib.request import Request, urlopen
 
 stage = Path(sys.argv[1])
+team_id = sys.argv[2]
 web = json.loads((stage / "vercel.json").read_text())
 for key in ("installCommand", "buildCommand", "devCommand", "outputDirectory"):
     web.pop(key, None)
@@ -52,17 +56,33 @@ projects = {
     "backend": ("quantpilot-ai-engine", "prj_Q0ch1E7M7VKBeZ93QXQLOgi74XKq"),
 }
 for folder, (name, project) in projects.items():
+    request = Request(
+        f"https://api.vercel.com/v9/projects/{project}?teamId={team_id}",
+        headers={"Authorization": "Bearer " + os.environ["VERCEL_TOKEN"]},
+    )
+    try:
+        with urlopen(request, timeout=20) as response:
+            project_info = json.load(response)
+    except HTTPError as exc:
+        if exc.code == 401:
+            sys.exit("Vercel rejected VERCEL_TOKEN. Check that the token is valid.")
+        if exc.code in (403, 404):
+            sys.exit(f"VERCEL_TOKEN cannot access {name} in the QuantPilot Vercel team (HTTP {exc.code}).")
+        sys.exit(f"Vercel project preflight failed for {name} (HTTP {exc.code}).")
+    if project_info.get("id") != project:
+        sys.exit(f"Vercel returned an unexpected project when checking {name}.")
+    print(f"Verified access to {name}.")
     link = stage / folder / ".vercel" / "project.json"
     link.parent.mkdir(exist_ok=True)
     link.write_text(json.dumps({
-        "orgId": "team_XHtnVdtkrPxi0ZWWTzJO3tAo",
+        "orgId": team_id,
         "projectId": project,
         "projectName": name,
     }))
 PY
 
 read_deployment() {
-    python3 - "$1" <<'PY'
+    python3 - "$1" "$team_id" <<'PY'
 import json
 import os
 import re
@@ -70,8 +90,9 @@ import sys
 from urllib.request import Request, urlopen
 
 identifier = sys.argv[1].removeprefix("https://")
+team_id = sys.argv[2]
 assert re.fullmatch(r"[a-z0-9-]+\.vercel\.app", identifier)
-url = f"https://api.vercel.com/v13/deployments/{identifier}?teamId=team_XHtnVdtkrPxi0ZWWTzJO3tAo"
+url = f"https://api.vercel.com/v13/deployments/{identifier}?teamId={team_id}"
 req = Request(url, headers={"Authorization": "Bearer " + os.environ["VERCEL_TOKEN"]})
 with urlopen(req, timeout=20) as response:
     deployment = json.load(response)
@@ -83,20 +104,20 @@ PY
 
 stage_app() {
     local url
-    url=$(vercel deploy --cwd "$staging/$1" --scope "$scope" --prod --skip-domain --yes --meta "quantpilotSourceCommit=$commit") || return
+    url=$(vercel deploy --cwd "$staging/$1" --scope "$team_id" --prod --skip-domain --yes --meta "quantpilotSourceCommit=$commit") || return
     if [[ ! "$url" =~ ^https://[a-z0-9-]+\.vercel\.app$ ]]; then
         echo 'Vercel did not return a deployment URL.' >&2
         return 1
     fi
-    vercel inspect "$url" --scope "$scope" --wait --timeout 7m >&2 || return
+    vercel inspect "$url" --scope "$team_id" --wait --timeout 7m >&2 || return
     printf '%s\n' "$url"
 }
 
 engine_url=$(stage_app backend)
 web_url=$(stage_app frontend)
-staged_health=$(vercel curl "$engine_url/healthz" --scope "$scope" --cwd "$staging/backend" --yes -- --fail --silent --show-error --max-time 45)
+staged_health=$(vercel curl "$engine_url/healthz" --scope "$team_id" --cwd "$staging/backend" --yes -- --fail --silent --show-error --max-time 45)
 python3 -c 'import json, sys; assert json.load(sys.stdin)["status"] == "HEALTHY"' <<< "$staged_health"
-staged_page=$(vercel curl "$web_url/login" --scope "$scope" --cwd "$staging/frontend" --yes -- --fail --silent --show-error --max-time 30)
+staged_page=$(vercel curl "$web_url/login" --scope "$team_id" --cwd "$staging/frontend" --yes -- --fail --silent --show-error --max-time 30)
 grep -Fq 'QuantPilot AI' <<< "$staged_page"
 
 previous_engine=$(read_deployment "$engine_host")
@@ -122,13 +143,13 @@ verify_live() {
     return 1
 }
 
-if vercel promote "$new_engine" --scope "$scope" --yes &&
-   vercel promote "$new_web" --scope "$scope" --yes &&
+if vercel promote "$new_engine" --scope "$team_id" --yes &&
+   vercel promote "$new_web" --scope "$team_id" --yes &&
    verify_live; then
     echo "Released $commit to https://$web_host"
 else
     echo '::error::Production verification failed. Restoring the previous deployments.'
-    vercel promote "$previous_web" --scope "$scope" --yes || echo '::error::Could not restore the previous website.'
-    vercel promote "$previous_engine" --scope "$scope" --yes || echo '::error::Could not restore the previous API.'
+    vercel promote "$previous_web" --scope "$team_id" --yes || echo '::error::Could not restore the previous website.'
+    vercel promote "$previous_engine" --scope "$team_id" --yes || echo '::error::Could not restore the previous API.'
     exit 1
 fi
