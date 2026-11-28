@@ -41,6 +41,7 @@ import {
   labelMetricKey,
   normalizeSymbolInput,
 } from "@/lib/format";
+import { guardSymbolIdentity } from "@/lib/queryClient";
 import { useViewer } from "@/lib/viewer";
 import { rememberSymbol } from "@/components/Navbar";
 import { NewsFeedPanel } from "@/components/NewsFeedPanel";
@@ -94,7 +95,7 @@ function buildResearchMarkdown(brief: ResearchBrief, fundamentals: FundamentalSn
   lines.push(`# ${brief.canonical_symbol}（${brief.name}）证据链深度研报`);
   lines.push("");
   lines.push(`- **生成时间**：${brief.generated_at}`);
-  lines.push(`- **系统版本**：QuantPilot AI v4.4.0`);
+  lines.push(`- **系统版本**：QuantPilot AI v4.5.0`);
   lines.push(
     `- **市场与币种**：${inferMarketLabel(brief.market || brief.canonical_symbol)} · 交易币种 ${brief.currency}${
       brief.financial_currency && brief.financial_currency !== brief.currency
@@ -260,8 +261,11 @@ function ResearchWorkbenchInner() {
           fetchFundamentals(sym, force, { signal: controller.signal }).catch(() => null),
         ]);
         if (controller.signal.aborted || reqId !== reqSeqRef.current) return;
-        setBrief(resBrief);
-        setFundamentals(resFund);
+        const guardedBrief = guardSymbolIdentity(sym, resBrief);
+        const guardedFund = guardSymbolIdentity(sym, resFund);
+        if (!guardedBrief) return;
+        setBrief(guardedBrief);
+        setFundamentals(guardedFund);
         if (force) {
           toast({ tone: "success", title: `${sym} 证据链研报已重新生成` });
         }

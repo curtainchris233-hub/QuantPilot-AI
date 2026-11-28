@@ -317,6 +317,10 @@ async function proxyRequest(
   if (contentType) forwardHeaders.set("content-type", contentType);
   const accept = req.headers.get("accept");
   if (accept) forwardHeaders.set("accept", accept);
+  const inboundReqId = req.headers.get("x-request-id")?.trim();
+  if (inboundReqId && inboundReqId.length <= 128 && !/[\r\n]/.test(inboundReqId)) {
+    forwardHeaders.set("x-request-id", inboundReqId);
+  }
 
   // Strip any client-supplied internal headers and attach authoritative server-side credentials.
   if (runtimeMode === "local_research") {
@@ -378,6 +382,10 @@ async function proxyRequest(
     const respHeaders = new Headers();
     if (respContentType) {
       respHeaders.set("content-type", respContentType);
+    }
+    for (const hdrName of ["x-request-id", "x-trace-id", "content-disposition"]) {
+      const val = upstream.headers.get(hdrName);
+      if (val) respHeaders.set(hdrName, val);
     }
     respHeaders.set("cache-control", "no-store");
 

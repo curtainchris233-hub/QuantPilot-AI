@@ -6,17 +6,21 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import clsx from "clsx";
 import {
+  ArrowLeftRight,
   Bell,
   BookOpen,
   BookOpenText,
   CheckCheck,
   ChevronRight,
   CircleAlert,
+  Cloud,
   Compass,
   Contrast,
+  Cpu,
   Eye,
   EyeOff,
   FlaskConical,
+  HardDrive,
   Home,
   LogIn,
   Menu,
@@ -30,6 +34,7 @@ import {
   Sparkles,
   Sun,
   TrendingUp,
+  WifiOff,
   X,
 } from "lucide-react";
 import {
@@ -38,6 +43,7 @@ import {
   fetchTrendAlerts,
   markTrendAlertsRead,
   type RiskPolicyData,
+  type SubsystemV2Key,
   type TrendAlertItem,
 } from "@/lib/api";
 import {
@@ -54,6 +60,8 @@ import {
 import { usePresence } from "@/lib/motion";
 import { usePreferences } from "@/lib/preferences";
 import { useViewer } from "@/lib/viewer";
+import { AsyncJobsDrawer } from "@/components/AsyncJobsDrawer";
+import { SyncConflictModal } from "@/components/SyncConflictModal";
 import { IconSwap, useToast } from "@/components/motion";
 import { GlacierSidebarBackdrop, QuantPilotLogo } from "@/components/GlacierArtwork";
 
@@ -168,7 +176,11 @@ export function NavBar({
     usePreferences();
   const {
     ready: viewerReady,
+    accessTier,
+    runtimeMode,
     canAccessPrivate,
+    canMutateLocalResearch,
+    isOffline,
     isVisitor,
     user,
     health,
@@ -180,6 +192,8 @@ export function NavBar({
   } = useViewer();
 
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const [jobsOpen, setJobsOpen] = useState(false);
+  const [syncOpen, setSyncOpen] = useState(false);
   const [notifOpen, setNotifOpen] = useState(false);
   const [glossaryOpen, setGlossaryOpen] = useState(false);
   const [healthPopoverOpen, setHealthPopoverOpen] = useState(false);
@@ -534,41 +548,103 @@ export function NavBar({
     return `/login?next=${encodeURIComponent(target)}`;
   }, [pathname, currentSearchStr]);
 
+  const runtimeBanner = useMemo(() => {
+    if (isOffline) {
+      return {
+        labelZh: "离线快照",
+        labelEn: "Offline Snapshot",
+        toneClass: "border-caution/40 bg-cautionSoft/85 text-caution",
+        dotClass: "bg-caution",
+        Icon: WifiOff,
+      };
+    }
+    if (runtimeMode === "local_research") {
+      return {
+        labelZh: "本地研究",
+        labelEn: "Local Research",
+        toneClass: "border-accent/35 bg-accentSoft/85 text-accentStrong",
+        dotClass: "bg-accent",
+        Icon: HardDrive,
+      };
+    }
+    return {
+      labelZh: "云端已连接",
+      labelEn: "Cloud Connected",
+      toneClass: "border-positive/35 bg-positiveSoft/85 text-positive",
+      dotClass: "bg-positive",
+      Icon: Cloud,
+    };
+  }, [isOffline, runtimeMode]);
+
   const subsystemRows = useMemo(() => {
-    const subs = health?.subsystems;
-    return [
+    const subV2 = health?.subsystems_v2;
+    const legacy = health?.subsystems;
+    const labels: { key: SubsystemV2Key; name: string; fallbackDesc: string; fallbackStatus: string }[] = [
       {
-        key: "market_data",
-        name: "行情服务",
-        status: subs?.market_data?.status || (health ? "OK" : "UNKNOWN"),
-        desc: subs?.market_data?.label_zh || "实时/收盘多源行情与降级熔断",
+        key: "auth",
+        name: "身份与权限域",
+        fallbackDesc: isVisitor ? "公开只读访客模式" : runtimeMode === "local_research" ? "本地研究所有者（禁触实盘）" : "已授权完整模式",
+        fallbackStatus: legacy?.auth_role?.status || (isVisitor ? "PUBLIC_READ_ONLY" : "OK"),
       },
       {
-        key: "scheduler_worker",
-        name: "后台扫描与调度",
-        status: subs?.scheduler_worker?.status || "STANDBY",
-        desc: subs?.scheduler_worker?.label_zh || "北京时间 08:00 日报与多市场巡检",
+        key: "local_engine",
+        name: "本地分析与任务引擎",
+        fallbackDesc: "Parquet + DuckDB 推送与本地异步任务",
+        fallbackStatus: health ? "OK" : "STANDBY",
       },
       {
-        key: "email_push",
-        name: "邮件与推送",
-        status: subs?.email_push?.status || "UNCONFIGURED",
-        desc: subs?.email_push?.label_zh || "日报与 L1/L2 即时提醒通道",
+        key: "data_feeds",
+        name: "多源行情网关",
+        fallbackDesc: legacy?.market_data?.label_zh || "实时/收盘多源行情与降级熔断",
+        fallbackStatus: legacy?.market_data?.status || (health ? "OK" : "UNKNOWN"),
       },
       {
-        key: "broker_trading",
-        name: "风控与交易执行",
-        status: subs?.broker_trading?.status || "READY",
-        desc: subs?.broker_trading?.label_zh || "服务端硬风控与账户隔离",
+        key: "cloud_api",
+        name: "云端协同接口",
+        fallbackDesc: "版本化同步与云端复验服务",
+        fallbackStatus: isOffline ? "OFFLINE" : health ? "OK" : "STANDBY",
       },
       {
-        key: "auth_role",
-        name: "当前访问身份",
-        status: subs?.auth_role?.status || (isVisitor ? "PUBLIC_READ_ONLY" : "ADMIN"),
-        desc: subs?.auth_role?.label_zh || (isVisitor ? "公开只读访客模式" : "已授权完整模式"),
+        key: "background_scan",
+        name: "后台 60s 巡检",
+        fallbackDesc: legacy?.scheduler_worker?.label_zh || "L1/L2/L3 异动监测",
+        fallbackStatus: legacy?.scheduler_worker?.status || "STANDBY",
+      },
+      {
+        key: "daily_report_scheduler",
+        name: "08:00 日报调度",
+        fallbackDesc: "北京时间 08:00 跨市场投研日报",
+        fallbackStatus: runtimeMode === "local_research" ? "DISABLED_LOCAL" : "STANDBY",
+      },
+      {
+        key: "notification_channels",
+        name: "邮件与外部推送",
+        fallbackDesc: legacy?.email_push?.label_zh || "Resend 幂等投递与 Webhook",
+        fallbackStatus: legacy?.email_push?.status || "UNCONFIGURED",
+      },
+      {
+        key: "broker_execution",
+        name: "OMS 与硬风控",
+        fallbackDesc: legacy?.broker_trading?.label_zh || "服务端硬风控、急停与账户隔离",
+        fallbackStatus: legacy?.broker_trading?.status || "READY",
+      },
+      {
+        key: "database",
+        name: "数据库存储层",
+        fallbackDesc: health?.persistence_backend || "SQLite WAL / PostgreSQL",
+        fallbackStatus: health?.database_connected ? "OK" : health ? "DEGRADED" : "UNKNOWN",
       },
     ];
-  }, [health, isVisitor]);
+    return labels.map((item) => {
+      const entry = subV2?.[item.key];
+      return {
+        key: item.key,
+        name: item.name,
+        status: entry?.status || item.fallbackStatus,
+        desc: entry?.label_zh || entry?.message || entry?.detail || item.fallbackDesc,
+      };
+    });
+  }, [health, isVisitor, runtimeMode, isOffline]);
 
   const renderNotifPopover = (alignClass = "right-0 top-11") =>
     notifPresence.mounted ? (
@@ -890,7 +966,7 @@ export function NavBar({
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-label font-semibold text-ink">服务状态</span>
                   <span className="num rounded-pill bg-accentSoft px-1.5 py-0.5 text-[10px] font-semibold text-accentStrong">
-                    v{health?.version || "4.4.0"}
+                    v{health?.version || "4.5.0"}
                   </span>
                 </div>
                 <div className="mt-1.5 flex items-center gap-1.5 text-micro text-inkSoft">
@@ -921,8 +997,8 @@ export function NavBar({
               {healthPopoverOpen ? (
                 <div
                   role="dialog"
-                  aria-label="五大子系统服务状态摘要"
-                  className="glass-card-dense absolute bottom-full left-3 z-50 mb-2 w-[288px] p-3 shadow-raised"
+                  aria-label="九大子系统服务状态摘要"
+                  className="glass-card-dense absolute bottom-full left-3 z-50 mb-2 w-[300px] p-3 shadow-raised"
                 >
                   <div className="flex items-center justify-between gap-2 border-b border-line pb-2">
                     <div>
@@ -945,7 +1021,7 @@ export function NavBar({
                     </button>
                   </div>
                   <p className="mt-2 text-[11px] leading-relaxed text-muted">{healthImpactNoteZh}</p>
-                  <ul className="mt-2 space-y-1.5">
+                  <ul className="mt-2 max-h-[260px] space-y-1.5 overflow-y-auto pr-0.5">
                     {subsystemRows.map((row) => {
                       const st = String(row.status || "").toUpperCase();
                       const ok =
@@ -954,9 +1030,17 @@ export function NavBar({
                         st === "READY" ||
                         st === "ACTIVE" ||
                         st === "ADMIN" ||
+                        st === "LOCAL_OWNER" ||
+                        st === "LOCAL_RESEARCH" ||
                         st === "LOCAL_DEV" ||
                         st === "PUBLIC_READ_ONLY";
-                      const warn = st === "DEGRADED" || st === "STANDBY" || st === "UNCONFIGURED";
+                      const warn =
+                        st === "DEGRADED" ||
+                        st === "STANDBY" ||
+                        st === "RESTRICTED" ||
+                        st === "STALE" ||
+                        st === "DISABLED_LOCAL" ||
+                        st === "UNCONFIGURED";
                       return (
                         <li
                           key={row.key}
@@ -974,7 +1058,7 @@ export function NavBar({
                                     : "bg-negativeSoft text-negative",
                               )}
                             >
-                              {ok ? "正常" : warn ? "待命/降级" : "异常"}
+                              {ok ? "正常" : warn ? "待命/受限" : "异常"}
                             </span>
                           </div>
                           <div className="mt-0.5 text-[10.5px] text-muted">{row.desc}</div>
@@ -1006,7 +1090,7 @@ export function NavBar({
         )}
       >
         <div className="mx-auto flex w-full max-w-[1620px] items-center justify-between gap-3 px-4 lg:px-6">
-          {/* Left Contextual Workspace Breadcrumb + Cross-Market Coverage Pill */}
+          {/* Left Contextual Workspace Breadcrumb + Runtime Mode Banner + Updated Provenance */}
           <div className="flex min-w-0 items-center gap-2.5">
             <span className="glacier-accent-bar" aria-hidden />
             <div className="min-w-0">
@@ -1014,14 +1098,30 @@ export function NavBar({
                 <span className="truncate text-lead font-semibold tracking-tight text-ink">
                   {pageCtx.title}
                 </span>
-                <span className="hidden rounded-pill border border-line bg-panelAlt/85 px-2 py-0.5 text-[10.5px] font-medium text-muted xl:inline-flex">
+                <span
+                  data-testid="runtime-mode-banner"
+                  title={`${runtimeBanner.labelZh} (${runtimeBanner.labelEn}) · 数据/探针更新时间：${lastHealthCheckedAt || "检测中"}`}
+                  className={clsx(
+                    "inline-flex shrink-0 items-center gap-1.5 rounded-pill border px-2 py-0.5 text-[10.5px] font-semibold",
+                    runtimeBanner.toneClass,
+                  )}
+                >
+                  <runtimeBanner.Icon className="h-3 w-3" aria-hidden />
+                  <span>{runtimeBanner.labelZh}</span>
+                  {lastHealthCheckedAt ? (
+                    <span className="num hidden opacity-80 xl:inline">
+                      · {relativeTimeZh(lastHealthCheckedAt)}
+                    </span>
+                  ) : null}
+                </span>
+                <span className="hidden rounded-pill border border-line bg-panelAlt/85 px-2 py-0.5 text-[10.5px] font-medium text-muted 2xl:inline-flex">
                   {pageCtx.desc}
                 </span>
               </div>
             </div>
           </div>
 
-          {/* Right Controls: Global Search (⌘K) + Quant Glossary + Notifications + Theme/Clarity/Privacy + Role/Login */}
+          {/* Right Controls: Global Search (⌘K) + Async Jobs + Sync + Quant Glossary + Notifications + Theme/Clarity/Privacy + Role/Login */}
           <div className="flex shrink-0 items-center gap-1.5 lg:gap-2">
             {/* Global Symbol Search Pill with Format Validation & Contextual Routing */}
             <div
@@ -1269,6 +1369,30 @@ export function NavBar({
                 </div>
               ) : null}
             </div>
+
+            {/* Async Research Jobs Drawer Trigger (/api/jobs) */}
+            <button
+              type="button"
+              onClick={() => setJobsOpen(true)}
+              aria-label="打开异步本地研究任务队列"
+              title="查看或取消本地异步计算任务（/api/jobs）"
+              className="pressable inline-flex h-9 items-center gap-1.5 rounded-pill border border-line bg-panelSolid/90 px-2.5 text-micro font-medium text-inkSoft shadow-sm hover:border-lineStrong hover:text-ink"
+            >
+              <Cpu className="h-3.5 w-3.5 text-accent" aria-hidden />
+              <span className="hidden xl:inline">任务</span>
+            </button>
+
+            {/* Local-Cloud Sync & HTTP 409 Diff Trigger (/api/sync) */}
+            <button
+              type="button"
+              onClick={() => setSyncOpen(true)}
+              aria-label="打开本地-云端版本化同步与冲突解决"
+              title="本地-云端草稿同步与 HTTP 409 版本冲突对比（/api/sync）"
+              className="pressable inline-flex h-9 items-center gap-1.5 rounded-pill border border-line bg-panelSolid/90 px-2.5 text-micro font-medium text-inkSoft shadow-sm hover:border-lineStrong hover:text-ink"
+            >
+              <ArrowLeftRight className="h-3.5 w-3.5 text-accent" aria-hidden />
+              <span className="hidden xl:inline">同步</span>
+            </button>
 
             {/* Quant Glossary Popover (P2-02) */}
             <div ref={glossaryRef} className="relative">
@@ -1692,9 +1816,31 @@ export function NavBar({
                       {crispMode ? "冰川通透" : "高清读数"}
                     </button>
                   </div>
+                  <div className="grid grid-cols-2 gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setDrawerOpen(false);
+                        setJobsOpen(true);
+                      }}
+                      className="pressable min-h-[36px] rounded-control border border-line bg-panelSolid px-2 py-1 text-center text-nano font-medium text-ink"
+                    >
+                      异步任务队列
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setDrawerOpen(false);
+                        setSyncOpen(true);
+                      }}
+                      className="pressable min-h-[36px] rounded-control border border-line bg-panelSolid px-2 py-1 text-center text-nano font-medium text-ink"
+                    >
+                      云同步 / 409
+                    </button>
+                  </div>
                   <div className="flex items-center justify-between gap-2 pt-0.5">
                     <span>
-                      状态：<strong className="text-ink">{healthStatusLabelZh}</strong>
+                      {runtimeBanner.labelZh} · <strong className="text-ink">{healthStatusLabelZh}</strong>
                     </span>
                     {isVisitor ? (
                       <Link
@@ -1715,6 +1861,18 @@ export function NavBar({
             document.body,
           )
         : null}
+
+      <AsyncJobsDrawer
+        open={jobsOpen}
+        onClose={() => setJobsOpen(false)}
+        canMutate={canMutateLocalResearch}
+        scope={accessTier}
+      />
+      <SyncConflictModal
+        open={syncOpen}
+        onClose={() => setSyncOpen(false)}
+        runtimeMode={runtimeMode}
+      />
     </>
   );
 }

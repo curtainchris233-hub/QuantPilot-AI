@@ -61,6 +61,7 @@ import {
 import { GlacierCardWatermark, GlacierHeroBackdrop } from "@/components/GlacierArtwork";
 import { rememberSymbol } from "@/components/Navbar";
 import { NewsFeedPanel } from "@/components/NewsFeedPanel";
+import { OnboardingGuide } from "@/components/OnboardingGuide";
 import { PortfolioPerformanceCard } from "@/components/PortfolioPerformanceCard";
 import { MarketThermometerCard } from "@/components/MarketThermometerCard";
 import { SectorHeatmapCard } from "@/components/SectorHeatmapCard";
@@ -122,7 +123,6 @@ type OppFilterTab = "all" | "l2" | "l3" | "watch";
 type RefreshRhythm = 0 | 60 | 300;
 
 const SPARK_POINTS = 30;
-const QUICK_START_DISMISSED_KEY = "qp.quickStartDismissed";
 
 const QUALITY_META: Record<string, { short: string; tone: PillTone; hint: string }> = {
   REALTIME: { short: "实时", tone: "positive", hint: "行情源标记为实时" },
@@ -210,7 +210,6 @@ export default function GlacierWorkbenchPage() {
   const [refreshTick, setRefreshTick] = useState(0);
   const [refreshing, setRefreshing] = useState(false);
   const [generatingBrief, setGeneratingBrief] = useState(false);
-  const [showQuickStart, setShowQuickStart] = useState(false);
 
   const [newWatchSym, setNewWatchSym] = useState("");
   const [watchBusy, setWatchBusy] = useState(false);
@@ -235,25 +234,6 @@ export default function GlacierWorkbenchPage() {
   const { toast } = useToast();
   const barsLoadedRef = useRef<Set<string>>(new Set());
   const watchInputRef = useRef<HTMLInputElement | null>(null);
-
-  useEffect(() => {
-    try {
-      if (window.localStorage.getItem(QUICK_START_DISMISSED_KEY) !== "1") {
-        setShowQuickStart(true);
-      }
-    } catch {
-      setShowQuickStart(true);
-    }
-  }, []);
-
-  const dismissQuickStart = useCallback(() => {
-    setShowQuickStart(false);
-    try {
-      window.localStorage.setItem(QUICK_START_DISMISSED_KEY, "1");
-    } catch {
-      /* ignore */
-    }
-  }, []);
 
   /* --------------------------------------------------------- data loaders */
 
@@ -924,37 +904,8 @@ export default function GlacierWorkbenchPage() {
         ) : null}
       </Collapsible>
 
-      {/* First-Visit 3-Step Quick Start Guide (P2-02) */}
-      <Collapsible open={showQuickStart}>
-        {showQuickStart ? (
-          <div className="glass-card flex flex-wrap items-center justify-between gap-2.5 border-accent/25 bg-panelSolid/85 px-4 py-2.5 text-micro">
-            <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-inkSoft">
-              <span className="inline-flex items-center gap-1.5 font-semibold text-accentStrong">
-                <Compass className="h-3.5 w-3.5" aria-hidden />
-                三步上手指南
-              </span>
-              <Link href="/stock/NVDA" className="hover:text-accentStrong hover:underline">
-                <strong className="num text-ink">① 搜标的</strong>：查美/港/A/加密实时行情与订单流
-              </Link>
-              <Link href="/research?symbol=NVDA" className="hover:text-accentStrong hover:underline">
-                <strong className="num text-ink">② 看三分钟结论</strong>：核对证据链与核心证伪条件
-              </Link>
-              <Link href="/strategy?tab=single" className="hover:text-accentStrong hover:underline">
-                <strong className="num text-ink">③ 跑扣费回测</strong>：经样本外验真后再制定计划
-              </Link>
-            </div>
-            <button
-              type="button"
-              onClick={dismissQuickStart}
-              aria-label="关闭三步上手指南"
-              className="pressable inline-flex items-center gap-1 rounded-pill border border-line bg-panelAlt px-2 py-0.5 text-nano text-muted hover:text-ink"
-            >
-              <span>不再提示</span>
-              <X className="h-3 w-3" aria-hidden />
-            </button>
-          </div>
-        ) : null}
-      </Collapsible>
+      {/* Skippable 3-Step Zero-Account Onboarding Guide (F14) */}
+      <OnboardingGuide />
 
       {/* ================================================================ ROW 1: Task Summary (7 cols) + Market Overview (5 cols) */}
       <div className="grid grid-cols-1 gap-3.5 xl:grid-cols-12 xl:items-start">

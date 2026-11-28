@@ -615,9 +615,24 @@ export type AppConfig = {
   updated_at: string | null;
 };
 
+export type SubsystemV2Key =
+  | "auth"
+  | "local_engine"
+  | "data_feeds"
+  | "cloud_api"
+  | "background_scan"
+  | "daily_report_scheduler"
+  | "notification_channels"
+  | "broker_execution"
+  | "database";
+
 export type SubsystemHealthItem = {
   status: string;
-  label_zh: string;
+  label_zh?: string;
+  message?: string;
+  detail?: string;
+  latency_ms?: number | null;
+  updated_at?: string | null;
   [key: string]: unknown;
 };
 
@@ -625,6 +640,7 @@ export type SystemHealth = {
   app_name: string;
   version: string;
   environment: string;
+  runtime_mode?: "local_research" | "cloud" | "development" | string;
   database_connected: boolean;
   database_error?: string | null;
   database_url_masked?: string;
@@ -636,8 +652,9 @@ export type SystemHealth = {
   probe_latency_ms?: number;
   auth_context?: {
     gateway_auth_enabled: boolean;
-    viewer_role: "admin" | "public" | string;
-    access_tier: "LOCAL_DEV" | "ADMIN" | "PUBLIC_READ_ONLY" | string;
+    viewer_role: "admin" | "local_owner" | "public" | string;
+    access_tier: "LOCAL_RESEARCH" | "LOCAL_DEV" | "ADMIN" | "PUBLIC_READ_ONLY" | string;
+    can_execute_live?: boolean;
   };
   subsystems?: {
     market_data?: SubsystemHealthItem;
@@ -646,6 +663,7 @@ export type SystemHealth = {
     broker_trading?: SubsystemHealthItem;
     auth_role?: SubsystemHealthItem;
   };
+  subsystems_v2?: Partial<Record<SubsystemV2Key, SubsystemHealthItem>>;
   status: string;
   checked_at: string;
 };
@@ -814,8 +832,10 @@ async function request<T>(
 
 /* ------------------------------------------------------------------ routes */
 
-export function fetchMarketOverview<T = MarketOverviewResponse>(): Promise<T> {
-  return request<T>("/api/market/overview");
+export function fetchMarketOverview<T = MarketOverviewResponse>(
+  opts?: { signal?: AbortSignal },
+): Promise<T> {
+  return request<T>("/api/market/overview", { signal: opts?.signal });
 }
 
 export function fetchQuote(
@@ -828,10 +848,13 @@ export function fetchQuote(
   return request<Quote>(`/api/market/quote/${sym}${qs}`, { signal: opts?.signal });
 }
 
-export function fetchBatchQuotes(symbols?: string | string[]): Promise<Quote[]> {
+export function fetchBatchQuotes(
+  symbols?: string | string[],
+  opts?: { signal?: AbortSignal },
+): Promise<Quote[]> {
   const list = Array.isArray(symbols) ? symbols.join(",") : symbols;
   const qs = list ? `?symbols=${encodeURIComponent(list)}` : "";
-  return request<Quote[]>(`/api/market/quotes${qs}`);
+  return request<Quote[]>(`/api/market/quotes${qs}`, { signal: opts?.signal });
 }
 
 export function fetchBars(
@@ -847,8 +870,10 @@ export function fetchBars(
   });
 }
 
-export function fetchDataStatus(): Promise<DataSourceHealth[]> {
-  return request<DataSourceHealth[]>("/api/market/status");
+export function fetchDataStatus(
+  opts?: { signal?: AbortSignal },
+): Promise<DataSourceHealth[]> {
+  return request<DataSourceHealth[]>("/api/market/status", { signal: opts?.signal });
 }
 
 export function fetchScore(
@@ -3809,6 +3834,28 @@ export type FeatureImportanceItem = {
   importance_pct: number;
 };
 
+export type ModelCardData = {
+  model_id?: string;
+  model_version?: string;
+  target_horizon?: string;
+  train_window?: string;
+  oos_window?: string;
+  train_samples?: number;
+  oos_samples?: number;
+  embargo_days?: number;
+  missingness_rate?: number | null;
+  calibration_ece?: number | null;
+  calibration_brier?: number | null;
+  oos_roc_auc?: number | null;
+  null_baseline_auc?: number | null;
+  null_baseline_brier?: number | null;
+  bootstrap_ci_95?: [number, number] | { low: number; high: number } | null;
+  quality_gate_status?: string;
+  formal_signal_eligible?: boolean;
+  limitations?: string[];
+  [key: string]: unknown;
+};
+
 export type PredictionsRadarResponse = {
   available: boolean;
   model_version: string;
@@ -3818,6 +3865,8 @@ export type PredictionsRadarResponse = {
   features_count?: number;
   regime_brake_active?: boolean;
   quality_gate?: ModelQualityGate;
+  model_card?: ModelCardData | null;
+  formal_signal_eligible?: boolean;
   triple_barrier_spec?: TripleBarrierSpec;
   snapshot_meta?: PredictionSnapshotMeta;
   parquet_lake?: {
@@ -3845,6 +3894,8 @@ export type SymbolPredictionResponse = {
   data_cutoff_date?: string | null;
   reason?: string;
   quality_gate?: ModelQualityGate;
+  model_card?: ModelCardData | null;
+  formal_signal_eligible?: boolean;
   triple_barrier_spec?: TripleBarrierSpec;
   snapshot_meta?: PredictionSnapshotMeta;
   prediction: PredictionRadarItem | null;
@@ -6233,4 +6284,602 @@ export function evaluateDexPretradeRiskApi(payload: {
     body: JSON.stringify(payload),
     timeoutMs: 15_000,
   });
+}
+
+/* ============================================================================
+ * QuantPilot AI v4.5 Typed Helpers:
+ * - Local Parquet Snapshots & Dataset Import/Export (/api/market/snapshots/*, /datasets/*)
+ * - Async Local Research Jobs (/api/jobs*)
+ * - Versioned Local-Cloud Sync & 409 Conflict Diff (/api/sync/*)
+ * - Frozen 12-Bar Direction Scorecard (/api/trend/scorecard*)
+ * - Redacted Diagnostics Export (/api/settings/diagnostics/export)
+ * - Desktop Electron Preload Bridge (window.quantpilotDesktop)
+ * ============================================================================ */
+
+export type BarIdentityItem = Bar & {
+  adj_close?: number | null;
+  instrument_id?: string | null;
+  market?: string | null;
+  symbol?: string | null;
+  venue?: string | null;
+  quote_currency?: string | null;
+  asset_type?: string | null;
+  interval?: string | null;
+  source_id?: string | null;
+  adjustment?: string | null;
+  exchange_timezone?: string | null;
+  session_date?: string | null;
+  bar_start_utc?: string | null;
+  bar_end_utc?: string | null;
+  available_at_utc?: string | null;
+  fetched_at_utc?: string | null;
+  closed?: boolean | null;
+  quality?: QualityStatus | string | null;
+  dataset_version?: string | null;
+};
+
+export type MarketSnapshotResponse = {
+  instrument_id: string;
+  market: string;
+  symbol: string;
+  venue: string;
+  quote_currency: string;
+  asset_type: string;
+  interval: string;
+  source_id: string;
+  adjustment: string;
+  exchange_timezone: string;
+  dataset_version: string;
+  snapshot_sha256: string;
+  row_count: number;
+  bar_start_utc?: string | null;
+  bar_end_utc?: string | null;
+  available_at_utc?: string | null;
+  fetched_at_utc: string;
+  quality: QualityStatus | string;
+  cache_hit: boolean;
+  bars: BarIdentityItem[];
+};
+
+export function fetchMarketSnapshot(
+  symbol: string,
+  params?: {
+    interval?: string;
+    adjustment?: string;
+    quote_currency?: string;
+    start?: string;
+    end?: string;
+    dataset_version?: string;
+    refresh?: boolean;
+  },
+  opts?: { signal?: AbortSignal },
+): Promise<MarketSnapshotResponse> {
+  const sym = encodeURIComponent(symbol.trim().toUpperCase());
+  const qs = new URLSearchParams();
+  if (params?.interval) qs.set("interval", params.interval);
+  if (params?.adjustment) qs.set("adjustment", params.adjustment);
+  if (params?.quote_currency) qs.set("quote_currency", params.quote_currency);
+  if (params?.start) qs.set("start", params.start);
+  if (params?.end) qs.set("end", params.end);
+  if (params?.dataset_version) qs.set("dataset_version", params.dataset_version);
+  if (params?.refresh) qs.set("refresh", "true");
+  const suffix = qs.toString() ? `?${qs.toString()}` : "";
+  return request<MarketSnapshotResponse>(`/api/market/snapshots/${sym}${suffix}`, {
+    signal: opts?.signal,
+    timeoutMs: 30_000,
+  });
+}
+
+export type DatasetImportResponse = {
+  instrument_id: string;
+  symbol: string;
+  market: string;
+  venue?: string | null;
+  asset_type?: string | null;
+  interval: string;
+  source_id: string;
+  adjustment: string;
+  quote_currency: string;
+  exchange_timezone: string;
+  allow_formal_signals: boolean;
+  row_count: number;
+  dataset_version: string;
+  snapshot_sha256: string;
+  bar_start_utc?: string | null;
+  bar_end_utc?: string | null;
+  fetched_at_utc: string;
+};
+
+export async function importMarketDataset(
+  payload: {
+    symbol: string;
+    file?: File | null;
+    content?: string;
+    content_base64?: string;
+    format?: "csv" | "parquet";
+    market?: string;
+    interval?: string;
+    adjustment?: string;
+    quote_currency?: string;
+    exchange_timezone?: string;
+  },
+  opts?: { signal?: AbortSignal },
+): Promise<DatasetImportResponse> {
+  if (payload.file) {
+    const form = new FormData();
+    form.set("symbol", payload.symbol.trim().toUpperCase());
+    if (payload.market) form.set("market", payload.market);
+    if (payload.interval) form.set("interval", payload.interval);
+    if (payload.adjustment) form.set("adjustment", payload.adjustment);
+    if (payload.quote_currency) form.set("quote_currency", payload.quote_currency);
+    if (payload.exchange_timezone) form.set("exchange_timezone", payload.exchange_timezone);
+    if (payload.format) form.set("format", payload.format);
+    form.set("file", payload.file);
+
+    const url = `${API_BASE}/api/market/datasets/import`;
+    const res = await fetch(url, {
+      method: "POST",
+      body: form,
+      cache: "no-store",
+      signal: opts?.signal,
+    });
+    const body = await res.json().catch(() => null);
+    if (!res.ok) {
+      const parsed = extractErrorPayload(body, `数据集导入失败（HTTP ${res.status}）`);
+      throw new ApiError(parsed.message, {
+        status: res.status,
+        code: parsed.code || `HTTP_${res.status}`,
+        details: parsed.details,
+      });
+    }
+    return body as DatasetImportResponse;
+  }
+
+  return request<DatasetImportResponse>("/api/market/datasets/import", {
+    method: "POST",
+    body: JSON.stringify({
+      symbol: payload.symbol.trim().toUpperCase(),
+      format: payload.format || "csv",
+      market: payload.market,
+      interval: payload.interval || "1d",
+      adjustment: payload.adjustment || "raw",
+      quote_currency: payload.quote_currency,
+      exchange_timezone: payload.exchange_timezone,
+      content: payload.content,
+      content_base64: payload.content_base64,
+    }),
+    signal: opts?.signal,
+    timeoutMs: 30_000,
+  });
+}
+
+export async function exportMarketDataset(
+  params: {
+    symbol: string;
+    interval?: string;
+    source_id?: string;
+    adjustment?: string;
+    format?: "csv" | "parquet";
+    start?: string;
+    end?: string;
+    dataset_version?: string;
+  },
+  opts?: { signal?: AbortSignal },
+): Promise<{ blob: Blob; filename: string; contentType: string }> {
+  const qs = new URLSearchParams({
+    symbol: params.symbol.trim().toUpperCase(),
+    interval: params.interval || "1d",
+    source_id: params.source_id || "USER_IMPORTED",
+    adjustment: params.adjustment || "raw",
+    format: params.format || "csv",
+  });
+  if (params.start) qs.set("start", params.start);
+  if (params.end) qs.set("end", params.end);
+  if (params.dataset_version) qs.set("dataset_version", params.dataset_version);
+
+  const url = `${API_BASE}/api/market/datasets/export?${qs.toString()}`;
+  const res = await fetch(url, {
+    method: "GET",
+    cache: "no-store",
+    signal: opts?.signal,
+  });
+  if (!res.ok) {
+    const body = await res.json().catch(() => null);
+    const parsed = extractErrorPayload(body, `数据集导出失败（HTTP ${res.status}）`);
+    throw new ApiError(parsed.message, {
+      status: res.status,
+      code: parsed.code || `HTTP_${res.status}`,
+      details: parsed.details,
+    });
+  }
+  const blob = await res.blob();
+  const disp = res.headers.get("content-disposition") || "";
+  const match = /filename="?([^"]+)"?/i.exec(disp);
+  const ext = (params.format || "csv") === "parquet" ? "parquet" : "csv";
+  const filename =
+    match?.[1] ||
+    `${params.symbol.trim().toUpperCase()}_${params.interval || "1d"}.${ext}`;
+  return {
+    blob,
+    filename,
+    contentType: res.headers.get("content-type") || "application/octet-stream",
+  };
+}
+
+export type LocalJobType = "backtest" | "parameter_sweep" | "screener_scan" | "ml_evaluate";
+export type LocalJobStatus = "QUEUED" | "RUNNING" | "SUCCEEDED" | "FAILED" | "CANCELLED";
+
+export type LocalJobRecord = {
+  job_id: string;
+  job_type: LocalJobType;
+  status: LocalJobStatus;
+  stage: string;
+  progress_done: number;
+  progress_total: number;
+  frozen_input_sha256: string;
+  created_at_utc: string;
+  idempotency_key?: string | null;
+  validation_verdict?: string | null;
+  started_at_utc?: string | null;
+  finished_at_utc?: string | null;
+  cancelled_at_utc?: string | null;
+  result?: Record<string, unknown> | null;
+  result_sha256?: string | null;
+  error_code?: string | null;
+  error_message?: string | null;
+};
+
+export type LocalJobListResponse = {
+  items: LocalJobRecord[];
+  total: number;
+  count: number;
+};
+
+export type LocalJobCancelResponse = {
+  job_id: string;
+  status: "CANCELLED";
+  cancelled_at_utc: string;
+};
+
+export function submitLocalJob(
+  payload: {
+    job_type: LocalJobType;
+    payload: Record<string, unknown>;
+    idempotency_key?: string;
+  },
+  opts?: { signal?: AbortSignal },
+): Promise<LocalJobRecord> {
+  return request<LocalJobRecord>("/api/jobs", {
+    method: "POST",
+    body: JSON.stringify(payload),
+    signal: opts?.signal,
+    timeoutMs: 25_000,
+  });
+}
+
+export function fetchLocalJobs(
+  params?: { status?: string; job_type?: string; limit?: number },
+  opts?: { signal?: AbortSignal },
+): Promise<LocalJobListResponse> {
+  const qs = new URLSearchParams();
+  if (params?.status) qs.set("status", params.status);
+  if (params?.job_type) qs.set("job_type", params.job_type);
+  if (params?.limit) qs.set("limit", String(params.limit));
+  const suffix = qs.toString() ? `?${qs.toString()}` : "";
+  return request<LocalJobListResponse>(`/api/jobs${suffix}`, {
+    signal: opts?.signal,
+    timeoutMs: 15_000,
+  });
+}
+
+export function fetchLocalJob(
+  jobId: string,
+  opts?: { signal?: AbortSignal },
+): Promise<LocalJobRecord> {
+  return request<LocalJobRecord>(`/api/jobs/${encodeURIComponent(jobId)}`, {
+    signal: opts?.signal,
+    timeoutMs: 15_000,
+  });
+}
+
+export function cancelLocalJob(
+  jobId: string,
+  opts?: { signal?: AbortSignal },
+): Promise<LocalJobCancelResponse> {
+  return request<LocalJobCancelResponse>(`/api/jobs/${encodeURIComponent(jobId)}/cancel`, {
+    method: "POST",
+    body: JSON.stringify({}),
+    signal: opts?.signal,
+    timeoutMs: 15_000,
+  });
+}
+
+export type SyncHandshakeResponse = {
+  compatible: boolean;
+  min_client_version: string;
+  server_version: string;
+  schema_version: string;
+  client_version: string;
+  session_scope: string;
+  allowed_sync_objects: string[];
+  readonly_cloud_objects: string[];
+  degraded_features: string[];
+};
+
+export type SyncDeltaItem = {
+  seq: number;
+  operation_id: string;
+  object_type: string;
+  object_id: string;
+  version: number;
+  payload: Record<string, unknown>;
+  payload_sha256: string;
+  updated_at_utc: string;
+};
+
+export type SyncPullResponse = {
+  next_cursor: string;
+  server_time_utc: string;
+  items: SyncDeltaItem[];
+  has_more: boolean;
+  count: number;
+};
+
+export type SyncPushRequest = {
+  operation_id: string;
+  object_type: string;
+  object_id: string;
+  base_version: number;
+  payload: Record<string, unknown>;
+};
+
+export type SyncPushResponse = {
+  status: string;
+  operation_id: string;
+  object_type: string;
+  object_id: string;
+  version: number;
+  cloud_version: number;
+  cursor: string;
+  idempotent_replay: boolean;
+  payload: Record<string, unknown>;
+  payload_sha256: string;
+  updated_at_utc: string;
+};
+
+export type ExperimentSubmitResponse = {
+  submission_id: string;
+  experiment_id: string;
+  verification_status: "REVERIFIED_MATCH" | "REVERIFIED_DRIFT" | "REJECTED_UNREPRODUCIBLE";
+  manifest_sha256: string;
+  client_result_sha256: string;
+  cloud_result_sha256?: string | null;
+  approved_live: boolean;
+  client_claims_ignored: boolean;
+  parity_report: Record<string, unknown>;
+  created_at_utc: string;
+};
+
+export function postSyncHandshake(
+  payload?: {
+    client_version?: string;
+    schema_version?: string;
+    runtime_mode?: string;
+    client_id?: string;
+  },
+  opts?: { signal?: AbortSignal },
+): Promise<SyncHandshakeResponse> {
+  return request<SyncHandshakeResponse>("/api/sync/handshake", {
+    method: "POST",
+    body: JSON.stringify({
+      client_version: payload?.client_version || "4.5.0",
+      schema_version: payload?.schema_version || "1.1",
+      runtime_mode: payload?.runtime_mode,
+      client_id: payload?.client_id,
+    }),
+    signal: opts?.signal,
+    timeoutMs: 15_000,
+  });
+}
+
+export function fetchSyncPull(
+  params?: { cursor?: string; types?: string; limit?: number },
+  opts?: { signal?: AbortSignal },
+): Promise<SyncPullResponse> {
+  const qs = new URLSearchParams();
+  qs.set("cursor", params?.cursor || "");
+  if (params?.types) qs.set("types", params.types);
+  if (params?.limit) qs.set("limit", String(params.limit));
+  return request<SyncPullResponse>(`/api/sync/pull?${qs.toString()}`, {
+    signal: opts?.signal,
+    timeoutMs: 20_000,
+  });
+}
+
+export function postSyncPush(
+  payload: SyncPushRequest,
+  opts?: { signal?: AbortSignal },
+): Promise<SyncPushResponse> {
+  return request<SyncPushResponse>("/api/sync/push", {
+    method: "POST",
+    body: JSON.stringify(payload),
+    signal: opts?.signal,
+    timeoutMs: 20_000,
+  });
+}
+
+export function submitSyncExperiment(
+  payload: {
+    manifest: Record<string, unknown>;
+    strategy_spec: Record<string, unknown>;
+    client_claimed_metrics?: Record<string, unknown>;
+  },
+  opts?: { signal?: AbortSignal },
+): Promise<ExperimentSubmitResponse> {
+  return request<ExperimentSubmitResponse>("/api/sync/experiments/submit", {
+    method: "POST",
+    body: JSON.stringify(payload),
+    signal: opts?.signal,
+    timeoutMs: 45_000,
+  });
+}
+
+export type ScorecardDirection = "UP" | "DOWN" | "NEUTRAL";
+export type ScorecardEvalStatus =
+  | "PENDING"
+  | "MATURED"
+  | "INSUFFICIENT_DATA"
+  | "NON_TRADING"
+  | "INVALIDATED";
+
+export type DirectionScorecardItem = {
+  id: number | string;
+  symbol: string;
+  timeframe: string;
+  direction: ScorecardDirection | string;
+  anchor_price: number;
+  stop_price?: number | null;
+  target_price?: number | null;
+  rule_version?: string;
+  snapshot_sha256?: string;
+  published_at_utc: string;
+  replay_cutoff_utc: string;
+  eval_horizon_bars: number;
+  eval_status?: ScorecardEvalStatus | string;
+  status?: ScorecardEvalStatus | string;
+  bars_elapsed?: number;
+  hit?: boolean | null;
+  first_touch?: string | null;
+  mfe?: number | null;
+  mae?: number | null;
+  forward_return_pct?: number | null;
+  evaluated_at_utc?: string | null;
+};
+
+export type DirectionScorecardSummary = {
+  total_count: number;
+  matured_count: number;
+  pending_count: number;
+  neutral_count: number;
+  hit_count?: number;
+  miss_count?: number;
+  hit_rate: number | null;
+  naive_baseline_hit_rate?: number | null;
+  avg_mfe?: number | null;
+  avg_mae?: number | null;
+};
+
+export type DirectionScorecardListResponse = {
+  symbol?: string | null;
+  timeframe?: string | null;
+  eval_horizon_bars?: number;
+  summary: DirectionScorecardSummary;
+  items: DirectionScorecardItem[];
+  judgments?: DirectionScorecardItem[];
+};
+
+export function freezeDirectionScorecard(
+  payload: {
+    symbol: string;
+    timeframe: string;
+    direction: ScorecardDirection;
+    anchor_price: number;
+    stop_price?: number | null;
+    target_price?: number | null;
+    rule_version?: string;
+    snapshot_sha256?: string;
+    published_at_utc?: string;
+  },
+  opts?: { signal?: AbortSignal },
+): Promise<{ judgment?: DirectionScorecardItem; entry?: DirectionScorecardItem } & Partial<DirectionScorecardItem>> {
+  return request("/api/trend/scorecard/freeze", {
+    method: "POST",
+    body: JSON.stringify(payload),
+    signal: opts?.signal,
+    timeoutMs: 20_000,
+  });
+}
+
+export function evaluateDirectionScorecard(
+  payload?: { symbol?: string; timeframe?: string },
+  opts?: { signal?: AbortSignal },
+): Promise<DirectionScorecardListResponse> {
+  return request<DirectionScorecardListResponse>("/api/trend/scorecard/evaluate", {
+    method: "POST",
+    body: JSON.stringify(payload || {}),
+    signal: opts?.signal,
+    timeoutMs: 30_000,
+  });
+}
+
+export function fetchDirectionScorecard(
+  params?: { symbol?: string; timeframe?: string; limit?: number },
+  opts?: { signal?: AbortSignal },
+): Promise<DirectionScorecardListResponse> {
+  const qs = new URLSearchParams();
+  if (params?.symbol) qs.set("symbol", params.symbol.trim().toUpperCase());
+  if (params?.timeframe) qs.set("timeframe", params.timeframe);
+  if (params?.limit) qs.set("limit", String(params.limit));
+  const suffix = qs.toString() ? `?${qs.toString()}` : "";
+  return request<DirectionScorecardListResponse>(`/api/trend/scorecard${suffix}`, {
+    signal: opts?.signal,
+    timeoutMs: 20_000,
+  });
+}
+
+export type DiagnosticsBundleResponse = {
+  app_version?: string;
+  version?: string;
+  runtime_mode?: string;
+  exported_at_utc?: string;
+  redacted?: boolean;
+  subsystems_v2?: Partial<Record<SubsystemV2Key, SubsystemHealthItem>>;
+  telemetry?: Record<string, unknown>;
+  metrics?: Record<string, unknown>;
+  [key: string]: unknown;
+};
+
+export function exportDiagnosticsBundle(
+  opts?: { signal?: AbortSignal },
+): Promise<DiagnosticsBundleResponse> {
+  return request<DiagnosticsBundleResponse>("/api/settings/diagnostics/export", {
+    signal: opts?.signal,
+    timeoutMs: 20_000,
+  });
+}
+
+export type QuantPilotDesktopBridge = {
+  getRuntimeInfo: () => Promise<{
+    runtime_mode?: string;
+    build_channel?: string;
+    auto_update_enabled?: boolean;
+    app_version?: string;
+    user_data_dir?: string;
+    [key: string]: unknown;
+  }>;
+  getWindowState: () => Promise<{
+    bounds?: { x: number; y: number; width: number; height: number };
+    isMaximized?: boolean;
+    [key: string]: unknown;
+  }>;
+  openSecondaryChartWindow: (symbol: string, interval?: string) => Promise<unknown>;
+  exportDiagnosticsFile: (payload?: unknown) => Promise<unknown>;
+  selectDatasetFile: () => Promise<unknown>;
+  saveExportFile: (payload: unknown) => Promise<unknown>;
+  cloudTokenStore: {
+    getStatus: () => Promise<{ configured: boolean; [key: string]: unknown }>;
+    setToken: (token: string) => Promise<unknown>;
+    clearToken: () => Promise<unknown>;
+  };
+};
+
+declare global {
+  interface Window {
+    quantpilotDesktop?: QuantPilotDesktopBridge;
+  }
+}
+
+export function getDesktopBridge(): QuantPilotDesktopBridge | null {
+  if (typeof window === "undefined") return null;
+  return window.quantpilotDesktop || null;
 }

@@ -5,14 +5,15 @@ import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import clsx from "clsx";
 import {
-  AlertTriangle,
   ArrowUpRight,
   BookOpenText,
   Cpu,
   Database,
+  FileCheck2,
   Lock,
   RefreshCw,
   Search,
+  ShieldAlert,
   ShieldCheck,
   Sparkles,
   TrendingUp,
@@ -22,10 +23,12 @@ import {
   fetchPredictionsRadar,
   fetchSymbolPrediction,
   triggerPredictionsTraining,
+  type ModelCardData,
   type PredictionRadarItem,
   type PredictionsRadarResponse,
   type SymbolPredictionResponse,
 } from "@/lib/api";
+import { guardSymbolIdentity } from "@/lib/queryClient";
 import {
   POPULAR_SYMBOLS,
   getLastSymbol,
@@ -304,14 +307,16 @@ function PredictionsWorkbenchInner() {
   }, [radar, dirFilter]);
 
   const matchedDetail = useMemo(() => {
-    if (!detail) return null;
-    const normDetail = normalizeSymbolInput(detail.symbol);
+    const guarded = guardSymbolIdentity(selectedSymbol, detail);
+    if (!guarded) return null;
+    const normDetail = normalizeSymbolInput(guarded.symbol);
     const normSelected = normalizeSymbolInput(selectedSymbol);
-    return normDetail === normSelected ? detail : null;
+    return normDetail === normSelected ? guarded : null;
   }, [detail, selectedSymbol]);
 
   const activeScorecard = matchedDetail?.oos_scorecard || radar?.oos_scorecard || null;
   const activeQualityGate = matchedDetail?.quality_gate || radar?.quality_gate || null;
+  const activeModelCard: ModelCardData | null = matchedDetail?.model_card || radar?.model_card || null;
   const activeBarrierSpec = matchedDetail?.triple_barrier_spec || radar?.triple_barrier_spec || null;
   const activeSnapshotMeta = radar?.snapshot_meta || matchedDetail?.snapshot_meta || null;
   const activeImportance =
@@ -320,6 +325,30 @@ function PredictionsWorkbenchInner() {
       : matchedDetail?.feature_importance || [];
   const activePred: PredictionRadarItem | null = matchedDetail?.prediction || null;
   const ccy = inferCurrencyFromSymbol(matchedDetail?.symbol || selectedSymbol);
+
+  const gateStatus = (activeModelCard?.quality_gate_status || activeQualityGate?.status || "").toUpperCase();
+  const formalSignalEligible =
+    matchedDetail?.formal_signal_eligible ??
+    radar?.formal_signal_eligible ??
+    activeModelCard?.formal_signal_eligible ??
+    (activeQualityGate ? activeQualityGate.passed && gateStatus !== "WEAK_EDGE" && gateStatus !== "FAILED_VALIDATION" : undefined);
+  const formalSignalBlocked =
+    formalSignalEligible === false ||
+    gateStatus === "WEAK_EDGE" ||
+    gateStatus === "FAILED_VALIDATION" ||
+    activeQualityGate?.passed === false;
+
+  const bootstrapCiText = (() => {
+    const ci = activeModelCard?.bootstrap_ci_95;
+    if (!ci) return "—";
+    if (Array.isArray(ci) && ci.length >= 2) {
+      return `[${Number(ci[0]).toFixed(3)}, ${Number(ci[1]).toFixed(3)}]`;
+    }
+    if (!Array.isArray(ci) && typeof ci === "object" && "low" in ci && "high" in ci) {
+      return `[${Number(ci.low).toFixed(3)}, ${Number(ci.high).toFixed(3)}]`;
+    }
+    return "—";
+  })();
 
   const upAtrMult = activeBarrierSpec?.up_atr_mult ?? activePred?.up_atr_mult ?? 1.8;
   const downAtrMult = activeBarrierSpec?.down_atr_mult ?? activePred?.down_atr_mult ?? 1.3;
@@ -371,23 +400,26 @@ function PredictionsWorkbenchInner() {
         </span>
       </Notice>
 
-      {/* OOS Quality Gate Warning Banner when ROC-AUC <= 0.52 or Brier >= 0.25 */}
-      {activeQualityGate && !activeQualityGate.passed ? (
+      {/* OOS Quality Gate & Formal-Signal Block Warning Banner (WEAK_EDGE / FAILED_VALIDATION) */}
+      {formalSignalBlocked ? (
         <Notice
-          tone="warn"
-          title={`模型未通过样本外质量闸门（${activeQualityGate.label_zh}）· 仅作研究参考`}
+          tone={gateStatus === "FAILED_VALIDATION" ? "danger" : "warn"}
+          title={`模型质量闸门拦截（${gateStatus || activeQualityGate?.label_zh || "WEAK_EDGE"}）· 已禁止进入正式 L1/L2 信号与实盘链路`}
         >
-          <div className="flex flex-wrap items-center gap-1.5 text-micro">
-            <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-caution" aria-hidden />
+          <div className="flex flex-wrap items-center gap-2 text-micro">
+            <ShieldAlert className="h-4 w-4 shrink-0 text-caution" aria-hidden />
+            <Pill tone={gateStatus === "FAILED_VALIDATION" ? "negative" : "caution"}>
+              {gateStatus || "WEAK_EDGE"} · formal_signal_eligible = false
+            </Pill>
             <span>
-              {activeQualityGate.reason_zh ||
-                "当前样本外区分度（ROC-AUC ≤ 0.52）或概率校准误差未达可交易阈值，方向倾向与情景带仅作历史形态对比，不作为交易信号依据。"}
+              {activeQualityGate?.reason_zh ||
+                "当前样本外区分度（ROC-AUC ≤ 0.52）或概率校准误差（ECE / Brier）未达正式信号准入阈值，模型输出强制降级为纯研究参考，严禁生成正式交易信号。"}
             </span>
           </div>
         </Notice>
       ) : null}
 
-      {/* Row 1: Out-of-Sample Purged Scorecard & Parquet Lake Telemetry */}
+      {/* Row 1: Out-of-Sample Purged Scorecard & Standardized ModelCard */}
       <Card>
         <CardHeader
           className="!px-3.5 !pb-2 !pt-2.5"
@@ -401,12 +433,17 @@ function PredictionsWorkbenchInner() {
                   {activeQualityGate.label_zh}
                 </Pill>
               ) : null}
+              {formalSignalBlocked ? (
+                <Pill tone="negative">禁止正式信号 (WEAK_EDGE / FAILED_VALIDATION)</Pill>
+              ) : formalSignalEligible === true ? (
+                <Pill tone="positive">通过质量闸门 · 允许信号融合</Pill>
+              ) : null}
             </span>
           }
           aside={
             <div className="flex flex-wrap items-center gap-1.5 text-nano">
               <Pill tone="accent">
-                {radar?.model_version || matchedDetail?.model_version || "lgbm_calibrated_5y_v4.4"}
+                {radar?.model_version || matchedDetail?.model_version || "lgbm_calibrated_5y_v4.5"}
               </Pill>
               {radar?.parquet_lake?.available ? (
                 <span className="inline-flex items-center gap-1 rounded-pill border border-line bg-panelSolid px-2 py-0.5 text-inkSoft">
@@ -479,6 +516,80 @@ function PredictionsWorkbenchInner() {
             }
             sub={`训练 / OOS · 隔离带 ${activeScorecard?.embargo_days ?? 11} 日`}
           />
+        </div>
+
+        {/* Standardized ModelCard Disclosure Strip */}
+        <div className="border-t border-line bg-panelAlt/40 px-4 py-3">
+          <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+            <span className="inline-flex items-center gap-1.5 text-micro font-semibold text-ink">
+              <FileCheck2 className="h-3.5 w-3.5 text-accent" aria-hidden />
+              标准化模型透明度卡片（ModelCard）
+            </span>
+            <div className="flex flex-wrap items-center gap-1.5 text-nano">
+              <Pill tone={formalSignalBlocked ? "negative" : "positive"}>
+                {formalSignalBlocked ? "正式信号状态：已拦截" : "正式信号状态：可融合"}
+              </Pill>
+              <span className="num text-muted">
+                目标窗口：{activeModelCard?.target_horizon || `${horizonDays}D Triple-Barrier`}
+              </span>
+            </div>
+          </div>
+          <div className="grid grid-cols-2 gap-2 text-nano sm:grid-cols-3 lg:grid-cols-6">
+            <div className="rounded-control border border-line bg-panelSolid px-2.5 py-1.5">
+              <div className="text-muted">训练 / OOS 区间</div>
+              <div className="num mt-0.5 font-medium text-ink">
+                {activeModelCard?.train_window || "5Y Rolling"} / {activeModelCard?.oos_window || "Purged OOS"}
+              </div>
+            </div>
+            <div className="rounded-control border border-line bg-panelSolid px-2.5 py-1.5">
+              <div className="text-muted">缺失率 (Missingness)</div>
+              <div className="num mt-0.5 font-medium text-ink">
+                {activeModelCard?.missingness_rate != null
+                  ? `${(activeModelCard.missingness_rate * 100).toFixed(2)}%`
+                  : "—"}
+              </div>
+            </div>
+            <div className="rounded-control border border-line bg-panelSolid px-2.5 py-1.5">
+              <div className="text-muted">校准 ECE / Brier</div>
+              <div className="num mt-0.5 font-medium text-ink">
+                {activeModelCard?.calibration_ece != null
+                  ? activeModelCard.calibration_ece.toFixed(4)
+                  : "—"}{" "}
+                /{" "}
+                {activeModelCard?.calibration_brier != null
+                  ? activeModelCard.calibration_brier.toFixed(4)
+                  : activeScorecard?.long_brier_score != null
+                    ? activeScorecard.long_brier_score.toFixed(4)
+                    : "—"}
+              </div>
+            </div>
+            <div className="rounded-control border border-line bg-panelSolid px-2.5 py-1.5">
+              <div className="text-muted">零假设基准 AUC</div>
+              <div className="num mt-0.5 font-medium text-ink">
+                {activeModelCard?.null_baseline_auc != null
+                  ? activeModelCard.null_baseline_auc.toFixed(3)
+                  : "0.500"}
+              </div>
+            </div>
+            <div className="rounded-control border border-line bg-panelSolid px-2.5 py-1.5">
+              <div className="text-muted">Bootstrap 95% CI</div>
+              <div className="num mt-0.5 font-medium text-ink">{bootstrapCiText}</div>
+            </div>
+            <div className="rounded-control border border-line bg-panelSolid px-2.5 py-1.5">
+              <div className="text-muted">闸门裁决</div>
+              <div className="num mt-0.5 font-semibold text-ink">
+                {gateStatus || activeQualityGate?.label_zh || "PENDING"}
+              </div>
+            </div>
+          </div>
+          {activeModelCard?.limitations && activeModelCard.limitations.length > 0 ? (
+            <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-nano text-muted">
+              <span className="font-medium text-inkSoft">已知局限性：</span>
+              {activeModelCard.limitations.map((lim, idx) => (
+                <span key={idx}>• {lim}</span>
+              ))}
+            </div>
+          ) : null}
         </div>
       </Card>
 

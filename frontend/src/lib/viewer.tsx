@@ -13,7 +13,13 @@ import {
 import { ApiError, fetchHealth, type SystemHealth } from "@/lib/api";
 
 export type ViewerRole = "admin" | "local_owner" | "public";
-export type AccessTier = "CHECKING" | "LOCAL_DEV" | "ADMIN" | "PUBLIC_READ_ONLY";
+export type AccessTier =
+  | "CHECKING"
+  | "LOCAL_RESEARCH"
+  | "LOCAL_DEV"
+  | "ADMIN"
+  | "PUBLIC_READ_ONLY";
+export type RuntimeMode = "local_research" | "cloud" | "development";
 export type UnifiedHealthState =
   | "checking"
   | "ok"
@@ -32,9 +38,13 @@ export type ViewerContextValue = {
   ready: boolean;
   role: ViewerRole;
   accessTier: AccessTier;
+  runtimeMode: RuntimeMode;
   gatewayAuthEnabled: boolean;
   canAccessPrivate: boolean;
   canMutate: boolean;
+  canMutateLocalResearch: boolean;
+  canExecuteLive: boolean;
+  isOffline: boolean;
   isVisitor: boolean;
   user: ViewerUser;
   health: SystemHealth | null;
@@ -51,9 +61,13 @@ const DEFAULT_VIEWER: ViewerContextValue = {
   ready: false,
   role: "public",
   accessTier: "CHECKING",
+  runtimeMode: "development",
   gatewayAuthEnabled: true,
   canAccessPrivate: false,
   canMutate: false,
+  canMutateLocalResearch: false,
+  canExecuteLive: false,
+  isOffline: false,
   isVisitor: false,
   user: null,
   health: null,
@@ -68,12 +82,27 @@ const DEFAULT_VIEWER: ViewerContextValue = {
 
 const ViewerContext = createContext<ViewerContextValue>(DEFAULT_VIEWER);
 
+function normalizeRuntimeMode(raw?: string | null): RuntimeMode {
+  const s = (raw || "").trim().toLowerCase().replace(/-/g, "_");
+  if (s === "local_research") return "local_research";
+  if (s === "cloud" || s === "production" || s === "prod") return "cloud";
+  return "development";
+}
+
 function deriveHealthStatus(
   health: SystemHealth | null,
   consecutiveFailures: number,
   restrictedError: boolean,
   lastOkMs: number | null,
+  navigatorOffline: boolean,
 ): { state: UnifiedHealthState; label: string; impact: string } {
+  if (navigatorOffline) {
+    return {
+      state: "offline",
+      label: "离线快照模式",
+      impact: "当前网络已断开，已切换为本地缓存快照只读/研究视图，实时行情更新与云端同步暂不可用。",
+    };
+  }
   if (restrictedError) {
     return {
       state: "restricted",
@@ -112,8 +141,13 @@ function deriveHealthStatus(
     };
   }
 
-  const mktStatus = String(health.subsystems?.market_data?.status || "").toUpperCase();
-  const schedStatus = String(health.subsystems?.scheduler_worker?.status || "").toUpperCase();
+  const subV2 = health.subsystems_v2;
+  const mktStatus = String(
+    subV2?.data_feeds?.status || health.subsystems?.market_data?.status || "",
+  ).toUpperCase();
+  const schedStatus = String(
+    subV2?.background_scan?.status || health.subsystems?.scheduler_worker?.status || "",
+  ).toUpperCase();
   const anySubDegraded = mktStatus === "DEGRADED" || schedStatus === "DEGRADED";
 
   if (!health.database_connected || health.status !== "HEALTHY" || anySubDegraded) {
@@ -139,9 +173,13 @@ export function ViewerCapabilitiesProvider({ children }: { children: ReactNode }
   const [ready, setReady] = useState(false);
   const [role, setRole] = useState<ViewerRole>("public");
   const [accessTier, setAccessTier] = useState<AccessTier>("CHECKING");
+  const [runtimeMode, setRuntimeMode] = useState<RuntimeMode>("development");
   const [gatewayAuthEnabled, setGatewayAuthEnabled] = useState(true);
   const [canAccessPrivate, setCanAccessPrivate] = useState(false);
   const [canMutate, setCanMutate] = useState(false);
+  const [canMutateLocalResearch, setCanMutateLocalResearch] = useState(false);
+  const [canExecuteLive, setCanExecuteLive] = useState(false);
+  const [navigatorOffline, setNavigatorOffline] = useState(false);
   const [user, setUser] = useState<ViewerUser>(null);
 
   const [health, setHealth] = useState<SystemHealth | null>(null);
@@ -151,6 +189,18 @@ export function ViewerCapabilitiesProvider({ children }: { children: ReactNode }
   const [healthError, setHealthError] = useState<string | null>(null);
   const lastOkMsRef = useRef<number | null>(null);
 
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const syncOnline = () => setNavigatorOffline(window.navigator.onLine === false);
+    syncOnline();
+    window.addEventListener("online", syncOnline);
+    window.addEventListener("offline", syncOnline);
+    return () => {
+      window.removeEventListener("online", syncOnline);
+      window.removeEventListener("offline", syncOnline);
+    };
+  }, []);
+
   const refreshViewer = useCallback(async () => {
     try {
       const res = await fetch("/api/qp/session", { cache: "no-store" });
@@ -158,20 +208,43 @@ export function ViewerCapabilitiesProvider({ children }: { children: ReactNode }
         const data = (await res.json()) as {
           gateway_auth_enabled?: boolean;
           role?: ViewerRole;
+          runtime_mode?: string;
           can_access_private?: boolean;
           can_mutate?: boolean;
+          can_mutate_local_research?: boolean;
+          can_execute_live?: boolean;
           access_tier?: AccessTier;
           user?: ViewerUser;
         };
         const authOn = Boolean(data.gateway_auth_enabled);
+        const mode = normalizeRuntimeMode(data.runtime_mode);
+        const isLocalResearch = mode === "local_research" || data.role === "local_owner";
         const priv = Boolean(data.can_access_private);
         const mut = Boolean(data.can_mutate);
         setGatewayAuthEnabled(authOn);
+        setRuntimeMode(mode);
         setCanAccessPrivate(priv);
         setCanMutate(mut);
+        setCanMutateLocalResearch(
+          data.can_mutate_local_research !== undefined ? Boolean(data.can_mutate_local_research) : mut,
+        );
+        setCanExecuteLive(
+          isLocalResearch
+            ? false
+            : data.can_execute_live !== undefined
+              ? Boolean(data.can_execute_live)
+              : priv && (data.role === "admin" || !authOn),
+        );
         setRole(data.role || (priv ? (authOn ? "admin" : "local_owner") : "public"));
         setAccessTier(
-          data.access_tier || (!authOn ? "LOCAL_DEV" : priv ? "ADMIN" : "PUBLIC_READ_ONLY"),
+          data.access_tier ||
+            (isLocalResearch
+              ? "LOCAL_RESEARCH"
+              : !authOn
+                ? "LOCAL_DEV"
+                : priv
+                  ? "ADMIN"
+                  : "PUBLIC_READ_ONLY"),
         );
         setUser(data.user || null);
       }
@@ -193,16 +266,46 @@ export function ViewerCapabilitiesProvider({ children }: { children: ReactNode }
       setLastHealthCheckedAt(checkedIso);
       lastOkMsRef.current = Date.now();
 
+      if (data.runtime_mode) {
+        setRuntimeMode(normalizeRuntimeMode(data.runtime_mode));
+      }
+
       if (data.auth_context) {
         const authOn = Boolean(data.auth_context.gateway_auth_enabled);
-        const priv = !authOn || data.auth_context.viewer_role === "admin";
+        const isLocalOwner =
+          data.auth_context.viewer_role === "local_owner" ||
+          data.runtime_mode === "local_research" ||
+          data.auth_context.access_tier === "LOCAL_RESEARCH";
+        const priv = isLocalOwner || !authOn || data.auth_context.viewer_role === "admin";
         setGatewayAuthEnabled(authOn);
         setCanAccessPrivate(priv);
         setCanMutate(priv);
-        setRole(priv ? (authOn ? "admin" : "local_owner") : "public");
+        setCanMutateLocalResearch(priv);
+        setCanExecuteLive(
+          isLocalOwner
+            ? false
+            : data.auth_context.can_execute_live !== undefined
+              ? Boolean(data.auth_context.can_execute_live)
+              : priv && (data.auth_context.viewer_role === "admin" || !authOn),
+        );
+        setRole(
+          isLocalOwner
+            ? "local_owner"
+            : priv
+              ? authOn
+                ? "admin"
+                : "local_owner"
+              : "public",
+        );
         setAccessTier(
           (data.auth_context.access_tier as AccessTier) ||
-            (!authOn ? "LOCAL_DEV" : priv ? "ADMIN" : "PUBLIC_READ_ONLY"),
+            (isLocalOwner
+              ? "LOCAL_RESEARCH"
+              : !authOn
+                ? "LOCAL_DEV"
+                : priv
+                  ? "ADMIN"
+                  : "PUBLIC_READ_ONLY"),
         );
         setReady(true);
       }
@@ -239,8 +342,15 @@ export function ViewerCapabilitiesProvider({ children }: { children: ReactNode }
   }, [refreshViewer, refreshHealth]);
 
   const derivedHealth = useMemo(
-    () => deriveHealthStatus(health, consecutiveFailures, restrictedError, lastOkMsRef.current),
-    [health, consecutiveFailures, restrictedError],
+    () =>
+      deriveHealthStatus(
+        health,
+        consecutiveFailures,
+        restrictedError,
+        lastOkMsRef.current,
+        navigatorOffline,
+      ),
+    [health, consecutiveFailures, restrictedError, navigatorOffline],
   );
 
   const value = useMemo<ViewerContextValue>(
@@ -248,9 +358,13 @@ export function ViewerCapabilitiesProvider({ children }: { children: ReactNode }
       ready,
       role,
       accessTier,
+      runtimeMode,
       gatewayAuthEnabled,
       canAccessPrivate,
       canMutate,
+      canMutateLocalResearch,
+      canExecuteLive,
+      isOffline: navigatorOffline || derivedHealth.state === "offline",
       isVisitor: ready && !canAccessPrivate,
       user,
       health,
@@ -266,9 +380,13 @@ export function ViewerCapabilitiesProvider({ children }: { children: ReactNode }
       ready,
       role,
       accessTier,
+      runtimeMode,
       gatewayAuthEnabled,
       canAccessPrivate,
       canMutate,
+      canMutateLocalResearch,
+      canExecuteLive,
+      navigatorOffline,
       user,
       health,
       derivedHealth,
