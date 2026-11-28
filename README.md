@@ -268,6 +268,12 @@ flowchart TD
 
 全阶段架构与路线图验收记录详见 **[架构与演进路线图](docs/ROADMAP.md)**。
 
+> **🚧 `v4.5.0` 桌面端本地工作站与云端服务演进进度（分支 `feat/v45-desktop-local-and-cloud-workstation`）**：
+> - **M1（已完成 · 5/5 复核通过）**：`local_research` / `cloud` 运行时隔离、OS 用户目录 `QUANTPILOT_USER_DATA_DIR`（支持中文/空格/`>200` 字符路径）、本机环回 `X-QuantPilot-Local-Token` + `Origin` 校验、配置作用域隔离、PIT 时点基本面守卫、SQLite WAL 迁移热备、OpenAPI 3.1 → TypeScript 零漂移代码生成与可复现 `E01` 基准（[V45_BASELINE_AND_BENCHMARKS.md](docs/V45_BASELINE_AND_BENCHMARKS.md)）。
+> - **黑盒 E2E 验收测试轨（已完成 · 5/5 复核通过）**：`backend/tests/e2e_v45/` 已建成 **269** 项独立黑盒测试，覆盖全部 `F01–F23` 特性与 `A01–A48` 验收场景（`M2–M6` 日常回归请加 `--ignore=backend/tests/e2e_v45`）。
+> - **M2（代码与单元测试已落地 · 待 `--mode full` 基准归档与独立复核）**：18 字段 `BarIdentity`、`4h/240m` 周期、分区 `float64` Parquet + SQLite WAL 清单 + DuckDB 下推、CSV/Parquet `USER_IMPORTED` 导入导出、异步 `/api/jobs` 队列与重启恢复、`Polars LazyFrame` 12 因子 `max_diff=0.0` 及 `E05` 回测加速（OpenAPI `173` ops / `164` schemas 零漂移）。
+> - **M3–M7（待接续开发）**：完整进度、6 大接口契约、文件归属边界与接手验证清单详见 **[`v4.5.0` 开发进度与 AI 交接手册](docs/V45_HANDOFF_PROGRESS.md)**。
+
 <a id="testing"></a>
 
 ## 参与开发
