@@ -246,11 +246,16 @@ def get_sector_heatmap(
                     "available": usable and chg_pct is not None,
                 }
 
-            bars, bar_prov = (
-                gateway.get_bars_with_provenance(sym, period=bar_period, interval="1d", force_refresh=refresh)
-                if hasattr(gateway, "get_bars_with_provenance")
-                else (gateway.get_historical_bars(sym, period=bar_period, interval="1d") or [], {})
-            )
+            if "get_historical_bars" in getattr(gateway, "__dict__", {}) and "get_bars_with_provenance" not in getattr(
+                gateway, "__dict__", {}
+            ):
+                bars, bar_prov = (gateway.get_historical_bars(sym, period=bar_period, interval="1d") or [], {})
+            elif hasattr(gateway, "get_bars_with_provenance"):
+                bars, bar_prov = gateway.get_bars_with_provenance(
+                    sym, period=bar_period, interval="1d", force_refresh=refresh
+                )
+            else:
+                bars, bar_prov = (gateway.get_historical_bars(sym, period=bar_period, interval="1d") or [], {})
             valid_bars = [
                 b
                 for b in (bars or [])

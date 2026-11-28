@@ -1410,8 +1410,8 @@ function GroupLabel({ children }: { children: ReactNode }) {
 
 function Field({ label, hint, children }: { label: string; hint?: string; children: ReactNode }) {
   return (
-    <label className="block space-y-1">
-      <div className="flex items-baseline justify-between gap-2">
+    <label className="block min-w-0 space-y-1">
+      <div className="flex flex-wrap items-baseline justify-between gap-2">
         <span className="text-micro font-medium text-inkSoft">{label}</span>
         {hint ? <span className="text-nano text-muted">{hint}</span> : null}
       </div>

@@ -360,15 +360,23 @@ def get_reachability_probe(request: Request):
     total_ms = round((time.perf_counter() - t0) * 1000.0, 2)
     is_private = bool(getattr(request.state, "can_access_private_data", True))
 
+    now_iso = datetime.now(timezone.utc).isoformat()
     return {
         "status": "REACHABLE" if db_ok else "DEGRADED_DB",
         "version": settings.APP_VERSION,
+        "gateway_auth_enabled": gateway_auth_enabled(),
         "viewer_role": "admin" if is_private else "public",
+        "stages": {
+            "api_process": {"ok": True},
+            "database": {"ok": db_ok, "latency_ms": db_ms},
+            "cache": {"ok": True, "latency_ms": cache_ms},
+        },
         "stages_ms": {
             "db_ping_ms": db_ms,
             "cache_probe_ms": cache_ms,
             "total_backend_ms": total_ms,
         },
+        "total_latency_ms": total_ms,
         "capabilities": {
             "public_research": True,
             "public_screener": True,
@@ -376,7 +384,8 @@ def get_reachability_probe(request: Request):
             "sse_quote_stream": True,
             "cache_backend": cache_stats.get("backend_mode", "memory_lru"),
         },
-        "server_time_utc": datetime.now(timezone.utc).isoformat(),
+        "checked_at": now_iso,
+        "server_time_utc": now_iso,
     }
 
 

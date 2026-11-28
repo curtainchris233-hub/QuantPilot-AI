@@ -88,7 +88,7 @@ type LoadState<T> =
   | { state: "error"; error: string; code?: string };
 
 const INPUT =
-  "num w-full rounded-control border border-lineStrong bg-panelSolid px-2.5 py-1.5 text-label text-ink outline-none transition-colors duration-fast focus:border-accent focus-visible:ring-2 focus-visible:ring-focus/30";
+  "num w-full min-w-0 max-w-full truncate rounded-control border border-lineStrong bg-panelSolid px-2.5 py-1.5 text-label text-ink outline-none transition-colors duration-fast focus:border-accent focus-visible:ring-2 focus-visible:ring-focus/30";
 
 const PERIODS = [
   { value: "6mo", label: "6 个月" },
@@ -1885,12 +1885,12 @@ function Field({
   children: ReactNode;
 }) {
   return (
-    <label className="block">
-      <span className="flex items-baseline justify-between gap-1">
+    <label className="block min-w-0">
+      <span className="flex flex-wrap items-baseline justify-between gap-1">
         <span className="text-label font-medium text-inkSoft">{label}</span>
         {hint ? <span className="text-micro text-muted">{hint}</span> : null}
       </span>
-      <div className="mt-0.5">{children}</div>
+      <div className="mt-0.5 min-w-0">{children}</div>
     </label>
   );
 }

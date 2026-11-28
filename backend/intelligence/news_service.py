@@ -666,7 +666,8 @@ def score_news_item(
             rel_type = "SECTOR_INDIRECT"
             rel_label = "行业/产业链关联"
             rel_reason = f"上游资讯源关联 {', '.join(syms[:2])}（非标题主体）"
-            score = min(5, 3 + cat_bonus + recency_bonus)
+            watch_bonus = 2 if any(s in holding_set or s in watchlist_set for s in syms) else 0
+            score = min(8, 3 + cat_bonus + recency_bonus + sent_bonus + watch_bonus)
         elif category == "宏观政策" or item.get("market") == "macro":
             rel_type = "MACRO_BACKGROUND"
             rel_label = "宏观背景"

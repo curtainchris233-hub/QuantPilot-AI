@@ -1,8 +1,7 @@
 # QuantPilot AI — Glacier Glass FinTech Terminal UI/UX Design Specification
 
 > **文档性质**：产品现行视觉、交互与信息架构设计规范（Design Specification），与 `QuantPilot_AI_Glacier_Glass_UI_Prompt.md` 保持单一事实来源。
-> **实现状态对照**：各模块落地进度与诚实偏离记录见文末 [附录 A：实现状态对照](#附录-a实现状态对照)。
-> **版本**：Spec v3.8 · 2026-11-27（对齐代码基线 `v3.8.0`）
+> **版本**：Spec v4.4 · 2026-11-28（对齐代码基线 `v4.4.0` · 全站体验升级与里程碑 M4）
 
 ---
 
@@ -73,43 +72,41 @@ Glacier Light · Glacier Dark Polar Midnight · Frost Translucent Panels · Cris
 
 ## 03. 全局页面布局与壳层架构
 
-采用**左侧可折叠磨砂导航栏 + 顶部粘性工具栏 + 12 列响应式主工作区**（`WorkbenchShell.tsx` + `Navbar.tsx` + `PreferencesProvider`）。
+采用**左侧可折叠磨砂单主导航栏 + 顶部粘性全局控制栏 + 12 列响应式主工作区**（`WorkbenchShell.tsx` + `Navbar.tsx` + `PreferencesProvider` + `ViewerCapabilitiesProvider`）。
 
 ### A. 顶部粘性工具栏 Top Toolbar（桌面 `md+`，高度 `60px`）
 
-- **左侧**：8 个与左侧导航 **1:1 顺序与术语对齐** 的快捷路由标签（工作台 / AI 预测 / K 线趋势 / AI 研报 / 选股雷达 / 策略实验室 / 信号中心 / 自动交易），激活态为 GPU 实测滑动磨砂胶囊 + 居中冰蓝细底线。
+- **左侧**：当前页面上下文标识与面包屑摘要（`v4.4` 移除与侧栏重复的桌面顶部 8 项水平路由条，彻底消除中屏 `"策略…"` 截断与双导航认知噪音）。
 - **右侧**：
-  - `⌘K` / `/` 全局智能搜索框（支持中文别名、英文名与裸代码归一，上下键选择与直达个股/缠论/研报三入口）
-  - 通知中心铃铛弹窗（聚合未读缠论结构变化 + 半自动待人工确认委托 + 一键全部已读）
+  - `⌘K` / `/` 全局智能搜索框（支持中文别名、英文名与裸代码归一，未知代码如 `ZZZZ999` 原地给出校验提示不盲跳坏页）
+  - **量化术语与研究边界速查**弹窗按钮（`术语` · 一键查阅缠论中枢/`1B–3S`、样本外 `OOS`、`DSR/PBO`、`L1–L3` 与硬风控边界，`Esc` 即关）
+  - 5 子系统健康状态胶囊与诊断气泡（行情网关 / 后台调度 / 邮件推送 / 交易风控 / 访问权限分级）
+  - 通知中心铃铛弹窗（管理员态聚合未读结构变化与半自动待审委托；公开访客态零 `403` 轮询）
   - Zen 金额隐私遮罩按钮（`Eye` ↔ `EyeOff`，快捷键 `⌘+Shift+H` / `Ctrl+Shift+H`，持久化 `localStorage("qp.privacyMask")`）
-  - 极夜/晨光主题切换按钮（`Sun` ↔ `Moon`，持久化 `localStorage("qp.theme")`）
-  - 玻璃清晰度切换按钮（`Glass` ↔ `Crisp`，持久化 `localStorage("qp.clarity")`）
-  - 执行模式胶囊（只读模拟 / 半自动审批 / 全自动实盘 / 急停锁定，直达 `/trading?tab=accounts`）
+  - 极夜/晨光主题切换按钮（`Sun` ↔ `Moon`，同步写入 `html.dark` 与 `html[data-theme="dark"]`，持久化 `localStorage("qp.theme")`）
+  - 玻璃清晰度切换按钮（`Glass` ↔ `Crisp`，同步 `html[data-clarity]`，持久化 `localStorage("qp.glacierClarity")`）
+  - 访问身份与安全状态胶囊：公开只读访客显示 **`公开只读 · 登录`**（带 `?next=` 原路跳回），管理员显示当前三档执行模式胶囊
 
-### B. 左侧可折叠导航栏 Sidebar（桌面 `md+`，`220px` 展开 ↔ `68px` 图标栏）
+### B. 左侧可折叠唯一主导航栏 Sidebar（桌面 `md+`，`220px` 展开 ↔ `68px` 图标栏）
 
 - `768–1279px` 首次访问自动折叠为 `68px` 紧凑图标栏，状态持久化 `localStorage("qp.sidebarCollapsed")`。
-- 9 个真实路由项（带 GPU 竖向滑动冰蓝渐变激活胶囊、未读结构提醒角标与待审单角标）：
+- 9 个真实主路由项（全站统一命名 **`策略中心`**，带 GPU 竖向滑动冰蓝渐变激活胶囊）：
   1. `/` 投资工作台（总览 · 脉搏 · 决策）
-  2. `/predictions` AI 预测（5Y 校准 · 15D 推演）
-  3. `/trend` K 线趋势（缠论 · 共振 · 回放）
-  4. `/research` AI 研报（证据链 · 反方压测）
-  5. `/screener` 选股雷达（多因子横截面扫描）
-  6. `/strategy` 策略实验室（回测 · WFO · 风险平价）
-  7. `/signals` 信号中心（L1/L2/L3 · 预警 · 记账本 · 晨报）
-  8. `/trading` 自动交易（券商 · 风控 · 影子盘 · 机器人 · 复盘）
-  9. `/settings` 系统配置（数据源 · 韧性遥测 · LLM · 推送）
-- 中下区域展示「最近查看」快捷标的胶囊；底部展示真实 `/api/settings/health` 系统状态与版本号卡，衬以淡化冰湖插画（`<GlacierSidebarBackdrop />`，折叠态平滑淡出）。
+  2. `/predictions` AI 预测（5Y 校准 · 质量门控 · 15D 情景走廊）
+  3. `/trend` K 线趋势（缠论 Pro · `NEXT_OPEN` 统计 · 回放）
+  4. `/research` AI 研报（3 分钟结论速览 · 证据链 · 反方压测）
+  5. `/screener` 选股雷达（多市场 · 六大主题池 · 近似候选）
+  6. `/strategy` 策略中心（6/12 阶验真 · 因子 · 八族比武 · RD-Agent · 回测）
+  7. `/signals` 信号中心（实时监控 · 投递阶段机 · 晨报 · 周报 · Brier）
+  8. `/trading` 自动交易（多券商 · 分策略实盘授权 · 部分成交 OMS · 链上现货 DEX 风控）
+  9. `/settings` 系统配置（个人偏好 · 消息通知 · 交易风控 · 连通性诊断与高级配置）
+- 另附公开合规页 `/privacy`（隐私说明）、`/terms`（研究用途与风险声明）及 `/login`（管理员登录，配置 `noindex`）。
 
-### C. 中央工作区 Main Workspace
+### C. 中央工作区与打印样式
+- 最大宽度 `max-w-[1620px]` 居中；内置 `@media print` 研报/晨报清爽打印规则（自动隐藏侧栏/顶栏/交互按钮，白底深字高对比输出）。
 
-- 最大宽度 `max-w-[1620px]` 居中；首页采用 12 列三排 Glacier Bento 栅格，`/trend` 采用三栏专业分析布局，其余页面按任务流采用卡片 + `SegmentedTabs` 清晰分层。
-
-### D. 移动端适配（`< 768px`，验收基准 `390×844`）
-
-- 顶部 `56px` 磨砂触控栏（汉堡菜单 + Logo + 精简搜索 + 清晰度切换 + 同源通知弹窗）。
-- 左侧滑出抽屉通过 `createPortal` 挂载到 `document.body`（避免受顶栏 `backdrop-filter` 层叠上下文约束），具备 `min-h-[44px]` 触控行高、`Esc` 关闭、焦点陷阱与条件化 `aria-controls`。
-- 全页面严格保证 **0px 横向溢出**，宽表格局部 `overflow-x-auto`。
+### D. 移动端适配（`< 768px`，覆盖 `360px` / `390×844` / `768px`）
+- 顶部 `56px` 磨砂触控栏 + `createPortal` 抽屉（`min-h-[44px]` 触控行高、`Esc` 关闭、焦点陷阱），`360px..1440px` 全视口 **0px 横向溢出**。
 
 ---
 
@@ -294,7 +291,7 @@ Glacier Light · Glacier Dark Polar Midnight · Frost Translucent Panels · Cris
 # 附录 A：实现状态对照
 
 > **这一节是诚实的进度说明，不是承诺。**
-> 核对时间：2026-11-27 · 代码基线 `v3.8.0`（含 `v3.3` 风控矩阵、`v3.4a` 免费云/认证基座、`v3.5` 开源量化科学栈 + 5Y 校准预测、`v3.6` 18 条交易法则 + 缠论 Pro + 订单流透镜、`v3.7` 底仓停泊 + 2D 参数高原 & Monte Carlo + 默认 `CNY` 多币种归因 + Glacier Dark + `⌘+Shift+H` 隐私遮罩 + SSE + 租约锁，以及 `v3.8` 跨标的组合相关性热力图与情景压测 + TradingView Pine v6 双向告警闭环 + 自动化每周复盘归因周报与多渠道幂等推送）
+> 核对时间：2026-11-28 · 代码基线 `v4.4.0`（含全站体验与数据可靠性专项升级 `P0-01..P3-02`、里程碑 `M1–M3` 12 阶验证/因果因子/受控 RD-Agent，以及里程碑 `M4` 分策略实盘独立授权 `StrategyApproval`、部分成交单调 OMS 对账、`StrategyPosition` 仓位归因隔离与 `(chain, contract_address)` 6 维无杠杆链上现货 DEX 交易前风控门禁）
 
 ## A.1 页面覆盖：10 大核心页面全链路贯通
 

@@ -113,9 +113,10 @@ export default function SettingsPage() {
   } = usePreferences();
 
   const [zone, setZone] = useState<SettingsZone>("all");
-  const [baseCurrency, setBaseCurrency] = useState<DisplayCurrency>(() =>
-    readSavedBaseCurrency("CNY"),
-  );
+  const [baseCurrency, setBaseCurrency] = useState<DisplayCurrency>("CNY");
+  useEffect(() => {
+    setBaseCurrency(readSavedBaseCurrency("CNY"));
+  }, []);
 
   const [health, setHealth] = useState<LoadState<Health>>({ state: "loading" });
   const [reachability, setReachability] = useState<LoadState<ReachabilityProbe>>({
@@ -758,8 +759,16 @@ export default function SettingsPage() {
                   <Wifi className="h-4 w-4 text-accent" aria-hidden />
                   <span>三段式服务连通性自检（BFF → API 引擎 → 数据库 → 缓存）</span>
                   {reachability.state === "ready" ? (
-                    <Pill tone={reachability.data.status === "OK" ? "positive" : "caution"}>
-                      {reachability.data.status === "OK" ? "全链路通畅" : "部分子阶段降级"}
+                    <Pill
+                      tone={
+                        reachability.data.status === "OK" || reachability.data.status === "REACHABLE"
+                          ? "positive"
+                          : "caution"
+                      }
+                    >
+                      {reachability.data.status === "OK" || reachability.data.status === "REACHABLE"
+                        ? "全链路通畅"
+                        : "部分子阶段降级"}
                     </Pill>
                   ) : reachability.state === "error" ? (
                     <Pill tone="negative">连接异常</Pill>
@@ -793,8 +802,8 @@ export default function SettingsPage() {
                 <div className="rounded-subcard border border-line bg-panelSolid p-3">
                   <div className="flex items-center justify-between text-micro">
                     <span className="font-semibold text-ink">阶段 1 · API 量化进程</span>
-                    <Pill tone={reachability.data.stages.api_process.ok ? "positive" : "negative"}>
-                      {reachability.data.stages.api_process.ok ? "在线" : "离线"}
+                    <Pill tone={reachability.data.stages?.api_process?.ok !== false ? "positive" : "negative"}>
+                      {reachability.data.stages?.api_process?.ok !== false ? "在线" : "离线"}
                     </Pill>
                   </div>
                   <div className="num mt-1 text-nano text-muted">
@@ -806,13 +815,13 @@ export default function SettingsPage() {
                 <div className="rounded-subcard border border-line bg-panelSolid p-3">
                   <div className="flex items-center justify-between text-micro">
                     <span className="font-semibold text-ink">阶段 2 · 数据库存储层</span>
-                    <Pill tone={reachability.data.stages.database.ok ? "positive" : "negative"}>
-                      {reachability.data.stages.database.ok ? "读写正常" : "连接异常"}
+                    <Pill tone={reachability.data.stages?.database?.ok ? "positive" : "negative"}>
+                      {reachability.data.stages?.database?.ok ? "读写正常" : "连接异常"}
                     </Pill>
                   </div>
                   <div className="num mt-1 text-nano text-muted">
                     探针耗时{" "}
-                    {reachability.data.stages.database.latency_ms != null
+                    {reachability.data.stages?.database?.latency_ms != null
                       ? `${reachability.data.stages.database.latency_ms.toFixed(1)} ms`
                       : "—"}
                   </div>
@@ -821,13 +830,16 @@ export default function SettingsPage() {
                 <div className="rounded-subcard border border-line bg-panelSolid p-3">
                   <div className="flex items-center justify-between text-micro">
                     <span className="font-semibold text-ink">阶段 3 · 行情缓存与总往返</span>
-                    <Pill tone={reachability.data.stages.cache.ok ? "positive" : "caution"}>
-                      {reachability.data.stages.cache.ok ? "缓存就绪" : "降级直连"}
+                    <Pill tone={reachability.data.stages?.cache?.ok !== false ? "positive" : "caution"}>
+                      {reachability.data.stages?.cache?.ok !== false ? "缓存就绪" : "降级直连"}
                     </Pill>
                   </div>
                   <div className="num mt-1 text-nano text-muted">
-                    总往返 {reachability.data.total_latency_ms.toFixed(1)} ms ·{" "}
-                    {formatDateTime(reachability.data.checked_at) || "—"}
+                    总往返{" "}
+                    {typeof reachability.data.total_latency_ms === "number"
+                      ? `${reachability.data.total_latency_ms.toFixed(1)} ms`
+                      : "—"}{" "}
+                    · {formatDateTime(reachability.data.checked_at) || "—"}
                   </div>
                 </div>
               </div>

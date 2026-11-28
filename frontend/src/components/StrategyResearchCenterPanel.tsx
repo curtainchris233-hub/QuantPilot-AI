@@ -699,8 +699,7 @@ export function StrategyResearchCenterPanel({
             />
           ) : (
             <>
-              <TableWrap>
-                <table className="w-full min-w-[920px] border-collapse text-left">
+              <TableWrap minWidth="min-w-[920px]">
                   <thead>
                     <tr className="border-b border-line bg-panelAlt/60">
                       <Th>策略版本 / 家族</Th>
@@ -854,7 +853,6 @@ export function StrategyResearchCenterPanel({
                       );
                     })}
                   </tbody>
-                </table>
               </TableWrap>
 
               {overview?.recent_drift_events?.length ? (
@@ -1128,8 +1126,7 @@ export function StrategyResearchCenterPanel({
                   />
                 </div>
 
-                <TableWrap>
-                  <table className="w-full min-w-[900px] border-collapse text-left">
+                <TableWrap minWidth="min-w-[900px]">
                     <thead>
                       <tr className="border-b border-line bg-panelAlt/60">
                         <Th>策略家族 / 代表策略</Th>
@@ -1213,7 +1210,6 @@ export function StrategyResearchCenterPanel({
                         );
                       })}
                     </tbody>
-                  </table>
                 </TableWrap>
               </div>
             ) : families.length > 0 ? (
@@ -1302,8 +1298,7 @@ export function StrategyResearchCenterPanel({
                   </Notice>
                 ) : null}
 
-                <TableWrap>
-                  <table className="w-full min-w-[880px] border-collapse text-left">
+                <TableWrap minWidth="min-w-[880px]">
                     <thead>
                       <tr className="border-b border-line bg-panelAlt/60">
                         <Th>因子名称 / 表达式</Th>
@@ -1357,7 +1352,6 @@ export function StrategyResearchCenterPanel({
                         );
                       })}
                     </tbody>
-                  </table>
                 </TableWrap>
               </div>
             )}
@@ -1495,8 +1489,7 @@ export function StrategyResearchCenterPanel({
                 }
               />
             ) : (
-              <TableWrap>
-                <table className="w-full min-w-[960px] border-collapse text-left">
+              <TableWrap minWidth="min-w-[960px]">
                   <thead>
                     <tr className="border-b border-line bg-panelAlt/60">
                       <Th>经济假设 / AST 因果表达式</Th>
@@ -1563,7 +1556,6 @@ export function StrategyResearchCenterPanel({
                       );
                     })}
                   </tbody>
-                </table>
               </TableWrap>
             )}
           </Card>
@@ -1589,8 +1581,7 @@ export function StrategyResearchCenterPanel({
               description="运行任意回测、参数高原扫描或 12 阶验证后，系统将自动在此永久归档试验记录。"
             />
           ) : (
-            <TableWrap>
-              <table className="w-full min-w-[820px] border-collapse text-left">
+            <TableWrap minWidth="min-w-[820px]">
                 <thead>
                   <tr className="border-b border-line bg-panelAlt/60">
                     <Th>试验编号 / 时间</Th>
@@ -1654,7 +1645,6 @@ export function StrategyResearchCenterPanel({
                     );
                   })}
                 </tbody>
-              </table>
             </TableWrap>
           )}
         </Card>

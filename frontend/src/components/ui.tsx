@@ -33,7 +33,7 @@ export function Card({
       : variant === "subtle"
         ? "glass-subcard"
         : "glass-card";
-  return <As className={clsx(surface, className)}>{children}</As>;
+  return <As className={clsx("min-w-0 max-w-full", surface, className)}>{children}</As>;
 }
 
 /** Alias for explicit Glacier Glass semantics across pages. */
@@ -67,7 +67,7 @@ export function CardHeader({
         </div>
         {description ? <p className="mt-1 text-label text-muted">{description}</p> : null}
       </div>
-      {aside ? <div className="shrink-0">{aside}</div> : null}
+      {aside ? <div className="min-w-0 max-w-full shrink-0">{aside}</div> : null}
     </div>
   );
 }
@@ -115,7 +115,7 @@ export function Button({
   ariaLabel,
 }: ButtonProps) {
   const classes = clsx(
-    "relative inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-control font-medium",
+    "relative inline-flex max-w-full items-center justify-center gap-1.5 whitespace-nowrap rounded-control font-medium",
     "focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus",
     size === "sm" ? "px-3 py-1.5 text-label" : "px-4 py-2 text-body",
     VARIANTS[variant],
@@ -787,7 +787,7 @@ export function PageHead({
 
 export function TableWrap({ children, minWidth = "min-w-[640px]" }: { children: ReactNode; minWidth?: string }) {
   return (
-    <div className="overflow-x-auto">
+    <div className="w-full max-w-full overflow-x-auto">
       <table className={clsx("w-full border-collapse text-body", minWidth)}>{children}</table>
     </div>
   );

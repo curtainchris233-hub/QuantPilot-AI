@@ -1022,7 +1022,7 @@ export function NavBar({
           </div>
 
           {/* Right Controls: Global Search (⌘K) + Quant Glossary + Notifications + Theme/Clarity/Privacy + Role/Login */}
-          <div className="flex shrink-0 items-center gap-2">
+          <div className="flex shrink-0 items-center gap-1.5 lg:gap-2">
             {/* Global Symbol Search Pill with Format Validation & Contextual Routing */}
             <div
               className="relative"
@@ -1038,7 +1038,7 @@ export function NavBar({
                 </label>
                 <div
                   className={clsx(
-                    "flex h-9 w-[240px] items-center gap-2 rounded-pill border bg-panelSolid/90 px-3 shadow-[inset_0_1px_2px_rgba(50,96,150,0.06)] transition-[border-color,background-color] duration-fast ease-snappy lg:w-[296px]",
+                    "flex h-9 w-[172px] items-center gap-2 rounded-pill border bg-panelSolid/90 px-3 shadow-[inset_0_1px_2px_rgba(50,96,150,0.06)] transition-[border-color,background-color] duration-fast ease-snappy lg:w-[296px]",
                     searchError
                       ? "border-negative/60 ring-2 ring-negative/20"
                       : searchFocused
@@ -1423,10 +1423,12 @@ export function NavBar({
               <Link
                 href={loginHref}
                 title="当前为公开只读研究模式；点击登录管理员账户以访问私有组合、日报历史与模拟交易"
-                className="pressable inline-flex h-9 items-center gap-1.5 rounded-pill border border-accent/40 bg-accentSoft/90 px-3 text-micro font-semibold text-accentStrong shadow-sm hover:bg-accent hover:text-white"
+                className="pressable inline-flex h-9 items-center gap-1.5 rounded-pill border border-accent/40 bg-accentSoft/90 px-2.5 text-micro font-semibold text-accentStrong shadow-sm hover:bg-accent hover:text-white lg:px-3"
               >
                 <LogIn className="h-3.5 w-3.5" aria-hidden />
-                <span>公开只读 · 登录</span>
+                <span>
+                  <span className="hidden lg:inline">公开只读 · </span>登录
+                </span>
               </Link>
             ) : (
               <Link
@@ -1436,14 +1438,14 @@ export function NavBar({
                     ? `已授权账户 ${user.email} · 点击查看交易安全模式`
                     : "点击管理账户与三档交易安全模式"
                 }
-                className="pressable flex h-9 items-center gap-2 rounded-pill border border-line bg-panelSolid/95 pl-1.5 pr-3 shadow-sm hover:border-accent/40"
+                className="pressable flex h-9 items-center gap-2 rounded-pill border border-line bg-panelSolid/95 pl-1.5 pr-2 shadow-sm hover:border-accent/40 lg:pr-3"
               >
                 <span className="flex h-6 w-6 items-center justify-center rounded-full bg-gradient-to-br from-[#45B9F5] to-[#2474E9] text-[11px] font-bold text-white shadow-sm">
                   QP
                 </span>
                 <span className="flex items-center gap-1.5 text-micro font-medium text-ink">
                   <span className={clsx("h-1.5 w-1.5 rounded-full", modeMeta.dot)} aria-hidden />
-                  {modeMeta.label}
+                  <span className="hidden lg:inline">{modeMeta.label}</span>
                 </span>
               </Link>
             )}

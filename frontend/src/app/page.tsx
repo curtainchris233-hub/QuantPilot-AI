@@ -417,6 +417,7 @@ export default function GlacierWorkbenchPage() {
   }, [viewerReady, canAccessPrivate, loadSignals, loadBrief, loadPortfolio, loadPrivateTradingMeta]);
 
   useEffect(() => {
+    setClockTick(1);
     const id = window.setInterval(() => {
       setClockTick((t) => t + 1);
     }, 30_000);
@@ -604,7 +605,7 @@ export default function GlacierWorkbenchPage() {
   const sessions: MarketSession[] =
     pulse.state === "ready" ? pulse.data.all_sessions || pulse.data.sessions : [];
   const liveClocks: MarketSessionClock[] = useMemo(() => {
-    void clockTick;
+    if (clockTick === 0) return [];
     return mergeBackendAndClientSessionClocks(sessions, new Date());
   }, [sessions, clockTick]);
 
