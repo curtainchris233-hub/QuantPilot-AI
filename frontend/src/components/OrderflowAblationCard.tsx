@@ -1,13 +1,15 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
+import { useRouter } from "next/navigation";
 import clsx from "clsx";
-import { FlaskConical, RefreshCw, ShieldCheck } from "lucide-react";
+import { FlaskConical, Lock, RefreshCw, ShieldCheck } from "lucide-react";
 import {
   ApiError,
   fetchOrderflowAblation,
   type OrderflowAblationResponse,
 } from "@/lib/api";
+import { useViewer } from "@/lib/viewer";
 import { InfoTip, MotionBar } from "@/components/motion";
 import {
   Button,
@@ -21,25 +23,34 @@ import {
 } from "@/components/ui";
 
 export function OrderflowAblationCard() {
+  const router = useRouter();
+  const { canAccessPrivate } = useViewer();
   const [data, setData] = useState<OrderflowAblationResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [err, setErr] = useState<string | null>(null);
 
-  const load = useCallback(async (force = false) => {
-    if (force) setRefreshing(true);
-    else setLoading(true);
-    setErr(null);
-    try {
-      const res = await fetchOrderflowAblation(force);
-      setData(res);
-    } catch (e) {
-      setErr((e as ApiError)?.message || "读取订单流 ML 消融记分卡失败");
-    } finally {
-      setLoading(false);
-      setRefreshing(false);
-    }
-  }, []);
+  const load = useCallback(
+    async (force = false) => {
+      if (force && !canAccessPrivate) {
+        router.push("/login?next=%2Fpredictions");
+        return;
+      }
+      if (force) setRefreshing(true);
+      else setLoading(true);
+      setErr(null);
+      try {
+        const res = await fetchOrderflowAblation(force);
+        setData(res);
+      } catch (e) {
+        setErr((e as ApiError)?.message || "读取订单流 ML 消融记分卡失败");
+      } finally {
+        setLoading(false);
+        setRefreshing(false);
+      }
+    },
+    [canAccessPrivate, router],
+  );
 
   useEffect(() => {
     void load(false);
@@ -73,24 +84,31 @@ export function OrderflowAblationCard() {
             variant="secondary"
             loading={refreshing}
             onClick={() => load(true)}
-            icon={<RefreshCw className="h-3.5 w-3.5" aria-hidden />}
+            title={!canAccessPrivate ? "管理员登录后可触发全量重算消融实验" : undefined}
+            icon={
+              !canAccessPrivate ? (
+                <Lock className="h-3.5 w-3.5 text-muted" aria-hidden />
+              ) : (
+                <RefreshCw className="h-3.5 w-3.5" aria-hidden />
+              )
+            }
           >
-            重跑消融检验
+            {canAccessPrivate ? "重跑消融检验" : "登录重跑消融"}
           </Button>
         }
       />
 
       {loading ? (
-        <LoadingBlock label="正在运行或读取 24F vs 28F 隔离带样本外消融实验…" rows={4} />
+        <LoadingBlock label="正在读取 24F vs 28F 隔离带样本外消融记分卡…" rows={4} />
       ) : err ? (
         <ErrorBlock title="消融记分卡加载失败" message={err} onRetry={() => load(false)} />
       ) : !data || !data.available || !data.baseline_24f || !data.augmented_28f || !data.deltas ? (
         <EmptyBlock
           title="消融实验样本准备中"
-          description={data?.verdict_label_zh || "积累足够多标的历史面板后可一键生成 24F vs 28F 消融对比。"}
+          description={data?.verdict_label_zh || "积累足够多标的历史面板后可生成 24F vs 28F 消融对比。"}
           action={
-            <Button size="sm" variant="primary" onClick={() => load(true)}>
-              立即运算消融对比
+            <Button size="sm" variant="secondary" onClick={() => load(true)}>
+              {canAccessPrivate ? "立即运算消融对比" : "管理员登录运算"}
             </Button>
           }
         />

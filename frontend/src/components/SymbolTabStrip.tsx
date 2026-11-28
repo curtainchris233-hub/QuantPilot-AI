@@ -4,6 +4,8 @@ import { useCallback, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import clsx from "clsx";
 import { Plus, X } from "lucide-react";
+import { isValidNavigableSymbol } from "@/lib/format";
+import { useToast } from "@/components/motion";
 
 const STORAGE_KEY = "qp_symbol_tabs_v1";
 const MAX_TABS = 10;
@@ -16,8 +18,9 @@ function loadStoredTabs(): string[] {
     const parsed = JSON.parse(raw);
     if (!Array.isArray(parsed)) return [];
     return parsed
-      .map((s) => String(s || "").trim().toUpperCase())
-      .filter(Boolean)
+      .map((s) => String(s || "").trim())
+      .filter((s) => isValidNavigableSymbol(s).valid)
+      .map((s) => isValidNavigableSymbol(s).normalized)
       .slice(0, MAX_TABS);
   } catch {
     return [];
@@ -34,8 +37,8 @@ function saveStoredTabs(tabs: string[]) {
 }
 
 /**
- * Browser-style Multi-Symbol Workspace Tab Strip (OpenStock TabBar inspired).
- * Persists recently opened symbols (up to 10) for instant cross-symbol switching
+ * Browser-style Multi-Symbol Workspace Tab Strip.
+ * Persists recently opened valid symbols (up to 10) for instant cross-symbol switching
  * across `/stock/[symbol]` and `/trend`.
  */
 export function SymbolTabStrip({
@@ -50,27 +53,33 @@ export function SymbolTabStrip({
   className?: string;
 }) {
   const router = useRouter();
-  const normalizedActive = activeSymbol.trim().toUpperCase();
+  const { toast } = useToast();
+  const checkActive = isValidNavigableSymbol(activeSymbol);
+  const normalizedActive = checkActive.valid ? checkActive.normalized : activeSymbol.trim().toUpperCase();
   const [tabs, setTabs] = useState<string[]>([]);
   const [adding, setAdding] = useState(false);
   const [draft, setDraft] = useState("");
 
   useEffect(() => {
-    if (!normalizedActive) return;
+    if (!checkActive.valid) {
+      setTabs((prev) => (prev.length > 0 ? prev : loadStoredTabs()));
+      return;
+    }
     setTabs((prev) => {
       const base = prev.length > 0 ? prev : loadStoredTabs();
-      const next = base.includes(normalizedActive)
+      const next = base.includes(checkActive.normalized)
         ? base
-        : [...base, normalizedActive].slice(-MAX_TABS);
+        : [...base, checkActive.normalized].slice(-MAX_TABS);
       saveStoredTabs(next);
       return next;
     });
-  }, [normalizedActive]);
+  }, [checkActive.valid, checkActive.normalized]);
 
   const navigateTo = useCallback(
     (sym: string) => {
-      const clean = sym.trim().toUpperCase();
-      if (!clean) return;
+      const check = isValidNavigableSymbol(sym);
+      if (!check.valid) return;
+      const clean = check.normalized;
       if (onSelectSymbol) {
         onSelectSymbol(clean);
       } else if (mode === "trend") {
@@ -94,11 +103,22 @@ export function SymbolTabStrip({
 
   const submitDraft = (e: React.FormEvent) => {
     e.preventDefault();
-    const clean = draft.trim().toUpperCase();
-    if (!clean) {
+    const trimmed = draft.trim();
+    if (!trimmed) {
       setAdding(false);
       return;
     }
+    const check = isValidNavigableSymbol(trimmed);
+    if (!check.valid) {
+      toast({
+        tone: "warn",
+        title: "未识别标的代码",
+        description: check.reason,
+        durationMs: 3000,
+      });
+      return;
+    }
+    const clean = check.normalized;
     const next = tabs.includes(clean) ? tabs : [...tabs, clean].slice(-MAX_TABS);
     saveStoredTabs(next);
     setTabs(next);
@@ -113,7 +133,7 @@ export function SymbolTabStrip({
     <div
       aria-label="多标的快速切换标签栏"
       className={clsx(
-        "flex items-center gap-1 overflow-x-auto rounded-[14px] border border-white/85 bg-white/65 px-2 py-1.5 backdrop-blur-md shadow-[0_2px_10px_rgba(50,96,150,0.05)]",
+        "glass-subcard flex items-center gap-1 overflow-x-auto rounded-[14px] px-2 py-1.5",
         className,
       )}
     >
@@ -126,8 +146,8 @@ export function SymbolTabStrip({
             className={clsx(
               "group inline-flex shrink-0 items-center gap-1 rounded-pill border pl-2.5 pr-1 py-1 text-micro transition-colors duration-fast",
               active
-                ? "border-accent/35 bg-gradient-to-r from-[#45B9F5]/18 to-[#2474E9]/16 font-semibold text-accentStrong shadow-[0_1px_4px_rgba(36,116,233,0.12)]"
-                : "border-transparent bg-white/60 text-inkSoft hover:border-lineStrong hover:bg-white hover:text-ink",
+                ? "border-accent/40 bg-accentSoft/90 font-semibold text-accentStrong shadow-[0_1px_4px_rgba(36,116,233,0.12)]"
+                : "border-line bg-panelAlt/85 text-inkSoft hover:border-lineStrong hover:bg-panelSolid hover:text-ink",
             )}
           >
             <button
@@ -142,7 +162,7 @@ export function SymbolTabStrip({
                 type="button"
                 aria-label={`关闭 ${sym} 标签`}
                 onClick={(e) => closeTab(sym, e)}
-                className="pressable inline-flex h-4 w-4 items-center justify-center rounded-full text-muted opacity-65 hover:bg-panelAlt hover:text-ink group-hover:opacity-100"
+                className="pressable inline-flex h-4 w-4 items-center justify-center rounded-full text-muted opacity-75 hover:bg-panelAlt hover:text-ink group-hover:opacity-100"
               >
                 <X className="h-2.5 w-2.5" aria-hidden />
               </button>
@@ -169,7 +189,7 @@ export function SymbolTabStrip({
               }
             }}
             placeholder="输入代码如 TSLA"
-            className="num h-6 w-28 rounded-pill border border-accent/50 bg-white px-2.5 text-micro text-ink placeholder:text-mutedSoft focus:outline-none"
+            className="num h-6 w-28 rounded-pill border border-accent/50 bg-panelSolid px-2.5 text-micro text-ink placeholder:text-mutedSoft focus:outline-none"
           />
         </form>
       ) : (
@@ -177,7 +197,7 @@ export function SymbolTabStrip({
           type="button"
           onClick={() => setAdding(true)}
           title="新开一个标的标签"
-          className="pressable inline-flex h-6 shrink-0 items-center gap-1 rounded-pill border border-dashed border-lineStrong px-2 text-[11px] font-medium text-muted hover:border-accent/50 hover:bg-white hover:text-accentStrong"
+          className="pressable inline-flex h-6 shrink-0 items-center gap-1 rounded-pill border border-dashed border-lineStrong px-2 text-[11px] font-medium text-muted hover:border-accent/50 hover:bg-panelSolid hover:text-accentStrong"
         >
           <Plus className="h-3 w-3" aria-hidden />
           <span className="hidden sm:inline">新标签</span>

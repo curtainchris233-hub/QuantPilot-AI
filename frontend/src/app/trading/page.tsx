@@ -9,6 +9,8 @@ import {
   BookOpenCheck,
   Bot,
   CheckCircle2,
+  Coins,
+  Eye,
   FlaskConical,
   Grid3X3,
   KeyRound,
@@ -36,6 +38,7 @@ import {
   fetchExecutionOrders,
   fetchProtectionsStatus,
   fetchQuote,
+  fetchStrategyPositions,
   fetchTradingPortfolioOverview,
   reconcileExecutionOrders,
   submitOrderIntent,
@@ -52,6 +55,7 @@ import {
   type ProtectionsStatusResponse,
   type RiskEvaluationData,
   type RiskPolicyData,
+  type StrategyPositionRow,
   type TradeLawsEvaluationResponse,
 } from "@/lib/api";
 import {
@@ -71,6 +75,7 @@ import {
   useToast,
 } from "@/components/motion";
 import { usePreferences } from "@/lib/preferences";
+import { useViewer } from "@/lib/viewer";
 import {
   Badge,
   Button,
@@ -99,21 +104,34 @@ import PortfolioRiskRadarPanel from "@/components/PortfolioRiskRadarPanel";
 import { TradeLawsChecklistCard } from "@/components/TradeLawsChecklistCard";
 import TradingBotsPanel, { type BotPrefillDraft } from "@/components/TradingBotsPanel";
 import TradeJournalPanel from "@/components/TradeJournalPanel";
+import StrategyApprovalPanel from "@/components/StrategyApprovalPanel";
+import OnchainSpotRiskPanel from "@/components/OnchainSpotRiskPanel";
 
-type TradingTab = "accounts" | "portfolio_risk" | "risk" | "orders" | "shadow" | "bots" | "journal";
+type TradingTab =
+  | "accounts"
+  | "portfolio_risk"
+  | "risk"
+  | "orders"
+  | "onchain"
+  | "shadow"
+  | "bots"
+  | "journal";
 
 const VALID_TABS: TradingTab[] = [
   "accounts",
   "portfolio_risk",
   "risk",
   "orders",
+  "onchain",
   "shadow",
   "bots",
   "journal",
 ];
 
+type VisitorTradingTab = "portfolio_risk" | "onchain" | "safety_arch";
+
 const INPUT =
-  "w-full rounded-control border border-lineStrong bg-white px-2.5 py-1.5 text-label text-ink outline-none transition-colors duration-fast focus:border-accent focus-visible:ring-2 focus-visible:ring-focus/30";
+  "w-full rounded-control border border-lineStrong bg-panelSolid px-2.5 py-1.5 text-label text-ink outline-none transition-colors duration-fast focus:border-accent focus-visible:ring-2 focus-visible:ring-focus/30";
 
 const MODE_META: Record<
   string,
@@ -135,7 +153,7 @@ const MODE_META: Record<
     label: "档位 3 · 受控全自动实盘",
     short: "受控全自动",
     tone: "negative",
-    desc: "需通过显式确认短语解锁；通过全部硬风控闸门（含强制止损、单笔风险上限、单日/总回撤熔断）的委托将自动发往目标账户。",
+    desc: "需通过显式确认短语解锁并持有单策略实盘授权书（StrategyApproval）；通过全部硬风控闸门的委托方才发往目标账户。",
   },
 };
 
@@ -149,6 +167,8 @@ function orderStatusMeta(status: string): { label: string; tone: PillTone } {
   switch (status) {
     case "FILLED":
       return { label: "已成交", tone: "positive" };
+    case "PARTIALLY_FILLED":
+      return { label: "部分成交", tone: "caution" };
     case "SUBMITTED":
       return { label: "已报单", tone: "accent" };
     case "PENDING_CONFIRM":
@@ -170,6 +190,182 @@ function orderStatusMeta(status: string): { label: string; tone: PillTone } {
   }
 }
 
+function TradingVisitorHub({ initialTab }: { initialTab: VisitorTradingTab }) {
+  const [vTab, setVTab] = useState<VisitorTradingTab>(initialTab);
+
+  return (
+    <div className="space-y-3.5">
+      <PageHead
+        title="自动交易与组合风控"
+        subtitle={
+          <span className="inline-flex flex-wrap items-center gap-1.5">
+            <span>公开访客已硬隔离券商账户、委托表单与全局急停开关；可直接体验组合情景压测与链上六维风控模拟器。</span>
+            <Pill tone="neutral">公开只读模式 · 零实盘暴露</Pill>
+          </span>
+        }
+        action={
+          <Button
+            href="/login?next=%2Ftrading"
+            variant="primary"
+            size="sm"
+            icon={<Lock className="h-3.5 w-3.5" aria-hidden />}
+          >
+            管理员登录解锁交易工作台
+          </Button>
+        }
+      />
+
+      <Notice
+        tone="info"
+        title="资金与委托安全边界说明：未登录访客不展示任何可编辑下单表单或急停按钮"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-2 text-micro">
+          <span>
+            券商/交易所 API 凭证、委托提交、全局 <code>Kill-Switch</code>、单策略实盘授权（M4）与影子盘操作均严格受管理员会话保护，未登录时不渲染委托入口亦不发起私有接口请求。您可在下方直接运行公开的{" "}
+            <strong>跨标的组合相关性压测</strong>、<strong>链上 DEX 六维无私钥风控测算</strong>，或查看三档资金安全架构说明。
+          </span>
+          <Button href="/strategy" size="sm" variant="secondary">
+            前往策略中心 12 阶段验真 →
+          </Button>
+        </div>
+      </Notice>
+
+      <SegmentedTabs<VisitorTradingTab>
+        ariaLabel="公开访客交易与风控视图"
+        size="md"
+        value={vTab}
+        onChange={setVTab}
+        items={[
+          {
+            id: "portfolio_risk",
+            label: "组合压测 & 相关性矩阵",
+            icon: <Grid3X3 className="h-3.5 w-3.5" aria-hidden />,
+          },
+          {
+            id: "onchain",
+            label: "链上 DEX 六维风控模拟 (M4)",
+            icon: <Coins className="h-3.5 w-3.5" aria-hidden />,
+          },
+          {
+            id: "safety_arch",
+            label: "三档安全模式与风控审计架构（演示）",
+            icon: <Eye className="h-3.5 w-3.5" aria-hidden />,
+          },
+        ]}
+      />
+
+      <MotionPanel panelKey={vTab}>
+        {vTab === "portfolio_risk" ? <PortfolioRiskRadarPanel /> : null}
+        {vTab === "onchain" ? <OnchainSpotRiskPanel /> : null}
+        {vTab === "safety_arch" ? (
+          <div className="space-y-3.5">
+            <Card>
+              <CardHeader
+                title={
+                  <span className="flex flex-wrap items-center gap-2">
+                    <span>三档渐进资金安全架构 & 单策略实盘准入规范</span>
+                    <Badge tone="caution">架构说明与演示样例 · 无下单入口</Badge>
+                  </span>
+                }
+                description="QuantPilot AI 严禁未经 12 阶段验真与人工授权的策略直接触碰真实资金。"
+              />
+              <div className="grid gap-3 border-t border-line p-4 lg:grid-cols-3">
+                {(["READ_ONLY_PAPER", "SEMI_AUTO", "LIVE_AUTO"] as const).map((m) => {
+                  const meta = MODE_META[m];
+                  return (
+                    <div
+                      key={m}
+                      className="flex flex-col justify-between rounded-subcard border border-line bg-panelSolid p-3.5"
+                    >
+                      <div>
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-body font-semibold text-ink">{meta.label}</span>
+                          <Pill tone={meta.tone}>{meta.short}</Pill>
+                        </div>
+                        <p className="mt-1.5 text-micro leading-relaxed text-inkSoft">{meta.desc}</p>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+              <div className="grid gap-3 border-t border-line bg-panelAlt/45 p-4 md:grid-cols-2">
+                <div className="rounded-subcard border border-line bg-panelSolid p-3 text-micro">
+                  <div className="font-semibold text-ink">
+                    全局急停（Kill-Switch）精确作用边界
+                  </div>
+                  <p className="mt-1 leading-relaxed text-inkSoft">
+                    触发后立即：① 拦截一切新开仓委托；② 自动撤销待人工确认、已报未成及部分成交（PARTIALLY_FILLED）挂单；③ 暂停全部运行中机器人并强制退回半自动模式；④{" "}
+                    <strong>不自动市价清仓已有持仓</strong>（保留人工减仓平仓通道，防止极端流动性枯竭时市价倾泻造成二次滑点踩踏）。
+                  </p>
+                </div>
+                <div className="rounded-subcard border border-line bg-panelSolid p-3 text-micro">
+                  <div className="font-semibold text-ink">
+                    单策略实盘授权（StrategyApproval）与持仓归因
+                  </div>
+                  <p className="mt-1 leading-relaxed text-inkSoft">
+                    实盘委托除通过全局硬风控与 18 条交易法则外，必须匹配未过期的单策略授权书（限定策略版本、账户、标的白名单、分配资金上限与单笔风险）；一旦策略退役或实盘漂移超限，系统自动吊销授权并停机。
+                  </p>
+                </div>
+              </div>
+            </Card>
+
+            <Card>
+              <CardHeader
+                title={
+                  <span className="flex flex-wrap items-center gap-2">
+                    <span>委托风控审计链只读示意</span>
+                    <Badge tone="caution">演示数据 · 非真实委托记录</Badge>
+                  </span>
+                }
+                description="展示管理员视角下每一笔委托经过硬风控、AI Veto 与部分成交状态机（OMS）的留痕格式。"
+              />
+              <TableWrap>
+                <thead>
+                  <tr>
+                    <Th>演示场景</Th>
+                    <Th>标的 / 方向</Th>
+                    <Th>环境</Th>
+                    <Th>OMS 状态</Th>
+                    <Th>风控闸门审计结论（示例）</Th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr>
+                    <Td className="text-micro text-muted">样例 1 · 半自动待复核</Td>
+                    <Td className="num font-semibold text-ink">NVDA · 买入</Td>
+                    <Td>
+                      <Pill tone="accent">PAPER</Pill>
+                    </Td>
+                    <Td>
+                      <Pill tone="caution">待人工确认</Pill>
+                    </Td>
+                    <Td className="text-micro text-inkSoft">
+                      通过单笔风险 ≤ 1.5% 与 20 日 ADV 流动性校验，等待人工复核批准
+                    </Td>
+                  </tr>
+                  <tr>
+                    <Td className="text-micro text-muted">样例 2 · 无止损硬拦截</Td>
+                    <Td className="num font-semibold text-ink">BTC-USDT · 买入</Td>
+                    <Td>
+                      <Pill tone="caution">TESTNET</Pill>
+                    </Td>
+                    <Td>
+                      <Pill tone="negative">风控拦截</Pill>
+                    </Td>
+                    <Td className="text-micro text-negative">
+                      开仓缺少有效止损防守价（require_stop_loss=true），已在本地网关拒绝
+                    </Td>
+                  </tr>
+                </tbody>
+              </TableWrap>
+            </Card>
+          </div>
+        ) : null}
+      </MotionPanel>
+    </div>
+  );
+}
+
 type TradingConfirm =
   | { kind: "delete_account"; acct: BrokerAccountItem }
   | { kind: "enable_live_account"; acct: BrokerAccountItem }
@@ -184,6 +380,7 @@ function TradingHubInner() {
   const searchParams = useSearchParams();
   const { toast } = useToast();
   const { privacyMasked } = usePreferences();
+  const { ready, canAccessPrivate } = useViewer();
 
   const rawTab = searchParams.get("tab") as TradingTab | null;
   const initialTab: TradingTab = rawTab && VALID_TABS.includes(rawTab) ? rawTab : "accounts";
@@ -197,6 +394,7 @@ function TradingHubInner() {
   const [overview, setOverview] = useState<AggregatedPortfolioResponse | null>(null);
   const [catalog, setCatalog] = useState<BrokerCatalogItem[]>([]);
   const [orders, setOrders] = useState<ExecutionOrderItem[]>([]);
+  const [strategyPositions, setStrategyPositions] = useState<StrategyPositionRow[]>([]);
   const [pendingCount, setPendingCount] = useState<number>(0);
   const [protections, setProtections] = useState<ProtectionsStatusResponse | null>(null);
   const [reconciling, setReconciling] = useState(false);
@@ -300,15 +498,17 @@ function TradingHubInner() {
     else setLoading(true);
     setError(null);
     try {
-      const [ov, acctsRes, ordRes, protRes] = await Promise.all([
+      const [ov, acctsRes, ordRes, protRes, stratPosRes] = await Promise.all([
         fetchTradingPortfolioOverview(),
         fetchBrokerAccounts(),
         fetchExecutionOrders({ limit: 80 }),
         fetchProtectionsStatus().catch(() => null),
+        fetchStrategyPositions().catch(() => ({ count: 0, items: [] as StrategyPositionRow[] })),
       ]);
       setOverview(ov);
       setCatalog(acctsRes.catalog || []);
       setOrders(ordRes.orders || []);
+      setStrategyPositions(stratPosRes.items || []);
       setPendingCount(ordRes.pending_confirm_count || 0);
       if (protRes) setProtections(protRes);
 
@@ -342,8 +542,9 @@ function TradingHubInner() {
   }, []);
 
   useEffect(() => {
-    loadAll(false);
-  }, [loadAll]);
+    if (!ready || !canAccessPrivate) return;
+    void loadAll(false);
+  }, [ready, canAccessPrivate, loadAll]);
 
   const handleGlobalRefresh = async () => {
     setRefreshSignal((s) => s + 1);
@@ -614,7 +815,10 @@ function TradingHubInner() {
         tone: activate ? "danger" : "success",
         title: activate ? "全局急停 Kill-Switch 已锁定" : "全局急停已人工解除",
         description: activate
-          ? `自动撤销 ${res.cancelled_orders} 笔挂单${res.halted_bots ? `，并暂停 ${res.halted_bots} 个机器人` : ""}，所有新开仓已阻止。`
+          ? res.scope?.summary_zh ||
+            `已阻止一切新开仓，自动撤销 ${res.cancelled_orders} 笔在途/部分成交挂单${
+              res.halted_bots ? `，暂停 ${res.halted_bots} 个机器人` : ""
+            }（不自动市价清仓已有持仓）。`
           : "系统已恢复按当前安全模式运行。",
       });
       await loadAll(true);
@@ -784,6 +988,20 @@ function TradingHubInner() {
     [setTab],
   );
 
+  if (!ready) {
+    return <LoadingBlock label="正在核验自动交易与风控访问权限…" rows={6} />;
+  }
+
+  if (!canAccessPrivate) {
+    const initialVTab: VisitorTradingTab =
+      rawTab === "onchain"
+        ? "onchain"
+        : rawTab && rawTab !== "portfolio_risk"
+          ? "safety_arch"
+          : "portfolio_risk";
+    return <TradingVisitorHub initialTab={initialVTab} />;
+  }
+
   const modeInfo = MODE_META[policy?.execution_mode || "READ_ONLY_PAPER"] || MODE_META.READ_ONLY_PAPER;
   const currencyTotals = Object.entries(overview?.totals_by_currency || {});
 
@@ -791,7 +1009,7 @@ function TradingHubInner() {
     <div className="space-y-3">
       <PageHead
         title="自动交易"
-        subtitle="多券商/交易所统一接入（本地模拟 · OKX · 币安 · 长桥 · IBKR）· 静态加密凭证 · 三档安全模式与硬风控熔断"
+        subtitle="多券商/交易所统一接入（本地模拟 · OKX · 币安 · 长桥 · IBKR · 链上 DEX 现货风控）· 单策略实盘授权 · 三档安全模式与硬风控熔断"
         action={
           <div className="flex flex-wrap items-center gap-2">
             <Button
@@ -892,13 +1110,13 @@ function TradingHubInner() {
                 onClick={() => setTab("risk")}
                 className="pressable text-micro font-medium text-accent hover:underline"
               >
-                调整风控与模式
+                调整风控与授权
               </button>
             </div>
           </div>
           <Collapsible open={Boolean(policy.kill_switch_active && policy.kill_switch_reason)}>
             <div className="border-t border-negative/25 px-3 py-1.5 text-micro text-negative">
-              急停原因：{policy.kill_switch_reason}（新开仓已全面锁定，卖出平仓降险仍予放行）
+              急停原因：{policy.kill_switch_reason}（作用边界：已拦截全部新开仓、撤销在途/部分成交挂单并暂停运行中机器人；不自动市价清仓已有持仓，保留人工卖出降险通道）
             </div>
           </Collapsible>
         </Card>
@@ -914,17 +1132,17 @@ function TradingHubInner() {
           items={[
             {
               id: "accounts" as TradingTab,
-              label: "账户与资产",
+              label: "账户与归因",
               icon: <Wallet className="h-3.5 w-3.5" aria-hidden />,
             },
             {
               id: "portfolio_risk" as TradingTab,
-              label: "组合压测 & 相关性",
+              label: "组合压测",
               icon: <Grid3X3 className="h-3.5 w-3.5" aria-hidden />,
             },
             {
               id: "risk" as TradingTab,
-              label: "硬风控与急停",
+              label: "风控与授权",
               icon: <SlidersHorizontal className="h-3.5 w-3.5" aria-hidden />,
             },
             {
@@ -935,13 +1153,18 @@ function TradingHubInner() {
               badgeTone: pendingCount > 0 ? "danger" : "neutral",
             },
             {
+              id: "onchain" as TradingTab,
+              label: "链上现货风控",
+              icon: <Coins className="h-3.5 w-3.5" aria-hidden />,
+            },
+            {
               id: "shadow" as TradingTab,
-              label: "影子盘与淘汰榜",
+              label: "影子盘",
               icon: <FlaskConical className="h-3.5 w-3.5" aria-hidden />,
             },
             {
               id: "bots" as TradingTab,
-              label: "自动机器人",
+              label: "机器人",
               icon: <Bot className="h-3.5 w-3.5" aria-hidden />,
             },
             {
@@ -957,7 +1180,7 @@ function TradingHubInner() {
             href="/strategy"
             className="pressable rounded-pill border border-accent/35 bg-accentSoft/60 px-2.5 py-0.5 font-medium text-accent hover:underline"
           >
-            策略实验室 & 样本外检验 →
+            策略中心 & 12 阶段验真 →
           </Link>
         </div>
       </div>
@@ -1061,7 +1284,7 @@ function TradingHubInner() {
                           "pressable rounded-control border px-3 py-1.5 text-label font-medium transition-colors duration-fast",
                           newBroker === c.broker
                             ? "border-accent bg-accent text-white"
-                            : "border-lineStrong bg-white text-inkSoft hover:border-accent",
+                            : "border-lineStrong bg-panelSolid text-inkSoft hover:border-accent",
                         )}
                       >
                         {c.name}
@@ -1172,7 +1395,7 @@ function TradingHubInner() {
                 return (
                   <div
                     key={acct.id}
-                    className="flex flex-col justify-between rounded-control border border-line bg-white p-3"
+                    className="flex flex-col justify-between rounded-control border border-line bg-panelSolid p-3"
                   >
                     <div>
                       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1358,6 +1581,71 @@ function TradingHubInner() {
               </TableWrap>
             )}
           </Card>
+
+          {/* Strategy-Level Position Attribution Table (M4 · StrategyPosition) */}
+          <Card>
+            <CardHeader
+              title={`单策略级持仓归因台账（M4 · StrategyPosition · ${strategyPositions.length} 项）`}
+              description="按 (账户, 策略标识, 标的) 独立核算各策略子仓位与已实现损益，严防机器人平仓误卖手动或其他策略仓位。"
+            />
+            {strategyPositions.length === 0 ? (
+              <EmptyBlock
+                title="暂无单策略归因持仓"
+                description="当委托或自动机器人成交（含部分成交增量入账）后，系统将在此精确追踪各策略独立持仓份额。"
+              />
+            ) : (
+              <TableWrap>
+                <thead>
+                  <tr>
+                    <Th>策略标识 / 版本</Th>
+                    <Th>标的</Th>
+                    <Th>所属账户</Th>
+                    <Th align="right">归属持仓数量</Th>
+                    <Th align="right">开仓均价</Th>
+                    <Th align="right">累计已实现盈亏</Th>
+                    <Th align="right">更新时间</Th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {strategyPositions.map((sp) => {
+                    const ccy = inferCurrencyFromSymbol(sp.symbol, sp.currency);
+                    return (
+                      <tr key={sp.id} className="hover:bg-panelAlt">
+                        <Td>
+                          <span className="font-mono text-micro font-semibold text-ink">
+                            {sp.strategy_id}
+                          </span>
+                          {sp.strategy_version_id ? (
+                            <Badge tone="neutral" className="ml-1.5">
+                              v#{sp.strategy_version_id}
+                            </Badge>
+                          ) : null}
+                        </Td>
+                        <Td className="num font-semibold text-ink">{sp.symbol}</Td>
+                        <Td className="text-micro text-inkSoft">
+                          {sp.account_name || `账户 #${sp.account_id}`}
+                        </Td>
+                        <Td align="right" className="num">
+                          {privacyMasked
+                            ? "••••"
+                            : fmtNumber(sp.quantity, sp.market === "crypto" ? 4 : 0)}
+                        </Td>
+                        <Td align="right" className="num">
+                          {fmtMoney(sp.avg_entry_price, 2, ccy)}
+                        </Td>
+                        <Td align="right" className="num">
+                          {fmtPrivateMoney(sp.realized_pnl, 2, ccy, privacyMasked, true)}
+                        </Td>
+                        <Td align="right" className="num text-nano text-muted">
+                          {formatDateTime(sp.updated_at) || "—"}
+                        </Td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </TableWrap>
+            )}
+          </Card>
         </div>
       ) : null}
 
@@ -1384,7 +1672,7 @@ function TradingHubInner() {
                       "pressable-tile flex flex-col justify-between rounded-control border p-3 text-left transition-colors duration-fast",
                       active
                         ? "border-accent bg-accentSoft/35 ring-1 ring-accent"
-                        : "border-line bg-white hover:border-lineStrong hover:bg-panelAlt",
+                        : "border-line bg-panelSolid hover:border-lineStrong hover:bg-panelAlt",
                     )}
                   >
                     <div>
@@ -1417,7 +1705,7 @@ function TradingHubInner() {
                 </div>
                 <p className="text-micro text-inkSoft">
                   请确认你已核验硬风控阈值并理解实盘自动交易风险。输入以下短语精确解锁：
-                  <code className="mx-1 rounded bg-white px-1.5 py-0.5 font-mono font-semibold text-negative">
+                  <code className="mx-1 rounded bg-panelSolid px-1.5 py-0.5 font-mono font-semibold text-negative">
                     ENABLE LIVE AUTO
                   </code>
                 </p>
@@ -1653,7 +1941,7 @@ function TradingHubInner() {
                       紧急熔断 Kill-Switch
                     </span>
                   }
-                  description="触发后立即：① 阻止一切新开仓；② 自动撤销待确认/未成交挂单；③ 实盘全自动降级回半自动；④ 若已配 Webhook 自动发紧急通知。"
+                  description="触发后立即：① 阻止一切新开仓；② 自动撤销待确认/未成交/部分成交挂单；③ 实盘全自动降级回半自动并暂停机器人；④ 若已配 Webhook 自动发紧急通知；⑤ 不自动市价清仓已有持仓（存量仓位由人工决策处置）。"
                 />
                 <div className="space-y-3 px-4 pb-4">
                   <div>
@@ -1761,6 +2049,9 @@ function TradingHubInner() {
               </Card>
             </div>
           </div>
+
+          {/* M4 Per-Strategy Live Authorization Matrix */}
+          <StrategyApprovalPanel accounts={accounts} onChanged={() => loadAll(true)} />
         </div>
       ) : null}
 
@@ -2051,7 +2342,7 @@ function TradingHubInner() {
                             className={clsx(
                               "rounded border px-2 py-1 text-nano",
                               ck.passed
-                                ? "border-positive/25 bg-white text-inkSoft"
+                                ? "border-positive/25 bg-panelSolid text-inkSoft"
                                 : "border-negative/35 bg-negativeSoft text-negative",
                             )}
                           >
@@ -2147,7 +2438,12 @@ function TradingHubInner() {
                             </Pill>
                           </Td>
                           <Td align="right" className="num">
-                            <div>{ord.quantity}</div>
+                            <div>
+                              {ord.status === "PARTIALLY_FILLED" ||
+                              ((ord.filled_qty ?? 0) > 0 && (ord.filled_qty ?? 0) < ord.quantity)
+                                ? `已成 ${ord.filled_qty ?? 0} / ${ord.quantity}`
+                                : ord.quantity}
+                            </div>
                             <div className="text-nano text-muted">
                               {fmtMoney(ord.filled_avg_price || ord.limit_price || ord.reference_price, 2, ccy)}
                             </div>
@@ -2162,6 +2458,11 @@ function TradingHubInner() {
                           </Td>
                           <Td>
                             <Pill tone={sm.tone}>{sm.label}</Pill>
+                            {ord.status === "PARTIALLY_FILLED" ? (
+                              <div className="mt-0.5 num text-nano text-caution">
+                                剩余 {(ord.quantity - (ord.filled_qty ?? 0)).toFixed(4).replace(/\.?0+$/, "")} 待成
+                              </div>
+                            ) : null}
                             {ord.reject_reason ? (
                               <div className="mt-0.5 max-w-[220px] truncate text-nano text-negative" title={ord.reject_reason}>
                                 {ord.reject_reason}
@@ -2202,7 +2503,7 @@ function TradingHubInner() {
                                       className={clsx(
                                         "rounded border px-2 py-1 text-nano",
                                         ck.passed
-                                          ? "border-positive/25 bg-white text-inkSoft"
+                                          ? "border-positive/25 bg-panelSolid text-inkSoft"
                                           : "border-negative/35 bg-negativeSoft text-negative",
                                       )}
                                     >
@@ -2214,7 +2515,7 @@ function TradingHubInner() {
                                   ))}
                                 </div>
                               ) : (
-                                <div className="mt-1.5 rounded border border-line bg-white px-2.5 py-1.5 text-nano text-inkSoft">
+                                <div className="mt-1.5 rounded border border-line bg-panelSolid px-2.5 py-1.5 text-nano text-inkSoft">
                                   {ord.reject_reason
                                     ? `说明：${ord.reject_reason}`
                                     : ord.note
@@ -2261,6 +2562,9 @@ function TradingHubInner() {
 
       {/* ================================================= TAB 7: CROSS-SYMBOL PORTFOLIO RISK RADAR */}
       {tab === "portfolio_risk" ? <PortfolioRiskRadarPanel /> : null}
+
+      {/* ================================================= TAB 8: M4 ON-CHAIN SPOT DEX RISK GATE */}
+      {tab === "onchain" ? <OnchainSpotRiskPanel /> : null}
 
       </MotionPanel>
 

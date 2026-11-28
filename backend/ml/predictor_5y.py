@@ -364,12 +364,15 @@ def train_and_build_radar_from_bars(
                 "up_probability": round(p_up, 4),
                 "down_probability": round(p_dn, 4),
                 "net_edge": round(edge, 4),
+                "net_edge_pp": round(edge * 100.0, 2),
                 "confidence_pct": round(min(95.0, max(50.0, (0.5 + abs(edge)) * 100.0)), 1),
                 "direction": direction,
                 "direction_label_zh": direction_label_zh,
                 "expected_return_low_pct": exp_low_pct,
                 "expected_return_high_pct": exp_high_pct,
                 "atr_pct_14": round(eff_atr_pct, 2),
+                "up_atr_mult": 1.8,
+                "down_atr_mult": 1.3,
                 "cycle_support_window": proj.get("cycle_support_window"),
                 "cycle_resistance_window": proj.get("cycle_resistance_window"),
                 "calendar_mode": proj.get("calendar_mode"),
@@ -378,6 +381,7 @@ def train_and_build_radar_from_bars(
 
     items.sort(key=lambda x: x["net_edge"], reverse=True)
     generated_at = datetime.now(timezone.utc).isoformat()
+    q_gate = evaluate_model_quality_gate(oos_metrics, single_symbol_mode=(len(items) <= 1))
 
     snapshot = {
         "available": True,
@@ -385,20 +389,116 @@ def train_and_build_radar_from_bars(
         "generated_at": generated_at,
         "data_cutoff_date": str(panel_raw["date"].max()),
         "horizon_days": int(horizon),
+        "triple_barrier_spec": {
+            "up_atr_mult": 1.8,
+            "down_atr_mult": 1.3,
+            "horizon_days": int(horizon),
+        },
         "features_count": len(FEATURE_COLS),
         "regime_brake_active": bool(regime_brake),
         "parquet_lake": lake_meta or lake_inst.panel_summary(),
         "oos_scorecard": oos_metrics,
+        "quality_gate": q_gate,
         "feature_importance": feature_importance,
         "items": items,
         "projections": projections_by_symbol,
-        "disclaimer": "概率推演基于历史已完成样本的三重屏障校准统计，不构成确定性收益承诺或自动交易指令。",
+        "disclaimer": "概率推演基于历史已完成样本的三重屏障校准统计（上轨 1.8×ATR / 下轨 1.3×ATR），不构成确定性收益承诺或自动交易指令。",
     }
+    snapshot["snapshot_meta"] = _build_snapshot_meta(
+        snapshot,
+        source="ON_DEMAND_SINGLE_SYMBOL" if not persist else "PRECOMPUTED_SNAPSHOT",
+    )
 
     if persist:
         store_inst.put_json(RADAR_SNAPSHOT_KEY, snapshot)
 
     return snapshot
+
+
+def evaluate_model_quality_gate(
+    oos_scorecard: Optional[Dict[str, Any]],
+    *,
+    single_symbol_mode: bool = False,
+) -> Dict[str, Any]:
+    """Evaluate out-of-sample predictive validity so weak/coin-flip models are gated in UI (P1-02)."""
+    sc = oos_scorecard or {}
+    oos_n = int(sc.get("oos_samples") or 0)
+    auc_raw = sc.get("long_roc_auc")
+    brier_raw = sc.get("long_brier")
+    auc = float(auc_raw) if isinstance(auc_raw, (int, float)) else None
+    brier = float(brier_raw) if isinstance(brier_raw, (int, float)) else None
+    min_n = 60 if single_symbol_mode else 200
+
+    if auc is None or oos_n < max(20, min_n // 2):
+        return {
+            "passed": False,
+            "status": "INSUFFICIENT_OOS",
+            "label_zh": "样本外验证不足 · 仅作研究参考",
+            "allow_point_extrapolation": False,
+            "min_roc_auc": 0.55,
+            "min_oos_samples": min_n,
+            "observed_roc_auc": auc,
+            "observed_brier": brier,
+            "observed_oos_samples": oos_n,
+            "reason_zh": f"独立样本外结算笔数不足（{oos_n} < {min_n}）或缺少 ROC-AUC 评估，已屏蔽确定性价格点位外推。",
+        }
+    if auc <= 0.50:
+        return {
+            "passed": False,
+            "status": "FAILED_VALIDATION",
+            "label_zh": "未通过样本外验证 · 仅作研究参考",
+            "allow_point_extrapolation": False,
+            "min_roc_auc": 0.55,
+            "min_oos_samples": min_n,
+            "observed_roc_auc": round(auc, 4),
+            "observed_brier": round(brier, 4) if brier is not None else None,
+            "observed_oos_samples": oos_n,
+            "reason_zh": f"样本外 ROC-AUC 为 {auc:.3f}（≤ 0.50 随机基线），模型在当前标的上无统计区分力，禁止依据点位外推交易。",
+        }
+    if auc < 0.55 or oos_n < min_n:
+        return {
+            "passed": False,
+            "status": "WEAK_EDGE",
+            "label_zh": "预测效力偏弱 · 仅作研究参考",
+            "allow_point_extrapolation": False,
+            "min_roc_auc": 0.55,
+            "min_oos_samples": min_n,
+            "observed_roc_auc": round(auc, 4),
+            "observed_brier": round(brier, 4) if brier is not None else None,
+            "observed_oos_samples": oos_n,
+            "reason_zh": (
+                f"样本外 ROC-AUC={auc:.3f}（门槛 ≥0.55）、样本量={oos_n}（门槛 ≥{min_n}），"
+                "统计边际较弱，仅保留历史相似形态区间参考。"
+            ),
+        }
+    return {
+        "passed": True,
+        "status": "VERIFIED",
+        "label_zh": "样本外校准通过",
+        "allow_point_extrapolation": True,
+        "min_roc_auc": 0.55,
+        "min_oos_samples": min_n,
+        "observed_roc_auc": round(auc, 4),
+        "observed_brier": round(brier, 4) if brier is not None else None,
+        "observed_oos_samples": oos_n,
+        "reason_zh": f"净化样本外 ROC-AUC={auc:.3f}（≥0.55），样本量 {oos_n} 笔，概率校准可作为辅助参考。",
+    }
+
+
+def _build_snapshot_meta(snap: Optional[Dict[str, Any]], *, source: str = "PRECOMPUTED_SNAPSHOT") -> Dict[str, Any]:
+    s = snap or {}
+    cutoff = s.get("data_cutoff_date")
+    gen_at = s.get("generated_at")
+    ver = s.get("model_version") or MODEL_VERSION
+    sid = f"{ver}:{cutoff or 'na'}:{str(gen_at or '')[:19]}" if s.get("available") else None
+    return {
+        "snapshot_id": sid,
+        "snapshot_status": "READY" if s.get("available") else "MISSING",
+        "source": source,
+        "model_version": ver,
+        "generated_at": gen_at,
+        "data_cutoff_date": cutoff,
+    }
 
 
 def train_and_snapshot_5y_radar(
@@ -417,7 +517,7 @@ def train_and_snapshot_5y_radar(
     symbol_bars: Dict[str, List[Dict[str, Any]]] = {}
     for sym in fetch_list:
         try:
-            bars = gateway.get_historical_bars(sym, period=period, interval="1d") or []
+            bars = gateway.get_historical_bars(sym, period=period, interval="1d", closed_only=True) or []
             if len(bars) >= 30:
                 symbol_bars[sym] = bars
         except Exception as exc:
@@ -446,14 +546,30 @@ def get_cached_radar_snapshot(
         return {
             "available": False,
             "model_version": MODEL_VERSION,
-            "reason": "尚未生成 5Y 预测快照，请运行 worker --mode train-ml 或在页面点击「生成校准预测」",
+            "reason": "尚未生成 5Y 预测快照，请运行 worker --mode train-ml 或由管理员生成校准预测",
             "items": [],
             "oos_scorecard": None,
+            "quality_gate": evaluate_model_quality_gate(None),
+            "snapshot_meta": _build_snapshot_meta(None, source="PRECOMPUTED_SNAPSHOT"),
+            "triple_barrier_spec": {"up_atr_mult": 1.8, "down_atr_mult": 1.3, "horizon_days": 10},
             "feature_importance": [],
         }
 
+    q_gate = snap.get("quality_gate") or evaluate_model_quality_gate(snap.get("oos_scorecard"))
+    s_meta = snap.get("snapshot_meta") or _build_snapshot_meta(snap, source="PRECOMPUTED_SNAPSHOT")
+    tb_spec = snap.get("triple_barrier_spec") or {
+        "up_atr_mult": 1.8,
+        "down_atr_mult": 1.3,
+        "horizon_days": int(snap.get("horizon_days") or 10),
+    }
+
     if not reanchor_live:
-        return {k: v for k, v in snap.items() if k != "projections"}
+        return {
+            **{k: v for k, v in snap.items() if k != "projections"},
+            "quality_gate": q_gate,
+            "snapshot_meta": s_meta,
+            "triple_barrier_spec": tb_spec,
+        }
 
     from concurrent.futures import ThreadPoolExecutor
     from data_gateway.gateway import gateway
@@ -480,6 +596,9 @@ def get_cached_radar_snapshot(
     for item in items_in:
         sym = item["symbol"]
         live_px = live_map.get(sym)
+        edge_pp = item.get("net_edge_pp")
+        if edge_pp is None and isinstance(item.get("net_edge"), (int, float)):
+            edge_pp = round(float(item["net_edge"]) * 100.0, 2)
 
         if live_px is not None:
             proj = (snap.get("projections") or {}).get(sym)
@@ -487,6 +606,9 @@ def get_cached_radar_snapshot(
             re_items.append(
                 {
                     **item,
+                    "net_edge_pp": edge_pp,
+                    "up_atr_mult": item.get("up_atr_mult", 1.8),
+                    "down_atr_mult": item.get("down_atr_mult", 1.3),
                     "live_price": round(live_px, 4),
                     "reanchored_live": True,
                     "cycle_support_window": (re_proj or {}).get("cycle_support_window") or item.get("cycle_support_window"),
@@ -494,10 +616,22 @@ def get_cached_radar_snapshot(
                 }
             )
         else:
-            re_items.append({**item, "live_price": item.get("last_close"), "reanchored_live": False})
+            re_items.append(
+                {
+                    **item,
+                    "net_edge_pp": edge_pp,
+                    "up_atr_mult": item.get("up_atr_mult", 1.8),
+                    "down_atr_mult": item.get("down_atr_mult", 1.3),
+                    "live_price": item.get("last_close"),
+                    "reanchored_live": False,
+                }
+            )
 
     return {
         **{k: v for k, v in snap.items() if k != "projections"},
+        "quality_gate": q_gate,
+        "snapshot_meta": s_meta,
+        "triple_barrier_spec": tb_spec,
         "items": re_items,
     }
 
@@ -541,6 +675,16 @@ def get_symbol_prediction_and_projection(
     cached_proj = (snap.get("projections") or {}).get(canonical)
     if matched_item and cached_proj:
         proj = reanchor_projection_to_spot(cached_proj, live_px) if (reanchor_live and live_px) else cached_proj
+        q_gate = snap.get("quality_gate") or evaluate_model_quality_gate(snap.get("oos_scorecard"))
+        s_meta = snap.get("snapshot_meta") or _build_snapshot_meta(snap, source="PRECOMPUTED_SNAPSHOT")
+        tb_spec = snap.get("triple_barrier_spec") or {
+            "up_atr_mult": 1.8,
+            "down_atr_mult": 1.3,
+            "horizon_days": int(matched_item.get("horizon_days") or 10),
+        }
+        edge_pp = matched_item.get("net_edge_pp")
+        if edge_pp is None and isinstance(matched_item.get("net_edge"), (int, float)):
+            edge_pp = round(float(matched_item["net_edge"]) * 100.0, 2)
         return {
             "available": True,
             "source": "PRECOMPUTED_SNAPSHOT",
@@ -549,9 +693,17 @@ def get_symbol_prediction_and_projection(
             "model_version": snap.get("model_version", MODEL_VERSION),
             "generated_at": snap.get("generated_at"),
             "data_cutoff_date": snap.get("data_cutoff_date"),
+            "snapshot_meta": s_meta,
+            "triple_barrier_spec": tb_spec,
+            "quality_gate": q_gate,
             "prediction": {
                 **matched_item,
+                "net_edge_pp": edge_pp,
+                "up_atr_mult": matched_item.get("up_atr_mult", 1.8),
+                "down_atr_mult": matched_item.get("down_atr_mult", 1.3),
                 "live_price": round(live_px, 4) if live_px else matched_item.get("last_close"),
+                "cycle_support_window": (proj or {}).get("cycle_support_window") or matched_item.get("cycle_support_window"),
+                "cycle_resistance_window": (proj or {}).get("cycle_resistance_window") or matched_item.get("cycle_resistance_window"),
             },
             "spacetime_15d": proj,
             "oos_scorecard": snap.get("oos_scorecard"),
@@ -559,8 +711,8 @@ def get_symbol_prediction_and_projection(
             "disclaimer": snap.get("disclaimer"),
         }
 
-    # On-demand single-symbol path: fetch 2y/5y bars and compute causal 15D projection + lightweight model
-    bars = gateway.get_historical_bars(canonical, period="2y", interval="1d") or []
+    # On-demand single-symbol path: fetch closed 2y bars and compute causal 15D projection + lightweight model
+    bars = gateway.get_historical_bars(canonical, period="2y", interval="1d", closed_only=True) or []
     if len(bars) < 55:
         return {
             "available": False,
@@ -568,6 +720,9 @@ def get_symbol_prediction_and_projection(
             "market": ident["market"],
             "model_version": MODEL_VERSION,
             "reason": f"历史有效日线不足（{len(bars)} < 55），暂无法计算周期推演与校准概率",
+            "quality_gate": evaluate_model_quality_gate(None, single_symbol_mode=True),
+            "snapshot_meta": _build_snapshot_meta(None, source="ON_DEMAND_SINGLE_SYMBOL"),
+            "triple_barrier_spec": {"up_atr_mult": 1.8, "down_atr_mult": 1.3, "horizon_days": 10},
             "prediction": None,
             "spacetime_15d": None,
             "oos_scorecard": None,
@@ -583,7 +738,7 @@ def get_symbol_prediction_and_projection(
     mini_bars = {canonical: bars}
     for helper in ("SPY", "^VIX", "^VIX3M"):
         try:
-            hb = gateway.get_historical_bars(helper, period="2y", interval="1d") or []
+            hb = gateway.get_historical_bars(helper, period="2y", interval="1d", closed_only=True) or []
             if len(hb) >= 30:
                 mini_bars[helper] = hb
         except Exception:
@@ -602,6 +757,7 @@ def get_symbol_prediction_and_projection(
     if reanchor_live and live_px and proj.get("available"):
         proj = reanchor_projection_to_spot(proj, live_px)
 
+    q_gate = adhoc.get("quality_gate") or evaluate_model_quality_gate(adhoc.get("oos_scorecard"), single_symbol_mode=True)
     return {
         "available": bool(pred_item or proj.get("available")),
         "source": "ON_DEMAND_SINGLE_SYMBOL",
@@ -610,13 +766,21 @@ def get_symbol_prediction_and_projection(
         "model_version": MODEL_VERSION,
         "generated_at": adhoc.get("generated_at") or datetime.now(timezone.utc).isoformat(),
         "data_cutoff_date": adhoc.get("data_cutoff_date") or (bars[-1].get("date") if bars else None),
+        "snapshot_meta": adhoc.get("snapshot_meta") or _build_snapshot_meta(adhoc, source="ON_DEMAND_SINGLE_SYMBOL"),
+        "triple_barrier_spec": adhoc.get("triple_barrier_spec") or {"up_atr_mult": 1.8, "down_atr_mult": 1.3, "horizon_days": 10},
+        "quality_gate": q_gate,
         "prediction": (
-            {**pred_item, "live_price": round(live_px, 4) if live_px else pred_item.get("last_close")}
+            {
+                **pred_item,
+                "live_price": round(live_px, 4) if live_px else pred_item.get("last_close"),
+                "cycle_support_window": (proj or {}).get("cycle_support_window") or pred_item.get("cycle_support_window"),
+                "cycle_resistance_window": (proj or {}).get("cycle_resistance_window") or pred_item.get("cycle_resistance_window"),
+            }
             if pred_item
             else None
         ),
         "spacetime_15d": proj,
         "oos_scorecard": adhoc.get("oos_scorecard"),
         "feature_importance": adhoc.get("feature_importance", []),
-        "disclaimer": "概率推演基于历史已完成样本的三重屏障校准统计，不构成确定性收益承诺或自动交易指令。",
+        "disclaimer": "概率推演基于历史已完成样本的三重屏障校准统计（上轨 1.8×ATR / 下轨 1.3×ATR），不构成确定性收益承诺或自动交易指令。",
     }

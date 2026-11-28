@@ -1367,11 +1367,16 @@ def generate_daily_report(
         if len(focus_picks) >= MAX_FOCUS_PICKS:
             break
 
-    focus_empty_reason = (
-        "今日无标的满足全部证据门槛（L2 规则触发 + 有效报价 + ≥2:1 盈亏比交易计划），遵循宁缺毋滥原则，不为凑数量强行推荐。"
-        if not focus_picks
-        else None
-    )
+    if len(evaluated_items) == 0 and failed:
+        focus_empty_reason = (
+            f"数据异常：本次巡检的 {len(failed)} 只开盘标的均未取得有效行情，暂无法评估重点研究标的，亦不构成无风险结论。"
+        )
+    else:
+        focus_empty_reason = (
+            "今日无标的满足全部证据门槛（L2 规则触发 + 有效报价 + ≥2:1 盈亏比交易计划），遵循宁缺毋滥原则，不为凑数量强行推荐。"
+            if not focus_picks
+            else None
+        )
 
     # 6. Collect remaining sections
     macro_sec = _collect_macro_section(now, us_overview)
@@ -1384,7 +1389,9 @@ def generate_daily_report(
     # 7. Three-minute executive conclusion
     fresh_mkts = [m["label_zh"] for m in market_sections if m["fresh"] and m["market"] != "CRYPTO"]
     closed_mkts = [m["label_zh"] for m in market_sections if not m["fresh"]]
-    if holding_risks or l1_signals:
+    if len(evaluated_items) == 0 and failed:
+        headline = f"数据异常：本次巡检 {len(failed)} 只标的均未取得有效行情，暂无法生成无风险或机会结论，请优先排查数据源。"
+    elif holding_risks or l1_signals:
         headline = f"防御优先：检测到 {len(holding_risks)} 项持仓风险与 {len(l1_signals)} 条 L1 风险退出信号，请优先核查风控敞口。"
     elif focus_picks:
         headline = f"结构性关注：{len(focus_picks)} 只标的满足全部证据门槛进入重点研究，未触发持仓 L1 退出。"

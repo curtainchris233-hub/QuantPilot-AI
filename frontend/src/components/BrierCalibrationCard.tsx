@@ -35,7 +35,7 @@ export function BrierCalibrationCard({
   } = calibration;
 
   return (
-    <div className="rounded-subcard border border-line/80 bg-white/70 p-3.5">
+    <div className="rounded-subcard border border-line/80 bg-panelSolid p-3.5">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-1.5">
           <Scale className="h-3.5 w-3.5 text-accent" aria-hidden />
@@ -105,7 +105,7 @@ export function BrierCalibrationCard({
           return (
             <div
               key={b.bin_label}
-              className="rounded-control border border-line/70 bg-white px-2.5 py-2 text-nano"
+              className="rounded-control border border-line/70 bg-panelAlt/80 px-2.5 py-2 text-nano"
             >
               <div className="flex items-center justify-between gap-1">
                 <span className="num font-semibold text-inkSoft">p ∈ [{b.bin_label}]</span>

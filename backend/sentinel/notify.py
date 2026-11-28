@@ -29,6 +29,7 @@ from database import SessionLocal, ensure_monitor_tables
 from models.monitor import NotificationDelivery, SignalEvent
 from sentinel.email_providers import (
     OutgoingEmail,
+    classify_delivery_stage,
     default_recipients,
     email_config_public,
     mask_email,
@@ -442,6 +443,13 @@ def _is_stale_pending(row: NotificationDelivery) -> bool:
 
 
 def serialize_notification_delivery(row: NotificationDelivery) -> Dict[str, Any]:
+    stale_p = row.status == "PENDING" and _is_stale_pending(row)
+    stage_meta = classify_delivery_stage(
+        row.status,
+        row.error_detail,
+        is_stale_pending=stale_p,
+        provider_message_id=row.provider_message_id,
+    )
     return {
         "id": row.id,
         "event_id": row.event_id,
@@ -454,6 +462,9 @@ def serialize_notification_delivery(row: NotificationDelivery) -> Dict[str, Any]
         "provider": row.provider,
         "target_masked": row.target_masked,
         "status": row.status,
+        "delivery_stage": stage_meta["delivery_stage"],
+        "delivery_stage_label_zh": stage_meta["delivery_stage_label_zh"],
+        "is_stale_pending": stale_p,
         "attempts": row.attempts,
         "provider_message_id": row.provider_message_id,
         "error_detail": row.error_detail,

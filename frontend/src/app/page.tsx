@@ -11,8 +11,10 @@ import {
   CalendarClock,
   ChevronRight,
   Clock,
+  Compass,
   Flame,
   Layers,
+  Lock,
   Play,
   Plus,
   RefreshCw,
@@ -20,6 +22,7 @@ import {
   ShieldCheck,
   Sparkles,
   Trash2,
+  X,
   Zap,
 } from "lucide-react";
 import {
@@ -79,9 +82,13 @@ import {
   saveBaseCurrency,
   type DisplayCurrency,
 } from "@/lib/format";
-import { getAllMarketSessionClocks, type MarketSessionClock } from "@/lib/marketSession";
+import {
+  mergeBackendAndClientSessionClocks,
+  type MarketSessionClock,
+} from "@/lib/marketSession";
 import { usePreferences } from "@/lib/preferences";
 import { useQuoteStream } from "@/lib/useQuoteStream";
+import { useViewer } from "@/lib/viewer";
 import {
   Button,
   Card,
@@ -110,16 +117,17 @@ type LoadState<T> =
   | { state: "ready"; data: T }
   | { state: "error"; error: string; code?: string };
 
-type OverviewMarketTab = "us" | "hk" | "cn" | "macro";
+type OverviewMarketTab = "us" | "hk" | "cn" | "crypto" | "macro";
 type OppFilterTab = "all" | "l2" | "l3" | "watch";
 type RefreshRhythm = 0 | 60 | 300;
 
 const SPARK_POINTS = 30;
+const QUICK_START_DISMISSED_KEY = "qp.quickStartDismissed";
 
 const QUALITY_META: Record<string, { short: string; tone: PillTone; hint: string }> = {
   REALTIME: { short: "实时", tone: "positive", hint: "行情源标记为实时" },
   DELAYED: { short: "延迟", tone: "caution", hint: "行情有延迟，非盘中实时价" },
-  EOD: { short: "收盘", tone: "neutral", hint: "日终收盘行情" },
+  EOD: { short: "收盘", tone: "neutral", hint: "日终已结算收盘行情" },
   STALE: { short: "缓存", tone: "caution", hint: "本地缓存行情" },
   UNAVAILABLE: { short: "不可用", tone: "negative", hint: "行情源暂不可用" },
 };
@@ -162,8 +170,8 @@ function formatPulsePrice(card: PulseCard): string {
 }
 
 function sessionTone(status: string): PillTone {
-  if (status === "OPEN") return "positive";
-  if (status === "PRE_MARKET" || status === "AFTER_HOURS") return "caution";
+  if (status === "OPEN" || status === "OPEN_24X7") return "positive";
+  if (status === "PRE_MARKET" || status === "AFTER_HOURS" || status === "LUNCH_BREAK") return "caution";
   return "neutral";
 }
 
@@ -184,6 +192,7 @@ function signalLevelMeta(level?: string): { text: string; tone: PillTone } {
 /* ------------------------------------------------------------------- page */
 
 export default function GlacierWorkbenchPage() {
+  const { ready: viewerReady, canAccessPrivate, isVisitor } = useViewer();
   const [pulse, setPulse] = useState<LoadState<WorkbenchPulse>>({ state: "loading" });
   const [signals, setSignals] = useState<LoadState<ActiveSignals>>({ state: "loading" });
   const [brief, setBrief] = useState<LoadState<DailyBrief>>({ state: "loading" });
@@ -201,6 +210,7 @@ export default function GlacierWorkbenchPage() {
   const [refreshTick, setRefreshTick] = useState(0);
   const [refreshing, setRefreshing] = useState(false);
   const [generatingBrief, setGeneratingBrief] = useState(false);
+  const [showQuickStart, setShowQuickStart] = useState(false);
 
   const [newWatchSym, setNewWatchSym] = useState("");
   const [watchBusy, setWatchBusy] = useState(false);
@@ -219,12 +229,31 @@ export default function GlacierWorkbenchPage() {
   const [groupToDelete, setGroupToDelete] = useState<WatchlistGroup | null>(null);
   const [deletingGroupBusy, setDeletingGroupBusy] = useState(false);
 
-  // Live Tri-Market Open/Close Countdown Clock
-  const [liveClocks, setLiveClocks] = useState<MarketSessionClock[]>([]);
+  // Clock tick for re-evaluating session countdowns
+  const [clockTick, setClockTick] = useState(0);
 
   const { toast } = useToast();
   const barsLoadedRef = useRef<Set<string>>(new Set());
   const watchInputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    try {
+      if (window.localStorage.getItem(QUICK_START_DISMISSED_KEY) !== "1") {
+        setShowQuickStart(true);
+      }
+    } catch {
+      setShowQuickStart(true);
+    }
+  }, []);
+
+  const dismissQuickStart = useCallback(() => {
+    setShowQuickStart(false);
+    try {
+      window.localStorage.setItem(QUICK_START_DISMISSED_KEY, "1");
+    } catch {
+      /* ignore */
+    }
+  }, []);
 
   /* --------------------------------------------------------- data loaders */
 
@@ -240,6 +269,15 @@ export default function GlacierWorkbenchPage() {
           : { state: "error", error: err?.message || "获取跨市场脉搏失败", code: err?.code },
       );
     }
+  }, []);
+
+  const loadPublicMacroAndRegime = useCallback(() => {
+    fetchMacroRates(false)
+      .then((res) => setMacroRates(res))
+      .catch(() => {});
+    fetchMarketRegime(false)
+      .then((res) => setMarketRegime(res))
+      .catch(() => {});
   }, []);
 
   const loadSignals = useCallback(async () => {
@@ -266,8 +304,10 @@ export default function GlacierWorkbenchPage() {
         if (force) {
           toast({
             tone: "success",
-            title: "今日投研晨报已更新",
-            description: data.date ? `基线日期 ${data.date}，可点击查看完整结构化晨报。` : "已按最新行情重新生成。",
+            title: "站内投研晨报已更新",
+            description: data.date
+              ? `基线日期 ${data.date}（仅站内生成更新，未触发外部邮件投递）。`
+              : "已按最新行情在站内重新生成。",
             action: { label: "查看完整晨报 →", href: "/signals?tab=brief" },
           });
         }
@@ -276,7 +316,7 @@ export default function GlacierWorkbenchPage() {
         if (force) {
           toast({
             tone: "danger",
-            title: "生成今日晨报失败",
+            title: "生成站内晨报失败",
             description: err?.message || "请稍后重试。",
           });
         } else {
@@ -304,7 +344,7 @@ export default function GlacierWorkbenchPage() {
     }
   }, []);
 
-  const loadTradingMeta = useCallback(async (ccyOverride?: DisplayCurrency) => {
+  const loadPrivateTradingMeta = useCallback(async (ccyOverride?: DisplayCurrency) => {
     const targetCcy = ccyOverride ?? baseCurrencyRef.current;
     fetchTradeJournal({ limit: 80, base_currency: targetCcy })
       .then((res) => setJournal(res))
@@ -315,12 +355,6 @@ export default function GlacierWorkbenchPage() {
     fetchWatchlistGroups()
       .then((res) => setWatchGroups(res.groups || []))
       .catch(() => {});
-    fetchMacroRates(false)
-      .then((res) => setMacroRates(res))
-      .catch(() => {});
-    fetchMarketRegime(false)
-      .then((res) => setMarketRegime(res))
-      .catch(() => {});
   }, []);
 
   const handleBaseCurrencyChange = useCallback(
@@ -328,12 +362,14 @@ export default function GlacierWorkbenchPage() {
       baseCurrencyRef.current = next;
       saveBaseCurrency(next);
       setBaseCurrency(next);
-      void loadPortfolio(next);
-      fetchTradeJournal({ limit: 80, base_currency: next })
-        .then((res) => setJournal(res))
-        .catch(() => {});
+      if (canAccessPrivate) {
+        void loadPortfolio(next);
+        fetchTradeJournal({ limit: 80, base_currency: next })
+          .then((res) => setJournal(res))
+          .catch(() => {});
+      }
     },
-    [loadPortfolio],
+    [canAccessPrivate, loadPortfolio],
   );
 
   const loadBarsFor = useCallback(async (symbols: string[]) => {
@@ -357,46 +393,38 @@ export default function GlacierWorkbenchPage() {
     );
   }, []);
 
+  // Public pulse + macro/regime load immediately for all users (0 403s!)
   useEffect(() => {
     const saved = readSavedBaseCurrency("CNY");
     baseCurrencyRef.current = saved;
     if (saved !== "CNY") setBaseCurrency(saved);
-    loadPulse(false);
-    loadSignals();
-    loadBrief(false);
-    loadPortfolio(saved);
-    loadTradingMeta(saved);
-  }, [loadPulse, loadSignals, loadBrief, loadPortfolio, loadTradingMeta]);
+    void loadPulse(false);
+    loadPublicMacroAndRegime();
+  }, [loadPulse, loadPublicMacroAndRegime]);
+
+  // Admin-only data loads ONLY after viewer capability confirms private access (P0-02)
+  useEffect(() => {
+    if (!viewerReady) return;
+    if (!canAccessPrivate) {
+      setOppTab("watch");
+      return;
+    }
+    const saved = baseCurrencyRef.current;
+    void loadSignals();
+    void loadBrief(false);
+    void loadPortfolio(saved);
+    void loadPrivateTradingMeta(saved);
+  }, [viewerReady, canAccessPrivate, loadSignals, loadBrief, loadPortfolio, loadPrivateTradingMeta]);
 
   useEffect(() => {
-    setLiveClocks(getAllMarketSessionClocks());
+    setClockTick(1);
     const id = window.setInterval(() => {
-      setLiveClocks(getAllMarketSessionClocks());
+      setClockTick((t) => t + 1);
     }, 30_000);
     return () => window.clearInterval(id);
   }, []);
 
-  // Fetch sparkline bars for visible market overview ETFs + watchlist
-  useEffect(() => {
-    if (pulse.state !== "ready") return;
-    const marketSyms = [
-      ...pulse.data.markets.us,
-      ...pulse.data.markets.hk,
-      ...pulse.data.markets.cn,
-      ...pulse.data.markets.macro,
-    ]
-      .map((c) => normSymbol(c.symbol))
-      .filter((s) => s && !s.startsWith("^"));
-    const watchSyms = pulse.data.watchlist.items.map((it) => normSymbol(it.canonical_symbol));
-    const fresh = Array.from(new Set([...marketSyms, ...watchSyms])).filter(
-      (s) => !barsLoadedRef.current.has(s),
-    );
-    if (!fresh.length) return;
-    fresh.forEach((s) => barsLoadedRef.current.add(s));
-    loadBarsFor(fresh);
-  }, [pulse, loadBarsFor]);
-
-  // Controlled auto-refresh (pauses when tab is hidden; pure state updates without StrictMode double-fire)
+  // Controlled auto-refresh (pauses when tab is hidden)
   useEffect(() => {
     if (rhythm === 0) return;
     let remaining = rhythm;
@@ -419,13 +447,41 @@ export default function GlacierWorkbenchPage() {
     setRefreshing(true);
     barsLoadedRef.current.clear();
     setRefreshTick((t) => t + 1);
-    await Promise.all([loadPulse(true), loadSignals(), loadBrief(false), loadPortfolio(), loadTradingMeta()]);
+    loadPublicMacroAndRegime();
+    if (canAccessPrivate) {
+      await Promise.all([
+        loadPulse(true),
+        loadSignals(),
+        loadBrief(false),
+        loadPortfolio(),
+        loadPrivateTradingMeta(),
+      ]);
+    } else {
+      await loadPulse(true);
+    }
     setCountdown(rhythm || 60);
     setRefreshing(false);
-  }, [loadPulse, loadSignals, loadBrief, loadPortfolio, loadTradingMeta, rhythm]);
+  }, [
+    canAccessPrivate,
+    loadPublicMacroAndRegime,
+    loadPulse,
+    loadSignals,
+    loadBrief,
+    loadPortfolio,
+    loadPrivateTradingMeta,
+    rhythm,
+  ]);
 
   const handleAddWatch = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!canAccessPrivate) {
+      toast({
+        tone: "info",
+        title: "自选管理需管理员登录",
+        description: "公开访客可浏览核心观察池；登录后可自定义归档自选分组。",
+      });
+      return;
+    }
     const sym = normalizeSymbolInput(newWatchSym);
     if (!sym) return;
     setWatchBusy(true);
@@ -445,7 +501,6 @@ export default function GlacierWorkbenchPage() {
       }
       setNewWatchSym("");
       await loadPulse(true);
-      // Continuous filing UX: keep cursor in input for adding the next symbol seamlessly
       watchInputRef.current?.focus();
     } catch (err) {
       setWatchErr((err as ApiError)?.message || "添加自选失败");
@@ -455,6 +510,7 @@ export default function GlacierWorkbenchPage() {
   };
 
   const handleRemoveWatch = async (symbol: string) => {
+    if (!canAccessPrivate) return;
     setWatchBusy(true);
     setWatchErr(null);
     try {
@@ -508,6 +564,7 @@ export default function GlacierWorkbenchPage() {
 
   const handleCreateGroup = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!canAccessPrivate) return;
     const name = newGroupName.trim();
     if (!name) return;
     setWatchBusy(true);
@@ -545,7 +602,13 @@ export default function GlacierWorkbenchPage() {
   /* ------------------------------------------------------ derived metrics */
 
   const { privacyMasked } = usePreferences();
-  const sessions: MarketSession[] = pulse.state === "ready" ? pulse.data.sessions : [];
+  const sessions: MarketSession[] =
+    pulse.state === "ready" ? pulse.data.all_sessions || pulse.data.sessions : [];
+  const liveClocks: MarketSessionClock[] = useMemo(() => {
+    if (clockTick === 0) return [];
+    return mergeBackendAndClientSessionClocks(sessions, new Date());
+  }, [sessions, clockTick]);
+
   const rawWatchItems: WatchlistQuote[] = pulse.state === "ready" ? pulse.data.watchlist.items : [];
 
   const sseTargetSymbols = useMemo(() => {
@@ -558,15 +621,16 @@ export default function GlacierWorkbenchPage() {
           ? m.hk.slice(0, 3)
           : marketTab === "cn"
             ? m.cn.slice(0, 3)
-            : [];
+            : marketTab === "crypto"
+              ? (pulse.data.crypto_pulse || []).slice(0, 3)
+              : [];
     const candidates = [
       ...marketList.filter((c) => c.unit !== "YIELD").map((c) => c.symbol),
-      ...rawWatchItems.slice(0, 8).map((w) => w.canonical_symbol),
+      ...rawWatchItems.slice(0, 6).map((w) => w.canonical_symbol),
     ];
-    return Array.from(new Set(candidates.map((s) => s.trim().toUpperCase()).filter((s) => s && !s.startsWith("^")))).slice(
-      0,
-      10,
-    );
+    return Array.from(
+      new Set(candidates.map((s) => s.trim().toUpperCase()).filter((s) => s && !s.startsWith("^"))),
+    ).slice(0, 9);
   }, [pulse, marketTab, rawWatchItems]);
 
   const { quotes: sseQuotes, connected: sseConnected } = useQuoteStream(sseTargetSymbols, {
@@ -635,7 +699,9 @@ export default function GlacierWorkbenchPage() {
           ? m.hk.slice(0, 3)
           : marketTab === "cn"
             ? m.cn.slice(0, 3)
-            : [...m.macro, ...m.us.filter((c) => c.symbol === "^VIX")].slice(0, 3);
+            : marketTab === "crypto"
+              ? (pulse.data.crypto_pulse || []).slice(0, 3)
+              : [...m.macro, ...m.us.filter((c) => c.symbol === "^VIX")].slice(0, 3);
     return raw.map((c) => {
       if (c.unit === "YIELD" || c.unit === "INDEX") return c;
       const live = sseQuotes[c.symbol.toUpperCase()];
@@ -650,17 +716,28 @@ export default function GlacierWorkbenchPage() {
     });
   }, [pulse, marketTab, sseQuotes]);
 
+  // Lazy-load 3M sparklines ONLY for the 3 currently visible Market Overview cards (P1-08)
+  useEffect(() => {
+    if (pulse.state !== "ready" || overviewCards.length === 0) return;
+    const activeSyms = overviewCards
+      .map((c) => normSymbol(c.symbol))
+      .filter((s) => s && !s.startsWith("^") && !barsLoadedRef.current.has(s));
+    if (!activeSyms.length) return;
+    activeSyms.forEach((s) => barsLoadedRef.current.add(s));
+    void loadBarsFor(activeSyms);
+  }, [pulse.state, overviewCards, loadBarsFor]);
+
   const l1Items = useMemo(
-    () => (signals.state === "ready" ? signals.data.l1_risk_exits || [] : []),
-    [signals],
+    () => (canAccessPrivate && signals.state === "ready" ? signals.data.l1_risk_exits || [] : []),
+    [canAccessPrivate, signals],
   );
   const l2Items = useMemo(
-    () => (signals.state === "ready" ? signals.data.l2_trade_opportunities || [] : []),
-    [signals],
+    () => (canAccessPrivate && signals.state === "ready" ? signals.data.l2_trade_opportunities || [] : []),
+    [canAccessPrivate, signals],
   );
   const l3Items = useMemo(
-    () => (signals.state === "ready" ? signals.data.l3_watchlist || [] : []),
-    [signals],
+    () => (canAccessPrivate && signals.state === "ready" ? signals.data.l3_watchlist || [] : []),
+    [canAccessPrivate, signals],
   );
 
   const allEvaluatedSignals = useMemo(() => {
@@ -669,7 +746,6 @@ export default function GlacierWorkbenchPage() {
     );
   }, [l1Items, l2Items, l3Items]);
 
-  // Real aggregate 3D scores across evaluated universe (never fabricated!)
   const aggregateScores = useMemo(() => {
     if (allEvaluatedSignals.length === 0) return null;
     const avg = (vals: number[]) =>
@@ -697,9 +773,8 @@ export default function GlacierWorkbenchPage() {
     };
   }, [allEvaluatedSignals]);
 
-  // Real top-3 holding concentration % from simulated portfolio
   const top3ConcentrationPct = useMemo(() => {
-    if (portfolio.state !== "ready" || !portfolio.data.account_available) return null;
+    if (!canAccessPrivate || portfolio.state !== "ready" || !portfolio.data.account_available) return null;
     const nav = portfolio.data.total_nav || 0;
     if (nav <= 0) return null;
     const top3 = [...(portfolio.data.holdings || [])]
@@ -707,7 +782,7 @@ export default function GlacierWorkbenchPage() {
       .slice(0, 3)
       .reduce((sum, h) => sum + h.market_value, 0);
     return Math.round((top3 / nav) * 1000) / 10;
-  }, [portfolio]);
+  }, [canAccessPrivate, portfolio]);
 
   const filteredOpps = useMemo(() => {
     if (oppTab === "l2") return l2Items;
@@ -715,27 +790,53 @@ export default function GlacierWorkbenchPage() {
     return allEvaluatedSignals.slice(0, 6);
   }, [oppTab, l2Items, l3Items, allEvaluatedSignals]);
 
-  // Real deterministic AI Daily Highlights (Market / Opportunities / Risk / Strategy)
+  // Honest count badges — NEVER show "0" when unauthorized, loading, or failed! (P0-02, P2-01)
+  const oppCountSuffix = useMemo(() => {
+    if (!viewerReady) return "检测中";
+    if (!canAccessPrivate) return "需授权";
+    if (signals.state === "loading") return "加载中";
+    if (signals.state === "error") return "暂不可确认";
+    return String(l2Items.length + l3Items.length);
+  }, [viewerReady, canAccessPrivate, signals.state, l2Items.length, l3Items.length]);
+
+  const riskCountSuffix = useMemo(() => {
+    if (!viewerReady) return "检测中";
+    if (!canAccessPrivate) return "需授权";
+    if (signals.state === "loading") return "加载中";
+    if (signals.state === "error") return "暂不可确认";
+    return String(l1Items.length);
+  }, [viewerReady, canAccessPrivate, signals.state, l1Items.length]);
+
   const dailyTakeaways = useMemo(() => {
     const spy = pulse.state === "ready" ? pulse.data.markets.us.find((c) => c.symbol === "SPY") : null;
     const qqq = pulse.state === "ready" ? pulse.data.markets.us.find((c) => c.symbol === "QQQ") : null;
+    const btc =
+      pulse.state === "ready"
+        ? (pulse.data.crypto_pulse || []).find((c) => c.symbol === "BTC-USDT")
+        : null;
     const marketLine =
       spy && spy.price !== null
-        ? `美股核心风向标 SPY ${fmtPct(spy.change_percent)}、QQQ ${
+        ? `美股风向标 SPY ${fmtPct(spy.change_percent)}、QQQ ${
             qqq && qqq.price !== null ? fmtPct(qqq.change_percent) : "—"
-          }${vixLevel !== null ? `，VIX 位于 ${fmtNumber(vixLevel, 2)}` : ""}。`
-        : "正在同步跨市场核心指数与 ETF 快照。";
+          }${vixLevel !== null ? `，VIX ${fmtNumber(vixLevel, 2)}` : ""}${
+            btc && btc.price !== null ? `；BTC 7×24h ${fmtPct(btc.change_percent)}` : ""
+          }。`
+        : "正在同步美股、港股、A 股与加密现货核心风向标快照。";
 
-    const oppLine =
-      l2Items.length > 0
-        ? `当前命中 ${l2Items.length} 个 L2 待人工复核候选（如 ${l2Items
-            .slice(0, 2)
-            .map((x) => x.symbol)
-            .join(" / ")}），需人工复核图表与止损后决策。`
-        : `当前观察池共追踪 ${l3Items.length} 个 L3 标的，尚无满足严苛 L2 阈值的开仓候选，保持耐心等待结构共振。`;
+    const oppLine = !canAccessPrivate
+      ? "公开只读模式开放跨市场「选股雷达」与「三分钟结论研报」，可一键筛选美/港/A/加密现货及 6 大产业主题池。"
+      : signals.state !== "ready"
+        ? "正在扫描个人观察池 L1/L2/L3 量化信号状态，未加载完成前绝不默认显示 0。"
+        : l2Items.length > 0
+          ? `当前命中 ${l2Items.length} 个 L2 待人工复核候选（如 ${l2Items
+              .slice(0, 2)
+              .map((x) => x.symbol)
+              .join(" / ")}），需人工复核图表与止损后决策。`
+          : `当前观察池共追踪 ${l3Items.length} 个 L3 标的，尚无满足严苛 L2 阈值的开仓候选，保持耐心等待结构共振。`;
 
-    const riskLine =
-      l1Items.length > 0
+    const riskLine = !canAccessPrivate
+      ? `跨市场波动率状态：${marketRegime?.vix_regime?.badge_zh || "实时监测中"}；私有持仓 L1 止损与急停风控需管理员登录后查看。`
+      : l1Items.length > 0
         ? `触发 ${l1Items.length} 项 L1 高风险预警（${l1Items
             .map((x) => x.symbol)
             .slice(0, 3)
@@ -747,7 +848,7 @@ export default function GlacierWorkbenchPage() {
             }% 半仓 / -${policy?.max_total_drawdown_pct ?? 10}% 熔断）。`;
 
     const stratLine =
-      journal?.by_strategy && journal.by_strategy.length > 0
+      canAccessPrivate && journal?.by_strategy && journal.by_strategy.length > 0
         ? `实盘/模拟记分卡追踪 ${journal.by_strategy.length} 套策略，累计已实现 ${fmtPrivateMoney(
             journal.summary.total_realized_pnl,
             2,
@@ -759,7 +860,7 @@ export default function GlacierWorkbenchPage() {
               ? `${journal.summary.avg_slippage_bps >= 0 ? "+" : ""}${journal.summary.avg_slippage_bps.toFixed(1)} bps`
               : "—"
           }。`
-        : "建议先在「策略实验室」通过 Walk-Forward 样本外验证与零资金影子盘推演，再接入自动机器人。";
+        : "所有候选策略均须先在「策略中心」完成扣费样本外验证与 12 阶防过拟合核验，严禁未经验证直接进入实盘。";
 
     return [
       { key: "市场", text: marketLine },
@@ -767,22 +868,47 @@ export default function GlacierWorkbenchPage() {
       { key: "风险", text: riskLine },
       { key: "策略", text: stratLine },
     ];
-  }, [pulse, vixLevel, l1Items, l2Items, l3Items, policy, journal, baseCurrency, privacyMasked]);
+  }, [
+    pulse,
+    vixLevel,
+    canAccessPrivate,
+    signals.state,
+    l1Items,
+    l2Items,
+    l3Items,
+    marketRegime,
+    policy,
+    journal,
+    baseCurrency,
+    privacyMasked,
+  ]);
 
   const riskBadge = useMemo(() => {
-    if (policy?.kill_switch_active || l1Items.length > 0) return { text: "高风险警戒", tone: "negative" as PillTone };
+    if (policy?.kill_switch_active || l1Items.length > 0) {
+      return { text: "高风险警戒", tone: "negative" as PillTone };
+    }
+    if (marketRegime?.vix_regime?.hard_brake) {
+      return { text: "VIX 倒挂刹车", tone: "negative" as PillTone };
+    }
     const r = aggregateScores?.risk;
-    if (r === null || r === undefined) return { text: "待评估", tone: "neutral" as PillTone };
+    if (r === null || r === undefined) {
+      if (vixLevel !== null) {
+        if (vixLevel >= 25) return { text: "高波动警戒", tone: "negative" as PillTone };
+        if (vixLevel >= 18) return { text: "温和波动", tone: "caution" as PillTone };
+        return { text: "平稳低波", tone: "positive" as PillTone };
+      }
+      return { text: "监测中", tone: "neutral" as PillTone };
+    }
     if (r >= 68) return { text: "偏高风险", tone: "negative" as PillTone };
     if (r >= 45) return { text: "中等风险", tone: "caution" as PillTone };
     return { text: "低风险", tone: "positive" as PillTone };
-  }, [policy, l1Items, aggregateScores]);
+  }, [policy, l1Items, marketRegime, aggregateScores, vixLevel]);
 
   return (
     <div className="space-y-3.5">
-      {/* L1 / Kill-Switch Above-the-Fold Urgent Banner (smooth collapsible entrance/exit) */}
-      <Collapsible open={Boolean(policy?.kill_switch_active)}>
-        {policy?.kill_switch_active ? (
+      {/* L1 / Kill-Switch Above-the-Fold Urgent Banner */}
+      <Collapsible open={Boolean(canAccessPrivate && policy?.kill_switch_active)}>
+        {canAccessPrivate && policy?.kill_switch_active ? (
           <div
             role="alert"
             className="glass-card flex flex-wrap items-center justify-between gap-2 border-negative/40 bg-negativeSoft/90 px-4 py-2.5"
@@ -798,46 +924,66 @@ export default function GlacierWorkbenchPage() {
         ) : null}
       </Collapsible>
 
-      {/* ================================================================ ROW 1: Hero (7 cols) + Market Overview (5 cols) */}
-      <div className="grid grid-cols-1 gap-3.5 xl:grid-cols-12">
-        {/* AI Daily Intelligence Hero Banner */}
-        <section className="glass-card relative flex min-h-[192px] flex-col justify-between overflow-hidden px-5 py-4 xl:col-span-7">
+      {/* First-Visit 3-Step Quick Start Guide (P2-02) */}
+      <Collapsible open={showQuickStart}>
+        {showQuickStart ? (
+          <div className="glass-card flex flex-wrap items-center justify-between gap-2.5 border-accent/25 bg-panelSolid/85 px-4 py-2.5 text-micro">
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-inkSoft">
+              <span className="inline-flex items-center gap-1.5 font-semibold text-accentStrong">
+                <Compass className="h-3.5 w-3.5" aria-hidden />
+                三步上手指南
+              </span>
+              <Link href="/stock/NVDA" className="hover:text-accentStrong hover:underline">
+                <strong className="num text-ink">① 搜标的</strong>：查美/港/A/加密实时行情与订单流
+              </Link>
+              <Link href="/research?symbol=NVDA" className="hover:text-accentStrong hover:underline">
+                <strong className="num text-ink">② 看三分钟结论</strong>：核对证据链与核心证伪条件
+              </Link>
+              <Link href="/strategy?tab=single" className="hover:text-accentStrong hover:underline">
+                <strong className="num text-ink">③ 跑扣费回测</strong>：经样本外验真后再制定计划
+              </Link>
+            </div>
+            <button
+              type="button"
+              onClick={dismissQuickStart}
+              aria-label="关闭三步上手指南"
+              className="pressable inline-flex items-center gap-1 rounded-pill border border-line bg-panelAlt px-2 py-0.5 text-nano text-muted hover:text-ink"
+            >
+              <span>不再提示</span>
+              <X className="h-3 w-3" aria-hidden />
+            </button>
+          </div>
+        ) : null}
+      </Collapsible>
+
+      {/* ================================================================ ROW 1: Task Summary (7 cols) + Market Overview (5 cols) */}
+      <div className="grid grid-cols-1 gap-3.5 xl:grid-cols-12 xl:items-start">
+        {/* Today's Investment Workbench Summary */}
+        <section className="glass-card relative flex flex-col justify-between overflow-hidden px-5 py-4 xl:col-span-7">
           <GlacierHeroBackdrop />
 
-          <div className="relative z-10 max-w-[640px]">
+          <div className="relative z-10 max-w-[680px]">
             <div className="flex flex-wrap items-center gap-1.5">
               <span className="text-[11px] font-bold uppercase tracking-[0.11em] text-accentStrong">
-                AI DAILY INTELLIGENCE · 今日投研
+                今日投资工作台
               </span>
-              {liveClocks.length > 0
-                ? liveClocks.map((clk) => (
-                    <Pill
-                      key={clk.code}
-                      tone={clk.tone}
-                      title={`${clk.label} 当地时间 ${clk.localTime} · ${clk.countdownText}`}
-                    >
-                      {clk.label} {clk.phaseLabel}
-                      <span className="num opacity-85">· {clk.countdownText}</span>
-                    </Pill>
-                  ))
-                : sessions.map((s) => (
-                    <Pill key={s.market} tone={sessionTone(s.status)} title={`${s.timezone} ${s.local_time}`}>
-                      {s.label} {s.status_label}
-                      <span className="num opacity-85">{s.local_time}</span>
-                    </Pill>
-                  ))}
+              {liveClocks.map((clk) => (
+                <Pill
+                  key={clk.code}
+                  tone={clk.tone}
+                  title={`${clk.label} 当地时间 ${clk.localTime} · ${clk.countdownText}`}
+                >
+                  {clk.label} {clk.phaseLabel}
+                  <span className="num opacity-85">· {clk.countdownText}</span>
+                </Pill>
+              ))}
             </div>
 
-            <h1 className="mt-2 text-[22px] font-bold leading-snug tracking-tight text-ink sm:text-[26px]">
-              洞察结构性机会，把握下一轮产业趋势。
+            <h1 className="mt-2 text-[22px] font-bold leading-snug tracking-tight text-ink sm:text-[25px]">
+              跨市场行情、三分钟证据研报与真实规则验证
             </h1>
             <p className="mt-1 text-body text-inkSoft">
-              AI 证据链研报 ×{" "}
-              <span className="inline-flex items-center gap-0.5">
-                <code className="font-mono text-micro text-accentStrong">measured_v2</code>
-                <InfoTip text="全部基于真实财报、K 线与 VIX 波动率计算的实测评分口径，缺数显式披露、绝不伪造。" />
-              </span>{" "}
-              多因子评分 × 生产级硬风控，构建从投研到交易的完整决策闭环。
+              覆盖美股、A 股、港股与加密现货；所有评分、回测与风控结论均基于真实行情与财报可核验计算，缺数显式披露，绝不伪造数据。
             </p>
           </div>
 
@@ -845,30 +991,30 @@ export default function GlacierWorkbenchPage() {
             <div className="flex flex-wrap items-center gap-2">
               <Button variant="primary" size="sm" href="/research" className="rounded-pill px-4">
                 <Play className="h-3.5 w-3.5 fill-current" aria-hidden />
-                查看今日研报
+                三分钟深度研报
+              </Button>
+              <Button variant="secondary" size="sm" href="/screener" className="rounded-pill">
+                <Compass className="h-3.5 w-3.5 text-accent" aria-hidden />
+                跨市场选股雷达
               </Button>
               <Button variant="secondary" size="sm" href="/signals" className="rounded-pill">
                 <Layers className="h-3.5 w-3.5 text-accent" aria-hidden />
-                投资机会 ({l2Items.length + l3Items.length})
+                投资机会 ({oppCountSuffix})
               </Button>
               <Button variant="secondary" size="sm" href="/signals?tab=risk" className="rounded-pill">
                 <AlertTriangle
                   className={clsx("h-3.5 w-3.5", l1Items.length > 0 ? "text-negative" : "text-caution")}
                   aria-hidden
                 />
-                风险提示 ({l1Items.length})
+                风险提示 ({riskCountSuffix})
               </Button>
-              <Button variant="secondary" size="sm" href="/predictions" className="rounded-pill">
-                <Sparkles className="h-3.5 w-3.5 text-accent" aria-hidden />
-                AI 预测
+              <Button variant="secondary" size="sm" href="/strategy?tab=single" className="rounded-pill">
+                <BarChart3 className="h-3.5 w-3.5 text-accentCyan" aria-hidden />
+                策略中心
               </Button>
               <Button variant="secondary" size="sm" href="/trend" className="rounded-pill">
                 <Zap className="h-3.5 w-3.5 text-accent" aria-hidden />
                 缠论趋势
-              </Button>
-              <Button variant="secondary" size="sm" href="/trading?tab=journal" className="rounded-pill">
-                <BarChart3 className="h-3.5 w-3.5 text-accentCyan" aria-hidden />
-                市场复盘
               </Button>
             </div>
 
@@ -880,7 +1026,7 @@ export default function GlacierWorkbenchPage() {
                   SSE 实时流
                 </Pill>
               ) : null}
-              <div className="inline-flex items-center gap-1 rounded-pill border border-white/85 bg-white/80 p-0.5 text-nano shadow-sm">
+              <div className="inline-flex items-center gap-1 rounded-pill border border-line bg-panelSolid/85 p-0.5 text-nano shadow-sm">
                 <Clock className="ml-1.5 h-3 w-3 text-muted" aria-hidden />
                 <SegmentedTabs
                   ariaLabel="自动刷新频率"
@@ -899,7 +1045,7 @@ export default function GlacierWorkbenchPage() {
                 ) : null}
                 <button
                   type="button"
-                  onClick={refreshAll}
+                  onClick={() => void refreshAll()}
                   disabled={refreshing}
                   aria-label="立即刷新全部"
                   title="立即刷新全部行情与信号"
@@ -912,7 +1058,7 @@ export default function GlacierWorkbenchPage() {
           </div>
         </section>
 
-        {/* Market Overview: Top-Right 3 Frosted Mini Cards with Real Sparklines */}
+        {/* Market Overview: Top-Right 3 Frosted Mini Cards with Lazy Sparklines */}
         <Card className="flex flex-col justify-between xl:col-span-5">
           <CardHeader
             title="市场概览"
@@ -927,6 +1073,7 @@ export default function GlacierWorkbenchPage() {
                     { id: "us", label: "美股" },
                     { id: "hk", label: "港股" },
                     { id: "cn", label: "A 股" },
+                    { id: "crypto", label: "加密" },
                     { id: "macro", label: "跨资产" },
                   ]}
                 />
@@ -941,7 +1088,7 @@ export default function GlacierWorkbenchPage() {
               title="市场概览加载失败"
               message={pulse.error}
               retrying={refreshing}
-              onRetry={() => loadPulse(true)}
+              onRetry={() => void loadPulse(true)}
             />
           ) : (
             <MotionPanel panelKey={marketTab} className="px-4 pb-3.5">
@@ -976,7 +1123,11 @@ export default function GlacierWorkbenchPage() {
                           </div>
                         </PriceFlash>
                         <div className="mt-0.5 flex items-center justify-between gap-1 text-micro">
-                          {card.price !== null ? <DeltaText value={card.change_percent} /> : <span className="text-muted">—</span>}
+                          {card.price !== null ? (
+                            <DeltaText value={card.change_percent} />
+                          ) : (
+                            <span className="text-muted">—</span>
+                          )}
                           <span className="num text-[10.5px] text-muted">{card.label}</span>
                         </div>
                       </div>
@@ -991,7 +1142,7 @@ export default function GlacierWorkbenchPage() {
                           />
                         ) : (
                           <div className="flex h-full items-center text-[10.5px] text-mutedSoft">
-                            {card.symbol.startsWith("^") ? "指数快照" : "暂无3M走势"}
+                            {card.symbol.startsWith("^") ? "指数快照" : "按需加载走势"}
                           </div>
                         )}
                       </div>
@@ -1013,7 +1164,7 @@ export default function GlacierWorkbenchPage() {
               </div>
 
               {marketTab === "macro" && macroRates?.available ? (
-                <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 rounded-[12px] border border-white/85 bg-white/70 px-3 py-2 text-[11px]">
+                <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 rounded-[12px] border border-line bg-panelAlt/75 px-3 py-2 text-[11px]">
                   <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
                     <span className="font-semibold text-accentStrong">Fed H.15 美债曲线</span>
                     {macroRates.yields["2Y"] != null ? (
@@ -1057,7 +1208,9 @@ export default function GlacierWorkbenchPage() {
                       ? "港股核心 ETF：盈富基金 2800.HK · 恒生科技 3033.HK"
                       : marketTab === "cn"
                         ? "A 股核心指数：沪深 300 · 创业板指"
-                        : "跨资产：美联储 H.15 利率曲线 · 黄金 GLD · 波动率 VIX"}
+                        : marketTab === "crypto"
+                          ? "加密现货 7×24h 连续报价：BTC-USDT · ETH-USDT · SOL-USDT"
+                          : "跨资产：美联储 H.15 利率曲线 · 黄金 GLD · 波动率 VIX"}
                 </span>
                 {pulse.data.as_of ? (
                   <span className="num">更新 {formatDateTime(pulse.data.as_of)}</span>
@@ -1068,40 +1221,124 @@ export default function GlacierWorkbenchPage() {
         </Card>
       </div>
 
-      {/* ================================================================ ROW 2: Portfolio (5) | Score + Opps (4) | Risk + Heatmap (3) */}
-      <div className="grid grid-cols-1 gap-3.5 xl:grid-cols-12">
-        {/* Left 5 cols: Simulated Portfolio Performance */}
+      {/* ================================================================ ROW 2: Portfolio/Public Hub (5) | Score + Opps (4) | Risk + Heatmap (3) */}
+      <div className="grid grid-cols-1 gap-3.5 xl:grid-cols-12 xl:items-start">
+        {/* Left 5 cols: Simulated Portfolio (Admin) OR Clean Public Research & Verification Hub (Visitor) */}
         <div className="xl:col-span-5">
-          <PortfolioPerformanceCard
-            portfolioState={portfolio}
-            journal={journal}
-            onRetry={() => loadPortfolio()}
-            baseCurrency={baseCurrency}
-            onBaseCurrencyChange={handleBaseCurrencyChange}
-          />
+          {!viewerReady ? (
+            <Card>
+              <LoadingBlock label="正在核对工作台访问模式…" rows={3} />
+            </Card>
+          ) : isVisitor ? (
+            <Card className="overflow-hidden">
+              <CardHeader
+                title={
+                  <span className="flex flex-wrap items-center gap-2">
+                    <span>公开研究与跨市场验证中心</span>
+                    <Pill tone="accent">公开只读模式</Pill>
+                  </span>
+                }
+                description="无需登录即可完整体验跨市场行情、三分钟证据链研报、主题选股雷达与真实规则历史回测。"
+                aside={
+                  <Button size="sm" variant="primary" href="/login?next=%2F">
+                    <Lock className="h-3.5 w-3.5" aria-hidden />
+                    管理员登录
+                  </Button>
+                }
+              />
+              <div className="space-y-3 border-t border-line px-4 py-3.5">
+                <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+                  {[
+                    { sym: "NVDA", tag: "美股 AI 算力", href: "/research?symbol=NVDA" },
+                    { sym: "0700.HK", tag: "港股科技龙头", href: "/research?symbol=0700.HK" },
+                    { sym: "600519.SH", tag: "A 股核心消费", href: "/research?symbol=600519.SH" },
+                    { sym: "BTC-USDT", tag: "加密现货 7×24h", href: "/research?symbol=BTC-USDT" },
+                  ].map((item) => (
+                    <Link
+                      key={item.sym}
+                      href={item.href}
+                      onClick={() => rememberSymbol(item.sym)}
+                      className="glass-subcard pressable-tile flex flex-col justify-between p-2.5 hover:border-accent/40"
+                    >
+                      <span className="num text-label font-bold text-ink">{item.sym}</span>
+                      <span className="mt-0.5 text-[10.5px] text-muted">{item.tag}</span>
+                    </Link>
+                  ))}
+                </div>
+
+                <div className="grid gap-2 sm:grid-cols-2">
+                  <div className="rounded-subcard border border-line bg-panelAlt/70 p-3 text-micro">
+                    <div className="font-semibold text-ink">已向访客开放的真实能力</div>
+                    <p className="mt-1 leading-relaxed text-muted">
+                      跨市场选股雷达、22 项财报快照、缠论次根开盘事件统计、5Y 校准预测及单标/组合历史回测。
+                    </p>
+                  </div>
+                  <div className="rounded-subcard border border-line bg-panelAlt/70 p-3 text-micro">
+                    <div className="font-semibold text-ink">需管理员授权的私有能力</div>
+                    <p className="mt-1 leading-relaxed text-muted">
+                      个人模拟/实盘持仓净值、L1/L2 持仓信号监控、每日邮件投递、分策略实盘授权与自动交易机器人。
+                    </p>
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center justify-between gap-2 border-t border-line/70 pt-2 text-nano text-muted">
+                  <span>支持多币种净值归因（CNY / USD / HKD）与链上现货 6 维前置风控预检</span>
+                  <Link href="/trading" className="font-semibold text-accentStrong hover:underline">
+                    预览组合相关性与链上风控 →
+                  </Link>
+                </div>
+              </div>
+            </Card>
+          ) : (
+            <PortfolioPerformanceCard
+              portfolioState={portfolio}
+              journal={journal}
+              onRetry={() => void loadPortfolio()}
+              baseCurrency={baseCurrency}
+              onBaseCurrencyChange={handleBaseCurrencyChange}
+            />
+          )}
         </div>
 
         {/* Middle 4 cols: AI 3D Score Gauge + Opportunities Watch Table */}
         <div className="flex flex-col gap-3.5 xl:col-span-4">
-          {/* AI Investment Score (Real measured_v2 Aggregate) */}
+          {/* AI Investment Score */}
           <Card>
             <CardHeader
               title={
                 <span className="flex items-center gap-1.5">
                   <span>AI 投资评分</span>
-                  <span className="text-micro font-normal text-muted">(观察池总评)</span>
+                  <span className="text-micro font-normal text-muted">
+                    {isVisitor ? "(跨市场三维体系)" : "(观察池总评)"}
+                  </span>
                 </span>
               }
               aside={
                 <Link href="/screener" className="text-micro font-medium text-accentStrong hover:underline">
-                  因子明细 →
+                  选股雷达 →
                 </Link>
               }
             />
-            {signals.state === "loading" ? (
+            {!viewerReady ? (
+              <LoadingBlock label="正在初始化三维评分模块…" rows={2} />
+            ) : isVisitor ? (
+              <div className="space-y-2.5 px-4 pb-3.5 text-micro">
+                <p className="leading-relaxed text-inkSoft">
+                  三维实测模型独立评估<strong>投资价值</strong>（毛利/ROE/增速/估值）、<strong>交易时机</strong>（均线/动能/结构）与<strong>风险折算</strong>（波动/回撤/财报窗口），加密现货自动豁免公司财报指标。
+                </p>
+                <div className="flex flex-wrap items-center gap-2">
+                  <Button size="sm" variant="primary" href="/screener">
+                    浏览全市场实时评分榜
+                  </Button>
+                  <Button size="sm" variant="secondary" href="/research?symbol=NVDA">
+                    查看 NVDA 评分拆解
+                  </Button>
+                </div>
+              </div>
+            ) : signals.state === "loading" ? (
               <LoadingBlock label="正在计算三维实测评分…" rows={2} />
             ) : signals.state === "error" ? (
-              <ErrorBlock title="评分暂不可用" message={signals.error} onRetry={loadSignals} />
+              <ErrorBlock title="评分暂不可用" message={signals.error} onRetry={() => void loadSignals()} />
             ) : (
               <div className="px-4 pb-3.5">
                 <div className="flex flex-col items-center gap-4 sm:flex-row sm:items-center">
@@ -1149,8 +1386,7 @@ export default function GlacierWorkbenchPage() {
                       </div>
                     ))}
                     <div className="pt-0.5 text-[10.5px] text-muted">
-                      覆盖 {signals.data.evaluated_count}/{signals.data.total_count} 标的 ·{" "}
-                      <code className="font-mono text-inkSoft">measured_v2</code> 实测口径
+                      覆盖 {signals.data.evaluated_count}/{signals.data.total_count} 标的 · 真实财报与量价多因子实测口径
                     </div>
                   </div>
                 </div>
@@ -1158,155 +1394,168 @@ export default function GlacierWorkbenchPage() {
             )}
           </Card>
 
-          {/* Compact Opportunities & Personal Watchlist Table */}
-          <Card variant="dense" className="flex flex-1 flex-col overflow-hidden">
+          {/* Compact Opportunities & Personal/Core Watchlist Table */}
+          <Card variant="dense" className="flex flex-col overflow-hidden">
             <CardHeader
               title={
                 <span className="flex items-center gap-1.5">
-                  <span>投资机会观察</span>
+                  <span>{isVisitor ? "核心观察池" : "投资机会观察"}</span>
                   <span className="num text-micro font-normal text-muted">
-                    ({oppTab === "watch" ? watchItems.length : allEvaluatedSignals.length})
+                    ({oppTab === "watch" || isVisitor ? watchItems.length : allEvaluatedSignals.length})
                   </span>
                 </span>
               }
               aside={
-                <SegmentedTabs
-                  ariaLabel="筛选机会与自选池"
-                  value={oppTab}
-                  onChange={setOppTab}
-                  size="xs"
-                  items={[
-                    { id: "all", label: "全部" },
-                    { id: "l2", label: `L2 (${l2Items.length})` },
-                    { id: "l3", label: "L3" },
-                    { id: "watch", label: "自选池" },
-                  ]}
-                />
+                isVisitor ? (
+                  <Link href="/login?next=%2F" className="inline-flex items-center gap-1 text-nano font-medium text-muted hover:text-accentStrong">
+                    <Lock className="h-3 w-3" aria-hidden />
+                    登录解锁 L1/L2 信号与自选编辑
+                  </Link>
+                ) : (
+                  <SegmentedTabs
+                    ariaLabel="筛选机会与自选池"
+                    value={oppTab}
+                    onChange={setOppTab}
+                    size="xs"
+                    items={[
+                      { id: "all", label: "全部" },
+                      { id: "l2", label: `L2 (${l2Items.length})` },
+                      { id: "l3", label: "L3" },
+                      { id: "watch", label: "自选池" },
+                    ]}
+                  />
+                )
               }
             />
 
-            <MotionPanel panelKey={oppTab} className="flex flex-1 flex-col">
-              {oppTab === "watch" ? (
-                <div className="flex flex-1 flex-col px-4 pb-3.5">
-                  {/* Multi-Group Named Watchlist Tabs */}
-                  <div className="mb-2 flex flex-wrap items-center gap-1">
-                    <button
-                      type="button"
-                      onClick={() => setActiveGroupId("all")}
-                      className={clsx(
-                        "pressable rounded-pill border px-2.5 py-0.5 text-[11px] font-medium",
-                        activeGroupId === "all"
-                          ? "border-accent/40 bg-accentSoft text-accentStrong"
-                          : "border-line bg-white/75 text-muted hover:text-ink",
-                      )}
-                    >
-                      全部 ({allWatchItems.length})
-                    </button>
-                    {watchGroups.map((g) => {
-                      const active = activeGroupId === g.id;
-                      return (
-                        <span
-                          key={g.id}
+            <MotionPanel panelKey={isVisitor ? "watch" : oppTab} className="flex flex-col">
+              {oppTab === "watch" || isVisitor ? (
+                <div className="flex flex-col px-4 pb-3.5">
+                  {canAccessPrivate ? (
+                    <>
+                      {/* Multi-Group Named Watchlist Tabs */}
+                      <div className="mb-2 flex flex-wrap items-center gap-1">
+                        <button
+                          type="button"
+                          onClick={() => setActiveGroupId("all")}
                           className={clsx(
-                            "inline-flex items-center gap-1 rounded-pill border pl-2.5 pr-1.5 py-0.5 text-[11px] font-medium",
-                            active
+                            "pressable rounded-pill border px-2.5 py-0.5 text-[11px] font-medium",
+                            activeGroupId === "all"
                               ? "border-accent/40 bg-accentSoft text-accentStrong"
-                              : "border-line bg-white/75 text-muted hover:text-ink",
+                              : "border-line bg-panelSolid/80 text-muted hover:text-ink",
                           )}
                         >
+                          全部 ({allWatchItems.length})
+                        </button>
+                        {watchGroups.map((g) => {
+                          const active = activeGroupId === g.id;
+                          return (
+                            <span
+                              key={g.id}
+                              className={clsx(
+                                "inline-flex items-center gap-1 rounded-pill border py-0.5 pl-2.5 pr-1.5 text-[11px] font-medium",
+                                active
+                                  ? "border-accent/40 bg-accentSoft text-accentStrong"
+                                  : "border-line bg-panelSolid/80 text-muted hover:text-ink",
+                              )}
+                            >
+                              <button
+                                type="button"
+                                onClick={() => setActiveGroupId(g.id)}
+                                className="pressable leading-none"
+                              >
+                                {g.name} ({g.count})
+                              </button>
+                              {active ? (
+                                <button
+                                  type="button"
+                                  aria-label={`删除分组 ${g.name}`}
+                                  title="删除此分组"
+                                  onClick={() => setGroupToDelete(g)}
+                                  className="pressable rounded-full p-0.5 text-muted hover:bg-negativeSoft hover:text-negative"
+                                >
+                                  <Trash2 className="h-2.5 w-2.5" aria-hidden />
+                                </button>
+                              ) : null}
+                            </span>
+                          );
+                        })}
+                        {creatingGroup ? (
+                          <form onSubmit={handleCreateGroup} className="inline-flex items-center gap-1">
+                            <input
+                              autoFocus
+                              value={newGroupName}
+                              onChange={(e) => setNewGroupName(e.target.value)}
+                              onKeyDown={(e) => {
+                                if (e.key === "Escape") {
+                                  setCreatingGroup(false);
+                                  setNewGroupName("");
+                                }
+                              }}
+                              placeholder="分组名如 半导体"
+                              className="h-6 w-24 rounded-pill border border-accent/50 bg-panelSolid px-2 text-[11px] text-ink focus:outline-none"
+                            />
+                            <button
+                              type="submit"
+                              disabled={watchBusy}
+                              className="pressable rounded-pill bg-accent px-2 py-0.5 text-[10.5px] font-medium text-white"
+                            >
+                              保存
+                            </button>
+                          </form>
+                        ) : (
                           <button
                             type="button"
-                            onClick={() => setActiveGroupId(g.id)}
-                            className="pressable leading-none"
+                            onClick={() => setCreatingGroup(true)}
+                            className="pressable inline-flex items-center gap-0.5 rounded-pill border border-dashed border-lineStrong px-2 py-0.5 text-[11px] text-muted hover:border-accent/40 hover:text-accentStrong"
                           >
-                            {g.name} ({g.count})
+                            <Plus className="h-2.5 w-2.5" aria-hidden />
+                            新分组
                           </button>
-                          {active ? (
-                            <button
-                              type="button"
-                              aria-label={`删除分组 ${g.name}`}
-                              title="删除此分组"
-                              onClick={() => setGroupToDelete(g)}
-                              className="pressable rounded-full p-0.5 text-muted hover:bg-negativeSoft hover:text-negative"
-                            >
-                              <Trash2 className="h-2.5 w-2.5" aria-hidden />
-                            </button>
-                          ) : null}
-                        </span>
-                      );
-                    })}
-                    {creatingGroup ? (
-                      <form onSubmit={handleCreateGroup} className="inline-flex items-center gap-1">
+                        )}
+                      </div>
+
+                      <form onSubmit={handleAddWatch} className="mb-2.5 flex items-center gap-1.5">
                         <input
-                          autoFocus
-                          value={newGroupName}
-                          onChange={(e) => setNewGroupName(e.target.value)}
-                          onKeyDown={(e) => {
-                            if (e.key === "Escape") {
-                              setCreatingGroup(false);
-                              setNewGroupName("");
-                            }
+                          ref={watchInputRef}
+                          value={newWatchSym}
+                          onChange={(e) => {
+                            setNewWatchSym(e.target.value);
+                            if (watchErr) setWatchErr(null);
                           }}
-                          placeholder="分组名如 半导体"
-                          className="h-6 w-24 rounded-pill border border-accent/50 bg-white px-2 text-[11px] text-ink focus:outline-none"
+                          placeholder={
+                            activeCustomGroup
+                              ? `连续添加至「${activeCustomGroup.name}」（如 TSLA / 腾讯）`
+                              : "输入代码或名称（TSLA / 腾讯 / 600519）"
+                          }
+                          autoComplete="off"
+                          spellCheck={false}
+                          className="h-8 min-w-0 flex-1 rounded-control border border-lineStrong bg-panelSolid px-2.5 text-micro text-ink placeholder:text-mutedSoft focus:border-accent focus:outline-none"
                         />
-                        <button
+                        <Button
                           type="submit"
-                          disabled={watchBusy}
-                          className="pressable rounded-pill bg-accent px-2 py-0.5 text-[10.5px] font-medium text-white"
+                          size="sm"
+                          variant="primary"
+                          loading={watchBusy}
+                          icon={<Plus className="h-3.5 w-3.5" />}
+                          className="h-8 px-2.5"
                         >
-                          保存
-                        </button>
+                          添加
+                        </Button>
                       </form>
-                    ) : (
-                      <button
-                        type="button"
-                        onClick={() => setCreatingGroup(true)}
-                        className="pressable inline-flex items-center gap-0.5 rounded-pill border border-dashed border-lineStrong px-2 py-0.5 text-[11px] text-muted hover:border-accent/40 hover:text-accentStrong"
-                      >
-                        <Plus className="h-2.5 w-2.5" aria-hidden />
-                        新分组
-                      </button>
-                    )}
-                  </div>
+                      {watchErr ? <p className="animate-qp-shake mb-1.5 text-nano text-negative">{watchErr}</p> : null}
+                    </>
+                  ) : null}
 
-                  <form onSubmit={handleAddWatch} className="mb-2.5 flex items-center gap-1.5">
-                    <input
-                      ref={watchInputRef}
-                      value={newWatchSym}
-                      onChange={(e) => {
-                        setNewWatchSym(e.target.value);
-                        if (watchErr) setWatchErr(null);
-                      }}
-                      placeholder={
-                        activeCustomGroup
-                          ? `连续添加至「${activeCustomGroup.name}」（如 TSLA / 腾讯）`
-                          : "输入代码或名称（TSLA / 腾讯 / 600519）"
-                      }
-                      autoComplete="off"
-                      spellCheck={false}
-                      className="h-8 min-w-0 flex-1 rounded-control border border-lineStrong bg-white/90 px-2.5 text-micro text-ink placeholder:text-mutedSoft focus:border-accent focus:outline-none"
-                    />
-                    <Button
-                      type="submit"
-                      size="sm"
-                      variant="primary"
-                      loading={watchBusy}
-                      icon={<Plus className="h-3.5 w-3.5" />}
-                      className="h-8 px-2.5"
-                    >
-                      添加
-                    </Button>
-                  </form>
-                  {watchErr ? <p className="animate-qp-shake mb-1.5 text-nano text-negative">{watchErr}</p> : null}
-
-                  {watchItems.length === 0 ? (
+                  {pulse.state === "loading" && watchItems.length === 0 ? (
+                    <LoadingBlock label="正在读取跨市场核心观察池…" rows={3} />
+                  ) : watchItems.length === 0 ? (
                     <EmptyBlock
-                      title={activeCustomGroup ? `分组「${activeCustomGroup.name}」暂无标的` : "暂无自选标的"}
-                      description="可在上方连续输入代码或中文名归档美/港/A 股。"
+                      title={activeCustomGroup ? `分组「${activeCustomGroup.name}」暂无标的` : "暂无观察标的"}
+                      description="可在上方输入代码或中文名归档美/港/A 股与加密现货。"
                     />
                   ) : (
-                    <div className="max-h-[210px] overflow-y-auto">
+                    <div className="max-h-[240px] overflow-y-auto">
                       <table className="w-full border-collapse text-micro">
                         <tbody className="divide-y divide-line/70">
                           {watchItems.map((it) => {
@@ -1331,17 +1580,19 @@ export default function GlacierWorkbenchPage() {
                                 <td className="py-1.5 pl-2 text-right">
                                   {it.price !== null ? <DeltaText value={it.change_percent} /> : "—"}
                                 </td>
-                                <td className="py-1.5 pl-1.5 text-right">
-                                  <button
-                                    type="button"
-                                    onClick={() => handleRemoveWatch(it.canonical_symbol)}
-                                    aria-label={`移除 ${it.canonical_symbol}`}
-                                    title={activeCustomGroup ? `从「${activeCustomGroup.name}」移出` : "移除自选（支持 5 秒撤销）"}
-                                    className="pressable rounded p-1 text-mutedSoft opacity-75 transition-opacity hover:bg-negativeSoft hover:text-negative sm:opacity-0 sm:group-hover:opacity-100 focus:opacity-100"
-                                  >
-                                    <Trash2 className="h-3 w-3" aria-hidden />
-                                  </button>
-                                </td>
+                                {canAccessPrivate ? (
+                                  <td className="py-1.5 pl-1.5 text-right">
+                                    <button
+                                      type="button"
+                                      onClick={() => void handleRemoveWatch(it.canonical_symbol)}
+                                      aria-label={`移除 ${it.canonical_symbol}`}
+                                      title={activeCustomGroup ? `从「${activeCustomGroup.name}」移出` : "移除自选（支持 5 秒撤销）"}
+                                      className="pressable rounded p-1 text-mutedSoft opacity-75 transition-opacity hover:bg-negativeSoft hover:text-negative sm:opacity-0 sm:group-hover:opacity-100 focus:opacity-100"
+                                    >
+                                      <Trash2 className="h-3 w-3" aria-hidden />
+                                    </button>
+                                  </td>
+                                ) : null}
                               </tr>
                             );
                           })}
@@ -1353,7 +1604,7 @@ export default function GlacierWorkbenchPage() {
               ) : signals.state === "loading" ? (
                 <LoadingBlock label="正在扫描机会排行…" rows={3} />
               ) : signals.state === "error" ? (
-                <ErrorBlock title="机会列表加载失败" message={signals.error} onRetry={loadSignals} />
+                <ErrorBlock title="机会列表加载失败" message={signals.error} onRetry={() => void loadSignals()} />
               ) : filteredOpps.length === 0 ? (
                 <EmptyBlock
                   title={oppTab === "l2" ? "当前无满足 L2 阈值的标的" : "暂无可展示标的"}
@@ -1428,7 +1679,7 @@ export default function GlacierWorkbenchPage() {
           </Card>
         </div>
 
-        {/* Right 3 cols: Risk Monitor + Real US Sector ETF Heatmap */}
+        {/* Right 3 cols: Risk Monitor + Market Thermometer + Real US Sector ETF Heatmap */}
         <div className="flex flex-col gap-3.5 xl:col-span-3">
           {/* Risk Monitoring Card */}
           <Card>
@@ -1444,8 +1695,11 @@ export default function GlacierWorkbenchPage() {
             <div className="px-4 pb-3.5">
               <div className="flex items-center gap-2.5">
                 <RiskGauge
-                  riskScore={aggregateScores?.risk ?? null}
-                  label="风险指数"
+                  riskScore={
+                    aggregateScores?.risk ??
+                    (vixLevel !== null ? Math.min(95, Math.max(15, Math.round(vixLevel * 2.4))) : null)
+                  }
+                  label={aggregateScores?.risk != null ? "风险指数" : "VIX 折算风险"}
                   size={98}
                 />
                 <div className="min-w-0 flex-1 space-y-1.5 text-micro">
@@ -1457,7 +1711,7 @@ export default function GlacierWorkbenchPage() {
                     <span
                       className={clsx(
                         "num font-semibold",
-                        (marketRegime?.vix_regime?.hard_brake || (vixLevel !== null && vixLevel >= 25))
+                        marketRegime?.vix_regime?.hard_brake || (vixLevel !== null && vixLevel >= 25)
                           ? "text-negative"
                           : marketRegime?.vix_regime?.bottom_window_active
                             ? "text-positive"
@@ -1482,10 +1736,22 @@ export default function GlacierWorkbenchPage() {
                     <span
                       className={clsx(
                         "num font-semibold",
-                        l1Items.length > 0 ? "text-negative" : "text-positive",
+                        !canAccessPrivate || signals.state !== "ready"
+                          ? "text-muted"
+                          : l1Items.length > 0
+                            ? "text-negative"
+                            : "text-positive",
                       )}
                     >
-                      {l1Items.length} 项
+                      {!viewerReady
+                        ? "检测中"
+                        : !canAccessPrivate
+                          ? "需授权"
+                          : signals.state === "loading"
+                            ? "加载中"
+                            : signals.state === "error"
+                              ? "暂不可确认"
+                              : `${l1Items.length} 项`}
                     </span>
                   </div>
                   <div className="flex items-center justify-between gap-1.5 whitespace-nowrap">
@@ -1503,7 +1769,7 @@ export default function GlacierWorkbenchPage() {
                       前3集中度
                     </span>
                     <span className="num font-semibold text-ink">
-                      {top3ConcentrationPct !== null ? `${top3ConcentrationPct.toFixed(1)}%` : "—"}
+                      {top3ConcentrationPct !== null ? `${top3ConcentrationPct.toFixed(1)}%` : isVisitor ? "需授权" : "—"}
                     </span>
                   </div>
                 </div>
@@ -1551,7 +1817,7 @@ export default function GlacierWorkbenchPage() {
                 </div>
               ) : null}
 
-              {/* Conditional Macro Blackout / Defensive Flight Alert (shown ONLY when active) */}
+              {/* Conditional Macro Blackout / Defensive Flight Alert */}
               {marketRegime?.macro_calendar?.blackout_active ||
               marketRegime?.macro_calendar?.upcoming_warning ? (
                 <div
@@ -1592,7 +1858,7 @@ export default function GlacierWorkbenchPage() {
       </div>
 
       {/* ================================================================ ROW 3: Actionable Signals/Movers (4) | Live News & Research (4) | AI Daily Highlights (4) */}
-      <div className="grid grid-cols-1 gap-3.5 md:grid-cols-2 xl:grid-cols-12">
+      <div className="grid grid-cols-1 gap-3.5 md:grid-cols-2 md:items-start xl:grid-cols-12 xl:items-start">
         {/* Col 1-4: Deduplicated Actionable Signals + Movers + Earnings Radar */}
         <Card className="flex flex-col xl:col-span-4">
           <CardHeader
@@ -1606,9 +1872,19 @@ export default function GlacierWorkbenchPage() {
               </Link>
             }
           />
-          <div className="flex flex-1 flex-col justify-between gap-3 px-4 pb-4">
+          <div className="flex flex-col justify-between gap-3 px-4 pb-4">
             {/* Priority: L1 exits or L2 trade plans with manual review button */}
-            {l1Items.length > 0 || l2Items.length > 0 ? (
+            {isVisitor ? (
+              <div className="rounded-subcard border border-line bg-panelAlt/70 px-3 py-2.5 text-micro text-muted">
+                个人持仓 L1 止损与 L2 交易计划需管理员登录查看；下方展示公开核心池显著异动与近期财报窗口。
+              </div>
+            ) : signals.state === "loading" ? (
+              <LoadingBlock label="正在核对 L1/L2 信号计划…" rows={2} />
+            ) : signals.state === "error" ? (
+              <div className="rounded-subcard border border-caution/30 bg-cautionSoft/65 px-3 py-2.5 text-micro text-caution">
+                信号服务暂不可确认（{signals.error}），未将未知状态记为 0。
+              </div>
+            ) : l1Items.length > 0 || l2Items.length > 0 ? (
               <ul className="space-y-2">
                 {l1Items.slice(0, 2).map((item) => (
                   <li
@@ -1667,7 +1943,7 @@ export default function GlacierWorkbenchPage() {
                 ))}
               </ul>
             ) : (
-              <div className="rounded-subcard border border-line bg-white/65 px-3 py-2.5 text-micro text-muted">
+              <div className="rounded-subcard border border-line bg-panelAlt/70 px-3 py-2.5 text-micro text-muted">
                 当前无 L1 风险退出或 L2 待复核交易计划，保持纪律等待高置信度共振信号。
               </div>
             )}
@@ -1676,14 +1952,14 @@ export default function GlacierWorkbenchPage() {
             <div className="space-y-2 border-t border-line pt-2.5">
               <div className="flex items-center gap-1.5 text-micro font-semibold text-inkSoft">
                 <Flame className="h-3.5 w-3.5 text-caution" aria-hidden />
-                <span>自选显著异动（日涨跌 ≥ 3%）</span>
+                <span>{isVisitor ? "核心池显著异动（日涨跌 ≥ 3%）" : "自选显著异动（日涨跌 ≥ 3%）"}</span>
               </div>
               {pulse.state === "ready" && pulse.data.movers.length > 0 ? (
                 <ul className="space-y-1">
                   {pulse.data.movers.slice(0, 4).map((m) => (
                     <li
                       key={m.symbol}
-                      className="flex items-center justify-between gap-2 rounded-[10px] bg-white/75 px-2.5 py-1.5 text-micro"
+                      className="flex items-center justify-between gap-2 rounded-[10px] bg-panelAlt/75 px-2.5 py-1.5 text-micro"
                     >
                       <Link
                         href={`/stock/${encodeURIComponent(m.symbol)}`}
@@ -1697,7 +1973,7 @@ export default function GlacierWorkbenchPage() {
                   ))}
                 </ul>
               ) : (
-                <p className="text-nano text-muted">当前自选暂无 ≥ 3% 显著异动。</p>
+                <p className="text-nano text-muted">当前观察池暂无 ≥ 3% 显著异动。</p>
               )}
 
               {pulse.state === "ready" && pulse.data.earnings_radar.upcoming.length > 0 ? (
@@ -1711,7 +1987,7 @@ export default function GlacierWorkbenchPage() {
                       <Link
                         key={e.symbol}
                         href={`/research?symbol=${encodeURIComponent(e.symbol)}`}
-                        className="pressable inline-flex items-center gap-1 rounded-pill border border-white/85 bg-white/80 px-2 py-0.5 text-nano font-medium text-ink hover:border-accent/40"
+                        className="pressable inline-flex items-center gap-1 rounded-pill border border-line bg-panelSolid/85 px-2 py-0.5 text-nano font-medium text-ink hover:border-accent/40"
                       >
                         <span className="num font-semibold">{e.symbol}</span>
                         <span className="text-caution">
@@ -1738,7 +2014,7 @@ export default function GlacierWorkbenchPage() {
           <div className="relative z-10">
             <CardHeader
               icon={<Sparkles className="h-4 w-4 text-accent" aria-hidden />}
-              title="AI 今日要点"
+              title="今日决策要点"
               aside={
                 <Link
                   href="/research"
@@ -1765,33 +2041,44 @@ export default function GlacierWorkbenchPage() {
             </ul>
           </div>
 
-          {/* Honest Brief Source Footer + Quick Generate */}
-          <div className="relative z-10 mt-2 flex flex-wrap items-center justify-between gap-2 border-t border-line bg-white/55 px-4 py-2.5 text-micro">
+          {/* Honest Brief Source Footer + Scoped Quick Generate (P1-05) */}
+          <div className="relative z-10 mt-2 flex flex-wrap items-center justify-between gap-2 border-t border-line bg-panelAlt/70 px-4 py-2.5 text-micro">
             <div className="flex items-center gap-1.5 text-muted">
               <BookOpenText className="h-3.5 w-3.5 text-accent" aria-hidden />
-              {brief.state === "ready" && brief.data.date ? (
+              {canAccessPrivate && brief.state === "ready" && brief.data.date ? (
                 <span>
-                  晨报基线 <span className="num font-medium text-inkSoft">{brief.data.date}</span>
+                  站内晨报基线 <span className="num font-medium text-inkSoft">{brief.data.date}</span>
                 </span>
               ) : (
                 <span>实时规则化汇总（非主观预测）</span>
               )}
             </div>
             <div className="flex items-center gap-2">
-              <Button
-                size="sm"
-                variant="ghost"
-                loading={generatingBrief}
-                onClick={() => loadBrief(true)}
-                className="h-7 px-2 text-micro text-accentStrong"
-              >
-                生成今日晨报
-              </Button>
+              {canAccessPrivate ? (
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  loading={generatingBrief}
+                  onClick={() => void loadBrief(true)}
+                  title="仅在站内重新生成今日晨报快照，不会向外部邮箱发送邮件"
+                  className="h-7 px-2 text-micro text-accentStrong"
+                >
+                  刷新站内晨报
+                </Button>
+              ) : (
+                <Link
+                  href="/login?next=%2F"
+                  className="inline-flex items-center gap-1 text-nano font-medium text-muted hover:text-accentStrong"
+                >
+                  <Lock className="h-3 w-3" aria-hidden />
+                  登录后生成晨报
+                </Link>
+              )}
               <Link
                 href="/signals?tab=brief"
                 className="group inline-flex items-center gap-0.5 text-micro font-medium text-inkSoft hover:text-accentStrong"
               >
-                全文 <ArrowRight className="qp-icon-nudge-r h-3 w-3" aria-hidden />
+                晨报中心 <ArrowRight className="qp-icon-nudge-r h-3 w-3" aria-hidden />
               </Link>
             </div>
           </div>
@@ -1807,6 +2094,7 @@ export default function GlacierWorkbenchPage() {
                 ...pulse.data.markets.us,
                 ...pulse.data.markets.hk,
                 ...pulse.data.markets.cn,
+                ...(pulse.data.crypto_pulse || []),
                 ...pulse.data.markets.macro,
               ]
             : []
@@ -1820,9 +2108,9 @@ export default function GlacierWorkbenchPage() {
         onClose={() => setActivePlan(null)}
         onExecuted={() => {
           setActivePlan(null);
-          loadPortfolio();
-          loadSignals();
-          loadTradingMeta();
+          void loadPortfolio();
+          void loadSignals();
+          void loadPrivateTradingMeta();
         }}
       />
 

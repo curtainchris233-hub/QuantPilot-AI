@@ -59,6 +59,8 @@ export const POPULAR_SYMBOLS: PopularSymbolOption[] = [
   { symbol: "AAPL", name: "苹果 Apple", market: "美股", aliases: ["apple", "苹果"] },
   { symbol: "MSFT", name: "微软 Microsoft", market: "美股", aliases: ["microsoft", "微软"] },
   { symbol: "TSLA", name: "特斯拉 Tesla", market: "美股", aliases: ["tesla", "特斯拉"] },
+  { symbol: "AVGO", name: "博通 Broadcom", market: "美股", aliases: ["broadcom", "博通", "光通信"] },
+  { symbol: "AMD", name: "超威半导体 AMD", market: "美股", aliases: ["amd", "超威"] },
   { symbol: "META", name: "Meta Platforms", market: "美股", aliases: ["meta", "facebook", "脸书"] },
   { symbol: "GOOGL", name: "谷歌 Alphabet", market: "美股", aliases: ["google", "alphabet", "谷歌"] },
   { symbol: "AMZN", name: "亚马逊 Amazon", market: "美股", aliases: ["amazon", "亚马逊"] },
@@ -67,11 +69,14 @@ export const POPULAR_SYMBOLS: PopularSymbolOption[] = [
   { symbol: "0700.HK", name: "腾讯控股", market: "港股", aliases: ["tencent", "腾讯", "0700", "700"] },
   { symbol: "9988.HK", name: "阿里巴巴-W", market: "港股", aliases: ["alibaba", "阿里", "巴巴", "9988"] },
   { symbol: "3690.HK", name: "美团-W", market: "港股", aliases: ["meituan", "美团", "3690"] },
+  { symbol: "1810.HK", name: "小米集团-W", market: "港股", aliases: ["xiaomi", "小米", "1810"] },
   { symbol: "600519.SH", name: "贵州茅台", market: "A 股", aliases: ["moutai", "茅台", "600519"] },
   { symbol: "300750.SZ", name: "宁德时代", market: "A 股", aliases: ["catl", "宁德", "300750"] },
   { symbol: "000858.SZ", name: "五粮液", market: "A 股", aliases: ["五粮液", "000858"] },
+  { symbol: "510300.SH", name: "沪深 300 ETF", market: "A 股", aliases: ["沪深300", "hs300", "510300"] },
   { symbol: "BTC-USDT", name: "比特币 Bitcoin", market: "加密", aliases: ["btc", "bitcoin", "比特币"] },
   { symbol: "ETH-USDT", name: "以太坊 Ethereum", market: "加密", aliases: ["eth", "ethereum", "以太坊"] },
+  { symbol: "SOL-USDT", name: "Solana", market: "加密", aliases: ["sol", "solana"] },
 ];
 
 /** Infer display currency from symbol suffix when backend payload omits currency. */
@@ -117,9 +122,12 @@ export function normalizeSymbolInput(raw: string): string {
   if (byAlias) return byAlias.symbol;
 
   const upper = trimmed.toUpperCase();
+  if (upper === "BTC" || upper === "BTCUSD") return "BTC-USDT";
+  if (upper === "ETH" || upper === "ETHUSD") return "ETH-USDT";
+  if (upper === "SOL" || upper === "SOLUSD") return "SOL-USDT";
   // 6-digit Mainland China A-share code
   if (/^\d{6}$/.test(upper)) {
-    if (upper.startsWith("6")) return `${upper}.SH`;
+    if (upper.startsWith("6") || upper.startsWith("5")) return `${upper}.SH`;
     if (upper.startsWith("8") || upper.startsWith("4") || upper.startsWith("92")) return `${upper}.BJ`;
     return `${upper}.SZ`;
   }
@@ -130,6 +138,66 @@ export function normalizeSymbolInput(raw: string): string {
   return upper;
 }
 
+/**
+ * Validate whether user input corresponds to a plausible cross-market ticker symbol
+ * before navigating or persisting to recentSymbols (blocks invalid strings like ZZZZ999).
+ */
+export function isValidNavigableSymbol(raw: string): {
+  valid: boolean;
+  normalized: string;
+  reason?: string;
+} {
+  const normalized = normalizeSymbolInput(raw);
+  if (!normalized) {
+    return { valid: false, normalized: "", reason: "请输入股票代码或名称" };
+  }
+  if (POPULAR_SYMBOLS.some((p) => p.symbol === normalized)) {
+    return { valid: true, normalized };
+  }
+  const isUsTicker = /^[A-Z]{1,5}([.-][A-Z]{1,2})?$/.test(normalized);
+  const isIndex = /^\^[A-Z0-9]{1,8}$/.test(normalized);
+  const isHkTicker = /^\d{4,5}\.HK$/.test(normalized);
+  const isCnTicker = /^\d{6}\.(SH|SS|SZ|BJ)$/.test(normalized);
+  const isCryptoPair = /^[A-Z0-9]{2,10}-(USD|USDT|USDC)$/.test(normalized);
+  if (isUsTicker || isIndex || isHkTicker || isCnTicker || isCryptoPair) {
+    return { valid: true, normalized };
+  }
+  return {
+    valid: false,
+    normalized,
+    reason: `未识别标的代码「${raw.trim()}」，支持美股（NVDA）、港股（0700.HK）、A股（600519.SH）或加密（BTC-USDT）。`,
+  };
+}
+
+/** Preserve current research/trend/predictions context when clicking recent symbols (P1-09). */
+export function contextualSymbolHref(symbol: string, pathname: string): string {
+  const enc = encodeURIComponent(symbol.trim().toUpperCase());
+  if (pathname.startsWith("/research")) return `/research?symbol=${enc}`;
+  if (pathname.startsWith("/trend")) return `/trend?symbol=${enc}`;
+  if (pathname.startsWith("/predictions")) return `/predictions?symbol=${enc}`;
+  return `/stock/${enc}`;
+}
+
+export function contextualSymbolModuleLabel(pathname: string): string {
+  if (pathname.startsWith("/research")) return "研报";
+  if (pathname.startsWith("/trend")) return "趋势";
+  if (pathname.startsWith("/predictions")) return "预测";
+  return "详情";
+}
+
+/** Collapse accidental double Chinese/ASCII periods (P2-02). */
+export function sanitizeDoublePeriods(text?: string | null): string {
+  if (!text) return "";
+  return text.replace(/。{2,}/g, "。").replace(/\.。/g, "。");
+}
+
+export function ensureSentencePeriod(text?: string | null): string {
+  const cleaned = sanitizeDoublePeriods(text).trim();
+  if (!cleaned) return "";
+  if (/[。！？.!?]$/.test(cleaned)) return cleaned;
+  return `${cleaned}。`;
+}
+
 /** Read the user's most recently inspected symbol so subpages preserve context. */
 export function getLastSymbol(fallback = "NVDA"): string {
   if (typeof window === "undefined") return fallback;
@@ -137,8 +205,13 @@ export function getLastSymbol(fallback = "NVDA"): string {
     const raw = window.localStorage.getItem(RECENT_SYMBOLS_KEY);
     if (!raw) return fallback;
     const arr = JSON.parse(raw);
-    if (Array.isArray(arr) && typeof arr[0] === "string" && arr[0].trim()) {
-      return arr[0].trim().toUpperCase();
+    if (Array.isArray(arr)) {
+      const validFirst = arr.find(
+        (x) => typeof x === "string" && isValidNavigableSymbol(x).valid,
+      );
+      if (typeof validFirst === "string") {
+        return isValidNavigableSymbol(validFirst).normalized;
+      }
     }
   } catch {
     /* ignore */
@@ -146,14 +219,18 @@ export function getLastSymbol(fallback = "NVDA"): string {
   return fallback;
 }
 
-/** Remember a symbol in localStorage (max 8) so navigation stays contextual. */
+/** Remember a valid symbol in localStorage (max 8) so navigation stays contextual. */
 export function rememberSymbolGlobal(symbol: string): string[] {
-  const clean = normalizeSymbolInput(symbol);
-  if (!clean || typeof window === "undefined") return [];
+  const check = isValidNavigableSymbol(symbol);
+  if (!check.valid || typeof window === "undefined") return [];
+  const clean = check.normalized;
   try {
     const prevRaw = window.localStorage.getItem(RECENT_SYMBOLS_KEY);
     const prev: string[] = prevRaw ? JSON.parse(prevRaw) : [];
-    const next = [clean, ...prev.filter((x) => x !== clean)].slice(0, 8);
+    const sanitizedPrev = Array.isArray(prev)
+      ? prev.filter((x) => typeof x === "string" && isValidNavigableSymbol(x).valid)
+      : [];
+    const next = [clean, ...sanitizedPrev.filter((x) => x !== clean)].slice(0, 8);
     window.localStorage.setItem(RECENT_SYMBOLS_KEY, JSON.stringify(next));
     return next;
   } catch {

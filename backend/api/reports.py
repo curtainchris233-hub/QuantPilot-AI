@@ -64,7 +64,12 @@ def api_generate_daily_report(payload: Optional[Dict[str, Any]] = Body(default=N
             status_code=503,
             detail={"code": "REPORT_GENERATION_FAILED", "message": f"日报生成失败：{type(exc).__name__}"},
         )
-    return {"status": "GENERATED", **res}
+    return {
+        "status": "GENERATED",
+        "delivery_stage": "GENERATED_ONLY",
+        "delivery_stage_label_zh": "仅站内生成（未外发）",
+        **res,
+    }
 
 
 @router.post("/daily/{date_str}/send")

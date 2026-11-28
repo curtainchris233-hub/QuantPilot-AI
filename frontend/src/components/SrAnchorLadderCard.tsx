@@ -71,7 +71,7 @@ export function SrAnchorLadderCard({ data }: { data: SrAnchorResponse | null }) 
           <div className="flex flex-col justify-between rounded-subcard border border-accent/35 bg-accentSoft/45 px-3 py-2">
             <div className="flex items-center justify-between gap-1 text-nano">
               <span className="font-bold text-accentStrong">实时现价锚比</span>
-              <span className="rounded-pill bg-white/90 px-1.5 py-0.5 text-[10px] font-semibold text-inkSoft">
+              <span className="rounded-pill bg-panelSolid px-1.5 py-0.5 text-[10px] font-semibold text-inkSoft">
                 盘中零漂移
               </span>
             </div>

@@ -24,6 +24,7 @@ import {
   type PortfolioDiagnosticsResponse,
 } from "@/lib/api";
 import {
+  POPULAR_SYMBOLS,
   readSavedBaseCurrency,
   saveBaseCurrency,
   type DisplayCurrency,
@@ -206,6 +207,18 @@ export default function PortfolioRiskRadarPanel() {
   const vMeta = verdictMeta(summary?.verdict);
   const symbols = data?.symbols || [];
   const grid = data?.correlation_grid || [];
+  const symbolNameMap = useMemo(() => {
+    const out: Record<string, string> = {};
+    for (const p of POPULAR_SYMBOLS) {
+      out[p.symbol.toUpperCase()] = p.name.split(" ")[0] || p.name;
+    }
+    for (const pos of data?.positions || []) {
+      if (pos.symbol && pos.name) {
+        out[pos.symbol.toUpperCase()] = pos.name;
+      }
+    }
+    return out;
+  }, [data]);
 
   return (
     <div className="space-y-3.5">
@@ -280,7 +293,7 @@ export default function PortfolioRiskRadarPanel() {
               value={customInput}
               onChange={(e) => setCustomInput(e.target.value)}
               placeholder="如 NVDA:40, AAPL:25, 0700.HK:20, GLD:15"
-              className="num min-w-[260px] flex-1 rounded-control border border-lineStrong bg-white/90 px-3 py-1.5 text-label text-ink outline-none focus:border-accent"
+              className="num min-w-[260px] flex-1 rounded-control border border-lineStrong bg-panelSolid px-3 py-1.5 text-label text-ink outline-none focus:border-accent"
             />
             <Button type="submit" size="sm" variant="primary" loading={loading}>
               运行假设组合压测
@@ -325,6 +338,8 @@ export default function PortfolioRiskRadarPanel() {
                 <span>
                   样本窗口：{data.date_range}（{data.aligned_days} 交易日）
                 </span>
+                <span>·</span>
+                <span>截至：{data.as_of?.slice(0, 10) || "—"}</span>
                 <span>·</span>
                 <span>
                   汇率口径：
@@ -468,60 +483,75 @@ export default function PortfolioRiskRadarPanel() {
           <div className="grid grid-cols-1 gap-3.5 xl:grid-cols-12">
             <Card className="xl:col-span-7">
               <CardHeader
-                title="Ledoit-Wolf 收缩相关性矩阵 (N × N)"
-                description="红框 (ρ ≥ 0.82) 代表高度同涨同跌拥挤对；绿框 (ρ ≤ -0.12) 提供真实负相关对冲缓冲。"
+                title="Ledoit-Wolf 收缩日收益率相关性矩阵 (N × N)"
+                description={`口径：基于共同交易日日收益率序列的 Ledoit-Wolf 收缩 Pearson 相关系数 · 窗口 ${data.date_range || "—"}（${data.aligned_days ?? 0} 日）· 截至 ${data.as_of?.slice(0, 10) || "—"}。红框 (ρ ≥ 0.82) 代表高度拥挤对；绿框 (ρ ≤ -0.12) 提供负相关对冲。`}
               />
               <div className="overflow-x-auto border-t border-line p-4">
                 <table className="w-full border-separate border-spacing-1.5 text-center text-micro">
                   <thead>
                     <tr>
-                      <th className="px-2 py-1 text-left font-mono text-nano text-muted">标的 \ 标的</th>
+                      <th className="px-2 py-1 text-left font-mono text-nano text-muted">标的资产 \ 代码</th>
                       {symbols.map((sym, cIdx) => (
                         <th
                           key={sym}
+                          title={symbolNameMap[sym.toUpperCase()] ? `${sym} · ${symbolNameMap[sym.toUpperCase()]}` : sym}
                           className={clsx(
                             "num px-2 py-1 font-semibold transition-colors duration-fast",
                             hoverPair?.c === cIdx ? "text-accentStrong" : "text-inkSoft",
                           )}
                         >
-                          {sym}
+                          <div>{sym}</div>
+                          {symbolNameMap[sym.toUpperCase()] ? (
+                            <div className="truncate text-[10px] font-normal text-muted">
+                              {symbolNameMap[sym.toUpperCase()]}
+                            </div>
+                          ) : null}
                         </th>
                       ))}
                     </tr>
                   </thead>
                   <tbody>
-                    {grid.map((row, rIdx) => (
-                      <tr key={symbols[rIdx]}>
-                        <td
-                          className={clsx(
-                            "num whitespace-nowrap px-2 py-1.5 text-left font-semibold transition-colors duration-fast",
-                            hoverPair?.r === rIdx ? "text-accentStrong" : "text-ink",
-                          )}
-                        >
-                          {symbols[rIdx]}
-                        </td>
-                        {row.map((rho, cIdx) => {
-                          const isDiag = rIdx === cIdx;
-                          const highlighted =
-                            hoverPair && (hoverPair.r === rIdx || hoverPair.c === cIdx);
-                          return (
-                            <td
-                              key={`${rIdx}-${cIdx}`}
-                              onMouseEnter={() => setHoverPair({ r: rIdx, c: cIdx })}
-                              onMouseLeave={() => setHoverPair(null)}
-                              title={`${symbols[rIdx]} × ${symbols[cIdx]} 收缩相关系数: ${rho.toFixed(3)}`}
-                              className={clsx(
-                                "num rounded-control border px-2 py-2 text-micro transition-transform duration-instant",
-                                corrCellClasses(rho, isDiag),
-                                highlighted && !isDiag && "scale-[1.03] ring-1 ring-accent/45",
-                              )}
-                            >
-                              {rho.toFixed(2)}
-                            </td>
-                          );
-                        })}
-                      </tr>
-                    ))}
+                    {grid.map((row, rIdx) => {
+                      const rowSym = symbols[rIdx];
+                      const rowName = symbolNameMap[rowSym?.toUpperCase() || ""];
+                      return (
+                        <tr key={rowSym}>
+                          <td
+                            className={clsx(
+                              "whitespace-nowrap px-2 py-1.5 text-left transition-colors duration-fast",
+                              hoverPair?.r === rIdx ? "text-accentStrong" : "text-ink",
+                            )}
+                          >
+                            <div className="num font-semibold">{rowSym}</div>
+                            {rowName ? (
+                              <div className="text-[10.5px] text-muted">{rowName}</div>
+                            ) : null}
+                          </td>
+                          {row.map((rho, cIdx) => {
+                            const isDiag = rIdx === cIdx;
+                            const colSym = symbols[cIdx];
+                            const colName = symbolNameMap[colSym?.toUpperCase() || ""];
+                            const highlighted =
+                              hoverPair && (hoverPair.r === rIdx || hoverPair.c === cIdx);
+                            return (
+                              <td
+                                key={`${rIdx}-${cIdx}`}
+                                onMouseEnter={() => setHoverPair({ r: rIdx, c: cIdx })}
+                                onMouseLeave={() => setHoverPair(null)}
+                                title={`${rowSym}${rowName ? ` (${rowName})` : ""} × ${colSym}${colName ? ` (${colName})` : ""} 日收益率收缩相关系数 ρ = ${rho.toFixed(3)}`}
+                                className={clsx(
+                                  "num rounded-control border px-2 py-2 text-micro transition-transform duration-instant",
+                                  corrCellClasses(rho, isDiag),
+                                  highlighted && !isDiag && "scale-[1.03] ring-1 ring-accent/45",
+                                )}
+                              >
+                                {rho.toFixed(2)}
+                              </td>
+                            );
+                          })}
+                        </tr>
+                      );
+                    })}
                   </tbody>
                 </table>
               </div>

@@ -1,7 +1,8 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { CalendarRange, Check, Copy, RefreshCw, Send } from "lucide-react";
+import { useRouter } from "next/navigation";
+import { CalendarRange, Check, Copy, Lock, RefreshCw, Send } from "lucide-react";
 import {
   ApiError,
   fetchWeeklyDigest,
@@ -10,6 +11,7 @@ import {
 } from "@/lib/api";
 import { readSavedBaseCurrency, saveBaseCurrency, type DisplayCurrency } from "@/lib/format";
 import { usePreferences } from "@/lib/preferences";
+import { useViewer } from "@/lib/viewer";
 import { BriefMarkdown } from "@/components/BriefMarkdown";
 import { InfoTip, useToast } from "@/components/motion";
 import {
@@ -33,8 +35,10 @@ function maskMarkdownAmounts(md: string): string {
 }
 
 export function WeeklyDigestCard() {
+  const router = useRouter();
   const { toast } = useToast();
   const { privacyMasked } = usePreferences();
+  const { canAccessPrivate } = useViewer();
 
   const [currency, setCurrency] = useState<DisplayCurrency>(() => readSavedBaseCurrency("CNY"));
   const [data, setData] = useState<WeeklyDigestResponse | null>(null);
@@ -46,16 +50,17 @@ export function WeeklyDigestCard() {
 
   const loadDigest = useCallback(
     async (force = false) => {
-      if (force) {
+      const effectiveForce = force && canAccessPrivate;
+      if (effectiveForce) {
         setRegenerating(true);
       } else {
         setLoading(true);
       }
       setErrMsg(null);
       try {
-        const res = await fetchWeeklyDigest(currency, force);
+        const res = await fetchWeeklyDigest(currency, effectiveForce);
         setData(res);
-        if (force) {
+        if (effectiveForce) {
           toast({
             tone: "success",
             title: `已重新生成 ${res.period_key} 每周复盘归因周报`,
@@ -64,7 +69,7 @@ export function WeeklyDigestCard() {
         }
       } catch (err) {
         const e = err as ApiError;
-        if (force) {
+        if (effectiveForce) {
           toast({ tone: "danger", title: "重新生成周报失败", description: e.message });
         } else {
           setErrMsg(e.message || "加载每周复盘归因周报失败");
@@ -74,7 +79,7 @@ export function WeeklyDigestCard() {
         setRegenerating(false);
       }
     },
-    [currency, toast],
+    [canAccessPrivate, currency, toast],
   );
 
   useEffect(() => {
@@ -123,6 +128,10 @@ export function WeeklyDigestCard() {
   };
 
   const handlePush = async () => {
+    if (!canAccessPrivate) {
+      router.push("/login?next=%2Fsignals%3Ftab%3Dbrief%26report%3Dweekly");
+      return;
+    }
     setPushing(true);
     try {
       const res = await pushWeeklyDigest({ base_currency: currency, dedupe: true });
@@ -154,6 +163,8 @@ export function WeeklyDigestCard() {
     }
   };
 
+  const navRedacted = activePf != null && activePf.total_nav == null && !canAccessPrivate;
+
   return (
     <Card>
       <CardHeader
@@ -162,6 +173,7 @@ export function WeeklyDigestCard() {
           <span className="inline-flex flex-wrap items-center gap-1.5">
             <CalendarRange className="h-4 w-4 text-accent" aria-hidden />
             <span>机构级每周投研与归因复盘周报</span>
+            {!canAccessPrivate ? <Pill tone="neutral">公开脱敏版</Pill> : null}
             <InfoTip text="按 ISO 自然周（YYYY-Www）幂等汇总五大维度：① 多币种净值与 Alpha/FX 零残差归因 ② FIFO 闭环交易与滑点审计 ③ 信号记账本与 Brier 概率校准 ④ 零资金影子盘优胜劣汰 ⑤ 下周宏观与财报黑窗前瞻。" />
           </span>
         }
@@ -195,7 +207,7 @@ export function WeeklyDigestCard() {
           title="每周复盘归因周报读取失败"
           message={errMsg}
           retrying={regenerating}
-          onRetry={() => loadDigest(true)}
+          onRetry={() => loadDigest(canAccessPrivate)}
         />
       ) : data && activePf ? (
         <div className="space-y-3.5 border-t border-line px-4 py-3.5">
@@ -227,24 +239,37 @@ export function WeeklyDigestCard() {
               >
                 {copied ? "已复制 Markdown" : "复制 Markdown"}
               </Button>
-              <Button
-                size="sm"
-                variant="secondary"
-                loading={pushing}
-                onClick={handlePush}
-                icon={<Send className="h-3.5 w-3.5" />}
-              >
-                推送至通知通道
-              </Button>
-              <Button
-                size="sm"
-                variant="primary"
-                loading={regenerating}
-                onClick={() => loadDigest(true)}
-                icon={<RefreshCw className="h-3.5 w-3.5" />}
-              >
-                重新生成周报
-              </Button>
+              {canAccessPrivate ? (
+                <>
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    loading={pushing}
+                    onClick={handlePush}
+                    icon={<Send className="h-3.5 w-3.5" />}
+                  >
+                    推送至通知通道
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="primary"
+                    loading={regenerating}
+                    onClick={() => loadDigest(true)}
+                    icon={<RefreshCw className="h-3.5 w-3.5" />}
+                  >
+                    重新生成周报
+                  </Button>
+                </>
+              ) : (
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  href="/login?next=%2Fsignals%3Ftab%3Dbrief%26report%3Dweekly"
+                  icon={<Lock className="h-3.5 w-3.5" />}
+                >
+                  管理员登录以重算/外发
+                </Button>
+              )}
             </div>
           </div>
 
@@ -253,31 +278,47 @@ export function WeeklyDigestCard() {
             <div className="rounded-subcard border border-line/70 bg-panelAlt/55 px-3.5 py-2.5">
               <div className="flex items-center justify-between gap-1 text-nano text-muted">
                 <span>账户总净值 ({currency})</span>
-                <DeltaText value={activePf.return_pct} />
+                {navRedacted ? <Pill tone="neutral">私有保护</Pill> : <DeltaText value={activePf.return_pct} />}
               </div>
               <div className="mt-1 text-body font-bold text-ink">
-                {fmtPrivateMoney(activePf.total_nav, 2, currency, privacyMasked)}
+                {navRedacted
+                  ? "私有账户已脱敏"
+                  : fmtPrivateMoney(activePf.total_nav, 2, currency, privacyMasked)}
               </div>
               <div className="mt-0.5 text-nano text-muted">
-                持仓 {activePf.holdings_count} 只 · 现金{" "}
-                {fmtPrivateMoney(activePf.cash, 0, currency, privacyMasked)}
+                {navRedacted ? (
+                  "登录后查看持仓金额明细"
+                ) : (
+                  <>
+                    持仓 {activePf.holdings_count} 只 · 现金{" "}
+                    {fmtPrivateMoney(activePf.cash, 0, currency, privacyMasked)}
+                  </>
+                )}
               </div>
             </div>
 
             <div className="rounded-subcard border border-line/70 bg-panelAlt/55 px-3.5 py-2.5">
               <div className="text-nano text-muted">未实现 Alpha / 汇兑零残差归因</div>
               <div className="mt-1 text-body font-bold text-ink">
-                {fmtPrivateMoney(activePf.unrealized_total_pnl, 2, currency, privacyMasked, true)}
+                {navRedacted
+                  ? "私有收益已脱敏"
+                  : fmtPrivateMoney(activePf.unrealized_total_pnl, 2, currency, privacyMasked, true)}
               </div>
               <div className="mt-0.5 text-nano text-muted">
-                Alpha{" "}
-                <strong className="text-inkSoft">
-                  {fmtPrivateMoney(activePf.asset_alpha_pnl, 2, currency, privacyMasked, true)}
-                </strong>{" "}
-                · FX{" "}
-                <strong className="text-inkSoft">
-                  {fmtPrivateMoney(activePf.fx_translation_pnl, 2, currency, privacyMasked, true)}
-                </strong>
+                {navRedacted ? (
+                  "公开访客展示校准与风险前瞻"
+                ) : (
+                  <>
+                    Alpha{" "}
+                    <strong className="text-inkSoft">
+                      {fmtPrivateMoney(activePf.asset_alpha_pnl, 2, currency, privacyMasked, true)}
+                    </strong>{" "}
+                    · FX{" "}
+                    <strong className="text-inkSoft">
+                      {fmtPrivateMoney(activePf.fx_translation_pnl, 2, currency, privacyMasked, true)}
+                    </strong>
+                  </>
+                )}
               </div>
             </div>
 

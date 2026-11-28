@@ -63,12 +63,19 @@ PULSE_BENCHMARKS: Dict[str, List[Dict[str, str]]] = {
     ],
 }
 
+CRYPTO_PULSE_BENCHMARKS: List[Dict[str, str]] = [
+    {"symbol": "BTC-USDT", "label": "BTC-USDT", "name": "比特币现货", "unit": "USD"},
+    {"symbol": "ETH-USDT", "label": "ETH-USDT", "name": "以太坊现货", "unit": "USD"},
+]
+
 
 def _default_group_for_market(market: str) -> str:
     if market == "hk_equity":
         return "港股"
     if market == "a_share":
         return "A股"
+    if market == "crypto":
+        return "加密现货"
     return "美股"
 
 
@@ -461,79 +468,16 @@ def remove_symbol_from_group(group_id: str, symbol: str) -> Tuple[Dict[str, Any]
     return saved, target, removed
 
 
-def get_market_sessions(now_utc: Optional[datetime] = None) -> List[Dict[str, Any]]:
-    """Compute real-time trading session state for US, HK, and A-Share markets using ZoneInfo."""
-    now = now_utc if now_utc is not None else datetime.now(timezone.utc)
-    if now.tzinfo is None:
-        now = now.replace(tzinfo=timezone.utc)
+def get_market_sessions(
+    now_utc: Optional[datetime] = None,
+    *,
+    include_crypto: bool = False,
+) -> List[Dict[str, Any]]:
+    """Compute real-time trading session state honoring holidays, early closes, DST, and lunch breaks."""
+    from services.market_calendar import get_live_market_session
 
-    def _eval_us() -> Dict[str, Any]:
-        local = now.astimezone(ZoneInfo("America/New_York"))
-        wd, t = local.weekday(), local.time()
-        if wd >= 5:
-            status, label = "CLOSED", "周末休市"
-        elif dt_time(4, 0) <= t < dt_time(9, 30):
-            status, label = "PRE_MARKET", "盘前交易"
-        elif dt_time(9, 30) <= t < dt_time(16, 0):
-            status, label = "OPEN", "盘中交易"
-        elif dt_time(16, 0) <= t < dt_time(20, 0):
-            status, label = "AFTER_HOURS", "盘后交易"
-        else:
-            status, label = "CLOSED", "已休市"
-        return {
-            "market": "us_equity",
-            "label": "美股",
-            "timezone": "America/New_York",
-            "local_time": local.strftime("%H:%M"),
-            "status": status,
-            "status_label": label,
-        }
-
-    def _eval_hk() -> Dict[str, Any]:
-        local = now.astimezone(ZoneInfo("Asia/Hong_Kong"))
-        wd, t = local.weekday(), local.time()
-        if wd >= 5:
-            status, label = "CLOSED", "周末休市"
-        elif dt_time(9, 0) <= t < dt_time(9, 30):
-            status, label = "PRE_MARKET", "开市前时段"
-        elif dt_time(9, 30) <= t < dt_time(12, 0) or dt_time(13, 0) <= t < dt_time(16, 0):
-            status, label = "OPEN", "盘中交易"
-        elif dt_time(12, 0) <= t < dt_time(13, 0):
-            status, label = "LUNCH_BREAK", "午间休市"
-        else:
-            status, label = "CLOSED", "已休市"
-        return {
-            "market": "hk_equity",
-            "label": "港股",
-            "timezone": "Asia/Hong_Kong",
-            "local_time": local.strftime("%H:%M"),
-            "status": status,
-            "status_label": label,
-        }
-
-    def _eval_cn() -> Dict[str, Any]:
-        local = now.astimezone(ZoneInfo("Asia/Shanghai"))
-        wd, t = local.weekday(), local.time()
-        if wd >= 5:
-            status, label = "CLOSED", "周末休市"
-        elif dt_time(9, 15) <= t < dt_time(9, 30):
-            status, label = "PRE_MARKET", "集合竞价"
-        elif dt_time(9, 30) <= t < dt_time(11, 30) or dt_time(13, 0) <= t < dt_time(15, 0):
-            status, label = "OPEN", "盘中交易"
-        elif dt_time(11, 30) <= t < dt_time(13, 0):
-            status, label = "LUNCH_BREAK", "午间休市"
-        else:
-            status, label = "CLOSED", "已休市"
-        return {
-            "market": "a_share",
-            "label": "A 股",
-            "timezone": "Asia/Shanghai",
-            "local_time": local.strftime("%H:%M"),
-            "status": status,
-            "status_label": label,
-        }
-
-    return [_eval_us(), _eval_hk(), _eval_cn()]
+    markets = ("US", "HK", "CN", "CRYPTO") if include_crypto else ("US", "HK", "CN")
+    return [get_live_market_session(m, now_utc=now_utc) for m in markets]
 
 
 def _usable_price(q: Dict[str, Any]) -> Optional[float]:
@@ -643,6 +587,7 @@ def get_workbench_pulse(refresh: bool = False, *, public_only: bool = False) -> 
         if isinstance(cached, dict):
             out = dict(cached)
             out["sessions"] = get_market_sessions()
+            out["all_sessions"] = get_market_sessions(include_crypto=True)
             out["cache_hit"] = True
             return out
 
@@ -765,14 +710,50 @@ def get_workbench_pulse(refresh: bool = False, *, public_only: bool = False) -> 
     radar_symbols = list(dict.fromkeys(wl_symbols + list(holdings.keys())))
     earnings_radar = _load_earnings_radar(radar_symbols, holdings)
 
+    crypto_cards: List[Dict[str, Any]] = []
+    for spec in CRYPTO_PULSE_BENCHMARKS:
+        sym = spec["symbol"]
+        try:
+            q = gateway.get_quote(sym, force_refresh=refresh)
+        except Exception:  # noqa: BLE001
+            q = {
+                "symbol": sym,
+                "canonical_symbol": sym,
+                "price": None,
+                "change_percent": None,
+                "currency": "USD",
+                "quality_status": QualityStatus.UNAVAILABLE,
+                "source": "none",
+                "updated_at": None,
+            }
+        price = _usable_price(q)
+        chg = _usable_change(q)
+        crypto_cards.append(
+            {
+                "symbol": sym,
+                "label": spec["label"],
+                "name": spec["name"],
+                "unit": spec["unit"],
+                "currency": q.get("currency") or "USD",
+                "price": price,
+                "change": q.get("change") if price is not None else None,
+                "change_percent": chg,
+                "quality_status": q.get("quality_status") or QualityStatus.UNAVAILABLE,
+                "source": q.get("source") or "none",
+                "updated_at": q.get("updated_at"),
+            }
+        )
+
     payload = {
         "as_of": datetime.now(timezone.utc).isoformat(),
         "cache_hit": False,
         "sessions": get_market_sessions(),
+        "all_sessions": get_market_sessions(include_crypto=True),
         "vix_available": vix_available,
         "vix_level": vix_price,
         "market_regime": market_regime,
         "markets": markets_pulse,
+        "crypto_pulse": crypto_cards,
         "watchlist": {
             "items": watchlist_quotes,
             "count": len(watchlist_quotes),

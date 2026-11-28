@@ -78,21 +78,108 @@ class OutgoingEmail:
     tags: Dict[str, str] = field(default_factory=dict)
 
 
+DELIVERY_STAGE_LABELS_ZH: Dict[str, str] = {
+    "GENERATED_ONLY": "仅站内生成（未外发）",
+    "PENDING": "投递处理中",
+    "PROVIDER_ACCEPTED": "服务商已受理",
+    "DELIVERED": "收件箱已送达",
+    "BOUNCED": "退信 / 收件人被拒",
+    "TIMEOUT": "连接超时",
+    "FAILED": "发送失败",
+    "NOT_CONFIGURED": "未配置通道",
+}
+
+
+def classify_delivery_stage(
+    status: Optional[str],
+    error_detail: Optional[str] = None,
+    *,
+    is_stale_pending: bool = False,
+    provider_message_id: Optional[str] = None,
+) -> Dict[str, str]:
+    """Map coarse persisted delivery status into explicit stage + Chinese label (P0-11)."""
+    st = str(status or "").strip().upper()
+    err = str(error_detail or "")
+    err_l = err.lower()
+    mid = str(provider_message_id or "")
+
+    if st in ("", "NOT_SENT", "GENERATED", "GENERATED_ONLY"):
+        stage = "GENERATED_ONLY"
+    elif st == "NOT_CONFIGURED":
+        stage = "NOT_CONFIGURED"
+    elif st == "PENDING":
+        stage = "TIMEOUT" if is_stale_pending else "PENDING"
+    elif st == "SENT":
+        stage = "DELIVERED" if mid.startswith("delivered:") else "PROVIDER_ACCEPTED"
+    elif st in ("BOUNCED", "TIMEOUT"):
+        stage = st
+    else:
+        if any(
+            tok in err_l
+            for tok in (
+                "timeout",
+                "timed out",
+                "readtimeout",
+                "connecttimeout",
+                "writetimeout",
+                "超时",
+            )
+        ):
+            stage = "TIMEOUT"
+        elif any(
+            tok in err_l
+            for tok in (
+                "bounce",
+                "refused",
+                "拒绝收件人",
+                "收件人被拒",
+                "suppressed",
+                "invalid recipient",
+                "not allowed to send",
+                "仅能发送到",
+                "smtp 550",
+                "smtp 551",
+                "smtp 553",
+                "smtp 554",
+            )
+        ):
+            stage = "BOUNCED"
+        else:
+            stage = "FAILED"
+    return {
+        "delivery_stage": stage,
+        "delivery_stage_label_zh": DELIVERY_STAGE_LABELS_ZH.get(stage, "未知状态"),
+    }
+
+
 @dataclass
 class EmailSendResult:
     ok: bool
-    status: str  # SENT | FAILED | NOT_CONFIGURED
+    status: str  # SENT | FAILED | NOT_CONFIGURED (kept stable for DB/tests)
     provider: Optional[str]
     message_id: Optional[str] = None
     error: Optional[str] = None
     retryable: bool = False
     status_code: Optional[int] = None
     latency_ms: Optional[float] = None
+    delivery_stage: Optional[str] = None
+
+    def __post_init__(self) -> None:
+        if not self.delivery_stage:
+            meta = classify_delivery_stage(
+                self.status,
+                self.error,
+                provider_message_id=self.message_id,
+            )
+            self.delivery_stage = meta["delivery_stage"]
 
     def to_dict(self) -> Dict[str, Any]:
+        stage = self.delivery_stage or classify_delivery_stage(self.status, self.error)["delivery_stage"]
         return {
             "ok": self.ok,
             "status": self.status,
+            "delivery_stage": stage,
+            "delivery_stage_label_zh": DELIVERY_STAGE_LABELS_ZH.get(stage, "未知状态"),
             "provider": self.provider,
             "message_id": self.message_id,
             "error": self.error,
@@ -189,6 +276,16 @@ class ResendProvider:
         t0 = time.perf_counter()
         try:
             resp = httpx.post(RESEND_ENDPOINT, headers=headers, json=payload, timeout=self.timeout)
+        except httpx.TimeoutException as exc:
+            return EmailSendResult(
+                ok=False,
+                status="FAILED",
+                provider=self.name,
+                error=sanitize_provider_error(f"连接超时 {type(exc).__name__}: {exc}"),
+                retryable=True,
+                latency_ms=round((time.perf_counter() - t0) * 1000.0, 1),
+                delivery_stage="TIMEOUT",
+            )
         except httpx.HTTPError as exc:
             return EmailSendResult(
                 ok=False,
@@ -197,6 +294,7 @@ class ResendProvider:
                 error=sanitize_provider_error(f"网络错误 {type(exc).__name__}: {exc}"),
                 retryable=True,
                 latency_ms=round((time.perf_counter() - t0) * 1000.0, 1),
+                delivery_stage="FAILED",
             )
         latency = round((time.perf_counter() - t0) * 1000.0, 1)
         body: Any
@@ -212,6 +310,7 @@ class ResendProvider:
                 message_id=str(body["id"])[:128],
                 status_code=resp.status_code,
                 latency_ms=latency,
+                delivery_stage="PROVIDER_ACCEPTED",
             )
         detail = body.get("message") if isinstance(body, dict) else None
         name = body.get("name") if isinstance(body, dict) else None
@@ -222,14 +321,20 @@ class ResendProvider:
             err += f": {detail}"
         elif resp.status_code < 300:
             err += ": 响应缺少消息 id，按失败处理"
+        clean_err = sanitize_provider_error(err)
+        bounced = resp.status_code == 422 or any(
+            k in clean_err.lower()
+            for k in ("bounce", "suppressed", "invalid `to`", "only send testing emails", "recipient")
+        )
         return EmailSendResult(
             ok=False,
             status="FAILED",
             provider=self.name,
-            error=sanitize_provider_error(err),
+            error=clean_err,
             retryable=resp.status_code >= 500 or resp.status_code == 429,
             status_code=resp.status_code,
             latency_ms=latency,
+            delivery_stage="BOUNCED" if bounced else "FAILED",
         )
 
 
@@ -290,21 +395,33 @@ class SmtpProvider:
                 error=sanitize_provider_error(f"SMTP 认证失败 ({exc.smtp_code})，请检查账号与授权码"),
                 retryable=False, status_code=int(exc.smtp_code or 0) or None,
                 latency_ms=round((time.perf_counter() - t0) * 1000.0, 1),
+                delivery_stage="FAILED",
             )
         except smtplib.SMTPRecipientsRefused as exc:
             return EmailSendResult(
                 ok=False, status="FAILED", provider=self.name,
                 error=sanitize_provider_error(f"SMTP 拒绝收件人: {', '.join(mask_email(a) for a in exc.recipients)}"),
                 retryable=False, latency_ms=round((time.perf_counter() - t0) * 1000.0, 1),
+                delivery_stage="BOUNCED",
+            )
+        except TimeoutError as exc:
+            return EmailSendResult(
+                ok=False, status="FAILED", provider=self.name,
+                error=sanitize_provider_error(f"SMTP 连接超时 {type(exc).__name__}: {exc}"),
+                retryable=True, latency_ms=round((time.perf_counter() - t0) * 1000.0, 1),
+                delivery_stage="TIMEOUT",
             )
         except (smtplib.SMTPException, OSError) as exc:
             code = getattr(exc, "smtp_code", None)
             retryable = not (isinstance(code, int) and 500 <= code < 600)
+            bounced = isinstance(code, int) and code in (550, 551, 552, 553, 554)
+            is_to = "timed out" in str(exc).lower() or "timeout" in type(exc).__name__.lower()
             return EmailSendResult(
                 ok=False, status="FAILED", provider=self.name,
                 error=sanitize_provider_error(f"SMTP 错误 {type(exc).__name__}: {exc}"),
-                retryable=retryable, status_code=code if isinstance(code, int) else None,
+                retryable=True if is_to else retryable, status_code=code if isinstance(code, int) else None,
                 latency_ms=round((time.perf_counter() - t0) * 1000.0, 1),
+                delivery_stage="TIMEOUT" if is_to else ("BOUNCED" if bounced else "FAILED"),
             )
         latency = round((time.perf_counter() - t0) * 1000.0, 1)
         if refused:
@@ -312,8 +429,16 @@ class SmtpProvider:
                 ok=False, status="FAILED", provider=self.name,
                 error=sanitize_provider_error(f"部分收件人被拒: {', '.join(mask_email(a) for a in refused)}"),
                 retryable=False, latency_ms=latency,
+                delivery_stage="BOUNCED",
             )
-        return EmailSendResult(ok=True, status="SENT", provider=self.name, message_id=message_id, latency_ms=latency)
+        return EmailSendResult(
+            ok=True,
+            status="SENT",
+            provider=self.name,
+            message_id=message_id,
+            latency_ms=latency,
+            delivery_stage="PROVIDER_ACCEPTED",
+        )
 
 
 def get_provider(name: Optional[str] = None):

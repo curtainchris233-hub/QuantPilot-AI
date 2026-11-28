@@ -297,6 +297,7 @@ def analyze_symbol_trend(
             "divergences": chanlun["divergences"],
             "signals": chanlun["signals"],
             "pending": chanlun["pending"],
+            "signal_stats": chanlun.get("signal_stats"),
             "diagnostics": chanlun["diagnostics"],
         },
         "primary_stage": primary_stage,

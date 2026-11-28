@@ -9,7 +9,7 @@ export const buttonVariants = cva(
     variants: {
       variant: {
         default: "bg-accent text-white shadow-sm hover:bg-accentStrong",
-        secondary: "border border-lineStrong bg-white/90 text-ink hover:bg-accentSoft hover:text-accentStrong",
+        secondary: "border border-lineStrong bg-panelSolid text-ink hover:bg-accentSoft hover:text-accentStrong",
         outline: "border border-line bg-transparent text-inkSoft hover:bg-accentSoft hover:text-accentStrong",
         ghost: "text-inkSoft hover:bg-accentSoft/70 hover:text-accentStrong",
         destructive: "bg-negative text-white hover:bg-red-600",

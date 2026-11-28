@@ -1,28 +1,60 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import clsx from "clsx";
 import { Loader2 } from "lucide-react";
-import { fetchSectorHeatmap, type SectorHeatmapItem, type SectorHeatmapResponse } from "@/lib/api";
-import { Card, CardHeader, ErrorBlock, LoadingBlock, SegmentedTabs, fmtPct } from "@/components/ui";
+import {
+  ApiError,
+  fetchSectorHeatmap,
+  type SectorHeatmapItem,
+  type SectorHeatmapResponse,
+} from "@/lib/api";
+import { usePreferences } from "@/lib/preferences";
+import {
+  Card,
+  CardHeader,
+  ErrorBlock,
+  LoadingBlock,
+  QualityBadge,
+  SegmentedTabs,
+  fmtMoney,
+  fmtPct,
+  formatDateTime,
+} from "@/components/ui";
 import { AnimatedNumber } from "@/components/motion";
 
 type SectorPeriod = "1d" | "5d" | "1m";
 
-function tileStyle(item: SectorHeatmapItem): {
+const PERIOD_LABEL_ZH: Record<SectorPeriod, string> = {
+  "1d": "近 1 日",
+  "5d": "近 5 交易日",
+  "1m": "近 1 个月",
+};
+
+function tileStyle(
+  item: SectorHeatmapItem,
+  isDark: boolean,
+): {
   background: string;
   borderColor: string;
   text: string;
   sub: string;
 } {
   if (!item.available || item.change_percent === null) {
-    return {
-      background: "rgba(230, 239, 249, 0.88)",
-      borderColor: "rgba(255, 255, 255, 0.85)",
-      text: "text-muted",
-      sub: "text-mutedSoft",
-    };
+    return isDark
+      ? {
+          background: "rgba(22, 34, 52, 0.88)",
+          borderColor: "rgba(148, 184, 224, 0.22)",
+          text: "text-muted",
+          sub: "text-mutedSoft",
+        }
+      : {
+          background: "rgba(230, 239, 249, 0.88)",
+          borderColor: "rgba(255, 255, 255, 0.85)",
+          text: "text-muted",
+          sub: "text-mutedSoft",
+        };
   }
   const v = item.change_percent;
   if (v >= 1.2) {
@@ -34,12 +66,19 @@ function tileStyle(item: SectorHeatmapItem): {
     };
   }
   if (v > 0) {
-    return {
-      background: "linear-gradient(135deg, rgba(114, 215, 171, 0.82) 0%, rgba(84, 198, 151, 0.82) 100%)",
-      borderColor: "rgba(255, 255, 255, 0.72)",
-      text: "text-[#0B3B27]",
-      sub: "text-[#0E4C32]",
-    };
+    return isDark
+      ? {
+          background: "linear-gradient(135deg, rgba(16, 128, 86, 0.72) 0%, rgba(13, 98, 66, 0.78) 100%)",
+          borderColor: "rgba(92, 224, 168, 0.32)",
+          text: "text-[#E6FFF3]",
+          sub: "text-[#B6F3D6]",
+        }
+      : {
+          background: "linear-gradient(135deg, rgba(114, 215, 171, 0.85) 0%, rgba(84, 198, 151, 0.85) 100%)",
+          borderColor: "rgba(255, 255, 255, 0.72)",
+          text: "text-[#0B3B27]",
+          sub: "text-[#0E4C32]",
+        };
   }
   if (v <= -1.5) {
     return {
@@ -50,24 +89,41 @@ function tileStyle(item: SectorHeatmapItem): {
     };
   }
   if (v < 0) {
-    return {
-      background: "linear-gradient(135deg, rgba(247, 191, 200, 0.88) 0%, rgba(241, 169, 181, 0.88) 100%)",
-      borderColor: "rgba(255, 255, 255, 0.75)",
-      text: "text-[#6A1626]",
-      sub: "text-[#7B1E30]",
-    };
+    return isDark
+      ? {
+          background: "linear-gradient(135deg, rgba(164, 48, 72, 0.72) 0%, rgba(128, 34, 54, 0.78) 100%)",
+          borderColor: "rgba(248, 132, 154, 0.32)",
+          text: "text-[#FFE8ED]",
+          sub: "text-[#FCC2CE]",
+        }
+      : {
+          background: "linear-gradient(135deg, rgba(247, 191, 200, 0.88) 0%, rgba(241, 169, 181, 0.88) 100%)",
+          borderColor: "rgba(255, 255, 255, 0.75)",
+          text: "text-[#6A1626]",
+          sub: "text-[#7B1E30]",
+        };
   }
-  return {
-    background: "rgba(230, 239, 249, 0.88)",
-    borderColor: "rgba(255, 255, 255, 0.85)",
-    text: "text-inkSoft",
-    sub: "text-muted",
-  };
+  return isDark
+    ? {
+        background: "rgba(24, 38, 58, 0.90)",
+        borderColor: "rgba(148, 184, 224, 0.24)",
+        text: "text-ink",
+        sub: "text-muted",
+      }
+    : {
+        background: "rgba(230, 239, 249, 0.88)",
+        borderColor: "rgba(255, 255, 255, 0.85)",
+        text: "text-inkSoft",
+        sub: "text-muted",
+      };
 }
 
 export function SectorHeatmapCard({ refreshSignal = 0 }: { refreshSignal?: number }) {
+  const { isDark } = usePreferences();
   const [period, setPeriod] = useState<SectorPeriod>("1d");
   const [fetching, setFetching] = useState(false);
+  const [activeItem, setActiveItem] = useState<SectorHeatmapItem | null>(null);
+  const abortRef = useRef<AbortController | null>(null);
   const [state, setState] = useState<
     | { status: "loading" }
     | { status: "ready"; data: SectorHeatmapResponse }
@@ -75,12 +131,21 @@ export function SectorHeatmapCard({ refreshSignal = 0 }: { refreshSignal?: numbe
   >({ status: "loading" });
 
   const load = useCallback(async (p: SectorPeriod, force = false) => {
+    abortRef.current?.abort();
+    const controller = new AbortController();
+    abortRef.current = controller;
+
     setFetching(true);
     setState((prev) => (prev.status === "ready" ? prev : { status: "loading" }));
     try {
-      const data = await fetchSectorHeatmap(p, force);
+      const data = await fetchSectorHeatmap(p, force, { signal: controller.signal });
+      if (controller.signal.aborted) return;
       setState({ status: "ready", data });
+      setActiveItem((prev) =>
+        prev ? data.items.find((it) => it.symbol === prev.symbol) || null : null,
+      );
     } catch (err) {
+      if ((err as ApiError)?.code === "ABORTED" || controller.signal.aborted) return;
       setState((prev) =>
         prev.status === "ready" && !force
           ? prev
@@ -90,13 +155,22 @@ export function SectorHeatmapCard({ refreshSignal = 0 }: { refreshSignal?: numbe
             },
       );
     } finally {
-      setFetching(false);
+      if (!controller.signal.aborted) {
+        setFetching(false);
+      }
     }
   }, []);
 
   useEffect(() => {
-    load(period, refreshSignal > 0);
+    void load(period, refreshSignal > 0);
+    return () => {
+      abortRef.current?.abort();
+    };
   }, [period, refreshSignal, load]);
+
+  const activePeriodLabel =
+    PERIOD_LABEL_ZH[(state.status === "ready" ? (state.data.period as SectorPeriod) : period) || period] ||
+    period.toUpperCase();
 
   return (
     <Card className="flex flex-col overflow-hidden">
@@ -131,26 +205,37 @@ export function SectorHeatmapCard({ refreshSignal = 0 }: { refreshSignal?: numbe
           title="板块行情暂不可用"
           message={state.message}
           retrying={fetching}
-          onRetry={() => load(period, true)}
+          onRetry={() => void load(period, true)}
         />
       ) : (
         <div
           className={clsx(
             "px-4 pb-3.5 transition-opacity duration-fast ease-snappy",
-            fetching && "opacity-70",
+            fetching && "opacity-75",
           )}
         >
           {/* Equal-sized matrix (no fabricated market-cap area weights, zero duplicate labels) */}
           <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-4 xl:grid-cols-2">
             {state.data.items.map((item) => {
-              const st = tileStyle(item);
+              const st = tileStyle(item, isDark);
+              const isFocused = activeItem?.symbol === item.symbol;
               return (
                 <Link
                   key={item.symbol}
                   href={`/stock/${encodeURIComponent(item.symbol)}`}
-                  title={`${item.name} (${item.symbol}) · ${item.available ? fmtPct(item.change_percent) : "暂不可用"}`}
+                  onMouseEnter={() => setActiveItem(item)}
+                  onMouseLeave={() =>
+                    setActiveItem((prev) => (prev?.symbol === item.symbol ? null : prev))
+                  }
+                  onFocus={() => setActiveItem(item)}
+                  onBlur={() =>
+                    setActiveItem((prev) => (prev?.symbol === item.symbol ? null : prev))
+                  }
                   style={{ background: st.background, borderColor: st.borderColor }}
-                  className="pressable-tile group flex min-h-[58px] flex-col justify-between rounded-[11px] border px-2.5 py-2 shadow-[inset_0_1px_0_rgba(255,255,255,0.28)]"
+                  className={clsx(
+                    "pressable-tile group flex min-h-[58px] flex-col justify-between rounded-[11px] border px-2.5 py-2 shadow-[inset_0_1px_0_rgba(255,255,255,0.22)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus",
+                    isFocused && "ring-2 ring-accent/60",
+                  )}
                 >
                   <div className="flex items-center justify-between gap-1">
                     <span className={clsx("truncate text-micro font-semibold leading-tight", st.text)}>
@@ -175,11 +260,50 @@ export function SectorHeatmapCard({ refreshSignal = 0 }: { refreshSignal?: numbe
               );
             })}
           </div>
-          <p className="mt-2 text-[10.5px] text-muted">
-            美股 SPDR 行业 ETF 等权矩阵（{period.toUpperCase()}）· 点击任意板块直达 K 线与评分
-          </p>
+
+          {/* Interactive hover/keyboard detail bar (P1-05) */}
+          <div
+            aria-live="polite"
+            className="mt-2 rounded-control border border-line/80 bg-panelAlt/75 px-2.5 py-1.5 text-[11px]"
+          >
+            {activeItem ? (
+              <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
+                <div className="flex items-center gap-1.5 font-medium text-ink">
+                  <span>{activeItem.name}</span>
+                  <span className="num text-muted">({activeItem.symbol})</span>
+                  <QualityBadge quality={activeItem.quality_status} asOf={activeItem.as_of} />
+                </div>
+                <div className="num flex items-center gap-2 text-inkSoft">
+                  <span>现价 {fmtMoney(activeItem.price, 2, "USD")}</span>
+                  <span>·</span>
+                  <span
+                    className={clsx(
+                      "font-semibold",
+                      (activeItem.change_percent ?? 0) > 0
+                        ? "text-positive"
+                        : (activeItem.change_percent ?? 0) < 0
+                          ? "text-negative"
+                          : "text-ink",
+                    )}
+                  >
+                    {activePeriodLabel} {activeItem.available ? fmtPct(activeItem.change_percent) : "—"}
+                  </span>
+                </div>
+              </div>
+            ) : (
+              <div className="flex flex-wrap items-center justify-between gap-1 text-muted">
+                <span>
+                  美股 SPDR 行业 ETF 等权矩阵（{activePeriodLabel}）· 悬停或点击查看板块现价与评分
+                </span>
+                {state.data.as_of ? (
+                  <span className="num text-[10px]">更新 {formatDateTime(state.data.as_of)}</span>
+                ) : null}
+              </div>
+            )}
+          </div>
         </div>
       )}
     </Card>
   );
 }
+

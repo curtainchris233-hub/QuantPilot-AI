@@ -1,11 +1,13 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
+import { usePathname, useRouter } from "next/navigation";
 import clsx from "clsx";
 import {
   BookOpenText,
   ExternalLink,
+  Lock,
   Newspaper,
   RefreshCw,
   Search,
@@ -19,6 +21,7 @@ import {
   type MarketNewsResponse,
   type NewsItem,
 } from "@/lib/api";
+import { useViewer } from "@/lib/viewer";
 import {
   EventAnalysisDrawer,
   type EventAnalysisState,
@@ -36,7 +39,7 @@ import {
   SegmentedTabs,
   formatDateTime,
 } from "@/components/ui";
-import { MotionPanel } from "@/components/motion";
+import { MotionPanel, useToast } from "@/components/motion";
 
 type ScopeKey = "all" | "watchlist" | "us" | "hk" | "cn" | "macro";
 
@@ -80,6 +83,10 @@ export function NewsFeedPanel({
   refreshSignal?: number;
   compact?: boolean;
 }) {
+  const { canAccessPrivate, isVisitor } = useViewer();
+  const { toast } = useToast();
+  const router = useRouter();
+  const pathname = usePathname();
   const [scope, setScope] = useState<ScopeKey>("all");
   const [filterText, setFilterText] = useState("");
   const [loading, setLoading] = useState(true);
@@ -87,9 +94,14 @@ export function NewsFeedPanel({
   const [error, setError] = useState<{ message: string; code?: string } | null>(null);
   const [feed, setFeed] = useState<MarketNewsResponse | null>(null);
   const [analysis, setAnalysis] = useState<EventAnalysisState>({ state: "idle" });
+  const abortRef = useRef<AbortController | null>(null);
 
   const loadNews = useCallback(
     async (force = false) => {
+      abortRef.current?.abort();
+      const controller = new AbortController();
+      abortRef.current = controller;
+
       if (force) setRefreshing(true);
       else setLoading(true);
       setError(null);
@@ -99,55 +111,81 @@ export function NewsFeedPanel({
           symbol,
           limit,
           refresh: force,
+          signal: controller.signal,
         });
+        if (controller.signal.aborted) return;
         setFeed(res);
       } catch (e) {
         const err = e as ApiError;
+        if (err?.code === "ABORTED" || controller.signal.aborted) return;
         setError({ message: err.message || "加载市场动态失败", code: err.code });
       } finally {
-        setLoading(false);
-        setRefreshing(false);
+        if (!controller.signal.aborted) {
+          setLoading(false);
+          setRefreshing(false);
+        }
       }
     },
     [scope, symbol, limit],
   );
 
   useEffect(() => {
-    loadNews(false);
+    void loadNews(false);
+    return () => {
+      abortRef.current?.abort();
+    };
   }, [loadNews]);
 
   useEffect(() => {
     if (refreshSignal > 0) {
-      loadNews(true);
+      void loadNews(true);
     }
   }, [refreshSignal, loadNews]);
 
-  const runAnalyze = useCallback(async (item: NewsItem, force = false) => {
-    setAnalysis({ state: "loading", item });
-    try {
-      const data = await analyzeMarketEvent({
-        news_id: item.news_id,
-        title: item.title,
-        summary: item.summary,
-        source: item.source,
-        url: item.url,
-        published_at: item.published_at,
-        market: item.market,
-        category: item.category,
-        symbols: item.affected_symbols,
-        refresh: force,
-      });
-      setAnalysis({ state: "ready", item, data });
-    } catch (e) {
-      const err = e as ApiError;
-      setAnalysis({
-        state: "error",
-        item,
-        error: err.message || "影响分析生成失败",
-        code: err.code,
-      });
-    }
-  }, []);
+  const promptVisitorLogin = useCallback(() => {
+    const nextUrl = `/login?next=${encodeURIComponent(pathname || "/")}`;
+    toast({
+      tone: "info",
+      title: "影响分析需管理员登录",
+      description: "事件敞口与 AI 研判涉及私有自选/持仓与模型额度，请登录后使用。",
+      durationMs: 2800,
+    });
+    router.push(nextUrl);
+  }, [pathname, router, toast]);
+
+  const runAnalyze = useCallback(
+    async (item: NewsItem, force = false) => {
+      if (!canAccessPrivate) {
+        promptVisitorLogin();
+        return;
+      }
+      setAnalysis({ state: "loading", item });
+      try {
+        const data = await analyzeMarketEvent({
+          news_id: item.news_id,
+          title: item.title,
+          summary: item.summary,
+          source: item.source,
+          url: item.url,
+          published_at: item.published_at,
+          market: item.market,
+          category: item.category,
+          symbols: item.affected_symbols,
+          refresh: force,
+        });
+        setAnalysis({ state: "ready", item, data });
+      } catch (e) {
+        const err = e as ApiError;
+        setAnalysis({
+          state: "error",
+          item,
+          error: err.message || "影响分析生成失败",
+          code: err.code,
+        });
+      }
+    },
+    [canAccessPrivate, promptVisitorLogin],
+  );
 
   const visibleItems = useMemo(() => {
     const items = feed?.items || [];
@@ -165,19 +203,24 @@ export function NewsFeedPanel({
     return compact ? filtered.slice(0, 5) : filtered;
   }, [feed, filterText, compact]);
 
-  const scopeOptions = compact
-    ? [
-        { id: "all" as ScopeKey, label: "全部" },
-        { id: "watchlist" as ScopeKey, label: "相关" },
-        { id: "us" as ScopeKey, label: "美股" },
-        { id: "hk" as ScopeKey, label: "港股" },
-        { id: "cn" as ScopeKey, label: "A股" },
-      ]
-    : SCOPES;
+  const scopeOptions = useMemo(() => {
+    const base = compact
+      ? [
+          { id: "all" as ScopeKey, label: "全部" },
+          { id: "watchlist" as ScopeKey, label: isVisitor ? "核心池" : "相关" },
+          { id: "us" as ScopeKey, label: "美股" },
+          { id: "hk" as ScopeKey, label: "港股" },
+          { id: "cn" as ScopeKey, label: "A股" },
+        ]
+      : SCOPES.map((s) =>
+          s.id === "watchlist" && isVisitor ? { ...s, label: "核心池相关" } : s,
+        );
+    return base;
+  }, [compact, isVisitor]);
 
   return (
     <>
-      <Card className={clsx(compact && "flex h-full flex-col overflow-hidden")}>
+      <Card className={clsx(compact && "flex flex-col overflow-hidden")}>
         <CardHeader
           title={
             <span className="flex flex-wrap items-center gap-2">
@@ -207,7 +250,7 @@ export function NewsFeedPanel({
           description={
             compact
               ? undefined
-              : "聚合免费财经快讯与自选股关联动态，内置规则化相关度（1~10）与多空催化识别；点击「影响分析」可基于实时行情与持仓敞口即时拆解。"
+              : "聚合跨市场财经快讯与实体级关联识别，区分「直接关联」与「行业/产业链关联」，杜绝同名缩写误判。"
           }
           aside={
             compact && !symbol ? (
@@ -222,7 +265,7 @@ export function NewsFeedPanel({
               <Button
                 size="sm"
                 variant="secondary"
-                onClick={() => loadNews(true)}
+                onClick={() => void loadNews(true)}
                 loading={refreshing}
                 icon={<RefreshCw className="h-3.5 w-3.5" />}
               >
@@ -234,18 +277,18 @@ export function NewsFeedPanel({
 
         {/* Scope tabs + keyword filter (full mode only) */}
         {!compact ? (
-          <div className="flex flex-wrap items-center justify-between gap-2 border-y border-line bg-[#EEF5FD]/75 px-4 py-2">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-y border-line bg-panelAlt/80 px-4 py-2">
             {!symbol ? (
               <SegmentedTabs
                 ariaLabel="资讯分类"
                 size="sm"
                 value={scope}
                 onChange={setScope}
-                items={SCOPES.map((t) => ({ id: t.id, label: t.label }))}
+                items={scopeOptions.map((t) => ({ id: t.id, label: t.label }))}
               />
             ) : (
               <span className="text-micro text-muted">
-                已按标的 <strong className="num text-ink">{symbol}</strong> 过滤相关快讯
+                已按标的 <strong className="num text-ink">{symbol}</strong> 实体过滤相关快讯
               </span>
             )}
 
@@ -258,7 +301,7 @@ export function NewsFeedPanel({
                 value={filterText}
                 onChange={(e) => setFilterText(e.target.value)}
                 placeholder="筛选关键词 / 代码…"
-                className="w-full rounded-pill border border-lineStrong bg-white/90 py-1 pl-8 pr-7 text-micro text-ink placeholder:text-mutedSoft focus:border-accent focus:outline-none focus:ring-2 focus:ring-focus/25"
+                className="w-full rounded-pill border border-lineStrong bg-panelSolid py-1 pl-8 pr-7 text-micro text-ink placeholder:text-mutedSoft focus:border-accent focus:outline-none focus:ring-2 focus:ring-focus/25"
               />
               {filterText ? (
                 <button
@@ -276,13 +319,13 @@ export function NewsFeedPanel({
 
         {/* Feed body */}
         {loading && !feed ? (
-          <LoadingBlock label="正在聚合美/港/A 股与自选股最新动态…" rows={compact ? 3 : 4} />
+          <LoadingBlock label="正在聚合美/港/A 股与关联动态…" rows={compact ? 3 : 4} />
         ) : error && !feed ? (
           <ErrorBlock
             title="市场动态暂不可用"
             message={`${error.message}${error.code ? `（${error.code}）` : ""}`}
             retrying={refreshing}
-            onRetry={() => loadNews(true)}
+            onRetry={() => void loadNews(true)}
           />
         ) : visibleItems.length === 0 ? (
           <EmptyBlock
@@ -291,14 +334,18 @@ export function NewsFeedPanel({
                 ? "当前上游资讯源暂不可达"
                 : filterText.trim()
                   ? `未找到包含「${filterText.trim()}」的快讯`
-                  : "当前分类下暂无动态"
+                  : symbol
+                    ? `近期暂无与 ${symbol} 直接或产业链高相关的快讯`
+                    : "当前分类下暂无动态"
             }
             description={
               feed?.source_errors?.length
                 ? `未伪造占位快讯。上游状态：${feed.source_errors.slice(0, 2).join("；")}`
                 : filterText.trim()
                   ? "可以清空筛选关键词或切换「全部」查看最新快讯。"
-                  : "可以切换「全部」或点击重试。"
+                  : symbol
+                    ? "系统已过滤低相关噪音与跨实体缩写碰撞，绝不凑数展示无关资讯。"
+                    : "可以切换「全部」或点击重试。"
             }
             action={
               filterText.trim() ? (
@@ -306,7 +353,7 @@ export function NewsFeedPanel({
                   清空筛选关键词
                 </Button>
               ) : (
-                <Button size="sm" variant="secondary" onClick={() => loadNews(true)} loading={refreshing}>
+                <Button size="sm" variant="secondary" onClick={() => void loadNews(true)} loading={refreshing}>
                   重试拉取
                 </Button>
               )
@@ -348,7 +395,19 @@ export function NewsFeedPanel({
                           {item.sentiment_label_zh || (item.sentiment === "BULLISH" ? "偏多" : "偏空")}
                         </Pill>
                       ) : null}
-                      {typeof item.relevance_score === "number" && item.relevance_score >= 7 ? (
+                      {item.relation_label_zh ? (
+                        <span
+                          className={clsx(
+                            "rounded-pill px-1.5 py-0.5 text-[10px] font-medium",
+                            item.relation_type === "DIRECT"
+                              ? "bg-accentSoft/80 text-accentStrong"
+                              : "bg-panelAlt text-inkSoft",
+                          )}
+                          title={item.match_reason_zh || item.relation_label_zh}
+                        >
+                          {item.relation_label_zh}
+                        </span>
+                      ) : typeof item.relevance_score === "number" && item.relevance_score >= 7 ? (
                         <span className="num rounded-pill bg-accentSoft/70 px-1.5 py-0.5 text-[10px] font-semibold text-accentStrong">
                           相关 {item.relevance_score}/10
                         </span>
@@ -371,11 +430,25 @@ export function NewsFeedPanel({
                     </span>
                     <button
                       type="button"
-                      onClick={() => runAnalyze(item, false)}
-                      className="pressable inline-flex items-center gap-1 rounded-pill bg-accentSoft/80 px-2 py-0.5 text-[10.5px] font-medium text-accentStrong hover:bg-accent hover:text-white"
+                      onClick={() => void runAnalyze(item, false)}
+                      title={
+                        canAccessPrivate
+                          ? "基于实时行情与持仓敞口生成事件影响分析"
+                          : "影响分析需管理员登录后使用"
+                      }
+                      className={clsx(
+                        "pressable inline-flex items-center gap-1 rounded-pill px-2 py-0.5 text-[10.5px] font-medium",
+                        canAccessPrivate
+                          ? "bg-accentSoft/80 text-accentStrong hover:bg-accent hover:text-white"
+                          : "border border-line bg-panelAlt text-muted hover:border-accent/40 hover:text-ink",
+                      )}
                     >
-                      <Sparkles className="h-2.5 w-2.5" aria-hidden />
-                      分析
+                      {canAccessPrivate ? (
+                        <Sparkles className="h-2.5 w-2.5" aria-hidden />
+                      ) : (
+                        <Lock className="h-2.5 w-2.5" aria-hidden />
+                      )}
+                      {canAccessPrivate ? "分析" : "登录分析"}
                     </button>
                   </div>
                 </li>
@@ -394,113 +467,135 @@ export function NewsFeedPanel({
                     <div className="min-w-0 flex-1">
                       <div className="flex flex-wrap items-center gap-1.5 text-nano text-muted">
                         <Badge tone={item.category === "风险监管" ? "negative" : item.category === "财报业绩" ? "accent" : "neutral"}>
-                        {item.category}
-                      </Badge>
-                      {item.sentiment ? (
-                        <Pill
-                          tone={
-                            item.sentiment === "BULLISH"
-                              ? "positive"
-                              : item.sentiment === "BEARISH"
-                                ? "negative"
-                                : "neutral"
-                          }
-                        >
-                          {item.sentiment_label_zh || item.sentiment}
-                        </Pill>
-                      ) : null}
-                      {typeof item.relevance_score === "number" ? (
-                        <span
-                          className={clsx(
-                            "num rounded-pill px-1.5 py-0.5 text-[10px] font-semibold",
-                            item.relevance_score >= 8
-                              ? "bg-accentSoft text-accentStrong"
-                              : "bg-panelAlt text-inkSoft",
-                          )}
-                        >
-                          相关度 {item.relevance_score}/10
-                        </span>
-                      ) : null}
-                      <span>{MARKET_LABEL[item.market] || item.market}</span>
-                      <span>·</span>
-                      <span className="truncate font-medium text-inkSoft">{item.source}</span>
-                      <span>·</span>
-                      <span className="num" title={formatDateTime(item.published_at)}>
-                        {relativeTime(item.published_at)}
-                      </span>
-                      {item.in_portfolio ? <Pill tone="accent">持仓相关</Pill> : null}
-                      {!item.in_portfolio && item.in_watchlist ? (
-                        <Pill tone="positive">自选相关</Pill>
-                      ) : null}
-                    </div>
-
-                    <div className="mt-1">
-                      {item.url ? (
-                        <a
-                          href={item.url}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="inline-flex items-baseline gap-1 text-body font-medium leading-snug text-ink hover:text-accent"
-                        >
-                          <span>{item.title}</span>
-                          <ExternalLink
-                            className="h-3 w-3 shrink-0 translate-y-[1px] text-mutedSoft group-hover:text-accent"
-                            aria-hidden
-                          />
-                        </a>
-                      ) : (
-                        <span className="text-body font-medium leading-snug text-ink">
-                          {item.title}
-                        </span>
-                      )}
-                    </div>
-
-                    {item.summary ? (
-                      <p className="mt-0.5 line-clamp-2 text-micro text-muted">{item.summary}</p>
-                    ) : null}
-
-                    {item.affected_symbols.length > 0 ? (
-                      <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
-                        {item.affected_symbols.slice(0, 5).map((sym) => (
-                          <span
-                            key={sym}
-                            className="inline-flex items-center overflow-hidden rounded-pill border border-line bg-canvas text-nano"
+                          {item.category}
+                        </Badge>
+                        {item.sentiment ? (
+                          <Pill
+                            tone={
+                              item.sentiment === "BULLISH"
+                                ? "positive"
+                                : item.sentiment === "BEARISH"
+                                  ? "negative"
+                                  : "neutral"
+                            }
                           >
-                            <Link
-                              href={`/stock/${encodeURIComponent(sym)}`}
-                              className="num px-2 py-0.5 font-semibold text-inkSoft hover:bg-accentSoft hover:text-accent"
-                              title={`查看 ${sym} K 线与评分`}
-                            >
-                              {sym}
-                            </Link>
-                            <Link
-                              href={`/research?symbol=${encodeURIComponent(sym)}`}
-                              className="border-l border-line px-1.5 py-0.5 text-muted hover:bg-accentSoft hover:text-accent"
-                              title={`查看 ${sym} AI 研报`}
-                            >
-                              <BookOpenText className="h-2.5 w-2.5" aria-hidden />
-                            </Link>
+                            {item.sentiment_label_zh || item.sentiment}
+                          </Pill>
+                        ) : null}
+                        {item.relation_label_zh ? (
+                          <span
+                            className={clsx(
+                              "rounded-pill px-1.5 py-0.5 text-[10px] font-semibold",
+                              item.relation_type === "DIRECT"
+                                ? "bg-accentSoft text-accentStrong"
+                                : "bg-panelAlt text-inkSoft",
+                            )}
+                            title={item.match_reason_zh || undefined}
+                          >
+                            {item.relation_label_zh}
+                            {typeof item.relevance_score === "number" ? ` · ${item.relevance_score}/10` : ""}
                           </span>
-                        ))}
+                        ) : typeof item.relevance_score === "number" ? (
+                          <span
+                            className={clsx(
+                              "num rounded-pill px-1.5 py-0.5 text-[10px] font-semibold",
+                              item.relevance_score >= 8
+                                ? "bg-accentSoft text-accentStrong"
+                                : "bg-panelAlt text-inkSoft",
+                            )}
+                          >
+                            相关度 {item.relevance_score}/10
+                          </span>
+                        ) : null}
+                        <span>{MARKET_LABEL[item.market] || item.market}</span>
+                        <span>·</span>
+                        <span className="truncate font-medium text-inkSoft">{item.source}</span>
+                        <span>·</span>
+                        <span className="num" title={formatDateTime(item.published_at)}>
+                          {relativeTime(item.published_at)}
+                        </span>
+                        {item.in_portfolio ? <Pill tone="accent">持仓相关</Pill> : null}
+                        {!item.in_portfolio && item.in_watchlist ? (
+                          <Pill tone="positive">自选相关</Pill>
+                        ) : null}
                       </div>
-                    ) : null}
-                  </div>
 
-                  <div className="flex shrink-0 items-center gap-1.5 pt-1 sm:pt-0">
-                    <Button
-                      size="sm"
-                      variant="secondary"
-                      onClick={() => runAnalyze(item, false)}
-                      className="whitespace-nowrap border-accent/35 text-accent hover:bg-accentSoft/60"
-                    >
-                      <Sparkles className="h-3.5 w-3.5" aria-hidden />
-                      影响分析
-                    </Button>
+                      <div className="mt-1">
+                        {item.url ? (
+                          <a
+                            href={item.url}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-baseline gap-1 text-body font-medium leading-snug text-ink hover:text-accent"
+                          >
+                            <span>{item.title}</span>
+                            <ExternalLink
+                              className="h-3 w-3 shrink-0 translate-y-[1px] text-mutedSoft group-hover:text-accent"
+                              aria-hidden
+                            />
+                          </a>
+                        ) : (
+                          <span className="text-body font-medium leading-snug text-ink">
+                            {item.title}
+                          </span>
+                        )}
+                      </div>
+
+                      {item.summary ? (
+                        <p className="mt-0.5 line-clamp-2 text-micro text-muted">{item.summary}</p>
+                      ) : null}
+
+                      {item.affected_symbols.length > 0 ? (
+                        <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+                          {item.affected_symbols.slice(0, 5).map((sym) => (
+                            <span
+                              key={sym}
+                              className="inline-flex items-center overflow-hidden rounded-pill border border-line bg-panelSolid text-nano"
+                            >
+                              <Link
+                                href={`/stock/${encodeURIComponent(sym)}`}
+                                className="num px-2 py-0.5 font-semibold text-inkSoft hover:bg-accentSoft hover:text-accent"
+                                title={`查看 ${sym} K 线与评分`}
+                              >
+                                {sym}
+                              </Link>
+                              <Link
+                                href={`/research?symbol=${encodeURIComponent(sym)}`}
+                                className="border-l border-line px-1.5 py-0.5 text-muted hover:bg-accentSoft hover:text-accent"
+                                title={`查看 ${sym} AI 研报`}
+                              >
+                                <BookOpenText className="h-2.5 w-2.5" aria-hidden />
+                              </Link>
+                            </span>
+                          ))}
+                        </div>
+                      ) : null}
+                    </div>
+
+                    <div className="flex shrink-0 items-center gap-1.5 pt-1 sm:pt-0">
+                      <Button
+                        size="sm"
+                        variant="secondary"
+                        onClick={() => void runAnalyze(item, false)}
+                        className={clsx(
+                          "whitespace-nowrap",
+                          canAccessPrivate
+                            ? "border-accent/35 text-accent hover:bg-accentSoft/60"
+                            : "border-line text-muted hover:text-ink",
+                        )}
+                      >
+                        {canAccessPrivate ? (
+                          <Sparkles className="h-3.5 w-3.5" aria-hidden />
+                        ) : (
+                          <Lock className="h-3.5 w-3.5" aria-hidden />
+                        )}
+                        {canAccessPrivate ? "影响分析" : "登录后分析"}
+                      </Button>
+                    </div>
                   </div>
-                </div>
-              </li>
-            ))}
-          </ul>
+                </li>
+              ))}
+            </ul>
           </MotionPanel>
         )}
 
@@ -513,7 +608,7 @@ export function NewsFeedPanel({
                 ? ` · 部分上游异常（${feed.source_errors.length} 项）`
                 : ""}
             </span>
-            <span className="num">展示 {visibleItems.length} 条 · 绝不伪造快讯</span>
+            <span className="num">展示 {visibleItems.length} 条 · 实体关联去噪</span>
           </div>
         ) : null}
       </Card>
@@ -521,8 +616,9 @@ export function NewsFeedPanel({
       <EventAnalysisDrawer
         analysis={analysis}
         onClose={() => setAnalysis({ state: "idle" })}
-        onRefresh={(it, force) => runAnalyze(it, force)}
+        onRefresh={(it, force) => void runAnalyze(it, force)}
       />
     </>
   );
 }
+

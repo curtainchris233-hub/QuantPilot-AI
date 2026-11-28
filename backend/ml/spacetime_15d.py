@@ -189,19 +189,41 @@ def compute_15d_spacetime_projection(
     q_vec = np.append(cur_norm[1:], cur_vol * 5.0).reshape(1, -1)
 
     k_eff = min(int(k_neighbors), len(X_hist))
-    nn = NearestNeighbors(n_neighbors=k_eff, metric="euclidean")
     X_mat = np.vstack(X_hist)
-    nn.fit(X_mat)
-    dists, idxs = nn.kneighbors(q_vec)
+    nn_all = NearestNeighbors(n_neighbors=len(X_hist), metric="euclidean")
+    nn_all.fit(X_mat)
+    all_dists, all_idxs = nn_all.kneighbors(q_vec)
 
-    matched_paths = np.vstack([Y_paths_pct[int(i)] for i in idxs[0]])
-    matched_dates = [analog_dates[int(i)] for i in idxs[0]]
+    # Greedily select up to k_eff non-overlapping historical analogs (>= max(15, h) bars apart)
+    min_sep = max(15, h)
+    selected_idx: List[int] = []
+    selected_dists: List[float] = []
+    for d_val, cand_i in zip(all_dists[0], all_idxs[0]):
+        ci = int(cand_i)
+        if all(abs(ci - prev_i) >= min_sep for prev_i in selected_idx):
+            selected_idx.append(ci)
+            selected_dists.append(float(d_val))
+            if len(selected_idx) >= k_eff:
+                break
+    # Fallback if total series is too short to satisfy min_sep for all k_eff neighbors
+    if len(selected_idx) < max(1, min(3, k_eff)):
+        for d_val, cand_i in zip(all_dists[0], all_idxs[0]):
+            ci = int(cand_i)
+            if ci not in selected_idx:
+                selected_idx.append(ci)
+                selected_dists.append(float(d_val))
+                if len(selected_idx) >= k_eff:
+                    break
 
-    # Inverse-distance weighted median/quantiles + 0.55 James-Stein out-of-sample shrinkage
+    matched_paths = np.vstack([Y_paths_pct[i] for i in selected_idx])
+    matched_dates = [analog_dates[i] for i in selected_idx]
+    dists = np.asarray([selected_dists], dtype=float)
+
+    # Consistent 0.55 James-Stein out-of-sample shrinkage across P25 / P50 / P75
     js_shrink = 0.55
-    knn_p25 = np.percentile(matched_paths, 25, axis=0) * js_shrink + np.percentile(matched_paths, 25, axis=0) * 0.25
+    knn_p25 = np.percentile(matched_paths, 25, axis=0) * js_shrink
     knn_p50 = np.median(matched_paths, axis=0) * js_shrink
-    knn_p75 = np.percentile(matched_paths, 75, axis=0) * js_shrink + np.percentile(matched_paths, 75, axis=0) * 0.25
+    knn_p75 = np.percentile(matched_paths, 75, axis=0) * js_shrink
 
     fft_info = _extract_zero_drift_fft_wave(closes, h)
     fft_weight = 0.0 if regime_brake else 0.45

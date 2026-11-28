@@ -1,9 +1,22 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import clsx from "clsx";
-import { AlertTriangle, ArrowDown, ArrowUp, Filter, RefreshCw, Star } from "lucide-react";
+import {
+  AlertTriangle,
+  ArrowDown,
+  ArrowUp,
+  BookmarkPlus,
+  Filter,
+  Globe2,
+  Layers,
+  Lock,
+  RefreshCw,
+  Star,
+  Trash2,
+} from "lucide-react";
 import {
   ApiError,
   addWatchlistItem,
@@ -11,11 +24,17 @@ import {
   fetchScreenerUniverse,
   fetchWatchlist,
   removeWatchlistItem,
+  type MarketCapabilityRow,
   type ScreenerFilters,
   type ScreenerItem,
+  type ScreenerNearMissItem,
+  type ScreenerPoolSpec,
   type ScreenerResult,
+  type ScreenerUniverseResponse,
 } from "@/lib/api";
+import { useViewer } from "@/lib/viewer";
 import {
+  Badge,
   Button,
   Card,
   CardHeader,
@@ -39,6 +58,7 @@ import {
 import { ChevronToggle, Collapsible, useToast } from "@/components/motion";
 
 const DENSE_TABLE = "[&_th]:py-1.5";
+const SAVED_PRESETS_KEY = "qp.screener.savedPresets.v1";
 
 type LoadState =
   | { state: "idle" }
@@ -51,7 +71,9 @@ const SORT_OPTIONS: { value: string; label: string }[] = [
   { value: "investment_score", label: "投资价值评分" },
   { value: "timing_score", label: "交易时机评分" },
   { value: "risk_score", label: "风险评分（越低越安全）" },
-  { value: "market_cap", label: "市值" },
+  { value: "market_cap", label: "总市值" },
+  { value: "pe_ratio", label: "市盈率 PE" },
+  { value: "pb_ratio", label: "市净率 PB" },
 ];
 
 const EXCLUDED_LABEL: Record<string, string> = {
@@ -59,41 +81,79 @@ const EXCLUDED_LABEL: Record<string, string> = {
   timing: "时机评分未达标",
   risk: "风险评分过高",
   composite: "综合评分未达标",
-  pe: "估值（PE）超出上限",
-  no_price: "缺少价格数据",
+  pe: "市盈率（PE）超出上限或缺失",
+  pb: "市净率（PB）超出上限或缺失",
+  no_price: "缺少有效价格数据",
 };
 
-type FormState = {
+const MARKET_POOL_IDS = new Set(["US", "CN", "HK", "CRYPTO", "ALL"]);
+
+const FALLBACK_MARKETS: ScreenerPoolSpec[] = [
+  { id: "US", label_zh: "美股核心池", market: "US", symbols: [], description_zh: "美股高流动性核心资产" },
+  { id: "CN", label_zh: "A 股核心池", market: "CN", symbols: [], description_zh: "沪深龙头代表资产" },
+  { id: "HK", label_zh: "港股重点池", market: "HK", symbols: [], description_zh: "港股科技与高股息核心标的" },
+  { id: "CRYPTO", label_zh: "加密现货池", market: "CRYPTO", symbols: [], description_zh: "主流加密现货资产" },
+  { id: "ALL", label_zh: "跨市场综合池", market: "ALL", symbols: [], description_zh: "美/A/港/加密综合横截面" },
+];
+
+const FALLBACK_THEMES: ScreenerPoolSpec[] = [
+  { id: "semiconductor", label_zh: "半导体与算力芯片", symbols: [], description_zh: "GPU / 先进制程 / EDA" },
+  { id: "ai_infra", label_zh: "AI 基础设施", symbols: [], description_zh: "云基础设施与大模型算力底座" },
+  { id: "optical", label_zh: "光通信与高速互联", symbols: [], description_zh: "800G/1.6T 光模块与交换芯片" },
+  { id: "liquid_cooling", label_zh: "液冷与温控基建", symbols: [], description_zh: "数据中心热管理与配电设备" },
+  { id: "power", label_zh: "电力与核能基建", symbols: [], description_zh: "AI 数据中心电力与清洁基荷能源" },
+  { id: "storage", label_zh: "高带宽存储与闪存", symbols: [], description_zh: "HBM / DRAM / 企业级存储" },
+];
+
+type ThresholdState = {
   min_investment_score: string;
   min_timing_score: string;
   max_risk_score: string;
   min_composite_score: string;
   max_pe: string;
+  max_pb: string;
   sort_by: string;
   sort_desc: boolean;
 };
 
-const DEFAULT_FORM: FormState = {
-  min_investment_score: "60",
-  min_timing_score: "50",
-  max_risk_score: "65",
-  min_composite_score: "60",
+type FormState = ThresholdState & {
+  pool: string;
+};
+
+type SavedPreset = {
+  id: string;
+  name: string;
+  thresholds: ThresholdState;
+};
+
+const DEFAULT_THRESHOLDS: ThresholdState = {
+  min_investment_score: "55",
+  min_timing_score: "45",
+  max_risk_score: "70",
+  min_composite_score: "55",
   max_pe: "",
+  max_pb: "",
   sort_by: "composite_score",
   sort_desc: true,
 };
 
-const PRESETS: { id: string; label: string; desc: string; form: FormState }[] = [
+const DEFAULT_FORM: FormState = {
+  pool: "US",
+  ...DEFAULT_THRESHOLDS,
+};
+
+const PRESETS: { id: string; label: string; desc: string; thresholds: ThresholdState }[] = [
   {
     id: "all",
     label: "查看全部",
-    desc: "不设门槛，浏览完整横截面评分榜",
-    form: {
+    desc: "不设门槛，瞬时展开当前股票池全量横截面评分榜",
+    thresholds: {
       min_investment_score: "",
       min_timing_score: "",
       max_risk_score: "",
       min_composite_score: "",
       max_pe: "",
+      max_pb: "",
       sort_by: "composite_score",
       sort_desc: true,
     },
@@ -101,13 +161,14 @@ const PRESETS: { id: string; label: string; desc: string; form: FormState }[] = 
   {
     id: "value",
     label: "稳健价值",
-    desc: "投资价值 ≥ 70 · 风险 ≤ 60 · PE ≤ 35",
-    form: {
-      min_investment_score: "70",
+    desc: "投资价值 ≥ 68 · 风险 ≤ 60 · PE ≤ 35",
+    thresholds: {
+      min_investment_score: "68",
       min_timing_score: "",
       max_risk_score: "60",
       min_composite_score: "55",
       max_pe: "35",
+      max_pb: "",
       sort_by: "investment_score",
       sort_desc: true,
     },
@@ -116,12 +177,13 @@ const PRESETS: { id: string; label: string; desc: string; form: FormState }[] = 
     id: "momentum",
     label: "趋势强势",
     desc: "交易时机 ≥ 60 · 综合 ≥ 55",
-    form: {
+    thresholds: {
       min_investment_score: "",
       min_timing_score: "60",
       max_risk_score: "75",
       min_composite_score: "55",
       max_pe: "",
+      max_pb: "",
       sort_by: "timing_score",
       sort_desc: true,
     },
@@ -130,12 +192,13 @@ const PRESETS: { id: string; label: string; desc: string; form: FormState }[] = 
     id: "defensive",
     label: "低风险防守",
     desc: "风险 ≤ 50，按风险从低到高排序",
-    form: {
+    thresholds: {
       min_investment_score: "50",
       min_timing_score: "",
       max_risk_score: "50",
       min_composite_score: "",
       max_pe: "",
+      max_pb: "",
       sort_by: "risk_score",
       sort_desc: false,
     },
@@ -143,10 +206,12 @@ const PRESETS: { id: string; label: string; desc: string; form: FormState }[] = 
 ];
 
 const INPUT =
-  "num w-full rounded-control border border-lineStrong bg-white px-2.5 py-1.5 text-label text-ink outline-none focus:border-accent focus-visible:ring-2 focus-visible:ring-focus/30";
+  "num w-full rounded-control border border-lineStrong bg-panelSolid px-2.5 py-1.5 text-label text-ink outline-none focus:border-accent focus-visible:ring-2 focus-visible:ring-focus/30";
 
 function sortKeyValue(item: ScreenerItem, key: string): number | null {
-  if (item.score_status === "UNAVAILABLE" && key !== "market_cap") return null;
+  if (item.score_status === "UNAVAILABLE" && key !== "market_cap" && key !== "pe_ratio" && key !== "pb_ratio") {
+    return null;
+  }
   switch (key) {
     case "investment_score":
       return item.investment_score ?? null;
@@ -155,22 +220,147 @@ function sortKeyValue(item: ScreenerItem, key: string): number | null {
     case "risk_score":
       return item.risk_score ?? null;
     case "market_cap":
-      return item.market_cap ?? null;
+      return item.market_cap && item.market_cap > 0 ? item.market_cap : null;
+    case "pe_ratio":
+      return item.valuation_applicable !== false && item.pe_ratio && item.pe_ratio > 0 ? item.pe_ratio : null;
+    case "pb_ratio":
+      return item.valuation_applicable !== false && item.pb_ratio && item.pb_ratio > 0 ? item.pb_ratio : null;
     default:
       return item.composite_score ?? null;
   }
 }
 
+function evaluateClientFilters(
+  allItems: ScreenerItem[],
+  f: FormState,
+): {
+  matched: ScreenerItem[];
+  excluded: Record<string, number>;
+  nearMisses: ScreenerNearMissItem[];
+} {
+  const minInv = num(f.min_investment_score);
+  const minTim = num(f.min_timing_score);
+  const maxRisk = num(f.max_risk_score);
+  const minComp = num(f.min_composite_score);
+  const maxPe = num(f.max_pe);
+  const maxPb = num(f.max_pb);
+
+  const matched: ScreenerItem[] = [];
+  const excluded: Record<string, number> = {};
+  const candidates: ScreenerNearMissItem[] = [];
+
+  for (const item of allItems) {
+    if (!item.price || item.price <= 0 || item.score_status === "UNAVAILABLE") {
+      excluded.no_price = (excluded.no_price || 0) + 1;
+      continue;
+    }
+    const reasons: string[] = [];
+    let gap = 0;
+
+    if (minInv !== undefined && item.investment_score < minInv) {
+      const diff = minInv - item.investment_score;
+      gap += diff;
+      reasons.push(`投资评分差 ${diff.toFixed(1)} 分`);
+      excluded.investment = (excluded.investment || 0) + 1;
+    }
+    if (minTim !== undefined && item.timing_score < minTim) {
+      const diff = minTim - item.timing_score;
+      gap += diff;
+      reasons.push(`时机评分差 ${diff.toFixed(1)} 分`);
+      excluded.timing = (excluded.timing || 0) + 1;
+    }
+    if (maxRisk !== undefined && item.risk_score > maxRisk) {
+      const diff = item.risk_score - maxRisk;
+      gap += diff;
+      reasons.push(`风险评分超 ${diff.toFixed(1)} 分`);
+      excluded.risk = (excluded.risk || 0) + 1;
+    }
+    if (minComp !== undefined && item.composite_score < minComp) {
+      const diff = minComp - item.composite_score;
+      gap += diff;
+      reasons.push(`综合评分差 ${diff.toFixed(1)} 分`);
+      excluded.composite = (excluded.composite || 0) + 1;
+    }
+    if (maxPe !== undefined) {
+      if (item.valuation_applicable === false) {
+        gap += 20;
+        reasons.push("加密资产不适用 PE 门槛");
+        excluded.pe = (excluded.pe || 0) + 1;
+      } else if (item.pe_ratio == null || item.pe_ratio <= 0 || item.pe_ratio > maxPe) {
+        const diff = item.pe_ratio && item.pe_ratio > maxPe ? item.pe_ratio - maxPe : 15;
+        gap += diff;
+        reasons.push(item.pe_ratio && item.pe_ratio > maxPe ? `PE 超上限 ${diff.toFixed(1)}` : "缺少正数 PE");
+        excluded.pe = (excluded.pe || 0) + 1;
+      }
+    }
+    if (maxPb !== undefined) {
+      if (item.valuation_applicable === false) {
+        gap += 20;
+        reasons.push("加密资产不适用 PB 门槛");
+        excluded.pb = (excluded.pb || 0) + 1;
+      } else if (item.pb_ratio == null || item.pb_ratio <= 0 || item.pb_ratio > maxPb) {
+        const diff = item.pb_ratio && item.pb_ratio > maxPb ? item.pb_ratio - maxPb : 8;
+        gap += diff;
+        reasons.push(item.pb_ratio && item.pb_ratio > maxPb ? `PB 超上限 ${diff.toFixed(1)}` : "缺少正数 PB");
+        excluded.pb = (excluded.pb || 0) + 1;
+      }
+    }
+
+    if (reasons.length === 0) {
+      matched.push(item);
+    } else {
+      candidates.push({
+        ...item,
+        gap_score: Number(gap.toFixed(2)),
+        miss_reasons: reasons,
+      });
+    }
+  }
+
+  candidates.sort((a, b) => a.gap_score - b.gap_score || b.composite_score - a.composite_score);
+  return { matched, excluded, nearMisses: candidates.slice(0, 5) };
+}
+
 export default function ScreenerPage() {
+  const router = useRouter();
   const { toast } = useToast();
+  const { canAccessPrivate, ready: viewerReady } = useViewer();
+
   const [form, setForm] = useState<FormState>(DEFAULT_FORM);
+  const [appliedForm, setAppliedForm] = useState<FormState>(DEFAULT_FORM);
   const [filtersOpen, setFiltersOpen] = useState(true);
-  const [universe, setUniverse] = useState<{ symbols: string[]; count: number } | null>(null);
+  const [capabilitiesOpen, setCapabilitiesOpen] = useState(false);
+  const [universe, setUniverse] = useState<ScreenerUniverseResponse | null>(null);
   const [universeFailed, setUniverseFailed] = useState(false);
   const [result, setResult] = useState<LoadState>({ state: "idle" });
   const [rescanning, setRescanning] = useState(false);
   const [watchSet, setWatchSet] = useState<Set<string>>(new Set());
   const [watchBusySym, setWatchBusySym] = useState<string | null>(null);
+
+  const [savedPresets, setSavedPresets] = useState<SavedPreset[]>([]);
+  const [presetDraftName, setPresetDraftName] = useState("");
+  const abortRef = useRef<AbortController | null>(null);
+
+  useEffect(() => {
+    try {
+      const raw = window.localStorage.getItem(SAVED_PRESETS_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) setSavedPresets(parsed.slice(0, 8));
+      }
+    } catch {
+      /* ignore */
+    }
+  }, []);
+
+  const persistPresets = (next: SavedPreset[]) => {
+    setSavedPresets(next);
+    try {
+      window.localStorage.setItem(SAVED_PRESETS_KEY, JSON.stringify(next));
+    } catch {
+      /* ignore */
+    }
+  };
 
   const loadUniverse = useCallback(async () => {
     try {
@@ -183,71 +373,147 @@ export default function ScreenerPage() {
   }, []);
 
   const loadWatchlist = useCallback(async () => {
+    if (!canAccessPrivate) {
+      setWatchSet(new Set());
+      return;
+    }
     try {
       const res = await fetchWatchlist();
       setWatchSet(new Set((res.items || []).map((i) => i.canonical_symbol.toUpperCase())));
     } catch {
       /* optional */
     }
-  }, []);
+  }, [canAccessPrivate]);
 
   useEffect(() => {
     loadUniverse();
-    loadWatchlist();
-  }, [loadUniverse, loadWatchlist]);
+  }, [loadUniverse]);
 
-  const scan = useCallback(async (f: FormState) => {
+  useEffect(() => {
+    if (viewerReady) loadWatchlist();
+  }, [viewerReady, loadWatchlist]);
+
+  const scan = useCallback(async (f: FormState, forceNetwork = false) => {
+    setAppliedForm(f);
+    const loadedPoolId =
+      result.state === "ready" ? (result.data.pool?.id || "US") : "";
+    // P1-08: Reuse already-fetched full cross-section (`all_items`) when pool matches and not forcing network refresh!
+    if (
+      !forceNetwork &&
+      result.state === "ready" &&
+      loadedPoolId.toLowerCase() === f.pool.toLowerCase() &&
+      Array.isArray(result.data.all_items) &&
+      result.data.all_items.length > 0
+    ) {
+      return;
+    }
+
+    abortRef.current?.abort();
+    const controller = new AbortController();
+    abortRef.current = controller;
+
     setRescanning(true);
     setResult((prev) => (prev.state === "ready" ? prev : { state: "loading" }));
+    const upperPool = f.pool.toUpperCase();
+    const isMarketPool = MARKET_POOL_IDS.has(upperPool);
     const filters: ScreenerFilters = {
+      market: isMarketPool ? upperPool : undefined,
+      theme: isMarketPool ? undefined : f.pool,
       min_investment_score: num(f.min_investment_score),
       min_timing_score: num(f.min_timing_score),
       max_risk_score: num(f.max_risk_score),
       min_composite_score: num(f.min_composite_score),
       max_pe: num(f.max_pe),
+      max_pb: num(f.max_pb),
       sort_by: f.sort_by,
       sort_desc: f.sort_desc,
     };
     try {
-      const data = await fetchScreener(compact(filters));
+      const data = await fetchScreener(compact(filters), { signal: controller.signal });
+      if (controller.signal.aborted) return;
       setResult({ state: "ready", data });
     } catch (e) {
+      if (controller.signal.aborted) return;
       const err = e as ApiError;
       setResult({ state: "error", error: err.message, code: err.code });
     } finally {
-      setRescanning(false);
+      if (!controller.signal.aborted) {
+        setRescanning(false);
+      }
     }
-  }, []);
+  }, [result]);
 
   useEffect(() => {
-    scan(DEFAULT_FORM);
-  }, [scan]);
+    scan(DEFAULT_FORM, true);
+    return () => abortRef.current?.abort();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const patch = (next: Partial<FormState>) => setForm((prev) => ({ ...prev, ...next }));
 
-  // Auto-select ascending when sorting by risk_score (lower risk = safer first!)
+  const switchPool = (nextPool: string) => {
+    const next = { ...form, pool: nextPool };
+    setForm(next);
+    scan(next, true);
+  };
+
   const handleSortFieldChange = (nextField: string) => {
-    patch({
-      sort_by: nextField,
-      sort_desc: nextField === "risk_score" ? false : true,
+    const sortDesc = nextField === "risk_score" || nextField === "pe_ratio" || nextField === "pb_ratio" ? false : true;
+    const next = { ...form, sort_by: nextField, sort_desc: sortDesc };
+    setForm(next);
+    setAppliedForm((prev) => ({ ...prev, sort_by: nextField, sort_desc: sortDesc }));
+  };
+
+  const toggleColumnSort = (col: string) => {
+    setForm((prev) => {
+      const sortDesc =
+        prev.sort_by === col
+          ? !prev.sort_desc
+          : col === "risk_score" || col === "pe_ratio" || col === "pb_ratio"
+            ? false
+            : true;
+      setAppliedForm((ap) => ({ ...ap, sort_by: col, sort_desc: sortDesc }));
+      return { ...prev, sort_by: col, sort_desc: sortDesc };
     });
   };
 
-  // Clickable table column header for instant zero-wait client-side re-sorting
-  const toggleColumnSort = (col: string) => {
-    setForm((prev) =>
-      prev.sort_by === col
-        ? { ...prev, sort_desc: !prev.sort_desc }
-        : { ...prev, sort_by: col, sort_desc: col === "risk_score" ? false : true },
-    );
+  const applyPreset = (thresholds: ThresholdState) => {
+    const next: FormState = { ...thresholds, pool: form.pool };
+    setForm(next);
+    scan(next, false);
   };
 
-  const applyPreset = (preset: (typeof PRESETS)[number]) => {
-    setForm(preset.form);
-    scan(preset.form);
+  const handleSavePreset = () => {
+    const name = presetDraftName.trim() || `自定义筛选 ${savedPresets.length + 1}`;
+    const entry: SavedPreset = {
+      id: `p_${Date.now()}`,
+      name: name.slice(0, 16),
+      thresholds: {
+        min_investment_score: form.min_investment_score,
+        min_timing_score: form.min_timing_score,
+        max_risk_score: form.max_risk_score,
+        min_composite_score: form.min_composite_score,
+        max_pe: form.max_pe,
+        max_pb: form.max_pb,
+        sort_by: form.sort_by,
+        sort_desc: form.sort_desc,
+      },
+    };
+    const next = [entry, ...savedPresets].slice(0, 8);
+    persistPresets(next);
+    setPresetDraftName("");
+    toast({ tone: "success", title: `已保存筛选预设「${entry.name}」`, durationMs: 2200 });
+  };
+
+  const handleDeletePreset = (id: string) => {
+    persistPresets(savedPresets.filter((p) => p.id !== id));
   };
 
   const toggleWatch = async (symbol: string) => {
+    if (!canAccessPrivate) {
+      router.push(`/login?next=${encodeURIComponent("/screener")}`);
+      return;
+    }
     const key = symbol.toUpperCase();
     const exists = watchSet.has(key);
     setWatchBusySym(key);
@@ -291,41 +557,65 @@ export default function ScreenerPage() {
     }
   };
 
-  // Instant client-side re-sorting whenever sort_by / sort_desc changes (missing/UNAVAILABLE always sink to bottom)
+  const clientEval = useMemo(() => {
+    if (result.state !== "ready") {
+      return { matched: [] as ScreenerItem[], excluded: {} as Record<string, number>, nearMisses: [] as ScreenerNearMissItem[] };
+    }
+    const allItems = result.data.all_items;
+    if (Array.isArray(allItems) && allItems.length > 0) {
+      return evaluateClientFilters(allItems, appliedForm);
+    }
+    return {
+      matched: result.data.items || [],
+      excluded: result.data.excluded || {},
+      nearMisses: result.data.near_misses || [],
+    };
+  }, [result, appliedForm]);
+
   const sortedItems = useMemo(() => {
-    if (result.state !== "ready") return [];
-    const items = [...result.data.items];
+    const items = [...clientEval.matched];
     items.sort((a, b) => {
-      const va = sortKeyValue(a, form.sort_by);
-      const vb = sortKeyValue(b, form.sort_by);
+      const va = sortKeyValue(a, appliedForm.sort_by);
+      const vb = sortKeyValue(b, appliedForm.sort_by);
       const aMissing = va === null || !Number.isFinite(va);
       const bMissing = vb === null || !Number.isFinite(vb);
       if (aMissing && bMissing) return a.symbol.localeCompare(b.symbol);
       if (aMissing) return 1;
       if (bMissing) return -1;
       if (va === vb) return a.symbol.localeCompare(b.symbol);
-      return form.sort_desc ? vb - va : va - vb;
+      return appliedForm.sort_desc ? vb - va : va - vb;
     });
     return items;
-  }, [result, form.sort_by, form.sort_desc]);
+  }, [clientEval.matched, appliedForm.sort_by, appliedForm.sort_desc]);
 
   const excludedRows = useMemo(() => {
-    if (result.state !== "ready") return [];
-    const ex = result.data.excluded || {};
-    return Object.entries(ex)
+    return Object.entries(clientEval.excluded)
       .filter(([, v]) => v > 0)
       .map(([k, v]) => ({ key: k, label: EXCLUDED_LABEL[k] || k, count: v }));
-  }, [result]);
+  }, [clientEval.excluded]);
 
   const activeFilterSummary = useMemo(() => {
     const parts: string[] = [];
-    if (form.min_investment_score) parts.push(`价值 ≥ ${form.min_investment_score}`);
-    if (form.min_timing_score) parts.push(`时机 ≥ ${form.min_timing_score}`);
-    if (form.max_risk_score) parts.push(`风险 ≤ ${form.max_risk_score}`);
-    if (form.min_composite_score) parts.push(`综合 ≥ ${form.min_composite_score}`);
-    if (form.max_pe) parts.push(`PE ≤ ${form.max_pe}`);
+    if (appliedForm.min_investment_score) parts.push(`价值 ≥ ${appliedForm.min_investment_score}`);
+    if (appliedForm.min_timing_score) parts.push(`时机 ≥ ${appliedForm.min_timing_score}`);
+    if (appliedForm.max_risk_score) parts.push(`风险 ≤ ${appliedForm.max_risk_score}`);
+    if (appliedForm.min_composite_score) parts.push(`综合 ≥ ${appliedForm.min_composite_score}`);
+    if (appliedForm.max_pe) parts.push(`PE ≤ ${appliedForm.max_pe}`);
+    if (appliedForm.max_pb) parts.push(`PB ≤ ${appliedForm.max_pb}`);
     return parts.length ? parts.join(" · ") : "无门槛（全量横截面）";
-  }, [form]);
+  }, [appliedForm]);
+
+  const marketPools = universe?.markets?.length ? universe.markets : FALLBACK_MARKETS;
+  const themePools = universe?.themes?.length ? universe.themes : FALLBACK_THEMES;
+  const capabilities: MarketCapabilityRow[] = universe?.capabilities || [];
+  const activePoolLabel =
+    [...marketPools, ...themePools].find((p) => p.id.toLowerCase() === form.pool.toLowerCase())?.label_zh ||
+    (result.state === "ready" ? result.data.pool?.label_zh : "") ||
+    form.pool;
+
+  const formulaText =
+    (result.state === "ready" && result.data.score_formula?.description_zh) ||
+    "综合评分 = 0.45 × 投资价值评分 + 0.35 × 交易时机评分 + 0.20 × (100 − 风险评分)；缺失输入项按 50 分中性先验处理并显式标注。";
 
   const busy = result.state === "loading" || rescanning;
 
@@ -333,58 +623,164 @@ export default function ScreenerPage() {
     <div className={`space-y-3 ${DENSE_TABLE}`}>
       <PageHead
         title="选股雷达"
-        subtitle="按投资价值、交易时机与风险三个独立维度扫描排序，点击列头可瞬时重排，不构成买入建议。"
+        subtitle="跨市场（美股 / A 股 / 港股 / 加密现货）与六大产业主题多因子横截面扫描；同池切换预设与排序 0ms 瞬时生效，不构成买入建议。"
         meta={
-          universe ? (
-            <span className="text-micro text-muted">
-              股票池 <span className="num text-inkSoft">{universe.count}</span> 只 ·{" "}
-              {universe.symbols.slice(0, 8).join("、")}
-              {universe.count > 8 ? " 等" : ""}
-            </span>
-          ) : universeFailed ? (
-            <span className="text-micro text-muted">
-              股票池元信息不可用
+          <span className="text-micro text-muted">
+            当前股票池：<span className="font-semibold text-inkSoft">{activePoolLabel}</span>
+            {result.state === "ready" ? (
+              <>
+                {" "}
+                · 共 <span className="num text-inkSoft">{result.data.total_scanned}</span> 只标的
+              </>
+            ) : universeFailed ? (
               <button
                 type="button"
                 onClick={loadUniverse}
                 className="ml-1.5 text-accent underline-offset-2 hover:underline"
               >
-                重试
+                重试加载元信息
               </button>
-            </span>
-          ) : null
+            ) : null}
+          </span>
         }
         action={
-          <Button
-            variant="secondary"
-            size="sm"
-            onClick={() => scan(form)}
-            loading={busy}
-            icon={<RefreshCw className="h-3.5 w-3.5" />}
-          >
-            刷新扫描
-          </Button>
+          <div className="flex flex-wrap items-center gap-1.5">
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={() => setCapabilitiesOpen((v) => !v)}
+              icon={<Globe2 className="h-3.5 w-3.5 text-accent" />}
+            >
+              {capabilitiesOpen ? "收起跨市场能力" : "跨市场能力矩阵"}
+            </Button>
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={() => scan(form, true)}
+              loading={busy}
+              icon={<RefreshCw className="h-3.5 w-3.5" />}
+            >
+              刷新扫描
+            </Button>
+          </div>
         }
       />
 
+      {/* P3-01 / T23: Cross-Market Capability Disclosure Matrix */}
+      <Collapsible open={capabilitiesOpen}>
+        <Card>
+          <CardHeader
+            title={
+              <span className="flex items-center gap-1.5 text-body">
+                <Globe2 className="h-4 w-4 text-accent" aria-hidden />
+                跨市场能力覆盖矩阵（行情 / 财报 / 研报 / 5Y 预测 / 回测 / 模拟与链上风控）
+              </span>
+            }
+            description="明确披露各市场当前已验证能力、降级回退边界与适用性说明，绝不将不支持的估值或交易链路伪装为可用。"
+          />
+          {capabilities.length === 0 ? (
+            <div className="border-t border-line px-4 py-3 text-micro text-muted">正在加载跨市场能力覆盖清单…</div>
+          ) : (
+            <TableWrap>
+              <thead>
+                <tr>
+                  <Th>市场</Th>
+                  <Th>行情 K 线</Th>
+                  <Th>财务估值</Th>
+                  <Th>深度研报</Th>
+                  <Th>5Y 预测</Th>
+                  <Th>真实成本回测</Th>
+                  <Th>模拟与影子盘</Th>
+                  <Th>边界说明</Th>
+                </tr>
+              </thead>
+              <tbody>
+                {capabilities.map((cap) => (
+                  <tr key={cap.market} className="border-t border-line/70">
+                    <Td className="font-semibold text-ink">{cap.label_zh}</Td>
+                    <Td><CapBadge ok={cap.quote} /></Td>
+                    <Td><CapBadge ok={cap.valuation_applicable} naLabel="不适用 (N/A)" /></Td>
+                    <Td><CapBadge ok={cap.research} /></Td>
+                    <Td><CapBadge ok={cap.prediction_5y} /></Td>
+                    <Td><CapBadge ok={cap.backtest} /></Td>
+                    <Td><CapBadge ok={cap.shadow_paper} /></Td>
+                    <Td className="max-w-[20rem] text-micro text-muted">{cap.notes_zh}</Td>
+                  </tr>
+                ))}
+              </tbody>
+            </TableWrap>
+          )}
+        </Card>
+      </Collapsible>
+
+      {/* Market & Theme Pool Selector + Filter Card */}
       <Card>
+        <div className="space-y-2 border-b border-line px-4 py-3">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="inline-flex items-center gap-1 text-micro font-medium text-muted">
+              <Globe2 className="h-3.5 w-3.5 text-accent" aria-hidden />
+              市场股票池：
+            </span>
+            {marketPools.map((mp) => {
+              const active = form.pool.toUpperCase() === mp.id.toUpperCase();
+              return (
+                <button
+                  key={mp.id}
+                  type="button"
+                  title={mp.description_zh}
+                  onClick={() => switchPool(mp.id)}
+                  className={clsx(
+                    "pressable rounded-pill border px-2.5 py-1 text-micro font-semibold transition-colors duration-fast",
+                    active
+                      ? "border-accent bg-accent text-white shadow-sm"
+                      : "border-lineStrong/80 bg-panelSolid text-inkSoft hover:border-accent/50 hover:bg-accentSoft/60 hover:text-accentStrong",
+                  )}
+                >
+                  {mp.label_zh}
+                  {mp.symbols?.length ? <span className="num ml-1 opacity-80">({mp.symbols.length})</span> : null}
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="inline-flex items-center gap-1 text-micro font-medium text-muted">
+              <Layers className="h-3.5 w-3.5 text-accent" aria-hidden />
+              产业主题池：
+            </span>
+            {themePools.map((tp) => {
+              const active = form.pool.toLowerCase() === tp.id.toLowerCase();
+              return (
+                <button
+                  key={tp.id}
+                  type="button"
+                  title={tp.description_zh}
+                  onClick={() => switchPool(tp.id)}
+                  className={clsx(
+                    "pressable rounded-pill border px-2.5 py-0.5 text-micro font-medium transition-colors duration-fast",
+                    active
+                      ? "border-accent bg-accent text-white shadow-sm"
+                      : "border-line bg-panelAlt/80 text-inkSoft hover:border-accent/50 hover:text-accentStrong",
+                  )}
+                >
+                  {tp.label_zh}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
         <CardHeader
           title={
             <span className="flex flex-wrap items-center gap-2 text-body">
               <Filter className="h-3.5 w-3.5 text-accent" aria-hidden />
-              <span>筛选条件</span>
+              <span>筛选条件与多因子公式</span>
               {!filtersOpen ? (
                 <span className="text-micro font-normal text-muted">· {activeFilterSummary}</span>
               ) : null}
             </span>
           }
-          description={
-            filtersOpen ? (
-              <span className="text-micro text-muted">
-                先选一键预设或按需调整门槛；切换排序字段与方向立即生效，无需重复等待后端扫描。
-              </span>
-            ) : undefined
-          }
+          description={<span className="text-micro text-muted">{formulaText}</span>}
           aside={
             <Button size="sm" variant="ghost" onClick={() => setFiltersOpen((v) => !v)}>
               <ChevronToggle open={filtersOpen} />
@@ -394,21 +790,60 @@ export default function ScreenerPage() {
         />
 
         <Collapsible open={filtersOpen}>
-          <div className="border-t border-line px-4 pt-3">
-            {/* One-Click Presets */}
-            <div className="flex flex-wrap items-center gap-1.5 pb-2.5">
+          <div className="space-y-2 border-t border-line px-4 pt-3 pb-2.5">
+            <div className="flex flex-wrap items-center gap-1.5">
               <span className="text-micro font-medium text-muted">快捷策略预设：</span>
               {PRESETS.map((p) => (
                 <button
                   key={p.id}
                   type="button"
                   title={p.desc}
-                  onClick={() => applyPreset(p)}
-                  className="pressable rounded-pill border border-lineStrong/80 bg-white/85 px-2.5 py-1 text-micro font-medium text-inkSoft hover:border-accent/50 hover:bg-accentSoft/60 hover:text-accentStrong"
+                  onClick={() => applyPreset(p.thresholds)}
+                  className="pressable rounded-pill border border-lineStrong/80 bg-panelSolid px-2.5 py-1 text-micro font-medium text-inkSoft hover:border-accent/50 hover:bg-accentSoft/60 hover:text-accentStrong"
                 >
                   {p.label}
                 </button>
               ))}
+              {savedPresets.map((sp) => (
+                <span
+                  key={sp.id}
+                  className="inline-flex items-center rounded-pill border border-accent/40 bg-accentSoft/40 pl-2.5 pr-1 py-0.5 text-micro font-medium text-accentStrong"
+                >
+                  <button
+                    type="button"
+                    onClick={() => applyPreset(sp.thresholds)}
+                    className="pressable hover:underline"
+                  >
+                    {sp.name}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleDeletePreset(sp.id)}
+                    aria-label={`删除预设 ${sp.name}`}
+                    className="ml-1 rounded-full p-0.5 text-muted hover:text-negative"
+                  >
+                    <Trash2 className="h-3 w-3" aria-hidden />
+                  </button>
+                </span>
+              ))}
+            </div>
+
+            <div className="flex flex-wrap items-center gap-1.5">
+              <input
+                value={presetDraftName}
+                onChange={(e) => setPresetDraftName(e.target.value)}
+                placeholder="保存当前门槛为常用预设（如：港股低估值）"
+                className="h-7 w-60 rounded-control border border-line bg-panelSolid px-2 text-micro text-ink placeholder:text-mutedSoft focus:border-accent focus:outline-none"
+              />
+              <Button
+                type="button"
+                size="sm"
+                variant="ghost"
+                onClick={handleSavePreset}
+                icon={<BookmarkPlus className="h-3.5 w-3.5 text-accent" />}
+              >
+                保存预设
+              </Button>
             </div>
           </div>
 
@@ -416,7 +851,7 @@ export default function ScreenerPage() {
             className="grid gap-2.5 border-t border-line/70 px-4 py-3 sm:grid-cols-2 lg:grid-cols-4"
             onSubmit={(e) => {
               e.preventDefault();
-              scan(form);
+              scan(form, false);
             }}
           >
             <GroupLabel>评分门槛</GroupLabel>
@@ -457,14 +892,23 @@ export default function ScreenerPage() {
               />
             </Field>
 
-            <GroupLabel>估值与瞬时排序</GroupLabel>
-            <Field label="最高市盈率 PE" hint="留空不限制">
+            <GroupLabel>估值上限与瞬时排序</GroupLabel>
+            <Field label="最高市盈率 PE" hint="加密资产不适用">
               <input
                 className={INPUT}
                 inputMode="decimal"
                 placeholder="不限"
                 value={form.max_pe}
                 onChange={(e) => patch({ max_pe: e.target.value })}
+              />
+            </Field>
+            <Field label="最高市净率 PB" hint="加密资产不适用">
+              <input
+                className={INPUT}
+                inputMode="decimal"
+                placeholder="不限"
+                value={form.max_pb}
+                onChange={(e) => patch({ max_pb: e.target.value })}
               />
             </Field>
             <Field label="排序字段">
@@ -480,16 +924,6 @@ export default function ScreenerPage() {
                 ))}
               </select>
             </Field>
-            <Field label="排序方向">
-              <select
-                className={INPUT}
-                value={form.sort_desc ? "desc" : "asc"}
-                onChange={(e) => patch({ sort_desc: e.target.value === "desc" })}
-              >
-                <option value="desc">从高到低</option>
-                <option value="asc">从低到高</option>
-              </select>
-            </Field>
             <div className="flex items-end gap-1.5">
               <Button type="submit" variant="primary" loading={busy} className="flex-1">
                 应用筛选
@@ -498,10 +932,11 @@ export default function ScreenerPage() {
                 type="button"
                 variant="secondary"
                 onClick={() => {
-                  setForm(DEFAULT_FORM);
-                  scan(DEFAULT_FORM);
+                  const resetState: FormState = { ...DEFAULT_THRESHOLDS, pool: form.pool };
+                  setForm(resetState);
+                  scan(resetState, false);
                 }}
-                title="恢复默认筛选条件"
+                title="恢复当前股票池默认门槛"
               >
                 重置
               </Button>
@@ -515,7 +950,7 @@ export default function ScreenerPage() {
           title="筛选结果"
           description={
             <span className="text-micro text-muted">
-              列表仅代表符合条件，请点入个股核对证据链；点击任意带箭头的表头可瞬时切换排序。
+              列表仅代表符合当前定量条件，点击标的核对完整证据链；带箭头的列头支持瞬时切换升降序。
             </span>
           }
           aside={
@@ -525,14 +960,15 @@ export default function ScreenerPage() {
                   tone={result.data.status === "OK" ? "positive" : "caution"}
                   title={
                     result.data.status === "OK"
-                      ? "股票池内全部标的都完成了评估"
+                      ? "股票池内全部标的均已完成评估"
                       : "部分标的评分失败，结论不覆盖它们"
                   }
                 >
-                  {result.data.status === "OK" ? "评估完整" : "评估不完整"}
+                  {result.data.status === "OK" ? "评估完整" : "部分覆盖"}
                 </Pill>
                 <span className="text-micro text-muted">
-                  命中 <span className="num font-semibold text-ink">{result.data.matches_count}</span>
+                  命中 <span className="num font-semibold text-ink">{sortedItems.length}</span> /{" "}
+                  <span className="num">{result.data.evaluated_count}</span>
                 </span>
               </div>
             ) : null
@@ -540,15 +976,15 @@ export default function ScreenerPage() {
         />
 
         {result.state === "idle" || result.state === "loading" ? (
-          <LoadingBlock label="正在拉取行情并按规则评分，首次执行可能需要十余秒…" rows={5} />
+          <LoadingBlock label={`正在扫描 ${activePoolLabel} 行情、财务估值与三维护航评分…`} rows={5} />
         ) : null}
 
         {result.state === "error" ? (
           <ErrorBlock
             title="筛选失败"
-            message={`${result.error}${result.code ? `（${result.code}）` : ""}。此时「0 个结果」不代表没有符合条件的股票。`}
+            message={`${result.error}${result.code ? `（${result.code}）` : ""}。此时「0 个结果」不代表没有符合条件的标的。`}
             retrying={rescanning}
-            onRetry={() => scan(form)}
+            onRetry={() => scan(form, true)}
           />
         ) : null}
 
@@ -577,13 +1013,13 @@ export default function ScreenerPage() {
               <Stat label="股票池" value={result.data.total_scanned} />
               <Stat label="已评估" value={result.data.evaluated_count} />
               <Stat label="失败" value={result.data.failed_count} />
-              <Stat label="命中" value={result.data.matches_count} />
+              <Stat label="命中" value={sortedItems.length} />
               <span className="num ml-auto">更新于 {formatDateTime(result.data.as_of) || "—"}</span>
             </div>
 
             {excludedRows.length > 0 ? (
               <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1 border-t border-line px-4 py-1.5 text-micro text-muted">
-                <span className="text-inkSoft">被排除</span>
+                <span className="text-inkSoft">未命中原因分布：</span>
                 {excludedRows.map((r) => (
                   <span key={r.key}>
                     {r.label} <span className="num text-inkSoft">{r.count}</span>
@@ -593,75 +1029,91 @@ export default function ScreenerPage() {
             ) : null}
 
             {sortedItems.length === 0 ? (
-              <EmptyBlock
-                title="没有标的满足当前条件"
-                description={
-                  result.data.failed_count > 0
-                    ? `另有 ${result.data.failed_count} 只标的数据缺失未参与筛选，可一键查看全量榜单或放宽门槛。`
-                    : "当前门槛较严格，可点击「查看全部标的」浏览完整评分排序。"
-                }
-                action={
-                  <div className="flex flex-wrap items-center gap-2">
-                    <Button size="sm" variant="primary" onClick={() => applyPreset(PRESETS[0])}>
-                      查看全部标的
-                    </Button>
-                    <Button
-                      size="sm"
-                      variant="secondary"
-                      onClick={() => {
-                        setForm(DEFAULT_FORM);
-                        scan(DEFAULT_FORM);
-                      }}
-                    >
-                      恢复默认条件
-                    </Button>
-                  </div>
-                }
-              />
+              <div className="space-y-3 pb-3">
+                <EmptyBlock
+                  title="没有标的满足当前筛选门槛"
+                  description={
+                    result.data.failed_count > 0
+                      ? `另有 ${result.data.failed_count} 只标的数据缺失未参与筛选；点击「查看全部标的」无需重新扫描即可瞬时展开全池排序。`
+                      : "当前门槛较严格，可点击「查看全部标的」瞬时展开完整评分榜，或参考下方最接近门槛的观察候选。"
+                  }
+                  action={
+                    <div className="flex flex-wrap items-center gap-2">
+                      <Button
+                        size="sm"
+                        variant="primary"
+                        onClick={() => applyPreset(PRESETS[0].thresholds)}
+                      >
+                        查看全部标的（瞬时展开）
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="secondary"
+                        onClick={() => applyPreset(DEFAULT_THRESHOLDS)}
+                      >
+                        恢复默认门槛
+                      </Button>
+                    </div>
+                  }
+                />
+              </div>
             ) : (
               <TableWrap>
                 <thead>
                   <tr>
-                    <Th>标的</Th>
-                    <Th align="right">价格</Th>
+                    <Th className="sticky left-0 z-10 bg-panelSolid/95 backdrop-blur-sm">标的与核心驱动</Th>
+                    <Th align="right">现价</Th>
                     <Th align="right">涨跌</Th>
                     <SortableTh
                       label="市值"
                       col="market_cap"
-                      activeCol={form.sort_by}
-                      desc={form.sort_desc}
+                      activeCol={appliedForm.sort_by}
+                      desc={appliedForm.sort_desc}
                       onToggle={toggleColumnSort}
                     />
-                    <Th align="right">PE</Th>
+                    <SortableTh
+                      label="PE"
+                      col="pe_ratio"
+                      activeCol={appliedForm.sort_by}
+                      desc={appliedForm.sort_desc}
+                      onToggle={toggleColumnSort}
+                    />
+                    <SortableTh
+                      label="PB"
+                      col="pb_ratio"
+                      activeCol={appliedForm.sort_by}
+                      desc={appliedForm.sort_desc}
+                      onToggle={toggleColumnSort}
+                    />
                     <SortableTh
                       label="投资"
                       col="investment_score"
-                      activeCol={form.sort_by}
-                      desc={form.sort_desc}
+                      activeCol={appliedForm.sort_by}
+                      desc={appliedForm.sort_desc}
                       onToggle={toggleColumnSort}
                     />
                     <SortableTh
                       label="时机"
                       col="timing_score"
-                      activeCol={form.sort_by}
-                      desc={form.sort_desc}
+                      activeCol={appliedForm.sort_by}
+                      desc={appliedForm.sort_desc}
                       onToggle={toggleColumnSort}
                     />
                     <SortableTh
                       label="风险"
                       col="risk_score"
-                      activeCol={form.sort_by}
-                      desc={form.sort_desc}
+                      activeCol={appliedForm.sort_by}
+                      desc={appliedForm.sort_desc}
                       onToggle={toggleColumnSort}
                     />
                     <SortableTh
                       label="综合"
                       col="composite_score"
-                      activeCol={form.sort_by}
-                      desc={form.sort_desc}
+                      activeCol={appliedForm.sort_by}
+                      desc={appliedForm.sort_desc}
                       onToggle={toggleColumnSort}
                     />
-                    <Th align="right">数据</Th>
+                    <Th align="right">数据质量</Th>
                     <Th align="right">自选</Th>
                   </tr>
                 </thead>
@@ -674,6 +1126,7 @@ export default function ScreenerPage() {
                         item={item}
                         inWatch={watchSet.has(key)}
                         watchBusy={watchBusySym === key}
+                        canAccessPrivate={canAccessPrivate}
                         onToggleWatch={() => toggleWatch(item.symbol)}
                       />
                     );
@@ -682,9 +1135,52 @@ export default function ScreenerPage() {
               </TableWrap>
             )}
 
+            {/* P1-03 / T12: Near-Miss Candidates when strict filters leave 0 or <= 2 matches */}
+            {sortedItems.length <= 2 && clientEval.nearMisses.length > 0 ? (
+              <div className="border-t border-line px-4 py-3">
+                <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <span className="text-label font-semibold text-ink">
+                      最接近当前门槛的观察候选（差距最小 Top {clientEval.nearMisses.length}）
+                    </span>
+                    <span className="ml-2 text-micro text-muted">
+                      仅用于辅助判断门槛是否过严，不自动视作命中
+                    </span>
+                  </div>
+                  <Badge tone="caution">门槛边界参考</Badge>
+                </div>
+                <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+                  {clientEval.nearMisses.map((nm) => (
+                    <Link
+                      key={nm.symbol}
+                      href={`/stock/${encodeURIComponent(nm.symbol)}`}
+                      className="rounded-control border border-line bg-panelAlt/60 p-2.5 transition-colors duration-fast hover:border-accent/50"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="num text-label font-semibold text-ink">
+                          {nm.symbol}{" "}
+                          <span className="font-normal text-micro text-muted">{nm.name}</span>
+                        </span>
+                        <span className="num text-micro font-semibold text-accentStrong">
+                          综合 {fmtNumber(nm.composite_score, 0)}
+                        </span>
+                      </div>
+                      <div className="mt-1 flex flex-wrap gap-1 text-nano text-caution">
+                        {(nm.miss_reasons || []).map((r: string, idx: number) => (
+                          <span key={idx} className="rounded bg-cautionSoft/60 px-1.5 py-0.5">
+                            {r}
+                          </span>
+                        ))}
+                      </div>
+                    </Link>
+                  ))}
+                </div>
+              </div>
+            ) : null}
+
             {result.data.score_note ? (
               <div className="border-t border-line px-4 py-2.5">
-                <Notice tone="info" title="评分口径说明">
+                <Notice tone="info" title="评分口径与数据完整性说明">
                   <span className="text-micro">{result.data.score_note}</span>
                 </Notice>
               </div>
@@ -694,6 +1190,11 @@ export default function ScreenerPage() {
       </Card>
     </div>
   );
+}
+
+function CapBadge({ ok, naLabel = "规划/降级" }: { ok: boolean; naLabel?: string }) {
+  if (ok) return <Badge tone="positive">已支持</Badge>;
+  return <Badge tone="neutral">{naLabel}</Badge>;
 }
 
 function SortableTh({
@@ -737,44 +1238,85 @@ function ScreenerRow({
   item,
   inWatch,
   watchBusy,
+  canAccessPrivate,
   onToggleWatch,
 }: {
   item: ScreenerItem;
   inWatch: boolean;
   watchBusy: boolean;
+  canAccessPrivate: boolean;
   onToggleWatch: () => void;
 }) {
   const unavailable = item.score_status === "UNAVAILABLE";
   const scoreTitle = unavailable ? "数据源未返回足够输入，该标的没有可用评分" : undefined;
-  const ccy = inferCurrencyFromSymbol(item.symbol);
+  const ccy = item.currency || inferCurrencyFromSymbol(item.symbol);
+  const valApplicable = item.valuation_applicable !== false;
+  const incompleteTitle =
+    item.inputs_complete === false
+      ? `部分输入暂缺（${[item.fundamentals_status, item.risk_inputs_status].filter(Boolean).join(" / ") || "财务或波动率项"}），已按 50 分中性先验处理`
+      : undefined;
 
   return (
     <tr className="group transition-colors duration-fast hover:bg-accent/[0.04]">
-      <Td>
-        <Link href={`/stock/${encodeURIComponent(item.symbol)}`} className="inline-flex items-baseline gap-1.5">
-          <span className="num text-label font-semibold text-ink group-hover:text-accentStrong">
-            {item.symbol}
-          </span>
-          <span className="max-w-[14rem] truncate text-micro text-muted">{item.name}</span>
-          {unavailable ? (
-            <Pill tone="negative" title={scoreTitle}>
-              <AlertTriangle className="h-2.5 w-2.5" aria-hidden />
-              无评分
-            </Pill>
+      <Td className="sticky left-0 z-10 bg-panelSolid/95 backdrop-blur-sm">
+        <Link href={`/stock/${encodeURIComponent(item.symbol)}`} className="block">
+          <div className="flex flex-wrap items-baseline gap-1.5">
+            <span className="num text-label font-semibold text-ink group-hover:text-accentStrong">
+              {item.symbol}
+            </span>
+            <span className="max-w-[11rem] truncate text-micro text-muted">{item.name}</span>
+            {unavailable ? (
+              <Pill tone="negative" title={scoreTitle}>
+                <AlertTriangle className="h-2.5 w-2.5" aria-hidden />
+                无评分
+              </Pill>
+            ) : item.inputs_complete === false ? (
+              <Pill tone="caution" title={incompleteTitle}>
+                含缺省中性项
+              </Pill>
+            ) : null}
+          </div>
+          {item.primary_driver_zh ? (
+            <div className="mt-0.5 max-w-[16rem] truncate text-nano text-muted">
+              {item.primary_driver_zh}
+            </div>
           ) : null}
         </Link>
       </Td>
       <Td align="right" className="num text-ink">
-        {item.price ? fmtMoney(item.price, 2, ccy) : "—"}
+        {item.price && item.price > 0 ? fmtMoney(item.price, 2, ccy) : "—"}
       </Td>
       <Td align="right">
-        <DeltaText value={item.price ? item.change_percent : null} />
+        <DeltaText value={item.price && item.price > 0 ? item.change_percent : null} />
       </Td>
       <Td align="right" className="num text-muted">
-        {fmtCompact(item.market_cap, ccy)}
+        {item.market_cap && item.market_cap > 0 ? fmtCompact(item.market_cap, ccy) : "—"}
       </Td>
       <Td align="right" className="num text-muted">
-        {item.pe_ratio ? fmtNumber(item.pe_ratio, 1) : "—"}
+        {!valApplicable ? (
+          <span className="text-mutedSoft" title="加密现货资产无公司财报市盈率">
+            N/A
+          </span>
+        ) : item.pe_ratio != null && item.pe_ratio > 0 ? (
+          fmtNumber(item.pe_ratio, 1)
+        ) : item.pe_ratio != null && item.pe_ratio < 0 ? (
+          <span className="text-caution" title={`TTM 市盈率为负（${item.pe_ratio.toFixed(1)}）`}>
+            亏损
+          </span>
+        ) : (
+          "—"
+        )}
+      </Td>
+      <Td align="right" className="num text-muted">
+        {!valApplicable ? (
+          <span className="text-mutedSoft" title="加密现货资产无公司财报市净率">
+            N/A
+          </span>
+        ) : item.pb_ratio != null && item.pb_ratio > 0 ? (
+          fmtNumber(item.pb_ratio, 2)
+        ) : (
+          "—"
+        )}
       </Td>
       <Td align="right" className="num text-inkSoft">
         <Score value={item.investment_score} unavailable={unavailable} title={scoreTitle} />
@@ -796,17 +1338,35 @@ function ScreenerRow({
           type="button"
           disabled={watchBusy}
           onClick={onToggleWatch}
-          aria-pressed={inWatch}
-          aria-label={inWatch ? `从自选移除 ${item.symbol}` : `将 ${item.symbol} 加入自选`}
-          title={inWatch ? "已在自选（点击移除）" : "一键加入自选"}
+          aria-pressed={canAccessPrivate ? inWatch : undefined}
+          aria-label={
+            !canAccessPrivate
+              ? `登录后可将 ${item.symbol} 加入个人自选`
+              : inWatch
+                ? `从自选移除 ${item.symbol}`
+                : `将 ${item.symbol} 加入自选`
+          }
+          title={
+            !canAccessPrivate
+              ? "登录后可保存到个人自选池"
+              : inWatch
+                ? "已在自选（点击移除）"
+                : "一键加入自选"
+          }
           className={clsx(
             "pressable inline-flex h-7 w-7 items-center justify-center rounded-full disabled:opacity-45",
-            inWatch
-              ? "bg-cautionSoft/90 text-caution"
-              : "text-mutedSoft hover:bg-panelAlt hover:text-caution",
+            !canAccessPrivate
+              ? "text-mutedSoft hover:bg-panelAlt hover:text-accent"
+              : inWatch
+                ? "bg-cautionSoft/90 text-caution"
+                : "text-mutedSoft hover:bg-panelAlt hover:text-caution",
           )}
         >
-          <Star className={clsx("h-3.5 w-3.5", inWatch && "fill-current")} aria-hidden />
+          {!canAccessPrivate ? (
+            <Lock className="h-3 w-3" aria-hidden />
+          ) : (
+            <Star className={clsx("h-3.5 w-3.5", inWatch && "fill-current")} aria-hidden />
+          )}
         </button>
       </Td>
     </tr>
@@ -850,8 +1410,8 @@ function GroupLabel({ children }: { children: ReactNode }) {
 
 function Field({ label, hint, children }: { label: string; hint?: string; children: ReactNode }) {
   return (
-    <label className="block space-y-1">
-      <div className="flex items-baseline justify-between gap-2">
+    <label className="block min-w-0 space-y-1">
+      <div className="flex flex-wrap items-baseline justify-between gap-2">
         <span className="text-micro font-medium text-inkSoft">{label}</span>
         {hint ? <span className="text-nano text-muted">{hint}</span> : null}
       </div>

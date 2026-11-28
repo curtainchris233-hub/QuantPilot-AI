@@ -428,6 +428,7 @@ def run_12_stage_validation(
     s3_pass = bool(full_bt.get("success")) and int(bt_m.get("trade_count") or 0) >= 5 and float(bt_m.get("total_return_pct") or -999.0) > -15.0
     if not s3_pass:
         failure_reasons.append("STAGE_3_REALISTIC_BACKTEST_FAILED")
+    s3_cost_drag = float(bt_m.get("cost_drag_pct") if bt_m.get("cost_drag_pct") is not None else (bt_m.get("fee_drag_pct") or 0.0))
     stages.append(
         _stage(
             3,
@@ -437,14 +438,15 @@ def run_12_stage_validation(
             (
                 f"NEXT_OPEN 次日开盘撮合 + {mkt} 真实税费/整手/涨跌停规则：净收益 {float(bt_m.get('total_return_pct') or 0.0):+.2f}%、"
                 f"Sharpe {bt_m.get('sharpe_ratio')}、闭环成交 {bt_m.get('trade_count', 0)} 笔、"
-                f"累计费用拖累 {float(bt_m.get('fee_drag_pct') or 0.0):.2f}%（T+1/涨跌停/停牌拦截 {exec_rules.get('blocked_fills_count', 0)} 次）。"
+                f"累计费用拖累 {s3_cost_drag:.2f}%（T+1/涨跌停/停牌拦截 {exec_rules.get('blocked_fills_count', 0)} 次）。"
             ),
             {
                 "net_return_pct": bt_m.get("total_return_pct"),
                 "sharpe_ratio": bt_m.get("sharpe_ratio"),
                 "max_drawdown_pct": bt_m.get("max_drawdown_pct"),
                 "trade_count": bt_m.get("trade_count"),
-                "fee_drag_pct": bt_m.get("fee_drag_pct"),
+                "cost_drag_pct": s3_cost_drag,
+                "fee_drag_pct": s3_cost_drag,
                 "annual_turnover_pct": bt_m.get("annual_turnover_pct"),
                 "execution_rules": exec_rules,
             },
@@ -704,10 +706,12 @@ def run_12_stage_validation(
             max_bar_volume_pct=adv_cap,
         )
         sm = st_bt.get("metrics") or {}
+        st_drag = sm.get("cost_drag_pct") if sm.get("cost_drag_pct") is not None else sm.get("fee_drag_pct")
         stress_runs[label] = {
             "return_pct": sm.get("total_return_pct"),
             "sharpe": sm.get("sharpe_ratio"),
-            "fee_drag_pct": sm.get("fee_drag_pct"),
+            "cost_drag_pct": st_drag,
+            "fee_drag_pct": st_drag,
         }
     stress_2x_ret = float((stress_runs["2x"].get("return_pct")) or -999.0)
     s8_pass = stress_2x_ret > float(thresholds["min_stress_2x_return_pct"])

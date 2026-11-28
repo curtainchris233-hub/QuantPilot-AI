@@ -35,6 +35,7 @@ export function PriceAlertModal({
   const { mounted, state } = usePresence(open, 190);
   const titleId = useId();
   const inputRef = useRef<HTMLInputElement | null>(null);
+  const formRef = useRef<HTMLFormElement | null>(null);
 
   const [symbol, setSymbol] = useState(defaultSymbol.toUpperCase());
   const [targetType, setTargetType] = useState<"PRICE" | "SMA">("PRICE");
@@ -48,6 +49,7 @@ export function PriceAlertModal({
 
   useEffect(() => {
     if (!open) return;
+    const prevFocus = document.activeElement as HTMLElement | null;
     setSymbol(defaultSymbol.toUpperCase());
     setErrMsg(null);
     if (currentPrice && currentPrice > 0) {
@@ -58,12 +60,34 @@ export function PriceAlertModal({
     }
     const timer = window.setTimeout(() => inputRef.current?.focus(), 40);
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && !submitting) onClose();
+      if (e.key === "Escape" && !submitting) {
+        e.preventDefault();
+        onClose();
+        return;
+      }
+      if (e.key === "Tab" && formRef.current) {
+        const focusables = Array.from(
+          formRef.current.querySelectorAll<HTMLElement>(
+            'button:not([disabled]), a[href], input:not([disabled]), [tabindex]:not([tabindex="-1"])',
+          ),
+        );
+        if (!focusables.length) return;
+        const first = focusables[0];
+        const last = focusables[focusables.length - 1];
+        if (e.shiftKey && document.activeElement === first) {
+          e.preventDefault();
+          last.focus();
+        } else if (!e.shiftKey && document.activeElement === last) {
+          e.preventDefault();
+          first.focus();
+        }
+      }
     };
     document.addEventListener("keydown", onKey);
     return () => {
       window.clearTimeout(timer);
       document.removeEventListener("keydown", onKey);
+      prevFocus?.focus?.();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, defaultSymbol]);
@@ -150,6 +174,7 @@ export function PriceAlertModal({
         aria-hidden
       />
       <form
+        ref={formRef}
         onSubmit={handleSubmit}
         role="dialog"
         aria-modal="true"
@@ -197,7 +222,7 @@ export function PriceAlertModal({
                 value={symbol}
                 onChange={(e) => setSymbol(e.target.value.toUpperCase())}
                 placeholder="NVDA / 0700.HK / 600519.SH"
-                className="num mt-1 h-9 w-full rounded-control border border-lineStrong bg-white/90 px-3 text-body font-semibold text-ink placeholder:font-normal placeholder:text-mutedSoft focus:border-accent focus:outline-none focus:ring-2 focus:ring-focus/25"
+                className="num mt-1 h-9 w-full rounded-control border border-lineStrong bg-panelSolid px-3 text-body font-semibold text-ink placeholder:font-normal placeholder:text-mutedSoft focus:border-accent focus:outline-none focus:ring-2 focus:ring-focus/25"
               />
             </label>
             <div>
@@ -231,7 +256,7 @@ export function PriceAlertModal({
                   "pressable flex items-center justify-center gap-1.5 rounded-control border py-2 text-label font-medium",
                   condition === "ABOVE"
                     ? "border-positive/40 bg-positiveSoft text-positive shadow-subcard"
-                    : "border-line bg-white/70 text-inkSoft hover:bg-white",
+                    : "border-line bg-panelSolid text-inkSoft hover:bg-panelAlt",
                 )}
               >
                 <TrendingUp className="h-3.5 w-3.5" aria-hidden />
@@ -244,7 +269,7 @@ export function PriceAlertModal({
                   "pressable flex items-center justify-center gap-1.5 rounded-control border py-2 text-label font-medium",
                   condition === "BELOW"
                     ? "border-negative/40 bg-negativeSoft text-negative shadow-subcard"
-                    : "border-line bg-white/70 text-inkSoft hover:bg-white",
+                    : "border-line bg-panelSolid text-inkSoft hover:bg-panelAlt",
                 )}
               >
                 <TrendingDown className="h-3.5 w-3.5" aria-hidden />
@@ -284,7 +309,7 @@ export function PriceAlertModal({
                 value={targetPrice}
                 onChange={(e) => setTargetPrice(e.target.value)}
                 placeholder="输入目标价，例如 150.00"
-                className="num mt-1 h-9 w-full rounded-control border border-lineStrong bg-white/90 px-3 text-body font-semibold text-ink focus:border-accent focus:outline-none focus:ring-2 focus:ring-focus/25"
+                className="num mt-1 h-9 w-full rounded-control border border-lineStrong bg-panelSolid px-3 text-body font-semibold text-ink focus:border-accent focus:outline-none focus:ring-2 focus:ring-focus/25"
               />
               {hasLivePrice ? (
                 <div className="mt-1.5 flex flex-wrap gap-1.5">
@@ -293,7 +318,7 @@ export function PriceAlertModal({
                       key={pct}
                       type="button"
                       onClick={() => applyQuickOffset(pct)}
-                      className="pressable num rounded-pill border border-line bg-white/75 px-2.5 py-0.5 text-[11px] font-medium text-inkSoft hover:border-accent/40 hover:text-accentStrong"
+                      className="pressable num rounded-pill border border-line bg-panelSolid px-2.5 py-0.5 text-[11px] font-medium text-inkSoft hover:border-accent/40 hover:text-accentStrong"
                     >
                       {pct > 0 ? `+${pct}%` : `${pct}%`}
                     </button>
@@ -320,7 +345,7 @@ export function PriceAlertModal({
                       "pressable flex flex-col items-center rounded-control border py-2",
                       smaPeriod === p.value
                         ? "border-accent/50 bg-accentSoft text-accentStrong shadow-subcard"
-                        : "border-line bg-white/75 text-inkSoft hover:bg-white",
+                        : "border-line bg-panelSolid text-inkSoft hover:bg-panelAlt",
                     )}
                   >
                     <span className="num text-label font-semibold">{p.label}</span>
@@ -339,11 +364,11 @@ export function PriceAlertModal({
               onChange={(e) => setNote(e.target.value)}
               maxLength={120}
               placeholder="例如：放量突破前高考虑建仓 / 跌破止损线复核"
-              className="mt-1 h-9 w-full rounded-control border border-lineStrong bg-white/90 px-3 text-label text-ink placeholder:text-mutedSoft focus:border-accent focus:outline-none focus:ring-2 focus:ring-focus/25"
+              className="mt-1 h-9 w-full rounded-control border border-lineStrong bg-panelSolid px-3 text-label text-ink placeholder:text-mutedSoft focus:border-accent focus:outline-none focus:ring-2 focus:ring-focus/25"
             />
           </label>
 
-          <label className="flex cursor-pointer items-center justify-between rounded-[11px] border border-line bg-white/65 px-3 py-2">
+          <label className="flex cursor-pointer items-center justify-between rounded-[11px] border border-line bg-panelSolid px-3 py-2">
             <span className="text-micro font-medium text-inkSoft">
               触发时同步发送至 Webhook（飞书 / 钉钉 / Bark / Telegram）
             </span>

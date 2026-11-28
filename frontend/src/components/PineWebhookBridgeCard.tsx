@@ -2,10 +2,12 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import {
   Check,
   Copy,
   KeyRound,
+  Lock,
   RefreshCw,
   Send,
   ShieldCheck,
@@ -21,6 +23,7 @@ import {
   type TradingViewWebhookEventItem,
   type WebhookEventsListResponse,
 } from "@/lib/api";
+import { useViewer } from "@/lib/viewer";
 import {
   Button,
   Card,
@@ -113,7 +116,9 @@ export function PineWebhookBridgeCard({
   onOpenTradePlan?: (plan: TradePlan) => void;
   onLedgerUpdated?: () => void;
 }) {
+  const router = useRouter();
   const { toast } = useToast();
+  const { canAccessPrivate } = useViewer();
   const [data, setData] = useState<WebhookEventsListResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [errMsg, setErrMsg] = useState<string | null>(null);
@@ -164,6 +169,10 @@ export function PineWebhookBridgeCard({
   };
 
   const handleAutoGenerateSecret = async () => {
+    if (!canAccessPrivate) {
+      router.push("/login?next=%2Fsignals%3Ftab%3Dalerts%26sub%3Drules");
+      return;
+    }
     setSavingSecret(true);
     try {
       const res = await saveWebhookSecret({ auto_generate: true });
@@ -183,6 +192,10 @@ export function PineWebhookBridgeCard({
   };
 
   const handleSaveCustomSecret = async () => {
+    if (!canAccessPrivate) {
+      router.push("/login?next=%2Fsignals%3Ftab%3Dalerts%26sub%3Drules");
+      return;
+    }
     if (customSecret.trim().length < 12) {
       toast({ tone: "warn", title: "密钥过短", description: "自定义 Webhook 密钥至少需 12 位字符。" });
       return;
@@ -203,6 +216,10 @@ export function PineWebhookBridgeCard({
   };
 
   const handleSimulate = async () => {
+    if (!canAccessPrivate) {
+      router.push("/login?next=%2Fsignals%3Ftab%3Dalerts%26sub%3Drules");
+      return;
+    }
     const preset = SIM_PRESETS.find((p) => p.id === presetId) || SIM_PRESETS[0];
     setSimulating(true);
     try {
@@ -257,7 +274,7 @@ export function PineWebhookBridgeCard({
               onClick={() => setConfigOpen((v) => !v)}
               icon={<SlidersHorizontal className="h-3.5 w-3.5" />}
             >
-              {configOpen ? "收起接入配置" : "接入地址与密钥"}
+              {configOpen ? "收起接入说明" : canAccessPrivate ? "接入地址与密钥" : "接入架构说明"}
             </Button>
           </div>
         }
@@ -317,36 +334,50 @@ export function PineWebhookBridgeCard({
               </Notice>
             ) : null}
 
-            <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
-              <input
-                type="password"
-                value={customSecret}
-                onChange={(e) => setCustomSecret(e.target.value)}
-                placeholder="输入至少 12 位自定义密钥，或点击右侧一键生成随机密钥…"
-                aria-label="自定义 TradingView Webhook 密钥"
-                className="h-8 flex-1 rounded-control border border-line bg-panel px-2.5 text-micro text-ink placeholder:text-muted focus:border-accent focus:outline-none"
-              />
-              <div className="flex shrink-0 items-center gap-1.5">
+            {canAccessPrivate ? (
+              <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+                <input
+                  type="password"
+                  value={customSecret}
+                  onChange={(e) => setCustomSecret(e.target.value)}
+                  placeholder="输入至少 12 位自定义密钥，或点击右侧一键生成随机密钥…"
+                  aria-label="自定义 TradingView Webhook 密钥"
+                  className="h-8 flex-1 rounded-control border border-line bg-panel px-2.5 text-micro text-ink placeholder:text-muted focus:border-accent focus:outline-none"
+                />
+                <div className="flex shrink-0 items-center gap-1.5">
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    loading={savingSecret}
+                    disabled={!customSecret.trim()}
+                    onClick={handleSaveCustomSecret}
+                  >
+                    保存自定义密钥
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="primary"
+                    loading={savingSecret}
+                    onClick={handleAutoGenerateSecret}
+                    icon={<KeyRound className="h-3.5 w-3.5" />}
+                  >
+                    一键生成高强度密钥
+                  </Button>
+                </div>
+              </div>
+            ) : (
+              <div className="flex flex-wrap items-center justify-between gap-2 text-micro text-muted">
+                <span>Webhook HMAC 密钥轮换与本地模拟投递仅向管理员开放。</span>
                 <Button
                   size="sm"
                   variant="secondary"
-                  loading={savingSecret}
-                  disabled={!customSecret.trim()}
-                  onClick={handleSaveCustomSecret}
+                  href="/login?next=%2Fsignals%3Ftab%3Dalerts%26sub%3Drules"
+                  icon={<Lock className="h-3.5 w-3.5" />}
                 >
-                  保存自定义密钥
-                </Button>
-                <Button
-                  size="sm"
-                  variant="primary"
-                  loading={savingSecret}
-                  onClick={handleAutoGenerateSecret}
-                  icon={<KeyRound className="h-3.5 w-3.5" />}
-                >
-                  一键生成高强度密钥
+                  管理员登录管理密钥
                 </Button>
               </div>
-            </div>
+            )}
           </div>
         </Collapsible>
 
@@ -376,15 +407,26 @@ export function PineWebhookBridgeCard({
             >
               刷新
             </Button>
-            <Button
-              size="sm"
-              variant="primary"
-              loading={simulating}
-              onClick={handleSimulate}
-              icon={<Send className="h-3.5 w-3.5" />}
-            >
-              模拟发送 TradingView 告警
-            </Button>
+            {canAccessPrivate ? (
+              <Button
+                size="sm"
+                variant="primary"
+                loading={simulating}
+                onClick={handleSimulate}
+                icon={<Send className="h-3.5 w-3.5" />}
+              >
+                模拟发送 TradingView 告警
+              </Button>
+            ) : (
+              <Button
+                size="sm"
+                variant="secondary"
+                href="/login?next=%2Fsignals%3Ftab%3Dalerts%26sub%3Drules"
+                icon={<Lock className="h-3.5 w-3.5" />}
+              >
+                登录体验三闸联审推演
+              </Button>
+            )}
           </div>
         </div>
 
@@ -426,13 +468,14 @@ export function PineWebhookBridgeCard({
         ) : !data || data.items.length === 0 ? (
           <EmptyBlock
             title="暂未收到外部或模拟 TradingView Pine 告警"
-            description="可在缠论工作台导出带 Webhook 的 Pine v6 脚本，或直接点击上方「模拟发送 TradingView 告警」体验三闸风控联审与人工复核下单。"
+            description="可在缠论工作台导出带 Webhook 的 Pine v6 脚本，或登录后点击上方「模拟发送 TradingView 告警」体验三闸风控联审与人工复核下单。"
           />
         ) : (
           <ul className="divide-y divide-line/70 rounded-subcard border border-line/70">
             {data.items.map((ev: TradingViewWebhookEventItem) => {
               const ccy = inferCurrencyFromSymbol(ev.symbol);
               const canReview =
+                canAccessPrivate &&
                 ev.verdict !== "NO_GO" &&
                 ev.trade_plan &&
                 ev.trade_plan.status === "PENDING" &&

@@ -494,6 +494,8 @@ export function InfoTip({
         type="button"
         aria-label={label}
         aria-expanded={open}
+        onFocus={() => setHovered(true)}
+        onBlur={() => setHovered(false)}
         onClick={(e) => {
           e.stopPropagation();
           setPinned((v) => !v);
@@ -613,6 +615,31 @@ export function MotionTabs<T extends string>({
     return () => ro.disconnect();
   }, [measure]);
 
+  const handleTabKeyDown = useCallback(
+    (e: React.KeyboardEvent<HTMLButtonElement>, currentIdx: number) => {
+      if (!items.length) return;
+      let nextIdx = -1;
+      if (e.key === "ArrowRight") {
+        nextIdx = (currentIdx + 1) % items.length;
+      } else if (e.key === "ArrowLeft") {
+        nextIdx = (currentIdx - 1 + items.length) % items.length;
+      } else if (e.key === "Home") {
+        nextIdx = 0;
+      } else if (e.key === "End") {
+        nextIdx = items.length - 1;
+      }
+      if (nextIdx >= 0) {
+        e.preventDefault();
+        const target = items[nextIdx];
+        if (target) {
+          onChange(target.id);
+          itemRefs.current[target.id]?.focus();
+        }
+      }
+    },
+    [items, onChange],
+  );
+
   const padCls =
     size === "xs"
       ? "px-2 py-0.5 text-[11px]"
@@ -641,7 +668,7 @@ export function MotionTabs<T extends string>({
             )}
           />
         ) : null}
-        {items.map((it) => {
+        {items.map((it, idx) => {
           const active = it.id === value;
           return (
             <button
@@ -653,6 +680,8 @@ export function MotionTabs<T extends string>({
               type="button"
               role="tab"
               aria-selected={active}
+              tabIndex={active ? 0 : -1}
+              onKeyDown={(e) => handleTabKeyDown(e, idx)}
               onClick={() => onChange(it.id)}
               className={clsx(
                 "pressable relative z-10 inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap px-3 py-2.5 text-body font-medium",
@@ -688,7 +717,7 @@ export function MotionTabs<T extends string>({
       role="tablist"
       aria-label={ariaLabel}
       className={clsx(
-        "relative inline-flex max-w-full flex-wrap items-center gap-0.5 rounded-pill border border-white/85 bg-[#E7F2FC]/85 p-0.5 shadow-[inset_0_1px_2px_rgba(50,96,150,0.08)] dark:border-line dark:bg-panelAlt/90",
+        "relative inline-flex max-w-full flex-wrap items-center gap-0.5 rounded-pill border border-line bg-[#E7F2FC]/85 p-0.5 shadow-[inset_0_1px_2px_rgba(50,96,150,0.08)] dark:border-line dark:bg-panelAlt/90",
         className,
       )}
     >
@@ -703,13 +732,13 @@ export function MotionTabs<T extends string>({
           className={clsx(
             "pointer-events-none absolute left-0 top-0 rounded-pill will-change-transform",
             variant === "frosted"
-              ? "bg-white shadow-subcard ring-1 ring-white/95 dark:bg-panelSolid dark:ring-lineStrong"
+              ? "bg-panelSolid shadow-subcard ring-1 ring-lineStrong"
               : "bg-gradient-to-r from-[#45B9F5] to-[#2474E9] shadow-[0_3px_10px_rgba(36,116,233,0.28)]",
             indicator.animate && "transition-[transform,width,height] duration-normal ease-spring",
           )}
         />
       ) : null}
-      {items.map((it) => {
+      {items.map((it, idx) => {
         const active = it.id === value;
         return (
           <button
@@ -721,6 +750,8 @@ export function MotionTabs<T extends string>({
             type="button"
             role="tab"
             aria-selected={active}
+            tabIndex={active ? 0 : -1}
+            onKeyDown={(e) => handleTabKeyDown(e, idx)}
             onClick={() => onChange(it.id)}
             className={clsx(
               "pressable relative z-10 inline-flex items-center gap-1.5 whitespace-nowrap rounded-pill font-medium",
@@ -742,7 +773,7 @@ export function MotionTabs<T extends string>({
                     ? "bg-negative text-white"
                     : active && variant === "pill"
                       ? "bg-white/25 text-white"
-                      : "bg-white/80 text-inkSoft",
+                      : "bg-panelSolid text-inkSoft",
                 )}
               >
                 {it.badge}

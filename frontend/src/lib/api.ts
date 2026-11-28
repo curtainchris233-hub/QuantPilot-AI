@@ -443,9 +443,25 @@ export type BacktestTrade = {
   pnl_pct: number | null;
 };
 
+export type BacktestResearchVerdict = {
+  code:
+    | "READY_FOR_NEXT_STAGE_SIM"
+    | "CONTINUE_RESEARCH"
+    | "INSUFFICIENT_EVIDENCE"
+    | "ELIMINATED_OR_BELOW_THRESHOLD"
+    | string;
+  label_zh: string;
+  tone: "positive" | "neutral" | "warning" | "danger" | string;
+  summary_zh: string;
+  next_step_zh: string;
+  can_send_to_shadow_sandbox: boolean;
+  requires_12_stage_for_formal: boolean;
+};
+
 export type BacktestResult = {
   success: boolean;
   gate?: Record<string, unknown>;
+  research_verdict?: BacktestResearchVerdict;
   strategy: {
     id: string;
     name: string;
@@ -485,11 +501,15 @@ export type BacktestResult = {
 };
 
 export type ScreenerFilters = {
+  market?: "US" | "CN" | "HK" | "CRYPTO" | "ALL" | string;
+  theme?: string;
+  custom_symbols?: string[];
   min_investment_score?: number;
   min_timing_score?: number;
   max_risk_score?: number;
   min_composite_score?: number;
   max_pe?: number;
+  max_pb?: number;
   sort_by?: string;
   sort_desc?: boolean;
 };
@@ -497,6 +517,9 @@ export type ScreenerFilters = {
 export type ScreenerItem = {
   symbol: string;
   name: string;
+  market?: string;
+  currency?: string;
+  valuation_applicable?: boolean;
   price: number;
   change_percent: number;
   price_as_of?: string | null;
@@ -509,19 +532,70 @@ export type ScreenerItem = {
   risk_score: number;
   composite_score: number;
   score_status?: string;
+  inputs_complete?: boolean;
   score_method?: string;
+  fundamentals_status?: string | null;
+  risk_inputs_status?: string | null;
+  primary_driver_zh?: string;
+};
+
+export type ScreenerNearMissItem = ScreenerItem & {
+  miss_reasons: string[];
+  gap_score: number;
+};
+
+export type ScreenerPoolSpec = {
+  id: string;
+  label_zh: string;
+  market?: string;
+  symbols: string[];
+  description_zh: string;
+};
+
+export type MarketCapabilityRow = {
+  market: string;
+  label_zh: string;
+  searchable: boolean;
+  quote: boolean;
+  research: boolean;
+  prediction_5y: boolean;
+  screener: boolean;
+  backtest: boolean;
+  shadow_paper: boolean;
+  valuation_applicable: boolean;
+  notes_zh: string;
+};
+
+export type ScreenerUniverseResponse = {
+  symbols: string[];
+  count: number;
+  markets?: ScreenerPoolSpec[];
+  themes?: ScreenerPoolSpec[];
+  capabilities?: MarketCapabilityRow[];
 };
 
 export type ScreenerResult = {
   status: "OK" | "PARTIAL" | string;
+  coverage_status?: "COMPLETE" | "PARTIAL_INPUTS" | "PARTIAL_SCAN_ERRORS" | string;
+  pool?: { id: string; label_zh: string; total_symbols: number };
   total_scanned: number;
   evaluated_count: number;
   failed_count: number;
+  partial_fundamentals_count?: number;
+  degraded_inputs_count?: number;
   matches_count: number;
   excluded: Record<string, number>;
+  score_formula?: {
+    investment_weight: number;
+    timing_weight: number;
+    risk_penalty: number;
+    description_zh: string;
+  };
   filters_applied: ScreenerFilters;
   errors: { symbol: string; message: string }[];
   items: ScreenerItem[];
+  all_items?: ScreenerItem[];
+  near_misses?: ScreenerNearMissItem[];
   score_note?: string | null;
   as_of: string;
 };
@@ -541,6 +615,12 @@ export type AppConfig = {
   updated_at: string | null;
 };
 
+export type SubsystemHealthItem = {
+  status: string;
+  label_zh: string;
+  [key: string]: unknown;
+};
+
 export type SystemHealth = {
   app_name: string;
   version: string;
@@ -548,11 +628,39 @@ export type SystemHealth = {
   database_connected: boolean;
   database_error?: string | null;
   database_url_masked?: string;
+  persistence_backend?: "postgresql" | "sqlite_local" | string;
   cache_type: string;
   redis_configured?: boolean;
   redis_connected?: boolean | null;
   redis_error?: string | null;
+  probe_latency_ms?: number;
+  auth_context?: {
+    gateway_auth_enabled: boolean;
+    viewer_role: "admin" | "public" | string;
+    access_tier: "LOCAL_DEV" | "ADMIN" | "PUBLIC_READ_ONLY" | string;
+  };
+  subsystems?: {
+    market_data?: SubsystemHealthItem;
+    scheduler_worker?: SubsystemHealthItem;
+    email_push?: SubsystemHealthItem;
+    broker_trading?: SubsystemHealthItem;
+    auth_role?: SubsystemHealthItem;
+  };
   status: string;
+  checked_at: string;
+};
+
+export type ReachabilityProbe = {
+  status: string;
+  version: string;
+  gateway_auth_enabled: boolean;
+  viewer_role: string;
+  stages: {
+    api_process: { ok: boolean };
+    database: { ok: boolean; latency_ms: number | null };
+    cache: { ok: boolean; latency_ms: number | null };
+  };
+  total_latency_ms: number;
   checked_at: string;
 };
 
@@ -617,9 +725,22 @@ async function request<T>(
   path: string,
   init?: RequestInit & { timeoutMs?: number },
 ): Promise<T> {
-  const { timeoutMs = DEFAULT_TIMEOUT_MS, headers, ...rest } = init || {};
+  const { timeoutMs = DEFAULT_TIMEOUT_MS, headers, signal: externalSignal, ...rest } = init || {};
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  let timedOut = false;
+  const timer = setTimeout(() => {
+    timedOut = true;
+    controller.abort();
+  }, timeoutMs);
+
+  const onExternalAbort = () => controller.abort();
+  if (externalSignal) {
+    if (externalSignal.aborted) {
+      clearTimeout(timer);
+      throw new ApiError("请求已取消。", { code: "ABORTED" });
+    }
+    externalSignal.addEventListener("abort", onExternalAbort, { once: true });
+  }
 
   const url = `${API_BASE}${path}`;
   try {
@@ -663,6 +784,9 @@ async function request<T>(
   } catch (err) {
     if (err instanceof ApiError) throw err;
     if (err instanceof Error && err.name === "AbortError") {
+      if (externalSignal?.aborted && !timedOut) {
+        throw new ApiError("请求已取消。", { code: "ABORTED" });
+      }
       throw new ApiError("请求超时，后端未在规定时间内响应。", {
         code: "TIMEOUT",
       });
@@ -673,6 +797,9 @@ async function request<T>(
     });
   } finally {
     clearTimeout(timer);
+    if (externalSignal) {
+      externalSignal.removeEventListener("abort", onExternalAbort);
+    }
   }
 }
 
@@ -682,10 +809,14 @@ export function fetchMarketOverview<T = MarketOverviewResponse>(): Promise<T> {
   return request<T>("/api/market/overview");
 }
 
-export function fetchQuote(symbol: string, refresh = false): Promise<Quote> {
+export function fetchQuote(
+  symbol: string,
+  refresh = false,
+  opts?: { signal?: AbortSignal },
+): Promise<Quote> {
   const sym = encodeURIComponent(symbol.trim().toUpperCase());
   const qs = refresh ? "?refresh=true" : "";
-  return request<Quote>(`/api/market/quote/${sym}${qs}`);
+  return request<Quote>(`/api/market/quote/${sym}${qs}`, { signal: opts?.signal });
 }
 
 export function fetchBatchQuotes(symbols?: string | string[]): Promise<Quote[]> {
@@ -698,19 +829,25 @@ export function fetchBars(
   symbol: string,
   period = "1y",
   interval = "1d",
+  opts?: { signal?: AbortSignal },
 ): Promise<Bar[]> {
   const sym = encodeURIComponent(symbol.trim().toUpperCase());
   const params = new URLSearchParams({ period, interval });
-  return request<Bar[]>(`/api/market/bars/${sym}?${params.toString()}`);
+  return request<Bar[]>(`/api/market/bars/${sym}?${params.toString()}`, {
+    signal: opts?.signal,
+  });
 }
 
 export function fetchDataStatus(): Promise<DataSourceHealth[]> {
   return request<DataSourceHealth[]>("/api/market/status");
 }
 
-export function fetchScore(symbol: string): Promise<ScoreResult> {
+export function fetchScore(
+  symbol: string,
+  opts?: { signal?: AbortSignal },
+): Promise<ScoreResult> {
   const sym = encodeURIComponent(symbol.trim().toUpperCase());
-  return request<ScoreResult>(`/api/scoring/evaluate/${sym}`);
+  return request<ScoreResult>(`/api/scoring/evaluate/${sym}`, { signal: opts?.signal });
 }
 
 export function fetchActiveSignals(): Promise<ActiveSignals> {
@@ -764,25 +901,28 @@ export function runBacktest(
   });
 }
 
-export function fetchScreenerUniverse(): Promise<{
-  symbols: string[];
-  count: number;
-}> {
-  return request<{ symbols: string[]; count: number }>("/api/screener/universe");
+export function fetchScreenerUniverse(): Promise<ScreenerUniverseResponse> {
+  return request<ScreenerUniverseResponse>("/api/screener/universe");
 }
 
 export function fetchScreener(
   filters: ScreenerFilters = {},
+  opts?: { signal?: AbortSignal },
 ): Promise<ScreenerResult> {
   return request<ScreenerResult>("/api/screener/scan", {
     method: "POST",
     body: JSON.stringify(filters),
     timeoutMs: 60_000,
+    signal: opts?.signal,
   });
 }
 
 export function fetchHealth(): Promise<SystemHealth> {
   return request<SystemHealth>("/api/settings/health");
+}
+
+export function fetchReachability(): Promise<ReachabilityProbe> {
+  return request<ReachabilityProbe>("/api/settings/reachability", { timeoutMs: 12_000 });
 }
 
 export function fetchAdaptersStatus(): Promise<{
@@ -796,12 +936,17 @@ export function fetchAdaptersStatus(): Promise<{
 }
 
 export function fetchConfig(): Promise<{
-  persisted: boolean;
+  persisted: boolean | null;
+  using_defaults?: boolean;
+  persistence_healthy?: boolean;
   config: AppConfig;
 }> {
-  return request<{ persisted: boolean; config: AppConfig }>(
-    "/api/settings/config",
-  );
+  return request<{
+    persisted: boolean | null;
+    using_defaults?: boolean;
+    persistence_healthy?: boolean;
+    config: AppConfig;
+  }>("/api/settings/config");
 }
 
 export function updateConfig(payload: {
@@ -858,12 +1003,32 @@ export type CrashHaltInfo = {
   reason: string | null;
 };
 
+export type ResearchExecutiveSummary = {
+  one_line_conclusion: string;
+  worth_continuing_status:
+    | "YES_PRIORITY"
+    | "YES_WATCH"
+    | "PAUSE_HIGH_RISK"
+    | "INSUFFICIENT_DATA"
+    | string;
+  worth_continuing_label_zh: string;
+  worth_continuing_reason_zh: string;
+  opportunity_drivers: string[];
+  opportunity_evidence_sufficient: boolean;
+  key_risks: string[];
+  peer_valuation_context: string;
+  next_watch_event: string;
+  falsification_summary: string[];
+};
+
 export type ResearchBrief = {
   symbol: string;
   canonical_symbol: string;
   name: string;
   market: string;
+  asset_class?: "equity" | "crypto" | string;
   currency: string;
+  financial_currency?: string;
   market_timezone: string;
   generated_at: string;
   generation_mode: "deterministic_evidence_brief" | "llm_synthesized" | string;
@@ -872,6 +1037,7 @@ export type ResearchBrief = {
   llm_model: string | null;
   llm_status: "not_configured" | "ok" | "error_fallback" | string;
   llm_error: string | null;
+  executive_summary?: ResearchExecutiveSummary;
   evidences: ResearchEvidence[];
   ten_dimensions: ResearchDimension[];
   facts: ResearchDimension[];
@@ -880,6 +1046,13 @@ export type ResearchBrief = {
   ai_interpretation: AiInterpretation | null;
   risk_lock?: RiskLockInfo;
   crash_halt?: CrashHaltInfo;
+  scores?: {
+    investment_score: number;
+    timing_score: number;
+    risk_score: number;
+    composite_score: number;
+    decision?: SignalDecision;
+  };
   data_quality: ScoreDataQuality;
   provenance: Record<string, unknown>;
   unavailable_metrics: string[];
@@ -888,7 +1061,11 @@ export type ResearchBrief = {
 export type FundamentalSnapshot = {
   symbol: string;
   canonical_symbol: string;
+  asset_class?: "equity" | "crypto" | string;
+  fundamentals_applicable?: boolean;
+  reason_zh?: string | null;
   currency: string;
+  financial_currency?: string;
   sector: string | null;
   industry: string | null;
   market_cap: number | null;
@@ -917,32 +1094,48 @@ export type FundamentalSnapshot = {
 export function fetchResearch(
   symbol: string,
   refresh = false,
+  opts?: { signal?: AbortSignal },
 ): Promise<ResearchBrief> {
   const sym = encodeURIComponent(symbol.trim().toUpperCase());
   const qs = refresh ? "?refresh=true" : "";
   return request<ResearchBrief>(`/api/research/${sym}${qs}`, {
     timeoutMs: 60_000,
+    signal: opts?.signal,
   });
 }
 
 export function fetchFundamentals(
   symbol: string,
   refresh = false,
+  opts?: { signal?: AbortSignal },
 ): Promise<FundamentalSnapshot> {
   const sym = encodeURIComponent(symbol.trim().toUpperCase());
   const qs = refresh ? "?refresh=true" : "";
-  return request<FundamentalSnapshot>(`/api/market/fundamentals/${sym}${qs}`);
+  return request<FundamentalSnapshot>(`/api/market/fundamentals/${sym}${qs}`, {
+    signal: opts?.signal,
+  });
 }
 
 /* ------------------------------------------- workbench & intelligence API */
 
 export type MarketSession = {
-  market: "us_equity" | "hk_equity" | "a_share" | string;
+  market: "us_equity" | "hk_equity" | "a_share" | "crypto" | string;
   label: string;
   timezone: string;
   local_time: string;
-  status: "OPEN" | "PRE_MARKET" | "AFTER_HOURS" | "LUNCH_BREAK" | "CLOSED" | string;
+  status:
+    | "OPEN"
+    | "OPEN_24X7"
+    | "PRE_MARKET"
+    | "AFTER_HOURS"
+    | "LUNCH_BREAK"
+    | "CLOSED"
+    | "HOLIDAY_CLOSED"
+    | string;
   status_label: string;
+  is_early_close?: boolean;
+  regular_close_hhmm?: string | null;
+  session_note_zh?: string | null;
 };
 
 export type PulseCard = {
@@ -962,7 +1155,7 @@ export type PulseCard = {
 export type WatchlistItem = {
   symbol: string;
   canonical_symbol: string;
-  market: "us_equity" | "hk_equity" | "a_share" | string;
+  market: "us_equity" | "hk_equity" | "a_share" | "crypto" | string;
   currency: string;
   market_timezone: string;
   group: string;
@@ -1012,6 +1205,7 @@ export type WorkbenchPulse = {
   as_of: string;
   cache_hit: boolean;
   sessions: MarketSession[];
+  all_sessions?: MarketSession[];
   vix_available: boolean;
   vix_level: number | null;
   market_regime: string | null;
@@ -1021,6 +1215,7 @@ export type WorkbenchPulse = {
     cn: PulseCard[];
     macro: PulseCard[];
   };
+  crypto_pulse?: PulseCard[];
   watchlist: {
     items: WatchlistQuote[];
     count: number;
@@ -1055,6 +1250,9 @@ export type NewsItem = {
   in_portfolio: boolean;
   published_at: string;
   relevance_score?: number;
+  relation_type?: "DIRECT" | "SECTOR_PEER" | "MACRO_MARKET" | "WEAK" | string;
+  relation_label_zh?: string;
+  match_reason_zh?: string;
   sentiment?: "BULLISH" | "BEARISH" | "NEUTRAL" | string;
   sentiment_label_zh?: string;
 };
@@ -1185,6 +1383,7 @@ export function fetchMarketNews(params?: {
   symbol?: string;
   limit?: number;
   refresh?: boolean;
+  signal?: AbortSignal;
 }): Promise<MarketNewsResponse> {
   const qs = new URLSearchParams();
   if (params?.scope) qs.set("scope", params.scope);
@@ -1192,7 +1391,10 @@ export function fetchMarketNews(params?: {
   if (params?.limit) qs.set("limit", String(params.limit));
   if (params?.refresh) qs.set("refresh", "true");
   const suffix = qs.toString() ? `?${qs.toString()}` : "";
-  return request<MarketNewsResponse>(`/api/intelligence/news${suffix}`, { timeoutMs: 30_000 });
+  return request<MarketNewsResponse>(`/api/intelligence/news${suffix}`, {
+    timeoutMs: 30_000,
+    signal: params?.signal,
+  });
 }
 
 export function analyzeMarketEvent(payload: {
@@ -1355,6 +1557,8 @@ export type ChanlunPendingSignal = {
   abs_distance_pct: number;
   stop_ref: number;
   stop_distance_pct: number;
+  stop_price_delta_pct?: number;
+  stop_direction_label_zh?: string;
   status: "TRIGGERED" | "FORMING" | "OBSERVING_DIVERGENCE" | "WAITING" | string;
   status_label_zh: string;
   condition_zh: string;
@@ -1401,6 +1605,8 @@ export type ChanlunSignal = {
   macd_area_ratio?: number;
   stop_ref?: number;
   stop_distance_pct?: number;
+  stop_price_delta_pct?: number;
+  stop_direction_label_zh?: string;
   quality_score?: number;
   quality_tier?: "HIGH" | "MEDIUM" | "LOW" | string;
   quality_breakdown?: {
@@ -1418,6 +1624,36 @@ export type ChanlunSignal = {
   };
   filtered_by?: string[];
   reason: string;
+};
+
+export type ChanlunSignalEventStudyBucket = {
+  settled_count: number;
+  small_sample: boolean;
+  win_rate_5b_pct: number | null;
+  avg_net_ret_5b_pct: number | null;
+  win_rate_10b_pct: number | null;
+  avg_net_ret_10b_pct: number | null;
+  win_rate_20b_pct: number | null;
+  avg_net_ret_20b_pct: number | null;
+  hit_2r_before_stop_pct: number | null;
+  mean_mfe_pct: number | null;
+  mean_mae_pct: number | null;
+};
+
+export type ChanlunSignalEventStudy = {
+  entry_basis: "POST_CONFIRMATION_NEXT_OPEN" | string;
+  entry_basis_label_zh: string;
+  roundtrip_cost_pct: number;
+  total_detected: number;
+  settled_count: number;
+  unsettled_count: number;
+  small_sample: boolean;
+  avg_confirmation_lag_bars: number | null;
+  avg_entry_vs_extremum_pct: number | null;
+  overall: ChanlunSignalEventStudyBucket;
+  buy_signals: ChanlunSignalEventStudyBucket;
+  sell_signals: ChanlunSignalEventStudyBucket;
+  by_code: Record<string, ChanlunSignalEventStudyBucket>;
 };
 
 export type TimeframeStage = {
@@ -1570,6 +1806,7 @@ export type TrendAnalysisResponse = {
     divergences?: ChanlunDivergence[];
     signals: ChanlunSignal[];
     pending?: ChanlunPendingSignal[];
+    signal_stats?: ChanlunSignalEventStudy;
     diagnostics?: ChanlunDiagnostics;
   };
   primary_stage: TimeframeStage;
@@ -1674,6 +1911,7 @@ export function fetchTrendAnalysis(
     preset?: ChanlunPreset;
     ma_filter?: boolean;
     refresh?: boolean;
+    signal?: AbortSignal;
   },
 ): Promise<TrendAnalysisResponse> {
   const sym = encodeURIComponent(symbol.trim().toUpperCase());
@@ -1691,6 +1929,7 @@ export function fetchTrendAnalysis(
   const suffix = qs.toString() ? `?${qs.toString()}` : "";
   return request<TrendAnalysisResponse>(`/api/trend/analyze/${sym}${suffix}`, {
     timeoutMs: 45_000,
+    signal: params?.signal,
   });
 }
 
@@ -2036,7 +2275,18 @@ export function toggleKillSwitch(payload: {
   active: boolean;
   reason?: string;
   cancel_open_orders?: boolean;
-}): Promise<{ policy: RiskPolicyData; cancelled_orders: number; halted_bots?: number }> {
+}): Promise<{
+  policy: RiskPolicyData;
+  cancelled_orders: number;
+  halted_bots?: number;
+  scope?: {
+    blocks_new_orders: boolean;
+    cancels_open_orders: boolean;
+    halts_running_bots: boolean;
+    auto_liquidates_positions: boolean;
+    summary_zh: string;
+  };
+}> {
   return request("/api/trading/kill-switch", {
     method: "POST",
     body: JSON.stringify(payload),
@@ -2074,6 +2324,8 @@ export function submitOrderIntent(payload: {
   client_order_id?: string;
   source?: string;
   strategy_id?: string;
+  strategy_version_id?: number | null;
+  approval_id?: number | null;
   note?: string;
   laws_result?: Record<string, unknown> | null;
   enforce_trade_laws?: boolean;
@@ -2090,6 +2342,7 @@ export function submitOrderIntent(payload: {
 }
 
 export function confirmExecutionOrder(orderId: number): Promise<{
+  duplicate_confirm?: boolean;
   order: ExecutionOrderItem;
   risk_evaluation: RiskEvaluationData | null;
 }> {
@@ -2235,6 +2488,9 @@ export type ShadowSessionItem = {
   market: string;
   currency: string;
   strategy_id: string;
+  strategy_version_id?: number | null;
+  track?: "FORMAL_VALIDATION" | "SANDBOX_EXPLORATORY" | string;
+  track_label_zh?: string;
   strategy_params: Record<string, unknown>;
   interval: string;
   initial_capital: number;
@@ -2330,6 +2586,8 @@ export function createShadowSession(payload: {
   name?: string;
   symbol: string;
   strategy_id: string;
+  strategy_version_id?: number | null;
+  track?: "FORMAL_VALIDATION" | "SANDBOX_EXPLORATORY";
   interval?: string;
   initial_capital?: number;
   stop_loss_pct?: number;
@@ -2483,6 +2741,9 @@ export type TradingBotItem = {
   environment: string | null;
   access_mode: string | null;
   strategy_id: string;
+  strategy_version_id?: number | null;
+  approval_id?: number | null;
+  enforce_trade_laws?: boolean;
   strategy_name: string;
   symbols: string[];
   interval: string;
@@ -2718,6 +2979,9 @@ export function createTradingBot(payload: {
   name?: string;
   account_id?: number;
   strategy_id: string;
+  strategy_version_id?: number | null;
+  approval_id?: number | null;
+  enforce_trade_laws?: boolean;
   symbols: string[] | string;
   interval?: string;
   risk_per_trade_pct?: number;
@@ -2748,6 +3012,8 @@ export function updateTradingBot(
     enable_ai_veto?: boolean;
     veto_fail_safe_mode?: string;
     risk_per_trade_pct?: number;
+    approval_id?: number | null;
+    enforce_trade_laws?: boolean;
   },
 ): Promise<{ status: string; bot: TradingBotItem }> {
   return request(`/api/trading/bots/${botId}`, {
@@ -2899,10 +3165,14 @@ export type SectorHeatmapResponse = {
 export function fetchSectorHeatmap(
   period: "1d" | "5d" | "1m" = "1d",
   refresh = false,
+  opts?: { signal?: AbortSignal },
 ): Promise<SectorHeatmapResponse> {
   const qs = new URLSearchParams({ period });
   if (refresh) qs.set("refresh", "true");
-  return request(`/api/market/sectors?${qs.toString()}`, { timeoutMs: 25_000 });
+  return request(`/api/market/sectors?${qs.toString()}`, {
+    timeoutMs: 25_000,
+    signal: opts?.signal,
+  });
 }
 
 /* ------------------------------------------- PR #12: OpenBB Sources, Alerts & Named Watchlists */
@@ -3460,6 +3730,32 @@ export type SpacetimeProjection15d = {
   points: SpacetimePoint[];
 };
 
+export type ModelQualityGate = {
+  passed: boolean;
+  status: "VERIFIED" | "WEAK_EDGE" | "FAILED_VALIDATION" | "INSUFFICIENT_OOS" | string;
+  label_zh: string;
+  reason_zh: string;
+  oos_samples?: number;
+  long_roc_auc?: number | null;
+  long_brier_score?: number | null;
+};
+
+export type TripleBarrierSpec = {
+  up_atr_mult: number;
+  down_atr_mult: number;
+  horizon_days: number;
+};
+
+export type PredictionSnapshotMeta = {
+  source: "PRECOMPUTED_SNAPSHOT" | "ON_DEMAND_SINGLE_SYMBOL" | string;
+  has_snapshot: boolean;
+  generated_at: string | null;
+  data_cutoff_date: string | null;
+  age_hours: number | null;
+  is_stale: boolean;
+  status_label_zh: string;
+};
+
 export type PredictionRadarItem = {
   symbol: string;
   market: string;
@@ -3472,6 +3768,9 @@ export type PredictionRadarItem = {
   up_probability: number;
   down_probability: number;
   net_edge: number;
+  net_edge_pp?: number;
+  up_atr_mult?: number;
+  down_atr_mult?: number;
   confidence_pct: number;
   direction: "BULLISH_SWING" | "BEARISH_RISK" | "CAUTIOUS_HOLD" | "NEUTRAL_RANGE" | string;
   direction_label_zh: string;
@@ -3509,6 +3808,9 @@ export type PredictionsRadarResponse = {
   horizon_days?: number;
   features_count?: number;
   regime_brake_active?: boolean;
+  quality_gate?: ModelQualityGate;
+  triple_barrier_spec?: TripleBarrierSpec;
+  snapshot_meta?: PredictionSnapshotMeta;
   parquet_lake?: {
     available?: boolean;
     rows?: number;
@@ -3533,6 +3835,9 @@ export type SymbolPredictionResponse = {
   generated_at?: string;
   data_cutoff_date?: string | null;
   reason?: string;
+  quality_gate?: ModelQualityGate;
+  triple_barrier_spec?: TripleBarrierSpec;
+  snapshot_meta?: PredictionSnapshotMeta;
   prediction: PredictionRadarItem | null;
   spacetime_15d: SpacetimeProjection15d | null;
   oos_scorecard: OosScorecard | null;
@@ -3659,20 +3964,24 @@ export type MarketTemperatureResponse = {
   updated_at: string;
 };
 
-export function fetchPredictionsRadar(reanchorLive = true): Promise<PredictionsRadarResponse> {
+export function fetchPredictionsRadar(
+  reanchorLive = true,
+  opts?: { signal?: AbortSignal },
+): Promise<PredictionsRadarResponse> {
   return request(
     `/api/predictions/radar?reanchor_live=${reanchorLive ? "true" : "false"}`,
-    { timeoutMs: 25_000 },
+    { timeoutMs: 25_000, signal: opts?.signal },
   );
 }
 
 export function fetchSymbolPrediction(
   symbol: string,
   reanchorLive = true,
+  opts?: { signal?: AbortSignal },
 ): Promise<SymbolPredictionResponse> {
   return request(
     `/api/predictions/${encodeURIComponent(symbol)}?reanchor_live=${reanchorLive ? "true" : "false"}`,
-    { timeoutMs: 35_000 },
+    { timeoutMs: 35_000, signal: opts?.signal },
   );
 }
 
@@ -4744,6 +5053,17 @@ export type DailyReportDeliveryItem = {
   recipients_masked: string | null;
   subject: string | null;
   status: "PENDING" | "SENT" | "FAILED" | "NOT_CONFIGURED" | string;
+  delivery_stage?:
+    | "GENERATED_ONLY"
+    | "PENDING"
+    | "PROVIDER_ACCEPTED"
+    | "DELIVERED"
+    | "BOUNCED"
+    | "TIMEOUT"
+    | "FAILED"
+    | "NOT_CONFIGURED"
+    | string;
+  delivery_stage_label_zh?: string;
   attempts: number;
   provider_message_id: string | null;
   error_detail: string | null;
@@ -4766,6 +5086,8 @@ export type DailyReportHistoryItem = {
   calendar_mode: string | null;
   generated_at: string | null;
   delivery_status: "SENT" | "FAILED" | "PENDING" | "NOT_CONFIGURED" | "NOT_SENT" | string;
+  delivery_stage?: string;
+  delivery_stage_label_zh?: string;
   delivery_provider: string | null;
   provider_message_id: string | null;
   last_error: string | null;
@@ -4995,6 +5317,8 @@ export type UnifiedNotificationDelivery = {
   provider: string | null;
   target_masked: string | null;
   status: "PENDING" | "SENT" | "FAILED" | "NOT_CONFIGURED" | string;
+  delivery_stage?: string;
+  delivery_stage_label_zh?: string;
   attempts: number;
   provider_message_id: string | null;
   error_detail: string | null;
@@ -5011,6 +5335,13 @@ export type SystemReliabilityStatus = {
   monitor_interval_seconds: number;
   data_cache_ttl_minutes: number;
   interval_decoupled_from_cache: boolean;
+  scheduler_running?: boolean;
+  active_leases?: Array<{
+    lease_name: string;
+    owner_id: string;
+    heartbeat_at: string | null;
+    expires_at: string | null;
+  }>;
   active_signal_counts: { L1: number; L2: number; L3: number };
   latency_sla: {
     target_handoff_ms: number;
@@ -5026,10 +5357,23 @@ export type SystemReliabilityStatus = {
     latest_status: string;
     latest_run_at: string | null;
     last_success_at: string | null;
+    expected_interval_seconds?: number;
+    age_seconds?: number | null;
+    next_planned_run_at?: string | null;
+    is_stale?: boolean;
+    stale_reason_zh?: string | null;
     duration_ms: number | null;
     scanned_count: number;
     errors_count: number;
     error_detail: string | null;
+    summary?: {
+      coverage_status?: "COMPLETE" | "PARTIAL_STALE" | "DATA_OUTAGE" | string;
+      coverage_summary_zh?: string;
+      usable_count?: number;
+      unavailable_count?: number;
+      stale_count?: number;
+      [key: string]: unknown;
+    } | null;
   }>;
   channels: Record<
     string,
@@ -5061,7 +5405,11 @@ export function triggerMonitorScan(payload?: {
   dispatch_notifications?: boolean;
 }): Promise<{
   status: string;
+  coverage_status?: string;
+  coverage_summary_zh?: string;
   scanned_count: number;
+  usable_count?: number;
+  unavailable_count?: number;
   events_count: number;
   invalidated_count: number;
   notifications_sent: number;
@@ -5113,6 +5461,15 @@ export type ValidationStageItem = {
   metrics: Record<string, unknown>;
 };
 
+export type SixStageSummaryGroup = {
+  group_num: number;
+  key: string;
+  name_zh: string;
+  stage_nums: number[];
+  status: "PASS" | "FAIL" | "WARN" | "PENDING" | string;
+  summary_zh: string;
+};
+
 export type StrategyValidationReport = {
   id: number;
   strategy_version_id: number;
@@ -5122,6 +5479,7 @@ export type StrategyValidationReport = {
   timeframe: string;
   frozen_thresholds: Record<string, number>;
   stages: ValidationStageItem[];
+  six_stage_summary?: SixStageSummaryGroup[];
   overall_status: "VALIDATED" | "SHADOW_PASSED" | "APPROVED_LIVE" | "REJECTED" | "HOLDOUT_CONTAMINATED" | string;
   passed_stages_count: number;
   core_10_passed: boolean;
@@ -5137,7 +5495,9 @@ export type StrategyValidationReport = {
     {
       bars?: number;
       return_pct?: number;
+      total_return_pct?: number;
       sharpe?: number | null;
+      sharpe_ratio?: number | null;
       max_drawdown_pct?: number;
     }
   > | null;
@@ -5637,3 +5997,231 @@ export function evaluateRDCustomExpression(payload: {
   });
 }
 
+// ---------------------------------------------------------------------------
+// Milestone M4 (v4.4.0): Per-Strategy Live Approvals, Strategy Attribution & On-Chain DEX Risk
+// ---------------------------------------------------------------------------
+
+export interface StrategyApprovalItem {
+  id: number;
+  approval_uid: string;
+  strategy_version_id: number;
+  version_tag: string | null;
+  strategy_id: string;
+  account_id: number;
+  account_name: string | null;
+  allowed_symbols: string[];
+  max_capital: number;
+  max_risk_per_trade_pct: number;
+  status: "ACTIVE" | "REVOKED" | "EXPIRED" | string;
+  is_active: boolean;
+  approved_by: string;
+  approval_note: string | null;
+  issued_at: string | null;
+  expires_at: string | null;
+  revoked_at: string | null;
+  revoked_by: string | null;
+  revoke_reason: string | null;
+  halted_bots?: number;
+}
+
+export interface StrategyPositionRow {
+  id: number;
+  account_id: number;
+  account_name?: string | null;
+  strategy_id: string;
+  strategy_version_id: number | null;
+  symbol: string;
+  market: string;
+  currency: string;
+  quantity: number;
+  avg_entry_price: number;
+  realized_pnl: number;
+  updated_at: string | null;
+}
+
+export interface OnchainAssetItem {
+  id: number;
+  chain: string;
+  chain_id: number | null;
+  contract_address: string;
+  symbol: string;
+  name: string;
+  decimals: number;
+  contract_verified: boolean;
+  audit_status: "AUDITED" | "COMMUNITY_REVIEWED" | "UNVERIFIED" | "FLAGGED" | string;
+  is_honeypot: boolean;
+  buy_tax_bps: number;
+  sell_tax_bps: number;
+  has_blacklist_or_freeze: boolean;
+  is_upgradeable_proxy: boolean;
+  is_whitelisted: boolean;
+  primary_dex: string | null;
+  primary_pool_address: string | null;
+  pool_fee_bps: number;
+  pool_tvl_usd: number;
+  depth_2pct_usd: number;
+  volume_24h_usd: number;
+  price_usd: number | null;
+  allowed_routers: string[];
+  risk_notes_zh: string | null;
+  updated_at: string | null;
+}
+
+export interface DexPretradeCheckPillar {
+  pillar: number;
+  code: string;
+  name_zh: string;
+  passed: boolean;
+  detail_zh: string;
+}
+
+export interface DexPretradeCheckResult {
+  allowed: boolean;
+  verdict: "ALLOW_UNSIGNED_INTENT" | "BLOCKED_BY_ONCHAIN_RISK" | string;
+  verdict_label_zh: string;
+  signing_mode: "UNSIGNED_INTENT_ONLY" | string;
+  auto_broadcast: boolean;
+  private_key_touched: boolean;
+  checked_at: string;
+  asset: OnchainAssetItem | null;
+  composite_identity: {
+    chain: string;
+    contract_address: string;
+  };
+  metrics: {
+    side: "BUY" | "SELL" | string;
+    leverage: number;
+    trade_notional_usd: number;
+    estimated_token_units: number;
+    pool_tvl_usd: number;
+    depth_2pct_usd: number;
+    pool_share_pct: number;
+    price_impact_bps: number;
+    max_slippage_bps: number;
+    gas_estimate_usd: number;
+    gas_notional_pct: number;
+    total_friction_bps: number;
+    exact_allowance_usd: number;
+    min_amount_out_usd: number;
+  };
+  checks: DexPretradeCheckPillar[];
+  block_reasons: string[];
+  warnings: string[];
+  unsigned_intent: {
+    version: string;
+    chain: string;
+    chain_id: number | null;
+    token_contract: string;
+    router_contract: string;
+    side: string;
+    leverage: number;
+    exact_approval_notional_usd: number;
+    unlimited_approval: boolean;
+    max_slippage_bps: number;
+    min_received_usd_equiv: number;
+    execution_policy: string;
+  } | null;
+}
+
+export function fetchStrategyApprovals(params?: {
+  account_id?: number;
+  strategy_version_id?: number;
+  active_only?: boolean;
+}): Promise<{
+  count: number;
+  active_count: number;
+  items: StrategyApprovalItem[];
+}> {
+  const qs = new URLSearchParams();
+  if (params?.account_id !== undefined) qs.set("account_id", String(params.account_id));
+  if (params?.strategy_version_id !== undefined) {
+    qs.set("strategy_version_id", String(params.strategy_version_id));
+  }
+  if (params?.active_only) qs.set("active_only", "true");
+  const suffix = qs.toString() ? `?${qs.toString()}` : "";
+  return request(`/api/trading/approvals${suffix}`, { timeoutMs: 15_000 });
+}
+
+export function createStrategyApprovalApi(payload: {
+  strategy_version_id: number;
+  account_id: number;
+  allowed_symbols: string[] | string;
+  max_capital: number;
+  max_risk_per_trade_pct?: number;
+  approved_by: string;
+  approval_note?: string;
+  expires_in_days?: number;
+}): Promise<{ status: string; approval: StrategyApprovalItem }> {
+  return request("/api/trading/approvals", {
+    method: "POST",
+    body: JSON.stringify(payload),
+    timeoutMs: 15_000,
+  });
+}
+
+export function revokeStrategyApprovalApi(
+  approvalId: number,
+  payload?: { revoked_by?: string; reason?: string },
+): Promise<{ status: string; approval: StrategyApprovalItem }> {
+  return request(`/api/trading/approvals/${approvalId}/revoke`, {
+    method: "POST",
+    body: JSON.stringify(payload || {}),
+    timeoutMs: 15_000,
+  });
+}
+
+export function fetchStrategyPositions(accountId?: number): Promise<{
+  count: number;
+  items: StrategyPositionRow[];
+}> {
+  const qs = accountId !== undefined ? `?account_id=${accountId}` : "";
+  return request(`/api/trading/strategy-positions${qs}`, { timeoutMs: 15_000 });
+}
+
+export function fetchOnchainAssets(params?: {
+  chain?: string;
+  symbol?: string;
+  whitelisted_only?: boolean;
+}): Promise<{
+  count: number;
+  supported_chains?: string[];
+  items: OnchainAssetItem[];
+}> {
+  const qs = new URLSearchParams();
+  if (params?.chain) qs.set("chain", params.chain);
+  if (params?.symbol) qs.set("symbol", params.symbol);
+  if (params?.whitelisted_only) qs.set("whitelisted_only", "true");
+  const suffix = qs.toString() ? `?${qs.toString()}` : "";
+  return request(`/api/trading/onchain/assets${suffix}`, { timeoutMs: 15_000 });
+}
+
+export function upsertOnchainAssetApi(
+  payload: Record<string, unknown>,
+): Promise<{ status: string; asset: OnchainAssetItem }> {
+  return request("/api/trading/onchain/assets", {
+    method: "POST",
+    body: JSON.stringify(payload),
+    timeoutMs: 15_000,
+  });
+}
+
+export function evaluateDexPretradeRiskApi(payload: {
+  chain: string;
+  contract_address: string;
+  side?: "BUY" | "SELL";
+  trade_notional_usd: number;
+  max_slippage_bps?: number;
+  leverage?: number;
+  unlimited_allowance?: boolean;
+  allowance_notional_usd?: number;
+  router_address?: string;
+  pool_tvl_usd?: number;
+  depth_2pct_usd?: number;
+  gas_estimate_usd?: number;
+}): Promise<DexPretradeCheckResult> {
+  return request("/api/trading/onchain/pretrade-check", {
+    method: "POST",
+    body: JSON.stringify(payload),
+    timeoutMs: 15_000,
+  });
+}

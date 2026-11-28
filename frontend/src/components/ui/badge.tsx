@@ -9,11 +9,11 @@ export const badgeVariants = cva(
       variant: {
         default: "border-transparent bg-accent text-white",
         secondary: "border-line bg-canvas text-inkSoft",
-        accent: "border-blue-200 bg-accentSoft text-accentStrong",
-        positive: "border-emerald-200 bg-positiveSoft text-positive",
-        negative: "border-red-200 bg-negativeSoft text-negative",
-        caution: "border-amber-200 bg-cautionSoft text-amber-800",
-        outline: "border-lineStrong bg-white text-inkSoft",
+        accent: "border-accent/25 bg-accentSoft text-accentStrong",
+        positive: "border-positive/25 bg-positiveSoft text-positive",
+        negative: "border-negative/25 bg-negativeSoft text-negative",
+        caution: "border-caution/30 bg-cautionSoft text-caution",
+        outline: "border-lineStrong bg-panelSolid text-inkSoft",
       },
     },
     defaultVariants: {

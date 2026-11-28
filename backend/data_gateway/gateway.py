@@ -38,6 +38,7 @@ from data_gateway.providers import (
     fetch_yfinance_info,
     fetch_yfinance_intraday_bars,
     fetch_yfinance_quote,
+    normalize_yf_dividend_yield,
     safe_float,
     safe_str,
 )
@@ -1510,6 +1511,46 @@ class MarketDataGateway:
                 out["provenance"] = prov
                 return out
 
+        if ident["market"] == "crypto":
+            # Crypto spot assets have no corporate 10-K/PE/PB/ROE/earnings statements.
+            # Return explicit NOT_APPLICABLE_CRYPTO metadata while preserving market_cap/beta if available.
+            crypto_mcap: Optional[float] = None
+            crypto_beta: Optional[float] = None
+            crypto_name = canonical
+            try:
+                q_crypto = self.get_quote(canonical)
+                crypto_mcap = safe_float(q_crypto.get("market_cap"))
+                crypto_name = safe_str(q_crypto.get("name")) or canonical
+            except Exception:  # noqa: BLE001
+                pass
+            not_applicable = [
+                k for k in FUNDAMENTAL_22_FIELDS if k not in ("market_cap", "beta")
+            ]
+            crypto_payload: Dict[str, Any] = {
+                "symbol": ident["input"],
+                "canonical_symbol": canonical,
+                "name": crypto_name,
+                "market": "crypto",
+                "asset_class": "crypto",
+                "market_timezone": ident["timezone"],
+                "currency": ident["currency"],
+                "financial_currency": ident["currency"],
+                **{k: None for k in FUNDAMENTAL_22_FIELDS},
+                "market_cap": crypto_mcap,
+                "beta": crypto_beta,
+                "not_applicable_fields": not_applicable,
+                "provenance": {
+                    "source": "crypto_spot_profile",
+                    "quality_status": QualityStatus.EOD if crypto_mcap is not None else QualityStatus.DELAYED,
+                    "note": "加密现货资产无公司财报估值指标（PE/PB/ROE/股息/财报日均标为 N/A）",
+                    "fetched_at": datetime.now(timezone.utc).isoformat(),
+                    "fallback_chain_tried": ["crypto_spot_profile"],
+                    "cache_hit": False,
+                },
+            }
+            self.cache.set(cache_key, crypto_payload, ttl_seconds=TTL_FUNDAMENTALS)
+            return dict(crypto_payload)
+
         tried: List[str] = []
         info: Dict[str, Any] = {}
         yf_succeeded = False
@@ -1561,7 +1602,7 @@ class MarketDataGateway:
             "current_ratio": safe_float(info.get("currentRatio")),
             "free_cash_flow": fcf,
             "total_revenue": tot_rev,
-            "dividend_yield": safe_float(info.get("dividendYield")),
+            "dividend_yield": normalize_yf_dividend_yield(info),
             "beta": safe_float(info.get("beta")),
         }
 
@@ -1688,6 +1729,8 @@ class MarketDataGateway:
         ets = safe_float(info.get("earningsTimestamp"))
         if ets is None or ets <= 0:
             ets = safe_float(info.get("earningsTimestampStart"))
+        if ets is None or ets <= 0:
+            ets = safe_float(info.get("earningsTimestampEnd"))
         if ets is not None and ets > 0:
             now_ts = time.time()
             delta_sec = ets - now_ts
@@ -1776,18 +1819,18 @@ class MarketDataGateway:
                 or safe_str(sec_fields.get("name"))
                 or canonical
             )
-            currency = (
-                safe_str(info.get("financialCurrency"))
-                or safe_str(info.get("currency"))
-                or ident["currency"]
-            )
+            # Trading currency applies to market_cap & share price; financial_currency applies to GAAP/IFRS revenue & FCF.
+            currency = safe_str(info.get("currency")) or ident["currency"]
+            financial_currency = safe_str(info.get("financialCurrency")) or currency
             payload: Dict[str, Any] = {
                 "symbol": ident["input"],
                 "canonical_symbol": canonical,
                 "name": name,
                 "market": ident["market"],
+                "asset_class": "equity",
                 "market_timezone": ident["timezone"],
                 "currency": currency,
+                "financial_currency": financial_currency,
                 **fields,
                 "provenance": {
                     "source": source,
@@ -1812,8 +1855,10 @@ class MarketDataGateway:
             "canonical_symbol": canonical,
             "name": canonical,
             "market": ident["market"],
+            "asset_class": "equity",
             "market_timezone": ident["timezone"],
             "currency": ident["currency"],
+            "financial_currency": ident["currency"],
             **{k: None for k in FUNDAMENTAL_22_FIELDS},
             "provenance": {
                 "source": "none",
@@ -1859,8 +1904,16 @@ class MarketDataGateway:
             vix_price = None
             regime = None
 
+        try:
+            from services.market_calendar import get_all_live_market_sessions
+
+            sessions = get_all_live_market_sessions()
+        except Exception:  # noqa: BLE001
+            sessions = []
+
         return {
             "indices": results,
+            "sessions": sessions,
             "market_regime": regime,
             "vix_level": vix_price,
             "vix_available": vix_available,
@@ -2049,7 +2102,19 @@ class MarketDataGateway:
             q.dividend_yield = data.get("dividend_yield")
             q.quality_status = normalize_quality_status(data.get("quality_status"))
             q.source = data.get("source", "yfinance")
-            q.updated_at = datetime.now(timezone.utc).replace(tzinfo=None)
+            eff_naive = datetime.now(timezone.utc).replace(tzinfo=None)
+            raw_up = data.get("updated_at")
+            if isinstance(raw_up, str) and raw_up.strip():
+                try:
+                    dt_up = datetime.fromisoformat(raw_up.strip().replace("Z", "+00:00"))
+                    eff_naive = (
+                        dt_up.astimezone(timezone.utc).replace(tzinfo=None)
+                        if dt_up.tzinfo is not None
+                        else dt_up
+                    )
+                except ValueError:
+                    pass
+            q.updated_at = eff_naive
             db.commit()
         except Exception as exc:  # noqa: BLE001
             logger.error("Failed to save quote %s: %s", canonical, exc)
@@ -2373,16 +2438,28 @@ class MarketDataGateway:
                 if rec.fetched_at is not None
                 else datetime.now(timezone.utc).isoformat()
             )
+            mkt = rec.market or ident["market"]
+            trading_ccy = ident["currency"] if mkt == "hk_equity" else (rec.currency or ident["currency"])
+            fin_ccy = rec.currency or trading_ccy
             payload: Dict[str, Any] = {
                 "symbol": ident["input"],
                 "canonical_symbol": rec.canonical_symbol or ident["canonical"],
                 "name": rec.name or ident["canonical"],
-                "market": rec.market or ident["market"],
+                "market": mkt,
+                "asset_class": "crypto" if mkt == "crypto" else "equity",
                 "market_timezone": rec.market_timezone or ident["timezone"],
-                "currency": rec.currency or ident["currency"],
+                "currency": trading_ccy,
+                "financial_currency": fin_ccy,
             }
             for field_name in FUNDAMENTAL_22_FIELDS:
                 payload[field_name] = getattr(rec, field_name)
+            dy_cached = safe_float(payload.get("dividend_yield"))
+            if dy_cached is not None and dy_cached > 0.20 and "yfinance" in str(rec.source or "").lower():
+                payload["dividend_yield"] = round(dy_cached / 100.0, 6)
+            if mkt in ("a_share", "hk_equity"):
+                pb_c = safe_float(payload.get("pb"))
+                if pb_c is not None and pb_c <= 0.0:
+                    payload["pb"] = None
             payload["provenance"] = {
                 "source": rec.source or "local_db_cache",
                 "quality_status": QualityStatus.STALE,

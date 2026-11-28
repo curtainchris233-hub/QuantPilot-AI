@@ -681,7 +681,7 @@ export function OrderflowLensCard({
                     "pressable rounded-pill border px-2 py-0.5 font-medium transition-colors duration-fast",
                     btn.active
                       ? "border-accent/40 bg-accentSoft text-accentStrong"
-                      : "border-line bg-white text-muted hover:text-ink",
+                      : "border-line bg-panelSolid text-muted hover:text-ink",
                   )}
                 >
                   {btn.label}

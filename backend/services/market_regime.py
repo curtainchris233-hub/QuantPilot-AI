@@ -148,21 +148,37 @@ def _safe_float(val: Any) -> Optional[float]:
 
 
 def _us_market_session_code(now_utc: Optional[datetime] = None) -> str:
-    """Return 'REGULAR' during US equity regular hours (Mon-Fri 09:30-16:00 ET), else off-hours code."""
+    """Return US equity session code honoring XNYS holidays, DST, and early closes (e.g. 13:00 ET Black Friday)."""
     dt_utc = now_utc or datetime.now(timezone.utc)
     if dt_utc.tzinfo is None:
         dt_utc = dt_utc.replace(tzinfo=timezone.utc)
-    et = dt_utc.astimezone(_ET_TZ)
-    if et.weekday() >= 5:
-        return "WEEKEND"
-    mins = et.hour * 60 + et.minute
-    if 9 * 60 + 30 <= mins < 16 * 60:
-        return "REGULAR"
-    if 4 * 60 <= mins < 9 * 60 + 30:
-        return "PRE_MARKET"
-    if 16 * 60 <= mins < 20 * 60:
-        return "POST_MARKET"
-    return "OVERNIGHT"
+    try:
+        from services.market_calendar import get_live_market_session
+
+        sess = get_live_market_session("US", now_utc=dt_utc)
+        st = str(sess.get("status") or "").upper()
+        if st == "OPEN":
+            return "REGULAR"
+        if st == "PRE_MARKET":
+            return "PRE_MARKET"
+        if st == "AFTER_HOURS":
+            return "POST_MARKET"
+        if sess.get("is_holiday"):
+            return "HOLIDAY"
+        et = dt_utc.astimezone(_ET_TZ)
+        return "WEEKEND" if et.weekday() >= 5 else "OVERNIGHT"
+    except Exception:  # noqa: BLE001
+        et = dt_utc.astimezone(_ET_TZ)
+        if et.weekday() >= 5:
+            return "WEEKEND"
+        mins = et.hour * 60 + et.minute
+        if 9 * 60 + 30 <= mins < 16 * 60:
+            return "REGULAR"
+        if 4 * 60 <= mins < 9 * 60 + 30:
+            return "PRE_MARKET"
+        if 16 * 60 <= mins < 20 * 60:
+            return "POST_MARKET"
+        return "OVERNIGHT"
 
 
 def _fetch_yahoo_chart_closes(symbol: str, range_str: str = "1mo", timeout: float = 5.0) -> List[Tuple[str, float]]:

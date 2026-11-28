@@ -250,3 +250,33 @@ class RDHypothesis(Base):
     experiment_uid = Column(String(96), index=True, nullable=True)
     created_at = Column(DateTime, default=_utc_naive_now, index=True, nullable=False)
 
+
+class StrategyApproval(Base):
+    """Per-Strategy Independent Live Capital Approval (`v4.4.0` Milestone M4).
+
+    Global `LIVE_AUTO` unlock alone is NOT sufficient for strategy live trading.
+    Each `(strategy_version_id, account_id)` must hold an active, unrevoked, unexpired
+    `StrategyApproval` scoping `allowed_symbols`, `max_capital`, and `max_risk_per_trade_pct`.
+    """
+
+    __tablename__ = "strategy_approvals"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    approval_uid = Column(String(96), unique=True, index=True, nullable=False)
+    strategy_version_id = Column(Integer, index=True, nullable=False)
+    strategy_id = Column(String(64), index=True, nullable=False)
+    account_id = Column(Integer, index=True, nullable=False)
+    allowed_symbols_json = Column(Text, default="[]", nullable=False)
+    max_capital = Column(Float, default=10000.0, nullable=False)
+    max_risk_per_trade_pct = Column(Float, default=1.0, nullable=False)
+
+    approved_by = Column(String(64), nullable=False)
+    approval_note = Column(String(360), nullable=True)
+    issued_at = Column(DateTime, default=_utc_naive_now, nullable=False)
+    expires_at = Column(DateTime, nullable=True)
+
+    revoked_at = Column(DateTime, nullable=True)
+    revoked_by = Column(String(64), nullable=True)
+    revoke_reason = Column(String(360), nullable=True)
+    created_at = Column(DateTime, default=_utc_naive_now, index=True, nullable=False)
+

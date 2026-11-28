@@ -80,9 +80,29 @@ def assess_data_quality(data: Dict[str, Any], market_type: str = "US") -> str:
     age_minutes = (now_utc - dt).total_seconds() / 60.0
     if age_minutes < 15:
         return QualityStatus.REALTIME
-    elif age_minutes < 60 * 24:
-        return QualityStatus.DELAYED
     elif age_minutes < 60 * 24 * 7:
+        # If the market's regular session is currently closed and the quote is from the latest
+        # completed session, classify honestly as EOD (收盘) rather than DELAYED (延迟).
+        try:
+            from services.market_calendar import get_live_market_session, market_for_symbol_market
+
+            mkt_code = (
+                market_for_symbol_market(market_type)
+                if str(market_type or "").islower()
+                else str(market_type or "US").upper()
+            )
+            if mkt_code in ("US", "HK", "CN"):
+                sess = get_live_market_session(mkt_code, now_utc=now_utc)
+                if not sess.get("is_open"):
+                    last_comp = sess.get("last_completed_session")
+                    tz_str = sess.get("timezone") or "America/New_York"
+                    quote_local_date = dt.astimezone(ZoneInfo(tz_str)).date().isoformat()
+                    if last_comp and quote_local_date >= last_comp:
+                        return QualityStatus.EOD
+        except Exception:
+            pass
+        if age_minutes < 60 * 24:
+            return QualityStatus.DELAYED
         return QualityStatus.EOD
     else:
         return QualityStatus.STALE

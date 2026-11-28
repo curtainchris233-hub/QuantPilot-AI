@@ -1,18 +1,22 @@
 /**
- * Pure client-side Tri-Market Trading Session & Live Open/Close Countdown Utility.
+ * Tri-Market + Crypto Trading Session & Live Open/Close Clock Utility.
  *
- * Computes accurate NYSE/Nasdaq (US), HKEX (HK), and SSE/SZSE (A-Share)
- * market phase + countdown to next open/close using `Intl.DateTimeFormat` IANA timezones
- * (handles US DST automatically with zero external dependencies).
+ * Prefers authoritative backend `exchange_calendars` sessions (`XNYS`, `XHKG`, `XSHG`
+ * holidays, Black Friday early closes, HK/CN lunch breaks, and `CRYPTO` 7×24h) when
+ * loaded, with an `Intl.DateTimeFormat` IANA timezone fallback before pulse hydration.
  */
 
-export type MarketCode = "US" | "HK" | "CN";
+import type { MarketSession } from "@/lib/api";
+
+export type MarketCode = "US" | "HK" | "CN" | "CRYPTO";
 
 export type SessionPhase =
   | "REGULAR"
+  | "OPEN_24X7"
   | "PRE_MARKET"
   | "AFTER_HOURS"
   | "LUNCH_BREAK"
+  | "HOLIDAY_CLOSED"
   | "CLOSED";
 
 export type MarketSessionClock = {
@@ -23,6 +27,7 @@ export type MarketSessionClock = {
   countdownText: string;
   localTime: string;
   isOpen: boolean;
+  isEarlyClose?: boolean;
   tone: "positive" | "accent" | "caution" | "neutral";
 };
 
@@ -77,15 +82,13 @@ function minutesUntilNextWeekdayOpen(
   nowMin: number,
   openMin: number,
 ): number {
-  // If weekday is Mon-Fri and before open -> today
   if (weekday >= 1 && weekday <= 5 && nowMin < openMin) {
     return openMin - nowMin;
   }
-  // Days until next weekday (Mon=1)
   let daysAhead = 1;
-  if (weekday === 5) daysAhead = 3; // Fri -> Mon
-  else if (weekday === 6) daysAhead = 2; // Sat -> Mon
-  else if (weekday === 0) daysAhead = 1; // Sun -> Mon
+  if (weekday === 5) daysAhead = 3;
+  else if (weekday === 6) daysAhead = 2;
+  else if (weekday === 0) daysAhead = 1;
   return daysAhead * 1440 - nowMin + openMin;
 }
 
@@ -93,6 +96,21 @@ export function getMarketSessionClock(
   code: MarketCode,
   now: Date = new Date(),
 ): MarketSessionClock {
+  if (code === "CRYPTO") {
+    const p = getTzParts(now, "UTC");
+    const localTime = `${String(p.hour).padStart(2, "0")}:${String(p.minute).padStart(2, "0")} UTC`;
+    return {
+      code: "CRYPTO",
+      label: "加密",
+      phase: "OPEN_24X7",
+      phaseLabel: "7×24h 连续",
+      countdownText: "全年无休",
+      localTime,
+      isOpen: true,
+      tone: "positive",
+    };
+  }
+
   const tz =
     code === "US"
       ? "America/New_York"
@@ -272,5 +290,89 @@ export function getAllMarketSessionClocks(now: Date = new Date()): MarketSession
     getMarketSessionClock("US", now),
     getMarketSessionClock("HK", now),
     getMarketSessionClock("CN", now),
+    getMarketSessionClock("CRYPTO", now),
   ];
 }
+
+function mapBackendMarketToCode(market: string): MarketCode | null {
+  const m = (market || "").toLowerCase();
+  if (m === "us_equity" || m === "us") return "US";
+  if (m === "hk_equity" || m === "hk") return "HK";
+  if (m === "a_share" || m === "cn") return "CN";
+  if (m === "crypto") return "CRYPTO";
+  return null;
+}
+
+/**
+ * Merge authoritative backend `exchange_calendars` sessions (`all_sessions` / `sessions`)
+ * with client countdowns so holiday closures, early closes (e.g. Black Friday 13:00 ET),
+ * lunch breaks, and Crypto 7×24h are always consistent with the backend (P0-06).
+ */
+export function mergeBackendAndClientSessionClocks(
+  backendSessions?: MarketSession[] | null,
+  now: Date = new Date(),
+): MarketSessionClock[] {
+  const fallbackList = getAllMarketSessionClocks(now);
+  if (!backendSessions || backendSessions.length === 0) {
+    return fallbackList;
+  }
+
+  const byCode = new Map<MarketCode, MarketSession>();
+  for (const s of backendSessions) {
+    const code = mapBackendMarketToCode(s.market);
+    if (code) byCode.set(code, s);
+  }
+
+  return fallbackList.map((fb) => {
+    const b = byCode.get(fb.code);
+    if (!b) return fb;
+    const st = String(b.status || "").toUpperCase();
+    const isOpen = st === "OPEN" || st === "OPEN_24X7";
+    const tone: MarketSessionClock["tone"] = isOpen
+      ? "positive"
+      : st === "PRE_MARKET"
+        ? "accent"
+        : st === "AFTER_HOURS" || st === "LUNCH_BREAK" || b.is_early_close
+          ? "caution"
+          : "neutral";
+    const phase: SessionPhase =
+      st === "OPEN"
+        ? "REGULAR"
+        : st === "OPEN_24X7"
+          ? "OPEN_24X7"
+          : st === "PRE_MARKET"
+            ? "PRE_MARKET"
+            : st === "AFTER_HOURS"
+              ? "AFTER_HOURS"
+              : st === "LUNCH_BREAK"
+                ? "LUNCH_BREAK"
+                : st === "HOLIDAY_CLOSED"
+                  ? "HOLIDAY_CLOSED"
+                  : "CLOSED";
+
+    let countdownText = fb.countdownText;
+    if (fb.code === "CRYPTO" || st === "OPEN_24X7") {
+      countdownText = "全年无休";
+    } else if (st === "HOLIDAY_CLOSED") {
+      countdownText = b.session_note_zh || "节假日休市";
+    } else if (b.is_early_close && b.regular_close_hhmm) {
+      countdownText = `提前收盘 ${b.regular_close_hhmm}`;
+    } else if (st === "CLOSED" && fb.isOpen) {
+      // Client naive clock thought market was open, but exchange_calendars knows it's a holiday/early close!
+      countdownText = b.session_note_zh || b.local_time || "休市中";
+    }
+
+    return {
+      code: fb.code,
+      label: b.label || fb.label,
+      phase,
+      phaseLabel: b.status_label || fb.phaseLabel,
+      countdownText,
+      localTime: b.local_time || fb.localTime,
+      isOpen,
+      isEarlyClose: Boolean(b.is_early_close),
+      tone,
+    };
+  });
+}
+

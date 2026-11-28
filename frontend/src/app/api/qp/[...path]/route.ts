@@ -55,6 +55,76 @@ async function proxyRequest(
   }
 
   const rootSegment = path[0];
+  if (rootSegment === "session" && path.length === 1 && req.method.toUpperCase() === "GET") {
+    const serviceSecret = process.env.INTERNAL_SERVICE_SECRET?.trim();
+    const session = serviceSecret ? await getServerSession(req.headers) : null;
+    const admin = isAdminSession(session);
+    if (serviceSecret) {
+      return NextResponse.json(
+        {
+          gateway_auth_enabled: true,
+          role: admin ? "admin" : "public",
+          can_access_private: admin,
+          can_mutate: admin,
+          access_tier: admin ? "ADMIN" : "PUBLIC_READ_ONLY",
+          user: session?.user
+            ? {
+                name: session.user.name,
+                email: session.user.email,
+                role: session.user.role || "user",
+              }
+            : null,
+        },
+        { headers: { "cache-control": "no-store" } },
+      );
+    }
+
+    // Local dev mode without frontend INTERNAL_SERVICE_SECRET: verify if backend enforces gateway auth
+    const backendBase = (
+      process.env.BACKEND_URL ||
+      process.env.INTERNAL_API_BASE_URL ||
+      "http://127.0.0.1:8000"
+    ).replace(/\/+$/, "");
+    try {
+      const probe = await fetch(`${backendBase}/api/settings/reachability`, {
+        cache: "no-store",
+        signal: AbortSignal.timeout(3_000),
+      });
+      if (probe.ok) {
+        const data = (await probe.json()) as {
+          gateway_auth_enabled?: boolean;
+          viewer_role?: string;
+        };
+        const backendAuth = Boolean(data.gateway_auth_enabled);
+        const canPriv = !backendAuth || data.viewer_role === "admin";
+        return NextResponse.json(
+          {
+            gateway_auth_enabled: backendAuth,
+            role: canPriv ? (backendAuth ? "admin" : "local_owner") : "public",
+            can_access_private: canPriv,
+            can_mutate: canPriv,
+            access_tier: !backendAuth ? "LOCAL_DEV" : canPriv ? "ADMIN" : "PUBLIC_READ_ONLY",
+            user: null,
+          },
+          { headers: { "cache-control": "no-store" } },
+        );
+      }
+    } catch {
+      /* backend offline — fall back to local_owner capabilities so real offline state surfaces cleanly */
+    }
+    return NextResponse.json(
+      {
+        gateway_auth_enabled: false,
+        role: "local_owner",
+        can_access_private: true,
+        can_mutate: true,
+        access_tier: "LOCAL_DEV",
+        user: null,
+      },
+      { headers: { "cache-control": "no-store" } },
+    );
+  }
+
   if (!ALLOWED_PREFIXES.has(rootSegment)) {
     return NextResponse.json(
       { detail: { code: "FORBIDDEN_PREFIX", message: "不支持的后端路由前缀。" } },

@@ -2,7 +2,7 @@
 
 from datetime import datetime, timezone
 
-from sqlalchemy import Boolean, Column, DateTime, Float, Integer, String, Text
+from sqlalchemy import Boolean, Column, DateTime, Float, Integer, String, Text, UniqueConstraint
 
 from database import Base
 
@@ -91,6 +91,8 @@ class ExecutionOrder(Base):
     broker = Column(String(32), nullable=False)
     environment = Column(String(16), nullable=False)
     strategy_id = Column(String(64), nullable=True)
+    strategy_version_id = Column(Integer, index=True, nullable=True)
+    approval_id = Column(Integer, index=True, nullable=True)
     bot_id = Column(Integer, index=True, nullable=True)
     source = Column(String(32), default="MANUAL", nullable=False)  # MANUAL | TREND_PLAN | BOT
     symbol = Column(String(32), index=True, nullable=False)
@@ -103,11 +105,12 @@ class ExecutionOrder(Base):
     stop_loss_price = Column(Float, nullable=True)
     take_profit_price = Column(Float, nullable=True)
     filled_qty = Column(Float, default=0.0, nullable=False)
+    accounted_filled_qty = Column(Float, default=0.0, nullable=False)
     filled_avg_price = Column(Float, nullable=True)
     fee = Column(Float, default=0.0, nullable=False)
     currency = Column(String(16), default="USD", nullable=False)
     status = Column(String(32), index=True, nullable=False)
-    # Status values: PENDING_CONFIRM | RISK_REJECTED | VETO_BLOCKED | LAWS_BLOCKED | SUBMITTED | FILLED | CANCELLED | FAILED
+    # Status values: PENDING_CONFIRM | RISK_REJECTED | VETO_BLOCKED | LAWS_BLOCKED | SUBMITTED | PARTIALLY_FILLED | FILLED | CANCELLED | EXPIRED | FAILED
     reject_reason = Column(String(320), nullable=True)
     close_reason = Column(String(48), nullable=True)  # HIT_T1 | HIT_T2 | STOP_LOSS | SIGNAL_EXIT | KILL_SWITCH | MANUAL_CLOSE
     risk_check_json = Column(Text, nullable=True)
@@ -118,3 +121,28 @@ class ExecutionOrder(Base):
     note = Column(String(255), nullable=True)
     created_at = Column(DateTime, default=_utcnow, index=True, nullable=False)
     updated_at = Column(DateTime, default=_utcnow, onupdate=_utcnow, nullable=False)
+
+
+class StrategyPosition(Base):
+    """Per-(account_id, strategy_id, symbol) position attribution ledger (`v4.4.0` Milestone M4).
+
+    Prevents multiple strategies or manual orders sharing the same broker account from
+    contaminating each other's holding size or cross-liquidating sibling positions.
+    """
+
+    __tablename__ = "strategy_positions"
+    __table_args__ = (
+        UniqueConstraint("account_id", "strategy_id", "symbol", name="uq_strategy_position_acct_strat_sym"),
+    )
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    account_id = Column(Integer, index=True, nullable=False)
+    strategy_id = Column(String(64), index=True, nullable=False)
+    strategy_version_id = Column(Integer, nullable=True)
+    symbol = Column(String(32), index=True, nullable=False)
+    currency = Column(String(16), default="USD", nullable=False)
+    quantity = Column(Float, default=0.0, nullable=False)
+    avg_entry_price = Column(Float, default=0.0, nullable=False)
+    realized_pnl = Column(Float, default=0.0, nullable=False)
+    updated_at = Column(DateTime, default=_utcnow, onupdate=_utcnow, nullable=False)
+

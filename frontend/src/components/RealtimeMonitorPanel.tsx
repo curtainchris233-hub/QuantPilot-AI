@@ -4,9 +4,11 @@ import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import {
   Activity,
+  AlertTriangle,
   ArrowUpRight,
   Bell,
   Clock,
+  Lock,
   Radar,
   RefreshCw,
   Send,
@@ -15,11 +17,14 @@ import {
 import {
   ApiError,
   fetchMonitorEvents,
+  fetchSystemReliabilityStatus,
   fetchUnifiedDeliveries,
   triggerMonitorScan,
   type MonitorSignalEvent,
+  type SystemReliabilityStatus,
   type UnifiedNotificationDelivery,
 } from "@/lib/api";
+import { useViewer } from "@/lib/viewer";
 import {
   Badge,
   Button,
@@ -107,10 +112,15 @@ const QUALITY_META: Record<string, { text: string; tone: "positive" | "caution" 
   UNAVAILABLE: { text: "缺失", tone: "negative" },
 };
 
-function deliveryTone(status: string): "positive" | "negative" | "caution" | "neutral" {
-  switch (status) {
-    case "SENT":
+function deliveryTone(stageOrStatus: string): "positive" | "negative" | "caution" | "neutral" | "accent" {
+  switch (stageOrStatus) {
+    case "DELIVERED":
       return "positive";
+    case "PROVIDER_ACCEPTED":
+    case "SENT":
+      return "accent";
+    case "BOUNCED":
+    case "TIMEOUT":
     case "FAILED":
       return "negative";
     case "NOT_CONFIGURED":
@@ -121,18 +131,25 @@ function deliveryTone(status: string): "positive" | "negative" | "caution" | "ne
   }
 }
 
-function deliveryLabel(status: string): string {
-  switch (status) {
+function deliveryLabel(stageOrStatus: string): string {
+  switch (stageOrStatus) {
+    case "DELIVERED":
+      return "收件箱已送达";
+    case "PROVIDER_ACCEPTED":
     case "SENT":
-      return "已送达";
+      return "服务商已受理";
+    case "BOUNCED":
+      return "退信/被拒";
+    case "TIMEOUT":
+      return "连接超时";
     case "FAILED":
-      return "失败";
+      return "发送失败";
     case "NOT_CONFIGURED":
-      return "未配置";
+      return "未配置通道";
     case "PENDING":
-      return "发送中";
+      return "发送排队中";
     default:
-      return status;
+      return stageOrStatus;
   }
 }
 
@@ -151,22 +168,24 @@ function fmtDelay(seconds: number | null | undefined): string {
 
 export function RealtimeMonitorPanel() {
   const { toast } = useToast();
+  const { ready, canAccessPrivate } = useViewer();
   const [subTab, setSubTab] = useState<"events" | "deliveries">("events");
   const [levelFilter, setLevelFilter] = useState<"ALL" | "L1" | "L2" | "L3">("ALL");
 
   const [eventsLoading, setEventsLoading] = useState(true);
   const [eventsError, setEventsError] = useState<string | null>(null);
   const [events, setEvents] = useState<MonitorSignalEvent[]>([]);
-  const [activeCounts, setActiveCounts] = useState<{ L1: number; L2: number; L3: number }>({
-    L1: 0,
-    L2: 0,
-    L3: 0,
-  });
+  const [activeCounts, setActiveCounts] = useState<{ L1: number; L2: number; L3: number } | null>(null);
 
   const [delivLoading, setDelivLoading] = useState(true);
   const [delivError, setDelivError] = useState<string | null>(null);
   const [deliveries, setDeliveries] = useState<UnifiedNotificationDelivery[]>([]);
 
+  const [sysStatus, setSysStatus] = useState<SystemReliabilityStatus | null>(null);
+  const [lastScanCoverage, setLastScanCoverage] = useState<{
+    status?: string;
+    summary_zh?: string;
+  } | null>(null);
   const [scanning, setScanning] = useState(false);
 
   const loadEvents = useCallback(async (lvl: "ALL" | "L1" | "L2" | "L3") => {
@@ -186,12 +205,18 @@ export function RealtimeMonitorPanel() {
     }
   }, []);
 
-  const loadDeliveries = useCallback(async () => {
+  const loadDeliveriesAndStatus = useCallback(async () => {
     setDelivLoading(true);
     setDelivError(null);
     try {
-      const res = await fetchUnifiedDeliveries(50);
-      setDeliveries(res.items || []);
+      const [delivRes, statusRes] = await Promise.all([
+        fetchUnifiedDeliveries(50),
+        fetchSystemReliabilityStatus().catch(() => null),
+      ]);
+      setDeliveries(delivRes.items || []);
+      if (statusRes) {
+        setSysStatus(statusRes);
+      }
     } catch (e) {
       setDelivError((e as ApiError).message || "加载统一推送记录失败");
     } finally {
@@ -200,12 +225,54 @@ export function RealtimeMonitorPanel() {
   }, []);
 
   useEffect(() => {
+    if (!ready || !canAccessPrivate) return;
     void loadEvents(levelFilter);
-  }, [levelFilter, loadEvents]);
+  }, [ready, canAccessPrivate, levelFilter, loadEvents]);
 
   useEffect(() => {
-    void loadDeliveries();
-  }, [loadDeliveries]);
+    if (!ready || !canAccessPrivate) return;
+    void loadDeliveriesAndStatus();
+  }, [ready, canAccessPrivate, loadDeliveriesAndStatus]);
+
+  if (!ready) {
+    return (
+      <Card>
+        <LoadingBlock label="正在核验实时监控访问权限…" rows={3} />
+      </Card>
+    );
+  }
+
+  if (!canAccessPrivate) {
+    return (
+      <Card>
+        <EmptyBlock
+          title="独立多市场实时监控仅向管理员开放"
+          description="实时持仓信号巡检与外发通知台账涉及私有账户与推送通道记录；公开访客可查看 Brier 概率校准报告与 TradingView 三闸联审演示。"
+          action={
+            <Button
+              size="sm"
+              variant="primary"
+              href="/login?next=%2Fsignals%3Ftab%3Dalerts"
+              icon={<Lock className="h-3.5 w-3.5" />}
+            >
+              管理员登录查看监控台账
+            </Button>
+          }
+        />
+      </Card>
+    );
+  }
+
+  const monitorJob =
+    sysStatus?.jobs.find((j) => j.job_name === "realtime_monitor" || j.job_name.includes("monitor")) ||
+    sysStatus?.jobs[0] ||
+    null;
+  const coverageStatus =
+    lastScanCoverage?.status || monitorJob?.summary?.coverage_status || null;
+  const coverageSummaryZh =
+    lastScanCoverage?.summary_zh || monitorJob?.summary?.coverage_summary_zh || null;
+  const isOutageOrStale =
+    coverageStatus === "DATA_OUTAGE" || Boolean(monitorJob?.is_stale);
 
   const handleScanNow = async () => {
     setScanning(true);
@@ -214,13 +281,27 @@ export function RealtimeMonitorPanel() {
         force_all_markets: true,
         dispatch_notifications: true,
       });
-      await Promise.all([loadEvents(levelFilter), loadDeliveries()]);
+      setLastScanCoverage({
+        status: res.coverage_status,
+        summary_zh: res.coverage_summary_zh,
+      });
+      await Promise.all([loadEvents(levelFilter), loadDeliveriesAndStatus()]);
       toast({
-        tone: res.events_count > 0 || res.invalidated_count > 0 ? "warn" : "success",
-        title: `多市场巡检完成（扫描 ${res.scanned_count} 只）`,
-        description: `新事件/升级 ${res.events_count} 条 · 失效闭环 ${res.invalidated_count} 条 · 发出通知 ${res.notifications_sent} 次${
-          res.stale_symbols?.length ? ` · 跳过陈旧行情 ${res.stale_symbols.length} 只` : ""
-        }`,
+        tone:
+          res.coverage_status === "DATA_OUTAGE"
+            ? "danger"
+            : res.events_count > 0 || res.invalidated_count > 0
+              ? "warn"
+              : "success",
+        title:
+          res.coverage_status === "DATA_OUTAGE"
+            ? "巡检行情源全部不可用（DATA_OUTAGE）"
+            : `多市场巡检完成（扫描 ${res.scanned_count} 只）`,
+        description:
+          res.coverage_summary_zh ||
+          `新事件/升级 ${res.events_count} 条 · 失效闭环 ${res.invalidated_count} 条 · 发出通知 ${res.notifications_sent} 次${
+            res.stale_symbols?.length ? ` · 跳过陈旧行情 ${res.stale_symbols.length} 只` : ""
+          }`,
       });
     } catch (e) {
       toast({
@@ -241,9 +322,19 @@ export function RealtimeMonitorPanel() {
         title={
           <span className="flex flex-wrap items-center gap-2">
             <span>独立多市场实时监控与统一推送台账</span>
-            <Pill tone={activeCounts.L1 > 0 ? "negative" : "neutral"}>L1 活跃 {activeCounts.L1}</Pill>
-            <Pill tone={activeCounts.L2 > 0 ? "caution" : "neutral"}>L2 活跃 {activeCounts.L2}</Pill>
-            <Pill tone="neutral">L3 观察 {activeCounts.L3}</Pill>
+            {activeCounts && !eventsError && coverageStatus !== "DATA_OUTAGE" ? (
+              <>
+                <Pill tone={activeCounts.L1 > 0 ? "negative" : "neutral"}>
+                  L1 活跃 {activeCounts.L1}
+                </Pill>
+                <Pill tone={activeCounts.L2 > 0 ? "caution" : "neutral"}>
+                  L2 活跃 {activeCounts.L2}
+                </Pill>
+                <Pill tone="neutral">L3 观察 {activeCounts.L3}</Pill>
+              </>
+            ) : coverageStatus === "DATA_OUTAGE" ? (
+              <Pill tone="negative">行情源中断 · 计数未生效</Pill>
+            ) : null}
           </span>
         }
         description="监控轮询与行情缓存 TTL 解耦，同一活跃事件自动去重；风险升级、信号失效与同日恢复后重触发独立成轮，目标确认至通知服务 ≤ 60 秒。"
@@ -254,7 +345,7 @@ export function RealtimeMonitorPanel() {
               variant="secondary"
               onClick={() => {
                 void loadEvents(levelFilter);
-                void loadDeliveries();
+                void loadDeliveriesAndStatus();
               }}
               icon={<RefreshCw className="h-3.5 w-3.5" />}
             >
@@ -272,6 +363,68 @@ export function RealtimeMonitorPanel() {
           </div>
         }
       />
+
+      {/* Scheduler Heartbeat, Lease & Coverage Strip (P0-11 / T25) */}
+      {sysStatus ? (
+        <div className="space-y-2 border-b border-line/70 bg-panelAlt/45 px-4 py-2.5 text-nano">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-2 text-muted">
+              <Pill tone={sysStatus.scheduler_running ? "positive" : "neutral"}>
+                {sysStatus.scheduler_running ? "进程内调度在线" : "独立 Worker / 手动触发模式"}
+              </Pill>
+              {sysStatus.active_leases && sysStatus.active_leases.length > 0 ? (
+                <Pill tone="accent">分布式租约 {sysStatus.active_leases.length} 项活跃</Pill>
+              ) : null}
+              {coverageSummaryZh ? (
+                <Pill
+                  tone={
+                    coverageStatus === "DATA_OUTAGE"
+                      ? "negative"
+                      : coverageStatus === "PARTIAL_STALE"
+                        ? "caution"
+                        : "positive"
+                  }
+                >
+                  {coverageSummaryZh}
+                </Pill>
+              ) : null}
+            </div>
+            <div className="num flex flex-wrap items-center gap-2.5 text-muted">
+              {monitorJob?.last_success_at ? (
+                <span>上次成功：{formatDateTime(monitorJob.last_success_at)}</span>
+              ) : null}
+              {monitorJob?.next_planned_run_at ? (
+                <span>下次计划：{formatDateTime(monitorJob.next_planned_run_at)}</span>
+              ) : null}
+              {sysStatus.latency_sla.within_60s_pct != null ? (
+                <span className="text-inkSoft">
+                  ≤60s 达标率 {sysStatus.latency_sla.within_60s_pct.toFixed(0)}%
+                </span>
+              ) : null}
+            </div>
+          </div>
+
+          {isOutageOrStale ? (
+            <Notice
+              tone="warn"
+              title={
+                coverageStatus === "DATA_OUTAGE"
+                  ? "行情源全部不可用（DATA_OUTAGE）：当前「0 条活跃信号」不代表市场无风险"
+                  : "监控巡检心跳已超时：请勿将历史静态快照视为实时无风险"
+              }
+            >
+              <div className="flex flex-wrap items-center gap-1.5 text-micro">
+                <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-caution" aria-hidden />
+                <span>
+                  {monitorJob?.stale_reason_zh ||
+                    coverageSummaryZh ||
+                    "可点击右上角「立即多市场巡检」或检查后台 worker 进程与上游行情网关状态。"}
+                </span>
+              </div>
+            </Notice>
+          ) : null}
+        </div>
+      ) : null}
 
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line/70 px-4 py-2.5">
         <SegmentedTabs<"events" | "deliveries">
@@ -544,7 +697,7 @@ export function RealtimeMonitorPanel() {
             <ErrorBlock
               title="无法加载推送记录"
               message={delivError}
-              onRetry={() => void loadDeliveries()}
+              onRetry={() => void loadDeliveriesAndStatus()}
             />
           ) : deliveries.length === 0 ? (
             <EmptyBlock
@@ -559,59 +712,64 @@ export function RealtimeMonitorPanel() {
                   <Th>级别/类别</Th>
                   <Th>标的与标题</Th>
                   <Th>渠道/目标</Th>
-                  <Th>状态</Th>
+                  <Th>投递阶段</Th>
                   <Th align="right">确认→提交</Th>
                   <Th>回执 / 错误详情</Th>
                 </tr>
               </thead>
               <tbody>
-                {deliveries.map((d) => (
-                  <tr key={d.id} className="transition-colors duration-fast hover:bg-accent/[0.04]">
-                    <Td className="num whitespace-nowrap text-micro text-muted">
-                      {formatDateTime(d.sent_at || d.handed_ts) || "—"}
-                    </Td>
-                    <Td className="whitespace-nowrap">
-                      <div className="flex items-center gap-1">
-                        <Badge tone={LEVEL_TONE[d.level] || "neutral"}>{d.level}</Badge>
-                        <span className="text-micro text-inkSoft">
-                          {CATEGORY_LABEL[d.event_category] || d.event_category}
-                        </span>
-                      </div>
-                    </Td>
-                    <Td className="max-w-[16rem]">
-                      <div className="num text-micro font-semibold text-ink">{d.symbol}</div>
-                      <div className="truncate text-nano text-muted" title={d.title}>
-                        {d.title}
-                      </div>
-                    </Td>
-                    <Td className="whitespace-nowrap text-micro">
-                      <div className="font-medium text-ink">
-                        {CHANNEL_LABEL[d.channel] || d.channel}
-                        {d.provider && d.provider !== d.channel ? ` (${d.provider})` : ""}
-                      </div>
-                      <div className="text-nano text-muted">{d.target_masked || "—"}</div>
-                    </Td>
-                    <Td className="whitespace-nowrap">
-                      <Pill tone={deliveryTone(d.status)}>{deliveryLabel(d.status)}</Pill>
-                    </Td>
-                    <Td align="right" className="num whitespace-nowrap text-micro text-inkSoft">
-                      {fmtLatency(d.confirm_to_handoff_ms)}
-                    </Td>
-                    <Td className="max-w-[14rem] text-nano text-muted">
-                      {d.status === "SENT" ? (
-                        <span className="num text-positive" title={d.provider_message_id || ""}>
-                          {d.provider_message_id
-                            ? `ID: ${d.provider_message_id.slice(0, 18)}`
-                            : `耗时 ${fmtLatency(d.latency_ms)}`}
-                        </span>
-                      ) : (
-                        <span className="line-clamp-2" title={d.error_detail || ""}>
-                          {d.error_detail || "—"}
-                        </span>
-                      )}
-                    </Td>
-                  </tr>
-                ))}
+                {deliveries.map((d) => {
+                  const stageKey = d.delivery_stage || d.status;
+                  return (
+                    <tr key={d.id} className="transition-colors duration-fast hover:bg-accent/[0.04]">
+                      <Td className="num whitespace-nowrap text-micro text-muted">
+                        {formatDateTime(d.sent_at || d.handed_ts) || "—"}
+                      </Td>
+                      <Td className="whitespace-nowrap">
+                        <div className="flex items-center gap-1">
+                          <Badge tone={LEVEL_TONE[d.level] || "neutral"}>{d.level}</Badge>
+                          <span className="text-micro text-inkSoft">
+                            {CATEGORY_LABEL[d.event_category] || d.event_category}
+                          </span>
+                        </div>
+                      </Td>
+                      <Td className="max-w-[16rem]">
+                        <div className="num text-micro font-semibold text-ink">{d.symbol}</div>
+                        <div className="truncate text-nano text-muted" title={d.title}>
+                          {d.title}
+                        </div>
+                      </Td>
+                      <Td className="whitespace-nowrap text-micro">
+                        <div className="font-medium text-ink">
+                          {CHANNEL_LABEL[d.channel] || d.channel}
+                          {d.provider && d.provider !== d.channel ? ` (${d.provider})` : ""}
+                        </div>
+                        <div className="text-nano text-muted">{d.target_masked || "—"}</div>
+                      </Td>
+                      <Td className="whitespace-nowrap">
+                        <Pill tone={deliveryTone(stageKey)}>
+                          {d.delivery_stage_label_zh || deliveryLabel(stageKey)}
+                        </Pill>
+                      </Td>
+                      <Td align="right" className="num whitespace-nowrap text-micro text-inkSoft">
+                        {fmtLatency(d.confirm_to_handoff_ms)}
+                      </Td>
+                      <Td className="max-w-[14rem] text-nano text-muted">
+                        {d.status === "SENT" ? (
+                          <span className="num text-positive" title={d.provider_message_id || ""}>
+                            {d.provider_message_id
+                              ? `ID: ${d.provider_message_id.slice(0, 18)}`
+                              : `耗时 ${fmtLatency(d.latency_ms)}`}
+                          </span>
+                        ) : (
+                          <span className="line-clamp-2" title={d.error_detail || ""}>
+                            {d.error_detail || "—"}
+                          </span>
+                        )}
+                      </Td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </TableWrap>
           )}

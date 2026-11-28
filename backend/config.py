@@ -7,7 +7,7 @@ BASE_DIR = Path(__file__).resolve().parent
 
 class Settings(BaseSettings):
     APP_NAME: str = "QuantPilot AI"
-    APP_VERSION: str = "4.3.0"
+    APP_VERSION: str = "4.4.0"
     ENVIRONMENT: str = "development"
     DEBUG: bool = True
     HOST: str = "127.0.0.1"

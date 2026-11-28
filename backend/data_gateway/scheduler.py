@@ -8,16 +8,24 @@ logger = logging.getLogger(__name__)
 scheduler = BackgroundScheduler()
 
 def sync_market_data_job():
+    from datetime import datetime, timezone
+
     logger.info("Executing scheduled market data sync job...")
+    started_at = datetime.now(timezone.utc)
+    universe = []
+    sync_errors = 0
     try:
         # Sync top indices and configured universe
         from runtime_config import get_runtime_config
-        universe = get_runtime_config().get("default_universe") or settings.DEFAULT_UNIVERSE
+        universe = list(get_runtime_config().get("default_universe") or settings.DEFAULT_UNIVERSE)
         for symbol in universe:
             try:
-                gateway.get_quote(symbol, force_refresh=True)
+                q = gateway.get_quote(symbol, force_refresh=True) or {}
                 gateway.get_historical_bars(symbol, period="3mo")
+                if q.get("quality_status") == "UNAVAILABLE":
+                    sync_errors += 1
             except Exception as e:
+                sync_errors += 1
                 logger.warning(f"Error syncing {symbol} in background: {e}")
         try:
             from trend.monitor import scan_watchlist_trends
@@ -50,20 +58,40 @@ def sync_market_data_job():
         except Exception as e:
             logger.warning(f"Error backfilling signal ledger: {e}")
         try:
-            from datetime import datetime, timezone
+            from services.realtime_monitor import record_job_run
+
+            if universe and sync_errors >= len(universe):
+                job_st = "FAILED"
+            elif sync_errors > 0:
+                job_st = "DEGRADED"
+            else:
+                job_st = "OK"
+            record_job_run(
+                "market_sync",
+                status=job_st,
+                started_at=started_at,
+                scanned_count=len(universe),
+                errors_count=sync_errors,
+                error_detail=(f"{sync_errors}/{len(universe)} 只标的行情同步异常" if sync_errors > 0 else None),
+            )
+        except Exception:  # noqa: BLE001
+            pass
+        logger.info("Scheduled market data sync completed (status=%s, errors=%s).", "OK" if sync_errors == 0 else "DEGRADED", sync_errors)
+    except Exception as e:
+        logger.error(f"Error in background sync job: {e}")
+        try:
             from services.realtime_monitor import record_job_run
 
             record_job_run(
                 "market_sync",
-                status="OK",
-                started_at=datetime.now(timezone.utc),
+                status="FAILED",
+                started_at=started_at,
                 scanned_count=len(universe),
+                errors_count=sync_errors + 1,
+                error_detail=f"{type(e).__name__}: {e}",
             )
         except Exception:  # noqa: BLE001
             pass
-        logger.info("Scheduled market data sync completed successfully.")
-    except Exception as e:
-        logger.error(f"Error in background sync job: {e}")
 
 def daily_report_scheduler_tick():
     try:

@@ -116,7 +116,7 @@ function SnapshotSummary({ snapshot }: { snapshot: Record<string, unknown> }) {
   return (
     <div className="mt-1 space-y-2">
       {entries.length > 0 ? (
-        <dl className="grid grid-cols-2 gap-x-3 gap-y-1 rounded border border-line bg-white p-2 text-nano sm:grid-cols-3">
+        <dl className="grid grid-cols-2 gap-x-3 gap-y-1 rounded border border-line bg-panelSolid p-2 text-nano sm:grid-cols-3">
           {entries.slice(0, 9).map(([k, v]) => (
             <div key={k} className="min-w-0">
               <dt className="truncate text-muted">{SNAPSHOT_KEY_ZH[k] || k}</dt>
@@ -129,7 +129,7 @@ function SnapshotSummary({ snapshot }: { snapshot: Record<string, unknown> }) {
         <summary className="cursor-pointer font-medium text-accent hover:underline">
           查看原始 JSON 快照
         </summary>
-        <pre className="mt-1 max-h-40 overflow-auto rounded border border-line bg-white p-2 text-nano text-inkSoft">
+        <pre className="mt-1 max-h-40 overflow-auto rounded border border-line bg-panelSolid p-2 text-nano text-inkSoft">
           {JSON.stringify(snapshot, null, 2)}
         </pre>
       </details>
@@ -479,7 +479,7 @@ export default function TradeJournalPanel({
             </div>
 
             {review.ai_coach ? (
-              <div className="mx-3 mb-3 rounded-control border border-accent/30 bg-white p-3">
+              <div className="mx-3 mb-3 rounded-control border border-accent/30 bg-panelSolid p-3">
                 <div className="mb-1 flex items-center justify-between">
                   <span className="inline-flex items-center gap-1.5 text-micro font-semibold text-accent">
                     <Sparkles className="h-3.5 w-3.5" aria-hidden />
@@ -793,7 +793,7 @@ export default function TradeJournalPanel({
                                 <div>
                                   <div className="font-semibold text-ink">AI 黑天鹅 Veto 审计</div>
                                   {rt.veto ? (
-                                    <div className="mt-1 rounded border border-line bg-white p-2 text-inkSoft">
+                                    <div className="mt-1 rounded border border-line bg-panelSolid p-2 text-inkSoft">
                                       <div>
                                         决策：
                                         <span className="font-semibold">

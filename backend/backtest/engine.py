@@ -98,17 +98,6 @@ class BacktestEngine:
     ) -> Dict[str, Any]:
         eval_bars = _select_closed_bars(bars, closed_bars_only)
 
-        # 1. Gate Check on target evaluation slice
-        gate_res = BacktestGate.validate(symbol, eval_bars, initial_capital, strategy_id)
-        if not gate_res.passed:
-            return {
-                "success": False,
-                "gate_error": gate_res.to_dict(),
-                "metrics": None,
-                "equity_curve": [],
-                "trades": [],
-            }
-
         if strategy_instance is not None:
             strategy: BaseStrategy = strategy_instance
             params = dict(getattr(strategy_instance, "params", {}) or (strategy_params or {}))
@@ -137,6 +126,25 @@ class BacktestEngine:
             strat_cls = strat_meta["class"]
             params = {**strat_meta["default_params"], **(strategy_params or {})}
             strategy = strat_cls(**params)
+
+        # 1. Gate Check on target evaluation slice (including market & interval applicability)
+        gate_res = BacktestGate.validate(
+            symbol,
+            eval_bars,
+            initial_capital,
+            strategy_id,
+            applicable_markets=strat_meta.get("applicable_markets"),
+            supported_intervals=strat_meta.get("supported_intervals"),
+            interval=interval,
+        )
+        if not gate_res.passed:
+            return {
+                "success": False,
+                "gate_error": gate_res.to_dict(),
+                "metrics": None,
+                "equity_curve": [],
+                "trades": [],
+            }
 
         mkt_code = normalize_market_code(symbol)
         is_crypto = mkt_code == "CRYPTO"

@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import {
   Activity,
   Archive,
@@ -44,6 +45,7 @@ import {
   type StrategyLeaderboardRow,
   type StrategyValidationReport,
 } from "@/lib/api";
+import { useViewer } from "@/lib/viewer";
 import {
   Badge,
   Button,
@@ -64,7 +66,7 @@ import {
   fmtPct,
   formatDateTime,
 } from "@/components/ui";
-import { useToast } from "@/components/motion";
+import { ChevronToggle, Collapsible, useToast } from "@/components/motion";
 
 type Props = {
   symbol: string;
@@ -127,7 +129,9 @@ export function StrategyResearchCenterPanel({
   takeProfitPct,
   cooldownBars,
 }: Props) {
+  const router = useRouter();
   const { toast } = useToast();
+  const { canAccessPrivate, ready: viewerReady } = useViewer();
   const [subView, setSubView] = useState<"leaderboard" | "scorecard" | "factors_arena" | "rd_agent" | "experiments">(
     "leaderboard",
   );
@@ -157,6 +161,7 @@ export function StrategyResearchCenterPanel({
   const [evaluatingExpr, setEvaluatingExpr] = useState(false);
 
   const [activeReport, setActiveReport] = useState<StrategyValidationReport | null>(null);
+  const [twelveDetailOpen, setTwelveDetailOpen] = useState(false);
   const [verifying, setVerifying] = useState(false);
   const [busyVersionId, setBusyVersionId] = useState<number | null>(null);
   const [checkingDrift, setCheckingDrift] = useState(false);
@@ -165,7 +170,15 @@ export function StrategyResearchCenterPanel({
   const [signingVersionId, setSigningVersionId] = useState<number | null>(null);
   const [reviewerName, setReviewerName] = useState("OwnerAdmin");
 
+  const loginRedirectUrl = "/login?next=%2Fstrategy%3Ftab%3Dgovernance";
+
   const loadAll = useCallback(async () => {
+    if (!viewerReady) return;
+    if (!canAccessPrivate) {
+      setRequiresLogin(true);
+      setLoadingOverview(false);
+      return;
+    }
     setLoadingOverview(true);
     setOverviewError(null);
     setRequiresLogin(false);
@@ -188,13 +201,17 @@ export function StrategyResearchCenterPanel({
     } finally {
       setLoadingOverview(false);
     }
-  }, []);
+  }, [viewerReady, canAccessPrivate]);
 
   useEffect(() => {
     void loadAll();
   }, [loadAll]);
 
   const handleRunRD = async () => {
+    if (!canAccessPrivate) {
+      router.push(loginRedirectUrl);
+      return;
+    }
     const cleanSym = symbol.trim().toUpperCase() || "QQQ";
     setRunningRD(true);
     try {
@@ -225,6 +242,10 @@ export function StrategyResearchCenterPanel({
   };
 
   const handleEvaluateCustomExpr = async () => {
+    if (!canAccessPrivate) {
+      router.push(loginRedirectUrl);
+      return;
+    }
     const cleanSym = symbol.trim().toUpperCase() || "QQQ";
     const expr = customExpr.trim();
     if (!expr) return;
@@ -284,6 +305,10 @@ export function StrategyResearchCenterPanel({
   };
 
   const handleRunArena = async () => {
+    if (!canAccessPrivate) {
+      router.push(loginRedirectUrl);
+      return;
+    }
     const cleanSym = symbol.trim().toUpperCase() || "QQQ";
     setRunningArena(true);
     try {
@@ -309,6 +334,10 @@ export function StrategyResearchCenterPanel({
   };
 
   const handleRun12Stage = async () => {
+    if (!canAccessPrivate) {
+      router.push(loginRedirectUrl);
+      return;
+    }
     const cleanSym = symbol.trim().toUpperCase();
     if (!cleanSym) return;
     setVerifying(true);
@@ -360,6 +389,10 @@ export function StrategyResearchCenterPanel({
   };
 
   const handlePromoteShadow = async (row: StrategyLeaderboardRow) => {
+    if (!canAccessPrivate) {
+      router.push(loginRedirectUrl);
+      return;
+    }
     setBusyVersionId(row.id);
     try {
       const res = await promoteVersionToShadow(row.id, {
@@ -384,6 +417,10 @@ export function StrategyResearchCenterPanel({
   };
 
   const handleApproveLive = async (versionId: number) => {
+    if (!canAccessPrivate) {
+      router.push(loginRedirectUrl);
+      return;
+    }
     setBusyVersionId(versionId);
     try {
       const res = await approveVersionForLive(versionId, {
@@ -409,6 +446,10 @@ export function StrategyResearchCenterPanel({
   };
 
   const handleRetire = async (row: StrategyLeaderboardRow) => {
+    if (!canAccessPrivate) {
+      router.push(loginRedirectUrl);
+      return;
+    }
     setBusyVersionId(row.id);
     try {
       await retireStrategyVersionApi(row.id, "样本外风险调整收益不达标或发生漂移，主动淘汰归档");
@@ -416,7 +457,7 @@ export function StrategyResearchCenterPanel({
       toast({
         tone: "warn",
         title: `已淘汰下线 ${row.version_tag}`,
-        description: "关联影子盘与机器人已自动暂停，历史试验账本永久保留。",
+        description: "关联影子盘、机器人与实盘授权已同步停用，历史试验账本永久保留。",
       });
     } catch (e) {
       toast({
@@ -430,6 +471,10 @@ export function StrategyResearchCenterPanel({
   };
 
   const handleDriftCheck = async () => {
+    if (!canAccessPrivate) {
+      router.push(loginRedirectUrl);
+      return;
+    }
     setCheckingDrift(true);
     try {
       const res = await triggerStrategyDriftCheck();
@@ -485,18 +530,18 @@ export function StrategyResearchCenterPanel({
 
   return (
     <div className="space-y-3">
-      {/* Core North-Star Banner & 12-Stage Action Trigger */}
+      {/* Core North-Star Banner & 6-Stage / 12-Stage Action Trigger */}
       <Card>
         <CardHeader
           icon={<ShieldCheck className="h-4 w-4 text-accent" aria-hidden />}
           title={
             <span className="flex flex-wrap items-center gap-2">
-              <span>可信策略研究中心 · 12 阶不可绕过验证流水线</span>
+              <span>可信策略研究中心 · 六阶晋级与 12 阶底层验真流水线</span>
               <Badge tone="accent">NEXT_OPEN 真实撮合</Badge>
               <Pill tone="neutral">DSR ≥ 90% · PBO ≤ 35%</Pill>
             </span>
           }
-          description="不以策略数量、技术指标复杂度或样本内最高收益作为评价标准；严格按扣除真实税费滑点后的独立样本外 Sharpe、DSR、PBO、2x 成本抗压及 ≥14 天实时影子盘决定继续使用或淘汰。"
+          description="主流程展示「1.研究假设 → 2.真实成本回测 → 3.样本外与走步验证 → 4.稳健性与压力测试 → 5.零资金影子盘 → 6.实盘授权与自动冻结」六大晋级阶梯，底层全部 12 阶防过拟合门槛不折不扣强制执行。"
           aside={
             <div className="flex flex-wrap items-center gap-1.5">
               <Button
@@ -513,7 +558,14 @@ export function StrategyResearchCenterPanel({
                 variant="secondary"
                 loading={runningArena}
                 onClick={handleRunArena}
-                icon={<ShieldCheck className="h-3.5 w-3.5 text-accent" aria-hidden />}
+                title={!canAccessPrivate ? "管理员登录后可启动八大策略族比武写入数据库" : undefined}
+                icon={
+                  !canAccessPrivate ? (
+                    <Lock className="h-3.5 w-3.5 text-muted" aria-hidden />
+                  ) : (
+                    <ShieldCheck className="h-3.5 w-3.5 text-accent" aria-hidden />
+                  )
+                }
               >
                 八大策略族比武
               </Button>
@@ -522,19 +574,28 @@ export function StrategyResearchCenterPanel({
                 variant="secondary"
                 loading={runningRD}
                 onClick={handleRunRD}
-                icon={<Cpu className="h-3.5 w-3.5 text-accent" aria-hidden />}
+                title={!canAccessPrivate ? "管理员登录后可运行受控 RD-Agent 自动研发" : undefined}
+                icon={
+                  !canAccessPrivate ? (
+                    <Lock className="h-3.5 w-3.5 text-muted" aria-hidden />
+                  ) : (
+                    <Cpu className="h-3.5 w-3.5 text-accent" aria-hidden />
+                  )
+                }
               >
                 RD-Agent 自动研发
               </Button>
-              <Button
-                size="sm"
-                variant="secondary"
-                loading={checkingDrift}
-                onClick={handleDriftCheck}
-                icon={<Activity className="h-3.5 w-3.5" aria-hidden />}
-              >
-                漂移巡检
-              </Button>
+              {canAccessPrivate ? (
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  loading={checkingDrift}
+                  onClick={handleDriftCheck}
+                  icon={<Activity className="h-3.5 w-3.5" aria-hidden />}
+                >
+                  漂移巡检
+                </Button>
+              ) : null}
               <Button
                 size="sm"
                 variant="secondary"
@@ -548,9 +609,16 @@ export function StrategyResearchCenterPanel({
                 variant="primary"
                 loading={verifying}
                 onClick={handleRun12Stage}
-                icon={<Play className="h-3.5 w-3.5" aria-hidden />}
+                title={!canAccessPrivate ? "管理员登录后可签发新的 12 阶正式验证报告" : undefined}
+                icon={
+                  !canAccessPrivate ? (
+                    <Lock className="h-3.5 w-3.5" aria-hidden />
+                  ) : (
+                    <Play className="h-3.5 w-3.5" aria-hidden />
+                  )
+                }
               >
-                对 {symbol || "当前标的"} 运行 12 阶全链路验真
+                {canAccessPrivate ? `对 ${symbol || "当前标的"} 运行 12 阶全链路验真` : "登录解锁 12 阶正式验真"}
               </Button>
             </div>
           }
@@ -598,7 +666,7 @@ export function StrategyResearchCenterPanel({
             { id: "leaderboard", label: "策略有效性与淘汰排行榜" },
             {
               id: "scorecard",
-              label: activeReport ? `12 阶验真报告 (${activeReport.symbol})` : "12 阶验真逐项审计卡",
+              label: activeReport ? `六阶/12阶报告 (${activeReport.symbol})` : "六阶晋级与 12 阶审计卡",
             },
             {
               id: "factors_arena",
@@ -629,7 +697,7 @@ export function StrategyResearchCenterPanel({
                 className={`rounded-pill border px-2.5 py-0.5 text-micro font-medium transition-colors duration-fast ${
                   triageFilter === key
                     ? "border-accent bg-accent/10 text-accentStrong"
-                    : "border-line bg-surface text-muted hover:text-ink"
+                    : "border-line bg-panelSolid text-muted hover:text-ink"
                 }`}
               >
                 {label}
@@ -649,12 +717,11 @@ export function StrategyResearchCenterPanel({
           ) : rows.length === 0 ? (
             <EmptyBlock
               title="当前分流筛选下暂无策略版本"
-              description="可切换筛选标签，或点击上方「运行 12 阶全链路验真」对当前选定策略执行完整样本外检验。"
+              description="可切换筛选标签，或前往「单标深度回测」体验任意策略。"
             />
           ) : (
             <>
-              <TableWrap>
-                <table className="w-full min-w-[920px] border-collapse text-left">
+              <TableWrap minWidth="min-w-[920px]">
                   <thead>
                     <tr className="border-b border-line bg-panelAlt/60">
                       <Th>策略版本 / 家族</Th>
@@ -666,7 +733,7 @@ export function StrategyResearchCenterPanel({
                       <Th className="text-right">2x成本收益</Th>
                       <Th className="text-right">试验数 N</Th>
                       <Th>第11阶影子盘进度</Th>
-                      <Th className="text-right">治理操作</Th>
+                      <Th className="text-right">查看 / 治理</Th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-line">
@@ -748,10 +815,10 @@ export function StrategyResearchCenterPanel({
                                   onClick={() => void handleInspectReport(vs.validation_id)}
                                   icon={<FileSearch className="h-3 w-3" aria-hidden />}
                                 >
-                                  报告
+                                  查看报告
                                 </Button>
                               ) : null}
-                              {row.lifecycle_state === "VALIDATED" ? (
+                              {canAccessPrivate && row.lifecycle_state === "VALIDATED" ? (
                                 <Button
                                   size="sm"
                                   variant="secondary"
@@ -762,14 +829,14 @@ export function StrategyResearchCenterPanel({
                                   晋级影子盘
                                 </Button>
                               ) : null}
-                              {row.lifecycle_state === "SHADOW_PASSED" ? (
+                              {canAccessPrivate && row.lifecycle_state === "SHADOW_PASSED" ? (
                                 signingVersionId === row.id ? (
                                   <div className="flex items-center gap-1">
                                     <input
                                       value={reviewerName}
                                       onChange={(e) => setReviewerName(e.target.value)}
                                       placeholder="审核人"
-                                      className="w-24 rounded-control border border-lineStrong bg-surface px-2 py-1 text-micro text-ink"
+                                      className="w-24 rounded-control border border-lineStrong bg-panelSolid px-2 py-1 text-micro text-ink"
                                     />
                                     <Button
                                       size="sm"
@@ -791,7 +858,7 @@ export function StrategyResearchCenterPanel({
                                   </Button>
                                 )
                               ) : null}
-                              {row.lifecycle_state !== "RETIRED" ? (
+                              {canAccessPrivate && row.lifecycle_state !== "RETIRED" ? (
                                 <Button
                                   size="sm"
                                   variant="ghost"
@@ -808,7 +875,6 @@ export function StrategyResearchCenterPanel({
                       );
                     })}
                   </tbody>
-                </table>
               </TableWrap>
 
               {overview?.recent_drift_events?.length ? (
@@ -832,22 +898,32 @@ export function StrategyResearchCenterPanel({
         </Card>
       ) : null}
 
-      {/* ================================================= VIEW 2: 12-STAGE SCORECARD */}
+      {/* ================================================= VIEW 2: 6-STAGE PROMOTION + 12-STAGE SCORECARD */}
       {subView === "scorecard" ? (
         <Card>
           {!activeReport ? (
             <EmptyBlock
-              title="尚未选定或运行 12 阶可信验真报告"
-              description="请在顶部选择回测标的与策略后点击「运行 12 阶全链路验真」，系统将一次性冻结准入标准并完成全部 12 个阶段的审计。"
+              title="尚未选定验证报告"
+              description={
+                canAccessPrivate
+                  ? "可在排行榜点击任意策略版本的「查看报告」，或点击下方按钮对当前选定策略运行完整 12 阶样本外验真。"
+                  : "可在「策略有效性与淘汰排行榜」点击任意策略版本的「查看报告」浏览完整六阶晋级与 12 阶验证详情；管理员登录后可签发新的正式验证报告。"
+              }
               action={
                 <Button
                   size="sm"
                   variant="primary"
                   loading={verifying}
                   onClick={handleRun12Stage}
-                  icon={<FlaskConical className="h-3.5 w-3.5" aria-hidden />}
+                  icon={
+                    !canAccessPrivate ? (
+                      <Lock className="h-3.5 w-3.5" aria-hidden />
+                    ) : (
+                      <FlaskConical className="h-3.5 w-3.5" aria-hidden />
+                    )
+                  }
                 >
-                  立即启动 12 阶验真
+                  {canAccessPrivate ? "立即启动 12 阶验真" : "登录解锁正式验真"}
                 </Button>
               }
             />
@@ -860,10 +936,41 @@ export function StrategyResearchCenterPanel({
                     ? "warn"
                     : "success"
                 }
-                title={`总评状态：${activeReport.overall_status}（通过 ${activeReport.passed_stages_count}/12 阶 · 累计多重检验次数 N=${activeReport.cumulative_trials_used}）`}
+                title={`总评状态：${activeReport.overall_status}（底层通过 ${activeReport.passed_stages_count}/12 阶 · 累计多重检验次数 N=${activeReport.cumulative_trials_used}）`}
               >
                 {activeReport.recommendation_zh}
               </Notice>
+
+              {/* P1-01 / T10: 6-Stage User-Comprehendible Promotion Pipeline */}
+              {activeReport.six_stage_summary && activeReport.six_stage_summary.length > 0 ? (
+                <div>
+                  <div className="mb-1.5 text-micro font-semibold text-ink">
+                    六阶可信晋级主路线（点击下方可展开全部 12 项底层统计审计明细）
+                  </div>
+                  <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+                    {activeReport.six_stage_summary.map((grp) => {
+                      const gTone = STAGE_TONE[grp.status] || "neutral";
+                      return (
+                        <div
+                          key={grp.group_num}
+                          className="rounded-subcard border border-line bg-panelAlt/50 p-3"
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-label font-semibold text-ink">
+                              第 {grp.group_num} 阶 · {grp.name_zh}
+                            </span>
+                            <Pill tone={gTone}>{STAGE_LABEL[grp.status] || grp.status}</Pill>
+                          </div>
+                          <p className="mt-1 text-micro leading-relaxed text-inkSoft">{grp.summary_zh}</p>
+                          <div className="num mt-1 text-nano text-muted">
+                            对应底层阶段 S{grp.stage_nums.join(" / S")}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              ) : null}
 
               <div className="grid grid-cols-2 gap-px border border-line bg-line lg:grid-cols-5 [&>div]:bg-panel">
                 <Metric
@@ -897,42 +1004,7 @@ export function StrategyResearchCenterPanel({
                 />
               </div>
 
-              {/* 12 Stages List */}
-              <div className="divide-y divide-line rounded-subcard border border-line">
-                {activeReport.stages.map((st) => {
-                  const tone = STAGE_TONE[st.status] || "neutral";
-                  return (
-                    <div
-                      key={st.stage_num}
-                      className="flex flex-col justify-between gap-2 px-3.5 py-2.5 sm:flex-row sm:items-center"
-                    >
-                      <div className="min-w-0 flex-1 space-y-0.5">
-                        <div className="flex flex-wrap items-center gap-2">
-                          <span className="num rounded bg-panelAlt px-1.5 py-0.5 text-nano font-bold text-muted">
-                            STAGE {String(st.stage_num).padStart(2, "0")}
-                          </span>
-                          <span className="text-label font-semibold text-ink">{st.name_zh}</span>
-                          <Pill tone={tone}>{STAGE_LABEL[st.status] || st.status}</Pill>
-                        </div>
-                        <p className="text-micro leading-relaxed text-inkSoft">{st.summary_zh}</p>
-                      </div>
-                      <div className="shrink-0">
-                        {st.status === "PASS" ? (
-                          <CheckCircle2 className="h-4 w-4 text-up" aria-hidden />
-                        ) : st.status === "FAIL" ? (
-                          <XCircle className="h-4 w-4 text-down" aria-hidden />
-                        ) : st.stage_num === 12 ? (
-                          <Lock className="h-4 w-4 text-muted" aria-hidden />
-                        ) : (
-                          <Clock className="h-4 w-4 text-muted" aria-hidden />
-                        )}
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-
-              {/* Regime Split & Stationary Bootstrap Summary */}
+              {/* Stage 7 Regime Split Summary (fixed total_return_pct ?? return_pct / sharpe_ratio ?? sharpe) */}
               {activeReport.regime_summary ? (
                 <div className="grid gap-2.5 sm:grid-cols-3">
                   {(
@@ -943,14 +1015,16 @@ export function StrategyResearchCenterPanel({
                     ] as const
                   ).map(([rk, label]) => {
                     const rm = activeReport.regime_summary?.[rk];
+                    const retVal = rm?.total_return_pct ?? rm?.return_pct;
+                    const srVal = rm?.sharpe_ratio ?? rm?.sharpe;
                     return (
                       <div key={rk} className="rounded-subcard border border-line bg-panelAlt/45 p-3">
                         <div className="text-micro font-semibold text-ink">{label}</div>
                         <div className="num mt-1 text-body font-bold text-ink">
-                          {rm?.return_pct != null ? fmtPct(rm.return_pct) : "—"}
+                          {retVal != null ? fmtPct(retVal) : "—"}
                         </div>
                         <div className="num mt-0.5 text-nano text-muted">
-                          样本 {rm?.bars ?? 0} 根 · Sharpe {rm?.sharpe != null ? fmtNumber(rm.sharpe, 2) : "—"} · 最大回撤{" "}
+                          样本 {rm?.bars ?? 0} 根 · Sharpe {srVal != null ? fmtNumber(srVal, 2) : "—"} · 最大回撤{" "}
                           {rm?.max_drawdown_pct != null ? `${fmtNumber(rm.max_drawdown_pct, 1)}%` : "—"}
                         </div>
                       </div>
@@ -958,6 +1032,57 @@ export function StrategyResearchCenterPanel({
                   })}
                 </div>
               ) : null}
+
+              {/* Collapsible 12-Stage Granular Audit List */}
+              <div className="rounded-subcard border border-line">
+                <button
+                  type="button"
+                  onClick={() => setTwelveDetailOpen((v) => !v)}
+                  aria-expanded={twelveDetailOpen}
+                  className="pressable flex w-full items-center justify-between px-3.5 py-2.5 text-left text-label font-semibold text-ink hover:bg-panelAlt/50"
+                >
+                  <span>展开底层 12 阶不可绕过审计明细（{activeReport.passed_stages_count}/12 通过）</span>
+                  <span className="inline-flex items-center gap-1 text-micro text-accent">
+                    {twelveDetailOpen ? "收起明细" : "查看全部 12 阶"}
+                    <ChevronToggle open={twelveDetailOpen} />
+                  </span>
+                </button>
+                <Collapsible open={twelveDetailOpen}>
+                  <div className="divide-y divide-line border-t border-line">
+                    {activeReport.stages.map((st) => {
+                      const tone = STAGE_TONE[st.status] || "neutral";
+                      return (
+                        <div
+                          key={st.stage_num}
+                          className="flex flex-col justify-between gap-2 px-3.5 py-2.5 sm:flex-row sm:items-center"
+                        >
+                          <div className="min-w-0 flex-1 space-y-0.5">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span className="num rounded bg-panelAlt px-1.5 py-0.5 text-nano font-bold text-muted">
+                                STAGE {String(st.stage_num).padStart(2, "0")}
+                              </span>
+                              <span className="text-label font-semibold text-ink">{st.name_zh}</span>
+                              <Pill tone={tone}>{STAGE_LABEL[st.status] || st.status}</Pill>
+                            </div>
+                            <p className="text-micro leading-relaxed text-inkSoft">{st.summary_zh}</p>
+                          </div>
+                          <div className="shrink-0">
+                            {st.status === "PASS" ? (
+                              <CheckCircle2 className="h-4 w-4 text-up" aria-hidden />
+                            ) : st.status === "FAIL" ? (
+                              <XCircle className="h-4 w-4 text-down" aria-hidden />
+                            ) : st.stage_num === 12 ? (
+                              <Lock className="h-4 w-4 text-muted" aria-hidden />
+                            ) : (
+                              <Clock className="h-4 w-4 text-muted" aria-hidden />
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </Collapsible>
+              </div>
             </div>
           )}
         </Card>
@@ -1023,8 +1148,7 @@ export function StrategyResearchCenterPanel({
                   />
                 </div>
 
-                <TableWrap>
-                  <table className="w-full min-w-[900px] border-collapse text-left">
+                <TableWrap minWidth="min-w-[900px]">
                     <thead>
                       <tr className="border-b border-line bg-panelAlt/60">
                         <Th>策略家族 / 代表策略</Th>
@@ -1108,7 +1232,6 @@ export function StrategyResearchCenterPanel({
                         );
                       })}
                     </tbody>
-                  </table>
                 </TableWrap>
               </div>
             ) : families.length > 0 ? (
@@ -1197,8 +1320,7 @@ export function StrategyResearchCenterPanel({
                   </Notice>
                 ) : null}
 
-                <TableWrap>
-                  <table className="w-full min-w-[880px] border-collapse text-left">
+                <TableWrap minWidth="min-w-[880px]">
                     <thead>
                       <tr className="border-b border-line bg-panelAlt/60">
                         <Th>因子名称 / 表达式</Th>
@@ -1252,7 +1374,6 @@ export function StrategyResearchCenterPanel({
                         );
                       })}
                     </tbody>
-                  </table>
                 </TableWrap>
               </div>
             )}
@@ -1333,13 +1454,13 @@ export function StrategyResearchCenterPanel({
                   value={customTitle}
                   onChange={(e) => setCustomTitle(e.target.value)}
                   placeholder="经济假设标题"
-                  className="rounded-control border border-lineStrong bg-surface px-3 py-1.5 text-micro text-ink"
+                  className="rounded-control border border-lineStrong bg-panelSolid px-3 py-1.5 text-micro text-ink"
                 />
                 <input
                   value={customExpr}
                   onChange={(e) => setCustomExpr(e.target.value)}
                   placeholder="如：safe_div(ts_delta(close, 20), ts_std(ret1, 20) * close + 1e-6)"
-                  className="num rounded-control border border-lineStrong bg-surface px-3 py-1.5 font-mono text-micro text-ink"
+                  className="num rounded-control border border-lineStrong bg-panelSolid px-3 py-1.5 font-mono text-micro text-ink"
                 />
                 <Button
                   size="sm"
@@ -1390,8 +1511,7 @@ export function StrategyResearchCenterPanel({
                 }
               />
             ) : (
-              <TableWrap>
-                <table className="w-full min-w-[960px] border-collapse text-left">
+              <TableWrap minWidth="min-w-[960px]">
                   <thead>
                     <tr className="border-b border-line bg-panelAlt/60">
                       <Th>经济假设 / AST 因果表达式</Th>
@@ -1458,7 +1578,6 @@ export function StrategyResearchCenterPanel({
                       );
                     })}
                   </tbody>
-                </table>
               </TableWrap>
             )}
           </Card>
@@ -1484,8 +1603,7 @@ export function StrategyResearchCenterPanel({
               description="运行任意回测、参数高原扫描或 12 阶验证后，系统将自动在此永久归档试验记录。"
             />
           ) : (
-            <TableWrap>
-              <table className="w-full min-w-[820px] border-collapse text-left">
+            <TableWrap minWidth="min-w-[820px]">
                 <thead>
                   <tr className="border-b border-line bg-panelAlt/60">
                     <Th>试验编号 / 时间</Th>
@@ -1549,7 +1667,6 @@ export function StrategyResearchCenterPanel({
                     );
                   })}
                 </tbody>
-              </table>
             </TableWrap>
           )}
         </Card>

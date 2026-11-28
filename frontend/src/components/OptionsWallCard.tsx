@@ -64,7 +64,7 @@ export function OptionsWallCard({ data }: { data: OptionsWallResponse }) {
       <div className="space-y-3 px-4 pb-4">
         {/* Call Wall / Put Wall / Directional PCR summary row */}
         <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
-          <div className="rounded-subcard border border-line/70 bg-white/55 px-3 py-2.5">
+          <div className="rounded-subcard border border-line/70 bg-panelSolid px-3 py-2.5">
             <div className="flex items-center justify-between text-micro text-muted">
               <span className="inline-flex items-center gap-1 font-medium text-positive">
                 <TrendingUp className="h-3.5 w-3.5" aria-hidden />
@@ -89,7 +89,7 @@ export function OptionsWallCard({ data }: { data: OptionsWallResponse }) {
             )}
           </div>
 
-          <div className="rounded-subcard border border-line/70 bg-white/55 px-3 py-2.5">
+          <div className="rounded-subcard border border-line/70 bg-panelSolid px-3 py-2.5">
             <div className="flex items-center justify-between text-micro text-muted">
               <span className="inline-flex items-center gap-1 font-medium text-negative">
                 <TrendingDown className="h-3.5 w-3.5" aria-hidden />
@@ -114,7 +114,7 @@ export function OptionsWallCard({ data }: { data: OptionsWallResponse }) {
             )}
           </div>
 
-          <div className="rounded-subcard border border-line/70 bg-white/55 px-3 py-2.5">
+          <div className="rounded-subcard border border-line/70 bg-panelSolid px-3 py-2.5">
             <div className="flex items-center justify-between text-micro text-muted">
               <span className="inline-flex items-center gap-1 font-medium text-ink">
                 <ShieldAlert className="h-3.5 w-3.5 text-accent" aria-hidden />

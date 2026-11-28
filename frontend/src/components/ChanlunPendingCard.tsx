@@ -66,7 +66,7 @@ export function ChanlunPendingCard({
               type="button"
               onClick={() => setDiagOpen((o) => !o)}
               aria-expanded={diagOpen}
-              className="pressable inline-flex items-center gap-1 rounded-pill border border-line bg-white/85 px-2.5 py-1 text-nano font-medium text-inkSoft transition-colors duration-fast hover:border-accent/40 hover:text-accentStrong"
+              className="pressable inline-flex items-center gap-1 rounded-pill border border-line bg-panelSolid/90 px-2.5 py-1 text-nano font-medium text-inkSoft transition-colors duration-fast hover:border-accent/40 hover:text-accentStrong"
             >
               <ShieldCheck
                 className={clsx(
@@ -93,7 +93,7 @@ export function ChanlunPendingCard({
       {diagnostics ? (
         <Collapsible open={diagOpen}>
           <div className="grid grid-cols-2 gap-2 border-t border-line bg-panelAlt/70 px-3 py-2.5 text-nano sm:grid-cols-4">
-            <div className="rounded-control border border-line/70 bg-white/85 px-2.5 py-1.5">
+            <div className="rounded-control border border-line/70 bg-panelSolid px-2.5 py-1.5">
               <div className="text-muted">包含合并压缩率</div>
               <div className="num mt-0.5 font-semibold text-ink">
                 {diagnostics.containment_merge_ratio_pct.toFixed(1)}%
@@ -102,20 +102,20 @@ export function ChanlunPendingCard({
                 </span>
               </div>
             </div>
-            <div className="rounded-control border border-line/70 bg-white/85 px-2.5 py-1.5">
+            <div className="rounded-control border border-line/70 bg-panelSolid px-2.5 py-1.5">
               <div className="text-muted">最小成笔 / 分型</div>
               <div className="num mt-0.5 font-semibold text-ink">
                 ≥{diagnostics.min_merged_bars} 合并K · {diagnostics.fractals_count} 分型
               </div>
             </div>
-            <div className="rounded-control border border-line/70 bg-white/85 px-2.5 py-1.5">
+            <div className="rounded-control border border-line/70 bg-panelSolid px-2.5 py-1.5">
               <div className="text-muted">趋势 / 盘整背驰</div>
               <div className="num mt-0.5 font-semibold text-ink">
                 趋势 {diagnostics.trend_divergences_count} · 盘整{" "}
                 {diagnostics.consolidation_divergences_count}
               </div>
             </div>
-            <div className="rounded-control border border-line/70 bg-white/85 px-2.5 py-1.5">
+            <div className="rounded-control border border-line/70 bg-panelSolid px-2.5 py-1.5">
               <div className="flex items-center gap-1 text-muted">
                 <span>几何不变量自检</span>
                 <InfoTip text="校验确认笔严格顶底交替、时间索引单调衔接、笔中枢满足 ZG > ZD 且 GG ≥ ZG ≥ ZD ≥ DD。" />
@@ -141,6 +141,11 @@ export function ChanlunPendingCard({
           {pending.map((item) => {
             const isBuy = item.side === "BUY";
             const distSign = item.distance_pct > 0 ? "+" : "";
+            const signedStopText =
+              item.stop_direction_label_zh ||
+              (isBuy
+                ? `下方 -${Math.abs(item.stop_distance_pct).toFixed(1)}% 止损`
+                : `上方 +${Math.abs(item.stop_distance_pct).toFixed(1)}% 失效位`);
             return (
               <li
                 key={`${item.code}-${item.trigger_price}`}
@@ -186,13 +191,11 @@ export function ChanlunPendingCard({
                       {item.is_near ? <span className="text-[10px]">临近</span> : null}
                     </span>
                     <div>
-                      <span className="text-nano text-muted">止损 </span>
+                      <span className="text-nano text-muted">{isBuy ? "止损 " : "失效位 "}</span>
                       <span className="font-medium text-negative">
                         {fmtMoney(item.stop_ref, 2, currency)}
                       </span>
-                      <span className="ml-0.5 text-nano text-muted">
-                        (-{Math.abs(item.stop_distance_pct).toFixed(1)}%)
-                      </span>
+                      <span className="ml-1 text-nano text-muted">({signedStopText})</span>
                     </div>
                     <Pill tone={pendingStatusTone(item.status, item.is_near)}>
                       {item.status_label_zh}
@@ -236,10 +239,10 @@ export function ChanlunPendingCard({
                   isTop
                     ? isTrend
                       ? "border-negative/40 bg-negativeSoft text-negative"
-                      : "border-negative/25 bg-white text-negative"
+                      : "border-negative/25 bg-panelSolid text-negative"
                     : isTrend
                       ? "border-positive/40 bg-positiveSoft text-positive"
-                      : "border-positive/25 bg-white text-positive",
+                      : "border-positive/25 bg-panelSolid text-positive",
                 )}
               >
                 <span>{dv.kind_label}</span>

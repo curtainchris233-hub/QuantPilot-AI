@@ -9,6 +9,7 @@ import {
   BellPlus,
   BookOpenText,
   ClipboardCheck,
+  Lock,
   RefreshCw,
   Sparkles,
   Star,
@@ -43,6 +44,7 @@ import {
   inferMarketLabel,
   labelMetricKey,
 } from "@/lib/format";
+import { useViewer } from "@/lib/viewer";
 import { rememberSymbol } from "@/components/Navbar";
 import { OptionsWallCard } from "@/components/OptionsWallCard";
 import { OrderflowLensCard } from "@/components/OrderflowLensCard";
@@ -121,6 +123,7 @@ const PLAN_STATUS_LABEL: Record<string, string> = {
 export default function StockPage() {
   const router = useRouter();
   const { toast } = useToast();
+  const { canAccessPrivate, ready: viewerReady } = useViewer();
   const params = useParams<{ symbol: string }>();
   const symbol = decodeURIComponent(params?.symbol || "").toUpperCase();
 
@@ -145,6 +148,10 @@ export default function StockPage() {
   const [srAnchors, setSrAnchors] = useState<SrAnchorResponse | null>(null);
   const [symbolPred, setSymbolPred] = useState<SymbolPredictionResponse | null>(null);
 
+  const quoteAbortRef = useRef<AbortController | null>(null);
+  const scoreAbortRef = useRef<AbortController | null>(null);
+  const barsAbortRef = useRef<AbortController | null>(null);
+
   const { quotes: sseQuoteMap, connected: sseConnected, degraded: sseDegraded } = useQuoteStream(
     symbol ? [symbol] : [],
     { enabled: Boolean(symbol), intervalSeconds: 4, maxEvents: 6 },
@@ -165,22 +172,19 @@ export default function StockPage() {
     if (symbol) rememberSymbol(symbol);
   }, [symbol]);
 
+  // P0-05: Immediately clear previous symbol's plan & overlays on symbol switch
   useEffect(() => {
     if (!symbol) return;
     let alive = true;
+    const auxAbort = new AbortController();
+    setPlan(null);
+    setPlanError(null);
+    setPlanOpen(false);
     setOptionsWall(null);
     setSymbolGuards(null);
     setSrAnchors(null);
     setSymbolPred(null);
-    fetchWatchlist()
-      .then((res) => {
-        if (!alive) return;
-        const found = (res.items || []).some(
-          (w) => w.canonical_symbol.toUpperCase() === symbol || w.symbol.toUpperCase() === symbol,
-        );
-        setInWatchlist(found);
-      })
-      .catch(() => {});
+
     fetchOptionsWall(symbol, false)
       .then((res) => {
         if (alive) setOptionsWall(res);
@@ -196,23 +200,50 @@ export default function StockPage() {
         if (alive) setSrAnchors(res);
       })
       .catch(() => {});
-    fetchSymbolPrediction(symbol, true)
+    fetchSymbolPrediction(symbol, true, { signal: auxAbort.signal })
       .then((res) => {
         if (alive) setSymbolPred(res);
       })
       .catch(() => {});
     return () => {
       alive = false;
+      auxAbort.abort();
     };
   }, [symbol]);
+
+  useEffect(() => {
+    if (!symbol || !viewerReady || !canAccessPrivate) {
+      setInWatchlist(false);
+      return;
+    }
+    let alive = true;
+    fetchWatchlist()
+      .then((res) => {
+        if (!alive) return;
+        const found = (res.items || []).some(
+          (w) => w.canonical_symbol.toUpperCase() === symbol || w.symbol.toUpperCase() === symbol,
+        );
+        setInWatchlist(found);
+      })
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, [symbol, viewerReady, canAccessPrivate]);
 
   const loadQuote = useCallback(
     async (silent = false) => {
       if (!symbol) return;
+      quoteAbortRef.current?.abort();
+      const controller = new AbortController();
+      quoteAbortRef.current = controller;
       if (!silent) setQuote({ state: "loading" });
       try {
-        setQuote({ state: "ready", data: await fetchQuote(symbol) });
+        const data = await fetchQuote(symbol, false, { signal: controller.signal });
+        if (controller.signal.aborted) return;
+        setQuote({ state: "ready", data });
       } catch (e) {
+        if (controller.signal.aborted) return;
         const err = e as ApiError;
         setQuote({ state: "error", error: err.message, code: err.code });
       }
@@ -223,10 +254,16 @@ export default function StockPage() {
   const loadScore = useCallback(
     async (silent = false) => {
       if (!symbol) return;
+      scoreAbortRef.current?.abort();
+      const controller = new AbortController();
+      scoreAbortRef.current = controller;
       if (!silent) setScore({ state: "loading" });
       try {
-        setScore({ state: "ready", data: await fetchScore(symbol) });
+        const data = await fetchScore(symbol, { signal: controller.signal });
+        if (controller.signal.aborted) return;
+        setScore({ state: "ready", data });
       } catch (e) {
+        if (controller.signal.aborted) return;
         const err = e as ApiError;
         setScore({ state: "error", error: err.message, code: err.code });
       }
@@ -239,20 +276,23 @@ export default function StockPage() {
   const loadBars = useCallback(
     async (p: string, iv: string, silent = false) => {
       if (!symbol) return;
+      barsAbortRef.current?.abort();
+      const controller = new AbortController();
+      barsAbortRef.current = controller;
       const reqId = ++barsReqSeqRef.current;
       if (silent) setBarsRefreshing(true);
-      else setBars((prev) => (prev.state === "ready" ? prev : { state: "loading" }));
+      else setBars({ state: "loading" });
       if (!silent) setBarsRefreshing(true);
       try {
-        const data = await fetchBars(symbol, p, iv);
-        if (reqId !== barsReqSeqRef.current) return;
+        const data = await fetchBars(symbol, p, iv, { signal: controller.signal });
+        if (controller.signal.aborted || reqId !== barsReqSeqRef.current) return;
         setBars({ state: "ready", data });
       } catch (e) {
-        if (reqId !== barsReqSeqRef.current) return;
+        if (controller.signal.aborted || reqId !== barsReqSeqRef.current) return;
         const err = e as ApiError;
         setBars({ state: "error", error: err.message, code: err.code });
       } finally {
-        if (reqId === barsReqSeqRef.current) {
+        if (!controller.signal.aborted && reqId === barsReqSeqRef.current) {
           setBarsRefreshing(false);
         }
       }
@@ -263,10 +303,15 @@ export default function StockPage() {
   useEffect(() => {
     loadQuote(false);
     loadScore(false);
+    return () => {
+      quoteAbortRef.current?.abort();
+      scoreAbortRef.current?.abort();
+    };
   }, [loadQuote, loadScore]);
 
   useEffect(() => {
     loadBars(period, interval, false);
+    return () => barsAbortRef.current?.abort();
   }, [loadBars, period, interval]);
 
   const handleRefreshAll = async () => {
@@ -283,8 +328,14 @@ export default function StockPage() {
     }
   };
 
+  const nextLoginUrl = `/login?next=${encodeURIComponent(`/stock/${encodeURIComponent(symbol)}`)}`;
+
   const toggleWatchlist = async () => {
     if (!symbol || watchPending) return;
+    if (!canAccessPrivate) {
+      router.push(nextLoginUrl);
+      return;
+    }
     setWatchPending(true);
     const prev = inWatchlist;
     setInWatchlist(!prev);
@@ -332,6 +383,10 @@ export default function StockPage() {
   };
 
   const makePlan = async () => {
+    if (!canAccessPrivate) {
+      router.push(nextLoginUrl);
+      return;
+    }
     setPlanLoading(true);
     setPlanError(null);
     try {
@@ -357,12 +412,11 @@ export default function StockPage() {
     }
   };
 
-  const q = quote.state === "ready" ? quote.data : null;
-  const s = score.state === "ready" ? score.data : null;
+  const q = quote.state === "ready" && quote.data.symbol?.toUpperCase() === symbol ? quote.data : null;
+  const s = score.state === "ready" && score.data.symbol?.toUpperCase() === symbol ? score.data : null;
   const ccy = inferCurrencyFromSymbol(symbol, q?.currency);
+  const isCrypto = symbol.includes("-USDT") || symbol.includes("-USD");
 
-  // 行情不可用 = 请求失败，或后端明确标记报价质量 UNAVAILABLE。
-  // 这两种情况下本页不得出现任何价格数字或价格图表。
   const quoteUnavailable = quote.state === "error" || q?.quality_status === "UNAVAILABLE";
   const quoteData = quoteUnavailable ? null : q;
   const scoreUnavailable = s?.data_quality?.score_status === "UNAVAILABLE";
@@ -385,27 +439,39 @@ export default function StockPage() {
         </button>
         <div className="flex flex-wrap items-center gap-1.5">
           <Button
-            variant={inWatchlist ? "primary" : "secondary"}
+            variant={canAccessPrivate && inWatchlist ? "primary" : "secondary"}
             size="sm"
             onClick={toggleWatchlist}
             disabled={watchPending}
-            aria-pressed={inWatchlist}
+            aria-pressed={canAccessPrivate ? inWatchlist : undefined}
+            title={!canAccessPrivate ? "登录后可管理个人自选池" : undefined}
             icon={
-              <IconSwap
-                active={inWatchlist}
-                className="h-3.5 w-3.5"
-                onIcon={<Star className="h-3.5 w-3.5 fill-current" />}
-                offIcon={<Star className="h-3.5 w-3.5" />}
-              />
+              !canAccessPrivate ? (
+                <Lock className="h-3.5 w-3.5 text-muted" aria-hidden />
+              ) : (
+                <IconSwap
+                  active={inWatchlist}
+                  className="h-3.5 w-3.5"
+                  onIcon={<Star className="h-3.5 w-3.5 fill-current" />}
+                  offIcon={<Star className="h-3.5 w-3.5" />}
+                />
+              )
             }
           >
-            {inWatchlist ? "已在自选" : "加入自选"}
+            {canAccessPrivate && inWatchlist ? "已在自选" : "加入自选"}
           </Button>
           <Button
             variant="secondary"
             size="sm"
-            onClick={() => setAlertModalOpen(true)}
-            icon={<BellPlus className="h-3.5 w-3.5 text-accent" aria-hidden />}
+            onClick={() => (canAccessPrivate ? setAlertModalOpen(true) : router.push(nextLoginUrl))}
+            title={!canAccessPrivate ? "登录后可创建到价提醒" : undefined}
+            icon={
+              !canAccessPrivate ? (
+                <Lock className="h-3.5 w-3.5 text-muted" aria-hidden />
+              ) : (
+                <BellPlus className="h-3.5 w-3.5 text-accent" aria-hidden />
+              )
+            }
           >
             创建预警
           </Button>
@@ -439,7 +505,14 @@ export default function StockPage() {
             size="sm"
             onClick={makePlan}
             loading={planLoading}
-            icon={<ClipboardCheck className="h-3.5 w-3.5" aria-hidden />}
+            title={!canAccessPrivate ? "登录后可结合账户权益生成交易计划" : undefined}
+            icon={
+              !canAccessPrivate ? (
+                <Lock className="h-3.5 w-3.5" aria-hidden />
+              ) : (
+                <ClipboardCheck className="h-3.5 w-3.5" aria-hidden />
+              )
+            }
           >
             生成交易计划
           </Button>
@@ -563,11 +636,31 @@ export default function StockPage() {
             />
             <MiniStat
               label="PE（TTM）"
-              value={quoteData ? (peVal !== null ? fmtNumber(peVal, 2) : "—") : quoteUnavailable ? "不可用" : "—"}
+              value={
+                isCrypto
+                  ? "N/A"
+                  : quoteData
+                    ? peVal !== null
+                      ? fmtNumber(peVal, 2)
+                      : "—"
+                    : quoteUnavailable
+                      ? "不可用"
+                      : "—"
+              }
             />
             <MiniStat
               label="PB"
-              value={quoteData ? (pbVal !== null ? fmtNumber(pbVal, 2) : "—") : quoteUnavailable ? "不可用" : "—"}
+              value={
+                isCrypto
+                  ? "N/A"
+                  : quoteData
+                    ? pbVal !== null
+                      ? fmtNumber(pbVal, 2)
+                      : "—"
+                    : quoteUnavailable
+                      ? "不可用"
+                      : "—"
+              }
             />
             <MiniStat
               label="成交量"
@@ -590,7 +683,7 @@ export default function StockPage() {
         <CardHeader
           className={CARD_HEAD}
           title="专业交互 K 线图（OHLC + 成交量 + MA5/20/60）"
-          description="来自统一多源行情网关的真实历史 K 线，支持缩放、拖拽与十字光标查价。"
+          description="来自统一多源行情网关的真实历史 K 线，支持缩放、拖拽、全屏与十字光标查价。"
           aside={
             <div className="flex flex-wrap items-center gap-1.5">
               <SegmentedTabs
@@ -633,7 +726,12 @@ export default function StockPage() {
               />
             ) : null}
             {bars.state === "ready" ? (
-              <CandlestickChart bars={bars.data} currency={ccy} height={360} />
+              <CandlestickChart
+                bars={bars.data}
+                currency={ccy}
+                intervalLabel={INTERVALS.find((item) => item.id === interval)?.label || "日线"}
+                height={360}
+              />
             ) : null}
           </div>
         )}
@@ -656,20 +754,22 @@ export default function StockPage() {
             title={
               <span className="inline-flex flex-wrap items-center gap-1.5">
                 <Sparkles className="h-3.5 w-3.5 text-accent" aria-hidden />
-                <span>15 日时空周期推演 & 5Y 校准概率</span>
+                <span>15 日历史相似情景带 & 5Y 样本外概率</span>
                 {symbolPred.prediction ? (
                   <Pill
                     tone={
-                      symbolPred.prediction.direction === "BULLISH_SWING"
-                        ? "positive"
-                        : symbolPred.prediction.direction === "BEARISH_RISK"
-                          ? "negative"
-                          : "neutral"
+                      symbolPred.quality_gate && !symbolPred.quality_gate.passed
+                        ? "caution"
+                        : symbolPred.prediction.direction === "BULLISH_SWING"
+                          ? "positive"
+                          : symbolPred.prediction.direction === "BEARISH_RISK"
+                            ? "negative"
+                            : "neutral"
                     }
                   >
-                    {symbolPred.prediction.direction_label_zh} · 上行{" "}
-                    {(symbolPred.prediction.up_probability * 100).toFixed(0)}% / 回撤{" "}
-                    {(symbolPred.prediction.down_probability * 100).toFixed(0)}%
+                    {symbolPred.quality_gate && !symbolPred.quality_gate.passed
+                      ? `${symbolPred.quality_gate.label_zh} · 仅作研究参考`
+                      : `${symbolPred.prediction.direction_label_zh} · 上行 ${(symbolPred.prediction.up_probability * 100).toFixed(0)}% / 回撤 ${(symbolPred.prediction.down_probability * 100).toFixed(0)}%`}
                   </Pill>
                 ) : null}
               </span>
@@ -757,7 +857,7 @@ export default function StockPage() {
                     <CardHeader
                       className={CARD_HEAD}
                       title="三维因子可视化拆解"
-                      description="基于 measured_v2 真实财报、技术指标与风险因子的子项分布。"
+                      description="基于真实财报质量、技术结构与波动回撤因子的子项分布。"
                     />
                     <div className="border-t border-line px-3 py-3">
                       <ScoreBreakdownChart score={s} />
@@ -863,11 +963,15 @@ export default function StockPage() {
             />
             {!plan ? (
               <EmptyBlock
-                title="尚未生成交易计划"
-                description="点击「生成交易计划」。若缺少有效价格，系统会直接说明原因而不会填入假价格。"
+                title={canAccessPrivate ? "尚未生成交易计划" : "登录后可结合账户权益生成交易计划"}
+                description={
+                  canAccessPrivate
+                    ? "点击「生成交易计划」。若缺少有效价格，系统会直接说明原因而不会填入假价格。"
+                    : "访客模式支持完整浏览 K 线、订单流、三维评分与缠论结构；管理员登录后可按模拟/实盘账户权益计算建议仓位与止损。"
+                }
                 action={
                   <Button variant="secondary" size="sm" onClick={makePlan} loading={planLoading}>
-                    立即生成
+                    {canAccessPrivate ? "立即生成" : "登录解锁交易计划"}
                   </Button>
                 }
               />
@@ -1037,6 +1141,14 @@ function ScoreCard({
   );
 }
 
+function formatMethodLabel(method?: string | null): string {
+  if (!method) return "未标明";
+  if (method === "measured_v2") return "实测多因子 v2";
+  if (method === "heuristic_v1" || method === "heuristic") return "经验代理口径";
+  if (method === "unavailable") return "数据缺失停算";
+  return method;
+}
+
 function ProvenanceBlock({ title, provenance }: { title: string; provenance?: ScoreProvenance | null }) {
   if (!provenance) {
     return (
@@ -1053,7 +1165,7 @@ function ProvenanceBlock({ title, provenance }: { title: string; provenance?: Sc
     <div className="rounded-control border border-line bg-panelAlt px-2.5 py-2 text-micro">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <span className="font-semibold text-ink">{title}</span>
-        <span className="num text-nano text-muted">口径 {provenance.method || "未标明"}</span>
+        <span className="num text-nano text-muted">口径 {formatMethodLabel(provenance.method)}</span>
       </div>
       {provenance.limitations ? <p className="mt-1 text-inkSoft">{provenance.limitations}</p> : null}
       <div className="mt-1.5 space-y-1">
@@ -1105,7 +1217,7 @@ function Breakdown({
     <div>
       <div className="mb-1 flex items-center justify-between gap-2 border-b border-line pb-1">
         <span className="text-label font-semibold text-ink">{title}</span>
-        {method ? <span className="num text-nano text-muted">{method}</span> : null}
+        {method ? <span className="num text-nano text-muted">{formatMethodLabel(method)}</span> : null}
       </div>
       {entries.length === 0 ? (
         <p className="text-micro text-muted">无明细</p>

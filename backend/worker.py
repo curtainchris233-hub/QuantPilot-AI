@@ -63,6 +63,7 @@ def run_sync(
                 "holder": holder,
             }
 
+        started_at = datetime.now(timezone.utc)
         symbols = _combined_universe()
         synced: List[Dict[str, Any]] = []
         failed: List[Dict[str, str]] = []
@@ -112,6 +113,22 @@ def run_sync(
         if include_alerts:
             alert_summary = dispatcher.scan_and_dispatch_signals(market_date=date_str)
 
+        try:
+            from services.realtime_monitor import record_job_run
+
+            job_st = "FAILED" if (symbols and len(synced) == 0) else ("DEGRADED" if failed else "OK")
+            record_job_run(
+                "market_sync",
+                status=job_st,
+                started_at=started_at,
+                scanned_count=len(symbols),
+                errors_count=len(failed),
+                summary={"synced_count": len(synced), "failed_count": len(failed)},
+                error_detail=(f"{len(failed)}/{len(symbols)} 标的同步失败" if failed else None),
+            )
+        except Exception:  # noqa: BLE001
+            pass
+
         return {
             "mode": "sync",
             "skipped": False,
@@ -147,6 +164,7 @@ def run_brief(
                 "holder": holder,
             }
 
+        started_at = datetime.now(timezone.utc)
         symbols = _combined_universe()
         brief = DailyBriefGenerator.generate(universe=symbols)
         date_str = brief.get("date") or datetime.now(timezone.utc).strftime("%Y-%m-%d")
@@ -165,20 +183,46 @@ def run_brief(
         alert_summary = None
         delivery_summary = None
         if include_alerts:
-            from services.report_delivery import deliver_daily_report
+            from services.report_delivery import deliver_daily_report, get_report_settings
 
             try:
-                delivery_summary = deliver_daily_report(
-                    report_date=date_str,
-                    kind="SCHEDULED",
-                    force_regenerate=False,
-                    force_resend=False,
-                    trigger="worker_brief",
-                    brief_payload=brief,
-                )
+                rep_cfg = get_report_settings()
+                if rep_cfg.get("enabled", True):
+                    delivery_summary = deliver_daily_report(
+                        report_date=date_str,
+                        kind="SCHEDULED",
+                        force_regenerate=False,
+                        force_resend=False,
+                        trigger="worker_brief",
+                        brief_payload=brief,
+                    )
+                else:
+                    delivery_summary = {
+                        "sent_count": 0,
+                        "failed_count": 0,
+                        "unconfigured_count": 0,
+                        "skipped_reason": "REPORT_DELIVERY_DISABLED",
+                    }
             except Exception as e:  # noqa: BLE001
                 logger.warning("Daily report delivery failed in brief mode: %s", type(e).__name__)
             alert_summary = dispatcher.scan_and_dispatch_signals(market_date=date_str)
+
+        try:
+            from services.realtime_monitor import record_job_run
+
+            failed_d = int((delivery_summary or {}).get("failed_count", 0))
+            record_job_run(
+                "daily_report",
+                status="FAILED" if failed_d > 0 else "OK",
+                started_at=started_at,
+                scanned_count=len(symbols),
+                events_created=int(brief.get("l1_count", 0)) + int(brief.get("l2_count", 0)),
+                notifications_sent=int((delivery_summary or {}).get("sent_count", 0)),
+                errors_count=failed_d,
+                summary={"date": date_str, "trigger": "worker_brief"},
+            )
+        except Exception:  # noqa: BLE001
+            pass
 
         return {
             "mode": "brief",
@@ -222,6 +266,7 @@ def run_daily_report(
                 "holder": holder,
             }
 
+        started_at = datetime.now(timezone.utc)
         cfg = get_report_settings()
         brief = DailyBriefGenerator.generate(markets=cfg["markets"])
         date_str = brief.get("date") or today_str
@@ -239,29 +284,40 @@ def run_daily_report(
 
         delivery = None
         if include_alerts:
-            delivery = deliver_daily_report(
-                report_date=date_str,
-                kind="SCHEDULED",
-                channels=cfg["channels"],
-                force_regenerate=False,
-                force_resend=False,
-                trigger=trigger,
-                brief_payload=brief,
-            )
+            if cfg.get("enabled", True):
+                delivery = deliver_daily_report(
+                    report_date=date_str,
+                    kind="SCHEDULED",
+                    channels=cfg["channels"],
+                    force_regenerate=False,
+                    force_resend=False,
+                    trigger=trigger,
+                    brief_payload=brief,
+                )
+            else:
+                delivery = {
+                    "sent_count": 0,
+                    "failed_count": 0,
+                    "unconfigured_count": 0,
+                    "skipped_reason": "REPORT_DELIVERY_DISABLED",
+                }
 
         try:
             from services.realtime_monitor import record_job_run
 
             failed_d = int((delivery or {}).get("failed_count", 0))
+            eval_cnt = int((brief.get("report") or {}).get("counts", {}).get("evaluated", 0))
+            fail_cnt = int((brief.get("report") or {}).get("counts", {}).get("failed", 0))
+            job_st = "FAILED" if failed_d > 0 else ("DEGRADED" if (eval_cnt == 0 and fail_cnt > 0) else "OK")
             record_job_run(
                 "daily_report",
-                status="FAILED" if failed_d > 0 else "OK",
-                started_at=datetime.now(timezone.utc),
-                scanned_count=int((brief.get("report") or {}).get("counts", {}).get("evaluated", 0)),
+                status=job_st,
+                started_at=started_at,
+                scanned_count=eval_cnt + fail_cnt,
                 events_created=int(brief.get("l1_count", 0)) + int(brief.get("l2_count", 0)),
                 notifications_sent=int((delivery or {}).get("sent_count", 0)),
-                errors_count=failed_d,
-                summary={"date": date_str},
+                errors_count=failed_d + fail_cnt,
+                summary={"date": date_str, "evaluated": eval_cnt, "failed_quotes": fail_cnt},
             )
         except Exception:  # noqa: BLE001
             pass
@@ -302,16 +358,32 @@ def run_train_ml(
                 "holder": holder,
             }
 
+        started_at = datetime.now(timezone.utc)
         from ml.predictor_5y import DEFAULT_RADAR_UNIVERSE, train_and_snapshot_5y_radar
 
         universe = list(dict.fromkeys([*_combined_universe(), *DEFAULT_RADAR_UNIVERSE]))
         snap = train_and_snapshot_5y_radar(symbols=universe, period=period, horizon=horizon)
+        scored_cnt = len(snap.get("items") or [])
+        try:
+            from services.realtime_monitor import record_job_run
+
+            record_job_run(
+                "train_ml",
+                status="OK" if snap.get("available") else "FAILED",
+                started_at=started_at,
+                scanned_count=len(universe),
+                errors_count=0 if snap.get("available") else 1,
+                summary={"symbols_scored": scored_cnt, "data_cutoff_date": snap.get("data_cutoff_date")},
+                error_detail=(None if snap.get("available") else str(snap.get("reason") or "ML 训练未就绪")),
+            )
+        except Exception:  # noqa: BLE001
+            pass
         return {
             "mode": "train-ml",
             "skipped": False,
             "available": bool(snap.get("available")),
             "model_version": snap.get("model_version"),
-            "symbols_scored": len(snap.get("items") or []),
+            "symbols_scored": scored_cnt,
             "data_cutoff_date": snap.get("data_cutoff_date"),
             "oos_scorecard": snap.get("oos_scorecard"),
             "reason": snap.get("reason"),
@@ -378,6 +450,7 @@ def run_weekly_digest(
                 "holder": holder,
             }
 
+        started_at = datetime.now(timezone.utc)
         from decision.weekly_digest import WeeklyDigestGenerator, push_weekly_digest
 
         digest = WeeklyDigestGenerator.generate(base_currency="CNY", force_regenerate=True)
@@ -397,6 +470,18 @@ def run_weekly_digest(
         push_res = None
         if include_alerts:
             push_res = push_weekly_digest(base_currency="CNY", dedupe=True, force_regenerate=False)
+
+        try:
+            from services.realtime_monitor import record_job_run
+
+            record_job_run(
+                "weekly_digest",
+                status="OK",
+                started_at=started_at,
+                summary={"period_key": period_key},
+            )
+        except Exception:  # noqa: BLE001
+            pass
 
         return {
             "mode": "weekly-digest",

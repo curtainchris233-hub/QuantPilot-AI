@@ -404,4 +404,93 @@ def api_protections_status(account_id: Optional[int] = Query(default=None)):
     return get_protections_status(account_id=account_id)
 
 
+# ------------------------------------------------------------------
+# Milestone M4: Per-Strategy Live Approvals, Strategy Attribution & On-Chain DEX Risk
+# ------------------------------------------------------------------
+
+
+@router.get("/strategy-positions")
+def api_list_strategy_positions(account_id: Optional[int] = Query(default=None)):
+    from trading.execution_service import list_strategy_positions
+
+    return list_strategy_positions(account_id=account_id)
+
+
+@router.get("/approvals")
+def api_list_strategy_approvals(
+    account_id: Optional[int] = Query(default=None),
+    strategy_version_id: Optional[int] = Query(default=None),
+    active_only: bool = Query(default=False),
+):
+    from strategy_lab.registry import list_strategy_approvals
+
+    return list_strategy_approvals(
+        account_id=account_id,
+        strategy_version_id=strategy_version_id,
+        active_only=active_only,
+    )
+
+
+@router.post("/approvals")
+def api_create_strategy_approval(payload: Dict[str, Any] = Body(...)):
+    from strategy_lab.registry import create_strategy_approval
+
+    try:
+        return {"status": "APPROVED", "approval": create_strategy_approval(payload)}
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail={"code": "NOT_FOUND", "message": str(exc)}) from exc
+    except (InvalidSymbolError, ValueError) as exc:
+        raise HTTPException(status_code=400, detail={"code": "INVALID_APPROVAL", "message": str(exc)}) from exc
+
+
+@router.post("/approvals/{approval_id}/revoke")
+def api_revoke_strategy_approval(approval_id: int, payload: Optional[Dict[str, Any]] = Body(default=None)):
+    from strategy_lab.registry import revoke_strategy_approval
+
+    body = dict(payload or {})
+    try:
+        return {
+            "status": "REVOKED",
+            "approval": revoke_strategy_approval(
+                approval_id,
+                revoked_by=str(body.get("revoked_by") or "admin"),
+                reason=str(body.get("reason") or "人工主动吊销分策略实盘授权"),
+            ),
+        }
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail={"code": "NOT_FOUND", "message": str(exc)}) from exc
+
+
+@router.get("/onchain/assets")
+def api_list_onchain_assets(
+    chain: Optional[str] = Query(default=None),
+    symbol: Optional[str] = Query(default=None),
+    whitelisted_only: bool = Query(default=False),
+):
+    from onchain.registry import list_onchain_assets
+
+    return list_onchain_assets(chain=chain, symbol=symbol, whitelisted_only=whitelisted_only)
+
+
+@router.post("/onchain/assets")
+def api_upsert_onchain_asset(payload: Dict[str, Any] = Body(...)):
+    from onchain.registry import register_or_update_onchain_asset
+
+    try:
+        return {"status": "SAVED", "asset": register_or_update_onchain_asset(payload)}
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail={"code": "INVALID_ONCHAIN_ASSET", "message": str(exc)}) from exc
+
+
+@router.post("/onchain/pretrade-check")
+def api_onchain_pretrade_check(payload: Dict[str, Any] = Body(...)):
+    from onchain.dex_risk import evaluate_dex_spot_pretrade_risk
+
+    try:
+        return evaluate_dex_spot_pretrade_risk(payload)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail={"code": "INVALID_DEX_CHECK", "message": str(exc)}) from exc
+
+
+
 

@@ -71,6 +71,9 @@ _ADDED_COLUMNS = {
     },
     "execution_orders": {
         "bot_id": ("INTEGER", "INTEGER"),
+        "strategy_version_id": ("INTEGER", "INTEGER"),
+        "approval_id": ("INTEGER", "INTEGER"),
+        "accounted_filled_qty": ("FLOAT DEFAULT 0.0", "DOUBLE PRECISION DEFAULT 0.0"),
         "close_reason": ("VARCHAR(48)", "VARCHAR(48)"),
         "laws_json": ("TEXT", "TEXT"),
         "fx_rates_json": ("VARCHAR(255)", "VARCHAR(255)"),
@@ -103,6 +106,8 @@ _ADDED_COLUMNS = {
     },
     "trading_bots": {
         "strategy_version_id": ("INTEGER", "INTEGER"),
+        "approval_id": ("INTEGER", "INTEGER"),
+        "enforce_trade_laws": ("BOOLEAN DEFAULT 0", "BOOLEAN DEFAULT FALSE"),
         "strategy_params_json": ("TEXT DEFAULT '{}'", "TEXT DEFAULT '{}'"),
         "is_archived": ("BOOLEAN DEFAULT 0", "BOOLEAN DEFAULT FALSE"),
         "archived_at": ("DATETIME", "TIMESTAMP"),
@@ -285,7 +290,7 @@ def ensure_trading_tables(target_engine=None) -> None:
     with _schema_lock:
         if target_engine is None and _trading_tables_ready_engine_id == id(eng):
             return
-        from models.trading import BrokerAccount, AccountSnapshot, RiskPolicy, ExecutionOrder
+        from models.trading import BrokerAccount, AccountSnapshot, RiskPolicy, ExecutionOrder, StrategyPosition
         from models.trade import SimulatedAccount, SimulatedOrder, PortfolioHolding
 
         Base.metadata.create_all(
@@ -295,6 +300,7 @@ def ensure_trading_tables(target_engine=None) -> None:
                 AccountSnapshot.__table__,
                 RiskPolicy.__table__,
                 ExecutionOrder.__table__,
+                StrategyPosition.__table__,
                 SimulatedAccount.__table__,
                 SimulatedOrder.__table__,
                 PortfolioHolding.__table__,
@@ -410,7 +416,7 @@ _strategy_tables_ready_engine_id: Optional[int] = None
 
 
 def ensure_strategy_tables(target_engine=None) -> None:
-    """Idempotently create immutable strategy version, experiment ledger, validation & drift tables."""
+    """Idempotently create immutable strategy version, experiment ledger, validation, drift & approval tables."""
     global _strategy_tables_ready_engine_id
     eng = target_engine or engine
     if target_engine is None and _strategy_tables_ready_engine_id == id(eng):
@@ -421,6 +427,7 @@ def ensure_strategy_tables(target_engine=None) -> None:
         from models.strategy_registry import (
             RDHypothesis,
             RDResearchSession,
+            StrategyApproval,
             StrategyDriftEvent,
             StrategyExperiment,
             StrategyValidationReport,
@@ -434,6 +441,7 @@ def ensure_strategy_tables(target_engine=None) -> None:
                 StrategyExperiment.__table__,
                 StrategyValidationReport.__table__,
                 StrategyDriftEvent.__table__,
+                StrategyApproval.__table__,
                 RDResearchSession.__table__,
                 RDHypothesis.__table__,
             ],
@@ -443,9 +451,31 @@ def ensure_strategy_tables(target_engine=None) -> None:
             _strategy_tables_ready_engine_id = id(eng)
 
 
+_onchain_tables_ready_engine_id: Optional[int] = None
+
+
+def ensure_onchain_tables(target_engine=None) -> None:
+    """Idempotently create `(chain, contract_address)` OnchainAsset table."""
+    global _onchain_tables_ready_engine_id
+    eng = target_engine or engine
+    if target_engine is None and _onchain_tables_ready_engine_id == id(eng):
+        return
+    with _schema_lock:
+        if target_engine is None and _onchain_tables_ready_engine_id == id(eng):
+            return
+        from models.onchain import OnchainAsset
+
+        Base.metadata.create_all(
+            bind=eng,
+            tables=[OnchainAsset.__table__],
+        )
+        if target_engine is None:
+            _onchain_tables_ready_engine_id = id(eng)
+
+
 def init_db():
-    global _market_tables_ready_engine_id, _intelligence_tables_ready_engine_id, _trend_tables_ready_engine_id, _trading_tables_ready_engine_id, _shadow_tables_ready_engine_id, _bot_tables_ready_engine_id, _alert_tables_ready_engine_id, _monitor_tables_ready_engine_id, _strategy_tables_ready_engine_id
-    from models import market, score, setting, signal, signal_ledger, trade, intelligence, trend, trading, shadow, bot, alerts, alert, monitor, strategy_registry  # noqa: F401
+    global _market_tables_ready_engine_id, _intelligence_tables_ready_engine_id, _trend_tables_ready_engine_id, _trading_tables_ready_engine_id, _shadow_tables_ready_engine_id, _bot_tables_ready_engine_id, _alert_tables_ready_engine_id, _monitor_tables_ready_engine_id, _strategy_tables_ready_engine_id, _onchain_tables_ready_engine_id
+    from models import market, score, setting, signal, signal_ledger, trade, intelligence, trend, trading, shadow, bot, alerts, alert, monitor, strategy_registry, onchain  # noqa: F401
     from sentinel import lease_lock  # noqa: F401
     from services import tv_webhook  # noqa: F401
 
@@ -461,6 +491,7 @@ def init_db():
         _alert_tables_ready_engine_id = id(engine)
         _monitor_tables_ready_engine_id = id(engine)
         _strategy_tables_ready_engine_id = id(engine)
+        _onchain_tables_ready_engine_id = id(engine)
     ensure_default_account()
     logger.info("Database tables initialized successfully.")
 

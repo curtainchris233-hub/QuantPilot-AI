@@ -1,13 +1,14 @@
 "use client";
 
-import { Suspense, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
-import { useSearchParams } from "next/navigation";
+import { Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
 import clsx from "clsx";
 import {
   FlaskConical,
   Grid3X3,
   Layers,
   LineChart,
+  Lock,
   Play,
   Rocket,
   Scale,
@@ -39,6 +40,7 @@ import {
   normalizeSymbolInput,
   rememberSymbolGlobal,
 } from "@/lib/format";
+import { useViewer } from "@/lib/viewer";
 import { BacktestEquityChart } from "@/components/BacktestEquityChart";
 import { CashParkingPanel } from "@/components/CashParkingPanel";
 import { StrategyResearchCenterPanel } from "@/components/StrategyResearchCenterPanel";
@@ -86,7 +88,7 @@ type LoadState<T> =
   | { state: "error"; error: string; code?: string };
 
 const INPUT =
-  "num w-full rounded-control border border-lineStrong bg-surface px-2.5 py-1.5 text-label text-ink outline-none transition-colors duration-fast focus:border-accent focus-visible:ring-2 focus-visible:ring-focus/30";
+  "num w-full min-w-0 max-w-full truncate rounded-control border border-lineStrong bg-panelSolid px-2.5 py-1.5 text-label text-ink outline-none transition-colors duration-fast focus:border-accent focus-visible:ring-2 focus-visible:ring-focus/30";
 
 const PERIODS = [
   { value: "6mo", label: "6 个月" },
@@ -125,6 +127,33 @@ const DEFAULT_FORM: Form = {
   closed_bars_only: true,
 };
 
+function inferMarketCode(rawSymbol: string): "US" | "CN" | "HK" | "CRYPTO" {
+  const s = normalizeSymbolInput(rawSymbol).toUpperCase();
+  if (s.endsWith(".HK")) return "HK";
+  if (/\.(SH|SS|SZ|BJ)$/.test(s)) return "CN";
+  if (s.includes("-USDT") || s.includes("-USD") || s.includes("-USDC")) return "CRYPTO";
+  return "US";
+}
+
+function isStrategyApplicableToMarket(strategy: Strategy, market: string): boolean {
+  if (!strategy.applicable_markets || strategy.applicable_markets.length === 0) return true;
+  return strategy.applicable_markets.map((m) => m.toUpperCase()).includes(market.toUpperCase());
+}
+
+function classifyStrategyGroup(s: Strategy): string {
+  const fam = (s.family || s.id).toLowerCase();
+  if (fam.includes("crypto") || fam.includes("pead") || fam.includes("earning")) {
+    return "事件驱动与加密现货";
+  }
+  if (fam.includes("rotation") || fam.includes("multifactor") || fam.includes("etf")) {
+    return "多因子选股与资产轮动";
+  }
+  if (fam.includes("chanlun") || fam.includes("reversion") || fam.includes("rsi") || fam.includes("bollinger")) {
+    return "缠论结构与均值回归";
+  }
+  return "趋势跟踪与突破动量";
+}
+
 function verdictTone(verdict: string): PillTone {
   if (verdict === "EXPECTANCY_PASS") return "positive";
   if (verdict === "OVERFIT_WARN") return "caution";
@@ -132,22 +161,30 @@ function verdictTone(verdict: string): PillTone {
   return "neutral";
 }
 
+function parseLabTab(raw: string): LabTab | null {
+  if (
+    raw === "single" ||
+    raw === "cash_parking" ||
+    raw === "robustness" ||
+    raw === "walk_forward" ||
+    raw === "batch" ||
+    raw === "governance"
+  ) {
+    return raw;
+  }
+  return null;
+}
+
 function StrategyLabInner() {
+  const router = useRouter();
   const { toast } = useToast();
+  const { canAccessPrivate, ready: viewerReady } = useViewer();
   const searchParams = useSearchParams();
   const querySym = searchParams.get("symbol")?.trim() || "";
   const queryTab = searchParams.get("tab")?.trim() || "";
 
-  const [tab, setTab] = useState<LabTab>(() =>
-    queryTab === "single" ||
-    queryTab === "cash_parking" ||
-    queryTab === "robustness" ||
-    queryTab === "walk_forward" ||
-    queryTab === "batch" ||
-    queryTab === "governance"
-      ? queryTab
-      : "governance",
-  );
+  const [tab, setTab] = useState<LabTab>(() => parseLabTab(queryTab) ?? (querySym ? "single" : "single"));
+  const defaultTabAppliedRef = useRef(false);
   const [strategies, setStrategies] = useState<LoadState<Strategy[]>>({ state: "loading" });
   const [form, setForm] = useState<Form>(() => ({
     ...DEFAULT_FORM,
@@ -172,6 +209,30 @@ function StrategyLabInner() {
   const [deployingShadow, setDeployingShadow] = useState(false);
   const autoRanRef = useRef(false);
 
+  // Set default tab once viewer capabilities resolve when ?tab= is not explicitly specified
+  useEffect(() => {
+    const explicit = parseLabTab(queryTab);
+    if (explicit) {
+      setTab(explicit);
+      defaultTabAppliedRef.current = true;
+      return;
+    }
+    if (viewerReady && !defaultTabAppliedRef.current) {
+      defaultTabAppliedRef.current = true;
+      setTab(canAccessPrivate && !querySym ? "governance" : "single");
+    }
+  }, [queryTab, querySym, viewerReady, canAccessPrivate]);
+
+  const handleTabChange = useCallback(
+    (nextTab: LabTab) => {
+      setTab(nextTab);
+      const qs = new URLSearchParams(searchParams.toString());
+      qs.set("tab", nextTab);
+      router.replace(`/strategy?${qs.toString()}`, { scroll: false });
+    },
+    [router, searchParams],
+  );
+
   // Adopt query param or last visited symbol on mount
   useEffect(() => {
     const resolved = querySym ? normalizeSymbolInput(querySym) : getLastSymbol(DEFAULT_FORM.symbol);
@@ -194,10 +255,45 @@ function StrategyLabInner() {
 
   useEffect(() => {
     loadStrategies();
+  }, [loadStrategies]);
+
+  useEffect(() => {
+    if (!viewerReady || !canAccessPrivate) {
+      setWatchGroups([]);
+      return;
+    }
     fetchWatchlistGroups()
       .then((res) => setWatchGroups(res.groups || []))
       .catch(() => {});
-  }, [loadStrategies]);
+  }, [viewerReady, canAccessPrivate]);
+
+  const currentMarket = useMemo(() => inferMarketCode(form.symbol), [form.symbol]);
+
+  // Auto-switch strategy if user changes symbol to a market where the selected strategy is inapplicable
+  useEffect(() => {
+    if (strategies.state !== "ready") return;
+    const cur = strategies.data.find((s) => s.id === form.strategy_id);
+    if (cur && !isStrategyApplicableToMarket(cur, currentMarket)) {
+      const fallback =
+        strategies.data.find((s) => s.id === "chanlun_structure" && isStrategyApplicableToMarket(s, currentMarket)) ||
+        strategies.data.find((s) => isStrategyApplicableToMarket(s, currentMarket));
+      if (fallback) {
+        setForm((prev) => ({ ...prev, strategy_id: fallback.id }));
+      }
+    }
+  }, [currentMarket, form.strategy_id, strategies]);
+
+  const groupedStrategies = useMemo(() => {
+    if (strategies.state !== "ready") return [];
+    const groups = new Map<string, Strategy[]>();
+    for (const s of strategies.data) {
+      const g = classifyStrategyGroup(s);
+      const arr = groups.get(g) || [];
+      arr.push(s);
+      groups.set(g, arr);
+    }
+    return Array.from(groups.entries());
+  }, [strategies]);
 
   const patch = (next: Partial<Form>) => setForm((prev) => ({ ...prev, ...next }));
 
@@ -259,17 +355,20 @@ function StrategyLabInner() {
     [form, commonExecPayload],
   );
 
-  // Auto-run default backtest once strategies are loaded so user lands on live data
+  // Only auto-run single backtest when the user is actually viewing the `single` tab!
   useEffect(() => {
-    if (strategies.state === "ready" && !autoRanRef.current) {
+    if (tab === "single" && strategies.state === "ready" && !autoRanRef.current) {
       autoRanRef.current = true;
-      const chosenId = strategies.data.some((s) => s.id === form.strategy_id)
-        ? form.strategy_id
-        : strategies.data[0]?.id || form.strategy_id;
       const sym = querySym ? normalizeSymbolInput(querySym) : getLastSymbol(DEFAULT_FORM.symbol);
+      const symMarket = inferMarketCode(sym);
+      const curStrat = strategies.data.find((s) => s.id === form.strategy_id);
+      const chosenId =
+        curStrat && isStrategyApplicableToMarket(curStrat, symMarket)
+          ? curStrat.id
+          : strategies.data.find((s) => isStrategyApplicableToMarket(s, symMarket))?.id || form.strategy_id;
       runSingle({ ...form, symbol: sym, strategy_id: chosenId });
     }
-  }, [strategies, form, querySym, runSingle]);
+  }, [tab, strategies, form, querySym, runSingle]);
 
   const runWalkForward = async () => {
     const cleanSym = normalizeSymbolInput(form.symbol);
@@ -317,6 +416,10 @@ function StrategyLabInner() {
   };
 
   const fillBatchFromWatchlist = async () => {
+    if (!canAccessPrivate) {
+      router.push(`/login?next=${encodeURIComponent("/strategy?tab=batch")}`);
+      return;
+    }
     setFillingWatchlist(true);
     try {
       const res = await fetchWatchlist();
@@ -338,10 +441,15 @@ function StrategyLabInner() {
     e.preventDefault();
     if (tab === "single") runSingle();
     else if (tab === "walk_forward") runWalkForward();
-    else runBatch();
+    else if (tab === "batch") runBatch();
+    else runSingle();
   };
 
   const deployToShadow = async (targetSymbol?: string) => {
+    if (!canAccessPrivate) {
+      router.push(`/login?next=${encodeURIComponent(`/strategy?tab=${tab}`)}`);
+      return;
+    }
     const sym = normalizeSymbolInput(targetSymbol || form.symbol);
     if (!sym) return;
     setDeployingShadow(true);
@@ -362,8 +470,8 @@ function StrategyLabInner() {
       });
       toast({
         tone: "success",
-        title: `已部署零资金影子盘「${res.session.name}」`,
-        description: "系统将按闭合 K 线持续实测前向胜率（淘汰回撤红线 12%）。",
+        title: `已送入研究探索沙盒影子盘「${res.session.name}」`,
+        description: "研究探索沙盒独立记录前向模拟表现，不计入正式实盘准入。",
         action: { label: "查看影子盘 →", href: "/trading?tab=shadow" },
       });
     } catch (e) {
@@ -396,42 +504,53 @@ function StrategyLabInner() {
   return (
     <div className={`space-y-3 ${DENSE_TABLE}`}>
       <PageHead
-        title="策略研究中心与可信验证实验室"
+        title="策略中心"
         subtitle="以扣除真实交易成本后的独立样本外风险调整收益（OOS Sharpe / DSR / PBO）、2x 摩擦压力、实时影子盘与实盘可执行性为唯一准入标准。"
         action={
-          <Button
-            variant="secondary"
-            size="sm"
-            href="/trading?tab=shadow"
-            icon={<Rocket className="h-3.5 w-3.5 text-accent" aria-hidden />}
-          >
-            查看运行中的影子盘
-          </Button>
+          canAccessPrivate ? (
+            <Button
+              variant="secondary"
+              size="sm"
+              href="/trading?tab=shadow"
+              icon={<Rocket className="h-3.5 w-3.5 text-accent" aria-hidden />}
+            >
+              查看运行中的影子盘
+            </Button>
+          ) : (
+            <Button
+              variant="secondary"
+              size="sm"
+              href={`/login?next=${encodeURIComponent("/trading?tab=shadow")}`}
+              icon={<Lock className="h-3.5 w-3.5 text-muted" aria-hidden />}
+            >
+              登录查看实时影子盘
+            </Button>
+          )
         }
       />
 
-      {/* Mode Switch Tabs (GPU sliding indicator) */}
+      {/* Mode Switch Tabs (URL-synced) */}
       <SegmentedTabs
-        ariaLabel="策略实验室模式"
+        ariaLabel="策略中心模式"
         size="md"
         variant="frosted"
         value={tab}
-        onChange={setTab}
+        onChange={handleTabChange}
         items={[
-          {
-            id: "governance" as LabTab,
-            label: "12阶验真 & 策略排行榜",
-            icon: <ShieldCheck className="h-3.5 w-3.5" aria-hidden />,
-          },
           {
             id: "single" as LabTab,
             label: "单标深度回测",
             icon: <LineChart className="h-3.5 w-3.5" aria-hidden />,
           },
           {
-            id: "cash_parking" as LabTab,
-            label: "双轨底仓停泊 (SMA200)",
-            icon: <TrendingUp className="h-3.5 w-3.5" aria-hidden />,
+            id: "governance" as LabTab,
+            label: "六阶晋级 & 策略排行榜",
+            icon: <ShieldCheck className="h-3.5 w-3.5" aria-hidden />,
+          },
+          {
+            id: "walk_forward" as LabTab,
+            label: "样本外检验 (WFO)",
+            icon: <FlaskConical className="h-3.5 w-3.5" aria-hidden />,
           },
           {
             id: "robustness" as LabTab,
@@ -439,9 +558,9 @@ function StrategyLabInner() {
             icon: <Grid3X3 className="h-3.5 w-3.5" aria-hidden />,
           },
           {
-            id: "walk_forward" as LabTab,
-            label: "样本外检验 (WFO)",
-            icon: <FlaskConical className="h-3.5 w-3.5" aria-hidden />,
+            id: "cash_parking" as LabTab,
+            label: "双轨底仓停泊 (SMA200)",
+            icon: <TrendingUp className="h-3.5 w-3.5" aria-hidden />,
           },
           {
             id: "batch" as LabTab,
@@ -451,14 +570,14 @@ function StrategyLabInner() {
         ]}
       />
 
-      {/* Shared Strategy & Practical Execution Rules Form (Enter submits!) */}
+      {/* Shared Strategy & Practical Execution Rules Form */}
       <Card>
         <form onSubmit={handleFormSubmit}>
           <CardHeader
             title={
               <span className="flex items-center gap-1.5 text-body">
                 <Layers className="h-3.5 w-3.5 text-accent" aria-hidden />
-                策略与执行参数
+                策略与执行参数（自动按标的所属市场校验策略适用性）
               </span>
             }
             description={
@@ -517,15 +636,17 @@ function StrategyLabInner() {
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-label font-medium text-inkSoft">批量标的池（逗号分隔）</span>
                   <div className="flex items-center gap-1.5">
-                    <button
-                      type="button"
-                      onClick={fillBatchFromWatchlist}
-                      disabled={fillingWatchlist}
-                      className="pressable inline-flex items-center gap-1 text-nano font-medium text-accent hover:underline disabled:opacity-50"
-                    >
-                      <Sparkles className="h-3 w-3" aria-hidden />
-                      一键填入自选池
-                    </button>
+                    {canAccessPrivate ? (
+                      <button
+                        type="button"
+                        onClick={fillBatchFromWatchlist}
+                        disabled={fillingWatchlist}
+                        className="pressable inline-flex items-center gap-1 text-nano font-medium text-accent hover:underline disabled:opacity-50"
+                      >
+                        <Sparkles className="h-3 w-3" aria-hidden />
+                        一键填入自选池
+                      </button>
+                    ) : null}
                     {batchSymbols ? (
                       <button
                         type="button"
@@ -542,7 +663,7 @@ function StrategyLabInner() {
                     className={`${INPUT} pr-7`}
                     value={batchSymbols}
                     onChange={(e) => setBatchSymbols(e.target.value)}
-                    placeholder="如 NVDA, 腾讯, 600519, BTC-USDT（留空自动用自选池）"
+                    placeholder="如 NVDA, 腾讯, 600519, BTC-USDT"
                   />
                   {batchSymbols ? (
                     <button
@@ -571,7 +692,7 @@ function StrategyLabInner() {
                             durationMs: 2200,
                           });
                         }}
-                        className="pressable rounded-pill border border-line bg-white/80 px-2 py-0.5 text-[10.5px] font-medium text-inkSoft hover:border-accent/40 hover:text-accentStrong"
+                        className="pressable rounded-pill border border-line bg-panelSolid px-2 py-0.5 text-[10.5px] font-medium text-inkSoft hover:border-accent/40 hover:text-accentStrong"
                       >
                         {g.name} ({g.count})
                       </button>
@@ -580,7 +701,7 @@ function StrategyLabInner() {
                 ) : null}
               </div>
             ) : (
-              <Field label="标的代码" hint="支持代码或中文名">
+              <Field label="标的代码" hint={`当前识别：${currentMarket}`}>
                 <input
                   className={INPUT}
                   value={form.symbol}
@@ -590,20 +711,30 @@ function StrategyLabInner() {
               </Field>
             )}
 
-            <Field label="策略引擎">
+            <Field label="策略引擎" hint="按市场自动禁用错配策略">
               <select
                 className={INPUT}
                 value={form.strategy_id}
                 onChange={(e) => patch({ strategy_id: e.target.value })}
                 disabled={strategies.state !== "ready"}
               >
-                {strategies.state === "ready"
-                  ? strategies.data.map((s) => (
-                      <option key={s.id} value={s.id}>
-                        {s.name}
-                      </option>
-                    ))
-                  : null}
+                {groupedStrategies.map(([groupLabel, list]) => (
+                  <optgroup key={groupLabel} label={groupLabel}>
+                    {list.map((s) => {
+                      const ok = tab === "batch" || isStrategyApplicableToMarket(s, currentMarket);
+                      const marketHint =
+                        !ok && s.applicable_markets?.length
+                          ? `（仅适用 ${s.applicable_markets.join("/")}）`
+                          : "";
+                      return (
+                        <option key={s.id} value={s.id} disabled={!ok}>
+                          {s.name}
+                          {marketHint}
+                        </option>
+                      );
+                    })}
+                  </optgroup>
+                ))}
               </select>
             </Field>
 
@@ -730,7 +861,7 @@ function StrategyLabInner() {
                       value={form.cooldown_bars}
                       onChange={(e) => patch({ cooldown_bars: e.target.value })}
                     />
-                    <label className="inline-flex shrink-0 cursor-pointer items-center gap-1 whitespace-nowrap rounded-control border border-line bg-white/80 px-2 py-1.5 text-nano font-medium text-inkSoft hover:border-accent/40">
+                    <label className="inline-flex shrink-0 cursor-pointer items-center gap-1 whitespace-nowrap rounded-control border border-line bg-panelSolid px-2 py-1.5 text-nano font-medium text-inkSoft hover:border-accent/40">
                       <input
                         type="checkbox"
                         checked={form.closed_bars_only}
@@ -748,13 +879,18 @@ function StrategyLabInner() {
           {selectedStrategy ? (
             <div className="border-t border-line px-3 py-1.5 text-micro text-muted">
               {selectedStrategy.description}
+              {selectedStrategy.applicable_markets?.length ? (
+                <span className="ml-2 text-inkSoft">
+                  · 适用市场：{selectedStrategy.applicable_markets.join(" / ")}
+                </span>
+              ) : null}
             </div>
           ) : null}
         </form>
       </Card>
 
       <MotionPanel panelKey={tab} className="space-y-3">
-        {/* ================================================= TAB 0: 12-STAGE CREDIBLE GOVERNANCE */}
+        {/* ================================================= TAB 0: 6-STAGE / 12-STAGE CREDIBLE GOVERNANCE */}
         {tab === "governance" ? (
           <StrategyResearchCenterPanel
             symbol={normalizeSymbolInput(form.symbol) || "AAPL"}
@@ -776,7 +912,7 @@ function StrategyLabInner() {
               <Card>
                 <EmptyBlock
                   title="准备运行单标回测"
-                  description="推荐选择「缠论 1B/2B/3B 与中枢突破」或「RSI + EMA 共振计分卡」，查看含 95% VaR / CVaR 与回撤修复期的完整体检。"
+                  description="推荐选择「缠论 1B/2B/3B 与中枢突破」或「RSI + EMA 共振计分卡」，查看首屏研究裁决与含 95% VaR / CVaR 的完整体检。"
                   action={
                     <Button variant="primary" size="sm" onClick={() => runSingle()}>
                       立即运行回测
@@ -793,7 +929,7 @@ function StrategyLabInner() {
             {result.state === "error" ? (
               <Card>
                 <ErrorBlock
-                  title="回测未通过"
+                  title="回测未通过适用性或数据门禁"
                   message={`${result.error}${result.code ? `（${result.code}）` : ""}。没有产生任何指标，不要据此判断策略优劣。`}
                   onRetry={() => runSingle()}
                 />
@@ -812,8 +948,10 @@ function StrategyLabInner() {
                 ) : null}
                 <BacktestView
                   result={result.data}
+                  canAccessPrivate={canAccessPrivate}
                   onDeployShadow={() => deployToShadow(result.data.request.symbol)}
-                  onOpenRobustness={() => setTab("robustness")}
+                  onOpenRobustness={() => handleTabChange("robustness")}
+                  onOpenGovernance={() => handleTabChange("governance")}
                   deployingShadow={deployingShadow}
                 />
               </>
@@ -1198,23 +1336,81 @@ export default function StrategyPage() {
 
 function BacktestView({
   result,
+  canAccessPrivate,
   onDeployShadow,
   onOpenRobustness,
+  onOpenGovernance,
   deployingShadow,
 }: {
   result: BacktestResult;
+  canAccessPrivate: boolean;
   onDeployShadow: () => void;
   onOpenRobustness?: () => void;
+  onOpenGovernance?: () => void;
   deployingShadow: boolean;
 }) {
-  const { metrics, benchmark, request } = result;
+  const { metrics, benchmark, request, research_verdict: rv } = result;
   const ccy = inferCurrencyFromSymbol(request.symbol);
+  const selfBuyHoldIntentional = benchmark.source === "SELF_BUY_AND_HOLD";
   const degraded = benchmark.source === "BUY_AND_HOLD_SELF";
   const noBenchmark = benchmark.source === "NONE" || !benchmark.available;
   const dd = metrics.drawdown_detail;
 
+  const rvNoticeTone =
+    rv?.tone === "positive"
+      ? "success"
+      : rv?.tone === "danger"
+        ? "danger"
+        : rv?.tone === "warning"
+          ? "warn"
+          : "info";
+
   return (
     <>
+      {/* P1-01 / T10: First-Screen 4-State Research Verdict Banner */}
+      {rv ? (
+        <Notice
+          tone={rvNoticeTone}
+          title={`首屏研究裁决：${rv.label_zh}（单次回测非实盘准入许可）`}
+        >
+          <div className="space-y-2 text-micro">
+            <p className="text-inkSoft">{rv.summary_zh}</p>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="font-medium text-ink">下一步建议：{rv.next_step_zh}</span>
+              <div className="flex flex-wrap items-center gap-1.5">
+                {onOpenGovernance ? (
+                  <Button
+                    size="sm"
+                    variant="primary"
+                    onClick={onOpenGovernance}
+                    icon={<ShieldCheck className="h-3.5 w-3.5" aria-hidden />}
+                  >
+                    前往六阶/12阶正式验真
+                  </Button>
+                ) : null}
+                {rv.can_send_to_shadow_sandbox ? (
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    onClick={onDeployShadow}
+                    loading={deployingShadow}
+                    icon={
+                      !canAccessPrivate ? (
+                        <Lock className="h-3.5 w-3.5 text-muted" aria-hidden />
+                      ) : (
+                        <Rocket className="h-3.5 w-3.5 text-accent" aria-hidden />
+                      )
+                    }
+                  >
+                    {canAccessPrivate ? "送入研究探索沙盒（不计入准入）" : "登录送入探索沙盒"}
+                  </Button>
+                ) : null}
+              </div>
+            </div>
+          </div>
+        </Notice>
+      ) : null}
+
       <Card>
         <CardHeader
           title="回测结论与尾部风险体检"
@@ -1242,12 +1438,18 @@ function BacktestView({
               ) : null}
               <Button
                 size="sm"
-                variant="primary"
+                variant="secondary"
                 onClick={onDeployShadow}
                 loading={deployingShadow}
-                icon={<Rocket className="h-3.5 w-3.5" aria-hidden />}
+                icon={
+                  !canAccessPrivate ? (
+                    <Lock className="h-3.5 w-3.5 text-muted" aria-hidden />
+                  ) : (
+                    <Rocket className="h-3.5 w-3.5 text-accent" aria-hidden />
+                  )
+                }
               >
-                部署到零资金影子盘
+                {canAccessPrivate ? "送入研究探索沙盒" : "登录送入探索沙盒"}
               </Button>
             </div>
           }
@@ -1424,17 +1626,31 @@ function BacktestView({
             <span className="text-micro text-muted">
               {benchmark.source === "INDEX_BARS"
                 ? `基准为 ${benchmark.label} 的真实日线，由 QuantStats 剥离指数 Beta 与主动信息比率（IR）。`
-                : degraded
-                  ? "未取到指数基准行情，当前只展示标的自购持有曲线，不能据此判断跑赢大盘。"
-                  : "本次没有可用的基准数据，因此不比较基准收益与 Alpha。"}
+                : selfBuyHoldIntentional
+                  ? `该标的自身即为核心宽基或加密基准锚（${benchmark.label}），直接对比策略择时净值与买入持有本标的的长期表现。`
+                  : degraded
+                    ? "未取到指数基准行情，当前只展示标的自购持有曲线，不能据此判断跑赢大盘。"
+                    : "本次没有可用的基准数据，因此不比较基准收益与 Alpha。"}
             </span>
           }
           aside={
             <div className="flex flex-wrap items-center gap-1.5">
               <Pill
-                tone={benchmark.source === "INDEX_BARS" ? "positive" : degraded ? "caution" : "negative"}
+                tone={
+                  benchmark.source === "INDEX_BARS" || selfBuyHoldIntentional
+                    ? "positive"
+                    : degraded
+                      ? "caution"
+                      : "negative"
+                }
               >
-                {benchmark.source === "INDEX_BARS" ? "真实指数" : degraded ? "降级基准" : "无基准"}
+                {benchmark.source === "INDEX_BARS"
+                  ? "真实指数"
+                  : selfBuyHoldIntentional
+                    ? "买入持有自身"
+                    : degraded
+                      ? "降级基准"
+                      : "无基准"}
               </Pill>
               <span className="text-micro text-muted">{benchmark.label}</span>
             </div>
@@ -1669,12 +1885,12 @@ function Field({
   children: ReactNode;
 }) {
   return (
-    <label className="block">
-      <span className="flex items-baseline justify-between gap-1">
+    <label className="block min-w-0">
+      <span className="flex flex-wrap items-baseline justify-between gap-1">
         <span className="text-label font-medium text-inkSoft">{label}</span>
         {hint ? <span className="text-micro text-muted">{hint}</span> : null}
       </span>
-      <div className="mt-0.5">{children}</div>
+      <div className="mt-0.5 min-w-0">{children}</div>
     </label>
   );
 }
