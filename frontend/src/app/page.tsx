@@ -65,6 +65,7 @@ import { OnboardingGuide } from "@/components/OnboardingGuide";
 import { PortfolioPerformanceCard } from "@/components/PortfolioPerformanceCard";
 import { MarketThermometerCard } from "@/components/MarketThermometerCard";
 import { SectorHeatmapCard } from "@/components/SectorHeatmapCard";
+import { ThemeRotationCard } from "@/components/ThemeRotationCard";
 import TradePlanModal from "@/components/TradePlanModal";
 import {
   AnimatedNumber,
@@ -1807,6 +1808,9 @@ export default function GlacierWorkbenchPage() {
           <SectorHeatmapCard refreshSignal={refreshTick} />
         </div>
       </div>
+
+      {/* ================================================================ ROW 2.5: Multi-Horizon Theme Rotation & Breadth (v4.6) */}
+      <ThemeRotationCard compact />
 
       {/* ================================================================ ROW 3: Actionable Signals/Movers (4) | Live News & Research (4) | AI Daily Highlights (4) */}
       <div className="grid grid-cols-1 gap-3.5 md:grid-cols-2 md:items-start xl:grid-cols-12 xl:items-start">

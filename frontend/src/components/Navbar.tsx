@@ -32,6 +32,7 @@ import {
   Settings2,
   ShieldCheck,
   Sparkles,
+  Star,
   Sun,
   TrendingUp,
   WifiOff,
@@ -204,6 +205,36 @@ export function NavBar({
 
   const [query, setQuery] = useState("");
   const [recent, setRecent] = useState<string[]>([]);
+  const [pinnedSymbols, setPinnedSymbols] = useState<string[]>(["NVDA", "0700.HK", "600519.SH"]);
+
+  useEffect(() => {
+    try {
+      const raw = window.localStorage.getItem("qp.pinnedSymbols.v1");
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) {
+          setPinnedSymbols(parsed.filter((x): x is string => typeof x === "string").slice(0, 8));
+        }
+      }
+    } catch {
+      /* ignore */
+    }
+  }, []);
+
+  const togglePinSymbol = useCallback((sym: string) => {
+    const clean = sym.trim().toUpperCase();
+    if (!clean) return;
+    setPinnedSymbols((prev) => {
+      const next = prev.includes(clean) ? prev.filter((x) => x !== clean) : [clean, ...prev].slice(0, 8);
+      try {
+        window.localStorage.setItem("qp.pinnedSymbols.v1", JSON.stringify(next));
+      } catch {
+        /* ignore */
+      }
+      return next;
+    });
+  }, []);
+
   const [trendUnread, setTrendUnread] = useState<number>(0);
   const [recentAlerts, setRecentAlerts] = useState<TrendAlertItem[]>([]);
   const [pendingOrders, setPendingOrders] = useState<number>(0);
@@ -1322,6 +1353,47 @@ export function NavBar({
                     </div>
                   ) : (
                     <div className="space-y-2.5">
+                      {pinnedSymbols.length > 0 ? (
+                        <div>
+                          <div className="flex items-center justify-between px-2 py-0.5 text-[10.5px] font-medium text-muted">
+                            <span className="inline-flex items-center gap-1">
+                              <Star className="h-3 w-3 fill-caution text-caution" aria-hidden />
+                              我的常用
+                            </span>
+                            <span>点击星标可增删</span>
+                          </div>
+                          <div className="mt-1 flex flex-wrap gap-1.5 px-1">
+                            {pinnedSymbols.map((sym) => (
+                              <span
+                                key={sym}
+                                className="inline-flex items-center rounded-pill border border-accent/35 bg-accentSoft/45 pl-2.5 pr-1 py-0.5 text-micro font-medium text-ink"
+                              >
+                                <button
+                                  type="button"
+                                  onMouseDown={(e) => {
+                                    e.preventDefault();
+                                    navigateSymbol(sym, "contextual");
+                                  }}
+                                  className="num hover:text-accentStrong"
+                                >
+                                  {sym}
+                                </button>
+                                <button
+                                  type="button"
+                                  aria-label={`从我的常用移除 ${sym}`}
+                                  onMouseDown={(e) => {
+                                    e.preventDefault();
+                                    togglePinSymbol(sym);
+                                  }}
+                                  className="ml-1 rounded-full p-0.5 text-muted hover:text-ink"
+                                >
+                                  <X className="h-2.5 w-2.5" aria-hidden />
+                                </button>
+                              </span>
+                            ))}
+                          </div>
+                        </div>
+                      ) : null}
                       {recent.length > 0 ? (
                         <div>
                           <div className="flex items-center justify-between px-2 py-0.5 text-[10.5px] font-medium text-muted">
@@ -1348,20 +1420,41 @@ export function NavBar({
                       <div>
                         <div className="px-2 py-0.5 text-[10.5px] font-medium text-muted">常用跨市场标的</div>
                         <div className="mt-1 flex flex-wrap gap-1.5 px-1">
-                          {POPULAR_SYMBOLS.slice(0, 6).map((p) => (
-                            <button
-                              key={p.symbol}
-                              type="button"
-                              onMouseDown={(e) => {
-                                e.preventDefault();
-                                navigateSymbol(p.symbol, "contextual");
-                              }}
-                              className="pressable rounded-pill border border-line bg-panelAlt/85 px-2.5 py-1 text-micro text-inkSoft hover:border-accent hover:bg-panelSolid hover:text-accentStrong"
-                            >
-                              <span className="num font-semibold text-ink">{p.symbol}</span>{" "}
-                              <span className="text-nano text-muted">{p.name.split(" ")[0]}</span>
-                            </button>
-                          ))}
+                          {POPULAR_SYMBOLS.slice(0, 6).map((p) => {
+                            const pinned = pinnedSymbols.includes(p.symbol);
+                            return (
+                              <span
+                                key={p.symbol}
+                                className="inline-flex items-center rounded-pill border border-line bg-panelAlt/85 pl-2.5 pr-1 py-0.5 text-micro text-inkSoft hover:border-accent hover:bg-panelSolid"
+                              >
+                                <button
+                                  type="button"
+                                  onMouseDown={(e) => {
+                                    e.preventDefault();
+                                    navigateSymbol(p.symbol, "contextual");
+                                  }}
+                                  className="hover:text-accentStrong"
+                                >
+                                  <span className="num font-semibold text-ink">{p.symbol}</span>{" "}
+                                  <span className="text-nano text-muted">{p.name.split(" ")[0]}</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  aria-label={pinned ? `取消收藏 ${p.symbol}` : `加入我的常用 ${p.symbol}`}
+                                  onMouseDown={(e) => {
+                                    e.preventDefault();
+                                    togglePinSymbol(p.symbol);
+                                  }}
+                                  className="ml-1 rounded-full p-0.5 text-muted hover:text-caution"
+                                >
+                                  <Star
+                                    className={clsx("h-3 w-3", pinned && "fill-caution text-caution")}
+                                    aria-hidden
+                                  />
+                                </button>
+                              </span>
+                            );
+                          })}
                         </div>
                       </div>
                     </div>
@@ -1370,24 +1463,24 @@ export function NavBar({
               ) : null}
             </div>
 
-            {/* Async Research Jobs Drawer Trigger (/api/jobs) */}
+            {/* Background Tasks Center Trigger */}
             <button
               type="button"
               onClick={() => setJobsOpen(true)}
-              aria-label="打开异步本地研究任务队列"
-              title="查看或取消本地异步计算任务（/api/jobs）"
+              aria-label="打开后台任务中心"
+              title="后台任务中心：查看或取消正在运行的回测与选股扫描"
               className="pressable inline-flex h-9 items-center gap-1.5 rounded-pill border border-line bg-panelSolid/90 px-2.5 text-micro font-medium text-inkSoft shadow-sm hover:border-lineStrong hover:text-ink"
             >
               <Cpu className="h-3.5 w-3.5 text-accent" aria-hidden />
               <span className="hidden xl:inline">任务</span>
             </button>
 
-            {/* Local-Cloud Sync & HTTP 409 Diff Trigger (/api/sync) */}
+            {/* Local-Cloud Backup Sync Trigger */}
             <button
               type="button"
               onClick={() => setSyncOpen(true)}
-              aria-label="打开本地-云端版本化同步与冲突解决"
-              title="本地-云端草稿同步与 HTTP 409 版本冲突对比（/api/sync）"
+              aria-label="打开本地与云端备份同步"
+              title="本地与云端备份同步：同步自选股、显示偏好和研究笔记"
               className="pressable inline-flex h-9 items-center gap-1.5 rounded-pill border border-line bg-panelSolid/90 px-2.5 text-micro font-medium text-inkSoft shadow-sm hover:border-lineStrong hover:text-ink"
             >
               <ArrowLeftRight className="h-3.5 w-3.5 text-accent" aria-hidden />

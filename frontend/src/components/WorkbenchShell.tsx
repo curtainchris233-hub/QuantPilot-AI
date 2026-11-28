@@ -51,8 +51,8 @@ export function WorkbenchShell({ children }: { children: ReactNode }) {
                 collapsed ? "md:pl-[68px]" : "md:pl-[220px]",
               )}
             >
-              <main id="main" className="w-full flex-1 px-3.5 py-4 md:px-5 md:py-4 lg:px-6 lg:py-5">
-                <div className="mx-auto w-full max-w-[1620px]">{children}</div>
+              <main id="main" className="w-full min-w-0 flex-1 overflow-x-clip px-3.5 py-4 md:px-5 md:py-4 lg:px-6 lg:py-5">
+                <div className="mx-auto w-full min-w-0 max-w-[1620px]">{children}</div>
               </main>
               <FooterNote />
             </div>

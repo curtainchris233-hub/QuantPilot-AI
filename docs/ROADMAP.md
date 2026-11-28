@@ -1,13 +1,13 @@
-# QuantPilot AI — Architecture & Evolution Roadmap (`v4.5.0` Desktop Workstation & Cloud Quant Service)
+# QuantPilot AI — Architecture & Evolution Roadmap (`v4.6.0` Market Intelligence & Human-First UX · built on `v4.5.0`)
 
-> **Document Status**: Architecture Blueprint, Benchmark Matrix & Quantitative Strategy Effectiveness Roadmap
-> **Baseline Reference**: **QuantPilot AI v4.5.0** (`PR #1–#37` through `v4.4.0` + `v4.5.0` Desktop Local Research Workstation & Cloud Quant Service across Milestones `M1–M7`)
-> **Verified Snapshot**: **13** frontend pages · **4** Next.js server/gateway routes · **22** backend packages · **185** OpenAPI 3.1 operations / **190** schemas (`0` drift) · **269+** `v4.5.0` opaque-box E2E tests (`A01–A48`) · **33** UI screenshots
-> **Honesty Rule**: Automated Linux offline/contract/E2E tests, OpenAPI zero-drift checks, frontend builds/Vitest/Playwright, and `E01–E05` Linux benchmarks are verified; physical Apple Silicon macOS & Windows 11 native desktop runs and live cloud email/broker accounts remain transparently marked `"未执行（待目标真机验证）"` / user-configured in [V45_ACCEPTANCE_MATRIX_A01_A48.md](./V45_ACCEPTANCE_MATRIX_A01_A48.md) and [V45_BASELINE_AND_BENCHMARKS.md](./V45_BASELINE_AND_BENCHMARKS.md).
+> **Document Status**: Architecture Blueprint, Benchmark Matrix & Market Intelligence Delivery Roadmap
+> **Baseline Reference**: **QuantPilot AI v4.6.0** (`v4.5.0` Desktop Local Research Workstation & Cloud Quant Service merged at `62774cf` + `v4.6.0` Market Intelligence & Plain-Language UX Upgrade `I01–I18` / `A49–A78`)
+> **Verified Snapshot**: **13** frontend pages · **4** Next.js server/gateway routes · **22** backend packages · **193** OpenAPI 3.1 operations / **198** schemas (`0` drift) · **269+** `v4.5.0` opaque-box E2E tests (`A01–A48`) + **`v4.6.0`** Market Intelligence verification suite (`A49–A78`) · **33** UI screenshots
+> **Honesty Rule**: Automated Linux offline/contract/E2E tests, OpenAPI zero-drift checks, frontend builds/Vitest/Playwright, and `E01–E05` Linux benchmarks are verified; physical Apple Silicon macOS & Windows 11 native desktop runs and unlicensed paid feeds (OPRA live options, SIP tick orderflow, real-time dark pool, commercial analyst consensus) remain transparently marked in [V46_MARKET_INTELLIGENCE_DELIVERY.md](./V46_MARKET_INTELLIGENCE_DELIVERY.md) and [V45_ACCEPTANCE_MATRIX_A01_A48.md](./V45_ACCEPTANCE_MATRIX_A01_A48.md).
 
 ---
 
-## 1. Where QuantPilot AI Stands Today (`v4.4.0` Landed · `v4.5.0` In Progress)
+## 1. Where QuantPilot AI Stands Today (`v4.5.0` Merged · `v4.6.0` Market Intelligence & Human-First UX)
 
 ### Core Workbench & Risk Defense (`v3.3.0`)
 

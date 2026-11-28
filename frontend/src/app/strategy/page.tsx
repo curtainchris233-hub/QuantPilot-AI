@@ -524,16 +524,16 @@ function StrategyLabInner() {
       });
       toast({
         tone: "success",
-        title: `已提交至异步任务队列（${jobType}）`,
-        description: `Job #${created.job_id.slice(0, 8)}（/api/jobs）· 支持取消与崩溃恢复，可在队列抽屉实时跟踪进度。`,
+        title: "已加入后台任务中心",
+        description: `任务号 ${created.job_id.slice(0, 8)} · 正在后台排队运行，可随时在右上角「任务」里查看进度或安全取消。`,
       });
       setJobsDrawerOpen(true);
     } catch (e) {
       const err = e as ApiError;
       toast({
         tone: "danger",
-        title: "异步队列提交失败",
-        description: err.message || "请检查本地研究引擎 /api/jobs 连接状态。",
+        title: "提交后台任务失败",
+        description: err.message || "请检查本地研究引擎是否正常运行。",
       });
     } finally {
       setQueuingJob(false);
@@ -557,7 +557,7 @@ function StrategyLabInner() {
     .join(" · ");
 
   return (
-    <div className={`space-y-3 ${DENSE_TABLE}`}>
+    <div className={`min-w-0 space-y-3 overflow-x-clip ${DENSE_TABLE}`}>
       <PageHead
         title="策略中心"
         subtitle="以扣除真实交易成本后的独立样本外风险调整收益（OOS Sharpe / DSR / PBO）、2x 摩擦压力、实时影子盘与实盘可执行性为唯一准入标准。"

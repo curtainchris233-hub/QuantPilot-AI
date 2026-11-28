@@ -106,8 +106,8 @@ export function DirectionScorecardPanel({
     onSuccess: () => {
       toast({
         tone: "success",
-        title: `已冻结 ${symbol} (${timeframe}) 12-Bar 方向判断`,
-        description: "不可篡改入库，满 12 根完整后续 K 线后自动进入客观评估。",
+        title: `已记下 ${symbol}（${timeframe}）方向判断`,
+        description: "已锁定不可修改，满 12 根完整 K 线后会自动复盘对错。",
       });
       void qc.invalidateQueries({ queryKey: queryKeys.scorecard({ symbol, timeframe }) });
     },
@@ -115,8 +115,8 @@ export function DirectionScorecardPanel({
       const apiErr = err as ApiError;
       toast({
         tone: "danger",
-        title: "冻结方向判断失败",
-        description: apiErr?.message || "请确认当前会话具备本地研究或管理员权限。",
+        title: "记录方向判断失败",
+        description: apiErr?.message || "请确认当前处于本地研究或管理员模式。",
       });
     },
   });
@@ -126,8 +126,8 @@ export function DirectionScorecardPanel({
     onSuccess: () => {
       toast({
         tone: "info",
-        title: "已完成 12-Bar 方向记分卡滚动评估",
-        description: "保留全部未命中与 NEUTRAL 记录，严格按完整闭合 K 线计分。",
+        title: "已完成到期判断的复盘核对",
+        description: "无论猜对还是猜错都会如实保留记录，方便以后总结经验。",
       });
       void qc.invalidateQueries({ queryKey: queryKeys.scorecard({ symbol, timeframe }) });
     },
@@ -135,7 +135,7 @@ export function DirectionScorecardPanel({
       const apiErr = err as ApiError;
       toast({
         tone: "danger",
-        title: "评估记分卡失败",
+        title: "复盘核对失败",
         description: apiErr?.message || "请稍后重试。",
       });
     },
@@ -151,26 +151,26 @@ export function DirectionScorecardPanel({
         title={
           <span className="flex flex-wrap items-center gap-1.5 text-body">
             <ClipboardList className="h-4 w-4 text-accent" aria-hidden />
-            <span>12-Bar 冻结方向记分卡（/api/trend/scorecard · {timeframe}）</span>
+            <span>趋势判断复盘本（满 12 根 K 线自动验证 · {timeframe}）</span>
             {summary ? (
               <Pill tone="accent">
-                已到期 {summary.matured_count} · 待满 12K {summary.pending_count}
+                已出结果 {summary.matured_count} · 等待复盘 {summary.pending_count}
               </Pill>
             ) : null}
           </span>
         }
-        description="发布当刻不可篡改冻结方向、锚价与止损/目标位；严格等待 12 根完整 K 线后客观评估命中率、MFE/MAE 与先触止盈/止损，支持双向一键跳回历史截点。"
+        description="把你现在看涨或看跌的判断锁定记下来，不能事后修改；等市场再走完 12 根完整 K 线后，系统自动对比实际涨跌和最大盈利/回撤，点一下还能跳回当时的 K 线位置复盘。"
         aside={
           <div className="flex flex-wrap items-center gap-1.5">
             <select
               value={direction}
               onChange={(e) => setDirection(e.target.value as ScorecardDirection)}
-              aria-label="冻结方向选择"
+              aria-label="判断方向选择"
               className="h-7 rounded-control border border-lineStrong bg-panelSolid px-2 text-nano text-ink"
             >
-              <option value="UP">看多 UP</option>
-              <option value="DOWN">看空 DOWN</option>
-              <option value="NEUTRAL">震荡 NEUTRAL</option>
+              <option value="UP">看涨</option>
+              <option value="DOWN">看跌</option>
+              <option value="NEUTRAL">震荡观望</option>
             </select>
             <Button
               size="sm"
@@ -186,7 +186,7 @@ export function DirectionScorecardPanel({
                 )
               }
             >
-              冻结当前判断
+              记下当前判断
             </Button>
             <Button
               size="sm"
@@ -196,7 +196,7 @@ export function DirectionScorecardPanel({
               onClick={() => evalMutation.mutate()}
               icon={<RefreshCw className="h-3.5 w-3.5" aria-hidden />}
             >
-              评估到期记录
+              检查已到期记录
             </Button>
           </div>
         }
@@ -205,13 +205,13 @@ export function DirectionScorecardPanel({
       {summary ? (
         <div className="grid grid-cols-2 gap-2 border-t border-line bg-panelAlt/45 px-3 py-2.5 text-micro sm:grid-cols-4">
           <div className="rounded-control border border-line bg-panelSolid p-2">
-            <div className="text-nano text-muted">12-Bar 方向命中率</div>
+            <div className="text-nano text-muted">历史判断准确度</div>
             <div className="num mt-0.5 font-semibold text-ink">
               {summary.hit_rate != null ? `${(summary.hit_rate * 100).toFixed(1)}%` : "—"}
             </div>
           </div>
           <div className="rounded-control border border-line bg-panelSolid p-2">
-            <div className="text-nano text-muted">朴素基线对照</div>
+            <div className="text-nano text-muted">随机猜对参考线</div>
             <div className="num mt-0.5 font-semibold text-inkSoft">
               {summary.naive_baseline_hit_rate != null
                 ? `${(summary.naive_baseline_hit_rate * 100).toFixed(1)}%`
@@ -219,7 +219,7 @@ export function DirectionScorecardPanel({
             </div>
           </div>
           <div className="rounded-control border border-line bg-panelSolid p-2">
-            <div className="text-nano text-muted">平均 MFE / MAE</div>
+            <div className="text-nano text-muted">平均最大浮盈 / 浮亏</div>
             <div className="num mt-0.5 font-semibold text-ink">
               <span className="text-positive">
                 {summary.avg_mfe != null ? fmtPct(summary.avg_mfe) : "—"}

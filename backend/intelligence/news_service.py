@@ -239,13 +239,39 @@ def _text_mentions_symbol_or_entity(symbol: str, text: str) -> bool:
     return False
 
 
+_ENTITY_DISAMBIGUATION_EXCLUSIONS: Dict[str, tuple[tuple[str, ...], tuple[str, ...]]] = {
+    # (unrelated_primary_entity_terms, required_direct_terms_to_allow_match)
+    # Prevents Elon Musk SpaceX/Starship/xAI stories from falsely matching TSLA!
+    "TSLA": (
+        ("spacex", "starlink", "starship", "xai", "boring company", "neuralink"),
+        ("tesla", "tsla", "特斯拉", "cybertruck", "model y", "model 3", "model s", "model x", "optimus"),
+    ),
+}
+
+
+def _is_disambiguated_false_positive(symbol: str, text: str) -> bool:
+    """Block known entity-collision false positives (e.g. SpaceX->TSLA) (`A64`)."""
+    canon = (symbol or "").strip().upper()
+    rule = _ENTITY_DISAMBIGUATION_EXCLUSIONS.get(canon)
+    if not rule or not text:
+        return False
+    unrelated_terms, required_terms = rule
+    low = text.lower()
+    if any(u in low for u in unrelated_terms) and not any(r in low for r in required_terms):
+        return True
+    return False
+
+
 def classify_symbol_relation(
     symbol: str,
     title: str,
     summary: str,
     related_symbols: Sequence[str] = (),
 ) -> tuple[str, str]:
-    """Return ``(relation_type, reason_zh)`` for ``symbol`` against a news item (P0-07)."""
+    """Return ``(relation_type, reason_zh)`` for ``symbol`` against a news item (P0-07 / I10)."""
+    combined = f"{title} {summary}"
+    if _is_disambiguated_false_positive(symbol, combined):
+        return "UNVERIFIED", f"主体消歧拦截：文章主体并非 {symbol} 本身，避免张冠李戴"
     if _text_mentions_symbol_or_entity(symbol, title):
         return "DIRECT_ENTITY", f"标题直接提及 {symbol} 或公司核心主体"
     if _text_mentions_symbol_or_entity(symbol, summary):
@@ -254,6 +280,76 @@ def classify_symbol_relation(
     if symbol.upper() in rel_clean and len(rel_clean) <= 4:
         return "SECTOR_INDIRECT", f"上游资讯源标注同业/产业链关联（未在标题直接点名 {symbol}）"
     return "UNVERIFIED", f"未检出与 {symbol} 的直接实体证据"
+
+
+_TITLE_SUFFIX_RE = re.compile(r"\s*[-|—–]\s*[A-Za-z0-9\s.&'\u4e00-\u9fff]{2,40}$")
+_TOKEN_SPLIT_RE = re.compile(r"[a-z0-9\u4e00-\u9fff]+")
+
+
+def _title_tokens(title: str) -> Set[str]:
+    cleaned = _TITLE_SUFFIX_RE.sub("", (title or "").strip()).lower()
+    raw_tokens = _TOKEN_SPLIT_RE.findall(cleaned)
+    tokens: Set[str] = set()
+    for tok in raw_tokens:
+        if tok.isascii():
+            if len(tok) >= 2:
+                tokens.add(tok)
+        else:
+            # CJK character bigrams for robust Chinese headline clustering
+            if len(tok) <= 2:
+                tokens.add(tok)
+            else:
+                for i in range(len(tok) - 1):
+                    tokens.add(tok[i : i + 2])
+    return tokens
+
+
+def cluster_news_items(items: Sequence[Dict[str, Any]], *, similarity_threshold: float = 0.62) -> List[Dict[str, Any]]:
+    """Collapse syndicated/duplicate headlines into single event clusters while preserving source links (`I10`)."""
+    clusters: List[Dict[str, Any]] = []
+    cluster_token_sets: List[Set[str]] = []
+
+    for raw in items:
+        it = dict(raw)
+        toks = _title_tokens(str(it.get("title") or ""))
+        matched_idx: Optional[int] = None
+        if toks:
+            for idx, c_toks in enumerate(cluster_token_sets):
+                if not c_toks:
+                    continue
+                inter = len(toks & c_toks)
+                union = len(toks | c_toks)
+                if union > 0 and (inter / union) >= similarity_threshold:
+                    matched_idx = idx
+                    break
+
+        if matched_idx is not None:
+            rep = clusters[matched_idx]
+            rep["cluster_size"] = int(rep.get("cluster_size") or 1) + 1
+            src = str(it.get("source") or "").strip()
+            other_sources = list(rep.get("other_sources") or [])
+            if src and src != rep.get("source") and src not in other_sources:
+                other_sources.append(src)
+            rep["other_sources"] = other_sources[:6]
+            # Merge verified symbol tags without duplicates
+            merged_syms = list(dict.fromkeys([*(rep.get("symbols") or []), *(it.get("symbols") or [])]))[:6]
+            rep["symbols"] = merged_syms
+            rep["cluster_note_zh"] = f"已自动合并 {rep['cluster_size']} 条同事件转载报道"
+        else:
+            rel_type = str(it.get("relation_type") or "")
+            if rel_type in ("DIRECT_ENTITY", "DIRECT_SUMMARY"):
+                rel_label = "直接相关"
+            elif rel_type == "SECTOR_INDIRECT":
+                rel_label = "产业链相关"
+            else:
+                rel_label = "市场动态"
+            it["cluster_id"] = "cl_" + hashlib.sha256(str(it.get("news_id") or it.get("title") or "").encode("utf-8")).hexdigest()[:10]
+            it["cluster_size"] = 1
+            it["other_sources"] = []
+            it["relevance_label_zh"] = rel_label
+            clusters.append(it)
+            cluster_token_sets.append(toks)
+    return clusters
 
 
 def _normalize_yfinance_news_item(
@@ -973,17 +1069,18 @@ def get_market_news(
         _serialize_news_item(it, watchlist_set, holding_set, target_symbol=target_canon)
         for it in filtered
     ]
+    serialized_clustered = cluster_news_items(serialized_all)
     if target_canon:
         # Sort symbol-specific news by relevance tier first (direct entity > indirect), then recency
-        serialized_all.sort(
+        serialized_clustered.sort(
             key=lambda x: (int(x.get("relevance_score") or 0) >= 6, x.get("published_at") or ""),
             reverse=True,
         )
-        serialized = serialized_all[:clamped_limit]
+        serialized = serialized_clustered[:clamped_limit]
     elif norm_scope == "all":
-        serialized = _diversify_broad_feed(serialized_all, clamped_limit)
+        serialized = _diversify_broad_feed(serialized_clustered, clamped_limit)
     else:
-        serialized = serialized_all[:clamped_limit]
+        serialized = serialized_clustered[:clamped_limit]
 
     payload = {
         "as_of": datetime.now(timezone.utc).isoformat(),

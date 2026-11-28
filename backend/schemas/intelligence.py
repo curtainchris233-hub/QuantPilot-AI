@@ -81,3 +81,92 @@ class EventAnalysisResponse(FlexibleSchema):
     disclaimer: Optional[str] = None
     generated_at: Optional[str] = None
 
+
+class DataSourceCatalogResponse(FlexibleSchema):
+    as_of: str
+    summary_zh: str
+    honesty_pledge_zh: str
+    tiers: List[Dict[str, Any]] = []
+    counts: Dict[str, Any] = {}
+    sources: List[Dict[str, Any]] = []
+    live_provider_health: Dict[str, Any] = {}
+
+
+class ThemeMasterListResponse(FlexibleSchema):
+    version: str
+    count: int
+    themes: List[Dict[str, Any]] = []
+    overlap_warnings: List[Dict[str, Any]] = []
+
+
+class ThemeRotationResponse(FlexibleSchema):
+    as_of: str
+    theme_version: str
+    horizon: str
+    horizon_label_zh: str
+    benchmark_symbol: str
+    benchmark_return_pct: Optional[float] = None
+    plain_takeaway_zh: str
+    honesty_note_zh: str
+    themes: List[Dict[str, Any]] = []
+    sectors: List[Dict[str, Any]] = []
+    overlap_warnings: List[Dict[str, Any]] = []
+
+
+class AnomalyRadarResponse(FlexibleSchema):
+    as_of: str
+    scanned_count: int
+    evaluated_count: int
+    notable_count: int
+    research_state: str
+    is_formal_signal: bool
+    plain_summary_zh: str
+    honesty_note_zh: str
+    items: List[Dict[str, Any]] = []
+
+
+class CompanyEventsResponse(FlexibleSchema):
+    as_of: str
+    symbol: str
+    market: str
+    cik: Optional[str] = None
+    quality_status: str
+    source_tier: str
+    plain_summary_zh: str
+    themes: List[Dict[str, Any]] = []
+    official_links: List[Dict[str, Any]] = []
+    filings: List[Dict[str, Any]] = []
+    insider_transactions: List[Dict[str, Any]] = []
+    insider_reading_guide_zh: str
+    analyst_consensus: Dict[str, Any] = {}
+
+
+class IndustryKpiResponse(FlexibleSchema):
+    as_of: str
+    version: str
+    count: int
+    plain_summary_zh: str
+    items: List[Dict[str, Any]] = []
+
+
+class ShortOtcResponse(FlexibleSchema):
+    as_of: str
+    symbol: str
+    market: str
+    applicable: bool
+    quality_status: str
+    plain_summary_zh: str
+    short_interest: Dict[str, Any] = {}
+    short_sale_volume: Dict[str, Any] = {}
+    weekly_ats: Dict[str, Any] = {}
+    anti_misleading_warning_zh: str
+
+
+class IntelligenceCandidateFactorsResponse(FlexibleSchema):
+    count: int
+    lifecycle_stage: str
+    mutates_formal_scoring: bool
+    plain_summary_zh: str
+    factors: List[Dict[str, Any]] = []
+
+
