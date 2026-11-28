@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Literal, Optional
+from pydantic import Field, field_validator
 from schemas.common import FlexibleSchema
 
 
@@ -60,3 +61,144 @@ class PineScriptExportResponse(FlexibleSchema):
     zhongshu_count: int = 0
     webhook_template: Dict[str, Any] = {}
     script: str
+
+
+ScorecardDirection = Literal["UP", "DOWN", "NEUTRAL"]
+ScorecardEvalStatus = Literal[
+    "PENDING",
+    "MATURED",
+    "INSUFFICIENT_DATA",
+    "NON_TRADING",
+    "INVALIDATED",
+]
+ScorecardTimeframe = Literal["1h", "60m", "4h", "240m", "1d", "1wk", "1w", "1mo"]
+
+
+class ScorecardFreezeRequest(FlexibleSchema):
+    symbol: str = Field(..., min_length=1, max_length=32)
+    timeframe: ScorecardTimeframe = "1d"
+    direction: ScorecardDirection
+    anchor_price: float = Field(..., gt=0)
+    stop_price: Optional[float] = Field(default=None, gt=0)
+    target_price: Optional[float] = Field(default=None, gt=0)
+    rule_version: str = Field(default="chanlun_v45", min_length=1, max_length=64)
+    snapshot_sha256: str = Field(default="", max_length=64)
+    published_at_utc: Optional[str] = None
+    replay_cutoff_utc: Optional[str] = None
+    invalidation_condition: Optional[str] = Field(default=None, max_length=255)
+    evidence: Optional[Dict[str, Any]] = None
+
+    @field_validator("direction", mode="before")
+    @classmethod
+    def _normalize_direction_case(cls, value: Any) -> Any:
+        if isinstance(value, str):
+            return value.strip().upper()
+        return value
+
+    @field_validator("timeframe", mode="before")
+    @classmethod
+    def _normalize_timeframe_case(cls, value: Any) -> Any:
+        if isinstance(value, str):
+            return value.strip().lower()
+        return value
+
+
+class ScorecardEvaluateRequest(FlexibleSchema):
+    symbol: Optional[str] = None
+    timeframe: Optional[ScorecardTimeframe] = None
+    judgment_id: Optional[str] = None
+
+    @field_validator("timeframe", mode="before")
+    @classmethod
+    def _normalize_eval_timeframe_case(cls, value: Any) -> Any:
+        if isinstance(value, str):
+            cleaned = value.strip().lower()
+            return cleaned or None
+        return value
+
+
+class ScorecardJudgmentItem(FlexibleSchema):
+    id: str
+    judgment_id: str
+    symbol: str
+    market: str
+    timeframe: str
+    direction: ScorecardDirection
+    anchor_price: float
+    stop_price: Optional[float] = None
+    target_price: Optional[float] = None
+    rule_version: str
+    snapshot_sha256: str
+    invalidation_condition: Optional[str] = None
+    evidence: Optional[Dict[str, Any]] = None
+    published_at_utc: str
+    replay_cutoff_utc: str
+    chart_deeplink: str
+    eval_horizon_bars: int = 12
+    eval_status: ScorecardEvalStatus = "PENDING"
+    status: ScorecardEvalStatus = "PENDING"
+    completed_bars_count: int = 0
+    matured_bar_date: Optional[str] = None
+    eval_close_price: Optional[float] = None
+    return_pct: Optional[float] = None
+    signed_return_pct: Optional[float] = None
+    mfe: Optional[float] = None
+    mae: Optional[float] = None
+    first_touch: Optional[str] = None
+    ambiguous_touch: bool = False
+    hit: Optional[bool] = None
+    naive_up_hit: Optional[bool] = None
+    eval_detail: Optional[Dict[str, Any]] = None
+    evaluated_at_utc: Optional[str] = None
+    created_at_utc: str
+
+
+class ScorecardFreezeResponse(ScorecardJudgmentItem):
+    judgment: ScorecardJudgmentItem
+
+
+class ScorecardEvaluateResponse(FlexibleSchema):
+    evaluated_count: int
+    matured_count: int
+    pending_count: int
+    non_trading_count: int = 0
+    insufficient_data_count: int = 0
+    evaluated_at_utc: str
+    items: List[ScorecardJudgmentItem] = []
+
+
+class ScorecardSummary(FlexibleSchema):
+    eval_horizon_bars: int = 12
+    total_count: int = 0
+    pending_count: int = 0
+    matured_count: int = 0
+    insufficient_data_count: int = 0
+    non_trading_count: int = 0
+    invalidated_count: int = 0
+    neutral_count: int = 0
+    matured_neutral_count: int = 0
+    directional_matured_count: int = 0
+    hit_count: int = 0
+    miss_count: int = 0
+    hit_rate: Optional[float] = None
+    mean_signed_return_pct: Optional[float] = None
+    median_signed_return_pct: Optional[float] = None
+    avg_mfe_pct: Optional[float] = None
+    avg_mae_pct: Optional[float] = None
+    tp_first_count: int = 0
+    sl_first_count: int = 0
+    ambiguous_touch_count: int = 0
+    naive_baseline: Dict[str, Any] = {}
+    denominator_policy: str = "ALL_MATURED_DIRECTIONAL_RETAINED_NEUTRAL_SEPARATED"
+
+
+class ScorecardListResponse(FlexibleSchema):
+    symbol: Optional[str] = None
+    timeframe: Optional[str] = None
+    eval_horizon_bars: int = 12
+    count: int = 0
+    hit_rate: Optional[float] = None
+    neutral_count: int = 0
+    summary: ScorecardSummary
+    items: List[ScorecardJudgmentItem] = []
+    judgments: List[ScorecardJudgmentItem] = []

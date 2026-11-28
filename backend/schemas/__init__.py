@@ -21,6 +21,17 @@ from schemas.market import (
     MarketSnapshotResponse,
     QuoteResponse,
 )
+from schemas.ml import ModelCard
+from schemas.sync import (
+    ExperimentManifest,
+    ExperimentSubmitRequest,
+    ExperimentSubmitResponse,
+    SyncHandshakeRequest,
+    SyncHandshakeResponse,
+    SyncPullResponse,
+    SyncPushRequest,
+    SyncPushResponse,
+)
 
 __all__ = [
     "ApiErrorDetail",
@@ -28,6 +39,9 @@ __all__ = [
     "BarIdentity",
     "BarItem",
     "DatasetImportResponse",
+    "ExperimentManifest",
+    "ExperimentSubmitRequest",
+    "ExperimentSubmitResponse",
     "FlexibleSchema",
     "FundamentalsResponse",
     "JobCancelResponse",
@@ -36,6 +50,12 @@ __all__ = [
     "JobRecordResponse",
     "JobSubmittedResponse",
     "MarketSnapshotResponse",
+    "ModelCard",
     "QuoteResponse",
     "RootStatusResponse",
+    "SyncHandshakeRequest",
+    "SyncHandshakeResponse",
+    "SyncPullResponse",
+    "SyncPushRequest",
+    "SyncPushResponse",
 ]

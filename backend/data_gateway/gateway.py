@@ -1825,7 +1825,7 @@ class MarketDataGateway:
                     elapsed_ms = (time.perf_counter() - t0) * 1000.0
                     self._record_health(pname, elapsed_ms, False, str(exc))
         else:
-            default_p = "5y" if norm_iv == "1mo" else ("3y" if norm_iv == "1wk" else "2y")
+            default_p = "5y"
             norm_p = _normalize_period(period or default_p)
             spec = PERIOD_SPECS[norm_p]
             prefer_raw = norm_adj in ("raw", "unadjusted")
@@ -1847,7 +1847,11 @@ class MarketDataGateway:
                     allow_network_lookup=True,
                 )
                 today_local = datetime.now(timezone.utc).astimezone(ZoneInfo(ident["timezone"])).date()
-                sliced = _slice_bars_to_period(guarded, norm_p, today_local, allow_stale_anchor=True)
+                sliced = (
+                    _slice_bars_to_period(guarded, norm_p, today_local, allow_stale_anchor=True)
+                    if period
+                    else list(guarded)
+                )
                 fetched_bars = _resample_bars(sliced, norm_iv)
                 eff_source = bar_res.source
                 eff_quality = assess_bar_series_quality(sliced, ident["timezone"], from_db_cache=False)

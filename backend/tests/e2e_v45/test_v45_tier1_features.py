@@ -1981,11 +1981,14 @@ def test_t1_f18_03_conservative_dual_touch_stop_first_and_ambiguous_bars_count_r
     local_research_client, provider_harness, v45_helpers
 ):
     bars = v45_helpers.generate_ohlcv_bars(count=260, start_price=100.0, daily_return=0.001, volatility=0.003, seed=183)
-    for i in range(190, 215):
-        px = round(95.0 + (i - 190) * 1.2, 4)
-        bars[i].update({"open": px, "high": round(px * 1.005, 4), "low": round(px * 0.995, 4), "close": px})
-    # Dual-touch bar touching both -5% SL and +12% TP in the same daily candle
-    entry_est = bars[205]["close"]
+    for i in range(180, 196):
+        px = round(122.0 - (i - 180) * 0.4, 4)
+        bars[i].update({"open": px, "high": round(px * 1.004, 4), "low": round(px * 0.996, 4), "close": px})
+    for i in range(196, 216):
+        px = round(116.0 + (i - 196) * 0.5, 4)
+        bars[i].update({"open": px, "high": round(px * 1.004, 4), "low": round(px * 0.996, 4), "close": px})
+    # Dual-touch bar touching both -5% SL and +12% TP in the same daily candle while long
+    entry_est = bars[206]["close"]
     bars[216].update(
         {
             "open": entry_est,

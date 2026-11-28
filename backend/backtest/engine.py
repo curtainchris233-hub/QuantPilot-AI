@@ -7,9 +7,11 @@ import numpy as np
 import pandas as pd
 
 from backtest.execution_model import (
+    ExecutionDiagnosticsTracker,
     compute_leg_execution,
     is_bar_suspended,
     is_limit_locked,
+    resolve_intrabar_stop_and_target,
     resolve_market_execution_spec,
     round_buy_quantity,
 )
@@ -319,6 +321,7 @@ class BacktestEngine:
         trades: List[Dict[str, Any]] = []
         equity_series: List[Dict[str, Any]] = []
         blocked_fills_count = 0
+        exec_diag = ExecutionDiagnosticsTracker()
 
         opens_arr = prep["opens_arr"]
         highs_arr = prep["highs_arr"]
@@ -407,15 +410,25 @@ class BacktestEngine:
                             custom_commission=commission_per_trade * cost_multiplier,
                             custom_slippage_pct=slippage_pct * cost_multiplier,
                         )
+                        exec_diag.record_leg("SELL", leg)
                         if leg["qty"] > 0:
-                            pnl = leg["notional"] - (leg["qty"] * entry_price) - entry_fee_remaining - leg["fee"]
-                            pnl_pct = (pnl / max(leg["qty"] * entry_price, 1e-9)) * 100.0
+                            filled_qty = float(leg["qty"])
+                            rem_qty = max(0.0, shares - filled_qty)
+                            if rem_qty < (1e-8 if is_crypto else 0.5):
+                                rem_qty = 0.0
+                            alloc_entry_fee = (
+                                entry_fee_remaining * (filled_qty / max(shares, 1e-12))
+                                if rem_qty > 0.0
+                                else entry_fee_remaining
+                            )
+                            pnl = leg["notional"] - (filled_qty * entry_price) - alloc_entry_fee - leg["fee"]
+                            pnl_pct = (pnl / max(filled_qty * entry_price, 1e-9)) * 100.0
                             cash += leg["notional"] - leg["fee"]
                             trades.append(
                                 {
                                     "symbol": symbol,
                                     "round_trip_id": active_rt_id,
-                                    "action": "SELL",
+                                    "action": "SELL_PARTIAL" if rem_qty > 0.0 else "SELL",
                                     "side": "BUY_SELL",
                                     "exit_reason": "SIGNAL_EXIT",
                                     "date": cur_label,
@@ -424,26 +437,34 @@ class BacktestEngine:
                                     "entry_price": round(entry_price, 4),
                                     "exit_price": round(leg["fill_price"], 4),
                                     "price": round(leg["fill_price"], 4),
-                                    "shares": round(leg["qty"], 6) if is_crypto else int(round(leg["qty"])),
+                                    "shares": round(filled_qty, 6) if is_crypto else int(round(filled_qty)),
                                     "amount": round(leg["notional"], 2),
                                     "pnl": round(pnl, 2),
                                     "pnl_pct": round(pnl_pct, 2),
                                     "commission": round(leg["fee"], 2),
                                     "slippage": round(leg["slippage_cost"], 2),
                                     "cash_after": round(cash, 2),
+                                    "partial_fill": bool(rem_qty > 0.0 or leg.get("partial_fill", False)),
                                 }
                             )
-                            shares = 0.0
-                            entry_price = 0.0
-                            entry_fee_remaining = 0.0
-                            entry_date = None
-                            entry_day_key = None
-                            peak_since_entry = 0.0
-                            partial_taken = False
-                            breakeven_stop_active = False
-                            active_rt_id = None
-                            cooldown_left = cooldown_n
-                            pending_signal = 0
+                            if rem_qty > 0.0:
+                                shares = round(rem_qty, 8) if is_crypto else float(int(round(rem_qty)))
+                                entry_fee_remaining = max(0.0, entry_fee_remaining - alloc_entry_fee)
+                                pending_signal = -1
+                            else:
+                                shares = 0.0
+                                entry_price = 0.0
+                                entry_fee_remaining = 0.0
+                                entry_date = None
+                                entry_day_key = None
+                                peak_since_entry = 0.0
+                                partial_taken = False
+                                breakeven_stop_active = False
+                                active_rt_id = None
+                                cooldown_left = cooldown_n
+                                pending_signal = 0
+                        else:
+                            blocked_fills_count += 1
                     else:
                         blocked_fills_count += 1
 
@@ -480,6 +501,7 @@ class BacktestEngine:
                                     custom_commission=commission_per_trade * cost_multiplier,
                                     custom_slippage_pct=slippage_pct * cost_multiplier,
                                 )
+                            exec_diag.record_leg("BUY", leg)
                             if (
                                 leg["qty"] > 0
                                 and leg["notional"] >= spec.min_notional
@@ -547,9 +569,32 @@ class BacktestEngine:
                     # Highest stop price is the tightest protective stop
                     active_stop_px, active_stop_reason = max(stop_candidates, key=lambda x: x[0])
 
-                if active_stop_px is not None and low_p <= active_stop_px:
+                t1_eligible = bool(
+                    partial_tp_pct
+                    and not partial_taken
+                    and (not take_profit_pct or partial_tp_pct < take_profit_pct)
+                )
+                t1_px: Optional[float] = (
+                    entry_price * (1.0 + float(partial_tp_pct)) if t1_eligible else None
+                )
+                tp_px: Optional[float] = (
+                    entry_price * (1.0 + float(take_profit_pct)) if take_profit_pct else None
+                )
+
+                intrabar_res = resolve_intrabar_stop_and_target(
+                    open_price=open_p,
+                    high_price=high_p,
+                    low_price=low_p,
+                    stop_price=active_stop_px,
+                    target_price=tp_px,
+                    partial_target_price=t1_px,
+                    side="LONG",
+                )
+                exec_diag.record_intrabar_resolution(intrabar_res)
+
+                if intrabar_res["outcome"] == "STOP_FIRST" and active_stop_px is not None:
                     # Gap-aware stop execution: if bar opened below stop, fill at open_p, not stop_px!
-                    raw_stop_fill = min(open_p, active_stop_px)
+                    raw_stop_fill = float(intrabar_res["raw_fill_price"])
                     leg = compute_leg_execution(
                         side="SELL",
                         desired_qty=shares,
@@ -560,76 +605,91 @@ class BacktestEngine:
                         custom_commission=commission_per_trade * cost_multiplier,
                         custom_slippage_pct=slippage_pct * cost_multiplier,
                     )
-                    pnl = leg["notional"] - (leg["qty"] * entry_price) - entry_fee_remaining - leg["fee"]
-                    pnl_pct = (pnl / max(leg["qty"] * entry_price, 1e-9)) * 100.0
-                    cash += leg["notional"] - leg["fee"]
-                    trades.append(
-                        {
-                            "symbol": symbol,
-                            "round_trip_id": active_rt_id,
-                            "action": "SELL",
-                            "side": "BUY_SELL",
-                            "exit_reason": active_stop_reason,
-                            "date": cur_label,
-                            "entry_date": entry_date,
-                            "exit_date": cur_label,
-                            "entry_price": round(entry_price, 4),
-                            "exit_price": round(leg["fill_price"], 4),
-                            "price": round(leg["fill_price"], 4),
-                            "shares": round(leg["qty"], 6) if is_crypto else int(round(leg["qty"])),
-                            "amount": round(leg["notional"], 2),
-                            "pnl": round(pnl, 2),
-                            "pnl_pct": round(pnl_pct, 2),
-                            "commission": round(leg["fee"], 2),
-                            "slippage": round(leg["slippage_cost"], 2),
-                            "cash_after": round(cash, 2),
-                        }
-                    )
-                    shares = 0.0
-                    entry_price = 0.0
-                    entry_fee_remaining = 0.0
-                    entry_date = None
-                    entry_day_key = None
-                    peak_since_entry = 0.0
-                    partial_taken = False
-                    breakeven_stop_active = False
-                    active_rt_id = None
-                    cooldown_left = cooldown_n
-                    pending_signal = 0
+                    exec_diag.record_leg("SELL", leg)
+                    if leg["qty"] > 0:
+                        filled_qty = float(leg["qty"])
+                        rem_qty = max(0.0, shares - filled_qty)
+                        if rem_qty < (1e-8 if is_crypto else 0.5):
+                            rem_qty = 0.0
+                        alloc_entry_fee = (
+                            entry_fee_remaining * (filled_qty / max(shares, 1e-12))
+                            if rem_qty > 0.0
+                            else entry_fee_remaining
+                        )
+                        pnl = leg["notional"] - (filled_qty * entry_price) - alloc_entry_fee - leg["fee"]
+                        pnl_pct = (pnl / max(filled_qty * entry_price, 1e-9)) * 100.0
+                        cash += leg["notional"] - leg["fee"]
+                        trades.append(
+                            {
+                                "symbol": symbol,
+                                "round_trip_id": active_rt_id,
+                                "action": "SELL_PARTIAL" if rem_qty > 0.0 else "SELL",
+                                "side": "BUY_SELL",
+                                "exit_reason": active_stop_reason,
+                                "date": cur_label,
+                                "entry_date": entry_date,
+                                "exit_date": cur_label,
+                                "entry_price": round(entry_price, 4),
+                                "exit_price": round(leg["fill_price"], 4),
+                                "price": round(leg["fill_price"], 4),
+                                "shares": round(filled_qty, 6) if is_crypto else int(round(filled_qty)),
+                                "amount": round(leg["notional"], 2),
+                                "pnl": round(pnl, 2),
+                                "pnl_pct": round(pnl_pct, 2),
+                                "commission": round(leg["fee"], 2),
+                                "slippage": round(leg["slippage_cost"], 2),
+                                "cash_after": round(cash, 2),
+                                "partial_fill": bool(rem_qty > 0.0 or leg.get("partial_fill", False)),
+                            }
+                        )
+                        if rem_qty > 0.0:
+                            shares = round(rem_qty, 8) if is_crypto else float(int(round(rem_qty)))
+                            entry_fee_remaining = max(0.0, entry_fee_remaining - alloc_entry_fee)
+                            pending_signal = -1
+                        else:
+                            shares = 0.0
+                            entry_price = 0.0
+                            entry_fee_remaining = 0.0
+                            entry_date = None
+                            entry_day_key = None
+                            peak_since_entry = 0.0
+                            partial_taken = False
+                            breakeven_stop_active = False
+                            active_rt_id = None
+                            cooldown_left = cooldown_n
+                            pending_signal = 0
                 else:
                     # Partial T1 check (only if stop was NOT touched on this bar)
-                    if (
-                        partial_tp_pct
-                        and not partial_taken
-                        and (not take_profit_pct or partial_tp_pct < take_profit_pct)
-                    ):
-                        t1_px = entry_price * (1.0 + float(partial_tp_pct))
-                        if high_p >= t1_px:
-                            raw_part_qty = shares * partial_ratio
-                            sell_qty = (
-                                round(raw_part_qty, 6)
-                                if is_crypto
-                                else round_buy_quantity(raw_part_qty, spec)
+                    if t1_eligible and t1_px is not None and high_p >= t1_px:
+                        raw_part_qty = shares * partial_ratio
+                        sell_qty = (
+                            round(raw_part_qty, 6)
+                            if is_crypto
+                            else round_buy_quantity(raw_part_qty, spec)
+                        )
+                        rem_qty = shares - sell_qty
+                        if sell_qty > 0 and rem_qty >= (1e-6 if is_crypto else spec.min_buy_qty):
+                            raw_t1_fill = max(open_p, t1_px)
+                            leg = compute_leg_execution(
+                                side="SELL",
+                                desired_qty=sell_qty,
+                                raw_exec_price=raw_t1_fill,
+                                bar_volume=vol_p,
+                                spec=spec,
+                                realistic_costs=realistic_costs,
+                                custom_commission=commission_per_trade * cost_multiplier,
+                                custom_slippage_pct=slippage_pct * cost_multiplier,
                             )
-                            rem_qty = shares - sell_qty
-                            if sell_qty > 0 and rem_qty >= (1e-6 if is_crypto else spec.min_buy_qty):
-                                raw_t1_fill = max(open_p, t1_px)
-                                leg = compute_leg_execution(
-                                    side="SELL",
-                                    desired_qty=sell_qty,
-                                    raw_exec_price=raw_t1_fill,
-                                    bar_volume=vol_p,
-                                    spec=spec,
-                                    realistic_costs=realistic_costs,
-                                    custom_commission=commission_per_trade * cost_multiplier,
-                                    custom_slippage_pct=slippage_pct * cost_multiplier,
-                                )
-                                alloc_entry_fee = entry_fee_remaining * (sell_qty / shares)
+                            exec_diag.record_leg("SELL", leg)
+                            filled_t1 = float(leg["qty"])
+                            if filled_t1 > 0:
+                                actual_rem = max(0.0, shares - filled_t1)
+                                alloc_entry_fee = entry_fee_remaining * (filled_t1 / max(shares, 1e-12))
                                 entry_fee_remaining = max(0.0, entry_fee_remaining - alloc_entry_fee)
-                                pnl = leg["notional"] - (sell_qty * entry_price) - alloc_entry_fee - leg["fee"]
-                                pnl_pct = (pnl / max(sell_qty * entry_price, 1e-9)) * 100.0
+                                pnl = leg["notional"] - (filled_t1 * entry_price) - alloc_entry_fee - leg["fee"]
+                                pnl_pct = (pnl / max(filled_t1 * entry_price, 1e-9)) * 100.0
                                 cash += leg["notional"] - leg["fee"]
-                                shares = round(rem_qty, 8) if is_crypto else float(int(round(rem_qty)))
+                                shares = round(actual_rem, 8) if is_crypto else float(int(round(actual_rem)))
                                 partial_taken = True
                                 breakeven_stop_active = True
                                 trades.append(
@@ -645,7 +705,7 @@ class BacktestEngine:
                                         "entry_price": round(entry_price, 4),
                                         "exit_price": round(leg["fill_price"], 4),
                                         "price": round(leg["fill_price"], 4),
-                                        "shares": sell_qty if is_crypto else int(round(sell_qty)),
+                                        "shares": round(filled_t1, 6) if is_crypto else int(round(filled_t1)),
                                         "amount": round(leg["notional"], 2),
                                         "pnl": round(pnl, 2),
                                         "pnl_pct": round(pnl_pct, 2),
@@ -656,28 +716,37 @@ class BacktestEngine:
                                 )
 
                     # Full Take-Profit T2 check
-                    if shares > 0 and take_profit_pct:
-                        tp_px = entry_price * (1.0 + float(take_profit_pct))
-                        if high_p >= tp_px:
-                            raw_tp_fill = max(open_p, tp_px)
-                            leg = compute_leg_execution(
-                                side="SELL",
-                                desired_qty=shares,
-                                raw_exec_price=raw_tp_fill,
-                                bar_volume=vol_p,
-                                spec=spec,
-                                realistic_costs=realistic_costs,
-                                custom_commission=commission_per_trade * cost_multiplier,
-                                custom_slippage_pct=slippage_pct * cost_multiplier,
+                    if shares > 0 and tp_px is not None and high_p >= tp_px:
+                        raw_tp_fill = max(open_p, tp_px)
+                        leg = compute_leg_execution(
+                            side="SELL",
+                            desired_qty=shares,
+                            raw_exec_price=raw_tp_fill,
+                            bar_volume=vol_p,
+                            spec=spec,
+                            realistic_costs=realistic_costs,
+                            custom_commission=commission_per_trade * cost_multiplier,
+                            custom_slippage_pct=slippage_pct * cost_multiplier,
+                        )
+                        exec_diag.record_leg("SELL", leg)
+                        if leg["qty"] > 0:
+                            filled_qty = float(leg["qty"])
+                            rem_qty = max(0.0, shares - filled_qty)
+                            if rem_qty < (1e-8 if is_crypto else 0.5):
+                                rem_qty = 0.0
+                            alloc_entry_fee = (
+                                entry_fee_remaining * (filled_qty / max(shares, 1e-12))
+                                if rem_qty > 0.0
+                                else entry_fee_remaining
                             )
-                            pnl = leg["notional"] - (leg["qty"] * entry_price) - entry_fee_remaining - leg["fee"]
-                            pnl_pct = (pnl / max(leg["qty"] * entry_price, 1e-9)) * 100.0
+                            pnl = leg["notional"] - (filled_qty * entry_price) - alloc_entry_fee - leg["fee"]
+                            pnl_pct = (pnl / max(filled_qty * entry_price, 1e-9)) * 100.0
                             cash += leg["notional"] - leg["fee"]
                             trades.append(
                                 {
                                     "symbol": symbol,
                                     "round_trip_id": active_rt_id,
-                                    "action": "SELL",
+                                    "action": "SELL_PARTIAL" if rem_qty > 0.0 else "SELL",
                                     "side": "BUY_SELL",
                                     "exit_reason": "TAKE_PROFIT",
                                     "date": cur_label,
@@ -686,26 +755,32 @@ class BacktestEngine:
                                     "entry_price": round(entry_price, 4),
                                     "exit_price": round(leg["fill_price"], 4),
                                     "price": round(leg["fill_price"], 4),
-                                    "shares": round(leg["qty"], 6) if is_crypto else int(round(leg["qty"])),
+                                    "shares": round(filled_qty, 6) if is_crypto else int(round(filled_qty)),
                                     "amount": round(leg["notional"], 2),
                                     "pnl": round(pnl, 2),
                                     "pnl_pct": round(pnl_pct, 2),
                                     "commission": round(leg["fee"], 2),
                                     "slippage": round(leg["slippage_cost"], 2),
                                     "cash_after": round(cash, 2),
+                                    "partial_fill": bool(rem_qty > 0.0 or leg.get("partial_fill", False)),
                                 }
                             )
-                            shares = 0.0
-                            entry_price = 0.0
-                            entry_fee_remaining = 0.0
-                            entry_date = None
-                            entry_day_key = None
-                            peak_since_entry = 0.0
-                            partial_taken = False
-                            breakeven_stop_active = False
-                            active_rt_id = None
-                            cooldown_left = cooldown_n
-                            pending_signal = 0
+                            if rem_qty > 0.0:
+                                shares = round(rem_qty, 8) if is_crypto else float(int(round(rem_qty)))
+                                entry_fee_remaining = max(0.0, entry_fee_remaining - alloc_entry_fee)
+                                pending_signal = -1
+                            else:
+                                shares = 0.0
+                                entry_price = 0.0
+                                entry_fee_remaining = 0.0
+                                entry_date = None
+                                entry_day_key = None
+                                peak_since_entry = 0.0
+                                partial_taken = False
+                                breakeven_stop_active = False
+                                active_rt_id = None
+                                cooldown_left = cooldown_n
+                                pending_signal = 0
 
             # Update trailing peak at end of bar `i` for bar `i + 1`
             if shares > 0:
@@ -738,6 +813,7 @@ class BacktestEngine:
                                 custom_commission=commission_per_trade * cost_multiplier,
                                 custom_slippage_pct=slippage_pct * cost_multiplier,
                             )
+                            exec_diag.record_leg("BUY", leg)
                             if leg["qty"] > 0 and cash >= (leg["notional"] + leg["fee"]):
                                 round_trip_seq += 1
                                 active_rt_id = round_trip_seq
@@ -775,36 +851,52 @@ class BacktestEngine:
                             custom_commission=commission_per_trade * cost_multiplier,
                             custom_slippage_pct=slippage_pct * cost_multiplier,
                         )
-                        pnl = leg["notional"] - (leg["qty"] * entry_price) - entry_fee_remaining - leg["fee"]
-                        pnl_pct = (pnl / max(leg["qty"] * entry_price, 1e-9)) * 100.0
-                        cash += leg["notional"] - leg["fee"]
-                        trades.append(
-                            {
-                                "symbol": symbol,
-                                "round_trip_id": active_rt_id,
-                                "action": "SELL",
-                                "side": "BUY_SELL",
-                                "exit_reason": "SIGNAL_EXIT",
-                                "date": cur_label,
-                                "entry_date": entry_date,
-                                "exit_date": cur_label,
-                                "entry_price": round(entry_price, 4),
-                                "exit_price": round(leg["fill_price"], 4),
-                                "price": round(leg["fill_price"], 4),
-                                "shares": round(leg["qty"], 6) if is_crypto else int(round(leg["qty"])),
-                                "amount": round(leg["notional"], 2),
-                                "pnl": round(pnl, 2),
-                                "pnl_pct": round(pnl_pct, 2),
-                                "commission": round(leg["fee"], 2),
-                                "slippage": round(leg["slippage_cost"], 2),
-                                "cash_after": round(cash, 2),
-                            }
-                        )
-                        shares = 0.0
-                        entry_price = 0.0
-                        entry_fee_remaining = 0.0
-                        active_rt_id = None
-                        cooldown_left = cooldown_n
+                        exec_diag.record_leg("SELL", leg)
+                        if leg["qty"] > 0:
+                            filled_qty = float(leg["qty"])
+                            rem_qty = max(0.0, shares - filled_qty)
+                            if rem_qty < (1e-8 if is_crypto else 0.5):
+                                rem_qty = 0.0
+                            alloc_entry_fee = (
+                                entry_fee_remaining * (filled_qty / max(shares, 1e-12))
+                                if rem_qty > 0.0
+                                else entry_fee_remaining
+                            )
+                            pnl = leg["notional"] - (filled_qty * entry_price) - alloc_entry_fee - leg["fee"]
+                            pnl_pct = (pnl / max(filled_qty * entry_price, 1e-9)) * 100.0
+                            cash += leg["notional"] - leg["fee"]
+                            trades.append(
+                                {
+                                    "symbol": symbol,
+                                    "round_trip_id": active_rt_id,
+                                    "action": "SELL_PARTIAL" if rem_qty > 0.0 else "SELL",
+                                    "side": "BUY_SELL",
+                                    "exit_reason": "SIGNAL_EXIT",
+                                    "date": cur_label,
+                                    "entry_date": entry_date,
+                                    "exit_date": cur_label,
+                                    "entry_price": round(entry_price, 4),
+                                    "exit_price": round(leg["fill_price"], 4),
+                                    "price": round(leg["fill_price"], 4),
+                                    "shares": round(filled_qty, 6) if is_crypto else int(round(filled_qty)),
+                                    "amount": round(leg["notional"], 2),
+                                    "pnl": round(pnl, 2),
+                                    "pnl_pct": round(pnl_pct, 2),
+                                    "commission": round(leg["fee"], 2),
+                                    "slippage": round(leg["slippage_cost"], 2),
+                                    "cash_after": round(cash, 2),
+                                    "partial_fill": bool(rem_qty > 0.0 or leg.get("partial_fill", False)),
+                                }
+                            )
+                            if rem_qty > 0.0:
+                                shares = round(rem_qty, 8) if is_crypto else float(int(round(rem_qty)))
+                                entry_fee_remaining = max(0.0, entry_fee_remaining - alloc_entry_fee)
+                            else:
+                                shares = 0.0
+                                entry_price = 0.0
+                                entry_fee_remaining = 0.0
+                                active_rt_id = None
+                                cooldown_left = cooldown_n
 
             # End-of-bar portfolio mark-to-market
             port_val = cash + (shares * close_p)
@@ -839,6 +931,8 @@ class BacktestEngine:
         )
         metrics["open_position_at_end"] = shares > 0
         metrics["blocked_fills_count"] = blocked_fills_count
+        metrics["ambiguous_bars_count"] = exec_diag.ambiguous_bars_count
+        metrics["partial_fills_count"] = exec_diag.partial_fills_count
 
         equities = np.array([e["equity"] for e in equity_series])
         peaks = np.maximum.accumulate(equities)
@@ -874,7 +968,9 @@ class BacktestEngine:
                 "partial_tp_ratio": partial_ratio if partial_tp_pct else None,
                 "closed_bars_only": closed_bars_only,
                 "blocked_fills_count": blocked_fills_count,
+                **exec_diag.to_dict(),
             },
+            "ambiguous_bars_count": exec_diag.ambiguous_bars_count,
             "benchmark": {
                 "symbol": benchmark_label,
                 "source": benchmark_source,

@@ -99,6 +99,26 @@ Every historical `v3.8` defect/upgrade task (`11 P0 + 10 P1 + 6 P2 + 2 P3 = 29` 
    - `factor_pool_300` (`6.34 s`) & `factor_pool_1000` (`19.73 s`): dominated by per-symbol Pandas DataFrame construction and Python-loop Spearman `RankIC` across dates in `evaluate_cross_sectional_panel_factors`, directly motivating M2's `Polars LazyFrame` / vectorized rank correlation hotspot benchmark (`E04`).
    - `grid_backtest` (`4.16 s` across 25 IS+OOS cells): repeated indicator recomputation and per-cell DataFrame allocation motivate M2's precomputed indicator reuse / bounded multiprocessing / `Numba` parity-gated benchmark (`E05`).
 2. **Physical Target Desktop Hardware Status (Honest Non-Fabrication Disclosure)**:
-   - **Linux x86_64 (`2 vCPU Xeon @ 2.30GHz`, `7.8 GiB RAM`)**: **已实测记录（见上表）**。
+   - **Linux x86_64 (`2 vCPU Xeon @ 2.30GHz`, `7.8 GiB RAM`)**: **已实测记录（见 §3.2 与 §4）**。
    - **macOS ARM64 (`Apple Silicon Mac mini M4` / `MacBook Pro M1`)**: **未执行（待目标真机验证）** — 当前云端 Linux 开发环境未挂载物理 Apple Silicon 主机，后续通过 GitHub Actions `macos-14` ARM64 Runner 与目标真机运行同一 `scripts/bench_baseline.py --mode full` 补录对照数据。
    - **Windows 11 x64 (`AMD Ryzen 7 5700X / 32GB / RTX 5070 Ti`)**: **未执行（待目标真机验证）** — 当前环境未连接目标 Windows 物理工作站，后续通过 `windows-latest` x64 Runner 与目标真机运行同一基准脚本补录对照数据。
+
+---
+
+## 4. Measured Post-Optimization Results & Parity-Gated Adoption (`E03` / `E04` / `E05` — `--mode full`)
+
+- **Timestamp (UTC)**: `2026-11-28T13:30:28Z` (exact same Linux x86_64 2-vCPU VM, Seed `42`, `network_calls = 0`, isolated idle run)
+- **Correctness Parity Proofs**:
+  - **`E03`** (`backend/storage/local_market_store.py`): partitioned `pa.float64()` Parquet + atomic SQLite WAL manifest + parameterized DuckDB `read_parquet(?)` pushdown (`0` `BytesIO` blob scans, immutable snapshot `sha256` digests).
+  - **`E04`** (`backend/strategy_lab/factors.py`): `Polars LazyFrame` cross-sectional factor engine verified `max_abs_diff = 0.0` across all 12 factors vs Pandas baseline (with `engine="pandas"` fallback preserved).
+  - **`E05`** (`backend/backtest/{engine,validator,robustness,metrics}.py`): array-backed execution & precomputed indicator reuse verified 100% trade-by-trade identical against `engine_mode="baseline"`.
+
+| Workload Key | `N` | Baseline P50 (ms) | Post-Opt P50 (ms) | Baseline P95 (ms) | Post-Opt P95 (ms) | P95 Delta | Speedup (P95) | Peak RSS (MiB) | `>=20%` P95 Gate Verdict |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---|
+| `cached_bars_2000` | `30` | `73.19` | `89.95` | `193.70` | **`94.24`** | **`-51.3%`** | **`2.06×`** | `411.37` | **ADOPTED (`E03`)** — eliminates ORM GC P95 spikes |
+| `factor_pool_30` | `5` | `1038.91` | `40.00` | `1153.63` | **`46.70`** | **`-96.0%`** | **`24.7×`** | `447.96` | **ADOPTED (`E04`)** — `Polars LazyFrame` (`max_diff=0.0`) |
+| `factor_pool_300` | `3` | `6338.81` | `156.01` | `6366.67` | **`161.41`** | **`-97.5%`** | **`39.4×`** | `468.18` | **ADOPTED (`E04`)** — `Polars LazyFrame` (`max_diff=0.0`) |
+| `factor_pool_1000` | `3` | `19727.26` | `457.49` | `20030.75` | **`523.26`** | **`-97.4%`** | **`38.3×`** | `521.04` | **ADOPTED (`E04`)** — `Polars LazyFrame` (`max_diff=0.0`) |
+| `single_backtest` | `30` | `146.05` | `32.13` | `150.79` | **`37.03`** | **`-75.4%`** | **`4.07×`** | `521.04` | **ADOPTED (`E05`)** — exact trade parity |
+| `grid_backtest` | `3` | `4155.72` | `867.03` | `4226.74` | **`880.63`** | **`-79.2%`** | **`4.80×`** | `521.04` | **ADOPTED (`E05`)** — exact trade parity |
+

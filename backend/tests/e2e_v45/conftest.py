@@ -62,6 +62,7 @@ def pytest_configure(config: pytest.Config) -> None:
     config.addinivalue_line("markers", "tier2: Tier 2 boundary, negative, and corner cases (F01-F23, EC01-EC13)")
     config.addinivalue_line("markers", "tier3: Tier 3 cross-feature pairwise & multi-feature combinations")
     config.addinivalue_line("markers", "tier4: Tier 4 real-world end-to-end application workloads (A01-A48)")
+    config.addinivalue_line("markers", "tier5: Tier 5 adversarial security, isolation, and chaos verification")
 
 
 # ---------------------------------------------------------------------------
@@ -287,14 +288,17 @@ def generate_intraday_bars(
             ts = int(local_dt.astimezone(timezone.utc).timestamp())
             if ts > now_utc_ts:
                 continue
-            frac0 = s_idx / n_slots
-            frac1 = (s_idx + 1) / n_slots
-            wave = math.sin((d_idx * n_slots + s_idx) * 0.45) * 0.004
-            o = round(max(0.01, (day_o + (day_c - day_o) * frac0) * (1.0 + wave)), 4)
-            c = round(max(0.01, (day_o + (day_c - day_o) * frac1) * (1.0 - wave * 0.5)), 4)
-            span = max(0.0015, (day_h - day_l) / max(day_o, 1.0) / max(1, n_slots))
-            h = round(max(o, c) * (1.0 + span), 4)
-            l = round(max(0.005, min(o, c) * (1.0 - span)), 4)
+            if day_o == day_h == day_l == day_c:
+                o = h = l = c = round(max(0.01, day_c), 4)
+            else:
+                frac0 = s_idx / n_slots
+                frac1 = (s_idx + 1) / n_slots
+                wave = math.sin((d_idx * n_slots + s_idx) * 0.45) * 0.004
+                o = round(max(0.01, (day_o + (day_c - day_o) * frac0) * (1.0 + wave)), 4)
+                c = round(max(0.01, (day_o + (day_c - day_o) * frac1) * (1.0 - wave * 0.5)), 4)
+                span = max(0.0015, (day_h - day_l) / max(day_o, 1.0) / max(1, n_slots))
+                h = round(max(o, c) * (1.0 + span), 4)
+                l = round(max(0.005, min(o, c) * (1.0 - span)), 4)
             v = round(max(10.0, day_v / n_slots), 2)
             out.append(
                 {

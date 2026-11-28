@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import Any, Dict, List, Optional
 from schemas.common import FlexibleSchema
+from schemas.ml import ModelCard
 
 
 class PredictionsRadarResponse(FlexibleSchema):
@@ -14,6 +15,8 @@ class PredictionsRadarResponse(FlexibleSchema):
     items: List[Dict[str, Any]] = []
     oos_scorecard: Optional[Dict[str, Any]] = None
     quality_gate: Optional[Dict[str, Any]] = None
+    model_card: Optional[ModelCard] = None
+    formal_signal_eligible: Optional[bool] = None
     snapshot_meta: Optional[Dict[str, Any]] = None
     triple_barrier_spec: Optional[Dict[str, Any]] = None
     feature_importance: Optional[List[Dict[str, Any]]] = None
@@ -26,6 +29,8 @@ class PredictionsTrainResponse(FlexibleSchema):
     items: Optional[List[Dict[str, Any]]] = None
     oos_scorecard: Optional[Dict[str, Any]] = None
     quality_gate: Optional[Dict[str, Any]] = None
+    model_card: Optional[ModelCard] = None
+    formal_signal_eligible: Optional[bool] = None
     snapshot_meta: Optional[Dict[str, Any]] = None
 
 
@@ -58,6 +63,8 @@ class SymbolPredictionResponse(FlexibleSchema):
     snapshot_meta: Optional[Dict[str, Any]] = None
     triple_barrier_spec: Optional[Dict[str, Any]] = None
     quality_gate: Optional[Dict[str, Any]] = None
+    model_card: Optional[ModelCard] = None
+    formal_signal_eligible: Optional[bool] = None
     prediction: Optional[Dict[str, Any]] = None
     spacetime_15d: Optional[Dict[str, Any]] = None
     oos_scorecard: Optional[Dict[str, Any]] = None

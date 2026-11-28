@@ -393,7 +393,8 @@ def cleanup_orphan_parquet_temps(parquet_root: Optional[Path] = None) -> int:
             if config.resolve_user_data_dir() is not None:
                 roots.append(config.get_local_parquet_dir(ensure_dirs=False))
             else:
-                roots.append(Path(r2_mod.r2_client.local_root) / "market_parquet")
+                r2_inst = getattr(r2_mod, "r2_client", r2_mod)
+                roots.append(Path(r2_inst.local_root) / "market_parquet")
         except Exception:
             return 0
 
@@ -440,7 +441,8 @@ class LocalMarketStore:
             if config.resolve_user_data_dir() is not None:
                 root = config.get_local_parquet_dir(ensure_dirs=True)
             else:
-                root = Path(r2_mod.r2_client.local_root) / "market_parquet"
+                r2_inst = getattr(r2_mod, "r2_client", r2_mod)
+                root = Path(r2_inst.local_root) / "market_parquet"
                 root.mkdir(parents=True, exist_ok=True)
 
         root_key = str(root.resolve())

@@ -2,15 +2,27 @@
 
 from typing import Any, Dict, Optional
 
-from fastapi import APIRouter, Body, HTTPException, Query
+from fastapi import APIRouter, Body, HTTPException, Query, status
 
 from data_gateway.symbols import InvalidSymbolError
 from schemas.trend import (
     PineScriptExportResponse,
+    ScorecardEvaluateRequest,
+    ScorecardEvaluateResponse,
+    ScorecardFreezeRequest,
+    ScorecardFreezeResponse,
+    ScorecardJudgmentItem,
+    ScorecardListResponse,
     TrendAlertsListResponse,
     TrendAlertsMarkReadResponse,
     TrendAnalysisResponse,
     WatchlistTrendSummaryResponse,
+)
+from trend.direction_scorecard import (
+    evaluate_direction_scorecard,
+    freeze_direction_judgment,
+    get_direction_judgment,
+    get_direction_scorecard,
 )
 from trend.monitor import list_trend_alerts, mark_trend_alerts_read, scan_watchlist_trends
 from trend.service import TrendDataUnavailableError, analyze_symbol_trend
@@ -111,6 +123,75 @@ def mark_alerts_read(payload: Dict[str, Any] = Body(default={})):
         alert_id=int(alert_id) if alert_id is not None else None,
         mark_all=mark_all,
     )
+
+
+@router.post(
+    "/scorecard/freeze",
+    status_code=status.HTTP_201_CREATED,
+    response_model=ScorecardFreezeResponse,
+    response_model_exclude_unset=True,
+)
+def freeze_scorecard_judgment(body: ScorecardFreezeRequest):
+    """Freeze an immutable publish-time directional judgment for 12-complete-bar evaluation (Q02 / F16)."""
+    return freeze_direction_judgment(
+        symbol=body.symbol,
+        timeframe=body.timeframe,
+        direction=body.direction,
+        anchor_price=body.anchor_price,
+        stop_price=body.stop_price,
+        target_price=body.target_price,
+        rule_version=body.rule_version,
+        snapshot_sha256=body.snapshot_sha256,
+        published_at_utc=body.published_at_utc,
+        replay_cutoff_utc=body.replay_cutoff_utc,
+        invalidation_condition=body.invalidation_condition,
+        evidence=body.evidence,
+    )
+
+
+@router.post(
+    "/scorecard/evaluate",
+    response_model=ScorecardEvaluateResponse,
+    response_model_exclude_unset=True,
+)
+def evaluate_scorecard_judgments(body: Optional[ScorecardEvaluateRequest] = Body(default=None)):
+    """Evaluate pending directional judgments strictly after 12 completed post-publish bars."""
+    req = body or ScorecardEvaluateRequest()
+    return evaluate_direction_scorecard(
+        symbol=req.symbol,
+        timeframe=req.timeframe,
+        judgment_id=req.judgment_id,
+    )
+
+
+@router.get(
+    "/scorecard",
+    response_model=ScorecardListResponse,
+    response_model_exclude_unset=True,
+)
+def list_scorecard_judgments(
+    symbol: Optional[str] = Query(default=None, description="Optional symbol filter"),
+    timeframe: Optional[str] = Query(default=None, description="Optional timeframe filter (1h | 4h | 1d | 1wk | 1mo)"),
+    status_filter: Optional[str] = Query(default=None, alias="status", description="Optional eval_status filter"),
+    limit: int = Query(default=200, ge=1, le=500, description="Max scorecard entries returned"),
+):
+    """Retrieve Frozen 12-Bar Direction Scorecard summary (neutral separated, misses retained) and ledger items."""
+    return get_direction_scorecard(
+        symbol=symbol,
+        timeframe=timeframe,
+        status=status_filter,
+        limit=limit,
+    )
+
+
+@router.get(
+    "/scorecard/{judgment_id}",
+    response_model=ScorecardJudgmentItem,
+    response_model_exclude_unset=True,
+)
+def get_scorecard_judgment_detail(judgment_id: str):
+    """Retrieve a single immutable frozen directional judgment (append-only; DELETE/PUT/PATCH return 405)."""
+    return get_direction_judgment(judgment_id)
 
 
 @router.get(

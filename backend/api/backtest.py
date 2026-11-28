@@ -199,18 +199,22 @@ def run_backtest(request: Request, payload: Dict[str, Any] = Body(...)):
             include_user_imported=True,
         )
         bars = list(snap["bars"]) if snap and snap.get("bars") else []
-        if closed_bars_only and bars:
-            bars = [
-                b
-                for b in bars
-                if bool(
-                    b.get("closed")
-                    if ("closed" in b and b["closed"] is not None)
-                    else b.get("is_closed", True)
-                )
-            ]
     else:
-        bars = gateway.get_historical_bars(symbol, period=period)
+        if interval in ("1d", "1D", ""):
+            bars = gateway.get_historical_bars(symbol, period=period)
+        else:
+            bars = gateway.get_historical_bars(symbol, period=period, interval=interval)
+
+    if closed_bars_only and bars:
+        bars = [
+            b
+            for b in bars
+            if bool(
+                b.get("closed")
+                if ("closed" in b and b["closed"] is not None)
+                else b.get("is_closed", True)
+            )
+        ]
 
     if not bars:
         raise HTTPException(
@@ -254,6 +258,8 @@ def run_backtest(request: Request, payload: Dict[str, Any] = Body(...)):
         except Exception:
             pass
 
+    max_bar_volume_pct = float(payload.get("max_bar_volume_pct") or 0.05)
+
     result = BacktestEngine.run_backtest(
         symbol=symbol,
         bars=bars,
@@ -272,6 +278,7 @@ def run_backtest(request: Request, payload: Dict[str, Any] = Body(...)):
         partial_tp_pct=partial_tp,
         partial_tp_ratio=partial_tp_ratio,
         closed_bars_only=closed_bars_only,
+        max_bar_volume_pct=max_bar_volume_pct,
         n_trials=cum_trials,
     )
 
