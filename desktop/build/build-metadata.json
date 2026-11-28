@@ -1,0 +1,11 @@
+{
+  "product_name": "QuantPilot AI",
+  "version": "4.5.0",
+  "build_channel": "INTERNAL_TEST_BUILD",
+  "build_channel_label": "内部测试包",
+  "signed": false,
+  "notarized": false,
+  "auto_update_enabled": false,
+  "target_platforms": ["macos-arm64", "windows-x64", "linux-x64"],
+  "notes": "Unsigned internal test package. Official auto-update remains disabled until trusted code signing and notarization certificates are provisioned."
+}

@@ -1,0 +1,199 @@
+name: Desktop Packaging (Cross-OS Internal Test Build)
+
+on:
+  workflow_dispatch:
+    inputs:
+      build_channel:
+        description: "Packaging channel label (unsigned CI always emits INTERNAL_TEST_BUILD)"
+        required: false
+        default: "INTERNAL_TEST_BUILD"
+  push:
+    tags:
+      - "v*"
+  pull_request:
+    paths:
+      - "desktop/**"
+      - "backend/quantpilot_local.spec"
+      - "scripts/build_python_sidecar.py"
+      - ".github/workflows/desktop_packaging.yml"
+
+permissions:
+  contents: read
+
+env:
+  QUANTPILOT_BUILD_CHANNEL: INTERNAL_TEST_BUILD
+  QUANTPILOT_AUTO_UPDATE_ENABLED: "false"
+  CSC_IDENTITY_AUTO_DISCOVERY: "false"
+  NEXT_TELEMETRY_DISABLED: "1"
+
+jobs:
+  preflight-security-and-contracts:
+    name: Desktop Security, Spec & Shell Unit Checks
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: backend/requirements.txt
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Zero-Secret & Path Scan
+        run: python scripts/security_scan.py
+
+      - name: Install Backend Dependencies for Sidecar Preflight
+        run: pip install -r backend/requirements.txt
+
+      - name: Verify PyInstaller One-Dir Sidecar Spec & Dependencies
+        run: python scripts/build_python_sidecar.py --check
+
+      - name: Install Frontend TypeScript Compiler & Verify Desktop Shell
+        run: |
+          npm --prefix frontend ci
+          ./frontend/node_modules/.bin/tsc -p desktop/tsconfig.json --noEmit
+          node --test desktop/tests/*.node.mjs
+          node desktop/scripts/verify_bundle_hygiene.mjs
+
+  package-desktop:
+    name: Build Unsigned Package (${{ matrix.label }})
+    needs: [preflight-security-and-contracts]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - label: macOS ARM64
+            os: macos-14
+            platform_id: macos-arm64
+            dist_script: dist:mac
+          - label: Windows x64
+            os: windows-latest
+            platform_id: windows-x64
+            dist_script: dist:win
+          - label: Linux x64
+            os: ubuntu-latest
+            platform_id: linux-x64
+            dist_script: dist:linux
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: backend/requirements.txt
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Build Next.js Standalone UI (Zero Cloud Secrets)
+        working-directory: frontend
+        run: |
+          npm ci
+          npm run build
+
+      - name: Stage Next.js Standalone + Public + Static Assets
+        run: node desktop/scripts/stage_next_standalone.mjs
+
+      - name: Install Python Backend & PyInstaller
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r backend/requirements.txt "pyinstaller>=6.10.0,<7.0"
+
+      - name: Build Bundled Python One-Dir Sidecar (quantpilot-local-api)
+        run: python scripts/build_python_sidecar.py --clean --output-dir desktop/resources/python-sidecar
+
+      - name: Install Desktop Electron Toolchain, Build & Test
+        working-directory: desktop
+        run: |
+          npm install --no-audit --no-fund
+          npm run typecheck
+          npm run build
+          npm test
+
+      - name: Verify Bundle Hygiene (Zero .env / .db / Keys & Unsigned Metadata)
+        run: node desktop/scripts/verify_bundle_hygiene.mjs
+
+      - name: Package Unsigned Electron Installer (INTERNAL_TEST_BUILD, auto_update_enabled=false)
+        working-directory: desktop
+        run: npm run ${{ matrix.dist_script }}
+
+      - name: Generate Release Artifact SHA-256 Checksums & Build Manifest
+        shell: bash
+        run: |
+          python - <<'PY'
+          import hashlib
+          import json
+          from datetime import datetime, timezone
+          from pathlib import Path
+
+          release_dir = Path("desktop/release")
+          artifacts = sorted(
+              p for p in release_dir.iterdir()
+              if p.is_file() and p.name not in ("SHA256SUMS.txt", "build-manifest.json")
+          )
+          if not artifacts:
+              raise SystemExit("ERROR: No packaged desktop artifacts found under desktop/release")
+
+          lines = []
+          entries = []
+          for artifact in artifacts:
+              h = hashlib.sha256()
+              with artifact.open("rb") as fh:
+                  for chunk in iter(lambda: fh.read(65536), b""):
+                      h.update(chunk)
+              digest = h.hexdigest()
+              lines.append(f"{digest}  {artifact.name}")
+              entries.append({
+                  "file": artifact.name,
+                  "size_bytes": artifact.stat().st_size,
+                  "sha256": digest,
+              })
+
+          (release_dir / "SHA256SUMS.txt").write_text("\n".join(lines) + "\n", encoding="utf-8")
+          manifest = {
+              "product": "QuantPilot AI",
+              "version": "4.5.0",
+              "platform_id": "${{ matrix.platform_id }}",
+              "runner": "${{ matrix.os }}",
+              "build_channel": "INTERNAL_TEST_BUILD",
+              "build_channel_label": "内部测试包",
+              "signed": False,
+              "notarized": False,
+              "auto_update_enabled": False,
+              "built_at_utc": datetime.now(timezone.utc).isoformat(),
+              "artifacts": entries,
+          }
+          (release_dir / "build-manifest.json").write_text(
+              json.dumps(manifest, indent=2, ensure_ascii=False) + "\n",
+              encoding="utf-8",
+          )
+          print(json.dumps(manifest, indent=2, ensure_ascii=False))
+          PY
+
+      - name: Upload Unsigned Internal Test Build Artifacts & Checksums
+        uses: actions/upload-artifact@v4
+        with:
+          name: quantpilot-desktop-${{ matrix.platform_id }}-internal-test-build
+          retention-days: 14
+          path: |
+            desktop/release/*.dmg
+            desktop/release/*.zip
+            desktop/release/*.exe
+            desktop/release/*.AppImage
+            desktop/release/*.tar.gz
+            desktop/release/SHA256SUMS.txt
+            desktop/release/build-manifest.json
+          if-no-files-found: error
