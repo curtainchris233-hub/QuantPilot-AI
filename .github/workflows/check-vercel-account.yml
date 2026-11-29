@@ -72,4 +72,26 @@ jobs:
                   current = get("/v9/projects/" + project + "?teamId=team_og7btQ77WacGEaFXBKVvcPu7")
                   if current.get("id"):
                       print("Vercel check: project " + label(current.get("name", "")))
+                      print("Vercel check: project ID " + label(current.get("id", "")))
+                      link = current.get("link") or {}
+                      print("Vercel check: project linked to QuantPilot repository " +
+                            str((link.get("org"), link.get("repo")) ==
+                                ("curtainchris233-hub", "QuantPilot-AI")))
+                      domains = get("/v9/projects/" + project + "/domains?teamId=team_og7btQ77WacGEaFXBKVvcPu7")
+                      for domain in domains.get("domains", []):
+                          name = str(domain.get("name", ""))
+                          if re.fullmatch(r"[a-zA-Z0-9.-]{1,253}", name):
+                              print("Vercel check: project domain " + name)
+                      env_keys = {var.get("key") for var in current.get("env", [])
+                                  if "production" in (var.get("target") or [])}
+                      required = {"DATABASE_URL", "INTERNAL_SERVICE_SECRET"}
+                      if project == "quantpilot-ai":
+                          required.update({"BETTER_AUTH_SECRET", "BETTER_AUTH_URL", "BACKEND_URL"})
+                      else:
+                          required.add("QUANTPILOT_MASTER_KEY")
+                      print("Vercel check: missing production settings " +
+                            (",".join(sorted(required - env_keys)) or "none"))
+                      production_deployment = (current.get("targets") or {}).get("production") or {}
+                      print("Vercel check: production state " +
+                            label(production_deployment.get("readyState", "")))
           PY
