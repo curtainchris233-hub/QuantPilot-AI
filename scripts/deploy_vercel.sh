@@ -5,9 +5,9 @@ set -euo pipefail
 : "${GH_TOKEN:?GitHub token required to verify the main branch}"
 : "${GITHUB_REPOSITORY:?Run from GitHub Actions}"
 
-team_id=team_XHtnVdtkrPxi0ZWWTzJO3tAo
-web_host=quantpilot-ai-kappa.vercel.app
-engine_host=quantpilot-ai-engine.vercel.app
+team_id=team_og7btQ77WacGEaFXBKVvcPu7
+web_host=quantpilot-ai-rust.vercel.app
+engine_host=quantpilot-ai-engine-chi.vercel.app
 commit=$(git rev-parse HEAD)
 
 is_current_main() {
@@ -30,8 +30,10 @@ check_release_commit
 staging=$(mktemp -d "${RUNNER_TEMP:-/tmp}/quantpilot-release.XXXXXX")
 trap 'rm -rf -- "$staging"' EXIT
 git archive "$commit" backend frontend vercel.json | tar -x -C "$staging"
+mkdir -- "$staging/web"
+mv -- "$staging/frontend" "$staging/web/frontend"
 rm -rf -- "$staging/backend/tests"
-rm -f -- "$staging/backend/pyproject.toml" "$staging/backend/.env.example" "$staging/frontend/.env.example"
+rm -f -- "$staging/backend/pyproject.toml" "$staging/backend/.env.example" "$staging/web/frontend/.env.example"
 
 python3 - "$staging" "$team_id" <<'PY'
 import json
@@ -47,18 +49,27 @@ web = json.loads((stage / "vercel.json").read_text())
 for key in ("installCommand", "buildCommand", "devCommand", "outputDirectory"):
     web.pop(key, None)
 engine = {"framework": "fastapi", "regions": ["sin1"]}
-(stage / "frontend" / "vercel.json").write_text(json.dumps(web))
+(stage / "web" / "frontend" / "vercel.json").write_text(json.dumps(web))
 (stage / "backend" / "vercel.json").write_text(json.dumps(engine))
 (stage / "backend" / ".python-version").write_text("3.12\n")
 
+headers = {"Authorization": "Bearer " + os.environ["VERCEL_TOKEN"]}
+try:
+    with urlopen(Request("https://api.vercel.com/v2/user", headers=headers), timeout=20) as response:
+        user = json.load(response).get("user") or {}
+except HTTPError as exc:
+    sys.exit(f"Vercel could not identify the account for VERCEL_TOKEN (HTTP {exc.code}).")
+if user.get("username") != "curtainchris233-hub":
+    sys.exit("VERCEL_TOKEN must belong to the curtainchris233-hub Vercel account.")
+
 projects = {
-    "frontend": ("quantpilot-ai", "prj_h1PZN4Cs5dMAGM8s8ED96SLHVVXS"),
-    "backend": ("quantpilot-ai-engine", "prj_Q0ch1E7M7VKBeZ93QXQLOgi74XKq"),
+    "web": ("quantpilot-ai", "prj_YAyJF8dEdWACRNarKbANImrM8dt6"),
+    "backend": ("quantpilot-ai-engine", "prj_L1t8VaztZbHIKv3MMmOqBNMda1x1"),
 }
 for folder, (name, project) in projects.items():
     request = Request(
         f"https://api.vercel.com/v9/projects/{project}?teamId={team_id}",
-        headers={"Authorization": "Bearer " + os.environ["VERCEL_TOKEN"]},
+        headers=headers,
     )
     try:
         with urlopen(request, timeout=20) as response:
@@ -103,9 +114,10 @@ PY
 }
 
 stage_app() {
-    local url
-    url=$(vercel deploy --cwd "$staging/$1" --scope "$team_id" --prod --skip-domain --yes --meta "quantpilotSourceCommit=$commit") || return
-    if [[ ! "$url" =~ ^https://[a-z0-9-]+\.vercel\.app$ ]]; then
+    local deployment url
+    deployment=$(vercel deploy --cwd "$staging/$1" --scope "$team_id" --prod --skip-domain --yes --json --no-wait --meta "quantpilotSourceCommit=$commit") || return
+    if ! url=$(python3 -c 'import json, sys; print(json.load(sys.stdin)["deployment"]["url"])' <<< "$deployment") ||
+       [[ ! "$url" =~ ^https://[a-z0-9-]+\.vercel\.app$ ]]; then
         echo 'Vercel did not return a deployment URL.' >&2
         return 1
     fi
@@ -114,10 +126,10 @@ stage_app() {
 }
 
 engine_url=$(stage_app backend)
-web_url=$(stage_app frontend)
-staged_health=$(vercel curl "$engine_url/healthz" --scope "$team_id" --cwd "$staging/backend" --yes -- --fail --silent --show-error --max-time 45)
+web_url=$(stage_app web)
+staged_health=$(cd "$staging/backend" && vercel curl /healthz --deployment "$engine_url" --yes -- --fail --silent --show-error --max-time 45)
 python3 -c 'import json, sys; assert json.load(sys.stdin)["status"] == "HEALTHY"' <<< "$staged_health"
-staged_page=$(vercel curl "$web_url/login" --scope "$team_id" --cwd "$staging/frontend" --yes -- --fail --silent --show-error --max-time 30)
+staged_page=$(cd "$staging/web" && vercel curl /login --deployment "$web_url" --yes -- --fail --silent --show-error --max-time 30)
 grep -Fq 'QuantPilot AI' <<< "$staged_page"
 
 previous_engine=$(read_deployment "$engine_host")
