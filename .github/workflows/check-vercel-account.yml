@@ -57,4 +57,19 @@ jobs:
               print("Vercel check: team " + label(team.get("slug", "")) + " " + label(team.get("id", "")))
           if not teams and not user.get("username"):
               raise SystemExit("Vercel check: account could not be verified.")
+
+          for team in teams:
+              if team.get("id") != "team_og7btQ77WacGEaFXBKVvcPu7":
+                  continue
+              print("Vercel check: plan " + label((team.get("billing") or {}).get("plan", "")))
+              print("Vercel check: role " + label((team.get("membership") or {}).get("role", "")))
+              break
+
+          if user.get("username") == "curtainchris233-hub":
+              print("Vercel check: email matches the requested account " +
+                    str((user.get("email") or "").lower() == "curtainchris233@gmail.com"))
+              for project in ("quantpilot-ai", "quantpilot-ai-engine"):
+                  current = get("/v9/projects/" + project + "?teamId=team_og7btQ77WacGEaFXBKVvcPu7")
+                  if current.get("id"):
+                      print("Vercel check: project " + label(current.get("name", "")))
           PY
