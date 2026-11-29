@@ -12,10 +12,13 @@ Provides:
 
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import math
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, time as dt_time, timezone
+from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 from zoneinfo import ZoneInfo
 
@@ -30,17 +33,59 @@ from models.trade import PortfolioHolding
 logger = logging.getLogger(__name__)
 
 WATCHLIST_ROW_KEY = "personal_watchlist"
+MAX_WATCHLIST_ITEMS = 1000
+MAX_WATCHLIST_GROUPS = 40
+MAX_GROUP_SYMBOLS = 200
+MAX_PULSE_LIVE_QUOTES = 36
 
-DEFAULT_STARTER_WATCHLIST: List[Dict[str, str]] = [
-    {"symbol": "NVDA", "group": "美股"},
-    {"symbol": "AAPL", "group": "美股"},
-    {"symbol": "MSFT", "group": "美股"},
-    {"symbol": "0700.HK", "group": "港股"},
-    {"symbol": "9988.HK", "group": "港股"},
-    {"symbol": "600519.SH", "group": "A股"},
-    {"symbol": "SPY", "group": "美股"},
-    {"symbol": "QQQ", "group": "美股"},
+_FALLBACK_STARTER_WATCHLIST: List[Dict[str, Any]] = [
+    {"symbol": "NVDA", "name": "NVIDIA", "group": "00｜核心投资池", "pinned": False},
+    {"symbol": "AAPL", "name": "Apple", "group": "01｜科技巨头与核心关注", "pinned": False},
+    {"symbol": "MSFT", "name": "Microsoft", "group": "00｜核心投资池", "pinned": False},
+    {"symbol": "0700.HK", "name": "腾讯控股", "group": "13｜港股中概与全球个股", "pinned": False},
+    {"symbol": "9988.HK", "name": "阿里巴巴-W", "group": "13｜港股中概与全球个股", "pinned": False},
+    {"symbol": "600519.SH", "name": "贵州茅台", "group": "13｜港股中概与全球个股", "pinned": False},
+    {"symbol": "SPY", "name": "SPDR S&P 500 ETF", "group": "14｜宽基与核心ETF", "pinned": False},
+    {"symbol": "QQQ", "name": "Invesco QQQ Trust", "group": "14｜宽基与核心ETF", "pinned": True},
 ]
+
+_FALLBACK_STARTER_GROUPS: List[Dict[str, Any]] = [
+    {
+        "id": "ai-core",
+        "name": "AI 核心算力",
+        "description": "美股 AI 基础设施与科技龙头",
+        "symbols": ["NVDA", "MSFT", "AAPL", "QQQ"],
+    },
+    {
+        "id": "hk-cn-core",
+        "name": "港A 精选",
+        "description": "港股科技与 A 股核心蓝筹",
+        "symbols": ["0700.HK", "9988.HK", "600519.SH"],
+    },
+]
+
+
+def _load_default_watchlist_catalog() -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]]]:
+    catalog_path = Path(__file__).resolve().with_name("default_watchlist_catalog.json")
+    try:
+        if catalog_path.is_file():
+            raw = json.loads(catalog_path.read_text(encoding="utf-8"))
+            items = raw.get("items")
+            groups = raw.get("groups")
+            if isinstance(items, list) and items and isinstance(groups, list) and groups:
+                return items, groups
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("Failed to load default_watchlist_catalog.json, using fallback: %s", exc)
+    return list(_FALLBACK_STARTER_WATCHLIST), list(_FALLBACK_STARTER_GROUPS)
+
+
+DEFAULT_STARTER_WATCHLIST, DEFAULT_STARTER_GROUPS = _load_default_watchlist_catalog()
+
+_DEFAULT_NAME_BY_SYMBOL: Dict[str, str] = {
+    str(it.get("symbol") or "").upper(): str(it.get("name") or "").strip()
+    for it in DEFAULT_STARTER_WATCHLIST
+    if it.get("symbol") and it.get("name")
+}
 
 PULSE_BENCHMARKS: Dict[str, List[Dict[str, str]]] = {
     "us": [
@@ -82,24 +127,38 @@ def _default_group_for_market(market: str) -> str:
 def _normalize_watchlist_entry(raw: Dict[str, Any], now_iso: Optional[str] = None) -> Dict[str, Any]:
     sym_raw = str(raw.get("symbol") or raw.get("canonical_symbol") or "").strip()
     ident = resolve_symbol_identity(sym_raw)
+    canon = ident["canonical"]
     group = str(raw.get("group") or "").strip() or _default_group_for_market(ident["market"])
+    name = str(raw.get("name") or "").strip()[:80] or _DEFAULT_NAME_BY_SYMBOL.get(canon, "")
     note = str(raw.get("note") or "").strip()[:120]
+    pinned = bool(raw.get("pinned", False))
     added_at = str(raw.get("added_at") or "").strip() or (now_iso or datetime.now(timezone.utc).isoformat())
     return {
-        "symbol": ident["canonical"],
-        "canonical_symbol": ident["canonical"],
+        "symbol": canon,
+        "canonical_symbol": canon,
+        "name": name or canon,
         "market": ident["market"],
         "currency": ident["currency"],
         "market_timezone": ident["timezone"],
         "group": group,
         "note": note,
+        "pinned": pinned,
         "added_at": added_at,
     }
 
 
+_DEFAULT_SEED_TEMPLATE: Optional[List[Dict[str, Any]]] = None
+
+
 def _seed_default_items() -> List[Dict[str, Any]]:
+    global _DEFAULT_SEED_TEMPLATE
     now_iso = datetime.now(timezone.utc).isoformat()
-    return [_normalize_watchlist_entry(item, now_iso=now_iso) for item in DEFAULT_STARTER_WATCHLIST]
+    if _DEFAULT_SEED_TEMPLATE is None:
+        _DEFAULT_SEED_TEMPLATE = [
+            _normalize_watchlist_entry(item, now_iso=now_iso)
+            for item in DEFAULT_STARTER_WATCHLIST
+        ]
+    return [{**item, "added_at": now_iso} for item in _DEFAULT_SEED_TEMPLATE]
 
 
 def get_watchlist() -> Dict[str, Any]:
@@ -181,8 +240,8 @@ def replace_watchlist(raw_items: List[Any]) -> Dict[str, Any]:
     """Validate and replace the entire personal watchlist."""
     if not isinstance(raw_items, list):
         raise ValueError("items must be a list")
-    if len(raw_items) > 50:
-        raise ValueError("Watchlist supports at most 50 symbols")
+    if len(raw_items) > MAX_WATCHLIST_ITEMS:
+        raise ValueError(f"自选关注列表最多支持 {MAX_WATCHLIST_ITEMS} 只标的。")
 
     now_iso = datetime.now(timezone.utc).isoformat()
     normalized: List[Dict[str, Any]] = []
@@ -223,8 +282,8 @@ def add_watchlist_item(
             saved = _persist_watchlist(current)
             return saved, existing, True
 
-    if len(current) >= 50:
-        raise ValueError("自选股最多支持 50 只标的，请先移除部分标的后再添加。")
+    if len(current) >= MAX_WATCHLIST_ITEMS:
+        raise ValueError(f"自选关注列表最多支持 {MAX_WATCHLIST_ITEMS} 只标的，请先移除部分标的后再添加。")
 
     updated = [entry, *current]
     saved = _persist_watchlist(updated)
@@ -247,24 +306,8 @@ def remove_watchlist_item(symbol: str) -> Tuple[Dict[str, Any], bool]:
 # ------------------------------------------------------------------
 WATCHLIST_GROUPS_ROW_KEY = "personal_watchlist_groups"
 
-DEFAULT_STARTER_GROUPS: List[Dict[str, Any]] = [
-    {
-        "id": "ai-core",
-        "name": "AI 核心算力",
-        "description": "美股 AI 基础设施与科技龙头",
-        "symbols": ["NVDA", "MSFT", "AAPL", "QQQ"],
-    },
-    {
-        "id": "hk-cn-core",
-        "name": "港A 精选",
-        "description": "港股科技与 A 股核心蓝筹",
-        "symbols": ["0700.HK", "9988.HK", "600519.SH"],
-    },
-]
-
 
 def _slugify_group_id(name: str, existing_ids: set[str]) -> str:
-    import hashlib
     import re
 
     base = re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")
@@ -294,12 +337,13 @@ def _normalize_group_record(raw: Dict[str, Any], now_iso: Optional[str] = None) 
                 clean_syms.append(canon)
         except InvalidSymbolError:
             continue
+    capped = clean_syms[:MAX_GROUP_SYMBOLS]
     return {
         "id": gid,
         "name": name,
         "description": desc,
-        "symbols": clean_syms[:30],
-        "count": len(clean_syms[:30]),
+        "symbols": capped,
+        "count": len(capped),
         "updated_at": str(raw.get("updated_at") or now_iso or datetime.now(timezone.utc).isoformat()),
     }
 
@@ -376,8 +420,8 @@ def create_watchlist_group(
     if not clean_name:
         raise ValueError("请输入自选分组名称。")
     groups, _, _ = _load_custom_groups_raw()
-    if len(groups) >= 12:
-        raise ValueError("最多支持创建 12 个自定义自选分组。")
+    if len(groups) >= MAX_WATCHLIST_GROUPS:
+        raise ValueError(f"最多支持创建 {MAX_WATCHLIST_GROUPS} 个自定义自选分组。")
     if any(g["name"].lower() == clean_name.lower() for g in groups):
         raise ValueError(f"分组「{clean_name}」已存在。")
 
@@ -391,12 +435,13 @@ def create_watchlist_group(
             seen.add(canon)
             norm_syms.append(canon)
 
+    capped = norm_syms[:MAX_GROUP_SYMBOLS]
     new_group = {
         "id": _slugify_group_id(clean_name, existing_ids),
         "name": clean_name,
         "description": str(description or "").strip()[:120],
-        "symbols": norm_syms[:30],
-        "count": len(norm_syms[:30]),
+        "symbols": capped,
+        "count": len(capped),
         "updated_at": now_iso,
     }
     saved = _persist_custom_groups([*groups, new_group])
@@ -429,8 +474,8 @@ def add_symbol_to_group(group_id: str, symbol: str) -> Tuple[Dict[str, Any], Dic
 
     already = canonical in target["symbols"]
     if not already:
-        if len(target["symbols"]) >= 30:
-            raise ValueError("单个分组最多支持 30 只标的。")
+        if len(target["symbols"]) >= MAX_GROUP_SYMBOLS:
+            raise ValueError(f"单个分组最多支持 {MAX_GROUP_SYMBOLS} 只标的。")
         target["symbols"] = [canonical, *target["symbols"]]
         target["count"] = len(target["symbols"])
         target["updated_at"] = datetime.now(timezone.utc).isoformat()
@@ -466,6 +511,72 @@ def remove_symbol_from_group(group_id: str, symbol: str) -> Tuple[Dict[str, Any]
         target["updated_at"] = datetime.now(timezone.utc).isoformat()
     saved = _persist_custom_groups(groups)
     return saved, target, removed
+
+
+def merge_default_watchlist_catalog() -> Dict[str, Any]:
+    """Merge the full 708-stock / 19-group starter catalog into the persisted watchlist & groups.
+
+    Preserves all existing user items and custom groups while adding any missing catalog
+    symbols and thematic groups cleanly without duplicates.
+    """
+    now_iso = datetime.now(timezone.utc).isoformat()
+    current_wl = get_watchlist()["items"]
+    existing_syms = {it["canonical_symbol"] for it in current_wl}
+
+    added_symbols = 0
+    merged_wl = list(current_wl)
+    for raw in DEFAULT_STARTER_WATCHLIST:
+        if len(merged_wl) >= MAX_WATCHLIST_ITEMS:
+            break
+        try:
+            entry = _normalize_watchlist_entry(raw, now_iso=now_iso)
+        except InvalidSymbolError:
+            continue
+        if entry["canonical_symbol"] not in existing_syms:
+            existing_syms.add(entry["canonical_symbol"])
+            merged_wl.append(entry)
+            added_symbols += 1
+
+    saved_wl = _persist_watchlist(merged_wl)
+
+    current_groups, _, _ = _load_custom_groups_raw()
+    by_name = {g["name"].lower(): g for g in current_groups}
+    existing_ids = {g["id"] for g in current_groups}
+    added_groups = 0
+    updated_groups = list(current_groups)
+
+    for raw_g in DEFAULT_STARTER_GROUPS:
+        norm_g = _normalize_group_record(raw_g, now_iso=now_iso)
+        if not norm_g:
+            continue
+        key = norm_g["name"].lower()
+        if key in by_name:
+            target = by_name[key]
+            sym_set = set(target["symbols"])
+            merged_syms = list(target["symbols"])
+            for s in norm_g["symbols"]:
+                if s not in sym_set and len(merged_syms) < MAX_GROUP_SYMBOLS:
+                    sym_set.add(s)
+                    merged_syms.append(s)
+            target["symbols"] = merged_syms
+            target["count"] = len(merged_syms)
+            target["updated_at"] = now_iso
+        elif len(updated_groups) < MAX_WATCHLIST_GROUPS:
+            if norm_g["id"] in existing_ids:
+                norm_g["id"] = _slugify_group_id(norm_g["name"], existing_ids)
+            existing_ids.add(norm_g["id"])
+            updated_groups.append(norm_g)
+            by_name[key] = norm_g
+            added_groups += 1
+
+    saved_groups = _persist_custom_groups(updated_groups)
+    return {
+        "status": "MERGED",
+        "added_symbols": added_symbols,
+        "added_groups": added_groups,
+        "watchlist": saved_wl,
+        "groups": saved_groups,
+    }
 
 
 def get_market_sessions(
@@ -580,7 +691,8 @@ def get_workbench_pulse(refresh: bool = False, *, public_only: bool = False) -> 
     wl_items = wl_data["items"]
     wl_symbols = [it["canonical_symbol"] for it in wl_items]
     scope = "public" if public_only else "owner"
-    cache_key = f"workbench_pulse:{scope}:{','.join(wl_symbols)}"
+    wl_digest = hashlib.sha1(",".join(wl_symbols).encode("utf-8")).hexdigest()[:16]
+    cache_key = f"workbench_pulse:{scope}:{len(wl_symbols)}:{wl_digest}"
 
     if not refresh:
         cached = gateway.cache.get(cache_key)
@@ -648,32 +760,81 @@ def get_workbench_pulse(refresh: bool = False, *, public_only: bool = False) -> 
     else:
         market_regime = None
 
-    # 2. Personal watchlist live quotes + anomaly/mover detection
-    watchlist_quotes: List[Dict[str, Any]] = []
-    movers: List[Dict[str, Any]] = []
-    for item in wl_items:
-        sym = item["canonical_symbol"]
+    # 2. Personal watchlist live quotes (parallel priority batch + instant cached/deferred catalog passthrough)
+    # Priority order: active holdings -> pinned items -> top watchlist items (capped at MAX_PULSE_LIVE_QUOTES)
+    priority_live_syms: List[str] = []
+    priority_seen = set()
+    for it in wl_items:
+        sym = it["canonical_symbol"]
+        if sym in holdings and sym not in priority_seen:
+            priority_seen.add(sym)
+            priority_live_syms.append(sym)
+    for it in wl_items:
+        sym = it["canonical_symbol"]
+        if it.get("pinned") and sym not in priority_seen and len(priority_live_syms) < MAX_PULSE_LIVE_QUOTES:
+            priority_seen.add(sym)
+            priority_live_syms.append(sym)
+    for it in wl_items:
+        sym = it["canonical_symbol"]
+        if sym not in priority_seen and len(priority_live_syms) < MAX_PULSE_LIVE_QUOTES:
+            priority_seen.add(sym)
+            priority_live_syms.append(sym)
+
+    live_quotes_map: Dict[str, Dict[str, Any]] = {}
+
+    def _fetch_one_quote(sym: str) -> Tuple[str, Dict[str, Any]]:
         try:
-            q = gateway.get_quote(sym, force_refresh=refresh)
+            return sym, gateway.get_quote(sym, force_refresh=refresh)
         except Exception:  # noqa: BLE001
-            q = {
+            return sym, {
                 "symbol": sym,
                 "canonical_symbol": sym,
-                "name": sym,
+                "name": _DEFAULT_NAME_BY_SYMBOL.get(sym, sym),
                 "price": None,
                 "change_percent": None,
-                "currency": item["currency"],
-                "market": item["market"],
                 "quality_status": QualityStatus.UNAVAILABLE,
                 "source": "none",
                 "updated_at": None,
             }
+
+    if len(priority_live_syms) > 1:
+        with ThreadPoolExecutor(max_workers=min(8, len(priority_live_syms))) as pool:
+            for sym, q_res in pool.map(_fetch_one_quote, priority_live_syms):
+                live_quotes_map[sym] = q_res
+    elif len(priority_live_syms) == 1:
+        sym, q_res = _fetch_one_quote(priority_live_syms[0])
+        live_quotes_map[sym] = q_res
+
+    watchlist_quotes: List[Dict[str, Any]] = []
+    movers: List[Dict[str, Any]] = []
+    for item in wl_items:
+        sym = item["canonical_symbol"]
+        q = live_quotes_map.get(sym)
+        quote_deferred = False
+        if q is None:
+            cached_q = gateway.cache.get(f"quote:{sym}")
+            if isinstance(cached_q, dict):
+                q = cached_q
+            else:
+                quote_deferred = True
+                q = {
+                    "symbol": sym,
+                    "canonical_symbol": sym,
+                    "name": item.get("name") or _DEFAULT_NAME_BY_SYMBOL.get(sym, sym),
+                    "price": None,
+                    "change_percent": None,
+                    "currency": item["currency"],
+                    "market": item["market"],
+                    "quality_status": "DEFERRED",
+                    "source": "watchlist_catalog",
+                    "updated_at": None,
+                }
         price = _usable_price(q)
         chg = _usable_change(q)
         holding = holdings.get(sym)
         row = {
             **item,
-            "name": q.get("name") or sym,
+            "name": q.get("name") or item.get("name") or _DEFAULT_NAME_BY_SYMBOL.get(sym, sym),
             "price": price,
             "change": q.get("change") if price is not None else None,
             "change_percent": chg,
@@ -681,6 +842,7 @@ def get_workbench_pulse(refresh: bool = False, *, public_only: bool = False) -> 
             "pe_ratio": q.get("pe_ratio") if price is not None else None,
             "market_cap": q.get("market_cap") if price is not None else None,
             "quality_status": q.get("quality_status") or QualityStatus.UNAVAILABLE,
+            "quote_deferred": quote_deferred,
             "source": q.get("source") or "none",
             "updated_at": q.get("updated_at"),
             "in_portfolio": holding is not None,
@@ -706,8 +868,8 @@ def get_workbench_pulse(refresh: bool = False, *, public_only: bool = False) -> 
 
     movers.sort(key=lambda m: abs(m["change_percent"]), reverse=True)
 
-    # 3. Real upcoming earnings countdown for watchlist + holdings
-    radar_symbols = list(dict.fromkeys(wl_symbols + list(holdings.keys())))
+    # 3. Real upcoming earnings countdown for watchlist + holdings (capped at priority set + holdings)
+    radar_symbols = list(dict.fromkeys(list(holdings.keys()) + wl_symbols[:120]))
     earnings_radar = _load_earnings_radar(radar_symbols, holdings)
 
     crypto_cards: List[Dict[str, Any]] = []

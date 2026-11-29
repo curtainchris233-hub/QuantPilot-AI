@@ -500,3 +500,52 @@ def test_v46_intelligence_http_routes_contract():
         assert body["research_state"] == "OBSERVATION"
         assert body["is_formal_signal"] is False
         assert len(body["items"]) == 2
+
+
+def test_longbridge_708_watchlist_catalog_and_deferred_pulse_speed():
+    from intelligence.workbench_service import (
+        DEFAULT_STARTER_GROUPS,
+        DEFAULT_STARTER_WATCHLIST,
+        MAX_PULSE_LIVE_QUOTES,
+        get_workbench_pulse,
+    )
+
+    assert len(DEFAULT_STARTER_WATCHLIST) >= 700
+    assert len(DEFAULT_STARTER_GROUPS) == 19
+    syms = {it["symbol"] for it in DEFAULT_STARTER_WATCHLIST}
+    # Verify core US/HK/CN/Crypto + Longbridge key stocks are present
+    for expected in ("TSM", "GOOGL", "RKLB", "NBIS", "NVDA", "SNDK", "LITE", "CRDO", "VRT", "ASTS", "0700.HK", "600519.SH", "BTC-USDT"):
+        assert expected in syms, f"Missing expected watchlist symbol {expected}"
+
+    # Verify get_workbench_pulse caps live quote calls at MAX_PULSE_LIVE_QUOTES + benchmarks (fast!)
+    calls = []
+
+    def _mock_quote(sym: str, force_refresh: bool = False):
+        calls.append(sym)
+        return {
+            "symbol": sym,
+            "canonical_symbol": sym,
+            "name": f"{sym} Co",
+            "price": 120.0,
+            "change": 2.4,
+            "change_percent": 2.0,
+            "currency": "USD",
+            "quality_status": "DELAYED",
+            "source": "mock",
+            "updated_at": "2026-11-28T12:00:00Z",
+        }
+
+    with patch("intelligence.workbench_service.gateway.get_quote", side_effect=_mock_quote):
+        pulse = get_workbench_pulse(refresh=True, public_only=True)
+
+    wl_items = pulse["watchlist"]["items"]
+    assert len(wl_items) >= 700
+    # Must NOT fetch 708 live quotes serially; bounded to benchmarks (~12) + MAX_PULSE_LIVE_QUOTES (36)
+    assert len(calls) <= MAX_PULSE_LIVE_QUOTES + 16
+    live_count = sum(1 for it in wl_items if not it.get("quote_deferred"))
+    deferred_count = sum(1 for it in wl_items if it.get("quote_deferred"))
+    assert live_count == MAX_PULSE_LIVE_QUOTES
+    assert deferred_count >= 650
+    # Deferred items retain real company names from the Longbridge catalog
+    assert all(it.get("name") for it in wl_items)
+
