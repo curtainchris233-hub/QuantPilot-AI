@@ -2091,6 +2091,14 @@ export interface components {
       verdict_label?: string | null;
       [key: string]: unknown;
     };
+    WatchlistCatalogImportResponse: {
+      added_groups: number;
+      added_symbols: number;
+      groups: components["schemas"]["WatchlistGroupsResponse"];
+      status: string;
+      watchlist: components["schemas"]["WatchlistResponse"];
+      [key: string]: unknown;
+    };
     WatchlistGroupMutationResponse: {
       count: number;
       group?: Record<string, unknown> | null;
@@ -2393,6 +2401,7 @@ export type ValidationError = components["schemas"]["ValidationError"];
 export type ValidationReportResponse = components["schemas"]["ValidationReportResponse"];
 export type ValidationReportsListResponse = components["schemas"]["ValidationReportsListResponse"];
 export type WalkForwardResponse = components["schemas"]["WalkForwardResponse"];
+export type WatchlistCatalogImportResponse = components["schemas"]["WatchlistCatalogImportResponse"];
 export type WatchlistGroupMutationResponse = components["schemas"]["WatchlistGroupMutationResponse"];
 export type WatchlistGroupsResponse = components["schemas"]["WatchlistGroupsResponse"];
 export type WatchlistItemMutationResponse = components["schemas"]["WatchlistItemMutationResponse"];
@@ -6651,6 +6660,21 @@ export interface operations {
       };
     };
   };
+  workbench_import_watchlist_catalog_api_workbench_watchlist_import_catalog_post: {
+    parameters: {
+      path?: never;
+      query?: never;
+      header?: never;
+    };
+    requestBody?: never;
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["WatchlistCatalogImportResponse"];
+        };
+      };
+    };
+  };
   workbench_list_watchlist_groups_api_workbench_watchlist_groups_get: {
     parameters: {
       path?: never;
@@ -7288,6 +7312,9 @@ export interface paths {
   };
   "/api/workbench/watchlist/groups/{group_id}/items/{symbol}": {
     delete: operations["workbench_remove_symbol_from_group_api_workbench_watchlist_groups__group_id__items__symbol__delete"];
+  };
+  "/api/workbench/watchlist/import-catalog": {
+    post: operations["workbench_import_watchlist_catalog_api_workbench_watchlist_import_catalog_post"];
   };
   "/api/workbench/watchlist/items": {
     post: operations["workbench_add_watchlist_item_api_workbench_watchlist_items_post"];

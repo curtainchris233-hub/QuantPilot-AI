@@ -114,6 +114,15 @@ def get_batch_quotes(symbols: Optional[str] = Query(None, description="Comma-sep
                 raise _invalid_symbol_http(exc)
         symbol_list = raw_tokens
 
+    if len(symbol_list) > 60:
+        symbol_list = symbol_list[:60]
+
+    if len(symbol_list) > 1:
+        from concurrent.futures import ThreadPoolExecutor
+
+        with ThreadPoolExecutor(max_workers=min(8, len(symbol_list))) as pool:
+            return list(pool.map(gateway.get_quote, symbol_list))
+
     results = []
     for sym in symbol_list:
         results.append(gateway.get_quote(sym))

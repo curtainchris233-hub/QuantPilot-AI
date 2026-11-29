@@ -170,6 +170,9 @@ for local_pkg in LOCAL_BACKEND_PACKAGES:
 datas: list[tuple[str, str]] = []
 for data_pkg in ("exchange_calendars", "tzdata", "pyarrow", "duckdb", "polars", "lightgbm", "certifi"):
     datas.extend(_safe_collect_data_files(data_pkg))
+_watchlist_catalog = SPEC_DIR / "intelligence" / "default_watchlist_catalog.json"
+if _watchlist_catalog.is_file():
+    datas.append((str(_watchlist_catalog), "intelligence"))
 
 binaries: list[tuple[str, str]] = []
 for bin_pkg in ("duckdb", "pyarrow", "polars", "numpy", "scipy", "lightgbm", "cryptography"):

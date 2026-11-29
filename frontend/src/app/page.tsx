@@ -12,12 +12,14 @@ import {
   ChevronRight,
   Clock,
   Compass,
+  Download,
   Flame,
   Layers,
   Lock,
   Play,
   Plus,
   RefreshCw,
+  Search,
   ShieldAlert,
   ShieldCheck,
   Sparkles,
@@ -33,6 +35,7 @@ import {
   deleteWatchlistGroup,
   fetchActiveSignals,
   fetchBars,
+  fetchBatchQuotes,
   fetchDailyBrief,
   fetchMacroRates,
   fetchMarketRegime,
@@ -41,6 +44,7 @@ import {
   fetchTradeJournal,
   fetchWatchlistGroups,
   fetchWorkbenchPulse,
+  importWatchlistCatalog,
   removeSymbolFromWatchlistGroup,
   removeWatchlistItem,
   type ActiveSignals,
@@ -51,6 +55,7 @@ import {
   type MarketSession,
   type Portfolio,
   type PulseCard,
+  type Quote,
   type RiskPolicyData,
   type SignalItem,
   type TradeJournalResponse,
@@ -130,6 +135,7 @@ const QUALITY_META: Record<string, { short: string; tone: PillTone; hint: string
   DELAYED: { short: "延迟", tone: "caution", hint: "行情有延迟，非盘中实时价" },
   EOD: { short: "收盘", tone: "neutral", hint: "日终已结算收盘行情" },
   STALE: { short: "缓存", tone: "caution", hint: "本地缓存行情" },
+  DEFERRED: { short: "按需", tone: "neutral", hint: "切到对应分组或搜索后按需拉取最新报价" },
   UNAVAILABLE: { short: "不可用", tone: "negative", hint: "行情源暂不可用" },
 };
 
@@ -221,9 +227,15 @@ export default function GlacierWorkbenchPage() {
   const [macroRates, setMacroRates] = useState<MacroRatesResponse | null>(null);
   const [marketRegime, setMarketRegime] = useState<MarketRegimeResponse | null>(null);
 
-  // Multi-Group Named Watchlists (OpenStock NamedListTabs pattern)
+  // Multi-Group Named Watchlists (OpenStock NamedListTabs pattern + 708-stock catalog UX)
   const [watchGroups, setWatchGroups] = useState<WatchlistGroup[]>([]);
   const [activeGroupId, setActiveGroupId] = useState<string>("all");
+  const [showAllGroups, setShowAllGroups] = useState(false);
+  const [watchSearch, setWatchSearch] = useState("");
+  const [watchVisibleCount, setWatchVisibleCount] = useState(40);
+  const [deferredQuotes, setDeferredQuotes] = useState<Record<string, Quote>>({});
+  const [loadingGroupQuotes, setLoadingGroupQuotes] = useState(false);
+  const [importingCatalog, setImportingCatalog] = useState(false);
   const [creatingGroup, setCreatingGroup] = useState(false);
   const [newGroupName, setNewGroupName] = useState("");
   const [groupToDelete, setGroupToDelete] = useState<WatchlistGroup | null>(null);
@@ -234,6 +246,7 @@ export default function GlacierWorkbenchPage() {
 
   const { toast } = useToast();
   const barsLoadedRef = useRef<Set<string>>(new Set());
+  const deferredAttemptedRef = useRef<Set<string>>(new Set());
   const watchInputRef = useRef<HTMLInputElement | null>(null);
 
   /* --------------------------------------------------------- data loaders */
@@ -427,6 +440,7 @@ export default function GlacierWorkbenchPage() {
   const refreshAll = useCallback(async () => {
     setRefreshing(true);
     barsLoadedRef.current.clear();
+    deferredAttemptedRef.current.clear();
     setRefreshTick((t) => t + 1);
     loadPublicMacroAndRegime();
     if (canAccessPrivate) {
@@ -452,6 +466,68 @@ export default function GlacierWorkbenchPage() {
     loadPrivateTradingMeta,
     rhythm,
   ]);
+
+  const loadDeferredQuotes = useCallback(async (symbols: string[], force = false) => {
+    const clean = Array.from(
+      new Set(
+        symbols
+          .map((s) => s.trim().toUpperCase())
+          .filter((s) => s && (force || !deferredAttemptedRef.current.has(s))),
+      ),
+    ).slice(0, 30);
+    if (!clean.length) return;
+    clean.forEach((s) => deferredAttemptedRef.current.add(s));
+    setLoadingGroupQuotes(true);
+    try {
+      const res = await fetchBatchQuotes(clean);
+      if (Array.isArray(res) && res.length > 0) {
+        setDeferredQuotes((prev) => {
+          const next = { ...prev };
+          for (const q of res) {
+            const key = (q?.symbol || "").trim().toUpperCase();
+            if (key) next[key] = q;
+          }
+          return next;
+        });
+      }
+    } catch {
+      // Keep UI calm; user can manually click 刷新本组行情 to retry
+    } finally {
+      setLoadingGroupQuotes(false);
+    }
+  }, []);
+
+  const handleImportCatalog = useCallback(async () => {
+    if (!canAccessPrivate || importingCatalog) return;
+    setImportingCatalog(true);
+    setWatchErr(null);
+    try {
+      const res = await importWatchlistCatalog();
+      deferredAttemptedRef.current.clear();
+      if (res.groups?.groups) {
+        setWatchGroups(res.groups.groups);
+      } else {
+        fetchWatchlistGroups()
+          .then((g) => setWatchGroups(g.groups || []))
+          .catch(() => {});
+      }
+      await loadPulse(true);
+      const totalItems = res.watchlist?.count ?? res.watchlist?.items?.length ?? 708;
+      const totalGroups = res.groups?.groups?.length ?? 19;
+      toast({
+        tone: "success",
+        title: `已补齐全部长桥自选（共 ${totalItems} 只标的 · ${totalGroups} 个分组）`,
+        description: `本次新增 ${res.added_symbols} 只股票与 ${res.added_groups} 个分组，原有个人自选已保留。`,
+        durationMs: 4200,
+      });
+    } catch (err) {
+      const msg = (err as ApiError)?.message || "导入长桥自选清单失败";
+      setWatchErr(msg);
+      toast({ tone: "danger", title: "导入清单失败", description: msg });
+    } finally {
+      setImportingCatalog(false);
+    }
+  }, [canAccessPrivate, importingCatalog, loadPulse, toast]);
 
   const handleAddWatch = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -622,18 +698,37 @@ export default function GlacierWorkbenchPage() {
 
   const allWatchItems: WatchlistQuote[] = useMemo(() => {
     return rawWatchItems.map((it) => {
-      const live = sseQuotes[it.canonical_symbol.toUpperCase()];
-      if (!live || typeof live.price !== "number" || live.price <= 0) return it;
-      return {
-        ...it,
-        price: live.price,
-        change: live.change ?? it.change,
-        change_percent: live.change_percent ?? it.change_percent,
-        quality_status: live.quality_status || it.quality_status,
-        updated_at: live.updated_at || it.updated_at,
-      };
+      const symKey = it.canonical_symbol.toUpperCase();
+      const fetched = deferredQuotes[symKey];
+      const live = sseQuotes[symKey];
+      let merged = it;
+      if (fetched && typeof fetched.price === "number" && fetched.price > 0) {
+        merged = {
+          ...merged,
+          name: merged.name || fetched.name || merged.canonical_symbol,
+          price: fetched.price,
+          change: fetched.change ?? merged.change,
+          change_percent: fetched.change_percent ?? merged.change_percent,
+          quality_status: fetched.quality_status || "DELAYED",
+          quote_deferred: false,
+          source: fetched.source || merged.source,
+          updated_at: fetched.updated_at || merged.updated_at,
+        };
+      }
+      if (live && typeof live.price === "number" && live.price > 0) {
+        merged = {
+          ...merged,
+          price: live.price,
+          change: live.change ?? merged.change,
+          change_percent: live.change_percent ?? merged.change_percent,
+          quality_status: live.quality_status || merged.quality_status,
+          quote_deferred: false,
+          updated_at: live.updated_at || merged.updated_at,
+        };
+      }
+      return merged;
     });
-  }, [rawWatchItems, sseQuotes]);
+  }, [rawWatchItems, deferredQuotes, sseQuotes]);
 
   const activeCustomGroup = useMemo(
     () => watchGroups.find((g) => g.id === activeGroupId) || null,
@@ -660,14 +755,61 @@ export default function GlacierWorkbenchPage() {
           volume: null,
           pe_ratio: null,
           market_cap: null,
-          quality_status: "UNAVAILABLE",
-          source: "none",
+          quality_status: "DEFERRED",
+          quote_deferred: true,
+          source: "deferred",
           updated_at: null,
           in_portfolio: false,
           holding_quantity: 0,
         },
     );
   }, [activeCustomGroup, allWatchItems]);
+
+  const filteredWatchItems: WatchlistQuote[] = useMemo(() => {
+    const q = watchSearch.trim().toLowerCase();
+    if (!q) return watchItems;
+    return watchItems.filter((it) => {
+      return (
+        it.canonical_symbol.toLowerCase().includes(q) ||
+        (it.symbol || "").toLowerCase().includes(q) ||
+        (it.name || "").toLowerCase().includes(q) ||
+        (it.group || "").toLowerCase().includes(q)
+      );
+    });
+  }, [watchItems, watchSearch]);
+
+  const visibleWatchItems: WatchlistQuote[] = useMemo(
+    () => filteredWatchItems.slice(0, watchVisibleCount),
+    [filteredWatchItems, watchVisibleCount],
+  );
+
+  const displayedWatchGroups: WatchlistGroup[] = useMemo(() => {
+    if (showAllGroups || watchGroups.length <= 5) return watchGroups;
+    const top = watchGroups.slice(0, 5);
+    if (activeCustomGroup && !top.some((g) => g.id === activeCustomGroup.id)) {
+      return [...top, activeCustomGroup];
+    }
+    return top;
+  }, [watchGroups, showAllGroups, activeCustomGroup]);
+
+  useEffect(() => {
+    setWatchVisibleCount(40);
+  }, [activeGroupId, watchSearch]);
+
+  // Auto-fetch quotes on demand when switching to a group, searching, or expanding beyond initial top live set
+  useEffect(() => {
+    if (!(oppTab === "watch" || isVisitor)) return;
+    if (activeGroupId === "all" && !watchSearch.trim() && watchVisibleCount <= 40) return;
+    const missing = visibleWatchItems
+      .filter((it) => it.price === null && it.quote_deferred)
+      .map((it) => it.canonical_symbol)
+      .filter((sym) => !deferredAttemptedRef.current.has(sym.toUpperCase()));
+    if (!missing.length) return;
+    const timer = window.setTimeout(() => {
+      void loadDeferredQuotes(missing.slice(0, 24), false);
+    }, 220);
+    return () => window.clearTimeout(timer);
+  }, [oppTab, isVisitor, activeGroupId, watchSearch, watchVisibleCount, visibleWatchItems, loadDeferredQuotes]);
   const vixLevel = pulse.state === "ready" && pulse.data.vix_available ? pulse.data.vix_level : null;
 
   const overviewCards = useMemo(() => {
@@ -1353,7 +1495,7 @@ export default function GlacierWorkbenchPage() {
                 <span className="flex items-center gap-1.5">
                   <span>{isVisitor ? "核心观察池" : "投资机会观察"}</span>
                   <span className="num text-micro font-normal text-muted">
-                    ({oppTab === "watch" || isVisitor ? watchItems.length : allEvaluatedSignals.length})
+                    ({oppTab === "watch" || isVisitor ? filteredWatchItems.length : allEvaluatedSignals.length})
                   </span>
                 </span>
               }
@@ -1373,7 +1515,10 @@ export default function GlacierWorkbenchPage() {
                       { id: "all", label: "全部" },
                       { id: "l2", label: `L2 (${l2Items.length})` },
                       { id: "l3", label: "L3" },
-                      { id: "watch", label: "自选池" },
+                      {
+                        id: "watch",
+                        label: allWatchItems.length > 0 ? `自选 (${allWatchItems.length})` : "自选池",
+                      },
                     ]}
                   />
                 )
@@ -1383,10 +1528,34 @@ export default function GlacierWorkbenchPage() {
             <MotionPanel panelKey={isVisitor ? "watch" : oppTab} className="flex flex-col">
               {oppTab === "watch" || isVisitor ? (
                 <div className="flex flex-col px-4 pb-3.5">
+                  {canAccessPrivate && pulse.state === "ready" && allWatchItems.length < 50 ? (
+                    <div className="mb-2 flex flex-wrap items-center justify-between gap-2 rounded-subcard border border-accent/25 bg-accentSoft/45 px-2.5 py-2 text-nano">
+                      <span className="text-inkSoft">
+                        当前仅 <strong className="num text-ink">{allWatchItems.length}</strong> 只关注标的，可一键补齐内置长桥自选库（708 只标的 · 19 个分组）
+                      </span>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="secondary"
+                        loading={importingCatalog}
+                        icon={<Download className="h-3 w-3" />}
+                        onClick={() => void handleImportCatalog()}
+                        className="h-7 px-2 text-[11px]"
+                      >
+                        一键补齐 708 只自选
+                      </Button>
+                    </div>
+                  ) : null}
+
                   {canAccessPrivate ? (
                     <>
-                      {/* Multi-Group Named Watchlist Tabs */}
-                      <div className="mb-2 flex flex-wrap items-center gap-1">
+                      {/* Multi-Group Named Watchlist Tabs (collapsible for 19+ thematic groups) */}
+                      <div
+                        className={clsx(
+                          "mb-2 flex flex-wrap items-center gap-1",
+                          showAllGroups && "max-h-[126px] overflow-y-auto pr-0.5",
+                        )}
+                      >
                         <button
                           type="button"
                           onClick={() => setActiveGroupId("all")}
@@ -1399,13 +1568,13 @@ export default function GlacierWorkbenchPage() {
                         >
                           全部 ({allWatchItems.length})
                         </button>
-                        {watchGroups.map((g) => {
+                        {displayedWatchGroups.map((g) => {
                           const active = activeGroupId === g.id;
                           return (
                             <span
                               key={g.id}
                               className={clsx(
-                                "inline-flex items-center gap-1 rounded-pill border py-0.5 pl-2.5 pr-1.5 text-[11px] font-medium",
+                                "inline-flex max-w-full items-center gap-1 rounded-pill border py-0.5 pl-2.5 pr-1.5 text-[11px] font-medium",
                                 active
                                   ? "border-accent/40 bg-accentSoft text-accentStrong"
                                   : "border-line bg-panelSolid/80 text-muted hover:text-ink",
@@ -1414,7 +1583,8 @@ export default function GlacierWorkbenchPage() {
                               <button
                                 type="button"
                                 onClick={() => setActiveGroupId(g.id)}
-                                className="pressable leading-none"
+                                className="pressable max-w-[180px] truncate leading-none"
+                                title={`${g.name} (${g.count} 只)`}
                               >
                                 {g.name} ({g.count})
                               </button>
@@ -1432,6 +1602,15 @@ export default function GlacierWorkbenchPage() {
                             </span>
                           );
                         })}
+                        {watchGroups.length > 5 ? (
+                          <button
+                            type="button"
+                            onClick={() => setShowAllGroups((v) => !v)}
+                            className="pressable rounded-pill border border-lineStrong bg-panelAlt/85 px-2 py-0.5 text-[11px] font-medium text-accentStrong hover:border-accent/40"
+                          >
+                            {showAllGroups ? "收起分组" : `展开全部 ${watchGroups.length} 个分组`}
+                          </button>
+                        ) : null}
                         {creatingGroup ? (
                           <form onSubmit={handleCreateGroup} className="inline-flex items-center gap-1">
                             <input
@@ -1467,7 +1646,7 @@ export default function GlacierWorkbenchPage() {
                         )}
                       </div>
 
-                      <form onSubmit={handleAddWatch} className="mb-2.5 flex items-center gap-1.5">
+                      <form onSubmit={handleAddWatch} className="mb-2 flex items-center gap-1.5">
                         <input
                           ref={watchInputRef}
                           value={newWatchSym}
@@ -1490,7 +1669,7 @@ export default function GlacierWorkbenchPage() {
                           variant="primary"
                           loading={watchBusy}
                           icon={<Plus className="h-3.5 w-3.5" />}
-                          className="h-8 px-2.5"
+                          className="h-8 shrink-0 px-2.5"
                         >
                           添加
                         </Button>
@@ -1499,58 +1678,155 @@ export default function GlacierWorkbenchPage() {
                     </>
                   ) : null}
 
+                  {/* Fast inline search & on-demand batch quote loader for large watchlists */}
+                  {watchItems.length > 10 ? (
+                    <div className="mb-2 flex items-center gap-1.5">
+                      <div className="relative min-w-0 flex-1">
+                        <Search
+                          className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted"
+                          aria-hidden
+                        />
+                        <input
+                          value={watchSearch}
+                          onChange={(e) => setWatchSearch(e.target.value)}
+                          placeholder={`在当前 ${watchItems.length} 只标的中搜代码或公司名…`}
+                          aria-label="在关注列表中筛选标的"
+                          autoComplete="off"
+                          spellCheck={false}
+                          className="h-7 w-full rounded-control border border-line bg-panelAlt/70 pl-7 pr-6 text-[11.5px] text-ink placeholder:text-mutedSoft focus:border-accent focus:bg-panelSolid focus:outline-none"
+                        />
+                        {watchSearch ? (
+                          <button
+                            type="button"
+                            onClick={() => setWatchSearch("")}
+                            aria-label="清空筛选"
+                            className="pressable absolute right-1.5 top-1/2 -translate-y-1/2 rounded-full p-0.5 text-muted hover:text-ink"
+                          >
+                            <X className="h-3 w-3" aria-hidden />
+                          </button>
+                        ) : null}
+                      </div>
+                      <button
+                        type="button"
+                        disabled={loadingGroupQuotes || visibleWatchItems.length === 0}
+                        onClick={() =>
+                          void loadDeferredQuotes(
+                            visibleWatchItems.slice(0, 30).map((it) => it.canonical_symbol),
+                            true,
+                          )
+                        }
+                        title="拉取当前可见列表前 30 只标的的最新实时报价"
+                        className="pressable inline-flex h-7 shrink-0 items-center gap-1 rounded-control border border-line bg-panelSolid px-2 text-[11px] font-medium text-inkSoft hover:border-accent/40 hover:text-accentStrong disabled:opacity-50"
+                      >
+                        <RefreshCw
+                          className={clsx("h-3 w-3", loadingGroupQuotes && "animate-spin")}
+                          aria-hidden
+                        />
+                        <span>{loadingGroupQuotes ? "拉取中" : "刷本组行情"}</span>
+                      </button>
+                    </div>
+                  ) : null}
+
                   {pulse.state === "loading" && watchItems.length === 0 ? (
                     <LoadingBlock label="正在读取跨市场核心观察池…" rows={3} />
-                  ) : watchItems.length === 0 ? (
+                  ) : filteredWatchItems.length === 0 ? (
                     <EmptyBlock
-                      title={activeCustomGroup ? `分组「${activeCustomGroup.name}」暂无标的` : "暂无观察标的"}
-                      description="可在上方输入代码或中文名归档美/港/A 股与加密现货。"
+                      title={
+                        watchSearch.trim()
+                          ? `未找到匹配「${watchSearch.trim()}」的标的`
+                          : activeCustomGroup
+                            ? `分组「${activeCustomGroup.name}」暂无标的`
+                            : "暂无观察标的"
+                      }
+                      description={
+                        watchSearch.trim()
+                          ? "可清空筛选关键词，或直接在上方输入框把它加入关注池。"
+                          : "可在上方输入代码或中文名归档美/港/A 股与加密现货。"
+                      }
                     />
                   ) : (
-                    <div className="max-h-[240px] overflow-y-auto">
-                      <table className="w-full border-collapse text-micro">
-                        <tbody className="divide-y divide-line/70">
-                          {watchItems.map((it) => {
-                            const wCcy = inferCurrencyFromSymbol(it.canonical_symbol, it.currency);
-                            return (
-                              <tr key={it.canonical_symbol} className="group transition-colors duration-fast hover:bg-accent/[0.04]">
-                                <td className="py-1.5 pr-2">
-                                  <Link
-                                    href={`/stock/${encodeURIComponent(it.canonical_symbol)}`}
-                                    onClick={() => rememberSymbol(it.canonical_symbol)}
-                                    className="num font-semibold text-ink hover:text-accentStrong"
-                                  >
-                                    {it.canonical_symbol}
-                                  </Link>
-                                  <span className="ml-1.5 text-[10.5px] text-muted">{it.name}</span>
-                                </td>
-                                <td className="num py-1.5 text-right font-medium text-ink">
-                                  <PriceFlash value={it.price}>
-                                    {it.price !== null ? fmtMoney(it.price, 2, wCcy) : "不可用"}
-                                  </PriceFlash>
-                                </td>
-                                <td className="py-1.5 pl-2 text-right">
-                                  {it.price !== null ? <DeltaText value={it.change_percent} /> : "—"}
-                                </td>
-                                {canAccessPrivate ? (
-                                  <td className="py-1.5 pl-1.5 text-right">
-                                    <button
-                                      type="button"
-                                      onClick={() => void handleRemoveWatch(it.canonical_symbol)}
-                                      aria-label={`移除 ${it.canonical_symbol}`}
-                                      title={activeCustomGroup ? `从「${activeCustomGroup.name}」移出` : "移除自选（支持 5 秒撤销）"}
-                                      className="pressable rounded p-1 text-mutedSoft opacity-75 transition-opacity hover:bg-negativeSoft hover:text-negative sm:opacity-0 sm:group-hover:opacity-100 focus:opacity-100"
-                                    >
-                                      <Trash2 className="h-3 w-3" aria-hidden />
-                                    </button>
+                    <>
+                      <div className="max-h-[290px] overflow-y-auto">
+                        <table className="w-full table-fixed border-collapse text-micro">
+                          <tbody className="divide-y divide-line/70">
+                            {visibleWatchItems.map((it) => {
+                              const wCcy = inferCurrencyFromSymbol(it.canonical_symbol, it.currency);
+                              const isDeferred = Boolean(it.quote_deferred) && it.price === null;
+                              return (
+                                <tr key={it.canonical_symbol} className="group transition-colors duration-fast hover:bg-accent/[0.04]">
+                                  <td className="min-w-0 py-1.5 pr-2">
+                                    <div className="flex min-w-0 items-baseline gap-1.5">
+                                      <Link
+                                        href={`/stock/${encodeURIComponent(it.canonical_symbol)}`}
+                                        onClick={() => rememberSymbol(it.canonical_symbol)}
+                                        className="num shrink-0 font-semibold text-ink hover:text-accentStrong"
+                                      >
+                                        {it.canonical_symbol}
+                                      </Link>
+                                      <span className="min-w-0 truncate text-[10.5px] text-muted" title={it.name}>
+                                        {it.name}
+                                      </span>
+                                    </div>
                                   </td>
-                                ) : null}
-                              </tr>
-                            );
-                          })}
-                        </tbody>
-                      </table>
-                    </div>
+                                  <td className="num w-[86px] whitespace-nowrap py-1.5 text-right font-medium text-ink">
+                                    {it.price !== null ? (
+                                      <PriceFlash value={it.price}>{fmtMoney(it.price, 2, wCcy)}</PriceFlash>
+                                    ) : isDeferred ? (
+                                      <button
+                                        type="button"
+                                        onClick={() => void loadDeferredQuotes([it.canonical_symbol], true)}
+                                        className="pressable text-[11px] font-normal text-muted hover:text-accentStrong"
+                                        title="点击单独拉取最新报价"
+                                      >
+                                        {loadingGroupQuotes ? "加载中…" : "点此查价"}
+                                      </button>
+                                    ) : (
+                                      <span className="text-muted">暂不可用</span>
+                                    )}
+                                  </td>
+                                  <td className="w-[64px] whitespace-nowrap py-1.5 pl-1.5 text-right">
+                                    {it.price !== null ? <DeltaText value={it.change_percent} /> : "—"}
+                                  </td>
+                                  {canAccessPrivate ? (
+                                    <td className="w-[28px] py-1.5 pl-1 text-right">
+                                      <button
+                                        type="button"
+                                        onClick={() => void handleRemoveWatch(it.canonical_symbol)}
+                                        aria-label={`移除 ${it.canonical_symbol}`}
+                                        title={activeCustomGroup ? `从「${activeCustomGroup.name}」移出` : "移除自选（支持 5 秒撤销）"}
+                                        className="pressable rounded p-1 text-mutedSoft opacity-75 transition-opacity hover:bg-negativeSoft hover:text-negative sm:opacity-0 sm:group-hover:opacity-100 focus:opacity-100"
+                                      >
+                                        <Trash2 className="h-3 w-3" aria-hidden />
+                                      </button>
+                                    </td>
+                                  ) : null}
+                                </tr>
+                              );
+                            })}
+                          </tbody>
+                        </table>
+                      </div>
+
+                      {filteredWatchItems.length > visibleWatchItems.length ? (
+                        <div className="mt-2 flex items-center justify-between gap-2 border-t border-line/60 pt-2 text-[11px] text-muted">
+                          <span className="num">
+                            已显示 {visibleWatchItems.length} / {filteredWatchItems.length} 只
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => setWatchVisibleCount((n) => n + 40)}
+                            className="pressable rounded-pill border border-lineStrong bg-panelSolid px-2.5 py-0.5 font-medium text-accentStrong hover:border-accent/40"
+                          >
+                            再展开 {Math.min(40, filteredWatchItems.length - visibleWatchItems.length)} 只
+                          </button>
+                        </div>
+                      ) : filteredWatchItems.length > 10 ? (
+                        <div className="mt-1.5 flex items-center justify-between border-t border-line/50 pt-1.5 text-[10.5px] text-muted">
+                          <span>共 {filteredWatchItems.length} 只标的</span>
+                          <span>点代码进入个股深挖与 K 线分析</span>
+                        </div>
+                      ) : null}
+                    </>
                   )}
                 </div>
               ) : signals.state === "loading" ? (
@@ -2094,11 +2370,18 @@ function TrustPanel({
   watchItems: WatchlistQuote[];
   pulseCards: PulseCard[];
 }) {
-  const stats = { REALTIME: 0, DELAYED: 0, EOD: 0, STALE: 0, UNAVAILABLE: 0, UNKNOWN: 0 };
+  const stats = { REALTIME: 0, DELAYED: 0, EOD: 0, STALE: 0, DEFERRED: 0, UNAVAILABLE: 0, UNKNOWN: 0 };
   const all = [...watchItems, ...pulseCards];
   for (const q of all) {
     const k = q.quality_status;
-    if (k === "REALTIME" || k === "DELAYED" || k === "EOD" || k === "STALE" || k === "UNAVAILABLE") {
+    if (
+      k === "REALTIME" ||
+      k === "DELAYED" ||
+      k === "EOD" ||
+      k === "STALE" ||
+      k === "DEFERRED" ||
+      k === "UNAVAILABLE"
+    ) {
       stats[k] += 1;
     } else {
       stats.UNKNOWN += 1;
@@ -2109,6 +2392,7 @@ function TrustPanel({
     { label: "延迟", tone: "caution", value: stats.DELAYED },
     { label: "收盘", tone: "neutral", value: stats.EOD },
     { label: "缓存", tone: "caution", value: stats.STALE },
+    ...(stats.DEFERRED > 0 ? [{ label: "按需加载", tone: "neutral" as PillTone, value: stats.DEFERRED }] : []),
     { label: "不可用", tone: "negative", value: stats.UNAVAILABLE },
   ];
 

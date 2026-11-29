@@ -349,14 +349,17 @@ def _classify_delta(prev: Dict[str, Any], curr: Dict[str, Any]) -> Optional[Dict
     return deltas[0] if deltas else None
 
 
+MAX_TREND_RADAR_SYMBOLS = 24
+
+
 def scan_watchlist_trends(
     *,
     trigger_alerts: bool = True,
     force_refresh: bool = False,
 ) -> Dict[str, Any]:
-    """Scan all personal watchlist symbols, return multi-TF radar, and emit delta-only alerts."""
+    """Scan priority personal watchlist symbols (capped at 24 for speed), return multi-TF radar, and emit delta-only alerts."""
     ensure_trend_tables()
-    wl = get_watchlist()["items"]
+    wl = get_watchlist()["items"][:MAX_TREND_RADAR_SYMBOLS]
     webhook_cfg = _load_webhook_row()
     webhook_enabled = bool(webhook_cfg.get("enabled")) and bool(webhook_cfg.get("url"))
 

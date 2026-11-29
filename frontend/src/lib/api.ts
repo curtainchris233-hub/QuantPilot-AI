@@ -33,6 +33,7 @@ export type QualityStatus =
   | "DELAYED"
   | "EOD"
   | "STALE"
+  | "DEFERRED"
   | "UNAVAILABLE";
 
 export type Quote = {
@@ -1189,11 +1190,13 @@ export type PulseCard = {
 export type WatchlistItem = {
   symbol: string;
   canonical_symbol: string;
+  name?: string;
   market: "us_equity" | "hk_equity" | "a_share" | "crypto" | string;
   currency: string;
   market_timezone: string;
   group: string;
   note: string;
+  pinned?: boolean;
   added_at: string;
 };
 
@@ -1206,6 +1209,7 @@ export type WatchlistQuote = WatchlistItem & {
   pe_ratio: number | null;
   market_cap: number | null;
   quality_status: QualityStatus;
+  quote_deferred?: boolean;
   source: string;
   updated_at: string | null;
   in_portfolio: boolean;
@@ -1410,6 +1414,21 @@ export function removeWatchlistItem(
 ): Promise<{ status: string; watchlist: WatchlistResponse }> {
   const sym = encodeURIComponent(symbol.trim().toUpperCase());
   return request(`/api/workbench/watchlist/items/${sym}`, { method: "DELETE" });
+}
+
+export type WatchlistCatalogImportResponse = {
+  status: string;
+  added_symbols: number;
+  added_groups: number;
+  watchlist: WatchlistResponse;
+  groups: WatchlistGroupsResponse;
+};
+
+export function importWatchlistCatalog(): Promise<WatchlistCatalogImportResponse> {
+  return request<WatchlistCatalogImportResponse>("/api/workbench/watchlist/import-catalog", {
+    method: "POST",
+    timeoutMs: 30_000,
+  });
 }
 
 export function fetchMarketNews(params?: {

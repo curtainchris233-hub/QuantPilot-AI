@@ -439,8 +439,15 @@ function StrategyLabInner() {
       if (syms.length === 0) {
         toast({ tone: "info", title: "自选观察池暂无标的" });
       } else {
-        setBatchSymbols(syms.join(", "));
-        toast({ tone: "success", title: `已一键填入 ${syms.length} 只自选标的` });
+        const picked = syms.slice(0, 10);
+        setBatchSymbols(picked.join(", "));
+        toast({
+          tone: "success",
+          title:
+            syms.length > 10
+              ? `已填入前 10 只核心自选（共 ${syms.length} 只，单次批量上限 10 只）`
+              : `已一键填入 ${picked.length} 只自选标的`,
+        });
       }
     } catch (e) {
       toast({ tone: "danger", title: "读取自选失败", description: (e as ApiError).message });
@@ -760,7 +767,7 @@ function StrategyLabInner() {
                   ) : null}
                 </div>
                 {watchGroups.length > 0 ? (
-                  <div className="mt-1.5 flex flex-wrap items-center gap-1">
+                  <div className="mt-1.5 flex max-h-[82px] flex-wrap items-center gap-1 overflow-y-auto pr-0.5">
                     <span className="text-[10.5px] text-muted">分组快填：</span>
                     {watchGroups.map((g) => (
                       <button
@@ -768,11 +775,15 @@ function StrategyLabInner() {
                         type="button"
                         onClick={() => {
                           if (!g.symbols.length) return;
-                          setBatchSymbols(g.symbols.join(", "));
+                          const picked = g.symbols.slice(0, 10);
+                          setBatchSymbols(picked.join(", "));
                           toast({
                             tone: "info",
-                            title: `已导入「${g.name}」分组（${g.symbols.length} 只标的）`,
-                            durationMs: 2200,
+                            title:
+                              g.symbols.length > 10
+                                ? `已导入「${g.name}」前 10 只代表标的（共 ${g.symbols.length} 只，批量上限 10 只）`
+                                : `已导入「${g.name}」分组（${picked.length} 只标的）`,
+                            durationMs: 2400,
                           });
                         }}
                         className="pressable rounded-pill border border-line bg-panelSolid px-2 py-0.5 text-[10.5px] font-medium text-inkSoft hover:border-accent/40 hover:text-accentStrong"

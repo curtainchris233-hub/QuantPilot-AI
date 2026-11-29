@@ -14288,6 +14288,38 @@
         "title": "WalkForwardResponse",
         "type": "object"
       },
+      "WatchlistCatalogImportResponse": {
+        "additionalProperties": true,
+        "properties": {
+          "added_groups": {
+            "title": "Added Groups",
+            "type": "integer"
+          },
+          "added_symbols": {
+            "title": "Added Symbols",
+            "type": "integer"
+          },
+          "groups": {
+            "$ref": "#/components/schemas/WatchlistGroupsResponse"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "watchlist": {
+            "$ref": "#/components/schemas/WatchlistResponse"
+          }
+        },
+        "required": [
+          "status",
+          "added_symbols",
+          "added_groups",
+          "watchlist",
+          "groups"
+        ],
+        "title": "WatchlistCatalogImportResponse",
+        "type": "object"
+      },
       "WatchlistGroupMutationResponse": {
         "additionalProperties": true,
         "properties": {
@@ -24769,6 +24801,28 @@
           }
         },
         "summary": "Workbench Remove Symbol From Group",
+        "tags": [
+          "Workbench & Market Intelligence"
+        ]
+      }
+    },
+    "/api/workbench/watchlist/import-catalog": {
+      "post": {
+        "description": "Merge the full built-in 708-stock / 19-group multi-market catalog into the personal watchlist.",
+        "operationId": "workbench_import_watchlist_catalog_api_workbench_watchlist_import_catalog_post",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WatchlistCatalogImportResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Workbench Import Watchlist Catalog",
         "tags": [
           "Workbench & Market Intelligence"
         ]

@@ -50,6 +50,14 @@ class WatchlistGroupMutationResponse(FlexibleSchema):
     updated_at: Optional[str] = None
 
 
+class WatchlistCatalogImportResponse(FlexibleSchema):
+    status: str
+    added_symbols: int
+    added_groups: int
+    watchlist: WatchlistResponse
+    groups: WatchlistGroupsResponse
+
+
 class MarketNewsResponse(FlexibleSchema):
     as_of: str
     scope: str

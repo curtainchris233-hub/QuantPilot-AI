@@ -23,6 +23,7 @@ from intelligence.workbench_service import (
     get_watchlist,
     get_workbench_pulse,
     list_watchlist_groups,
+    merge_default_watchlist_catalog,
     remove_symbol_from_group,
     remove_watchlist_item,
     replace_watchlist,
@@ -38,6 +39,7 @@ from schemas.intelligence import (
     ShortOtcResponse,
     ThemeMasterListResponse,
     ThemeRotationResponse,
+    WatchlistCatalogImportResponse,
     WatchlistGroupMutationResponse,
     WatchlistGroupsResponse,
     WatchlistItemMutationResponse,
@@ -146,6 +148,16 @@ def workbench_remove_watchlist_item(symbol: str):
         "status": "REMOVED" if removed else "NOT_FOUND",
         "watchlist": watchlist,
     }
+
+
+@router.post(
+    "/api/workbench/watchlist/import-catalog",
+    response_model=WatchlistCatalogImportResponse,
+    response_model_exclude_unset=True,
+)
+def workbench_import_watchlist_catalog():
+    """Merge the full built-in 708-stock / 19-group multi-market catalog into the personal watchlist."""
+    return merge_default_watchlist_catalog()
 
 
 @router.get(

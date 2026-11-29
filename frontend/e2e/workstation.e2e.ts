@@ -721,6 +721,157 @@ test.describe("QuantPilot AI v4.5.0 Web Workstation Smoke & 390px Responsive Sui
     await expect(page.getByText("仅观察提醒 · 不是买卖指令")).toBeVisible();
   });
 
+  test("handles large multi-group watchlist search, pagination, and on-demand quote fetch cleanly", async ({
+    page,
+  }) => {
+    const sampleItems = [
+      {
+        symbol: "NVDA",
+        canonical_symbol: "NVDA",
+        name: "英伟达",
+        market: "us_equity",
+        currency: "USD",
+        market_timezone: "America/New_York",
+        group: "00｜核心投资池",
+        note: "",
+        added_at: "2026-11-28T12:00:00Z",
+        price: 142.5,
+        change: 3.2,
+        change_percent: 2.3,
+        volume: 1000000,
+        pe_ratio: 45,
+        market_cap: 3.4e12,
+        quality_status: "REALTIME",
+        quote_deferred: false,
+        source: "mock",
+        updated_at: "2026-11-28T12:00:00Z",
+        in_portfolio: false,
+        holding_quantity: 0,
+      },
+      ...Array.from({ length: 58 }, (_, idx) => ({
+        symbol: `SYM${idx + 1}`,
+        canonical_symbol: `SYM${idx + 1}`,
+        name: `示例标的 ${idx + 1}`,
+        market: "us_equity",
+        currency: "USD",
+        market_timezone: "America/New_York",
+        group: "02｜半导体与存储",
+        note: "",
+        added_at: "2026-11-28T12:00:00Z",
+        price: null,
+        change: null,
+        change_percent: null,
+        volume: null,
+        pe_ratio: null,
+        market_cap: null,
+        quality_status: "DEFERRED",
+        quote_deferred: true,
+        source: "deferred",
+        updated_at: null,
+        in_portfolio: false,
+        holding_quantity: 0,
+      })),
+      {
+        symbol: "RKLB",
+        canonical_symbol: "RKLB",
+        name: "Rocket Lab",
+        market: "us_equity",
+        currency: "USD",
+        market_timezone: "America/New_York",
+        group: "07｜太空军工与机器人",
+        note: "",
+        added_at: "2026-11-28T12:00:00Z",
+        price: null,
+        change: null,
+        change_percent: null,
+        volume: null,
+        pe_ratio: null,
+        market_cap: null,
+        quality_status: "DEFERRED",
+        quote_deferred: true,
+        source: "deferred",
+        updated_at: null,
+        in_portfolio: false,
+        holding_quantity: 0,
+      },
+    ];
+    const sampleGroups = Array.from({ length: 8 }, (_, idx) => ({
+      id: `grp-${idx + 1}`,
+      name: idx === 0 ? "00｜核心投资池" : idx === 6 ? "07｜太空军工与机器人" : `0${idx}｜主题分组`,
+      symbols: idx === 6 ? ["RKLB"] : ["NVDA", "SYM1"],
+      count: idx === 6 ? 1 : 2,
+      created_at: "2026-11-28T12:00:00Z",
+    }));
+
+    await page.route("**/api/workbench/pulse*", (route) =>
+      route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          as_of: "2026-11-28T12:00:00Z",
+          cache_hit: true,
+          sessions: [],
+          all_sessions: [],
+          market_regime: "NEUTRAL",
+          vix_level: 16.5,
+          vix_available: true,
+          markets: { us: [], hk: [], cn: [], macro: [] },
+          crypto_pulse: [],
+          watchlist: {
+            items: sampleItems,
+            count: sampleItems.length,
+            persisted: true,
+            updated_at: "2026-11-28T12:00:00Z",
+          },
+          movers: [],
+          earnings_radar: { upcoming: [], undisclosed_symbols: [], undisclosed_count: 0 },
+        }),
+      }),
+    );
+
+    await page.route("**/api/workbench/watchlist/groups*", (route) =>
+      route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({ groups: sampleGroups }),
+      }),
+    );
+
+    await page.route("**/api/market/quotes*", (route) =>
+      route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify([
+          {
+            symbol: "RKLB",
+            name: "Rocket Lab",
+            price: 28.64,
+            change: 1.42,
+            change_percent: 5.21,
+            quality_status: "DELAYED",
+            source: "mock_batch",
+            updated_at: "2026-11-28T12:00:00Z",
+          },
+        ]),
+      }),
+    );
+
+    await page.goto("/", { waitUntil: "domcontentloaded" });
+    const skipOnboarding = page.getByRole("button", { name: /跳过/ });
+    if (await skipOnboarding.isVisible().catch(() => false)) {
+      await skipOnboarding.click();
+    }
+
+    await page.getByRole("tab", { name: /自选 \(60\)/ }).click();
+    await expect(page.getByRole("button", { name: "全部 (60)" })).toBeVisible();
+    await expect(page.getByRole("button", { name: "展开全部 8 个分组" })).toBeVisible();
+    await expect(page.getByText("已显示 40 / 60 只")).toBeVisible();
+
+    await page.getByLabel("在关注列表中筛选标的").fill("RKLB");
+    await expect(page.getByText("Rocket Lab")).toBeVisible();
+    await expect(page.getByText("$28.64")).toBeVisible();
+  });
+
   test("verifies zero horizontal overflow at 390px mobile viewport across core workstation routes", async ({
     page,
   }) => {
