@@ -49,6 +49,13 @@
 - 顶部搜索框新增持久化「我的常用」标的星标收藏与一键移除（`Navbar.tsx`）。
 - 全面清理设置页、后台任务中心、导入导出卡片、云端同步弹窗、趋势判断复盘本与新手引导里的冷冰冰工程黑话（例如去掉 `subsystems_v2`、`HTTP 409 SYNC_VERSION_CONFLICT`、`BarIdentity`、`allow_formal_signals=false`、`有界并发/协作取消` 等外露给普通用户的开发术语）。
 
+### 7. 内置 708 只长桥多市场自选与 19 个主题分组 + 云端公开情报打通（`PR #42–#43`）
+- **云端公开访问打通（`PR #42`）**：云端部署下未登录访客可直接浏览主题轮动、放量异动观察、官方公告、行业景气、做空/场外说明与数据源透明清单等只读市场情报，私有账户与写操作继续严格隔离。
+- **内置 708 只多市场自选库与 19 个完整分组（`PR #43`）**：
+  - `backend/intelligence/default_watchlist_catalog.json` 内置 **708 只**有效标的（681 美股/ETF + 15 A 股 + 11 港股 + 1 加密现货 `BTC-USDT`）与 **19 个**长桥主题分组（`00｜核心投资池`、`00B｜近期交易机会`、`01｜科技巨头与核心关注` … `17｜宏观商品债券与私募`），诚实剔除 17 个不支持的期权合约、内部指数与未上市/非覆盖市场代码，并打入桌面端侧车（`quantpilot_local.spec`）。
+  - 首屏并行刷新前 36 只核心/持仓/置顶实时报价，其余标的毫秒级透传公司名称并在切分组或搜索时按需批量拉价（`GET /api/market/quotes` 并行加速），首页支持 19 分组折叠展开、实时筛选与 40 条分页。
+  - 新增 `POST /api/workbench/watchlist/import-catalog`，支持老数据库一键无损合并补齐全部 708 只标的与 19 个分组。
+
 ---
 
 ## 二、`v1.2` 验收口径诚实对照（`A49–A78`）
@@ -63,9 +70,9 @@
 | `A60–A62` SEC 官方公告、Form 4 区分股权激励与诚实一致预期 | ✅ 已实现并自动测试通过 | `test_a61_form4_separates_open_market_from_grants_tax_and_10b5_1`、`test_a60_a62_*` |
 | `A63` 行业景气 KPI 结构化字典（AI 资本开支 / 存储 / 电力） | ✅ 已实现并自动测试通过 | `test_a63_industry_kpi_dictionary` |
 | `A64` 实体消歧（SpaceX/TSLA、PacSun/NVDA）与新闻聚类去重 | ✅ 已实现并自动测试通过 | `test_a64_news_entity_disambiguation_and_syndicate_clustering` |
-| `A65, A76` 移动端 390px 零横向溢出 + 全站大白话卡片 E2E | ✅ 已实现并 Playwright 通过 | `frontend/e2e/workstation.e2e.ts`（桌面 `1366x768` + 手机 `390x844`） |
+| `A65, A76` 移动端 390px 零横向溢出 + 全站大白话卡片 E2E | ✅ 已实现并 Playwright 通过 | `frontend/e2e/workstation.e2e.ts`（桌面 `1366x768` + 手机 `390x844`，共 12 项） |
 | `A66–A67` FINRA 做空总仓位 / 当日卖空占比 / 延迟场外周报拆分 | ✅ 已实现并自动测试通过 | `test_a66_a67_finra_short_and_ats_strict_separation` |
 | `A68–A72` 商业付费源（OPRA 实时期权 / SIP 逐笔 / 实盘链上） | ⏸️ 诚实未接入（按设计降级） | 未订阅高价商业授权前一律如实显示「暂未接入」，绝不伪造数据或触碰私钥 |
 | `A73–A74` 情报候选因子隔离注册与前缀截断零泄漏验证 | ✅ 已实现并自动测试通过 | `test_a73_a74_candidate_factors_isolated_and_zero_leakage` |
 | `A75` 每日早报 6 段大白话三分钟速读清单 | ✅ 已实现并自动测试通过 | `test_a75_daily_report_plain_six_section_digest` |
-| `A77–A78` 安全扫描、OpenAPI 零漂移与全量回归 CI | ✅ 全部通过 | 0 安全命中、193 操作 / 198 Schema 0 漂移 |
+| `A77–A78` 安全扫描、OpenAPI 零漂移与全量回归 CI | ✅ 全部通过 | 0 安全命中、194 操作 / 199 Schema 0 漂移，三平台桌面打包全绿 |
