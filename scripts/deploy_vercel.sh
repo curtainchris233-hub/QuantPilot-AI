@@ -143,7 +143,9 @@ import json
 import os
 import secrets
 import sys
+import time
 from urllib.error import HTTPError
+from urllib.parse import urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 team_id, project_id, url, path = sys.argv[1:]
@@ -169,12 +171,31 @@ def update_bypass(payload):
         pass
 
 
+def read_staged(request):
+    for delay in (1, 2, 4, 8, None):
+        try:
+            with opener.open(request, timeout=48) as response:
+                return response.read()
+        except HTTPError as exc:
+            warming_up = exc.code in (401, 403)
+            if exc.code == 302:
+                location = urlsplit(exc.headers.get("Location", ""))
+                warming_up = (
+                    location.scheme == "https"
+                    and location.netloc == "vercel.com"
+                    and location.path == "/sso-api"
+                )
+            if delay is None or not warming_up:
+                raise
+            exc.close()
+            time.sleep(delay)
+
+
 try:
     try:
         update_bypass({"generate": {"secret": secret, "note": "CI staged verification", "isEnvVar": False}})
         request = Request(url + path, headers={"x-vercel-protection-bypass": secret})
-        with opener.open(request, timeout=48) as response:
-            body = response.read()
+        body = read_staged(request)
         if path == "/healthz":
             passed = json.loads(body).get("status") == "HEALTHY"
         else:
