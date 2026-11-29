@@ -1,0 +1,60 @@
+name: Check Vercel deployment account
+
+on:
+  push:
+    branches: [codex/vercel-account-check-20261129]
+
+permissions: {}
+
+jobs:
+  identity:
+    if: github.repository == 'curtainchris233-hub/QuantPilot-AI'
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Read account and team names from Vercel
+        env:
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+          import re
+          from urllib.error import HTTPError, URLError
+          from urllib.request import HTTPRedirectHandler, Request, build_opener
+
+          token = os.environ["VERCEL_TOKEN"]
+          if not token:
+              raise SystemExit("Vercel check: the repository has no VERCEL_TOKEN.")
+
+          class NoRedirect(HTTPRedirectHandler):
+              def redirect_request(self, req, fp, code, msg, headers, newurl):
+                  return None
+
+          opener = build_opener(NoRedirect())
+
+          def get(path):
+              request = Request("https://api.vercel.com" + path, headers={
+                  "Authorization": "Bearer " + token,
+                  "Accept": "application/json",
+              })
+              try:
+                  with opener.open(request, timeout=15) as response:
+                      return json.load(response)
+              except HTTPError as error:
+                  print(f"Vercel check: {path} returned HTTP {error.code}.")
+              except (URLError, ValueError):
+                  print(f"Vercel check: {path} did not return a usable response.")
+              return {}
+
+          def label(value):
+              return str(value) if re.fullmatch(r"[a-zA-Z0-9_-]{1,96}", str(value)) else "unavailable"
+
+          user = get("/v2/user").get("user", {})
+          print("Vercel check: username " + label(user.get("username", "")))
+          teams = get("/v2/teams?limit=100").get("teams", [])
+          for team in teams:
+              print("Vercel check: team " + label(team.get("slug", "")) + " " + label(team.get("id", "")))
+          if not teams and not user.get("username"):
+              raise SystemExit("Vercel check: account could not be verified.")
+          PY
