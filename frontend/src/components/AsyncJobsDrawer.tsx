@@ -33,6 +33,8 @@ const JOB_TYPE_LABEL: Record<LocalJobType, string> = {
   parameter_sweep: "参数网格扫描",
   screener_scan: "跨市场选股扫描",
   ml_evaluate: "ML 概率推演",
+  portfolio_backtest: "多标组合回测",
+  strategy_evolution: "参数防过拟合进化",
 };
 
 function jobStatusMeta(status: string): { label: string; tone: PillTone } {

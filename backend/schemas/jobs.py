@@ -6,7 +6,14 @@ from typing import Any, Dict, List, Literal, Optional
 from pydantic import BaseModel, Field
 from schemas.common import FlexibleSchema
 
-JobTypeLiteral = Literal["backtest", "parameter_sweep", "screener_scan", "ml_evaluate"]
+JobTypeLiteral = Literal[
+    "backtest",
+    "parameter_sweep",
+    "screener_scan",
+    "ml_evaluate",
+    "portfolio_backtest",
+    "strategy_evolution",
+]
 JobStatusLiteral = Literal["QUEUED", "RUNNING", "SUCCEEDED", "FAILED", "CANCELLED"]
 
 

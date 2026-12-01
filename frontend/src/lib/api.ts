@@ -6532,7 +6532,13 @@ export async function exportMarketDataset(
   };
 }
 
-export type LocalJobType = "backtest" | "parameter_sweep" | "screener_scan" | "ml_evaluate";
+export type LocalJobType =
+  | "backtest"
+  | "parameter_sweep"
+  | "screener_scan"
+  | "ml_evaluate"
+  | "portfolio_backtest"
+  | "strategy_evolution";
 export type LocalJobStatus = "QUEUED" | "RUNNING" | "SUCCEEDED" | "FAILED" | "CANCELLED";
 
 export type LocalJobRecord = {
@@ -7277,6 +7283,8 @@ export type EngineLibraryItem = {
   risk_note_zh?: string;
   params: EngineParamSpec[];
   dsl_spec?: Record<string, unknown>;
+  default_universe?: string;
+  benchmark_symbol?: string;
   source_code: string;
 };
 
@@ -7791,5 +7799,246 @@ export function testEngineSubscription(subId: number): Promise<{
     timeoutMs: 60_000,
   });
 }
+
+/* ------------------------------------------- v5.0 Phase 3: Portfolio Backtest, Evolution & Versions */
+
+export type EnginePortfolioMetrics = {
+  initial_capital: number;
+  final_equity: number;
+  total_return_pct: number;
+  gross_return_pct: number;
+  cost_drag_pct: number;
+  benchmark_symbol: string;
+  benchmark_return_pct: number;
+  excess_return_pct: number;
+  cagr_pct: number;
+  annual_volatility_pct: number;
+  sharpe_ratio: number;
+  sortino_ratio: number;
+  calmar_ratio: number;
+  max_drawdown_pct: number;
+  max_drawdown_duration_days: number;
+  win_rate_pct: number;
+  profit_factor: number;
+  trade_count: number;
+  closed_trade_count: number;
+  rebalance_count: number;
+  avg_holdings: number;
+  annual_turnover_pct: number;
+  total_fees: number;
+  total_slippage: number;
+};
+
+export type EnginePortfolioBacktestResponse = {
+  name_zh: string;
+  kind: string;
+  code_hash: string;
+  universe_ref: string;
+  universe_label_zh?: string | null;
+  symbols_evaluated: number;
+  symbols_skipped: number;
+  markets: string[];
+  start_date: string;
+  end_date: string;
+  trading_days: number;
+  rebalance: string;
+  top_n: number;
+  weight_scheme: string;
+  params: Record<string, unknown>;
+  realistic_costs: boolean;
+  metrics: EnginePortfolioMetrics;
+  execution_diagnostics: {
+    execution_model_version?: string;
+    suspended_skips?: number;
+    limit_locked_skips?: number;
+    t_plus_one_skips?: number;
+    stop_loss_exits?: number;
+    partial_fills_count?: number;
+    gap_stop_fills_count?: number;
+  };
+  plain_summary_zh: string;
+  disclosures_zh: string[];
+  equity_curve: {
+    date: string;
+    equity: number;
+    benchmark: number;
+    drawdown_pct: number;
+    cash_pct: number;
+    holdings_count: number;
+  }[];
+  monthly_returns: { year: number; month: number; ym: string; return_pct: number }[];
+  symbol_contributions: {
+    symbol: string;
+    trades: number;
+    realized_pnl: number;
+    unrealized_pnl: number;
+    total_pnl: number;
+    return_contrib_pct: number;
+  }[];
+  rebalance_history: {
+    date: string;
+    holdings_count: number;
+    buys: string[];
+    sells: string[];
+    turnover_pct: number;
+    cash_weight_pct: number;
+    target_symbols: string[];
+  }[];
+  trades: {
+    date: string;
+    symbol: string;
+    side: "BUY" | "SELL" | string;
+    qty: number;
+    price: number;
+    notional: number;
+    fee: number;
+    slippage: number;
+    realized_pnl: number | null;
+    reason: string;
+  }[];
+  current_holdings: {
+    symbol: string;
+    qty: number;
+    avg_cost: number;
+    last_price: number;
+    market_value: number;
+    weight_pct: number;
+  }[];
+};
+
+export type EngineEvolutionLeaderboardRow = {
+  rank: number;
+  is_baseline: boolean;
+  params: Record<string, unknown>;
+  robustness_score: number;
+  decay_ratio: number;
+  is_return_pct: number;
+  is_sharpe: number;
+  oos_return_pct: number;
+  oos_sharpe: number;
+  oos_max_drawdown_pct: number;
+  oos_trades: number;
+  holdout_return_pct: number | null;
+  holdout_sharpe: number | null;
+  holdout_max_drawdown_pct: number | null;
+  verdict: "PASS" | "WARN" | "REJECT" | string | null;
+  verdict_summary_zh: string | null;
+};
+
+export type EngineEvolutionRunResponse = {
+  name_zh: string;
+  kind: string;
+  code_hash: string;
+  universe_ref: string;
+  universe_label_zh?: string | null;
+  symbols_evaluated: number;
+  search_method: string;
+  trials_evaluated: number;
+  windows: {
+    in_sample: { start: string; end: string };
+    out_of_sample: { start: string; end: string };
+    holdout_blind: { start: string; end: string };
+  };
+  verdict: "PASS" | "WARN" | "REJECT" | string;
+  verdict_summary_zh: string;
+  champion: {
+    params: Record<string, unknown>;
+    robustness_score: number;
+    decay_ratio: number;
+    is_metrics: EnginePortfolioMetrics;
+    oos_metrics: EnginePortfolioMetrics;
+    holdout_metrics: EnginePortfolioMetrics;
+    verdict: string;
+    verdict_summary_zh: string;
+  };
+  baseline: {
+    params: Record<string, unknown>;
+    robustness_score: number;
+    is_metrics: EnginePortfolioMetrics;
+    oos_metrics: EnginePortfolioMetrics;
+    holdout_metrics: EnginePortfolioMetrics | null;
+    verdict: string | null;
+  };
+  leaderboard: EngineEvolutionLeaderboardRow[];
+  champion_backtest: EnginePortfolioBacktestResponse;
+};
+
+export type EngineStrategyVersionItem = {
+  id: number;
+  source_id?: number | null;
+  template_id?: string | null;
+  version_tag: string;
+  name_zh: string;
+  kind: string;
+  universe_ref: string;
+  benchmark_symbol: string;
+  code_hash: string;
+  source_code_snapshot: string;
+  params: Record<string, unknown>;
+  metrics_is?: EnginePortfolioMetrics | null;
+  metrics_oos?: EnginePortfolioMetrics | null;
+  metrics_holdout?: EnginePortfolioMetrics | null;
+  metrics_full?: EnginePortfolioMetrics | null;
+  verdict: "PASS" | "WARN" | "REJECT" | string;
+  verdict_summary_zh?: string | null;
+  lifecycle_status: "VALIDATED" | "SIGNAL_TRACKING" | "PAPER" | "LIVE" | "RETIRED" | string;
+  note_zh?: string | null;
+  is_archived: boolean;
+  created_at?: string | null;
+  updated_at?: string | null;
+};
+
+export function runEnginePortfolioBacktest(
+  payload: Record<string, unknown>,
+): Promise<EnginePortfolioBacktestResponse> {
+  return request<EnginePortfolioBacktestResponse>("/api/engine/backtest/portfolio", {
+    method: "POST",
+    body: JSON.stringify(payload),
+    timeoutMs: 90_000,
+  });
+}
+
+export function runEngineStrategyEvolution(
+  payload: Record<string, unknown>,
+): Promise<EngineEvolutionRunResponse> {
+  return request<EngineEvolutionRunResponse>("/api/engine/evolution/run", {
+    method: "POST",
+    body: JSON.stringify(payload),
+    timeoutMs: 120_000,
+  });
+}
+
+export function fetchEngineVersions(params?: {
+  include_archived?: boolean;
+  kind?: string;
+}): Promise<{ count: number; items: EngineStrategyVersionItem[] }> {
+  const qs = new URLSearchParams();
+  if (params?.include_archived) qs.set("include_archived", "true");
+  if (params?.kind) qs.set("kind", params.kind);
+  const suffix = qs.toString() ? `?${qs.toString()}` : "";
+  return request(`/api/engine/versions${suffix}`, { timeoutMs: 15_000 });
+}
+
+export function freezeEngineStrategyVersion(
+  payload: Record<string, unknown>,
+): Promise<EngineStrategyVersionItem> {
+  return request<EngineStrategyVersionItem>("/api/engine/versions", {
+    method: "POST",
+    body: JSON.stringify(payload),
+    timeoutMs: 20_000,
+  });
+}
+
+export function updateEngineStrategyVersion(
+  versionId: number,
+  payload: { note_zh?: string; is_archived?: boolean; lifecycle_status?: string },
+): Promise<EngineStrategyVersionItem> {
+  return request<EngineStrategyVersionItem>(`/api/engine/versions/${versionId}`, {
+    method: "PATCH",
+    body: JSON.stringify(payload),
+    timeoutMs: 15_000,
+  });
+}
+
 
 

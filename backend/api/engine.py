@@ -51,19 +51,26 @@ from engine.signals.signal_registry import (
     reset_signal_config,
     save_effective_signal_config,
 )
+from engine.portfolio_runner import (
+    execute_evolution_request,
+    execute_portfolio_backtest_request,
+    resolve_strategy_input,
+)
 from engine.universe_resolver import list_all_universe_options, resolve_universe
 from library.catalog import get_library_item, list_library_items
-from models.engine_models import EngineStrategySource
+from models.engine_models import EngineStrategySource, EngineStrategyVersion
 from schemas.engine import (
     EngineCompileResponse,
     EngineDeleteResponse,
     EngineDslEvaluateResponse,
     EngineDslSpecResponse,
+    EngineEvolutionRunResponse,
     EngineIndicatorPreviewResponse,
     EngineLibraryItemResponse,
     EngineLibraryResponse,
     EnginePatternCatalogResponse,
     EnginePatternScanResponse,
+    EnginePortfolioBacktestResponse,
     EngineSignalBacktestResponse,
     EngineSignalCatalogResponse,
     EngineSignalConfigResponse,
@@ -71,6 +78,8 @@ from schemas.engine import (
     EngineSignalScanResponse,
     EngineSourceItem,
     EngineSourceListResponse,
+    EngineStrategyVersionItem,
+    EngineStrategyVersionListResponse,
     EngineSubscriptionItemResponse,
     EngineSubscriptionsListResponse,
     EngineSubscriptionTestResponse,
@@ -831,3 +840,235 @@ def test_engine_subscription(sub_id: int):
         raise HTTPException(status_code=404, detail={"code": "SUBSCRIPTION_NOT_FOUND", "message": str(exc)}) from exc
     except ValueError as exc:
         raise HTTPException(status_code=400, detail={"code": "SUBSCRIPTION_TEST_FAILED", "message": str(exc)}) from exc
+
+
+# =============================================================================
+# 7. Unified Multi-Symbol Portfolio Backtest & Parameter Evolution (Phase 3)
+# =============================================================================
+
+
+@router.post(
+    "/backtest/portfolio",
+    response_model=EnginePortfolioBacktestResponse,
+    response_model_exclude_unset=True,
+)
+def run_engine_portfolio_backtest(payload: Dict[str, Any] = Body(default={})):
+    """Run a fast synchronous multi-symbol portfolio backtest (capped at 35 symbols; larger pools use /api/jobs)."""
+    try:
+        return execute_portfolio_backtest_request(payload, max_symbols_cap=35)
+    except (DslSyntaxError, SandboxValidationError, ValueError) as exc:
+        raise HTTPException(
+            status_code=400,
+            detail={"code": "PORTFOLIO_BACKTEST_INVALID", "message": str(exc)},
+        ) from exc
+
+
+@router.post(
+    "/evolution/run",
+    response_model=EngineEvolutionRunResponse,
+    response_model_exclude_unset=True,
+)
+def run_engine_strategy_evolution(payload: Dict[str, Any] = Body(default={})):
+    """Run a bounded synchronous IS/OOS/Holdout evolution (up to 16 trials); larger runs should use POST /api/jobs."""
+    try:
+        return execute_evolution_request(payload, max_symbols_cap=35, max_trials_cap=16)
+    except (DslSyntaxError, SandboxValidationError, ValueError) as exc:
+        raise HTTPException(
+            status_code=400,
+            detail={"code": "STRATEGY_EVOLUTION_INVALID", "message": str(exc)},
+        ) from exc
+
+
+# =============================================================================
+# 8. Immutable Frozen Strategy Versions (Phase 3 -> Phase 4 Deployment Bridge)
+# =============================================================================
+
+_ALLOWED_VERSION_LIFECYCLE = frozenset({"VALIDATED", "SIGNAL_TRACKING", "PAPER", "LIVE", "RETIRED"})
+_ALLOWED_VERSION_VERDICTS = frozenset({"PASS", "WARN", "REJECT"})
+
+
+def _serialize_version(row: EngineStrategyVersion) -> Dict[str, Any]:
+    return {
+        "id": row.id,
+        "source_id": row.source_id,
+        "template_id": row.template_id,
+        "version_tag": row.version_tag,
+        "name_zh": row.name_zh,
+        "kind": row.kind,
+        "universe_ref": row.universe_ref,
+        "benchmark_symbol": row.benchmark_symbol,
+        "code_hash": row.code_hash,
+        "source_code_snapshot": row.source_code_snapshot,
+        "params": _parse_json(row.params_json, {}),
+        "metrics_is": _parse_json(row.metrics_is_json, None),
+        "metrics_oos": _parse_json(row.metrics_oos_json, None),
+        "metrics_holdout": _parse_json(row.metrics_holdout_json, None),
+        "metrics_full": _parse_json(row.metrics_full_json, None),
+        "verdict": row.verdict,
+        "verdict_summary_zh": row.verdict_summary_zh,
+        "lifecycle_status": row.lifecycle_status,
+        "note_zh": row.note_zh,
+        "is_archived": bool(row.is_archived),
+        "created_at": _iso_utc(row.created_at),
+        "updated_at": _iso_utc(row.updated_at),
+    }
+
+
+@router.get(
+    "/versions",
+    response_model=EngineStrategyVersionListResponse,
+    response_model_exclude_unset=True,
+)
+def list_engine_strategy_versions(
+    include_archived: bool = Query(False),
+    kind: Optional[str] = Query(None),
+    limit: int = Query(50, ge=1, le=200),
+):
+    """List immutable frozen strategy versions ordered newest-first."""
+    database.ensure_engine_tables()
+    db = database.SessionLocal()
+    try:
+        q = db.query(EngineStrategyVersion)
+        if not include_archived:
+            q = q.filter(EngineStrategyVersion.is_archived == False)  # noqa: E712
+        if kind:
+            q = q.filter(EngineStrategyVersion.kind == kind.strip().lower())
+        rows = q.order_by(EngineStrategyVersion.created_at.desc(), EngineStrategyVersion.id.desc()).limit(limit).all()
+        items = [_serialize_version(r) for r in rows]
+        return {"count": len(items), "items": items}
+    finally:
+        db.close()
+
+
+@router.post(
+    "/versions",
+    response_model=EngineStrategyVersionItem,
+    response_model_exclude_unset=True,
+)
+def freeze_engine_strategy_version(payload: Dict[str, Any] = Body(default={})):
+    """Freeze an immutable strategy version snapshot (code + params + audit metrics)."""
+    try:
+        resolved = resolve_strategy_input(payload)
+    except (DslSyntaxError, ValueError) as exc:
+        raise HTTPException(
+            status_code=400,
+            detail={"code": "VERSION_FREEZE_INVALID", "message": str(exc)},
+        ) from exc
+
+    kind = resolved["kind"]
+    source_code = resolved["source_code"]
+    if kind == "dsl_cross_section":
+        try:
+            compiled = compile_strategy_dsl(source_code)
+            code_hash = compiled.code_hash
+        except DslSyntaxError as exc:
+            raise HTTPException(status_code=400, detail={"code": "DSL_SYNTAX_ERROR", "message": str(exc)}) from exc
+    else:
+        try:
+            validate_v2_source_ast(source_code)
+            code_hash = compute_code_hash(source_code)
+        except SandboxValidationError as exc:
+            raise HTTPException(status_code=400, detail={"code": "SANDBOX_VALIDATION_ERROR", "message": str(exc)}) from exc
+
+    verdict = str(payload.get("verdict") or "WARN").strip().upper()
+    if verdict not in _ALLOWED_VERSION_VERDICTS:
+        verdict = "WARN"
+
+    database.ensure_engine_tables()
+    db = database.SessionLocal()
+    try:
+        # Auto-generate monotonic version tag per strategy name / source if omitted
+        custom_tag = str(payload.get("version_tag") or "").strip()
+        if not custom_tag:
+            existing_count = (
+                db.query(EngineStrategyVersion)
+                .filter(EngineStrategyVersion.name_zh == resolved["name_zh"])
+                .count()
+            )
+            custom_tag = f"v{existing_count + 1}"
+
+        row = EngineStrategyVersion(
+            source_id=resolved.get("source_id"),
+            template_id=resolved.get("template_id"),
+            version_tag=custom_tag[:64],
+            name_zh=resolved["name_zh"][:140],
+            kind=kind,
+            universe_ref=resolved["universe_ref"][:160],
+            benchmark_symbol=resolved["benchmark_symbol"][:32],
+            code_hash=code_hash,
+            source_code_snapshot=source_code,
+            params_json=json.dumps(resolved["params"], ensure_ascii=False, sort_keys=True),
+            metrics_is_json=json.dumps(payload["metrics_is"], ensure_ascii=False)
+            if payload.get("metrics_is") is not None
+            else None,
+            metrics_oos_json=json.dumps(payload["metrics_oos"], ensure_ascii=False)
+            if payload.get("metrics_oos") is not None
+            else None,
+            metrics_holdout_json=json.dumps(payload["metrics_holdout"], ensure_ascii=False)
+            if payload.get("metrics_holdout") is not None
+            else None,
+            metrics_full_json=json.dumps(payload["metrics_full"], ensure_ascii=False)
+            if payload.get("metrics_full") is not None
+            else None,
+            verdict=verdict,
+            verdict_summary_zh=str(payload.get("verdict_summary_zh") or "").strip() or None,
+            lifecycle_status="VALIDATED",
+            note_zh=str(payload.get("note_zh") or "").strip() or None,
+            is_archived=False,
+        )
+        db.add(row)
+        db.commit()
+        db.refresh(row)
+        return _serialize_version(row)
+    finally:
+        db.close()
+
+
+@router.get(
+    "/versions/{version_id}",
+    response_model=EngineStrategyVersionItem,
+    response_model_exclude_unset=True,
+)
+def get_engine_strategy_version(version_id: int):
+    database.ensure_engine_tables()
+    db = database.SessionLocal()
+    try:
+        row = db.query(EngineStrategyVersion).filter(EngineStrategyVersion.id == int(version_id)).first()
+        if row is None:
+            raise HTTPException(status_code=404, detail={"code": "VERSION_NOT_FOUND", "message": "未找到该策略版本。"})
+        return _serialize_version(row)
+    finally:
+        db.close()
+
+
+@router.patch(
+    "/versions/{version_id}",
+    response_model=EngineStrategyVersionItem,
+    response_model_exclude_unset=True,
+)
+def patch_engine_strategy_version(version_id: int, payload: Dict[str, Any] = Body(default={})):
+    """Update metadata/lifecycle/archive state on a frozen version (code & params stay strictly immutable)."""
+    database.ensure_engine_tables()
+    db = database.SessionLocal()
+    try:
+        row = db.query(EngineStrategyVersion).filter(EngineStrategyVersion.id == int(version_id)).first()
+        if row is None:
+            raise HTTPException(status_code=404, detail={"code": "VERSION_NOT_FOUND", "message": "未找到该策略版本。"})
+        if "note_zh" in payload:
+            row.note_zh = str(payload.get("note_zh") or "").strip() or None
+        if "is_archived" in payload:
+            row.is_archived = bool(payload.get("is_archived"))
+        if "lifecycle_status" in payload and payload.get("lifecycle_status"):
+            status_val = str(payload["lifecycle_status"]).strip().upper()
+            if status_val not in _ALLOWED_VERSION_LIFECYCLE:
+                raise HTTPException(
+                    status_code=400,
+                    detail={"code": "INVALID_LIFECYCLE_STATUS", "message": f"不支持的生命周期状态：{status_val}"},
+                )
+            row.lifecycle_status = status_val
+        db.commit()
+        db.refresh(row)
+        return _serialize_version(row)
+    finally:
+        db.close()
+

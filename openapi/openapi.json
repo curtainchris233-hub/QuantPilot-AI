@@ -2702,6 +2702,104 @@
         "title": "EngineDslSpecResponse",
         "type": "object"
       },
+      "EngineEvolutionRunResponse": {
+        "additionalProperties": true,
+        "properties": {
+          "baseline": {
+            "additionalProperties": true,
+            "default": {},
+            "title": "Baseline",
+            "type": "object"
+          },
+          "champion": {
+            "additionalProperties": true,
+            "default": {},
+            "title": "Champion",
+            "type": "object"
+          },
+          "champion_backtest": {
+            "additionalProperties": true,
+            "default": {},
+            "title": "Champion Backtest",
+            "type": "object"
+          },
+          "code_hash": {
+            "title": "Code Hash",
+            "type": "string"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "leaderboard": {
+            "default": [],
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Leaderboard",
+            "type": "array"
+          },
+          "name_zh": {
+            "title": "Name Zh",
+            "type": "string"
+          },
+          "search_method": {
+            "title": "Search Method",
+            "type": "string"
+          },
+          "symbols_evaluated": {
+            "title": "Symbols Evaluated",
+            "type": "integer"
+          },
+          "trials_evaluated": {
+            "title": "Trials Evaluated",
+            "type": "integer"
+          },
+          "universe_label_zh": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Universe Label Zh"
+          },
+          "universe_ref": {
+            "title": "Universe Ref",
+            "type": "string"
+          },
+          "verdict": {
+            "title": "Verdict",
+            "type": "string"
+          },
+          "verdict_summary_zh": {
+            "title": "Verdict Summary Zh",
+            "type": "string"
+          },
+          "windows": {
+            "additionalProperties": true,
+            "default": {},
+            "title": "Windows",
+            "type": "object"
+          }
+        },
+        "required": [
+          "name_zh",
+          "kind",
+          "code_hash",
+          "universe_ref",
+          "symbols_evaluated",
+          "search_method",
+          "trials_evaluated",
+          "verdict",
+          "verdict_summary_zh"
+        ],
+        "title": "EngineEvolutionRunResponse",
+        "type": "object"
+      },
       "EngineIndicatorPreviewResponse": {
         "additionalProperties": true,
         "properties": {
@@ -2964,6 +3062,184 @@
           "as_of"
         ],
         "title": "EnginePatternScanResponse",
+        "type": "object"
+      },
+      "EnginePortfolioBacktestResponse": {
+        "additionalProperties": true,
+        "properties": {
+          "code_hash": {
+            "title": "Code Hash",
+            "type": "string"
+          },
+          "current_holdings": {
+            "default": [],
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Current Holdings",
+            "type": "array"
+          },
+          "disclosures_zh": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Disclosures Zh",
+            "type": "array"
+          },
+          "end_date": {
+            "title": "End Date",
+            "type": "string"
+          },
+          "equity_curve": {
+            "default": [],
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Equity Curve",
+            "type": "array"
+          },
+          "execution_diagnostics": {
+            "additionalProperties": true,
+            "default": {},
+            "title": "Execution Diagnostics",
+            "type": "object"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "markets": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Markets",
+            "type": "array"
+          },
+          "metrics": {
+            "additionalProperties": true,
+            "default": {},
+            "title": "Metrics",
+            "type": "object"
+          },
+          "monthly_returns": {
+            "default": [],
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Monthly Returns",
+            "type": "array"
+          },
+          "name_zh": {
+            "title": "Name Zh",
+            "type": "string"
+          },
+          "params": {
+            "additionalProperties": true,
+            "default": {},
+            "title": "Params",
+            "type": "object"
+          },
+          "plain_summary_zh": {
+            "title": "Plain Summary Zh",
+            "type": "string"
+          },
+          "realistic_costs": {
+            "default": true,
+            "title": "Realistic Costs",
+            "type": "boolean"
+          },
+          "rebalance": {
+            "title": "Rebalance",
+            "type": "string"
+          },
+          "rebalance_history": {
+            "default": [],
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Rebalance History",
+            "type": "array"
+          },
+          "start_date": {
+            "title": "Start Date",
+            "type": "string"
+          },
+          "symbol_contributions": {
+            "default": [],
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Symbol Contributions",
+            "type": "array"
+          },
+          "symbols_evaluated": {
+            "title": "Symbols Evaluated",
+            "type": "integer"
+          },
+          "symbols_skipped": {
+            "default": 0,
+            "title": "Symbols Skipped",
+            "type": "integer"
+          },
+          "top_n": {
+            "title": "Top N",
+            "type": "integer"
+          },
+          "trades": {
+            "default": [],
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Trades",
+            "type": "array"
+          },
+          "trading_days": {
+            "title": "Trading Days",
+            "type": "integer"
+          },
+          "universe_label_zh": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Universe Label Zh"
+          },
+          "universe_ref": {
+            "title": "Universe Ref",
+            "type": "string"
+          },
+          "weight_scheme": {
+            "title": "Weight Scheme",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name_zh",
+          "kind",
+          "code_hash",
+          "universe_ref",
+          "symbols_evaluated",
+          "start_date",
+          "end_date",
+          "trading_days",
+          "rebalance",
+          "top_n",
+          "weight_scheme",
+          "plain_summary_zh"
+        ],
+        "title": "EnginePortfolioBacktestResponse",
         "type": "object"
       },
       "EngineSignalBacktestResponse": {
@@ -3534,6 +3810,212 @@
           "count"
         ],
         "title": "EngineSourceListResponse",
+        "type": "object"
+      },
+      "EngineStrategyVersionItem": {
+        "additionalProperties": true,
+        "properties": {
+          "benchmark_symbol": {
+            "title": "Benchmark Symbol",
+            "type": "string"
+          },
+          "code_hash": {
+            "title": "Code Hash",
+            "type": "string"
+          },
+          "created_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created At"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "is_archived": {
+            "default": false,
+            "title": "Is Archived",
+            "type": "boolean"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "lifecycle_status": {
+            "title": "Lifecycle Status",
+            "type": "string"
+          },
+          "metrics_full": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Metrics Full"
+          },
+          "metrics_holdout": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Metrics Holdout"
+          },
+          "metrics_is": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Metrics Is"
+          },
+          "metrics_oos": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Metrics Oos"
+          },
+          "name_zh": {
+            "title": "Name Zh",
+            "type": "string"
+          },
+          "note_zh": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note Zh"
+          },
+          "params": {
+            "additionalProperties": true,
+            "default": {},
+            "title": "Params",
+            "type": "object"
+          },
+          "source_code_snapshot": {
+            "title": "Source Code Snapshot",
+            "type": "string"
+          },
+          "source_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Id"
+          },
+          "template_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Template Id"
+          },
+          "universe_ref": {
+            "title": "Universe Ref",
+            "type": "string"
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated At"
+          },
+          "verdict": {
+            "title": "Verdict",
+            "type": "string"
+          },
+          "verdict_summary_zh": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Verdict Summary Zh"
+          },
+          "version_tag": {
+            "title": "Version Tag",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "version_tag",
+          "name_zh",
+          "kind",
+          "universe_ref",
+          "benchmark_symbol",
+          "code_hash",
+          "source_code_snapshot",
+          "verdict",
+          "lifecycle_status"
+        ],
+        "title": "EngineStrategyVersionItem",
+        "type": "object"
+      },
+      "EngineStrategyVersionListResponse": {
+        "additionalProperties": true,
+        "properties": {
+          "count": {
+            "title": "Count",
+            "type": "integer"
+          },
+          "items": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/EngineStrategyVersionItem"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "count"
+        ],
+        "title": "EngineStrategyVersionListResponse",
         "type": "object"
       },
       "EngineSubscriptionItemResponse": {
@@ -5107,7 +5589,9 @@
               "backtest",
               "parameter_sweep",
               "screener_scan",
-              "ml_evaluate"
+              "ml_evaluate",
+              "portfolio_backtest",
+              "strategy_evolution"
             ],
             "title": "Job Type",
             "type": "string"
@@ -5224,7 +5708,9 @@
               "backtest",
               "parameter_sweep",
               "screener_scan",
-              "ml_evaluate"
+              "ml_evaluate",
+              "portfolio_backtest",
+              "strategy_evolution"
             ],
             "title": "Job Type",
             "type": "string"
@@ -5342,7 +5828,9 @@
               "backtest",
               "parameter_sweep",
               "screener_scan",
-              "ml_evaluate"
+              "ml_evaluate",
+              "portfolio_backtest",
+              "strategy_evolution"
             ],
             "title": "Job Type",
             "type": "string"
@@ -16918,6 +17406,50 @@
         ]
       }
     },
+    "/api/engine/backtest/portfolio": {
+      "post": {
+        "description": "Run a fast synchronous multi-symbol portfolio backtest (capped at 35 symbols; larger pools use /api/jobs).",
+        "operationId": "run_engine_portfolio_backtest_api_engine_backtest_portfolio_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": true,
+                "default": {},
+                "title": "Payload",
+                "type": "object"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EnginePortfolioBacktestResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Run Engine Portfolio Backtest",
+        "tags": [
+          "Unified Strategy & Signal Engine v5"
+        ]
+      }
+    },
     "/api/engine/compile": {
       "post": {
         "description": "Validate & compile Strategy DSL, Strategy V2, or Indicator V2 in the isolated sandbox.",
@@ -17023,6 +17555,50 @@
           }
         },
         "summary": "Get Dsl Spec",
+        "tags": [
+          "Unified Strategy & Signal Engine v5"
+        ]
+      }
+    },
+    "/api/engine/evolution/run": {
+      "post": {
+        "description": "Run a bounded synchronous IS/OOS/Holdout evolution (up to 16 trials); larger runs should use POST /api/jobs.",
+        "operationId": "run_engine_strategy_evolution_api_engine_evolution_run_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": true,
+                "default": {},
+                "title": "Payload",
+                "type": "object"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EngineEvolutionRunResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Run Engine Strategy Evolution",
         "tags": [
           "Unified Strategy & Signal Engine v5"
         ]
@@ -17884,6 +18460,215 @@
           }
         },
         "summary": "Get Engine Universes",
+        "tags": [
+          "Unified Strategy & Signal Engine v5"
+        ]
+      }
+    },
+    "/api/engine/versions": {
+      "get": {
+        "description": "List immutable frozen strategy versions ordered newest-first.",
+        "operationId": "list_engine_strategy_versions_api_engine_versions_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "include_archived",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Include Archived",
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "query",
+            "name": "kind",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Kind"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EngineStrategyVersionListResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Engine Strategy Versions",
+        "tags": [
+          "Unified Strategy & Signal Engine v5"
+        ]
+      },
+      "post": {
+        "description": "Freeze an immutable strategy version snapshot (code + params + audit metrics).",
+        "operationId": "freeze_engine_strategy_version_api_engine_versions_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": true,
+                "default": {},
+                "title": "Payload",
+                "type": "object"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EngineStrategyVersionItem"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Freeze Engine Strategy Version",
+        "tags": [
+          "Unified Strategy & Signal Engine v5"
+        ]
+      }
+    },
+    "/api/engine/versions/{version_id}": {
+      "get": {
+        "operationId": "get_engine_strategy_version_api_engine_versions__version_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "version_id",
+            "required": true,
+            "schema": {
+              "title": "Version Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EngineStrategyVersionItem"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Engine Strategy Version",
+        "tags": [
+          "Unified Strategy & Signal Engine v5"
+        ]
+      },
+      "patch": {
+        "description": "Update metadata/lifecycle/archive state on a frozen version (code & params stay strictly immutable).",
+        "operationId": "patch_engine_strategy_version_api_engine_versions__version_id__patch",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "version_id",
+            "required": true,
+            "schema": {
+              "title": "Version Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": true,
+                "default": {},
+                "title": "Payload",
+                "type": "object"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EngineStrategyVersionItem"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Patch Engine Strategy Version",
         "tags": [
           "Unified Strategy & Signal Engine v5"
         ]

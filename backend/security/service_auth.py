@@ -81,6 +81,7 @@ PUBLIC_COMPUTE_ROUTES = {
     "/api/engine/patterns/scan",
     "/api/engine/signals/scan",
     "/api/engine/signals/backtest",
+    "/api/engine/backtest/portfolio",
 }
 # External webhook routes that enforce their own mandatory constant-time HMAC secret verification.
 WEBHOOK_HMAC_ROUTES = {
