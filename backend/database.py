@@ -851,7 +851,9 @@ def ensure_engine_tables(target_engine=None) -> None:
             return
         from models.engine_models import (
             EngineDeployment,
+            EngineFactorExperiment,
             EngineFormalSignal,
+            EngineResearchTrial,
             EngineSignalConfig,
             EngineSignalSubscription,
             EngineSignalTriggerLog,
@@ -875,6 +877,8 @@ def ensure_engine_tables(target_engine=None) -> None:
                 EngineVirtualPosition.__table__,
                 EngineVirtualOrder.__table__,
                 EngineVirtualValuation.__table__,
+                EngineResearchTrial.__table__,
+                EngineFactorExperiment.__table__,
             ],
         )
         if target_engine is None:

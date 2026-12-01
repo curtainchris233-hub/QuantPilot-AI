@@ -340,6 +340,10 @@ def extract_snapshot_features(df: pd.DataFrame, fundamentals: Dict[str, Any] | N
     vr_1_20 = _last(volume_ratio(df, 1, 20))
     peak_60 = float(h.tail(min(60, len(h))).max())
     dd_60 = (peak_60 - last_c) / peak_60 if peak_60 > 0 else float("nan")
+    peak_252 = float(h.tail(min(252, len(h))).max())
+    dist_high_252 = ((last_c - peak_252) / peak_252) if (len(h) >= 20 and peak_252 > 0) else float("nan")
+    illiq_raw = (rets.abs() / (c * v).replace(0.0, np.nan)) * 1e8
+    amihud_20 = _last(illiq_raw.rolling(20, min_periods=10).mean())
 
     feats: Dict[str, float] = {
         "open": float(o.iloc[-1]),
@@ -353,6 +357,7 @@ def extract_snapshot_features(df: pd.DataFrame, fundamentals: Dict[str, Any] | N
         "ret_10d": _ret(10),
         "ret_20d": _ret(20),
         "ret_60d": _ret(60),
+        "ret_120d": _ret(120),
         "volatility_20d": vol_20,
         "sma_20": sma_20,
         "sma_50": sma_50,
@@ -361,6 +366,7 @@ def extract_snapshot_features(df: pd.DataFrame, fundamentals: Dict[str, Any] | N
         "ema_26": ema_26,
         "dist_sma_20": (last_c / sma_20 - 1.0) if math.isfinite(sma_20) and sma_20 > 0 else float("nan"),
         "dist_sma_50": (last_c / sma_50 - 1.0) if math.isfinite(sma_50) and sma_50 > 0 else float("nan"),
+        "dist_high_252d": dist_high_252,
         "rsi_14": rsi_14,
         "atr_14": atr_14,
         "atr_pct": (atr_14 / last_c) if math.isfinite(atr_14) and last_c > 0 else float("nan"),
@@ -371,6 +377,7 @@ def extract_snapshot_features(df: pd.DataFrame, fundamentals: Dict[str, Any] | N
         "cmf_20": cmf_20,
         "volume_ratio_5_20": vr_5_20,
         "volume_ratio_1_20": vr_1_20,
+        "amihud_20d": amihud_20,
         "drawdown_60d": dd_60,
     }
 
@@ -445,6 +452,10 @@ def extract_causal_feature_panel(
     vr_1_20_s = volume_ratio(df, 1, 20)
     peak_60 = h.rolling(60, min_periods=1).max().replace(0.0, np.nan)
     dd_60 = (peak_60 - c) / peak_60
+    peak_252 = h.rolling(252, min_periods=20).max().replace(0.0, np.nan)
+    dist_high_252_s = (c - peak_252) / peak_252
+    illiq_raw_s = (rets.abs() / (c * v).replace(0.0, np.nan)) * 1e8
+    amihud_20_s = illiq_raw_s.rolling(20, min_periods=10).mean()
 
     panel_data: Dict[str, pd.Series] = {
         "open": o,
@@ -458,6 +469,7 @@ def extract_causal_feature_panel(
         "ret_10d": _causal_ret(10),
         "ret_20d": _causal_ret(20),
         "ret_60d": _causal_ret(60),
+        "ret_120d": _causal_ret(120),
         "volatility_20d": vol_20,
         "sma_20": sma_20_s,
         "sma_50": sma_50_s,
@@ -466,6 +478,7 @@ def extract_causal_feature_panel(
         "ema_26": ema_26_s,
         "dist_sma_20": (c / sma_20_s.replace(0.0, np.nan)) - 1.0,
         "dist_sma_50": (c / sma_50_s.replace(0.0, np.nan)) - 1.0,
+        "dist_high_252d": dist_high_252_s,
         "rsi_14": rsi_14_s,
         "atr_14": atr_14_s,
         "atr_pct": atr_14_s / c.replace(0.0, np.nan),
@@ -476,6 +489,7 @@ def extract_causal_feature_panel(
         "cmf_20": cmf_20_s,
         "volume_ratio_5_20": vr_5_20_s,
         "volume_ratio_1_20": vr_1_20_s,
+        "amihud_20d": amihud_20_s,
         "drawdown_60d": dd_60,
     }
     panel = pd.DataFrame(panel_data, index=df.index)

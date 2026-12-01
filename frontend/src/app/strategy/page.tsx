@@ -55,6 +55,7 @@ import {
   PortfolioBacktestEvolutionPanel,
   type PortfolioDraftPrefill,
 } from "@/components/PortfolioBacktestEvolutionPanel";
+import { FactorResearchLabPanel } from "@/components/FactorResearchLabPanel";
 import { SyncConflictModal } from "@/components/SyncConflictModal";
 import {
   ChevronToggle,
@@ -92,6 +93,7 @@ const METRIC_GRID =
 
 type LabTab =
   | "studio"
+  | "factors"
   | "portfolio"
   | "governance"
   | "single"
@@ -183,6 +185,7 @@ function verdictTone(verdict: string): PillTone {
 function parseLabTab(raw: string): LabTab | null {
   if (
     raw === "studio" ||
+    raw === "factors" ||
     raw === "portfolio" ||
     raw === "single" ||
     raw === "cash_parking" ||
@@ -639,6 +642,11 @@ function StrategyLabInner() {
             icon: <Sparkles className="h-3.5 w-3.5" aria-hidden />,
           },
           {
+            id: "factors" as LabTab,
+            label: "因子实验室 · IC/分位",
+            icon: <FlaskConical className="h-3.5 w-3.5" aria-hidden />,
+          },
+          {
             id: "portfolio" as LabTab,
             label: "多标组合回测 & 进化",
             icon: <Layers className="h-3.5 w-3.5" aria-hidden />,
@@ -676,8 +684,8 @@ function StrategyLabInner() {
         ]}
       />
 
-      {/* Shared Strategy & Practical Execution Rules Form (hidden in Studio & Portfolio tabs) */}
-      {tab !== "studio" && tab !== "portfolio" ? (
+      {/* Shared Strategy & Practical Execution Rules Form (hidden in Studio, Factors & Portfolio tabs) */}
+      {tab !== "studio" && tab !== "factors" && tab !== "portfolio" ? (
       <Card>
         <form onSubmit={handleFormSubmit}>
           <CardHeader
@@ -1015,6 +1023,15 @@ function StrategyLabInner() {
         {tab === "studio" ? (
           <UnifiedStrategyStudioPanel
             defaultSymbol={normalizeSymbolInput(form.symbol) || "NVDA"}
+            onSendToPortfolio={(draft) => {
+              setPortfolioPrefill(draft);
+              handleTabChange("portfolio");
+            }}
+          />
+        ) : null}
+
+        {tab === "factors" ? (
+          <FactorResearchLabPanel
             onSendToPortfolio={(draft) => {
               setPortfolioPrefill(draft);
               handleTabChange("portfolio");

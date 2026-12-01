@@ -7904,6 +7904,31 @@ export type EnginePortfolioBacktestResponse = {
     market_value: number;
     weight_pct: number;
   }[];
+  cost_stress_2x?: EngineCostStress2x | null;
+  trial_uid?: string | null;
+};
+
+export type EngineCostStress2x = {
+  base_cost_multiplier: number;
+  stress_cost_multiplier: number;
+  net_return_1x_pct: number;
+  net_return_2x_pct: number;
+  return_erosion_pct: number;
+  sharpe_1x: number;
+  sharpe_2x: number;
+  cost_drag_1x_pct: number;
+  cost_drag_2x_pct: number;
+  survives_2x_cost: boolean;
+  summary_plain_zh: string;
+};
+
+export type EngineTrialGovernance = {
+  experiment_uid?: string | null;
+  dataset_fingerprint: string;
+  prior_holdout_unseals: number;
+  cumulative_trials_on_dataset: number;
+  holdout_polluted: boolean;
+  warning_zh?: string | null;
 };
 
 export type EngineEvolutionLeaderboardRow = {
@@ -7941,6 +7966,8 @@ export type EngineEvolutionRunResponse = {
   };
   verdict: "PASS" | "WARN" | "REJECT" | string;
   verdict_summary_zh: string;
+  cost_stress_2x?: EngineCostStress2x | null;
+  trial_governance?: EngineTrialGovernance | null;
   champion: {
     params: Record<string, unknown>;
     robustness_score: number;
@@ -8344,6 +8371,260 @@ export function fetchEngineDeviationAudit(params?: {
   const suffix = qs.toString() ? `?${qs.toString()}` : "";
   return request(`/api/engine/deployments/deviation-audit${suffix}`, { timeoutMs: 20_000 });
 }
+
+/* ------------------------------------------- v5.2 Factor Research Lab & Trial Anti-Pollution Ledger */
+
+export type EngineFactorCatalogItem = {
+  factor_id: string;
+  name_zh: string;
+  family: string;
+  family_label_zh: string;
+  direction: number;
+  direction_label_zh: string;
+  unit: string;
+  warmup_bars: number;
+  supported_markets: string[];
+  requires_pit_fundamentals: boolean;
+  formula_plain_zh: string;
+  economic_rationale_zh: string;
+  missing_rule_zh: string;
+  dsl_rank_expr: string;
+  version: string;
+};
+
+export type EngineFactorCatalogResponse = {
+  version: string;
+  count: number;
+  families: { family: string; label_zh: string; count: number }[];
+  honesty_pledge_zh: string;
+  factors: EngineFactorCatalogItem[];
+};
+
+export type EngineFactorQuantileBacktest = {
+  quantiles_used: number;
+  rebalance_count?: number;
+  assumed_one_way_cost_bps?: number;
+  buckets: {
+    bucket: string;
+    bucket_index: number;
+    label_zh: string;
+    net_return_pct: number;
+    gross_return_pct: number;
+    cost_drag_pct: number;
+    annualized_return_pct: number | null;
+    sharpe_ratio: number | null;
+    max_drawdown_pct: number;
+    avg_rebalance_turnover_pct: number;
+  }[];
+  equity_curves: Record<string, string | number>[];
+  monotonicity_spearman: number | null;
+  top_minus_bottom_net_pct: number | null;
+  top_bucket_1x_cost_net_pct?: number | null;
+  top_bucket_2x_cost_net_pct: number | null;
+  survives_2x_cost: boolean;
+};
+
+export type EngineFactorReportItem = {
+  factor_id: string;
+  name_zh: string;
+  family: string;
+  family_label_zh: string;
+  direction: number;
+  direction_label_zh: string;
+  formula_plain_zh: string;
+  economic_rationale_zh?: string;
+  dsl_rank_expr: string;
+  coverage_pct: number;
+  qualified_dates: number;
+  total_dates: number;
+  primary_horizon: number;
+  mean_ic_raw: number | null;
+  mean_ic_aligned: number | null;
+  std_ic: number | null;
+  ic_ir: number | null;
+  ic_ir_annualized: number | null;
+  t_stat: number | null;
+  ic_positive_rate_pct: number | null;
+  ic_decay: {
+    horizon_days: number;
+    sample_dates: number;
+    skipped_zero_variance_dates: number;
+    mean_ic_raw: number | null;
+    mean_ic_aligned: number | null;
+    std_ic: number | null;
+    ic_ir: number | null;
+    ic_ir_annualized: number | null;
+    t_stat_neff: number | null;
+    ic_positive_rate_pct: number | null;
+  }[];
+  ic_series: { date: string; ic_aligned: number; cum_ic: number }[];
+  quantile_backtest: EngineFactorQuantileBacktest | null;
+  lifecycle_state:
+    | "RESEARCH_SUPPORTED"
+    | "WATCH"
+    | "WEAK_OR_NOISY"
+    | "EVIDENCE_INSUFFICIENT"
+    | "PIT_DATA_REQUIRED"
+    | string;
+  verdict_label_zh: string;
+  plain_verdict_zh: string;
+};
+
+export type EngineFactorEvaluateResponse = {
+  universe_ref: string;
+  universe_label_zh: string;
+  symbols_evaluated: number;
+  symbols_skipped: number;
+  markets: string[];
+  start_date: string;
+  end_date: string;
+  trading_days: number;
+  primary_horizon: number;
+  quantiles_requested: number;
+  rebalance_days: number;
+  lifecycle_state: string;
+  summary_plain_zh: string;
+  disclosures_zh: string[];
+  factors: EngineFactorReportItem[];
+  correlation_matrix: {
+    factor_id: string;
+    name_zh: string;
+    correlations: Record<string, number | null>;
+  }[];
+  redundant_pairs: {
+    factor_a: string;
+    factor_a_zh: string;
+    factor_b: string;
+    factor_b_zh: string;
+    spearman_corr: number;
+    warning_zh: string;
+  }[];
+  suggested_dsl_draft?: {
+    name_zh: string;
+    universe: string;
+    rebalance: string;
+    top_n: number;
+    weight_scheme: string;
+    filter: string;
+    order_by: string;
+  } | null;
+  trial_uid?: string | null;
+  saved_experiment_id?: number | null;
+  experiment_uid?: string | null;
+};
+
+export type EngineSavedFactorStudyItem = {
+  id: number;
+  experiment_uid: string;
+  name_zh: string;
+  universe_ref: string;
+  universe_label_zh?: string | null;
+  factor_ids: string[];
+  primary_horizon: number;
+  quantiles: number;
+  rebalance_days: number;
+  start_date?: string | null;
+  end_date?: string | null;
+  symbols_evaluated: number;
+  lifecycle_state: string;
+  summary_plain_zh?: string | null;
+  suggested_dsl_draft?: Record<string, unknown> | null;
+  created_at?: string | null;
+};
+
+export type EngineResearchTrialItem = {
+  id: number;
+  experiment_uid: string;
+  run_kind: string;
+  name_zh: string;
+  kind: string;
+  code_hash?: string | null;
+  universe_ref: string;
+  dataset_fingerprint?: string | null;
+  holdout_window_key?: string | null;
+  holdout_unsealed: boolean;
+  seed: number;
+  trials_count: number;
+  cost_multiplier: number;
+  status: string;
+  verdict?: string | null;
+  holdout_polluted: boolean;
+  summary_zh?: string | null;
+  metrics?: Record<string, unknown> | null;
+  created_at?: string | null;
+};
+
+export type EngineResearchTrialsListResponse = {
+  count: number;
+  total_parameter_trials: number;
+  polluted_count: number;
+  failed_or_cancelled_count: number;
+  items: EngineResearchTrialItem[];
+};
+
+export function fetchEngineFactorsCatalog(): Promise<EngineFactorCatalogResponse> {
+  return request<EngineFactorCatalogResponse>("/api/engine/factors/catalog", { timeoutMs: 15_000 });
+}
+
+export function evaluateEngineFactors(payload: {
+  factor_ids: string[];
+  universe_ref?: string;
+  custom_symbols?: string[];
+  period?: string;
+  primary_horizon?: number;
+  quantiles?: number;
+  rebalance_days?: number;
+  max_symbols?: number;
+}): Promise<EngineFactorEvaluateResponse> {
+  return request<EngineFactorEvaluateResponse>("/api/engine/factors/evaluate", {
+    method: "POST",
+    body: JSON.stringify(payload),
+    timeoutMs: 90_000,
+  });
+}
+
+export function fetchSavedEngineFactorStudies(
+  limit = 30,
+): Promise<{ count: number; items: EngineSavedFactorStudyItem[] }> {
+  return request(`/api/engine/factors/studies?limit=${limit}`, { timeoutMs: 15_000 });
+}
+
+export function saveEngineFactorStudy(payload: {
+  name_zh?: string;
+  factor_ids: string[];
+  universe_ref?: string;
+  period?: string;
+  primary_horizon?: number;
+  quantiles?: number;
+  rebalance_days?: number;
+}): Promise<EngineFactorEvaluateResponse> {
+  return request<EngineFactorEvaluateResponse>("/api/engine/factors/studies", {
+    method: "POST",
+    body: JSON.stringify(payload),
+    timeoutMs: 90_000,
+  });
+}
+
+export function deleteEngineFactorStudy(studyId: number): Promise<{ deleted: boolean; id: number }> {
+  return request(`/api/engine/factors/studies/${studyId}`, {
+    method: "DELETE",
+    timeoutMs: 15_000,
+  });
+}
+
+export function fetchEngineResearchTrials(params?: {
+  universe_ref?: string;
+  run_kind?: string;
+  limit?: number;
+}): Promise<EngineResearchTrialsListResponse> {
+  const qs = new URLSearchParams();
+  if (params?.universe_ref) qs.set("universe_ref", params.universe_ref);
+  if (params?.run_kind) qs.set("run_kind", params.run_kind);
+  if (params?.limit !== undefined) qs.set("limit", String(params.limit));
+  const suffix = qs.toString() ? `?${qs.toString()}` : "";
+  return request(`/api/engine/research/trials${suffix}`, { timeoutMs: 15_000 });
+}
+
 
 
 

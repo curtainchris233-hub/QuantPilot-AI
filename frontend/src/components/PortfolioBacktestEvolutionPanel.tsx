@@ -973,6 +973,33 @@ export function PortfolioBacktestEvolutionPanel({
             {evoResult.verdict_summary_zh}
           </Notice>
 
+          {evoResult.trial_governance ? (
+            <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border/70 bg-surface/60 px-3 py-2 text-micro">
+              <span className="text-muted">
+                全量试验台账：当前数据集累计评估{" "}
+                <strong className="num text-ink">
+                  {evoResult.trial_governance.cumulative_trials_on_dataset}
+                </strong>{" "}
+                组参数 · 盲测保留区此前已解封{" "}
+                <strong className="num text-ink">
+                  {evoResult.trial_governance.prior_holdout_unseals}
+                </strong>{" "}
+                次
+              </span>
+              <Pill tone={evoResult.trial_governance.holdout_polluted ? "caution" : "positive"}>
+                {evoResult.trial_governance.holdout_polluted
+                  ? "保留集重复解封保护生效 (上限 WARN)"
+                  : "保留集独立度正常"}
+              </Pill>
+            </div>
+          ) : null}
+
+          {evoResult.cost_stress_2x ? (
+            <div className="mt-2 rounded-lg border border-border/70 bg-surface/60 px-3 py-2 text-micro text-inkSoft">
+              {evoResult.cost_stress_2x.summary_plain_zh}
+            </div>
+          ) : null}
+
           <div className="mt-3 grid grid-cols-1 gap-3 md:grid-cols-2">
             <div className="rounded-xl border border-accent/30 bg-accent/5 p-3">
               <div className="flex items-center justify-between text-micro text-muted">
@@ -1127,6 +1154,17 @@ export function PortfolioBacktestEvolutionPanel({
           <Notice tone="info" title="一句话大白话体检结论">
             {btResult.plain_summary_zh}
           </Notice>
+
+          {btResult.cost_stress_2x ? (
+            <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border/70 bg-surface/60 px-3 py-2 text-micro">
+              <span className="text-inkSoft">{btResult.cost_stress_2x.summary_plain_zh}</span>
+              <Pill tone={btResult.cost_stress_2x.survives_2x_cost ? "positive" : "caution"}>
+                {btResult.cost_stress_2x.survives_2x_cost
+                  ? `2x摩擦净收益 ${btResult.cost_stress_2x.net_return_2x_pct >= 0 ? "+" : ""}${btResult.cost_stress_2x.net_return_2x_pct}%`
+                  : `2x摩擦转弱 (${btResult.cost_stress_2x.net_return_2x_pct}%)`}
+              </Pill>
+            </div>
+          ) : null}
 
           {/* 6 KPI Tiles */}
           <div className="mt-3 grid grid-cols-2 gap-2.5 sm:grid-cols-3 lg:grid-cols-6">

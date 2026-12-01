@@ -3087,6 +3087,18 @@
             "title": "Code Hash",
             "type": "string"
           },
+          "cost_stress_2x": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cost Stress 2X"
+          },
           "kind": {
             "title": "Kind",
             "type": "string"
@@ -3111,6 +3123,18 @@
           "symbols_evaluated": {
             "title": "Symbols Evaluated",
             "type": "integer"
+          },
+          "trial_governance": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Trial Governance"
           },
           "trials_evaluated": {
             "title": "Trials Evaluated",
@@ -3158,6 +3182,228 @@
           "verdict_summary_zh"
         ],
         "title": "EngineEvolutionRunResponse",
+        "type": "object"
+      },
+      "EngineFactorCatalogResponse": {
+        "additionalProperties": true,
+        "properties": {
+          "count": {
+            "title": "Count",
+            "type": "integer"
+          },
+          "factors": {
+            "default": [],
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Factors",
+            "type": "array"
+          },
+          "families": {
+            "default": [],
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Families",
+            "type": "array"
+          },
+          "honesty_pledge_zh": {
+            "title": "Honesty Pledge Zh",
+            "type": "string"
+          },
+          "version": {
+            "title": "Version",
+            "type": "string"
+          }
+        },
+        "required": [
+          "version",
+          "count",
+          "honesty_pledge_zh"
+        ],
+        "title": "EngineFactorCatalogResponse",
+        "type": "object"
+      },
+      "EngineFactorEvaluateResponse": {
+        "additionalProperties": true,
+        "properties": {
+          "correlation_matrix": {
+            "default": [],
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Correlation Matrix",
+            "type": "array"
+          },
+          "disclosures_zh": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Disclosures Zh",
+            "type": "array"
+          },
+          "end_date": {
+            "title": "End Date",
+            "type": "string"
+          },
+          "experiment_uid": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Experiment Uid"
+          },
+          "factors": {
+            "default": [],
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Factors",
+            "type": "array"
+          },
+          "lifecycle_state": {
+            "title": "Lifecycle State",
+            "type": "string"
+          },
+          "markets": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Markets",
+            "type": "array"
+          },
+          "primary_horizon": {
+            "title": "Primary Horizon",
+            "type": "integer"
+          },
+          "quantiles_requested": {
+            "title": "Quantiles Requested",
+            "type": "integer"
+          },
+          "rebalance_days": {
+            "title": "Rebalance Days",
+            "type": "integer"
+          },
+          "redundant_pairs": {
+            "default": [],
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Redundant Pairs",
+            "type": "array"
+          },
+          "saved_experiment_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Saved Experiment Id"
+          },
+          "start_date": {
+            "title": "Start Date",
+            "type": "string"
+          },
+          "suggested_dsl_draft": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Suggested Dsl Draft"
+          },
+          "summary_plain_zh": {
+            "title": "Summary Plain Zh",
+            "type": "string"
+          },
+          "symbols_evaluated": {
+            "title": "Symbols Evaluated",
+            "type": "integer"
+          },
+          "symbols_skipped": {
+            "default": 0,
+            "title": "Symbols Skipped",
+            "type": "integer"
+          },
+          "trading_days": {
+            "title": "Trading Days",
+            "type": "integer"
+          },
+          "trial_uid": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Trial Uid"
+          },
+          "universe_label_zh": {
+            "title": "Universe Label Zh",
+            "type": "string"
+          },
+          "universe_ref": {
+            "title": "Universe Ref",
+            "type": "string"
+          }
+        },
+        "required": [
+          "universe_ref",
+          "universe_label_zh",
+          "symbols_evaluated",
+          "start_date",
+          "end_date",
+          "trading_days",
+          "primary_horizon",
+          "quantiles_requested",
+          "rebalance_days",
+          "lifecycle_state",
+          "summary_plain_zh"
+        ],
+        "title": "EngineFactorEvaluateResponse",
+        "type": "object"
+      },
+      "EngineFactorStudyListResponse": {
+        "additionalProperties": true,
+        "properties": {
+          "count": {
+            "title": "Count",
+            "type": "integer"
+          },
+          "items": {
+            "default": [],
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "count"
+        ],
+        "title": "EngineFactorStudyListResponse",
         "type": "object"
       },
       "EngineFormalSignalItemResponse": {
@@ -3705,6 +3951,18 @@
             "title": "Code Hash",
             "type": "string"
           },
+          "cost_stress_2x": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cost Stress 2X"
+          },
           "current_holdings": {
             "default": [],
             "items": {
@@ -3839,6 +4097,17 @@
             "title": "Trading Days",
             "type": "integer"
           },
+          "trial_uid": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Trial Uid"
+          },
           "universe_label_zh": {
             "anyOf": [
               {
@@ -3874,6 +4143,44 @@
           "plain_summary_zh"
         ],
         "title": "EnginePortfolioBacktestResponse",
+        "type": "object"
+      },
+      "EngineResearchTrialsListResponse": {
+        "additionalProperties": true,
+        "properties": {
+          "count": {
+            "title": "Count",
+            "type": "integer"
+          },
+          "failed_or_cancelled_count": {
+            "default": 0,
+            "title": "Failed Or Cancelled Count",
+            "type": "integer"
+          },
+          "items": {
+            "default": [],
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "polluted_count": {
+            "default": 0,
+            "title": "Polluted Count",
+            "type": "integer"
+          },
+          "total_parameter_trials": {
+            "default": 0,
+            "title": "Total Parameter Trials",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "count"
+        ],
+        "title": "EngineResearchTrialsListResponse",
         "type": "object"
       },
       "EngineSignalBacktestResponse": {
@@ -18611,6 +18918,202 @@
         ]
       }
     },
+    "/api/engine/factors/catalog": {
+      "get": {
+        "description": "Return all 20 transparent cross-market factors with formulas, economic directions, and PIT rules.",
+        "operationId": "get_engine_factors_catalog_api_engine_factors_catalog_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EngineFactorCatalogResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Get Engine Factors Catalog",
+        "tags": [
+          "Unified Strategy & Signal Engine v5"
+        ]
+      }
+    },
+    "/api/engine/factors/evaluate": {
+      "post": {
+        "description": "Evaluate 1..8 factors cross-sectionally (IC/ICIR, decay, 5-quantile 1x/2x cost curves, correlation & DSL draft).",
+        "operationId": "post_evaluate_engine_factors_api_engine_factors_evaluate_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": true,
+                "default": {},
+                "title": "Payload",
+                "type": "object"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EngineFactorEvaluateResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Post Evaluate Engine Factors",
+        "tags": [
+          "Unified Strategy & Signal Engine v5"
+        ]
+      }
+    },
+    "/api/engine/factors/studies": {
+      "get": {
+        "description": "List saved cross-sectional factor research studies.",
+        "operationId": "get_saved_engine_factor_studies_api_engine_factors_studies_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 30,
+              "maximum": 100,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EngineFactorStudyListResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Saved Engine Factor Studies",
+        "tags": [
+          "Unified Strategy & Signal Engine v5"
+        ]
+      },
+      "post": {
+        "description": "Run and persist a named cross-sectional factor research study (owner/admin only).",
+        "operationId": "post_save_engine_factor_study_api_engine_factors_studies_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": true,
+                "default": {},
+                "title": "Payload",
+                "type": "object"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EngineFactorEvaluateResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Post Save Engine Factor Study",
+        "tags": [
+          "Unified Strategy & Signal Engine v5"
+        ]
+      }
+    },
+    "/api/engine/factors/studies/{study_id}": {
+      "delete": {
+        "operationId": "delete_engine_factor_study_api_engine_factors_studies__study_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "study_id",
+            "required": true,
+            "schema": {
+              "title": "Study Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EngineDeleteResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Delete Engine Factor Study",
+        "tags": [
+          "Unified Strategy & Signal Engine v5"
+        ]
+      }
+    },
     "/api/engine/formal-signals": {
       "get": {
         "description": "Read the authoritative V5.3 Strategy Signal Ledger (strictly separated from 3D-score market observations).",
@@ -18925,6 +19428,86 @@
           }
         },
         "summary": "Scan Patterns",
+        "tags": [
+          "Unified Strategy & Signal Engine v5"
+        ]
+      }
+    },
+    "/api/engine/research/trials": {
+      "get": {
+        "description": "Read the append-only V5.2 Research Trial Ledger (including cancelled, failed, and holdout-polluted runs).",
+        "operationId": "get_engine_research_trials_api_engine_research_trials_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "universe_ref",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Universe Ref"
+            }
+          },
+          {
+            "description": "PORTFOLIO_BACKTEST | EVOLUTION_SEARCH | FACTOR_STUDY",
+            "in": "query",
+            "name": "run_kind",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "PORTFOLIO_BACKTEST | EVOLUTION_SEARCH | FACTOR_STUDY",
+              "title": "Run Kind"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 80,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EngineResearchTrialsListResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Engine Research Trials",
         "tags": [
           "Unified Strategy & Signal Engine v5"
         ]

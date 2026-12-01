@@ -690,8 +690,10 @@ def step_deployment(
             raw_map = {str(k).strip().upper(): list(v) for k, v in bars_by_symbol.items() if v}
             bench_raw = list(benchmark_bars) if benchmark_bars is not None else raw_map.get(dep.benchmark_symbol)
         else:
-            uni = resolve_universe(dep.universe_ref, max_symbols=35)
-            syms = list(uni.get("symbols") or [])
+            syms, _norm_ref, _label_zh, _name_map = resolve_universe(
+                universe_ref=dep.universe_ref,
+                max_symbols=35,
+            )
             if not syms:
                 dep.status = "DATA_BLOCKED"
                 dep.last_evaluated_at = _utcnow_naive()

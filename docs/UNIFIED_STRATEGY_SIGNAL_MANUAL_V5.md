@@ -145,9 +145,9 @@ flowchart TD
 | :--- | :--- | :--- | :--- |
 | **V5.0 内核与信号中枢（Phase 1–2）** | 统一策略与指标内核、精选模板库、36 种 K 线形态矩阵、6 大实战信号 19 分组扫描/胜率回测/Walk-Forward 寻优与纯信号订阅 | `backend/engine/{contracts,param_parser,dsl_compiler,sandbox_runner,universe_resolver}.py`、`backend/engine/signals/*` | ✅ 已合入 `main`（PR #45） |
 | **V5.1 组合回测与盲测进化（Phase 3）** | 多标的周期调仓组合回测引擎、异步三段式防过拟合参数进化（`IS/OOS/Blind Holdout`）、不可变策略版本固化（`EngineStrategyVersion`） | `backend/engine/{portfolio_backtester,evolution,portfolio_runner}.py`、`PortfolioBacktestEvolutionPanel.tsx` | ✅ 已合入 `main`（PR #46） |
-| **V5.3 首个日常实用里程碑（Phase 4）** | **权威正式信号账本（三类分账 + 水位幂等去重 + 五段大白话机会卡）+ 独立多标虚拟账户 + 策略健康守护自动暂停 + 手动底仓/分策略归属硬隔离 + 滑点 `bps` 审计 + 08:00 晨报分账接入** | `backend/engine/deployments/{deployment_runner,ownership_and_audit}.py`、`FormalSignalsAndVirtualAccountPanel.tsx`、`daily_report.py`、`execution_service.py` | 🚀 **本周期交付（PR #47）** |
-| **V5.2 因子研究台与验证加固** | 15–20 个透明跨市场量价/风险/基本面因子库（每日覆盖率、Spearman Rank IC/ICIR、衰减、五分位扣费净收益、相关性矩阵）、2 倍交易成本压力对比、全量试验台账防选择偏差污染、C01–C18 可手算微夹具集 | `backend/engine/factors/*`、`backend/tests/engine_contracts/`、`/strategy` 因子研究台面板 | ⏳ 下一阶段（紧接 PR #47） |
-| **V5.4 人本四步法收口与图表信号叠加** | `/strategy` 收敛为「历史回测 → 样本外与双倍成本检验 → 前向虚拟盘 → 运行/暂停」四步人本工作流、`/trend` K 线图叠加 `Indicator V2` 曲线与 `signal_id` 买卖点标记、`/trading` 页签精简与 390px 移动端适配 | `/strategy` · `/trend` · `/trading` 前端工作站重构 | ⏳ 后续阶段 |
+| **V5.3 首个日常实用里程碑（Phase 4）** | 权威正式信号账本（三类分账 + 水位幂等去重 + 五段大白话机会卡）+ 独立多标虚拟账户 + 策略健康守护自动暂停 + 手动底仓/分策略归属硬隔离 + 滑点 `bps` 审计 + 08:00 晨报分账接入 | `backend/engine/deployments/{deployment_runner,ownership_and_audit}.py`、`FormalSignalsAndVirtualAccountPanel.tsx`、`daily_report.py`、`execution_service.py` | ✅ 已合入 `main`（PR #47） |
+| **V5.2 因子研究台与验证加固** | **20 个透明跨市场量价/风控/流动性/PIT 基本面因子库（每日覆盖率、Spearman Rank IC/ICIR、多窗口衰减、五分位次日开盘扣费净值、冗余相关性矩阵、一键合成 DSL 草案）+ 组合/进化 2 倍交易成本压力对比 + 全量试验防污染台账（`EngineResearchTrial`）+ C01–C18 硬契约自动回归集** | `backend/engine/factors/{catalog,analyzer}.py`、`FactorResearchLabPanel.tsx`、`test_v52_factor_lab_and_c01_c18_contracts.py` | 🚀 **本周期交付（PR #48）** |
+| **V5.4 人本四步法收口与图表信号叠加** | `/strategy` 收敛为「历史回测 → 样本外与双倍成本检验 → 前向虚拟盘 → 运行/暂停」四步人本工作流、`/trend` K 线图叠加 `Indicator V2` 曲线与 `signal_id` 买卖点标记、`/trading` 页签精简与 390px 移动端适配 | `/strategy` · `/trend` · `/trading` 前端工作站重构 | ⏳ 下一阶段（紧接 PR #48） |
 | **V5.5–V6.0 盘后自动化、AI 副驾驶与受控实盘** | 每日收盘行情同步→水位推进→结果回填→08:00 晨报自动化流水线、自然语言生成受控 DSL 策略草稿（强制走盲测门禁）、独立审批灰度真实交易 | `backend/engine/daily_pipeline.py`、`backend/engine/ai_strategy_copilot.py` | ⏳ 后续阶段 |
 
 ---
