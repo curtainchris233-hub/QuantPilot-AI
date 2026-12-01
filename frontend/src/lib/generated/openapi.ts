@@ -386,6 +386,233 @@ export interface components {
       worker_summary?: Record<string, unknown>;
       [key: string]: unknown;
     };
+    EngineCompileResponse: {
+      code_hash?: string | null;
+      kind: string;
+      manifest?: Record<string, unknown> | null;
+      message_zh: string;
+      params?: Array<Record<string, unknown>>;
+      referenced_fields?: Array<string>;
+      valid: boolean;
+      [key: string]: unknown;
+    };
+    EngineDeleteResponse: {
+      deleted: boolean;
+      id: number;
+      [key: string]: unknown;
+    };
+    EngineDslEvaluateResponse: {
+      as_of: string;
+      filter: string;
+      name_zh: string;
+      order_by: string;
+      passed_filter_count: number;
+      rebalance: string;
+      referenced_fields?: Array<string>;
+      rejected_sample?: Array<Record<string, unknown>>;
+      selected?: Array<Record<string, unknown>>;
+      selected_count: number;
+      top_n: number;
+      total_evaluated: number;
+      universe_label_zh: string;
+      universe_ref: string;
+      weight_scheme: string;
+      [key: string]: unknown;
+    };
+    EngineDslSpecResponse: {
+      examples?: Array<Record<string, unknown>>;
+      fields?: Array<string>;
+      functions?: Array<Record<string, unknown>>;
+      rebalance_options?: Array<Record<string, unknown>>;
+      weight_schemes?: Array<Record<string, unknown>>;
+      [key: string]: unknown;
+    };
+    EngineIndicatorPreviewResponse: {
+      bar_count: number;
+      code_hash: string;
+      description_zh: string;
+      interval: string;
+      latest_signals?: Array<Record<string, unknown>>;
+      name_zh: string;
+      param_specs?: Array<Record<string, unknown>>;
+      params?: Record<string, unknown>;
+      plots?: Array<Record<string, unknown>>;
+      signals?: Array<Record<string, unknown>>;
+      summary?: Record<string, unknown>;
+      symbol: string;
+      [key: string]: unknown;
+    };
+    EngineLibraryItemResponse: {
+      category: string;
+      format: string;
+      id: string;
+      kind: string;
+      name_zh: string;
+      params?: Array<Record<string, unknown>>;
+      source_code: string;
+      summary_plain_zh: string;
+      [key: string]: unknown;
+    };
+    EngineLibraryResponse: {
+      indicators?: Array<Record<string, unknown>>;
+      indicators_count: number;
+      strategies?: Array<Record<string, unknown>>;
+      strategies_count: number;
+      [key: string]: unknown;
+    };
+    EnginePatternCatalogResponse: {
+      groups?: Array<Record<string, unknown>>;
+      total_patterns: number;
+      [key: string]: unknown;
+    };
+    EnginePatternScanResponse: {
+      as_of: string;
+      items?: Array<Record<string, unknown>>;
+      match_mode: string;
+      matched_count: number;
+      pattern_keys?: Array<string>;
+      pattern_labels_zh?: Array<string>;
+      symbols_scanned: number;
+      universe_label_zh: string;
+      universe_ref: string;
+      [key: string]: unknown;
+    };
+    EngineSignalBacktestResponse: {
+      avg_mae_10d_pct?: number | null;
+      avg_mfe_10d_pct?: number | null;
+      config?: Record<string, unknown> | null;
+      direction: string;
+      equity_curve?: Array<Record<string, unknown>>;
+      grade: string;
+      horizons?: Record<string, unknown>;
+      pattern_keys?: Array<string>;
+      primary_horizon: number;
+      recent_events?: Array<Record<string, unknown>>;
+      rule_label_zh: string;
+      rule_plain_zh: string;
+      signal_id?: string | null;
+      symbols_evaluated: number;
+      symbols_requested: number;
+      total_events: number;
+      universe_label_zh: string;
+      universe_ref: string;
+      verdict_plain_zh: string;
+      [key: string]: unknown;
+    };
+    EngineSignalCatalogResponse: {
+      count: number;
+      signals?: Array<Record<string, unknown>>;
+      [key: string]: unknown;
+    };
+    EngineSignalConfigResponse: {
+      category_zh: string;
+      config_source: string;
+      default_params?: Record<string, unknown>;
+      direction: string;
+      invalidation_template_zh: string;
+      name_zh: string;
+      note_zh?: string | null;
+      oos_profit_factor?: number | null;
+      oos_win_rate_pct?: number | null;
+      param_specs?: Array<Record<string, unknown>>;
+      params?: Record<string, unknown>;
+      rule_plain_zh: string;
+      signal_id: string;
+      summary_plain_zh: string;
+      updated_at?: string | null;
+      [key: string]: unknown;
+    };
+    EngineSignalOptimizeResponse: {
+      active_config?: Record<string, unknown>;
+      applied: boolean;
+      baseline?: Record<string, unknown>;
+      best_candidate?: Record<string, unknown> | null;
+      improved_oos: boolean;
+      is_fraction: number;
+      name_zh: string;
+      primary_horizon: number;
+      signal_id: string;
+      summary_plain_zh: string;
+      symbols_evaluated: number;
+      top_trials?: Array<Record<string, unknown>>;
+      trials_evaluated: number;
+      universe_label_zh: string;
+      universe_ref: string;
+      [key: string]: unknown;
+    };
+    EngineSignalScanResponse: {
+      as_of: string;
+      configs?: Record<string, unknown>;
+      hit_count: number;
+      hits?: Array<Record<string, unknown>>;
+      signal_ids?: Array<string>;
+      symbols_scanned: number;
+      universe_label_zh: string;
+      universe_ref: string;
+      [key: string]: unknown;
+    };
+    EngineSourceItem: {
+      benchmark_symbol: string;
+      category: string;
+      code_hash: string;
+      created_at?: string | null;
+      id: number;
+      kind: string;
+      lifecycle_status: string;
+      manifest?: Record<string, unknown> | null;
+      name_zh: string;
+      params?: Record<string, unknown>;
+      source_code: string;
+      summary_plain_zh?: string | null;
+      template_id?: string | null;
+      universe_ref: string;
+      updated_at?: string | null;
+      [key: string]: unknown;
+    };
+    EngineSourceListResponse: {
+      count: number;
+      items?: Array<components["schemas"]["EngineSourceItem"]>;
+      [key: string]: unknown;
+    };
+    EngineSubscriptionItemResponse: {
+      channels?: Array<string>;
+      custom_symbols?: Array<string>;
+      id: number;
+      last_evaluated_at?: string | null;
+      last_summary_zh?: string | null;
+      name_zh: string;
+      params?: Record<string, unknown>;
+      source_kind: string;
+      source_ref: string;
+      status: string;
+      timeframe: string;
+      total_runs: number;
+      total_triggers: number;
+      universe_ref: string;
+      [key: string]: unknown;
+    };
+    EngineSubscriptionTestResponse: {
+      subscription?: Record<string, unknown>;
+      summary_plain_zh: string;
+      symbols_scanned: number;
+      triggered_count: number;
+      triggers?: Array<Record<string, unknown>>;
+      universe_label_zh: string;
+      universe_ref: string;
+      [key: string]: unknown;
+    };
+    EngineSubscriptionsListResponse: {
+      count: number;
+      recent_triggers?: Array<Record<string, unknown>>;
+      running_count: number;
+      subscriptions?: Array<Record<string, unknown>>;
+      [key: string]: unknown;
+    };
+    EngineUniversesResponse: {
+      watchlist_groups?: Array<Record<string, unknown>>;
+      watchlist_total?: number;
+      [key: string]: unknown;
+    };
     EventAnalysisResponse: {
       affected_assets?: Array<Record<string, unknown>> | null;
       ai_interpretation?: Record<string, unknown> | null;
@@ -1472,6 +1699,8 @@ export interface components {
       markets?: Array<Record<string, unknown>>;
       symbols?: Array<string>;
       themes?: Array<Record<string, unknown>>;
+      watchlist_groups?: Array<Record<string, unknown>>;
+      watchlist_total?: number | null;
       [key: string]: unknown;
     };
     SectorHeatmapItem: {
@@ -2251,6 +2480,26 @@ export type DataSourceHealthItem = components["schemas"]["DataSourceHealthItem"]
 export type DatasetImportResponse = components["schemas"]["DatasetImportResponse"];
 export type DexPretradeCheckResponse = components["schemas"]["DexPretradeCheckResponse"];
 export type DiagnosticsExportResponse = components["schemas"]["DiagnosticsExportResponse"];
+export type EngineCompileResponse = components["schemas"]["EngineCompileResponse"];
+export type EngineDeleteResponse = components["schemas"]["EngineDeleteResponse"];
+export type EngineDslEvaluateResponse = components["schemas"]["EngineDslEvaluateResponse"];
+export type EngineDslSpecResponse = components["schemas"]["EngineDslSpecResponse"];
+export type EngineIndicatorPreviewResponse = components["schemas"]["EngineIndicatorPreviewResponse"];
+export type EngineLibraryItemResponse = components["schemas"]["EngineLibraryItemResponse"];
+export type EngineLibraryResponse = components["schemas"]["EngineLibraryResponse"];
+export type EnginePatternCatalogResponse = components["schemas"]["EnginePatternCatalogResponse"];
+export type EnginePatternScanResponse = components["schemas"]["EnginePatternScanResponse"];
+export type EngineSignalBacktestResponse = components["schemas"]["EngineSignalBacktestResponse"];
+export type EngineSignalCatalogResponse = components["schemas"]["EngineSignalCatalogResponse"];
+export type EngineSignalConfigResponse = components["schemas"]["EngineSignalConfigResponse"];
+export type EngineSignalOptimizeResponse = components["schemas"]["EngineSignalOptimizeResponse"];
+export type EngineSignalScanResponse = components["schemas"]["EngineSignalScanResponse"];
+export type EngineSourceItem = components["schemas"]["EngineSourceItem"];
+export type EngineSourceListResponse = components["schemas"]["EngineSourceListResponse"];
+export type EngineSubscriptionItemResponse = components["schemas"]["EngineSubscriptionItemResponse"];
+export type EngineSubscriptionTestResponse = components["schemas"]["EngineSubscriptionTestResponse"];
+export type EngineSubscriptionsListResponse = components["schemas"]["EngineSubscriptionsListResponse"];
+export type EngineUniversesResponse = components["schemas"]["EngineUniversesResponse"];
 export type EventAnalysisResponse = components["schemas"]["EventAnalysisResponse"];
 export type ExecutionOrdersListResponse = components["schemas"]["ExecutionOrdersListResponse"];
 export type ExperimentSubmissionListResponse = components["schemas"]["ExperimentSubmissionListResponse"];
@@ -4626,6 +4875,30 @@ export interface operations {
       };
     };
   };
+  backtest_engine_signal_api_engine_signals_backtest_post: {
+    parameters: {
+      path?: never;
+      query?: never;
+      header?: never;
+    };
+    requestBody?: {
+      content: {
+        "application/json": Record<string, unknown>;
+      };
+    };
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["EngineSignalBacktestResponse"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
   cancel_local_research_job_api_jobs__job_id__cancel_post: {
     parameters: {
       path: {
@@ -4639,6 +4912,30 @@ export interface operations {
       "200": {
         content: {
           "application/json": components["schemas"]["JobCancelResponse"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  compile_engine_source_api_engine_compile_post: {
+    parameters: {
+      path?: never;
+      query?: never;
+      header?: never;
+    };
+    requestBody?: {
+      content: {
+        "application/json": Record<string, unknown>;
+      };
+    };
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["EngineCompileResponse"];
         };
       };
       "422": {
@@ -4672,6 +4969,30 @@ export interface operations {
       };
     };
   };
+  create_engine_source_api_engine_sources_post: {
+    parameters: {
+      path?: never;
+      query?: never;
+      header?: never;
+    };
+    requestBody?: {
+      content: {
+        "application/json": Record<string, unknown>;
+      };
+    };
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["EngineSourceItem"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
   custom_evaluate_api_scoring_custom_evaluate_post: {
     parameters: {
       path?: never;
@@ -4687,6 +5008,52 @@ export interface operations {
       "200": {
         content: {
           "application/json": components["schemas"]["ScoreResultResponse"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  delete_engine_source_api_engine_sources__source_id__delete: {
+    parameters: {
+      path: {
+        source_id: number;
+      };
+      query?: never;
+      header?: never;
+    };
+    requestBody?: never;
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["EngineDeleteResponse"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  evaluate_dsl_live_api_engine_dsl_evaluate_post: {
+    parameters: {
+      path?: never;
+      query?: never;
+      header?: never;
+    };
+    requestBody?: {
+      content: {
+        "application/json": Record<string, unknown>;
+      };
+    };
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["EngineDslEvaluateResponse"];
         };
       };
       "422": {
@@ -4981,6 +5348,111 @@ export interface operations {
       };
     };
   };
+  get_dsl_spec_api_engine_dsl_spec_get: {
+    parameters: {
+      path?: never;
+      query?: never;
+      header?: never;
+    };
+    requestBody?: never;
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["EngineDslSpecResponse"];
+        };
+      };
+    };
+  };
+  get_engine_library_api_engine_library_get: {
+    parameters: {
+      path?: never;
+      query?: {
+        kind?: string;
+      };
+      header?: never;
+    };
+    requestBody?: never;
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["EngineLibraryResponse"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  get_engine_library_item_api_engine_library__kind___template_id__get: {
+    parameters: {
+      path: {
+        kind: string;
+        template_id: string;
+      };
+      query?: never;
+      header?: never;
+    };
+    requestBody?: never;
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["EngineLibraryItemResponse"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  get_engine_signals_catalog_api_engine_signals_catalog_get: {
+    parameters: {
+      path?: never;
+      query?: never;
+      header?: never;
+    };
+    requestBody?: never;
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["EngineSignalCatalogResponse"];
+        };
+      };
+    };
+  };
+  get_engine_subscriptions_api_engine_subscriptions_get: {
+    parameters: {
+      path?: never;
+      query?: never;
+      header?: never;
+    };
+    requestBody?: never;
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["EngineSubscriptionsListResponse"];
+        };
+      };
+    };
+  };
+  get_engine_universes_api_engine_universes_get: {
+    parameters: {
+      path?: never;
+      query?: never;
+      header?: never;
+    };
+    requestBody?: never;
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["EngineUniversesResponse"];
+        };
+      };
+    };
+  };
   get_fundamentals_api_market_fundamentals__symbol__get: {
     parameters: {
       path: {
@@ -5213,6 +5685,21 @@ export interface operations {
       "422": {
         content: {
           "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  get_patterns_api_engine_patterns_get: {
+    parameters: {
+      path?: never;
+      query?: never;
+      header?: never;
+    };
+    requestBody?: never;
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["EnginePatternCatalogResponse"];
         };
       };
     };
@@ -5950,6 +6437,28 @@ export interface operations {
       };
     };
   };
+  list_engine_sources_api_engine_sources_get: {
+    parameters: {
+      path?: never;
+      query?: {
+        kind?: string | null;
+      };
+      header?: never;
+    };
+    requestBody?: never;
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["EngineSourceListResponse"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
   list_local_research_jobs_api_jobs_get: {
     parameters: {
       path?: never;
@@ -6053,6 +6562,80 @@ export interface operations {
       };
     };
   };
+  optimize_engine_signal_api_engine_signals_optimize_post: {
+    parameters: {
+      path?: never;
+      query?: never;
+      header?: never;
+    };
+    requestBody?: {
+      content: {
+        "application/json": Record<string, unknown>;
+      };
+    };
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["EngineSignalOptimizeResponse"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  patch_engine_subscription_api_engine_subscriptions__sub_id__patch: {
+    parameters: {
+      path: {
+        sub_id: number;
+      };
+      query?: never;
+      header?: never;
+    };
+    requestBody?: {
+      content: {
+        "application/json": Record<string, unknown>;
+      };
+    };
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["EngineSubscriptionItemResponse"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  post_engine_subscription_api_engine_subscriptions_post: {
+    parameters: {
+      path?: never;
+      query?: never;
+      header?: never;
+    };
+    requestBody?: {
+      content: {
+        "application/json": Record<string, unknown>;
+      };
+    };
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["EngineSubscriptionItemResponse"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
   post_research_stress_test_api_research__symbol__stress_test_post: {
     parameters: {
       path: {
@@ -6068,6 +6651,74 @@ export interface operations {
       "200": {
         content: {
           "application/json": components["schemas"]["ThesisStressTestResponse"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  preview_indicator_v2_api_engine_indicators_preview_post: {
+    parameters: {
+      path?: never;
+      query?: never;
+      header?: never;
+    };
+    requestBody?: {
+      content: {
+        "application/json": Record<string, unknown>;
+      };
+    };
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["EngineIndicatorPreviewResponse"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  remove_engine_subscription_api_engine_subscriptions__sub_id__delete: {
+    parameters: {
+      path: {
+        sub_id: number;
+      };
+      query?: never;
+      header?: never;
+    };
+    requestBody?: never;
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["EngineDeleteResponse"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  reset_engine_signal_config_api_engine_signals__signal_id__config_delete: {
+    parameters: {
+      path: {
+        signal_id: string;
+      };
+      query?: never;
+      header?: never;
+    };
+    requestBody?: never;
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["EngineSignalConfigResponse"];
         };
       };
       "422": {
@@ -6107,6 +6758,54 @@ export interface operations {
       "200": {
         content: {
           "application/json": components["schemas"]["BacktestRunResponse"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  scan_engine_signals_api_engine_signals_scan_post: {
+    parameters: {
+      path?: never;
+      query?: never;
+      header?: never;
+    };
+    requestBody?: {
+      content: {
+        "application/json": Record<string, unknown>;
+      };
+    };
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["EngineSignalScanResponse"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  scan_patterns_api_engine_patterns_scan_post: {
+    parameters: {
+      path?: never;
+      query?: never;
+      header?: never;
+    };
+    requestBody?: {
+      content: {
+        "application/json": Record<string, unknown>;
+      };
+    };
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["EnginePatternScanResponse"];
         };
       };
       "422": {
@@ -6328,6 +7027,28 @@ export interface operations {
       };
     };
   };
+  test_engine_subscription_api_engine_subscriptions__sub_id__test_post: {
+    parameters: {
+      path: {
+        sub_id: number;
+      };
+      query?: never;
+      header?: never;
+    };
+    requestBody?: never;
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["EngineSubscriptionTestResponse"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
   test_llm_connection_api_settings_llm_test_post: {
     parameters: {
       path?: never;
@@ -6466,6 +7187,58 @@ export interface operations {
       "200": {
         content: {
           "application/json": components["schemas"]["ReportSettingsUpdateResponse"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  update_engine_signal_config_api_engine_signals__signal_id__config_put: {
+    parameters: {
+      path: {
+        signal_id: string;
+      };
+      query?: never;
+      header?: never;
+    };
+    requestBody?: {
+      content: {
+        "application/json": Record<string, unknown>;
+      };
+    };
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["EngineSignalConfigResponse"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  update_engine_source_api_engine_sources__source_id__put: {
+    parameters: {
+      path: {
+        source_id: number;
+      };
+      query?: never;
+      header?: never;
+    };
+    requestBody?: {
+      content: {
+        "application/json": Record<string, unknown>;
+      };
+    };
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["EngineSourceItem"];
         };
       };
       "422": {
@@ -6818,6 +7591,68 @@ export interface paths {
   };
   "/api/backtest/walk-forward": {
     post: operations["api_walk_forward_api_backtest_walk_forward_post"];
+  };
+  "/api/engine/compile": {
+    post: operations["compile_engine_source_api_engine_compile_post"];
+  };
+  "/api/engine/dsl/evaluate": {
+    post: operations["evaluate_dsl_live_api_engine_dsl_evaluate_post"];
+  };
+  "/api/engine/dsl/spec": {
+    get: operations["get_dsl_spec_api_engine_dsl_spec_get"];
+  };
+  "/api/engine/indicators/preview": {
+    post: operations["preview_indicator_v2_api_engine_indicators_preview_post"];
+  };
+  "/api/engine/library": {
+    get: operations["get_engine_library_api_engine_library_get"];
+  };
+  "/api/engine/library/{kind}/{template_id}": {
+    get: operations["get_engine_library_item_api_engine_library__kind___template_id__get"];
+  };
+  "/api/engine/patterns": {
+    get: operations["get_patterns_api_engine_patterns_get"];
+  };
+  "/api/engine/patterns/scan": {
+    post: operations["scan_patterns_api_engine_patterns_scan_post"];
+  };
+  "/api/engine/signals/backtest": {
+    post: operations["backtest_engine_signal_api_engine_signals_backtest_post"];
+  };
+  "/api/engine/signals/catalog": {
+    get: operations["get_engine_signals_catalog_api_engine_signals_catalog_get"];
+  };
+  "/api/engine/signals/optimize": {
+    post: operations["optimize_engine_signal_api_engine_signals_optimize_post"];
+  };
+  "/api/engine/signals/scan": {
+    post: operations["scan_engine_signals_api_engine_signals_scan_post"];
+  };
+  "/api/engine/signals/{signal_id}/config": {
+    put: operations["update_engine_signal_config_api_engine_signals__signal_id__config_put"];
+    delete: operations["reset_engine_signal_config_api_engine_signals__signal_id__config_delete"];
+  };
+  "/api/engine/sources": {
+    get: operations["list_engine_sources_api_engine_sources_get"];
+    post: operations["create_engine_source_api_engine_sources_post"];
+  };
+  "/api/engine/sources/{source_id}": {
+    put: operations["update_engine_source_api_engine_sources__source_id__put"];
+    delete: operations["delete_engine_source_api_engine_sources__source_id__delete"];
+  };
+  "/api/engine/subscriptions": {
+    get: operations["get_engine_subscriptions_api_engine_subscriptions_get"];
+    post: operations["post_engine_subscription_api_engine_subscriptions_post"];
+  };
+  "/api/engine/subscriptions/{sub_id}": {
+    delete: operations["remove_engine_subscription_api_engine_subscriptions__sub_id__delete"];
+    patch: operations["patch_engine_subscription_api_engine_subscriptions__sub_id__patch"];
+  };
+  "/api/engine/subscriptions/{sub_id}/test": {
+    post: operations["test_engine_subscription_api_engine_subscriptions__sub_id__test_post"];
+  };
+  "/api/engine/universes": {
+    get: operations["get_engine_universes_api_engine_universes_get"];
   };
   "/api/intelligence/analyze-event": {
     post: operations["intelligence_analyze_event_api_intelligence_analyze_event_post"];

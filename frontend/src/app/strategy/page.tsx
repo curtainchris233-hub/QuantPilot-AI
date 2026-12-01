@@ -50,6 +50,7 @@ import { BacktestEquityChart } from "@/components/BacktestEquityChart";
 import { CashParkingPanel } from "@/components/CashParkingPanel";
 import { StrategyResearchCenterPanel } from "@/components/StrategyResearchCenterPanel";
 import { StrategyRobustnessPanel } from "@/components/StrategyRobustnessPanel";
+import { UnifiedStrategyStudioPanel } from "@/components/UnifiedStrategyStudioPanel";
 import { SyncConflictModal } from "@/components/SyncConflictModal";
 import {
   ChevronToggle,
@@ -85,7 +86,7 @@ const DENSE_TABLE = "[&_th]:py-1";
 const METRIC_GRID =
   "grid grid-cols-2 gap-px border-y border-line bg-line lg:grid-cols-4 [&>div]:bg-panel";
 
-type LabTab = "governance" | "single" | "cash_parking" | "robustness" | "walk_forward" | "batch";
+type LabTab = "studio" | "governance" | "single" | "cash_parking" | "robustness" | "walk_forward" | "batch";
 
 type LoadState<T> =
   | { state: "idle" }
@@ -169,6 +170,7 @@ function verdictTone(verdict: string): PillTone {
 
 function parseLabTab(raw: string): LabTab | null {
   if (
+    raw === "studio" ||
     raw === "single" ||
     raw === "cash_parking" ||
     raw === "robustness" ||
@@ -618,6 +620,11 @@ function StrategyLabInner() {
         onChange={handleTabChange}
         items={[
           {
+            id: "studio" as LabTab,
+            label: "策略工坊 · 模板/DSL/V2",
+            icon: <Sparkles className="h-3.5 w-3.5" aria-hidden />,
+          },
+          {
             id: "single" as LabTab,
             label: "单标深度回测",
             icon: <LineChart className="h-3.5 w-3.5" aria-hidden />,
@@ -650,7 +657,8 @@ function StrategyLabInner() {
         ]}
       />
 
-      {/* Shared Strategy & Practical Execution Rules Form */}
+      {/* Shared Strategy & Practical Execution Rules Form (hidden in Studio tab) */}
+      {tab !== "studio" ? (
       <Card>
         <form onSubmit={handleFormSubmit}>
           <CardHeader
@@ -982,8 +990,13 @@ function StrategyLabInner() {
           ) : null}
         </form>
       </Card>
+      ) : null}
 
       <MotionPanel panelKey={tab} className="space-y-3">
+        {tab === "studio" ? (
+          <UnifiedStrategyStudioPanel defaultSymbol={normalizeSymbolInput(form.symbol) || "NVDA"} />
+        ) : null}
+
         {/* ================================================= TAB 0: 6-STAGE / 12-STAGE CREDIBLE GOVERNANCE */}
         {tab === "governance" ? (
           <StrategyResearchCenterPanel

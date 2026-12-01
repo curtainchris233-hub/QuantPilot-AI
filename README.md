@@ -110,23 +110,15 @@ QuantPilot AI 是一个可以在自己电脑上运行、也可以部署到云端
 
 <a id="next-steps"></a>
 
-## 下一步开发计划（`v4.7` 规划：围绕真实看盘与研究习惯继续减负）
+## 下一步开发计划（`v5.0` 统一策略与信号引擎重构路线，详见 [v5.0 重构开发手册](docs/UNIFIED_STRATEGY_SIGNAL_MANUAL_V5.md)）
 
-坚持**「面向用户体验、写正常人能看懂的话、绝不造假数据」**原则，下一阶段按优先级推进以下 4 件事：
+对标 `OpenByteInc/QuantDinger`（Apache-2.0）与 `henrylin99/quantitative_analysis`（洁净室产品工作流借鉴），我们正在将 QuantPilot AI 的策略与信号系统从早期单标硬编码重构为统一的 **v5.0 策略与信号内核**，共 6 个阶段：
 
-1. **P0 · 把 708 只自选与 19 个分组彻底打通到全站每个角落**
-   - **顶部搜索框秒搜中文名与分组**：输入“台积电”“闪迪”或代码即可在全部 708 只自选里实时联想（显示代码、公司名和所属主题分组），一键跳转。
-   - **选股雷达（`/screener`）与缠论趋势（`/trend`）按分组一键扫描**：直接下拉选择任意一个长桥分组（如 `00B｜近期交易机会` 或 `02｜半导体与存储`），对该组股票做三维评分排序、放量异动筛查或缠论买卖点扫描（大分组自动走后台任务并显示进度）。
-   - **网页端拖拽上传长桥 `.xlsx / .csv` 自选表**：以后自选有变动时无需找 AI 转换，直接在网页拖入导出的表格即可预览“新增几只、保留几只、跳过哪几个期权/不支持代码”并一键合并。
-2. **P1 · 给「策略中心」和「AI 预测」补上“一句话大白话结论灯”**
-   - 在 `/strategy` 与 `/predictions` 每张专业检验卡片最上方先用红绿黄灯和大白话写清结论（例如：*“扣掉手续费和滑点后依然稳健，不是靠反复调参蒙出来的”* 或 *“历史试参过多疑似过拟合，建议只看模拟盘”*），把 `DSR`、`CPCV PBO`、`Platt 校准` 等统计指标收进可展开详情里。
-   - 新增「自选分组一键回测对比」：直观对比“直接拿着不动”与“加上趋势止损风控”在人民币/美元口径下能少回撤多少。
-3. **P1 · 重点分组早报定制、长桥只读持仓同步（可选）与云端发布修复**
-   - **早报与盯盘勾选重点分组**：支持指定每天早报和盘中盯盘优先聚焦 `00｜核心投资池` + `00B｜近期交易机会` + 实际持仓，信息更精炼。
-   - **长桥 OpenAPI 只读同步向导（可选）**：如果你在设置里填入自己的长桥只读凭据，可一键同步真实持仓成本与港美股实时行情（默认依然锁死自动下单）。
-   - **云端 Vercel 自动部署权限修复**：更新团队权限 `VERCEL_TOKEN` 或在令牌缺权限时给出清晰提示并优雅跳过，避免主分支绿灯测试被部署权限误标红叉。
-4. **P2 · 苹果 / Windows 物理真机实测签收与港/A 股公告时间轴**
-   - 在真实 Apple Silicon Mac 与 Windows 11 机器上完成双击安装、断网离线看图与自动备份恢复实测；补充港股（披露易）与 A 股（巨潮）的财报日、分红派息大白话时间轴卡片。
+- ✅ **Phase 1（已完成）· 统一策略与指标内核 + 精选模板库**：新增 `backend/engine/`（统一 `StrategyManifest` 与 `# @param` 声明头解析、严格无前视技术指标库、AST 白名单声明式选股轮动 DSL 编译器、无凭证 Python 子进程隔离沙箱）与 `backend/library/`（开箱即用的 **12 套策略模板** + **8 套图表信号指标**），并在「策略中心 → **策略工坊 · 模板/DSL/V2**」开放使用。
+- ✅ **Phase 2（已完成）· 「一处定义、三处消费」统一信号中枢 + 36 种 K 线形态雷达 + 708 自选/19 分组全面打通**：新增 **36 种向量化 K 线与结构形态矩阵**、**6 大实战信号**（缩量波动率挤压、趋势量价资金共振、放量突破前高、多头回踩均线止跌、牛股超卖企稳反弹、高位背离预警）、**历史 1D/5D/10D/20D 胜率回测**、**Walk-Forward 样本外参数寻优一键写回全站生效**，以及**纯信号指标/形态订阅提醒**；在「选股雷达」与「信号中心 → **实战信号中枢**」全面接通 19 个长桥自选主题分组。
+- ⏳ **Phase 3（下一阶段）· 统一截面组合回测引擎与异步参数进化器**：用统一回测账本同时跑「单票择时（5m~1d）」与「多标的分组周/月轮动调仓」，自动产出相对基准超额曲线、换手率、逐笔中文交割单与 Grid/Random/TPE 异步参数进化。
+- ⏳ **Phase 4（规划）· 统一部署运行时**：以多标的**仅信号虚拟账户**取代旧单标的影子盘，补齐**策略持仓归属权隔离台账**（保护同一券商账户下的手动底仓不被策略误平）、**实盘成交价 vs 回测信号价滑点偏差审计（bps）**与**策略健康守护（`HEALTHY → WATCH → RETIRED` 自动停用）**。
+- ⏳ **Phase 5–6（规划）· K 线指标信号叠加、盘后自动化编排链与 AI 策略副驾驶**：收盘自动完成行情同步 → 形态/信号扫描 → 虚拟账户结算 → 健康巡检 → 推送简报；支持自然语言直接生成可编译、可回测的策略 DSL 与 V2 代码。
 
 ---
 
@@ -140,12 +132,12 @@ QuantPilot AI 是一个可以在自己电脑上运行、也可以部署到云端
 
 | 目录 / 文件 | 负责什么（大白话） |
 | --- | --- |
-| [`frontend/`](frontend) | **网页界面（Next.js 15 + React 19 + TypeScript）**。页面在 `src/app/`，图表与弹窗在 `src/components/`，统一请求与缓存键在 `src/lib/queryClient.ts` 和 `src/lib/api.ts`，权限转发网关在 `src/app/api/qp/[...path]/route.ts`，单测与浏览器测试在 `src/__tests__/` 和 `e2e/`。 |
-| [`backend/`](backend) | **量化与数据服务端（Python 3.12 + FastAPI）**。核心目录：`api/`（所有 HTTP 接口）、`intelligence/`（热门主线轮动、同口径放量异动、官方公告、新闻聚类与内置 708 只自选目录 `default_watchlist_catalog.json`）、`data_gateway/`（行情/财报/日历/数据源注册表与时点过滤）、`storage/`（本地 Parquet/DuckDB 行情库与云端 R2）、`jobs/`（本地异步任务队列）、`sync/`（本地-云端同步与实验复核）、`backtest/` & `strategy_lab/`（真实规则回测、因果因子、12 阶验真与研发沙箱）、`trend/`（缠论与 12-Bar 方向记分卡）、`ml/`（5 年模型与 ModelCard）、`trading/` & `onchain/`（风控、对账 OMS 与链上检查）、`observability/`（请求追踪与脱敏诊断）、`security/`（本机令牌与云端权限隔离）。 |
+| [`frontend/`](frontend) | **网页界面（Next.js 15 + React 19 + TypeScript）**。页面在 `src/app/`，图表与弹窗在 `src/components/`（含 v5.0 的 `PatternRadarPanel`、`UnifiedStrategyStudioPanel`、`UnifiedSignalHubPanel`），统一请求与缓存键在 `src/lib/queryClient.ts` 和 `src/lib/api.ts`，权限转发网关在 `src/app/api/qp/[...path]/route.ts`，单测与浏览器测试在 `src/__tests__/` 和 `e2e/`。 |
+| [`backend/`](backend) | **量化与数据服务端（Python 3.12 + FastAPI）**。核心目录：`engine/`（v5.0 统一策略与信号内核：DSL 编译器、无凭证子进程沙箱、`# @param` 解析、36 形态矩阵、一处定义三处消费信号中枢与 Walk-Forward 寻优）、`library/`（开箱即用 12 套策略 + 8 套指标模板库）、`api/`（所有 HTTP 接口）、`intelligence/`（热门主线轮动、同口径放量异动、官方公告、新闻聚类与内置 708 只自选目录 `default_watchlist_catalog.json`）、`data_gateway/`（行情/财报/日历/数据源注册表与时点过滤）、`storage/`（本地 Parquet/DuckDB 行情库与云端 R2）、`jobs/`（本地异步任务队列）、`sync/`（本地-云端同步与实验复核）、`backtest/` & `strategy_lab/`（真实规则回测、因果因子、12 阶验真）、`trend/`（缠论与 12-Bar 方向记分卡）、`ml/`（5 年模型与 ModelCard）、`trading/` & `onchain/`（风控、对账 OMS 与链上检查）、`observability/`（请求追踪与脱敏诊断）、`security/`（本机令牌与云端权限隔离）。 |
 | [`desktop/`](desktop) | **桌面端外壳（Electron）**。主进程和子进程管理在 `main/`，严格白名单的预加载桥在 `preload/`，打包配置在 `build/`，Node 22 自测在 `tests/`。 |
 | [`openapi/`](openapi) | **前后端统一接口说明书**。`openapi/openapi.json` 由后端代码自动导出，再生成 `frontend/src/lib/generated/openapi.ts`，用来保证前后端字段永不跑偏。 |
 | [`scripts/`](scripts) | **自动化工具脚本**。包含密钥路径扫描（`security_scan.py`）、接口同步校验（`check_openapi_sync.py`）、离线测速（`bench_baseline.py`）、数据库迁移回滚演练（`verify_migration_backup.py`）、SBOM 清单生成（`generate_sbom.py`）和本地引擎打包（`build_python_sidecar.py`）。 |
-| [`docs/`](docs) | **详细技术文档**。按需查阅：[完整架构与路线图](docs/ROADMAP.md)、[v4.6 市场情报交付说明](docs/V46_MARKET_INTELLIGENCE_DELIVERY.md)、[v4.5 接口契约与开发档案](docs/V45_HANDOFF_PROGRESS.md)、[性能实测对照表](docs/V45_BASELINE_AND_BENCHMARKS.md)、[A01–A48 验收追溯表](docs/V45_ACCEPTANCE_MATRIX_A01_A48.md)。 |
+| [`docs/`](docs) | **详细技术文档**。按需查阅：[v5.0 统一策略与信号引擎重构开发手册](docs/UNIFIED_STRATEGY_SIGNAL_MANUAL_V5.md)、[完整架构与路线图](docs/ROADMAP.md)、[v4.6 市场情报交付说明](docs/V46_MARKET_INTELLIGENCE_DELIVERY.md)、[v4.5 接口契约与开发档案](docs/V45_HANDOFF_PROGRESS.md)、[性能实测对照表](docs/V45_BASELINE_AND_BENCHMARKS.md)、[A01–A48 验收追溯表](docs/V45_ACCEPTANCE_MATRIX_A01_A48.md)。 |
 
 ### 2. 改代码时请守住这 6 条底线
 

@@ -445,13 +445,14 @@ _monitor_tables_ready_engine_id: Optional[int] = None
 _strategy_tables_ready_engine_id: Optional[int] = None
 _onchain_tables_ready_engine_id: Optional[int] = None
 _local_job_tables_ready_engine_id: Optional[int] = None
+_engine_tables_ready_engine_id: Optional[int] = None
 
 
 def _reset_ready_engine_flags() -> None:
     global _settings_tables_ready_engine_id, _market_tables_ready_engine_id, _intelligence_tables_ready_engine_id
     global _trend_tables_ready_engine_id, _trading_tables_ready_engine_id, _shadow_tables_ready_engine_id
     global _bot_tables_ready_engine_id, _alert_tables_ready_engine_id, _monitor_tables_ready_engine_id
-    global _strategy_tables_ready_engine_id, _onchain_tables_ready_engine_id, _local_job_tables_ready_engine_id
+    global _strategy_tables_ready_engine_id, _onchain_tables_ready_engine_id, _local_job_tables_ready_engine_id, _engine_tables_ready_engine_id
     _settings_tables_ready_engine_id = None
     _market_tables_ready_engine_id = None
     _intelligence_tables_ready_engine_id = None
@@ -464,6 +465,7 @@ def _reset_ready_engine_flags() -> None:
     _strategy_tables_ready_engine_id = None
     _onchain_tables_ready_engine_id = None
     _local_job_tables_ready_engine_id = None
+    _engine_tables_ready_engine_id = None
     try:
         import sys
 
@@ -838,9 +840,38 @@ def ensure_local_job_tables(target_engine=None) -> None:
             _local_job_tables_ready_engine_id = id(eng)
 
 
+def ensure_engine_tables(target_engine=None) -> None:
+    """Idempotently create QuantPilot v5.0 Unified Strategy & Signal Engine tables."""
+    global _engine_tables_ready_engine_id
+    eng = target_engine or engine
+    if target_engine is None and _engine_tables_ready_engine_id == id(eng):
+        return
+    with _schema_lock:
+        if target_engine is None and _engine_tables_ready_engine_id == id(eng):
+            return
+        from models.engine_models import (
+            EngineSignalConfig,
+            EngineSignalSubscription,
+            EngineSignalTriggerLog,
+            EngineStrategySource,
+        )
+
+        Base.metadata.create_all(
+            bind=eng,
+            tables=[
+                EngineStrategySource.__table__,
+                EngineSignalConfig.__table__,
+                EngineSignalSubscription.__table__,
+                EngineSignalTriggerLog.__table__,
+            ],
+        )
+        if target_engine is None:
+            _engine_tables_ready_engine_id = id(eng)
+
+
 def init_db():
-    global _settings_tables_ready_engine_id, _market_tables_ready_engine_id, _intelligence_tables_ready_engine_id, _trend_tables_ready_engine_id, _trading_tables_ready_engine_id, _shadow_tables_ready_engine_id, _bot_tables_ready_engine_id, _alert_tables_ready_engine_id, _monitor_tables_ready_engine_id, _strategy_tables_ready_engine_id, _onchain_tables_ready_engine_id, _local_job_tables_ready_engine_id
-    from models import market, market_manifest, local_job, sync, direction_scorecard, score, setting, signal, signal_ledger, trade, intelligence, trend, trading, shadow, bot, alerts, alert, monitor, strategy_registry, onchain  # noqa: F401
+    global _settings_tables_ready_engine_id, _market_tables_ready_engine_id, _intelligence_tables_ready_engine_id, _trend_tables_ready_engine_id, _trading_tables_ready_engine_id, _shadow_tables_ready_engine_id, _bot_tables_ready_engine_id, _alert_tables_ready_engine_id, _monitor_tables_ready_engine_id, _strategy_tables_ready_engine_id, _onchain_tables_ready_engine_id, _local_job_tables_ready_engine_id, _engine_tables_ready_engine_id
+    from models import market, market_manifest, local_job, sync, direction_scorecard, score, setting, signal, signal_ledger, trade, intelligence, trend, trading, shadow, bot, alerts, alert, monitor, strategy_registry, onchain, engine_models  # noqa: F401
     from sentinel import lease_lock  # noqa: F401
     from services import tv_webhook  # noqa: F401
 
@@ -882,6 +913,7 @@ def init_db():
         _strategy_tables_ready_engine_id = id(engine)
         _onchain_tables_ready_engine_id = id(engine)
         _local_job_tables_ready_engine_id = id(engine)
+        _engine_tables_ready_engine_id = id(engine)
     try:
         from storage.local_market_store import cleanup_orphan_parquet_temps
 

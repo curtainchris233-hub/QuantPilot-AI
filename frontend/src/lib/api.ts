@@ -504,6 +504,9 @@ export type BacktestResult = {
 export type ScreenerFilters = {
   market?: "US" | "CN" | "HK" | "CRYPTO" | "ALL" | string;
   theme?: string;
+  watchlist_group?: string;
+  universe_ref?: string;
+  max_symbols?: number;
   custom_symbols?: string[];
   min_investment_score?: number;
   min_timing_score?: number;
@@ -549,6 +552,8 @@ export type ScreenerPoolSpec = {
   id: string;
   label_zh: string;
   market?: string;
+  group_id?: number;
+  count?: number;
   symbols: string[];
   description_zh: string;
 };
@@ -572,6 +577,8 @@ export type ScreenerUniverseResponse = {
   count: number;
   markets?: ScreenerPoolSpec[];
   themes?: ScreenerPoolSpec[];
+  watchlist_total?: number | null;
+  watchlist_groups?: ScreenerPoolSpec[];
   capabilities?: MarketCapabilityRow[];
 };
 
@@ -7241,4 +7248,548 @@ export function fetchShortOtc(
     { signal: opts?.signal, timeoutMs: 20_000 },
   );
 }
+
+/* ------------------------------------------- Unified Strategy & Signal Engine v5 API */
+
+export type EngineParamSpec = {
+  name: string;
+  param_type: "int" | "float" | "bool" | "choice";
+  default: number | boolean | string;
+  label_zh: string;
+  description_zh?: string;
+  min_val?: number | null;
+  max_val?: number | null;
+  step?: number | null;
+  choices?: (string | number)[];
+  optimizable?: boolean;
+};
+
+export type EngineLibraryItem = {
+  id: string;
+  kind: "strategy_v2" | "dsl_cross_section" | "indicator_v2" | string;
+  format: "python" | "dsl_json" | string;
+  filename?: string;
+  code_hash: string;
+  name_zh: string;
+  summary_plain_zh: string;
+  category: string;
+  suitable_market?: string;
+  risk_note_zh?: string;
+  params: EngineParamSpec[];
+  dsl_spec?: Record<string, unknown>;
+  source_code: string;
+};
+
+export type EngineLibraryResponse = {
+  strategies_count: number;
+  indicators_count: number;
+  strategies: EngineLibraryItem[];
+  indicators: EngineLibraryItem[];
+};
+
+export type EngineUniverseGroup = {
+  id: string;
+  group_id: number;
+  label_zh: string;
+  count: number;
+  symbols: string[];
+  description_zh: string;
+};
+
+export type EngineUniversesResponse = {
+  watchlist_total: number;
+  watchlist_groups: EngineUniverseGroup[];
+};
+
+export type EngineSourceItem = {
+  id: number;
+  name_zh: string;
+  kind: string;
+  category: string;
+  summary_plain_zh?: string | null;
+  template_id?: string | null;
+  universe_ref: string;
+  benchmark_symbol: string;
+  source_code: string;
+  code_hash: string;
+  params: Record<string, unknown>;
+  manifest?: Record<string, unknown> | null;
+  lifecycle_status: string;
+  created_at?: string | null;
+  updated_at?: string | null;
+};
+
+export type EngineCompileResponse = {
+  valid: boolean;
+  kind: string;
+  code_hash?: string | null;
+  manifest?: Record<string, unknown> | null;
+  params: EngineParamSpec[];
+  referenced_fields: string[];
+  message_zh: string;
+};
+
+export type EngineDslEvaluateResponse = {
+  name_zh: string;
+  universe_ref: string;
+  universe_label_zh: string;
+  filter: string;
+  order_by: string;
+  top_n: number;
+  rebalance: string;
+  weight_scheme: string;
+  total_evaluated: number;
+  passed_filter_count: number;
+  selected_count: number;
+  selected: {
+    rank: number;
+    symbol: string;
+    name: string;
+    close: number | null;
+    score: number | null;
+    target_weight_pct: number;
+    features: Record<string, number | null>;
+  }[];
+  rejected_sample: { symbol: string; name: string; close: number | null }[];
+  referenced_fields: string[];
+  as_of: string;
+};
+
+export type EngineIndicatorPreviewResponse = {
+  symbol: string;
+  interval: string;
+  code_hash: string;
+  name_zh: string;
+  description_zh: string;
+  params: Record<string, unknown>;
+  param_specs: EngineParamSpec[];
+  bar_count: number;
+  plots: { name: string; overlay: boolean; color: string; values: (number | null)[] }[];
+  signals: {
+    bar_index: number;
+    bar_label: string;
+    signal_type: string;
+    price: number;
+    label_zh: string;
+    reason_zh: string;
+  }[];
+  latest_signals: {
+    bar_index: number;
+    bar_label: string;
+    signal_type: string;
+    price: number;
+    label_zh: string;
+    reason_zh: string;
+  }[];
+  summary: Record<string, unknown>;
+};
+
+export type EnginePatternItem = {
+  key: string;
+  label_zh: string;
+  bias: "BULL" | "BEAR" | "NEUTRAL" | string;
+  desc_zh: string;
+};
+
+export type EnginePatternGroup = {
+  id: string;
+  label_zh: string;
+  description_zh: string;
+  patterns: EnginePatternItem[];
+};
+
+export type EnginePatternCatalogResponse = {
+  total_patterns: number;
+  groups: EnginePatternGroup[];
+};
+
+export type EnginePatternScanResponse = {
+  universe_ref: string;
+  universe_label_zh: string;
+  pattern_keys: string[];
+  pattern_labels_zh: string[];
+  match_mode: string;
+  symbols_scanned: number;
+  matched_count: number;
+  items: {
+    symbol: string;
+    name: string;
+    bar_date: string;
+    close: number;
+    change_pct: number;
+    volume_ratio: number | null;
+    matched_keys: string[];
+    matched_labels_zh: string[];
+    all_active_patterns: { key: string; label_zh: string; bias: string }[];
+  }[];
+  as_of: string;
+};
+
+export type EngineSignalConfigItem = {
+  signal_id: string;
+  name_zh: string;
+  direction: "BUY" | "EXIT_RISK" | string;
+  category_zh: string;
+  summary_plain_zh: string;
+  invalidation_template_zh: string;
+  config_source: string;
+  params: Record<string, number | boolean | string>;
+  default_params: Record<string, number | boolean | string>;
+  param_specs: EngineParamSpec[];
+  rule_plain_zh: string;
+  note_zh?: string | null;
+  oos_win_rate_pct?: number | null;
+  oos_profit_factor?: number | null;
+  updated_at?: string | null;
+};
+
+export type EngineSignalScanHit = {
+  symbol: string;
+  name: string;
+  signal_id: string;
+  signal_name_zh: string;
+  direction: string;
+  category_zh: string;
+  trigger_date: string;
+  latest_date: string;
+  price: number;
+  change_pct: number;
+  invalidation_ref_price: number;
+  rule_plain_zh: string;
+  invalidation_hint_zh: string;
+  config_source: string;
+};
+
+export type EngineSignalScanResponse = {
+  universe_ref: string;
+  universe_label_zh: string;
+  signal_ids: string[];
+  symbols_scanned: number;
+  hit_count: number;
+  configs: Record<string, EngineSignalConfigItem>;
+  hits: EngineSignalScanHit[];
+  as_of: string;
+};
+
+export type EngineSignalHorizonStat = {
+  horizon_days: number;
+  sample_count: number;
+  win_rate_pct: number | null;
+  avg_return_pct: number | null;
+  median_return_pct: number | null;
+  profit_factor: number | null;
+};
+
+export type EngineSignalBacktestResponse = {
+  signal_id?: string | null;
+  pattern_keys: string[];
+  universe_ref: string;
+  universe_label_zh: string;
+  direction: string;
+  rule_label_zh: string;
+  rule_plain_zh: string;
+  config?: EngineSignalConfigItem | null;
+  symbols_requested: number;
+  symbols_evaluated: number;
+  total_events: number;
+  primary_horizon: number;
+  horizons: Record<string, EngineSignalHorizonStat>;
+  avg_mfe_10d_pct: number | null;
+  avg_mae_10d_pct: number | null;
+  grade: string;
+  verdict_plain_zh: string;
+  equity_curve: { date: string; equity: number; symbol: string }[];
+  recent_events: {
+    symbol: string;
+    signal_date: string;
+    entry_date: string;
+    entry_price: number;
+    returns: Record<string, number>;
+    mfe_10d_pct: number | null;
+    mae_10d_pct: number | null;
+  }[];
+};
+
+export type EngineSignalOptimizeResponse = {
+  signal_id: string;
+  name_zh: string;
+  universe_ref: string;
+  universe_label_zh: string;
+  symbols_evaluated: number;
+  primary_horizon: number;
+  is_fraction: number;
+  trials_evaluated: number;
+  baseline: {
+    params: Record<string, number | boolean | string>;
+    rule_plain_zh: string;
+    is_stats: EngineSignalHorizonStat;
+    oos_stats: EngineSignalHorizonStat;
+    oos_score: number;
+  };
+  best_candidate?: {
+    params: Record<string, number | boolean | string>;
+    rule_plain_zh: string;
+    is_score: number;
+    oos_score: number;
+    is_samples: number;
+    is_win_rate_pct: number | null;
+    is_avg_return_pct: number | null;
+    is_profit_factor: number | null;
+    oos_samples: number;
+    oos_win_rate_pct: number | null;
+    oos_avg_return_pct: number | null;
+    oos_profit_factor: number | null;
+  } | null;
+  improved_oos: boolean;
+  applied: boolean;
+  active_config: EngineSignalConfigItem;
+  summary_plain_zh: string;
+};
+
+export type EngineSignalSubscriptionItem = {
+  id: number;
+  name_zh: string;
+  source_kind: string;
+  source_ref: string;
+  universe_ref: string;
+  custom_symbols: string[];
+  timeframe: string;
+  params: Record<string, unknown>;
+  channels: string[];
+  status: "RUNNING" | "PAUSED" | string;
+  total_runs: number;
+  total_triggers: number;
+  last_evaluated_at?: string | null;
+  last_summary_zh?: string | null;
+};
+
+export type EngineSubscriptionsListResponse = {
+  count: number;
+  running_count: number;
+  subscriptions: EngineSignalSubscriptionItem[];
+  recent_triggers: {
+    id: number;
+    subscription_id: number | null;
+    symbol: string;
+    symbol_name: string;
+    direction: string;
+    trigger_price: number | null;
+    bar_label: string | null;
+    title_zh: string;
+    reason_zh: string | null;
+    invalidation_hint_zh: string | null;
+    created_at: string | null;
+  }[];
+};
+
+export function fetchEngineLibrary(kind = "all"): Promise<EngineLibraryResponse> {
+  return request<EngineLibraryResponse>(`/api/engine/library?kind=${encodeURIComponent(kind)}`, {
+    timeoutMs: 15_000,
+  });
+}
+
+export function fetchEngineUniverses(): Promise<EngineUniversesResponse> {
+  return request<EngineUniversesResponse>("/api/engine/universes", { timeoutMs: 15_000 });
+}
+
+export function fetchEngineSources(kind?: string): Promise<{ count: number; items: EngineSourceItem[] }> {
+  const qs = kind ? `?kind=${encodeURIComponent(kind)}` : "";
+  return request(`/api/engine/sources${qs}`, { timeoutMs: 15_000 });
+}
+
+export function createEngineSource(payload: Record<string, unknown>): Promise<EngineSourceItem> {
+  return request<EngineSourceItem>("/api/engine/sources", {
+    method: "POST",
+    body: JSON.stringify(payload),
+    timeoutMs: 25_000,
+  });
+}
+
+export function deleteEngineSource(sourceId: number): Promise<{ deleted: boolean; id: number }> {
+  return request(`/api/engine/sources/${sourceId}`, { method: "DELETE" });
+}
+
+export function compileEngineSource(payload: {
+  kind: string;
+  source_code?: string;
+  dsl_spec?: Record<string, unknown>;
+  params?: Record<string, unknown>;
+}): Promise<EngineCompileResponse> {
+  return request<EngineCompileResponse>("/api/engine/compile", {
+    method: "POST",
+    body: JSON.stringify(payload),
+    timeoutMs: 25_000,
+  });
+}
+
+export function evaluateEngineDsl(payload: {
+  name_zh?: string;
+  universe?: string;
+  filter: string;
+  order_by: string;
+  top_n?: number;
+  rebalance?: string;
+  weight_scheme?: string;
+  max_symbols?: number;
+}): Promise<EngineDslEvaluateResponse> {
+  return request<EngineDslEvaluateResponse>("/api/engine/dsl/evaluate", {
+    method: "POST",
+    body: JSON.stringify(payload),
+    timeoutMs: 60_000,
+  });
+}
+
+export function previewEngineIndicator(payload: {
+  symbol: string;
+  template_id?: string;
+  source_code?: string;
+  period?: string;
+  interval?: string;
+  params?: Record<string, unknown>;
+}): Promise<EngineIndicatorPreviewResponse> {
+  return request<EngineIndicatorPreviewResponse>("/api/engine/indicators/preview", {
+    method: "POST",
+    body: JSON.stringify(payload),
+    timeoutMs: 30_000,
+  });
+}
+
+export function fetchEnginePatterns(): Promise<EnginePatternCatalogResponse> {
+  return request<EnginePatternCatalogResponse>("/api/engine/patterns", { timeoutMs: 15_000 });
+}
+
+export function scanEnginePatterns(payload: {
+  universe_ref?: string;
+  pattern_keys: string[];
+  match_mode?: "AND" | "OR";
+  max_symbols?: number;
+}): Promise<EnginePatternScanResponse> {
+  return request<EnginePatternScanResponse>("/api/engine/patterns/scan", {
+    method: "POST",
+    body: JSON.stringify(payload),
+    timeoutMs: 60_000,
+  });
+}
+
+export function fetchEngineSignalsCatalog(): Promise<{ count: number; signals: EngineSignalConfigItem[] }> {
+  return request("/api/engine/signals/catalog", { timeoutMs: 15_000 });
+}
+
+export function saveEngineSignalConfig(
+  signalId: string,
+  payload: {
+    params: Record<string, unknown>;
+    source?: string;
+    note_zh?: string;
+    oos_win_rate_pct?: number | null;
+    oos_profit_factor?: number | null;
+  },
+): Promise<EngineSignalConfigItem> {
+  return request<EngineSignalConfigItem>(`/api/engine/signals/${encodeURIComponent(signalId)}/config`, {
+    method: "PUT",
+    body: JSON.stringify(payload),
+    timeoutMs: 15_000,
+  });
+}
+
+export function resetEngineSignalConfig(signalId: string): Promise<EngineSignalConfigItem> {
+  return request<EngineSignalConfigItem>(`/api/engine/signals/${encodeURIComponent(signalId)}/config`, {
+    method: "DELETE",
+    timeoutMs: 15_000,
+  });
+}
+
+export function scanEngineSignals(payload: {
+  universe_ref?: string;
+  signal_ids?: string[];
+  recent_bars?: number;
+  max_symbols?: number;
+}): Promise<EngineSignalScanResponse> {
+  return request<EngineSignalScanResponse>("/api/engine/signals/scan", {
+    method: "POST",
+    body: JSON.stringify(payload),
+    timeoutMs: 60_000,
+  });
+}
+
+export function backtestEngineSignal(payload: {
+  signal_id?: string;
+  pattern_keys?: string[];
+  match_mode?: "AND" | "OR";
+  universe_ref?: string;
+  param_overrides?: Record<string, unknown>;
+  primary_horizon?: number;
+  period?: string;
+  max_symbols?: number;
+}): Promise<EngineSignalBacktestResponse> {
+  return request<EngineSignalBacktestResponse>("/api/engine/signals/backtest", {
+    method: "POST",
+    body: JSON.stringify(payload),
+    timeoutMs: 60_000,
+  });
+}
+
+export function optimizeEngineSignal(payload: {
+  signal_id: string;
+  universe_ref?: string;
+  tune_params?: string[];
+  primary_horizon?: number;
+  auto_apply?: boolean;
+  max_symbols?: number;
+}): Promise<EngineSignalOptimizeResponse> {
+  return request<EngineSignalOptimizeResponse>("/api/engine/signals/optimize", {
+    method: "POST",
+    body: JSON.stringify(payload),
+    timeoutMs: 90_000,
+  });
+}
+
+export function fetchEngineSubscriptions(): Promise<EngineSubscriptionsListResponse> {
+  return request<EngineSubscriptionsListResponse>("/api/engine/subscriptions", { timeoutMs: 15_000 });
+}
+
+export function createEngineSubscription(payload: {
+  name_zh?: string;
+  source_kind: string;
+  source_ref: string;
+  universe_ref: string;
+  timeframe?: string;
+  params?: Record<string, unknown>;
+  channels?: string[];
+}): Promise<EngineSignalSubscriptionItem> {
+  return request<EngineSignalSubscriptionItem>("/api/engine/subscriptions", {
+    method: "POST",
+    body: JSON.stringify(payload),
+    timeoutMs: 15_000,
+  });
+}
+
+export function updateEngineSubscription(
+  subId: number,
+  payload: { status?: "RUNNING" | "PAUSED"; name_zh?: string },
+): Promise<EngineSignalSubscriptionItem> {
+  return request<EngineSignalSubscriptionItem>(`/api/engine/subscriptions/${subId}`, {
+    method: "PATCH",
+    body: JSON.stringify(payload),
+    timeoutMs: 15_000,
+  });
+}
+
+export function deleteEngineSubscription(subId: number): Promise<{ deleted: boolean; id: number }> {
+  return request(`/api/engine/subscriptions/${subId}`, { method: "DELETE" });
+}
+
+export function testEngineSubscription(subId: number): Promise<{
+  subscription: EngineSignalSubscriptionItem;
+  universe_label_zh: string;
+  symbols_scanned: number;
+  triggered_count: number;
+  summary_plain_zh: string;
+}> {
+  return request(`/api/engine/subscriptions/${subId}/test`, {
+    method: "POST",
+    timeoutMs: 60_000,
+  });
+}
+
 

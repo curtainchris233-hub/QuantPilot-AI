@@ -211,6 +211,24 @@ def _resolve_target_universe(filters: Dict[str, Any]) -> tuple[List[str], str, s
             )
         return cleaned, "CUSTOM", f"自定义标的池（{len(cleaned)} 只）"
 
+    watchlist_ref = str(filters.get("watchlist_group") or filters.get("universe_ref") or "").strip()
+    if watchlist_ref:
+        from engine.universe_resolver import resolve_universe
+
+        try:
+            max_syms = max(5, min(int(filters.get("max_symbols") or 40), 60))
+            syms, norm_ref, label_zh, _ = resolve_universe(
+                universe_ref=watchlist_ref,
+                max_symbols=max_syms,
+            )
+            if syms:
+                return syms, norm_ref, label_zh
+        except ValueError as exc:
+            raise HTTPException(
+                status_code=400,
+                detail={"code": "WATCHLIST_GROUP_NOT_FOUND", "message": str(exc)},
+            ) from exc
+
     theme_key = str(filters.get("theme") or "").strip().lower()
     if theme_key and theme_key in THEME_POOLS:
         tp = THEME_POOLS[theme_key]
@@ -276,12 +294,25 @@ from schemas.screener import ScreenerScanResponse, ScreenerUniverseResponse
     response_model_exclude_unset=True,
 )
 def get_universe():
-    """Return default universe plus multi-market pools, industry theme pools, and capability matrix."""
+    """Return default universe plus multi-market pools, industry theme pools, Watchlist groups, and capability matrix."""
+    wl_total = None
+    wl_groups: List[Dict[str, Any]] = []
+    try:
+        from engine.universe_resolver import list_all_universe_options
+
+        opts = list_all_universe_options()
+        wl_total = opts.get("watchlist_total")
+        wl_groups = opts.get("watchlist_groups") or []
+    except Exception:  # noqa: BLE001
+        pass
+
     return {
         "symbols": SCREENER_UNIVERSE,
         "count": len(SCREENER_UNIVERSE),
         "markets": list(MARKET_POOLS.values()),
         "themes": list(THEME_POOLS.values()),
+        "watchlist_total": wl_total,
+        "watchlist_groups": wl_groups,
         "capabilities": MARKET_CAPABILITY_MATRIX,
     }
 

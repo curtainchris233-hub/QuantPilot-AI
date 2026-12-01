@@ -1,0 +1,833 @@
+"""FastAPI router for QuantPilot AI v5.0 Unified Strategy & Signal Engine (`/api/engine/*`).
+
+Exposes:
+- Curated Strategy V2, Strategy DSL, and Indicator V2 Library
+- User Strategy/Indicator Source CRUD & Credential-Free Sandbox Compilation
+- Cross-Sectional Strategy DSL Evaluation over the 708-Stock / 19-Group Watchlist
+- Indicator V2 Live Chart Preview
+- 36-Pattern K-Line & Structure Scanner
+- "Define Once, Consume Three Ways" Signal Hub (Catalog, Active Config Save/Reset,
+  Multi-Group Scan, Historical Win-Rate Backtest, Walk-Forward IS/OOS Parameter Optimizer)
+- Signal-Only Indicator/Pattern Alert Subscriptions (CRUD, Pause/Resume, Immediate Test)
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from datetime import datetime, timezone
+from typing import Any, Dict, List, Optional, Sequence
+
+import pandas as pd
+from fastapi import APIRouter, Body, HTTPException, Query
+
+import database
+from data_gateway.gateway import gateway
+from engine.dsl_compiler import DslSyntaxError, compile_strategy_dsl, get_dsl_reference_spec
+from engine.indicators_builtin import extract_snapshot_features
+from engine.param_parser import compute_code_hash, parse_param_headers
+from engine.sandbox_runner import SandboxValidationError, inspect_strategy_v2, run_indicator_v2, validate_v2_source_ast
+from engine.signals.alert_subscriptions import (
+    create_subscription,
+    delete_subscription,
+    evaluate_subscription_now,
+    list_subscriptions,
+    update_subscription,
+)
+from engine.signals.pattern_matrix import (
+    PATTERN_META_BY_KEY,
+    compute_pattern_matrix,
+    evaluate_pattern_combo,
+    get_pattern_catalog,
+)
+from engine.signals.signal_backtester import _bars_to_df, backtest_signal_on_bars_map
+from engine.signals.signal_optimizer import optimize_signal_on_bars_map
+from engine.signals.signal_registry import (
+    SIGNAL_CATALOG,
+    evaluate_signal_series,
+    get_effective_signal_config,
+    list_signal_catalog_with_effective_configs,
+    reset_signal_config,
+    save_effective_signal_config,
+)
+from engine.universe_resolver import list_all_universe_options, resolve_universe
+from library.catalog import get_library_item, list_library_items
+from models.engine_models import EngineStrategySource
+from schemas.engine import (
+    EngineCompileResponse,
+    EngineDeleteResponse,
+    EngineDslEvaluateResponse,
+    EngineDslSpecResponse,
+    EngineIndicatorPreviewResponse,
+    EngineLibraryItemResponse,
+    EngineLibraryResponse,
+    EnginePatternCatalogResponse,
+    EnginePatternScanResponse,
+    EngineSignalBacktestResponse,
+    EngineSignalCatalogResponse,
+    EngineSignalConfigResponse,
+    EngineSignalOptimizeResponse,
+    EngineSignalScanResponse,
+    EngineSourceItem,
+    EngineSourceListResponse,
+    EngineSubscriptionItemResponse,
+    EngineSubscriptionsListResponse,
+    EngineSubscriptionTestResponse,
+    EngineUniversesResponse,
+)
+
+logger = logging.getLogger(__name__)
+
+router = APIRouter(prefix="/api/engine", tags=["Unified Strategy & Signal Engine v5"])
+
+
+def _iso_utc(dt: Optional[datetime]) -> Optional[str]:
+    if dt is None:
+        return None
+    return dt.replace(tzinfo=timezone.utc).isoformat()
+
+
+def _parse_json(raw: Optional[str], fallback: Any) -> Any:
+    if not raw:
+        return fallback
+    try:
+        return json.loads(raw)
+    except Exception:
+        return fallback
+
+
+def _serialize_source(row: EngineStrategySource) -> Dict[str, Any]:
+    return {
+        "id": row.id,
+        "name_zh": row.name_zh,
+        "kind": row.kind,
+        "category": row.category,
+        "summary_plain_zh": row.summary_plain_zh,
+        "template_id": row.template_id,
+        "universe_ref": row.universe_ref,
+        "benchmark_symbol": row.benchmark_symbol,
+        "source_code": row.source_code,
+        "code_hash": row.code_hash,
+        "params": _parse_json(row.params_json, {}),
+        "manifest": _parse_json(row.manifest_json, None),
+        "lifecycle_status": row.lifecycle_status,
+        "created_at": _iso_utc(row.created_at),
+        "updated_at": _iso_utc(row.updated_at),
+    }
+
+
+def _fetch_bars_parallel(
+    symbols: Sequence[str],
+    *,
+    period: str = "1y",
+    interval: str = "1d",
+    max_workers: int = 8,
+) -> Dict[str, List[Dict[str, Any]]]:
+    iv = "60m" if str(interval).lower() == "1h" else str(interval or "1d").lower()
+    out: Dict[str, List[Dict[str, Any]]] = {}
+
+    def _one(sym: str) -> tuple[str, List[Dict[str, Any]]]:
+        try:
+            bars = gateway.get_bars(sym, period=period, interval=iv) or []
+            return sym, bars
+        except Exception as exc:
+            logger.debug("Engine bar fetch skipped for %s: %s", sym, exc)
+            return sym, []
+
+    with ThreadPoolExecutor(max_workers=min(max_workers, max(1, len(symbols)))) as pool:
+        futs = [pool.submit(_one, s) for s in symbols]
+        for fut in as_completed(futs):
+            sym, bars = fut.result()
+            if bars:
+                out[sym] = bars
+    return out
+
+
+# =============================================================================
+# 1. Curated Library & Universes
+# =============================================================================
+
+
+@router.get("/library", response_model=EngineLibraryResponse, response_model_exclude_unset=True)
+def get_engine_library(kind: str = Query(default="all")):
+    """List curated file-based Strategy V2, Strategy DSL, and Indicator V2 templates."""
+    return list_library_items(kind)
+
+
+@router.get("/library/{kind}/{template_id}", response_model=EngineLibraryItemResponse, response_model_exclude_unset=True)
+def get_engine_library_item(kind: str, template_id: str):
+    item = get_library_item(kind, template_id)
+    if item is None:
+        raise HTTPException(status_code=404, detail={"code": "TEMPLATE_NOT_FOUND", "message": "未找到对应的策略或指标模板。"})
+    return item
+
+
+@router.get("/universes", response_model=EngineUniversesResponse, response_model_exclude_unset=True)
+def get_engine_universes():
+    """Return Watchlist summary and all 19+ Longbridge thematic groups for unified target selection."""
+    return list_all_universe_options()
+
+
+# =============================================================================
+# 2. User Strategy & Indicator Sources CRUD + Sandbox Compilation
+# =============================================================================
+
+
+@router.get("/sources", response_model=EngineSourceListResponse, response_model_exclude_unset=True)
+def list_engine_sources(kind: Optional[str] = Query(default=None)):
+    database.ensure_engine_tables()
+    db = database.SessionLocal()
+    try:
+        q = db.query(EngineStrategySource).filter_by(is_archived=False)
+        if kind:
+            q = q.filter_by(kind=str(kind).strip())
+        rows = q.order_by(EngineStrategySource.updated_at.desc(), EngineStrategySource.id.desc()).all()
+        return {"count": len(rows), "items": [_serialize_source(r) for r in rows]}
+    finally:
+        db.close()
+
+
+@router.post("/compile", response_model=EngineCompileResponse, response_model_exclude_unset=True)
+def compile_engine_source(payload: Dict[str, Any] = Body(default={})):
+    """Validate & compile Strategy DSL, Strategy V2, or Indicator V2 in the isolated sandbox."""
+    kind = str(payload.get("kind") or "strategy_v2").strip().lower()
+    source_code = str(payload.get("source_code") or "")
+    dsl_spec = payload.get("dsl_spec")
+
+    if kind == "dsl_cross_section":
+        try:
+            prog = compile_strategy_dsl(dsl_spec if dsl_spec is not None else source_code)
+            return {
+                "valid": True,
+                "kind": "dsl_cross_section",
+                "code_hash": prog.code_hash,
+                "manifest": prog.to_manifest().to_dict(),
+                "params": [],
+                "referenced_fields": list(prog.referenced_fields),
+                "message_zh": f"DSL 编译通过：引用 {len(prog.referenced_fields)} 个字段，按 {prog.rebalance} 调仓取前 {prog.top_n} 只。",
+            }
+        except DslSyntaxError as exc:
+            raise HTTPException(status_code=400, detail={"code": "DSL_INVALID", "message": str(exc)}) from exc
+
+    if kind == "indicator_v2":
+        try:
+            validate_v2_source_ast(source_code)
+            params = parse_param_headers(source_code)
+            return {
+                "valid": True,
+                "kind": "indicator_v2",
+                "code_hash": compute_code_hash(source_code),
+                "manifest": {"kind": "indicator_v2", "params": [p.to_dict() for p in params]},
+                "params": [p.to_dict() for p in params],
+                "referenced_fields": [],
+                "message_zh": f"Indicator V2 安全检查通过，识别到 {len(params)} 个可调参数。",
+            }
+        except SandboxValidationError as exc:
+            raise HTTPException(status_code=400, detail={"code": "SANDBOX_INVALID", "message": str(exc)}) from exc
+
+    try:
+        manifest = inspect_strategy_v2(source_code, param_overrides=payload.get("params"))
+        return {
+            "valid": True,
+            "kind": manifest.kind,
+            "code_hash": manifest.code_hash,
+            "manifest": manifest.to_dict(),
+            "params": [p.to_dict() for p in manifest.params],
+            "referenced_fields": [],
+            "message_zh": f"Strategy V2 沙箱检查通过（处理函数：{', '.join(manifest.handlers)}，参数：{len(manifest.params)} 个）。",
+        }
+    except SandboxValidationError as exc:
+        raise HTTPException(status_code=400, detail={"code": "SANDBOX_INVALID", "message": str(exc)}) from exc
+
+
+@router.post("/sources", response_model=EngineSourceItem, response_model_exclude_unset=True)
+def create_engine_source(payload: Dict[str, Any] = Body(default={})):
+    """Save a new user Strategy DSL, Strategy V2, or Indicator V2 source (or clone a library template)."""
+    database.ensure_engine_tables()
+    template_id = str(payload.get("template_id") or "").strip() or None
+    kind = str(payload.get("kind") or "strategy_v2").strip().lower()
+    source_code = str(payload.get("source_code") or "")
+    name_zh = str(payload.get("name_zh") or "").strip()
+    summary_plain_zh = str(payload.get("summary_plain_zh") or "").strip()
+    category = str(payload.get("category") or "custom").strip()
+    universe_ref = str(payload.get("universe_ref") or "group:00｜核心投资池").strip()
+    benchmark_symbol = str(payload.get("benchmark_symbol") or "QQQ").strip().upper()
+    params = dict(payload.get("params") or {})
+
+    if template_id and not source_code:
+        tpl = get_library_item("indicator" if kind == "indicator_v2" else "strategy", template_id)
+        if tpl is None:
+            raise HTTPException(status_code=404, detail={"code": "TEMPLATE_NOT_FOUND", "message": "未找到目标模板。"})
+        kind = tpl["kind"]
+        source_code = tpl["source_code"]
+        name_zh = name_zh or f"{tpl['name_zh']}（我的副本）"
+        summary_plain_zh = summary_plain_zh or tpl["summary_plain_zh"]
+        category = tpl["category"]
+        if tpl.get("dsl_spec"):
+            universe_ref = str(tpl["dsl_spec"].get("universe") or universe_ref)
+            benchmark_symbol = str(tpl["dsl_spec"].get("benchmark_symbol") or benchmark_symbol)
+
+    if kind == "dsl_cross_section":
+        if payload.get("dsl_spec") and not source_code:
+            source_code = json.dumps(payload["dsl_spec"], ensure_ascii=False, indent=2)
+        try:
+            prog = compile_strategy_dsl(source_code)
+        except DslSyntaxError as exc:
+            raise HTTPException(status_code=400, detail={"code": "DSL_INVALID", "message": str(exc)}) from exc
+        code_hash = prog.code_hash
+        manifest_dict = prog.to_manifest().to_dict()
+        name_zh = name_zh or prog.name_zh
+        summary_plain_zh = summary_plain_zh or prog.summary_plain_zh
+        universe_ref = prog.universe_ref or universe_ref
+        benchmark_symbol = prog.benchmark_symbol or benchmark_symbol
+    elif kind == "indicator_v2":
+        try:
+            validate_v2_source_ast(source_code)
+        except SandboxValidationError as exc:
+            raise HTTPException(status_code=400, detail={"code": "SANDBOX_INVALID", "message": str(exc)}) from exc
+        code_hash = compute_code_hash(source_code)
+        p_specs = parse_param_headers(source_code)
+        manifest_dict = {"kind": "indicator_v2", "params": [p.to_dict() for p in p_specs]}
+        name_zh = name_zh or "自定义指标"
+    else:
+        try:
+            manifest = inspect_strategy_v2(source_code, param_overrides=params)
+        except SandboxValidationError as exc:
+            raise HTTPException(status_code=400, detail={"code": "SANDBOX_INVALID", "message": str(exc)}) from exc
+        code_hash = manifest.code_hash
+        manifest_dict = manifest.to_dict()
+        name_zh = name_zh or manifest.name_zh
+        summary_plain_zh = summary_plain_zh or manifest.summary_plain_zh
+        kind = "strategy_v2"
+
+    db = database.SessionLocal()
+    try:
+        row = EngineStrategySource(
+            name_zh=name_zh[:120],
+            kind=kind,
+            category=category[:48],
+            summary_plain_zh=summary_plain_zh,
+            template_id=template_id,
+            universe_ref=universe_ref[:160],
+            benchmark_symbol=benchmark_symbol[:32],
+            source_code=source_code,
+            code_hash=code_hash,
+            params_json=json.dumps(params, ensure_ascii=False),
+            manifest_json=json.dumps(manifest_dict, ensure_ascii=False),
+            lifecycle_status="DRAFT",
+        )
+        db.add(row)
+        db.commit()
+        db.refresh(row)
+        return _serialize_source(row)
+    finally:
+        db.close()
+
+
+@router.put("/sources/{source_id}", response_model=EngineSourceItem, response_model_exclude_unset=True)
+def update_engine_source(source_id: int, payload: Dict[str, Any] = Body(default={})):
+    database.ensure_engine_tables()
+    db = database.SessionLocal()
+    try:
+        row = db.query(EngineStrategySource).filter_by(id=int(source_id), is_archived=False).first()
+        if row is None:
+            raise HTTPException(status_code=404, detail={"code": "SOURCE_NOT_FOUND", "message": "未找到该策略源码记录。"})
+        if "name_zh" in payload and str(payload["name_zh"]).strip():
+            row.name_zh = str(payload["name_zh"]).strip()[:120]
+        if "summary_plain_zh" in payload:
+            row.summary_plain_zh = str(payload["summary_plain_zh"] or "").strip()
+        if "universe_ref" in payload and str(payload["universe_ref"]).strip():
+            row.universe_ref = str(payload["universe_ref"]).strip()[:160]
+        if "params" in payload and isinstance(payload["params"], dict):
+            row.params_json = json.dumps(payload["params"], ensure_ascii=False)
+        if "source_code" in payload and str(payload["source_code"]).strip():
+            new_code = str(payload["source_code"])
+            if row.kind == "dsl_cross_section":
+                try:
+                    prog = compile_strategy_dsl(new_code)
+                    row.code_hash = prog.code_hash
+                    row.manifest_json = json.dumps(prog.to_manifest().to_dict(), ensure_ascii=False)
+                except DslSyntaxError as exc:
+                    raise HTTPException(status_code=400, detail={"code": "DSL_INVALID", "message": str(exc)}) from exc
+            elif row.kind == "indicator_v2":
+                try:
+                    validate_v2_source_ast(new_code)
+                    row.code_hash = compute_code_hash(new_code)
+                    p_specs = parse_param_headers(new_code)
+                    row.manifest_json = json.dumps({"kind": "indicator_v2", "params": [p.to_dict() for p in p_specs]}, ensure_ascii=False)
+                except SandboxValidationError as exc:
+                    raise HTTPException(status_code=400, detail={"code": "SANDBOX_INVALID", "message": str(exc)}) from exc
+            else:
+                try:
+                    manifest = inspect_strategy_v2(new_code, param_overrides=_parse_json(row.params_json, {}))
+                    row.code_hash = manifest.code_hash
+                    row.manifest_json = json.dumps(manifest.to_dict(), ensure_ascii=False)
+                except SandboxValidationError as exc:
+                    raise HTTPException(status_code=400, detail={"code": "SANDBOX_INVALID", "message": str(exc)}) from exc
+            row.source_code = new_code
+        row.updated_at = datetime.now(timezone.utc).replace(tzinfo=None)
+        db.commit()
+        db.refresh(row)
+        return _serialize_source(row)
+    finally:
+        db.close()
+
+
+@router.delete("/sources/{source_id}", response_model=EngineDeleteResponse, response_model_exclude_unset=True)
+def delete_engine_source(source_id: int):
+    database.ensure_engine_tables()
+    db = database.SessionLocal()
+    try:
+        row = db.query(EngineStrategySource).filter_by(id=int(source_id)).first()
+        if row is None:
+            raise HTTPException(status_code=404, detail={"code": "SOURCE_NOT_FOUND", "message": "未找到该策略源码记录。"})
+        row.is_archived = True
+        db.commit()
+        return {"deleted": True, "id": int(source_id)}
+    finally:
+        db.close()
+
+
+# =============================================================================
+# 3. Declarative Strategy DSL Cross-Sectional Evaluator & Indicator Preview
+# =============================================================================
+
+
+@router.get("/dsl/spec", response_model=EngineDslSpecResponse, response_model_exclude_unset=True)
+def get_dsl_spec():
+    """Return DSL field catalog, cross-sectional functions, and runnable examples."""
+    return get_dsl_reference_spec()
+
+
+@router.post("/dsl/evaluate", response_model=EngineDslEvaluateResponse, response_model_exclude_unset=True)
+def evaluate_dsl_live(payload: Dict[str, Any] = Body(default={})):
+    """Evaluate a declarative Strategy DSL (`filter` + `order_by` + `top_n`) over any Watchlist group."""
+    try:
+        prog = compile_strategy_dsl(payload)
+    except DslSyntaxError as exc:
+        raise HTTPException(status_code=400, detail={"code": "DSL_INVALID", "message": str(exc)}) from exc
+
+    custom_symbols = payload.get("custom_symbols") or payload.get("symbols")
+    max_symbols = max(5, min(int(payload.get("max_symbols") or 40), 80))
+    try:
+        symbols, norm_ref, label_zh, name_map = resolve_universe(
+            universe_ref=payload.get("universe") or prog.universe_ref,
+            custom_symbols=custom_symbols if isinstance(custom_symbols, list) and custom_symbols else None,
+            max_symbols=max_symbols,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail={"code": "UNIVERSE_NOT_FOUND", "message": str(exc)}) from exc
+
+    bars_map = _fetch_bars_parallel(symbols, period="1y", interval="1d")
+    needs_fund = bool(set(prog.referenced_fields) & {"pe_ratio", "pb_ratio", "roe_ttm", "revenue_growth", "market_cap", "dividend_yield"})
+
+    rows: List[Dict[str, Any]] = []
+    for sym in symbols:
+        bars = bars_map.get(sym)
+        if not bars or len(bars) < 25:
+            continue
+        df = _bars_to_df(bars)
+        if len(df) < 25:
+            continue
+        fund = None
+        if needs_fund:
+            try:
+                fund = gateway.get_fundamentals(sym)
+            except Exception:
+                fund = None
+        feats = extract_snapshot_features(df, fund)
+        if not feats:
+            continue
+        rows.append({"symbol": sym, "name": name_map.get(sym, sym), **feats})
+
+    panel_df = pd.DataFrame(rows) if rows else pd.DataFrame(columns=["symbol"])
+    res = prog.evaluate_cross_section(panel_df)
+    return {
+        "name_zh": prog.name_zh,
+        "universe_ref": norm_ref,
+        "universe_label_zh": label_zh,
+        "filter": prog.filter_expr,
+        "order_by": prog.order_by_expr,
+        "top_n": prog.top_n,
+        "rebalance": prog.rebalance,
+        "weight_scheme": prog.weight_scheme,
+        **res,
+        "as_of": datetime.now(timezone.utc).isoformat(),
+    }
+
+
+@router.post("/indicators/preview", response_model=EngineIndicatorPreviewResponse, response_model_exclude_unset=True)
+def preview_indicator_v2(payload: Dict[str, Any] = Body(default={})):
+    """Execute a curated or custom Indicator V2 script on a symbol's real OHLCV history."""
+    symbol = str(payload.get("symbol") or "NVDA").strip().upper()
+    period = str(payload.get("period") or "1y").strip()
+    interval = str(payload.get("interval") or "1d").strip().lower()
+    template_id = str(payload.get("template_id") or "").strip()
+    source_code = str(payload.get("source_code") or "")
+    params = payload.get("params") if isinstance(payload.get("params"), dict) else None
+
+    if template_id and not source_code:
+        tpl = get_library_item("indicator", template_id)
+        if tpl is None:
+            raise HTTPException(status_code=404, detail={"code": "INDICATOR_NOT_FOUND", "message": "未找到该指标模板。"})
+        source_code = tpl["source_code"]
+
+    iv = "60m" if interval == "1h" else interval
+    bars = gateway.get_bars(symbol, period=period, interval=iv) or []
+    if len(bars) < 25:
+        raise HTTPException(status_code=400, detail={"code": "INSUFFICIENT_BARS", "message": f"{symbol} 可用历史 K 线不足（{len(bars)} 根）。"})
+
+    try:
+        out = run_indicator_v2(source_code, bars, param_overrides=params)
+    except SandboxValidationError as exc:
+        raise HTTPException(status_code=400, detail={"code": "SANDBOX_INVALID", "message": str(exc)}) from exc
+
+    return {
+        "symbol": symbol,
+        "interval": interval,
+        **out,
+    }
+
+
+# =============================================================================
+# 4. 36-Pattern K-Line & Structure Radar
+# =============================================================================
+
+
+@router.get("/patterns", response_model=EnginePatternCatalogResponse, response_model_exclude_unset=True)
+def get_patterns():
+    """Return all 36 vectorized K-line & multi-bar structural patterns grouped cleanly in Chinese."""
+    return get_pattern_catalog()
+
+
+@router.post("/patterns/scan", response_model=EnginePatternScanResponse, response_model_exclude_unset=True)
+def scan_patterns(payload: Dict[str, Any] = Body(default={})):
+    """Scan any of the 19 Longbridge groups or custom symbols for selected K-line/structure patterns."""
+    raw_keys = payload.get("pattern_keys") or []
+    if isinstance(raw_keys, str):
+        raw_keys = [k.strip() for k in raw_keys.split(",") if k.strip()]
+    pattern_keys = [k for k in raw_keys if k in PATTERN_META_BY_KEY]
+    if not pattern_keys:
+        raise HTTPException(status_code=400, detail={"code": "NO_PATTERNS_SELECTED", "message": "请至少选择 1 个 K 线或结构形态。"})
+
+    match_mode = str(payload.get("match_mode") or "OR").strip().upper()
+    if match_mode not in ("AND", "OR"):
+        match_mode = "OR"
+    max_symbols = max(5, min(int(payload.get("max_symbols") or 40), 80))
+    custom_symbols = payload.get("custom_symbols") or payload.get("symbols")
+    try:
+        symbols, norm_ref, label_zh, name_map = resolve_universe(
+            universe_ref=payload.get("universe_ref") or payload.get("universe"),
+            custom_symbols=custom_symbols if isinstance(custom_symbols, list) and custom_symbols else None,
+            max_symbols=max_symbols,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail={"code": "UNIVERSE_NOT_FOUND", "message": str(exc)}) from exc
+
+    bars_map = _fetch_bars_parallel(symbols, period="6mo", interval="1d")
+    items: List[Dict[str, Any]] = []
+
+    for sym in symbols:
+        bars = bars_map.get(sym)
+        if not bars or len(bars) < 35:
+            continue
+        df = _bars_to_df(bars)
+        if len(df) < 35:
+            continue
+        mat = compute_pattern_matrix(df)
+        last_row = mat.iloc[-1]
+        matched_keys = [k for k in pattern_keys if bool(last_row.get(k, False))]
+        is_hit = (len(matched_keys) == len(pattern_keys)) if match_mode == "AND" else (len(matched_keys) > 0)
+        if not is_hit:
+            continue
+
+        c_now = float(df["close"].iloc[-1])
+        c_prev = float(df["close"].iloc[-2])
+        chg_pct = ((c_now / c_prev) - 1.0) * 100.0 if c_prev > 0 else 0.0
+        vol_now = float(df["volume"].iloc[-1])
+        vol_ma20 = float(df["volume"].tail(20).mean())
+        vol_ratio = round(vol_now / vol_ma20, 2) if vol_ma20 > 0 else None
+        all_active_today = [
+            {"key": k, "label_zh": PATTERN_META_BY_KEY[k]["label_zh"], "bias": PATTERN_META_BY_KEY[k]["bias"]}
+            for k in PATTERN_META_BY_KEY
+            if bool(last_row.get(k, False))
+        ]
+        items.append(
+            {
+                "symbol": sym,
+                "name": name_map.get(sym, sym),
+                "bar_date": str(df["date"].iloc[-1])[:10],
+                "close": round(c_now, 4),
+                "change_pct": round(chg_pct, 2),
+                "volume_ratio": vol_ratio,
+                "matched_keys": matched_keys,
+                "matched_labels_zh": [PATTERN_META_BY_KEY[k]["label_zh"] for k in matched_keys],
+                "all_active_patterns": all_active_today[:8],
+            }
+        )
+
+    items.sort(key=lambda x: (len(x["matched_keys"]), x.get("volume_ratio") or 0.0), reverse=True)
+    return {
+        "universe_ref": norm_ref,
+        "universe_label_zh": label_zh,
+        "pattern_keys": pattern_keys,
+        "pattern_labels_zh": [PATTERN_META_BY_KEY[k]["label_zh"] for k in pattern_keys],
+        "match_mode": match_mode,
+        "symbols_scanned": len(bars_map),
+        "matched_count": len(items),
+        "items": items,
+        "as_of": datetime.now(timezone.utc).isoformat(),
+    }
+
+
+# =============================================================================
+# 5. "Define Once, Consume Three Ways" Signal Hub
+# =============================================================================
+
+
+@router.get("/signals/catalog", response_model=EngineSignalCatalogResponse, response_model_exclude_unset=True)
+def get_engine_signals_catalog():
+    """Return all built-in signals with their currently active persisted parameters & Chinese rules."""
+    items = list_signal_catalog_with_effective_configs()
+    return {"count": len(items), "signals": items}
+
+
+@router.put("/signals/{signal_id}/config", response_model=EngineSignalConfigResponse, response_model_exclude_unset=True)
+def update_engine_signal_config(signal_id: str, payload: Dict[str, Any] = Body(default={})):
+    """Atomically save active signal thresholds (immediately consumed by Scan, Backtest & Optimizer)."""
+    try:
+        params = payload.get("params") if isinstance(payload.get("params"), dict) else payload
+        return save_effective_signal_config(
+            signal_id,
+            params,
+            source=str(payload.get("source") or "manual_override"),
+            note_zh=payload.get("note_zh"),
+            oos_win_rate_pct=payload.get("oos_win_rate_pct"),
+            oos_profit_factor=payload.get("oos_profit_factor"),
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail={"code": "SIGNAL_CONFIG_INVALID", "message": str(exc)}) from exc
+
+
+@router.delete("/signals/{signal_id}/config", response_model=EngineSignalConfigResponse, response_model_exclude_unset=True)
+def reset_engine_signal_config(signal_id: str):
+    """Reset a signal's persisted thresholds back to code defaults."""
+    try:
+        return reset_signal_config(signal_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail={"code": "SIGNAL_NOT_FOUND", "message": str(exc)}) from exc
+
+
+@router.post("/signals/scan", response_model=EngineSignalScanResponse, response_model_exclude_unset=True)
+def scan_engine_signals(payload: Dict[str, Any] = Body(default={})):
+    """Scan any Watchlist group or custom symbols using the active effective parameters of selected signals."""
+    raw_ids = payload.get("signal_ids")
+    if isinstance(raw_ids, list) and raw_ids:
+        signal_ids = [str(s).strip() for s in raw_ids if str(s).strip() in SIGNAL_CATALOG]
+    elif payload.get("signal_id") and str(payload["signal_id"]).strip() in SIGNAL_CATALOG:
+        signal_ids = [str(payload["signal_id"]).strip()]
+    else:
+        signal_ids = list(SIGNAL_CATALOG.keys())
+
+    if not signal_ids:
+        raise HTTPException(status_code=400, detail={"code": "NO_VALID_SIGNALS", "message": "未提供合法的信号 ID。"})
+
+    param_overrides = payload.get("param_overrides") if isinstance(payload.get("param_overrides"), dict) else None
+    max_symbols = max(5, min(int(payload.get("max_symbols") or 40), 80))
+    custom_symbols = payload.get("custom_symbols") or payload.get("symbols")
+    try:
+        symbols, norm_ref, label_zh, name_map = resolve_universe(
+            universe_ref=payload.get("universe_ref") or payload.get("universe"),
+            custom_symbols=custom_symbols if isinstance(custom_symbols, list) and custom_symbols else None,
+            max_symbols=max_symbols,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail={"code": "UNIVERSE_NOT_FOUND", "message": str(exc)}) from exc
+
+    bars_map = _fetch_bars_parallel(symbols, period="1y", interval="1d")
+    configs: Dict[str, Any] = {
+        sid: get_effective_signal_config(sid, request_overrides=param_overrides if len(signal_ids) == 1 else None)
+        for sid in signal_ids
+    }
+    hits: List[Dict[str, Any]] = []
+
+    for sym in symbols:
+        bars = bars_map.get(sym)
+        if not bars or len(bars) < 40:
+            continue
+        df = _bars_to_df(bars)
+        if len(df) < 40:
+            continue
+        c_now = float(df["close"].iloc[-1])
+        c_prev = float(df["close"].iloc[-2])
+        chg_pct = ((c_now / c_prev) - 1.0) * 100.0 if c_prev > 0 else 0.0
+        low_now = float(df["low"].iloc[-1])
+        bar_date = str(df["date"].iloc[-1])[:10]
+
+        for sid in signal_ids:
+            ov = param_overrides if len(signal_ids) == 1 else None
+            mask, cfg = evaluate_signal_series(sid, df, param_overrides=ov)
+            # Check latest closed bar OR lookback_bars window (default 1 = latest bar)
+            lookback = max(1, min(int(payload.get("recent_bars") or 1), 5))
+            if bool(mask.tail(lookback).any()):
+                last_true_pos = int(mask.tail(lookback)[mask.tail(lookback)].index[-1])
+                trigger_date = str(df["date"].iloc[last_true_pos])[:10]
+                hits.append(
+                    {
+                        "symbol": sym,
+                        "name": name_map.get(sym, sym),
+                        "signal_id": sid,
+                        "signal_name_zh": cfg["name_zh"],
+                        "direction": cfg["direction"],
+                        "category_zh": cfg["category_zh"],
+                        "trigger_date": trigger_date,
+                        "latest_date": bar_date,
+                        "price": round(c_now, 4),
+                        "change_pct": round(chg_pct, 2),
+                        "invalidation_ref_price": round(low_now * 0.98, 4),
+                        "rule_plain_zh": cfg["rule_plain_zh"],
+                        "invalidation_hint_zh": cfg["invalidation_template_zh"],
+                        "config_source": cfg["config_source"],
+                    }
+                )
+
+    hits.sort(key=lambda h: (0 if h["direction"] == "EXIT_RISK" else 1, h["trigger_date"], abs(h["change_pct"])), reverse=False)
+    return {
+        "universe_ref": norm_ref,
+        "universe_label_zh": label_zh,
+        "signal_ids": signal_ids,
+        "symbols_scanned": len(bars_map),
+        "hit_count": len(hits),
+        "configs": configs,
+        "hits": hits,
+        "as_of": datetime.now(timezone.utc).isoformat(),
+    }
+
+
+@router.post("/signals/backtest", response_model=EngineSignalBacktestResponse, response_model_exclude_unset=True)
+def backtest_engine_signal(payload: Dict[str, Any] = Body(default={})):
+    """Verify historical 1D/5D/10D/20D win rate & MFE/MAE of any signal or pattern combo over a Watchlist group."""
+    signal_id = str(payload.get("signal_id") or "").strip() or None
+    pattern_keys = payload.get("pattern_keys") or None
+    match_mode = str(payload.get("match_mode") or "AND").strip().upper()
+    param_overrides = payload.get("param_overrides") if isinstance(payload.get("param_overrides"), dict) else None
+    primary_horizon = max(1, min(int(payload.get("primary_horizon") or 10), 20))
+    period = str(payload.get("period") or "2y").strip()
+    max_symbols = max(1, min(int(payload.get("max_symbols") or 20), 40))
+    custom_symbols = payload.get("custom_symbols") or payload.get("symbols")
+
+    try:
+        symbols, norm_ref, label_zh, _ = resolve_universe(
+            universe_ref=payload.get("universe_ref") or payload.get("universe"),
+            custom_symbols=custom_symbols if isinstance(custom_symbols, list) and custom_symbols else None,
+            max_symbols=max_symbols,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail={"code": "UNIVERSE_NOT_FOUND", "message": str(exc)}) from exc
+
+    bars_map = _fetch_bars_parallel(symbols, period=period, interval="1d")
+    try:
+        res = backtest_signal_on_bars_map(
+            bars_map,
+            signal_id=signal_id,
+            pattern_keys=pattern_keys,
+            match_mode=match_mode,
+            param_overrides=param_overrides,
+            primary_horizon=primary_horizon,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail={"code": "SIGNAL_BACKTEST_INVALID", "message": str(exc)}) from exc
+
+    return {
+        "universe_ref": norm_ref,
+        "universe_label_zh": label_zh,
+        **res,
+    }
+
+
+@router.post("/signals/optimize", response_model=EngineSignalOptimizeResponse, response_model_exclude_unset=True)
+def optimize_engine_signal(payload: Dict[str, Any] = Body(default={})):
+    """Run Walk-Forward IS/OOS grid optimization on a signal, with optional atomic apply."""
+    signal_id = str(payload.get("signal_id") or "").strip()
+    if signal_id not in SIGNAL_CATALOG:
+        raise HTTPException(status_code=400, detail={"code": "SIGNAL_NOT_FOUND", "message": f"未知信号：{signal_id}"})
+
+    tune_params = payload.get("tune_params") if isinstance(payload.get("tune_params"), list) else None
+    primary_horizon = max(1, min(int(payload.get("primary_horizon") or 10), 20))
+    auto_apply = bool(payload.get("auto_apply", False))
+    period = str(payload.get("period") or "2y").strip()
+    max_symbols = max(1, min(int(payload.get("max_symbols") or 15), 30))
+    custom_symbols = payload.get("custom_symbols") or payload.get("symbols")
+
+    try:
+        symbols, norm_ref, label_zh, _ = resolve_universe(
+            universe_ref=payload.get("universe_ref") or payload.get("universe"),
+            custom_symbols=custom_symbols if isinstance(custom_symbols, list) and custom_symbols else None,
+            max_symbols=max_symbols,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail={"code": "UNIVERSE_NOT_FOUND", "message": str(exc)}) from exc
+
+    bars_map = _fetch_bars_parallel(symbols, period=period, interval="1d")
+    try:
+        res = optimize_signal_on_bars_map(
+            signal_id,
+            bars_map,
+            tune_params=tune_params,
+            primary_horizon=primary_horizon,
+            auto_apply=auto_apply,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail={"code": "SIGNAL_OPTIMIZE_FAILED", "message": str(exc)}) from exc
+
+    return {
+        "universe_ref": norm_ref,
+        "universe_label_zh": label_zh,
+        **res,
+    }
+
+
+# =============================================================================
+# 6. Signal-Only Alert Subscriptions
+# =============================================================================
+
+
+@router.get("/subscriptions", response_model=EngineSubscriptionsListResponse, response_model_exclude_unset=True)
+def get_engine_subscriptions():
+    return list_subscriptions()
+
+
+@router.post("/subscriptions", response_model=EngineSubscriptionItemResponse, response_model_exclude_unset=True)
+def post_engine_subscription(payload: Dict[str, Any] = Body(default={})):
+    try:
+        return create_subscription(payload)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail={"code": "SUBSCRIPTION_INVALID", "message": str(exc)}) from exc
+
+
+@router.patch("/subscriptions/{sub_id}", response_model=EngineSubscriptionItemResponse, response_model_exclude_unset=True)
+def patch_engine_subscription(sub_id: int, payload: Dict[str, Any] = Body(default={})):
+    try:
+        return update_subscription(sub_id, payload)
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail={"code": "SUBSCRIPTION_NOT_FOUND", "message": str(exc)}) from exc
+
+
+@router.delete("/subscriptions/{sub_id}", response_model=EngineDeleteResponse, response_model_exclude_unset=True)
+def remove_engine_subscription(sub_id: int):
+    ok = delete_subscription(sub_id)
+    if not ok:
+        raise HTTPException(status_code=404, detail={"code": "SUBSCRIPTION_NOT_FOUND", "message": "未找到该订阅任务。"})
+    return {"deleted": True, "id": int(sub_id)}
+
+
+@router.post("/subscriptions/{sub_id}/test", response_model=EngineSubscriptionTestResponse, response_model_exclude_unset=True)
+def test_engine_subscription(sub_id: int):
+    """Run an immediate signal-only diagnostic evaluation on a subscription task."""
+    try:
+        return evaluate_subscription_now(sub_id)
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail={"code": "SUBSCRIPTION_NOT_FOUND", "message": str(exc)}) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail={"code": "SUBSCRIPTION_TEST_FAILED", "message": str(exc)}) from exc

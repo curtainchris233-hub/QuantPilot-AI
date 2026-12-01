@@ -2473,6 +2473,1274 @@
         "title": "DiagnosticsExportResponse",
         "type": "object"
       },
+      "EngineCompileResponse": {
+        "additionalProperties": true,
+        "properties": {
+          "code_hash": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Code Hash"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "manifest": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Manifest"
+          },
+          "message_zh": {
+            "title": "Message Zh",
+            "type": "string"
+          },
+          "params": {
+            "default": [],
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Params",
+            "type": "array"
+          },
+          "referenced_fields": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Referenced Fields",
+            "type": "array"
+          },
+          "valid": {
+            "title": "Valid",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "valid",
+          "kind",
+          "message_zh"
+        ],
+        "title": "EngineCompileResponse",
+        "type": "object"
+      },
+      "EngineDeleteResponse": {
+        "additionalProperties": true,
+        "properties": {
+          "deleted": {
+            "title": "Deleted",
+            "type": "boolean"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "deleted",
+          "id"
+        ],
+        "title": "EngineDeleteResponse",
+        "type": "object"
+      },
+      "EngineDslEvaluateResponse": {
+        "additionalProperties": true,
+        "properties": {
+          "as_of": {
+            "title": "As Of",
+            "type": "string"
+          },
+          "filter": {
+            "title": "Filter",
+            "type": "string"
+          },
+          "name_zh": {
+            "title": "Name Zh",
+            "type": "string"
+          },
+          "order_by": {
+            "title": "Order By",
+            "type": "string"
+          },
+          "passed_filter_count": {
+            "title": "Passed Filter Count",
+            "type": "integer"
+          },
+          "rebalance": {
+            "title": "Rebalance",
+            "type": "string"
+          },
+          "referenced_fields": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Referenced Fields",
+            "type": "array"
+          },
+          "rejected_sample": {
+            "default": [],
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Rejected Sample",
+            "type": "array"
+          },
+          "selected": {
+            "default": [],
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Selected",
+            "type": "array"
+          },
+          "selected_count": {
+            "title": "Selected Count",
+            "type": "integer"
+          },
+          "top_n": {
+            "title": "Top N",
+            "type": "integer"
+          },
+          "total_evaluated": {
+            "title": "Total Evaluated",
+            "type": "integer"
+          },
+          "universe_label_zh": {
+            "title": "Universe Label Zh",
+            "type": "string"
+          },
+          "universe_ref": {
+            "title": "Universe Ref",
+            "type": "string"
+          },
+          "weight_scheme": {
+            "title": "Weight Scheme",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name_zh",
+          "universe_ref",
+          "universe_label_zh",
+          "filter",
+          "order_by",
+          "top_n",
+          "rebalance",
+          "weight_scheme",
+          "total_evaluated",
+          "passed_filter_count",
+          "selected_count",
+          "as_of"
+        ],
+        "title": "EngineDslEvaluateResponse",
+        "type": "object"
+      },
+      "EngineDslSpecResponse": {
+        "additionalProperties": true,
+        "properties": {
+          "examples": {
+            "default": [],
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Examples",
+            "type": "array"
+          },
+          "fields": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Fields",
+            "type": "array"
+          },
+          "functions": {
+            "default": [],
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Functions",
+            "type": "array"
+          },
+          "rebalance_options": {
+            "default": [],
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Rebalance Options",
+            "type": "array"
+          },
+          "weight_schemes": {
+            "default": [],
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Weight Schemes",
+            "type": "array"
+          }
+        },
+        "title": "EngineDslSpecResponse",
+        "type": "object"
+      },
+      "EngineIndicatorPreviewResponse": {
+        "additionalProperties": true,
+        "properties": {
+          "bar_count": {
+            "title": "Bar Count",
+            "type": "integer"
+          },
+          "code_hash": {
+            "title": "Code Hash",
+            "type": "string"
+          },
+          "description_zh": {
+            "title": "Description Zh",
+            "type": "string"
+          },
+          "interval": {
+            "title": "Interval",
+            "type": "string"
+          },
+          "latest_signals": {
+            "default": [],
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Latest Signals",
+            "type": "array"
+          },
+          "name_zh": {
+            "title": "Name Zh",
+            "type": "string"
+          },
+          "param_specs": {
+            "default": [],
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Param Specs",
+            "type": "array"
+          },
+          "params": {
+            "additionalProperties": true,
+            "default": {},
+            "title": "Params",
+            "type": "object"
+          },
+          "plots": {
+            "default": [],
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Plots",
+            "type": "array"
+          },
+          "signals": {
+            "default": [],
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Signals",
+            "type": "array"
+          },
+          "summary": {
+            "additionalProperties": true,
+            "default": {},
+            "title": "Summary",
+            "type": "object"
+          },
+          "symbol": {
+            "title": "Symbol",
+            "type": "string"
+          }
+        },
+        "required": [
+          "symbol",
+          "interval",
+          "code_hash",
+          "name_zh",
+          "description_zh",
+          "bar_count"
+        ],
+        "title": "EngineIndicatorPreviewResponse",
+        "type": "object"
+      },
+      "EngineLibraryItemResponse": {
+        "additionalProperties": true,
+        "properties": {
+          "category": {
+            "title": "Category",
+            "type": "string"
+          },
+          "format": {
+            "title": "Format",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "name_zh": {
+            "title": "Name Zh",
+            "type": "string"
+          },
+          "params": {
+            "default": [],
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Params",
+            "type": "array"
+          },
+          "source_code": {
+            "title": "Source Code",
+            "type": "string"
+          },
+          "summary_plain_zh": {
+            "title": "Summary Plain Zh",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "format",
+          "name_zh",
+          "summary_plain_zh",
+          "category",
+          "source_code"
+        ],
+        "title": "EngineLibraryItemResponse",
+        "type": "object"
+      },
+      "EngineLibraryResponse": {
+        "additionalProperties": true,
+        "properties": {
+          "indicators": {
+            "default": [],
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Indicators",
+            "type": "array"
+          },
+          "indicators_count": {
+            "title": "Indicators Count",
+            "type": "integer"
+          },
+          "strategies": {
+            "default": [],
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Strategies",
+            "type": "array"
+          },
+          "strategies_count": {
+            "title": "Strategies Count",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "strategies_count",
+          "indicators_count"
+        ],
+        "title": "EngineLibraryResponse",
+        "type": "object"
+      },
+      "EnginePatternCatalogResponse": {
+        "additionalProperties": true,
+        "properties": {
+          "groups": {
+            "default": [],
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Groups",
+            "type": "array"
+          },
+          "total_patterns": {
+            "title": "Total Patterns",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "total_patterns"
+        ],
+        "title": "EnginePatternCatalogResponse",
+        "type": "object"
+      },
+      "EnginePatternScanResponse": {
+        "additionalProperties": true,
+        "properties": {
+          "as_of": {
+            "title": "As Of",
+            "type": "string"
+          },
+          "items": {
+            "default": [],
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "match_mode": {
+            "title": "Match Mode",
+            "type": "string"
+          },
+          "matched_count": {
+            "title": "Matched Count",
+            "type": "integer"
+          },
+          "pattern_keys": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Pattern Keys",
+            "type": "array"
+          },
+          "pattern_labels_zh": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Pattern Labels Zh",
+            "type": "array"
+          },
+          "symbols_scanned": {
+            "title": "Symbols Scanned",
+            "type": "integer"
+          },
+          "universe_label_zh": {
+            "title": "Universe Label Zh",
+            "type": "string"
+          },
+          "universe_ref": {
+            "title": "Universe Ref",
+            "type": "string"
+          }
+        },
+        "required": [
+          "universe_ref",
+          "universe_label_zh",
+          "match_mode",
+          "symbols_scanned",
+          "matched_count",
+          "as_of"
+        ],
+        "title": "EnginePatternScanResponse",
+        "type": "object"
+      },
+      "EngineSignalBacktestResponse": {
+        "additionalProperties": true,
+        "properties": {
+          "avg_mae_10d_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Avg Mae 10D Pct"
+          },
+          "avg_mfe_10d_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Avg Mfe 10D Pct"
+          },
+          "config": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Config"
+          },
+          "direction": {
+            "title": "Direction",
+            "type": "string"
+          },
+          "equity_curve": {
+            "default": [],
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Equity Curve",
+            "type": "array"
+          },
+          "grade": {
+            "title": "Grade",
+            "type": "string"
+          },
+          "horizons": {
+            "additionalProperties": true,
+            "default": {},
+            "title": "Horizons",
+            "type": "object"
+          },
+          "pattern_keys": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Pattern Keys",
+            "type": "array"
+          },
+          "primary_horizon": {
+            "title": "Primary Horizon",
+            "type": "integer"
+          },
+          "recent_events": {
+            "default": [],
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Recent Events",
+            "type": "array"
+          },
+          "rule_label_zh": {
+            "title": "Rule Label Zh",
+            "type": "string"
+          },
+          "rule_plain_zh": {
+            "title": "Rule Plain Zh",
+            "type": "string"
+          },
+          "signal_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Signal Id"
+          },
+          "symbols_evaluated": {
+            "title": "Symbols Evaluated",
+            "type": "integer"
+          },
+          "symbols_requested": {
+            "title": "Symbols Requested",
+            "type": "integer"
+          },
+          "total_events": {
+            "title": "Total Events",
+            "type": "integer"
+          },
+          "universe_label_zh": {
+            "title": "Universe Label Zh",
+            "type": "string"
+          },
+          "universe_ref": {
+            "title": "Universe Ref",
+            "type": "string"
+          },
+          "verdict_plain_zh": {
+            "title": "Verdict Plain Zh",
+            "type": "string"
+          }
+        },
+        "required": [
+          "universe_ref",
+          "universe_label_zh",
+          "direction",
+          "rule_label_zh",
+          "rule_plain_zh",
+          "symbols_requested",
+          "symbols_evaluated",
+          "total_events",
+          "primary_horizon",
+          "grade",
+          "verdict_plain_zh"
+        ],
+        "title": "EngineSignalBacktestResponse",
+        "type": "object"
+      },
+      "EngineSignalCatalogResponse": {
+        "additionalProperties": true,
+        "properties": {
+          "count": {
+            "title": "Count",
+            "type": "integer"
+          },
+          "signals": {
+            "default": [],
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Signals",
+            "type": "array"
+          }
+        },
+        "required": [
+          "count"
+        ],
+        "title": "EngineSignalCatalogResponse",
+        "type": "object"
+      },
+      "EngineSignalConfigResponse": {
+        "additionalProperties": true,
+        "properties": {
+          "category_zh": {
+            "title": "Category Zh",
+            "type": "string"
+          },
+          "config_source": {
+            "title": "Config Source",
+            "type": "string"
+          },
+          "default_params": {
+            "additionalProperties": true,
+            "default": {},
+            "title": "Default Params",
+            "type": "object"
+          },
+          "direction": {
+            "title": "Direction",
+            "type": "string"
+          },
+          "invalidation_template_zh": {
+            "title": "Invalidation Template Zh",
+            "type": "string"
+          },
+          "name_zh": {
+            "title": "Name Zh",
+            "type": "string"
+          },
+          "note_zh": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note Zh"
+          },
+          "oos_profit_factor": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Oos Profit Factor"
+          },
+          "oos_win_rate_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Oos Win Rate Pct"
+          },
+          "param_specs": {
+            "default": [],
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Param Specs",
+            "type": "array"
+          },
+          "params": {
+            "additionalProperties": true,
+            "default": {},
+            "title": "Params",
+            "type": "object"
+          },
+          "rule_plain_zh": {
+            "title": "Rule Plain Zh",
+            "type": "string"
+          },
+          "signal_id": {
+            "title": "Signal Id",
+            "type": "string"
+          },
+          "summary_plain_zh": {
+            "title": "Summary Plain Zh",
+            "type": "string"
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated At"
+          }
+        },
+        "required": [
+          "signal_id",
+          "name_zh",
+          "direction",
+          "category_zh",
+          "summary_plain_zh",
+          "invalidation_template_zh",
+          "config_source",
+          "rule_plain_zh"
+        ],
+        "title": "EngineSignalConfigResponse",
+        "type": "object"
+      },
+      "EngineSignalOptimizeResponse": {
+        "additionalProperties": true,
+        "properties": {
+          "active_config": {
+            "additionalProperties": true,
+            "default": {},
+            "title": "Active Config",
+            "type": "object"
+          },
+          "applied": {
+            "title": "Applied",
+            "type": "boolean"
+          },
+          "baseline": {
+            "additionalProperties": true,
+            "default": {},
+            "title": "Baseline",
+            "type": "object"
+          },
+          "best_candidate": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Best Candidate"
+          },
+          "improved_oos": {
+            "title": "Improved Oos",
+            "type": "boolean"
+          },
+          "is_fraction": {
+            "title": "Is Fraction",
+            "type": "number"
+          },
+          "name_zh": {
+            "title": "Name Zh",
+            "type": "string"
+          },
+          "primary_horizon": {
+            "title": "Primary Horizon",
+            "type": "integer"
+          },
+          "signal_id": {
+            "title": "Signal Id",
+            "type": "string"
+          },
+          "summary_plain_zh": {
+            "title": "Summary Plain Zh",
+            "type": "string"
+          },
+          "symbols_evaluated": {
+            "title": "Symbols Evaluated",
+            "type": "integer"
+          },
+          "top_trials": {
+            "default": [],
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Top Trials",
+            "type": "array"
+          },
+          "trials_evaluated": {
+            "title": "Trials Evaluated",
+            "type": "integer"
+          },
+          "universe_label_zh": {
+            "title": "Universe Label Zh",
+            "type": "string"
+          },
+          "universe_ref": {
+            "title": "Universe Ref",
+            "type": "string"
+          }
+        },
+        "required": [
+          "signal_id",
+          "name_zh",
+          "universe_ref",
+          "universe_label_zh",
+          "symbols_evaluated",
+          "primary_horizon",
+          "is_fraction",
+          "trials_evaluated",
+          "improved_oos",
+          "applied",
+          "summary_plain_zh"
+        ],
+        "title": "EngineSignalOptimizeResponse",
+        "type": "object"
+      },
+      "EngineSignalScanResponse": {
+        "additionalProperties": true,
+        "properties": {
+          "as_of": {
+            "title": "As Of",
+            "type": "string"
+          },
+          "configs": {
+            "additionalProperties": true,
+            "default": {},
+            "title": "Configs",
+            "type": "object"
+          },
+          "hit_count": {
+            "title": "Hit Count",
+            "type": "integer"
+          },
+          "hits": {
+            "default": [],
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Hits",
+            "type": "array"
+          },
+          "signal_ids": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Signal Ids",
+            "type": "array"
+          },
+          "symbols_scanned": {
+            "title": "Symbols Scanned",
+            "type": "integer"
+          },
+          "universe_label_zh": {
+            "title": "Universe Label Zh",
+            "type": "string"
+          },
+          "universe_ref": {
+            "title": "Universe Ref",
+            "type": "string"
+          }
+        },
+        "required": [
+          "universe_ref",
+          "universe_label_zh",
+          "symbols_scanned",
+          "hit_count",
+          "as_of"
+        ],
+        "title": "EngineSignalScanResponse",
+        "type": "object"
+      },
+      "EngineSourceItem": {
+        "additionalProperties": true,
+        "properties": {
+          "benchmark_symbol": {
+            "title": "Benchmark Symbol",
+            "type": "string"
+          },
+          "category": {
+            "title": "Category",
+            "type": "string"
+          },
+          "code_hash": {
+            "title": "Code Hash",
+            "type": "string"
+          },
+          "created_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created At"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "lifecycle_status": {
+            "title": "Lifecycle Status",
+            "type": "string"
+          },
+          "manifest": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Manifest"
+          },
+          "name_zh": {
+            "title": "Name Zh",
+            "type": "string"
+          },
+          "params": {
+            "additionalProperties": true,
+            "default": {},
+            "title": "Params",
+            "type": "object"
+          },
+          "source_code": {
+            "title": "Source Code",
+            "type": "string"
+          },
+          "summary_plain_zh": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Summary Plain Zh"
+          },
+          "template_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Template Id"
+          },
+          "universe_ref": {
+            "title": "Universe Ref",
+            "type": "string"
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated At"
+          }
+        },
+        "required": [
+          "id",
+          "name_zh",
+          "kind",
+          "category",
+          "universe_ref",
+          "benchmark_symbol",
+          "source_code",
+          "code_hash",
+          "lifecycle_status"
+        ],
+        "title": "EngineSourceItem",
+        "type": "object"
+      },
+      "EngineSourceListResponse": {
+        "additionalProperties": true,
+        "properties": {
+          "count": {
+            "title": "Count",
+            "type": "integer"
+          },
+          "items": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/EngineSourceItem"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "count"
+        ],
+        "title": "EngineSourceListResponse",
+        "type": "object"
+      },
+      "EngineSubscriptionItemResponse": {
+        "additionalProperties": true,
+        "properties": {
+          "channels": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Channels",
+            "type": "array"
+          },
+          "custom_symbols": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Custom Symbols",
+            "type": "array"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "last_evaluated_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Evaluated At"
+          },
+          "last_summary_zh": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Summary Zh"
+          },
+          "name_zh": {
+            "title": "Name Zh",
+            "type": "string"
+          },
+          "params": {
+            "additionalProperties": true,
+            "default": {},
+            "title": "Params",
+            "type": "object"
+          },
+          "source_kind": {
+            "title": "Source Kind",
+            "type": "string"
+          },
+          "source_ref": {
+            "title": "Source Ref",
+            "type": "string"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "timeframe": {
+            "title": "Timeframe",
+            "type": "string"
+          },
+          "total_runs": {
+            "title": "Total Runs",
+            "type": "integer"
+          },
+          "total_triggers": {
+            "title": "Total Triggers",
+            "type": "integer"
+          },
+          "universe_ref": {
+            "title": "Universe Ref",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name_zh",
+          "source_kind",
+          "source_ref",
+          "universe_ref",
+          "timeframe",
+          "status",
+          "total_runs",
+          "total_triggers"
+        ],
+        "title": "EngineSubscriptionItemResponse",
+        "type": "object"
+      },
+      "EngineSubscriptionTestResponse": {
+        "additionalProperties": true,
+        "properties": {
+          "subscription": {
+            "additionalProperties": true,
+            "default": {},
+            "title": "Subscription",
+            "type": "object"
+          },
+          "summary_plain_zh": {
+            "title": "Summary Plain Zh",
+            "type": "string"
+          },
+          "symbols_scanned": {
+            "title": "Symbols Scanned",
+            "type": "integer"
+          },
+          "triggered_count": {
+            "title": "Triggered Count",
+            "type": "integer"
+          },
+          "triggers": {
+            "default": [],
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Triggers",
+            "type": "array"
+          },
+          "universe_label_zh": {
+            "title": "Universe Label Zh",
+            "type": "string"
+          },
+          "universe_ref": {
+            "title": "Universe Ref",
+            "type": "string"
+          }
+        },
+        "required": [
+          "universe_ref",
+          "universe_label_zh",
+          "symbols_scanned",
+          "triggered_count",
+          "summary_plain_zh"
+        ],
+        "title": "EngineSubscriptionTestResponse",
+        "type": "object"
+      },
+      "EngineSubscriptionsListResponse": {
+        "additionalProperties": true,
+        "properties": {
+          "count": {
+            "title": "Count",
+            "type": "integer"
+          },
+          "recent_triggers": {
+            "default": [],
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Recent Triggers",
+            "type": "array"
+          },
+          "running_count": {
+            "title": "Running Count",
+            "type": "integer"
+          },
+          "subscriptions": {
+            "default": [],
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Subscriptions",
+            "type": "array"
+          }
+        },
+        "required": [
+          "count",
+          "running_count"
+        ],
+        "title": "EngineSubscriptionsListResponse",
+        "type": "object"
+      },
+      "EngineUniversesResponse": {
+        "additionalProperties": true,
+        "properties": {
+          "watchlist_groups": {
+            "default": [],
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Watchlist Groups",
+            "type": "array"
+          },
+          "watchlist_total": {
+            "default": 0,
+            "title": "Watchlist Total",
+            "type": "integer"
+          }
+        },
+        "title": "EngineUniversesResponse",
+        "type": "object"
+      },
       "EventAnalysisResponse": {
         "additionalProperties": true,
         "properties": {
@@ -10300,6 +11568,26 @@
             },
             "title": "Themes",
             "type": "array"
+          },
+          "watchlist_groups": {
+            "default": [],
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Watchlist Groups",
+            "type": "array"
+          },
+          "watchlist_total": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Watchlist Total"
           }
         },
         "required": [
@@ -15630,6 +16918,977 @@
         ]
       }
     },
+    "/api/engine/compile": {
+      "post": {
+        "description": "Validate & compile Strategy DSL, Strategy V2, or Indicator V2 in the isolated sandbox.",
+        "operationId": "compile_engine_source_api_engine_compile_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": true,
+                "default": {},
+                "title": "Payload",
+                "type": "object"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EngineCompileResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Compile Engine Source",
+        "tags": [
+          "Unified Strategy & Signal Engine v5"
+        ]
+      }
+    },
+    "/api/engine/dsl/evaluate": {
+      "post": {
+        "description": "Evaluate a declarative Strategy DSL (`filter` + `order_by` + `top_n`) over any Watchlist group.",
+        "operationId": "evaluate_dsl_live_api_engine_dsl_evaluate_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": true,
+                "default": {},
+                "title": "Payload",
+                "type": "object"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EngineDslEvaluateResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Evaluate Dsl Live",
+        "tags": [
+          "Unified Strategy & Signal Engine v5"
+        ]
+      }
+    },
+    "/api/engine/dsl/spec": {
+      "get": {
+        "description": "Return DSL field catalog, cross-sectional functions, and runnable examples.",
+        "operationId": "get_dsl_spec_api_engine_dsl_spec_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EngineDslSpecResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Get Dsl Spec",
+        "tags": [
+          "Unified Strategy & Signal Engine v5"
+        ]
+      }
+    },
+    "/api/engine/indicators/preview": {
+      "post": {
+        "description": "Execute a curated or custom Indicator V2 script on a symbol's real OHLCV history.",
+        "operationId": "preview_indicator_v2_api_engine_indicators_preview_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": true,
+                "default": {},
+                "title": "Payload",
+                "type": "object"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EngineIndicatorPreviewResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Preview Indicator V2",
+        "tags": [
+          "Unified Strategy & Signal Engine v5"
+        ]
+      }
+    },
+    "/api/engine/library": {
+      "get": {
+        "description": "List curated file-based Strategy V2, Strategy DSL, and Indicator V2 templates.",
+        "operationId": "get_engine_library_api_engine_library_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "kind",
+            "required": false,
+            "schema": {
+              "default": "all",
+              "title": "Kind",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EngineLibraryResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Engine Library",
+        "tags": [
+          "Unified Strategy & Signal Engine v5"
+        ]
+      }
+    },
+    "/api/engine/library/{kind}/{template_id}": {
+      "get": {
+        "operationId": "get_engine_library_item_api_engine_library__kind___template_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "kind",
+            "required": true,
+            "schema": {
+              "title": "Kind",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "template_id",
+            "required": true,
+            "schema": {
+              "title": "Template Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EngineLibraryItemResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Engine Library Item",
+        "tags": [
+          "Unified Strategy & Signal Engine v5"
+        ]
+      }
+    },
+    "/api/engine/patterns": {
+      "get": {
+        "description": "Return all 36 vectorized K-line & multi-bar structural patterns grouped cleanly in Chinese.",
+        "operationId": "get_patterns_api_engine_patterns_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EnginePatternCatalogResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Get Patterns",
+        "tags": [
+          "Unified Strategy & Signal Engine v5"
+        ]
+      }
+    },
+    "/api/engine/patterns/scan": {
+      "post": {
+        "description": "Scan any of the 19 Longbridge groups or custom symbols for selected K-line/structure patterns.",
+        "operationId": "scan_patterns_api_engine_patterns_scan_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": true,
+                "default": {},
+                "title": "Payload",
+                "type": "object"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EnginePatternScanResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Scan Patterns",
+        "tags": [
+          "Unified Strategy & Signal Engine v5"
+        ]
+      }
+    },
+    "/api/engine/signals/backtest": {
+      "post": {
+        "description": "Verify historical 1D/5D/10D/20D win rate & MFE/MAE of any signal or pattern combo over a Watchlist group.",
+        "operationId": "backtest_engine_signal_api_engine_signals_backtest_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": true,
+                "default": {},
+                "title": "Payload",
+                "type": "object"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EngineSignalBacktestResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Backtest Engine Signal",
+        "tags": [
+          "Unified Strategy & Signal Engine v5"
+        ]
+      }
+    },
+    "/api/engine/signals/catalog": {
+      "get": {
+        "description": "Return all built-in signals with their currently active persisted parameters & Chinese rules.",
+        "operationId": "get_engine_signals_catalog_api_engine_signals_catalog_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EngineSignalCatalogResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Get Engine Signals Catalog",
+        "tags": [
+          "Unified Strategy & Signal Engine v5"
+        ]
+      }
+    },
+    "/api/engine/signals/optimize": {
+      "post": {
+        "description": "Run Walk-Forward IS/OOS grid optimization on a signal, with optional atomic apply.",
+        "operationId": "optimize_engine_signal_api_engine_signals_optimize_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": true,
+                "default": {},
+                "title": "Payload",
+                "type": "object"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EngineSignalOptimizeResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Optimize Engine Signal",
+        "tags": [
+          "Unified Strategy & Signal Engine v5"
+        ]
+      }
+    },
+    "/api/engine/signals/scan": {
+      "post": {
+        "description": "Scan any Watchlist group or custom symbols using the active effective parameters of selected signals.",
+        "operationId": "scan_engine_signals_api_engine_signals_scan_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": true,
+                "default": {},
+                "title": "Payload",
+                "type": "object"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EngineSignalScanResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Scan Engine Signals",
+        "tags": [
+          "Unified Strategy & Signal Engine v5"
+        ]
+      }
+    },
+    "/api/engine/signals/{signal_id}/config": {
+      "delete": {
+        "description": "Reset a signal's persisted thresholds back to code defaults.",
+        "operationId": "reset_engine_signal_config_api_engine_signals__signal_id__config_delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "signal_id",
+            "required": true,
+            "schema": {
+              "title": "Signal Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EngineSignalConfigResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Reset Engine Signal Config",
+        "tags": [
+          "Unified Strategy & Signal Engine v5"
+        ]
+      },
+      "put": {
+        "description": "Atomically save active signal thresholds (immediately consumed by Scan, Backtest & Optimizer).",
+        "operationId": "update_engine_signal_config_api_engine_signals__signal_id__config_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "signal_id",
+            "required": true,
+            "schema": {
+              "title": "Signal Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": true,
+                "default": {},
+                "title": "Payload",
+                "type": "object"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EngineSignalConfigResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Update Engine Signal Config",
+        "tags": [
+          "Unified Strategy & Signal Engine v5"
+        ]
+      }
+    },
+    "/api/engine/sources": {
+      "get": {
+        "operationId": "list_engine_sources_api_engine_sources_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "kind",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Kind"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EngineSourceListResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Engine Sources",
+        "tags": [
+          "Unified Strategy & Signal Engine v5"
+        ]
+      },
+      "post": {
+        "description": "Save a new user Strategy DSL, Strategy V2, or Indicator V2 source (or clone a library template).",
+        "operationId": "create_engine_source_api_engine_sources_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": true,
+                "default": {},
+                "title": "Payload",
+                "type": "object"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EngineSourceItem"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Create Engine Source",
+        "tags": [
+          "Unified Strategy & Signal Engine v5"
+        ]
+      }
+    },
+    "/api/engine/sources/{source_id}": {
+      "delete": {
+        "operationId": "delete_engine_source_api_engine_sources__source_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "source_id",
+            "required": true,
+            "schema": {
+              "title": "Source Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EngineDeleteResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Delete Engine Source",
+        "tags": [
+          "Unified Strategy & Signal Engine v5"
+        ]
+      },
+      "put": {
+        "operationId": "update_engine_source_api_engine_sources__source_id__put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "source_id",
+            "required": true,
+            "schema": {
+              "title": "Source Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": true,
+                "default": {},
+                "title": "Payload",
+                "type": "object"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EngineSourceItem"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Update Engine Source",
+        "tags": [
+          "Unified Strategy & Signal Engine v5"
+        ]
+      }
+    },
+    "/api/engine/subscriptions": {
+      "get": {
+        "operationId": "get_engine_subscriptions_api_engine_subscriptions_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EngineSubscriptionsListResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Get Engine Subscriptions",
+        "tags": [
+          "Unified Strategy & Signal Engine v5"
+        ]
+      },
+      "post": {
+        "operationId": "post_engine_subscription_api_engine_subscriptions_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": true,
+                "default": {},
+                "title": "Payload",
+                "type": "object"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EngineSubscriptionItemResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Post Engine Subscription",
+        "tags": [
+          "Unified Strategy & Signal Engine v5"
+        ]
+      }
+    },
+    "/api/engine/subscriptions/{sub_id}": {
+      "delete": {
+        "operationId": "remove_engine_subscription_api_engine_subscriptions__sub_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "sub_id",
+            "required": true,
+            "schema": {
+              "title": "Sub Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EngineDeleteResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Remove Engine Subscription",
+        "tags": [
+          "Unified Strategy & Signal Engine v5"
+        ]
+      },
+      "patch": {
+        "operationId": "patch_engine_subscription_api_engine_subscriptions__sub_id__patch",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "sub_id",
+            "required": true,
+            "schema": {
+              "title": "Sub Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": true,
+                "default": {},
+                "title": "Payload",
+                "type": "object"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EngineSubscriptionItemResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Patch Engine Subscription",
+        "tags": [
+          "Unified Strategy & Signal Engine v5"
+        ]
+      }
+    },
+    "/api/engine/subscriptions/{sub_id}/test": {
+      "post": {
+        "description": "Run an immediate signal-only diagnostic evaluation on a subscription task.",
+        "operationId": "test_engine_subscription_api_engine_subscriptions__sub_id__test_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "sub_id",
+            "required": true,
+            "schema": {
+              "title": "Sub Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EngineSubscriptionTestResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Test Engine Subscription",
+        "tags": [
+          "Unified Strategy & Signal Engine v5"
+        ]
+      }
+    },
+    "/api/engine/universes": {
+      "get": {
+        "description": "Return Watchlist summary and all 19+ Longbridge thematic groups for unified target selection.",
+        "operationId": "get_engine_universes_api_engine_universes_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EngineUniversesResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Get Engine Universes",
+        "tags": [
+          "Unified Strategy & Signal Engine v5"
+        ]
+      }
+    },
     "/api/intelligence/analyze-event": {
       "post": {
         "description": "Generate an evidence-grounded impact analysis for a news item or market dynamic.",
@@ -19043,7 +21302,7 @@
     },
     "/api/screener/universe": {
       "get": {
-        "description": "Return default universe plus multi-market pools, industry theme pools, and capability matrix.",
+        "description": "Return default universe plus multi-market pools, industry theme pools, Watchlist groups, and capability matrix.",
         "operationId": "get_universe_api_screener_universe_get",
         "responses": {
           "200": {

@@ -58,6 +58,7 @@ import {
 } from "@/components/ui";
 import { ChevronToggle, Collapsible, useToast } from "@/components/motion";
 import { AnomalyRadarCard } from "@/components/AnomalyRadarCard";
+import { PatternRadarPanel } from "@/components/PatternRadarPanel";
 import { ThemeRotationCard } from "@/components/ThemeRotationCard";
 
 const DENSE_TABLE = "[&_th]:py-1.5";
@@ -419,9 +420,11 @@ export default function ScreenerPage() {
     setResult((prev) => (prev.state === "ready" ? prev : { state: "loading" }));
     const upperPool = f.pool.toUpperCase();
     const isMarketPool = MARKET_POOL_IDS.has(upperPool);
+    const isWatchlistPool = f.pool.startsWith("group:") || f.pool === "watchlist:all";
     const filters: ScreenerFilters = {
       market: isMarketPool ? upperPool : undefined,
-      theme: isMarketPool ? undefined : f.pool,
+      theme: !isMarketPool && !isWatchlistPool ? f.pool : undefined,
+      watchlist_group: isWatchlistPool ? f.pool : undefined,
       min_investment_score: num(f.min_investment_score),
       min_timing_score: num(f.min_timing_score),
       max_risk_score: num(f.max_risk_score),
@@ -624,9 +627,11 @@ export default function ScreenerPage() {
 
   const marketPools = universe?.markets?.length ? universe.markets : FALLBACK_MARKETS;
   const themePools = universe?.themes?.length ? universe.themes : FALLBACK_THEMES;
+  const watchlistGroups = universe?.watchlist_groups || [];
   const capabilities: MarketCapabilityRow[] = universe?.capabilities || [];
   const activePoolLabel =
-    [...marketPools, ...themePools].find((p) => p.id.toLowerCase() === form.pool.toLowerCase())?.label_zh ||
+    [...marketPools, ...themePools, ...watchlistGroups].find((p) => p.id.toLowerCase() === form.pool.toLowerCase())?.label_zh ||
+    (form.pool === "watchlist:all" ? `全部自选池（${universe?.watchlist_total ?? 708} 只）` : "") ||
     (result.state === "ready" ? result.data.pool?.label_zh : "") ||
     form.pool;
 
@@ -640,7 +645,7 @@ export default function ScreenerPage() {
     <div className={`space-y-3 ${DENSE_TABLE}`}>
       <PageHead
         title="选股雷达"
-        subtitle="跨市场（美股 / A 股 / 港股 / 加密现货）与六大产业主题多因子横截面扫描；同池切换预设与排序 0ms 瞬时生效，不构成买入建议。"
+        subtitle="跨市场（美股 / A 股 / 港股 / 加密现货）、19 个长桥主题自选分组多因子扫描与 36 种 K 线形态雷达；同池切换预设与排序 0ms 瞬时生效，不构成买入建议。"
         meta={
           <span className="text-micro text-muted">
             当前股票池：<span className="font-semibold text-inkSoft">{activePoolLabel}</span>
@@ -785,6 +790,31 @@ export default function ScreenerPage() {
               );
             })}
           </div>
+
+          {watchlistGroups.length > 0 ? (
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="inline-flex items-center gap-1 text-micro font-medium text-muted">
+                <Star className="h-3.5 w-3.5 text-accent" aria-hidden />
+                我的自选分组（{universe?.watchlist_total ?? 708} 只）：
+              </span>
+              <select
+                aria-label="选择长桥主题自选分组扫描"
+                value={form.pool.startsWith("group:") || form.pool === "watchlist:all" ? form.pool : ""}
+                onChange={(e) => {
+                  if (e.target.value) switchPool(e.target.value);
+                }}
+                className="rounded-control border border-lineStrong bg-panelSolid px-2.5 py-1 text-micro text-ink outline-none focus:border-accent"
+              >
+                <option value="">切换至任意长桥主题分组进行三维扫描…</option>
+                {watchlistGroups.map((wg) => (
+                  <option key={wg.id} value={wg.id}>
+                    {wg.label_zh}（{wg.count ?? wg.symbols.length} 只）
+                  </option>
+                ))}
+                <option value="watchlist:all">全部自选池（取前 40 只）</option>
+              </select>
+            </div>
+          ) : null}
         </div>
 
         <CardHeader
@@ -1243,6 +1273,7 @@ export default function ScreenerPage() {
       </Card>
 
       {/* v4.6 Multi-Horizon Theme Rotation & Volume/Price Anomaly Observation Radar */}
+      <PatternRadarPanel watchlistGroups={watchlistGroups} />
       <ThemeRotationCard />
       <AnomalyRadarCard limit={8} />
     </div>

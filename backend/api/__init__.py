@@ -16,6 +16,7 @@ from api.monitor import router as monitor_router
 from api.strategy_lab import router as strategy_lab_router
 from api.jobs import router as jobs_router
 from api.sync import router as sync_router
+from api.engine import router as engine_router
 
 __all__ = [
     "market_router",
@@ -36,4 +37,5 @@ __all__ = [
     "strategy_lab_router",
     "jobs_router",
     "sync_router",
+    "engine_router",
 ]

@@ -41,6 +41,7 @@ from api import (
     strategy_lab_router,
     jobs_router,
     sync_router,
+    engine_router,
 )
 
 # Configure logging
@@ -185,6 +186,7 @@ app.include_router(monitor_router)
 app.include_router(strategy_lab_router)
 app.include_router(jobs_router)
 app.include_router(sync_router)
+app.include_router(engine_router)
 
 
 @app.get("/healthz", include_in_schema=False)

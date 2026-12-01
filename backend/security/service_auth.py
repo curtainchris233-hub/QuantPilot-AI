@@ -56,6 +56,12 @@ PUBLIC_READ_ROUTES = {
     "/api/settings/health",
     "/api/settings/reachability",
     "/api/trading/onchain/assets",
+    "/api/engine/library",
+    "/api/engine/library/{kind}/{template_id}",
+    "/api/engine/universes",
+    "/api/engine/dsl/spec",
+    "/api/engine/patterns",
+    "/api/engine/signals/catalog",
 }
 PUBLIC_COMPUTE_ROUTES = {
     "/api/backtest/run",
@@ -69,6 +75,12 @@ PUBLIC_COMPUTE_ROUTES = {
     "/api/trading/onchain/pretrade-check",
     "/api/screener/scan",
     "/api/scoring/custom-evaluate",
+    "/api/engine/compile",
+    "/api/engine/dsl/evaluate",
+    "/api/engine/indicators/preview",
+    "/api/engine/patterns/scan",
+    "/api/engine/signals/scan",
+    "/api/engine/signals/backtest",
 }
 # External webhook routes that enforce their own mandatory constant-time HMAC secret verification.
 WEBHOOK_HMAC_ROUTES = {

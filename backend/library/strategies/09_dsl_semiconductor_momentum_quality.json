@@ -1,0 +1,14 @@
+{
+  "name_zh": "【DSL 组合】半导体动量回调性价比周度轮动",
+  "summary_plain_zh": "在「02｜半导体与存储」分组（74 只）中，筛选站稳 50 日均线、短线不超买（RSI < 72）且有活跃换手的标的，按 20 日动量与资金流综合打分取前 8 只，按低波动加权每周调仓。",
+  "category": "dsl_rotation",
+  "suitable_market": "02｜半导体与存储（74 只长桥自选）",
+  "risk_note_zh": "单一科技赛道集中度高，行业系统性回调时可能同步回撤，适合作为卫星进攻仓位。",
+  "universe": "group:02｜半导体与存储",
+  "benchmark_symbol": "QQQ",
+  "rebalance": "weekly",
+  "top_n": 8,
+  "weight_scheme": "inverse_vol",
+  "filter": "close > sma_50 and rsi_14 < 72 and volume_ratio_5_20 >= 0.75",
+  "order_by": "0.55 * rank(ret_20d) + 0.25 * rank(cmf_20) - 0.20 * rank(volatility_20d)"
+}
