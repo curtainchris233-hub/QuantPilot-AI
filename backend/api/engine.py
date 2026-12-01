@@ -72,20 +72,34 @@ from engine.portfolio_runner import (
     execute_portfolio_backtest_request,
     resolve_strategy_input,
 )
+from engine.ai_strategy_copilot import (
+    deploy_copilot_draft_to_shadow,
+    list_copilot_presets,
+    synthesize_strategy_from_prompt,
+)
 from engine.autopilot import (
     ensure_default_shadow_fleet,
     get_shadow_autopilot_status,
     run_shadow_autopilot_cycle,
     trigger_test_opportunity_email,
 )
+from engine.shadow_arena import (
+    auto_prune_weak_shadow_deployments,
+    build_shadow_arena_report,
+    send_arena_alpha_digest_email,
+)
 from engine.universe_resolver import list_all_universe_options, resolve_universe
 from library.catalog import get_library_item, list_library_items
 from models.engine_models import EngineStrategySource, EngineStrategyVersion
 from schemas.engine import (
+    EngineAutopilotDigestEmailResponse,
     EngineAutopilotRunResponse,
     EngineAutopilotStatusResponse,
     EngineAutopilotTestEmailResponse,
     EngineCompileResponse,
+    EngineCopilotDeployShadowResponse,
+    EngineCopilotPresetsResponse,
+    EngineCopilotSynthesizeResponse,
     EngineDeleteResponse,
     EngineDeploymentItemResponse,
     EngineDeploymentListResponse,
@@ -105,6 +119,8 @@ from schemas.engine import (
     EnginePatternScanResponse,
     EnginePortfolioBacktestResponse,
     EngineResearchTrialsListResponse,
+    EngineShadowArenaPruneResponse,
+    EngineShadowArenaResponse,
     EngineSignalBacktestResponse,
     EngineSignalCatalogResponse,
     EngineSignalConfigResponse,
@@ -1383,6 +1399,106 @@ def post_test_engine_opportunity_email(payload: Dict[str, Any] = Body(default={}
     """Send a clearly marked plain-Chinese Trade Opportunity Alert test email via Resend API-Key."""
     body = dict(payload or {})
     return trigger_test_opportunity_email(to=body.get("to") or body.get("recipients"))
+
+
+# =============================================================================
+# 12. V6.0 Plain-Chinese AI Strategy Copilot & Shadow Alpha Arena
+# =============================================================================
+
+
+@router.get(
+    "/copilot/presets",
+    response_model=EngineCopilotPresetsResponse,
+    response_model_exclude_unset=True,
+)
+def get_engine_copilot_presets():
+    """Return curated plain-Chinese strategy prompts and LLM readiness status."""
+    return list_copilot_presets()
+
+
+@router.post(
+    "/copilot/synthesize",
+    response_model=EngineCopilotSynthesizeResponse,
+    response_model_exclude_unset=True,
+)
+def post_synthesize_engine_copilot_strategy(payload: Dict[str, Any] = Body(default={})):
+    """Translate plain Chinese/English trading ideas into AST-verified Strategy DSL with optional live 1x+2x backtest."""
+    body = dict(payload or {})
+    prompt = str(body.get("prompt") or "").strip()
+    universe_ref = str(body.get("universe_ref") or "").strip() or None
+    use_llm = bool(body.get("use_llm", True))
+    verify_now = bool(body.get("verify_now", True))
+    period = str(body.get("period") or "1y").strip().lower()
+    if period not in ("6mo", "1y", "2y", "3y"):
+        period = "1y"
+    init_cap = max(5000.0, float(body.get("initial_capital") or 100000.0))
+    bars_override = body.get("bars_by_symbol") if isinstance(body.get("bars_by_symbol"), dict) else None
+    try:
+        return synthesize_strategy_from_prompt(
+            prompt=prompt,
+            universe_ref=universe_ref,
+            use_llm=use_llm,
+            verify_now=verify_now,
+            period=period,
+            initial_capital=init_cap,
+            bars_by_symbol_override=bars_override,
+        )
+    except (DslSyntaxError, ValueError) as exc:
+        raise HTTPException(
+            status_code=400,
+            detail={"code": "COPILOT_SYNTHESIS_INVALID", "message": str(exc)},
+        ) from exc
+
+
+@router.post(
+    "/copilot/deploy-shadow",
+    response_model=EngineCopilotDeployShadowResponse,
+    response_model_exclude_unset=True,
+)
+def post_deploy_copilot_strategy_to_shadow(payload: Dict[str, Any] = Body(default={})):
+    """Freeze an AST-verified Copilot DSL draft and launch an isolated Virtual-Paper Shadow deployment."""
+    body = dict(payload or {})
+    bars_override = body.get("bars_by_symbol") if isinstance(body.get("bars_by_symbol"), dict) else None
+    try:
+        return deploy_copilot_draft_to_shadow(body, bars_by_symbol_override=bars_override)
+    except (DslSyntaxError, ValueError) as exc:
+        raise HTTPException(
+            status_code=400,
+            detail={"code": "COPILOT_SHADOW_DEPLOY_INVALID", "message": str(exc)},
+        ) from exc
+
+
+@router.get(
+    "/autopilot/arena",
+    response_model=EngineShadowArenaResponse,
+    response_model_exclude_unset=True,
+)
+def get_engine_shadow_arena():
+    """Return the live Shadow Alpha Arena fitness leaderboard, cross-strategy consensus picks, and virtual allocation plan."""
+    return build_shadow_arena_report(ensure_fleet=True)
+
+
+@router.post(
+    "/autopilot/arena/auto-prune",
+    response_model=EngineShadowArenaPruneResponse,
+    response_model_exclude_unset=True,
+)
+def post_auto_prune_shadow_arena(payload: Dict[str, Any] = Body(default={})):
+    """Pause breached or elimination-tier VIRTUAL_PAPER shadow strategies while keeping at least 1 running."""
+    body = dict(payload or {})
+    return auto_prune_weak_shadow_deployments(dry_run=bool(body.get("dry_run", False)))
+
+
+@router.post(
+    "/autopilot/send-digest",
+    response_model=EngineAutopilotDigestEmailResponse,
+    response_model_exclude_unset=True,
+)
+def post_send_shadow_arena_digest_email(payload: Dict[str, Any] = Body(default={})):
+    """Send a plain-Chinese Resend Shadow Arena & Consensus Alpha Picks Digest email."""
+    body = dict(payload or {})
+    return send_arena_alpha_digest_email(to=body.get("to") or body.get("recipients"))
+
 
 
 

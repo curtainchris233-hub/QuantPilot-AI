@@ -386,6 +386,18 @@ export interface components {
       worker_summary?: Record<string, unknown>;
       [key: string]: unknown;
     };
+    EngineAutopilotDigestEmailResponse: {
+      delivery_stage?: string | null;
+      error?: string | null;
+      message_id?: string | null;
+      message_plain_zh: string;
+      ok?: boolean;
+      provider?: string | null;
+      recipients_masked?: Array<string>;
+      status: string;
+      subject?: string | null;
+      [key: string]: unknown;
+    };
     EngineAutopilotRunResponse: {
       deployments_scanned?: number;
       email_delivery?: Record<string, unknown>;
@@ -447,6 +459,42 @@ export interface components {
       params?: Array<Record<string, unknown>>;
       referenced_fields?: Array<string>;
       valid: boolean;
+      [key: string]: unknown;
+    };
+    EngineCopilotDeployShadowResponse: {
+      deployment: components["schemas"]["EngineDeploymentItemResponse"];
+      initial_step?: Record<string, unknown> | null;
+      ok?: boolean;
+      summary_plain_zh: string;
+      version_id: number;
+      version_tag: string;
+      [key: string]: unknown;
+    };
+    EngineCopilotPresetsResponse: {
+      count?: number;
+      llm_configured?: boolean;
+      presets?: Array<Record<string, unknown>>;
+      [key: string]: unknown;
+    };
+    EngineCopilotSynthesizeResponse: {
+      archetype: string;
+      archetype_label_zh: string;
+      backtest?: Record<string, unknown> | null;
+      backtest_error?: string | null;
+      benchmark_symbol: string;
+      code_hash: string;
+      dsl?: Record<string, unknown>;
+      explanation?: Record<string, unknown>;
+      generated_at: string;
+      max_allowed_dd_pct?: number;
+      name_zh: string;
+      prompt: string;
+      readiness?: Record<string, unknown>;
+      referenced_fields?: Array<string>;
+      source_code: string;
+      synthesis_mode: string;
+      universe_label_zh: string;
+      universe_ref: string;
       [key: string]: unknown;
     };
     EngineDeleteResponse: {
@@ -732,6 +780,27 @@ export interface components {
       items?: Array<Record<string, unknown>>;
       polluted_count?: number;
       total_parameter_trials?: number;
+      [key: string]: unknown;
+    };
+    EngineShadowArenaPruneResponse: {
+      arena: components["schemas"]["EngineShadowArenaResponse"];
+      dry_run?: boolean;
+      message_plain_zh: string;
+      ok?: boolean;
+      pruned?: Array<Record<string, unknown>>;
+      pruned_count?: number;
+      [key: string]: unknown;
+    };
+    EngineShadowArenaResponse: {
+      allocation_plan?: Array<Record<string, unknown>>;
+      arena_headline_zh: string;
+      champions_count?: number;
+      consensus_picks?: Array<Record<string, unknown>>;
+      elimination_candidates_count?: number;
+      generated_at: string;
+      leaderboard?: Array<Record<string, unknown>>;
+      total_strategies?: number;
+      watch_count?: number;
       [key: string]: unknown;
     };
     EngineSignalBacktestResponse: {
@@ -2776,10 +2845,14 @@ export type DataSourceHealthItem = components["schemas"]["DataSourceHealthItem"]
 export type DatasetImportResponse = components["schemas"]["DatasetImportResponse"];
 export type DexPretradeCheckResponse = components["schemas"]["DexPretradeCheckResponse"];
 export type DiagnosticsExportResponse = components["schemas"]["DiagnosticsExportResponse"];
+export type EngineAutopilotDigestEmailResponse = components["schemas"]["EngineAutopilotDigestEmailResponse"];
 export type EngineAutopilotRunResponse = components["schemas"]["EngineAutopilotRunResponse"];
 export type EngineAutopilotStatusResponse = components["schemas"]["EngineAutopilotStatusResponse"];
 export type EngineAutopilotTestEmailResponse = components["schemas"]["EngineAutopilotTestEmailResponse"];
 export type EngineCompileResponse = components["schemas"]["EngineCompileResponse"];
+export type EngineCopilotDeployShadowResponse = components["schemas"]["EngineCopilotDeployShadowResponse"];
+export type EngineCopilotPresetsResponse = components["schemas"]["EngineCopilotPresetsResponse"];
+export type EngineCopilotSynthesizeResponse = components["schemas"]["EngineCopilotSynthesizeResponse"];
 export type EngineDeleteResponse = components["schemas"]["EngineDeleteResponse"];
 export type EngineDeploymentItemResponse = components["schemas"]["EngineDeploymentItemResponse"];
 export type EngineDeploymentListResponse = components["schemas"]["EngineDeploymentListResponse"];
@@ -2800,6 +2873,8 @@ export type EnginePatternCatalogResponse = components["schemas"]["EnginePatternC
 export type EnginePatternScanResponse = components["schemas"]["EnginePatternScanResponse"];
 export type EnginePortfolioBacktestResponse = components["schemas"]["EnginePortfolioBacktestResponse"];
 export type EngineResearchTrialsListResponse = components["schemas"]["EngineResearchTrialsListResponse"];
+export type EngineShadowArenaPruneResponse = components["schemas"]["EngineShadowArenaPruneResponse"];
+export type EngineShadowArenaResponse = components["schemas"]["EngineShadowArenaResponse"];
 export type EngineSignalBacktestResponse = components["schemas"]["EngineSignalBacktestResponse"];
 export type EngineSignalCatalogResponse = components["schemas"]["EngineSignalCatalogResponse"];
 export type EngineSignalConfigResponse = components["schemas"]["EngineSignalConfigResponse"];
@@ -5738,6 +5813,21 @@ export interface operations {
       };
     };
   };
+  get_engine_copilot_presets_api_engine_copilot_presets_get: {
+    parameters: {
+      path?: never;
+      query?: never;
+      header?: never;
+    };
+    requestBody?: never;
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["EngineCopilotPresetsResponse"];
+        };
+      };
+    };
+  };
   get_engine_deployments_api_engine_deployments_get: {
     parameters: {
       path?: never;
@@ -5892,6 +5982,21 @@ export interface operations {
       "422": {
         content: {
           "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  get_engine_shadow_arena_api_engine_autopilot_arena_get: {
+    parameters: {
+      path?: never;
+      query?: never;
+      header?: never;
+    };
+    requestBody?: never;
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["EngineShadowArenaResponse"];
         };
       };
     };
@@ -7242,6 +7347,54 @@ export interface operations {
       };
     };
   };
+  post_auto_prune_shadow_arena_api_engine_autopilot_arena_auto_prune_post: {
+    parameters: {
+      path?: never;
+      query?: never;
+      header?: never;
+    };
+    requestBody?: {
+      content: {
+        "application/json": Record<string, unknown>;
+      };
+    };
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["EngineShadowArenaPruneResponse"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  post_deploy_copilot_strategy_to_shadow_api_engine_copilot_deploy_shadow_post: {
+    parameters: {
+      path?: never;
+      query?: never;
+      header?: never;
+    };
+    requestBody?: {
+      content: {
+        "application/json": Record<string, unknown>;
+      };
+    };
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["EngineCopilotDeployShadowResponse"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
   post_engine_deployment_api_engine_deployments_post: {
     parameters: {
       path?: never;
@@ -7386,6 +7539,30 @@ export interface operations {
       };
     };
   };
+  post_send_shadow_arena_digest_email_api_engine_autopilot_send_digest_post: {
+    parameters: {
+      path?: never;
+      query?: never;
+      header?: never;
+    };
+    requestBody?: {
+      content: {
+        "application/json": Record<string, unknown>;
+      };
+    };
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["EngineAutopilotDigestEmailResponse"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
   post_step_engine_deployment_api_engine_deployments__deployment_id__step_post: {
     parameters: {
       path: {
@@ -7403,6 +7580,30 @@ export interface operations {
       "200": {
         content: {
           "application/json": components["schemas"]["EngineDeploymentStepResponse"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  post_synthesize_engine_copilot_strategy_api_engine_copilot_synthesize_post: {
+    parameters: {
+      path?: never;
+      query?: never;
+      header?: never;
+    };
+    requestBody?: {
+      content: {
+        "application/json": Record<string, unknown>;
+      };
+    };
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["EngineCopilotSynthesizeResponse"];
         };
       };
       "422": {
@@ -8416,8 +8617,17 @@ export interface paths {
   "/api/backtest/walk-forward": {
     post: operations["api_walk_forward_api_backtest_walk_forward_post"];
   };
+  "/api/engine/autopilot/arena": {
+    get: operations["get_engine_shadow_arena_api_engine_autopilot_arena_get"];
+  };
+  "/api/engine/autopilot/arena/auto-prune": {
+    post: operations["post_auto_prune_shadow_arena_api_engine_autopilot_arena_auto_prune_post"];
+  };
   "/api/engine/autopilot/run": {
     post: operations["post_run_engine_autopilot_api_engine_autopilot_run_post"];
+  };
+  "/api/engine/autopilot/send-digest": {
+    post: operations["post_send_shadow_arena_digest_email_api_engine_autopilot_send_digest_post"];
   };
   "/api/engine/autopilot/status": {
     get: operations["get_engine_autopilot_status_api_engine_autopilot_status_get"];
@@ -8430,6 +8640,15 @@ export interface paths {
   };
   "/api/engine/compile": {
     post: operations["compile_engine_source_api_engine_compile_post"];
+  };
+  "/api/engine/copilot/deploy-shadow": {
+    post: operations["post_deploy_copilot_strategy_to_shadow_api_engine_copilot_deploy_shadow_post"];
+  };
+  "/api/engine/copilot/presets": {
+    get: operations["get_engine_copilot_presets_api_engine_copilot_presets_get"];
+  };
+  "/api/engine/copilot/synthesize": {
+    post: operations["post_synthesize_engine_copilot_strategy_api_engine_copilot_synthesize_post"];
   };
   "/api/engine/deployments": {
     get: operations["get_engine_deployments_api_engine_deployments_get"];

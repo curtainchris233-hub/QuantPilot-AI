@@ -2473,6 +2473,93 @@
         "title": "DiagnosticsExportResponse",
         "type": "object"
       },
+      "EngineAutopilotDigestEmailResponse": {
+        "additionalProperties": true,
+        "properties": {
+          "delivery_stage": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Delivery Stage"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "message_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Message Id"
+          },
+          "message_plain_zh": {
+            "title": "Message Plain Zh",
+            "type": "string"
+          },
+          "ok": {
+            "default": false,
+            "title": "Ok",
+            "type": "boolean"
+          },
+          "provider": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Provider"
+          },
+          "recipients_masked": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Recipients Masked",
+            "type": "array"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "subject": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Subject"
+          }
+        },
+        "required": [
+          "status",
+          "message_plain_zh"
+        ],
+        "title": "EngineAutopilotDigestEmailResponse",
+        "type": "object"
+      },
       "EngineAutopilotRunResponse": {
         "additionalProperties": true,
         "properties": {
@@ -2855,6 +2942,195 @@
           "message_zh"
         ],
         "title": "EngineCompileResponse",
+        "type": "object"
+      },
+      "EngineCopilotDeployShadowResponse": {
+        "additionalProperties": true,
+        "properties": {
+          "deployment": {
+            "$ref": "#/components/schemas/EngineDeploymentItemResponse"
+          },
+          "initial_step": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Initial Step"
+          },
+          "ok": {
+            "default": true,
+            "title": "Ok",
+            "type": "boolean"
+          },
+          "summary_plain_zh": {
+            "title": "Summary Plain Zh",
+            "type": "string"
+          },
+          "version_id": {
+            "title": "Version Id",
+            "type": "integer"
+          },
+          "version_tag": {
+            "title": "Version Tag",
+            "type": "string"
+          }
+        },
+        "required": [
+          "version_id",
+          "version_tag",
+          "deployment",
+          "summary_plain_zh"
+        ],
+        "title": "EngineCopilotDeployShadowResponse",
+        "type": "object"
+      },
+      "EngineCopilotPresetsResponse": {
+        "additionalProperties": true,
+        "properties": {
+          "count": {
+            "default": 0,
+            "title": "Count",
+            "type": "integer"
+          },
+          "llm_configured": {
+            "default": false,
+            "title": "Llm Configured",
+            "type": "boolean"
+          },
+          "presets": {
+            "default": [],
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Presets",
+            "type": "array"
+          }
+        },
+        "title": "EngineCopilotPresetsResponse",
+        "type": "object"
+      },
+      "EngineCopilotSynthesizeResponse": {
+        "additionalProperties": true,
+        "properties": {
+          "archetype": {
+            "title": "Archetype",
+            "type": "string"
+          },
+          "archetype_label_zh": {
+            "title": "Archetype Label Zh",
+            "type": "string"
+          },
+          "backtest": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Backtest"
+          },
+          "backtest_error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Backtest Error"
+          },
+          "benchmark_symbol": {
+            "title": "Benchmark Symbol",
+            "type": "string"
+          },
+          "code_hash": {
+            "title": "Code Hash",
+            "type": "string"
+          },
+          "dsl": {
+            "additionalProperties": true,
+            "default": {},
+            "title": "Dsl",
+            "type": "object"
+          },
+          "explanation": {
+            "additionalProperties": true,
+            "default": {},
+            "title": "Explanation",
+            "type": "object"
+          },
+          "generated_at": {
+            "title": "Generated At",
+            "type": "string"
+          },
+          "max_allowed_dd_pct": {
+            "default": 15.0,
+            "title": "Max Allowed Dd Pct",
+            "type": "number"
+          },
+          "name_zh": {
+            "title": "Name Zh",
+            "type": "string"
+          },
+          "prompt": {
+            "title": "Prompt",
+            "type": "string"
+          },
+          "readiness": {
+            "additionalProperties": true,
+            "default": {},
+            "title": "Readiness",
+            "type": "object"
+          },
+          "referenced_fields": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Referenced Fields",
+            "type": "array"
+          },
+          "source_code": {
+            "title": "Source Code",
+            "type": "string"
+          },
+          "synthesis_mode": {
+            "title": "Synthesis Mode",
+            "type": "string"
+          },
+          "universe_label_zh": {
+            "title": "Universe Label Zh",
+            "type": "string"
+          },
+          "universe_ref": {
+            "title": "Universe Ref",
+            "type": "string"
+          }
+        },
+        "required": [
+          "prompt",
+          "synthesis_mode",
+          "archetype",
+          "archetype_label_zh",
+          "name_zh",
+          "code_hash",
+          "universe_ref",
+          "universe_label_zh",
+          "benchmark_symbol",
+          "source_code",
+          "generated_at"
+        ],
+        "title": "EngineCopilotSynthesizeResponse",
         "type": "object"
       },
       "EngineDeleteResponse": {
@@ -4509,6 +4785,114 @@
           "count"
         ],
         "title": "EngineResearchTrialsListResponse",
+        "type": "object"
+      },
+      "EngineShadowArenaPruneResponse": {
+        "additionalProperties": true,
+        "properties": {
+          "arena": {
+            "$ref": "#/components/schemas/EngineShadowArenaResponse"
+          },
+          "dry_run": {
+            "default": false,
+            "title": "Dry Run",
+            "type": "boolean"
+          },
+          "message_plain_zh": {
+            "title": "Message Plain Zh",
+            "type": "string"
+          },
+          "ok": {
+            "default": true,
+            "title": "Ok",
+            "type": "boolean"
+          },
+          "pruned": {
+            "default": [],
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Pruned",
+            "type": "array"
+          },
+          "pruned_count": {
+            "default": 0,
+            "title": "Pruned Count",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "message_plain_zh",
+          "arena"
+        ],
+        "title": "EngineShadowArenaPruneResponse",
+        "type": "object"
+      },
+      "EngineShadowArenaResponse": {
+        "additionalProperties": true,
+        "properties": {
+          "allocation_plan": {
+            "default": [],
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Allocation Plan",
+            "type": "array"
+          },
+          "arena_headline_zh": {
+            "title": "Arena Headline Zh",
+            "type": "string"
+          },
+          "champions_count": {
+            "default": 0,
+            "title": "Champions Count",
+            "type": "integer"
+          },
+          "consensus_picks": {
+            "default": [],
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Consensus Picks",
+            "type": "array"
+          },
+          "elimination_candidates_count": {
+            "default": 0,
+            "title": "Elimination Candidates Count",
+            "type": "integer"
+          },
+          "generated_at": {
+            "title": "Generated At",
+            "type": "string"
+          },
+          "leaderboard": {
+            "default": [],
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Leaderboard",
+            "type": "array"
+          },
+          "total_strategies": {
+            "default": 0,
+            "title": "Total Strategies",
+            "type": "integer"
+          },
+          "watch_count": {
+            "default": 0,
+            "title": "Watch Count",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "generated_at",
+          "arena_headline_zh"
+        ],
+        "title": "EngineShadowArenaResponse",
         "type": "object"
       },
       "EngineSignalBacktestResponse": {
@@ -18731,6 +19115,72 @@
         ]
       }
     },
+    "/api/engine/autopilot/arena": {
+      "get": {
+        "description": "Return the live Shadow Alpha Arena fitness leaderboard, cross-strategy consensus picks, and virtual allocation plan.",
+        "operationId": "get_engine_shadow_arena_api_engine_autopilot_arena_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EngineShadowArenaResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Get Engine Shadow Arena",
+        "tags": [
+          "Unified Strategy & Signal Engine v5"
+        ]
+      }
+    },
+    "/api/engine/autopilot/arena/auto-prune": {
+      "post": {
+        "description": "Pause breached or elimination-tier VIRTUAL_PAPER shadow strategies while keeping at least 1 running.",
+        "operationId": "post_auto_prune_shadow_arena_api_engine_autopilot_arena_auto_prune_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": true,
+                "default": {},
+                "title": "Payload",
+                "type": "object"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EngineShadowArenaPruneResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Post Auto Prune Shadow Arena",
+        "tags": [
+          "Unified Strategy & Signal Engine v5"
+        ]
+      }
+    },
     "/api/engine/autopilot/run": {
       "post": {
         "description": "Run all active Virtual-Paper shadow strategies idempotently and dispatch Resend trade opportunity emails.",
@@ -18770,6 +19220,50 @@
           }
         },
         "summary": "Post Run Engine Autopilot",
+        "tags": [
+          "Unified Strategy & Signal Engine v5"
+        ]
+      }
+    },
+    "/api/engine/autopilot/send-digest": {
+      "post": {
+        "description": "Send a plain-Chinese Resend Shadow Arena & Consensus Alpha Picks Digest email.",
+        "operationId": "post_send_shadow_arena_digest_email_api_engine_autopilot_send_digest_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": true,
+                "default": {},
+                "title": "Payload",
+                "type": "object"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EngineAutopilotDigestEmailResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Post Send Shadow Arena Digest Email",
         "tags": [
           "Unified Strategy & Signal Engine v5"
         ]
@@ -18924,6 +19418,116 @@
           }
         },
         "summary": "Compile Engine Source",
+        "tags": [
+          "Unified Strategy & Signal Engine v5"
+        ]
+      }
+    },
+    "/api/engine/copilot/deploy-shadow": {
+      "post": {
+        "description": "Freeze an AST-verified Copilot DSL draft and launch an isolated Virtual-Paper Shadow deployment.",
+        "operationId": "post_deploy_copilot_strategy_to_shadow_api_engine_copilot_deploy_shadow_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": true,
+                "default": {},
+                "title": "Payload",
+                "type": "object"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EngineCopilotDeployShadowResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Post Deploy Copilot Strategy To Shadow",
+        "tags": [
+          "Unified Strategy & Signal Engine v5"
+        ]
+      }
+    },
+    "/api/engine/copilot/presets": {
+      "get": {
+        "description": "Return curated plain-Chinese strategy prompts and LLM readiness status.",
+        "operationId": "get_engine_copilot_presets_api_engine_copilot_presets_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EngineCopilotPresetsResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Get Engine Copilot Presets",
+        "tags": [
+          "Unified Strategy & Signal Engine v5"
+        ]
+      }
+    },
+    "/api/engine/copilot/synthesize": {
+      "post": {
+        "description": "Translate plain Chinese/English trading ideas into AST-verified Strategy DSL with optional live 1x+2x backtest.",
+        "operationId": "post_synthesize_engine_copilot_strategy_api_engine_copilot_synthesize_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": true,
+                "default": {},
+                "title": "Payload",
+                "type": "object"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EngineCopilotSynthesizeResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Post Synthesize Engine Copilot Strategy",
         "tags": [
           "Unified Strategy & Signal Engine v5"
         ]

@@ -49,6 +49,7 @@ import { RealtimeMonitorPanel } from "@/components/RealtimeMonitorPanel";
 import { UnifiedSignalHubPanel } from "@/components/UnifiedSignalHubPanel";
 import { FormalSignalsAndVirtualAccountPanel } from "@/components/FormalSignalsAndVirtualAccountPanel";
 import { ShadowAutopilotCockpit } from "@/components/ShadowAutopilotCockpit";
+import { ShadowAlphaArenaPanel } from "@/components/ShadowAlphaArenaPanel";
 import TradePlanModal from "@/components/TradePlanModal";
 import { WeeklyDigestCard } from "@/components/WeeklyDigestCard";
 import {
@@ -213,6 +214,7 @@ function PublicSignalsVisitorHub({ initialTab }: { initialTab: VisitorTab }) {
         {visitorTab === "autopilot" ? (
           <div className="space-y-4">
             <ShadowAutopilotCockpit mode="full" onAfterRun={() => setLedgerKey((k) => k + 1)} />
+            <ShadowAlphaArenaPanel compactConsensusOnly refreshKey={ledgerKey} />
             <FormalSignalsAndVirtualAccountPanel key={ledgerKey} />
           </div>
         ) : null}
@@ -699,6 +701,7 @@ function SignalCenterContent() {
           {tab === "formal" ? (
             <div className="space-y-4">
               <ShadowAutopilotCockpit mode="full" />
+              <ShadowAlphaArenaPanel compactConsensusOnly />
               <FormalSignalsAndVirtualAccountPanel />
             </div>
           ) : null}

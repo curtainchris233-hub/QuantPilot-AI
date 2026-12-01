@@ -103,6 +103,7 @@ import {
 } from "@/components/ui";
 import ShadowTradingPanel from "@/components/ShadowTradingPanel";
 import { ShadowAutopilotCockpit } from "@/components/ShadowAutopilotCockpit";
+import { ShadowAlphaArenaPanel } from "@/components/ShadowAlphaArenaPanel";
 import { FormalSignalsAndVirtualAccountPanel } from "@/components/FormalSignalsAndVirtualAccountPanel";
 import PortfolioRiskRadarPanel from "@/components/PortfolioRiskRadarPanel";
 import { TradeLawsChecklistCard } from "@/components/TradeLawsChecklistCard";
@@ -253,6 +254,10 @@ function TradingVisitorHub({ initialTab }: { initialTab: VisitorTradingTab }) {
         {vTab === "shadow_autopilot" ? (
           <div className="space-y-4">
             <ShadowAutopilotCockpit mode="full" onAfterRun={() => setRefreshTick((t) => t + 1)} />
+            <ShadowAlphaArenaPanel
+              refreshKey={refreshTick}
+              onAfterPrune={() => setRefreshTick((t) => t + 1)}
+            />
             <FormalSignalsAndVirtualAccountPanel key={refreshTick} />
             <ShadowTradingPanel refreshSignal={refreshTick} />
           </div>
@@ -2656,6 +2661,10 @@ function TradingHubInner() {
       {tab === "shadow" ? (
         <div className="space-y-4">
           <ShadowAutopilotCockpit mode="full" onAfterRun={() => void loadAll(true)} />
+          <ShadowAlphaArenaPanel
+            refreshKey={refreshSignal}
+            onAfterPrune={() => void loadAll(true)}
+          />
           <ShadowTradingPanel
             refreshSignal={refreshSignal}
             onPromoteToBot={handlePromoteShadowToBot}

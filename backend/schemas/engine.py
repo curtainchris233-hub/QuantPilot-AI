@@ -530,5 +530,75 @@ class EngineAutopilotTestEmailResponse(FlexibleSchema):
     message_plain_zh: str
 
 
+class EngineCopilotPresetsResponse(FlexibleSchema):
+    count: int = 0
+    llm_configured: bool = False
+    presets: List[Dict[str, Any]] = []
+
+
+class EngineCopilotSynthesizeResponse(FlexibleSchema):
+    prompt: str
+    synthesis_mode: str
+    archetype: str
+    archetype_label_zh: str
+    name_zh: str
+    code_hash: str
+    universe_ref: str
+    universe_label_zh: str
+    benchmark_symbol: str
+    max_allowed_dd_pct: float = 15.0
+    dsl: Dict[str, Any] = {}
+    source_code: str
+    referenced_fields: List[str] = []
+    explanation: Dict[str, Any] = {}
+    readiness: Dict[str, Any] = {}
+    backtest: Optional[Dict[str, Any]] = None
+    backtest_error: Optional[str] = None
+    generated_at: str
+
+
+class EngineCopilotDeployShadowResponse(FlexibleSchema):
+    ok: bool = True
+    version_id: int
+    version_tag: str
+    deployment: EngineDeploymentItemResponse
+    initial_step: Optional[Dict[str, Any]] = None
+    summary_plain_zh: str
+
+
+class EngineShadowArenaResponse(FlexibleSchema):
+    generated_at: str
+    total_strategies: int = 0
+    champions_count: int = 0
+    watch_count: int = 0
+    elimination_candidates_count: int = 0
+    arena_headline_zh: str
+    leaderboard: List[Dict[str, Any]] = []
+    consensus_picks: List[Dict[str, Any]] = []
+    allocation_plan: List[Dict[str, Any]] = []
+
+
+class EngineShadowArenaPruneResponse(FlexibleSchema):
+    ok: bool = True
+    dry_run: bool = False
+    pruned_count: int = 0
+    pruned: List[Dict[str, Any]] = []
+    message_plain_zh: str
+    arena: EngineShadowArenaResponse
+
+
+class EngineAutopilotDigestEmailResponse(FlexibleSchema):
+    ok: bool = False
+    status: str
+    delivery_stage: Optional[str] = None
+    provider: Optional[str] = None
+    message_id: Optional[str] = None
+    recipients_masked: List[str] = []
+    subject: Optional[str] = None
+    error: Optional[str] = None
+    message_plain_zh: str
+
+
+
 
 

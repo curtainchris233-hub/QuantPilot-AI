@@ -321,14 +321,22 @@ export function ShadowAutopilotCockpit({
               >
                 立即推演最新行情并模拟下单
               </Button>
+              <Button
+                variant="secondary"
+                size="sm"
+                href="/strategy?tab=copilot"
+                icon={<Sparkles className="h-3.5 w-3.5 text-accent" aria-hidden />}
+              >
+                AI 一句话加新影子策略
+              </Button>
               {mode === "compact" ? (
                 <Button
-                  variant="secondary"
+                  variant="ghost"
                   size="sm"
                   href="/trading"
                   icon={<ArrowRight className="h-3.5 w-3.5" aria-hidden />}
                 >
-                  影子盘明细
+                  竞技场明细
                 </Button>
               ) : null}
             </div>

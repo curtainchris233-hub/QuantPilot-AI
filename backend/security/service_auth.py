@@ -74,6 +74,8 @@ PUBLIC_READ_ROUTES = {
     "/api/engine/formal-signals",
     "/api/engine/subscriptions",
     "/api/engine/autopilot/status",
+    "/api/engine/autopilot/arena",
+    "/api/engine/copilot/presets",
     "/api/trading/shadow/sessions",
     "/api/trading/shadow/sessions/{session_id}",
 }
@@ -107,6 +109,10 @@ PUBLIC_COMPUTE_ROUTES = {
     "/api/engine/deployments/{deployment_id}/step",
     "/api/engine/autopilot/run",
     "/api/engine/autopilot/test-email",
+    "/api/engine/autopilot/arena/auto-prune",
+    "/api/engine/autopilot/send-digest",
+    "/api/engine/copilot/synthesize",
+    "/api/engine/copilot/deploy-shadow",
 }
 PUBLIC_SHADOW_PATCH_ROUTES = {
     "/api/engine/deployments/{deployment_id}",

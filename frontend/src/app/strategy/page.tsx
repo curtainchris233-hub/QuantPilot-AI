@@ -5,6 +5,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import clsx from "clsx";
 import {
+  Bot,
   FlaskConical,
   GitCompareArrows,
   Grid3X3,
@@ -44,6 +45,7 @@ import {
   rememberSymbolGlobal,
 } from "@/lib/format";
 import { useViewer } from "@/lib/viewer";
+import { AiStrategyCopilotPanel } from "@/components/AiStrategyCopilotPanel";
 import { AsyncJobsDrawer } from "@/components/AsyncJobsDrawer";
 import { BacktestEquityChart } from "@/components/BacktestEquityChart";
 import { CashParkingPanel } from "@/components/CashParkingPanel";
@@ -91,6 +93,7 @@ const METRIC_GRID =
   "grid grid-cols-2 gap-px border-y border-line bg-line lg:grid-cols-4 [&>div]:bg-panel";
 
 type LabTab =
+  | "copilot"
   | "studio"
   | "factors"
   | "portfolio"
@@ -183,6 +186,7 @@ function verdictTone(verdict: string): PillTone {
 
 function parseLabTab(raw: string): LabTab | null {
   if (
+    raw === "copilot" ||
     raw === "studio" ||
     raw === "factors" ||
     raw === "portfolio" ||
@@ -212,7 +216,7 @@ function StrategyLabInner() {
   const querySym = searchParams.get("symbol")?.trim() || "";
   const queryTab = searchParams.get("tab")?.trim() || "";
 
-  const [tab, setTab] = useState<LabTab>(() => parseLabTab(queryTab) ?? (querySym ? "single" : "single"));
+  const [tab, setTab] = useState<LabTab>(() => parseLabTab(queryTab) ?? (querySym ? "single" : "copilot"));
   const [portfolioPrefill, setPortfolioPrefill] = useState<PortfolioDraftPrefill | null>(null);
   const defaultTabAppliedRef = useRef(false);
   const [strategies, setStrategies] = useState<LoadState<Strategy[]>>({ state: "loading" });
@@ -249,9 +253,9 @@ function StrategyLabInner() {
     }
     if (viewerReady && !defaultTabAppliedRef.current) {
       defaultTabAppliedRef.current = true;
-      setTab(canAccessPrivate && !querySym ? "portfolio" : "single");
+      setTab(querySym ? "single" : "copilot");
     }
-  }, [queryTab, querySym, viewerReady, canAccessPrivate]);
+  }, [queryTab, querySym, viewerReady]);
 
   const handleTabChange = useCallback(
     (nextTab: LabTab) => {
@@ -587,14 +591,14 @@ function StrategyLabInner() {
     tab === "robustness" ||
     tab === "cash_parking" ||
     tab === "batch";
-  const primaryTab: "portfolio" | "single" | "factors" | "studio" | "governance" =
+  const primaryTab: "copilot" | "portfolio" | "single" | "factors" | "studio" | "governance" =
     isSingleDiagnosticGroup ? "single" : tab;
 
   return (
     <div className={`min-w-0 space-y-3 overflow-x-clip ${DENSE_TABLE}`}>
       <PageHead
         title="策略中心"
-        subtitle="四步把选股或择时想法变成可跟踪策略：先扣费回测、再做样本外与双倍成本抗压、通过后进独立虚拟盘观察、最后再开启正式信号提醒。"
+        subtitle="一句话把赚钱思路变成可验证策略：AI 翻译安全 DSL、立刻扣费回测 + 双倍成本抗压、一键投入自动影子虚拟盘实测跟踪。"
         action={
           <div className="flex flex-wrap items-center gap-1.5">
             <Button
@@ -613,25 +617,14 @@ function StrategyLabInner() {
             >
               草稿云同步
             </Button>
-            {canAccessPrivate ? (
-              <Button
-                variant="primary"
-                size="sm"
-                href="/signals?tab=formal"
-                icon={<Rocket className="h-3.5 w-3.5" aria-hidden />}
-              >
-                独立虚拟盘 & 正式信号
-              </Button>
-            ) : (
-              <Button
-                variant="secondary"
-                size="sm"
-                href={`/login?next=${encodeURIComponent("/signals?tab=formal")}`}
-                icon={<Lock className="h-3.5 w-3.5 text-muted" aria-hidden />}
-              >
-                登录查看虚拟盘与信号账本
-              </Button>
-            )}
+            <Button
+              variant="primary"
+              size="sm"
+              href="/trading"
+              icon={<Rocket className="h-3.5 w-3.5" aria-hidden />}
+            >
+              自动影子盘竞技场 →
+            </Button>
           </div>
         }
       />
@@ -661,10 +654,10 @@ function StrategyLabInner() {
         <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
           <button
             type="button"
-            onClick={() => handleTabChange(tab === "studio" || tab === "factors" ? tab : "single")}
+            onClick={() => handleTabChange(tab === "copilot" ? "studio" : "copilot")}
             className={clsx(
               "pressable rounded-control border p-2.5 text-left transition-colors duration-fast",
-              tab === "single" || tab === "studio" || tab === "factors"
+              tab === "copilot" || tab === "single" || tab === "studio" || tab === "factors"
                 ? "border-accent/55 bg-accentSoft/45"
                 : "border-line bg-panelAlt/40 hover:border-accent/35",
             )}
@@ -674,7 +667,7 @@ function StrategyLabInner() {
               <Badge tone="neutral">第 1 步</Badge>
             </div>
             <p className="mt-1 text-nano text-muted">
-              从内置模板、因子合成或单标回测开始，按真实手续费与次日开盘成交价检验基础收益。
+              支持 AI 一句话写策略、内置模板、因子合成或单标回测，按真实手续费与次日开盘价检验。
             </p>
           </button>
 
@@ -699,13 +692,7 @@ function StrategyLabInner() {
 
           <button
             type="button"
-            onClick={() =>
-              router.push(
-                canAccessPrivate
-                  ? "/signals?tab=formal"
-                  : `/login?next=${encodeURIComponent("/signals?tab=formal")}`,
-              )
-            }
+            onClick={() => router.push("/trading")}
             className="pressable rounded-control border border-line bg-panelAlt/40 p-2.5 text-left transition-colors duration-fast hover:border-accent/35"
           >
             <div className="flex items-center justify-between gap-1 text-label font-semibold text-ink">
@@ -713,19 +700,13 @@ function StrategyLabInner() {
               <Badge tone="accent">第 3 步</Badge>
             </div>
             <p className="mt-1 text-nano text-muted">
-              为固化版本开通独立多标虚拟账户，按未来每日新收盘数据推进水位与虚拟成交记账。
+              一键投入默认自动影子虚拟盘，按未来每日新收盘数据推进水位、模拟成交并在竞技场排位。
             </p>
           </button>
 
           <button
             type="button"
-            onClick={() =>
-              router.push(
-                canAccessPrivate
-                  ? "/signals?tab=formal"
-                  : `/login?next=${encodeURIComponent("/signals?tab=formal")}`,
-              )
-            }
+            onClick={() => router.push("/signals")}
             className="pressable rounded-control border border-line bg-panelAlt/40 p-2.5 text-left transition-colors duration-fast hover:border-accent/35"
           >
             <div className="flex items-center justify-between gap-1 text-label font-semibold text-ink">
@@ -733,13 +714,13 @@ function StrategyLabInner() {
               <Badge tone="positive">第 4 步</Badge>
             </div>
             <p className="mt-1 text-nano text-muted">
-              仅盲测达标版本可发正式信号与 08:00 晨报；回撤超限自动暂停开新仓，真实交易默认关闭。
+              Resend 优先直发交易机会与多策略共识精选邮件；回撤超限自动暂停开新仓，绝不碰真钱。
             </p>
           </button>
         </div>
       </Card>
 
-      {/* Primary Mode Switch Tabs (5 clean human-first groups, 100% URL ?tab= compatible) */}
+      {/* Primary Mode Switch Tabs (6 clean human-first groups, 100% URL ?tab= compatible) */}
       <div className="space-y-2">
         <SegmentedTabs
           ariaLabel="策略中心模式"
@@ -748,6 +729,11 @@ function StrategyLabInner() {
           value={primaryTab}
           onChange={(nextPrimary) => handleTabChange(nextPrimary)}
           items={[
+            {
+              id: "copilot",
+              label: "AI 一句话写策略",
+              icon: <Bot className="h-3.5 w-3.5" aria-hidden />,
+            },
             {
               id: "portfolio",
               label: "多标组合回测 & 进化",
@@ -809,8 +795,8 @@ function StrategyLabInner() {
         ) : null}
       </div>
 
-      {/* Shared Strategy & Practical Execution Rules Form (hidden in Studio, Factors & Portfolio tabs) */}
-      {tab !== "studio" && tab !== "factors" && tab !== "portfolio" ? (
+      {/* Shared Strategy & Practical Execution Rules Form (hidden in Copilot, Studio, Factors & Portfolio tabs) */}
+      {tab !== "copilot" && tab !== "studio" && tab !== "factors" && tab !== "portfolio" ? (
       <Card>
         <form onSubmit={handleFormSubmit}>
           <CardHeader
@@ -1145,6 +1131,15 @@ function StrategyLabInner() {
       ) : null}
 
       <MotionPanel panelKey={tab} className="space-y-3">
+        {tab === "copilot" ? (
+          <AiStrategyCopilotPanel
+            onSendToPortfolio={(draft) => {
+              setPortfolioPrefill(draft);
+              handleTabChange("portfolio");
+            }}
+          />
+        ) : null}
+
         {tab === "studio" ? (
           <UnifiedStrategyStudioPanel
             defaultSymbol={normalizeSymbolInput(form.symbol) || "NVDA"}

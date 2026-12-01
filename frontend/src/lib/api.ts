@@ -8785,6 +8785,241 @@ export function sendTestOpportunityEmail(payload?: {
   });
 }
 
+// =============================================================================
+// V6.0 Plain-Chinese AI Strategy Copilot & Shadow Alpha Arena
+// =============================================================================
+
+export type EngineCopilotPresetItem = {
+  id: string;
+  title_zh: string;
+  badge_zh: string;
+  prompt: string;
+};
+
+export type EngineCopilotPresetsResponse = {
+  count: number;
+  llm_configured: boolean;
+  presets: EngineCopilotPresetItem[];
+};
+
+export type EngineCopilotSynthesizeResponse = {
+  prompt: string;
+  synthesis_mode: "DETERMINISTIC_QUANT_ENGINE" | "LLM_AST_VERIFIED" | string;
+  archetype: string;
+  archetype_label_zh: string;
+  name_zh: string;
+  code_hash: string;
+  universe_ref: string;
+  universe_label_zh: string;
+  benchmark_symbol: string;
+  max_allowed_dd_pct: number;
+  dsl: {
+    name_zh: string;
+    summary_plain_zh: string;
+    universe: string;
+    benchmark_symbol: string;
+    filter: string;
+    order_by: string;
+    top_n: number;
+    rebalance: string;
+    weight_scheme: string;
+  };
+  source_code: string;
+  referenced_fields: string[];
+  explanation: {
+    strategy_thesis_zh: string;
+    buy_rule_plain_zh: string;
+    ranking_rule_plain_zh: string;
+    risk_control_plain_zh: string;
+    weak_regime_warning_zh: string;
+  };
+  readiness: {
+    verdict: "PASS" | "WARN" | "REJECT" | string;
+    readiness_code: string;
+    label_zh: string;
+    summary_zh: string;
+  };
+  backtest?: {
+    symbols_evaluated?: number;
+    start_date?: string;
+    end_date?: string;
+    metrics: Record<string, number | string | null | undefined>;
+    cost_stress_2x?: {
+      net_return_1x_pct?: number;
+      net_return_2x_pct?: number;
+      return_erosion_pct?: number;
+      sharpe_1x?: number;
+      sharpe_2x?: number;
+      survives_2x_cost?: boolean;
+      summary_plain_zh?: string;
+    } | null;
+    plain_summary_zh?: string;
+    current_holdings?: Array<{
+      symbol: string;
+      qty: number;
+      avg_cost: number;
+      last_price: number;
+      market_value: number;
+      weight_pct: number;
+    }>;
+    equity_curve_tail?: Array<{
+      date: string;
+      equity: number;
+      benchmark?: number | null;
+    }>;
+  } | null;
+  backtest_error?: string | null;
+  generated_at: string;
+};
+
+export type EngineCopilotDeployShadowResponse = {
+  ok: boolean;
+  version_id: number;
+  version_tag: string;
+  deployment: EngineDeploymentItem;
+  initial_step?: Record<string, unknown> | null;
+  summary_plain_zh: string;
+};
+
+export type ShadowArenaLeaderboardItem = EngineDeploymentItem & {
+  rank: number;
+  fitness_score: number;
+  arena_tier: "CHAMPION_CANDIDATE" | "PROVING_GROUND" | "WATCH_WARNING" | "ELIMINATION_CANDIDATE" | string;
+  arena_tier_label_zh: string;
+  arena_advice_zh: string;
+  drawdown_budget_used_pct: number;
+  win_rate_5d_pct?: number | null;
+  avg_slippage_bps?: number | null;
+  open_positions_count: number;
+  recommended_allocation_pct: number;
+};
+
+export type ShadowArenaConsensusPick = {
+  symbol: string;
+  market: string;
+  strategies_count: number;
+  strategy_names_zh: string[];
+  conviction_score: number;
+  avg_target_weight_pct: number;
+  latest_price: number;
+  invalidation_price?: number | null;
+  status_label_zh: string;
+  actions: string[];
+  plain_summary_zh: string;
+};
+
+export type ShadowArenaAllocationItem = {
+  deployment_id: number;
+  name_zh: string;
+  arena_tier: string;
+  arena_tier_label_zh: string;
+  fitness_score: number;
+  recommended_allocation_pct: number;
+  reason_zh: string;
+};
+
+export type EngineShadowArenaResponse = {
+  generated_at: string;
+  total_strategies: number;
+  champions_count: number;
+  watch_count: number;
+  elimination_candidates_count: number;
+  arena_headline_zh: string;
+  leaderboard: ShadowArenaLeaderboardItem[];
+  consensus_picks: ShadowArenaConsensusPick[];
+  allocation_plan: ShadowArenaAllocationItem[];
+};
+
+export type EngineShadowArenaPruneResponse = {
+  ok: boolean;
+  dry_run: boolean;
+  pruned_count: number;
+  pruned: Array<{ deployment_id: number; name_zh: string; fitness_score: number }>;
+  message_plain_zh: string;
+  arena: EngineShadowArenaResponse;
+};
+
+export type EngineAutopilotDigestEmailResponse = {
+  ok: boolean;
+  status: string;
+  delivery_stage?: string | null;
+  provider?: string | null;
+  message_id?: string | null;
+  recipients_masked: string[];
+  subject?: string | null;
+  error?: string | null;
+  message_plain_zh: string;
+};
+
+export function fetchCopilotPresets(): Promise<EngineCopilotPresetsResponse> {
+  return request<EngineCopilotPresetsResponse>("/api/engine/copilot/presets", {
+    timeoutMs: 15_000,
+  });
+}
+
+export function synthesizeCopilotStrategy(payload: {
+  prompt: string;
+  universe_ref?: string;
+  use_llm?: boolean;
+  verify_now?: boolean;
+  period?: "6mo" | "1y" | "2y" | "3y";
+  initial_capital?: number;
+}): Promise<EngineCopilotSynthesizeResponse> {
+  return request<EngineCopilotSynthesizeResponse>("/api/engine/copilot/synthesize", {
+    method: "POST",
+    body: JSON.stringify(payload),
+    timeoutMs: 90_000,
+  });
+}
+
+export function deployCopilotStrategyToShadow(payload: {
+  source_code: string;
+  name_zh?: string;
+  universe_ref?: string;
+  benchmark_symbol?: string;
+  initial_capital?: number;
+  max_allowed_dd_pct?: number;
+  verdict?: string;
+  verdict_summary_zh?: string;
+  metrics_full?: Record<string, unknown>;
+  prompt?: string;
+  run_initial_step?: boolean;
+  lookback_bars?: number;
+}): Promise<EngineCopilotDeployShadowResponse> {
+  return request<EngineCopilotDeployShadowResponse>("/api/engine/copilot/deploy-shadow", {
+    method: "POST",
+    body: JSON.stringify(payload),
+    timeoutMs: 90_000,
+  });
+}
+
+export function fetchShadowArena(): Promise<EngineShadowArenaResponse> {
+  return request<EngineShadowArenaResponse>("/api/engine/autopilot/arena", {
+    timeoutMs: 20_000,
+  });
+}
+
+export function autoPruneShadowArena(payload?: {
+  dry_run?: boolean;
+}): Promise<EngineShadowArenaPruneResponse> {
+  return request<EngineShadowArenaPruneResponse>("/api/engine/autopilot/arena/auto-prune", {
+    method: "POST",
+    body: JSON.stringify(payload || {}),
+    timeoutMs: 25_000,
+  });
+}
+
+export function sendShadowArenaDigestEmail(payload?: {
+  to?: string;
+}): Promise<EngineAutopilotDigestEmailResponse> {
+  return request<EngineAutopilotDigestEmailResponse>("/api/engine/autopilot/send-digest", {
+    method: "POST",
+    body: JSON.stringify(payload || {}),
+    timeoutMs: 25_000,
+  });
+}
+
+
 
 
 
