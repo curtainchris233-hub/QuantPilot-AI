@@ -19,7 +19,14 @@ from engine.autopilot import (
     run_shadow_autopilot_cycle,
 )
 from main import app
-from models.engine_models import EngineDeployment, EngineFormalSignal, EngineStrategyVersion
+from models.engine_models import (
+    EngineDeployment,
+    EngineFormalSignal,
+    EngineStrategyVersion,
+    EngineVirtualOrder,
+    EngineVirtualPosition,
+    EngineVirtualValuation,
+)
 from sentinel.dispatcher import AlertDispatcher
 from sentinel.email_providers import (
     DEFAULT_RESEND_FROM,
@@ -81,7 +88,7 @@ def test_resend_api_key_strictly_first_priority_with_default_sender(monkeypatch)
     # Even when SMTP is also configured AND ALERT_EMAIL_FROM is left blank,
     # RESEND_API_KEY must win as #1 priority and default to onboarding@resend.dev.
     monkeypatch.setattr(settings, "EMAIL_PROVIDER", "auto")
-    monkeypatch.setattr(settings, "RESEND_API_KEY", "re_test_priority_key_0001")
+    monkeypatch.setattr(settings, "RESEND_API_KEY", "re_example_placeholder")
     monkeypatch.setattr(settings, "ALERT_EMAIL_FROM", "")
     monkeypatch.setattr(settings, "ALERT_EMAIL_TO", "trader@example.com")
     monkeypatch.setattr(settings, "SMTP_HOST", "smtp.example.com")
@@ -111,7 +118,7 @@ def test_resend_api_key_strictly_first_priority_with_default_sender(monkeypatch)
 def test_shadow_autopilot_cycle_virtual_fills_resend_alert_and_replay_idempotency(monkeypatch):
     database.init_db()
     monkeypatch.setattr(settings, "EMAIL_PROVIDER", "auto")
-    monkeypatch.setattr(settings, "RESEND_API_KEY", "re_test_autopilot_key_999")
+    monkeypatch.setattr(settings, "RESEND_API_KEY", "re_example_placeholder")
     monkeypatch.setattr(settings, "ALERT_EMAIL_FROM", "")
     monkeypatch.setattr(settings, "ALERT_EMAIL_TO", "alpha@example.com")
 
@@ -126,6 +133,15 @@ def test_shadow_autopilot_cycle_virtual_fills_resend_alert_and_replay_idempotenc
             dep_ids = [d.id for d in deps]
             if dep_ids:
                 db.query(EngineFormalSignal).filter(EngineFormalSignal.deployment_id.in_(dep_ids)).delete(
+                    synchronize_session=False
+                )
+                db.query(EngineVirtualOrder).filter(EngineVirtualOrder.deployment_id.in_(dep_ids)).delete(
+                    synchronize_session=False
+                )
+                db.query(EngineVirtualPosition).filter(EngineVirtualPosition.deployment_id.in_(dep_ids)).delete(
+                    synchronize_session=False
+                )
+                db.query(EngineVirtualValuation).filter(EngineVirtualValuation.deployment_id.in_(dep_ids)).delete(
                     synchronize_session=False
                 )
             for d in deps:
@@ -167,7 +183,7 @@ def test_shadow_autopilot_cycle_virtual_fills_resend_alert_and_replay_idempotenc
 
     # Inspect Resend payload for default sender, idempotency key, and plain-Chinese disclosure
     call_kwargs = mock_post.call_args.kwargs
-    assert call_kwargs["headers"]["Authorization"] == "Bearer re_test_autopilot_key_999"
+    assert call_kwargs["headers"]["Authorization"] == "Bearer re_example_placeholder"
     assert call_kwargs["headers"]["Idempotency-Key"].startswith("qp-opp-")
     assert call_kwargs["json"]["from"] == DEFAULT_RESEND_FROM
     assert call_kwargs["json"]["to"] == ["alpha@example.com"]

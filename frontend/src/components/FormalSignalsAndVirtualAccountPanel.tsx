@@ -62,7 +62,6 @@ import {
 } from "@/components/ui";
 import { useToast } from "@/components/motion";
 import { usePreferences } from "@/lib/preferences";
-import { useViewer } from "@/lib/viewer";
 
 type SubView = "signals" | "virtual_accounts" | "audit";
 

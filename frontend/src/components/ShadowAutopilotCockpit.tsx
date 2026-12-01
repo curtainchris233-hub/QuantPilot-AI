@@ -7,7 +7,6 @@ import {
   Activity,
   ArrowRight,
   BellRing,
-  CheckCircle2,
   Mail,
   Play,
   RefreshCw,
