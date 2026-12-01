@@ -4,7 +4,7 @@
 
 - 编写和更新 README 时遵循 [README 编写规范](docs/README_GUIDELINES.md)。核对功能入口、运行方式、数据来源、权限和验证证据，随重要功能变更同步更新说明。
 - 策略状态和界面截图以当前可核实的结果为准。记录实际验证的平台与环境。截图使用公开页面或独立示例环境，保护账户、订单和凭据。
-- 使用 [云端部署指南](docs/DEPLOYMENT.md)、[架构与路线图](docs/ROADMAP.md) 和 [开发档案](docs/V45_HANDOFF_PROGRESS.md) 维护详细说明。
+- 使用 [云端部署指南](docs/DEPLOYMENT.md)、[架构与路线图](docs/ROADMAP.md)、[统一策略与信号开发手册](docs/UNIFIED_STRATEGY_SIGNAL_MANUAL_V5.md) 和 [开发档案](docs/V45_HANDOFF_PROGRESS.md) 维护详细说明。
 
 ## 开发规则
 
