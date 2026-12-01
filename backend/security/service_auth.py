@@ -62,6 +62,7 @@ PUBLIC_READ_ROUTES = {
     "/api/engine/dsl/spec",
     "/api/engine/patterns",
     "/api/engine/signals/catalog",
+    "/api/engine/factors/catalog",
 }
 PUBLIC_COMPUTE_ROUTES = {
     "/api/backtest/run",
@@ -82,6 +83,7 @@ PUBLIC_COMPUTE_ROUTES = {
     "/api/engine/signals/scan",
     "/api/engine/signals/backtest",
     "/api/engine/backtest/portfolio",
+    "/api/engine/factors/evaluate",
 }
 # External webhook routes that enforce their own mandatory constant-time HMAC secret verification.
 WEBHOOK_HMAC_ROUTES = {

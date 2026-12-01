@@ -35,6 +35,10 @@ _VOLATILE_RESULT_KEYS = frozenset(
         "generated_at",
         "fetched_at_utc",
         "experiment_trial",
+        "trial_uid",
+        "experiment_uid",
+        "saved_experiment_id",
+        "trial_governance",
         "price_as_of",
         "updated_at",
     }

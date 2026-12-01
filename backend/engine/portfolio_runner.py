@@ -181,13 +181,11 @@ def _resolve_and_prepare_data(
         bench_bars = list(bench_override) if isinstance(bench_override, Sequence) else bars_map.get(benchmark_symbol)
         universe_label = str(payload.get("universe_label_zh") or f"自定义数据池 ({len(bars_map)} 只)")
     else:
-        uni = resolve_universe(
-            resolved_universe_ref,
+        target_syms, _norm_ref, universe_label, _name_map = resolve_universe(
+            universe_ref=resolved_universe_ref,
             custom_symbols=custom_symbols if isinstance(custom_symbols, list) else None,
             max_symbols=max_syms,
         )
-        universe_label = str(uni.get("label_zh") or resolved_universe_ref)
-        target_syms = list(uni.get("symbols") or [])
         if not target_syms:
             raise ValueError(f"标的池「{universe_label}」中没有可用标的。")
         if progress_cb is not None:
@@ -220,7 +218,9 @@ def execute_portfolio_backtest_request(
     progress_cb: Optional[Callable[[int, int, str], None]] = None,
     cancel_check: Optional[Callable[[], bool]] = None,
 ) -> Dict[str, Any]:
-    """Resolve inputs, fetch data, and execute a multi-symbol portfolio backtest."""
+    """Resolve inputs, fetch data, and execute a multi-symbol portfolio backtest with 2x cost stress comparison."""
+    from engine.factors.analyzer import compute_dataset_fingerprint, record_research_trial
+
     strat = resolve_strategy_input(payload)
     prepared, universe_label = _resolve_and_prepare_data(
         payload,
@@ -233,27 +233,120 @@ def execute_portfolio_backtest_request(
     if progress_cb is not None:
         progress_cb(1, 3, "SIMULATING_PORTFOLIO")
 
-    res = run_portfolio_backtest(
-        kind=strat["kind"],
-        source_code=strat["source_code"],
-        prepared=prepared,
-        name_zh=strat["name_zh"],
-        universe_ref=strat["universe_ref"],
-        params=strat["params"],
-        initial_capital=float(payload.get("initial_capital") or 100000.0),
-        rebalance=payload.get("rebalance"),
-        top_n=int(payload["top_n"]) if payload.get("top_n") is not None else None,
-        weight_scheme=payload.get("weight_scheme"),
-        max_single_weight=float(payload.get("max_single_weight") or 0.35),
-        realistic_costs=bool(payload.get("realistic_costs", True)),
-        cost_multiplier=float(payload.get("cost_multiplier") or 1.0),
-        stop_loss_pct=float(payload["stop_loss_pct"]) if payload.get("stop_loss_pct") else None,
-        start_date=payload.get("start_date"),
-        end_date=payload.get("end_date"),
-        warmup_bars=int(payload.get("warmup_bars") or 30),
-        cancel_check=cancel_check,
+    base_cost_mult = float(payload.get("cost_multiplier") or 1.0)
+    init_cap = float(payload.get("initial_capital") or 100000.0)
+    max_sw = float(payload.get("max_single_weight") or 0.35)
+    stop_pct = float(payload["stop_loss_pct"]) if payload.get("stop_loss_pct") else None
+    warm = int(payload.get("warmup_bars") or 30)
+    reb = payload.get("rebalance")
+    top_n_val = int(payload["top_n"]) if payload.get("top_n") is not None else None
+    ws = payload.get("weight_scheme")
+    ds_fp = compute_dataset_fingerprint(
+        strat["universe_ref"],
+        sorted(prepared.ohlcv_by_symbol.keys()),
+        prepared.all_dates,
     )
+
+    try:
+        res = run_portfolio_backtest(
+            kind=strat["kind"],
+            source_code=strat["source_code"],
+            prepared=prepared,
+            name_zh=strat["name_zh"],
+            universe_ref=strat["universe_ref"],
+            params=strat["params"],
+            initial_capital=init_cap,
+            rebalance=reb,
+            top_n=top_n_val,
+            weight_scheme=ws,
+            max_single_weight=max_sw,
+            realistic_costs=bool(payload.get("realistic_costs", True)),
+            cost_multiplier=base_cost_mult,
+            stop_loss_pct=stop_pct,
+            start_date=payload.get("start_date"),
+            end_date=payload.get("end_date"),
+            warmup_bars=warm,
+            cancel_check=cancel_check,
+        )
+
+        if bool(payload.get("include_cost_stress", True)):
+            stress_mult = max(2.0, base_cost_mult * 2.0)
+            res_2x = run_portfolio_backtest(
+                kind=strat["kind"],
+                source_code=strat["source_code"],
+                prepared=prepared,
+                name_zh=f"{strat['name_zh']} (2x成本压力)",
+                universe_ref=strat["universe_ref"],
+                params=strat["params"],
+                initial_capital=init_cap,
+                rebalance=reb,
+                top_n=top_n_val,
+                weight_scheme=ws,
+                max_single_weight=max_sw,
+                realistic_costs=True,
+                cost_multiplier=stress_mult,
+                stop_loss_pct=stop_pct,
+                start_date=payload.get("start_date"),
+                end_date=payload.get("end_date"),
+                warmup_bars=warm,
+                cancel_check=cancel_check,
+                lightweight=True,
+            )
+            m1 = res["metrics"]
+            m2 = res_2x["metrics"]
+            r1 = float(m1.get("total_return_pct") or 0.0)
+            r2 = float(m2.get("total_return_pct") or 0.0)
+            sh1 = float(m1.get("sharpe_ratio") or 0.0)
+            sh2 = float(m2.get("sharpe_ratio") or 0.0)
+            survives = bool(r2 > 0.0 or (r1 > 0.0 and r2 > -2.0))
+            res["cost_stress_2x"] = {
+                "base_cost_multiplier": base_cost_mult,
+                "stress_cost_multiplier": stress_mult,
+                "net_return_1x_pct": round(r1, 2),
+                "net_return_2x_pct": round(r2, 2),
+                "return_erosion_pct": round(r1 - r2, 2),
+                "sharpe_1x": round(sh1, 3),
+                "sharpe_2x": round(sh2, 3),
+                "cost_drag_1x_pct": round(float(m1.get("cost_drag_pct") or 0.0), 2),
+                "cost_drag_2x_pct": round(float(m2.get("cost_drag_pct") or 0.0), 2),
+                "survives_2x_cost": survives,
+                "summary_plain_zh": (
+                    f"双倍交易成本压力对比：1倍标准成本净收益 {r1:+.2f}%（夏普 {sh1:.2f}）→ 2倍摩擦下净收益 {r2:+.2f}%（夏普 {sh2:.2f}），"
+                    + ("成本翻倍后依然稳健。" if survives else "成本翻倍后转亏或大幅缩水，需警惕高频换手与滑点吞噬。")
+                ),
+            }
+    except InterruptedError:
+        record_research_trial(
+            run_kind="PORTFOLIO_BACKTEST",
+            name_zh=strat["name_zh"],
+            kind=strat["kind"],
+            universe_ref=strat["universe_ref"],
+            dataset_fingerprint=ds_fp,
+            cost_multiplier=base_cost_mult,
+            status="CANCELLED",
+            summary_zh="组合回测被取消（未生成可晋级报告）。",
+        )
+        raise
+
     res["universe_label_zh"] = universe_label
+    trial_rec = record_research_trial(
+        run_kind="PORTFOLIO_BACKTEST",
+        name_zh=strat["name_zh"],
+        kind=strat["kind"],
+        code_hash=res.get("code_hash"),
+        universe_ref=strat["universe_ref"],
+        dataset_fingerprint=ds_fp,
+        cost_multiplier=base_cost_mult,
+        status="SUCCEEDED",
+        summary_zh=res.get("plain_summary_zh"),
+        metrics={
+            "total_return_pct": res["metrics"].get("total_return_pct"),
+            "sharpe_ratio": res["metrics"].get("sharpe_ratio"),
+            "max_drawdown_pct": res["metrics"].get("max_drawdown_pct"),
+            "net_return_2x_pct": res.get("cost_stress_2x", {}).get("net_return_2x_pct"),
+        },
+    )
+    res["trial_uid"] = trial_rec.get("experiment_uid")
     if progress_cb is not None:
         progress_cb(3, 3, "COMPLETED")
     return res

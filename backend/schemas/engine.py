@@ -261,6 +261,8 @@ class EnginePortfolioBacktestResponse(FlexibleSchema):
     rebalance_history: List[Dict[str, Any]] = []
     trades: List[Dict[str, Any]] = []
     current_holdings: List[Dict[str, Any]] = []
+    cost_stress_2x: Optional[Dict[str, Any]] = None
+    trial_uid: Optional[str] = None
 
 
 class EngineEvolutionRunResponse(FlexibleSchema):
@@ -275,6 +277,8 @@ class EngineEvolutionRunResponse(FlexibleSchema):
     windows: Dict[str, Any] = {}
     verdict: str
     verdict_summary_zh: str
+    cost_stress_2x: Optional[Dict[str, Any]] = None
+    trial_governance: Optional[Dict[str, Any]] = None
     champion: Dict[str, Any] = {}
     baseline: Dict[str, Any] = {}
     leaderboard: List[Dict[str, Any]] = []
@@ -425,5 +429,51 @@ class EngineDeviationOwnershipAuditResponse(FlexibleSchema):
     recent_oms_fills: List[Dict[str, Any]] = []
     position_ownership: List[Dict[str, Any]] = []
     guardian_alerts: List[Dict[str, Any]] = []
+
+
+class EngineFactorCatalogResponse(FlexibleSchema):
+    version: str
+    count: int
+    families: List[Dict[str, Any]] = []
+    honesty_pledge_zh: str
+    factors: List[Dict[str, Any]] = []
+
+
+class EngineFactorEvaluateResponse(FlexibleSchema):
+    universe_ref: str
+    universe_label_zh: str
+    symbols_evaluated: int
+    symbols_skipped: int = 0
+    markets: List[str] = []
+    start_date: str
+    end_date: str
+    trading_days: int
+    primary_horizon: int
+    quantiles_requested: int
+    rebalance_days: int
+    lifecycle_state: str
+    summary_plain_zh: str
+    disclosures_zh: List[str] = []
+    factors: List[Dict[str, Any]] = []
+    correlation_matrix: List[Dict[str, Any]] = []
+    redundant_pairs: List[Dict[str, Any]] = []
+    suggested_dsl_draft: Optional[Dict[str, Any]] = None
+    trial_uid: Optional[str] = None
+    saved_experiment_id: Optional[int] = None
+    experiment_uid: Optional[str] = None
+
+
+class EngineFactorStudyListResponse(FlexibleSchema):
+    count: int
+    items: List[Dict[str, Any]] = []
+
+
+class EngineResearchTrialsListResponse(FlexibleSchema):
+    count: int
+    total_parameter_trials: int = 0
+    polluted_count: int = 0
+    failed_or_cancelled_count: int = 0
+    items: List[Dict[str, Any]] = []
+
 
 

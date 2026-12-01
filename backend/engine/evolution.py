@@ -471,97 +471,206 @@ def run_strategy_evolution(
             "verdict_summary_zh": None,
         }
 
-    # Stage 1: Coarse / Grid / Random IS + OOS search
-    _emit_progress("SEARCHING_IS_OOS")
-    for cand in initial_candidates:
-        rec = _evaluate_is_oos(cand, "SEARCHING_IS_OOS")
-        if rec is not None:
-            eval_records.append(rec)
+    from engine.factors.analyzer import (
+        check_holdout_pollution,
+        compute_dataset_fingerprint,
+        record_research_trial,
+    )
 
-    # Stage 2 (adaptive_refine only): Refine around Top-3 IS+OOS regions
-    if method == "adaptive_refine" and len(eval_records) < budget:
-        eval_records.sort(key=lambda r: (-r["robustness_score"], r["signature"]))
-        top_parents = [r["params"] for r in eval_records[:3]]
-        refine_budget = budget - len(eval_records)
-        neighbors = _generate_adaptive_neighbors(top_parents, space, seen_sigs, refine_budget)
-        for cand in neighbors:
-            rec = _evaluate_is_oos(cand, "REFINING_PLATEAU")
+    ds_fp = compute_dataset_fingerprint(
+        universe_ref,
+        sorted(prepared.ohlcv_by_symbol.keys()),
+        prepared.all_dates,
+    )
+    pollution_info = check_holdout_pollution(
+        universe_ref,
+        h_start,
+        h_end,
+        dataset_fingerprint=ds_fp,
+    )
+    holdout_entered = False
+
+    try:
+        # Stage 1: Coarse / Grid / Random IS + OOS search
+        _emit_progress("SEARCHING_IS_OOS")
+        for cand in initial_candidates:
+            rec = _evaluate_is_oos(cand, "SEARCHING_IS_OOS")
             if rec is not None:
                 eval_records.append(rec)
 
-    eval_records.sort(key=lambda r: (-r["robustness_score"], r["signature"]))
+        # Stage 2 (adaptive_refine only): Refine around Top-3 IS+OOS regions
+        if method == "adaptive_refine" and len(eval_records) < budget:
+            eval_records.sort(key=lambda r: (-r["robustness_score"], r["signature"]))
+            top_parents = [r["params"] for r in eval_records[:3]]
+            refine_budget = budget - len(eval_records)
+            neighbors = _generate_adaptive_neighbors(top_parents, space, seen_sigs, refine_budget)
+            for cand in neighbors:
+                rec = _evaluate_is_oos(cand, "REFINING_PLATEAU")
+                if rec is not None:
+                    eval_records.append(rec)
 
-    # Stage 3: Blind Holdout Audit ONLY on Top-K finalists + Baseline (never searched on!)
-    finalists: List[Dict[str, Any]] = list(eval_records[: max(1, min(int(holdout_top_k), len(eval_records)))])
-    if not any(r["is_baseline"] for r in finalists):
-        base_rec = next((r for r in eval_records if r["is_baseline"]), None)
-        if base_rec is not None:
-            finalists.append(base_rec)
+        eval_records.sort(key=lambda r: (-r["robustness_score"], r["signature"]))
 
-    _emit_progress("BLIND_HOLDOUT_AUDIT")
-    for rec in finalists:
-        if cancel_check is not None and cancel_check():
-            raise InterruptedError("STRATEGY_EVOLUTION_CANCELLED")
-        h_res = run_portfolio_backtest(
+        # Stage 3: Blind Holdout Audit ONLY on Top-K finalists + Baseline (never searched on!)
+        finalists: List[Dict[str, Any]] = list(eval_records[: max(1, min(int(holdout_top_k), len(eval_records)))])
+        if not any(r["is_baseline"] for r in finalists):
+            base_rec = next((r for r in eval_records if r["is_baseline"]), None)
+            if base_rec is not None:
+                finalists.append(base_rec)
+
+        _emit_progress("BLIND_HOLDOUT_AUDIT")
+        holdout_entered = True
+        for rec in finalists:
+            if cancel_check is not None and cancel_check():
+                raise InterruptedError("STRATEGY_EVOLUTION_CANCELLED")
+            h_res = run_portfolio_backtest(
+                kind=kind_norm,
+                source_code=source_code,
+                prepared=prepared,
+                name_zh=name_zh,
+                universe_ref=universe_ref,
+                params=rec["params"],
+                initial_capital=initial_capital,
+                max_single_weight=max_single_weight,
+                realistic_costs=realistic_costs,
+                cost_multiplier=cost_multiplier,
+                stop_loss_pct=stop_loss_pct,
+                start_date=h_start,
+                end_date=h_end,
+                warmup_bars=warmup_bars,
+                cancel_check=cancel_check,
+                lightweight=True,
+            )
+            rec["holdout_metrics"] = h_res["metrics"]
+            v_code, v_zh = _assign_verdict(rec["is_metrics"], rec["oos_metrics"], rec["holdout_metrics"], rec["decay_ratio"])
+            if v_code == "PASS" and pollution_info["holdout_polluted"]:
+                v_code = "WARN"
+                v_zh = f"{pollution_info['warning_zh']} 原始评估：{v_zh}"
+            rec["verdict"] = v_code
+            rec["verdict_summary_zh"] = v_zh
+            done_steps += 1
+            _emit_progress("BLIND_HOLDOUT_AUDIT")
+
+        # Select champion strictly among holdout-audited top candidates (preferring PASS > WARN > REJECT, then robustness)
+        verdict_rank = {"PASS": 2, "WARN": 1, "REJECT": 0}
+        audited_top = [r for r in eval_records[: max(1, min(int(holdout_top_k), len(eval_records)))] if r["holdout_metrics"]]
+        audited_top.sort(
+            key=lambda r: (
+                -verdict_rank.get(str(r["verdict"]), 0),
+                -float(r["robustness_score"]),
+                r["signature"],
+            )
+        )
+        champion = audited_top[0] if audited_top else finalists[0]
+        baseline_record = next((r for r in eval_records if r["is_baseline"]), champion)
+
+        # Full-window detailed curve + 2x Transaction Cost Stress Test for the champion (Manual §8.2 & §9.3)
+        _emit_progress("FINALIZING_CHAMPION")
+        champion_full_backtest = run_portfolio_backtest(
             kind=kind_norm,
             source_code=source_code,
             prepared=prepared,
             name_zh=name_zh,
             universe_ref=universe_ref,
-            params=rec["params"],
+            params=champion["params"],
             initial_capital=initial_capital,
             max_single_weight=max_single_weight,
             realistic_costs=realistic_costs,
             cost_multiplier=cost_multiplier,
             stop_loss_pct=stop_loss_pct,
-            start_date=h_start,
-            end_date=h_end,
+            start_date=full_start,
+            end_date=full_end,
+            warmup_bars=warmup_bars,
+            cancel_check=cancel_check,
+            lightweight=False,
+        )
+
+        stress_mult = max(2.0, float(cost_multiplier or 1.0) * 2.0)
+        champion_2x_backtest = run_portfolio_backtest(
+            kind=kind_norm,
+            source_code=source_code,
+            prepared=prepared,
+            name_zh=f"{name_zh} (2x成本压力)",
+            universe_ref=universe_ref,
+            params=champion["params"],
+            initial_capital=initial_capital,
+            max_single_weight=max_single_weight,
+            realistic_costs=True,
+            cost_multiplier=stress_mult,
+            stop_loss_pct=stop_loss_pct,
+            start_date=full_start,
+            end_date=full_end,
             warmup_bars=warmup_bars,
             cancel_check=cancel_check,
             lightweight=True,
         )
-        rec["holdout_metrics"] = h_res["metrics"]
-        v_code, v_zh = _assign_verdict(rec["is_metrics"], rec["oos_metrics"], rec["holdout_metrics"], rec["decay_ratio"])
-        rec["verdict"] = v_code
-        rec["verdict_summary_zh"] = v_zh
-        done_steps += 1
-        _emit_progress("BLIND_HOLDOUT_AUDIT")
+        m_1x = champion_full_backtest["metrics"]
+        m_2x = champion_2x_backtest["metrics"]
+        ret_1x = float(m_1x.get("total_return_pct") or 0.0)
+        ret_2x = float(m_2x.get("total_return_pct") or 0.0)
+        sh_1x = float(m_1x.get("sharpe_ratio") or 0.0)
+        sh_2x = float(m_2x.get("sharpe_ratio") or 0.0)
+        survives_2x = bool(ret_2x > 0.0 or (ret_1x > 0.0 and ret_2x > -2.0))
+        cost_stress_2x = {
+            "base_cost_multiplier": float(cost_multiplier or 1.0),
+            "stress_cost_multiplier": stress_mult,
+            "net_return_1x_pct": round(ret_1x, 2),
+            "net_return_2x_pct": round(ret_2x, 2),
+            "return_erosion_pct": round(ret_1x - ret_2x, 2),
+            "sharpe_1x": round(sh_1x, 3),
+            "sharpe_2x": round(sh_2x, 3),
+            "cost_drag_1x_pct": round(float(m_1x.get("cost_drag_pct") or 0.0), 2),
+            "cost_drag_2x_pct": round(float(m_2x.get("cost_drag_pct") or 0.0), 2),
+            "survives_2x_cost": survives_2x,
+            "summary_plain_zh": (
+                f"双倍交易成本压力测试：标准成本净收益 {ret_1x:+.2f}%（夏普 {sh_1x:.2f}）→ 2倍摩擦下净收益 {ret_2x:+.2f}%（夏普 {sh_2x:.2f}），"
+                + ("仍保持正收益/抗摩擦韧性良好。" if survives_2x else "成本翻倍后收益显著转负，说明策略换手偏高、对滑点较敏感。")
+            ),
+        }
+        champion_full_backtest["cost_stress_2x"] = cost_stress_2x
 
-    # Select champion strictly among holdout-audited top candidates (preferring PASS > WARN > REJECT, then robustness)
-    verdict_rank = {"PASS": 2, "WARN": 1, "REJECT": 0}
-    audited_top = [r for r in eval_records[: max(1, min(int(holdout_top_k), len(eval_records)))] if r["holdout_metrics"]]
-    audited_top.sort(
-        key=lambda r: (
-            -verdict_rank.get(str(r["verdict"]), 0),
-            -float(r["robustness_score"]),
-            r["signature"],
+        done_steps = est_total_steps
+        _emit_progress("COMPLETED")
+    except InterruptedError:
+        record_research_trial(
+            run_kind="EVOLUTION_SEARCH",
+            name_zh=name_zh,
+            kind=kind_norm,
+            code_hash=code_hash,
+            universe_ref=universe_ref,
+            dataset_fingerprint=ds_fp,
+            holdout_window_key=pollution_info["holdout_window_key"],
+            holdout_unsealed=holdout_entered,
+            trials_count=max(1, len(eval_records)),
+            cost_multiplier=cost_multiplier,
+            status="CANCELLED",
+            verdict=None,
+            holdout_polluted=pollution_info["holdout_polluted"],
+            summary_zh="用户或系统取消了参数进化任务（按规范不生成可晋级报告，已记入全量试验台账）。",
         )
-    )
-    champion = audited_top[0] if audited_top else finalists[0]
-    baseline_record = next((r for r in eval_records if r["is_baseline"]), champion)
+        raise
 
-    # Full-window detailed curve for the champion so user can inspect and freeze immediately
-    _emit_progress("FINALIZING_CHAMPION")
-    champion_full_backtest = run_portfolio_backtest(
-        kind=kind_norm,
-        source_code=source_code,
-        prepared=prepared,
+    trial_row = record_research_trial(
+        run_kind="EVOLUTION_SEARCH",
         name_zh=name_zh,
+        kind=kind_norm,
+        code_hash=code_hash,
         universe_ref=universe_ref,
-        params=champion["params"],
-        initial_capital=initial_capital,
-        max_single_weight=max_single_weight,
-        realistic_costs=realistic_costs,
+        dataset_fingerprint=ds_fp,
+        holdout_window_key=pollution_info["holdout_window_key"],
+        holdout_unsealed=True,
+        trials_count=len(eval_records),
         cost_multiplier=cost_multiplier,
-        stop_loss_pct=stop_loss_pct,
-        start_date=full_start,
-        end_date=full_end,
-        warmup_bars=warmup_bars,
-        cancel_check=cancel_check,
-        lightweight=False,
+        status="SUCCEEDED",
+        verdict=champion["verdict"],
+        holdout_polluted=pollution_info["holdout_polluted"],
+        summary_zh=champion["verdict_summary_zh"],
+        metrics={
+            "oos_return_pct": champion["oos_metrics"]["total_return_pct"],
+            "holdout_return_pct": champion["holdout_metrics"]["total_return_pct"] if champion["holdout_metrics"] else None,
+            "net_return_2x_pct": cost_stress_2x["net_return_2x_pct"],
+        },
     )
-    done_steps = est_total_steps
-    _emit_progress("COMPLETED")
 
     leaderboard = [
         {
@@ -600,6 +709,15 @@ def run_strategy_evolution(
         },
         "verdict": champion["verdict"],
         "verdict_summary_zh": champion["verdict_summary_zh"],
+        "cost_stress_2x": cost_stress_2x,
+        "trial_governance": {
+            "experiment_uid": trial_row.get("experiment_uid"),
+            "dataset_fingerprint": ds_fp,
+            "prior_holdout_unseals": pollution_info["prior_holdout_unseals"],
+            "cumulative_trials_on_dataset": pollution_info["cumulative_trials_on_universe"] + len(eval_records),
+            "holdout_polluted": pollution_info["holdout_polluted"],
+            "warning_zh": pollution_info["warning_zh"],
+        },
         "champion": {
             "params": champion["params"],
             "robustness_score": champion["robustness_score"],

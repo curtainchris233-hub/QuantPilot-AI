@@ -494,17 +494,56 @@ export interface components {
       champion?: Record<string, unknown>;
       champion_backtest?: Record<string, unknown>;
       code_hash: string;
+      cost_stress_2x?: Record<string, unknown> | null;
       kind: string;
       leaderboard?: Array<Record<string, unknown>>;
       name_zh: string;
       search_method: string;
       symbols_evaluated: number;
+      trial_governance?: Record<string, unknown> | null;
       trials_evaluated: number;
       universe_label_zh?: string | null;
       universe_ref: string;
       verdict: string;
       verdict_summary_zh: string;
       windows?: Record<string, unknown>;
+      [key: string]: unknown;
+    };
+    EngineFactorCatalogResponse: {
+      count: number;
+      factors?: Array<Record<string, unknown>>;
+      families?: Array<Record<string, unknown>>;
+      honesty_pledge_zh: string;
+      version: string;
+      [key: string]: unknown;
+    };
+    EngineFactorEvaluateResponse: {
+      correlation_matrix?: Array<Record<string, unknown>>;
+      disclosures_zh?: Array<string>;
+      end_date: string;
+      experiment_uid?: string | null;
+      factors?: Array<Record<string, unknown>>;
+      lifecycle_state: string;
+      markets?: Array<string>;
+      primary_horizon: number;
+      quantiles_requested: number;
+      rebalance_days: number;
+      redundant_pairs?: Array<Record<string, unknown>>;
+      saved_experiment_id?: number | null;
+      start_date: string;
+      suggested_dsl_draft?: Record<string, unknown> | null;
+      summary_plain_zh: string;
+      symbols_evaluated: number;
+      symbols_skipped?: number;
+      trading_days: number;
+      trial_uid?: string | null;
+      universe_label_zh: string;
+      universe_ref: string;
+      [key: string]: unknown;
+    };
+    EngineFactorStudyListResponse: {
+      count: number;
+      items?: Array<Record<string, unknown>>;
       [key: string]: unknown;
     };
     EngineFormalSignalItemResponse: {
@@ -604,6 +643,7 @@ export interface components {
     };
     EnginePortfolioBacktestResponse: {
       code_hash: string;
+      cost_stress_2x?: Record<string, unknown> | null;
       current_holdings?: Array<Record<string, unknown>>;
       disclosures_zh?: Array<string>;
       end_date: string;
@@ -626,9 +666,18 @@ export interface components {
       top_n: number;
       trades?: Array<Record<string, unknown>>;
       trading_days: number;
+      trial_uid?: string | null;
       universe_label_zh?: string | null;
       universe_ref: string;
       weight_scheme: string;
+      [key: string]: unknown;
+    };
+    EngineResearchTrialsListResponse: {
+      count: number;
+      failed_or_cancelled_count?: number;
+      items?: Array<Record<string, unknown>>;
+      polluted_count?: number;
+      total_parameter_trials?: number;
       [key: string]: unknown;
     };
     EngineSignalBacktestResponse: {
@@ -2682,6 +2731,9 @@ export type EngineDeviationOwnershipAuditResponse = components["schemas"]["Engin
 export type EngineDslEvaluateResponse = components["schemas"]["EngineDslEvaluateResponse"];
 export type EngineDslSpecResponse = components["schemas"]["EngineDslSpecResponse"];
 export type EngineEvolutionRunResponse = components["schemas"]["EngineEvolutionRunResponse"];
+export type EngineFactorCatalogResponse = components["schemas"]["EngineFactorCatalogResponse"];
+export type EngineFactorEvaluateResponse = components["schemas"]["EngineFactorEvaluateResponse"];
+export type EngineFactorStudyListResponse = components["schemas"]["EngineFactorStudyListResponse"];
 export type EngineFormalSignalItemResponse = components["schemas"]["EngineFormalSignalItemResponse"];
 export type EngineFormalSignalsListResponse = components["schemas"]["EngineFormalSignalsListResponse"];
 export type EngineIndicatorPreviewResponse = components["schemas"]["EngineIndicatorPreviewResponse"];
@@ -2690,6 +2742,7 @@ export type EngineLibraryResponse = components["schemas"]["EngineLibraryResponse
 export type EnginePatternCatalogResponse = components["schemas"]["EnginePatternCatalogResponse"];
 export type EnginePatternScanResponse = components["schemas"]["EnginePatternScanResponse"];
 export type EnginePortfolioBacktestResponse = components["schemas"]["EnginePortfolioBacktestResponse"];
+export type EngineResearchTrialsListResponse = components["schemas"]["EngineResearchTrialsListResponse"];
 export type EngineSignalBacktestResponse = components["schemas"]["EngineSignalBacktestResponse"];
 export type EngineSignalCatalogResponse = components["schemas"]["EngineSignalCatalogResponse"];
 export type EngineSignalConfigResponse = components["schemas"]["EngineSignalConfigResponse"];
@@ -5221,6 +5274,28 @@ export interface operations {
       };
     };
   };
+  delete_engine_factor_study_api_engine_factors_studies__study_id__delete: {
+    parameters: {
+      path: {
+        study_id: number;
+      };
+      query?: never;
+      header?: never;
+    };
+    requestBody?: never;
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["EngineDeleteResponse"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
   delete_engine_source_api_engine_sources__source_id__delete: {
     parameters: {
       path: {
@@ -5637,6 +5712,21 @@ export interface operations {
       };
     };
   };
+  get_engine_factors_catalog_api_engine_factors_catalog_get: {
+    parameters: {
+      path?: never;
+      query?: never;
+      header?: never;
+    };
+    requestBody?: never;
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["EngineFactorCatalogResponse"];
+        };
+      };
+    };
+  };
   get_engine_formal_signals_api_engine_formal_signals_get: {
     parameters: {
       path?: never;
@@ -5699,6 +5789,30 @@ export interface operations {
       "200": {
         content: {
           "application/json": components["schemas"]["EngineLibraryItemResponse"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  get_engine_research_trials_api_engine_research_trials_get: {
+    parameters: {
+      path?: never;
+      query?: {
+        limit?: number;
+        run_kind?: string | null;
+        universe_ref?: string | null;
+      };
+      header?: never;
+    };
+    requestBody?: never;
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["EngineResearchTrialsListResponse"];
         };
       };
       "422": {
@@ -6147,6 +6261,28 @@ export interface operations {
       "200": {
         content: {
           "application/json": components["schemas"]["ResearchBriefResponse"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  get_saved_engine_factor_studies_api_engine_factors_studies_get: {
+    parameters: {
+      path?: never;
+      query?: {
+        limit?: number;
+      };
+      header?: never;
+    };
+    requestBody?: never;
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["EngineFactorStudyListResponse"];
         };
       };
       "422": {
@@ -7080,6 +7216,30 @@ export interface operations {
       };
     };
   };
+  post_evaluate_engine_factors_api_engine_factors_evaluate_post: {
+    parameters: {
+      path?: never;
+      query?: never;
+      header?: never;
+    };
+    requestBody?: {
+      content: {
+        "application/json": Record<string, unknown>;
+      };
+    };
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["EngineFactorEvaluateResponse"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
   post_research_stress_test_api_research__symbol__stress_test_post: {
     parameters: {
       path: {
@@ -7095,6 +7255,30 @@ export interface operations {
       "200": {
         content: {
           "application/json": components["schemas"]["ThesisStressTestResponse"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  post_save_engine_factor_study_api_engine_factors_studies_post: {
+    parameters: {
+      path?: never;
+      query?: never;
+      header?: never;
+    };
+    requestBody?: {
+      content: {
+        "application/json": Record<string, unknown>;
+      };
+    };
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["EngineFactorEvaluateResponse"];
         };
       };
       "422": {
@@ -8141,6 +8325,19 @@ export interface paths {
   "/api/engine/evolution/run": {
     post: operations["run_engine_strategy_evolution_api_engine_evolution_run_post"];
   };
+  "/api/engine/factors/catalog": {
+    get: operations["get_engine_factors_catalog_api_engine_factors_catalog_get"];
+  };
+  "/api/engine/factors/evaluate": {
+    post: operations["post_evaluate_engine_factors_api_engine_factors_evaluate_post"];
+  };
+  "/api/engine/factors/studies": {
+    get: operations["get_saved_engine_factor_studies_api_engine_factors_studies_get"];
+    post: operations["post_save_engine_factor_study_api_engine_factors_studies_post"];
+  };
+  "/api/engine/factors/studies/{study_id}": {
+    delete: operations["delete_engine_factor_study_api_engine_factors_studies__study_id__delete"];
+  };
   "/api/engine/formal-signals": {
     get: operations["get_engine_formal_signals_api_engine_formal_signals_get"];
   };
@@ -8158,6 +8355,9 @@ export interface paths {
   };
   "/api/engine/patterns/scan": {
     post: operations["scan_patterns_api_engine_patterns_scan_post"];
+  };
+  "/api/engine/research/trials": {
+    get: operations["get_engine_research_trials_api_engine_research_trials_get"];
   };
   "/api/engine/signals/backtest": {
     post: operations["backtest_engine_signal_api_engine_signals_backtest_post"];

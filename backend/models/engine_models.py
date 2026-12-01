@@ -310,3 +310,69 @@ class EngineVirtualValuation(Base):
     created_at = Column(DateTime, nullable=False, default=_utcnow_naive)
 
 
+class EngineResearchTrial(Base):
+    """Append-only research & optimization trial ledger (V5.2 Manual §9.3, §15.1 & C11).
+
+    Records EVERY research attempt — including baseline runs, parameter search runs,
+    2x cost stress runs, failed runs, and cancelled runs — and tracks how many times
+    a sealed blind holdout window (`holdout_window_key`) has been unsealed to prevent
+    silent repeated holdout data snooping.
+    """
+
+    __tablename__ = "engine_research_trials"
+
+    id = Column(Integer, primary_key=True, index=True)
+    experiment_uid = Column(String(64), nullable=False, unique=True, index=True)
+    run_kind = Column(
+        String(32), nullable=False, index=True
+    )  # PORTFOLIO_BACKTEST | EVOLUTION_SEARCH | FACTOR_STUDY | COST_STRESS
+    name_zh = Column(String(160), nullable=False)
+    kind = Column(String(32), nullable=False, default="dsl_cross_section", index=True)
+    code_hash = Column(String(64), nullable=True, index=True)
+    universe_ref = Column(String(160), nullable=False, index=True)
+    dataset_fingerprint = Column(String(64), nullable=True, index=True)
+    holdout_window_key = Column(String(220), nullable=True, index=True)
+    holdout_unsealed = Column(Boolean, nullable=False, default=False, index=True)
+    seed = Column(Integer, nullable=False, default=42)
+    trials_count = Column(Integer, nullable=False, default=1)
+    cost_multiplier = Column(Float, nullable=False, default=1.0)
+    status = Column(
+        String(24), nullable=False, default="SUCCEEDED", index=True
+    )  # SUCCEEDED | CANCELLED | FAILED
+    verdict = Column(
+        String(32), nullable=True, index=True
+    )  # PASS | WARN | REJECT | RESEARCH_SUPPORTED | EVIDENCE_INSUFFICIENT
+    holdout_polluted = Column(Boolean, nullable=False, default=False)
+    summary_zh = Column(Text, nullable=True)
+    metrics_json = Column(Text, nullable=True)
+    created_at = Column(DateTime, nullable=False, default=_utcnow_naive, index=True)
+
+
+class EngineFactorExperiment(Base):
+    """Persisted cross-sectional factor & multi-factor research study (V5.2 Factor Lab)."""
+
+    __tablename__ = "engine_factor_experiments"
+
+    id = Column(Integer, primary_key=True, index=True)
+    experiment_uid = Column(String(64), nullable=False, unique=True, index=True)
+    name_zh = Column(String(160), nullable=False)
+    universe_ref = Column(String(160), nullable=False, index=True)
+    universe_label_zh = Column(String(160), nullable=True)
+    factor_ids_json = Column(Text, nullable=False, default="[]")
+    primary_horizon = Column(Integer, nullable=False, default=5)
+    quantiles = Column(Integer, nullable=False, default=5)
+    rebalance_days = Column(Integer, nullable=False, default=5)
+    start_date = Column(String(32), nullable=True)
+    end_date = Column(String(32), nullable=True)
+    symbols_evaluated = Column(Integer, nullable=False, default=0)
+    lifecycle_state = Column(
+        String(32), nullable=False, default="WATCH", index=True
+    )  # RESEARCH_SUPPORTED | WATCH | WEAK_OR_NOISY | EVIDENCE_INSUFFICIENT
+    summary_plain_zh = Column(Text, nullable=True)
+    report_json = Column(Text, nullable=False)
+    draft_dsl_json = Column(Text, nullable=True)
+    is_archived = Column(Boolean, nullable=False, default=False)
+    created_at = Column(DateTime, nullable=False, default=_utcnow_naive, index=True)
+
+
+

@@ -1509,6 +1509,32 @@ class MarketDataGateway:
                 out.append({**b, "is_closed": True, "closed": True})
         return out
 
+    def get_bars(
+        self,
+        symbol: str,
+        period: str = "1y",
+        interval: str = "1d",
+        force_refresh: bool = False,
+        closed_only: bool = False,
+    ) -> List[Dict[str, Any]]:
+        """Unified OHLCV bar accessor for v5 Strategy, Signal & Factor Engine (`1d`/`1wk`/`1mo`/`1h`/`4h`)."""
+        raw_iv = (interval or "1d").strip().lower()
+        if raw_iv in ("60m", "1h", "4h", "240m"):
+            bars, _ = self.get_trend_bars(
+                symbol,
+                interval=raw_iv,
+                period=period,
+                force_refresh=force_refresh,
+            )
+            return bars
+        return self.get_historical_bars(
+            symbol,
+            period=period,
+            interval=interval,
+            force_refresh=force_refresh,
+            closed_only=closed_only,
+        )
+
     def get_trend_bars(
         self,
         symbol: str,

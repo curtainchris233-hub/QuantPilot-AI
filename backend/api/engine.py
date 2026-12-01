@@ -60,6 +60,13 @@ from engine.deployments.deployment_runner import (
     update_deployment,
 )
 from engine.deployments.ownership_and_audit import build_deviation_and_ownership_audit
+from engine.factors import (
+    delete_saved_factor_study,
+    execute_factor_study_request,
+    get_factor_catalog_payload,
+    list_research_trials,
+    list_saved_factor_studies,
+)
 from engine.portfolio_runner import (
     execute_evolution_request,
     execute_portfolio_backtest_request,
@@ -78,6 +85,9 @@ from schemas.engine import (
     EngineDslEvaluateResponse,
     EngineDslSpecResponse,
     EngineEvolutionRunResponse,
+    EngineFactorCatalogResponse,
+    EngineFactorEvaluateResponse,
+    EngineFactorStudyListResponse,
     EngineFormalSignalsListResponse,
     EngineIndicatorPreviewResponse,
     EngineLibraryItemResponse,
@@ -85,6 +95,7 @@ from schemas.engine import (
     EnginePatternCatalogResponse,
     EnginePatternScanResponse,
     EnginePortfolioBacktestResponse,
+    EngineResearchTrialsListResponse,
     EngineSignalBacktestResponse,
     EngineSignalCatalogResponse,
     EngineSignalConfigResponse,
@@ -1202,5 +1213,97 @@ def get_engine_formal_signals(
         deployment_id=deployment_id,
         limit=limit,
     )
+
+
+# =============================================================================
+# 10. V5.2 Cross-Sectional Factor Lab & Research Trial Anti-Pollution Ledger
+# =============================================================================
+
+
+@router.get(
+    "/factors/catalog",
+    response_model=EngineFactorCatalogResponse,
+    response_model_exclude_unset=True,
+)
+def get_engine_factors_catalog():
+    """Return all 20 transparent cross-market factors with formulas, economic directions, and PIT rules."""
+    return get_factor_catalog_payload()
+
+
+@router.post(
+    "/factors/evaluate",
+    response_model=EngineFactorEvaluateResponse,
+    response_model_exclude_unset=True,
+)
+def post_evaluate_engine_factors(payload: Dict[str, Any] = Body(default={})):
+    """Evaluate 1..8 factors cross-sectionally (IC/ICIR, decay, 5-quantile 1x/2x cost curves, correlation & DSL draft)."""
+    clean_payload = dict(payload or {})
+    # Read-only public compute route never mutates saved factor study rows
+    clean_payload["save_study"] = False
+    try:
+        return execute_factor_study_request(clean_payload, max_symbols_cap=45)
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=400,
+            detail={"code": "FACTOR_EVALUATION_INVALID", "message": str(exc)},
+        ) from exc
+
+
+@router.get(
+    "/factors/studies",
+    response_model=EngineFactorStudyListResponse,
+    response_model_exclude_unset=True,
+)
+def get_saved_engine_factor_studies(limit: int = Query(30, ge=1, le=100)):
+    """List saved cross-sectional factor research studies."""
+    return list_saved_factor_studies(limit=limit)
+
+
+@router.post(
+    "/factors/studies",
+    response_model=EngineFactorEvaluateResponse,
+    response_model_exclude_unset=True,
+)
+def post_save_engine_factor_study(payload: Dict[str, Any] = Body(default={})):
+    """Run and persist a named cross-sectional factor research study (owner/admin only)."""
+    save_payload = dict(payload or {})
+    save_payload["save_study"] = True
+    try:
+        return execute_factor_study_request(save_payload, max_symbols_cap=45)
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=400,
+            detail={"code": "FACTOR_STUDY_INVALID", "message": str(exc)},
+        ) from exc
+
+
+@router.delete(
+    "/factors/studies/{study_id}",
+    response_model=EngineDeleteResponse,
+    response_model_exclude_unset=True,
+)
+def delete_engine_factor_study(study_id: int):
+    try:
+        return delete_saved_factor_study(study_id)
+    except LookupError as exc:
+        raise HTTPException(
+            status_code=404,
+            detail={"code": "FACTOR_STUDY_NOT_FOUND", "message": str(exc)},
+        ) from exc
+
+
+@router.get(
+    "/research/trials",
+    response_model=EngineResearchTrialsListResponse,
+    response_model_exclude_unset=True,
+)
+def get_engine_research_trials(
+    universe_ref: Optional[str] = Query(None),
+    run_kind: Optional[str] = Query(None, description="PORTFOLIO_BACKTEST | EVOLUTION_SEARCH | FACTOR_STUDY"),
+    limit: int = Query(80, ge=1, le=200),
+):
+    """Read the append-only V5.2 Research Trial Ledger (including cancelled, failed, and holdout-polluted runs)."""
+    return list_research_trials(universe_ref=universe_ref, run_kind=run_kind, limit=limit)
+
 
 
