@@ -224,6 +224,11 @@ class LocalJobManager:
             if isinstance(syms, list) and syms:
                 return max(2, len(syms) + 1)
             return 2
+        if job_type == "portfolio_backtest":
+            return 3
+        if job_type == "strategy_evolution":
+            trials = max(2, min(int(payload.get("max_trials") or 16), 48))
+            return trials + 4
         return 1
 
     def submit_job(
@@ -842,6 +847,71 @@ class LocalJobManager:
         )
         return res, verdict, 2
 
+    def _execute_portfolio_backtest_job(
+        self, handle: _ActiveJobHandle
+    ) -> Tuple[Dict[str, Any], Optional[str], int]:
+        from engine.portfolio_runner import execute_portfolio_backtest_request
+
+        payload = dict(handle.payload or {})
+        self._update_running_progress(handle, stage="PREPARING_PORTFOLIO", progress_done=0, progress_total=3)
+
+        def _prog(done: int, total: int, stage: str) -> None:
+            self._update_running_progress(
+                handle,
+                stage=stage,
+                progress_done=max(0, int(done)),
+                progress_total=max(1, int(total)),
+            )
+
+        try:
+            res = execute_portfolio_backtest_request(
+                payload,
+                max_symbols_cap=120,
+                progress_cb=_prog,
+                cancel_check=lambda: handle.cancel_event.is_set(),
+            )
+        except InterruptedError as exc:
+            raise _JobCancelledException() from exc
+
+        metrics = res.get("metrics") or {}
+        sharpe = float(metrics.get("sharpe_ratio") or 0.0)
+        ret = float(metrics.get("total_return_pct") or 0.0)
+        verdict = "PASS" if (ret > 0 and sharpe >= 0.4) else ("WARN" if ret > -10 else "REJECT")
+        return res, verdict, 3
+
+    def _execute_strategy_evolution_job(
+        self, handle: _ActiveJobHandle
+    ) -> Tuple[Dict[str, Any], Optional[str], int]:
+        from engine.portfolio_runner import execute_evolution_request
+
+        payload = dict(handle.payload or {})
+        est_total = max(6, min(int(payload.get("max_trials") or 16), 48) + 4)
+        self._update_running_progress(handle, stage="PREPARING_EVOLUTION", progress_done=0, progress_total=est_total)
+        last_total = [est_total]
+
+        def _prog(done: int, total: int, stage: str) -> None:
+            last_total[0] = max(1, int(total))
+            self._update_running_progress(
+                handle,
+                stage=stage,
+                progress_done=max(0, int(done)),
+                progress_total=last_total[0],
+            )
+
+        try:
+            res = execute_evolution_request(
+                payload,
+                max_symbols_cap=80,
+                max_trials_cap=48,
+                progress_cb=_prog,
+                cancel_check=lambda: handle.cancel_event.is_set(),
+            )
+        except InterruptedError as exc:
+            raise _JobCancelledException() from exc
+
+        verdict = str(res.get("verdict") or "WARN")
+        return res, verdict, last_total[0]
+
     def _run_job_worker(self, handle: _ActiveJobHandle) -> None:
         try:
             if handle.cancel_event.is_set():
@@ -883,6 +953,10 @@ class LocalJobManager:
                 result_obj, verdict, final_total = self._execute_screener_scan_job(handle)
             elif handle.job_type == "ml_evaluate":
                 result_obj, verdict, final_total = self._execute_ml_evaluate_job(handle)
+            elif handle.job_type == "portfolio_backtest":
+                result_obj, verdict, final_total = self._execute_portfolio_backtest_job(handle)
+            elif handle.job_type == "strategy_evolution":
+                result_obj, verdict, final_total = self._execute_strategy_evolution_job(handle)
             else:
                 raise ValueError(f"Unsupported job_type: {handle.job_type!r}")
 

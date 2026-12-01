@@ -93,3 +93,40 @@ class EngineSignalTriggerLog(Base):
     invalidation_hint_zh = Column(Text, nullable=True)
     metadata_json = Column(Text, nullable=True)
     created_at = Column(DateTime, nullable=False, default=_utcnow_naive, index=True)
+
+
+class EngineStrategyVersion(Base):
+    """Immutable frozen snapshot of a validated strategy (code + params + IS/OOS/Holdout audit).
+
+    Modifying the parent `EngineStrategySource` never mutates an already frozen version,
+    ensuring Phase 4 virtual signal accounts and deployments always reference an auditable
+    point-in-time artifact.
+    """
+
+    __tablename__ = "engine_strategy_versions"
+
+    id = Column(Integer, primary_key=True, index=True)
+    source_id = Column(Integer, nullable=True, index=True)
+    template_id = Column(String(120), nullable=True, index=True)
+    version_tag = Column(String(64), nullable=False)
+    name_zh = Column(String(140), nullable=False)
+    kind = Column(String(32), nullable=False, index=True)  # dsl_cross_section | strategy_v2
+    universe_ref = Column(String(160), nullable=False, default="group:00｜核心投资池")
+    benchmark_symbol = Column(String(32), nullable=False, default="QQQ")
+    code_hash = Column(String(64), nullable=False, index=True)
+    source_code_snapshot = Column(Text, nullable=False)
+    params_json = Column(Text, nullable=False, default="{}")
+    metrics_is_json = Column(Text, nullable=True)
+    metrics_oos_json = Column(Text, nullable=True)
+    metrics_holdout_json = Column(Text, nullable=True)
+    metrics_full_json = Column(Text, nullable=True)
+    verdict = Column(String(24), nullable=False, default="WARN", index=True)  # PASS | WARN | REJECT
+    verdict_summary_zh = Column(Text, nullable=True)
+    lifecycle_status = Column(
+        String(32), nullable=False, default="VALIDATED", index=True
+    )  # VALIDATED | SIGNAL_TRACKING | PAPER | LIVE | RETIRED
+    note_zh = Column(Text, nullable=True)
+    is_archived = Column(Boolean, nullable=False, default=False)
+    created_at = Column(DateTime, nullable=False, default=_utcnow_naive, index=True)
+    updated_at = Column(DateTime, nullable=False, default=_utcnow_naive, onupdate=_utcnow_naive)
+

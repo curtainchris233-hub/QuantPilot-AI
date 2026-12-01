@@ -39,10 +39,17 @@ import {
 } from "@/components/ui";
 import { useToast } from "@/components/motion";
 import { useViewer } from "@/lib/viewer";
+import type { PortfolioDraftPrefill } from "@/components/PortfolioBacktestEvolutionPanel";
 
 type StudioMode = "library" | "dsl" | "sandbox";
 
-export function UnifiedStrategyStudioPanel({ defaultSymbol = "NVDA" }: { defaultSymbol?: string }) {
+export function UnifiedStrategyStudioPanel({
+  defaultSymbol = "NVDA",
+  onSendToPortfolio,
+}: {
+  defaultSymbol?: string;
+  onSendToPortfolio?: (draft: PortfolioDraftPrefill) => void;
+}) {
   const { toast } = useToast();
   const { canMutate } = useViewer();
   const [mode, setMode] = useState<StudioMode>("library");
@@ -330,6 +337,38 @@ export function UnifiedStrategyStudioPanel({ defaultSymbol = "NVDA" }: { default
                       >
                         载入编辑/试跑
                       </Button>
+                      {onSendToPortfolio && selectedItem.kind !== "indicator_v2" ? (
+                        <Button
+                          size="sm"
+                          variant="secondary"
+                          onClick={() =>
+                            onSendToPortfolio({
+                              sourceMode: "template",
+                              templateId: selectedItem.id,
+                              kind:
+                                selectedItem.kind === "dsl_cross_section"
+                                  ? "dsl_cross_section"
+                                  : "strategy_v2",
+                              nameZh: selectedItem.name_zh,
+                              sourceCode: selectedItem.source_code,
+                              universeRef:
+                                selectedItem.default_universe ||
+                                (typeof selectedItem.dsl_spec?.universe === "string"
+                                  ? selectedItem.dsl_spec.universe
+                                  : undefined),
+                              benchmarkSymbol:
+                                selectedItem.benchmark_symbol ||
+                                (typeof selectedItem.dsl_spec?.benchmark_symbol === "string"
+                                  ? selectedItem.dsl_spec.benchmark_symbol
+                                  : undefined),
+                              params: paramValues,
+                            })
+                          }
+                          icon={<Layers className="h-3.5 w-3.5" />}
+                        >
+                          发往组合回测
+                        </Button>
+                      ) : null}
                       <Button
                         size="sm"
                         variant="primary"
@@ -515,7 +554,38 @@ export function UnifiedStrategyStudioPanel({ defaultSymbol = "NVDA" }: { default
             title="声明式截面选股与轮动 DSL 试跑台（零 eval 安全编译）"
             description="支持 rank(x) 百分位、zscore(x)、quantile(x, n) 与量价/财务字段，直接对 19 个长桥主题分组排出今日 Top-N 组合与目标权重。"
             aside={
-              <div className="flex gap-1.5">
+              <div className="flex flex-wrap gap-1.5">
+                {onSendToPortfolio ? (
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    onClick={() =>
+                      onSendToPortfolio({
+                        sourceMode: "inline",
+                        kind: "dsl_cross_section",
+                        nameZh: `DSL 轮动 · ${dslUniverse}`,
+                        universeRef: dslUniverse,
+                        sourceCode: JSON.stringify(
+                          {
+                            name_zh: `DSL 轮动 · ${dslUniverse}`,
+                            universe: dslUniverse,
+                            filter: dslFilter,
+                            order_by: dslOrderBy,
+                            top_n: dslTopN,
+                            rebalance: "weekly",
+                            weight_scheme: dslWeight,
+                          },
+                          null,
+                          2,
+                        ),
+                        params: { top_n: dslTopN, rebalance: "weekly", weight_scheme: dslWeight },
+                      })
+                    }
+                    icon={<Layers className="h-3.5 w-3.5" />}
+                  >
+                    组合回测 / 进化
+                  </Button>
+                ) : null}
                 <Button
                   size="sm"
                   variant="secondary"

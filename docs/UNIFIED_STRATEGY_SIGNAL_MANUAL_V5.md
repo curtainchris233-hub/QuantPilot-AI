@@ -117,9 +117,9 @@ flowchart TD
 
 | 阶段 | 核心交付模块 | 关键文件 / 接口 | 当前状态 |
 | :--- | :--- | :--- | :--- |
-| **Phase 1** | **统一策略与指标内核 + 精选模板库** | `backend/engine/{contracts,param_parser,indicators_builtin,dsl_compiler,sandbox_runner,universe_resolver}.py`、`backend/library/{strategies,indicators}` | 🚀 **本周期实施交付** |
-| **Phase 2** | **统一信号中枢 + 36 种 K 线形态矩阵 + 708 自选/19 分组扫描、胜率回测、Walk-Forward 寻优与指标订阅 + 前端工作站接通** | `backend/engine/signals/{pattern_matrix,signal_registry,signal_backtester,signal_optimizer,alert_subscriptions}.py`、`backend/api/engine.py`、`backend/api/screener.py`、`/screener` · `/strategy` · `/signals` 前端三大面板 | 🚀 **本周期实施交付** |
-| **Phase 3** | **统一截面组合回测引擎 + 异步参数进化器（Grid/Random/TPE + Walk-Forward + 盲测固化版本）** | `backend/engine/backtester.py`、`backend/engine/evolution.py` | ⏳ 下一阶段（Phase 3） |
+| **Phase 1** | **统一策略与指标内核 + 精选模板库** | `backend/engine/{contracts,param_parser,indicators_builtin,dsl_compiler,sandbox_runner,universe_resolver}.py`、`backend/library/{strategies,indicators}` | ✅ 已合入 `main`（PR #45） |
+| **Phase 2** | **统一信号中枢 + 36 种 K 线形态矩阵 + 708 自选/19 分组扫描、胜率回测、Walk-Forward 寻优与指标订阅 + 前端工作站接通** | `backend/engine/signals/{pattern_matrix,signal_registry,signal_backtester,signal_optimizer,alert_subscriptions}.py`、`backend/api/engine.py`、`backend/api/screener.py`、`/screener` · `/strategy` · `/signals` 前端三大面板 | ✅ 已合入 `main`（PR #45） |
+| **Phase 3** | **统一多标的组合回测引擎 + 异步三段式防过拟合参数进化（IS/OOS/Blind Holdout）+ 不可变策略版本固化** | `backend/engine/{portfolio_backtester,evolution,portfolio_runner}.py`、`EngineStrategyVersion`、`backend/jobs/runner.py`、`/strategy`「多标组合回测 & 进化」面板 | 🚀 **本周期实施交付** |
 | **Phase 4** | **统一部署运行时：多标的信号虚拟账户、策略持仓归属权隔离、实盘滑点偏差审计、策略健康守护（HEALTHY→WATCH→RETIRED）** | `backend/engine/deployments/{virtual_account,position_ownership,deviation_audit,guardian,deployment_runner}.py` | ⏳ 下一阶段（Phase 4） |
 | **Phase 5** | **K 线图指标信号叠加、执行台重塑与导航收口** | `/trading` · `/trend` 前端工作站重构与 390px 移动端适配 | ⏳ 下一阶段（Phase 5） |
 | **Phase 6** | **每日收盘自动化调度链与 AI 自然语言策略副驾驶** | `backend/engine/daily_pipeline.py`、`backend/engine/ai_strategy_copilot.py` | ⏳ 下一阶段（Phase 6） |

@@ -232,3 +232,81 @@ class EngineSubscriptionTestResponse(FlexibleSchema):
 class EngineDeleteResponse(FlexibleSchema):
     deleted: bool
     id: int
+
+
+class EnginePortfolioBacktestResponse(FlexibleSchema):
+    name_zh: str
+    kind: str
+    code_hash: str
+    universe_ref: str
+    universe_label_zh: Optional[str] = None
+    symbols_evaluated: int
+    symbols_skipped: int = 0
+    markets: List[str] = []
+    start_date: str
+    end_date: str
+    trading_days: int
+    rebalance: str
+    top_n: int
+    weight_scheme: str
+    params: Dict[str, Any] = {}
+    realistic_costs: bool = True
+    metrics: Dict[str, Any] = {}
+    execution_diagnostics: Dict[str, Any] = {}
+    plain_summary_zh: str
+    disclosures_zh: List[str] = []
+    equity_curve: List[Dict[str, Any]] = []
+    monthly_returns: List[Dict[str, Any]] = []
+    symbol_contributions: List[Dict[str, Any]] = []
+    rebalance_history: List[Dict[str, Any]] = []
+    trades: List[Dict[str, Any]] = []
+    current_holdings: List[Dict[str, Any]] = []
+
+
+class EngineEvolutionRunResponse(FlexibleSchema):
+    name_zh: str
+    kind: str
+    code_hash: str
+    universe_ref: str
+    universe_label_zh: Optional[str] = None
+    symbols_evaluated: int
+    search_method: str
+    trials_evaluated: int
+    windows: Dict[str, Any] = {}
+    verdict: str
+    verdict_summary_zh: str
+    champion: Dict[str, Any] = {}
+    baseline: Dict[str, Any] = {}
+    leaderboard: List[Dict[str, Any]] = []
+    champion_backtest: Dict[str, Any] = {}
+
+
+class EngineStrategyVersionItem(FlexibleSchema):
+    id: int
+    source_id: Optional[int] = None
+    template_id: Optional[str] = None
+    version_tag: str
+    name_zh: str
+    kind: str
+    universe_ref: str
+    benchmark_symbol: str
+    code_hash: str
+    source_code_snapshot: str
+    params: Dict[str, Any] = {}
+    metrics_is: Optional[Dict[str, Any]] = None
+    metrics_oos: Optional[Dict[str, Any]] = None
+    metrics_holdout: Optional[Dict[str, Any]] = None
+    metrics_full: Optional[Dict[str, Any]] = None
+    verdict: str
+    verdict_summary_zh: Optional[str] = None
+    lifecycle_status: str
+    note_zh: Optional[str] = None
+    is_archived: bool = False
+    created_at: Optional[str] = None
+    updated_at: Optional[str] = None
+
+
+class EngineStrategyVersionListResponse(FlexibleSchema):
+    count: int
+    items: List[EngineStrategyVersionItem] = []
+

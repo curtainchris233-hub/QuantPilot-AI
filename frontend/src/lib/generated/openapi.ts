@@ -427,6 +427,24 @@ export interface components {
       weight_schemes?: Array<Record<string, unknown>>;
       [key: string]: unknown;
     };
+    EngineEvolutionRunResponse: {
+      baseline?: Record<string, unknown>;
+      champion?: Record<string, unknown>;
+      champion_backtest?: Record<string, unknown>;
+      code_hash: string;
+      kind: string;
+      leaderboard?: Array<Record<string, unknown>>;
+      name_zh: string;
+      search_method: string;
+      symbols_evaluated: number;
+      trials_evaluated: number;
+      universe_label_zh?: string | null;
+      universe_ref: string;
+      verdict: string;
+      verdict_summary_zh: string;
+      windows?: Record<string, unknown>;
+      [key: string]: unknown;
+    };
     EngineIndicatorPreviewResponse: {
       bar_count: number;
       code_hash: string;
@@ -475,6 +493,35 @@ export interface components {
       symbols_scanned: number;
       universe_label_zh: string;
       universe_ref: string;
+      [key: string]: unknown;
+    };
+    EnginePortfolioBacktestResponse: {
+      code_hash: string;
+      current_holdings?: Array<Record<string, unknown>>;
+      disclosures_zh?: Array<string>;
+      end_date: string;
+      equity_curve?: Array<Record<string, unknown>>;
+      execution_diagnostics?: Record<string, unknown>;
+      kind: string;
+      markets?: Array<string>;
+      metrics?: Record<string, unknown>;
+      monthly_returns?: Array<Record<string, unknown>>;
+      name_zh: string;
+      params?: Record<string, unknown>;
+      plain_summary_zh: string;
+      realistic_costs?: boolean;
+      rebalance: string;
+      rebalance_history?: Array<Record<string, unknown>>;
+      start_date: string;
+      symbol_contributions?: Array<Record<string, unknown>>;
+      symbols_evaluated: number;
+      symbols_skipped?: number;
+      top_n: number;
+      trades?: Array<Record<string, unknown>>;
+      trading_days: number;
+      universe_label_zh?: string | null;
+      universe_ref: string;
+      weight_scheme: string;
       [key: string]: unknown;
     };
     EngineSignalBacktestResponse: {
@@ -572,6 +619,36 @@ export interface components {
     EngineSourceListResponse: {
       count: number;
       items?: Array<components["schemas"]["EngineSourceItem"]>;
+      [key: string]: unknown;
+    };
+    EngineStrategyVersionItem: {
+      benchmark_symbol: string;
+      code_hash: string;
+      created_at?: string | null;
+      id: number;
+      is_archived?: boolean;
+      kind: string;
+      lifecycle_status: string;
+      metrics_full?: Record<string, unknown> | null;
+      metrics_holdout?: Record<string, unknown> | null;
+      metrics_is?: Record<string, unknown> | null;
+      metrics_oos?: Record<string, unknown> | null;
+      name_zh: string;
+      note_zh?: string | null;
+      params?: Record<string, unknown>;
+      source_code_snapshot: string;
+      source_id?: number | null;
+      template_id?: string | null;
+      universe_ref: string;
+      updated_at?: string | null;
+      verdict: string;
+      verdict_summary_zh?: string | null;
+      version_tag: string;
+      [key: string]: unknown;
+    };
+    EngineStrategyVersionListResponse: {
+      count: number;
+      items?: Array<components["schemas"]["EngineStrategyVersionItem"]>;
       [key: string]: unknown;
     };
     EngineSubscriptionItemResponse: {
@@ -794,7 +871,7 @@ export interface components {
     };
     JobCreateRequest: {
       idempotency_key?: string | null;
-      job_type: "backtest" | "parameter_sweep" | "screener_scan" | "ml_evaluate";
+      job_type: "backtest" | "parameter_sweep" | "screener_scan" | "ml_evaluate" | "portfolio_backtest" | "strategy_evolution";
       payload?: Record<string, unknown>;
     };
     JobListResponse: {
@@ -812,7 +889,7 @@ export interface components {
       frozen_input_sha256: string;
       idempotency_key?: string | null;
       job_id: string;
-      job_type: "backtest" | "parameter_sweep" | "screener_scan" | "ml_evaluate";
+      job_type: "backtest" | "parameter_sweep" | "screener_scan" | "ml_evaluate" | "portfolio_backtest" | "strategy_evolution";
       progress_done: number;
       progress_total: number;
       result?: Record<string, unknown> | null;
@@ -828,7 +905,7 @@ export interface components {
       frozen_input_sha256: string;
       idempotency_key?: string | null;
       job_id: string;
-      job_type: "backtest" | "parameter_sweep" | "screener_scan" | "ml_evaluate";
+      job_type: "backtest" | "parameter_sweep" | "screener_scan" | "ml_evaluate" | "portfolio_backtest" | "strategy_evolution";
       progress_done: number;
       progress_total: number;
       stage: string;
@@ -2484,11 +2561,13 @@ export type EngineCompileResponse = components["schemas"]["EngineCompileResponse
 export type EngineDeleteResponse = components["schemas"]["EngineDeleteResponse"];
 export type EngineDslEvaluateResponse = components["schemas"]["EngineDslEvaluateResponse"];
 export type EngineDslSpecResponse = components["schemas"]["EngineDslSpecResponse"];
+export type EngineEvolutionRunResponse = components["schemas"]["EngineEvolutionRunResponse"];
 export type EngineIndicatorPreviewResponse = components["schemas"]["EngineIndicatorPreviewResponse"];
 export type EngineLibraryItemResponse = components["schemas"]["EngineLibraryItemResponse"];
 export type EngineLibraryResponse = components["schemas"]["EngineLibraryResponse"];
 export type EnginePatternCatalogResponse = components["schemas"]["EnginePatternCatalogResponse"];
 export type EnginePatternScanResponse = components["schemas"]["EnginePatternScanResponse"];
+export type EnginePortfolioBacktestResponse = components["schemas"]["EnginePortfolioBacktestResponse"];
 export type EngineSignalBacktestResponse = components["schemas"]["EngineSignalBacktestResponse"];
 export type EngineSignalCatalogResponse = components["schemas"]["EngineSignalCatalogResponse"];
 export type EngineSignalConfigResponse = components["schemas"]["EngineSignalConfigResponse"];
@@ -2496,6 +2575,8 @@ export type EngineSignalOptimizeResponse = components["schemas"]["EngineSignalOp
 export type EngineSignalScanResponse = components["schemas"]["EngineSignalScanResponse"];
 export type EngineSourceItem = components["schemas"]["EngineSourceItem"];
 export type EngineSourceListResponse = components["schemas"]["EngineSourceListResponse"];
+export type EngineStrategyVersionItem = components["schemas"]["EngineStrategyVersionItem"];
+export type EngineStrategyVersionListResponse = components["schemas"]["EngineStrategyVersionListResponse"];
 export type EngineSubscriptionItemResponse = components["schemas"]["EngineSubscriptionItemResponse"];
 export type EngineSubscriptionTestResponse = components["schemas"]["EngineSubscriptionTestResponse"];
 export type EngineSubscriptionsListResponse = components["schemas"]["EngineSubscriptionsListResponse"];
@@ -5156,6 +5237,30 @@ export interface operations {
       };
     };
   };
+  freeze_engine_strategy_version_api_engine_versions_post: {
+    parameters: {
+      path?: never;
+      query?: never;
+      header?: never;
+    };
+    requestBody?: {
+      content: {
+        "application/json": Record<string, unknown>;
+      };
+    };
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["EngineStrategyVersionItem"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
   freeze_scorecard_judgment_api_trend_scorecard_freeze_post: {
     parameters: {
       path?: never;
@@ -5419,6 +5524,28 @@ export interface operations {
       "200": {
         content: {
           "application/json": components["schemas"]["EngineSignalCatalogResponse"];
+        };
+      };
+    };
+  };
+  get_engine_strategy_version_api_engine_versions__version_id__get: {
+    parameters: {
+      path: {
+        version_id: number;
+      };
+      query?: never;
+      header?: never;
+    };
+    requestBody?: never;
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["EngineStrategyVersionItem"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
         };
       };
     };
@@ -6459,6 +6586,30 @@ export interface operations {
       };
     };
   };
+  list_engine_strategy_versions_api_engine_versions_get: {
+    parameters: {
+      path?: never;
+      query?: {
+        include_archived?: boolean;
+        kind?: string | null;
+        limit?: number;
+      };
+      header?: never;
+    };
+    requestBody?: never;
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["EngineStrategyVersionListResponse"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
   list_local_research_jobs_api_jobs_get: {
     parameters: {
       path?: never;
@@ -6577,6 +6728,32 @@ export interface operations {
       "200": {
         content: {
           "application/json": components["schemas"]["EngineSignalOptimizeResponse"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  patch_engine_strategy_version_api_engine_versions__version_id__patch: {
+    parameters: {
+      path: {
+        version_id: number;
+      };
+      query?: never;
+      header?: never;
+    };
+    requestBody?: {
+      content: {
+        "application/json": Record<string, unknown>;
+      };
+    };
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["EngineStrategyVersionItem"];
         };
       };
       "422": {
@@ -6758,6 +6935,54 @@ export interface operations {
       "200": {
         content: {
           "application/json": components["schemas"]["BacktestRunResponse"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  run_engine_portfolio_backtest_api_engine_backtest_portfolio_post: {
+    parameters: {
+      path?: never;
+      query?: never;
+      header?: never;
+    };
+    requestBody?: {
+      content: {
+        "application/json": Record<string, unknown>;
+      };
+    };
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["EnginePortfolioBacktestResponse"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  run_engine_strategy_evolution_api_engine_evolution_run_post: {
+    parameters: {
+      path?: never;
+      query?: never;
+      header?: never;
+    };
+    requestBody?: {
+      content: {
+        "application/json": Record<string, unknown>;
+      };
+    };
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["EngineEvolutionRunResponse"];
         };
       };
       "422": {
@@ -7592,6 +7817,9 @@ export interface paths {
   "/api/backtest/walk-forward": {
     post: operations["api_walk_forward_api_backtest_walk_forward_post"];
   };
+  "/api/engine/backtest/portfolio": {
+    post: operations["run_engine_portfolio_backtest_api_engine_backtest_portfolio_post"];
+  };
   "/api/engine/compile": {
     post: operations["compile_engine_source_api_engine_compile_post"];
   };
@@ -7600,6 +7828,9 @@ export interface paths {
   };
   "/api/engine/dsl/spec": {
     get: operations["get_dsl_spec_api_engine_dsl_spec_get"];
+  };
+  "/api/engine/evolution/run": {
+    post: operations["run_engine_strategy_evolution_api_engine_evolution_run_post"];
   };
   "/api/engine/indicators/preview": {
     post: operations["preview_indicator_v2_api_engine_indicators_preview_post"];
@@ -7653,6 +7884,14 @@ export interface paths {
   };
   "/api/engine/universes": {
     get: operations["get_engine_universes_api_engine_universes_get"];
+  };
+  "/api/engine/versions": {
+    get: operations["list_engine_strategy_versions_api_engine_versions_get"];
+    post: operations["freeze_engine_strategy_version_api_engine_versions_post"];
+  };
+  "/api/engine/versions/{version_id}": {
+    get: operations["get_engine_strategy_version_api_engine_versions__version_id__get"];
+    patch: operations["patch_engine_strategy_version_api_engine_versions__version_id__patch"];
   };
   "/api/intelligence/analyze-event": {
     post: operations["intelligence_analyze_event_api_intelligence_analyze_event_post"];

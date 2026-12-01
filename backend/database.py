@@ -854,12 +854,14 @@ def ensure_engine_tables(target_engine=None) -> None:
             EngineSignalSubscription,
             EngineSignalTriggerLog,
             EngineStrategySource,
+            EngineStrategyVersion,
         )
 
         Base.metadata.create_all(
             bind=eng,
             tables=[
                 EngineStrategySource.__table__,
+                EngineStrategyVersion.__table__,
                 EngineSignalConfig.__table__,
                 EngineSignalSubscription.__table__,
                 EngineSignalTriggerLog.__table__,

@@ -51,6 +51,10 @@ import { CashParkingPanel } from "@/components/CashParkingPanel";
 import { StrategyResearchCenterPanel } from "@/components/StrategyResearchCenterPanel";
 import { StrategyRobustnessPanel } from "@/components/StrategyRobustnessPanel";
 import { UnifiedStrategyStudioPanel } from "@/components/UnifiedStrategyStudioPanel";
+import {
+  PortfolioBacktestEvolutionPanel,
+  type PortfolioDraftPrefill,
+} from "@/components/PortfolioBacktestEvolutionPanel";
 import { SyncConflictModal } from "@/components/SyncConflictModal";
 import {
   ChevronToggle,
@@ -86,7 +90,15 @@ const DENSE_TABLE = "[&_th]:py-1";
 const METRIC_GRID =
   "grid grid-cols-2 gap-px border-y border-line bg-line lg:grid-cols-4 [&>div]:bg-panel";
 
-type LabTab = "studio" | "governance" | "single" | "cash_parking" | "robustness" | "walk_forward" | "batch";
+type LabTab =
+  | "studio"
+  | "portfolio"
+  | "governance"
+  | "single"
+  | "cash_parking"
+  | "robustness"
+  | "walk_forward"
+  | "batch";
 
 type LoadState<T> =
   | { state: "idle" }
@@ -171,6 +183,7 @@ function verdictTone(verdict: string): PillTone {
 function parseLabTab(raw: string): LabTab | null {
   if (
     raw === "studio" ||
+    raw === "portfolio" ||
     raw === "single" ||
     raw === "cash_parking" ||
     raw === "robustness" ||
@@ -198,6 +211,7 @@ function StrategyLabInner() {
   const queryTab = searchParams.get("tab")?.trim() || "";
 
   const [tab, setTab] = useState<LabTab>(() => parseLabTab(queryTab) ?? (querySym ? "single" : "single"));
+  const [portfolioPrefill, setPortfolioPrefill] = useState<PortfolioDraftPrefill | null>(null);
   const defaultTabAppliedRef = useRef(false);
   const [strategies, setStrategies] = useState<LoadState<Strategy[]>>({ state: "loading" });
   const [form, setForm] = useState<Form>(() => ({
@@ -625,6 +639,11 @@ function StrategyLabInner() {
             icon: <Sparkles className="h-3.5 w-3.5" aria-hidden />,
           },
           {
+            id: "portfolio" as LabTab,
+            label: "多标组合回测 & 进化",
+            icon: <Layers className="h-3.5 w-3.5" aria-hidden />,
+          },
+          {
             id: "single" as LabTab,
             label: "单标深度回测",
             icon: <LineChart className="h-3.5 w-3.5" aria-hidden />,
@@ -657,8 +676,8 @@ function StrategyLabInner() {
         ]}
       />
 
-      {/* Shared Strategy & Practical Execution Rules Form (hidden in Studio tab) */}
-      {tab !== "studio" ? (
+      {/* Shared Strategy & Practical Execution Rules Form (hidden in Studio & Portfolio tabs) */}
+      {tab !== "studio" && tab !== "portfolio" ? (
       <Card>
         <form onSubmit={handleFormSubmit}>
           <CardHeader
@@ -994,7 +1013,20 @@ function StrategyLabInner() {
 
       <MotionPanel panelKey={tab} className="space-y-3">
         {tab === "studio" ? (
-          <UnifiedStrategyStudioPanel defaultSymbol={normalizeSymbolInput(form.symbol) || "NVDA"} />
+          <UnifiedStrategyStudioPanel
+            defaultSymbol={normalizeSymbolInput(form.symbol) || "NVDA"}
+            onSendToPortfolio={(draft) => {
+              setPortfolioPrefill(draft);
+              handleTabChange("portfolio");
+            }}
+          />
+        ) : null}
+
+        {tab === "portfolio" ? (
+          <PortfolioBacktestEvolutionPanel
+            prefill={portfolioPrefill}
+            onPrefillConsumed={() => setPortfolioPrefill(null)}
+          />
         ) : null}
 
         {/* ================================================= TAB 0: 6-STAGE / 12-STAGE CREDIBLE GOVERNANCE */}
