@@ -1,8 +1,8 @@
 import type { Metadata } from "next";
 
 export const metadata: Metadata = {
-  title: "策略中心 · 回测与六阶晋级验真",
-  description: "零未来函数单标回测、独立样本外检验、参数稳健性、蒙特卡洛压力测试与 12 阶策略验真。",
+  title: "策略中心 · 四步检验、因子与组合回测",
+  description: "四步策略研究工作流：真实成本回测、样本外与双倍成本抗压、独立虚拟盘观察与正式信号版本管理。",
 };
 
 export default function StrategyLayout({ children }: { children: React.ReactNode }) {

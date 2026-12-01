@@ -18,7 +18,6 @@ import {
   ShieldCheck,
   SlidersHorizontal,
   Sparkles,
-  TrendingUp,
   X,
 } from "lucide-react";
 import {
@@ -250,7 +249,7 @@ function StrategyLabInner() {
     }
     if (viewerReady && !defaultTabAppliedRef.current) {
       defaultTabAppliedRef.current = true;
-      setTab(canAccessPrivate && !querySym ? "governance" : "single");
+      setTab(canAccessPrivate && !querySym ? "portfolio" : "single");
     }
   }, [queryTab, querySym, viewerReady, canAccessPrivate]);
 
@@ -582,11 +581,20 @@ function StrategyLabInner() {
     .filter(Boolean)
     .join(" · ");
 
+  const isSingleDiagnosticGroup =
+    tab === "single" ||
+    tab === "walk_forward" ||
+    tab === "robustness" ||
+    tab === "cash_parking" ||
+    tab === "batch";
+  const primaryTab: "portfolio" | "single" | "factors" | "studio" | "governance" =
+    isSingleDiagnosticGroup ? "single" : tab;
+
   return (
     <div className={`min-w-0 space-y-3 overflow-x-clip ${DENSE_TABLE}`}>
       <PageHead
         title="策略中心"
-        subtitle="以扣除真实交易成本后的独立样本外风险调整收益（OOS Sharpe / DSR / PBO）、2x 摩擦压力、实时影子盘与实盘可执行性为唯一准入标准。"
+        subtitle="四步把选股或择时想法变成可跟踪策略：先扣费回测、再做样本外与双倍成本抗压、通过后进独立虚拟盘观察、最后再开启正式信号提醒。"
         action={
           <div className="flex flex-wrap items-center gap-1.5">
             <Button
@@ -607,82 +615,199 @@ function StrategyLabInner() {
             </Button>
             {canAccessPrivate ? (
               <Button
-                variant="secondary"
+                variant="primary"
                 size="sm"
-                href="/trading?tab=shadow"
-                icon={<Rocket className="h-3.5 w-3.5 text-accent" aria-hidden />}
+                href="/signals?tab=formal"
+                icon={<Rocket className="h-3.5 w-3.5" aria-hidden />}
               >
-                查看运行中的影子盘
+                独立虚拟盘 & 正式信号
               </Button>
             ) : (
               <Button
                 variant="secondary"
                 size="sm"
-                href={`/login?next=${encodeURIComponent("/trading?tab=shadow")}`}
+                href={`/login?next=${encodeURIComponent("/signals?tab=formal")}`}
                 icon={<Lock className="h-3.5 w-3.5 text-muted" aria-hidden />}
               >
-                登录查看实时影子盘
+                登录查看虚拟盘与信号账本
               </Button>
             )}
           </div>
         }
       />
 
-      {/* Mode Switch Tabs (URL-synced) */}
-      <SegmentedTabs
-        ariaLabel="策略中心模式"
-        size="md"
-        variant="frosted"
-        value={tab}
-        onChange={handleTabChange}
-        items={[
-          {
-            id: "studio" as LabTab,
-            label: "策略工坊 · 模板/DSL/V2",
-            icon: <Sparkles className="h-3.5 w-3.5" aria-hidden />,
-          },
-          {
-            id: "factors" as LabTab,
-            label: "因子实验室 · IC/分位",
-            icon: <FlaskConical className="h-3.5 w-3.5" aria-hidden />,
-          },
-          {
-            id: "portfolio" as LabTab,
-            label: "多标组合回测 & 进化",
-            icon: <Layers className="h-3.5 w-3.5" aria-hidden />,
-          },
-          {
-            id: "single" as LabTab,
-            label: "单标深度回测",
-            icon: <LineChart className="h-3.5 w-3.5" aria-hidden />,
-          },
-          {
-            id: "governance" as LabTab,
-            label: "六阶晋级 & 策略排行榜",
-            icon: <ShieldCheck className="h-3.5 w-3.5" aria-hidden />,
-          },
-          {
-            id: "walk_forward" as LabTab,
-            label: "样本外检验 (WFO)",
-            icon: <FlaskConical className="h-3.5 w-3.5" aria-hidden />,
-          },
-          {
-            id: "robustness" as LabTab,
-            label: "参数高原 & 蒙特卡洛",
-            icon: <Grid3X3 className="h-3.5 w-3.5" aria-hidden />,
-          },
-          {
-            id: "cash_parking" as LabTab,
-            label: "双轨底仓停泊 (SMA200)",
-            icon: <TrendingUp className="h-3.5 w-3.5" aria-hidden />,
-          },
-          {
-            id: "batch" as LabTab,
-            label: "多标扫描 & 风险平价",
-            icon: <Scale className="h-3.5 w-3.5" aria-hidden />,
-          },
-        ]}
-      />
+      {/* V5.4: 4-Step Human-First Strategy Workflow & Plain-Chinese Status Guide */}
+      <Card className="p-3">
+        <div className="flex flex-wrap items-center justify-between gap-2 pb-2">
+          <div className="text-micro font-semibold text-ink">
+            策略四步检验路线（点任意步骤直达对应工作区）
+          </div>
+          <div className="flex flex-wrap items-center gap-1 text-[10.5px] text-muted">
+            <span>大白话状态流转：</span>
+            <Badge tone="neutral">证据不足</Badge>
+            <span>→</span>
+            <Badge tone="negative">需要改进</Badge>
+            <span>→</span>
+            <Badge tone="caution">可进入模拟</Badge>
+            <span>→</span>
+            <Badge tone="accent">模拟观察中</Badge>
+            <span>→</span>
+            <Badge tone="positive">可发正式提醒</Badge>
+            <span>/</span>
+            <Badge tone="neutral">已暂停</Badge>
+          </div>
+        </div>
+
+        <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
+          <button
+            type="button"
+            onClick={() => handleTabChange(tab === "studio" || tab === "factors" ? tab : "single")}
+            className={clsx(
+              "pressable rounded-control border p-2.5 text-left transition-colors duration-fast",
+              tab === "single" || tab === "studio" || tab === "factors"
+                ? "border-accent/55 bg-accentSoft/45"
+                : "border-line bg-panelAlt/40 hover:border-accent/35",
+            )}
+          >
+            <div className="flex items-center justify-between gap-1 text-label font-semibold text-ink">
+              <span>① 选规则跑历史回测</span>
+              <Badge tone="neutral">第 1 步</Badge>
+            </div>
+            <p className="mt-1 text-nano text-muted">
+              从内置模板、因子合成或单标回测开始，按真实手续费与次日开盘成交价检验基础收益。
+            </p>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => handleTabChange("portfolio")}
+            className={clsx(
+              "pressable rounded-control border p-2.5 text-left transition-colors duration-fast",
+              tab === "portfolio" || tab === "walk_forward" || tab === "robustness"
+                ? "border-accent/55 bg-accentSoft/45"
+                : "border-line bg-panelAlt/40 hover:border-accent/35",
+            )}
+          >
+            <div className="flex items-center justify-between gap-1 text-label font-semibold text-ink">
+              <span>② 样本外与双倍成本抗压</span>
+              <Badge tone="caution">第 2 步</Badge>
+            </div>
+            <p className="mt-1 text-nano text-muted">
+              通过样本内/样本外/密封盲测三段进化与 2x 交易成本压力测试，固化不可篡改策略版本。
+            </p>
+          </button>
+
+          <button
+            type="button"
+            onClick={() =>
+              router.push(
+                canAccessPrivate
+                  ? "/signals?tab=formal"
+                  : `/login?next=${encodeURIComponent("/signals?tab=formal")}`,
+              )
+            }
+            className="pressable rounded-control border border-line bg-panelAlt/40 p-2.5 text-left transition-colors duration-fast hover:border-accent/35"
+          >
+            <div className="flex items-center justify-between gap-1 text-label font-semibold text-ink">
+              <span>③ 前向独立虚拟盘模拟</span>
+              <Badge tone="accent">第 3 步</Badge>
+            </div>
+            <p className="mt-1 text-nano text-muted">
+              为固化版本开通独立多标虚拟账户，按未来每日新收盘数据推进水位与虚拟成交记账。
+            </p>
+          </button>
+
+          <button
+            type="button"
+            onClick={() =>
+              router.push(
+                canAccessPrivate
+                  ? "/signals?tab=formal"
+                  : `/login?next=${encodeURIComponent("/signals?tab=formal")}`,
+              )
+            }
+            className="pressable rounded-control border border-line bg-panelAlt/40 p-2.5 text-left transition-colors duration-fast hover:border-accent/35"
+          >
+            <div className="flex items-center justify-between gap-1 text-label font-semibold text-ink">
+              <span>④ 正式提醒与守护暂停</span>
+              <Badge tone="positive">第 4 步</Badge>
+            </div>
+            <p className="mt-1 text-nano text-muted">
+              仅盲测达标版本可发正式信号与 08:00 晨报；回撤超限自动暂停开新仓，真实交易默认关闭。
+            </p>
+          </button>
+        </div>
+      </Card>
+
+      {/* Primary Mode Switch Tabs (5 clean human-first groups, 100% URL ?tab= compatible) */}
+      <div className="space-y-2">
+        <SegmentedTabs
+          ariaLabel="策略中心模式"
+          size="md"
+          variant="frosted"
+          value={primaryTab}
+          onChange={(nextPrimary) => handleTabChange(nextPrimary)}
+          items={[
+            {
+              id: "portfolio",
+              label: "多标组合回测 & 进化",
+              icon: <Layers className="h-3.5 w-3.5" aria-hidden />,
+            },
+            {
+              id: "single",
+              label: "单标深度回测",
+              icon: <LineChart className="h-3.5 w-3.5" aria-hidden />,
+            },
+            {
+              id: "factors",
+              label: "因子实验室 · IC/分位",
+              icon: <FlaskConical className="h-3.5 w-3.5" aria-hidden />,
+            },
+            {
+              id: "studio",
+              label: "策略工坊 · 模板/DSL/V2",
+              icon: <Sparkles className="h-3.5 w-3.5" aria-hidden />,
+            },
+            {
+              id: "governance",
+              label: "版本排行 & 历史档案",
+              icon: <ShieldCheck className="h-3.5 w-3.5" aria-hidden />,
+            },
+          ]}
+        />
+
+        {isSingleDiagnosticGroup ? (
+          <div
+            className="flex flex-wrap items-center gap-1.5 rounded-control border border-line bg-panelAlt/45 px-2.5 py-1.5 text-nano"
+            aria-label="单标与进阶稳健性诊断子工具"
+          >
+            <span className="font-medium text-muted">单标与稳健诊断：</span>
+            {(
+              [
+                { id: "single" as LabTab, label: "单标深度回测" },
+                { id: "walk_forward" as LabTab, label: "样本外检验 (WFO)" },
+                { id: "robustness" as LabTab, label: "参数高原 & 蒙特卡洛" },
+                { id: "cash_parking" as LabTab, label: "双轨底仓停泊 (SMA200)" },
+                { id: "batch" as LabTab, label: "多标扫描 & 风险平价" },
+              ] as const
+            ).map((sub) => (
+              <button
+                key={sub.id}
+                type="button"
+                onClick={() => handleTabChange(sub.id)}
+                className={clsx(
+                  "pressable rounded-pill border px-2.5 py-0.5 font-medium transition-colors duration-fast",
+                  tab === sub.id
+                    ? "border-accent bg-accent text-white"
+                    : "border-line bg-panelSolid text-inkSoft hover:border-accent/45",
+                )}
+              >
+                {sub.label}
+              </button>
+            ))}
+          </div>
+        ) : null}
+      </div>
 
       {/* Shared Strategy & Practical Execution Rules Form (hidden in Studio, Factors & Portfolio tabs) */}
       {tab !== "studio" && tab !== "factors" && tab !== "portfolio" ? (

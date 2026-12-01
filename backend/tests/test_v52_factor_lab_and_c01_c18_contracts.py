@@ -410,15 +410,18 @@ def test_v52_factor_lab_spearman_ic_quantiles_2x_cost_redundancy_and_live_univer
 
 def test_c11_c17_c18_trial_ledger_cancelled_runs_holdout_pollution_and_sandbox_isolation(monkeypatch):
     """C11/C17/C18: Full trial ledger, cancelled run recording, repeated holdout unseal pollution cap, and sandbox secret isolation."""
+    import uuid
+
+    run_tag = uuid.uuid4().hex[:8].upper()
     dates_180 = _trading_dates(180)
     rot_uni: Dict[str, List[Dict[str, float | str]]] = {}
     for idx, (sym, drift, amp, phase) in enumerate(
         (
-            ("ROT_A", 0.0024, 0.018, 0.2),
-            ("ROT_B", 0.0018, 0.015, 1.3),
-            ("ROT_C", 0.0020, 0.016, 2.4),
-            ("ROT_D", 0.0014, 0.014, 3.5),
-            ("ROT_E", 0.0022, 0.017, 4.6),
+            (f"ROT_{run_tag}_A", 0.0024, 0.018, 0.2),
+            (f"ROT_{run_tag}_B", 0.0018, 0.015, 1.3),
+            (f"ROT_{run_tag}_C", 0.0020, 0.016, 2.4),
+            (f"ROT_{run_tag}_D", 0.0014, 0.014, 3.5),
+            (f"ROT_{run_tag}_E", 0.0022, 0.017, 4.6),
         )
     ):
         px = 100.0 + idx * 15.0
@@ -444,7 +447,7 @@ def test_c11_c17_c18_trial_ledger_cancelled_runs_holdout_pollution_and_sandbox_i
     dsl_code = json.dumps(
         {
             "name_zh": "C11防污染测试策略",
-            "universe": "custom:c11_suite",
+            "universe": f"custom:c11_suite_{run_tag}",
             "rebalance": "weekly",
             "top_n": 2,
             "weight_scheme": "inverse_vol",
@@ -454,21 +457,23 @@ def test_c11_c17_c18_trial_ledger_cancelled_runs_holdout_pollution_and_sandbox_i
     )
 
     # 1. Cancelled evolution run MUST raise InterruptedError and record status="CANCELLED" in EngineResearchTrial
+    cancel_ref = f"custom:c11_cancel_test_{run_tag}"
     with pytest.raises(InterruptedError):
         run_strategy_evolution(
             kind="dsl_cross_section",
             source_code=dsl_code,
             prepared=prep,
             name_zh="被取消的进化实验",
-            universe_ref="custom:c11_cancel_test",
+            universe_ref=cancel_ref,
             max_trials=4,
             cancel_check=lambda: True,
         )
-    r_trials_cancel = client.get("/api/engine/research/trials", params={"universe_ref": "custom:c11_cancel_test"})
+    r_trials_cancel = client.get("/api/engine/research/trials", params={"universe_ref": cancel_ref})
     assert r_trials_cancel.status_code == 200
     assert any(it["status"] == "CANCELLED" and it["verdict"] is None for it in r_trials_cancel.json()["items"])
 
     # 2. Repeatedly unsealing the SAME dataset & holdout window (>= 4 times) triggers C11 holdout_polluted cap (`PASS` -> `WARN`)
+    repeat_ref = f"custom:c11_repeat_unseal_{run_tag}"
     verdicts_seen: List[str] = []
     polluted_flags: List[bool] = []
     for attempt in range(4):
@@ -477,7 +482,7 @@ def test_c11_c17_c18_trial_ledger_cancelled_runs_holdout_pollution_and_sandbox_i
             source_code=dsl_code,
             prepared=prep,
             name_zh=f"重复解封尝试 #{attempt + 1}",
-            universe_ref="custom:c11_repeat_unseal",
+            universe_ref=repeat_ref,
             base_params={"top_n": 2 + (attempt % 2)},  # tweaking params does NOT clear pollution!
             max_trials=4,
         )
@@ -498,8 +503,9 @@ def initialize(ctx):
 def handle_data(ctx, data):
     pass
 """
+    first_rot_sym = next(iter(rot_uni.keys()))
     with pytest.raises(SandboxValidationError):
-        run_strategy_v2_signals(evil_code, "ROT_A", rot_uni["ROT_A"][:40])
+        run_strategy_v2_signals(evil_code, first_rot_sym, rot_uni[first_rot_sym][:40])
 
     env_probe_code = """
 import math
@@ -510,6 +516,6 @@ def handle_data(ctx, data):
         if len(df) == 25:
             ctx.order_target_percent(sym, 0.5, reason="ok")
 """
-    clean_res = run_strategy_v2_signals(env_probe_code, "ROT_A", rot_uni["ROT_A"][:40])
+    clean_res = run_strategy_v2_signals(env_probe_code, first_rot_sym, rot_uni[first_rot_sym][:40])
     assert "super_secret_canary_value_999" not in json.dumps(clean_res)
     assert os.environ.get("QUANTPILOT_CANARY_SECRET_KEY") == "super_secret_canary_value_999"

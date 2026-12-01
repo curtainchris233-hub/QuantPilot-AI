@@ -494,7 +494,7 @@ def evaluate_dsl_live(payload: Dict[str, Any] = Body(default={})):
 
 @router.post("/indicators/preview", response_model=EngineIndicatorPreviewResponse, response_model_exclude_unset=True)
 def preview_indicator_v2(payload: Dict[str, Any] = Body(default={})):
-    """Execute a curated or custom Indicator V2 script on a symbol's real OHLCV history."""
+    """Execute a curated or custom Indicator V2 script on a symbol's real OHLCV history (or active chart window)."""
     symbol = str(payload.get("symbol") or "NVDA").strip().upper()
     period = str(payload.get("period") or "1y").strip()
     interval = str(payload.get("interval") or "1d").strip().lower()
@@ -508,8 +508,26 @@ def preview_indicator_v2(payload: Dict[str, Any] = Body(default={})):
             raise HTTPException(status_code=404, detail={"code": "INDICATOR_NOT_FOUND", "message": "未找到该指标模板。"})
         source_code = tpl["source_code"]
 
-    iv = "60m" if interval == "1h" else interval
-    bars = gateway.get_bars(symbol, period=period, interval=iv) or []
+    provided_bars = payload.get("bars")
+    if isinstance(provided_bars, list) and len(provided_bars) >= 25:
+        bars: List[Dict[str, Any]] = []
+        for idx, b in enumerate(provided_bars[-5000:]):
+            if not isinstance(b, dict) or b.get("close") is None:
+                continue
+            bars.append(
+                {
+                    "date": str(b.get("date") or b.get("label") or b.get("time") or idx),
+                    "open": float(b["open"]),
+                    "high": float(b["high"]),
+                    "low": float(b["low"]),
+                    "close": float(b["close"]),
+                    "volume": float(b.get("volume") or 0.0),
+                }
+            )
+    else:
+        iv = "60m" if interval == "1h" else interval
+        bars = gateway.get_bars(symbol, period=period, interval=iv) or []
+
     if len(bars) < 25:
         raise HTTPException(status_code=400, detail={"code": "INSUFFICIENT_BARS", "message": f"{symbol} 可用历史 K 线不足（{len(bars)} 根）。"})
 
@@ -1202,6 +1220,8 @@ def get_engine_formal_signals(
     classification: Optional[str] = Query(None, description="FORMAL | RESEARCH_OBSERVE | ALL"),
     opportunity_status: Optional[str] = Query(None, description="ACTIVE_OR_NEW | NEW | ACTIVE | EXPIRED | SUPERSEDED | ALL"),
     market: Optional[str] = Query(None),
+    symbol: Optional[str] = Query(None, description="Filter by symbol code (e.g. NVDA, 0700.HK)"),
+    before_or_on_date: Optional[str] = Query(None, description="Causal replay cutoff YYYY-MM-DD"),
     deployment_id: Optional[int] = Query(None),
     limit: int = Query(80, ge=1, le=200),
 ):
@@ -1210,6 +1230,8 @@ def get_engine_formal_signals(
         classification=classification,
         opportunity_status=opportunity_status,
         market=market,
+        symbol=symbol,
+        before_or_on_date=before_or_on_date,
         deployment_id=deployment_id,
         limit=limit,
     )

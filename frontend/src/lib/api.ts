@@ -7372,6 +7372,7 @@ export type EngineIndicatorPreviewResponse = {
   params: Record<string, unknown>;
   param_specs: EngineParamSpec[];
   bar_count: number;
+  bar_dates?: string[];
   plots: { name: string; overlay: boolean; color: string; values: (number | null)[] }[];
   signals: {
     bar_index: number;
@@ -7654,6 +7655,16 @@ export function previewEngineIndicator(payload: {
   period?: string;
   interval?: string;
   params?: Record<string, unknown>;
+  bars?: {
+    date?: string;
+    label?: string;
+    time?: string | number;
+    open: number;
+    high: number;
+    low: number;
+    close: number;
+    volume?: number;
+  }[];
 }): Promise<EngineIndicatorPreviewResponse> {
   return request<EngineIndicatorPreviewResponse>("/api/engine/indicators/preview", {
     method: "POST",
@@ -8348,6 +8359,8 @@ export function fetchEngineFormalSignals(params?: {
   classification?: string;
   opportunity_status?: string;
   market?: string;
+  symbol?: string;
+  before_or_on_date?: string;
   deployment_id?: number;
   limit?: number;
 }): Promise<EngineFormalSignalsListResponse> {
@@ -8355,6 +8368,8 @@ export function fetchEngineFormalSignals(params?: {
   if (params?.classification) qs.set("classification", params.classification);
   if (params?.opportunity_status) qs.set("opportunity_status", params.opportunity_status);
   if (params?.market) qs.set("market", params.market);
+  if (params?.symbol) qs.set("symbol", params.symbol);
+  if (params?.before_or_on_date) qs.set("before_or_on_date", params.before_or_on_date);
   if (params?.deployment_id !== undefined) qs.set("deployment_id", String(params.deployment_id));
   if (params?.limit !== undefined) qs.set("limit", String(params.limit));
   const suffix = qs.toString() ? `?${qs.toString()}` : "";

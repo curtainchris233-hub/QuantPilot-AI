@@ -582,6 +582,7 @@ def run_indicator_v2(
         "params": effective_params,
         "param_specs": [p.to_dict() for p in param_specs],
         "bar_count": len(clean_bars),
+        "bar_dates": [b["date"] for b in clean_bars],
         "plots": output.get("plots") or [],
         "signals": signals,
         "latest_signals": latest_bar_signals,

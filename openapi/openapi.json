@@ -3687,6 +3687,14 @@
             "title": "Bar Count",
             "type": "integer"
           },
+          "bar_dates": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Bar Dates",
+            "type": "array"
+          },
           "code_hash": {
             "title": "Code Hash",
             "type": "string"
@@ -19172,6 +19180,42 @@
             }
           },
           {
+            "description": "Filter by symbol code (e.g. NVDA, 0700.HK)",
+            "in": "query",
+            "name": "symbol",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Filter by symbol code (e.g. NVDA, 0700.HK)",
+              "title": "Symbol"
+            }
+          },
+          {
+            "description": "Causal replay cutoff YYYY-MM-DD",
+            "in": "query",
+            "name": "before_or_on_date",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Causal replay cutoff YYYY-MM-DD",
+              "title": "Before Or On Date"
+            }
+          },
+          {
             "in": "query",
             "name": "deployment_id",
             "required": false,
@@ -19230,7 +19274,7 @@
     },
     "/api/engine/indicators/preview": {
       "post": {
-        "description": "Execute a curated or custom Indicator V2 script on a symbol's real OHLCV history.",
+        "description": "Execute a curated or custom Indicator V2 script on a symbol's real OHLCV history (or active chart window).",
         "operationId": "preview_indicator_v2_api_engine_indicators_preview_post",
         "requestBody": {
           "content": {

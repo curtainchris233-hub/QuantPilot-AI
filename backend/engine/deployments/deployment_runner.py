@@ -1402,6 +1402,8 @@ def list_formal_signals_ledger(
     classification: Optional[str] = None,
     opportunity_status: Optional[str] = None,
     market: Optional[str] = None,
+    symbol: Optional[str] = None,
+    before_or_on_date: Optional[str] = None,
     deployment_id: Optional[int] = None,
     limit: int = 80,
 ) -> Dict[str, Any]:
@@ -1419,6 +1421,10 @@ def list_formal_signals_ledger(
                 q = q.filter(EngineFormalSignal.opportunity_status == opportunity_status.strip().upper())
         if market and market.upper() != "ALL":
             q = q.filter(EngineFormalSignal.market == market.strip().upper())
+        if symbol and symbol.strip():
+            q = q.filter(EngineFormalSignal.symbol == symbol.strip().upper())
+        if before_or_on_date and before_or_on_date.strip():
+            q = q.filter(EngineFormalSignal.bar_date <= before_or_on_date.strip()[:10])
         if deployment_id is not None:
             q = q.filter(EngineFormalSignal.deployment_id == int(deployment_id))
 

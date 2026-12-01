@@ -30,6 +30,7 @@ import {
   ShieldAlert,
   SkipBack,
   SkipForward,
+  Sparkles,
   Star,
   Target,
   TrendingUp,
@@ -39,10 +40,14 @@ import {
   ApiError,
   addWatchlistItem,
   fetchBrokerAccounts,
+  fetchEngineFormalSignals,
+  fetchEngineLibrary,
+  fetchEngineSources,
   fetchTrendAlerts,
   fetchTrendAnalysis,
   fetchWatchlistTrendSummary,
   markTrendAlertsRead,
+  previewEngineIndicator,
   removeWatchlistItem,
   scanWatchlistTrends,
   submitOrderIntent,
@@ -578,6 +583,94 @@ function TrendWorkbenchInner() {
   useEffect(() => {
     if (viewerReady) loadRadarAndAlerts(false);
   }, [viewerReady, loadRadarAndAlerts]);
+
+  // V5.4: Unified Engine Indicator V2 Overlay & Authoritative `signal_uid` Ledger Markers
+  const [selectedIndicatorRef, setSelectedIndicatorRef] = useState<string>("");
+  const [showLedgerSignals, setShowLedgerSignals] = useState<boolean>(true);
+
+  const indicatorLibQuery = useQuery({
+    queryKey: ["engine", "library", "indicator"],
+    queryFn: () => fetchEngineLibrary("indicator"),
+    staleTime: 300_000,
+  });
+
+  const customIndicatorsQuery = useQuery({
+    queryKey: ["engine", "sources", "indicator_v2"],
+    queryFn: () => fetchEngineSources("indicator_v2"),
+    enabled: Boolean(viewerReady && canAccessPrivate),
+    staleTime: 60_000,
+  });
+
+  const activeSymKey = matchedAnalysis?.canonical_symbol || "";
+  const activeIvKey = matchedAnalysis?.effective_interval || interval;
+  const activeCutoffKey = matchedAnalysis?.replay.cutoff_label || "LATEST";
+
+  const indicatorOverlayQuery = useQuery({
+    queryKey: [
+      "engine",
+      "kline-indicator-overlay",
+      activeSymKey,
+      activeIvKey,
+      activeCutoffKey,
+      selectedIndicatorRef,
+    ],
+    enabled: Boolean(
+      selectedIndicatorRef &&
+        matchedAnalysis &&
+        matchedAnalysis.chanlun.bars.length >= 25,
+    ),
+    staleTime: 60_000,
+    queryFn: async () => {
+      if (!matchedAnalysis || !selectedIndicatorRef) return null;
+      const chartBars = matchedAnalysis.chanlun.bars.map((b) => ({
+        date: b.label,
+        open: b.open,
+        high: b.high,
+        low: b.low,
+        close: b.close,
+        volume: b.volume,
+      }));
+      if (selectedIndicatorRef.startsWith("src:")) {
+        const srcId = Number(selectedIndicatorRef.slice(4));
+        const found = (customIndicatorsQuery.data?.items || []).find((it) => it.id === srcId);
+        if (!found) return null;
+        return previewEngineIndicator({
+          symbol: matchedAnalysis.canonical_symbol,
+          interval: matchedAnalysis.effective_interval,
+          source_code: found.source_code,
+          params: found.params,
+          bars: chartBars,
+        });
+      }
+      const tplId = selectedIndicatorRef.replace(/^tpl:/, "");
+      return previewEngineIndicator({
+        symbol: matchedAnalysis.canonical_symbol,
+        interval: matchedAnalysis.effective_interval,
+        template_id: tplId,
+        bars: chartBars,
+      });
+    },
+  });
+
+  const symbolLedgerSignalsQuery = useQuery({
+    queryKey: [
+      "engine",
+      "kline-ledger-signals",
+      activeSymKey,
+      cutoffIndex !== null ? activeCutoffKey : "LIVE",
+    ],
+    enabled: Boolean(viewerReady && canAccessPrivate && showLedgerSignals && activeSymKey),
+    staleTime: 30_000,
+    queryFn: () =>
+      fetchEngineFormalSignals({
+        symbol: activeSymKey,
+        before_or_on_date:
+          cutoffIndex !== null && matchedAnalysis?.replay.cutoff_label
+            ? matchedAnalysis.replay.cutoff_label.slice(0, 10)
+            : undefined,
+        limit: 60,
+      }),
+  });
 
   // Auto-play timer for Historical Replay
   const totalBars = matchedAnalysis?.replay.total_bars ?? 0;
@@ -1408,6 +1501,90 @@ function TrendWorkbenchInner() {
                   );
                 })}
               </div>
+
+              {/* V5.4: Unified Engine Indicator V2 Curves & Authoritative `signal_uid` Ledger Overlay */}
+              <div className="flex min-w-0 flex-wrap items-center justify-between gap-2 border-t border-line/70 pt-2 text-nano">
+                <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">
+                  <span className="inline-flex items-center gap-1 font-medium text-inkSoft">
+                    <Sparkles className="h-3.5 w-3.5 text-accent" aria-hidden />
+                    叠加指标脚本
+                  </span>
+                  <select
+                    aria-label="选择叠加到 K 线的 Indicator V2 指标"
+                    value={selectedIndicatorRef}
+                    onChange={(e) => setSelectedIndicatorRef(e.target.value)}
+                    className="h-7 min-w-0 max-w-full rounded-control border border-lineStrong bg-panelSolid px-2 text-nano text-ink outline-none focus:border-accent sm:max-w-[260px]"
+                  >
+                    <option value="">不叠加 Indicator V2（仅看缠论 + MACD）</option>
+                    <optgroup label="内置 Indicator V2 指标库">
+                      {(indicatorLibQuery.data?.indicators || []).map((ind) => (
+                        <option key={ind.id} value={`tpl:${ind.id}`}>
+                          {ind.name_zh}
+                        </option>
+                      ))}
+                    </optgroup>
+                    {(customIndicatorsQuery.data?.items || []).length > 0 ? (
+                      <optgroup label="我保存的自定义指标">
+                        {(customIndicatorsQuery.data?.items || []).map((src) => (
+                          <option key={src.id} value={`src:${src.id}`}>
+                            {src.name_zh}
+                          </option>
+                        ))}
+                      </optgroup>
+                    ) : null}
+                  </select>
+                  {selectedIndicatorRef ? (
+                    <button
+                      type="button"
+                      onClick={() => setSelectedIndicatorRef("")}
+                      className="pressable rounded-pill border border-line bg-panelSolid px-2 py-0.5 text-muted hover:text-ink"
+                    >
+                      清除指标
+                    </button>
+                  ) : null}
+                  {indicatorOverlayQuery.isFetching ? (
+                    <Badge tone="neutral">沙箱计算指标中…</Badge>
+                  ) : indicatorOverlayQuery.data ? (
+                    <Badge tone="accent">
+                      已叠：{indicatorOverlayQuery.data.name_zh}（预览点 {indicatorOverlayQuery.data.signals.length}）
+                    </Badge>
+                  ) : null}
+                </div>
+
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {canAccessPrivate ? (
+                    <>
+                      <button
+                        type="button"
+                        aria-pressed={showLedgerSignals}
+                        onClick={() => setShowLedgerSignals((v) => !v)}
+                        className={clsx(
+                          "pressable inline-flex items-center gap-1 rounded-pill border px-2.5 py-0.5 font-medium transition-colors duration-fast",
+                          showLedgerSignals
+                            ? "border-positive/45 bg-positiveSoft/70 text-positive"
+                            : "border-line bg-panelSolid text-muted hover:text-ink",
+                        )}
+                        title="在 K 线上标注当前标的已写入 V5.3 权威账本的正式/虚拟策略信号（含 signal_uid），与历史指标预览严格分色区分"
+                      >
+                        策略账本信号
+                        {symbolLedgerSignalsQuery.data
+                          ? ` (${symbolLedgerSignalsQuery.data.items.length})`
+                          : ""}
+                      </button>
+                      {(symbolLedgerSignalsQuery.data?.items.length || 0) > 0 ? (
+                        <Link
+                          href="/signals?tab=formal"
+                          className="pressable text-accent hover:underline"
+                        >
+                          查看账本详情 →
+                        </Link>
+                      ) : null}
+                    </>
+                  ) : (
+                    <span className="text-muted">圆点=指标历史回溯预览</span>
+                  )}
+                </div>
+              </div>
             </div>
 
             {/* P2-03 / F15: High-contrast Historical Replay Active & Order-Lock Banner directly above K-line chart */}
@@ -1468,6 +1645,12 @@ function TrendWorkbenchInner() {
                   replayCutoffLabel={matchedAnalysis.replay.cutoff_label}
                   linkedCrosshairTime={linkedMtf ? linkedCrosshairTime : null}
                   onCrosshairTimeChange={linkedMtf ? setLinkedCrosshairTime : undefined}
+                  indicatorOverlay={selectedIndicatorRef ? indicatorOverlayQuery.data || null : null}
+                  ledgerSignals={
+                    canAccessPrivate && showLedgerSignals
+                      ? symbolLedgerSignalsQuery.data?.items || []
+                      : []
+                  }
                   height={420}
                 />
 
@@ -1563,10 +1746,10 @@ function TrendWorkbenchInner() {
                 }
               />
 
-              {matchedAnalysis.replay.signal_bookmarks.length > 0 ? (
+              {(matchedAnalysis.replay.signal_bookmarks || []).length > 0 ? (
                 <div className="flex flex-wrap items-center gap-1.5 border-t border-line px-3 py-2 text-nano">
                   <span className="text-muted">一键穿越至历史买卖点：</span>
-                  {matchedAnalysis.replay.signal_bookmarks.slice(-6).map((bm) => {
+                  {(matchedAnalysis.replay.signal_bookmarks || []).slice(-6).map((bm) => {
                     const selected = isReplayActive && matchedAnalysis.replay.cutoff_index === bm.bar_idx;
                     return (
                       <button
@@ -1804,7 +1987,7 @@ function TrendWorkbenchInner() {
                 </div>
 
                 <ul className="divide-y divide-line rounded-control border border-line">
-                  {matchedAnalysis.resonance.levels.map((lv: TimeframeStage) => (
+                  {(matchedAnalysis.resonance.levels || []).map((lv: TimeframeStage) => (
                     <li key={lv.interval} className="px-2.5 py-2">
                       <div className="flex items-center justify-between gap-1.5">
                         <div className="flex items-center gap-1.5">

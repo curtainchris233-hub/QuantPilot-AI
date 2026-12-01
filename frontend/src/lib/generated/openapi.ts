@@ -593,6 +593,7 @@ export interface components {
     };
     EngineIndicatorPreviewResponse: {
       bar_count: number;
+      bar_dates?: Array<string>;
       code_hash: string;
       description_zh: string;
       interval: string;
@@ -5731,11 +5732,13 @@ export interface operations {
     parameters: {
       path?: never;
       query?: {
+        before_or_on_date?: string | null;
         classification?: string | null;
         deployment_id?: number | null;
         limit?: number;
         market?: string | null;
         opportunity_status?: string | null;
+        symbol?: string | null;
       };
       header?: never;
     };

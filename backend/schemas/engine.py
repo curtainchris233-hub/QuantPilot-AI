@@ -98,6 +98,7 @@ class EngineIndicatorPreviewResponse(FlexibleSchema):
     params: Dict[str, Any] = {}
     param_specs: List[Dict[str, Any]] = []
     bar_count: int
+    bar_dates: List[str] = []
     plots: List[Dict[str, Any]] = []
     signals: List[Dict[str, Any]] = []
     latest_signals: List[Dict[str, Any]] = []
