@@ -31,7 +31,7 @@ check_release_commit() {
 check_release_commit
 staging=$(mktemp -d "${RUNNER_TEMP:-/tmp}/quantpilot-release.XXXXXX")
 trap 'rm -rf -- "$staging"' EXIT
-git archive "$commit" backend frontend vercel.json | tar -x -C "$staging"
+git archive "$commit" backend frontend | tar -x -C "$staging"
 mkdir -- "$staging/web"
 mv -- "$staging/frontend" "$staging/web/frontend"
 rm -rf -- "$staging/backend/tests"
@@ -47,15 +47,9 @@ from urllib.request import Request, urlopen
 
 stage = Path(sys.argv[1])
 team_id, web_project, engine_project = sys.argv[2:]
-source_config = stage / "vercel.json"
-web = json.loads(source_config.read_text())
-for key in ("installCommand", "buildCommand", "devCommand", "outputDirectory"):
-    web.pop(key, None)
 engine = {"framework": "fastapi", "regions": ["sin1"]}
-(stage / "web" / "frontend" / "vercel.json").write_text(json.dumps(web))
 (stage / "backend" / "vercel.json").write_text(json.dumps(engine))
 (stage / "backend" / ".python-version").write_text("3.12\n")
-source_config.unlink()
 
 headers = {"Authorization": "Bearer " + os.environ["VERCEL_TOKEN"]}
 try:

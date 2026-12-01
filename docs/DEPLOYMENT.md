@@ -12,6 +12,8 @@
 
 ## GitHub 自动发布到 Vercel
 
+Vercel 网页项目的根目录设为 `frontend`。PR 的预览由 Vercel 的 GitHub 集成构建，正式版由 GitHub Actions 发布。两者都使用 [网页部署配置](../frontend/vercel.json)。
+
 本仓库只在 `main` 的三项检查全部通过后发布正式版。发布任务先构建并检查网页和后端，再切换线上入口。切换后会核对网站能读取策略列表。若检查失败，任务会尝试恢复上一版，并在 GitHub Actions 显示结果。
 
 仓库所有者需将能管理现有两个 Vercel 项目的团队访问令牌保存为 GitHub Actions 仓库机密 `VERCEL_TOKEN`。请在网页设置直接保存。缺少机密时，测试照常运行，发布步骤会显示提示。保存后可以在 GitHub Actions 的「CI」里选择 `main` 并手动运行一次，后续合并会自动触发。后端项目需开启对较大 Python 应用包的支持，设置 `VERCEL_SUPPORT_LARGE_FUNCTIONS=1`。
