@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 
-from sqlalchemy import Boolean, Column, DateTime, Float, Integer, String, Text
+from sqlalchemy import Boolean, Column, DateTime, Float, Integer, String, Text, UniqueConstraint
 
 from database import Base
 
@@ -129,4 +129,184 @@ class EngineStrategyVersion(Base):
     is_archived = Column(Boolean, nullable=False, default=False)
     created_at = Column(DateTime, nullable=False, default=_utcnow_naive, index=True)
     updated_at = Column(DateTime, nullable=False, default=_utcnow_naive, onupdate=_utcnow_naive)
+
+
+class EngineDeployment(Base):
+    """Versioned strategy runtime deployment & independent multi-symbol virtual account (V5.3 / Phase 4).
+
+    Binds an immutable `EngineStrategyVersion`, tracks processed closed-bar watermark (`last_watermark_date`),
+    maintains isolated virtual cash/equity, and enforces Strategy Health Guardian state transitions.
+    """
+
+    __tablename__ = "engine_deployments"
+
+    id = Column(Integer, primary_key=True, index=True)
+    name_zh = Column(String(140), nullable=False)
+    version_id = Column(Integer, nullable=False, index=True)
+    mode = Column(
+        String(32), nullable=False, default="VIRTUAL_PAPER", index=True
+    )  # RESEARCH_OBSERVE | FORMAL_NOTIFY | VIRTUAL_PAPER
+    universe_ref = Column(String(160), nullable=False, default="group:00｜核心投资池")
+    benchmark_symbol = Column(String(32), nullable=False, default="QQQ")
+    timeframe = Column(String(16), nullable=False, default="1d")
+    initial_capital = Column(Float, nullable=False, default=100000.0)
+    cash = Column(Float, nullable=False, default=100000.0)
+    current_equity = Column(Float, nullable=False, default=100000.0)
+    peak_equity = Column(Float, nullable=False, default=100000.0)
+    max_drawdown_pct = Column(Float, nullable=False, default=0.0)
+    max_allowed_dd_pct = Column(Float, nullable=False, default=20.0)
+    realistic_costs = Column(Boolean, nullable=False, default=True)
+    status = Column(
+        String(24), nullable=False, default="RUNNING", index=True
+    )  # RUNNING | PAUSED | DATA_BLOCKED | STOPPED
+    guardian_state = Column(
+        String(32), nullable=False, default="HEALTHY", index=True
+    )  # HEALTHY | WATCH | PAUSED_BY_GUARDIAN | RETIRED
+    guardian_reason_zh = Column(Text, nullable=True)
+    last_watermark_date = Column(String(32), nullable=True, index=True)
+    total_evaluations = Column(Integer, nullable=False, default=0)
+    total_signals = Column(Integer, nullable=False, default=0)
+    total_virtual_trades = Column(Integer, nullable=False, default=0)
+    last_evaluated_at = Column(DateTime, nullable=True)
+    last_summary_zh = Column(Text, nullable=True)
+    is_archived = Column(Boolean, nullable=False, default=False)
+    created_at = Column(DateTime, nullable=False, default=_utcnow_naive, index=True)
+    updated_at = Column(DateTime, nullable=False, default=_utcnow_naive, onupdate=_utcnow_naive)
+
+
+class EngineFormalSignal(Base):
+    """Authoritative V5.3 Strategy Signal Ledger with strict watermark deduplication and 4-layer decoupled statuses."""
+
+    __tablename__ = "engine_formal_signals"
+    __table_args__ = (
+        UniqueConstraint("dedupe_key", name="uq_engine_formal_signal_dedupe_key"),
+    )
+
+    id = Column(Integer, primary_key=True, index=True)
+    signal_uid = Column(String(64), nullable=False, unique=True, index=True)
+    dedupe_key = Column(String(220), nullable=False, index=True)
+    deployment_id = Column(Integer, nullable=False, index=True)
+    version_id = Column(Integer, nullable=False, index=True)
+    version_tag = Column(String(64), nullable=False)
+    strategy_name_zh = Column(String(140), nullable=False)
+    classification = Column(
+        String(24), nullable=False, default="RESEARCH_OBSERVE", index=True
+    )  # FORMAL | RESEARCH_OBSERVE
+    symbol = Column(String(32), nullable=False, index=True)
+    symbol_name = Column(String(120), nullable=True)
+    market = Column(String(16), nullable=False, default="US", index=True)
+    timeframe = Column(String(16), nullable=False, default="1d")
+    bar_date = Column(String(32), nullable=False, index=True)
+    valid_until_date = Column(String(32), nullable=False)
+    action = Column(
+        String(24), nullable=False, index=True
+    )  # ENTRY | INCREASE | REDUCE | EXIT | RISK_STOP
+    prev_weight_pct = Column(Float, nullable=False, default=0.0)
+    target_weight_pct = Column(Float, nullable=False, default=0.0)
+    reference_price = Column(Float, nullable=False)
+    price_kind = Column(String(48), nullable=False, default="CLOSED_BAR_CLOSE_WAIT_NEXT_OPEN")
+    invalidation_price = Column(Float, nullable=True)
+    data_quality = Column(String(24), nullable=False, default="VERIFIED")
+    # 4 decoupled lifecycle layers (Manual Ch. 11.2):
+    opportunity_status = Column(
+        String(24), nullable=False, default="ACTIVE", index=True
+    )  # NEW | ACTIVE | EXPIRED | SUPERSEDED | REVOKED
+    execution_status = Column(
+        String(32), nullable=False, default="NOT_REQUESTED", index=True
+    )  # NOT_REQUESTED | VIRTUAL_PENDING | VIRTUAL_FILLED | VIRTUAL_REJECTED | BLOCKED_BY_GUARDIAN
+    delivery_status = Column(
+        String(24), nullable=False, default="NOT_CONFIGURED"
+    )  # NOT_CONFIGURED | SENT | SKIPPED | FAILED
+    outcome_status = Column(
+        String(24), nullable=False, default="PENDING_WINDOW", index=True
+    )  # PENDING_WINDOW | PARTIAL | EVALUATED | MISSING_DATA
+    # Posterior forward outcomes (from NEXT_OPEN entry):
+    entry_eval_price = Column(Float, nullable=True)
+    ret_1d_pct = Column(Float, nullable=True)
+    ret_5d_pct = Column(Float, nullable=True)
+    ret_20d_pct = Column(Float, nullable=True)
+    mfe_20d_pct = Column(Float, nullable=True)
+    mae_20d_pct = Column(Float, nullable=True)
+    reason_zh = Column(Text, nullable=False)
+    detail_json = Column(Text, nullable=True)
+    created_at = Column(DateTime, nullable=False, default=_utcnow_naive, index=True)
+    updated_at = Column(DateTime, nullable=False, default=_utcnow_naive, onupdate=_utcnow_naive)
+
+
+class EngineVirtualPosition(Base):
+    """Per-(deployment_id, symbol) virtual holdings ledger."""
+
+    __tablename__ = "engine_virtual_positions"
+    __table_args__ = (
+        UniqueConstraint("deployment_id", "symbol", name="uq_engine_virtual_pos_dep_sym"),
+    )
+
+    id = Column(Integer, primary_key=True, index=True)
+    deployment_id = Column(Integer, nullable=False, index=True)
+    symbol = Column(String(32), nullable=False, index=True)
+    market = Column(String(16), nullable=False, default="US")
+    currency = Column(String(16), nullable=False, default="USD")
+    quantity = Column(Float, nullable=False, default=0.0)
+    avg_entry_price = Column(Float, nullable=False, default=0.0)
+    last_price = Column(Float, nullable=False, default=0.0)
+    market_value = Column(Float, nullable=False, default=0.0)
+    target_weight_pct = Column(Float, nullable=False, default=0.0)
+    realized_pnl = Column(Float, nullable=False, default=0.0)
+    unrealized_pnl = Column(Float, nullable=False, default=0.0)
+    last_buy_date = Column(String(32), nullable=True)
+    updated_at = Column(DateTime, nullable=False, default=_utcnow_naive, onupdate=_utcnow_naive)
+
+
+class EngineVirtualOrder(Base):
+    """Virtual order & realistic NEXT_OPEN fill ledger with bps slippage deviation audit."""
+
+    __tablename__ = "engine_virtual_orders"
+
+    id = Column(Integer, primary_key=True, index=True)
+    order_uid = Column(String(64), nullable=False, unique=True, index=True)
+    deployment_id = Column(Integer, nullable=False, index=True)
+    signal_id = Column(Integer, nullable=True, index=True)
+    symbol = Column(String(32), nullable=False, index=True)
+    market = Column(String(16), nullable=False, default="US")
+    side = Column(String(16), nullable=False)  # BUY | SELL
+    signal_bar_date = Column(String(32), nullable=False, index=True)
+    filled_bar_date = Column(String(32), nullable=True, index=True)
+    target_weight_pct = Column(Float, nullable=False, default=0.0)
+    desired_qty = Column(Float, nullable=False, default=0.0)
+    filled_qty = Column(Float, nullable=False, default=0.0)
+    reference_close_price = Column(Float, nullable=False, default=0.0)
+    raw_open_price = Column(Float, nullable=True)
+    fill_price = Column(Float, nullable=True)
+    notional = Column(Float, nullable=False, default=0.0)
+    fee = Column(Float, nullable=False, default=0.0)
+    slippage_cost = Column(Float, nullable=False, default=0.0)
+    slippage_bps = Column(Float, nullable=True)
+    gap_plus_slip_bps = Column(Float, nullable=True)
+    realized_pnl = Column(Float, nullable=True)
+    status = Column(
+        String(32), nullable=False, default="PENDING_NEXT_OPEN", index=True
+    )  # PENDING_NEXT_OPEN | FILLED | REJECTED_SUSPENDED | REJECTED_LIMIT_LOCKED | REJECTED_T_PLUS_ONE | REJECTED_CASH | CANCELLED
+    reason_zh = Column(Text, nullable=True)
+    created_at = Column(DateTime, nullable=False, default=_utcnow_naive, index=True)
+
+
+class EngineVirtualValuation(Base):
+    """Daily mark-to-market valuation curve for a strategy deployment virtual account."""
+
+    __tablename__ = "engine_virtual_valuations"
+    __table_args__ = (
+        UniqueConstraint("deployment_id", "bar_date", name="uq_engine_virtual_val_dep_date"),
+    )
+
+    id = Column(Integer, primary_key=True, index=True)
+    deployment_id = Column(Integer, nullable=False, index=True)
+    bar_date = Column(String(32), nullable=False, index=True)
+    cash = Column(Float, nullable=False)
+    holdings_value = Column(Float, nullable=False)
+    equity = Column(Float, nullable=False)
+    benchmark_equity = Column(Float, nullable=False)
+    drawdown_pct = Column(Float, nullable=False, default=0.0)
+    holdings_count = Column(Integer, nullable=False, default=0)
+    created_at = Column(DateTime, nullable=False, default=_utcnow_naive)
+
 

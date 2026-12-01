@@ -1878,6 +1878,60 @@ def submit_order_intent(payload: Dict[str, Any]) -> Dict[str, Any]:
                 "laws_evaluation": laws_result,
             }
 
+        # V5.3 / Phase 4 Per-Strategy Position Ownership Hard Guard:
+        # Prevent Strategy A from selling manual core holdings ("manual") or Strategy B's shares!
+        if side == "SELL" and strategy_id and str(strategy_id).strip().lower() != "manual":
+            from engine.deployments.ownership_and_audit import check_strategy_sell_ownership
+
+            ownership_block = check_strategy_sell_ownership(
+                db,
+                account_id=acct.id,
+                strategy_id=strategy_id,
+                symbol=canonical,
+                sell_qty=float(quantity),
+            )
+            if ownership_block is not None:
+                own_reason = str(ownership_block["summary"])[:300]
+                own_blocked_row = ExecutionOrder(
+                    client_order_id=client_order_id,
+                    account_id=acct.id,
+                    broker=acct.broker,
+                    environment=acct.environment,
+                    strategy_id=strategy_id,
+                    strategy_version_id=strategy_version_id,
+                    approval_id=approval_id,
+                    bot_id=bot_id,
+                    source=source,
+                    symbol=canonical,
+                    market=market,
+                    side=side,
+                    order_type=order_type,
+                    quantity=quantity,
+                    limit_price=limit_price,
+                    reference_price=ref_price,
+                    stop_loss_price=stop_loss,
+                    take_profit_price=take_profit,
+                    currency=currency,
+                    status="RISK_REJECTED",
+                    reject_reason=own_reason,
+                    close_reason=close_reason,
+                    risk_check_json=json.dumps(ownership_block, ensure_ascii=False),
+                    veto_json=json.dumps(veto_result, ensure_ascii=False) if veto_result else None,
+                    laws_json=json.dumps(laws_result, ensure_ascii=False) if laws_result else None,
+                    entry_snapshot_json=json.dumps(entry_snapshot, ensure_ascii=False) if entry_snapshot else None,
+                    note=note,
+                )
+                db.add(own_blocked_row)
+                db.commit()
+                db.refresh(own_blocked_row)
+                return {
+                    "duplicate": False,
+                    "order": _serialize_order(own_blocked_row),
+                    "risk_evaluation": ownership_block,
+                    "veto_evaluation": veto_result,
+                    "laws_evaluation": laws_result,
+                }
+
         req = OrderRequest(
             client_order_id=client_order_id,
             symbol=canonical,

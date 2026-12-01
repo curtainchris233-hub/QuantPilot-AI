@@ -850,11 +850,16 @@ def ensure_engine_tables(target_engine=None) -> None:
         if target_engine is None and _engine_tables_ready_engine_id == id(eng):
             return
         from models.engine_models import (
+            EngineDeployment,
+            EngineFormalSignal,
             EngineSignalConfig,
             EngineSignalSubscription,
             EngineSignalTriggerLog,
             EngineStrategySource,
             EngineStrategyVersion,
+            EngineVirtualOrder,
+            EngineVirtualPosition,
+            EngineVirtualValuation,
         )
 
         Base.metadata.create_all(
@@ -865,6 +870,11 @@ def ensure_engine_tables(target_engine=None) -> None:
                 EngineSignalConfig.__table__,
                 EngineSignalSubscription.__table__,
                 EngineSignalTriggerLog.__table__,
+                EngineDeployment.__table__,
+                EngineFormalSignal.__table__,
+                EngineVirtualPosition.__table__,
+                EngineVirtualOrder.__table__,
+                EngineVirtualValuation.__table__,
             ],
         )
         if target_engine is None:

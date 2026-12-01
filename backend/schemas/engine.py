@@ -310,3 +310,120 @@ class EngineStrategyVersionListResponse(FlexibleSchema):
     count: int
     items: List[EngineStrategyVersionItem] = []
 
+
+class EngineDeploymentItemResponse(FlexibleSchema):
+    id: int
+    name_zh: str
+    version_id: int
+    version_tag: str
+    version_verdict: Optional[str] = None
+    code_hash: Optional[str] = None
+    kind: Optional[str] = None
+    mode: str
+    classification: str
+    universe_ref: str
+    benchmark_symbol: str
+    timeframe: str
+    initial_capital: float
+    cash: float
+    current_equity: float
+    total_return_pct: float
+    peak_equity: float
+    max_drawdown_pct: float
+    max_allowed_dd_pct: float
+    realistic_costs: bool = True
+    status: str
+    guardian_state: str
+    guardian_reason_zh: Optional[str] = None
+    last_watermark_date: Optional[str] = None
+    total_evaluations: int = 0
+    total_signals: int = 0
+    total_virtual_trades: int = 0
+    last_evaluated_at: Optional[str] = None
+    last_summary_zh: Optional[str] = None
+    is_archived: bool = False
+    created_at: Optional[str] = None
+    updated_at: Optional[str] = None
+
+
+class EngineDeploymentListResponse(FlexibleSchema):
+    count: int
+    running_count: int = 0
+    guardian_alert_count: int = 0
+    items: List[EngineDeploymentItemResponse] = []
+
+
+class EngineFormalSignalItemResponse(FlexibleSchema):
+    id: int
+    signal_uid: str
+    deployment_id: int
+    version_id: int
+    version_tag: str
+    strategy_name_zh: str
+    classification: str
+    symbol: str
+    symbol_name: str
+    market: str
+    timeframe: str
+    bar_date: str
+    valid_until_date: str
+    action: str
+    prev_weight_pct: float
+    target_weight_pct: float
+    reference_price: float
+    price_kind: str
+    invalidation_price: Optional[float] = None
+    data_quality: str
+    opportunity_status: str
+    execution_status: str
+    delivery_status: str
+    outcome_status: str
+    entry_eval_price: Optional[float] = None
+    ret_1d_pct: Optional[float] = None
+    ret_5d_pct: Optional[float] = None
+    ret_20d_pct: Optional[float] = None
+    mfe_20d_pct: Optional[float] = None
+    mae_20d_pct: Optional[float] = None
+    reason_zh: str
+    detail_5part: Dict[str, str] = {}
+    created_at: Optional[str] = None
+    updated_at: Optional[str] = None
+
+
+class EngineFormalSignalsListResponse(FlexibleSchema):
+    count: int
+    formal_active_count: int = 0
+    research_active_count: int = 0
+    posterior_stats: Dict[str, Any] = {}
+    items: List[EngineFormalSignalItemResponse] = []
+
+
+class EngineDeploymentStepResponse(FlexibleSchema):
+    deployment: EngineDeploymentItemResponse
+    processed_bars: int
+    already_up_to_date: bool = False
+    skipped_paused: bool = False
+    data_blocked: bool = False
+    new_signals_count: int = 0
+    filled_virtual_orders: int = 0
+    new_signals: List[EngineFormalSignalItemResponse] = []
+    summary_plain_zh: str
+
+
+class EngineVirtualAccountResponse(FlexibleSchema):
+    deployment: EngineDeploymentItemResponse
+    positions: List[Dict[str, Any]] = []
+    orders: List[Dict[str, Any]] = []
+    equity_curve: List[Dict[str, Any]] = []
+    signals: List[EngineFormalSignalItemResponse] = []
+    disclosures_zh: List[str] = []
+
+
+class EngineDeviationOwnershipAuditResponse(FlexibleSchema):
+    virtual_execution_audit: Dict[str, Any] = {}
+    oms_strategy_slippage: List[Dict[str, Any]] = []
+    recent_oms_fills: List[Dict[str, Any]] = []
+    position_ownership: List[Dict[str, Any]] = []
+    guardian_alerts: List[Dict[str, Any]] = []
+
+

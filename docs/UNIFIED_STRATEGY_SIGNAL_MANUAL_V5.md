@@ -111,25 +111,52 @@ flowchart TD
    - Walk-Forward 样本外参数寻优与一键写回（`POST /api/engine/signals/optimize` & `PUT /api/engine/signals/{id}/config`）
 3. **动态大白话规则生成**：参数一经写回，前端展示的中文规则定义自动按最新生效阈值重新拼装，杜绝「页面写一套、后台跑另一套」。
 
+### 5. 三类信息严格分账与五段式机会卡规范（`backend/engine/deployments/`）
+
+系统严格禁止将单日启发式打分、形态扫描或新闻异动冒充「正式策略买卖信号」，全站所有出口（`/signals`、`08:00` 晨报、模拟盘）强制执行三类分账：
+
+1. **`FORMAL`（正式策略信号）**：必须同时满足 ① 绑定盲测 `verdict=PASS` 的不可变固化策略版本（`EngineStrategyVersion`）；② 部署处于运行态且守护未熔断；③ 基于已闭合 K 线并按持久化水位键（`dedupe_key = deployment_id:version_id:symbol:bar_date:action`）唯一写入，重复重放 100% 幂等；④ 携带明确有效期（`valid_until_date`）。
+2. **`RESEARCH_OBSERVE`（研究观察信号）**：尚未通过盲测 `PASS` 的候选策略在研究观察或独立虚拟盘（`VIRTUAL_PAPER`）中的前向试跑记录，仅供验证规则，不计入正式信号战绩。
+3. **`MARKET_OBSERVE`（市场观察提醒）**：多维评分候选计划、36 种 K 线形态雷达、放量异动与公告摘要，仅供研究线索。
+
+每条策略信号采用**四层解耦状态机**（`opportunity_status` 机会有效态 · `execution_status` 虚拟成交态 · `delivery_status` 通知投递态 · `outcome_status` 1D/5D/20D 事后真实表现与 MFE/MAE）与**五段大白话机会卡**：
+- **为什么触发（`why_triggered_zh`）**：用自然中文说明触发时的截面排名、价格与目标权重变动；
+- **历史与样本外可信度（`reliability_zh`）**：只展示滚动样本外与盲测保留区表现，严禁拿样本内高收益当卖点；
+- **怎么观察与何时失效（`how_to_observe_zh`）**：写明信号有效期、次根开盘执行口径及失效条件；
+- **虚拟账户仓位计划（`account_plan_zh`）**：给出对应独立多标虚拟账户的目标仓位比例与风控上限；
+- **事后真实追踪（`posterior_outcome_zh`）**：到期自动回填信号后 1/5/20 个交易日真实涨跌幅及最大顺向/逆向波动。
+
 ---
 
-## 五、六阶段实施路线图与状态追踪
+## 五、核心防伪与风控硬契约（C01–C18）
 
-| 阶段 | 核心交付模块 | 关键文件 / 接口 | 当前状态 |
+| 契约域 | 硬规则要求 | 代码落点与测试守护 |
+| :--- | :--- | :--- |
+| **时间因果与成交（C01–C05）** | 前缀截断与完整历史逐步评估 100% 一致（零未来函数）；收盘信号统一于次根开盘（`NEXT_OPEN`）撮合；严格执行 A 股 T+1、涨跌停锁死、停牌不可成交、港股整手与四市场真实税费滑点 | `backend/engine/portfolio_backtester.py`、`backend/backtest/execution_model.py` |
+| **截面确定性与防过拟合（C06–C07, C10–C12）** | `NaN` 保留空值绝不填 `0`；并列得分按 `symbol` 升序保证复现；参数进化强制切分 `IS / OOS / Blind Holdout`；未达 `PASS` 的版本硬拦截禁止进入 `FORMAL_NOTIFY` | `backend/engine/dsl_compiler.py`、`backend/engine/evolution.py`、`deployment_runner.py` |
+| **水位幂等与脏数据熔断（C08–C09）** | 每个部署维护持久化 `last_watermark_date` 与唯一 `dedupe_key`，同一闭合行情重复推进零重复信号、零重复委托；核心行情缺失或停滞超阈值立即置为 `DATA_BLOCKED` | `backend/models/engine_models.py`、`backend/engine/deployments/deployment_runner.py` |
+| **健康守护、底仓归属与实盘门禁（C14–C18）** | 虚拟盘回撤触及警戒/上限自动切入 `WATCH` / `PAUSED_BY_GUARDIAN` 停止新开仓；OMS 卖单强制核验 `StrategyPosition(account_id, strategy_id, symbol)` 严禁误卖 `manual` 手动底仓或兄弟策略持仓；记录成交滑点 `bps` 审计；真实资金交易默认关闭 | `backend/engine/deployments/ownership_and_audit.py`、`backend/trading/execution_service.py` |
+
+---
+
+## 六、里程碑实施路线图与状态追踪（对齐总手册 V5.0–V6.0）
+
+| 里程碑 | 核心交付模块 | 关键文件 / 接口 | 当前状态 |
 | :--- | :--- | :--- | :--- |
-| **Phase 1** | **统一策略与指标内核 + 精选模板库** | `backend/engine/{contracts,param_parser,indicators_builtin,dsl_compiler,sandbox_runner,universe_resolver}.py`、`backend/library/{strategies,indicators}` | ✅ 已合入 `main`（PR #45） |
-| **Phase 2** | **统一信号中枢 + 36 种 K 线形态矩阵 + 708 自选/19 分组扫描、胜率回测、Walk-Forward 寻优与指标订阅 + 前端工作站接通** | `backend/engine/signals/{pattern_matrix,signal_registry,signal_backtester,signal_optimizer,alert_subscriptions}.py`、`backend/api/engine.py`、`backend/api/screener.py`、`/screener` · `/strategy` · `/signals` 前端三大面板 | ✅ 已合入 `main`（PR #45） |
-| **Phase 3** | **统一多标的组合回测引擎 + 异步三段式防过拟合参数进化（IS/OOS/Blind Holdout）+ 不可变策略版本固化** | `backend/engine/{portfolio_backtester,evolution,portfolio_runner}.py`、`EngineStrategyVersion`、`backend/jobs/runner.py`、`/strategy`「多标组合回测 & 进化」面板 | 🚀 **本周期实施交付** |
-| **Phase 4** | **统一部署运行时：多标的信号虚拟账户、策略持仓归属权隔离、实盘滑点偏差审计、策略健康守护（HEALTHY→WATCH→RETIRED）** | `backend/engine/deployments/{virtual_account,position_ownership,deviation_audit,guardian,deployment_runner}.py` | ⏳ 下一阶段（Phase 4） |
-| **Phase 5** | **K 线图指标信号叠加、执行台重塑与导航收口** | `/trading` · `/trend` 前端工作站重构与 390px 移动端适配 | ⏳ 下一阶段（Phase 5） |
-| **Phase 6** | **每日收盘自动化调度链与 AI 自然语言策略副驾驶** | `backend/engine/daily_pipeline.py`、`backend/engine/ai_strategy_copilot.py` | ⏳ 下一阶段（Phase 6） |
+| **V5.0 内核与信号中枢（Phase 1–2）** | 统一策略与指标内核、精选模板库、36 种 K 线形态矩阵、6 大实战信号 19 分组扫描/胜率回测/Walk-Forward 寻优与纯信号订阅 | `backend/engine/{contracts,param_parser,dsl_compiler,sandbox_runner,universe_resolver}.py`、`backend/engine/signals/*` | ✅ 已合入 `main`（PR #45） |
+| **V5.1 组合回测与盲测进化（Phase 3）** | 多标的周期调仓组合回测引擎、异步三段式防过拟合参数进化（`IS/OOS/Blind Holdout`）、不可变策略版本固化（`EngineStrategyVersion`） | `backend/engine/{portfolio_backtester,evolution,portfolio_runner}.py`、`PortfolioBacktestEvolutionPanel.tsx` | ✅ 已合入 `main`（PR #46） |
+| **V5.3 首个日常实用里程碑（Phase 4）** | **权威正式信号账本（三类分账 + 水位幂等去重 + 五段大白话机会卡）+ 独立多标虚拟账户 + 策略健康守护自动暂停 + 手动底仓/分策略归属硬隔离 + 滑点 `bps` 审计 + 08:00 晨报分账接入** | `backend/engine/deployments/{deployment_runner,ownership_and_audit}.py`、`FormalSignalsAndVirtualAccountPanel.tsx`、`daily_report.py`、`execution_service.py` | 🚀 **本周期交付（PR #47）** |
+| **V5.2 因子研究台与验证加固** | 15–20 个透明跨市场量价/风险/基本面因子库（每日覆盖率、Spearman Rank IC/ICIR、衰减、五分位扣费净收益、相关性矩阵）、2 倍交易成本压力对比、全量试验台账防选择偏差污染、C01–C18 可手算微夹具集 | `backend/engine/factors/*`、`backend/tests/engine_contracts/`、`/strategy` 因子研究台面板 | ⏳ 下一阶段（紧接 PR #47） |
+| **V5.4 人本四步法收口与图表信号叠加** | `/strategy` 收敛为「历史回测 → 样本外与双倍成本检验 → 前向虚拟盘 → 运行/暂停」四步人本工作流、`/trend` K 线图叠加 `Indicator V2` 曲线与 `signal_id` 买卖点标记、`/trading` 页签精简与 390px 移动端适配 | `/strategy` · `/trend` · `/trading` 前端工作站重构 | ⏳ 后续阶段 |
+| **V5.5–V6.0 盘后自动化、AI 副驾驶与受控实盘** | 每日收盘行情同步→水位推进→结果回填→08:00 晨报自动化流水线、自然语言生成受控 DSL 策略草稿（强制走盲测门禁）、独立审批灰度真实交易 | `backend/engine/daily_pipeline.py`、`backend/engine/ai_strategy_copilot.py` | ⏳ 后续阶段 |
 
 ---
 
-## 六、质量验收与上线门禁
+## 七、质量验收与上线门禁
 
 每一阶段合入 `main` 前必须全部通过：
 1. `python3 scripts/security_scan.py`（零密钥、零本机路径泄漏）
-2. `backend/.venv/bin/python scripts/export_openapi.py` + `check_openapi_sync.py`（前后端 OpenAPI 契约零漂移）
-3. `backend/.venv/bin/pytest backend/tests -q`（包含新引擎因果性前缀截断零未来函数校验 + 历史全量回归）
-4. `npm --prefix frontend run generate:api-types && typecheck && test -- --run && build` + Playwright E2E
+2. `backend/.venv/bin/python scripts/export_openapi.py` + `scripts/generate_ts_client.py` + `scripts/check_openapi_sync.py`（前后端 OpenAPI 契约零漂移）
+3. `backend/.venv/bin/pytest -v`（含新引擎因果性、水位幂等、底仓归属保护与 `e2e_v45` 安全隔离回归）
+4. `(cd frontend && npx tsc --noEmit && npm test && npm run build)` + Playwright E2E
+
