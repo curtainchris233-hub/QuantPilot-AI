@@ -98,19 +98,27 @@ function fmtFixed(val: unknown, digits = 2): string {
 }
 
 export function AiStrategyCopilotPanel({
+  initialPrompt,
   onSendToPortfolio,
 }: {
+  initialPrompt?: string;
   onSendToPortfolio?: (draft: PortfolioDraftPrefill) => void;
 }) {
   const { toast } = useToast();
   const [presets, setPresets] = useState<EngineCopilotPresetItem[]>(DEFAULT_PRESETS);
   const [llmConfigured, setLlmConfigured] = useState(false);
-  const [prompt, setPrompt] = useState(DEFAULT_PRESETS[0].prompt);
+  const [prompt, setPrompt] = useState(() => initialPrompt?.trim() || DEFAULT_PRESETS[0].prompt);
   const [universeOverride, setUniverseOverride] = useState("");
   const [period, setPeriod] = useState<"1y" | "2y">("1y");
   const [synthesizing, setSynthesizing] = useState(false);
   const [draft, setDraft] = useState<EngineCopilotSynthesizeResponse | null>(null);
   const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (initialPrompt && initialPrompt.trim()) {
+      setPrompt(initialPrompt.trim());
+    }
+  }, [initialPrompt]);
   const [showDsl, setShowDsl] = useState(false);
   const [deploying, setDeploying] = useState(false);
   const [deployedBanner, setDeployedBanner] = useState<string | null>(null);

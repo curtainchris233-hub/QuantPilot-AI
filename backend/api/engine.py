@@ -88,6 +88,11 @@ from engine.shadow_arena import (
     build_shadow_arena_report,
     send_arena_alpha_digest_email,
 )
+from engine.quant_analysis import (
+    analyze_symbol_quant,
+    launch_quant_strategy_to_shadow,
+    scan_quant_analysis_radar,
+)
 from engine.universe_resolver import list_all_universe_options, resolve_universe
 from library.catalog import get_library_item, list_library_items
 from models.engine_models import EngineStrategySource, EngineStrategyVersion
@@ -118,6 +123,9 @@ from schemas.engine import (
     EnginePatternCatalogResponse,
     EnginePatternScanResponse,
     EnginePortfolioBacktestResponse,
+    EngineQuantAnalysisRadarResponse,
+    EngineQuantLaunchShadowResponse,
+    EngineQuantSymbolAnalysisResponse,
     EngineResearchTrialsListResponse,
     EngineShadowArenaPruneResponse,
     EngineShadowArenaResponse,
@@ -1498,6 +1506,100 @@ def post_send_shadow_arena_digest_email(payload: Dict[str, Any] = Body(default={
     """Send a plain-Chinese Resend Shadow Arena & Consensus Alpha Picks Digest email."""
     body = dict(payload or {})
     return send_arena_alpha_digest_email(to=body.get("to") or body.get("recipients"))
+
+
+# =============================================================================
+# 13. V6.1 Production Multi-Dimensional Quantitative Analysis & Shadow Launch
+# =============================================================================
+
+
+@router.get(
+    "/quant-analysis/radar",
+    response_model=EngineQuantAnalysisRadarResponse,
+    response_model_exclude_unset=True,
+)
+def get_engine_quant_analysis_radar(
+    universe_ref: str = Query("pool:US", description="pool:US | pool:CN | pool:HK | pool:CRYPTO | theme:semiconductor | theme:ai_infra"),
+    max_symbols: int = Query(12, ge=3, le=24),
+    period: str = Query("1y"),
+):
+    """Scan a market or theme pool using the strictly causal 6-dimension quant scorecard (zero-admin, cold-deploy ready)."""
+    clean_period = period.strip().lower()
+    if clean_period not in ("6mo", "1y", "2y"):
+        clean_period = "1y"
+    try:
+        return scan_quant_analysis_radar(
+            universe_ref=universe_ref.strip() or "pool:US",
+            max_symbols=max_symbols,
+            period=clean_period,
+        )
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=400,
+            detail={"code": "QUANT_RADAR_INVALID", "message": str(exc)},
+        ) from exc
+
+
+@router.get(
+    "/quant-analysis/{symbol}",
+    response_model=EngineQuantSymbolAnalysisResponse,
+    response_model_exclude_unset=True,
+)
+def get_engine_symbol_quant_analysis(
+    symbol: str,
+    period: str = Query("2y"),
+):
+    """Run full 6-dimension quantitative analysis, 36-pattern scan, 2Y NEXT_OPEN signal win-rate backtest, and strategy blueprint."""
+    from data_gateway.symbols import InvalidSymbolError
+
+    clean_period = period.strip().lower()
+    if clean_period not in ("1y", "2y", "3y"):
+        clean_period = "2y"
+    try:
+        return analyze_symbol_quant(symbol, period=clean_period)
+    except InvalidSymbolError as exc:
+        raise HTTPException(
+            status_code=400,
+            detail={"code": "INVALID_SYMBOL", "message": str(exc)},
+        ) from exc
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=400,
+            detail={"code": "QUANT_ANALYSIS_INVALID", "message": str(exc)},
+        ) from exc
+
+
+@router.post(
+    "/quant-analysis/{symbol}/launch-shadow",
+    response_model=EngineQuantLaunchShadowResponse,
+    response_model_exclude_unset=True,
+)
+def post_launch_quant_analysis_to_shadow(
+    symbol: str,
+    payload: Dict[str, Any] = Body(default={}),
+):
+    """Turn a symbol's quantitative analysis directly into an AST-verified VIRTUAL_PAPER shadow deployment."""
+    from data_gateway.symbols import InvalidSymbolError
+
+    body = dict(payload or {})
+    bars_override = body.get("bars_by_symbol") if isinstance(body.get("bars_by_symbol"), dict) else None
+    try:
+        return launch_quant_strategy_to_shadow(
+            symbol,
+            payload=body,
+            bars_by_symbol_override=bars_override,
+        )
+    except InvalidSymbolError as exc:
+        raise HTTPException(
+            status_code=400,
+            detail={"code": "INVALID_SYMBOL", "message": str(exc)},
+        ) from exc
+    except (DslSyntaxError, ValueError) as exc:
+        raise HTTPException(
+            status_code=400,
+            detail={"code": "QUANT_SHADOW_LAUNCH_INVALID", "message": str(exc)},
+        ) from exc
+
 
 
 

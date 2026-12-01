@@ -359,6 +359,7 @@ async function proxyRequest(
       (path[0] === "engine" &&
         (path[1] === "autopilot" ||
           path[1] === "copilot" ||
+          path[1] === "quant-analysis" ||
           path[1] === "deployments" ||
           path[1] === "backtest" ||
           path[1] === "evolution" ||

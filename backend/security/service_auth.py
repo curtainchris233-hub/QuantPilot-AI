@@ -76,6 +76,8 @@ PUBLIC_READ_ROUTES = {
     "/api/engine/autopilot/status",
     "/api/engine/autopilot/arena",
     "/api/engine/copilot/presets",
+    "/api/engine/quant-analysis/radar",
+    "/api/engine/quant-analysis/{symbol}",
     "/api/trading/shadow/sessions",
     "/api/trading/shadow/sessions/{session_id}",
 }
@@ -113,6 +115,7 @@ PUBLIC_COMPUTE_ROUTES = {
     "/api/engine/autopilot/send-digest",
     "/api/engine/copilot/synthesize",
     "/api/engine/copilot/deploy-shadow",
+    "/api/engine/quant-analysis/{symbol}/launch-shadow",
 }
 PUBLIC_SHADOW_PATCH_ROUTES = {
     "/api/engine/deployments/{deployment_id}",

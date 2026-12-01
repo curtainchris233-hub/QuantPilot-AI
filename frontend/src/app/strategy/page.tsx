@@ -1133,6 +1133,7 @@ function StrategyLabInner() {
       <MotionPanel panelKey={tab} className="space-y-3">
         {tab === "copilot" ? (
           <AiStrategyCopilotPanel
+            initialPrompt={searchParams.get("prompt")?.trim() || undefined}
             onSendToPortfolio={(draft) => {
               setPortfolioPrefill(draft);
               handleTabChange("portfolio");

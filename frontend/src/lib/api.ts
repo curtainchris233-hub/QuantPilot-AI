@@ -3860,24 +3860,77 @@ export type FeatureImportanceItem = {
   importance_pct: number;
 };
 
+export type ModelCardWindowObj = {
+  start_date?: string | null;
+  end_date?: string | null;
+  sample_count?: number | null;
+  embargo_days?: number | null;
+};
+
 export type ModelCardData = {
+  schema_version?: string;
   model_id?: string;
   model_version?: string;
-  target_horizon?: string;
-  train_window?: string;
-  oos_window?: string;
+  generated_at?: string | null;
+  data_cutoff_date?: string | null;
+  target_definition?: string | null;
+  target_horizon?: string | null;
+  prediction_horizon_days?: number | null;
+  train_window?: string | ModelCardWindowObj | null;
+  oos_window?: string | ModelCardWindowObj | null;
   train_samples?: number;
   oos_samples?: number;
   embargo_days?: number;
+  sample_count?: {
+    total_settled?: number;
+    train_samples?: number;
+    oos_samples?: number;
+    symbols_count?: number;
+  } | null;
   missingness_rate?: number | null;
+  missingness?: {
+    feature_missing_rate?: number | null;
+    label_unsettled_rate?: number | null;
+    per_feature_max_missing_rate?: number | null;
+  } | null;
   calibration_ece?: number | null;
   calibration_brier?: number | null;
+  calibration?: {
+    method?: string | null;
+    long_brier_score?: number | null;
+    short_brier_score?: number | null;
+    long_ece?: number | null;
+    short_ece?: number | null;
+    calibration_quality?: string | null;
+  } | null;
   oos_roc_auc?: number | null;
   null_baseline_auc?: number | null;
   null_baseline_brier?: number | null;
+  null_baseline?: {
+    method?: string | null;
+    null_roc_auc?: number | null;
+    prior_long_rate?: number | null;
+    prior_short_rate?: number | null;
+    null_brier_long?: number | null;
+    null_brier_short?: number | null;
+    brier_skill_score_long?: number | null;
+    brier_skill_score_short?: number | null;
+    beats_null_baseline?: boolean | null;
+  } | null;
   bootstrap_ci_95?: [number, number] | { low: number; high: number } | null;
+  confidence_interval_95?: {
+    method?: string | null;
+    n_bootstrap?: number | null;
+    long_roc_auc_ci_95?: [number, number] | null;
+    short_roc_auc_ci_95?: [number, number] | null;
+    long_brier_ci_95?: [number, number] | null;
+    short_brier_ci_95?: [number, number] | null;
+  } | null;
   quality_gate_status?: string;
+  quality_gate_passed?: boolean;
   formal_signal_eligible?: boolean;
+  formal_signal_block_reason?: string | null;
+  roc_auc_disclaimer?: string | null;
   limitations?: string[];
   [key: string]: unknown;
 };
@@ -9017,6 +9070,185 @@ export function sendShadowArenaDigestEmail(payload?: {
     body: JSON.stringify(payload || {}),
     timeoutMs: 25_000,
   });
+}
+
+// ---------- V6.1 Production Quantitative Analysis & Direct Shadow-Deployment Bridge ----------
+
+export type QuantAnalysisDimension = {
+  key: string;
+  label_zh: string;
+  score: number;
+  summary_zh: string;
+};
+
+export type QuantAnalysisPatternItem = {
+  key: string;
+  label_zh: string;
+  group_label_zh: string;
+  bias: "BULL" | "BEAR" | "NEUTRAL" | string;
+  hit_today: boolean;
+  desc_zh: string;
+};
+
+export type QuantAnalysisSignalBacktestItem = {
+  signal_id: string;
+  name_zh: string;
+  direction: "BUY" | "SELL" | string;
+  category_zh: string;
+  hit_today: boolean;
+  hit_last_5d: boolean;
+  rule_plain_zh: string;
+  historical_samples: number;
+  win_rate_5d_pct?: number | null;
+  win_rate_10d_pct?: number | null;
+  avg_ret_10d_pct?: number | null;
+  win_rate_20d_pct?: number | null;
+  avg_ret_20d_pct?: number | null;
+  historical_verdict_zh: string;
+};
+
+export type QuantAnalysisObservationPlan = {
+  entry_low: number;
+  entry_high: number;
+  stop_loss_price: number;
+  target_1_price: number;
+  target_2_price: number;
+  risk_reward_ratio: number;
+  plan_note_zh: string;
+};
+
+export type QuantAnalysisStrategyBlueprint = {
+  universe_ref: string;
+  universe_label_zh: string;
+  benchmark_symbol: string;
+  max_allowed_dd_pct: number;
+  recommended_signal_id?: string | null;
+  copilot_prompt_zh: string;
+  name_zh: string;
+};
+
+export type QuantAnalysisRadarItem = {
+  symbol: string;
+  market: string;
+  as_of_date?: string | null;
+  last_close: number;
+  composite_score: number;
+  regime_label_zh: string;
+  action_verdict: "STRONG_FOCUS" | "PULLBACK_WATCH" | "RISK_DEFENSE" | "NEUTRAL_WAIT" | string;
+  action_verdict_label_zh: string;
+  ret_5d_pct?: number | null;
+  ret_20d_pct?: number | null;
+  rsi_14?: number | null;
+  volume_ratio_5_20?: number | null;
+  active_signals_zh: string[];
+  active_patterns_zh: string[];
+  stop_loss_price?: number | null;
+  target_1_price?: number | null;
+  risk_reward_ratio?: number | null;
+};
+
+export type EngineQuantAnalysisRadarResponse = {
+  available: boolean;
+  universe_ref: string;
+  universe_label_zh: string;
+  scanned_count: number;
+  strong_focus_count: number;
+  signals_triggered_count: number;
+  headline_plain_zh: string;
+  items: QuantAnalysisRadarItem[];
+  generated_at: string;
+};
+
+export type EngineQuantSymbolAnalysisResponse = {
+  available: boolean;
+  symbol: string;
+  market: string;
+  reason_zh?: string | null;
+  as_of_date?: string | null;
+  bars_count: number;
+  last_close?: number | null;
+  composite_score?: number | null;
+  regime_label_zh?: string | null;
+  action_verdict?: string | null;
+  action_verdict_label_zh?: string | null;
+  dimensions: QuantAnalysisDimension[];
+  indicators: Record<string, number | null | undefined>;
+  observation_plan?: QuantAnalysisObservationPlan | null;
+  bullish_points_zh: string[];
+  caution_points_zh: string[];
+  active_patterns: QuantAnalysisPatternItem[];
+  signals_backtest: QuantAnalysisSignalBacktestItem[];
+  strategy_blueprint?: QuantAnalysisStrategyBlueprint | null;
+  honesty_note_zh?: string | null;
+  generated_at?: string | null;
+};
+
+export type EngineQuantLaunchShadowResponse = {
+  ok: boolean;
+  symbol: string;
+  draft: EngineCopilotSynthesizeResponse;
+  version_id: number;
+  version_tag: string;
+  deployment: EngineDeploymentItem;
+  initial_step?: Record<string, unknown> | null;
+  summary_plain_zh: string;
+};
+
+export function fetchQuantAnalysisRadar(params?: {
+  universe_ref?: string;
+  max_symbols?: number;
+  period?: "6mo" | "1y" | "2y";
+  signal?: AbortSignal;
+}): Promise<EngineQuantAnalysisRadarResponse> {
+  const qs = new URLSearchParams();
+  if (params?.universe_ref) qs.set("universe_ref", params.universe_ref);
+  if (params?.max_symbols != null) qs.set("max_symbols", String(params.max_symbols));
+  if (params?.period) qs.set("period", params.period);
+  const query = qs.toString();
+  return request<EngineQuantAnalysisRadarResponse>(
+    `/api/engine/quant-analysis/radar${query ? `?${query}` : ""}`,
+    {
+      signal: params?.signal,
+      timeoutMs: 65_000,
+    },
+  );
+}
+
+export function fetchSymbolQuantAnalysis(
+  symbol: string,
+  period: "6mo" | "1y" | "2y" = "2y",
+  options?: { signal?: AbortSignal },
+): Promise<EngineQuantSymbolAnalysisResponse> {
+  return request<EngineQuantSymbolAnalysisResponse>(
+    `/api/engine/quant-analysis/${encodeURIComponent(symbol)}?period=${encodeURIComponent(period)}`,
+    {
+      signal: options?.signal,
+      timeoutMs: 65_000,
+    },
+  );
+}
+
+export function launchQuantAnalysisToShadow(
+  symbol: string,
+  payload?: {
+    prompt?: string;
+    universe_ref?: string;
+    name_zh?: string;
+    initial_capital?: number;
+    max_allowed_dd_pct?: number;
+    verify_now?: boolean;
+    run_initial_step?: boolean;
+    period?: "6mo" | "1y" | "2y";
+  },
+): Promise<EngineQuantLaunchShadowResponse> {
+  return request<EngineQuantLaunchShadowResponse>(
+    `/api/engine/quant-analysis/${encodeURIComponent(symbol)}/launch-shadow`,
+    {
+      method: "POST",
+      body: JSON.stringify(payload || {}),
+      timeoutMs: 90_000,
+    },
+  );
 }
 
 

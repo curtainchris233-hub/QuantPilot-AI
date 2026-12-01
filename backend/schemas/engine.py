@@ -599,6 +599,54 @@ class EngineAutopilotDigestEmailResponse(FlexibleSchema):
     message_plain_zh: str
 
 
+class EngineQuantAnalysisRadarResponse(FlexibleSchema):
+    available: bool = False
+    universe_ref: str = "pool:US"
+    universe_label_zh: str = ""
+    scanned_count: int = 0
+    strong_focus_count: int = 0
+    signals_triggered_count: int = 0
+    headline_plain_zh: str = ""
+    items: List[Dict[str, Any]] = []
+    generated_at: str
+
+
+class EngineQuantSymbolAnalysisResponse(FlexibleSchema):
+    available: bool = False
+    symbol: str
+    market: str = "US"
+    reason_zh: Optional[str] = None
+    as_of_date: Optional[str] = None
+    bars_count: int = 0
+    last_close: Optional[float] = None
+    composite_score: Optional[float] = None
+    regime_label_zh: Optional[str] = None
+    action_verdict: Optional[str] = None
+    action_verdict_label_zh: Optional[str] = None
+    dimensions: List[Dict[str, Any]] = []
+    indicators: Dict[str, Any] = {}
+    observation_plan: Optional[Dict[str, Any]] = None
+    bullish_points_zh: List[str] = []
+    caution_points_zh: List[str] = []
+    active_patterns: List[Dict[str, Any]] = []
+    signals_backtest: List[Dict[str, Any]] = []
+    strategy_blueprint: Optional[Dict[str, Any]] = None
+    honesty_note_zh: Optional[str] = None
+    generated_at: Optional[str] = None
+
+
+class EngineQuantLaunchShadowResponse(FlexibleSchema):
+    ok: bool = True
+    symbol: str
+    draft: EngineCopilotSynthesizeResponse
+    version_id: int
+    version_tag: str
+    deployment: EngineDeploymentItemResponse
+    initial_step: Optional[Dict[str, Any]] = None
+    summary_plain_zh: str
+
+
+
 
 
 

@@ -68,7 +68,7 @@ import { GlacierSidebarBackdrop, QuantPilotLogo } from "@/components/GlacierArtw
 
 const SIDEBAR_NAV = [
   { href: "/", label: "投资工作台", shortLabel: "工作台", desc: "日报 · 机会 · 风险 · 脉搏", icon: Home },
-  { href: "/predictions", label: "AI 预测", shortLabel: "预测", desc: "概率校准 · 情景区间", icon: Sparkles },
+  { href: "/predictions", label: "AI 预测", shortLabel: "预测", desc: "实战量化 · AI 推演 · 影子盘", icon: Sparkles },
   { href: "/trend", label: "K 线趋势", shortLabel: "趋势", desc: "缠论 · 共振 · 历史回放", icon: TrendingUp },
   { href: "/research", label: "AI 研报", shortLabel: "研报", desc: "三分钟结论 · 证据链", icon: BookOpenText },
   { href: "/screener", label: "选股雷达", shortLabel: "选股", desc: "跨市场多因子扫描", icon: Compass },
