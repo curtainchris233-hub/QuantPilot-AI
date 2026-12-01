@@ -47,6 +47,7 @@ import { PineWebhookBridgeCard } from "@/components/PineWebhookBridgeCard";
 import { PriceAlertModal } from "@/components/PriceAlertModal";
 import { RealtimeMonitorPanel } from "@/components/RealtimeMonitorPanel";
 import { UnifiedSignalHubPanel } from "@/components/UnifiedSignalHubPanel";
+import { FormalSignalsAndVirtualAccountPanel } from "@/components/FormalSignalsAndVirtualAccountPanel";
 import TradePlanModal from "@/components/TradePlanModal";
 import { WeeklyDigestCard } from "@/components/WeeklyDigestCard";
 import {
@@ -79,8 +80,17 @@ import {
 
 const CARD_HEAD = "!px-4 !pb-2.5 !pt-3";
 
-type Tab = "hub" | "risk" | "plans" | "watch" | "alerts" | "ledger" | "brief";
-const VALID_TABS = new Set<Tab>(["hub", "risk", "plans", "watch", "alerts", "ledger", "brief"]);
+type Tab = "formal" | "hub" | "risk" | "plans" | "watch" | "alerts" | "ledger" | "brief";
+const VALID_TABS = new Set<Tab>([
+  "formal",
+  "hub",
+  "risk",
+  "plans",
+  "watch",
+  "alerts",
+  "ledger",
+  "brief",
+]);
 
 type VisitorTab = "hub" | "workflow" | "calibration" | "weekly";
 
@@ -638,6 +648,11 @@ function SignalCenterContent() {
         onChange={switchTab}
         items={[
           {
+            id: "formal",
+            label: "正式信号 & 虚拟盘",
+            icon: <ClipboardCheck className="h-3.5 w-3.5" aria-hidden />,
+          },
+          {
             id: "hub",
             label: "实战信号中枢",
             icon: <Compass className="h-3.5 w-3.5" aria-hidden />,
@@ -651,7 +666,7 @@ function SignalCenterContent() {
           },
           {
             id: "plans",
-            label: "待复核计划",
+            label: "评分观察计划",
             icon: <ClipboardCheck className="h-3.5 w-3.5" aria-hidden />,
             badge: counts ? counts.plans : null,
           },
@@ -690,6 +705,7 @@ function SignalCenterContent() {
 
       <MotionPanel panelKey={tab}>
         <div role="tabpanel" id={`panel-${tab}`} aria-labelledby={`tab-${tab}`}>
+          {tab === "formal" ? <FormalSignalsAndVirtualAccountPanel /> : null}
           {tab === "hub" ? <UnifiedSignalHubPanel /> : null}
           {tab === "risk" ? (
             <Card>
@@ -725,11 +741,11 @@ function SignalCenterContent() {
             <Card>
               <CardHeader
                 className={CARD_HEAD}
-                title="L2 待复核交易计划"
-                description="规则触发了入场条件。请人工核对价格、仓位与风险预算后再决定是否模拟下单。"
+                title="多维评分候选观察计划（非已固化策略正式信号）"
+                description="由三维启发式打分生成的观察参考，不计入正式策略战绩；正式策略信号请查看「正式信号 & 虚拟盘」。"
                 aside={
                   <div className="flex items-center gap-1.5">
-                    <Pill tone="caution">待复核</Pill>
+                    <Pill tone="caution">市场观察</Pill>
                     <span className="text-micro text-muted">非买入指令</span>
                   </div>
                 }

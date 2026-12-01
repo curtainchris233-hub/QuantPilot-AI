@@ -2556,6 +2556,366 @@
         "title": "EngineDeleteResponse",
         "type": "object"
       },
+      "EngineDeploymentItemResponse": {
+        "additionalProperties": true,
+        "properties": {
+          "benchmark_symbol": {
+            "title": "Benchmark Symbol",
+            "type": "string"
+          },
+          "cash": {
+            "title": "Cash",
+            "type": "number"
+          },
+          "classification": {
+            "title": "Classification",
+            "type": "string"
+          },
+          "code_hash": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Code Hash"
+          },
+          "created_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created At"
+          },
+          "current_equity": {
+            "title": "Current Equity",
+            "type": "number"
+          },
+          "guardian_reason_zh": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Guardian Reason Zh"
+          },
+          "guardian_state": {
+            "title": "Guardian State",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "initial_capital": {
+            "title": "Initial Capital",
+            "type": "number"
+          },
+          "is_archived": {
+            "default": false,
+            "title": "Is Archived",
+            "type": "boolean"
+          },
+          "kind": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Kind"
+          },
+          "last_evaluated_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Evaluated At"
+          },
+          "last_summary_zh": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Summary Zh"
+          },
+          "last_watermark_date": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Watermark Date"
+          },
+          "max_allowed_dd_pct": {
+            "title": "Max Allowed Dd Pct",
+            "type": "number"
+          },
+          "max_drawdown_pct": {
+            "title": "Max Drawdown Pct",
+            "type": "number"
+          },
+          "mode": {
+            "title": "Mode",
+            "type": "string"
+          },
+          "name_zh": {
+            "title": "Name Zh",
+            "type": "string"
+          },
+          "peak_equity": {
+            "title": "Peak Equity",
+            "type": "number"
+          },
+          "realistic_costs": {
+            "default": true,
+            "title": "Realistic Costs",
+            "type": "boolean"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "timeframe": {
+            "title": "Timeframe",
+            "type": "string"
+          },
+          "total_evaluations": {
+            "default": 0,
+            "title": "Total Evaluations",
+            "type": "integer"
+          },
+          "total_return_pct": {
+            "title": "Total Return Pct",
+            "type": "number"
+          },
+          "total_signals": {
+            "default": 0,
+            "title": "Total Signals",
+            "type": "integer"
+          },
+          "total_virtual_trades": {
+            "default": 0,
+            "title": "Total Virtual Trades",
+            "type": "integer"
+          },
+          "universe_ref": {
+            "title": "Universe Ref",
+            "type": "string"
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated At"
+          },
+          "version_id": {
+            "title": "Version Id",
+            "type": "integer"
+          },
+          "version_tag": {
+            "title": "Version Tag",
+            "type": "string"
+          },
+          "version_verdict": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Version Verdict"
+          }
+        },
+        "required": [
+          "id",
+          "name_zh",
+          "version_id",
+          "version_tag",
+          "mode",
+          "classification",
+          "universe_ref",
+          "benchmark_symbol",
+          "timeframe",
+          "initial_capital",
+          "cash",
+          "current_equity",
+          "total_return_pct",
+          "peak_equity",
+          "max_drawdown_pct",
+          "max_allowed_dd_pct",
+          "status",
+          "guardian_state"
+        ],
+        "title": "EngineDeploymentItemResponse",
+        "type": "object"
+      },
+      "EngineDeploymentListResponse": {
+        "additionalProperties": true,
+        "properties": {
+          "count": {
+            "title": "Count",
+            "type": "integer"
+          },
+          "guardian_alert_count": {
+            "default": 0,
+            "title": "Guardian Alert Count",
+            "type": "integer"
+          },
+          "items": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/EngineDeploymentItemResponse"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "running_count": {
+            "default": 0,
+            "title": "Running Count",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "count"
+        ],
+        "title": "EngineDeploymentListResponse",
+        "type": "object"
+      },
+      "EngineDeploymentStepResponse": {
+        "additionalProperties": true,
+        "properties": {
+          "already_up_to_date": {
+            "default": false,
+            "title": "Already Up To Date",
+            "type": "boolean"
+          },
+          "data_blocked": {
+            "default": false,
+            "title": "Data Blocked",
+            "type": "boolean"
+          },
+          "deployment": {
+            "$ref": "#/components/schemas/EngineDeploymentItemResponse"
+          },
+          "filled_virtual_orders": {
+            "default": 0,
+            "title": "Filled Virtual Orders",
+            "type": "integer"
+          },
+          "new_signals": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/EngineFormalSignalItemResponse"
+            },
+            "title": "New Signals",
+            "type": "array"
+          },
+          "new_signals_count": {
+            "default": 0,
+            "title": "New Signals Count",
+            "type": "integer"
+          },
+          "processed_bars": {
+            "title": "Processed Bars",
+            "type": "integer"
+          },
+          "skipped_paused": {
+            "default": false,
+            "title": "Skipped Paused",
+            "type": "boolean"
+          },
+          "summary_plain_zh": {
+            "title": "Summary Plain Zh",
+            "type": "string"
+          }
+        },
+        "required": [
+          "deployment",
+          "processed_bars",
+          "summary_plain_zh"
+        ],
+        "title": "EngineDeploymentStepResponse",
+        "type": "object"
+      },
+      "EngineDeviationOwnershipAuditResponse": {
+        "additionalProperties": true,
+        "properties": {
+          "guardian_alerts": {
+            "default": [],
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Guardian Alerts",
+            "type": "array"
+          },
+          "oms_strategy_slippage": {
+            "default": [],
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Oms Strategy Slippage",
+            "type": "array"
+          },
+          "position_ownership": {
+            "default": [],
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Position Ownership",
+            "type": "array"
+          },
+          "recent_oms_fills": {
+            "default": [],
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Recent Oms Fills",
+            "type": "array"
+          },
+          "virtual_execution_audit": {
+            "additionalProperties": true,
+            "default": {},
+            "title": "Virtual Execution Audit",
+            "type": "object"
+          }
+        },
+        "title": "EngineDeviationOwnershipAuditResponse",
+        "type": "object"
+      },
       "EngineDslEvaluateResponse": {
         "additionalProperties": true,
         "properties": {
@@ -2798,6 +3158,280 @@
           "verdict_summary_zh"
         ],
         "title": "EngineEvolutionRunResponse",
+        "type": "object"
+      },
+      "EngineFormalSignalItemResponse": {
+        "additionalProperties": true,
+        "properties": {
+          "action": {
+            "title": "Action",
+            "type": "string"
+          },
+          "bar_date": {
+            "title": "Bar Date",
+            "type": "string"
+          },
+          "classification": {
+            "title": "Classification",
+            "type": "string"
+          },
+          "created_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created At"
+          },
+          "data_quality": {
+            "title": "Data Quality",
+            "type": "string"
+          },
+          "delivery_status": {
+            "title": "Delivery Status",
+            "type": "string"
+          },
+          "deployment_id": {
+            "title": "Deployment Id",
+            "type": "integer"
+          },
+          "detail_5part": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "default": {},
+            "title": "Detail 5Part",
+            "type": "object"
+          },
+          "entry_eval_price": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Entry Eval Price"
+          },
+          "execution_status": {
+            "title": "Execution Status",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "invalidation_price": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Invalidation Price"
+          },
+          "mae_20d_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mae 20D Pct"
+          },
+          "market": {
+            "title": "Market",
+            "type": "string"
+          },
+          "mfe_20d_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mfe 20D Pct"
+          },
+          "opportunity_status": {
+            "title": "Opportunity Status",
+            "type": "string"
+          },
+          "outcome_status": {
+            "title": "Outcome Status",
+            "type": "string"
+          },
+          "prev_weight_pct": {
+            "title": "Prev Weight Pct",
+            "type": "number"
+          },
+          "price_kind": {
+            "title": "Price Kind",
+            "type": "string"
+          },
+          "reason_zh": {
+            "title": "Reason Zh",
+            "type": "string"
+          },
+          "reference_price": {
+            "title": "Reference Price",
+            "type": "number"
+          },
+          "ret_1d_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ret 1D Pct"
+          },
+          "ret_20d_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ret 20D Pct"
+          },
+          "ret_5d_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ret 5D Pct"
+          },
+          "signal_uid": {
+            "title": "Signal Uid",
+            "type": "string"
+          },
+          "strategy_name_zh": {
+            "title": "Strategy Name Zh",
+            "type": "string"
+          },
+          "symbol": {
+            "title": "Symbol",
+            "type": "string"
+          },
+          "symbol_name": {
+            "title": "Symbol Name",
+            "type": "string"
+          },
+          "target_weight_pct": {
+            "title": "Target Weight Pct",
+            "type": "number"
+          },
+          "timeframe": {
+            "title": "Timeframe",
+            "type": "string"
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated At"
+          },
+          "valid_until_date": {
+            "title": "Valid Until Date",
+            "type": "string"
+          },
+          "version_id": {
+            "title": "Version Id",
+            "type": "integer"
+          },
+          "version_tag": {
+            "title": "Version Tag",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "signal_uid",
+          "deployment_id",
+          "version_id",
+          "version_tag",
+          "strategy_name_zh",
+          "classification",
+          "symbol",
+          "symbol_name",
+          "market",
+          "timeframe",
+          "bar_date",
+          "valid_until_date",
+          "action",
+          "prev_weight_pct",
+          "target_weight_pct",
+          "reference_price",
+          "price_kind",
+          "data_quality",
+          "opportunity_status",
+          "execution_status",
+          "delivery_status",
+          "outcome_status",
+          "reason_zh"
+        ],
+        "title": "EngineFormalSignalItemResponse",
+        "type": "object"
+      },
+      "EngineFormalSignalsListResponse": {
+        "additionalProperties": true,
+        "properties": {
+          "count": {
+            "title": "Count",
+            "type": "integer"
+          },
+          "formal_active_count": {
+            "default": 0,
+            "title": "Formal Active Count",
+            "type": "integer"
+          },
+          "items": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/EngineFormalSignalItemResponse"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "posterior_stats": {
+            "additionalProperties": true,
+            "default": {},
+            "title": "Posterior Stats",
+            "type": "object"
+          },
+          "research_active_count": {
+            "default": 0,
+            "title": "Research Active Count",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "count"
+        ],
+        "title": "EngineFormalSignalsListResponse",
         "type": "object"
       },
       "EngineIndicatorPreviewResponse": {
@@ -4221,6 +4855,62 @@
           }
         },
         "title": "EngineUniversesResponse",
+        "type": "object"
+      },
+      "EngineVirtualAccountResponse": {
+        "additionalProperties": true,
+        "properties": {
+          "deployment": {
+            "$ref": "#/components/schemas/EngineDeploymentItemResponse"
+          },
+          "disclosures_zh": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Disclosures Zh",
+            "type": "array"
+          },
+          "equity_curve": {
+            "default": [],
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Equity Curve",
+            "type": "array"
+          },
+          "orders": {
+            "default": [],
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Orders",
+            "type": "array"
+          },
+          "positions": {
+            "default": [],
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Positions",
+            "type": "array"
+          },
+          "signals": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/EngineFormalSignalItemResponse"
+            },
+            "title": "Signals",
+            "type": "array"
+          }
+        },
+        "required": [
+          "deployment"
+        ],
+        "title": "EngineVirtualAccountResponse",
         "type": "object"
       },
       "EventAnalysisResponse": {
@@ -17494,6 +18184,323 @@
         ]
       }
     },
+    "/api/engine/deployments": {
+      "get": {
+        "operationId": "get_engine_deployments_api_engine_deployments_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "include_archived",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Include Archived",
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "query",
+            "name": "status",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Status"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EngineDeploymentListResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Engine Deployments",
+        "tags": [
+          "Unified Strategy & Signal Engine v5"
+        ]
+      },
+      "post": {
+        "operationId": "post_engine_deployment_api_engine_deployments_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": true,
+                "default": {},
+                "title": "Payload",
+                "type": "object"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EngineDeploymentItemResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Post Engine Deployment",
+        "tags": [
+          "Unified Strategy & Signal Engine v5"
+        ]
+      }
+    },
+    "/api/engine/deployments/deviation-audit": {
+      "get": {
+        "description": "Return execution slippage deviation (bps), manual-vs-strategy position ownership, and Guardian alerts.",
+        "operationId": "get_engine_deviation_and_ownership_audit_api_engine_deployments_deviation_audit_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "account_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Account Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "deployment_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Deployment Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EngineDeviationOwnershipAuditResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Engine Deviation And Ownership Audit",
+        "tags": [
+          "Unified Strategy & Signal Engine v5"
+        ]
+      }
+    },
+    "/api/engine/deployments/{deployment_id}": {
+      "patch": {
+        "operationId": "patch_engine_deployment_api_engine_deployments__deployment_id__patch",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "deployment_id",
+            "required": true,
+            "schema": {
+              "title": "Deployment Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": true,
+                "default": {},
+                "title": "Payload",
+                "type": "object"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EngineDeploymentItemResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Patch Engine Deployment",
+        "tags": [
+          "Unified Strategy & Signal Engine v5"
+        ]
+      }
+    },
+    "/api/engine/deployments/{deployment_id}/step": {
+      "post": {
+        "description": "Advance deployment closed-bar watermark idempotently, updating formal signals, virtual account & Guardian.",
+        "operationId": "post_step_engine_deployment_api_engine_deployments__deployment_id__step_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "deployment_id",
+            "required": true,
+            "schema": {
+              "title": "Deployment Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": true,
+                "default": {},
+                "title": "Payload",
+                "type": "object"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EngineDeploymentStepResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Post Step Engine Deployment",
+        "tags": [
+          "Unified Strategy & Signal Engine v5"
+        ]
+      }
+    },
+    "/api/engine/deployments/{deployment_id}/virtual-account": {
+      "get": {
+        "operationId": "get_engine_virtual_account_api_engine_deployments__deployment_id__virtual_account_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "deployment_id",
+            "required": true,
+            "schema": {
+              "title": "Deployment Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EngineVirtualAccountResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Engine Virtual Account",
+        "tags": [
+          "Unified Strategy & Signal Engine v5"
+        ]
+      }
+    },
     "/api/engine/dsl/evaluate": {
       "post": {
         "description": "Evaluate a declarative Strategy DSL (`filter` + `order_by` + `top_n`) over any Watchlist group.",
@@ -17599,6 +18606,120 @@
           }
         },
         "summary": "Run Engine Strategy Evolution",
+        "tags": [
+          "Unified Strategy & Signal Engine v5"
+        ]
+      }
+    },
+    "/api/engine/formal-signals": {
+      "get": {
+        "description": "Read the authoritative V5.3 Strategy Signal Ledger (strictly separated from 3D-score market observations).",
+        "operationId": "get_engine_formal_signals_api_engine_formal_signals_get",
+        "parameters": [
+          {
+            "description": "FORMAL | RESEARCH_OBSERVE | ALL",
+            "in": "query",
+            "name": "classification",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "FORMAL | RESEARCH_OBSERVE | ALL",
+              "title": "Classification"
+            }
+          },
+          {
+            "description": "ACTIVE_OR_NEW | NEW | ACTIVE | EXPIRED | SUPERSEDED | ALL",
+            "in": "query",
+            "name": "opportunity_status",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "ACTIVE_OR_NEW | NEW | ACTIVE | EXPIRED | SUPERSEDED | ALL",
+              "title": "Opportunity Status"
+            }
+          },
+          {
+            "in": "query",
+            "name": "market",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Market"
+            }
+          },
+          {
+            "in": "query",
+            "name": "deployment_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Deployment Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 80,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EngineFormalSignalsListResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Engine Formal Signals",
         "tags": [
           "Unified Strategy & Signal Engine v5"
         ]

@@ -401,6 +401,68 @@ export interface components {
       id: number;
       [key: string]: unknown;
     };
+    EngineDeploymentItemResponse: {
+      benchmark_symbol: string;
+      cash: number;
+      classification: string;
+      code_hash?: string | null;
+      created_at?: string | null;
+      current_equity: number;
+      guardian_reason_zh?: string | null;
+      guardian_state: string;
+      id: number;
+      initial_capital: number;
+      is_archived?: boolean;
+      kind?: string | null;
+      last_evaluated_at?: string | null;
+      last_summary_zh?: string | null;
+      last_watermark_date?: string | null;
+      max_allowed_dd_pct: number;
+      max_drawdown_pct: number;
+      mode: string;
+      name_zh: string;
+      peak_equity: number;
+      realistic_costs?: boolean;
+      status: string;
+      timeframe: string;
+      total_evaluations?: number;
+      total_return_pct: number;
+      total_signals?: number;
+      total_virtual_trades?: number;
+      universe_ref: string;
+      updated_at?: string | null;
+      version_id: number;
+      version_tag: string;
+      version_verdict?: string | null;
+      [key: string]: unknown;
+    };
+    EngineDeploymentListResponse: {
+      count: number;
+      guardian_alert_count?: number;
+      items?: Array<components["schemas"]["EngineDeploymentItemResponse"]>;
+      running_count?: number;
+      [key: string]: unknown;
+    };
+    EngineDeploymentStepResponse: {
+      already_up_to_date?: boolean;
+      data_blocked?: boolean;
+      deployment: components["schemas"]["EngineDeploymentItemResponse"];
+      filled_virtual_orders?: number;
+      new_signals?: Array<components["schemas"]["EngineFormalSignalItemResponse"]>;
+      new_signals_count?: number;
+      processed_bars: number;
+      skipped_paused?: boolean;
+      summary_plain_zh: string;
+      [key: string]: unknown;
+    };
+    EngineDeviationOwnershipAuditResponse: {
+      guardian_alerts?: Array<Record<string, unknown>>;
+      oms_strategy_slippage?: Array<Record<string, unknown>>;
+      position_ownership?: Array<Record<string, unknown>>;
+      recent_oms_fills?: Array<Record<string, unknown>>;
+      virtual_execution_audit?: Record<string, unknown>;
+      [key: string]: unknown;
+    };
     EngineDslEvaluateResponse: {
       as_of: string;
       filter: string;
@@ -443,6 +505,51 @@ export interface components {
       verdict: string;
       verdict_summary_zh: string;
       windows?: Record<string, unknown>;
+      [key: string]: unknown;
+    };
+    EngineFormalSignalItemResponse: {
+      action: string;
+      bar_date: string;
+      classification: string;
+      created_at?: string | null;
+      data_quality: string;
+      delivery_status: string;
+      deployment_id: number;
+      detail_5part?: Record<string, string>;
+      entry_eval_price?: number | null;
+      execution_status: string;
+      id: number;
+      invalidation_price?: number | null;
+      mae_20d_pct?: number | null;
+      market: string;
+      mfe_20d_pct?: number | null;
+      opportunity_status: string;
+      outcome_status: string;
+      prev_weight_pct: number;
+      price_kind: string;
+      reason_zh: string;
+      reference_price: number;
+      ret_1d_pct?: number | null;
+      ret_20d_pct?: number | null;
+      ret_5d_pct?: number | null;
+      signal_uid: string;
+      strategy_name_zh: string;
+      symbol: string;
+      symbol_name: string;
+      target_weight_pct: number;
+      timeframe: string;
+      updated_at?: string | null;
+      valid_until_date: string;
+      version_id: number;
+      version_tag: string;
+      [key: string]: unknown;
+    };
+    EngineFormalSignalsListResponse: {
+      count: number;
+      formal_active_count?: number;
+      items?: Array<components["schemas"]["EngineFormalSignalItemResponse"]>;
+      posterior_stats?: Record<string, unknown>;
+      research_active_count?: number;
       [key: string]: unknown;
     };
     EngineIndicatorPreviewResponse: {
@@ -688,6 +795,15 @@ export interface components {
     EngineUniversesResponse: {
       watchlist_groups?: Array<Record<string, unknown>>;
       watchlist_total?: number;
+      [key: string]: unknown;
+    };
+    EngineVirtualAccountResponse: {
+      deployment: components["schemas"]["EngineDeploymentItemResponse"];
+      disclosures_zh?: Array<string>;
+      equity_curve?: Array<Record<string, unknown>>;
+      orders?: Array<Record<string, unknown>>;
+      positions?: Array<Record<string, unknown>>;
+      signals?: Array<components["schemas"]["EngineFormalSignalItemResponse"]>;
       [key: string]: unknown;
     };
     EventAnalysisResponse: {
@@ -2559,9 +2675,15 @@ export type DexPretradeCheckResponse = components["schemas"]["DexPretradeCheckRe
 export type DiagnosticsExportResponse = components["schemas"]["DiagnosticsExportResponse"];
 export type EngineCompileResponse = components["schemas"]["EngineCompileResponse"];
 export type EngineDeleteResponse = components["schemas"]["EngineDeleteResponse"];
+export type EngineDeploymentItemResponse = components["schemas"]["EngineDeploymentItemResponse"];
+export type EngineDeploymentListResponse = components["schemas"]["EngineDeploymentListResponse"];
+export type EngineDeploymentStepResponse = components["schemas"]["EngineDeploymentStepResponse"];
+export type EngineDeviationOwnershipAuditResponse = components["schemas"]["EngineDeviationOwnershipAuditResponse"];
 export type EngineDslEvaluateResponse = components["schemas"]["EngineDslEvaluateResponse"];
 export type EngineDslSpecResponse = components["schemas"]["EngineDslSpecResponse"];
 export type EngineEvolutionRunResponse = components["schemas"]["EngineEvolutionRunResponse"];
+export type EngineFormalSignalItemResponse = components["schemas"]["EngineFormalSignalItemResponse"];
+export type EngineFormalSignalsListResponse = components["schemas"]["EngineFormalSignalsListResponse"];
 export type EngineIndicatorPreviewResponse = components["schemas"]["EngineIndicatorPreviewResponse"];
 export type EngineLibraryItemResponse = components["schemas"]["EngineLibraryItemResponse"];
 export type EngineLibraryResponse = components["schemas"]["EngineLibraryResponse"];
@@ -2581,6 +2703,7 @@ export type EngineSubscriptionItemResponse = components["schemas"]["EngineSubscr
 export type EngineSubscriptionTestResponse = components["schemas"]["EngineSubscriptionTestResponse"];
 export type EngineSubscriptionsListResponse = components["schemas"]["EngineSubscriptionsListResponse"];
 export type EngineUniversesResponse = components["schemas"]["EngineUniversesResponse"];
+export type EngineVirtualAccountResponse = components["schemas"]["EngineVirtualAccountResponse"];
 export type EventAnalysisResponse = components["schemas"]["EventAnalysisResponse"];
 export type ExecutionOrdersListResponse = components["schemas"]["ExecutionOrdersListResponse"];
 export type ExperimentSubmissionListResponse = components["schemas"]["ExperimentSubmissionListResponse"];
@@ -5468,6 +5591,78 @@ export interface operations {
       };
     };
   };
+  get_engine_deployments_api_engine_deployments_get: {
+    parameters: {
+      path?: never;
+      query?: {
+        include_archived?: boolean;
+        status?: string | null;
+      };
+      header?: never;
+    };
+    requestBody?: never;
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["EngineDeploymentListResponse"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  get_engine_deviation_and_ownership_audit_api_engine_deployments_deviation_audit_get: {
+    parameters: {
+      path?: never;
+      query?: {
+        account_id?: number | null;
+        deployment_id?: number | null;
+      };
+      header?: never;
+    };
+    requestBody?: never;
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["EngineDeviationOwnershipAuditResponse"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  get_engine_formal_signals_api_engine_formal_signals_get: {
+    parameters: {
+      path?: never;
+      query?: {
+        classification?: string | null;
+        deployment_id?: number | null;
+        limit?: number;
+        market?: string | null;
+        opportunity_status?: string | null;
+      };
+      header?: never;
+    };
+    requestBody?: never;
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["EngineFormalSignalsListResponse"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
   get_engine_library_api_engine_library_get: {
     parameters: {
       path?: never;
@@ -5576,6 +5771,28 @@ export interface operations {
       "200": {
         content: {
           "application/json": components["schemas"]["EngineUniversesResponse"];
+        };
+      };
+    };
+  };
+  get_engine_virtual_account_api_engine_deployments__deployment_id__virtual_account_get: {
+    parameters: {
+      path: {
+        deployment_id: number;
+      };
+      query?: never;
+      header?: never;
+    };
+    requestBody?: never;
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["EngineVirtualAccountResponse"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
         };
       };
     };
@@ -6737,6 +6954,32 @@ export interface operations {
       };
     };
   };
+  patch_engine_deployment_api_engine_deployments__deployment_id__patch: {
+    parameters: {
+      path: {
+        deployment_id: number;
+      };
+      query?: never;
+      header?: never;
+    };
+    requestBody?: {
+      content: {
+        "application/json": Record<string, unknown>;
+      };
+    };
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["EngineDeploymentItemResponse"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
   patch_engine_strategy_version_api_engine_versions__version_id__patch: {
     parameters: {
       path: {
@@ -6789,6 +7032,30 @@ export interface operations {
       };
     };
   };
+  post_engine_deployment_api_engine_deployments_post: {
+    parameters: {
+      path?: never;
+      query?: never;
+      header?: never;
+    };
+    requestBody?: {
+      content: {
+        "application/json": Record<string, unknown>;
+      };
+    };
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["EngineDeploymentItemResponse"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
   post_engine_subscription_api_engine_subscriptions_post: {
     parameters: {
       path?: never;
@@ -6828,6 +7095,32 @@ export interface operations {
       "200": {
         content: {
           "application/json": components["schemas"]["ThesisStressTestResponse"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  post_step_engine_deployment_api_engine_deployments__deployment_id__step_post: {
+    parameters: {
+      path: {
+        deployment_id: number;
+      };
+      query?: never;
+      header?: never;
+    };
+    requestBody?: {
+      content: {
+        "application/json": Record<string, unknown>;
+      };
+    };
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["EngineDeploymentStepResponse"];
         };
       };
       "422": {
@@ -7823,6 +8116,22 @@ export interface paths {
   "/api/engine/compile": {
     post: operations["compile_engine_source_api_engine_compile_post"];
   };
+  "/api/engine/deployments": {
+    get: operations["get_engine_deployments_api_engine_deployments_get"];
+    post: operations["post_engine_deployment_api_engine_deployments_post"];
+  };
+  "/api/engine/deployments/deviation-audit": {
+    get: operations["get_engine_deviation_and_ownership_audit_api_engine_deployments_deviation_audit_get"];
+  };
+  "/api/engine/deployments/{deployment_id}": {
+    patch: operations["patch_engine_deployment_api_engine_deployments__deployment_id__patch"];
+  };
+  "/api/engine/deployments/{deployment_id}/step": {
+    post: operations["post_step_engine_deployment_api_engine_deployments__deployment_id__step_post"];
+  };
+  "/api/engine/deployments/{deployment_id}/virtual-account": {
+    get: operations["get_engine_virtual_account_api_engine_deployments__deployment_id__virtual_account_get"];
+  };
   "/api/engine/dsl/evaluate": {
     post: operations["evaluate_dsl_live_api_engine_dsl_evaluate_post"];
   };
@@ -7831,6 +8140,9 @@ export interface paths {
   };
   "/api/engine/evolution/run": {
     post: operations["run_engine_strategy_evolution_api_engine_evolution_run_post"];
+  };
+  "/api/engine/formal-signals": {
+    get: operations["get_engine_formal_signals_api_engine_formal_signals_get"];
   };
   "/api/engine/indicators/preview": {
     post: operations["preview_indicator_v2_api_engine_indicators_preview_post"];

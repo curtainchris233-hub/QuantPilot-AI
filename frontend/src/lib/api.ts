@@ -8040,5 +8040,311 @@ export function updateEngineStrategyVersion(
   });
 }
 
+/* ------------------------------------------- v5.3 / Phase 4: Deployments, Formal Signals & Virtual Accounts */
+
+export type EngineDeploymentItem = {
+  id: number;
+  name_zh: string;
+  version_id: number;
+  version_tag: string;
+  version_verdict?: string | null;
+  code_hash?: string | null;
+  kind?: string | null;
+  mode: "RESEARCH_OBSERVE" | "FORMAL_NOTIFY" | "VIRTUAL_PAPER" | string;
+  classification: "FORMAL" | "RESEARCH_OBSERVE" | string;
+  universe_ref: string;
+  benchmark_symbol: string;
+  timeframe: string;
+  initial_capital: number;
+  cash: number;
+  current_equity: number;
+  total_return_pct: number;
+  peak_equity: number;
+  max_drawdown_pct: number;
+  max_allowed_dd_pct: number;
+  realistic_costs: boolean;
+  status: "RUNNING" | "PAUSED" | "DATA_BLOCKED" | "STOPPED" | string;
+  guardian_state: "HEALTHY" | "WATCH" | "PAUSED_BY_GUARDIAN" | "RETIRED" | string;
+  guardian_reason_zh?: string | null;
+  last_watermark_date?: string | null;
+  total_evaluations: number;
+  total_signals: number;
+  total_virtual_trades: number;
+  last_evaluated_at?: string | null;
+  last_summary_zh?: string | null;
+  is_archived: boolean;
+  created_at?: string | null;
+  updated_at?: string | null;
+};
+
+export type EngineDeploymentListResponse = {
+  count: number;
+  running_count: number;
+  guardian_alert_count: number;
+  items: EngineDeploymentItem[];
+};
+
+export type EngineFormalSignalItem = {
+  id: number;
+  signal_uid: string;
+  deployment_id: number;
+  version_id: number;
+  version_tag: string;
+  strategy_name_zh: string;
+  classification: "FORMAL" | "RESEARCH_OBSERVE" | string;
+  symbol: string;
+  symbol_name: string;
+  market: string;
+  timeframe: string;
+  bar_date: string;
+  valid_until_date: string;
+  action: "ENTRY" | "INCREASE" | "REDUCE" | "EXIT" | "RISK_STOP" | string;
+  prev_weight_pct: number;
+  target_weight_pct: number;
+  reference_price: number;
+  price_kind: string;
+  invalidation_price?: number | null;
+  data_quality: string;
+  opportunity_status: "NEW" | "ACTIVE" | "EXPIRED" | "SUPERSEDED" | "REVOKED" | string;
+  execution_status: string;
+  delivery_status: string;
+  outcome_status: "PENDING_WINDOW" | "PARTIAL" | "EVALUATED" | "MISSING_DATA" | string;
+  entry_eval_price?: number | null;
+  ret_1d_pct?: number | null;
+  ret_5d_pct?: number | null;
+  ret_20d_pct?: number | null;
+  mfe_20d_pct?: number | null;
+  mae_20d_pct?: number | null;
+  reason_zh: string;
+  detail_5part: {
+    why_triggered_zh?: string;
+    reliability_zh?: string;
+    how_to_observe_zh?: string;
+    account_plan_zh?: string;
+    posterior_outcome_zh?: string;
+  };
+  created_at?: string | null;
+  updated_at?: string | null;
+};
+
+export type EngineFormalSignalsListResponse = {
+  count: number;
+  formal_active_count: number;
+  research_active_count: number;
+  posterior_stats: {
+    evaluated_5d_count?: number;
+    win_rate_5d_pct?: number | null;
+    avg_ret_5d_pct?: number | null;
+    evaluated_20d_count?: number;
+    win_rate_20d_pct?: number | null;
+    avg_ret_20d_pct?: number | null;
+  };
+  items: EngineFormalSignalItem[];
+};
+
+export type EngineVirtualAccountResponse = {
+  deployment: EngineDeploymentItem;
+  positions: {
+    symbol: string;
+    market: string;
+    currency: string;
+    quantity: number;
+    avg_entry_price: number;
+    last_price: number;
+    market_value: number;
+    actual_weight_pct: number;
+    target_weight_pct: number;
+    realized_pnl: number;
+    unrealized_pnl: number;
+    last_buy_date?: string | null;
+  }[];
+  orders: {
+    id: number;
+    order_uid: string;
+    signal_id?: number | null;
+    symbol: string;
+    market: string;
+    side: "BUY" | "SELL" | string;
+    signal_bar_date: string;
+    filled_bar_date?: string | null;
+    desired_qty: number;
+    filled_qty: number;
+    reference_close_price: number;
+    raw_open_price?: number | null;
+    fill_price?: number | null;
+    notional: number;
+    fee: number;
+    slippage_cost: number;
+    slippage_bps?: number | null;
+    gap_plus_slip_bps?: number | null;
+    realized_pnl?: number | null;
+    status: string;
+    reason_zh?: string | null;
+  }[];
+  equity_curve: {
+    date: string;
+    cash: number;
+    holdings_value: number;
+    equity: number;
+    benchmark: number;
+    drawdown_pct: number;
+    holdings_count: number;
+  }[];
+  signals: EngineFormalSignalItem[];
+  disclosures_zh: string[];
+};
+
+export type EngineDeviationOwnershipAuditResponse = {
+  virtual_execution_audit: {
+    total_orders?: number;
+    filled_count?: number;
+    rejected_count?: number;
+    avg_open_slippage_bps?: number | null;
+    max_open_slippage_bps?: number | null;
+    avg_signal_to_fill_bps?: number | null;
+    rejection_breakdown?: Record<string, number>;
+  };
+  oms_strategy_slippage: {
+    strategy_id: string;
+    fills_count: number;
+    avg_adverse_slippage_bps: number;
+    worst_adverse_slippage_bps: number;
+    drift_warning: boolean;
+  }[];
+  recent_oms_fills: {
+    order_id: number;
+    account_id: number;
+    strategy_id: string;
+    symbol: string;
+    side: string;
+    filled_qty: number;
+    reference_price: number;
+    filled_avg_price: number;
+    adverse_slippage_bps: number;
+    environment: string;
+  }[];
+  position_ownership: {
+    account_id: number;
+    symbol: string;
+    strategy_id: string;
+    is_manual_protected: boolean;
+    quantity: number;
+    avg_entry_price: number;
+    realized_pnl: number;
+  }[];
+  guardian_alerts: {
+    deployment_id: number;
+    name_zh: string;
+    guardian_state: string;
+    max_drawdown_pct: number;
+    max_allowed_dd_pct: number;
+    reason_zh?: string | null;
+  }[];
+};
+
+export function fetchEngineDeployments(params?: {
+  include_archived?: boolean;
+  status?: string;
+}): Promise<EngineDeploymentListResponse> {
+  const qs = new URLSearchParams();
+  if (params?.include_archived) qs.set("include_archived", "true");
+  if (params?.status) qs.set("status", params.status);
+  const suffix = qs.toString() ? `?${qs.toString()}` : "";
+  return request(`/api/engine/deployments${suffix}`, { timeoutMs: 15_000 });
+}
+
+export function createEngineDeployment(payload: {
+  version_id: number;
+  name_zh?: string;
+  mode?: "RESEARCH_OBSERVE" | "FORMAL_NOTIFY" | "VIRTUAL_PAPER";
+  universe_ref?: string;
+  benchmark_symbol?: string;
+  initial_capital?: number;
+  max_allowed_dd_pct?: number;
+  realistic_costs?: boolean;
+}): Promise<EngineDeploymentItem> {
+  return request<EngineDeploymentItem>("/api/engine/deployments", {
+    method: "POST",
+    body: JSON.stringify(payload),
+    timeoutMs: 20_000,
+  });
+}
+
+export function updateEngineDeployment(
+  deploymentId: number,
+  payload: {
+    name_zh?: string;
+    status?: string;
+    guardian_state?: string;
+    max_allowed_dd_pct?: number;
+    is_archived?: boolean;
+  },
+): Promise<EngineDeploymentItem> {
+  return request<EngineDeploymentItem>(`/api/engine/deployments/${deploymentId}`, {
+    method: "PATCH",
+    body: JSON.stringify(payload),
+    timeoutMs: 15_000,
+  });
+}
+
+export function stepEngineDeployment(
+  deploymentId: number,
+  payload?: { lookback_bars?: number; enforce_freshness?: boolean },
+): Promise<{
+  deployment: EngineDeploymentItem;
+  processed_bars: number;
+  already_up_to_date: boolean;
+  skipped_paused: boolean;
+  data_blocked: boolean;
+  new_signals_count: number;
+  filled_virtual_orders: number;
+  new_signals: EngineFormalSignalItem[];
+  summary_plain_zh: string;
+}> {
+  return request(`/api/engine/deployments/${deploymentId}/step`, {
+    method: "POST",
+    body: JSON.stringify(payload || {}),
+    timeoutMs: 90_000,
+  });
+}
+
+export function fetchEngineVirtualAccount(
+  deploymentId: number,
+): Promise<EngineVirtualAccountResponse> {
+  return request<EngineVirtualAccountResponse>(
+    `/api/engine/deployments/${deploymentId}/virtual-account`,
+    { timeoutMs: 20_000 },
+  );
+}
+
+export function fetchEngineFormalSignals(params?: {
+  classification?: string;
+  opportunity_status?: string;
+  market?: string;
+  deployment_id?: number;
+  limit?: number;
+}): Promise<EngineFormalSignalsListResponse> {
+  const qs = new URLSearchParams();
+  if (params?.classification) qs.set("classification", params.classification);
+  if (params?.opportunity_status) qs.set("opportunity_status", params.opportunity_status);
+  if (params?.market) qs.set("market", params.market);
+  if (params?.deployment_id !== undefined) qs.set("deployment_id", String(params.deployment_id));
+  if (params?.limit !== undefined) qs.set("limit", String(params.limit));
+  const suffix = qs.toString() ? `?${qs.toString()}` : "";
+  return request(`/api/engine/formal-signals${suffix}`, { timeoutMs: 20_000 });
+}
+
+export function fetchEngineDeviationAudit(params?: {
+  account_id?: number;
+  deployment_id?: number;
+}): Promise<EngineDeviationOwnershipAuditResponse> {
+  const qs = new URLSearchParams();
+  if (params?.account_id !== undefined) qs.set("account_id", String(params.account_id));
+  if (params?.deployment_id !== undefined) qs.set("deployment_id", String(params.deployment_id));
+  const suffix = qs.toString() ? `?${qs.toString()}` : "";
+  return request(`/api/engine/deployments/deviation-audit${suffix}`, { timeoutMs: 20_000 });
+}
+
+
 
 

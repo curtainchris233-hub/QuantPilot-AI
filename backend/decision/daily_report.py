@@ -978,18 +978,82 @@ def _collect_strategy_status(now_utc: datetime) -> Dict[str, Any]:
     except Exception:  # noqa: BLE001
         pass
 
+    # Unified V5.3 Authoritative Formal Signal Ledger & Virtual Accounts (Manual Ch. 11 & 12)
+    v5_deployments_info: Dict[str, Any] = {
+        "running_count": 0,
+        "guardian_alert_count": 0,
+        "formal_active_count": 0,
+        "research_active_count": 0,
+        "formal_signals": [],
+        "virtual_accounts": [],
+    }
+    try:
+        from engine.deployments.deployment_runner import list_deployments, list_formal_signals_ledger
+
+        deps_res = list_deployments(include_archived=False)
+        sigs_res = list_formal_signals_ledger(
+            classification="FORMAL",
+            opportunity_status="ACTIVE_OR_NEW",
+            limit=10,
+        )
+        res_obs = list_formal_signals_ledger(
+            classification="RESEARCH_OBSERVE",
+            opportunity_status="ACTIVE_OR_NEW",
+            limit=5,
+        )
+        v5_deployments_info = {
+            "running_count": int(deps_res.get("running_count") or 0),
+            "guardian_alert_count": int(deps_res.get("guardian_alert_count") or 0),
+            "formal_active_count": int(sigs_res.get("formal_active_count") or 0),
+            "research_active_count": int(res_obs.get("research_active_count") or 0),
+            "formal_signals": [
+                {
+                    "signal_uid": s["signal_uid"],
+                    "symbol": s["symbol"],
+                    "market": s["market"],
+                    "action": s["action"],
+                    "target_weight_pct": s["target_weight_pct"],
+                    "strategy_name_zh": s["strategy_name_zh"],
+                    "version_tag": s["version_tag"],
+                    "bar_date": s["bar_date"],
+                    "valid_until_date": s["valid_until_date"],
+                    "reference_price": s["reference_price"],
+                    "reason_zh": s["reason_zh"],
+                }
+                for s in (sigs_res.get("items") or [])[:6]
+            ],
+            "virtual_accounts": [
+                {
+                    "id": d["id"],
+                    "name_zh": d["name_zh"],
+                    "version_tag": d["version_tag"],
+                    "mode": d["mode"],
+                    "current_equity": d["current_equity"],
+                    "total_return_pct": d["total_return_pct"],
+                    "max_drawdown_pct": d["max_drawdown_pct"],
+                    "guardian_state": d["guardian_state"],
+                    "last_watermark_date": d["last_watermark_date"],
+                }
+                for d in (deps_res.get("items") or [])[:6]
+            ],
+        }
+        sources.append("v5_formal_signal_ledger")
+    except Exception:  # noqa: BLE001
+        pass
+
     return {
         "shadow": shadow_info,
         "bots": bots_info,
         "risk_policy": risk_policy_info,
         "signal_ledger_30d": ledger_info,
         "governance": governance_info,
+        "v5_unified_ledger": v5_deployments_info,
         "provenance": _make_provenance(
             source=", ".join(sources) if sources else "本地策略库",
             as_of=now_bjt,
-            basis="汇总 12 阶已验证策略样本外表现、全部研究试验台账、正式信号 vs 研究候选、影子盘预期偏差与策略继续/淘汰分流",
-            risks="未经 12 阶完整验真与人工准入签署的策略仅作研究候选展示，严禁直接授权真实资金自动执行",
-            invalidation="任一已验证策略实际回撤或样本外收益负向漂移越界时自动冻结版本并发送 L1 失效告警",
+            basis="汇总唯一权威正式策略信号账本（仅限盲测 PASS 版本与闭合行情水位）、独立多标的虚拟账户净值、策略健康守护与观察提醒分流",
+            risks="三维评分、形态扫描与未达 PASS 的研究候选均归为观察参考，绝不混入正式策略信号统计，亦不直接触发真实资金委托",
+            invalidation="任一部署前向回撤触及红线或数据延迟超期时，守护器自动阻断新增开仓信号并标记待复核",
         ),
     }
 
@@ -1008,6 +1072,7 @@ def build_plain_intelligence_digest(report: Dict[str, Any]) -> Dict[str, Any]:
     counts = report.get("counts") or {}
     failed = report.get("failed_signals") or []
     gov = strat.get("governance") or {}
+    v5_led = strat.get("v5_unified_ledger") or {}
 
     # 1. Three-minute takeaway
     takeaway = str(conc.get("headline") or "今日市场行情已汇总，请重点核对风险提醒与自选波动。")
@@ -1031,13 +1096,24 @@ def build_plain_intelligence_digest(report: Dict[str, Any]) -> Dict[str, Any]:
     if not wl_highlights:
         wl_highlights.append("自选池今日整体波动平稳，暂无特别突出的放量或异常波动。")
 
-    # 4. Observation reminders vs verified formal signals
-    formal_cnt = len(gov.get("formal_signals") or [])
-    obs_cnt = int(counts.get("l3") or 0) + int(gov.get("research_candidates_active") or 0)
-    verified_vs_obs = (
-        f"已通过 12 阶验真的正式策略信号：{formal_cnt} 条；"
-        f"仅供参考的日常观察提醒：{obs_cnt} 条（两者严格分开，观察提醒不是买卖指令）。"
+    # 4. Observation reminders vs verified formal signals (Manual Ch. 11 & 12)
+    formal_cnt = len(gov.get("formal_signals") or []) + int(v5_led.get("formal_active_count") or 0)
+    obs_cnt = (
+        int(counts.get("l3") or 0)
+        + int(gov.get("research_candidates_active") or 0)
+        + int(v5_led.get("research_active_count") or 0)
     )
+    v5_items: List[str] = []
+    for fs in (v5_led.get("formal_signals") or [])[:4]:
+        v5_items.append(
+            f"[正式信号] {fs['symbol']} · {fs['action']}（目标仓位 {fs['target_weight_pct']}%，来自 {fs['strategy_name_zh']} {fs['version_tag']}，有效期至 {fs['valid_until_date']}）"
+        )
+    verified_vs_obs = (
+        f"已通过盲测验真的正式策略信号：{formal_cnt} 条"
+        + ("（当前暂无合格正式机会，宁缺毋滥）" if formal_cnt == 0 else "")
+        + f"；仅供参考的市场与研究观察：{obs_cnt} 条（两者严格分账，观察提醒不是买卖指令）。"
+    )
+    obs_section_items = [verified_vs_obs] + v5_items
 
     # 5. Risks & upcoming events
     risk_items: List[str] = []
@@ -1067,7 +1143,7 @@ def build_plain_intelligence_digest(report: Dict[str, Any]) -> Dict[str, Any]:
             {"id": "takeaway", "title_zh": "1. 今日三分钟结论", "summary_zh": takeaway, "items": list((conc.get("bullets") or [])[:3])},
             {"id": "rotation", "title_zh": "2. 行业与热门主线强弱", "summary_zh": sec_lines[0], "items": sec_lines},
             {"id": "watchlist_events", "title_zh": "3. 自选重点动态与观察异动", "summary_zh": wl_highlights[0], "items": wl_highlights},
-            {"id": "obs_vs_verified", "title_zh": "4. 观察提醒 vs 已验真策略信号", "summary_zh": verified_vs_obs, "items": [verified_vs_obs]},
+            {"id": "obs_vs_verified", "title_zh": "4. 观察提醒 vs 已验真策略信号", "summary_zh": verified_vs_obs, "items": obs_section_items},
             {"id": "risks_events", "title_zh": "5. 风险提醒与近期大事", "summary_zh": risk_items[0], "items": risk_items},
             {"id": "data_honesty", "title_zh": "6. 数据来源与覆盖情况", "summary_zh": data_status, "items": [data_status]},
         ],

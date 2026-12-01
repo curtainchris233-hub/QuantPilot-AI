@@ -29,6 +29,7 @@ import {
 import {
   ApiError,
   cancelLocalJob,
+  createEngineDeployment,
   fetchEngineLibrary,
   fetchEngineSources,
   fetchEngineUniverses,
@@ -1625,7 +1626,34 @@ export function PortfolioBacktestEvolutionPanel({
                     </Pill>
                   </Td>
                   <Td className="text-right">
-                    <div className="flex justify-end gap-1.5">
+                    <div className="flex flex-wrap justify-end gap-1.5">
+                      <Button
+                        variant="primary"
+                        size="sm"
+                        onClick={async () => {
+                          try {
+                            const dep = await createEngineDeployment({
+                              version_id: ver.id,
+                              mode: "VIRTUAL_PAPER",
+                              initial_capital: initialCapital,
+                            });
+                            loadVersions();
+                            toast({
+                              tone: "success",
+                              title: `已启动虚拟账户：${dep.name_zh}`,
+                              description: "可前往「信号中心 → 正式信号 & 虚拟盘」推进水位并查看持仓账本",
+                            });
+                          } catch (err) {
+                            toast({
+                              tone: "danger",
+                              title: "启动虚拟账户失败",
+                              description: err instanceof ApiError ? err.message : "请稍后重试",
+                            });
+                          }
+                        }}
+                      >
+                        部署虚拟盘
+                      </Button>
                       <Button
                         variant="secondary"
                         size="sm"

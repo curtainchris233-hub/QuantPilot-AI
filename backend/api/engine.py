@@ -51,6 +51,15 @@ from engine.signals.signal_registry import (
     reset_signal_config,
     save_effective_signal_config,
 )
+from engine.deployments.deployment_runner import (
+    create_deployment,
+    get_virtual_account_detail,
+    list_deployments,
+    list_formal_signals_ledger,
+    step_deployment,
+    update_deployment,
+)
+from engine.deployments.ownership_and_audit import build_deviation_and_ownership_audit
 from engine.portfolio_runner import (
     execute_evolution_request,
     execute_portfolio_backtest_request,
@@ -62,9 +71,14 @@ from models.engine_models import EngineStrategySource, EngineStrategyVersion
 from schemas.engine import (
     EngineCompileResponse,
     EngineDeleteResponse,
+    EngineDeploymentItemResponse,
+    EngineDeploymentListResponse,
+    EngineDeploymentStepResponse,
+    EngineDeviationOwnershipAuditResponse,
     EngineDslEvaluateResponse,
     EngineDslSpecResponse,
     EngineEvolutionRunResponse,
+    EngineFormalSignalsListResponse,
     EngineIndicatorPreviewResponse,
     EngineLibraryItemResponse,
     EngineLibraryResponse,
@@ -84,6 +98,7 @@ from schemas.engine import (
     EngineSubscriptionsListResponse,
     EngineSubscriptionTestResponse,
     EngineUniversesResponse,
+    EngineVirtualAccountResponse,
 )
 
 logger = logging.getLogger(__name__)
@@ -1071,4 +1086,121 @@ def patch_engine_strategy_version(version_id: int, payload: Dict[str, Any] = Bod
         return _serialize_version(row)
     finally:
         db.close()
+
+
+# =============================================================================
+# 9. Unified Deployments, Formal Signal Ledger, Virtual Accounts & Audit (V5.3)
+# =============================================================================
+
+
+@router.get(
+    "/deployments",
+    response_model=EngineDeploymentListResponse,
+    response_model_exclude_unset=True,
+)
+def get_engine_deployments(
+    include_archived: bool = Query(False),
+    status: Optional[str] = Query(None),
+):
+    return list_deployments(include_archived=include_archived, status=status)
+
+
+@router.post(
+    "/deployments",
+    response_model=EngineDeploymentItemResponse,
+    response_model_exclude_unset=True,
+)
+def post_engine_deployment(payload: Dict[str, Any] = Body(default={})):
+    try:
+        return create_deployment(payload)
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=400,
+            detail={"code": "DEPLOYMENT_ELIGIBILITY_REJECTED", "message": str(exc)},
+        ) from exc
+
+
+@router.get(
+    "/deployments/deviation-audit",
+    response_model=EngineDeviationOwnershipAuditResponse,
+    response_model_exclude_unset=True,
+)
+def get_engine_deviation_and_ownership_audit(
+    account_id: Optional[int] = Query(None),
+    deployment_id: Optional[int] = Query(None),
+):
+    """Return execution slippage deviation (bps), manual-vs-strategy position ownership, and Guardian alerts."""
+    return build_deviation_and_ownership_audit(account_id=account_id, deployment_id=deployment_id)
+
+
+@router.patch(
+    "/deployments/{deployment_id}",
+    response_model=EngineDeploymentItemResponse,
+    response_model_exclude_unset=True,
+)
+def patch_engine_deployment(deployment_id: int, payload: Dict[str, Any] = Body(default={})):
+    try:
+        return update_deployment(deployment_id, payload)
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail={"code": "DEPLOYMENT_NOT_FOUND", "message": str(exc)}) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail={"code": "DEPLOYMENT_UPDATE_INVALID", "message": str(exc)}) from exc
+
+
+@router.post(
+    "/deployments/{deployment_id}/step",
+    response_model=EngineDeploymentStepResponse,
+    response_model_exclude_unset=True,
+)
+def post_step_engine_deployment(deployment_id: int, payload: Dict[str, Any] = Body(default={})):
+    """Advance deployment closed-bar watermark idempotently, updating formal signals, virtual account & Guardian."""
+    try:
+        return step_deployment(
+            deployment_id,
+            bars_by_symbol=payload.get("bars_by_symbol") if isinstance(payload.get("bars_by_symbol"), dict) else None,
+            benchmark_bars=payload.get("benchmark_bars") if isinstance(payload.get("benchmark_bars"), list) else None,
+            lookback_bars=int(payload.get("lookback_bars") or 1),
+            enforce_freshness=bool(payload.get("enforce_freshness", False)),
+            max_stale_days=int(payload.get("max_stale_days") or 7),
+            as_of_today=payload.get("as_of_today"),
+        )
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail={"code": "DEPLOYMENT_NOT_FOUND", "message": str(exc)}) from exc
+    except (DslSyntaxError, SandboxValidationError, ValueError) as exc:
+        raise HTTPException(status_code=400, detail={"code": "DEPLOYMENT_STEP_FAILED", "message": str(exc)}) from exc
+
+
+@router.get(
+    "/deployments/{deployment_id}/virtual-account",
+    response_model=EngineVirtualAccountResponse,
+    response_model_exclude_unset=True,
+)
+def get_engine_virtual_account(deployment_id: int):
+    try:
+        return get_virtual_account_detail(deployment_id)
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail={"code": "DEPLOYMENT_NOT_FOUND", "message": str(exc)}) from exc
+
+
+@router.get(
+    "/formal-signals",
+    response_model=EngineFormalSignalsListResponse,
+    response_model_exclude_unset=True,
+)
+def get_engine_formal_signals(
+    classification: Optional[str] = Query(None, description="FORMAL | RESEARCH_OBSERVE | ALL"),
+    opportunity_status: Optional[str] = Query(None, description="ACTIVE_OR_NEW | NEW | ACTIVE | EXPIRED | SUPERSEDED | ALL"),
+    market: Optional[str] = Query(None),
+    deployment_id: Optional[int] = Query(None),
+    limit: int = Query(80, ge=1, le=200),
+):
+    """Read the authoritative V5.3 Strategy Signal Ledger (strictly separated from 3D-score market observations)."""
+    return list_formal_signals_ledger(
+        classification=classification,
+        opportunity_status=opportunity_status,
+        market=market,
+        deployment_id=deployment_id,
+        limit=limit,
+    )
+
 
