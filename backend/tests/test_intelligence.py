@@ -162,27 +162,34 @@ def test_workbench_pulse_cross_market_and_vix_honesty(monkeypatch):
 
 def test_news_feed_yfinance_v1_rss_stale_and_unavailable(monkeypatch):
     # Test yfinance 1.x nested content normalizer + RSS XML parser + DB STALE fallback
+    from datetime import timedelta
+    from email.utils import format_datetime
+
+    now_utc = datetime.now(timezone.utc)
+    yf_pub_iso = (now_utc - timedelta(hours=2)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    rss_pub_rfc = format_datetime(now_utc - timedelta(hours=3), usegmt=True)
+
     sample_yf_nested = {
         "id": "abc-1",
         "content": {
             "title": "NVIDIA beats earnings estimates on strong AI GPU revenue",
             "summary": "Quarterly revenue rose sharply driven by data center demand.",
-            "pubDate": "2026-11-24T12:00:00Z",
+            "pubDate": yf_pub_iso,
             "provider": {"displayName": "Reuters"},
             "canonicalUrl": {"url": "https://example.com/nvda-earnings"},
             "relatedTickers": ["NVDA", "AMD"],
         },
     }
-    sample_rss = b"""<?xml version="1.0" encoding="UTF-8"?>
+    sample_rss = f"""<?xml version="1.0" encoding="UTF-8"?>
     <rss version="2.0"><channel>
       <item>
         <title>Fed signals steady rates as Treasury yields ease</title>
         <link>https://example.com/fed-rates</link>
         <description>Macro policy update on FOMC rate path.</description>
-        <pubDate>Tue, 24 Nov 2026 11:00:00 GMT</pubDate>
+        <pubDate>{rss_pub_rfc}</pubDate>
         <source>Bloomberg</source>
       </item>
-    </channel></rss>"""
+    </channel></rss>""".encode("utf-8")
 
     monkeypatch.setattr(
         news_svc,
