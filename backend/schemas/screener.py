@@ -11,6 +11,8 @@ class ScreenerUniverseResponse(FlexibleSchema):
     count: int
     markets: List[Dict[str, Any]] = []
     themes: List[Dict[str, Any]] = []
+    watchlist_total: Optional[int] = None
+    watchlist_groups: List[Dict[str, Any]] = []
     capabilities: List[Dict[str, Any]] = []
 
 

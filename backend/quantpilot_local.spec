@@ -81,8 +81,10 @@ LOCAL_BACKEND_PACKAGES = (
     "backtest",
     "data_gateway",
     "decision",
+    "engine",
     "intelligence",
     "jobs",
+    "library",
     "ml",
     "models",
     "observability",
@@ -173,6 +175,12 @@ for data_pkg in ("exchange_calendars", "tzdata", "pyarrow", "duckdb", "polars", 
 _watchlist_catalog = SPEC_DIR / "intelligence" / "default_watchlist_catalog.json"
 if _watchlist_catalog.is_file():
     datas.append((str(_watchlist_catalog), "intelligence"))
+for _lib_sub in ("strategies", "indicators"):
+    _lib_dir = SPEC_DIR / "library" / _lib_sub
+    if _lib_dir.is_dir():
+        for _lib_file in sorted(_lib_dir.iterdir()):
+            if _lib_file.is_file() and _lib_file.suffix in (".py", ".json"):
+                datas.append((str(_lib_file), f"library/{_lib_sub}"))
 
 binaries: list[tuple[str, str]] = []
 for bin_pkg in ("duckdb", "pyarrow", "polars", "numpy", "scipy", "lightgbm", "cryptography"):

@@ -46,6 +46,7 @@ import { DailyReportCenter } from "@/components/DailyReportCenter";
 import { PineWebhookBridgeCard } from "@/components/PineWebhookBridgeCard";
 import { PriceAlertModal } from "@/components/PriceAlertModal";
 import { RealtimeMonitorPanel } from "@/components/RealtimeMonitorPanel";
+import { UnifiedSignalHubPanel } from "@/components/UnifiedSignalHubPanel";
 import TradePlanModal from "@/components/TradePlanModal";
 import { WeeklyDigestCard } from "@/components/WeeklyDigestCard";
 import {
@@ -78,10 +79,10 @@ import {
 
 const CARD_HEAD = "!px-4 !pb-2.5 !pt-3";
 
-type Tab = "risk" | "plans" | "watch" | "alerts" | "ledger" | "brief";
-const VALID_TABS = new Set<Tab>(["risk", "plans", "watch", "alerts", "ledger", "brief"]);
+type Tab = "hub" | "risk" | "plans" | "watch" | "alerts" | "ledger" | "brief";
+const VALID_TABS = new Set<Tab>(["hub", "risk", "plans", "watch", "alerts", "ledger", "brief"]);
 
-type VisitorTab = "workflow" | "calibration" | "weekly";
+type VisitorTab = "hub" | "workflow" | "calibration" | "weekly";
 
 type LoadState<T> =
   | { state: "loading" }
@@ -195,6 +196,11 @@ function PublicSignalsVisitorHub({ initialTab }: { initialTab: VisitorTab }) {
         onChange={setVisitorTab}
         items={[
           {
+            id: "hub",
+            label: "实战信号中枢（19分组扫描与胜率验真）",
+            icon: <Compass className="h-3.5 w-3.5" aria-hidden />,
+          },
+          {
             id: "workflow",
             label: "三级信号与人工复核机制（演示）",
             icon: <Eye className="h-3.5 w-3.5" aria-hidden />,
@@ -213,6 +219,7 @@ function PublicSignalsVisitorHub({ initialTab }: { initialTab: VisitorTab }) {
       />
 
       <MotionPanel panelKey={visitorTab}>
+        {visitorTab === "hub" ? <UnifiedSignalHubPanel /> : null}
         {visitorTab === "workflow" ? (
           <Card>
             <CardHeader
@@ -631,6 +638,11 @@ function SignalCenterContent() {
         onChange={switchTab}
         items={[
           {
+            id: "hub",
+            label: "实战信号中枢",
+            icon: <Compass className="h-3.5 w-3.5" aria-hidden />,
+          },
+          {
             id: "risk",
             label: "风险提醒",
             icon: <ShieldAlert className="h-3.5 w-3.5" aria-hidden />,
@@ -678,6 +690,7 @@ function SignalCenterContent() {
 
       <MotionPanel panelKey={tab}>
         <div role="tabpanel" id={`panel-${tab}`} aria-labelledby={`tab-${tab}`}>
+          {tab === "hub" ? <UnifiedSignalHubPanel /> : null}
           {tab === "risk" ? (
             <Card>
               <CardHeader

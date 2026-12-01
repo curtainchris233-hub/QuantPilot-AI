@@ -84,3 +84,18 @@ Commons-Clause, or unlicensed repositories are ever included:
 - waditu/czsc (Apache License 2.0) — https://github.com/waditu/czsc
   Referenced for offline structural golden-case verification concepts without
   adding runtime dependencies.
+- OpenByteInc/QuantDinger (Apache License 2.0) — https://github.com/OpenByteInc/QuantDinger
+  Inspired QuantPilot AI v5.0's declarative `# @param` strategy/indicator header
+  contract, credential-free isolated strategy sandbox boundaries, file-based
+  browsable strategy/indicator template library organization, indicator signal
+  alert subscriptions, signal-only virtual accounts, strategy position ownership
+  protection, and live-vs-backtest slippage deviation auditing.
+- henrylin99/quantitative_analysis (no OSS license / all rights reserved) —
+  https://github.com/henrylin99/quantitative_analysis
+  Referenced strictly at the high-level product workflow and public financial
+  methodology level ("define once, consume across scan/backtest/optimize",
+  AST-whitelisted declarative cross-sectional DSL, vectorized candlestick
+  pattern screening, post-close daily orchestration, and strategy health
+  guardian state transitions). Implemented 100% clean-room from scratch in
+  QuantPilot AI with zero source code, prompts, or formulas copied.
+

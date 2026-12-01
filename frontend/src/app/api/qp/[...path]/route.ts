@@ -24,6 +24,7 @@ const ALLOWED_PREFIXES = new Set([
   "strategy-lab",
   "jobs",
   "sync",
+  "engine",
 ]);
 
 type ServerRuntimeMode = "local_research" | "cloud" | "development";
