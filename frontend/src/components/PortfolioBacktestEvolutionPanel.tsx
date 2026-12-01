@@ -220,13 +220,12 @@ export function PortfolioBacktestEvolutionPanel({
   }, [stopPolling]);
 
   const loadVersions = useCallback(() => {
-    if (!canMutate) return;
     setVersionsLoading(true);
     fetchEngineVersions({ include_archived: false })
       .then((res) => setVersions(res.items || []))
       .catch(() => {})
       .finally(() => setVersionsLoading(false));
-  }, [canMutate]);
+  }, []);
 
   useEffect(() => {
     fetchEngineLibrary("strategy")
@@ -250,14 +249,13 @@ export function PortfolioBacktestEvolutionPanel({
   }, [prefill]);
 
   useEffect(() => {
-    if (!canMutate) return;
     fetchEngineSources()
       .then((res) => {
         setSources((res.items || []).filter((s) => s.kind !== "indicator_v2"));
       })
       .catch(() => {});
     loadVersions();
-  }, [canMutate, loadVersions]);
+  }, [loadVersions]);
 
   // Apply prefill sent from UnifiedStrategyStudioPanel
   useEffect(() => {
@@ -538,10 +536,6 @@ export function PortfolioBacktestEvolutionPanel({
 
   const handleFreezeVersion = async () => {
     if (!btResult || !activeStrategyInfo) return;
-    if (!canMutate) {
-      toast({ tone: "info", title: "请登录管理员或使用本地研究模式以固化策略版本" });
-      return;
-    }
     setFreezing(true);
     try {
       const inferredVerdict =
@@ -1380,11 +1374,10 @@ export function PortfolioBacktestEvolutionPanel({
               variant="primary"
               size="sm"
               loading={freezing}
-              disabled={!canMutate}
               icon={<CheckCircle2 className="h-3.5 w-3.5" aria-hidden />}
               onClick={() => void handleFreezeVersion()}
             >
-              {canMutate ? "固化为策略版本" : "需管理员/本地模式"}
+              固化为策略版本（可投入自动影子盘）
             </Button>
           </div>
 
@@ -1582,26 +1575,19 @@ export function PortfolioBacktestEvolutionPanel({
           }
           description="封存通过检验的源码、参数与 IS/OOS/盲测体检单。修改原策略不会影响已固化版本，后续可直接接入纯信号虚拟账户与模拟盘。"
           aside={
-            canMutate ? (
-              <Button
-                variant="ghost"
-                size="sm"
-                loading={versionsLoading}
-                icon={<RefreshCw className="h-3.5 w-3.5" aria-hidden />}
-                onClick={loadVersions}
-              >
-                刷新
-              </Button>
-            ) : null
+            <Button
+              variant="ghost"
+              size="sm"
+              loading={versionsLoading}
+              icon={<RefreshCw className="h-3.5 w-3.5" aria-hidden />}
+              onClick={loadVersions}
+            >
+              刷新
+            </Button>
           }
         />
 
-        {!canMutate ? (
-          <EmptyBlock
-            title="版本库仅对本地研究模式或登录管理员开放"
-            description="访客可直接运行上方多标的组合回测；如需固化并管理不可变策略版本，请登录或使用本地研究模式。"
-          />
-        ) : versions.length === 0 ? (
+        {versions.length === 0 ? (
           <EmptyBlock
             title="还没有已固化的策略版本"
             description="在上方完成一次组合回测或防过拟合参数进化后，点击「固化为策略版本」即可封存首版快照。"

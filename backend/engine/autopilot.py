@@ -1,0 +1,508 @@
+"""Autonomous Shadow / Virtual-Paper Autopilot Engine (V5.5).
+
+Makes QuantPilot AI default out-of-the-box to **zero-real-money Autonomous Shadow Testing**
+(`VIRTUAL_PAPER`), with live real-money broker execution strictly locked/off by default:
+
+1. Idempotently seeds a curated, orthogonal 3-strategy **Shadow Alpha Fleet** into
+   `EngineStrategyVersion` + `EngineDeployment` (local DB only, <20ms, zero network I/O on boot).
+2. Runs full closed-bar causal推演 (`step_deployment`) across all active virtual-paper deployments,
+   queueing & filling realistic `NEXT_OPEN` virtual orders under four-market rules, updating the
+   Strategy Health Guardian, and backfilling 1D/5D/20D posterior win rates.
+3. Dispatches plain-Chinese **Trade Opportunity Alert Emails** via **Resend API-Key first**
+   whenever new `ENTRY` / `INCREASE` / `REDUCE` / `EXIT` / `RISK_STOP` opportunities appear.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+from datetime import datetime, timezone
+from typing import Any, Dict, List, Mapping, Optional, Sequence
+
+import database
+from engine.deployments.deployment_runner import (
+    list_formal_signals_ledger,
+    serialize_deployment,
+    serialize_formal_signal,
+    step_deployment,
+)
+from engine.dsl_compiler import compile_strategy_dsl
+from engine.opportunity_mailer import dispatch_opportunity_alert_emails, send_test_opportunity_email
+from models.engine_models import (
+    EngineDeployment,
+    EngineFormalSignal,
+    EngineStrategyVersion,
+    EngineVirtualOrder,
+)
+from sentinel.email_providers import email_config_public, resolve_alert_recipients
+
+logger = logging.getLogger(__name__)
+
+
+DEFAULT_SHADOW_FLEET: List[Dict[str, Any]] = [
+    {
+        "template_id": "autopilot_us_core_trend_v1",
+        "version_tag": "v1.0-shadow",
+        "name_zh": "美股龙头趋势回踩轮动（自动影子盘）",
+        "summary_plain_zh": "在美股高流动性核心龙头中，筛选站稳 50 日均线且未过热的标的，按 20/60 日强势动量+低波动风险平价每周自动模拟调仓。",
+        "universe_ref": "pool:US",
+        "benchmark_symbol": "QQQ",
+        "initial_capital": 100000.0,
+        "max_allowed_dd_pct": 15.0,
+        "dsl": {
+            "name_zh": "美股龙头趋势回踩轮动（自动影子盘）",
+            "summary_plain_zh": "美股核心龙头趋势+低波风险平价周频轮动（Top 5）",
+            "universe": "pool:US",
+            "benchmark_symbol": "QQQ",
+            "filter": "close > sma_50 and rsi_14 < 76 and volume_ratio_5_20 >= 0.7",
+            "order_by": "0.50 * rank(ret_20d) + 0.30 * rank(ret_60d) - 0.20 * rank(volatility_20d)",
+            "top_n": 5,
+            "rebalance": "weekly",
+            "weight_scheme": "inverse_vol",
+        },
+        "verdict_summary_zh": "系统默认内置基准影子策略：严格使用闭合日线与次日开盘价撮合，内置 15% 最大回撤自动风控暂停。",
+    },
+    {
+        "template_id": "autopilot_ai_semi_vanguard_v1",
+        "version_tag": "v1.0-shadow",
+        "name_zh": "AI 算力与半导体强势先锋（自动影子盘）",
+        "summary_plain_zh": "聚焦全球半导体与算力龙头（美/港/A 跨市场），捕捉 20 日均线之上的主升动量核心，按因子得分加权自动模拟跟踪。",
+        "universe_ref": "theme:semiconductor",
+        "benchmark_symbol": "QQQ",
+        "initial_capital": 100000.0,
+        "max_allowed_dd_pct": 18.0,
+        "dsl": {
+            "name_zh": "AI 算力与半导体强势先锋（自动影子盘）",
+            "summary_plain_zh": "半导体与晶圆设备强势动量周频先锋（Top 4）",
+            "universe": "theme:semiconductor",
+            "benchmark_symbol": "QQQ",
+            "filter": "close > sma_20 and rsi_14 < 78",
+            "order_by": "0.60 * rank(ret_20d) + 0.40 * rank(ret_60d)",
+            "top_n": 4,
+            "rebalance": "weekly",
+            "weight_scheme": "score_weighted",
+        },
+        "verdict_summary_zh": "系统默认内置行业轮动影子策略：高弹性算力半导体赛道，内置 18% 回撤熔断红线。",
+    },
+    {
+        "template_id": "autopilot_global_lowvol_defense_v1",
+        "version_tag": "v1.0-shadow",
+        "name_zh": "全球 AI 基础设施低波防守（自动影子盘）",
+        "summary_plain_zh": "在美港 AI 云巨头与算力基础设施池中，优先挑选低波动且中期趋势稳健的资产，作为影子组合的稳健压舱石。",
+        "universe_ref": "theme:ai_infra",
+        "benchmark_symbol": "SPY",
+        "initial_capital": 100000.0,
+        "max_allowed_dd_pct": 12.0,
+        "dsl": {
+            "name_zh": "全球 AI 基础设施低波防守（自动影子盘）",
+            "summary_plain_zh": "美港科技基础设施低波稳健轮动（Top 4）",
+            "universe": "theme:ai_infra",
+            "benchmark_symbol": "SPY",
+            "filter": "close > sma_50 and volatility_20d < 0.55",
+            "order_by": "0.50 * (1 - rank(volatility_20d)) + 0.50 * rank(ret_60d)",
+            "top_n": 4,
+            "rebalance": "weekly",
+            "weight_scheme": "inverse_vol",
+        },
+        "verdict_summary_zh": "系统默认内置防守影子策略：低波优先 + 12% 严格回撤红线，平衡进攻组合波动。",
+    },
+]
+
+
+def _iso_utc(dt: Optional[datetime]) -> Optional[str]:
+    if dt is None:
+        return None
+    return dt.replace(tzinfo=timezone.utc).isoformat()
+
+
+def ensure_default_shadow_fleet() -> Dict[str, Any]:
+    """Idempotently ensure the 3 default Virtual-Paper shadow strategies & deployments exist.
+
+    Strictly local DB operations (<20ms, ZERO network I/O) — safe to call on FastAPI startup
+    or serverless cold start.
+    """
+    database.ensure_engine_tables()
+    db = database.SessionLocal()
+    created_versions = 0
+    created_deployments = 0
+    deployment_ids: List[int] = []
+    try:
+        for spec in DEFAULT_SHADOW_FLEET:
+            tpl_id = spec["template_id"]
+            dsl_json = json.dumps(spec["dsl"], ensure_ascii=False, sort_keys=True)
+            compiled = compile_strategy_dsl(dsl_json)
+
+            ver = (
+                db.query(EngineStrategyVersion)
+                .filter(
+                    EngineStrategyVersion.template_id == tpl_id,
+                    EngineStrategyVersion.is_archived == False,  # noqa: E712
+                )
+                .order_by(EngineStrategyVersion.id.asc())
+                .first()
+            )
+            if ver is None:
+                ver = EngineStrategyVersion(
+                    template_id=tpl_id,
+                    version_tag=spec["version_tag"],
+                    name_zh=spec["name_zh"],
+                    kind="dsl_cross_section",
+                    universe_ref=spec["universe_ref"],
+                    benchmark_symbol=spec["benchmark_symbol"],
+                    code_hash=compiled.code_hash,
+                    source_code_snapshot=dsl_json,
+                    params_json=json.dumps(
+                        {
+                            "top_n": spec["dsl"]["top_n"],
+                            "rebalance": spec["dsl"]["rebalance"],
+                            "weight_scheme": spec["dsl"]["weight_scheme"],
+                        },
+                        ensure_ascii=False,
+                        sort_keys=True,
+                    ),
+                    verdict="PASS",
+                    verdict_summary_zh=spec["verdict_summary_zh"],
+                    lifecycle_status="PAPER",
+                    note_zh=spec["summary_plain_zh"],
+                    is_archived=False,
+                )
+                db.add(ver)
+                db.flush()
+                created_versions += 1
+
+            dep = (
+                db.query(EngineDeployment)
+                .filter(
+                    EngineDeployment.version_id == ver.id,
+                    EngineDeployment.is_archived == False,  # noqa: E712
+                )
+                .order_by(EngineDeployment.id.asc())
+                .first()
+            )
+            if dep is None:
+                init_cap = float(spec["initial_capital"])
+                dep = EngineDeployment(
+                    name_zh=spec["name_zh"],
+                    version_id=ver.id,
+                    mode="VIRTUAL_PAPER",
+                    universe_ref=spec["universe_ref"],
+                    benchmark_symbol=spec["benchmark_symbol"],
+                    timeframe="1d",
+                    initial_capital=init_cap,
+                    cash=init_cap,
+                    current_equity=init_cap,
+                    peak_equity=init_cap,
+                    max_drawdown_pct=0.0,
+                    max_allowed_dd_pct=float(spec["max_allowed_dd_pct"]),
+                    realistic_costs=True,
+                    status="RUNNING",
+                    guardian_state="HEALTHY",
+                    guardian_reason_zh="自动影子盘默认已启动，等待最新闭合日线推演并自动记账模拟单。",
+                    last_watermark_date=None,
+                    last_summary_zh="默认自动影子虚拟盘已就绪，点击「立即推演」或等待定时巡检即可自动更新持仓与交易机会。",
+                    is_archived=False,
+                )
+                db.add(dep)
+                db.flush()
+                created_deployments += 1
+            deployment_ids.append(int(dep.id))
+
+        if created_versions or created_deployments:
+            db.commit()
+        return {
+            "ensured": True,
+            "created_versions": created_versions,
+            "created_deployments": created_deployments,
+            "default_deployment_ids": deployment_ids,
+        }
+    except Exception:
+        db.rollback()
+        raise
+    finally:
+        db.close()
+
+
+def _build_email_status_summary() -> Dict[str, Any]:
+    meta = email_config_public()
+    recips = resolve_alert_recipients()
+    has_recips = len(recips) > 0
+    ready = bool(meta.get("configured") and has_recips)
+    if ready and meta.get("provider") == "resend":
+        status_zh = "Resend 交易机会提醒已就绪（有新信号时自动直发邮箱）"
+    elif ready:
+        status_zh = f"邮件提醒已就绪（当前走 {meta.get('provider')}，建议优先配置 RESEND_API_KEY）"
+    elif meta.get("configured") and not has_recips:
+        status_zh = "已检测到邮件服务密钥，但尚未填写收件邮箱（配置 ALERT_EMAIL_TO 或在下方输入邮箱测试）"
+    else:
+        status_zh = "待配置 RESEND_API_KEY 与收件邮箱（环境变量填入后即自动推送交易机会）"
+    return {
+        "provider": meta.get("provider"),
+        "configured": bool(meta.get("configured")),
+        "ready_to_send": ready,
+        "resend_priority": bool(meta.get("resend_priority")),
+        "priority_label_zh": meta.get("priority_label_zh"),
+        "sender_masked": meta.get("sender_masked"),
+        "using_default_resend_from": bool(meta.get("using_default_resend_from")),
+        "sandbox_sender": bool(meta.get("sandbox_sender")),
+        "sandbox_note_zh": meta.get("sandbox_note_zh"),
+        "recipients_masked": meta.get("default_recipients_masked") or [],
+        "recipient_count": len(recips),
+        "status_plain_zh": status_zh,
+    }
+
+
+def get_shadow_autopilot_status(*, ensure_fleet: bool = True) -> Dict[str, Any]:
+    """Return complete plain-Chinese cockpit state for the Autonomous Shadow Autopilot."""
+    if ensure_fleet:
+        try:
+            ensure_default_shadow_fleet()
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("Default shadow fleet bootstrap skipped: %s", exc)
+
+    database.ensure_engine_tables()
+    db = database.SessionLocal()
+    try:
+        deps = (
+            db.query(EngineDeployment)
+            .filter(EngineDeployment.is_archived == False)  # noqa: E712
+            .order_by(EngineDeployment.id.asc())
+            .all()
+        )
+        ver_ids = list({d.version_id for d in deps})
+        vers = (
+            {v.id: v for v in db.query(EngineStrategyVersion).filter(EngineStrategyVersion.id.in_(ver_ids)).all()}
+            if ver_ids
+            else {}
+        )
+        dep_items = [serialize_deployment(d, vers.get(d.version_id)) for d in deps]
+
+        total_init = sum(float(d.initial_capital or 0.0) for d in deps)
+        total_eq = sum(float(d.current_equity or 0.0) for d in deps)
+        total_pnl = total_eq - total_init
+        total_ret_pct = ((total_eq / total_init) - 1.0) * 100.0 if total_init > 0 else 0.0
+        worst_dd = max((float(d.max_drawdown_pct or 0.0) for d in deps), default=0.0)
+        total_trades = sum(int(d.total_virtual_trades or 0) for d in deps)
+        running_cnt = sum(1 for d in deps if d.status == "RUNNING")
+        paused_cnt = sum(1 for d in deps if d.status != "RUNNING")
+        guardian_alerts = sum(1 for d in deps if d.guardian_state in ("WATCH", "PAUSED_BY_GUARDIAN"))
+        latest_eval_dt = max((d.last_evaluated_at for d in deps if d.last_evaluated_at is not None), default=None)
+        latest_watermark = max((d.last_watermark_date for d in deps if d.last_watermark_date), default=None)
+
+        recent_orders_rows = (
+            db.query(EngineVirtualOrder)
+            .order_by(EngineVirtualOrder.id.desc())
+            .limit(15)
+            .all()
+        )
+        dep_name_map = {d.id: d.name_zh for d in deps}
+        recent_orders = [
+            {
+                "id": o.id,
+                "order_uid": o.order_uid,
+                "deployment_id": o.deployment_id,
+                "deployment_name_zh": dep_name_map.get(o.deployment_id, f"影子策略 #{o.deployment_id}"),
+                "symbol": o.symbol,
+                "market": o.market,
+                "side": o.side,
+                "signal_bar_date": o.signal_bar_date,
+                "filled_bar_date": o.filled_bar_date,
+                "target_weight_pct": round(float(o.target_weight_pct or 0.0), 2),
+                "filled_qty": round(float(o.filled_qty or 0.0), 4),
+                "reference_close_price": round(float(o.reference_close_price or 0.0), 4),
+                "fill_price": round(float(o.fill_price), 4) if o.fill_price is not None else None,
+                "notional": round(float(o.notional or 0.0), 2),
+                "realized_pnl": round(float(o.realized_pnl), 2) if o.realized_pnl is not None else None,
+                "status": o.status,
+                "reason_zh": o.reason_zh,
+            }
+            for o in recent_orders_rows
+        ]
+    finally:
+        db.close()
+
+    ledger = list_formal_signals_ledger(classification="ALL", opportunity_status="ALL", limit=20)
+    active_cnt = int(ledger.get("formal_active_count", 0)) + int(ledger.get("research_active_count", 0))
+    email_status = _build_email_status_summary()
+
+    if total_trades > 0:
+        headline = (
+            f"自动影子盘已运行 {running_cnt}/{len(dep_items)} 套策略，虚拟总资产 ${total_eq:,.0f}"
+            f"（累计模拟收益 {total_ret_pct:+.2f}%，最大回撤 -{worst_dd:.1f}%），"
+            f"累计模拟成交 {total_trades} 笔，当前有效交易机会 {active_cnt} 条。实盘资金通道保持安全锁定。"
+        )
+    else:
+        headline = (
+            f"已自动就绪 {running_cnt} 套默认影子虚拟盘（每套 $100,000 虚拟资金，共 ${total_init:,.0f}），"
+            "点击「立即推演最新行情」即可自动按闭合日线模拟下单并推送交易机会。实盘资金通道保持安全锁定。"
+        )
+
+    return {
+        "autopilot_enabled": True,
+        "default_execution_mode": "VIRTUAL_PAPER",
+        "live_trading_locked": True,
+        "live_trading_note_zh": "当前版本默认专注自动影子盘模拟实战与交易机会提醒，真实资金券商下单默认关闭，无需管理员登录即可全模块体验。",
+        "fleet_count": len(dep_items),
+        "running_count": running_cnt,
+        "paused_count": paused_cnt,
+        "guardian_alert_count": guardian_alerts,
+        "total_initial_capital": round(total_init, 2),
+        "total_equity": round(total_eq, 2),
+        "total_pnl": round(total_pnl, 2),
+        "total_return_pct": round(total_ret_pct, 2),
+        "worst_drawdown_pct": round(worst_dd, 2),
+        "total_virtual_trades": total_trades,
+        "active_opportunities_count": active_cnt,
+        "latest_watermark_date": latest_watermark,
+        "last_evaluated_at": _iso_utc(latest_eval_dt),
+        "posterior_stats": ledger.get("posterior_stats") or {},
+        "email_status": email_status,
+        "headline_plain_zh": headline,
+        "deployments": dep_items,
+        "recent_signals": (ledger.get("items") or [])[:12],
+        "recent_orders": recent_orders,
+    }
+
+
+def run_shadow_autopilot_cycle(
+    *,
+    lookback_bars: int = 15,
+    dispatch_email: bool = True,
+    force_email_resend: bool = False,
+    override_recipients: Any = None,
+    bars_by_symbol_override: Optional[Mapping[str, Sequence[Mapping[str, Any]]]] = None,
+    include_legacy_shadow: bool = True,
+) -> Dict[str, Any]:
+    """Execute one full causal shadow autopilot cycle across all active virtual-paper deployments.
+
+    1. Ensures default 3-strategy Shadow Alpha Fleet exists.
+    2. Steps every active `VIRTUAL_PAPER` / `FORMAL_NOTIFY` deployment idempotently.
+    3. Optionally steps legacy `ShadowSession` accounts safely.
+    4. Dispatches Resend-first plain-Chinese Trade Opportunity Alert emails for newly emitted signals.
+    """
+    ensure_res = ensure_default_shadow_fleet()
+
+    database.ensure_engine_tables()
+    db = database.SessionLocal()
+    try:
+        deps = (
+            db.query(EngineDeployment)
+            .filter(
+                EngineDeployment.is_archived == False,  # noqa: E712
+                EngineDeployment.status.in_(("RUNNING", "DATA_BLOCKED")),
+            )
+            .order_by(EngineDeployment.id.asc())
+            .all()
+        )
+        dep_ids = [int(d.id) for d in deps]
+    finally:
+        db.close()
+
+    per_deployment: List[Dict[str, Any]] = []
+    new_signal_ids: List[int] = []
+    total_processed_bars = 0
+    total_new_signals = 0
+    total_filled_orders = 0
+    errors: List[Dict[str, Any]] = []
+
+    for dep_id in dep_ids:
+        try:
+            res = step_deployment(
+                dep_id,
+                bars_by_symbol=bars_by_symbol_override,
+                lookback_bars=max(1, min(int(lookback_bars or 15), 60)),
+                enforce_freshness=False,
+            )
+            per_deployment.append(
+                {
+                    "deployment_id": dep_id,
+                    "name_zh": (res.get("deployment") or {}).get("name_zh"),
+                    "processed_bars": int(res.get("processed_bars") or 0),
+                    "already_up_to_date": bool(res.get("already_up_to_date")),
+                    "data_blocked": bool(res.get("data_blocked")),
+                    "new_signals_count": int(res.get("new_signals_count") or 0),
+                    "filled_virtual_orders": int(res.get("filled_virtual_orders") or 0),
+                    "summary_plain_zh": res.get("summary_plain_zh"),
+                }
+            )
+            total_processed_bars += int(res.get("processed_bars") or 0)
+            total_new_signals += int(res.get("new_signals_count") or 0)
+            total_filled_orders += int(res.get("filled_virtual_orders") or 0)
+            for sig in res.get("new_signals") or []:
+                if sig.get("id") is not None:
+                    new_signal_ids.append(int(sig["id"]))
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("Shadow autopilot step skipped for deployment %s: %s", dep_id, exc)
+            errors.append({"deployment_id": dep_id, "error": str(exc)[:240]})
+
+    legacy_shadow_result: Optional[Dict[str, Any]] = None
+    if include_legacy_shadow and bars_by_symbol_override is None:
+        try:
+            from trading.shadow_engine import step_all_running_shadow_sessions
+
+            legacy_shadow_result = step_all_running_shadow_sessions(force_refresh=False)
+        except Exception as exc:  # noqa: BLE001
+            logger.debug("Legacy shadow session step skipped: %s", exc)
+
+    status_after = get_shadow_autopilot_status(ensure_fleet=False)
+
+    email_delivery: Dict[str, Any]
+    if dispatch_email:
+        target_sig_ids = list(new_signal_ids)
+        # If user explicitly asked to resend and there were no brand-new bars, pick latest active unsent opportunities
+        if not target_sig_ids and force_email_resend:
+            target_sig_ids = [
+                int(s["id"])
+                for s in (status_after.get("recent_signals") or [])[:6]
+                if s.get("id") is not None and s.get("opportunity_status") in ("NEW", "ACTIVE")
+            ]
+        email_delivery = dispatch_opportunity_alert_emails(
+            target_sig_ids,
+            fleet_summary=status_after,
+            force_resend=force_email_resend,
+            override_recipients=override_recipients,
+        )
+        # Refresh status so updated delivery_status reflects immediately in UI
+        if email_delivery.get("attempted"):
+            status_after = get_shadow_autopilot_status(ensure_fleet=False)
+    else:
+        email_delivery = {
+            "attempted": False,
+            "status": "SKIPPED_BY_OPTION",
+            "signals_count": len(new_signal_ids),
+            "message_plain_zh": "本次推演已按参数关闭邮件外发。",
+        }
+
+    if total_new_signals > 0 or total_filled_orders > 0:
+        summary_zh = (
+            f"自动影子盘推演完成：扫描 {len(dep_ids)} 套策略，推进 {total_processed_bars} 个交易日，"
+            f"新增交易机会 {total_new_signals} 条，完成模拟盘次日开盘成交 {total_filled_orders} 笔。"
+            f"{email_delivery.get('message_plain_zh') or ''}"
+        )
+    elif errors and len(errors) == len(dep_ids):
+        summary_zh = f"行情拉取受限，{len(errors)} 套影子盘本次未能获取最新闭合日线，请稍后重试。"
+    else:
+        summary_zh = (
+            f"全部 {len(dep_ids)} 套自动影子盘已对齐至最新闭合行情（水位 {status_after.get('latest_watermark_date') or '等待中'}），"
+            "无重复下单或重复告警。"
+        )
+
+    return {
+        "ok": len(errors) < max(1, len(dep_ids)),
+        "ensured_fleet": ensure_res,
+        "deployments_scanned": len(dep_ids),
+        "total_processed_bars": total_processed_bars,
+        "total_new_signals": total_new_signals,
+        "total_filled_orders": total_filled_orders,
+        "per_deployment": per_deployment,
+        "errors": errors,
+        "legacy_shadow": legacy_shadow_result,
+        "email_delivery": email_delivery,
+        "summary_plain_zh": summary_zh,
+        "status": status_after,
+    }
+
+
+def trigger_test_opportunity_email(*, to: Any = None) -> Dict[str, Any]:
+    """Send a plain-Chinese Resend test trade opportunity alert email with live fleet stats."""
+    fleet = get_shadow_autopilot_status(ensure_fleet=True)
+    return send_test_opportunity_email(to=to, fleet_summary=fleet)

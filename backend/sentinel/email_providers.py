@@ -189,8 +189,18 @@ class EmailSendResult:
         }
 
 
+DEFAULT_RESEND_FROM = "QuantPilot AI <onboarding@resend.dev>"
+
+
+def resolve_resend_from() -> str:
+    """Resolve Resend sender address, falling back to Resend's built-in onboarding sender."""
+    configured = (settings.ALERT_EMAIL_FROM or "").strip()
+    return configured or DEFAULT_RESEND_FROM
+
+
 def _resend_configured() -> bool:
-    return bool((settings.RESEND_API_KEY or "").strip() and (settings.ALERT_EMAIL_FROM or "").strip())
+    """Resend is active as soon as RESEND_API_KEY is provided (sender defaults to onboarding@resend.dev)."""
+    return bool((settings.RESEND_API_KEY or "").strip())
 
 
 def _smtp_configured() -> bool:
@@ -202,7 +212,10 @@ def _smtp_configured() -> bool:
 
 
 def resolve_email_provider() -> Optional[str]:
-    """Return the active provider name or ``None`` when nothing usable is configured."""
+    """Return the active provider name or ``None`` when nothing usable is configured.
+
+    Resend API-Key always takes #1 priority in ``auto`` mode whenever ``RESEND_API_KEY`` is set.
+    """
     choice = (settings.EMAIL_PROVIDER or "auto").strip().lower()
     if choice in ("none", "off", "disabled"):
         return None
@@ -221,30 +234,71 @@ def default_recipients() -> List[str]:
     return parse_recipients(settings.DAILY_REPORT_RECIPIENTS) or parse_recipients(settings.ALERT_EMAIL_TO)
 
 
+def resolve_alert_recipients(override: Any = None) -> List[str]:
+    """Resolve outbound alert recipients from override -> env vars -> saved UI report config."""
+    direct = parse_recipients(override)
+    if direct:
+        return direct
+    env_recips = parse_recipients(settings.ALERT_EMAIL_TO) or parse_recipients(settings.DAILY_REPORT_RECIPIENTS)
+    if env_recips:
+        return env_recips
+    try:
+        import json as _json
+        import database as _database
+        from models.setting import AppSetting as _AppSetting
+
+        db = _database.SessionLocal()
+        try:
+            row = db.query(_AppSetting).filter_by(key="daily_report_config").first()
+            if row and row.value_json:
+                saved = _json.loads(row.value_json)
+                if isinstance(saved, dict):
+                    parsed = parse_recipients(saved.get("recipients"))
+                    if parsed:
+                        return parsed
+        finally:
+            db.close()
+    except Exception:  # noqa: BLE001
+        pass
+    return []
+
+
 def email_config_public() -> Dict[str, Any]:
     """Non-secret status for the settings UI (never returns keys or passwords)."""
     provider = resolve_email_provider()
     sender = ""
+    using_default_from = False
     if provider == "resend":
-        sender = settings.ALERT_EMAIL_FROM.strip()
+        sender = resolve_resend_from()
+        using_default_from = not bool((settings.ALERT_EMAIL_FROM or "").strip())
     elif provider == "smtp":
         sender = (settings.SMTP_FROM or settings.SMTP_USER).strip()
     sandbox = provider == "resend" and "resend.dev" in sender.lower()
+    recips = resolve_alert_recipients()
+    if provider == "resend":
+        priority_label = "Resend API 优先已就绪"
+    elif provider == "smtp":
+        priority_label = "SMTP 备用通道已就绪（建议配置 RESEND_API_KEY 获得更高送达率）"
+    else:
+        priority_label = "未配置邮件密钥（仅需配置 RESEND_API_KEY 与收件邮箱即可自动发信）"
     return {
         "provider": provider,
         "configured": provider is not None,
+        "resend_priority": provider == "resend",
+        "priority_label_zh": priority_label,
         "requested_provider": (settings.EMAIL_PROVIDER or "auto").strip().lower(),
         "resend_configured": _resend_configured(),
         "smtp_configured": _smtp_configured(),
         "sender_masked": mask_email(sender) if sender else None,
+        "using_default_resend_from": using_default_from,
         "sandbox_sender": sandbox,
         "sandbox_note_zh": (
-            "当前使用 Resend 沙箱发件人 onboarding@resend.dev，仅能发送到 Resend 账户本人邮箱；"
-            "如需发给其他收件人，请在 Resend 验证自有域名后修改 ALERT_EMAIL_FROM。"
+            "当前使用 Resend 默认发件人 onboarding@resend.dev，已可直接发信到你的 Resend 注册邮箱；"
+            "如需发给其他收件人，在 Resend 绑定域名后补充 ALERT_EMAIL_FROM 即可。"
             if sandbox
             else None
         ),
-        "default_recipients_masked": [mask_email(a) for a in default_recipients()],
+        "default_recipients_masked": [mask_email(a) for a in recips],
     }
 
 
@@ -262,7 +316,7 @@ class ResendProvider:
         if msg.idempotency_key:
             headers["Idempotency-Key"] = msg.idempotency_key[:256]
         payload: Dict[str, Any] = {
-            "from": settings.ALERT_EMAIL_FROM.strip(),
+            "from": resolve_resend_from(),
             "to": msg.to,
             "subject": msg.subject,
             "html": msg.html,
@@ -460,7 +514,7 @@ def send_email(msg: OutgoingEmail, provider: Optional[str] = None) -> EmailSendR
             ok=False,
             status="NOT_CONFIGURED",
             provider=None,
-            error="未配置邮件服务（需 RESEND_API_KEY + ALERT_EMAIL_FROM，或 SMTP_HOST/SMTP_USER/SMTP_PASSWORD）",
+            error="未配置邮件服务（优先配置 RESEND_API_KEY，发件人可留空自动用 onboarding@resend.dev；或配置 SMTP）",
         )
     try:
         return prov.send(msg)

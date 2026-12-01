@@ -2473,6 +2473,326 @@
         "title": "DiagnosticsExportResponse",
         "type": "object"
       },
+      "EngineAutopilotRunResponse": {
+        "additionalProperties": true,
+        "properties": {
+          "deployments_scanned": {
+            "default": 0,
+            "title": "Deployments Scanned",
+            "type": "integer"
+          },
+          "email_delivery": {
+            "additionalProperties": true,
+            "default": {},
+            "title": "Email Delivery",
+            "type": "object"
+          },
+          "ensured_fleet": {
+            "additionalProperties": true,
+            "default": {},
+            "title": "Ensured Fleet",
+            "type": "object"
+          },
+          "errors": {
+            "default": [],
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Errors",
+            "type": "array"
+          },
+          "legacy_shadow": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Legacy Shadow"
+          },
+          "ok": {
+            "default": true,
+            "title": "Ok",
+            "type": "boolean"
+          },
+          "per_deployment": {
+            "default": [],
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Per Deployment",
+            "type": "array"
+          },
+          "status": {
+            "$ref": "#/components/schemas/EngineAutopilotStatusResponse"
+          },
+          "summary_plain_zh": {
+            "title": "Summary Plain Zh",
+            "type": "string"
+          },
+          "total_filled_orders": {
+            "default": 0,
+            "title": "Total Filled Orders",
+            "type": "integer"
+          },
+          "total_new_signals": {
+            "default": 0,
+            "title": "Total New Signals",
+            "type": "integer"
+          },
+          "total_processed_bars": {
+            "default": 0,
+            "title": "Total Processed Bars",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "summary_plain_zh",
+          "status"
+        ],
+        "title": "EngineAutopilotRunResponse",
+        "type": "object"
+      },
+      "EngineAutopilotStatusResponse": {
+        "additionalProperties": true,
+        "properties": {
+          "active_opportunities_count": {
+            "default": 0,
+            "title": "Active Opportunities Count",
+            "type": "integer"
+          },
+          "autopilot_enabled": {
+            "default": true,
+            "title": "Autopilot Enabled",
+            "type": "boolean"
+          },
+          "default_execution_mode": {
+            "default": "VIRTUAL_PAPER",
+            "title": "Default Execution Mode",
+            "type": "string"
+          },
+          "deployments": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/EngineDeploymentItemResponse"
+            },
+            "title": "Deployments",
+            "type": "array"
+          },
+          "email_status": {
+            "additionalProperties": true,
+            "default": {},
+            "title": "Email Status",
+            "type": "object"
+          },
+          "fleet_count": {
+            "default": 0,
+            "title": "Fleet Count",
+            "type": "integer"
+          },
+          "guardian_alert_count": {
+            "default": 0,
+            "title": "Guardian Alert Count",
+            "type": "integer"
+          },
+          "headline_plain_zh": {
+            "title": "Headline Plain Zh",
+            "type": "string"
+          },
+          "last_evaluated_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Evaluated At"
+          },
+          "latest_watermark_date": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Latest Watermark Date"
+          },
+          "live_trading_locked": {
+            "default": true,
+            "title": "Live Trading Locked",
+            "type": "boolean"
+          },
+          "live_trading_note_zh": {
+            "title": "Live Trading Note Zh",
+            "type": "string"
+          },
+          "paused_count": {
+            "default": 0,
+            "title": "Paused Count",
+            "type": "integer"
+          },
+          "posterior_stats": {
+            "additionalProperties": true,
+            "default": {},
+            "title": "Posterior Stats",
+            "type": "object"
+          },
+          "recent_orders": {
+            "default": [],
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Recent Orders",
+            "type": "array"
+          },
+          "recent_signals": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/EngineFormalSignalItemResponse"
+            },
+            "title": "Recent Signals",
+            "type": "array"
+          },
+          "running_count": {
+            "default": 0,
+            "title": "Running Count",
+            "type": "integer"
+          },
+          "total_equity": {
+            "default": 0.0,
+            "title": "Total Equity",
+            "type": "number"
+          },
+          "total_initial_capital": {
+            "default": 0.0,
+            "title": "Total Initial Capital",
+            "type": "number"
+          },
+          "total_pnl": {
+            "default": 0.0,
+            "title": "Total Pnl",
+            "type": "number"
+          },
+          "total_return_pct": {
+            "default": 0.0,
+            "title": "Total Return Pct",
+            "type": "number"
+          },
+          "total_virtual_trades": {
+            "default": 0,
+            "title": "Total Virtual Trades",
+            "type": "integer"
+          },
+          "worst_drawdown_pct": {
+            "default": 0.0,
+            "title": "Worst Drawdown Pct",
+            "type": "number"
+          }
+        },
+        "required": [
+          "live_trading_note_zh",
+          "headline_plain_zh"
+        ],
+        "title": "EngineAutopilotStatusResponse",
+        "type": "object"
+      },
+      "EngineAutopilotTestEmailResponse": {
+        "additionalProperties": true,
+        "properties": {
+          "delivery_stage": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Delivery Stage"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "message_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Message Id"
+          },
+          "message_plain_zh": {
+            "title": "Message Plain Zh",
+            "type": "string"
+          },
+          "ok": {
+            "default": false,
+            "title": "Ok",
+            "type": "boolean"
+          },
+          "provider": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Provider"
+          },
+          "recipients_masked": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Recipients Masked",
+            "type": "array"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "subject": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Subject"
+          }
+        },
+        "required": [
+          "status",
+          "message_plain_zh"
+        ],
+        "title": "EngineAutopilotTestEmailResponse",
+        "type": "object"
+      },
       "EngineCompileResponse": {
         "additionalProperties": true,
         "properties": {
@@ -18408,6 +18728,116 @@
         "summary": "Api Walk Forward",
         "tags": [
           "Strategy & Backtest"
+        ]
+      }
+    },
+    "/api/engine/autopilot/run": {
+      "post": {
+        "description": "Run all active Virtual-Paper shadow strategies idempotently and dispatch Resend trade opportunity emails.",
+        "operationId": "post_run_engine_autopilot_api_engine_autopilot_run_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": true,
+                "default": {},
+                "title": "Payload",
+                "type": "object"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EngineAutopilotRunResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Post Run Engine Autopilot",
+        "tags": [
+          "Unified Strategy & Signal Engine v5"
+        ]
+      }
+    },
+    "/api/engine/autopilot/status": {
+      "get": {
+        "description": "Return live Autonomous Shadow Virtual-Paper fleet status, active trade opportunities, and Resend readiness.",
+        "operationId": "get_engine_autopilot_status_api_engine_autopilot_status_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EngineAutopilotStatusResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Get Engine Autopilot Status",
+        "tags": [
+          "Unified Strategy & Signal Engine v5"
+        ]
+      }
+    },
+    "/api/engine/autopilot/test-email": {
+      "post": {
+        "description": "Send a clearly marked plain-Chinese Trade Opportunity Alert test email via Resend API-Key.",
+        "operationId": "post_test_engine_opportunity_email_api_engine_autopilot_test_email_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": true,
+                "default": {},
+                "title": "Payload",
+                "type": "object"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EngineAutopilotTestEmailResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Post Test Engine Opportunity Email",
+        "tags": [
+          "Unified Strategy & Signal Engine v5"
         ]
       }
     },

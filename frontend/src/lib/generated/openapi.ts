@@ -386,6 +386,59 @@ export interface components {
       worker_summary?: Record<string, unknown>;
       [key: string]: unknown;
     };
+    EngineAutopilotRunResponse: {
+      deployments_scanned?: number;
+      email_delivery?: Record<string, unknown>;
+      ensured_fleet?: Record<string, unknown>;
+      errors?: Array<Record<string, unknown>>;
+      legacy_shadow?: Record<string, unknown> | null;
+      ok?: boolean;
+      per_deployment?: Array<Record<string, unknown>>;
+      status: components["schemas"]["EngineAutopilotStatusResponse"];
+      summary_plain_zh: string;
+      total_filled_orders?: number;
+      total_new_signals?: number;
+      total_processed_bars?: number;
+      [key: string]: unknown;
+    };
+    EngineAutopilotStatusResponse: {
+      active_opportunities_count?: number;
+      autopilot_enabled?: boolean;
+      default_execution_mode?: string;
+      deployments?: Array<components["schemas"]["EngineDeploymentItemResponse"]>;
+      email_status?: Record<string, unknown>;
+      fleet_count?: number;
+      guardian_alert_count?: number;
+      headline_plain_zh: string;
+      last_evaluated_at?: string | null;
+      latest_watermark_date?: string | null;
+      live_trading_locked?: boolean;
+      live_trading_note_zh: string;
+      paused_count?: number;
+      posterior_stats?: Record<string, unknown>;
+      recent_orders?: Array<Record<string, unknown>>;
+      recent_signals?: Array<components["schemas"]["EngineFormalSignalItemResponse"]>;
+      running_count?: number;
+      total_equity?: number;
+      total_initial_capital?: number;
+      total_pnl?: number;
+      total_return_pct?: number;
+      total_virtual_trades?: number;
+      worst_drawdown_pct?: number;
+      [key: string]: unknown;
+    };
+    EngineAutopilotTestEmailResponse: {
+      delivery_stage?: string | null;
+      error?: string | null;
+      message_id?: string | null;
+      message_plain_zh: string;
+      ok?: boolean;
+      provider?: string | null;
+      recipients_masked?: Array<string>;
+      status: string;
+      subject?: string | null;
+      [key: string]: unknown;
+    };
     EngineCompileResponse: {
       code_hash?: string | null;
       kind: string;
@@ -2723,6 +2776,9 @@ export type DataSourceHealthItem = components["schemas"]["DataSourceHealthItem"]
 export type DatasetImportResponse = components["schemas"]["DatasetImportResponse"];
 export type DexPretradeCheckResponse = components["schemas"]["DexPretradeCheckResponse"];
 export type DiagnosticsExportResponse = components["schemas"]["DiagnosticsExportResponse"];
+export type EngineAutopilotRunResponse = components["schemas"]["EngineAutopilotRunResponse"];
+export type EngineAutopilotStatusResponse = components["schemas"]["EngineAutopilotStatusResponse"];
+export type EngineAutopilotTestEmailResponse = components["schemas"]["EngineAutopilotTestEmailResponse"];
 export type EngineCompileResponse = components["schemas"]["EngineCompileResponse"];
 export type EngineDeleteResponse = components["schemas"]["EngineDeleteResponse"];
 export type EngineDeploymentItemResponse = components["schemas"]["EngineDeploymentItemResponse"];
@@ -5667,6 +5723,21 @@ export interface operations {
       };
     };
   };
+  get_engine_autopilot_status_api_engine_autopilot_status_get: {
+    parameters: {
+      path?: never;
+      query?: never;
+      header?: never;
+    };
+    requestBody?: never;
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["EngineAutopilotStatusResponse"];
+        };
+      };
+    };
+  };
   get_engine_deployments_api_engine_deployments_get: {
     parameters: {
       path?: never;
@@ -7267,6 +7338,30 @@ export interface operations {
       };
     };
   };
+  post_run_engine_autopilot_api_engine_autopilot_run_post: {
+    parameters: {
+      path?: never;
+      query?: never;
+      header?: never;
+    };
+    requestBody?: {
+      content: {
+        "application/json": Record<string, unknown>;
+      };
+    };
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["EngineAutopilotRunResponse"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
   post_save_engine_factor_study_api_engine_factors_studies_post: {
     parameters: {
       path?: never;
@@ -7308,6 +7403,30 @@ export interface operations {
       "200": {
         content: {
           "application/json": components["schemas"]["EngineDeploymentStepResponse"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  post_test_engine_opportunity_email_api_engine_autopilot_test_email_post: {
+    parameters: {
+      path?: never;
+      query?: never;
+      header?: never;
+    };
+    requestBody?: {
+      content: {
+        "application/json": Record<string, unknown>;
+      };
+    };
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["EngineAutopilotTestEmailResponse"];
         };
       };
       "422": {
@@ -8296,6 +8415,15 @@ export interface paths {
   };
   "/api/backtest/walk-forward": {
     post: operations["api_walk_forward_api_backtest_walk_forward_post"];
+  };
+  "/api/engine/autopilot/run": {
+    post: operations["post_run_engine_autopilot_api_engine_autopilot_run_post"];
+  };
+  "/api/engine/autopilot/status": {
+    get: operations["get_engine_autopilot_status_api_engine_autopilot_status_get"];
+  };
+  "/api/engine/autopilot/test-email": {
+    post: operations["post_test_engine_opportunity_email_api_engine_autopilot_test_email_post"];
   };
   "/api/engine/backtest/portfolio": {
     post: operations["run_engine_portfolio_backtest_api_engine_backtest_portfolio_post"];

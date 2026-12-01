@@ -123,7 +123,6 @@ function compactMoney(v: number): string {
 export function FormalSignalsAndVirtualAccountPanel() {
   const { toast } = useToast();
   const { isDark } = usePreferences();
-  const { canMutate } = useViewer();
 
   const [subView, setSubView] = useState<SubView>("signals");
 
@@ -154,7 +153,6 @@ export function FormalSignalsAndVirtualAccountPanel() {
   const [vaLoading, setVaLoading] = useState(false);
 
   const refreshAll = useCallback(async () => {
-    if (!canMutate) return;
     setLoading(true);
     setErrorMsg(null);
     try {
@@ -180,7 +178,7 @@ export function FormalSignalsAndVirtualAccountPanel() {
     } finally {
       setLoading(false);
     }
-  }, [canMutate, classFilter, oppFilter, selectedVerId]);
+  }, [classFilter, oppFilter, selectedVerId]);
 
   useEffect(() => {
     void refreshAll();
@@ -294,17 +292,6 @@ export function FormalSignalsAndVirtualAccountPanel() {
       });
     }
   };
-
-  if (!canMutate) {
-    return (
-      <Card>
-        <EmptyBlock
-          title="正式信号账本与独立多标虚拟账户需登录管理员或使用本地研究模式"
-          description="为保护私人模拟仓位、策略部署与交易滑点审计记录，公开访客可切至「实战信号中枢」体验 19 分组信号扫描与胜率验真。"
-        />
-      </Card>
-    );
-  }
 
   const tickColor = isDark ? "#92AECC" : "#445E7D";
   const gridColor = isDark ? "rgba(112,160,214,0.18)" : "rgba(98,132,169,0.18)";

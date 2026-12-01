@@ -8640,6 +8640,152 @@ export function fetchEngineResearchTrials(params?: {
   return request(`/api/engine/research/trials${suffix}`, { timeoutMs: 15_000 });
 }
 
+/* ------------------------------------------- v5.5 Autonomous Shadow Autopilot & Resend Alerts */
+
+export type EngineAutopilotEmailStatus = {
+  provider?: string | null;
+  configured: boolean;
+  ready_to_send: boolean;
+  resend_priority: boolean;
+  priority_label_zh?: string | null;
+  sender_masked?: string | null;
+  using_default_resend_from?: boolean;
+  sandbox_sender?: boolean;
+  sandbox_note_zh?: string | null;
+  recipients_masked: string[];
+  recipient_count: number;
+  status_plain_zh: string;
+};
+
+export type EngineAutopilotRecentOrder = {
+  id: number;
+  order_uid: string;
+  deployment_id: number;
+  deployment_name_zh: string;
+  symbol: string;
+  market: string;
+  side: string;
+  signal_bar_date: string;
+  filled_bar_date?: string | null;
+  target_weight_pct: number;
+  filled_qty: number;
+  reference_close_price: number;
+  fill_price?: number | null;
+  notional: number;
+  realized_pnl?: number | null;
+  status: string;
+  reason_zh?: string | null;
+};
+
+export type EngineAutopilotStatusResponse = {
+  autopilot_enabled: boolean;
+  default_execution_mode: string;
+  live_trading_locked: boolean;
+  live_trading_note_zh: string;
+  fleet_count: number;
+  running_count: number;
+  paused_count: number;
+  guardian_alert_count: number;
+  total_initial_capital: number;
+  total_equity: number;
+  total_pnl: number;
+  total_return_pct: number;
+  worst_drawdown_pct: number;
+  total_virtual_trades: number;
+  active_opportunities_count: number;
+  latest_watermark_date?: string | null;
+  last_evaluated_at?: string | null;
+  posterior_stats: {
+    evaluated_5d_count?: number;
+    win_rate_5d_pct?: number | null;
+    avg_ret_5d_pct?: number | null;
+    evaluated_20d_count?: number;
+    win_rate_20d_pct?: number | null;
+    avg_ret_20d_pct?: number | null;
+  };
+  email_status: EngineAutopilotEmailStatus;
+  headline_plain_zh: string;
+  deployments: EngineDeploymentItem[];
+  recent_signals: EngineFormalSignalItem[];
+  recent_orders: EngineAutopilotRecentOrder[];
+};
+
+export type EngineAutopilotRunResponse = {
+  ok: boolean;
+  ensured_fleet?: Record<string, unknown>;
+  deployments_scanned: number;
+  total_processed_bars: number;
+  total_new_signals: number;
+  total_filled_orders: number;
+  per_deployment: Array<{
+    deployment_id: number;
+    name_zh?: string | null;
+    processed_bars: number;
+    already_up_to_date: boolean;
+    data_blocked: boolean;
+    new_signals_count: number;
+    filled_virtual_orders: number;
+    summary_plain_zh?: string | null;
+  }>;
+  errors: Array<{ deployment_id?: number; error?: string }>;
+  email_delivery: {
+    attempted?: boolean;
+    ok?: boolean;
+    status?: string;
+    provider?: string | null;
+    message_id?: string | null;
+    signals_count?: number;
+    recipients_masked?: string[];
+    error?: string | null;
+    message_plain_zh?: string;
+  };
+  summary_plain_zh: string;
+  status: EngineAutopilotStatusResponse;
+};
+
+export type EngineAutopilotTestEmailResponse = {
+  ok: boolean;
+  status: string;
+  delivery_stage?: string | null;
+  provider?: string | null;
+  message_id?: string | null;
+  recipients_masked: string[];
+  subject?: string | null;
+  error?: string | null;
+  message_plain_zh: string;
+};
+
+export function fetchShadowAutopilotStatus(): Promise<EngineAutopilotStatusResponse> {
+  return request<EngineAutopilotStatusResponse>("/api/engine/autopilot/status", {
+    timeoutMs: 20_000,
+  });
+}
+
+export function runShadowAutopilot(payload?: {
+  lookback_bars?: number;
+  dispatch_email?: boolean;
+  force_email_resend?: boolean;
+  to?: string;
+  include_legacy_shadow?: boolean;
+}): Promise<EngineAutopilotRunResponse> {
+  return request<EngineAutopilotRunResponse>("/api/engine/autopilot/run", {
+    method: "POST",
+    body: JSON.stringify(payload || {}),
+    timeoutMs: 90_000,
+  });
+}
+
+export function sendTestOpportunityEmail(payload?: {
+  to?: string;
+}): Promise<EngineAutopilotTestEmailResponse> {
+  return request<EngineAutopilotTestEmailResponse>("/api/engine/autopilot/test-email", {
+    method: "POST",
+    body: JSON.stringify(payload || {}),
+    timeoutMs: 25_000,
+  });
+}
+
+
 
 
 

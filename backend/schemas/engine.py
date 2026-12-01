@@ -477,4 +477,58 @@ class EngineResearchTrialsListResponse(FlexibleSchema):
     items: List[Dict[str, Any]] = []
 
 
+class EngineAutopilotStatusResponse(FlexibleSchema):
+    autopilot_enabled: bool = True
+    default_execution_mode: str = "VIRTUAL_PAPER"
+    live_trading_locked: bool = True
+    live_trading_note_zh: str
+    fleet_count: int = 0
+    running_count: int = 0
+    paused_count: int = 0
+    guardian_alert_count: int = 0
+    total_initial_capital: float = 0.0
+    total_equity: float = 0.0
+    total_pnl: float = 0.0
+    total_return_pct: float = 0.0
+    worst_drawdown_pct: float = 0.0
+    total_virtual_trades: int = 0
+    active_opportunities_count: int = 0
+    latest_watermark_date: Optional[str] = None
+    last_evaluated_at: Optional[str] = None
+    posterior_stats: Dict[str, Any] = {}
+    email_status: Dict[str, Any] = {}
+    headline_plain_zh: str
+    deployments: List[EngineDeploymentItemResponse] = []
+    recent_signals: List[EngineFormalSignalItemResponse] = []
+    recent_orders: List[Dict[str, Any]] = []
+
+
+class EngineAutopilotRunResponse(FlexibleSchema):
+    ok: bool = True
+    ensured_fleet: Dict[str, Any] = {}
+    deployments_scanned: int = 0
+    total_processed_bars: int = 0
+    total_new_signals: int = 0
+    total_filled_orders: int = 0
+    per_deployment: List[Dict[str, Any]] = []
+    errors: List[Dict[str, Any]] = []
+    legacy_shadow: Optional[Dict[str, Any]] = None
+    email_delivery: Dict[str, Any] = {}
+    summary_plain_zh: str
+    status: EngineAutopilotStatusResponse
+
+
+class EngineAutopilotTestEmailResponse(FlexibleSchema):
+    ok: bool = False
+    status: str
+    delivery_stage: Optional[str] = None
+    provider: Optional[str] = None
+    message_id: Optional[str] = None
+    recipients_masked: List[str] = []
+    subject: Optional[str] = None
+    error: Optional[str] = None
+    message_plain_zh: str
+
+
+
 

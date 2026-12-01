@@ -70,6 +70,7 @@ import { OnboardingGuide } from "@/components/OnboardingGuide";
 import { PortfolioPerformanceCard } from "@/components/PortfolioPerformanceCard";
 import { MarketThermometerCard } from "@/components/MarketThermometerCard";
 import { SectorHeatmapCard } from "@/components/SectorHeatmapCard";
+import { ShadowAutopilotCockpit } from "@/components/ShadowAutopilotCockpit";
 import { ThemeRotationCard } from "@/components/ThemeRotationCard";
 import TradePlanModal from "@/components/TradePlanModal";
 import {
@@ -1049,6 +1050,9 @@ export default function GlacierWorkbenchPage() {
 
       {/* Skippable 3-Step Zero-Account Onboarding Guide (F14) */}
       <OnboardingGuide />
+
+      {/* Autonomous Shadow Virtual-Paper Autopilot & Resend Opportunity Radar (V5.5 Default Experience) */}
+      <ShadowAutopilotCockpit mode="compact" />
 
       {/* ================================================================ ROW 1: Task Summary (7 cols) + Market Overview (5 cols) */}
       <div className="grid grid-cols-1 gap-3.5 xl:grid-cols-12 xl:items-start">

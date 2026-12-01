@@ -102,6 +102,8 @@ import {
   maskMoney,
 } from "@/components/ui";
 import ShadowTradingPanel from "@/components/ShadowTradingPanel";
+import { ShadowAutopilotCockpit } from "@/components/ShadowAutopilotCockpit";
+import { FormalSignalsAndVirtualAccountPanel } from "@/components/FormalSignalsAndVirtualAccountPanel";
 import PortfolioRiskRadarPanel from "@/components/PortfolioRiskRadarPanel";
 import { TradeLawsChecklistCard } from "@/components/TradeLawsChecklistCard";
 import TradingBotsPanel, { type BotPrefillDraft } from "@/components/TradingBotsPanel";
@@ -130,7 +132,7 @@ const VALID_TABS: TradingTab[] = [
   "journal",
 ];
 
-type VisitorTradingTab = "portfolio_risk" | "onchain" | "safety_arch";
+type VisitorTradingTab = "shadow_autopilot" | "portfolio_risk" | "onchain" | "safety_arch";
 
 const INPUT =
   "w-full rounded-control border border-lineStrong bg-panelSolid px-2.5 py-1.5 text-label text-ink outline-none transition-colors duration-fast focus:border-accent focus-visible:ring-2 focus-visible:ring-focus/30";
@@ -194,50 +196,41 @@ function orderStatusMeta(status: string): { label: string; tone: PillTone } {
 
 function TradingVisitorHub({ initialTab }: { initialTab: VisitorTradingTab }) {
   const [vTab, setVTab] = useState<VisitorTradingTab>(initialTab);
+  const [refreshTick, setRefreshTick] = useState(0);
 
   return (
     <div className="space-y-3.5">
       <PageHead
-        title="自动交易与组合风控"
+        title="自动影子虚拟盘与风控中心"
         subtitle={
           <span className="inline-flex flex-wrap items-center gap-1.5">
-            <span>公开访客已硬隔离券商账户、委托表单与全局急停开关；可直接体验组合情景压测与链上六维风控模拟器。</span>
-            <Pill tone="neutral">公开只读模式 · 零实盘暴露</Pill>
+            <span>系统默认自动运行多策略影子虚拟盘，按真实市场规则次日开盘模拟下单并发送 Resend 交易机会提醒；真实资金券商通道默认安全锁定。</span>
+            <Pill tone="positive">默认自动影子盘 · 零真金风险</Pill>
           </span>
         }
         action={
-          <Button
-            href="/login?next=%2Ftrading"
-            variant="primary"
-            size="sm"
-            icon={<Lock className="h-3.5 w-3.5" aria-hidden />}
-          >
-            管理员登录解锁交易工作台
-          </Button>
+          <div className="flex flex-wrap items-center gap-2">
+            <Button href="/signals" variant="primary" size="sm">
+              交易机会台账 & 邮件提醒 →
+            </Button>
+            <Button href="/strategy" variant="secondary" size="sm">
+              研发新策略投入影子盘
+            </Button>
+          </div>
         }
       />
 
-      <Notice
-        tone="info"
-        title="资金与委托安全边界说明：未登录访客不展示任何可编辑下单表单或急停按钮"
-      >
-        <div className="flex flex-wrap items-center justify-between gap-2 text-micro">
-          <span>
-            券商/交易所 API 凭证、委托提交、全局 <code>Kill-Switch</code>、单策略实盘授权（M4）与影子盘操作均严格受管理员会话保护，未登录时不渲染委托入口亦不发起私有接口请求。您可在下方直接运行公开的{" "}
-            <strong>跨标的组合相关性压测</strong>、<strong>链上 DEX 六维无私钥风控测算</strong>，或查看三档资金安全架构说明。
-          </span>
-          <Button href="/strategy" size="sm" variant="secondary">
-            前往策略中心 12 阶段验真 →
-          </Button>
-        </div>
-      </Notice>
-
       <SegmentedTabs<VisitorTradingTab>
-        ariaLabel="公开访客交易与风控视图"
+        ariaLabel="自动影子虚拟盘与风控视图"
         size="md"
         value={vTab}
         onChange={setVTab}
         items={[
+          {
+            id: "shadow_autopilot",
+            label: "自动影子虚拟盘（默认实战）",
+            icon: <Wallet className="h-3.5 w-3.5" aria-hidden />,
+          },
           {
             id: "portfolio_risk",
             label: "组合压测 & 相关性矩阵",
@@ -245,18 +238,25 @@ function TradingVisitorHub({ initialTab }: { initialTab: VisitorTradingTab }) {
           },
           {
             id: "onchain",
-            label: "链上 DEX 六维风控模拟 (M4)",
+            label: "链上 DEX 六维风控模拟",
             icon: <Coins className="h-3.5 w-3.5" aria-hidden />,
           },
           {
             id: "safety_arch",
-            label: "三档安全模式与风控审计架构（演示）",
+            label: "实盘通道安全锁定说明",
             icon: <Eye className="h-3.5 w-3.5" aria-hidden />,
           },
         ]}
       />
 
       <MotionPanel panelKey={vTab}>
+        {vTab === "shadow_autopilot" ? (
+          <div className="space-y-4">
+            <ShadowAutopilotCockpit mode="full" onAfterRun={() => setRefreshTick((t) => t + 1)} />
+            <FormalSignalsAndVirtualAccountPanel key={refreshTick} />
+            <ShadowTradingPanel refreshSignal={refreshTick} />
+          </div>
+        ) : null}
         {vTab === "portfolio_risk" ? <PortfolioRiskRadarPanel /> : null}
         {vTab === "onchain" ? <OnchainSpotRiskPanel /> : null}
         {vTab === "safety_arch" ? (
@@ -1004,9 +1004,11 @@ function TradingHubInner() {
     const initialVTab: VisitorTradingTab =
       rawTab === "onchain"
         ? "onchain"
-        : rawTab && rawTab !== "portfolio_risk"
-          ? "safety_arch"
-          : "portfolio_risk";
+        : rawTab === "portfolio_risk"
+          ? "portfolio_risk"
+          : rawTab === "risk"
+            ? "safety_arch"
+            : "shadow_autopilot";
     return <TradingVisitorHub initialTab={initialVTab} />;
   }
 
@@ -2652,10 +2654,13 @@ function TradingHubInner() {
 
       {/* ================================================= TAB 4: SHADOW TRADING & MORTALITY */}
       {tab === "shadow" ? (
-        <ShadowTradingPanel
-          refreshSignal={refreshSignal}
-          onPromoteToBot={handlePromoteShadowToBot}
-        />
+        <div className="space-y-4">
+          <ShadowAutopilotCockpit mode="full" onAfterRun={() => void loadAll(true)} />
+          <ShadowTradingPanel
+            refreshSignal={refreshSignal}
+            onPromoteToBot={handlePromoteShadowToBot}
+          />
+        </div>
       ) : null}
 
       {/* ================================================= TAB 5: AUTONOMOUS BOTS & AI VETO */}

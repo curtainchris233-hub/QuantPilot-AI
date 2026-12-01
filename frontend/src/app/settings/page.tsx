@@ -44,6 +44,7 @@ import { DailyReportSettingsCard } from "@/components/DailyReportSettingsCard";
 import { DatasetImportExportCard } from "@/components/DatasetImportExportCard";
 import { DataSourceCatalogCard } from "@/components/DataSourceCatalogCard";
 import { LlmSettingsCard } from "@/components/LlmSettingsCard";
+import { ShadowAutopilotCockpit } from "@/components/ShadowAutopilotCockpit";
 import { SystemReliabilityCard } from "@/components/SystemReliabilityCard";
 import { WebhookSettingsCard } from "@/components/WebhookSettingsCard";
 import {
@@ -429,29 +430,21 @@ export default function SettingsPage() {
   return (
     <div className={`space-y-4 ${DENSE_TABLE}`}>
       <PageHead
-        title="系统配置"
-        subtitle="按「个人偏好 · 消息通知 · 交易与风控 · 高级配置与系统健康」四区组织，清晰隔离本地界面设置与服务端管理员凭据。"
+        title="系统配置与 Resend 邮件提醒"
+        subtitle="界面偏好、Resend 交易机会提醒测试与行情数据源状态均可免登录直接使用；实盘券商与全局管理员凭据保持安全隔离。"
         action={
           <div className="flex flex-wrap items-center gap-2">
-            {!canAccessPrivate && ready ? (
+            {canAccessPrivate ? (
               <Button
-                href="/login?next=%2Fsettings"
-                variant="primary"
+                variant="secondary"
                 size="sm"
-                icon={<Lock className="h-3.5 w-3.5" aria-hidden />}
+                loading={exportingDiag}
+                icon={<Download className="h-3.5 w-3.5" aria-hidden />}
+                onClick={() => void handleExportDiagnostics()}
               >
-                管理员登录管理全局配置
+                导出脱敏诊断包
               </Button>
             ) : null}
-            <Button
-              variant="secondary"
-              size="sm"
-              loading={exportingDiag}
-              icon={<Download className="h-3.5 w-3.5" aria-hidden />}
-              onClick={() => void handleExportDiagnostics()}
-            >
-              导出脱敏诊断包
-            </Button>
             <Button
               variant="secondary"
               size="sm"
@@ -600,33 +593,19 @@ export default function SettingsPage() {
           <div className="flex items-center gap-2 px-0.5">
             <span className="glacier-accent-bar" aria-hidden />
             <h2 id="zone-notifications-heading" className="text-body font-semibold text-ink">
-              2. 消息通知（每日投研邮件 · 实时推送 Webhook）
+              2. 消息通知（Resend 优先交易机会提醒 · 每日投研邮件 · Webhook）
             </h2>
-            {!canAccessPrivate ? <Pill tone="neutral">需管理员权限</Pill> : null}
+            <Pill tone="positive">Resend 交易机会提醒免登录可用</Pill>
           </div>
-          {canAccessPrivate ? (
-            <div className="space-y-3">
-              <DailyReportSettingsCard />
-              <WebhookSettingsCard />
-            </div>
-          ) : (
-            <Card>
-              <EmptyBlock
-                title="外部邮件与多渠道 Webhook 通知凭据受管理员保护"
-                description="每日 08:00 BJT 自动投研邮件（Resend / SMTP）与飞书 / 钉钉 / Telegram / Bark 实时异动通知涉及私有收件人与密钥，请登录管理员会话后配置。"
-                action={
-                  <Button
-                    size="sm"
-                    variant="primary"
-                    href="/login?next=%2Fsettings"
-                    icon={<Lock className="h-3.5 w-3.5" aria-hidden />}
-                  >
-                    管理员登录配置通知通道
-                  </Button>
-                }
-              />
-            </Card>
-          )}
+          <div className="space-y-3">
+            <ShadowAutopilotCockpit mode="email_only" />
+            {canAccessPrivate ? (
+              <>
+                <DailyReportSettingsCard />
+                <WebhookSettingsCard />
+              </>
+            ) : null}
+          </div>
         </section>
       ) : null}
 

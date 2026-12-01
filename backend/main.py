@@ -60,6 +60,17 @@ async def lifespan(app: FastAPI):
         f"Starting {settings.APP_NAME} v{settings.APP_VERSION} (runtime_mode={get_effective_runtime_mode()})..."
     )
     init_db()
+    try:
+        from engine.autopilot import ensure_default_shadow_fleet
+
+        fleet_boot = ensure_default_shadow_fleet()
+        if fleet_boot.get("created_deployments"):
+            logger.info(
+                "Autonomous shadow virtual-paper fleet initialized (%s new deployments).",
+                fleet_boot["created_deployments"],
+            )
+    except Exception as e:
+        logger.warning(f"Default shadow fleet bootstrap skipped: {e}")
     if is_scheduler_enabled():
         try:
             start_scheduler()

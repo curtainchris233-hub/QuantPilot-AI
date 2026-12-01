@@ -6,6 +6,7 @@ from config import settings
 from database import SessionLocal
 from decision.matrix import DecisionMatrixEngine
 from scoring.fusion import ScoreFusionEngine
+from sentinel.email_providers import parse_recipients, resolve_alert_recipients, resolve_resend_from
 from sentinel.ledger import AlertLedgerService, build_dedupe_key, sanitize_error_message
 
 logger = logging.getLogger(__name__)
@@ -24,22 +25,19 @@ class AlertDispatcher:
 
     @staticmethod
     def configured_channels() -> Dict[str, bool]:
+        has_recipients = bool(
+            parse_recipients(settings.ALERT_EMAIL_TO)
+            or parse_recipients(settings.DAILY_REPORT_RECIPIENTS)
+            or resolve_alert_recipients()
+        )
         return {
-            "resend": bool(
-                (settings.RESEND_API_KEY or "").strip()
-                and (settings.ALERT_EMAIL_FROM or "").strip()
-                and (settings.ALERT_EMAIL_TO or "").strip()
-            ),
+            "resend": bool((settings.RESEND_API_KEY or "").strip() and has_recipients),
             "pushplus": bool((settings.PUSHPLUS_TOKEN or "").strip()),
             "discord": bool((settings.DISCORD_WEBHOOK_URL or "").strip()),
         }
 
     def _send_resend(self, title: str, body: str) -> None:
-        recipients = [
-            addr.strip()
-            for addr in (settings.ALERT_EMAIL_TO or "").split(",")
-            if addr.strip()
-        ]
+        recipients = resolve_alert_recipients()
         resp = httpx.post(
             "https://api.resend.com/emails",
             headers={
@@ -47,7 +45,7 @@ class AlertDispatcher:
                 "Content-Type": "application/json",
             },
             json={
-                "from": settings.ALERT_EMAIL_FROM.strip(),
+                "from": resolve_resend_from(),
                 "to": recipients,
                 "subject": title,
                 "text": body,

@@ -48,6 +48,7 @@ import { PriceAlertModal } from "@/components/PriceAlertModal";
 import { RealtimeMonitorPanel } from "@/components/RealtimeMonitorPanel";
 import { UnifiedSignalHubPanel } from "@/components/UnifiedSignalHubPanel";
 import { FormalSignalsAndVirtualAccountPanel } from "@/components/FormalSignalsAndVirtualAccountPanel";
+import { ShadowAutopilotCockpit } from "@/components/ShadowAutopilotCockpit";
 import TradePlanModal from "@/components/TradePlanModal";
 import { WeeklyDigestCard } from "@/components/WeeklyDigestCard";
 import {
@@ -92,7 +93,7 @@ const VALID_TABS = new Set<Tab>([
   "brief",
 ]);
 
-type VisitorTab = "hub" | "workflow" | "calibration" | "weekly";
+type VisitorTab = "autopilot" | "hub" | "calibration" | "weekly";
 
 type LoadState<T> =
   | { state: "loading" }
@@ -137,6 +138,7 @@ function PublicSignalsVisitorHub({ initialTab }: { initialTab: VisitorTab }) {
   const [visitorTab, setVisitorTab] = useState<VisitorTab>(initialTab);
   const [calibration, setCalibration] = useState<SignalCalibrationReportResponse | null>(null);
   const [calLoading, setCalLoading] = useState(true);
+  const [ledgerKey, setLedgerKey] = useState(0);
 
   useEffect(() => {
     let active = true;
@@ -159,78 +161,63 @@ function PublicSignalsVisitorHub({ initialTab }: { initialTab: VisitorTab }) {
   return (
     <div className="space-y-4">
       <PageHead
-        title="信号中心"
+        title="信号与交易机会中心"
         subtitle={
           <span className="inline-flex flex-wrap items-center gap-1.5">
-            <span>按 L1 风险退出、L2 待复核计划与 L3 持续观察三级纪律运行；未登录时不伪造「0 条活跃风险」。</span>
-            <Pill tone="neutral">公开只读模式</Pill>
+            <span>自动影子虚拟盘实时捕捉买卖机会，通过 Resend 优先直发邮箱；所有信号带大白话逻辑、止损底线与事后胜率追踪。</span>
+            <Pill tone="positive">自动影子盘默认运行 · 无需管理员登录</Pill>
           </span>
         }
         action={
-          <Button
-            href="/login?next=%2Fsignals"
-            variant="primary"
-            size="sm"
-            icon={<Lock className="h-3.5 w-3.5" aria-hidden />}
-          >
-            管理员登录查看实时信号
-          </Button>
+          <div className="flex flex-wrap items-center gap-2">
+            <Button href="/trading" variant="primary" size="sm">
+              查看自动影子虚拟盘 →
+            </Button>
+            <Button href="/strategy" variant="secondary" size="sm">
+              策略研发与回测
+            </Button>
+          </div>
         }
       />
 
-      <Notice
-        tone="info"
-        title="公开只读访问说明：账户持仓级实时信号与私有邮件日报受权限保护"
-      >
-        <div className="flex flex-wrap items-center justify-between gap-2 text-micro">
-          <span>
-            实时持仓风控（L1）、待复核委托计划（L2）、自选观察池预警（L3）及每日收件箱投递回执绑定私有账户，未登录状态下不请求私有接口，也绝不将「未授权访问」伪装成「今日 0 条风险提醒」。下方为您开放真实的{" "}
-            <strong>Brier 概率校准统计</strong>、<strong>TradingView 三闸联审审计</strong>、
-            <strong>每周归因复盘周报（公开脱敏版）</strong>及三级信号工作流示例。
-          </span>
-          <div className="flex shrink-0 items-center gap-2">
-            <Button href="/screener" size="sm" variant="secondary">
-              公开选股雷达
-            </Button>
-            <Button href="/strategy" size="sm" variant="secondary">
-              策略中心验真
-            </Button>
-          </div>
-        </div>
-      </Notice>
-
       <SegmentedTabs<VisitorTab>
-        ariaLabel="公开访客信号中心视图"
+        ariaLabel="信号与交易机会视图"
         variant="underline"
         value={visitorTab}
         onChange={setVisitorTab}
         items={[
+          {
+            id: "autopilot",
+            label: "自动影子盘机会 & Resend 邮件提醒",
+            icon: <ShieldAlert className="h-3.5 w-3.5" aria-hidden />,
+          },
           {
             id: "hub",
             label: "实战信号中枢（19分组扫描与胜率验真）",
             icon: <Compass className="h-3.5 w-3.5" aria-hidden />,
           },
           {
-            id: "workflow",
-            label: "三级信号与人工复核机制（演示）",
-            icon: <Eye className="h-3.5 w-3.5" aria-hidden />,
-          },
-          {
             id: "calibration",
-            label: "Brier 概率校准与 TradingView 三闸审计",
+            label: "Brier 概率校准与 TradingView 审计",
             icon: <Scale className="h-3.5 w-3.5" aria-hidden />,
           },
           {
             id: "weekly",
-            label: "每周归因复盘周报（公开版）",
+            label: "每周归因复盘周报",
             icon: <FileText className="h-3.5 w-3.5" aria-hidden />,
           },
         ]}
       />
 
       <MotionPanel panelKey={visitorTab}>
+        {visitorTab === "autopilot" ? (
+          <div className="space-y-4">
+            <ShadowAutopilotCockpit mode="full" onAfterRun={() => setLedgerKey((k) => k + 1)} />
+            <FormalSignalsAndVirtualAccountPanel key={ledgerKey} />
+          </div>
+        ) : null}
         {visitorTab === "hub" ? <UnifiedSignalHubPanel /> : null}
-        {visitorTab === "workflow" ? (
+        {false ? (
           <Card>
             <CardHeader
               className={CARD_HEAD}
@@ -477,7 +464,9 @@ function SignalCenterContent() {
         ? "weekly"
         : urlTabRaw === "ledger" || urlTabRaw === "alerts"
           ? "calibration"
-          : "workflow";
+          : urlTabRaw === "hub"
+            ? "hub"
+            : "autopilot";
     return <PublicSignalsVisitorHub initialTab={initialVisitorTab} />;
   }
 
@@ -569,7 +558,9 @@ function SignalCenterContent() {
   const counts =
     signals.state === "ready" ? { risk: l1.length, plans: l2.length, watch: l3.length } : null;
   const alertBadgeCount =
-    alertsState.state === "ready" ? alertsState.data.active_count + alertsState.data.triggered_count : null;
+    alertsState.state === "ready"
+      ? (alertsState.data.active_count ?? 0) + (alertsState.data.triggered_count ?? 0)
+      : null;
 
   return (
     <div className="space-y-4">
@@ -705,7 +696,12 @@ function SignalCenterContent() {
 
       <MotionPanel panelKey={tab}>
         <div role="tabpanel" id={`panel-${tab}`} aria-labelledby={`tab-${tab}`}>
-          {tab === "formal" ? <FormalSignalsAndVirtualAccountPanel /> : null}
+          {tab === "formal" ? (
+            <div className="space-y-4">
+              <ShadowAutopilotCockpit mode="full" />
+              <FormalSignalsAndVirtualAccountPanel />
+            </div>
+          ) : null}
           {tab === "hub" ? <UnifiedSignalHubPanel /> : null}
           {tab === "risk" ? (
             <Card>

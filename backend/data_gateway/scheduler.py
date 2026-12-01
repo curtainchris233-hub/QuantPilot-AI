@@ -102,6 +102,22 @@ def daily_report_scheduler_tick():
         logger.warning(f"Error in daily report due-check job: {e}")
 
 
+def shadow_autopilot_job():
+    try:
+        from engine.autopilot import run_shadow_autopilot_cycle
+
+        res = run_shadow_autopilot_cycle(lookback_bars=10, dispatch_email=True)
+        logger.info(
+            "Shadow autopilot cycle done: deployments=%s new_signals=%s filled_orders=%s email=%s",
+            res.get("deployments_scanned", 0),
+            res.get("total_new_signals", 0),
+            res.get("total_filled_orders", 0),
+            (res.get("email_delivery") or {}).get("status"),
+        )
+    except Exception as e:
+        logger.warning(f"Error in shadow autopilot job: {e}")
+
+
 def start_scheduler():
     if not scheduler.running:
         scheduler.add_job(
@@ -112,6 +128,13 @@ def start_scheduler():
             replace_existing=True,
         )
         scheduler.add_job(
+            shadow_autopilot_job,
+            "interval",
+            minutes=max(30, int(settings.DATA_CACHE_TTL_MINUTES or 15) * 2),
+            id="shadow_autopilot_cycle",
+            replace_existing=True,
+        )
+        scheduler.add_job(
             daily_report_scheduler_tick,
             "interval",
             seconds=60,
@@ -119,7 +142,7 @@ def start_scheduler():
             replace_existing=True,
         )
         scheduler.start()
-        logger.info("Market data & daily report background scheduler started.")
+        logger.info("Market data, shadow autopilot & daily report background scheduler started.")
 
 def stop_scheduler():
     if scheduler.running:

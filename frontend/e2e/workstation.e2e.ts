@@ -824,6 +824,179 @@ async function installDeterministicApiMocks(page: Page) {
       });
     }
 
+    if (path.endsWith("/api/engine/autopilot/status")) {
+      return route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          autopilot_enabled: true,
+          default_execution_mode: "VIRTUAL_PAPER",
+          live_trading_locked: true,
+          live_trading_note_zh: "当前默认自动影子盘模拟运行，真实资金券商通道默认锁定。",
+          fleet_count: 3,
+          running_count: 3,
+          paused_count: 0,
+          guardian_alert_count: 0,
+          total_initial_capital: 300000,
+          total_equity: 312450,
+          total_pnl: 12450,
+          total_return_pct: 4.15,
+          worst_drawdown_pct: 3.2,
+          total_virtual_trades: 9,
+          active_opportunities_count: 2,
+          latest_watermark_date: "2026-10-28",
+          last_evaluated_at: "2026-11-28T12:00:00Z",
+          posterior_stats: { evaluated_5d_count: 4, win_rate_5d_pct: 75.0, avg_ret_5d_pct: 2.8 },
+          email_status: {
+            provider: "resend",
+            configured: true,
+            ready_to_send: true,
+            resend_priority: true,
+            priority_label_zh: "Resend API 优先已就绪",
+            sender_masked: "on***g@resend.dev",
+            using_default_resend_from: true,
+            sandbox_sender: true,
+            sandbox_note_zh: "当前使用 Resend 默认发件人 onboarding@resend.dev。",
+            recipients_masked: ["tr***r@example.com"],
+            recipient_count: 1,
+            status_plain_zh: "Resend 交易机会提醒已就绪（有新信号时自动直发邮箱）",
+          },
+          headline_plain_zh:
+            "自动影子盘已运行 3/3 套策略，虚拟总资产 $312,450（累计模拟收益 +4.15%，最大回撤 -3.2%），实盘资金通道保持安全锁定。",
+          deployments: [
+            {
+              id: 1,
+              name_zh: "美股龙头趋势回踩轮动（自动影子盘）",
+              version_id: 1,
+              version_tag: "v1.0-shadow",
+              version_verdict: "PASS",
+              mode: "VIRTUAL_PAPER",
+              classification: "FORMAL",
+              universe_ref: "pool:US",
+              benchmark_symbol: "QQQ",
+              timeframe: "1d",
+              initial_capital: 100000,
+              cash: 25000,
+              current_equity: 106200,
+              total_return_pct: 6.2,
+              peak_equity: 107000,
+              max_drawdown_pct: 1.9,
+              max_allowed_dd_pct: 15,
+              realistic_costs: true,
+              status: "RUNNING",
+              guardian_state: "HEALTHY",
+              total_evaluations: 15,
+              total_signals: 4,
+              total_virtual_trades: 4,
+            },
+          ],
+          recent_signals: [
+            {
+              id: 1,
+              signal_uid: "sig_9f8e7d6c5b4a",
+              deployment_id: 1,
+              version_id: 1,
+              version_tag: "v1.0-shadow",
+              strategy_name_zh: "美股龙头趋势回踩轮动（自动影子盘）",
+              classification: "FORMAL",
+              symbol: "NVDA",
+              symbol_name: "NVDA",
+              market: "US",
+              timeframe: "1d",
+              bar_date: "2026-10-28",
+              valid_until_date: "2026-11-04",
+              action: "ENTRY",
+              prev_weight_pct: 0,
+              target_weight_pct: 20,
+              reference_price: 144.1,
+              price_kind: "CLOSED_BAR_CLOSE_WAIT_NEXT_OPEN",
+              invalidation_price: 136.5,
+              data_quality: "VERIFIED",
+              opportunity_status: "ACTIVE",
+              execution_status: "VIRTUAL_FILLED",
+              delivery_status: "SENT",
+              outcome_status: "PARTIAL",
+              reason_zh: "收盘站稳 50 日均线且 20 日动量/低波综合排名前列",
+              detail_5part: {},
+            },
+          ],
+          recent_orders: [],
+        }),
+      });
+    }
+
+    if (path.endsWith("/api/engine/autopilot/run")) {
+      return route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          ok: true,
+          deployments_scanned: 3,
+          total_processed_bars: 5,
+          total_new_signals: 2,
+          total_filled_orders: 2,
+          per_deployment: [],
+          errors: [],
+          email_delivery: {
+            attempted: true,
+            ok: true,
+            status: "SENT",
+            provider: "resend",
+            message_plain_zh: "已通过 resend 成功发送 2 条交易机会提醒邮件！",
+          },
+          summary_plain_zh: "自动影子盘推演完成：扫描 3 套策略，新增交易机会 2 条，模拟成交 2 笔。",
+          status: {
+            autopilot_enabled: true,
+            default_execution_mode: "VIRTUAL_PAPER",
+            live_trading_locked: true,
+            live_trading_note_zh: "实盘资金通道保持安全锁定。",
+            fleet_count: 3,
+            running_count: 3,
+            paused_count: 0,
+            guardian_alert_count: 0,
+            total_initial_capital: 300000,
+            total_equity: 313800,
+            total_pnl: 13800,
+            total_return_pct: 4.6,
+            worst_drawdown_pct: 3.2,
+            total_virtual_trades: 11,
+            active_opportunities_count: 3,
+            latest_watermark_date: "2026-10-29",
+            posterior_stats: { evaluated_5d_count: 4, win_rate_5d_pct: 75.0 },
+            email_status: {
+              provider: "resend",
+              configured: true,
+              ready_to_send: true,
+              resend_priority: true,
+              recipients_masked: ["tr***r@example.com"],
+              recipient_count: 1,
+              status_plain_zh: "Resend 交易机会提醒已就绪",
+            },
+            headline_plain_zh: "自动影子盘已更新至 2026-10-29，虚拟总资产 $313,800（+4.60%）。",
+            deployments: [],
+            recent_signals: [],
+            recent_orders: [],
+          },
+        }),
+      });
+    }
+
+    if (path.endsWith("/api/engine/autopilot/test-email")) {
+      return route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          ok: true,
+          status: "SENT",
+          delivery_stage: "PROVIDER_ACCEPTED",
+          provider: "resend",
+          message_id: "re_e2e_test_001",
+          recipients_masked: ["tr***r@example.com"],
+          message_plain_zh: "测试交易机会邮件已通过 resend 发出，请检查收件箱。",
+        }),
+      });
+    }
+
     if (path.endsWith("/api/engine/formal-signals")) {
       return route.fulfill({
         status: 200,
@@ -1219,6 +1392,114 @@ test.describe("QuantPilot AI v4.5.0 Web Workstation Smoke & 390px Responsive Sui
         `Route ${routePath} overflowed 390px mobile viewport: scrollWidth=${metrics.scrollWidth}`,
       ).toBeLessThanOrEqual(metrics.innerWidth + 2);
     }
+  });
+
+  test("runs V5.5 Autonomous Shadow Autopilot & Resend alerts in non-admin cloud deploy mode without crashes or login lockouts", async ({
+    page,
+  }) => {
+    const pageErrors: string[] = [];
+    page.on("pageerror", (err) => pageErrors.push(err.message));
+
+    // Override session + health + reachability to simulate Vercel production cloud deploy WITHOUT admin login
+    await page.route("**/api/qp/session", (route) =>
+      route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          authenticated: false,
+          gateway_auth_enabled: true,
+          role: "public",
+          access_tier: "PUBLIC_READ_ONLY",
+          runtime_mode: "cloud",
+          can_access_private: false,
+          can_mutate: false,
+          can_mutate_local_research: false,
+          can_execute_live: false,
+          user: null,
+        }),
+      }),
+    );
+    await page.route("**/api/settings/health", (route) =>
+      route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          app_name: "QuantPilot AI",
+          version: "4.5.0",
+          environment: "production",
+          runtime_mode: "cloud",
+          status: "HEALTHY",
+          database_connected: true,
+          cache_type: "memory",
+          checked_at: "2026-11-28T12:00:00Z",
+          auth_context: {
+            gateway_auth_enabled: true,
+            viewer_role: "public",
+            access_tier: "PUBLIC_READ_ONLY",
+            can_execute_live: false,
+          },
+          subsystems_v2: {
+            auth: { status: "OK", label_zh: "云端公开", detail: "PUBLIC_READ_ONLY" },
+            local_engine: { status: "OK", label_zh: "引擎在线", detail: "v4.5.0" },
+            data_feeds: { status: "OK", label_zh: "行情源就绪" },
+            cloud_api: { status: "OK", label_zh: "云端在线" },
+            background_scan: { status: "OK", label_zh: "后台扫描就绪" },
+            daily_report_scheduler: { status: "OK", label_zh: "定时调度就绪" },
+            notification_channels: { status: "OK", label_zh: "Resend 就绪" },
+            broker_execution: { status: "DISABLED", label_zh: "实盘已锁定" },
+            database: { status: "OK", label_zh: "数据库正常" },
+          },
+        }),
+      }),
+    );
+    await page.route("**/api/settings/reachability", (route) =>
+      route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          status: "REACHABLE",
+          version: "4.5.0",
+          runtime_mode: "cloud",
+          access_tier: "PUBLIC_READ_ONLY",
+          gateway_auth_enabled: true,
+          viewer_role: "public",
+          stages: {
+            api_process: { ok: true },
+            database: { ok: true, latency_ms: 1.5 },
+            cache: { ok: true, latency_ms: 0.4 },
+          },
+          total_latency_ms: 3.8,
+          checked_at: "2026-11-28T12:00:00Z",
+        }),
+      }),
+    );
+
+    // 1. Home `/` immediately displays the Autonomous Shadow Autopilot Cockpit
+    await page.goto("/", { waitUntil: "domcontentloaded" });
+    await expect(page.getByText("自动影子盘实战驾驶舱")).toBeVisible();
+    await expect(page.getByText("默认自动模拟下单 · 零真金风险")).toBeVisible();
+
+    // 2. `/signals` opens directly into live shadow opportunities + Resend alert card (no admin lock wall)
+    await page.goto("/signals", { waitUntil: "domcontentloaded" });
+    await expect(page.getByText("信号与交易机会中心")).toBeVisible();
+    await expect(page.getByText("Resend 优先 · 自动交易机会邮件提醒")).toBeVisible();
+    await page.getByRole("button", { name: "立即推演最新行情并模拟下单" }).click();
+    await expect(
+      page.getByTestId("shadow-autopilot-cockpit").getByText(/自动影子盘推演完成/),
+    ).toBeVisible();
+    await page.getByRole("button", { name: "发一封 Resend 测试机会邮件" }).click();
+    await expect(page.getByText(/Resend 测试交易机会邮件已发出/).first()).toBeVisible();
+
+    // 3. `/trading` opens directly into default Autonomous Shadow Virtual-Paper hub (zero real money)
+    await page.goto("/trading", { waitUntil: "domcontentloaded" });
+    await expect(page.getByText("自动影子虚拟盘与风控中心")).toBeVisible();
+    await expect(page.getByText("默认自动影子盘 · 零真金风险")).toBeVisible();
+
+    // 4. `/settings` renders Resend opportunity alert card without admin login
+    await page.goto("/settings", { waitUntil: "domcontentloaded" });
+    await expect(page.getByText("Resend 优先 · 自动交易机会邮件提醒")).toBeVisible();
+
+    expect(pageErrors).toEqual([]);
   });
 
   test("visits all 9 primary sidebar routes without uncaught page errors", async ({ page }) => {

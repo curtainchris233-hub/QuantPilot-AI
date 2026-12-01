@@ -72,10 +72,19 @@ from engine.portfolio_runner import (
     execute_portfolio_backtest_request,
     resolve_strategy_input,
 )
+from engine.autopilot import (
+    ensure_default_shadow_fleet,
+    get_shadow_autopilot_status,
+    run_shadow_autopilot_cycle,
+    trigger_test_opportunity_email,
+)
 from engine.universe_resolver import list_all_universe_options, resolve_universe
 from library.catalog import get_library_item, list_library_items
 from models.engine_models import EngineStrategySource, EngineStrategyVersion
 from schemas.engine import (
+    EngineAutopilotRunResponse,
+    EngineAutopilotStatusResponse,
+    EngineAutopilotTestEmailResponse,
     EngineCompileResponse,
     EngineDeleteResponse,
     EngineDeploymentItemResponse,
@@ -1326,6 +1335,55 @@ def get_engine_research_trials(
 ):
     """Read the append-only V5.2 Research Trial Ledger (including cancelled, failed, and holdout-polluted runs)."""
     return list_research_trials(universe_ref=universe_ref, run_kind=run_kind, limit=limit)
+
+
+# =============================================================================
+# 11. V5.5 Autonomous Shadow Virtual-Paper Autopilot & Resend Opportunity Alerts
+# =============================================================================
+
+
+@router.get(
+    "/autopilot/status",
+    response_model=EngineAutopilotStatusResponse,
+    response_model_exclude_unset=True,
+)
+def get_engine_autopilot_status():
+    """Return live Autonomous Shadow Virtual-Paper fleet status, active trade opportunities, and Resend readiness."""
+    return get_shadow_autopilot_status(ensure_fleet=True)
+
+
+@router.post(
+    "/autopilot/run",
+    response_model=EngineAutopilotRunResponse,
+    response_model_exclude_unset=True,
+)
+def post_run_engine_autopilot(payload: Dict[str, Any] = Body(default={})):
+    """Run all active Virtual-Paper shadow strategies idempotently and dispatch Resend trade opportunity emails."""
+    body = dict(payload or {})
+    lookback = max(1, min(int(body.get("lookback_bars") or 15), 60))
+    dispatch_email = bool(body.get("dispatch_email", True))
+    force_resend = bool(body.get("force_email_resend", False))
+    override_recipients = body.get("to") or body.get("recipients")
+    include_legacy = bool(body.get("include_legacy_shadow", True))
+    return run_shadow_autopilot_cycle(
+        lookback_bars=lookback,
+        dispatch_email=dispatch_email,
+        force_email_resend=force_resend,
+        override_recipients=override_recipients,
+        include_legacy_shadow=include_legacy,
+    )
+
+
+@router.post(
+    "/autopilot/test-email",
+    response_model=EngineAutopilotTestEmailResponse,
+    response_model_exclude_unset=True,
+)
+def post_test_engine_opportunity_email(payload: Dict[str, Any] = Body(default={})):
+    """Send a clearly marked plain-Chinese Trade Opportunity Alert test email via Resend API-Key."""
+    body = dict(payload or {})
+    return trigger_test_opportunity_email(to=body.get("to") or body.get("recipients"))
+
 
 
 

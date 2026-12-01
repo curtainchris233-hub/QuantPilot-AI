@@ -356,6 +356,12 @@ async function proxyRequest(
       path[0] === "jobs" ||
       (path[0] === "reports" && path[1] === "daily" && path[2] === "generate") ||
       (path[0] === "monitor" && path[1] === "scan") ||
+      (path[0] === "engine" &&
+        (path[1] === "autopilot" ||
+          path[1] === "deployments" ||
+          path[1] === "backtest" ||
+          path[1] === "evolution" ||
+          path[1] === "factors")) ||
       (path[0] === "strategy-lab" && (path[1] === "verify" || path[1] === "arena" || path[1] === "rd"));
     const upstream = await fetch(targetUrl, {
       method,
