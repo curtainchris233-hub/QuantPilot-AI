@@ -5,9 +5,11 @@ set -euo pipefail
 : "${GH_TOKEN:?GitHub token required to verify the main branch}"
 : "${GITHUB_REPOSITORY:?Run from GitHub Actions}"
 
-team_id=team_XHtnVdtkrPxi0ZWWTzJO3tAo
-web_host=quantpilot-ai-kappa.vercel.app
-engine_host=quantpilot-ai-engine.vercel.app
+team_id=team_og7btQ77WacGEaFXBKVvcPu7
+web_host=quantpilot-ai-rust.vercel.app
+engine_host=quantpilot-ai-engine-chi.vercel.app
+web_project=prj_YAyJF8dEdWACRNarKbANImrM8dt6
+engine_project=prj_L1t8VaztZbHIKv3MMmOqBNMda1x1
 commit=$(git rev-parse HEAD)
 
 is_current_main() {
@@ -30,10 +32,12 @@ check_release_commit
 staging=$(mktemp -d "${RUNNER_TEMP:-/tmp}/quantpilot-release.XXXXXX")
 trap 'rm -rf -- "$staging"' EXIT
 git archive "$commit" backend frontend vercel.json | tar -x -C "$staging"
+mkdir -- "$staging/web"
+mv -- "$staging/frontend" "$staging/web/frontend"
 rm -rf -- "$staging/backend/tests"
-rm -f -- "$staging/backend/pyproject.toml" "$staging/backend/.env.example" "$staging/frontend/.env.example"
+rm -f -- "$staging/backend/pyproject.toml" "$staging/backend/.env.example" "$staging/web/frontend/.env.example"
 
-python3 - "$staging" "$team_id" <<'PY'
+python3 - "$staging" "$team_id" "$web_project" "$engine_project" <<'PY'
 import json
 import os
 import sys
@@ -42,23 +46,34 @@ from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
 stage = Path(sys.argv[1])
-team_id = sys.argv[2]
-web = json.loads((stage / "vercel.json").read_text())
+team_id, web_project, engine_project = sys.argv[2:]
+source_config = stage / "vercel.json"
+web = json.loads(source_config.read_text())
 for key in ("installCommand", "buildCommand", "devCommand", "outputDirectory"):
     web.pop(key, None)
 engine = {"framework": "fastapi", "regions": ["sin1"]}
-(stage / "frontend" / "vercel.json").write_text(json.dumps(web))
+(stage / "web" / "frontend" / "vercel.json").write_text(json.dumps(web))
 (stage / "backend" / "vercel.json").write_text(json.dumps(engine))
 (stage / "backend" / ".python-version").write_text("3.12\n")
+source_config.unlink()
+
+headers = {"Authorization": "Bearer " + os.environ["VERCEL_TOKEN"]}
+try:
+    with urlopen(Request("https://api.vercel.com/v2/user", headers=headers), timeout=20) as response:
+        user = json.load(response).get("user") or {}
+except HTTPError as exc:
+    sys.exit(f"Vercel could not identify the account for VERCEL_TOKEN (HTTP {exc.code}).")
+if user.get("username") != "curtainchris233-hub":
+    sys.exit("VERCEL_TOKEN must belong to the curtainchris233-hub Vercel account.")
 
 projects = {
-    "frontend": ("quantpilot-ai", "prj_h1PZN4Cs5dMAGM8s8ED96SLHVVXS"),
-    "backend": ("quantpilot-ai-engine", "prj_Q0ch1E7M7VKBeZ93QXQLOgi74XKq"),
+    "web": ("quantpilot-ai", web_project),
+    "backend": ("quantpilot-ai-engine", engine_project),
 }
 for folder, (name, project) in projects.items():
     request = Request(
         f"https://api.vercel.com/v9/projects/{project}?teamId={team_id}",
-        headers={"Authorization": "Bearer " + os.environ["VERCEL_TOKEN"]},
+        headers=headers,
     )
     try:
         with urlopen(request, timeout=20) as response:
@@ -82,7 +97,7 @@ for folder, (name, project) in projects.items():
 PY
 
 read_deployment() {
-    python3 - "$1" "$team_id" <<'PY'
+    python3 - "$1" "$team_id" "$2" <<'PY'
 import json
 import os
 import re
@@ -90,22 +105,31 @@ import sys
 from urllib.request import Request, urlopen
 
 identifier = sys.argv[1].removeprefix("https://")
-team_id = sys.argv[2]
+team_id, project_id = sys.argv[2:]
 assert re.fullmatch(r"[a-z0-9-]+\.vercel\.app", identifier)
 url = f"https://api.vercel.com/v13/deployments/{identifier}?teamId={team_id}"
 req = Request(url, headers={"Authorization": "Bearer " + os.environ["VERCEL_TOKEN"]})
 with urlopen(req, timeout=20) as response:
     deployment = json.load(response)
 assert deployment["readyState"] == "READY"
+assert deployment["projectId"] == project_id
 assert re.fullmatch(r"dpl_[a-zA-Z0-9]+", deployment["id"])
 print(deployment["id"])
 PY
 }
 
 stage_app() {
-    local url
-    url=$(vercel deploy --cwd "$staging/$1" --scope "$team_id" --prod --skip-domain --yes --meta "quantpilotSourceCommit=$commit") || return
-    if [[ ! "$url" =~ ^https://[a-z0-9-]+\.vercel\.app$ ]]; then
+    local deployment url
+    deployment=$(cd "$staging/$1" && vercel deploy --scope "$team_id" --prod --skip-domain --yes --json --no-wait --meta "quantpilotSourceCommit=$commit") || return
+    if ! url=$(python3 -c '
+import json
+import sys
+
+response = json.load(sys.stdin)
+deployment = response.get("deployment", response)
+print("https://" + deployment["url"].removeprefix("https://"))
+' <<< "$deployment") ||
+       [[ ! "$url" =~ ^https://[a-z0-9-]+\.vercel\.app$ ]]; then
         echo 'Vercel did not return a deployment URL.' >&2
         return 1
     fi
@@ -113,24 +137,97 @@ stage_app() {
     printf '%s\n' "$url"
 }
 
-engine_url=$(stage_app backend)
-web_url=$(stage_app frontend)
-staged_health=$(vercel curl "$engine_url/healthz" --scope "$team_id" --cwd "$staging/backend" --yes -- --fail --silent --show-error --max-time 45)
-python3 -c 'import json, sys; assert json.load(sys.stdin)["status"] == "HEALTHY"' <<< "$staged_health"
-staged_page=$(vercel curl "$web_url/login" --scope "$team_id" --cwd "$staging/frontend" --yes -- --fail --silent --show-error --max-time 30)
-grep -Fq 'QuantPilot AI' <<< "$staged_page"
+verify_staged() {
+    python3 - "$team_id" "$1" "$2" "$3" <<'PY_PROBE'
+import json
+import os
+import secrets
+import sys
+import time
+from urllib.error import HTTPError
+from urllib.parse import urlsplit
+from urllib.request import HTTPRedirectHandler, Request, build_opener
 
-previous_engine=$(read_deployment "$engine_host")
-previous_web=$(read_deployment "$web_host")
-new_engine=$(read_deployment "$engine_url")
-new_web=$(read_deployment "$web_url")
+team_id, project_id, url, path = sys.argv[1:]
+secret = secrets.token_hex(16)
+endpoint = f"https://api.vercel.com/v1/projects/{project_id}/protection-bypass?teamId={team_id}"
+headers = {
+    "Authorization": "Bearer " + os.environ["VERCEL_TOKEN"],
+    "Content-Type": "application/json",
+}
+
+
+class NoRedirect(HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+opener = build_opener(NoRedirect())
+
+
+def update_bypass(payload):
+    data = json.dumps(payload).encode()
+    with opener.open(Request(endpoint, data=data, headers=headers, method="PATCH"), timeout=20):
+        pass
+
+
+def read_staged(request):
+    for delay in (1, 2, 4, 8, None):
+        try:
+            with opener.open(request, timeout=48) as response:
+                return response.read()
+        except HTTPError as exc:
+            warming_up = exc.code in (401, 403)
+            if exc.code == 302:
+                location = urlsplit(exc.headers.get("Location", ""))
+                warming_up = (
+                    location.scheme == "https"
+                    and location.netloc == "vercel.com"
+                    and location.path == "/sso-api"
+                )
+            if delay is None or not warming_up:
+                raise
+            exc.close()
+            time.sleep(delay)
+
+
+try:
+    try:
+        update_bypass({"generate": {"secret": secret, "note": "CI staged verification", "isEnvVar": False}})
+        request = Request(url + path, headers={"x-vercel-protection-bypass": secret})
+        body = read_staged(request)
+        if path == "/healthz":
+            passed = json.loads(body).get("status") == "HEALTHY"
+        else:
+            passed = b"QuantPilot AI" in body
+        if not passed:
+            sys.exit(f"Staged deployment failed verification at {path}.")
+    finally:
+        update_bypass({"revoke": {"secret": secret, "regenerate": False}})
+except HTTPError as exc:
+    sys.exit(f"Staged verification at {path} failed (HTTP {exc.code}).")
+except (OSError, ValueError):
+    sys.exit(f"Staged verification at {path} failed.")
+print(f"Verified staged deployment at {path}.")
+PY_PROBE
+}
+
+engine_url=$(stage_app backend)
+web_url=$(stage_app web)
+new_engine=$(read_deployment "$engine_url" "$engine_project")
+new_web=$(read_deployment "$web_url" "$web_project")
+verify_staged "$engine_project" "$engine_url" /healthz
+verify_staged "$web_project" "$web_url" /login
+
+previous_engine=$(read_deployment "$engine_host" "$engine_project")
+previous_web=$(read_deployment "$web_host" "$web_project")
 check_release_commit
 
 verify_live() {
     local health strategies engine web
     for attempt in 1 2 3 4; do
-        engine=$(read_deployment "$engine_host") || engine=""
-        web=$(read_deployment "$web_host") || web=""
+        engine=$(read_deployment "$engine_host" "$engine_project") || engine=""
+        web=$(read_deployment "$web_host" "$web_project") || web=""
         if [[ "$engine" == "$new_engine" && "$web" == "$new_web" ]] &&
             health=$(curl -fsS --max-time 25 "https://$engine_host/healthz") &&
             strategies=$(curl -fsS --max-time 40 "https://$web_host/api/backtest/strategies") &&
