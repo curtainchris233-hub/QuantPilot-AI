@@ -997,6 +997,232 @@ async function installDeterministicApiMocks(page: Page) {
       });
     }
 
+    if (path.endsWith("/engine/autopilot/email-vault")) {
+      return route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          ok: true,
+          configured: true,
+          ready_to_send: true,
+          key_source: "DB_ENCRYPTED",
+          env_key_locked: false,
+          env_recipient_locked: false,
+          requires_email_verification_to_modify: true,
+          recipients_masked: ["tr***r@example.com"],
+          recipient_count: 1,
+          custom_sender_configured: false,
+          updated_at: "2026-11-28T12:00:00Z",
+          test_email_result: {
+            ok: true,
+            status: "SENT",
+            provider: "resend",
+            recipients_masked: ["tr***r@example.com"],
+            message_plain_zh: "测试交易机会邮件已通过 resend 发出。",
+          },
+          message_plain_zh: "Resend 密钥与收件邮箱已通过 Fernet 加密保存至数据库（只写不读、自动脱敏），交易机会邮件提醒已立即生效！ 测试机会提醒邮件已同步发送！",
+        }),
+      });
+    }
+
+    if (path.endsWith("/engine/autopilot/cron-tick")) {
+      return route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          ok: true,
+          mode: "if_stale",
+          skipped_fresh: true,
+          age_minutes: 12.5,
+          summary_plain_zh: "自动影子盘距上次推演仅 13 分钟，无需重复补跑。",
+        }),
+      });
+    }
+
+    if (path.endsWith("/engine/autopilot/daily-brief")) {
+      return route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          available: true,
+          cache_hit: true,
+          date_bjt: "2026-11-28",
+          generated_at: "2026-11-28T00:05:00Z",
+          stance: "OFFENSIVE",
+          stance_label_zh: "多头顺势 · 聚焦共振龙头",
+          action_guide_zh: "多套健康影子盘共振看多核心算力标的，严格按次日开盘价与 ATR 止损红线执行模拟跟踪。",
+          fleet_summary: {
+            fleet_count: 5,
+            running_count: 5,
+            total_equity_usd: 518400,
+            total_equity_cny: 3732480,
+            total_return_pct: 3.68,
+            worst_drawdown_pct: 2.4,
+            total_virtual_trades: 14,
+          },
+          consensus_picks: [
+            {
+              symbol: "NVDA",
+              market: "US",
+              strategies_count: 2,
+              strategy_names_zh: ["美股龙头趋势回踩轮动", "AI算力半导体先锋"],
+              conviction_score: 88.5,
+              avg_target_weight_pct: 22.0,
+              latest_price: 144.1,
+              invalidation_price: 136.5,
+              status_label_zh: "多策略共振看多",
+              actions: ["ENTRY"],
+              plain_summary_zh: "同时被 2 套健康影子盘选中。",
+            },
+          ],
+          top_opportunities: [],
+          risk_exits: [],
+          markdown: "## 今日实战定调\n\n- **50/30/20 全天候影子舰队**运行正常，重点跟踪 **NVDA**（止损参考 $136.50）。",
+          email_html: "<html><body><h2>QuantPilot 08:00 实战早报</h2></body></html>",
+          email_delivery: {
+            attempted: true,
+            ok: true,
+            status: "SENT",
+            provider: "resend",
+            message_plain_zh: "今日实战早晚报已通过 resend 发送至收件箱！",
+          },
+        }),
+      });
+    }
+
+    if (path.includes("/engine/autopilot/monitor-feed")) {
+      return route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          available: true,
+          generated_at: "2026-11-28T12:00:00Z",
+          active_counts: { L1: 0, L2: 1, L3: 1 },
+          total_count: 2,
+          email_channel: {
+            configured: true,
+            provider: "resend",
+            priority_label_zh: "Resend API 优先已就绪",
+            recipients_masked: ["tr***r@example.com"],
+          },
+          headline_plain_zh: "实时巡检共跟踪到 L1 风控离场 0 条 · L2 影子调仓机会 1 条 · L3 量价异动观察 1 条。",
+          items: [
+            {
+              event_id: "sig_9f8e7d6c5b4a",
+              symbol: "NVDA",
+              market: "US",
+              level: "L2",
+              direction: "LONG",
+              category_zh: "自动影子盘实战信号",
+              strategy_name_zh: "美股龙头趋势回踩轮动",
+              title_zh: "NVDA 新开仓买入（美股龙头趋势回踩轮动）",
+              trigger_price: 144.1,
+              stop_loss: 136.5,
+              target_weight_pct: 20,
+              reason_zh: "收盘站稳 50 日均线且截面动量排名前列。",
+              delivery_status: "SENT",
+              bar_date: "2026-10-28",
+              is_formal_signal: true,
+            },
+          ],
+        }),
+      });
+    }
+
+    if (path.endsWith("/intelligence/news")) {
+      return route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          as_of: "2026-11-28T12:00:00Z",
+          quality_status: "OK",
+          sources_used: ["SEC EDGAR"],
+          source_errors: [],
+          sentiment_summary: {
+            alignment: "BULLISH",
+            alignment_label_zh: "消息面偏多",
+            bullish_count: 1,
+            bearish_count: 0,
+            neutral_count: 0,
+          },
+          items: [
+            {
+              news_id: "news_v70_nvda_1",
+              title: "英伟达新一代数据中心算力架构订单饱满",
+              summary: "云厂商持续上调 AI 基础设施资本开支。",
+              source: "SEC 公告摘要",
+              url: "https://www.sec.gov",
+              published_at: "2026-11-28T11:30:00Z",
+              market: "us_equity",
+              category: "行业催化",
+              sentiment: "BULLISH",
+              sentiment_label_zh: "偏多",
+              affected_symbols: ["NVDA"],
+              in_portfolio: false,
+              in_watchlist: true,
+            },
+          ],
+        }),
+      });
+    }
+
+    if (path.endsWith("/intelligence/analyze-event")) {
+      return route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          cache_hit: false,
+          generated_at: "2026-11-28T12:01:00Z",
+          generation_mode: "deterministic",
+          llm_configured: false,
+          llm_status: "not_configured",
+          event_fact: {
+            news_id: "news_v70_nvda_1",
+            title: "英伟达新一代数据中心算力架构订单饱满",
+            summary: "云厂商持续上调 AI 基础设施资本开支。",
+            source: "SEC 公告摘要",
+            url: "https://www.sec.gov",
+            published_at: "2026-11-28T11:30:00Z",
+            market: "us_equity",
+            category: "行业催化",
+          },
+          affected_assets: [
+            {
+              symbol: "NVDA",
+              name: "英伟达",
+              market: "us_equity",
+              currency: "USD",
+              price: 144.1,
+              change_percent: 2.4,
+              quality_status: "REALTIME",
+              composite_score: 81.4,
+              risk_score: 28.0,
+              in_watchlist: true,
+              in_portfolio: true,
+              holding_quantity: 120,
+            },
+          ],
+          evidences: [
+            {
+              id: "E1",
+              category: "新闻原文事实",
+              fact: "来源 SEC 公告摘要 发布：英伟达新一代数据中心算力架构订单饱满",
+              source: "SEC 公告摘要",
+              as_of: "2026-11-28T11:30:00Z",
+            },
+          ],
+          deterministic_analysis: {
+            exposure_summary: "自动影子盘当前持有 NVDA（共 120 股）。",
+            impact_dimensions: ["行业景气度与订单预期上修"],
+            watch_triggers: ["关注放量站稳前高确认买盘承接"],
+            falsification_conditions: ["若利好高开低走放量跌破 20 日均线则视为兑现"],
+          },
+          ai_interpretation: null,
+          unavailable_metrics: [],
+        }),
+      });
+    }
+
     if (path.endsWith("/api/engine/copilot/presets")) {
       return route.fulfill({
         status: 200,
@@ -2126,6 +2352,139 @@ test.describe("QuantPilot AI v4.5.0 Web Workstation Smoke & 390px Responsive Sui
     await expect(mcStrip).toBeVisible();
     await expect(mcStrip.getByText(/2022-01-03 ~ 2025-11-28/)).toBeVisible();
     await expect(mcStrip.getByText("[0.461, 0.542]")).toBeVisible();
+
+    expect(pageErrors).toEqual([]);
+  });
+
+  test("delivers V7.0 Zero-Lockwall UX: CNY/USD toggle, Encrypted Resend Vault, Public Brief, Monitor, News Impact & Local Watchlist", async ({
+    page,
+  }) => {
+    const pageErrors: string[] = [];
+    page.on("pageerror", (err) => pageErrors.push(err.message));
+
+    const publicSessionBody = JSON.stringify({
+      authenticated: false,
+      gateway_auth_enabled: true,
+      role: "public",
+      access_tier: "PUBLIC_READ_ONLY",
+      runtime_mode: "cloud",
+      can_access_private: false,
+      can_mutate: false,
+      can_mutate_local_research: false,
+      can_execute_live: false,
+      user: null,
+    });
+
+    // Simulate production Vercel cloud visitor (zero admin login)
+    await page.route("**/api/qp/session", (route) =>
+      route.fulfill({ status: 200, contentType: "application/json", body: publicSessionBody }),
+    );
+    await page.route("**/api/auth/me", (route) =>
+      route.fulfill({ status: 200, contentType: "application/json", body: publicSessionBody }),
+    );
+    await page.route("**/settings/health*", (route) =>
+      route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          app_name: "QuantPilot AI",
+          version: "4.5.0",
+          environment: "production",
+          runtime_mode: "cloud",
+          status: "HEALTHY",
+          database_connected: true,
+          cache_type: "memory",
+          checked_at: "2026-11-28T12:00:00Z",
+          auth_context: {
+            gateway_auth_enabled: true,
+            viewer_role: "public",
+            access_tier: "PUBLIC_READ_ONLY",
+            can_execute_live: false,
+          },
+          subsystems_v2: {
+            auth: { status: "OK", label_zh: "云端公开", detail: "PUBLIC_READ_ONLY" },
+            local_engine: { status: "OK", label_zh: "引擎在线" },
+            data_feeds: { status: "OK", label_zh: "行情源就绪" },
+            cloud_api: { status: "OK", label_zh: "云端在线" },
+            background_scan: { status: "OK", label_zh: "后台扫描就绪" },
+            daily_report_scheduler: { status: "OK", label_zh: "定时调度就绪" },
+            notification_channels: { status: "OK", label_zh: "Resend 就绪" },
+            broker_execution: { status: "DISABLED", label_zh: "实盘已锁定" },
+            database: { status: "OK", label_zh: "数据库正常" },
+          },
+        }),
+      }),
+    );
+    await page.route("**/settings/reachability*", (route) =>
+      route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          status: "REACHABLE",
+          version: "4.5.0",
+          runtime_mode: "cloud",
+          access_tier: "PUBLIC_READ_ONLY",
+          gateway_auth_enabled: true,
+          viewer_role: "public",
+          stages: { api_process: { ok: true }, database: { ok: true }, cache: { ok: true } },
+          total_latency_ms: 3.2,
+          checked_at: "2026-11-28T12:00:00Z",
+        }),
+      }),
+    );
+
+    // 1. Home `/`: CNY/USD toggle + Local Browser Watchlist + Zero-lockwall News Impact Analysis
+    await page.goto("/", { waitUntil: "domcontentloaded" });
+    const skipOnboarding = page.getByRole("button", { name: /跳过/ });
+    if (await skipOnboarding.isVisible().catch(() => false)) {
+      await skipOnboarding.click();
+    }
+
+    const cockpit = page.getByTestId("shadow-autopilot-cockpit");
+    await expect(cockpit).toBeVisible();
+    await cockpit.getByRole("button", { name: "CNY ¥" }).click();
+    await expect(cockpit.getByText(/全舰队折合总资产 \(CNY\)/)).toBeVisible();
+
+    // Local watchlist add without login wall
+    const watchInput = page.getByPlaceholder(/添加自选代码/);
+    await expect(watchInput).toBeVisible();
+    await watchInput.fill("TSLA");
+    await page.getByRole("button", { name: "添加", exact: true }).click();
+    await expect(page.getByText(/已加入我的本地关注池：TSLA/).first()).toBeVisible();
+
+    // News Impact Analysis button opens analysis drawer without redirecting to /login!
+    await page.getByRole("button", { name: "分析", exact: true }).first().click();
+    const drawer = page.getByRole("dialog", { name: "事件影响分析" });
+    await expect(drawer).toBeVisible();
+    await expect(drawer.getByText("行业景气度与订单预期上修")).toBeVisible();
+    await page.keyboard.press("Escape");
+
+    // 2. `/signals`: Unified 4-tab plain-Chinese layout + Encrypted Resend Vault save
+    await page.goto("/signals", { waitUntil: "domcontentloaded" });
+    await expect(page.getByRole("tab", { name: /今日买卖机会/ })).toBeVisible();
+    await expect(page.getByRole("tab", { name: /实战早晚报/ })).toBeVisible();
+    await expect(page.getByRole("tab", { name: /盘中异动与扫描/ })).toBeVisible();
+    await expect(page.getByRole("tab", { name: /历史胜率账本/ })).toBeVisible();
+
+    const vaultForm = page.getByTestId("resend-vault-form");
+    await expect(vaultForm).toBeVisible();
+    await vaultForm.getByLabel("Resend API-Key").fill("re_example_placeholder");
+    await vaultForm.getByLabel("默认收件邮箱").fill("trader@example.com");
+    await vaultForm.getByRole("button", { name: "加密保存并发一封测试邮件" }).click();
+    await expect(page.getByText(/Fernet 加密保存至数据库/).first()).toBeVisible();
+
+    // 3. `/signals?tab=brief` & `/signals?tab=monitor`: Zero admin lock walls!
+    await page.getByRole("tab", { name: /实战早晚报/ }).click();
+    const briefPanel = page.getByTestId("shadow-daily-brief-panel");
+    await expect(briefPanel).toBeVisible();
+    await expect(briefPanel.getByText("今日实战早晚报 · 自动影子盘与六维焦点")).toBeVisible();
+    await expect(briefPanel.getByText(/多头顺势 · 聚焦共振龙头/).first()).toBeVisible();
+
+    await page.getByRole("tab", { name: /盘中异动与扫描/ }).click();
+    const monitorPanel = page.getByTestId("shadow-monitor-panel");
+    await expect(monitorPanel).toBeVisible();
+    await expect(monitorPanel.getByText("跨市场盘中异动与自动影子盘实时监控")).toBeVisible();
+    await expect(monitorPanel.getByText(/NVDA 新开仓买入/).first()).toBeVisible();
 
     expect(pageErrors).toEqual([]);
   });

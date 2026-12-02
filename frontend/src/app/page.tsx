@@ -241,6 +241,7 @@ export default function GlacierWorkbenchPage() {
   const [newGroupName, setNewGroupName] = useState("");
   const [groupToDelete, setGroupToDelete] = useState<WatchlistGroup | null>(null);
   const [deletingGroupBusy, setDeletingGroupBusy] = useState(false);
+  const [localWatchSymbols, setLocalWatchSymbols] = useState<string[]>([]);
 
   // Clock tick for re-evaluating session countdowns
   const [clockTick, setClockTick] = useState(0);
@@ -388,11 +389,25 @@ export default function GlacierWorkbenchPage() {
     );
   }, []);
 
-  // Public pulse + macro/regime load immediately for all users (0 403s!)
+  // Public pulse + macro/regime + browser local watchlist load immediately for all users (0 403s!)
   useEffect(() => {
     const saved = readSavedBaseCurrency("CNY");
     baseCurrencyRef.current = saved;
     if (saved !== "CNY") setBaseCurrency(saved);
+    try {
+      const rawLocal = window.localStorage.getItem("qp.localWatchlist.v70");
+      if (rawLocal) {
+        const parsed = JSON.parse(rawLocal);
+        if (Array.isArray(parsed)) {
+          const cleanSyms = Array.from(
+            new Set(parsed.map((x) => String(x || "").trim().toUpperCase()).filter(Boolean)),
+          );
+          setLocalWatchSymbols(cleanSyms);
+        }
+      }
+    } catch {
+      /* ignore localStorage quota/parse issues */
+    }
     void loadPulse(false);
     loadPublicMacroAndRegime();
   }, [loadPulse, loadPublicMacroAndRegime]);
@@ -498,6 +513,12 @@ export default function GlacierWorkbenchPage() {
     }
   }, []);
 
+  useEffect(() => {
+    if (!canAccessPrivate && localWatchSymbols.length > 0) {
+      void loadDeferredQuotes(localWatchSymbols.slice(0, 20), false);
+    }
+  }, [canAccessPrivate, localWatchSymbols, loadDeferredQuotes]);
+
   const handleImportCatalog = useCallback(async () => {
     if (!canAccessPrivate || importingCatalog) return;
     setImportingCatalog(true);
@@ -532,16 +553,32 @@ export default function GlacierWorkbenchPage() {
 
   const handleAddWatch = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!canAccessPrivate) {
-      toast({
-        tone: "info",
-        title: "自选管理需管理员登录",
-        description: "公开访客可浏览核心观察池；登录后可自定义归档自选分组。",
-      });
-      return;
-    }
     const sym = normalizeSymbolInput(newWatchSym);
     if (!sym) return;
+
+    if (!canAccessPrivate) {
+      const upper = sym.toUpperCase();
+      setLocalWatchSymbols((prev) => {
+        const next = [upper, ...prev.filter((s) => s !== upper)];
+        try {
+          window.localStorage.setItem("qp.localWatchlist.v70", JSON.stringify(next));
+        } catch {
+          /* ignore */
+        }
+        return next;
+      });
+      setNewWatchSym("");
+      void loadDeferredQuotes([upper], true);
+      toast({
+        tone: "success",
+        title: `已加入我的本地关注池：${upper}`,
+        description: "已保存在当前浏览器，无需登录即可实时查价与跳转 K 线。",
+        durationMs: 2600,
+      });
+      watchInputRef.current?.focus();
+      return;
+    }
+
     setWatchBusy(true);
     setWatchErr(null);
     try {
@@ -568,7 +605,21 @@ export default function GlacierWorkbenchPage() {
   };
 
   const handleRemoveWatch = async (symbol: string) => {
-    if (!canAccessPrivate) return;
+    if (!canAccessPrivate) {
+      const upper = symbol.trim().toUpperCase();
+      setLocalWatchSymbols((prev) => {
+        const next = prev.filter((s) => s !== upper);
+        try {
+          window.localStorage.setItem("qp.localWatchlist.v70", JSON.stringify(next));
+        } catch {
+          /* ignore */
+        }
+        return next;
+      });
+      toast({ tone: "info", title: `已从本地关注移除 ${upper}`, durationMs: 2400 });
+      return;
+    }
+
     setWatchBusy(true);
     setWatchErr(null);
     try {
@@ -668,6 +719,7 @@ export default function GlacierWorkbenchPage() {
   }, [sessions, clockTick]);
 
   const rawWatchItems: WatchlistQuote[] = pulse.state === "ready" ? pulse.data.watchlist.items : [];
+  const localWatchSet = useMemo(() => new Set(localWatchSymbols), [localWatchSymbols]);
 
   const sseTargetSymbols = useMemo(() => {
     if (pulse.state !== "ready") return [];
@@ -684,12 +736,13 @@ export default function GlacierWorkbenchPage() {
               : [];
     const candidates = [
       ...marketList.filter((c) => c.unit !== "YIELD").map((c) => c.symbol),
+      ...localWatchSymbols.slice(0, 4),
       ...rawWatchItems.slice(0, 6).map((w) => w.canonical_symbol),
     ];
     return Array.from(
       new Set(candidates.map((s) => s.trim().toUpperCase()).filter((s) => s && !s.startsWith("^"))),
     ).slice(0, 9);
-  }, [pulse, marketTab, rawWatchItems]);
+  }, [pulse, marketTab, localWatchSymbols, rawWatchItems]);
 
   const { quotes: sseQuotes, connected: sseConnected } = useQuoteStream(sseTargetSymbols, {
     enabled: rhythm > 0,
@@ -698,7 +751,36 @@ export default function GlacierWorkbenchPage() {
   });
 
   const allWatchItems: WatchlistQuote[] = useMemo(() => {
-    return rawWatchItems.map((it) => {
+    const existingKeys = new Set(rawWatchItems.map((it) => it.canonical_symbol.toUpperCase()));
+    const localExtraItems: WatchlistQuote[] = !canAccessPrivate
+      ? localWatchSymbols
+          .filter((sym) => !existingKeys.has(sym))
+          .map((sym) => ({
+            symbol: sym,
+            canonical_symbol: sym,
+            name: sym,
+            market: "us_equity",
+            market_timezone: "America/New_York",
+            currency: inferCurrencyFromSymbol(sym),
+            group: "我的关注",
+            note: "",
+            added_at: "",
+            price: null,
+            change: null,
+            change_percent: null,
+            volume: null,
+            pe_ratio: null,
+            market_cap: null,
+            quality_status: "DEFERRED",
+            quote_deferred: true,
+            source: "local_browser",
+            updated_at: null,
+            in_portfolio: false,
+            holding_quantity: 0,
+          }))
+      : [];
+
+    return [...localExtraItems, ...rawWatchItems].map((it) => {
       const symKey = it.canonical_symbol.toUpperCase();
       const fetched = deferredQuotes[symKey];
       const live = sseQuotes[symKey];
@@ -706,7 +788,7 @@ export default function GlacierWorkbenchPage() {
       if (fetched && typeof fetched.price === "number" && fetched.price > 0) {
         merged = {
           ...merged,
-          name: merged.name || fetched.name || merged.canonical_symbol,
+          name: merged.name && merged.name !== merged.canonical_symbol ? merged.name : fetched.name || merged.canonical_symbol,
           price: fetched.price,
           change: fetched.change ?? merged.change,
           change_percent: fetched.change_percent ?? merged.change_percent,
@@ -729,7 +811,7 @@ export default function GlacierWorkbenchPage() {
       }
       return merged;
     });
-  }, [rawWatchItems, deferredQuotes, sseQuotes]);
+  }, [canAccessPrivate, localWatchSymbols, rawWatchItems, deferredQuotes, sseQuotes]);
 
   const activeCustomGroup = useMemo(
     () => watchGroups.find((g) => g.id === activeGroupId) || null,
@@ -1505,10 +1587,7 @@ export default function GlacierWorkbenchPage() {
               }
               aside={
                 isVisitor ? (
-                  <Link href="/login?next=%2F" className="inline-flex items-center gap-1 text-nano font-medium text-muted hover:text-accentStrong">
-                    <Lock className="h-3 w-3" aria-hidden />
-                    登录解锁 L1/L2 信号与自选编辑
-                  </Link>
+                  <Pill tone="neutral">本地自选免登录保存</Pill>
                 ) : (
                   <SegmentedTabs
                     ariaLabel="筛选机会与自选池"
@@ -1649,38 +1728,40 @@ export default function GlacierWorkbenchPage() {
                           </button>
                         )}
                       </div>
-
-                      <form onSubmit={handleAddWatch} className="mb-2 flex items-center gap-1.5">
-                        <input
-                          ref={watchInputRef}
-                          value={newWatchSym}
-                          onChange={(e) => {
-                            setNewWatchSym(e.target.value);
-                            if (watchErr) setWatchErr(null);
-                          }}
-                          placeholder={
-                            activeCustomGroup
-                              ? `连续添加至「${activeCustomGroup.name}」（如 TSLA / 腾讯）`
-                              : "输入代码或名称（TSLA / 腾讯 / 600519）"
-                          }
-                          autoComplete="off"
-                          spellCheck={false}
-                          className="h-8 min-w-0 flex-1 rounded-control border border-lineStrong bg-panelSolid px-2.5 text-micro text-ink placeholder:text-mutedSoft focus:border-accent focus:outline-none"
-                        />
-                        <Button
-                          type="submit"
-                          size="sm"
-                          variant="primary"
-                          loading={watchBusy}
-                          icon={<Plus className="h-3.5 w-3.5" />}
-                          className="h-8 shrink-0 px-2.5"
-                        >
-                          添加
-                        </Button>
-                      </form>
-                      {watchErr ? <p className="animate-qp-shake mb-1.5 text-nano text-negative">{watchErr}</p> : null}
                     </>
                   ) : null}
+
+                  <form onSubmit={handleAddWatch} className="mb-2 flex items-center gap-1.5">
+                    <input
+                      ref={watchInputRef}
+                      value={newWatchSym}
+                      onChange={(e) => {
+                        setNewWatchSym(e.target.value);
+                        if (watchErr) setWatchErr(null);
+                      }}
+                      placeholder={
+                        !canAccessPrivate
+                          ? "添加自选代码（如 TSLA / 0700.HK / 600519.SH · 存于本地）"
+                          : activeCustomGroup
+                            ? `连续添加至「${activeCustomGroup.name}」（如 TSLA / 腾讯）`
+                            : "输入代码或名称（TSLA / 腾讯 / 600519）"
+                      }
+                      autoComplete="off"
+                      spellCheck={false}
+                      className="h-8 min-w-0 flex-1 rounded-control border border-lineStrong bg-panelSolid px-2.5 text-micro text-ink placeholder:text-mutedSoft focus:border-accent focus:outline-none"
+                    />
+                    <Button
+                      type="submit"
+                      size="sm"
+                      variant="primary"
+                      loading={watchBusy}
+                      icon={<Plus className="h-3.5 w-3.5" />}
+                      className="h-8 shrink-0 px-2.5"
+                    >
+                      添加
+                    </Button>
+                  </form>
+                  {watchErr ? <p className="animate-qp-shake mb-1.5 text-nano text-negative">{watchErr}</p> : null}
 
                   {/* Fast inline search & on-demand batch quote loader for large watchlists */}
                   {watchItems.length > 10 ? (
@@ -1791,18 +1872,26 @@ export default function GlacierWorkbenchPage() {
                                   <td className="w-[64px] whitespace-nowrap py-1.5 pl-1.5 text-right">
                                     {it.price !== null ? <DeltaText value={it.change_percent} /> : "—"}
                                   </td>
-                                  {canAccessPrivate ? (
+                                  {canAccessPrivate || localWatchSet.has(it.canonical_symbol.toUpperCase()) ? (
                                     <td className="w-[28px] py-1.5 pl-1 text-right">
                                       <button
                                         type="button"
                                         onClick={() => void handleRemoveWatch(it.canonical_symbol)}
                                         aria-label={`移除 ${it.canonical_symbol}`}
-                                        title={activeCustomGroup ? `从「${activeCustomGroup.name}」移出` : "移除自选（支持 5 秒撤销）"}
+                                        title={
+                                          !canAccessPrivate
+                                            ? "从本地关注移除"
+                                            : activeCustomGroup
+                                              ? `从「${activeCustomGroup.name}」移出`
+                                              : "移除自选（支持 5 秒撤销）"
+                                        }
                                         className="pressable rounded p-1 text-mutedSoft opacity-75 transition-opacity hover:bg-negativeSoft hover:text-negative sm:opacity-0 sm:group-hover:opacity-100 focus:opacity-100"
                                       >
                                         <Trash2 className="h-3 w-3" aria-hidden />
                                       </button>
                                     </td>
+                                  ) : localWatchSymbols.length > 0 ? (
+                                    <td className="w-[28px] py-1.5 pl-1" />
                                   ) : null}
                                 </tr>
                               );

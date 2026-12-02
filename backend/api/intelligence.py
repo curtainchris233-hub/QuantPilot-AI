@@ -272,10 +272,11 @@ def intelligence_market_news(
     response_model=EventAnalysisResponse,
     response_model_exclude_unset=True,
 )
-def intelligence_analyze_event(payload: Dict[str, Any] = Body(...)):
+def intelligence_analyze_event(request: Request, payload: Dict[str, Any] = Body(...)):
     """Generate an evidence-grounded impact analysis for a news item or market dynamic."""
     raw_syms = payload.get("symbols") or payload.get("affected_symbols")
     symbols: Optional[List[str]] = raw_syms if isinstance(raw_syms, list) else None
+    public_only = not getattr(request.state, "can_access_private_data", True)
     try:
         return analyze_market_event(
             news_id=payload.get("news_id"),
@@ -288,6 +289,7 @@ def intelligence_analyze_event(payload: Dict[str, Any] = Body(...)):
             category=payload.get("category"),
             symbols=symbols,
             force_refresh=bool(payload.get("refresh", False)),
+            public_only=public_only,
         )
     except ValueError as exc:
         raise HTTPException(

@@ -75,6 +75,9 @@ PUBLIC_READ_ROUTES = {
     "/api/engine/subscriptions",
     "/api/engine/autopilot/status",
     "/api/engine/autopilot/arena",
+    "/api/engine/autopilot/email-vault",
+    "/api/engine/autopilot/daily-brief",
+    "/api/engine/autopilot/monitor-feed",
     "/api/engine/copilot/presets",
     "/api/engine/quant-analysis/radar",
     "/api/engine/quant-analysis/{symbol}",
@@ -82,6 +85,7 @@ PUBLIC_READ_ROUTES = {
     "/api/trading/shadow/sessions/{session_id}",
 }
 PUBLIC_COMPUTE_ROUTES = {
+    "/api/intelligence/analyze-event",
     "/api/backtest/run",
     "/api/backtest/walk-forward",
     "/api/backtest/batch-validate",
@@ -110,6 +114,9 @@ PUBLIC_COMPUTE_ROUTES = {
     "/api/engine/deployments",
     "/api/engine/deployments/{deployment_id}/step",
     "/api/engine/autopilot/run",
+    "/api/engine/autopilot/cron-tick",
+    "/api/engine/autopilot/email-vault",
+    "/api/engine/autopilot/daily-brief",
     "/api/engine/autopilot/test-email",
     "/api/engine/autopilot/arena/auto-prune",
     "/api/engine/autopilot/send-digest",

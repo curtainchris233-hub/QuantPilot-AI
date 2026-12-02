@@ -2473,6 +2473,78 @@
         "title": "DiagnosticsExportResponse",
         "type": "object"
       },
+      "EngineAutopilotCronTickResponse": {
+        "additionalProperties": true,
+        "properties": {
+          "age_minutes": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Age Minutes"
+          },
+          "autopilot": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Autopilot"
+          },
+          "mode": {
+            "default": "autopilot",
+            "title": "Mode",
+            "type": "string"
+          },
+          "morning_brief": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Morning Brief"
+          },
+          "ok": {
+            "default": true,
+            "title": "Ok",
+            "type": "boolean"
+          },
+          "skipped_fresh": {
+            "default": false,
+            "title": "Skipped Fresh",
+            "type": "boolean"
+          },
+          "status": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/EngineAutopilotStatusResponse"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "summary_plain_zh": {
+            "default": "",
+            "title": "Summary Plain Zh",
+            "type": "string"
+          }
+        },
+        "title": "EngineAutopilotCronTickResponse",
+        "type": "object"
+      },
       "EngineAutopilotDigestEmailResponse": {
         "additionalProperties": true,
         "properties": {
@@ -2760,14 +2832,29 @@
             "title": "Total Equity",
             "type": "number"
           },
+          "total_equity_cny": {
+            "default": 0.0,
+            "title": "Total Equity Cny",
+            "type": "number"
+          },
           "total_initial_capital": {
             "default": 0.0,
             "title": "Total Initial Capital",
             "type": "number"
           },
+          "total_initial_capital_cny": {
+            "default": 0.0,
+            "title": "Total Initial Capital Cny",
+            "type": "number"
+          },
           "total_pnl": {
             "default": 0.0,
             "title": "Total Pnl",
+            "type": "number"
+          },
+          "total_pnl_cny": {
+            "default": 0.0,
+            "title": "Total Pnl Cny",
             "type": "number"
           },
           "total_return_pct": {
@@ -2779,6 +2866,11 @@
             "default": 0,
             "title": "Total Virtual Trades",
             "type": "integer"
+          },
+          "usd_cny_rate": {
+            "default": 7.2,
+            "title": "Usd Cny Rate",
+            "type": "number"
           },
           "worst_drawdown_pct": {
             "default": 0.0,
@@ -3155,6 +3247,17 @@
       "EngineDeploymentItemResponse": {
         "additionalProperties": true,
         "properties": {
+          "account_currency": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Account Currency"
+          },
           "benchmark_symbol": {
             "title": "Benchmark Symbol",
             "type": "string"
@@ -3192,6 +3295,28 @@
           "current_equity": {
             "title": "Current Equity",
             "type": "number"
+          },
+          "equity_cny": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Equity Cny"
+          },
+          "equity_usd": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Equity Usd"
           },
           "guardian_reason_zh": {
             "anyOf": [
@@ -5100,6 +5225,100 @@
         "title": "EngineResearchTrialsListResponse",
         "type": "object"
       },
+      "EngineResendVaultStatusResponse": {
+        "additionalProperties": true,
+        "properties": {
+          "configured": {
+            "default": false,
+            "title": "Configured",
+            "type": "boolean"
+          },
+          "custom_sender_configured": {
+            "default": false,
+            "title": "Custom Sender Configured",
+            "type": "boolean"
+          },
+          "env_key_locked": {
+            "default": false,
+            "title": "Env Key Locked",
+            "type": "boolean"
+          },
+          "env_recipient_locked": {
+            "default": false,
+            "title": "Env Recipient Locked",
+            "type": "boolean"
+          },
+          "key_source": {
+            "default": "NONE",
+            "title": "Key Source",
+            "type": "string"
+          },
+          "message_plain_zh": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Message Plain Zh"
+          },
+          "ok": {
+            "default": true,
+            "title": "Ok",
+            "type": "boolean"
+          },
+          "ready_to_send": {
+            "default": false,
+            "title": "Ready To Send",
+            "type": "boolean"
+          },
+          "recipient_count": {
+            "default": 0,
+            "title": "Recipient Count",
+            "type": "integer"
+          },
+          "recipients_masked": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Recipients Masked",
+            "type": "array"
+          },
+          "requires_email_verification_to_modify": {
+            "default": false,
+            "title": "Requires Email Verification To Modify",
+            "type": "boolean"
+          },
+          "test_email_result": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Test Email Result"
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated At"
+          }
+        },
+        "title": "EngineResendVaultStatusResponse",
+        "type": "object"
+      },
       "EngineShadowArenaPruneResponse": {
         "additionalProperties": true,
         "properties": {
@@ -5206,6 +5425,151 @@
           "arena_headline_zh"
         ],
         "title": "EngineShadowArenaResponse",
+        "type": "object"
+      },
+      "EngineShadowDailyBriefResponse": {
+        "additionalProperties": true,
+        "properties": {
+          "action_guide_zh": {
+            "title": "Action Guide Zh",
+            "type": "string"
+          },
+          "available": {
+            "default": true,
+            "title": "Available",
+            "type": "boolean"
+          },
+          "cache_hit": {
+            "default": false,
+            "title": "Cache Hit",
+            "type": "boolean"
+          },
+          "consensus_picks": {
+            "default": [],
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Consensus Picks",
+            "type": "array"
+          },
+          "date_bjt": {
+            "title": "Date Bjt",
+            "type": "string"
+          },
+          "email_delivery": {
+            "additionalProperties": true,
+            "default": {},
+            "title": "Email Delivery",
+            "type": "object"
+          },
+          "email_html": {
+            "default": "",
+            "title": "Email Html",
+            "type": "string"
+          },
+          "fleet_summary": {
+            "additionalProperties": true,
+            "default": {},
+            "title": "Fleet Summary",
+            "type": "object"
+          },
+          "generated_at": {
+            "title": "Generated At",
+            "type": "string"
+          },
+          "markdown": {
+            "default": "",
+            "title": "Markdown",
+            "type": "string"
+          },
+          "risk_exits": {
+            "default": [],
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Risk Exits",
+            "type": "array"
+          },
+          "stance": {
+            "title": "Stance",
+            "type": "string"
+          },
+          "stance_label_zh": {
+            "title": "Stance Label Zh",
+            "type": "string"
+          },
+          "top_opportunities": {
+            "default": [],
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Top Opportunities",
+            "type": "array"
+          }
+        },
+        "required": [
+          "date_bjt",
+          "generated_at",
+          "stance",
+          "stance_label_zh",
+          "action_guide_zh"
+        ],
+        "title": "EngineShadowDailyBriefResponse",
+        "type": "object"
+      },
+      "EngineShadowMonitorFeedResponse": {
+        "additionalProperties": true,
+        "properties": {
+          "active_counts": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "default": {},
+            "title": "Active Counts",
+            "type": "object"
+          },
+          "available": {
+            "default": true,
+            "title": "Available",
+            "type": "boolean"
+          },
+          "email_channel": {
+            "additionalProperties": true,
+            "default": {},
+            "title": "Email Channel",
+            "type": "object"
+          },
+          "generated_at": {
+            "title": "Generated At",
+            "type": "string"
+          },
+          "headline_plain_zh": {
+            "default": "",
+            "title": "Headline Plain Zh",
+            "type": "string"
+          },
+          "items": {
+            "default": [],
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "total_count": {
+            "default": 0,
+            "title": "Total Count",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "generated_at"
+        ],
+        "title": "EngineShadowMonitorFeedResponse",
         "type": "object"
       },
       "EngineSignalBacktestResponse": {
@@ -19489,6 +19853,266 @@
           }
         },
         "summary": "Post Auto Prune Shadow Arena",
+        "tags": [
+          "Unified Strategy & Signal Engine v5"
+        ]
+      }
+    },
+    "/api/engine/autopilot/cron-tick": {
+      "post": {
+        "description": "Unified idempotent 7x24 cron & browser-visit auto-catchup endpoint (`autopilot` | `morning_brief` | `if_stale`).",
+        "operationId": "post_autopilot_cron_tick_api_engine_autopilot_cron_tick_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": true,
+                "default": {},
+                "title": "Payload",
+                "type": "object"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EngineAutopilotCronTickResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Post Autopilot Cron Tick",
+        "tags": [
+          "Unified Strategy & Signal Engine v5"
+        ]
+      }
+    },
+    "/api/engine/autopilot/daily-brief": {
+      "get": {
+        "description": "Return today's plain-Chinese Shadow Action Brief without requiring admin login.",
+        "operationId": "get_autopilot_public_daily_brief_api_engine_autopilot_daily_brief_get",
+        "parameters": [
+          {
+            "description": "Force rebuild of today's Shadow Morning/Evening Action Brief",
+            "in": "query",
+            "name": "refresh",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "Force rebuild of today's Shadow Morning/Evening Action Brief",
+              "title": "Refresh",
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EngineShadowDailyBriefResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Autopilot Public Daily Brief",
+        "tags": [
+          "Unified Strategy & Signal Engine v5"
+        ]
+      },
+      "post": {
+        "description": "Rebuild today's Shadow Action Brief and optionally deliver it via Resend.",
+        "operationId": "post_autopilot_public_daily_brief_api_engine_autopilot_daily_brief_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": true,
+                "default": {},
+                "title": "Payload",
+                "type": "object"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EngineShadowDailyBriefResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Post Autopilot Public Daily Brief",
+        "tags": [
+          "Unified Strategy & Signal Engine v5"
+        ]
+      }
+    },
+    "/api/engine/autopilot/email-vault": {
+      "get": {
+        "description": "Return strictly non-secret Resend API-Key & recipient configuration status (Env-first, Fernet DB fallback).",
+        "operationId": "get_autopilot_email_vault_status_api_engine_autopilot_email_vault_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EngineResendVaultStatusResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Get Autopilot Email Vault Status",
+        "tags": [
+          "Unified Strategy & Signal Engine v5"
+        ]
+      },
+      "post": {
+        "description": "Save Resend API-Key & recipient email encrypted with Fernet in PostgreSQL (write-only, masked, anti-tamper).",
+        "operationId": "post_autopilot_email_vault_config_api_engine_autopilot_email_vault_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": true,
+                "default": {},
+                "title": "Payload",
+                "type": "object"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EngineResendVaultStatusResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Post Autopilot Email Vault Config",
+        "tags": [
+          "Unified Strategy & Signal Engine v5"
+        ]
+      }
+    },
+    "/api/engine/autopilot/monitor-feed": {
+      "get": {
+        "description": "Return live Shadow L1/L2 signals & L3 market anomalies without requiring admin login.",
+        "operationId": "get_autopilot_public_monitor_feed_api_engine_autopilot_monitor_feed_get",
+        "parameters": [
+          {
+            "description": "ALL | L1 | L2 | L3",
+            "in": "query",
+            "name": "level",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "ALL | L1 | L2 | L3",
+              "title": "Level"
+            }
+          },
+          {
+            "description": "Include L3 cross-market volume/gap anomalies",
+            "in": "query",
+            "name": "include_anomalies",
+            "required": false,
+            "schema": {
+              "default": true,
+              "description": "Include L3 cross-market volume/gap anomalies",
+              "title": "Include Anomalies",
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EngineShadowMonitorFeedResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Autopilot Public Monitor Feed",
         "tags": [
           "Unified Strategy & Signal Engine v5"
         ]

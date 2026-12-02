@@ -386,6 +386,17 @@ export interface components {
       worker_summary?: Record<string, unknown>;
       [key: string]: unknown;
     };
+    EngineAutopilotCronTickResponse: {
+      age_minutes?: number | null;
+      autopilot?: Record<string, unknown> | null;
+      mode?: string;
+      morning_brief?: Record<string, unknown> | null;
+      ok?: boolean;
+      skipped_fresh?: boolean;
+      status?: components["schemas"]["EngineAutopilotStatusResponse"] | null;
+      summary_plain_zh?: string;
+      [key: string]: unknown;
+    };
     EngineAutopilotDigestEmailResponse: {
       delivery_stage?: string | null;
       error?: string | null;
@@ -432,10 +443,14 @@ export interface components {
       recent_signals?: Array<components["schemas"]["EngineFormalSignalItemResponse"]>;
       running_count?: number;
       total_equity?: number;
+      total_equity_cny?: number;
       total_initial_capital?: number;
+      total_initial_capital_cny?: number;
       total_pnl?: number;
+      total_pnl_cny?: number;
       total_return_pct?: number;
       total_virtual_trades?: number;
+      usd_cny_rate?: number;
       worst_drawdown_pct?: number;
       [key: string]: unknown;
     };
@@ -503,12 +518,15 @@ export interface components {
       [key: string]: unknown;
     };
     EngineDeploymentItemResponse: {
+      account_currency?: string | null;
       benchmark_symbol: string;
       cash: number;
       classification: string;
       code_hash?: string | null;
       created_at?: string | null;
       current_equity: number;
+      equity_cny?: number | null;
+      equity_usd?: number | null;
       guardian_reason_zh?: string | null;
       guardian_state: string;
       id: number;
@@ -829,6 +847,22 @@ export interface components {
       total_parameter_trials?: number;
       [key: string]: unknown;
     };
+    EngineResendVaultStatusResponse: {
+      configured?: boolean;
+      custom_sender_configured?: boolean;
+      env_key_locked?: boolean;
+      env_recipient_locked?: boolean;
+      key_source?: string;
+      message_plain_zh?: string | null;
+      ok?: boolean;
+      ready_to_send?: boolean;
+      recipient_count?: number;
+      recipients_masked?: Array<string>;
+      requires_email_verification_to_modify?: boolean;
+      test_email_result?: Record<string, unknown> | null;
+      updated_at?: string | null;
+      [key: string]: unknown;
+    };
     EngineShadowArenaPruneResponse: {
       arena: components["schemas"]["EngineShadowArenaResponse"];
       dry_run?: boolean;
@@ -848,6 +882,33 @@ export interface components {
       leaderboard?: Array<Record<string, unknown>>;
       total_strategies?: number;
       watch_count?: number;
+      [key: string]: unknown;
+    };
+    EngineShadowDailyBriefResponse: {
+      action_guide_zh: string;
+      available?: boolean;
+      cache_hit?: boolean;
+      consensus_picks?: Array<Record<string, unknown>>;
+      date_bjt: string;
+      email_delivery?: Record<string, unknown>;
+      email_html?: string;
+      fleet_summary?: Record<string, unknown>;
+      generated_at: string;
+      markdown?: string;
+      risk_exits?: Array<Record<string, unknown>>;
+      stance: string;
+      stance_label_zh: string;
+      top_opportunities?: Array<Record<string, unknown>>;
+      [key: string]: unknown;
+    };
+    EngineShadowMonitorFeedResponse: {
+      active_counts?: Record<string, number>;
+      available?: boolean;
+      email_channel?: Record<string, unknown>;
+      generated_at: string;
+      headline_plain_zh?: string;
+      items?: Array<Record<string, unknown>>;
+      total_count?: number;
       [key: string]: unknown;
     };
     EngineSignalBacktestResponse: {
@@ -2892,6 +2953,7 @@ export type DataSourceHealthItem = components["schemas"]["DataSourceHealthItem"]
 export type DatasetImportResponse = components["schemas"]["DatasetImportResponse"];
 export type DexPretradeCheckResponse = components["schemas"]["DexPretradeCheckResponse"];
 export type DiagnosticsExportResponse = components["schemas"]["DiagnosticsExportResponse"];
+export type EngineAutopilotCronTickResponse = components["schemas"]["EngineAutopilotCronTickResponse"];
 export type EngineAutopilotDigestEmailResponse = components["schemas"]["EngineAutopilotDigestEmailResponse"];
 export type EngineAutopilotRunResponse = components["schemas"]["EngineAutopilotRunResponse"];
 export type EngineAutopilotStatusResponse = components["schemas"]["EngineAutopilotStatusResponse"];
@@ -2923,8 +2985,11 @@ export type EngineQuantAnalysisRadarResponse = components["schemas"]["EngineQuan
 export type EngineQuantLaunchShadowResponse = components["schemas"]["EngineQuantLaunchShadowResponse"];
 export type EngineQuantSymbolAnalysisResponse = components["schemas"]["EngineQuantSymbolAnalysisResponse"];
 export type EngineResearchTrialsListResponse = components["schemas"]["EngineResearchTrialsListResponse"];
+export type EngineResendVaultStatusResponse = components["schemas"]["EngineResendVaultStatusResponse"];
 export type EngineShadowArenaPruneResponse = components["schemas"]["EngineShadowArenaPruneResponse"];
 export type EngineShadowArenaResponse = components["schemas"]["EngineShadowArenaResponse"];
+export type EngineShadowDailyBriefResponse = components["schemas"]["EngineShadowDailyBriefResponse"];
+export type EngineShadowMonitorFeedResponse = components["schemas"]["EngineShadowMonitorFeedResponse"];
 export type EngineSignalBacktestResponse = components["schemas"]["EngineSignalBacktestResponse"];
 export type EngineSignalCatalogResponse = components["schemas"]["EngineSignalCatalogResponse"];
 export type EngineSignalConfigResponse = components["schemas"]["EngineSignalConfigResponse"];
@@ -5734,6 +5799,66 @@ export interface operations {
       };
     };
   };
+  get_autopilot_email_vault_status_api_engine_autopilot_email_vault_get: {
+    parameters: {
+      path?: never;
+      query?: never;
+      header?: never;
+    };
+    requestBody?: never;
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["EngineResendVaultStatusResponse"];
+        };
+      };
+    };
+  };
+  get_autopilot_public_daily_brief_api_engine_autopilot_daily_brief_get: {
+    parameters: {
+      path?: never;
+      query?: {
+        refresh?: boolean;
+      };
+      header?: never;
+    };
+    requestBody?: never;
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["EngineShadowDailyBriefResponse"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  get_autopilot_public_monitor_feed_api_engine_autopilot_monitor_feed_get: {
+    parameters: {
+      path?: never;
+      query?: {
+        include_anomalies?: boolean;
+        level?: string | null;
+      };
+      header?: never;
+    };
+    requestBody?: never;
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["EngineShadowMonitorFeedResponse"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
   get_bars_api_market_bars__symbol__get: {
     parameters: {
       path: {
@@ -7469,6 +7594,78 @@ export interface operations {
       };
     };
   };
+  post_autopilot_cron_tick_api_engine_autopilot_cron_tick_post: {
+    parameters: {
+      path?: never;
+      query?: never;
+      header?: never;
+    };
+    requestBody?: {
+      content: {
+        "application/json": Record<string, unknown>;
+      };
+    };
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["EngineAutopilotCronTickResponse"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  post_autopilot_email_vault_config_api_engine_autopilot_email_vault_post: {
+    parameters: {
+      path?: never;
+      query?: never;
+      header?: never;
+    };
+    requestBody?: {
+      content: {
+        "application/json": Record<string, unknown>;
+      };
+    };
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["EngineResendVaultStatusResponse"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  post_autopilot_public_daily_brief_api_engine_autopilot_daily_brief_post: {
+    parameters: {
+      path?: never;
+      query?: never;
+      header?: never;
+    };
+    requestBody?: {
+      content: {
+        "application/json": Record<string, unknown>;
+      };
+    };
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["EngineShadowDailyBriefResponse"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
   post_deploy_copilot_strategy_to_shadow_api_engine_copilot_deploy_shadow_post: {
     parameters: {
       path?: never;
@@ -8746,6 +8943,20 @@ export interface paths {
   };
   "/api/engine/autopilot/arena/auto-prune": {
     post: operations["post_auto_prune_shadow_arena_api_engine_autopilot_arena_auto_prune_post"];
+  };
+  "/api/engine/autopilot/cron-tick": {
+    post: operations["post_autopilot_cron_tick_api_engine_autopilot_cron_tick_post"];
+  };
+  "/api/engine/autopilot/daily-brief": {
+    get: operations["get_autopilot_public_daily_brief_api_engine_autopilot_daily_brief_get"];
+    post: operations["post_autopilot_public_daily_brief_api_engine_autopilot_daily_brief_post"];
+  };
+  "/api/engine/autopilot/email-vault": {
+    get: operations["get_autopilot_email_vault_status_api_engine_autopilot_email_vault_get"];
+    post: operations["post_autopilot_email_vault_config_api_engine_autopilot_email_vault_post"];
+  };
+  "/api/engine/autopilot/monitor-feed": {
+    get: operations["get_autopilot_public_monitor_feed_api_engine_autopilot_monitor_feed_get"];
   };
   "/api/engine/autopilot/run": {
     post: operations["post_run_engine_autopilot_api_engine_autopilot_run_post"];

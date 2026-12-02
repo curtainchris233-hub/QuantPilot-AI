@@ -6,7 +6,6 @@ import {
   CheckCircle2,
   Clock,
   FileText,
-  Lock,
   Mail,
   RefreshCw,
   Send,
@@ -17,12 +16,15 @@ import {
   ApiError,
   fetchDailyReportDetail,
   fetchDailyReportHistory,
+  fetchShadowDailyBrief,
   generateDailyReportNow,
+  generateOrSendShadowDailyBrief,
   sendDailyReportEmail,
   testSendDailyReportEmail,
   type DailyReportDeliveryItem,
   type DailyReportDetailResponse,
   type DailyReportHistoryItem,
+  type EngineShadowDailyBriefResponse,
 } from "@/lib/api";
 import { useViewer } from "@/lib/viewer";
 import { BriefMarkdown } from "@/components/BriefMarkdown";
@@ -37,6 +39,7 @@ import {
   Notice,
   Pill,
   SegmentedTabs,
+  fmtMoney,
   formatDateTime,
 } from "@/components/ui";
 import { useToast } from "@/components/motion";
@@ -168,24 +171,7 @@ export function DailyReportCenter() {
   }
 
   if (!canAccessPrivate) {
-    return (
-      <Card>
-        <EmptyBlock
-          title="每日私有投研日报与邮件投递记录仅向管理员开放"
-          description="每日日报包含私有观察池、正式交易信号与收件箱投递回执；公开访客可切至「每周复盘归因周报」查看脱敏公开版。"
-          action={
-            <Button
-              size="sm"
-              variant="primary"
-              href="/login?next=%2Fsignals%3Ftab%3Dbrief"
-              icon={<Lock className="h-3.5 w-3.5" />}
-            >
-              管理员登录查看每日日报
-            </Button>
-          }
-        />
-      </Card>
-    );
+    return <PublicShadowDailyBriefPanel />;
   }
 
   const handleSelectDate = (dateStr: string) => {
@@ -572,3 +558,220 @@ export function DailyReportCenter() {
   );
 }
 
+function PublicShadowDailyBriefPanel() {
+  const { toast } = useToast();
+  const [brief, setBrief] = useState<EngineShadowDailyBriefResponse | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [refreshing, setRefreshing] = useState(false);
+  const [sendingEmail, setSendingEmail] = useState(false);
+  const [viewMode, setViewMode] = useState<"markdown" | "email">("markdown");
+
+  const loadBrief = useCallback(async (force = false) => {
+    if (force) setRefreshing(true);
+    else setLoading(true);
+    setError(null);
+    try {
+      const res = await fetchShadowDailyBrief(force);
+      setBrief(res);
+      if (force) {
+        toast({
+          tone: "success",
+          title: "今日实战早晚报已刷新",
+          description: res.stance_label_zh,
+        });
+      }
+    } catch (e) {
+      setError((e as ApiError).message || "读取实战早晚报失败");
+    } finally {
+      setLoading(false);
+      setRefreshing(false);
+    }
+  }, [toast]);
+
+  useEffect(() => {
+    void loadBrief(false);
+  }, [loadBrief]);
+
+  const handleSendToEmail = async () => {
+    setSendingEmail(true);
+    try {
+      const res = await generateOrSendShadowDailyBrief({
+        force_refresh: true,
+        send_email: true,
+        force_email: true,
+      });
+      setBrief(res);
+      const deliv = res.email_delivery || {};
+      toast({
+        tone: deliv.ok ? "success" : "warn",
+        title: deliv.ok ? "实战早晚报已通过 Resend 发出" : "站内早晚报已生成（邮件未发出）",
+        description:
+          deliv.message_plain_zh ||
+          "如需接收邮件，请在「今日买卖机会」或「系统配置」中绑定 Resend API-Key 与收件邮箱。",
+      });
+    } catch (e) {
+      toast({
+        tone: "danger",
+        title: "发送早晚报邮件失败",
+        description: (e as ApiError).message || "请稍后重试。",
+      });
+    } finally {
+      setSendingEmail(false);
+    }
+  };
+
+  if (loading && !brief) {
+    return (
+      <Card>
+        <LoadingBlock label="正在生成 50/30/20 自动影子盘今日实战早晚报…" rows={4} />
+      </Card>
+    );
+  }
+
+  if (error && !brief) {
+    return (
+      <Card>
+        <ErrorBlock title="实战早晚报加载失败" message={error} onRetry={() => void loadBrief(true)} />
+      </Card>
+    );
+  }
+
+  if (!brief) return null;
+
+  const stanceTone =
+    brief.stance === "OFFENSIVE"
+      ? "positive"
+      : brief.stance === "DEFENSIVE"
+        ? "caution"
+        : "accent";
+  const fs = brief.fleet_summary || {};
+
+  return (
+    <div className="space-y-3" data-testid="shadow-daily-brief-panel">
+      <Card>
+        <CardHeader
+          className={CARD_HEAD}
+          title={
+            <span className="flex flex-wrap items-center gap-2">
+              <Mail className="h-4 w-4 text-accent" aria-hidden />
+              <span>今日实战早晚报 · 自动影子盘与六维焦点</span>
+              <Pill tone={stanceTone}>{brief.stance_label_zh}</Pill>
+              <Badge tone="neutral">{brief.date_bjt} BJT</Badge>
+            </span>
+          }
+          description="每日 08:00 BJT 自动汇总 50/30/20 跨市场影子盘、多策略共识与六维高分机会；弱势市况直说「管住手」，无需管理员登录即可阅读与重发。"
+          aside={
+            <div className="flex flex-wrap items-center gap-1.5">
+              <Button
+                size="sm"
+                variant="secondary"
+                loading={refreshing}
+                icon={<RefreshCw className="h-3.5 w-3.5" aria-hidden />}
+                onClick={() => void loadBrief(true)}
+              >
+                立即刷新早晚报
+              </Button>
+              <Button
+                size="sm"
+                variant="primary"
+                loading={sendingEmail}
+                icon={<Send className="h-3.5 w-3.5" aria-hidden />}
+                onClick={() => void handleSendToEmail()}
+              >
+                通过 Resend 发送至邮箱
+              </Button>
+            </div>
+          }
+        />
+
+        <div className="space-y-4 p-4">
+          <Notice
+            tone={brief.stance === "DEFENSIVE" ? "warn" : "info"}
+            title={`今日行动定调：${brief.stance_label_zh}`}
+          >
+            <span className="text-micro">{brief.action_guide_zh}</span>
+          </Notice>
+
+          <div className="grid grid-cols-2 gap-2.5 lg:grid-cols-4">
+            <div className="rounded-subcard border border-line bg-panelSolid p-3">
+              <div className="text-nano text-muted">运行中全天候影子舰队</div>
+              <div className="num mt-1 text-title font-bold text-ink">
+                {fs.running_count ?? 5}/{fs.fleet_count ?? 5} 套
+              </div>
+              <div className="mt-0.5 text-nano text-muted">美股 50% · 港/A股 30% · 加密 20%</div>
+            </div>
+            <div className="rounded-subcard border border-line bg-panelSolid p-3">
+              <div className="text-nano text-muted">虚拟总资产 (USD / CNY)</div>
+              <div className="num mt-1 text-body font-bold text-ink">
+                {fmtMoney(fs.total_equity_usd ?? 500000, 0, "USD")}
+              </div>
+              <div className="num mt-0.5 text-nano text-muted">
+                约 {fmtMoney(fs.total_equity_cny ?? 3600000, 0, "CNY")}
+              </div>
+            </div>
+            <div className="rounded-subcard border border-line bg-panelSolid p-3">
+              <div className="text-nano text-muted">累计模拟收益 / 最大回撤</div>
+              <div className="num mt-1 text-title font-bold text-ink">
+                {(fs.total_return_pct ?? 0) >= 0 ? "+" : ""}
+                {(fs.total_return_pct ?? 0).toFixed(2)}%
+              </div>
+              <div className="num mt-0.5 text-nano text-muted">
+                最大回撤 -{(fs.worst_drawdown_pct ?? 0).toFixed(1)}% · 成交 {fs.total_virtual_trades ?? 0} 笔
+              </div>
+            </div>
+            <div className="rounded-subcard border border-line bg-panelSolid p-3">
+              <div className="text-nano text-muted">今日焦点 / 风控信号</div>
+              <div className="num mt-1 text-title font-bold text-ink">
+                {brief.consensus_picks.length + brief.top_opportunities.length} 项焦点
+              </div>
+              <div className="num mt-0.5 text-nano text-muted">
+                风控止损/锁利 {brief.risk_exits.length} 条
+              </div>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <SegmentedTabs<"markdown" | "email">
+              ariaLabel="切换实战早晚报展示形式"
+              size="sm"
+              value={viewMode}
+              onChange={setViewMode}
+              items={[
+                { id: "markdown", label: "站内大白话研读" },
+                { id: "email", label: "手机邮件 HTML 预览" },
+              ]}
+            />
+            <span className="text-nano text-muted">
+              生成时间：{formatDateTime(brief.generated_at)}
+            </span>
+          </div>
+
+          {viewMode === "email" ? (
+            <div className="space-y-2">
+              <Notice tone="info">
+                <span className="inline-flex items-center gap-1.5 text-micro">
+                  <Smartphone className="h-3.5 w-3.5" aria-hidden />
+                  下方为每日 08:00 BJT 发往 Resend 收件箱的手机端 HTML 邮件沙箱预览。
+                </span>
+              </Notice>
+              <div className="flex justify-center rounded-control border border-line bg-surface p-3">
+                <iframe
+                  title={`QuantPilot 实战早晚报预览 ${brief.date_bjt}`}
+                  srcDoc={brief.email_html}
+                  sandbox=""
+                  style={{ backgroundColor: "#ffffff" }}
+                  className="h-[560px] w-full max-w-[660px] rounded-lg border border-line"
+                />
+              </div>
+            </div>
+          ) : (
+            <div className="rounded-control border border-line bg-card px-4 py-3">
+              <BriefMarkdown markdown={brief.markdown} />
+            </div>
+          )}
+        </div>
+      </Card>
+    </div>
+  );
+}

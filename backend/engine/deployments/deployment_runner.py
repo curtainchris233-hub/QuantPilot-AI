@@ -1175,10 +1175,31 @@ def step_deployment(
             _evaluate_guardian(dep, ver, closed_cnt)
 
             # ------------------------------------------------------------------
-            # 4) Close Signal Evaluation (State-Change-Only + Dedupe Watermark)
+            # 4) Close Signal Evaluation (Regime Cash-Shield + Daily ATR Stop/Trail + Dedupe Watermark)
             # ------------------------------------------------------------------
             desired_weights_pct: Optional[Dict[str, float]] = None
             reason_by_sym: Dict[str, str] = {}
+            risk_stop_syms: set[str] = set()
+
+            regime_shield_enabled = bool(frozen_params.get("regime_cash_shield", True))
+            daily_atr_stop_enabled = bool(
+                dep.mode == "VIRTUAL_PAPER" and frozen_params.get("daily_atr_stop_enabled", True)
+            )
+            regime_scale = 1.0
+            regime_note_zh = ""
+            if regime_shield_enabled and not bench_df.empty:
+                b_slice = bench_df.loc[bench_df.index <= dk, "close"]
+                if len(b_slice) >= 50:
+                    ma_win = 200 if len(b_slice) >= 200 else 50
+                    b_close = float(b_slice.iloc[-1])
+                    b_ma = float(b_slice.tail(ma_win).mean())
+                    b_prev20 = float(b_slice.iloc[-21]) if len(b_slice) >= 21 else b_close
+                    b_ret20 = (b_close / max(b_prev20, 1e-9)) - 1.0
+                    if b_close < b_ma and b_ret20 < -0.03:
+                        regime_scale = 0.40
+                        regime_note_zh = (
+                            f"【大盘弱势保护伞已开启：基准 {dep.benchmark_symbol} 收盘 {b_close:.2f} 跌破 {ma_win} 日均线且 20 日回撤 {b_ret20 * 100:.1f}%，自动降为 ≤40% 仓位并保留 ≥60% 现金避险】"
+                        )
 
             if kind_norm == "dsl_cross_section" and compiled_dsl is not None:
                 if _is_causal_rebalance_day(dk, prev_date_cursor, eff_rebalance):
@@ -1197,11 +1218,13 @@ def step_deployment(
                             for it in (eval_res.get("selected") or [])
                         }
                         capped = _apply_weight_cap(raw_w, 0.35)
-                        desired_weights_pct = {s: round(w * 100.0, 2) for s, w in capped.items()}
+                        desired_weights_pct = {
+                            s: round(w * 100.0 * regime_scale, 2) for s, w in capped.items()
+                        }
                         for it in eval_res.get("selected") or []:
                             s_code = it["symbol"]
                             reason_by_sym[s_code] = (
-                                f"满足过滤条件且截面综合得分排第 #{it['rank']}（得分 {it.get('score')}），入选 {eff_rebalance} Top-{eff_top_n} 轮动组合"
+                                f"满足过滤条件且截面综合得分排第 #{it['rank']}（得分 {it.get('score')}），入选 {eff_rebalance} Top-{eff_top_n} 轮动组合{regime_note_zh}"
                             )
             else:
                 day_intents = v2_intents_by_date.get(dk)
@@ -1221,9 +1244,84 @@ def step_deployment(
                                 cur_map[sym] = 0.0
                                 reason_by_sym[sym] = rsn
                             elif act in ("TARGET_PCT", "BUY_SHARES") and val > 0:
-                                cur_map[sym] = min(round(val * 100.0, 2), slot_pct) if act == "TARGET_PCT" else slot_pct
-                                reason_by_sym[sym] = rsn
+                                base_pct = min(round(val * 100.0, 2), slot_pct) if act == "TARGET_PCT" else slot_pct
+                                cur_map[sym] = round(base_pct * regime_scale, 2)
+                                reason_by_sym[sym] = f"{rsn}{regime_note_zh}"
                     desired_weights_pct = cur_map
+
+            # Daily per-position ATR Hard Stop & Trailing Profit Lock (runs every trading day, even between rebalances!)
+            if daily_atr_stop_enabled:
+                pending_sell_syms = {
+                    r.symbol
+                    for r in db.query(EngineVirtualOrder)
+                    .filter(
+                        EngineVirtualOrder.deployment_id == dep.id,
+                        EngineVirtualOrder.status == "PENDING_NEXT_OPEN",
+                        EngineVirtualOrder.side == "SELL",
+                    )
+                    .all()
+                }
+                for sym, pr in pos_rows.items():
+                    if pr.quantity <= 1e-9 or sym in pending_sell_syms:
+                        continue
+                    b_now = bar_lookup.get(sym, {}).get(dk)
+                    if b_now is None or b_now["close"] <= 0:
+                        continue
+                    spec_chk = specs.get(sym) or resolve_market_execution_spec(sym)
+                    # Respect A-share T+1: cannot queue same-day stop if bought today, wait until next bar
+                    if spec_chk.t_plus_one and pr.last_buy_date == dk:
+                        continue
+                    entry_px = float(pr.avg_entry_price or 0.0)
+                    if entry_px <= 0:
+                        continue
+                    close_px = float(b_now["close"])
+                    panel_s = prepared.feature_panels.get(sym)
+                    atr_cur = (
+                        float(panel_s.loc[dk, "atr_14"])
+                        if (panel_s is not None and dk in panel_s.index and pd.notna(panel_s.loc[dk, "atr_14"]))
+                        else entry_px * 0.035
+                    )
+                    if atr_cur <= 0:
+                        atr_cur = entry_px * 0.035
+
+                    df_s = prepared.ohlcv_by_symbol.get(sym)
+                    peak_close = entry_px
+                    if df_s is not None and not df_s.empty:
+                        buy_dt = pr.last_buy_date or target_dates[0]
+                        held_closes = df_s.loc[(df_s.index >= buy_dt) & (df_s.index <= dk), "close"]
+                        if not held_closes.empty:
+                            peak_close = max(entry_px, float(held_closes.max()))
+
+                    hard_stop_px = max(entry_px - 2.0 * atr_cur, entry_px * 0.92)
+                    trail_active = peak_close >= entry_px * 1.15
+                    trail_stop_px = peak_close - 2.2 * atr_cur
+
+                    stop_reason_zh: Optional[str] = None
+                    is_hard_stop = False
+                    if close_px <= hard_stop_px:
+                        is_hard_stop = True
+                        loss_pct = ((close_px / entry_px) - 1.0) * 100.0
+                        stop_reason_zh = (
+                            f"触发日度 ATR 硬止损保护：收盘 {close_px:.2f} 跌破防守线 {hard_stop_px:.2f}（浮亏 {loss_pct:.1f}%），次日开盘果断清仓控回撤"
+                        )
+                    elif trail_active and close_px <= trail_stop_px and close_px > entry_px * 1.02:
+                        gain_pct = ((close_px / entry_px) - 1.0) * 100.0
+                        peak_pct = ((peak_close / entry_px) - 1.0) * 100.0
+                        stop_reason_zh = (
+                            f"触发移动止盈锁利：持仓最高曾浮盈 +{peak_pct:.1f}%（最高收盘 {peak_close:.2f}），现回落超 2.2×ATR 至 {close_px:.2f}，次日开盘落袋锁定 +{gain_pct:.1f}% 利润（防坐过山车）"
+                        )
+
+                    if stop_reason_zh:
+                        if desired_weights_pct is None:
+                            desired_weights_pct = {
+                                s_hold: round((float(p_hold.market_value) / max(cur_eq, 1e-9)) * 100.0, 2)
+                                for s_hold, p_hold in pos_rows.items()
+                                if p_hold.quantity > 1e-9
+                            }
+                        desired_weights_pct[sym] = 0.0
+                        reason_by_sym[sym] = stop_reason_zh
+                        if is_hard_stop:
+                            risk_stop_syms.add(sym)
 
             if desired_weights_pct is not None:
                 # Baseline current target weights per symbol (from virtual position or active signal)
@@ -1246,7 +1344,9 @@ def step_deployment(
                     delta_w = new_w - prev_w
 
                     # State-change-only filter (Manual Ch. 11.1 #4): skip unchanged holdings!
-                    if prev_w <= 0.1 and new_w >= 1.0:
+                    if sym in risk_stop_syms and prev_w >= 0.5 and new_w <= 0.1:
+                        action = "RISK_STOP"
+                    elif prev_w <= 0.1 and new_w >= 1.0:
                         action = "ENTRY"
                     elif prev_w >= 0.5 and new_w <= 0.1:
                         action = "EXIT"
@@ -1363,10 +1463,12 @@ def step_deployment(
                                 reason_zh=rsn,
                             )
                             db.add(v_ord)
+                            db.flush()
 
             dep.last_watermark_date = dk
             dep.total_evaluations = int(dep.total_evaluations or 0) + 1
             prev_date_cursor = dk
+            db.flush()
 
         # Refresh 1D/5D/20D posterior outcomes across all matured signals
         _update_posterior_outcomes_for_deployment(db, dep, prepared.ohlcv_by_symbol)

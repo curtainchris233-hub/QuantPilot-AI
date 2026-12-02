@@ -44,10 +44,10 @@ DEFAULT_SHADOW_FLEET: List[Dict[str, Any]] = [
         "template_id": "autopilot_us_core_trend_v1",
         "version_tag": "v1.0-shadow",
         "name_zh": "美股龙头趋势回踩轮动（自动影子盘）",
-        "summary_plain_zh": "在美股高流动性核心龙头中，筛选站稳 50 日均线且未过热的标的，按 20/60 日强势动量+低波动风险平价每周自动模拟调仓。",
+        "summary_plain_zh": "在美股高流动性核心龙头中，筛选站稳 50 日均线且未过热的标的，配合大盘牛熊保护伞与单票 ATR 移动止盈止损每周自动调仓（配比 25%）。",
         "universe_ref": "pool:US",
         "benchmark_symbol": "QQQ",
-        "initial_capital": 100000.0,
+        "initial_capital": 125000.0,
         "max_allowed_dd_pct": 15.0,
         "dsl": {
             "name_zh": "美股龙头趋势回踩轮动（自动影子盘）",
@@ -60,16 +60,16 @@ DEFAULT_SHADOW_FLEET: List[Dict[str, Any]] = [
             "rebalance": "weekly",
             "weight_scheme": "inverse_vol",
         },
-        "verdict_summary_zh": "系统默认内置基准影子策略：严格使用闭合日线与次日开盘价撮合，内置 15% 最大回撤自动风控暂停。",
+        "verdict_summary_zh": "美股主力影子策略（25% 仓位权重）：闭合日线次日开盘撮合 + 大盘弱势降仓 + 单票 ATR 止损止盈。",
     },
     {
         "template_id": "autopilot_ai_semi_vanguard_v1",
         "version_tag": "v1.0-shadow",
         "name_zh": "AI 算力与半导体强势先锋（自动影子盘）",
-        "summary_plain_zh": "聚焦全球半导体与算力龙头（美/港/A 跨市场），捕捉 20 日均线之上的主升动量核心，按因子得分加权自动模拟跟踪。",
+        "summary_plain_zh": "聚焦全球半导体与算力核心龙头，捕捉 20 日均线之上的主升动量核心，盈利拉开后自动启动移动止盈锁利（配比 25%）。",
         "universe_ref": "theme:semiconductor",
         "benchmark_symbol": "QQQ",
-        "initial_capital": 100000.0,
+        "initial_capital": 125000.0,
         "max_allowed_dd_pct": 18.0,
         "dsl": {
             "name_zh": "AI 算力与半导体强势先锋（自动影子盘）",
@@ -82,29 +82,73 @@ DEFAULT_SHADOW_FLEET: List[Dict[str, Any]] = [
             "rebalance": "weekly",
             "weight_scheme": "score_weighted",
         },
-        "verdict_summary_zh": "系统默认内置行业轮动影子策略：高弹性算力半导体赛道，内置 18% 回撤熔断红线。",
+        "verdict_summary_zh": "美股/全球算力进攻影子策略（25% 仓位权重）：主升浪精选 + 18% 回撤熔断红线 + 移动止盈。",
     },
     {
-        "template_id": "autopilot_global_lowvol_defense_v1",
+        "template_id": "autopilot_hk_tech_core_v1",
         "version_tag": "v1.0-shadow",
-        "name_zh": "全球 AI 基础设施低波防守（自动影子盘）",
-        "summary_plain_zh": "在美港 AI 云巨头与算力基础设施池中，优先挑选低波动且中期趋势稳健的资产，作为影子组合的稳健压舱石。",
-        "universe_ref": "theme:ai_infra",
-        "benchmark_symbol": "SPY",
-        "initial_capital": 100000.0,
-        "max_allowed_dd_pct": 12.0,
+        "name_zh": "港股科技与核心龙头双核（自动影子盘）",
+        "summary_plain_zh": "覆盖恒生科技与港股高流动性龙头（整手与印花税真实计费），在大盘企稳期捕捉港股主升修复波段（配比 15%）。",
+        "universe_ref": "pool:HK",
+        "benchmark_symbol": "2800.HK",
+        "initial_capital": 585000.0,
+        "max_allowed_dd_pct": 15.0,
         "dsl": {
-            "name_zh": "全球 AI 基础设施低波防守（自动影子盘）",
-            "summary_plain_zh": "美港科技基础设施低波稳健轮动（Top 4）",
-            "universe": "theme:ai_infra",
-            "benchmark_symbol": "SPY",
-            "filter": "close > sma_50 and volatility_20d < 0.55",
-            "order_by": "0.50 * (1 - rank(volatility_20d)) + 0.50 * rank(ret_60d)",
-            "top_n": 4,
+            "name_zh": "港股科技与核心龙头双核（自动影子盘）",
+            "summary_plain_zh": "港股重点龙头趋势与低波优选（Top 3）",
+            "universe": "pool:HK",
+            "benchmark_symbol": "2800.HK",
+            "filter": "close > sma_20 and rsi_14 < 75",
+            "order_by": "0.55 * rank(ret_20d) + 0.25 * rank(ret_60d) - 0.20 * rank(volatility_20d)",
+            "top_n": 3,
             "rebalance": "weekly",
             "weight_scheme": "inverse_vol",
         },
-        "verdict_summary_zh": "系统默认内置防守影子策略：低波优先 + 12% 严格回撤红线，平衡进攻组合波动。",
+        "verdict_summary_zh": "港股核心影子策略（HK$585k ≈ $75k，15% 权重）：真实港股整手与印花税计费 + 2800.HK 牛熊保护伞。",
+    },
+    {
+        "template_id": "autopilot_cn_bluechip_shield_v1",
+        "version_tag": "v1.0-shadow",
+        "name_zh": "A 股核心蓝筹趋势稳健（自动影子盘）",
+        "summary_plain_zh": "精选沪深高流动性行业龙头与宽基 ETF（严格遵循 T+1 与 100 股整手规则），趋势向上吃波段、弱势握现金（配比 15%）。",
+        "universe_ref": "pool:CN",
+        "benchmark_symbol": "510300.SH",
+        "initial_capital": 540000.0,
+        "max_allowed_dd_pct": 12.0,
+        "dsl": {
+            "name_zh": "A 股核心蓝筹趋势稳健（自动影子盘）",
+            "summary_plain_zh": "沪深核心龙头趋势低波周频精选（Top 3）",
+            "universe": "pool:CN",
+            "benchmark_symbol": "510300.SH",
+            "filter": "close > sma_20 and rsi_14 < 74",
+            "order_by": "0.50 * rank(ret_20d) + 0.30 * rank(ret_60d) - 0.20 * rank(volatility_20d)",
+            "top_n": 3,
+            "rebalance": "weekly",
+            "weight_scheme": "inverse_vol",
+        },
+        "verdict_summary_zh": "A 股稳健影子策略（¥540k ≈ $75k，15% 权重）：严格 A 股 T+1 / 涨跌停规则 + 510300.SH 牛熊保护伞。",
+    },
+    {
+        "template_id": "autopilot_crypto_trend_7x24_v1",
+        "version_tag": "v1.0-shadow",
+        "name_zh": "主流加密现货趋势动量（自动影子盘）",
+        "summary_plain_zh": "7×24 跟踪 BTC / ETH / SOL 等主流加密现货，站上均线捕捉右侧波段，跌破 BTC 长期趋势自动半仓避险（配比 20%）。",
+        "universe_ref": "pool:CRYPTO",
+        "benchmark_symbol": "BTC-USDT",
+        "initial_capital": 100000.0,
+        "max_allowed_dd_pct": 20.0,
+        "dsl": {
+            "name_zh": "主流加密现货趋势动量（自动影子盘）",
+            "summary_plain_zh": "主流加密现货右侧趋势轮动（Top 2）",
+            "universe": "pool:CRYPTO",
+            "benchmark_symbol": "BTC-USDT",
+            "filter": "close > sma_20 and rsi_14 < 80",
+            "order_by": "0.65 * rank(ret_20d) + 0.35 * rank(ret_60d)",
+            "top_n": 2,
+            "rebalance": "weekly",
+            "weight_scheme": "inverse_vol",
+        },
+        "verdict_summary_zh": "加密现货影子策略（$100k，20% 权重）：7×24 现货无杠杆右侧趋势 + 单币 ATR 硬止损与移动止盈。",
     },
 ]
 
@@ -222,24 +266,63 @@ def ensure_default_shadow_fleet() -> Dict[str, Any]:
         db.close()
 
 
+def _infer_deployment_currency(universe_ref: Optional[str], benchmark_symbol: Optional[str]) -> str:
+    u = str(universe_ref or "").strip().lower()
+    b = str(benchmark_symbol or "").strip().upper()
+    if u == "pool:cn" or b.endswith((".SH", ".SZ", ".BJ", ".SS")):
+        return "CNY"
+    if u == "pool:hk" or b.endswith(".HK"):
+        return "HKD"
+    return "USD"
+
+
+def _fast_fx_rates_to_usd_and_cny() -> Dict[str, float]:
+    """Non-blocking FX rates (uses in-memory cached FX if warm, else standard spot anchors)."""
+    usd_cny = 7.20
+    hkd_usd = 0.128205  # 1 / 7.80 -> HK$585,000 == $75,000.00
+    try:
+        from services import fx_rates as _fx_mod
+
+        mem = getattr(_fx_mod, "_FX_CACHE", None)
+        if isinstance(mem, dict) and isinstance(mem.get("rates_vs_usd"), dict):
+            r_map = mem["rates_vs_usd"]
+            if r_map.get("CNY") and float(r_map["CNY"]) > 1.0:
+                usd_cny = float(r_map["CNY"])
+            if r_map.get("HKD") and float(r_map["HKD"]) > 1.0:
+                hkd_usd = 1.0 / float(r_map["HKD"])
+    except Exception:  # noqa: BLE001
+        pass
+    return {
+        "USD_TO_USD": 1.0,
+        "CNY_TO_USD": 1.0 / max(usd_cny, 1e-6),
+        "HKD_TO_USD": hkd_usd,
+        "USD_CNY": round(usd_cny, 4),
+    }
+
+
 def _build_email_status_summary() -> Dict[str, Any]:
     meta = email_config_public()
     recips = resolve_alert_recipients()
     has_recips = len(recips) > 0
     ready = bool(meta.get("configured") and has_recips)
+    key_source = str(meta.get("key_source") or "NONE")
     if ready and meta.get("provider") == "resend":
-        status_zh = "Resend 交易机会提醒已就绪（有新信号时自动直发邮箱）"
+        src_tag = "环境变量" if key_source == "ENV" else "网页端加密库"
+        status_zh = f"Resend 交易机会提醒已就绪（{src_tag} · 精选买卖与风控信号直发邮箱）"
     elif ready:
         status_zh = f"邮件提醒已就绪（当前走 {meta.get('provider')}，建议优先配置 RESEND_API_KEY）"
     elif meta.get("configured") and not has_recips:
-        status_zh = "已检测到邮件服务密钥，但尚未填写收件邮箱（配置 ALERT_EMAIL_TO 或在下方输入邮箱测试）"
+        status_zh = "已检测到邮件服务密钥，但尚未填写收件邮箱（在下方填入邮箱保存即可）"
     else:
-        status_zh = "待配置 RESEND_API_KEY 与收件邮箱（环境变量填入后即自动推送交易机会）"
+        status_zh = "待配置 Resend API-Key 与收件邮箱（可直接在下方一键加密保存并测发信）"
     return {
         "provider": meta.get("provider"),
         "configured": bool(meta.get("configured")),
         "ready_to_send": ready,
         "resend_priority": bool(meta.get("resend_priority")),
+        "key_source": key_source,
+        "env_key_locked": bool(meta.get("env_key_locked")),
+        "requires_email_verification_to_modify": bool(meta.get("requires_email_verification_to_modify")),
         "priority_label_zh": meta.get("priority_label_zh"),
         "sender_masked": meta.get("sender_masked"),
         "using_default_resend_from": bool(meta.get("using_default_resend_from")),
@@ -259,6 +342,9 @@ def get_shadow_autopilot_status(*, ensure_fleet: bool = True) -> Dict[str, Any]:
         except Exception as exc:  # noqa: BLE001
             logger.warning("Default shadow fleet bootstrap skipped: %s", exc)
 
+    fx = _fast_fx_rates_to_usd_and_cny()
+    usd_cny = fx["USD_CNY"]
+
     database.ensure_engine_tables()
     db = database.SessionLocal()
     try:
@@ -274,12 +360,29 @@ def get_shadow_autopilot_status(*, ensure_fleet: bool = True) -> Dict[str, Any]:
             if ver_ids
             else {}
         )
-        dep_items = [serialize_deployment(d, vers.get(d.version_id)) for d in deps]
+        dep_items: List[Dict[str, Any]] = []
+        total_init_usd = 0.0
+        total_eq_usd = 0.0
 
-        total_init = sum(float(d.initial_capital or 0.0) for d in deps)
-        total_eq = sum(float(d.current_equity or 0.0) for d in deps)
-        total_pnl = total_eq - total_init
-        total_ret_pct = ((total_eq / total_init) - 1.0) * 100.0 if total_init > 0 else 0.0
+        for d in deps:
+            ser = serialize_deployment(d, vers.get(d.version_id))
+            ccy = _infer_deployment_currency(d.universe_ref, d.benchmark_symbol)
+            to_usd = fx.get(f"{ccy}_TO_USD", 1.0)
+            init_local = float(d.initial_capital or 0.0)
+            eq_local = float(d.current_equity or 0.0)
+            ser["account_currency"] = ccy
+            ser["equity_usd"] = round(eq_local * to_usd, 2)
+            ser["equity_cny"] = round(eq_local * to_usd * usd_cny, 2)
+            dep_items.append(ser)
+            total_init_usd += init_local * to_usd
+            total_eq_usd += eq_local * to_usd
+
+        total_pnl_usd = total_eq_usd - total_init_usd
+        total_ret_pct = ((total_eq_usd / total_init_usd) - 1.0) * 100.0 if total_init_usd > 0 else 0.0
+        total_init_cny = total_init_usd * usd_cny
+        total_eq_cny = total_eq_usd * usd_cny
+        total_pnl_cny = total_pnl_usd * usd_cny
+
         worst_dd = max((float(d.max_drawdown_pct or 0.0) for d in deps), default=0.0)
         total_trades = sum(int(d.total_virtual_trades or 0) for d in deps)
         running_cnt = sum(1 for d in deps if d.status == "RUNNING")
@@ -326,28 +429,32 @@ def get_shadow_autopilot_status(*, ensure_fleet: bool = True) -> Dict[str, Any]:
 
     if total_trades > 0:
         headline = (
-            f"自动影子盘已运行 {running_cnt}/{len(dep_items)} 套策略，虚拟总资产 ${total_eq:,.0f}"
-            f"（累计模拟收益 {total_ret_pct:+.2f}%，最大回撤 -{worst_dd:.1f}%），"
-            f"累计模拟成交 {total_trades} 笔，当前有效交易机会 {active_cnt} 条。实盘资金通道保持安全锁定。"
+            f"自动影子盘已运行 {running_cnt}/{len(dep_items)} 套全天候跨市场策略（美股 50% · 港/A股 30% · 加密 20%），"
+            f"折合总资产 ${total_eq_usd:,.0f}（约 ¥{total_eq_cny:,.0f}，累计收益 {total_ret_pct:+.2f}%，最大回撤 -{worst_dd:.1f}%），"
+            f"累计模拟成交 {total_trades} 笔，当前有效机会 {active_cnt} 条。实盘资金通道保持安全锁定。"
         )
     else:
         headline = (
-            f"已自动就绪 {running_cnt} 套默认影子虚拟盘（每套 $100,000 虚拟资金，共 ${total_init:,.0f}），"
-            "点击「立即推演最新行情」即可自动按闭合日线模拟下单并推送交易机会。实盘资金通道保持安全锁定。"
+            f"已自动就绪 {running_cnt} 套跨市场影子战队（美股 50% · 港/A股 30% · 加密 20%，总折合 ${total_init_usd:,.0f} / ¥{total_init_cny:,.0f}），"
+            "内置大盘弱势保护伞与单票 ATR 止损止盈，点击「立即推演」或等待 7×24 定时唤醒即可自动运行。"
         )
 
     return {
         "autopilot_enabled": True,
         "default_execution_mode": "VIRTUAL_PAPER",
         "live_trading_locked": True,
-        "live_trading_note_zh": "当前版本默认专注自动影子盘模拟实战与交易机会提醒，真实资金券商下单默认关闭，无需管理员登录即可全模块体验。",
+        "live_trading_note_zh": "当前系统默认运行 7×24 自动影子虚拟盘（零真金风险），真实资金券商通道严格锁定，全站无需管理员登录即可开箱使用。",
         "fleet_count": len(dep_items),
         "running_count": running_cnt,
         "paused_count": paused_cnt,
         "guardian_alert_count": guardian_alerts,
-        "total_initial_capital": round(total_init, 2),
-        "total_equity": round(total_eq, 2),
-        "total_pnl": round(total_pnl, 2),
+        "usd_cny_rate": usd_cny,
+        "total_initial_capital": round(total_init_usd, 2),
+        "total_equity": round(total_eq_usd, 2),
+        "total_pnl": round(total_pnl_usd, 2),
+        "total_initial_capital_cny": round(total_init_cny, 2),
+        "total_equity_cny": round(total_eq_cny, 2),
+        "total_pnl_cny": round(total_pnl_cny, 2),
         "total_return_pct": round(total_ret_pct, 2),
         "worst_drawdown_pct": round(worst_dd, 2),
         "total_virtual_trades": total_trades,
@@ -372,13 +479,7 @@ def run_shadow_autopilot_cycle(
     bars_by_symbol_override: Optional[Mapping[str, Sequence[Mapping[str, Any]]]] = None,
     include_legacy_shadow: bool = True,
 ) -> Dict[str, Any]:
-    """Execute one full causal shadow autopilot cycle across all active virtual-paper deployments.
-
-    1. Ensures default 3-strategy Shadow Alpha Fleet exists.
-    2. Steps every active `VIRTUAL_PAPER` / `FORMAL_NOTIFY` deployment idempotently.
-    3. Optionally steps legacy `ShadowSession` accounts safely.
-    4. Dispatches Resend-first plain-Chinese Trade Opportunity Alert emails for newly emitted signals.
-    """
+    """Execute one full causal shadow autopilot cycle across all active virtual-paper deployments."""
     ensure_res = ensure_default_shadow_fleet()
 
     database.ensure_engine_tables()
@@ -398,7 +499,7 @@ def run_shadow_autopilot_cycle(
         db.close()
 
     per_deployment: List[Dict[str, Any]] = []
-    new_signal_ids: List[int] = []
+    emitted_signal_dicts: List[Dict[str, Any]] = []
     total_processed_bars = 0
     total_new_signals = 0
     total_filled_orders = 0
@@ -412,10 +513,11 @@ def run_shadow_autopilot_cycle(
                 lookback_bars=max(1, min(int(lookback_bars or 15), 60)),
                 enforce_freshness=False,
             )
+            dep_obj = res.get("deployment") or {}
             per_deployment.append(
                 {
                     "deployment_id": dep_id,
-                    "name_zh": (res.get("deployment") or {}).get("name_zh"),
+                    "name_zh": dep_obj.get("name_zh"),
                     "processed_bars": int(res.get("processed_bars") or 0),
                     "already_up_to_date": bool(res.get("already_up_to_date")),
                     "data_blocked": bool(res.get("data_blocked")),
@@ -429,7 +531,7 @@ def run_shadow_autopilot_cycle(
             total_filled_orders += int(res.get("filled_virtual_orders") or 0)
             for sig in res.get("new_signals") or []:
                 if sig.get("id") is not None:
-                    new_signal_ids.append(int(sig["id"]))
+                    emitted_signal_dicts.append({**sig, "_dep_meta": dep_obj})
         except Exception as exc:  # noqa: BLE001
             logger.warning("Shadow autopilot step skipped for deployment %s: %s", dep_id, exc)
             errors.append({"deployment_id": dep_id, "error": str(exc)[:240]})
@@ -445,10 +547,32 @@ def run_shadow_autopilot_cycle(
 
     status_after = get_shadow_autopilot_status(ensure_fleet=False)
 
+    # High-conviction instant email filter (V7.0 anti-spam rule):
+    # Always send RISK_STOP / EXIT / REDUCE risk & profit-locking alerts;
+    # for ENTRY / INCREASE, send if strategy guardian is healthy (dd < 85% of budget) or multi-strategy consensus!
+    bull_sym_counts: Dict[str, int] = {}
+    for s in emitted_signal_dicts:
+        if str(s.get("action") or "").upper() in ("ENTRY", "INCREASE"):
+            sym_u = str(s.get("symbol") or "").upper()
+            bull_sym_counts[sym_u] = bull_sym_counts.get(sym_u, 0) + 1
+
+    filtered_sig_ids: List[int] = []
+    for s in emitted_signal_dicts:
+        sid = int(s["id"])
+        act = str(s.get("action") or "").upper()
+        dep_m = s.get("_dep_meta") or {}
+        g_state = str(dep_m.get("guardian_state") or "HEALTHY").upper()
+        cur_dd = float(dep_m.get("max_drawdown_pct") or 0.0)
+        lim_dd = max(1.0, float(dep_m.get("max_allowed_dd_pct") or 15.0))
+        sym_u = str(s.get("symbol") or "").upper()
+        if act in ("RISK_STOP", "EXIT", "REDUCE"):
+            filtered_sig_ids.append(sid)
+        elif g_state != "PAUSED_BY_GUARDIAN" and (cur_dd <= 0.85 * lim_dd or bull_sym_counts.get(sym_u, 0) >= 2):
+            filtered_sig_ids.append(sid)
+
     email_delivery: Dict[str, Any]
     if dispatch_email:
-        target_sig_ids = list(new_signal_ids)
-        # If user explicitly asked to resend and there were no brand-new bars, pick latest active unsent opportunities
+        target_sig_ids = list(filtered_sig_ids)
         if not target_sig_ids and force_email_resend:
             target_sig_ids = [
                 int(s["id"])
@@ -461,14 +585,13 @@ def run_shadow_autopilot_cycle(
             force_resend=force_email_resend,
             override_recipients=override_recipients,
         )
-        # Refresh status so updated delivery_status reflects immediately in UI
         if email_delivery.get("attempted"):
             status_after = get_shadow_autopilot_status(ensure_fleet=False)
     else:
         email_delivery = {
             "attempted": False,
             "status": "SKIPPED_BY_OPTION",
-            "signals_count": len(new_signal_ids),
+            "signals_count": len(filtered_sig_ids),
             "message_plain_zh": "本次推演已按参数关闭邮件外发。",
         }
 

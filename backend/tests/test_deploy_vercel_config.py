@@ -64,3 +64,22 @@ def test_deploy_vercel_script_matches_frontend_root_layout():
     script_text = (REPO_ROOT / "scripts" / "deploy_vercel.sh").read_text(encoding="utf-8")
     assert "git archive \"$commit\" backend frontend |" in script_text
     assert "vercel.json |" not in script_text
+
+
+def test_frontend_vercel_crons_are_hobby_plan_daily_compliant():
+    fe_vercel = REPO_ROOT / "frontend" / "vercel.json"
+    data = json.loads(fe_vercel.read_text(encoding="utf-8"))
+    crons = data.get("crons") or []
+    assert len(crons) >= 1, "Expected daily `/api/cron/autopilot` cron in frontend/vercel.json"
+    for item in crons:
+        path = str(item.get("path") or "")
+        sched = str(item.get("schedule") or "").strip()
+        assert path.startswith("/api/"), f"Cron path must start with /api/: {path}"
+        parts = sched.split()
+        assert len(parts) == 5, f"Invalid 5-field cron expression: {sched}"
+        # Vercel Hobby requires fixed minute and fixed hour (no `*`, `/`, or `,` in minute/hour)
+        for idx, label in ((0, "minute"), (1, "hour")):
+            assert parts[idx].isdigit(), (
+                f"Vercel Hobby requires once-daily fixed {label} in frontend/vercel.json cron, got `{sched}`"
+            )
+
