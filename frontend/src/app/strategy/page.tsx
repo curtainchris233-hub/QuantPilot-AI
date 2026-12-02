@@ -597,8 +597,9 @@ function StrategyLabInner() {
   return (
     <div className={`min-w-0 space-y-3 overflow-x-clip ${DENSE_TABLE}`}>
       <PageHead
+        stage="策略与执行 · 写策略与验证"
         title="策略中心"
-        subtitle="一句话把赚钱思路变成可验证策略：AI 翻译安全 DSL、立刻扣费回测 + 双倍成本抗压、一键投入自动影子虚拟盘实测跟踪。"
+        subtitle="用大白话写下交易想法，系统自动转为可执行规则并完成含真实费率与双倍成本回测，验证通过即可一键投入自动影子盘。"
         action={
           <div className="flex flex-wrap items-center gap-1.5">
             <Button
@@ -607,7 +608,7 @@ function StrategyLabInner() {
               onClick={() => setJobsDrawerOpen(true)}
               icon={<ListTodo className="h-3.5 w-3.5 text-accent" aria-hidden />}
             >
-              异步队列
+              运行任务
             </Button>
             <Button
               variant="secondary"
@@ -615,7 +616,7 @@ function StrategyLabInner() {
               onClick={() => setSyncModalOpen(true)}
               icon={<GitCompareArrows className="h-3.5 w-3.5 text-accent" aria-hidden />}
             >
-              草稿云同步
+              云端同步
             </Button>
             <Button
               variant="primary"
@@ -623,20 +624,20 @@ function StrategyLabInner() {
               href="/trading"
               icon={<Rocket className="h-3.5 w-3.5" aria-hidden />}
             >
-              自动影子盘竞技场 →
+              前往自动影子盘 →
             </Button>
           </div>
         }
       />
 
-      {/* V5.4: 4-Step Human-First Strategy Workflow & Plain-Chinese Status Guide */}
+      {/* 4-Step Human-First Strategy Workflow & Plain-Chinese Status Guide */}
       <Card className="p-3">
         <div className="flex flex-wrap items-center justify-between gap-2 pb-2">
           <div className="text-micro font-semibold text-ink">
-            策略四步检验路线（点任意步骤直达对应工作区）
+            策略四步验证路线（点任意步骤直达对应工作区）
           </div>
           <div className="flex flex-wrap items-center gap-1 text-[10.5px] text-muted">
-            <span>大白话状态流转：</span>
+            <span>状态流转：</span>
             <Badge tone="neutral">证据不足</Badge>
             <span>→</span>
             <Badge tone="negative">需要改进</Badge>
@@ -667,7 +668,7 @@ function StrategyLabInner() {
               <Badge tone="neutral">第 1 步</Badge>
             </div>
             <p className="mt-1 text-nano text-muted">
-              支持 AI 一句话写策略、内置模板、因子合成或单标回测，按真实手续费与次日开盘价检验。
+              用大白话生成、选内置模板或组合选股因子，按真实手续费与次日开盘价检验历史表现。
             </p>
           </button>
 
@@ -686,7 +687,7 @@ function StrategyLabInner() {
               <Badge tone="caution">第 2 步</Badge>
             </div>
             <p className="mt-1 text-nano text-muted">
-              通过样本内/样本外/密封盲测三段进化与 2x 交易成本压力测试，固化不可篡改策略版本。
+              通过未来区间防过拟合验证与双倍手续费压测，筛掉只靠运气好看的假高收益。
             </p>
           </button>
 
@@ -700,7 +701,7 @@ function StrategyLabInner() {
               <Badge tone="accent">第 3 步</Badge>
             </div>
             <p className="mt-1 text-nano text-muted">
-              一键投入默认自动影子虚拟盘，按未来每日新收盘数据推进水位、模拟成交并在竞技场排位。
+              一键投入自动影子盘，每天按新收盘行情模拟下单、记录收益并在榜单优胜劣汰。
             </p>
           </button>
 
@@ -714,13 +715,13 @@ function StrategyLabInner() {
               <Badge tone="positive">第 4 步</Badge>
             </div>
             <p className="mt-1 text-nano text-muted">
-              Resend 优先直发交易机会与多策略共识精选邮件；回撤超限自动暂停开新仓，绝不碰真钱。
+              精选买卖与止损机会直发邮箱提醒；回撤超线自动暂停开新仓，全程不碰真钱。
             </p>
           </button>
         </div>
       </Card>
 
-      {/* Primary Mode Switch Tabs (6 clean human-first groups, 100% URL ?tab= compatible) */}
+      {/* Primary Mode Switch Tabs (6 clean investor-friendly groups, 100% URL ?tab= compatible) */}
       <div className="space-y-2">
         <SegmentedTabs
           ariaLabel="策略中心模式"
@@ -736,27 +737,27 @@ function StrategyLabInner() {
             },
             {
               id: "portfolio",
-              label: "多标组合回测 & 进化",
+              label: "多股组合回测与优化",
               icon: <Layers className="h-3.5 w-3.5" aria-hidden />,
             },
             {
               id: "single",
-              label: "单标深度回测",
+              label: "单股深度回测",
               icon: <LineChart className="h-3.5 w-3.5" aria-hidden />,
             },
             {
               id: "factors",
-              label: "因子实验室 · IC/分位",
+              label: "选股因子检验",
               icon: <FlaskConical className="h-3.5 w-3.5" aria-hidden />,
             },
             {
               id: "studio",
-              label: "策略工坊 · 模板/DSL/V2",
+              label: "策略模板与规则",
               icon: <Sparkles className="h-3.5 w-3.5" aria-hidden />,
             },
             {
               id: "governance",
-              label: "版本排行 & 历史档案",
+              label: "历史版本与档案",
               icon: <ShieldCheck className="h-3.5 w-3.5" aria-hidden />,
             },
           ]}
@@ -765,16 +766,16 @@ function StrategyLabInner() {
         {isSingleDiagnosticGroup ? (
           <div
             className="flex flex-wrap items-center gap-1.5 rounded-control border border-line bg-panelAlt/45 px-2.5 py-1.5 text-nano"
-            aria-label="单标与进阶稳健性诊断子工具"
+            aria-label="单股与进阶稳健性诊断子工具"
           >
-            <span className="font-medium text-muted">单标与稳健诊断：</span>
+            <span className="font-medium text-muted">进阶稳健检验：</span>
             {(
               [
-                { id: "single" as LabTab, label: "单标深度回测" },
-                { id: "walk_forward" as LabTab, label: "样本外检验 (WFO)" },
-                { id: "robustness" as LabTab, label: "参数高原 & 蒙特卡洛" },
-                { id: "cash_parking" as LabTab, label: "双轨底仓停泊 (SMA200)" },
-                { id: "batch" as LabTab, label: "多标扫描 & 风险平价" },
+                { id: "single" as LabTab, label: "单股深度回测" },
+                { id: "walk_forward" as LabTab, label: "未来行情滚动检验" },
+                { id: "robustness" as LabTab, label: "参数稳健与随机压测" },
+                { id: "cash_parking" as LabTab, label: "大盘均线避险轮动" },
+                { id: "batch" as LabTab, label: "多股对比与分散配仓" },
               ] as const
             ).map((sub) => (
               <button

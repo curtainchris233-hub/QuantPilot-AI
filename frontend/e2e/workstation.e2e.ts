@@ -2133,22 +2133,22 @@ test.describe("QuantPilot AI v4.5.0 Web Workstation Smoke & 390px Responsive Sui
   }) => {
     // 1. /strategy: 4-step human workflow + plain-Chinese status guide + backward-compatible ?tab=walk_forward
     await page.goto("/strategy?tab=walk_forward", { waitUntil: "domcontentloaded" });
-    await expect(page.getByText("策略四步检验路线（点任意步骤直达对应工作区）")).toBeVisible();
+    await expect(page.getByText("策略四步验证路线（点任意步骤直达对应工作区）")).toBeVisible();
     await expect(page.getByText("① 选规则跑历史回测")).toBeVisible();
     await expect(page.getByText("② 样本外与双倍成本抗压")).toBeVisible();
     await expect(page.getByText("③ 前向独立虚拟盘模拟")).toBeVisible();
     await expect(page.getByText("④ 正式提醒与守护暂停")).toBeVisible();
     await expect(page.getByRole("button", { name: "运行样本外检验", exact: true })).toBeVisible();
 
-    // 2. /trend: Indicator V2 overlay selector + V5.3 signal_uid ledger toggle
+    // 2. /trend: Indicator overlay selector + strategy ledger signal toggle
     await page.goto("/trend?symbol=NVDA", { waitUntil: "domcontentloaded" });
-    const indSelect = page.getByLabel("选择叠加到 K 线的 Indicator V2 指标");
+    const indSelect = page.getByLabel("选择要叠加到 K 线的趋势指标");
     await expect(indSelect).toBeVisible();
     await indSelect.selectOption("tpl:01_signal_forge_multi_confluence");
     await expect(page.getByText(/已叠：多指标共振信号锻造台/)).toBeVisible();
     await expect(page.getByRole("button", { name: /策略账本信号/ })).toBeVisible();
 
-    // 3. /trading: consolidated 5 primary tabs + V5.3 virtual account & manual ownership bridge + ?tab=onchain deep link
+    // 3. /trading: consolidated 5 primary tabs + virtual account & manual ownership bridge + ?tab=onchain deep link
     await page.goto("/trading", { waitUntil: "domcontentloaded" });
     await expect(page.getByText("独立多标策略虚拟盘 & 底仓归属保护概览")).toBeVisible();
     await expect(page.getByRole("link", { name: "策略中心 · 四步检验 →" })).toBeVisible();
@@ -2259,28 +2259,28 @@ test.describe("QuantPilot AI v4.5.0 Web Workstation Smoke & 390px Responsive Sui
 
     // 1. Home `/` immediately displays the Autonomous Shadow Autopilot Cockpit
     await page.goto("/", { waitUntil: "domcontentloaded" });
-    await expect(page.getByText("自动影子盘实战驾驶舱")).toBeVisible();
-    await expect(page.getByText("默认自动模拟下单 · 零真金风险")).toBeVisible();
+    await expect(page.getByText("自动影子盘总览")).toBeVisible();
+    await expect(page.getByText("虚拟资金自动模拟 · 零真金风险")).toBeVisible();
 
-    // 2. `/signals` opens directly into live shadow opportunities + Resend alert card (no admin lock wall)
+    // 2. `/signals` opens directly into live shadow opportunities + email alert card (no admin lock wall)
     await page.goto("/signals", { waitUntil: "domcontentloaded" });
-    await expect(page.getByText("信号与交易机会中心")).toBeVisible();
-    await expect(page.getByText("Resend 优先 · 自动交易机会邮件提醒")).toBeVisible();
-    await page.getByRole("button", { name: "立即推演最新行情并模拟下单" }).click();
+    await expect(page.getByRole("heading", { name: "信号中心", level: 1 })).toBeVisible();
+    await expect(page.getByText("交易机会邮件提醒")).toBeVisible();
+    await page.getByRole("button", { name: "立即更新行情并模拟下单" }).click();
     await expect(
       page.getByTestId("shadow-autopilot-cockpit").getByText(/自动影子盘推演完成/),
     ).toBeVisible();
-    await page.getByRole("button", { name: "发一封 Resend 测试机会邮件" }).click();
-    await expect(page.getByText(/Resend 测试交易机会邮件已发出/).first()).toBeVisible();
+    await page.getByRole("button", { name: "发送测试机会邮件" }).click();
+    await expect(page.getByText(/测试交易机会邮件已发出/).first()).toBeVisible();
 
     // 3. `/trading` opens directly into default Autonomous Shadow Virtual-Paper hub (zero real money)
     await page.goto("/trading", { waitUntil: "domcontentloaded" });
-    await expect(page.getByText("自动影子虚拟盘与风控中心")).toBeVisible();
+    await expect(page.getByRole("heading", { name: "自动影子盘", level: 1 })).toBeVisible();
     await expect(page.getByText("默认自动影子盘 · 零真金风险")).toBeVisible();
 
-    // 4. `/settings` renders Resend opportunity alert card without admin login
+    // 4. `/settings` renders email opportunity alert card without admin login
     await page.goto("/settings", { waitUntil: "domcontentloaded" });
-    await expect(page.getByText("Resend 优先 · 自动交易机会邮件提醒")).toBeVisible();
+    await expect(page.getByText("交易机会邮件提醒")).toBeVisible();
 
     // 5. V6.0 `/strategy?tab=copilot`: plain-Chinese AI Copilot -> 1x+2x backtest -> 1-click deploy to shadow
     await page.goto("/strategy?tab=copilot", { waitUntil: "domcontentloaded" });
@@ -2334,7 +2334,7 @@ test.describe("QuantPilot AI v4.5.0 Web Workstation Smoke & 390px Responsive Sui
     );
 
     await page.goto("/predictions", { waitUntil: "domcontentloaded" });
-    await expect(page.getByText("量化分析与 AI 推演中心")).toBeVisible();
+    await expect(page.getByRole("heading", { name: "量化分析", level: 1 })).toBeVisible();
     const quantPanel = page.getByTestId("quant-analysis-workbench");
     await expect(quantPanel).toBeVisible();
     await expect(page.getByTestId("quant-composite-score-card").getByText("81.4")).toBeVisible();
@@ -2345,8 +2345,8 @@ test.describe("QuantPilot AI v4.5.0 Web Workstation Smoke & 390px Responsive Sui
     await expect(page.getByTestId("quant-launch-success")).toBeVisible();
     await expect(page.getByTestId("quant-launch-success").getByText(/v1\.quant901/).first()).toBeVisible();
 
-    // Switch to Tab 2 (5Y ML with real nested ModelCard objects -> MUST NOT throw React Error #31!)
-    await page.getByRole("tab", { name: /5Y 校准 ML 概率/ }).click();
+    // Switch to Tab 2 (Historical Probability Model with real nested ModelCard objects -> MUST NOT throw React Error #31!)
+    await page.getByRole("tab", { name: /历史概率模型与 15 日情景/ }).click();
     await expect(page.getByTestId("ml-5y-workbench")).toBeVisible();
     const mcStrip = page.getByTestId("ml-model-card-strip");
     await expect(mcStrip).toBeVisible();
@@ -2443,7 +2443,7 @@ test.describe("QuantPilot AI v4.5.0 Web Workstation Smoke & 390px Responsive Sui
     const cockpit = page.getByTestId("shadow-autopilot-cockpit");
     await expect(cockpit).toBeVisible();
     await cockpit.getByRole("button", { name: "CNY ¥" }).click();
-    await expect(cockpit.getByText(/全舰队折合总资产 \(CNY\)/)).toBeVisible();
+    await expect(cockpit.getByText(/影子盘折合总资产 \(CNY\)/)).toBeVisible();
 
     // Local watchlist add without login wall
     const watchInput = page.getByPlaceholder(/添加自选代码/);
@@ -2468,7 +2468,7 @@ test.describe("QuantPilot AI v4.5.0 Web Workstation Smoke & 390px Responsive Sui
 
     const vaultForm = page.getByTestId("resend-vault-form");
     await expect(vaultForm).toBeVisible();
-    await vaultForm.getByLabel("Resend API-Key").fill("re_example_placeholder");
+    await vaultForm.getByLabel("Resend 发信密钥").fill("re_example_placeholder");
     await vaultForm.getByLabel("默认收件邮箱").fill("trader@example.com");
     await vaultForm.getByRole("button", { name: "加密保存并发一封测试邮件" }).click();
     await expect(page.getByText(/Fernet 加密保存至数据库/).first()).toBeVisible();

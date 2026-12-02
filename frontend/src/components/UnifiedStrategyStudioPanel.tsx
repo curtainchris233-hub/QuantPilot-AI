@@ -238,30 +238,30 @@ export function UnifiedStrategyStudioPanel({
 
   return (
     <div className="space-y-3">
-      <Notice tone="info" title="QuantPilot v5.0 统一策略与指标工坊（三层合一内核）">
-        支持<strong>零代码滑块模板</strong>、<strong>声明式选股轮动 DSL</strong> 与 <strong>Python Strategy / Indicator API V2（无凭证隔离沙箱）</strong>。
-        一套规则同时打通 708 只自选分组扫描、历史胜率验证与指标信号订阅。
+      <Notice tone="info" title="策略模板与自定义规则工坊">
+        支持<strong>可视化滑块模板</strong>、<strong>无代码分组选股规则</strong>与<strong>高级 Python 策略与指标脚本（隔离沙箱运行，不接触账户凭据）</strong>。
+        同一套规则可直接用于全市场扫描、历史胜率验证与 K 线指标叠加。
       </Notice>
 
       <SegmentedTabs<StudioMode>
-        ariaLabel="策略工坊模式"
+        ariaLabel="策略模板与规则模式"
         value={mode}
         onChange={setMode}
         variant="underline"
         items={[
           {
             id: "library",
-            label: `精选策略与指标库 (${(library?.strategies_count ?? 12) + (library?.indicators_count ?? 8)})`,
+            label: `内置策略与指标模板 (${(library?.strategies_count ?? 12) + (library?.indicators_count ?? 8)})`,
             icon: <Sparkles className="h-3.5 w-3.5" aria-hidden />,
           },
           {
             id: "dsl",
-            label: "声明式分组选股 DSL（无代码轮动）",
+            label: "无代码选股轮动规则",
             icon: <Layers className="h-3.5 w-3.5" aria-hidden />,
           },
           {
             id: "sandbox",
-            label: "Python V2 隔离沙箱编辑器",
+            label: "Python 代码沙箱（高级）",
             icon: <Code2 className="h-3.5 w-3.5" aria-hidden />,
           },
         ]}

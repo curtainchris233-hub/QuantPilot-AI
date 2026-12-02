@@ -1160,50 +1160,42 @@ export default function GlacierWorkbenchPage() {
             </div>
 
             <h1 className="mt-2 text-[22px] font-bold leading-snug tracking-tight text-ink sm:text-[25px]">
-              跨市场行情、三分钟证据研报与真实规则验证
+              看清跨市场行情、重点机会与风险
             </h1>
             <p className="mt-1 text-body text-inkSoft">
-              覆盖美股、A 股、港股与加密现货；所有评分、回测与风控结论均基于真实行情与财报可核验计算，缺数显式披露，绝不伪造数据。
+              覆盖美股、港股、A 股与加密现货，所有评分、研报与影子盘模拟均基于真实行情可核验计算，缺数直接明示。
             </p>
           </div>
 
           <div className="relative z-10 mt-4 flex flex-wrap items-center justify-between gap-2">
             <div className="flex flex-wrap items-center gap-2">
-              <Button variant="primary" size="sm" href="/research" className="rounded-pill px-4">
+              <Button variant="primary" size="sm" href="/signals" className="rounded-pill px-4">
                 <Play className="h-3.5 w-3.5 fill-current" aria-hidden />
-                三分钟深度研报
+                今日买卖机会 ({oppCountSuffix})
               </Button>
               <Button variant="secondary" size="sm" href="/screener" className="rounded-pill">
                 <Compass className="h-3.5 w-3.5 text-accent" aria-hidden />
-                跨市场选股雷达
+                选股雷达
               </Button>
-              <Button variant="secondary" size="sm" href="/signals" className="rounded-pill">
+              <Button variant="secondary" size="sm" href="/research" className="rounded-pill">
                 <Layers className="h-3.5 w-3.5 text-accent" aria-hidden />
-                投资机会 ({oppCountSuffix})
+                AI 研报
               </Button>
               <Button variant="secondary" size="sm" href="/signals?tab=risk" className="rounded-pill">
                 <AlertTriangle
                   className={clsx("h-3.5 w-3.5", l1Items.length > 0 ? "text-negative" : "text-caution")}
                   aria-hidden
                 />
-                风险提示 ({riskCountSuffix})
-              </Button>
-              <Button variant="secondary" size="sm" href="/strategy?tab=single" className="rounded-pill">
-                <BarChart3 className="h-3.5 w-3.5 text-accentCyan" aria-hidden />
-                策略中心
-              </Button>
-              <Button variant="secondary" size="sm" href="/trend" className="rounded-pill">
-                <Zap className="h-3.5 w-3.5 text-accent" aria-hidden />
-                缠论趋势
+                风险提醒 ({riskCountSuffix})
               </Button>
             </div>
 
-            {/* SSE Live Stream Indicator + Refresh Rhythm Pill */}
+            {/* Live Stream Indicator + Refresh Rhythm Pill */}
             <div className="flex flex-wrap items-center gap-1.5">
               {sseConnected ? (
-                <Pill tone="positive" title="Serverless-safe SSE 有界行情流已连接">
+                <Pill tone="positive" title="跨市场实时报价推送已连接">
                   <span className="inline-block h-1.5 w-1.5 rounded-full bg-positive" aria-hidden />
-                  SSE 实时流
+                  实时行情已连接
                 </Pill>
               ) : null}
               <div className="inline-flex items-center gap-1 rounded-pill border border-line bg-panelSolid/85 p-0.5 text-nano shadow-sm">

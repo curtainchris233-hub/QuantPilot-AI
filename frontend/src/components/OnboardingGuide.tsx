@@ -12,26 +12,26 @@ const LEGACY_QUICK_START_KEY = "qp.quickStartDismissed";
 const ONBOARDING_STEPS = [
   {
     step: 1,
-    title: "打开就能用 · 先看热门主线与个股",
-    summary: "不用注册账号，直接看美股（NVDA）、港股（0700.HK）、A 股（600519.SH）与加密现货（BTC-USDT）的最新行情、主线强弱与官方公告。",
-    href: "/stock/NVDA",
-    cta: "先看看 NVDA 详情",
+    title: "免注册上手 · 先看今日行情与自动影子盘",
+    summary: "不用注册登录，直接查看美股、港股、A 股与加密现货实时行情，并跟踪内置多策略虚拟盘的买卖机会与收益表现。",
+    href: "/screener",
+    cta: "打开选股雷达",
     icon: Compass,
   },
   {
     step: 2,
-    title: "盯住放量异动与 K 线趋势复盘",
-    summary: "支持日线、4 小时、1 小时同步看图和历史回放，还能把你当下的看涨/看跌判断记下来，满 12 根 K 线后自动检验准不准。",
+    title: "看懂 K 线走势、量化体检与 AI 研报",
+    summary: "用多周期 K 线和无剧透历史复盘验证走势结构，再结合六维量化体检与可追溯证据研报，快速判断值不值得关注。",
     href: "/trend?symbol=NVDA",
-    cta: "打开 K 线趋势与复盘本",
+    cta: "打开 K 线趋势",
     icon: TrendingUp,
   },
   {
     step: 3,
-    title: "先在后台模拟验证，靠谱再做决定",
-    summary: "所有策略先扣除手续费和滑点跑历史测试，在后台任务中心排队运行，绝不直接替你动真钱；想备份自选随时按需同步云端。",
-    href: "/strategy?tab=single",
-    cta: "去策略中心测一测",
+    title: "写策略先回测，再进自动影子盘验证",
+    summary: "用自然语言写下交易想法，系统扣除真实手续费与滑点完成历史检验；通过后一键投入零真金影子盘持续跟踪提醒。",
+    href: "/strategy",
+    cta: "前往策略中心",
     icon: FlaskConical,
   },
 ] as const;
@@ -75,8 +75,8 @@ export function OnboardingGuide() {
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-2">
-          <Pill tone="accent">新手引导 · 免注册起步</Pill>
-          <span className="font-semibold text-ink">三步轻松上手 QuantPilot AI v4.6</span>
+          <Pill tone="accent">快速上手</Pill>
+          <span className="font-semibold text-ink">三步用好 QuantPilot AI</span>
           <div className="flex items-center gap-1">
             {ONBOARDING_STEPS.map((s, idx) => (
               <button

@@ -1003,8 +1003,9 @@ function TrendWorkbenchInner() {
       />
       {/* ------------------------------------------------ Page Header */}
       <PageHead
+        stage="图表与研究 · 走势与复盘"
         title="K 线趋势"
-        subtitle="缠论分型/笔/线段/中枢自动画线 · 三周期多空阶段共振 · 次根开盘扣费可交易性统计 · 零未来函数历史回放"
+        subtitle="自动识别走势结构与关键买卖观察位，支持多周期联动、叠加策略信号点位与无剧透历史回放。"
         action={
           <div className="flex flex-wrap items-center gap-1.5">
             <Button
@@ -1013,7 +1014,7 @@ function TrendWorkbenchInner() {
               href={`/stock/${encodeURIComponent(matchedAnalysis?.canonical_symbol || symbol)}`}
               icon={<TrendingUp className="h-3.5 w-3.5 text-accent" aria-hidden />}
             >
-              个股与三维评分
+              个股详情
             </Button>
             <Button
               variant="secondary"
@@ -1030,7 +1031,7 @@ function TrendWorkbenchInner() {
               loading={refreshing}
               icon={<RefreshCw className="h-3.5 w-3.5" aria-hidden />}
             >
-              刷新结构
+              刷新走势
             </Button>
           </div>
         }
@@ -1502,21 +1503,21 @@ function TrendWorkbenchInner() {
                 })}
               </div>
 
-              {/* V5.4: Unified Engine Indicator V2 Curves & Authoritative `signal_uid` Ledger Overlay */}
+              {/* Chart Indicator Overlay & Strategy Ledger Signal Markers */}
               <div className="flex min-w-0 flex-wrap items-center justify-between gap-2 border-t border-line/70 pt-2 text-nano">
                 <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">
                   <span className="inline-flex items-center gap-1 font-medium text-inkSoft">
                     <Sparkles className="h-3.5 w-3.5 text-accent" aria-hidden />
-                    叠加指标脚本
+                    叠加趋势指标
                   </span>
                   <select
-                    aria-label="选择叠加到 K 线的 Indicator V2 指标"
+                    aria-label="选择要叠加到 K 线的趋势指标"
                     value={selectedIndicatorRef}
                     onChange={(e) => setSelectedIndicatorRef(e.target.value)}
                     className="h-7 min-w-0 max-w-full rounded-control border border-lineStrong bg-panelSolid px-2 text-nano text-ink outline-none focus:border-accent sm:max-w-[260px]"
                   >
-                    <option value="">不叠加 Indicator V2（仅看缠论 + MACD）</option>
-                    <optgroup label="内置 Indicator V2 指标库">
+                    <option value="">不叠加额外指标（仅看走势结构 + MACD）</option>
+                    <optgroup label="内置常用指标">
                       {(indicatorLibQuery.data?.indicators || []).map((ind) => (
                         <option key={ind.id} value={`tpl:${ind.id}`}>
                           {ind.name_zh}
@@ -1543,10 +1544,10 @@ function TrendWorkbenchInner() {
                     </button>
                   ) : null}
                   {indicatorOverlayQuery.isFetching ? (
-                    <Badge tone="neutral">沙箱计算指标中…</Badge>
+                    <Badge tone="neutral">计算指标中…</Badge>
                   ) : indicatorOverlayQuery.data ? (
                     <Badge tone="accent">
-                      已叠：{indicatorOverlayQuery.data.name_zh}（预览点 {indicatorOverlayQuery.data.signals.length}）
+                      已叠：{indicatorOverlayQuery.data.name_zh}（历史点位 {indicatorOverlayQuery.data.signals.length}）
                     </Badge>
                   ) : null}
                 </div>
@@ -1564,7 +1565,7 @@ function TrendWorkbenchInner() {
                             ? "border-positive/45 bg-positiveSoft/70 text-positive"
                             : "border-line bg-panelSolid text-muted hover:text-ink",
                         )}
-                        title="在 K 线上标注当前标的已写入 V5.3 权威账本的正式/虚拟策略信号（含 signal_uid），与历史指标预览严格分色区分"
+                        title="在 K 线上标注当前标的已入账的正式或影子策略买卖点，与指标预览点位严格分色区分"
                       >
                         策略账本信号
                         {symbolLedgerSignalsQuery.data
@@ -1576,7 +1577,7 @@ function TrendWorkbenchInner() {
                           href="/signals?tab=formal"
                           className="pressable text-accent hover:underline"
                         >
-                          查看账本详情 →
+                          查看信号账本 →
                         </Link>
                       ) : null}
                     </>

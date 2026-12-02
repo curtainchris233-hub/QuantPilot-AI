@@ -96,7 +96,7 @@ function buildResearchMarkdown(brief: ResearchBrief, fundamentals: FundamentalSn
   lines.push(`# ${brief.canonical_symbol}（${brief.name}）证据链深度研报`);
   lines.push("");
   lines.push(`- **生成时间**：${brief.generated_at}`);
-  lines.push(`- **系统版本**：QuantPilot AI v4.5.0`);
+  lines.push(`- **生成平台**：QuantPilot AI 投研工作台`);
   lines.push(
     `- **市场与币种**：${inferMarketLabel(brief.market || brief.canonical_symbol)} · 交易币种 ${brief.currency}${
       brief.financial_currency && brief.financial_currency !== brief.currency
@@ -444,8 +444,9 @@ function ResearchWorkbenchInner() {
   return (
     <div className="space-y-3">
       <PageHead
-        title="AI 证据链深度研报"
-        subtitle="首屏先给三分钟核心研究结论，再严格分离【实盘事实】【量化推断】【证伪条件】与【AI 解读】，每条论断均可回溯至 [E1]..[En] 证据。"
+        stage="图表与研究 · 深度研报"
+        title="AI 研报"
+        subtitle="三分钟看懂核心研究结论、看多依据、风险清单与证伪条件，每条判断均可定位到原始数据来源。"
         action={
           <div className="flex flex-wrap items-center gap-1.5">
             {showingMatchedBrief ? (
@@ -455,25 +456,25 @@ function ResearchWorkbenchInner() {
                   variant="ghost"
                   onClick={handleCopyMarkdown}
                   icon={<ClipboardCopy className="h-3.5 w-3.5" aria-hidden />}
-                  title="复制带证据链与时间戳的 Markdown"
+                  title="复制带数据来源与时间戳的完整研报"
                 >
-                  复制 MD
+                  复制全文
                 </Button>
                 <Button
                   size="sm"
                   variant="ghost"
                   onClick={handleDownloadMarkdown}
                   icon={<Download className="h-3.5 w-3.5" aria-hidden />}
-                  title="下载本地 Markdown 存档"
+                  title="导出本地研报文档"
                 >
-                  下载 .md
+                  导出文档
                 </Button>
                 <Button
                   size="sm"
                   variant="ghost"
                   onClick={handlePrintPdf}
                   icon={<Printer className="h-3.5 w-3.5" aria-hidden />}
-                  title="打印或导出清洁版 PDF 研报"
+                  title="打印或另存为 PDF 研报"
                 >
                   打印 / PDF
                 </Button>
@@ -485,7 +486,7 @@ function ResearchWorkbenchInner() {
               onClick={handleStressTest}
               loading={stressLoading}
               disabled={!showingMatchedBrief}
-              title={!canAccessPrivate ? "管理员登录后可运行反方质询压力测试" : undefined}
+              title={!canAccessPrivate ? "登录后可运行反方质询压力测试" : undefined}
               icon={
                 !canAccessPrivate ? (
                   <Lock className="h-3.5 w-3.5 text-muted" aria-hidden />
@@ -494,7 +495,7 @@ function ResearchWorkbenchInner() {
                 )
               }
             >
-              反方压力测试
+              反方质询
             </Button>
             <Button
               size="sm"
@@ -502,7 +503,7 @@ function ResearchWorkbenchInner() {
               href={`/stock/${encodeURIComponent(activeSym || "NVDA")}`}
               icon={<ChartCandlestick className="h-3.5 w-3.5" aria-hidden />}
             >
-              打开 K 线与计划
+              查看个股详情
             </Button>
             <Button
               size="sm"

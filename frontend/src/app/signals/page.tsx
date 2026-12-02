@@ -221,25 +221,26 @@ function SignalCenterContent() {
   };
 
   if (!ready) {
-    return <LoadingBlock label="正在唤醒信号与交易机会中心…" rows={4} />;
+    return <LoadingBlock label="正在加载信号中心…" rows={4} />;
   }
 
   return (
     <div className="space-y-4">
       <PageHead
-        title="信号与交易机会中心"
+        stage="策略与执行 · 机会与提醒"
+        title="信号中心"
         subtitle={
           <span className="inline-flex flex-wrap items-center gap-1.5">
             <span>
-              50/30/20 全天候自动影子盘 7×24 捕捉买卖与 ATR 止损机会，Resend 优先直发邮箱；早晚报与盘中监控全程免登录开箱即用。
+              自动影子盘全天候跟踪买卖与止损机会，支持邮件直发提醒；每日早晚报与盘中异动免登录直接查看。
             </span>
-            <Pill tone="positive">自动影子盘默认运行 · 零真金风险</Pill>
+            <Pill tone="positive">自动影子盘运行中 · 零真金风险</Pill>
           </span>
         }
         action={
           <div className="flex flex-wrap items-center gap-2">
             <Button href="/trading" variant="primary" size="sm">
-              查看影子虚拟盘竞技场 →
+              前往自动影子盘 →
             </Button>
             <Button href="/strategy?tab=copilot" variant="secondary" size="sm">
               AI 一句话写策略
@@ -250,7 +251,7 @@ function SignalCenterContent() {
 
       {/* Unified 4-Tab Plain-Chinese Navigation */}
       <SegmentedTabs<PrimarySignalTab>
-        ariaLabel="信号与交易机会中心分类"
+        ariaLabel="信号中心分类"
         variant="underline"
         value={tab}
         onChange={switchTab}
@@ -299,12 +300,12 @@ function SignalCenterContent() {
                 value={reportMode}
                 onChange={setReportMode}
                 items={[
-                  { id: "daily", label: "今日实战早晚报 (08:00 BJT)" },
+                  { id: "daily", label: "每日 08:00 实战早晚报" },
                   { id: "weekly", label: "每周复盘归因周报" },
                 ]}
               />
               <span className="text-nano text-muted">
-                弱势市况诚实提示「管住手」· 支持一键发往 Resend 邮箱
+                弱势市况明确提示「管住手」· 支持一键发送到邮箱
               </span>
             </div>
             {reportMode === "weekly" ? <WeeklyDigestCard /> : <DailyReportCenter />}
