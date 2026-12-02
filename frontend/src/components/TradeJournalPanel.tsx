@@ -578,7 +578,7 @@ export default function TradeJournalPanel({
 
         <Card>
           <CardHeader title="平仓归因分布" description="统计盈利来自止盈目标还是被动止损。" />
-          {!journal || journal.by_attribution.length === 0 ? (
+          {!journal || !journal.by_attribution?.length ? (
             <EmptyBlock title="暂无平仓归因统计" description="产生平仓成交后自动汇总。" />
           ) : (
             <div className="space-y-2 p-3">
@@ -607,7 +607,7 @@ export default function TradeJournalPanel({
       </div>
 
       {/* Strategy Breakdown Table */}
-      {journal && journal.by_strategy.length > 0 ? (
+      {journal && (journal.by_strategy?.length ?? 0) > 0 ? (
         <Card>
           <CardHeader
             title={
@@ -688,8 +688,8 @@ export default function TradeJournalPanel({
               value={ledgerTab}
               onChange={setLedgerTab}
               items={[
-                { id: "roundtrips", label: `闭环回合 (${journal?.roundtrips.length ?? 0})` },
-                { id: "executions", label: `全量成交与拦截 (${journal?.recent_executions.length ?? 0})` },
+                { id: "roundtrips", label: `闭环回合 (${journal?.roundtrips?.length ?? 0})` },
+                { id: "executions", label: `全量成交与拦截 (${journal?.recent_executions?.length ?? 0})` },
               ]}
             />
           }
@@ -697,7 +697,7 @@ export default function TradeJournalPanel({
 
         <MotionPanel panelKey={ledgerTab}>
           {ledgerTab === "roundtrips" ? (
-            !journal || journal.roundtrips.length === 0 ? (
+            !journal || !journal.roundtrips?.length ? (
               <EmptyBlock
                 title="暂无已平仓交易回合"
                 description="完成一笔买入并卖出平仓后，系统将自动配对计算实测滑点、持仓时长与归因。"
@@ -817,7 +817,7 @@ export default function TradeJournalPanel({
                 </tbody>
               </TableWrap>
             )
-          ) : !journal || journal.recent_executions.length === 0 ? (
+          ) : !journal || !journal.recent_executions?.length ? (
             <EmptyBlock title="暂无成交或风控拦截记录" description="机器人与人工委托审计记录将汇集于此。" />
           ) : (
             <TableWrap>

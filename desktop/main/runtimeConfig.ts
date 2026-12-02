@@ -21,7 +21,7 @@ export interface BuildMetadata {
 
 export const DEFAULT_UNSIGNED_BUILD_METADATA: BuildMetadata = Object.freeze({
   product_name: "QuantPilot AI",
-  version: "4.5.0",
+  version: "4.6.0",
   build_channel: "INTERNAL_TEST_BUILD",
   build_channel_label: "内部测试包",
   signed: false,

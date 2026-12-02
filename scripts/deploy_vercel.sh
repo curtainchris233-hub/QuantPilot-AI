@@ -218,15 +218,34 @@ previous_web=$(read_deployment "$web_host" "$web_project")
 check_release_commit
 
 verify_live() {
-    local health strategies engine web
+    local health strategies home_html risk_html robots_txt sitemap_xml autopilot_status daily_brief research_nvda cron_status run_status engine web
     for attempt in 1 2 3 4; do
         engine=$(read_deployment "$engine_host" "$engine_project") || engine=""
         web=$(read_deployment "$web_host" "$web_project") || web=""
         if [[ "$engine" == "$new_engine" && "$web" == "$new_web" ]] &&
             health=$(curl -fsS --max-time 25 "https://$engine_host/healthz") &&
             strategies=$(curl -fsS --max-time 40 "https://$web_host/api/backtest/strategies") &&
+            home_html=$(curl -fsS --max-time 30 "https://$web_host/") &&
+            risk_html=$(curl -fsS --max-time 30 "https://$web_host/signals?tab=risk") &&
+            robots_txt=$(curl -fsS --max-time 20 "https://$web_host/robots.txt") &&
+            sitemap_xml=$(curl -fsS --max-time 20 "https://$web_host/sitemap.xml") &&
+            autopilot_status=$(curl -fsS --max-time 30 "https://$web_host/api/engine/autopilot/status") &&
+            daily_brief=$(curl -fsS --max-time 30 "https://$web_host/api/engine/autopilot/daily-brief") &&
+            research_nvda=$(curl -fsS --max-time 45 "https://$web_host/api/research/NVDA") &&
+            cron_status=$(curl -sS --max-time 20 -o /dev/null -w '%{http_code}' "https://$web_host/api/cron/autopilot") &&
+            run_status=$(curl -sS --max-time 20 -o /dev/null -w '%{http_code}' -X POST "https://$web_host/api/engine/autopilot/run") &&
             python3 -c 'import json, sys; assert json.load(sys.stdin)["status"] == "HEALTHY"' <<< "$health" &&
-            python3 -c 'import json, sys; rows = json.load(sys.stdin); assert isinstance(rows, list) and len(rows) > 0' <<< "$strategies"; then
+            python3 -c 'import json, sys; rows = json.load(sys.stdin); assert isinstance(rows, list) and len(rows) > 0' <<< "$strategies" &&
+            python3 -c 'import sys; html = sys.stdin.read(); assert "QuantPilot AI" in html and "<h1" in html' <<< "$home_html" &&
+            python3 -c 'import sys; html = sys.stdin.read(); assert "QuantPilot" in html and "<h1" in html' <<< "$risk_html" &&
+            python3 -c 'import sys; body = sys.stdin.read(); assert "Sitemap:" in body' <<< "$robots_txt" &&
+            python3 -c 'import sys; body = sys.stdin.read(); assert "<urlset" in body' <<< "$sitemap_xml" &&
+            python3 -c 'import json, sys; data = json.load(sys.stdin); assert isinstance(data, dict)' <<< "$autopilot_status" &&
+            python3 -c 'import json, sys; data = json.load(sys.stdin); assert isinstance(data, dict)' <<< "$daily_brief" &&
+            python3 -c 'import json, sys; data = json.load(sys.stdin); assert isinstance(data, dict) and data.get("symbol")' <<< "$research_nvda" &&
+            [[ "$cron_status" == "401" || "$cron_status" == "403" || "$cron_status" == "503" ]] &&
+            [[ "$run_status" == "401" || "$run_status" == "403" ]]; then
+            echo "Live production checks passed (healthz, strategies, SSR h1, /signals?tab=risk, robots/sitemap, autopilot/brief, research/NVDA, cron=$cron_status, anon-run=$run_status)."
             return 0
         fi
         sleep 5

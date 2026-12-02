@@ -1523,10 +1523,10 @@ function TradingHubInner() {
             )}
           </Card>
 
-          {/* Strategy-Level Position Attribution Table (M4 · StrategyPosition) */}
+          {/* Strategy-Level Position Attribution Table */}
           <Card>
             <CardHeader
-              title={`单策略级持仓归因台账（M4 · StrategyPosition · ${strategyPositions.length} 项）`}
+              title={`单策略持仓归因台账（${strategyPositions.length} 项）`}
               description="按 (账户, 策略标识, 标的) 独立核算各策略子仓位与已实现损益，严防机器人平仓误卖手动或其他策略仓位。"
             />
             {strategyPositions.length === 0 ? (

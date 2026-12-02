@@ -85,11 +85,12 @@ def test_t01_t03_t16_public_health_reachability_and_visitor_rbac_guards(monkeypa
     # 0. Raw port access without BFF service secret is blocked (401 GATEWAY_REQUIRED)
     assert client.get("/api/settings/health").status_code == 401
 
-    # 1. Public /api/settings/health succeeds for Visitor, reports v4.4.0, and leaks ZERO local DSN/paths
+    # 1. Public /api/settings/health succeeds for Visitor, reports canonical VERSION, and leaks ZERO local DSN/paths
     r_health = client.get("/api/settings/health", headers=visitor_headers)
     assert r_health.status_code == 200
     h = r_health.json()
-    assert h["version"] == "4.4.0"
+    expected_version = (BACKEND_DIR.parent / "VERSION").read_text(encoding="utf-8").strip()
+    assert h["version"] == expected_version
     raw_dump = str(h)
     assert "sqlite:///" not in raw_dump
     assert "/home/" not in raw_dump

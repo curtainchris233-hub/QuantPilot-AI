@@ -34,7 +34,13 @@ def build_canonical_openapi_spec() -> Dict[str, Any]:
     main.app.openapi_schema = None
     raw_spec = copy.deepcopy(main.app.openapi())
     info = raw_spec.setdefault("info", {})
-    info["version"] = "4.4.0"
+    version_file = REPO_ROOT / "VERSION"
+    canonical_version = (
+        version_file.read_text(encoding="utf-8").strip()
+        if version_file.is_file()
+        else str(getattr(main.settings, "APP_VERSION", "4.6.0"))
+    )
+    info["version"] = canonical_version or "4.6.0"
     return raw_spec
 
 

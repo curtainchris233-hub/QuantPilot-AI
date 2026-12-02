@@ -2003,3 +2003,44 @@ def analyze_chanlun(
         "signal_stats": signal_stats,
         "diagnostics": diagnostics,
     }
+
+
+def analyze_chanlun_fast_for_backtest(
+    raw_bars: Sequence[Dict[str, Any]],
+    *,
+    preset: Optional[str] = None,
+    config: Optional[ChanlunConfig] = None,
+    ma_trend_filter: Optional[bool] = None,
+) -> Dict[str, Any]:
+    """Lightweight strictly-causal Chanlun structural step for walk-forward backtests.
+
+    Runs the exact same containment merge, fractal, stroke, zhongshu, and buy/sell signal
+    pipeline as `analyze_chanlun`, while skipping chart-only stages (segments, pending alerts,
+    diagnostics, orderflow resonance, and O(W^2) event-study statistics) that backtest signal
+    generation does not consume. Produces 100% bit-identical signals & zhongshu bounds.
+    """
+    cfg = config or resolve_chanlun_config(preset, ma_trend_filter=ma_trend_filter)
+    bars = _clean_bars_with_macd(raw_bars, cfg=cfg)
+    if len(bars) < 15:
+        return {"bars": bars, "signals": [], "zhongshu": []}
+
+    atrs = _compute_causal_atr_series(bars, period=cfg.atr_period)
+    smas = _compute_causal_sma_series(bars, period=cfg.ma_trend_period)
+    merged = _merge_contained_bars(bars)
+    fractals = _detect_fractals(merged, bars)
+    strokes, _ = _build_strokes(fractals, bars, cfg=cfg)
+    confirmed_strokes = [s for s in strokes if s["confirmed"]]
+    zhongshu = _build_zhongshu(confirmed_strokes, cfg=cfg)
+    signals, _ = _detect_buy_sell_points_and_divergences(
+        confirmed_strokes,
+        zhongshu,
+        bars,
+        atrs,
+        smas,
+        cfg,
+    )
+    return {
+        "bars": bars,
+        "signals": signals,
+        "zhongshu": zhongshu,
+    }

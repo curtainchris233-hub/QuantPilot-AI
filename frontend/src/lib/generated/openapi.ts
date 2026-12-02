@@ -4,7 +4,7 @@
 export const OPENAPI_VERSION = "3.1.0" as const;
 export const OPENAPI_INFO = {
   title: "QuantPilot AI",
-  version: "4.4.0",
+  version: "4.6.0",
 } as const;
 
 export interface components {

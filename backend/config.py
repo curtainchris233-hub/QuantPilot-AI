@@ -70,12 +70,28 @@ def _is_default_repo_sqlite_url(url: Optional[str]) -> bool:
     return False
 
 
+def _read_repo_version(default: str = "4.6.0") -> str:
+    """Read the canonical semantic version from the repository root VERSION file."""
+    for candidate in (BASE_DIR.parent / "VERSION", BASE_DIR / "VERSION"):
+        try:
+            if candidate.is_file():
+                val = candidate.read_text(encoding="utf-8").strip()
+                if val:
+                    return val
+        except OSError:
+            continue
+    return default
+
+
+_REPO_VERSION = _read_repo_version()
+
+
 class Settings(BaseSettings):
     APP_NAME: str = "QuantPilot AI"
-    APP_VERSION: str = "4.4.0"
+    APP_VERSION: str = _REPO_VERSION
     ENVIRONMENT: str = "development"
     RUNTIME_MODE: str = ""
-    DEBUG: bool = True
+    DEBUG: bool = False
     HOST: str = "127.0.0.1"
     PORT: int = 8000
 
