@@ -42,7 +42,6 @@ const PineWebhookBridgeCard = dynamic(
 import { PriceAlertModal } from "@/components/PriceAlertModal";
 const RealtimeMonitorPanel = dynamic(() => import("@/components/RealtimeMonitorPanel").then((m) => m.RealtimeMonitorPanel), { ssr: false, loading: () => <LoadingBlock label="正在加载盘中异动与推送监控…" rows={4} /> });
 import { ShadowAlphaArenaPanel } from "@/components/ShadowAlphaArenaPanel";
-import { ShadowAutopilotCockpit } from "@/components/ShadowAutopilotCockpit";
 const UnifiedSignalHubPanel = dynamic(() => import("@/components/UnifiedSignalHubPanel").then((m) => m.UnifiedSignalHubPanel), { ssr: false, loading: () => <LoadingBlock label="正在加载统一信号聚合视图…" rows={4} /> });
 const WeeklyDigestCard = dynamic(() => import("@/components/WeeklyDigestCard").then((m) => m.WeeklyDigestCard), { ssr: false, loading: () => <LoadingBlock label="正在加载组合周度归因报告…" rows={4} /> });
 import {
@@ -77,7 +76,7 @@ function resolveInitialTab(raw: string | null, reportParam: string | null): Prim
   if (clean === "brief" || clean === "weekly" || reportParam === "weekly") {
     return "brief";
   }
-  if (clean === "monitor" || clean === "alerts" || clean === "hub") {
+  if (clean === "monitor" || clean === "alerts" || clean === "hub" || clean === "risk") {
     return "monitor";
   }
   if (clean === "ledger" || clean === "calibration") {
@@ -95,6 +94,7 @@ function SignalCenterContent() {
   const urlTabRaw = searchParams.get("tab");
   const urlReportRaw = searchParams.get("report");
   const urlSubRaw = searchParams.get("sub");
+  const isRiskDeepLink = (urlTabRaw || "").trim().toLowerCase() === "risk";
 
   const [tab, setTab] = useState<PrimarySignalTab>(() =>
     resolveInitialTab(urlTabRaw, urlReportRaw),
@@ -133,7 +133,7 @@ function SignalCenterContent() {
       setMonitorMode("hub");
     } else if (urlSubRaw === "rules" && canAccessPrivate) {
       setMonitorMode("rules");
-    } else if (urlTabRaw === "monitor" || urlTabRaw === "alerts") {
+    } else if (urlTabRaw === "monitor" || urlTabRaw === "alerts" || urlTabRaw === "risk") {
       setMonitorMode("feed");
     }
     if (urlTabRaw === "calibration") {
@@ -289,10 +289,15 @@ function SignalCenterContent() {
       <MotionPanel panelKey={tab}>
         {tab === "opportunities" ? (
           <div className="space-y-4">
-            <ShadowAutopilotCockpit
-              mode="full"
-              onAfterRun={() => setLedgerRefreshKey((k) => k + 1)}
-            />
+            <Card className="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 text-micro">
+              <div className="flex flex-wrap items-center gap-2 text-inkSoft">
+                <Pill tone="positive">模拟交易（影子盘）运行中</Pill>
+                <span>本页聚焦今日多策略共识机会与正式信号账本；查看完整策略净值、持仓与资金分配请前往模拟盘总览。</span>
+              </div>
+              <Button href="/trading" variant="secondary" size="sm">
+                查看完整模拟盘总览 →
+              </Button>
+            </Card>
             <ShadowAlphaArenaPanel compactConsensusOnly refreshKey={ledgerRefreshKey} />
             <FormalSignalsAndVirtualAccountPanel key={ledgerRefreshKey} />
           </div>
@@ -312,7 +317,7 @@ function SignalCenterContent() {
                 ]}
               />
               <span className="text-nano text-muted">
-                弱势市况明确提示「管住手」· 支持一键发送到邮箱
+                弱势市况明确提示「管住手」· 站内每日自动生成（管理员可配置邮件外发）
               </span>
             </div>
             {reportMode === "weekly" ? <WeeklyDigestCard /> : <DailyReportCenter />}
@@ -321,9 +326,23 @@ function SignalCenterContent() {
 
         {tab === "monitor" ? (
           <div className="space-y-3">
+            {isRiskDeepLink ? (
+              <div
+                data-testid="signals-risk-focus-banner"
+                role="status"
+                className="flex flex-wrap items-center justify-between gap-2 rounded-[12px] border border-caution/45 bg-cautionSoft/40 px-3.5 py-2.5 text-micro text-ink"
+              >
+                <span>
+                  <strong>已定位至风控提醒与盘中异动监控</strong> · 优先展示止损、回撤红线及极端波动风险事件。
+                </span>
+                <Button size="sm" variant="secondary" href="/trading?tab=risk">
+                  查看组合风控闸门 →
+                </Button>
+              </div>
+            ) : null}
             <div className="flex flex-wrap items-center justify-between gap-2">
               <SegmentedTabs<"feed" | "hub" | "rules">
-                ariaLabel="切换盘中实时异动流与 19 分组信号扫描"
+                ariaLabel="切换盘中实时异动流与主题分组信号扫描"
                 size="sm"
                 value={!canAccessPrivate && monitorMode === "rules" ? "feed" : monitorMode}
                 onChange={setMonitorMode}
@@ -335,7 +354,7 @@ function SignalCenterContent() {
                   },
                   {
                     id: "hub",
-                    label: "19 分组实战信号扫描",
+                    label: "主题分组实战信号扫描",
                     icon: <Compass className="h-3.5 w-3.5" aria-hidden />,
                   },
                   ...(canAccessPrivate

@@ -192,7 +192,7 @@ function AnomalyRadarCardImpl({
                         ) : null}
                       </div>
                       <Link
-                        href={`/research?symbol=${encodeURIComponent(item.symbol)}`}
+                        href={`/predictions?view=report&symbol=${encodeURIComponent(item.symbol)}`}
                         className="inline-flex items-center gap-1 font-medium text-accent hover:underline"
                       >
                         <Eye className="h-3 w-3" aria-hidden />

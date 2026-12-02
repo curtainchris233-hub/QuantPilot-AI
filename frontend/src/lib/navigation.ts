@@ -146,9 +146,9 @@ export interface ResearchHubTab {
 export const RESEARCH_HUB_TABS: readonly ResearchHubTab[] = [
   {
     id: "quant",
-    label: "六维量化体检",
+    label: "五维量化体检",
     shortLabel: "量化体检",
-    desc: "六维评分 · K 线形态 · 次日胜率",
+    desc: "五维评分 · K 线形态 · 次日胜率",
     href: "/predictions",
   },
   {
@@ -156,7 +156,7 @@ export const RESEARCH_HUB_TABS: readonly ResearchHubTab[] = [
     label: "AI 证据链研报",
     shortLabel: "AI 研报",
     desc: "核心结论 · 财报估值 · 证据追溯",
-    href: "/research",
+    href: "/predictions?view=report",
   },
   {
     id: "ml_5y",
@@ -196,7 +196,7 @@ export function resolvePageContext(pathname: string): {
   if (isNavHrefActive(pathname, "/predictions")) {
     return {
       title: "投研分析 · 量化体检",
-      desc: "六维体检 · 历史胜率 · 走势情景",
+      desc: "五维体检 · 历史胜率 · 走势情景",
       stageLabel: "深度分析",
     };
   }

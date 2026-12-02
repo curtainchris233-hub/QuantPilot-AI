@@ -28,7 +28,13 @@ import {
   type EngineAutopilotStatusResponse,
   type EngineFormalSignalItem,
 } from "@/lib/api";
+import {
+  labelDeliveryStageZh,
+  labelExecutionStatusZh,
+  labelUniversePoolZh,
+} from "@/lib/copy";
 import { readSavedBaseCurrency, saveBaseCurrency, type DisplayCurrency } from "@/lib/format";
+import { usePreferences } from "@/lib/preferences";
 import { buildCompositeQueryKey } from "@/lib/queryClient";
 import { useViewer } from "@/lib/viewer";
 import { useResource } from "@/hooks/useResource";
@@ -45,7 +51,7 @@ import {
   Notice,
   PermissionNotice,
   Pill,
-  fmtMoney,
+  fmtPrivateMoney,
   type PillTone,
 } from "@/components/ui";
 
@@ -82,6 +88,7 @@ function ShadowAutopilotCockpitImpl({
   onAfterRun?: () => void;
 }) {
   const { toast } = useToast();
+  const { privacyMasked } = usePreferences();
   const { ready: viewerReady, canMutate: viewerCanMutate } = useViewer();
   const canMutate = viewerReady && viewerCanMutate;
   const queryClient = useQueryClient();
@@ -324,16 +331,14 @@ function ShadowAutopilotCockpitImpl({
       <div className="space-y-3 border-t border-line p-4">
         <div className="grid gap-2.5 sm:grid-cols-3">
           <div className="rounded-subcard border border-line bg-panelSolid p-3">
-            <div className="text-nano text-muted">当前发信通道</div>
+            <div className="text-nano text-muted">当前发信状态</div>
             <div className="mt-1 text-label font-semibold text-ink">
-              {email.provider === "resend"
-                ? "Resend 邮件服务（优先）"
-                : email.provider
-                  ? email.provider.toUpperCase()
-                  : "未配置（推荐 Resend）"}
+              {email.ready_to_send
+                ? "邮件外发已就绪"
+                : labelDeliveryStageZh(email.delivery_stage || "NOT_CONFIGURED").label}
             </div>
             <div className="mt-0.5 text-nano text-muted">
-              发件人：{email.sender_masked || "默认使用 onboarding@resend.dev"}
+              发件人：{email.sender_masked || "默认测试发件地址（管理员可自定义域名）"}
             </div>
           </div>
           <div className="rounded-subcard border border-line bg-panelSolid p-3">
@@ -341,10 +346,10 @@ function ShadowAutopilotCockpitImpl({
             <div className="mt-1 text-label font-semibold text-ink">
               {email.recipients_masked.length > 0
                 ? email.recipients_masked.join("、")
-                : "暂未绑定（下方可直接加密保存）"}
+                : "暂未绑定（当前仅站内生成）"}
             </div>
             <div className="mt-0.5 text-nano text-muted">
-              优先读取服务端配置，也可在下方直接加密绑定
+              管理员登录后可安全加密保存发信密钥与收件邮箱
             </div>
           </div>
           <div className="rounded-subcard border border-line bg-panelSolid p-3">
@@ -577,10 +582,10 @@ function ShadowAutopilotCockpitImpl({
           {/* 4-KPI Profit Scorecard */}
           <div className="grid grid-cols-2 gap-2.5 lg:grid-cols-4">
             <KpiCard
-              label={`影子盘折合总资产 (${displayCcy})`}
+              label={`模拟盘折合总资产 (${displayCcy})`}
               icon={<Wallet className="h-3.5 w-3.5 text-accent" aria-hidden />}
-              value={fmtMoney(totalEqShown, 0, displayCcy)}
-              sub={`初始虚拟本金 ${fmtMoney(totalInitShown, 0, displayCcy)} · 实盘已锁定`}
+              value={fmtPrivateMoney(totalEqShown, 0, displayCcy, privacyMasked)}
+              sub={`初始虚拟本金 ${fmtPrivateMoney(totalInitShown, 0, displayCcy, privacyMasked)} · 实盘已锁定`}
             />
             <KpiCard
               label="累计模拟收益"
@@ -592,7 +597,11 @@ function ShadowAutopilotCockpitImpl({
               }
               tone={retPositive ? "up" : "down"}
               value={`${status.total_return_pct >= 0 ? "+" : ""}${status.total_return_pct.toFixed(2)}%`}
-              sub={`盈亏 ${totalPnlShown >= 0 ? "+" : ""}${fmtMoney(totalPnlShown, 0, displayCcy)} · 最大回撤 -${status.worst_drawdown_pct.toFixed(1)}%`}
+              sub={
+                status.portfolio_max_drawdown_pct != null
+                  ? `盈亏 ${fmtPrivateMoney(totalPnlShown, 0, displayCcy, privacyMasked, true)} · 组合最大回撤 -${status.portfolio_max_drawdown_pct.toFixed(1)}%（单策略最深 -${status.worst_drawdown_pct.toFixed(1)}%）`
+                  : `盈亏 ${fmtPrivateMoney(totalPnlShown, 0, displayCcy, privacyMasked, true)} · 单策略最深回撤 -${status.worst_drawdown_pct.toFixed(1)}%`
+              }
             />
             <KpiCard
               label="跨市场策略组合"
@@ -600,8 +609,10 @@ function ShadowAutopilotCockpitImpl({
               value={`${status.running_count}/${status.fleet_count} 套运行中`}
               sub={
                 <>
-                  已成交 <span className="num font-semibold text-ink">{status.total_virtual_trades}</span> 笔 · 有效机会{" "}
-                  <span className="num font-semibold text-ink">{status.active_opportunities_count}</span> 条
+                  正式信号 <span className="num font-semibold text-ink">{status.formal_active_count ?? 0}</span> · 研究观察{" "}
+                  <span className="num font-semibold text-ink">{status.research_active_count ?? 0}</span> · 风控拦截{" "}
+                  <span className="num font-semibold text-ink">{status.rejected_orders_count ?? 0}</span> · 模拟成交{" "}
+                  <span className="num font-semibold text-ink">{status.filled_orders_count ?? status.total_virtual_trades}</span>
                 </>
               }
             />
@@ -628,10 +639,10 @@ function ShadowAutopilotCockpitImpl({
               const depCcy = dep.account_currency || "USD";
               const depEqShown =
                 displayCcy === "CNY" && dep.equity_cny != null
-                  ? fmtMoney(dep.equity_cny, 0, "CNY")
+                  ? fmtPrivateMoney(dep.equity_cny, 0, "CNY", privacyMasked)
                   : displayCcy === "USD" && dep.equity_usd != null
-                    ? fmtMoney(dep.equity_usd, 0, "USD")
-                    : fmtMoney(dep.current_equity, 0, depCcy);
+                    ? fmtPrivateMoney(dep.equity_usd, 0, "USD", privacyMasked)
+                    : fmtPrivateMoney(dep.current_equity, 0, depCcy, privacyMasked);
               return (
                 <div
                   key={dep.id}
@@ -651,11 +662,11 @@ function ShadowAutopilotCockpitImpl({
                               : "positive"
                         }
                       >
-                        {dep.status === "RUNNING" ? "运行中" : dep.status}
+                        {dep.status === "RUNNING" ? "运行中" : dep.status === "PAUSED" ? "已暂停" : "观察中"}
                       </Pill>
                     </div>
                     <div className="mt-1 flex flex-wrap items-center gap-1.5 text-nano text-muted">
-                      <span>池：{dep.universe_ref}</span>
+                      <span>标的池：{labelUniversePoolZh(dep.universe_ref)}</span>
                       <span>·</span>
                       <span>基准 {dep.benchmark_symbol}</span>
                       <span>·</span>
@@ -692,7 +703,7 @@ function ShadowAutopilotCockpitImpl({
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2">
                 <span className="text-label font-semibold text-ink">
-                  最新捕捉的交易机会（大白话买/卖依据 + ATR 止损底线）
+                  最新捕捉的交易机会（大白话买/卖依据 + 波动止损底线）
                 </span>
                 <Badge tone="accent">{recentSignals.length} 条记录</Badge>
               </div>
@@ -706,17 +717,18 @@ function ShadowAutopilotCockpitImpl({
 
             {showSignals.length === 0 ? (
               <EmptyBlock
-                title="点击右上角「立即推演最新行情并模拟下单」，50/30/20 全天候影子盘立刻开始实战记账"
-                description="系统已内置美股 50% · 港/A股 30% · 加密 20% 共 5 套正交自动影子盘策略（总折合 $500,000 / ¥360 万虚拟本金）。所有精选买卖与 ATR 风控信号会自动发往你的 Resend 邮箱。"
+                title="暂无最新模拟交易机会记录"
+                description="系统已内置跨市场模拟策略（虚拟资金零真金风险），管理员可手动推演或等待后台定时更新生成机会与站内早晚报。"
               />
             ) : (
               <div className="grid grid-cols-1 gap-2.5 lg:grid-cols-2">
                 {showSignals.map((sig) => {
                   const act = ACTION_META[sig.action] || { label: sig.action, tone: "neutral" as PillTone };
                   const deliv = DELIVERY_META[sig.delivery_status] || {
-                    label: sig.delivery_status,
+                    label: labelDeliveryStageZh(sig.delivery_status).label,
                     tone: "neutral" as PillTone,
                   };
+                  const execMeta = labelExecutionStatusZh(sig.execution_status);
                   return (
                     <div
                       key={sig.signal_uid}
@@ -735,13 +747,7 @@ function ShadowAutopilotCockpitImpl({
                         </div>
                         <div className="flex items-center gap-1.5">
                           <Pill tone={deliv.tone}>{deliv.label}</Pill>
-                          <span className="text-nano text-muted">
-                            {sig.execution_status === "VIRTUAL_FILLED"
-                              ? "虚拟盘已成"
-                              : sig.execution_status === "VIRTUAL_PENDING"
-                                ? "待次日开盘"
-                                : sig.execution_status}
-                          </span>
+                          <Pill tone={execMeta.tone}>{execMeta.label}</Pill>
                         </div>
                       </div>
                       <div className="mt-1.5 grid grid-cols-3 gap-2 rounded-control bg-panelAlt/45 px-2.5 py-1.5 text-nano">

@@ -263,7 +263,7 @@ export function AiStrategyCopilotPanel({
             <span className="flex flex-wrap items-center gap-2">
               <Bot className="h-4 w-4 text-accent" aria-hidden />
               <span>AI 一句话写策略 · 自动回测 & 一键投入影子盘</span>
-              <Pill tone="positive">安全 AST 编译 · 零代码门槛</Pill>
+              <Pill tone="positive">策略规则校验通过 · 零代码门槛</Pill>
               <Badge tone={llmConfigured ? "accent" : "neutral"}>
                 {llmConfigured ? "大模型精调 + 确定性引擎双保底" : "确定性量化合成引擎（免 Key 即用）"}
               </Badge>
@@ -585,7 +585,7 @@ export function AiStrategyCopilotPanel({
               >
                 <span className="inline-flex items-center gap-1.5">
                   <Code2 className="h-3.5 w-3.5 text-accent" aria-hidden />
-                  <span>查看已通过安全 AST 编译的 Strategy DSL 规则源码</span>
+                  <span>查看进阶策略规则明细（已通过安全校验）</span>
                   <span className="num text-nano font-normal text-muted">
                     指纹 {draft.code_hash.slice(0, 10)} · 引用字段 {draft.referenced_fields.join(", ")}
                   </span>

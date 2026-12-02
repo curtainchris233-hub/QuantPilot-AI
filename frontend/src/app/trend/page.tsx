@@ -1021,7 +1021,7 @@ function TrendWorkbenchInner() {
             <Button
               variant="secondary"
               size="sm"
-              href={`/research?symbol=${encodeURIComponent(matchedAnalysis?.canonical_symbol || symbol)}`}
+              href={`/predictions?view=report&symbol=${encodeURIComponent(matchedAnalysis?.canonical_symbol || symbol)}`}
               icon={<BookOpenText className="h-3.5 w-3.5 text-accent" aria-hidden />}
             >
               AI 研报

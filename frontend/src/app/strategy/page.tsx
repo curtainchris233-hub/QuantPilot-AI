@@ -719,13 +719,13 @@ function StrategyLabInner() {
         </div>
       </Card>
 
-      {/* Primary Mode Switch Tabs (6 clean investor-friendly groups, 100% URL ?tab= compatible) */}
+      {/* Primary Mode Switch Tabs (5 clean investor-friendly entries + collapsible advanced diagnostics, 100% URL ?tab= compatible) */}
       <div className="space-y-2">
         <SegmentedTabs
           ariaLabel="策略中心模式"
           size="md"
           variant="frosted"
-          value={primaryTab}
+          value={primaryTab === "governance" ? "studio" : primaryTab}
           onChange={(nextPrimary) => handleTabChange(nextPrimary)}
           items={[
             {
@@ -750,47 +750,82 @@ function StrategyLabInner() {
             },
             {
               id: "studio",
-              label: "策略模板与规则",
-              icon: <Sparkles className="h-3.5 w-3.5" aria-hidden />,
-            },
-            {
-              id: "governance",
-              label: "历史版本与档案",
+              label: "策略模板与档案",
               icon: <ShieldCheck className="h-3.5 w-3.5" aria-hidden />,
             },
           ]}
         />
 
-        {isSingleDiagnosticGroup ? (
+        {tab === "studio" || tab === "governance" ? (
           <div
             className="flex flex-wrap items-center gap-1.5 rounded-control border border-line bg-panelAlt/45 px-2.5 py-1.5 text-nano"
-            aria-label="单股与进阶稳健性诊断子工具"
+            aria-label="策略模板与历史档案切换"
           >
-            <span className="font-medium text-muted">进阶稳健检验：</span>
-            {(
-              [
-                { id: "single" as LabTab, label: "单股深度回测" },
-                { id: "walk_forward" as LabTab, label: "未来行情滚动检验" },
-                { id: "robustness" as LabTab, label: "参数稳健与随机压测" },
-                { id: "cash_parking" as LabTab, label: "大盘均线避险轮动" },
-                { id: "batch" as LabTab, label: "多股对比与分散配仓" },
-              ] as const
-            ).map((sub) => (
-              <button
-                key={sub.id}
-                type="button"
-                onClick={() => handleTabChange(sub.id)}
-                className={clsx(
-                  "pressable rounded-pill border px-2.5 py-0.5 font-medium transition-colors duration-fast",
-                  tab === sub.id
-                    ? "border-accent bg-accent text-white"
-                    : "border-line bg-panelSolid text-inkSoft hover:border-accent/45",
-                )}
-              >
-                {sub.label}
-              </button>
-            ))}
+            <span className="font-medium text-muted">子视图：</span>
+            <button
+              type="button"
+              onClick={() => handleTabChange("studio")}
+              className={clsx(
+                "pressable rounded-pill border px-2.5 py-0.5 font-medium transition-colors duration-fast",
+                tab === "studio"
+                  ? "border-accent bg-accent text-white"
+                  : "border-line bg-panelSolid text-inkSoft hover:border-accent/45",
+              )}
+            >
+              策略模板与规则库
+            </button>
+            <button
+              type="button"
+              onClick={() => handleTabChange("governance")}
+              className={clsx(
+                "pressable rounded-pill border px-2.5 py-0.5 font-medium transition-colors duration-fast",
+                tab === "governance"
+                  ? "border-accent bg-accent text-white"
+                  : "border-line bg-panelSolid text-inkSoft hover:border-accent/45",
+              )}
+            >
+              历史版本与检验档案
+            </button>
           </div>
+        ) : null}
+
+        {isSingleDiagnosticGroup ? (
+          <details
+            open={tab !== "single"}
+            className="rounded-control border border-line bg-panelAlt/45 px-3 py-1.5 text-nano"
+          >
+            <summary className="cursor-pointer select-none font-medium text-inkSoft hover:text-ink">
+              展开进阶稳健性检验工具（未来行情滚动检验 / 参数稳健与随机压测 / 大盘均线避险 / 多股对比配仓）
+            </summary>
+            <div
+              className="mt-2 flex flex-wrap items-center gap-1.5 pb-0.5"
+              aria-label="单股与进阶稳健性诊断子工具"
+            >
+              {(
+                [
+                  { id: "single" as LabTab, label: "单股深度回测" },
+                  { id: "walk_forward" as LabTab, label: "未来行情滚动检验" },
+                  { id: "robustness" as LabTab, label: "参数稳健与随机压测" },
+                  { id: "cash_parking" as LabTab, label: "大盘均线避险轮动" },
+                  { id: "batch" as LabTab, label: "多股对比与分散配仓" },
+                ] as const
+              ).map((sub) => (
+                <button
+                  key={sub.id}
+                  type="button"
+                  onClick={() => handleTabChange(sub.id)}
+                  className={clsx(
+                    "pressable rounded-pill border px-2.5 py-1 font-medium transition-colors duration-fast",
+                    tab === sub.id
+                      ? "border-accent bg-accent text-white"
+                      : "border-line bg-panelSolid text-inkSoft hover:border-accent/45",
+                  )}
+                >
+                  {sub.label}
+                </button>
+              ))}
+            </div>
+          </details>
         ) : null}
       </div>
 
@@ -830,7 +865,7 @@ function StrategyLabInner() {
                     loading={result.state === "loading"}
                     icon={<Play className="h-3.5 w-3.5" aria-hidden />}
                   >
-                    运行单标回测
+                    运行单股深度回测
                   </Button>
                 ) : tab === "walk_forward" ? (
                   <Button
@@ -1187,7 +1222,7 @@ function StrategyLabInner() {
             {result.state === "idle" ? (
               <Card>
                 <EmptyBlock
-                  title="准备运行单标回测"
+                  title="准备运行单股深度回测"
                   description="推荐选择「缠论 1B/2B/3B 与中枢突破」或「RSI + EMA 共振计分卡」，查看首屏研究裁决与含 95% VaR / CVaR 的完整体检。"
                   action={
                     <Button variant="primary" size="sm" onClick={() => runSingle()}>

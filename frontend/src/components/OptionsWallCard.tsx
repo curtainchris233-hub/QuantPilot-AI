@@ -139,7 +139,8 @@ export function OptionsWallCard({ data }: { data: OptionsWallResponse }) {
           <div className="rounded-subcard border border-accent/20 bg-accentSoft/25 px-3.5 py-2.5">
             <div className="flex flex-wrap items-center justify-between gap-2 text-micro">
               <span className="font-medium text-ink">
-                本周隐含预期波动带（Expected Move）
+                本周预期波动区间
+                <InfoTip text="由平值期权组合隐含波动估算（Expected Move），代表市场对本周涨跌幅度的共识区间。" />
               </span>
               <span className="num font-semibold text-accentStrong">
                 ±{data.expected_move_pct.toFixed(1)}%（${expLow.toFixed(2)} ~ ${expHigh.toFixed(2)}）

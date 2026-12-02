@@ -172,7 +172,7 @@ export function isValidNavigableSymbol(raw: string): {
 /** Preserve current research/trend/predictions context when clicking recent symbols (P1-09). */
 export function contextualSymbolHref(symbol: string, pathname: string): string {
   const enc = encodeURIComponent(symbol.trim().toUpperCase());
-  if (pathname.startsWith("/research")) return `/research?symbol=${enc}`;
+  if (pathname.startsWith("/research")) return `/predictions?view=report&symbol=${enc}`;
   if (pathname.startsWith("/trend")) return `/trend?symbol=${enc}`;
   if (pathname.startsWith("/predictions")) return `/predictions?symbol=${enc}`;
   return `/stock/${enc}`;
@@ -387,5 +387,18 @@ export const METRIC_LABEL_ZH: Record<string, string> = {
 };
 
 export function labelMetricKey(key: string): string {
-  return METRIC_LABEL_ZH[key.toLowerCase()] || key;
+  const k = key.toLowerCase();
+  if (METRIC_LABEL_ZH[k]) return METRIC_LABEL_ZH[k];
+  const extra: Record<string, string> = {
+    revenue_growth_yoy: "营收同比增长",
+    earnings_growth_yoy: "盈利同比增长",
+    net_income_growth_yoy: "净利润同比增长",
+    fcf_to_revenue: "自由现金流占比",
+    free_cash_flow_margin: "自由现金流利润率",
+    max_adv_pct: "单日成交额占比上限",
+    measured_v2: "内置综合评分体系",
+  };
+  if (extra[k]) return extra[k];
+  if (/^[a-z0-9_]+$/.test(k) && k.includes("_")) return "财务与量化指标";
+  return key;
 }

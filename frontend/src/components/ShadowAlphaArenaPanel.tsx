@@ -23,6 +23,7 @@ import {
   type EngineShadowArenaResponse,
   type ShadowArenaLeaderboardItem,
 } from "@/lib/api";
+import { labelUniversePoolZh } from "@/lib/copy";
 import { buildCompositeQueryKey } from "@/lib/queryClient";
 import { useViewer } from "@/lib/viewer";
 import { useResource } from "@/hooks/useResource";
@@ -373,7 +374,7 @@ function ShadowAlphaArenaPanelImpl({
                               <span>{row.name_zh}</span>
                             </div>
                             <div className="mt-0.5 text-nano text-muted">
-                              {row.universe_ref} · 持仓 {Number(row.open_positions_count ?? 0)} 只 · 累计成交{" "}
+                              {labelUniversePoolZh(row.universe_ref)} · 持仓 {Number(row.open_positions_count ?? 0)} 只 · 累计成交{" "}
                               {Number(row.total_virtual_trades ?? 0)} 笔
                               {row.avg_slippage_bps != null
                                 ? ` · 均滑点 ${Number(row.avg_slippage_bps).toFixed(1)} bps`

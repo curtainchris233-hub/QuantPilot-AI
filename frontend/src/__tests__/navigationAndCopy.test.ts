@@ -13,8 +13,13 @@ import {
   ALERT_TIER_COPY,
   labelAblationDecisionZh,
   labelAllocationMethodZh,
+  labelDeliveryStageZh,
   labelExecutionFillZh,
+  labelExecutionStatusZh,
+  labelMetricKeyZh,
   labelModelGateZh,
+  labelThemeZh,
+  labelUniversePoolZh,
 } from "../lib/copy";
 import { RESOURCE_STALE_MS } from "../hooks/useResource";
 
@@ -43,6 +48,8 @@ describe("7-Item IA Navigation & Unified Research Hub", () => {
     expect(isNavItemActive("/research", hub!)).toBe(true);
     expect(isNavItemActive("/trend", hub!)).toBe(false);
     expect(RESEARCH_HUB_TABS.map((t) => t.id)).toEqual(["quant", "research", "ml_5y"]);
+    expect(RESEARCH_HUB_TABS[0]?.label).toContain("五维");
+    expect(RESEARCH_HUB_TABS[1]?.href).toBe("/predictions?view=report");
   });
 
   it("resolves accurate page contexts across all routes including /stock/[symbol]", () => {
@@ -86,6 +93,18 @@ describe("Plain-Chinese Copy Translators & Resource Freshness Presets", () => {
     expect(labelAllocationMethodZh("min_cvar")).toContain("防大跌");
     expect(labelExecutionFillZh("NEXT_OPEN")).toContain("次日开盘价");
     expect(ALERT_TIER_COPY.L1.label).toBe("风控退出提醒");
+
+    expect(labelExecutionStatusZh("VIRTUAL_REJECTED").label).toBe("风控拦截，未模拟下单");
+    expect(labelExecutionStatusZh("VIRTUAL_FILLED").label).toBe("模拟已成交");
+    expect(labelUniversePoolZh("pool:US")).toBe("美股核心池");
+    expect(labelUniversePoolZh("theme:semiconductor")).toBe("半导体主线");
+    expect(labelThemeZh("theme:ai_infra")).toBe("AI 算力主线");
+    expect(labelMetricKeyZh("revenue_growth_yoy")).toBe("营收同比增长");
+    expect(labelMetricKeyZh("fcf_to_revenue")).toBe("自由现金流占比");
+    expect(labelMetricKeyZh("max_adv_pct")).toBe("单日成交额占比上限");
+    expect(labelDeliveryStageZh("NOT_CONFIGURED").label).toContain("未配置");
+    expect(labelDeliveryStageZh("DELIVERED").tone).toBe("positive");
+    expect(labelDeliveryStageZh("BOUNCED").tone).toBe("negative");
   });
 
   it("orders resource cache freshness tiers strictly realtime < standard < slow", () => {

@@ -206,7 +206,7 @@ export function PineWebhookBridgeCard({
       setCustomSecret("");
       setGeneratedOnce(null);
       await loadEvents(true);
-      toast({ tone: "success", title: "自定义 Webhook 密钥已通过 Fernet 加密保存" });
+      toast({ tone: "success", title: "自定义外部提醒密钥已加密安全保存" });
     } catch (err) {
       const e = err as ApiError;
       toast({ tone: "danger", title: "保存密钥失败", description: e.message });

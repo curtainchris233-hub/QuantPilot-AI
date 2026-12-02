@@ -483,7 +483,7 @@ export default function StockPage() {
           <Button
             variant="secondary"
             size="sm"
-            href={`/research?symbol=${encodeURIComponent(symbol)}`}
+            href={`/predictions?view=report&symbol=${encodeURIComponent(symbol)}`}
             icon={<BookOpenText className="h-3.5 w-3.5 text-accent" aria-hidden />}
           >
             AI 研报
@@ -548,12 +548,14 @@ export default function StockPage() {
                 {quoteData.quality_status ? (
                   <QualityBadge quality={quoteData.quality_status} asOf={quoteData.updated_at} />
                 ) : (
-                  <span className="num text-nano">{formatDateTime(quoteData.updated_at) || "时间不可用"}</span>
+                  <span className="num text-nano">
+                    上一交易日收盘 {formatDateTime(quoteData.updated_at) || "时间不可用"}
+                  </span>
                 )}
                 {sseConnected ? (
-                  <Pill tone="positive" title="已接入 Serverless-Safe SSE 增量报价流，后台切页自动休眠">
-                    <span className="h-1.5 w-1.5 rounded-full bg-positive animate-pulse" aria-hidden />
-                    SSE 实时流
+                  <Pill tone="neutral" title="已开启行情自动更新，后台切页自动休眠以节省资源">
+                    <span className="h-1.5 w-1.5 rounded-full bg-positive" aria-hidden />
+                    行情自动更新中
                   </Pill>
                 ) : null}
                 {quoteData.source ? <span className="text-nano">来源 {quoteData.source}</span> : null}
@@ -1140,10 +1142,10 @@ function ScoreCard({
 
 function formatMethodLabel(method?: string | null): string {
   if (!method) return "未标明";
-  if (method === "measured_v2") return "多维实测评分";
+  if (method === "measured_v2") return "内置综合评分体系";
   if (method === "heuristic_v1" || method === "heuristic") return "经验代理口径";
   if (method === "unavailable") return "数据缺失停算";
-  return method;
+  return "综合评估口径";
 }
 
 function ProvenanceBlock({ title, provenance }: { title: string; provenance?: ScoreProvenance | null }) {

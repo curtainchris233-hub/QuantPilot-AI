@@ -2749,10 +2749,36 @@
             "title": "Email Status",
             "type": "object"
           },
+          "filled_orders_count": {
+            "default": 0,
+            "title": "Filled Orders Count",
+            "type": "integer"
+          },
           "fleet_count": {
             "default": 0,
             "title": "Fleet Count",
             "type": "integer"
+          },
+          "formal_active_count": {
+            "default": 0,
+            "title": "Formal Active Count",
+            "type": "integer"
+          },
+          "fx_source": {
+            "default": "fallback_reference_anchor",
+            "title": "Fx Source",
+            "type": "string"
+          },
+          "fx_updated_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fx Updated At"
           },
           "guardian_alert_count": {
             "default": 0,
@@ -2799,6 +2825,17 @@
             "title": "Paused Count",
             "type": "integer"
           },
+          "portfolio_max_drawdown_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Portfolio Max Drawdown Pct"
+          },
           "posterior_stats": {
             "additionalProperties": true,
             "default": {},
@@ -2821,6 +2858,16 @@
             },
             "title": "Recent Signals",
             "type": "array"
+          },
+          "rejected_orders_count": {
+            "default": 0,
+            "title": "Rejected Orders Count",
+            "type": "integer"
+          },
+          "research_active_count": {
+            "default": 0,
+            "title": "Research Active Count",
+            "type": "integer"
           },
           "running_count": {
             "default": 0,

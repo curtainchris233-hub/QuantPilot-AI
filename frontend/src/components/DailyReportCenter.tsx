@@ -27,6 +27,8 @@ import {
   type DailyReportHistoryItem,
   type EngineShadowDailyBriefResponse,
 } from "@/lib/api";
+import { labelDeliveryStageZh } from "@/lib/copy";
+import { usePreferences } from "@/lib/preferences";
 import { useViewer } from "@/lib/viewer";
 import { BriefMarkdown } from "@/components/BriefMarkdown";
 import {
@@ -40,7 +42,7 @@ import {
   Notice,
   Pill,
   SegmentedTabs,
-  fmtMoney,
+  fmtPrivateMoney,
   formatDateTime,
 } from "@/components/ui";
 import { useToast } from "@/components/motion";
@@ -561,6 +563,9 @@ export function DailyReportCenter() {
 
 function PublicShadowDailyBriefPanel() {
   const { toast } = useToast();
+  const { privacyMasked } = usePreferences();
+  const { ready: viewerReady, canMutate: viewerCanMutate } = useViewer();
+  const canMutate = viewerReady && viewerCanMutate;
   const [brief, setBrief] = useState<EngineShadowDailyBriefResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -595,6 +600,7 @@ function PublicShadowDailyBriefPanel() {
   }, [loadBrief]);
 
   const handleSendToEmail = async () => {
+    if (!canMutate) return;
     setSendingEmail(true);
     try {
       const res = await generateOrSendShadowDailyBrief({
@@ -604,12 +610,13 @@ function PublicShadowDailyBriefPanel() {
       });
       setBrief(res);
       const deliv = res.email_delivery || {};
+      const stageMeta = labelDeliveryStageZh(deliv.status || (deliv.ok ? "SENT" : "NOT_CONFIGURED"));
       toast({
         tone: deliv.ok ? "success" : "warn",
-        title: deliv.ok ? "实战早晚报已发出" : "站内早晚报已生成（邮件未发出）",
+        title: deliv.ok ? `早晚报外发状态：${stageMeta.label}` : `早晚报已站内生成（${stageMeta.label}）`,
         description:
           deliv.message_plain_zh ||
-          "如需接收邮件，请在「今日买卖机会」或「系统设置」中填写发信密钥与收件邮箱。",
+          stageMeta.desc,
       });
     } catch (e) {
       toast({
@@ -625,7 +632,7 @@ function PublicShadowDailyBriefPanel() {
   if (loading && !brief) {
     return (
       <Card>
-        <LoadingBlock label="正在生成跨市场自动影子盘今日实战早晚报…" rows={4} />
+        <LoadingBlock label="正在生成跨市场模拟盘今日实战早晚报…" rows={4} />
       </Card>
     );
   }
@@ -647,6 +654,8 @@ function PublicShadowDailyBriefPanel() {
         ? "caution"
         : "accent";
   const fs = brief.fleet_summary || {};
+  const delivRaw = brief.email_delivery?.status || "NOT_CONFIGURED";
+  const delivStage = labelDeliveryStageZh(delivRaw);
 
   return (
     <div className="space-y-3" data-testid="shadow-daily-brief-panel">
@@ -656,12 +665,13 @@ function PublicShadowDailyBriefPanel() {
           title={
             <span className="flex flex-wrap items-center gap-2">
               <Mail className="h-4 w-4 text-accent" aria-hidden />
-              <span>今日实战早晚报 · 自动影子盘与精选机会</span>
+              <span>今日实战早晚报 · 模拟交易（影子盘）与精选机会</span>
               <Pill tone={stanceTone}>{brief.stance_label_zh}</Pill>
+              <Pill tone={delivStage.tone}>{delivStage.label}</Pill>
               <Badge tone="neutral">{brief.date_bjt} 北京时间</Badge>
             </span>
           }
-          description="每天早上 8:00 自动汇总跨市场影子盘、多策略共识与高分观察标的；弱势市况直说「管住手」，免登录即可阅读与重发。"
+          description="每天早上 08:00 站内自动汇总跨市场模拟盘、多策略共识与高分观察标的；弱势市况直说「管住手」。"
           aside={
             <div className="flex flex-wrap items-center gap-1.5">
               <Button
@@ -671,22 +681,36 @@ function PublicShadowDailyBriefPanel() {
                 icon={<RefreshCw className="h-3.5 w-3.5" aria-hidden />}
                 onClick={() => void loadBrief(true)}
               >
-                立即刷新早晚报
+                刷新早晚报
               </Button>
-              <Button
-                size="sm"
-                variant="primary"
-                loading={sendingEmail}
-                icon={<Send className="h-3.5 w-3.5" aria-hidden />}
-                onClick={() => void handleSendToEmail()}
-              >
-                发送早晚报至邮箱
-              </Button>
+              {canMutate ? (
+                <Button
+                  size="sm"
+                  variant="primary"
+                  loading={sendingEmail}
+                  icon={<Send className="h-3.5 w-3.5" aria-hidden />}
+                  onClick={() => void handleSendToEmail()}
+                >
+                  发送早晚报至邮箱
+                </Button>
+              ) : (
+                <Button size="sm" variant="secondary" href="/login?next=/signals?tab=brief">
+                  管理员登录配置外发
+                </Button>
+              )}
             </div>
           }
         />
 
         <div className="space-y-4 p-4">
+          {delivRaw === "NOT_CONFIGURED" || delivRaw === "UNCONFIGURED" || !brief.email_delivery?.ok ? (
+            <Notice tone="info" title={`外发通道状态：${delivStage.label}`}>
+              <span className="text-micro">
+                当前演示站点以「站内生成」模式运行，每日早晚报可直接在页面内阅读；如需启用邮件自动外发，请由管理员登录后在「系统设置 → 邮件与提醒」中绑定发信密钥与已验证发件域名。
+              </span>
+            </Notice>
+          ) : null}
+
           <Notice
             tone={brief.stance === "DEFENSIVE" ? "warn" : "info"}
             title={`今日行动定调：${brief.stance_label_zh}`}
@@ -696,7 +720,7 @@ function PublicShadowDailyBriefPanel() {
 
           <div className="grid grid-cols-2 gap-2.5 lg:grid-cols-4">
             <div className="rounded-subcard border border-line bg-panelSolid p-3">
-              <div className="text-nano text-muted">运行中跨市场影子组合</div>
+              <div className="text-nano text-muted">运行中跨市场模拟组合</div>
               <div className="num mt-1 text-title font-bold text-ink">
                 {fs.running_count ?? 5}/{fs.fleet_count ?? 5} 套
               </div>
@@ -705,14 +729,14 @@ function PublicShadowDailyBriefPanel() {
             <div className="rounded-subcard border border-line bg-panelSolid p-3">
               <div className="text-nano text-muted">模拟总资产（人民币 / 美元）</div>
               <div className="num mt-1 text-body font-bold text-ink">
-                {fmtMoney(fs.total_equity_cny ?? 3600000, 0, "CNY")}
+                {fmtPrivateMoney(fs.total_equity_cny ?? 3600000, 0, "CNY", privacyMasked)}
               </div>
               <div className="num mt-0.5 text-nano text-muted">
-                约 {fmtMoney(fs.total_equity_usd ?? 500000, 0, "USD")}
+                约 {fmtPrivateMoney(fs.total_equity_usd ?? 500000, 0, "USD", privacyMasked)}
               </div>
             </div>
             <div className="rounded-subcard border border-line bg-panelSolid p-3">
-              <div className="text-nano text-muted">累计模拟收益 / 最大回撤</div>
+              <div className="text-nano text-muted">累计模拟收益 / 单策略最深回撤</div>
               <div
                 className={clsx(
                   "num mt-1 text-title font-bold",
@@ -723,7 +747,7 @@ function PublicShadowDailyBriefPanel() {
                 {(fs.total_return_pct ?? 0).toFixed(2)}%
               </div>
               <div className="num mt-0.5 text-nano text-muted">
-                最大回撤 -{(fs.worst_drawdown_pct ?? 0).toFixed(1)}% · 成交 {fs.total_virtual_trades ?? 0} 笔
+                单策略最深回撤 -{(fs.worst_drawdown_pct ?? 0).toFixed(1)}% · 模拟成交 {fs.total_virtual_trades ?? 0} 笔
               </div>
             </div>
             <div className="rounded-subcard border border-line bg-panelSolid p-3">

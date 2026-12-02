@@ -77,7 +77,11 @@ def _safe_log_experiment(request: Optional[Request] = None, **kwargs: Any) -> Op
         return None
 
 
-def build_backtest_research_verdict(metrics: Optional[Dict[str, Any]]) -> Dict[str, Any]:
+def build_backtest_research_verdict(
+    metrics: Optional[Dict[str, Any]],
+    *,
+    period: Optional[str] = None,
+) -> Dict[str, Any]:
     """Canonical 4-state post-backtest research verdict for immediate user decisioning (P1-04)."""
     m = metrics or {}
     trades = int(m.get("trade_count") or 0)
@@ -85,14 +89,24 @@ def build_backtest_research_verdict(metrics: Optional[Dict[str, Any]]) -> Dict[s
     sharpe = float(m.get("sharpe_ratio") or 0.0)
     dsr = float(m.get("deflated_sharpe_pct") or 0.0)
     mdd = abs(float(m.get("max_drawdown_pct") or 0.0))
+    norm_period = str(period or "").strip().lower()
 
     if trades < 10:
+        if norm_period in ("5y", "max"):
+            summary_zh = f"当前 5 年区间内闭环成交仅 {trades} 笔（建议 ≥15 笔），统计显著性偏弱，建议切换多股组合回测或适当放宽入场条件以增加样本量。"
+            next_step_zh = "切换至多股组合回测扩展标的样本，或执行未来行情滚动复验"
+        elif norm_period == "2y":
+            summary_zh = f"当前 2 年区间内闭环成交仅 {trades} 笔（建议 ≥15 笔），统计显著性偏弱，建议延长回测区间至 5 年，或改用多股组合回测扩展样本。"
+            next_step_zh = "延长区间至 5 年，或执行未来行情滚动复验"
+        else:
+            summary_zh = f"当前区间闭环成交仅 {trades} 笔（建议 ≥15 笔），统计显著性偏弱，建议延长回测区间至 2 年或 5 年，或扩展多股组合检验。"
+            next_step_zh = "延长区间至 2 年 / 5 年，或执行未来行情滚动复验"
         return {
             "code": "INSUFFICIENT_EVIDENCE",
             "label_zh": "样本证据不足",
             "tone": "warning",
-            "summary_zh": f"区间闭环成交仅 {trades} 笔（建议 ≥15 笔），统计显著性不足，建议拉长回测区间至 2 年以上或扩展多标的组合检验。",
-            "next_step_zh": "放宽区间至 2Y/5Y 或执行滚动样本外验证（Walk-Forward）",
+            "summary_zh": summary_zh,
+            "next_step_zh": next_step_zh,
             "can_send_to_shadow_sandbox": True,
             "requires_12_stage_for_formal": True,
         }
@@ -324,7 +338,7 @@ def run_backtest(request: Request, payload: Dict[str, Any] = Body(...)):
     result["request"] = request_snapshot
     result["benchmark_mode"] = benchmark_mode
     result["benchmark_error"] = benchmark_error
-    result["research_verdict"] = build_backtest_research_verdict(m)
+    result["research_verdict"] = build_backtest_research_verdict(m, period=period)
     result["completed_at"] = datetime.now(timezone.utc).isoformat()
     return result
 

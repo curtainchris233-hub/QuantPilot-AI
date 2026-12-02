@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
 import Link from "next/link";
 import clsx from "clsx";
-import { PanelLeftClose, PanelLeftOpen, Settings2 } from "lucide-react";
+import { KeyRound, LogOut, PanelLeftClose, PanelLeftOpen, Settings2, ShieldCheck } from "lucide-react";
 import { contextualSymbolHref } from "@/lib/format";
 import { relativeTimeZh } from "@/lib/format";
 import {
@@ -17,6 +17,13 @@ import { GlacierSidebarBackdrop, QuantPilotLogo } from "@/components/GlacierArtw
 import { NAV_ICON_MAP } from "@/components/shell/navIcons";
 import { HealthPopover, type ShellSubsystemRow } from "@/components/shell/HealthPopover";
 
+function maskEmailShort(email?: string | null): string {
+  const s = (email || "").trim();
+  const at = s.indexOf("@");
+  if (at <= 1) return s || "管理员";
+  return `${s.slice(0, 2)}***${s.slice(at)}`;
+}
+
 export function DesktopSidebar({
   collapsed,
   onToggleCollapse,
@@ -25,6 +32,11 @@ export function DesktopSidebar({
   pendingOrders,
   recent,
   recentModuleLabel,
+  isVisitor,
+  isAdmin,
+  userEmail,
+  loginHref,
+  onSignOut,
   healthCardRef,
   healthStatus,
   healthStatusLabelZh,
@@ -45,6 +57,11 @@ export function DesktopSidebar({
   pendingOrders: number;
   recent: string[];
   recentModuleLabel: string;
+  isVisitor: boolean;
+  isAdmin: boolean;
+  userEmail?: string | null;
+  loginHref: string;
+  onSignOut?: () => void;
   healthCardRef: RefObject<HTMLDivElement | null>;
   healthStatus: string;
   healthStatusLabelZh: string;
@@ -129,7 +146,7 @@ export function DesktopSidebar({
       >
         <Link
           href="/"
-          aria-label="QuantPilot AI 投资工作台"
+          title="QuantPilot AI 投资工作台"
           className="pressable flex min-w-0 items-center gap-2.5"
         >
           <QuantPilotLogo className="h-9 w-9" />
@@ -142,8 +159,8 @@ export function DesktopSidebar({
             <span className="block truncate text-[15px] font-bold tracking-tight text-ink">
               QuantPilot AI
             </span>
-            <span className="block truncate text-[10.5px] tracking-[0.02em] text-muted">
-              多市场投研 · 影子盘验真
+            <span className="block truncate text-nano tracking-[0.01em] text-muted">
+              多市场投研 · 模拟验真
             </span>
           </span>
         </Link>
@@ -172,7 +189,7 @@ export function DesktopSidebar({
                 transform: `translate3d(0, ${sidePill.y}px, 0)`,
               }}
               className={clsx(
-                "pointer-events-none absolute inset-x-0 top-0 z-0 rounded-[12px] bg-gradient-to-r from-[#45B9F5] to-[#2474E9] shadow-[0_6px_16px_rgba(36,116,233,0.28)]",
+                "pointer-events-none absolute inset-x-0 top-0 z-0 rounded-[12px] bg-[#165EC4] shadow-[0_6px_16px_rgba(22,94,196,0.28)]",
                 sidePill.animate && "transition-[transform,height] duration-normal ease-spring",
               )}
             />
@@ -187,7 +204,7 @@ export function DesktopSidebar({
                 ) : (
                   <div
                     className={clsx(
-                      "px-3 pb-1 text-[10.5px] font-semibold tracking-[0.06em] text-muted/85",
+                      "px-3 pb-1 text-nano font-semibold tracking-[0.06em] text-muted",
                       groupIdx > 0 && "pt-0.5",
                     )}
                   >
@@ -212,8 +229,7 @@ export function DesktopSidebar({
                           }}
                           href={item.href}
                           aria-current={active ? "page" : undefined}
-                          aria-label={`${item.label}（${item.desc}）`}
-                          title={collapsed ? `${item.label} · ${item.desc}` : undefined}
+                          title={`${item.label} · ${item.desc}`}
                           className={clsx(
                             "pressable relative flex w-full rounded-[12px]",
                             collapsed
@@ -232,11 +248,11 @@ export function DesktopSidebar({
                           />
                           {collapsed ? (
                             <>
-                              <span className="whitespace-nowrap text-[10.5px] font-medium leading-none tracking-tight">
+                              <span className="whitespace-nowrap text-nano font-medium leading-none tracking-tight">
                                 {item.shortLabel}
                               </span>
                               {badge > 0 ? (
-                                <span className="num animate-qp-badge-pop absolute right-1.5 top-1.5 rounded-full bg-negative px-1 text-[9px] font-semibold leading-tight text-white shadow-sm">
+                                <span className="num animate-qp-badge-pop absolute right-1.5 top-1.5 rounded-full bg-negative px-1 text-nano font-semibold leading-tight text-white shadow-sm">
                                   {badge > 9 ? "9+" : badge}
                                 </span>
                               ) : null}
@@ -249,7 +265,7 @@ export function DesktopSidebar({
                               {badge > 0 ? (
                                 <span
                                   className={clsx(
-                                    "num animate-qp-badge-pop rounded-full px-1.5 py-0.5 text-[10.5px] font-semibold leading-none",
+                                    "num animate-qp-badge-pop rounded-full px-1.5 py-0.5 text-nano font-semibold leading-none",
                                     active ? "bg-white/25 text-white" : "bg-negative text-white",
                                   )}
                                 >
@@ -271,9 +287,9 @@ export function DesktopSidebar({
         {/* Contextual Recent Symbols */}
         {!collapsed && recent.length > 0 ? (
           <div className="mt-4 border-t border-line px-1 pt-3">
-            <div className="flex items-center justify-between text-[10.5px] font-medium text-muted">
+            <div className="flex items-center justify-between text-nano font-medium text-muted">
               <span>最近查看</span>
-              <span className="text-[10px] text-mutedSoft">直达{recentModuleLabel}</span>
+              <span className="text-nano text-muted">直达{recentModuleLabel}</span>
             </div>
             <ul className="mt-2 flex flex-wrap gap-1.5">
               {recent.map((s) => (
@@ -292,7 +308,7 @@ export function DesktopSidebar({
         ) : null}
       </nav>
 
-      {/* Bottom Utility Dock: 系统设置 + 系统状态 */}
+      {/* Bottom Utility Dock: 管理员身份卡 + 系统设置 + 系统状态 */}
       <div
         ref={healthCardRef}
         className={clsx(
@@ -304,20 +320,41 @@ export function DesktopSidebar({
       >
         {collapsed && onToggleCollapse ? (
           <>
+            {isVisitor ? (
+              <Link
+                href={loginHref}
+                data-testid="sidebar-admin-login-collapsed"
+                title="管理员登录 · 配置邮件推送、共享模拟盘与风控权限"
+                aria-label="管理员登录"
+                className="pressable flex flex-col items-center gap-1 rounded-[12px] bg-[#165EC4] px-2 py-1.5 text-white shadow-cta hover:bg-[#124FA8]"
+              >
+                <KeyRound className="h-[17px] w-[17px]" aria-hidden />
+                <span className="text-nano font-semibold leading-none">登录</span>
+              </Link>
+            ) : (
+              <Link
+                href="/login"
+                title={isAdmin ? `管理员已登录（${maskEmailShort(userEmail)}）` : "本地研究工作站模式"}
+                aria-label={isAdmin ? "管理员账户" : "本地研究模式"}
+                className="pressable flex flex-col items-center gap-1 rounded-[12px] border border-positive/35 bg-positiveSoft/70 px-2 py-1.5 text-positive"
+              >
+                <ShieldCheck className="h-[17px] w-[17px]" aria-hidden />
+                <span className="text-nano font-semibold leading-none">{isAdmin ? "管理" : "本地"}</span>
+              </Link>
+            )}
             <Link
               href={SETTINGS_NAV_ITEM.href}
               aria-current={isNavHrefActive(pathname, SETTINGS_NAV_ITEM.href) ? "page" : undefined}
-              aria-label={`${SETTINGS_NAV_ITEM.label}（${SETTINGS_NAV_ITEM.desc}）`}
               title={`${SETTINGS_NAV_ITEM.label} · ${SETTINGS_NAV_ITEM.desc}`}
               className={clsx(
                 "pressable flex flex-col items-center gap-1 rounded-[12px] px-2 py-1.5",
                 isNavHrefActive(pathname, SETTINGS_NAV_ITEM.href)
-                  ? "bg-gradient-to-r from-[#45B9F5] to-[#2474E9] text-white shadow-cta"
+                  ? "bg-[#165EC4] text-white shadow-cta"
                   : "text-inkSoft hover:bg-panelAlt hover:text-ink",
               )}
             >
               <Settings2 className="h-[17px] w-[17px]" aria-hidden />
-              <span className="text-[10px] font-medium leading-none">{SETTINGS_NAV_ITEM.shortLabel}</span>
+              <span className="text-nano font-medium leading-none">{SETTINGS_NAV_ITEM.shortLabel}</span>
             </Link>
             <button
               type="button"
@@ -331,14 +368,62 @@ export function DesktopSidebar({
           </>
         ) : (
           <>
+            {/* ① Primary Visual Anchor: Sidebar Bottom Admin Identity Card */}
+            {isVisitor ? (
+              <div
+                data-testid="sidebar-visitor-card"
+                className="rounded-[14px] border border-accent/30 bg-panelSolid/95 p-2.5 shadow-subcard"
+              >
+                <div className="flex items-center justify-between gap-1 text-nano text-muted">
+                  <span className="font-medium text-inkSoft">访客浏览模式</span>
+                  <span>免登录可用</span>
+                </div>
+                <Link
+                  href={loginHref}
+                  data-testid="sidebar-admin-login"
+                  className="pressable mt-2 flex w-full items-center justify-center gap-1.5 rounded-[10px] bg-[#165EC4] px-3 py-2 text-micro font-semibold text-white shadow-cta hover:bg-[#124FA8]"
+                >
+                  <KeyRound className="h-3.5 w-3.5 shrink-0" aria-hidden />
+                  <span>管理员登录</span>
+                </Link>
+              </div>
+            ) : (
+              <div
+                data-testid="sidebar-admin-card"
+                className="rounded-[14px] border border-positive/35 bg-positiveSoft/55 p-2.5 shadow-subcard"
+              >
+                <div className="flex items-center justify-between gap-1.5">
+                  <span className="inline-flex items-center gap-1.5 text-micro font-semibold text-positive">
+                    <ShieldCheck className="h-3.5 w-3.5 shrink-0" aria-hidden />
+                    <span>{isAdmin ? "管理员已登录" : "本地研究模式"}</span>
+                  </span>
+                  {isAdmin && onSignOut ? (
+                    <button
+                      type="button"
+                      onClick={onSignOut}
+                      className="pressable inline-flex items-center gap-1 rounded-control px-1.5 py-0.5 text-nano font-medium text-inkSoft hover:bg-panelSolid hover:text-negative"
+                    >
+                      <LogOut className="h-3 w-3" aria-hidden />
+                      <span>退出</span>
+                    </button>
+                  ) : null}
+                </div>
+                {userEmail ? (
+                  <div className="num mt-1 truncate text-nano text-inkSoft">
+                    {maskEmailShort(userEmail)}
+                  </div>
+                ) : null}
+              </div>
+            )}
+
             <Link
               href={SETTINGS_NAV_ITEM.href}
               aria-current={isNavHrefActive(pathname, SETTINGS_NAV_ITEM.href) ? "page" : undefined}
-              aria-label={`${SETTINGS_NAV_ITEM.label}（${SETTINGS_NAV_ITEM.desc}）`}
+              title={`${SETTINGS_NAV_ITEM.label} · ${SETTINGS_NAV_ITEM.desc}`}
               className={clsx(
                 "pressable flex w-full items-center gap-2.5 rounded-[12px] px-3 py-2 text-[13px] font-medium",
                 isNavHrefActive(pathname, SETTINGS_NAV_ITEM.href)
-                  ? "bg-gradient-to-r from-[#45B9F5] to-[#2474E9] text-white shadow-cta"
+                  ? "bg-[#165EC4] text-white shadow-cta"
                   : "border border-line bg-panelSolid/80 text-inkSoft hover:border-accent/35 hover:text-ink",
               )}
             >
@@ -346,8 +431,8 @@ export function DesktopSidebar({
               <span className="min-w-0 flex-1 truncate">{SETTINGS_NAV_ITEM.label}</span>
               <span
                 className={clsx(
-                  "text-[10.5px]",
-                  isNavHrefActive(pathname, SETTINGS_NAV_ITEM.href) ? "text-white/85" : "text-muted",
+                  "text-nano",
+                  isNavHrefActive(pathname, SETTINGS_NAV_ITEM.href) ? "text-white/90" : "text-muted",
                 )}
               >
                 配色/通知
@@ -358,14 +443,14 @@ export function DesktopSidebar({
               type="button"
               onClick={onToggleHealthPopover}
               aria-expanded={healthPopoverOpen}
-              className="pressable-tile w-full rounded-[14px] border border-line bg-panelSolid/90 px-3 py-2.5 text-left shadow-subcard backdrop-blur-md hover:border-accent/35"
+              className="pressable-tile w-full rounded-[14px] border border-line bg-panelSolid/90 px-3 py-2 text-left shadow-subcard backdrop-blur-md hover:border-accent/35"
               title="点击查看各项服务运行状态与最近检查时间"
             >
               <div className="flex items-center justify-between gap-2">
-                <span className="text-label font-semibold text-ink">系统状态</span>
-                <span className="text-[10.5px] font-medium text-accentStrong">详情</span>
+                <span className="text-micro font-semibold text-ink">系统状态</span>
+                <span className="text-nano font-medium text-accentStrong">详情</span>
               </div>
-              <div className="mt-1.5 flex items-center gap-1.5 text-micro text-inkSoft">
+              <div className="mt-1 flex items-center gap-1.5 text-micro text-inkSoft">
                 <span
                   className={clsx(
                     "h-2 w-2 shrink-0 rounded-full",
@@ -384,7 +469,7 @@ export function DesktopSidebar({
                 <span className="truncate font-medium">{healthStatusLabelZh}</span>
               </div>
               {lastHealthCheckedAt ? (
-                <div className="num mt-0.5 truncate text-[10px] text-muted">
+                <div className="num mt-0.5 truncate text-nano text-muted">
                   更新：{relativeTimeZh(lastHealthCheckedAt)}
                 </div>
               ) : null}

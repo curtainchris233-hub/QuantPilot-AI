@@ -396,7 +396,7 @@ function NewsFeedPanelImpl({
                       {item.affected_symbols.slice(0, 2).map((sym) => (
                         <Link
                           key={sym}
-                          href={`/research?symbol=${encodeURIComponent(sym)}`}
+                          href={`/predictions?view=report&symbol=${encodeURIComponent(sym)}`}
                           className="num font-semibold text-accentStrong hover:underline"
                         >
                           {sym}
@@ -527,7 +527,7 @@ function NewsFeedPanelImpl({
                                 {sym}
                               </Link>
                               <Link
-                                href={`/research?symbol=${encodeURIComponent(sym)}`}
+                                href={`/predictions?view=report&symbol=${encodeURIComponent(sym)}`}
                                 className="border-l border-line px-1.5 py-0.5 text-muted hover:bg-accentSoft hover:text-accent"
                                 title={`查看 ${sym} AI 研报`}
                               >

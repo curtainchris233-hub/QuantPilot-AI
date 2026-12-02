@@ -29,8 +29,8 @@ export function ResearchHubSwitch({
 }: {
   active: ResearchHubTab["id"];
   symbol?: string;
-  /** Optional in-page handler when staying on /predictions (switching quant <-> ml_5y without full nav). */
-  onSelectLocalTab?: (id: "quant" | "ml_5y") => void;
+  /** Optional in-page handler when staying on /predictions (switching quant <-> research <-> ml_5y without full nav). */
+  onSelectLocalTab?: (id: ResearchHubTab["id"]) => void;
 }) {
   return (
     <div
@@ -44,8 +44,7 @@ export function ResearchHubSwitch({
         {RESEARCH_HUB_TABS.map((tab) => {
           const isCurrent = tab.id === active;
           const Icon = TAB_ICONS[tab.id];
-          const canHandleLocally =
-            onSelectLocalTab != null && (tab.id === "quant" || tab.id === "ml_5y");
+          const canHandleLocally = onSelectLocalTab != null;
 
           const className = clsx(
             "pressable inline-flex min-h-[36px] items-center gap-1.5 rounded-[10px] px-3 py-1.5 text-micro font-medium transition-colors duration-fast",
@@ -60,7 +59,7 @@ export function ResearchHubSwitch({
                 key={tab.id}
                 type="button"
                 aria-current={isCurrent ? "page" : undefined}
-                onClick={() => onSelectLocalTab(tab.id as "quant" | "ml_5y")}
+                onClick={() => onSelectLocalTab(tab.id)}
                 title={tab.desc}
                 className={className}
               >

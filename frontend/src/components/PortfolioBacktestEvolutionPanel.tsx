@@ -629,7 +629,7 @@ export function PortfolioBacktestEvolutionPanel({
               统一多标的组合回测 & 防过拟合参数进化
             </span>
           }
-          description="直接在 19 个长桥主题分组或自定义股票池上跑真实调仓回测（含 A 股 T+1/涨跌停/印花税、港股整手、美股滑点），并经「样本内 → 样本外 → 盲测保留区」三段检验后固化不可变版本。"
+          description="直接在自选主题分组或公共股票池上跑真实调仓回测（含 A 股 T+1/涨跌停/印花税、港股整手、美股滑点），并经「样本内 → 样本外 → 盲测保留区」三段检验后固化不可变版本。"
         />
 
         <div className="grid grid-cols-1 gap-3 md:grid-cols-2 lg:grid-cols-4">
@@ -656,21 +656,21 @@ export function PortfolioBacktestEvolutionPanel({
               {customInline ? (
                 <option value="inline:draft">📌 当前带入：{customInline.nameZh}</option>
               ) : null}
-              <optgroup label="精选 DSL 轮动模板">
+              <optgroup label="精选跨市场轮动模板">
                 {templates
                   .filter((t) => t.kind === "dsl_cross_section")
                   .map((t) => (
                     <option key={t.id} value={`tpl:${t.id}`}>
-                      [DSL] {t.name_zh}
+                      [轮动] {t.name_zh}
                     </option>
                   ))}
               </optgroup>
-              <optgroup label="精选 Python V2 择时策略">
+              <optgroup label="精选经典择时模板">
                 {templates
                   .filter((t) => t.kind !== "dsl_cross_section")
                   .map((t) => (
                     <option key={t.id} value={`tpl:${t.id}`}>
-                      [V2] {t.name_zh}
+                      [择时] {t.name_zh}
                     </option>
                   ))}
               </optgroup>
@@ -688,19 +688,23 @@ export function PortfolioBacktestEvolutionPanel({
 
           {/* Universe Selector */}
           <label className="block space-y-1">
-            <span className="text-micro font-medium text-muted">标的池（19 主题分组 / 市场池）</span>
+            <span className="text-micro font-medium text-muted">
+              标的池（{groups.length > 0 ? `${groups.length} 个主题分组 / ` : ""}市场池）
+            </span>
             <select
               value={universeRef}
               onChange={(e) => setUniverseRef(e.target.value)}
               className="w-full rounded-lg border border-border bg-surface/80 px-2.5 py-2 text-body text-ink focus:border-accent focus:outline-none"
             >
-              <optgroup label="长桥 19 个自选主题分组">
-                {groups.map((g) => (
-                  <option key={g.id} value={g.id}>
-                    {g.label_zh} ({g.count} 只)
-                  </option>
-                ))}
-              </optgroup>
+              {groups.length > 0 ? (
+                <optgroup label={`自选主题分组（当前 ${groups.length} 组）`}>
+                  {groups.map((g) => (
+                    <option key={g.id} value={g.id}>
+                      {g.label_zh} ({g.count} 只)
+                    </option>
+                  ))}
+                </optgroup>
+              ) : null}
               <optgroup label="跨市场公共核心池">
                 <option value="pool:US">美股核心池</option>
                 <option value="pool:CN">A 股核心池</option>

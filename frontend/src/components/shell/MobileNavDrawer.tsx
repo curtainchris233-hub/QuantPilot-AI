@@ -4,7 +4,7 @@ import type { RefObject } from "react";
 import { createPortal } from "react-dom";
 import Link from "next/link";
 import clsx from "clsx";
-import { ChevronRight, LogIn, Settings2, X } from "lucide-react";
+import { ChevronRight, KeyRound, LogOut, Settings2, ShieldCheck, X } from "lucide-react";
 import {
   NAV_GROUPS,
   SETTINGS_NAV_ITEM,
@@ -13,6 +13,13 @@ import {
 } from "@/lib/navigation";
 import { GlacierSidebarBackdrop, QuantPilotLogo } from "@/components/GlacierArtwork";
 import { NAV_ICON_MAP } from "@/components/shell/navIcons";
+
+function maskEmailShort(email?: string | null): string {
+  const s = (email || "").trim();
+  const at = s.indexOf("@");
+  if (at <= 1) return s || "管理员";
+  return `${s.slice(0, 2)}***${s.slice(at)}`;
+}
 
 export function MobileNavDrawer({
   mounted,
@@ -25,11 +32,15 @@ export function MobileNavDrawer({
   privacyMasked,
   crispMode,
   isVisitor,
+  isAdmin,
+  userEmail,
+  canMutateLocalResearch,
   loginHref,
   runtimeLabelZh,
   healthStatusLabelZh,
   modeLabel,
   onClose,
+  onSignOut,
   onToggleTheme,
   onTogglePrivacy,
   onToggleClarity,
@@ -46,11 +57,15 @@ export function MobileNavDrawer({
   privacyMasked: boolean;
   crispMode: boolean;
   isVisitor: boolean;
+  isAdmin: boolean;
+  userEmail?: string | null;
+  canMutateLocalResearch: boolean;
   loginHref: string;
   runtimeLabelZh: string;
   healthStatusLabelZh: string;
   modeLabel: string;
   onClose: () => void;
+  onSignOut?: () => void;
   onToggleTheme: () => void;
   onTogglePrivacy: () => void;
   onToggleClarity: () => void;
@@ -97,11 +112,58 @@ export function MobileNavDrawer({
           </button>
         </div>
 
+        {/* Top Priority Identity Slot: Full-Width Admin Login or Authorized Card */}
+        <div className="relative z-10 border-b border-line px-3 py-2.5">
+          {isVisitor ? (
+            <div className="space-y-1.5">
+              <Link
+                href={loginHref}
+                onClick={onClose}
+                data-testid="mobile-admin-login"
+                className="pressable flex min-h-[44px] w-full items-center justify-center gap-2 rounded-[12px] bg-[#165EC4] px-3 py-2 text-label font-semibold text-white shadow-cta hover:bg-[#124FA8]"
+              >
+                <KeyRound className="h-4 w-4 shrink-0" aria-hidden />
+                <span>管理员登录</span>
+              </Link>
+              <p className="px-1 text-center text-nano text-muted">
+                当前为访客浏览模式 · 公开投研无需登录
+              </p>
+            </div>
+          ) : (
+            <div className="flex items-center justify-between gap-2 rounded-[12px] border border-positive/35 bg-positiveSoft/60 px-3 py-2">
+              <div className="min-w-0">
+                <div className="flex items-center gap-1.5 text-micro font-semibold text-positive">
+                  <ShieldCheck className="h-4 w-4 shrink-0" aria-hidden />
+                  <span>{isAdmin ? "管理员已登录" : "本地研究模式"}</span>
+                </div>
+                {userEmail ? (
+                  <div className="num truncate text-nano text-inkSoft">
+                    {maskEmailShort(userEmail)}
+                  </div>
+                ) : null}
+              </div>
+              {isAdmin && onSignOut ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onClose();
+                    onSignOut();
+                  }}
+                  className="pressable inline-flex min-h-[44px] shrink-0 items-center gap-1 rounded-control border border-line bg-panelSolid px-2.5 text-nano font-medium text-ink hover:border-negative/40 hover:text-negative"
+                >
+                  <LogOut className="h-3.5 w-3.5" aria-hidden />
+                  <span>退出</span>
+                </button>
+              ) : null}
+            </div>
+          )}
+        </div>
+
         <nav aria-label="移动端导航" className="relative z-10 flex-1 overflow-y-auto px-2.5 py-3">
           <div className="space-y-3">
             {NAV_GROUPS.map((group) => (
               <div key={group.id}>
-                <div className="px-3 pb-1 text-[10.5px] font-semibold tracking-[0.06em] text-muted">
+                <div className="px-3 pb-1 text-nano font-semibold tracking-[0.06em] text-muted">
                   {group.label}
                 </div>
                 <ul className="space-y-1">
@@ -122,21 +184,21 @@ export function MobileNavDrawer({
                           className={clsx(
                             "group pressable flex min-h-[44px] items-center gap-3 rounded-[12px] px-3 py-2.5",
                             active
-                              ? "bg-gradient-to-r from-[#45B9F5] to-[#2474E9] text-white shadow-cta"
+                              ? "bg-[#165EC4] text-white shadow-cta"
                               : "text-inkSoft hover:bg-panelAlt hover:text-ink",
                           )}
                         >
                           <Icon className="h-4 w-4 shrink-0" aria-hidden />
                           <div className="min-w-0 flex-1">
                             <div className="text-body font-medium leading-tight">{item.label}</div>
-                            <div className={clsx("text-nano", active ? "text-white/85" : "text-muted")}>
+                            <div className={clsx("text-nano", active ? "text-white/90" : "text-muted")}>
                               {item.desc}
                             </div>
                           </div>
                           {badge > 0 ? (
                             <span
                               className={clsx(
-                                "num rounded-full px-1.5 py-0.5 text-[10.5px] font-semibold leading-none",
+                                "num rounded-full px-1.5 py-0.5 text-nano font-semibold leading-none",
                                 active ? "bg-white/25 text-white" : "bg-negative text-white",
                               )}
                             >
@@ -146,7 +208,7 @@ export function MobileNavDrawer({
                             <ChevronRight
                               className={clsx(
                                 "qp-icon-nudge-r h-4 w-4",
-                                active ? "text-white/80" : "text-mutedSoft",
+                                active ? "text-white/85" : "text-mutedSoft",
                               )}
                               aria-hidden
                             />
@@ -169,7 +231,7 @@ export function MobileNavDrawer({
             className={clsx(
               "pressable flex min-h-[44px] w-full items-center gap-2.5 rounded-[12px] px-3 py-2 text-body font-medium",
               isNavHrefActive(pathname, SETTINGS_NAV_ITEM.href)
-                ? "bg-gradient-to-r from-[#45B9F5] to-[#2474E9] text-white shadow-cta"
+                ? "bg-[#165EC4] text-white shadow-cta"
                 : "border border-line bg-panelSolid text-ink hover:border-accent/40",
             )}
           >
@@ -178,7 +240,7 @@ export function MobileNavDrawer({
             <span
               className={clsx(
                 "text-nano",
-                isNavHrefActive(pathname, SETTINGS_NAV_ITEM.href) ? "text-white/85" : "text-muted",
+                isNavHrefActive(pathname, SETTINGS_NAV_ITEM.href) ? "text-white/90" : "text-muted",
               )}
             >
               配色 · 邮件 · 体检
@@ -207,44 +269,35 @@ export function MobileNavDrawer({
               {crispMode ? "通透玻璃" : "高对比"}
             </button>
           </div>
-          <div className="grid grid-cols-2 gap-1.5">
-            <button
-              type="button"
-              onClick={() => {
-                onClose();
-                onOpenJobs();
-              }}
-              className="pressable min-h-[44px] rounded-control border border-line bg-panelSolid px-2 py-1 text-center text-nano font-medium text-ink"
-            >
-              运行任务
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                onClose();
-                onOpenSync();
-              }}
-              className="pressable min-h-[44px] rounded-control border border-line bg-panelSolid px-2 py-1 text-center text-nano font-medium text-ink"
-            >
-              云端同步
-            </button>
-          </div>
-          <div className="flex items-center justify-between gap-2 pt-0.5">
+          {canMutateLocalResearch ? (
+            <div className="grid grid-cols-2 gap-1.5">
+              <button
+                type="button"
+                onClick={() => {
+                  onClose();
+                  onOpenJobs();
+                }}
+                className="pressable min-h-[44px] rounded-control border border-line bg-panelSolid px-2 py-1 text-center text-nano font-medium text-ink"
+              >
+                运行任务
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  onClose();
+                  onOpenSync();
+                }}
+                className="pressable min-h-[44px] rounded-control border border-line bg-panelSolid px-2 py-1 text-center text-nano font-medium text-ink"
+              >
+                云端同步
+              </button>
+            </div>
+          ) : null}
+          <div className="flex items-center justify-between gap-2 pt-0.5 text-nano">
             <span>
               {runtimeLabelZh} · <strong className="text-ink">{healthStatusLabelZh}</strong>
             </span>
-            {isVisitor ? (
-              <Link
-                href={loginHref}
-                onClick={onClose}
-                className="inline-flex min-h-[36px] items-center gap-1 rounded-pill bg-accentSoft px-3 py-1 text-nano font-semibold text-accentStrong"
-              >
-                <LogIn className="h-3 w-3" aria-hidden />
-                账户登录
-              </Link>
-            ) : (
-              <span className="text-inkSoft">模式：{modeLabel}</span>
-            )}
+            <span className="text-inkSoft">{modeLabel}</span>
           </div>
         </div>
       </div>

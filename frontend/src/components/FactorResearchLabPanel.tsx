@@ -327,21 +327,23 @@ export function FactorResearchLabPanel({
               }
               description={
                 pledgeZh ||
-                "不堆砌不可解释的黑箱公式；所有因子与统一策略引擎同源，前向收益从次日开盘（NEXT_OPEN）起算，缺失值严格保留空值。"
+                "不堆砌不可解释的黑箱公式；所有因子与统一策略引擎同源，前向收益严格从次日开盘价起算，缺失值如实留空。"
               }
             />
 
             {/* Controls Row */}
             <div className="grid grid-cols-1 gap-3 border-t border-line px-4 py-3 md:grid-cols-2 lg:grid-cols-5">
               <label className="block space-y-1 lg:col-span-2">
-                <span className="text-micro font-medium text-muted">研究股票池（19 主题分组 / 市场池）</span>
+                <span className="text-micro font-medium text-muted">
+                  研究股票池（{groups.length > 0 ? `${groups.length} 个主题分组 / ` : ""}市场池）
+                </span>
                 <select
                   value={universeRef}
                   onChange={(e) => setUniverseRef(e.target.value)}
                   className="w-full rounded-lg border border-border bg-surface/80 px-2.5 py-2 text-body text-ink focus:border-accent focus:outline-none"
                 >
                   {groups.length > 0 ? (
-                    <optgroup label="长桥 19 个自选主题分组">
+                    <optgroup label={`自选主题分组（当前 ${groups.length} 组）`}>
                       {groups.map((g) => (
                         <option key={g.id} value={g.id}>
                           {g.label_zh} ({g.count} 只)

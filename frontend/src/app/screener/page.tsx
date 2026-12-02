@@ -637,7 +637,7 @@ export default function ScreenerPage() {
 
   const formulaText =
     (result.state === "ready" && result.data.score_formula?.description_zh) ||
-    "综合评分 = 0.45 × 投资价值评分 + 0.35 × 交易时机评分 + 0.20 × (100 − 风险评分)；缺失输入项按 50 分中性先验处理并显式标注。";
+    "综合评分按后端动态权重规则（投资价值 + 交易时机 − 风险扣减）实时计算，扫描完成后显示当次精确口径；缺失输入项按中性基准处理并显式标注。";
 
   const busy = result.state === "loading" || rescanning;
 

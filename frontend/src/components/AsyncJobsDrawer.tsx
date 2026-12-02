@@ -29,7 +29,7 @@ import { Badge, Button, EmptyBlock, Pill, type PillTone } from "@/components/ui"
 import { MotionBar, useToast } from "@/components/motion";
 
 const JOB_TYPE_LABEL: Record<LocalJobType, string> = {
-  backtest: "单标回测",
+  backtest: "单股深度回测",
   parameter_sweep: "参数网格扫描",
   screener_scan: "跨市场选股扫描",
   ml_evaluate: "ML 概率推演",
@@ -221,7 +221,7 @@ export function AsyncJobsDrawer({
                 aria-label="异步任务类型"
                 className="h-8 rounded-control border border-lineStrong bg-panelSolid px-2 text-micro text-ink"
               >
-                <option value="backtest">单标回测</option>
+                <option value="backtest">单股深度回测</option>
                 <option value="parameter_sweep">参数网格扫描</option>
                 <option value="screener_scan">跨市场选股</option>
                 <option value="ml_evaluate">ML 概率评估</option>

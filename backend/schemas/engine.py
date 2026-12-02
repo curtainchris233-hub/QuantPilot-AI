@@ -490,6 +490,8 @@ class EngineAutopilotStatusResponse(FlexibleSchema):
     paused_count: int = 0
     guardian_alert_count: int = 0
     usd_cny_rate: float = 7.20
+    fx_source: str = "fallback_reference_anchor"
+    fx_updated_at: Optional[str] = None
     total_initial_capital: float = 0.0
     total_equity: float = 0.0
     total_pnl: float = 0.0
@@ -498,8 +500,13 @@ class EngineAutopilotStatusResponse(FlexibleSchema):
     total_pnl_cny: float = 0.0
     total_return_pct: float = 0.0
     worst_drawdown_pct: float = 0.0
+    portfolio_max_drawdown_pct: Optional[float] = None
     total_virtual_trades: int = 0
     active_opportunities_count: int = 0
+    formal_active_count: int = 0
+    research_active_count: int = 0
+    rejected_orders_count: int = 0
+    filled_orders_count: int = 0
     latest_watermark_date: Optional[str] = None
     last_evaluated_at: Optional[str] = None
     posterior_stats: Dict[str, Any] = {}

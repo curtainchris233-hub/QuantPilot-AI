@@ -17,6 +17,8 @@ jobs:
           python-version: "3.12"
       - name: Scan tracked files for secrets and local paths
         run: python scripts/security_scan.py
+      - name: Scan UI TSX files for prohibited internal jargon
+        run: python scripts/check_ui_copy.py
 
   backend:
     name: Backend Tests (Python 3.12)

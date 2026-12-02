@@ -462,6 +462,45 @@ export default function SettingsPage() {
         }
       />
 
+      {/* Top Identity Banner: Explicit Visitor vs Admin Authorization */}
+      {ready ? (
+        !canAccessPrivate ? (
+          <div
+            data-testid="page-admin-login-banner"
+            className="flex flex-wrap items-center justify-between gap-3 rounded-[14px] border border-accent/35 bg-accentSoft/45 px-4 py-3 text-micro shadow-subcard"
+          >
+            <div className="flex min-w-0 items-center gap-2.5 text-ink">
+              <Lock className="h-4 w-4 shrink-0 text-accentStrong" aria-hidden />
+              <span>
+                <strong>当前为公开浏览模式</strong> · 外观与涨跌色偏好可在本地保存；邮件外发配置、共享模拟盘管理与券商风控需管理员登录。
+              </span>
+            </div>
+            <Button
+              variant="primary"
+              size="sm"
+              href="/login?next=/settings"
+              className="shrink-0"
+            >
+              管理员登录
+            </Button>
+          </div>
+        ) : (
+          <div
+            data-testid="page-admin-authorized-banner"
+            className="flex flex-wrap items-center justify-between gap-2 rounded-[14px] border border-positive/35 bg-positiveSoft/50 px-4 py-2.5 text-micro text-positive"
+          >
+            <span className="inline-flex items-center gap-2 font-medium">
+              <ShieldCheck className="h-4 w-4 shrink-0" aria-hidden />
+              <span>
+                {runtimeMode === "local_research"
+                  ? "本地研究模式已就绪 · 配置仅作用于当前本地工作站"
+                  : "管理员已授权 · 邮件、模型与风控配置变更将写入审计日志"}
+              </span>
+            </span>
+          </div>
+        )
+      ) : null}
+
       <SegmentedTabs<SettingsZone>
         ariaLabel="系统设置分区切换"
         variant="underline"
@@ -516,7 +555,9 @@ export default function SettingsPage() {
             <h2 id="zone-notifications-heading" className="text-body font-semibold text-ink">
               2. 消息通知（交易机会邮件提醒 · 每日早报 · 外部推送）
             </h2>
-            <Pill tone="positive">邮件提醒免登录可用</Pill>
+            <Pill tone={canAccessPrivate ? "positive" : "caution"}>
+              {canAccessPrivate ? "管理员可配置外发" : "公开只读 · 配置需管理员登录"}
+            </Pill>
           </div>
           <div className="space-y-3">
             <ShadowAutopilotCockpit mode="email_only" />

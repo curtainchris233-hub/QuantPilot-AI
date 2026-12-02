@@ -8,25 +8,25 @@ import {
   ArrowLeftRight,
   Bell,
   BookOpen,
-  BookOpenText,
-  ChevronRight,
   Cloud,
   Contrast,
   Cpu,
   Eye,
   EyeOff,
   HardDrive,
-  LogIn,
+  KeyRound,
+  LogOut,
   Menu,
   Moon,
   Search,
+  Settings2,
+  ShieldCheck,
   Sparkles,
-  Star,
   Sun,
-  TrendingUp,
   WifiOff,
   X,
 } from "lucide-react";
+import { authClient } from "@/lib/auth-client";
 import {
   fetchExecutionOrders,
   fetchRiskPolicy,
@@ -83,11 +83,11 @@ export function rememberSymbol(symbol: string) {
 }
 
 function modeBadgeMeta(policy: RiskPolicyData | null): { label: string; dot: string } {
-  if (!policy) return { label: "自动影子盘", dot: "bg-accent" };
+  if (!policy) return { label: "模拟交易", dot: "bg-accent" };
   if (policy.kill_switch_active) return { label: "急停锁定", dot: "bg-negative" };
   if (policy.execution_mode === "LIVE_AUTO") return { label: "全自动实盘", dot: "bg-positive" };
   if (policy.execution_mode === "SEMI_AUTO") return { label: "人工确认执行", dot: "bg-caution" };
-  return { label: "影子模拟", dot: "bg-accent" };
+  return { label: "模拟交易", dot: "bg-accent" };
 }
 
 export function NavBar({
@@ -104,6 +104,7 @@ export function NavBar({
     usePreferences();
   const {
     ready: viewerReady,
+    role,
     accessTier,
     runtimeMode,
     canAccessPrivate,
@@ -118,6 +119,7 @@ export function NavBar({
     lastHealthCheckedAt,
     refreshHealth,
   } = useViewer();
+  const isAdmin = role === "admin";
 
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [jobsOpen, setJobsOpen] = useState(false);
@@ -125,6 +127,7 @@ export function NavBar({
   const [notifOpen, setNotifOpen] = useState(false);
   const [glossaryOpen, setGlossaryOpen] = useState(false);
   const [healthPopoverOpen, setHealthPopoverOpen] = useState(false);
+  const [adminMenuOpen, setAdminMenuOpen] = useState(false);
   const [searchFocused, setSearchFocused] = useState(false);
   const [activeSearchIdx, setActiveSearchIdx] = useState(0);
   const [searchError, setSearchError] = useState<string | null>(null);
@@ -175,6 +178,7 @@ export function NavBar({
   const mobileNotifRef = useRef<HTMLDivElement | null>(null);
   const glossaryRef = useRef<HTMLDivElement | null>(null);
   const healthCardRef = useRef<HTMLDivElement | null>(null);
+  const adminMenuRef = useRef<HTMLDivElement | null>(null);
   const topSearchRef = useRef<HTMLInputElement | null>(null);
   const mobileSearchRef = useRef<HTMLInputElement | null>(null);
 
@@ -190,6 +194,7 @@ export function NavBar({
     setNotifOpen(false);
     setGlossaryOpen(false);
     setHealthPopoverOpen(false);
+    setAdminMenuOpen(false);
     setSearchError(null);
     if (typeof window !== "undefined") {
       setCurrentSearchStr(window.location.search || "");
@@ -231,7 +236,7 @@ export function NavBar({
 
   // Close popovers on outside click or Escape
   useEffect(() => {
-    if (!notifOpen && !glossaryOpen && !healthPopoverOpen) return;
+    if (!notifOpen && !glossaryOpen && !healthPopoverOpen && !adminMenuOpen) return;
     const onDown = (e: MouseEvent) => {
       const target = e.target as Node;
       if (notifOpen) {
@@ -245,12 +250,16 @@ export function NavBar({
       if (healthPopoverOpen && !healthCardRef.current?.contains(target)) {
         setHealthPopoverOpen(false);
       }
+      if (adminMenuOpen && !adminMenuRef.current?.contains(target)) {
+        setAdminMenuOpen(false);
+      }
     };
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         setNotifOpen(false);
         setGlossaryOpen(false);
         setHealthPopoverOpen(false);
+        setAdminMenuOpen(false);
       }
     };
     document.addEventListener("mousedown", onDown);
@@ -259,7 +268,7 @@ export function NavBar({
       document.removeEventListener("mousedown", onDown);
       document.removeEventListener("keydown", onKey);
     };
-  }, [notifOpen, glossaryOpen, healthPopoverOpen]);
+  }, [notifOpen, glossaryOpen, healthPopoverOpen, adminMenuOpen]);
 
   // Drawer accessibility: Escape, focus trap, scroll lock
   useEffect(() => {
@@ -374,7 +383,7 @@ export function NavBar({
       } else if (dest === "trend") {
         router.push(`/trend?symbol=${encodeURIComponent(symbol)}`);
       } else if (dest === "research") {
-        router.push(`/research?symbol=${encodeURIComponent(symbol)}`);
+        router.push(`/predictions?view=report&symbol=${encodeURIComponent(symbol)}`);
       } else if (dest === "predictions") {
         router.push(`/predictions?symbol=${encodeURIComponent(symbol)}`);
       } else {
@@ -384,16 +393,34 @@ export function NavBar({
     [router, pathname],
   );
 
+  const loginHref = useMemo(() => {
+    if (pathname === "/login") return "/login";
+    const target = `${pathname}${currentSearchStr}`;
+    return `/login?next=${encodeURIComponent(target)}`;
+  }, [pathname, currentSearchStr]);
+
+  const navigateAdminLogin = useCallback(() => {
+    setQuery("");
+    setSearchError(null);
+    setSearchFocused(false);
+    setHasKeyboardSelection(false);
+    router.push(loginHref);
+  }, [router, loginHref]);
+
   const submitSearch = useCallback(
     (e: React.FormEvent) => {
       e.preventDefault();
       const raw = query.trim();
       if (!raw) return;
+      const qLow = raw.toLowerCase();
+      if (["登录", "管理员", "管理员登录", "admin", "login", "signin"].includes(qLow)) {
+        navigateAdminLogin();
+        return;
+      }
       if (hasKeyboardSelection && matchedSymbols[activeSearchIdx]) {
         navigateSymbol(matchedSymbols[activeSearchIdx].symbol, "contextual");
         return;
       }
-      const qLow = raw.toLowerCase();
       const exactMatch = POPULAR_SYMBOLS.find(
         (p) =>
           p.symbol.toLowerCase() === qLow ||
@@ -412,8 +439,27 @@ export function NavBar({
       }
       navigateSymbol(check.normalized, "contextual");
     },
-    [query, hasKeyboardSelection, matchedSymbols, activeSearchIdx, navigateSymbol],
+    [query, hasKeyboardSelection, matchedSymbols, activeSearchIdx, navigateSymbol, navigateAdminLogin],
   );
+
+  const handleSignOut = useCallback(async () => {
+    setAdminMenuOpen(false);
+    try {
+      await authClient.signOut();
+      if (typeof window !== "undefined") {
+        window.dispatchEvent(new Event("qp:auth-changed"));
+      }
+      toast({
+        tone: "info",
+        title: "已退出管理员登录",
+        description: "当前已切换回公开浏览模式。",
+        durationMs: 2500,
+      });
+      router.refresh();
+    } catch {
+      toast({ tone: "danger", title: "退出登录失败", description: "请稍后重试。" });
+    }
+  }, [router, toast]);
 
   const handleMarkAllRead = async () => {
     if (markingAll || trendUnread === 0) return;
@@ -454,11 +500,6 @@ export function NavBar({
   const modeMeta = modeBadgeMeta(policy);
   const pageCtx = useMemo(() => resolvePageContext(pathname), [pathname]);
   const recentModuleLabel = useMemo(() => contextualSymbolModuleLabel(pathname), [pathname]);
-  const loginHref = useMemo(() => {
-    if (pathname === "/login") return "/login";
-    const target = `${pathname}${currentSearchStr}`;
-    return `/login?next=${encodeURIComponent(target)}`;
-  }, [pathname, currentSearchStr]);
 
   const runtimeBanner = useMemo(() => {
     if (isOffline) {
@@ -591,6 +632,11 @@ export function NavBar({
         pendingOrders={pendingOrders}
         recent={recent}
         recentModuleLabel={recentModuleLabel}
+        isVisitor={isVisitor}
+        isAdmin={isAdmin}
+        userEmail={user?.email}
+        loginHref={loginHref}
+        onSignOut={() => void handleSignOut()}
         healthCardRef={healthCardRef}
         healthStatus={healthStatus}
         healthStatusLabelZh={healthStatusLabelZh}
@@ -630,7 +676,7 @@ export function NavBar({
                   data-testid="runtime-mode-banner"
                   title={`${runtimeBanner.labelZh} (${runtimeBanner.labelEn}) · 状态更新时间：${lastHealthCheckedAt || "检测中"}`}
                   className={clsx(
-                    "inline-flex shrink-0 items-center gap-1.5 rounded-pill border px-2 py-0.5 text-[10.5px] font-semibold",
+                    "inline-flex shrink-0 items-center gap-1.5 rounded-pill border px-2 py-0.5 text-nano font-semibold",
                     runtimeBanner.toneClass,
                   )}
                 >
@@ -642,14 +688,14 @@ export function NavBar({
                     </span>
                   ) : null}
                 </span>
-                <span className="hidden rounded-pill border border-line bg-panelAlt/85 px-2 py-0.5 text-[10.5px] font-medium text-muted 2xl:inline-flex">
+                <span className="hidden rounded-pill border border-line bg-panelAlt/85 px-2 py-0.5 text-nano font-medium text-muted 2xl:inline-flex">
                   {pageCtx.desc}
                 </span>
               </div>
             </div>
           </div>
 
-          {/* Right Controls: Global Search (⌘K) + Async Jobs + Sync + Quant Glossary + Notifications + Theme/Clarity/Privacy + Role/Login */}
+          {/* Right Controls: Global Search (⌘K) + (Admin/Local: Jobs + Sync) + Glossary + Notifications + Privacy/Theme/Clarity + Prominent Admin Login */}
           <div className="flex shrink-0 items-center gap-1.5 lg:gap-2">
             {/* Global Symbol Search Pill with Format Validation & Contextual Routing */}
             <GlobalSymbolSearch
@@ -688,32 +734,36 @@ export function NavBar({
               }}
               onHoverIdx={setActiveSearchIdx}
               onNavigate={navigateSymbol}
+              onNavigateAdminLogin={navigateAdminLogin}
               onTogglePin={togglePinSymbol}
             />
 
-            {/* Background Tasks Center Trigger */}
-            <button
-              type="button"
-              onClick={() => setJobsOpen(true)}
-              aria-label="打开运行任务"
-              title="运行任务：查看或取消正在执行的回测与选股扫描"
-              className="pressable inline-flex h-9 items-center gap-1.5 rounded-pill border border-line bg-panelSolid/90 px-2.5 text-micro font-medium text-inkSoft shadow-sm hover:border-lineStrong hover:text-ink"
-            >
-              <Cpu className="h-3.5 w-3.5 text-accent" aria-hidden />
-              <span className="hidden xl:inline">任务</span>
-            </button>
+            {/* Background Tasks & Cloud Sync — Hidden for public visitors to eliminate doomed 403 clicks */}
+            {canMutateLocalResearch ? (
+              <>
+                <button
+                  type="button"
+                  onClick={() => setJobsOpen(true)}
+                  aria-label="打开运行任务"
+                  title="运行任务：查看或取消正在执行的回测与选股扫描"
+                  className="pressable inline-flex h-9 items-center gap-1.5 rounded-pill border border-line bg-panelSolid/90 px-2.5 text-micro font-medium text-inkSoft shadow-sm hover:border-lineStrong hover:text-ink"
+                >
+                  <Cpu className="h-3.5 w-3.5 text-accent" aria-hidden />
+                  <span className="hidden xl:inline">任务</span>
+                </button>
 
-            {/* Local-Cloud Backup Sync Trigger */}
-            <button
-              type="button"
-              onClick={() => setSyncOpen(true)}
-              aria-label="打开云端同步"
-              title="云端同步：备份和同步自选股、界面偏好与研究笔记"
-              className="pressable inline-flex h-9 items-center gap-1.5 rounded-pill border border-line bg-panelSolid/90 px-2.5 text-micro font-medium text-inkSoft shadow-sm hover:border-lineStrong hover:text-ink"
-            >
-              <ArrowLeftRight className="h-3.5 w-3.5 text-accent" aria-hidden />
-              <span className="hidden xl:inline">同步</span>
-            </button>
+                <button
+                  type="button"
+                  onClick={() => setSyncOpen(true)}
+                  aria-label="打开云端同步"
+                  title="云端同步：备份和同步自选股、界面偏好与研究笔记"
+                  className="pressable inline-flex h-9 items-center gap-1.5 rounded-pill border border-line bg-panelSolid/90 px-2.5 text-micro font-medium text-inkSoft shadow-sm hover:border-lineStrong hover:text-ink"
+                >
+                  <ArrowLeftRight className="h-3.5 w-3.5 text-accent" aria-hidden />
+                  <span className="hidden xl:inline">同步</span>
+                </button>
+              </>
+            ) : null}
 
             {/* Plain-Chinese Investor Glossary Popover */}
             <div ref={glossaryRef} className="relative">
@@ -722,7 +772,7 @@ export function NavBar({
                 onClick={() => setGlossaryOpen((v) => !v)}
                 aria-label="查看常用术语速查"
                 aria-expanded={glossaryOpen}
-                title="常用投资与风控术语速查（影子盘 / 移动止盈 / 样本外检验 / 风险分级）"
+                title="常用投资与风控术语速查（模拟盘 / 移动止盈 / 样本外检验 / 风险分级）"
                 className={clsx(
                   "pressable inline-flex h-9 items-center gap-1.5 rounded-pill border px-2.5 text-micro font-medium shadow-sm",
                   glossaryOpen
@@ -828,29 +878,79 @@ export function NavBar({
               />
             </button>
 
-            {/* Role-Aware Account / Visitor Login Entry */}
+            {/* ② Prominent Topbar Rightmost Admin Login / Admin Quick Menu */}
             {isVisitor ? (
               <Link
                 href={loginHref}
-                title="自动影子盘与投研功能已免登录开放；登录账户可管理私有自选分组与高级风控设置"
-                className="pressable inline-flex h-9 items-center gap-1.5 rounded-pill border border-accent/40 bg-accentSoft/90 px-2.5 text-micro font-semibold text-accentStrong shadow-sm hover:bg-accent hover:text-white lg:px-3"
+                data-testid="topbar-admin-login"
+                title="管理员登录：配置邮件推送、管理共享模拟盘与风控闸门（公开研究功能无需登录）"
+                className="pressable inline-flex h-9 shrink-0 items-center gap-1.5 rounded-pill bg-[#165EC4] px-3.5 text-micro font-semibold text-white shadow-cta hover:bg-[#124FA8]"
               >
-                <LogIn className="h-3.5 w-3.5" aria-hidden />
-                <span>
-                  <span className="hidden lg:inline">账户 · </span>登录
-                </span>
+                <KeyRound className="h-3.5 w-3.5 shrink-0" aria-hidden />
+                <span className="whitespace-nowrap">管理员登录</span>
               </Link>
+            ) : isAdmin ? (
+              <div ref={adminMenuRef} className="relative">
+                <button
+                  type="button"
+                  data-testid="topbar-admin-menu"
+                  onClick={() => setAdminMenuOpen((v) => !v)}
+                  aria-expanded={adminMenuOpen}
+                  aria-haspopup="menu"
+                  title={user?.email ? `管理员已登录（${user.email}）` : "管理员已登录"}
+                  className="pressable inline-flex h-9 shrink-0 items-center gap-1.5 rounded-pill border border-positive/40 bg-positiveSoft/85 px-3 text-micro font-semibold text-positive shadow-sm hover:bg-positiveSoft"
+                >
+                  <ShieldCheck className="h-3.5 w-3.5 shrink-0" aria-hidden />
+                  <span className="whitespace-nowrap">管理员</span>
+                </button>
+                {adminMenuOpen ? (
+                  <div
+                    role="menu"
+                    aria-label="管理员快捷菜单"
+                    className="absolute right-0 top-11 z-50 w-52 rounded-[14px] border border-lineStrong bg-panelSolid/95 p-1.5 shadow-raised backdrop-blur-md"
+                  >
+                    {user?.email ? (
+                      <div className="num border-b border-line px-2.5 py-2 text-nano text-muted">
+                        {user.email}
+                      </div>
+                    ) : null}
+                    <Link
+                      href="/settings"
+                      role="menuitem"
+                      onClick={() => setAdminMenuOpen(false)}
+                      className="flex items-center gap-2 rounded-control px-2.5 py-2 text-micro font-medium text-ink hover:bg-panelAlt"
+                    >
+                      <Settings2 className="h-3.5 w-3.5 text-accent" aria-hidden />
+                      <span>系统设置与邮件配置</span>
+                    </Link>
+                    <Link
+                      href="/login"
+                      role="menuitem"
+                      onClick={() => setAdminMenuOpen(false)}
+                      className="flex items-center gap-2 rounded-control px-2.5 py-2 text-micro font-medium text-ink hover:bg-panelAlt"
+                    >
+                      <ShieldCheck className="h-3.5 w-3.5 text-positive" aria-hidden />
+                      <span>账户与权限状态</span>
+                    </Link>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => void handleSignOut()}
+                      className="mt-1 flex w-full items-center gap-2 rounded-control border-t border-line px-2.5 py-2 text-left text-micro font-medium text-negative hover:bg-negativeSoft/60"
+                    >
+                      <LogOut className="h-3.5 w-3.5" aria-hidden />
+                      <span>退出登录</span>
+                    </button>
+                  </div>
+                ) : null}
+              </div>
             ) : (
               <Link
                 href="/trading"
-                title={
-                  user?.email
-                    ? `当前账户 ${user.email} · 点击查看影子盘与风控状态`
-                    : "查看影子盘与风控安全模式"
-                }
-                className="pressable flex h-9 items-center gap-2 rounded-pill border border-line bg-panelSolid/95 pl-1.5 pr-2 shadow-sm hover:border-accent/40 lg:pr-3"
+                title="本地研究工作站 · 点击查看模拟交易与风控模式"
+                className="pressable flex h-9 items-center gap-2 rounded-pill border border-line bg-panelSolid/95 pl-1.5 pr-2.5 shadow-sm hover:border-accent/40"
               >
-                <span className="flex h-6 w-6 items-center justify-center rounded-full bg-gradient-to-br from-[#45B9F5] to-[#2474E9] text-[11px] font-bold text-white shadow-sm">
+                <span className="flex h-6 w-6 items-center justify-center rounded-full bg-[#165EC4] text-nano font-bold text-white shadow-sm">
                   QP
                 </span>
                 <span className="flex items-center gap-1.5 text-micro font-medium text-ink">
@@ -994,11 +1094,15 @@ export function NavBar({
         privacyMasked={privacyMasked}
         crispMode={crispMode}
         isVisitor={isVisitor}
+        isAdmin={isAdmin}
+        userEmail={user?.email}
+        canMutateLocalResearch={canMutateLocalResearch}
         loginHref={loginHref}
         runtimeLabelZh={runtimeBanner.labelZh}
         healthStatusLabelZh={healthStatusLabelZh}
         modeLabel={modeMeta.label}
         onClose={() => setDrawerOpen(false)}
+        onSignOut={() => void handleSignOut()}
         onToggleTheme={toggleTheme}
         onTogglePrivacy={togglePrivacy}
         onToggleClarity={toggleClarity}

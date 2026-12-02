@@ -155,7 +155,7 @@ export function PatternRadarPanel({ watchlistGroups, defaultUniverseRef }: Props
         title={
           <span className="flex items-center gap-1.5 text-body">
             <Sparkles className="h-4 w-4 text-accent" aria-hidden />
-            36 种 K 线与量价结构形态雷达（支持 19 个长桥主题分组）
+            36 种 K 线与量价结构形态雷达（当前 {watchlistGroups.length} 个主题分组可用）
           </span>
         }
         description="按单根 K 线、多根组合、趋势突破、量价动能自由勾选形态；选出规则后可直接检验近 2 年真实胜率，或一键订阅每日收盘提醒。"

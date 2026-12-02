@@ -8713,6 +8713,7 @@ export type EngineAutopilotEmailStatus = {
   sandbox_note_zh?: string | null;
   recipients_masked: string[];
   recipient_count: number;
+  delivery_stage?: string | null;
   status_plain_zh: string;
 };
 
@@ -8746,6 +8747,8 @@ export type EngineAutopilotStatusResponse = {
   paused_count: number;
   guardian_alert_count: number;
   usd_cny_rate?: number;
+  fx_source?: string;
+  fx_updated_at?: string | null;
   total_initial_capital: number;
   total_equity: number;
   total_pnl: number;
@@ -8754,8 +8757,13 @@ export type EngineAutopilotStatusResponse = {
   total_pnl_cny?: number;
   total_return_pct: number;
   worst_drawdown_pct: number;
+  portfolio_max_drawdown_pct?: number | null;
   total_virtual_trades: number;
   active_opportunities_count: number;
+  formal_active_count?: number;
+  research_active_count?: number;
+  rejected_orders_count?: number;
+  filled_orders_count?: number;
   latest_watermark_date?: string | null;
   last_evaluated_at?: string | null;
   posterior_stats: {

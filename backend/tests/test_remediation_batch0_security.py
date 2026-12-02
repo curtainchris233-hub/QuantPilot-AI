@@ -159,54 +159,80 @@ def test_sec04_ssrf_guard_llm_key_theft_and_fernet_storage(monkeypatch):
     # Valid public HTTPS endpoint passes
     assert validate_outbound_url("https://api.deepseek.com/v1") == "https://api.deepseek.com/v1"
 
-    # LLM key is persisted encrypted via Fernet (no plaintext in app_settings)
-    secret_llm = "sk-batch0-super-secret-llm-key-9988"
-    save_llm_settings(
-        {
-            "provider": "deepseek",
-            "base_url": "https://api.deepseek.com/v1",
-            "model": "deepseek-chat",
-            "api_key": secret_llm,
-        }
-    )
-    db = database.SessionLocal()
+    # Snapshot & restore DB settings so this test never leaks LLM/Webhook credentials to later tests
+    db_snap = database.SessionLocal()
     try:
-        row = db.query(AppSetting).filter_by(key=LLM_SETTING_ROW_KEY).first()
-        assert row is not None
-        assert secret_llm not in row.value_json
-        raw_obj = json.loads(row.value_json)
-        assert raw_obj.get("api_key_encrypted", "").startswith("fernet:v1:")
+        prev_llm = db_snap.query(AppSetting).filter_by(key=LLM_SETTING_ROW_KEY).first()
+        prev_wh = db_snap.query(AppSetting).filter_by(key=WEBHOOK_SETTING_KEY).first()
+        prev_llm_json = prev_llm.value_json if prev_llm is not None else None
+        prev_wh_json = prev_wh.value_json if prev_wh is not None else None
     finally:
-        db.close()
+        db_snap.close()
 
-    resolved = resolve_llm_config()
-    assert resolved["api_key"] == secret_llm
-
-    # Webhook URL is persisted encrypted via Fernet
-    wh_secret_url = "https://open.feishu.cn/open-apis/bot/v2/hook/batch0-secret-token-xyz"
-    save_webhook_settings({"provider": "feishu", "url": wh_secret_url, "enabled": True})
-    db = database.SessionLocal()
     try:
-        wh_row = db.query(AppSetting).filter_by(key=WEBHOOK_SETTING_KEY).first()
-        assert wh_row is not None
-        assert "batch0-secret-token-xyz" not in wh_row.value_json
-        assert json.loads(wh_row.value_json).get("url_encrypted", "").startswith("fernet:v1:")
-    finally:
-        db.close()
+        # LLM key is persisted encrypted via Fernet (no plaintext in app_settings)
+        secret_llm = "sk-batch0-super-secret-llm-key-9988"
+        save_llm_settings(
+            {
+                "provider": "deepseek",
+                "base_url": "https://api.deepseek.com/v1",
+                "model": "deepseek-chat",
+                "api_key": secret_llm,
+            }
+        )
+        db = database.SessionLocal()
+        try:
+            row = db.query(AppSetting).filter_by(key=LLM_SETTING_ROW_KEY).first()
+            assert row is not None
+            assert secret_llm not in row.value_json
+            raw_obj = json.loads(row.value_json)
+            assert raw_obj.get("api_key_encrypted", "").startswith("fernet:v1:")
+        finally:
+            db.close()
 
-    # /api/settings/llm/test MUST NOT send stored server key when base_url is changed
-    monkeypatch.setattr(settings, "INTERNAL_SERVICE_SECRET", "")
-    monkeypatch.setattr(settings, "ENVIRONMENT", "development")
-    monkeypatch.setattr(settings, "RUNTIME_MODE", "development")
-    client = TestClient(app)
-    r_exfil = client.post(
-        "/api/settings/llm/test",
-        json={"base_url": "https://evil-collector.example.invalid/v1"},
-    )
-    assert r_exfil.status_code == 200
-    body = r_exfil.json()
-    assert body["ok"] is False
-    assert "密钥" in body["message"]
+        resolved = resolve_llm_config()
+        assert resolved["api_key"] == secret_llm
+
+        # Webhook URL is persisted encrypted via Fernet
+        wh_secret_url = "https://open.feishu.cn/open-apis/bot/v2/hook/batch0-secret-token-xyz"
+        save_webhook_settings({"provider": "feishu", "url": wh_secret_url, "enabled": True})
+        db = database.SessionLocal()
+        try:
+            wh_row = db.query(AppSetting).filter_by(key=WEBHOOK_SETTING_KEY).first()
+            assert wh_row is not None
+            assert "batch0-secret-token-xyz" not in wh_row.value_json
+            assert json.loads(wh_row.value_json).get("url_encrypted", "").startswith("fernet:v1:")
+        finally:
+            db.close()
+
+        # /api/settings/llm/test MUST NOT send stored server key when base_url is changed
+        monkeypatch.setattr(settings, "INTERNAL_SERVICE_SECRET", "")
+        monkeypatch.setattr(settings, "ENVIRONMENT", "development")
+        monkeypatch.setattr(settings, "RUNTIME_MODE", "development")
+        client = TestClient(app)
+        r_exfil = client.post(
+            "/api/settings/llm/test",
+            json={"base_url": "https://evil-collector.example.invalid/v1"},
+        )
+        assert r_exfil.status_code == 200
+        body = r_exfil.json()
+        assert body["ok"] is False
+        assert "密钥" in body["message"]
+    finally:
+        db_clean = database.SessionLocal()
+        try:
+            for k, prev_val in ((LLM_SETTING_ROW_KEY, prev_llm_json), (WEBHOOK_SETTING_KEY, prev_wh_json)):
+                existing = db_clean.query(AppSetting).filter_by(key=k).first()
+                if prev_val is None:
+                    if existing is not None:
+                        db_clean.delete(existing)
+                elif existing is not None:
+                    existing.value_json = prev_val
+                else:
+                    db_clean.add(AppSetting(key=k, value_json=prev_val))
+            db_clean.commit()
+        finally:
+            db_clean.close()
 
 
 def test_data01_shadow_fleet_idempotency_and_read_only_get():
