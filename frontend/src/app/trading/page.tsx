@@ -803,7 +803,16 @@ function TradingHubInner() {
   );
 
   if (!ready) {
-    return <LoadingBlock label="正在核验自动交易与风控访问权限…" rows={6} />;
+    return (
+      <div className="space-y-3">
+        <PageHead
+          stage="策略与执行 · 模拟跟单与风控"
+          title="模拟交易（影子盘）与风控"
+          subtitle="默认使用虚拟资金自动模拟下单、跟踪策略排行与组合风控压测，真实资金券商通道默认关闭锁定。"
+        />
+        <LoadingBlock label="正在核验模拟盘与风控访问模式…" rows={5} />
+      </div>
+    );
   }
 
   if (!canAccessPrivate) {
@@ -2626,7 +2635,18 @@ function TradingHubInner() {
 
 export default function TradingHubPage() {
   return (
-    <Suspense fallback={<LoadingBlock label="正在初始化自动交易工作台…" rows={6} />}>
+    <Suspense
+      fallback={
+        <div className="space-y-3">
+          <PageHead
+            stage="策略与执行 · 模拟跟单与风控"
+            title="模拟交易（影子盘）与风控"
+            subtitle="默认使用虚拟资金自动模拟下单、跟踪策略排行与组合风控压测，真实资金券商通道默认关闭锁定。"
+          />
+          <LoadingBlock label="正在初始化模拟交易工作台…" rows={6} />
+        </div>
+      }
+    >
       <TradingHubInner />
     </Suspense>
   );

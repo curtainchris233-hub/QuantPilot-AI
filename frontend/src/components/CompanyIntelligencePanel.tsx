@@ -207,7 +207,7 @@ export function CompanyIntelligencePanel({ symbol }: { symbol: string }) {
                         <Link
                           key={s}
                           href={`/stock/${encodeURIComponent(s)}`}
-                          className="num rounded-pill border border-line bg-panelAlt px-2 py-0.5 text-[11px] font-medium text-ink hover:border-accent"
+                          className="num rounded-pill border border-line bg-panelAlt px-2 py-0.5 text-nano font-medium text-ink hover:border-accent"
                         >
                           {s}
                         </Link>

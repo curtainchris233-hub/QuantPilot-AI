@@ -318,7 +318,7 @@ export function PriceAlertModal({
                       key={pct}
                       type="button"
                       onClick={() => applyQuickOffset(pct)}
-                      className="pressable num rounded-pill border border-line bg-panelSolid px-2.5 py-0.5 text-[11px] font-medium text-inkSoft hover:border-accent/40 hover:text-accentStrong"
+                      className="pressable num rounded-pill border border-line bg-panelSolid px-2.5 py-0.5 text-nano font-medium text-inkSoft hover:border-accent/40 hover:text-accentStrong"
                     >
                       {pct > 0 ? `+${pct}%` : `${pct}%`}
                     </button>
@@ -349,7 +349,7 @@ export function PriceAlertModal({
                     )}
                   >
                     <span className="num text-label font-semibold">{p.label}</span>
-                    <span className="text-[10px] text-muted">{p.hint}</span>
+                    <span className="text-nano text-muted">{p.hint}</span>
                   </button>
                 ))}
               </div>

@@ -250,14 +250,14 @@ function ShadowAutopilotCockpitImpl({
 
   if (loading && !status) {
     return (
-      <Card>
+      <Card className={mode === "email_only" ? "min-h-[160px]" : "min-h-[230px]"}>
         <LoadingBlock
           label={
             mode === "email_only"
               ? "正在检查邮件提醒通道状态…"
-              : "正在加载跨市场自动影子盘状态…"
+              : "正在加载跨市场模拟交易（影子盘）状态…"
           }
-          rows={3}
+          rows={mode === "email_only" ? 2 : 4}
         />
       </Card>
     );

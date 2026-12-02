@@ -135,7 +135,7 @@ export function BrierCalibrationCard({
         })}
       </div>
 
-      <div className="mt-2 flex items-center gap-1.5 text-[11px] text-muted">
+      <div className="mt-2 flex items-center gap-1.5 text-nano text-muted">
         <Gauge className="h-3 w-3 shrink-0 text-accent" aria-hidden />
         <span>
           Brier 参考锚点：0.000 为完美校准，0.250 为 50% 抛硬币基准；校准系数永远 ≤ 1.00（只下调过度自信胜率，绝不放大仓位）。

@@ -639,7 +639,7 @@ export function OrderflowLensCard({
               >
                 {fmtSignedVol(data.summary.latest_cvd)}
               </div>
-              <div className="text-[11px] text-muted">
+              <div className="text-nano text-muted">
                 周期：{data.effective_interval === "60m" ? "60分钟" : "日线"} · {data.bars_count} 根
               </div>
             </div>

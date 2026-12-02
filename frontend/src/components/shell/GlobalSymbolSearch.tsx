@@ -258,7 +258,7 @@ export function GlobalSymbolSearch({
 
               {queryValid ? (
                 <div className="border-t border-line pt-1.5">
-                  <div className="px-2 py-0.5 text-[10.5px] font-medium text-muted">
+                  <div className="px-2 py-0.5 text-nano font-medium text-muted">
                     快速直达 · <span className="num font-semibold text-ink">{normalizedQuery}</span>
                   </div>
                   <button
@@ -312,7 +312,7 @@ export function GlobalSymbolSearch({
             <div className="space-y-2.5">
               {pinnedSymbols.length > 0 ? (
                 <div>
-                  <div className="flex items-center justify-between px-2 py-0.5 text-[10.5px] font-medium text-muted">
+                  <div className="flex items-center justify-between px-2 py-0.5 text-nano font-medium text-muted">
                     <span className="inline-flex items-center gap-1">
                       <Star className="h-3 w-3 fill-caution text-caution" aria-hidden />
                       我的常用
@@ -353,7 +353,7 @@ export function GlobalSymbolSearch({
               ) : null}
               {recent.length > 0 ? (
                 <div>
-                  <div className="flex items-center justify-between px-2 py-0.5 text-[10.5px] font-medium text-muted">
+                  <div className="flex items-center justify-between px-2 py-0.5 text-nano font-medium text-muted">
                     <span>最近查看</span>
                     <span>直达{recentModuleLabel}</span>
                   </div>
@@ -375,7 +375,7 @@ export function GlobalSymbolSearch({
                 </div>
               ) : null}
               <div>
-                <div className="px-2 py-0.5 text-[10.5px] font-medium text-muted">常用跨市场标的</div>
+                <div className="px-2 py-0.5 text-nano font-medium text-muted">常用跨市场标的</div>
                 <div className="mt-1 flex flex-wrap gap-1.5 px-1">
                   {POPULAR_SYMBOLS.slice(0, 6).map((p) => {
                     const pinned = pinnedSymbols.includes(p.symbol);

@@ -296,7 +296,7 @@ export function AiStrategyCopilotPanel({
                 >
                   <Sparkles className="h-3 w-3 text-accent" aria-hidden />
                   <span>{item.title_zh}</span>
-                  <span className="rounded-pill bg-panelAlt px-1.5 py-0.5 text-[10px] text-muted">
+                  <span className="rounded-pill bg-panelAlt px-1.5 py-0.5 text-nano text-muted">
                     {item.badge_zh}
                   </span>
                 </button>

@@ -355,7 +355,7 @@ export function QuantAnalysisWorkbenchPanel({
                     </button>
                   </div>
                   {inputError ? (
-                    <span className="text-[11px] text-negative">{inputError}</span>
+                    <span className="text-nano text-negative">{inputError}</span>
                   ) : null}
                 </form>
               }
@@ -591,7 +591,7 @@ export function QuantAnalysisWorkbenchPanel({
                           <tr key={sig.signal_id} className="hover:bg-panelAlt/60">
                             <Td>
                               <div className="font-medium text-ink">{sig.name_zh}</div>
-                              <div className="text-[10.5px] text-muted">{sig.historical_verdict_zh}</div>
+                              <div className="text-nano text-muted">{sig.historical_verdict_zh}</div>
                             </Td>
                             <Td align="center">
                               {sig.hit_today ? (
@@ -734,7 +734,7 @@ export function QuantAnalysisWorkbenchPanel({
                 ) : null}
 
                 {analysis.honesty_note_zh ? (
-                  <p className="text-[11px] text-muted">{analysis.honesty_note_zh}</p>
+                  <p className="text-nano text-muted">{analysis.honesty_note_zh}</p>
                 ) : null}
               </div>
             )}
@@ -831,17 +831,17 @@ export function QuantAnalysisWorkbenchPanel({
                         <Td>
                           <div className="flex items-center gap-1.5">
                             <span className="num font-bold text-ink">{item.symbol}</span>
-                            <span className="rounded bg-panelAlt px-1 py-0.5 text-[10px] text-muted">
+                            <span className="rounded bg-panelAlt px-1 py-0.5 text-nano text-muted">
                               {item.market}
                             </span>
                           </div>
-                          <div className="text-[10.5px] text-muted">{item.regime_label_zh}</div>
+                          <div className="text-nano text-muted">{item.regime_label_zh}</div>
                         </Td>
                         <Td align="right">
                           <span className={clsx("num text-sm font-bold", scoreToneClass(scoreVal))}>
                             {safeFixed(scoreVal, 1)}
                           </span>
-                          <div className="num text-[10px] text-muted">
+                          <div className="num text-nano text-muted">
                             RR {safeFixed(item.risk_reward_ratio, 1)}:1
                           </div>
                         </Td>
@@ -854,7 +854,7 @@ export function QuantAnalysisWorkbenchPanel({
                           >
                             {safeSignedPct(item.ret_20d_pct)}
                           </div>
-                          <div className="text-[10.5px] text-muted">
+                          <div className="text-nano text-muted">
                             RSI {safeFixed(item.rsi_14, 0)}
                           </div>
                         </Td>

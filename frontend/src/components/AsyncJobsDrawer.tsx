@@ -348,7 +348,7 @@ export function AsyncJobsDrawer({
                     />
                   </div>
 
-                  <div className="num mt-2 flex flex-wrap items-center justify-between gap-1 text-[10px] text-muted">
+                  <div className="num mt-2 flex flex-wrap items-center justify-between gap-1 text-nano text-muted">
                     <span>输入指纹 {job.frozen_input_sha256.slice(0, 12)}</span>
                     {job.result_sha256 ? <span>输出指纹 {job.result_sha256.slice(0, 12)}</span> : null}
                   </div>

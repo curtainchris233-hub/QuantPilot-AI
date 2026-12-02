@@ -263,7 +263,14 @@ export default function LoginPage() {
   return (
     <Suspense
       fallback={
-        <div className="mx-auto max-w-xl py-6 text-label text-muted">正在加载访问控制页面…</div>
+        <div className="mx-auto max-w-2xl space-y-4">
+          <PageHead
+            stage="系统 · 权限管理"
+            title="管理员登录 · QuantPilot AI"
+            subtitle="访客无需登录即可免费使用全站看盘、选股、K 线、AI 研报与历史回测；登录仅用于管理员配置与私有账户管理。"
+          />
+          <div className="py-4 text-label text-muted">正在加载登录表单…</div>
+        </div>
       }
     >
       <LoginFormInner />

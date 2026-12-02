@@ -76,7 +76,7 @@ export function DataSourceCatalogCard() {
                     </Pill>
                   </div>
                   <p className="text-nano text-inkSoft">{src.plain_summary_zh}</p>
-                  <div className="flex flex-wrap items-center gap-1 text-[11px] text-muted">
+                  <div className="flex flex-wrap items-center gap-1 text-nano text-muted">
                     <CheckCircle2 className="h-3 w-3 text-positive" aria-hidden />
                     <span>{src.delay_label_zh}</span>
                   </div>

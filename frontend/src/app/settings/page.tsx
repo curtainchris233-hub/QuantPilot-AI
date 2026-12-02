@@ -1158,7 +1158,7 @@ export default function SettingsPage() {
                         <div className="flex items-start justify-between gap-2">
                           <div className="min-w-0">
                             <div className="truncate text-label font-semibold text-ink">{p.name}</div>
-                            <div className="flex flex-wrap items-center gap-1 pt-0.5 text-[10.5px] text-muted">
+                            <div className="flex flex-wrap items-center gap-1 pt-0.5 text-nano text-muted">
                               <span>{p.origin}</span>
                               <span>·</span>
                               <span>{p.tier === "ZERO_KEY" ? "免费零 Key" : "可选 Key 池"}</span>
@@ -1174,14 +1174,14 @@ export default function SettingsPage() {
                           {p.capabilities.slice(0, 3).map((cap) => (
                             <span
                               key={cap}
-                              className="rounded-pill bg-accentSoft/60 px-2 py-0.5 text-[10px] font-medium text-accentStrong"
+                              className="rounded-pill bg-accentSoft/60 px-2 py-0.5 text-nano font-medium text-accentStrong"
                             >
                               {cap}
                             </span>
                           ))}
                         </div>
                         {p.latency_ms != null ? (
-                          <span className="num text-[10.5px] text-muted">
+                          <span className="num text-nano text-muted">
                             {Math.round(p.latency_ms)} ms
                           </span>
                         ) : null}

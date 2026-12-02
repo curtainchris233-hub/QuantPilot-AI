@@ -1214,7 +1214,18 @@ function ResearchWorkbenchInner({
 
 export function AiResearchBriefView(props: AiResearchBriefViewProps) {
   return (
-    <Suspense fallback={<LoadingBlock label="正在初始化 AI 研报工作台…" rows={5} />}>
+    <Suspense
+      fallback={
+        <div className="space-y-3.5">
+          <PageHead
+            stage="深度分析 · 投研分析"
+            title="AI 证据链研报"
+            subtitle="三分钟看懂核心研究结论、看多依据、风险清单与证伪条件，每条判断均可定位到原始数据来源。"
+          />
+          <LoadingBlock label="正在初始化 AI 研报工作台…" rows={5} />
+        </div>
+      }
+    >
       <ResearchWorkbenchInner {...props} />
     </Suspense>
   );

@@ -199,7 +199,9 @@ function SectorHeatmapCardImpl({ refreshSignal = 0 }: { refreshSignal?: number }
       />
 
       {state.status === "loading" ? (
-        <LoadingBlock label="正在读取美股行业 ETF…" rows={2} />
+        <div className="min-h-[210px]">
+          <LoadingBlock label="正在读取美股行业 ETF…" rows={3} />
+        </div>
       ) : state.status === "error" ? (
         <ErrorBlock
           title="板块行情暂不可用"
@@ -241,7 +243,7 @@ function SectorHeatmapCardImpl({ refreshSignal = 0 }: { refreshSignal?: number }
                     <span className={clsx("truncate text-micro font-semibold leading-tight", st.text)}>
                       {item.name}
                     </span>
-                    <span className={clsx("num shrink-0 text-[10px] font-medium", st.sub)}>
+                    <span className={clsx("num shrink-0 text-nano font-medium", st.sub)}>
                       {item.symbol}
                     </span>
                   </div>
@@ -264,7 +266,7 @@ function SectorHeatmapCardImpl({ refreshSignal = 0 }: { refreshSignal?: number }
           {/* Interactive hover/keyboard detail bar (P1-05) */}
           <div
             aria-live="polite"
-            className="mt-2 rounded-control border border-line/80 bg-panelAlt/75 px-2.5 py-1.5 text-[11px]"
+            className="mt-2 rounded-control border border-line/80 bg-panelAlt/75 px-2.5 py-1.5 text-nano"
           >
             {activeItem ? (
               <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
@@ -296,7 +298,7 @@ function SectorHeatmapCardImpl({ refreshSignal = 0 }: { refreshSignal?: number }
                   美股 SPDR 行业 ETF 等权矩阵（{activePeriodLabel}）· 悬停或点击查看板块现价与评分
                 </span>
                 {state.data.as_of ? (
-                  <span className="num text-[10px]">更新 {formatDateTime(state.data.as_of)}</span>
+                  <span className="num text-nano">更新 {formatDateTime(state.data.as_of)}</span>
                 ) : null}
               </div>
             )}

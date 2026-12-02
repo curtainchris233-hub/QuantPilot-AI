@@ -45,7 +45,10 @@ import {
 import { useViewer } from "@/lib/viewer";
 import { QuantAnalysisWorkbenchPanel } from "@/components/QuantAnalysisWorkbenchPanel";
 import { ResearchHubSwitch } from "@/components/ResearchHubSwitch";
-import { AiResearchBriefView } from "@/features/research/AiResearchBriefView";
+const AiResearchBriefView = dynamic(
+  () => import("@/features/research/AiResearchBriefView").then((m) => m.AiResearchBriefView),
+  { loading: () => <LoadingBlock label="正在加载 AI 证据链研报…" rows={5} /> },
+);
 import { DynamicSpacetimeProjectionChart as SpacetimeProjectionChart } from "@/components/charts/dynamicCharts";
 const OrderflowAblationCard = dynamic(() => import("@/components/OrderflowAblationCard").then((m) => m.OrderflowAblationCard), { ssr: false, loading: () => <LoadingBlock label="正在加载资金流因子增益对比…" rows={4} /> });
 import { Collapsible, InfoTip, MotionBar, MotionPanel, useToast } from "@/components/motion";
@@ -868,7 +871,7 @@ function PredictionsWorkbenchInner() {
                         </Button>
                       </div>
                       {inputError ? (
-                        <span className="text-[11px] text-negative">{inputError}</span>
+                        <span className="text-nano text-negative">{inputError}</span>
                       ) : null}
                     </form>
                   }
@@ -921,7 +924,7 @@ function PredictionsWorkbenchInner() {
                             trackClassName="mt-1.5 h-1.5 bg-line"
                             barClassName="bg-gradient-to-r from-[#26C9BF] to-[#2486EC]"
                           />
-                          <div className="mt-1 text-[10.5px] text-muted">
+                          <div className="mt-1 text-nano text-muted">
                             目标涨幅 +
                             {activeAtrPct !== null ? (activeAtrPct * upAtrMult).toFixed(1) : "—"}%（
                             {upAtrMult.toFixed(1)}×近期波动）
@@ -940,7 +943,7 @@ function PredictionsWorkbenchInner() {
                             trackClassName="mt-1.5 h-1.5 bg-line"
                             barClassName="bg-gradient-to-r from-[#F59E0B] to-[#C73249]"
                           />
-                          <div className="mt-1 text-[10.5px] text-muted">
+                          <div className="mt-1 text-nano text-muted">
                             防守止损 -
                             {activeAtrPct !== null ? (activeAtrPct * downAtrMult).toFixed(1) : "—"}%（
                             {downAtrMult.toFixed(1)}×近期波动）
@@ -974,7 +977,7 @@ function PredictionsWorkbenchInner() {
                               ? `${activeRetLow >= 0 ? "+" : ""}${activeRetLow}% ~ ${activeRetHigh >= 0 ? "+" : ""}${activeRetHigh}%`
                               : "—"}
                           </div>
-                          <div className="text-[10.5px] text-muted">
+                          <div className="text-nano text-muted">
                             最新参考价 {fmtMoney(activePred.live_price ?? activePred.last_close, 2, ccy)}
                           </div>
                         </div>
@@ -1141,7 +1144,7 @@ function PredictionsWorkbenchInner() {
                                 <Td>
                                   <div className="flex items-center gap-1.5">
                                     <span className="num font-bold text-ink">{item.symbol}</span>
-                                    <span className="text-[10px] text-muted">
+                                    <span className="text-nano text-muted">
                                       {POPULAR_SYMBOLS.find((p) => p.symbol === item.symbol)?.name.split(" ")[0] ||
                                         item.sector ||
                                         ""}
@@ -1262,7 +1265,18 @@ function PredictionsWorkbenchInner() {
 
 export default function PredictionsPage() {
   return (
-    <Suspense fallback={<LoadingBlock label="正在打开投研分析工作台…" rows={5} />}>
+    <Suspense
+      fallback={
+        <div className="space-y-3.5">
+          <PageHead
+            stage="深度分析 · 投研分析"
+            title="五维量化体检"
+            subtitle="五维量化体检、AI 证据链研报与 5 年历史概率情景参考，支持一键投入模拟交易（影子盘）。"
+          />
+          <LoadingBlock label="正在打开投研分析工作台…" rows={5} />
+        </div>
+      }
+    >
       <PredictionsWorkbenchInner />
     </Suspense>
   );

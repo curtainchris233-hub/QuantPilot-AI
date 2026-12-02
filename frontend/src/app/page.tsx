@@ -63,16 +63,33 @@ import {
   type WatchlistQuote,
   type WorkbenchPulse,
 } from "@/lib/api";
+import dynamic from "next/dynamic";
 import { GlacierCardWatermark, GlacierHeroBackdrop } from "@/components/GlacierArtwork";
 import { rememberSymbol } from "@/components/Navbar";
-import { NewsFeedPanel } from "@/components/NewsFeedPanel";
 import { OnboardingGuide } from "@/components/OnboardingGuide";
 import { DynamicPortfolioPerformanceCard as PortfolioPerformanceCard } from "@/components/charts/dynamicCharts";
-import { MarketThermometerCard } from "@/components/MarketThermometerCard";
-import { SectorHeatmapCard } from "@/components/SectorHeatmapCard";
-import { ShadowAutopilotCockpit } from "@/components/ShadowAutopilotCockpit";
-import { ThemeRotationCard } from "@/components/ThemeRotationCard";
-import TradePlanModal from "@/components/TradePlanModal";
+
+const MarketThermometerCard = dynamic(
+  () => import("@/components/MarketThermometerCard").then((m) => m.MarketThermometerCard),
+  { loading: () => <div className="glass-card min-h-[305px] p-4"><div className="glacier-skeleton h-5 w-40 rounded-control" /><div className="glacier-skeleton mt-3 h-52 w-full rounded-subcard" /></div> },
+);
+const SectorHeatmapCard = dynamic(
+  () => import("@/components/SectorHeatmapCard").then((m) => m.SectorHeatmapCard),
+  { loading: () => <div className="glass-card min-h-[260px] p-4"><div className="glacier-skeleton h-5 w-32 rounded-control" /><div className="glacier-skeleton mt-3 h-44 w-full rounded-subcard" /></div> },
+);
+const ShadowAutopilotCockpit = dynamic(
+  () => import("@/components/ShadowAutopilotCockpit").then((m) => m.ShadowAutopilotCockpit),
+  { loading: () => <div className="glass-card min-h-[230px] p-4"><div className="glacier-skeleton h-5 w-52 rounded-control" /><div className="glacier-skeleton mt-3 h-36 w-full rounded-subcard" /></div> },
+);
+const ThemeRotationCard = dynamic(
+  () => import("@/components/ThemeRotationCard").then((m) => m.ThemeRotationCard),
+  { loading: () => <div className="glass-card min-h-[290px] p-4"><div className="glacier-skeleton h-5 w-48 rounded-control" /><div className="glacier-skeleton mt-3 h-48 w-full rounded-subcard" /></div> },
+);
+const NewsFeedPanel = dynamic(
+  () => import("@/components/NewsFeedPanel").then((m) => m.NewsFeedPanel),
+  { loading: () => <div className="glass-card min-h-[320px] p-4"><div className="glacier-skeleton h-5 w-36 rounded-control" /><div className="glacier-skeleton mt-3 h-56 w-full rounded-subcard" /></div> },
+);
+const TradePlanModal = dynamic(() => import("@/components/TradePlanModal"), { ssr: false });
 import {
   AnimatedNumber,
   Collapsible,
@@ -1296,7 +1313,7 @@ export default function GlacierWorkbenchPage() {
                           ) : (
                             <span className="text-muted">—</span>
                           )}
-                          <span className="num text-[10.5px] text-muted">{card.label}</span>
+                          <span className="num text-nano text-muted">{card.label}</span>
                         </div>
                       </div>
                       <div className="mt-2 h-8 w-full">
@@ -1309,7 +1326,7 @@ export default function GlacierWorkbenchPage() {
                             className="h-full w-full"
                           />
                         ) : (
-                          <div className="flex h-full items-center text-[10.5px] text-mutedSoft">
+                          <div className="flex h-full items-center text-nano text-mutedSoft">
                             {card.symbol.startsWith("^") ? "指数快照" : "按需加载走势"}
                           </div>
                         )}
@@ -1332,7 +1349,7 @@ export default function GlacierWorkbenchPage() {
               </div>
 
               {marketTab === "macro" && macroRates?.available ? (
-                <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 rounded-[12px] border border-line bg-panelAlt/75 px-3 py-2 text-[11px]">
+                <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 rounded-[12px] border border-line bg-panelAlt/75 px-3 py-2 text-nano">
                   <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
                     <span className="font-semibold text-accentStrong">Fed H.15 美债曲线</span>
                     {macroRates.yields["2Y"] != null ? (
@@ -1368,7 +1385,7 @@ export default function GlacierWorkbenchPage() {
                 </div>
               ) : null}
 
-              <div className="mt-2 flex items-center justify-between text-[10.5px] text-muted">
+              <div className="mt-2 flex items-center justify-between text-nano text-muted">
                 <span>
                   {marketTab === "us"
                     ? "美股采用 SPY / QQQ / DIA 真实 ETF 报价（非期货虚标）"
@@ -1556,7 +1573,7 @@ export default function GlacierWorkbenchPage() {
                         </span>
                       </div>
                     ))}
-                    <div className="pt-0.5 text-[10.5px] text-muted">
+                    <div className="pt-0.5 text-nano text-muted">
                       覆盖 {signals.data.evaluated_count}/{signals.data.total_count} 标的 · 真实财报与量价多因子实测口径
                     </div>
                   </div>
@@ -1786,7 +1803,7 @@ export default function GlacierWorkbenchPage() {
                           aria-label="在关注列表中筛选标的"
                           autoComplete="off"
                           spellCheck={false}
-                          className="h-7 w-full rounded-control border border-line bg-panelAlt/70 pl-7 pr-6 text-[11.5px] text-ink placeholder:text-mutedSoft focus:border-accent focus:bg-panelSolid focus:outline-none"
+                          className="h-7 w-full rounded-control border border-line bg-panelAlt/70 pl-7 pr-6 text-nano text-ink placeholder:text-mutedSoft focus:border-accent focus:bg-panelSolid focus:outline-none"
                         />
                         {watchSearch ? (
                           <button
@@ -1809,7 +1826,7 @@ export default function GlacierWorkbenchPage() {
                           )
                         }
                         title="拉取当前可见列表前 30 只标的的最新实时报价"
-                        className="pressable inline-flex h-7 shrink-0 items-center gap-1 rounded-control border border-line bg-panelSolid px-2 text-[11px] font-medium text-inkSoft hover:border-accent/40 hover:text-accentStrong disabled:opacity-50"
+                        className="pressable inline-flex h-7 shrink-0 items-center gap-1 rounded-control border border-line bg-panelSolid px-2 text-nano font-medium text-inkSoft hover:border-accent/40 hover:text-accentStrong disabled:opacity-50"
                       >
                         <RefreshCw
                           className={clsx("h-3 w-3", loadingGroupQuotes && "animate-spin")}
@@ -1924,7 +1941,7 @@ export default function GlacierWorkbenchPage() {
                       </div>
 
                       {filteredWatchItems.length > visibleWatchItems.length ? (
-                        <div className="mt-2 flex items-center justify-between gap-2 border-t border-line/60 pt-2 text-[11px] text-muted">
+                        <div className="mt-2 flex items-center justify-between gap-2 border-t border-line/60 pt-2 text-nano text-muted">
                           <span className="num">
                             已显示 {visibleWatchItems.length} / {filteredWatchItems.length} 只
                           </span>
@@ -1937,7 +1954,7 @@ export default function GlacierWorkbenchPage() {
                           </button>
                         </div>
                       ) : filteredWatchItems.length > 10 ? (
-                        <div className="mt-1.5 flex items-center justify-between border-t border-line/50 pt-1.5 text-[10.5px] text-muted">
+                        <div className="mt-1.5 flex items-center justify-between border-t border-line/50 pt-1.5 text-nano text-muted">
                           <span>共 {filteredWatchItems.length} 只标的</span>
                           <span>点代码进入个股深挖与 K 线分析</span>
                         </div>
@@ -1958,7 +1975,7 @@ export default function GlacierWorkbenchPage() {
                 <div className="overflow-x-auto px-2 pb-3">
                   <table className="w-full border-collapse text-micro">
                     <thead>
-                      <tr className="border-b border-line text-[10.5px] text-muted">
+                      <tr className="border-b border-line text-nano text-muted">
                         <th className="px-1.5 py-1.5 text-left font-semibold">代码</th>
                         <th className="px-1.5 py-1.5 text-center font-semibold">评分</th>
                         <th className="px-1.5 py-1.5 text-right font-semibold">最新价</th>
@@ -1989,7 +2006,7 @@ export default function GlacierWorkbenchPage() {
                                 <span className="num font-bold text-ink hover:text-accentStrong">
                                   {item.symbol}
                                 </span>
-                                <span className="hidden max-w-[68px] truncate text-[10.5px] text-muted 2xl:inline">
+                                <span className="hidden max-w-[68px] truncate text-nano text-muted 2xl:inline">
                                   {item.name}
                                 </span>
                               </Link>

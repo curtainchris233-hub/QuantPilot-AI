@@ -448,7 +448,7 @@ export function FormalSignalsAndVirtualAccountPanel() {
                           >
                             {sig.symbol}
                           </Link>
-                          <div className="text-[11px] text-muted">{sig.market} · 闭合日 {sig.bar_date}</div>
+                          <div className="text-nano text-muted">{sig.market} · 闭合日 {sig.bar_date}</div>
                         </Td>
                         <Td>
                           <Pill tone={act.tone}>{act.label}</Pill>
@@ -694,7 +694,7 @@ export function FormalSignalsAndVirtualAccountPanel() {
                         <Td>
                           <Pill tone={gm.tone}>{gm.label}</Pill>
                           {dep.guardian_reason_zh ? (
-                            <div className="mt-0.5 max-w-[230px] truncate text-[11px] text-muted" title={dep.guardian_reason_zh}>
+                            <div className="mt-0.5 max-w-[230px] truncate text-nano text-muted" title={dep.guardian_reason_zh}>
                               {dep.guardian_reason_zh}
                             </div>
                           ) : null}

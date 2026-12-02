@@ -64,7 +64,20 @@ export function MarketThermometerCard({ refreshSignal = 0 }: { refreshSignal?: n
         }
       />
 
-      <div className="space-y-2.5 px-4 pb-3.5">
+      <div className="min-h-[245px] space-y-2.5 px-4 pb-3.5">
+        {loading && !data ? (
+          <div className="space-y-2.5 pt-1" aria-busy="true" aria-label="正在加载期货先导哨与四维温度计">
+            <div className="grid grid-cols-2 gap-2">
+              <div className="glacier-skeleton h-14 rounded-subcard" />
+              <div className="glacier-skeleton h-14 rounded-subcard" />
+            </div>
+            <div className="glacier-skeleton h-8 rounded-control" />
+            <div className="glacier-skeleton h-8 rounded-control" />
+            <div className="glacier-skeleton h-8 rounded-control" />
+            <div className="glacier-skeleton h-8 rounded-control" />
+          </div>
+        ) : null}
+
         {/* 24H Index Futures Lead Sentinel (NQ=F / ES=F) */}
         {sentinel?.contracts?.length ? (
           <div className="grid grid-cols-2 gap-2">
@@ -75,7 +88,7 @@ export function MarketThermometerCard({ refreshSignal = 0 }: { refreshSignal?: n
               >
                 <div className="flex items-center justify-between gap-1">
                   <span className="font-medium text-inkSoft">{c.name_zh}</span>
-                  <span className="num text-[10px] text-muted">{c.symbol}</span>
+                  <span className="num text-nano text-muted">{c.symbol}</span>
                 </div>
                 <div className="mt-1 flex items-baseline justify-between gap-1">
                   <span className="num text-[14px] font-bold text-ink">
@@ -101,7 +114,7 @@ export function MarketThermometerCard({ refreshSignal = 0 }: { refreshSignal?: n
                   <span className="flex items-center gap-1 font-medium text-inkSoft">
                     <span>{dim.title_zh}</span>
                     {dim.capped ? (
-                      <span className="rounded-pill bg-cautionSoft px-1.5 py-0.2 text-[9.5px] font-semibold text-caution">
+                      <span className="rounded-pill bg-cautionSoft px-1.5 py-0.2 text-nano font-semibold text-caution">
                         ≤50 封顶
                       </span>
                     ) : null}
@@ -120,12 +133,12 @@ export function MarketThermometerCard({ refreshSignal = 0 }: { refreshSignal?: n
                   trackClassName="h-1.5 bg-line/75"
                   barClassName={barColorClass(dim.key, dim.score, dim.capped)}
                 />
-                <div className="flex items-center justify-between text-[10px] text-muted">
+                <div className="flex items-center justify-between text-nano text-muted">
                   <span className="truncate">{dim.status_zh}</span>
                 </div>
               </div>
             ))}
-            <div className="flex items-center justify-between border-t border-line/60 pt-1.5 text-[10px] text-muted">
+            <div className="flex items-center justify-between border-t border-line/60 pt-1.5 text-nano text-muted">
               <span>纯美股样本 {data.pure_equity_count} 只 · 零跨资产污染</span>
               {data.breadth_snapshot ? (
                 <span className="num">上涨广度 {data.breadth_snapshot.up_breadth_pct}%</span>

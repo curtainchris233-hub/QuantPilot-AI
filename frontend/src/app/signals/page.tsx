@@ -227,10 +227,6 @@ function SignalCenterContent() {
     }
   };
 
-  if (!ready) {
-    return <LoadingBlock label="正在加载信号中心…" rows={4} />;
-  }
-
   return (
     <div className="space-y-4">
       <PageHead
@@ -239,9 +235,9 @@ function SignalCenterContent() {
         subtitle={
           <span className="inline-flex flex-wrap items-center gap-1.5">
             <span>
-              自动影子盘全天候跟踪买卖与止损机会，支持邮件直发提醒；每日早晚报与盘中异动免登录直接查看。
+              模拟交易（影子盘）全天候跟踪买卖与止损机会，支持邮件直发提醒；每日早晚报与盘中异动免登录直接查看。
             </span>
-            <Pill tone="positive">自动影子盘运行中 · 零真金风险</Pill>
+            <Pill tone="positive">模拟交易运行中 · 零真金风险</Pill>
           </span>
         }
         action={
@@ -255,6 +251,8 @@ function SignalCenterContent() {
           </div>
         }
       />
+
+      {!ready ? <LoadingBlock label="正在核对工作台会话…" rows={3} /> : null}
 
       {/* Unified 4-Tab Plain-Chinese Navigation */}
       <SegmentedTabs<PrimarySignalTab>
@@ -535,7 +533,18 @@ function SignalCenterContent() {
 
 export default function SignalCenterPage() {
   return (
-    <Suspense fallback={<LoadingBlock label="正在加载信号与交易机会中心…" rows={4} />}>
+    <Suspense
+      fallback={
+        <div className="space-y-4">
+          <PageHead
+            stage="策略与执行 · 机会与提醒"
+            title="信号中心"
+            subtitle="模拟交易（影子盘）全天候跟踪买卖与止损机会，支持每日早晚报与盘中异动免登录查看。"
+          />
+          <LoadingBlock label="正在加载信号与交易机会中心…" rows={4} />
+        </div>
+      }
+    >
       <SignalCenterContent />
     </Suspense>
   );

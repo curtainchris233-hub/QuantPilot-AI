@@ -161,7 +161,7 @@ export function SpacetimeProjectionChart({
               风控压制谐波反弹
             </Pill>
           ) : projection.dominant_cycle_days && projection.dominant_cycle_days.length > 0 ? (
-            <span className="num rounded-pill border border-line bg-panelSolid px-2 py-0.5 text-[10.5px] text-inkSoft">
+            <span className="num rounded-pill border border-line bg-panelSolid px-2 py-0.5 text-nano text-inkSoft">
               FFT 主频：{projection.dominant_cycle_days.map((d) => `${d}d`).join(" / ")}
             </span>
           ) : null}
@@ -341,7 +341,7 @@ export function SpacetimeProjectionChart({
       </div>
 
       {projection.analog_match_dates && projection.analog_match_dates.length > 0 ? (
-        <div className="flex flex-wrap items-center gap-1.5 text-[10.5px] text-muted">
+        <div className="flex flex-wrap items-center gap-1.5 text-nano text-muted">
           <span>非重叠历史相似形态锚点日：</span>
           {projection.analog_match_dates.map((d) => (
             <span

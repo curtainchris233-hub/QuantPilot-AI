@@ -996,14 +996,9 @@ def get_market_news(
             except InvalidSymbolError:
                 continue
 
-    if norm_scope != "macro":
-        for ident in idents_to_fetch:
-            try:
-                _absorb(_fetch_yfinance_news_for_symbol(ident, limit=8), "yfinance_news")
-            except Exception as exc:  # noqa: BLE001
-                source_errors.append(f"yfinance({ident['canonical']}): {type(exc).__name__}")
+    from concurrent.futures import ThreadPoolExecutor, as_completed
 
-    # 2. Yahoo Finance RSS for US/HK symbols
+    # 1-3. Run yfinance symbol fetches + Yahoo RSS + CN/HK RSS concurrently with bounded wall-clock budget
     if target_ident is not None:
         rss_syms = [target_ident["yahoo"]]
     elif norm_scope == "hk":
@@ -1013,19 +1008,35 @@ def get_market_news(
     else:
         rss_syms = [ident["yahoo"] for ident in idents_to_fetch if ident["market"] in ("us_equity", "hk_equity")][:8] or ["SPY", "QQQ", "NVDA"]
 
-    if rss_syms:
-        try:
-            _absorb(_fetch_yahoo_rss_news(rss_syms, known_symbols), "yahoo_rss")
-        except Exception as exc:  # noqa: BLE001
-            source_errors.append(f"yahoo_rss: {type(exc).__name__}")
+    should_fetch_cn_hk = (
+        (target_ident is None or target_ident["market"] in ("hk_equity", "a_share"))
+        and norm_scope in ("all", "hk", "cn", "macro", "watchlist")
+    )
 
-    # 3. Chinese/HK public financial RSS when looking at broader/HK/CN/macro scope
-    if target_ident is None or target_ident["market"] in ("hk_equity", "a_share"):
-        if norm_scope in ("all", "hk", "cn", "macro", "watchlist"):
-            try:
-                _absorb(_fetch_cn_hk_rss_news(known_symbols), "cn_hk_rss")
-            except Exception as exc:  # noqa: BLE001
-                source_errors.append(f"cn_hk_rss: {exc}")
+    tasks: List[tuple[str, str, Any]] = []
+    if norm_scope != "macro":
+        for ident in idents_to_fetch:
+            tasks.append(("yfinance_news", f"yfinance({ident['canonical']})", lambda idn=ident: _fetch_yfinance_news_for_symbol(idn, limit=8)))
+    if rss_syms:
+        tasks.append(("yahoo_rss", "yahoo_rss", lambda: _fetch_yahoo_rss_news(rss_syms, known_symbols)))
+    if should_fetch_cn_hk:
+        tasks.append(("cn_hk_rss", "cn_hk_rss", lambda: _fetch_cn_hk_rss_news(known_symbols)))
+
+    if tasks:
+        pool = ThreadPoolExecutor(max_workers=min(6, len(tasks)))
+        future_meta = {pool.submit(fn): (tag, label) for tag, label, fn in tasks}
+        try:
+            for fut in as_completed(future_meta, timeout=4.5):
+                tag, label = future_meta[fut]
+                try:
+                    batch = fut.result()
+                    _absorb(batch, tag)
+                except Exception as exc:  # noqa: BLE001
+                    source_errors.append(f"{label}: {type(exc).__name__}")
+        except TimeoutError:
+            source_errors.append("live_feed_budget_exceeded")
+        finally:
+            pool.shutdown(wait=False, cancel_futures=True)
 
     live_items = list(fetched_map.values())
     if live_items:
@@ -1095,5 +1106,5 @@ def get_market_news(
         "items": serialized,
     }
     if serialized:
-        gateway.cache.set(cache_key, payload, ttl_seconds=300)
+        gateway.cache.set(cache_key, payload, ttl_seconds=600)
     return payload

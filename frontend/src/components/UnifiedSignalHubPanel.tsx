@@ -308,14 +308,14 @@ export function UnifiedSignalHubPanel() {
                         <Link href={`/stock/${encodeURIComponent(h.symbol)}`} className="font-semibold text-accent hover:underline">
                           {h.symbol}
                         </Link>
-                        <div className="text-[11px] text-muted">{h.name}</div>
+                        <div className="text-nano text-muted">{h.name}</div>
                       </Td>
                       <Td>
                         <Pill tone={h.direction === "EXIT_RISK" ? "negative" : "positive"}>
                           {h.signal_name_zh}
                         </Pill>
                         {h.config_source !== "default" ? (
-                          <div className="mt-0.5 text-[10px] text-accentStrong">已用寻优/自定义参数</div>
+                          <div className="mt-0.5 text-nano text-accentStrong">已用寻优/自定义参数</div>
                         ) : null}
                       </Td>
                       <Td className="num">{h.trigger_date}</Td>
@@ -326,7 +326,7 @@ export function UnifiedSignalHubPanel() {
                       <Td className="num text-muted">{fmtNumber(h.invalidation_ref_price, 2)}</Td>
                       <Td className="max-w-md text-micro text-inkSoft">
                         <div>{h.rule_plain_zh}</div>
-                        <div className="mt-0.5 text-[11px] text-muted">失效条件：{h.invalidation_hint_zh}</div>
+                        <div className="mt-0.5 text-nano text-muted">失效条件：{h.invalidation_hint_zh}</div>
                       </Td>
                     </tr>
                   ))}
@@ -410,7 +410,7 @@ export function UnifiedSignalHubPanel() {
                   </div>
                 </div>
                 <p className="text-inkSoft">{activeSignal.rule_plain_zh}</p>
-                <p className="text-[11px] text-muted">原理：{activeSignal.summary_plain_zh}</p>
+                <p className="text-nano text-muted">原理：{activeSignal.summary_plain_zh}</p>
               </div>
 
               <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-4">
@@ -475,7 +475,7 @@ export function UnifiedSignalHubPanel() {
                 <p>{optRes.summary_plain_zh}</p>
                 {optRes.best_candidate ? (
                   <div className="flex flex-wrap items-center justify-between gap-2 rounded bg-panelSolid/80 p-2">
-                    <div className="text-[11px] text-inkSoft">
+                    <div className="text-nano text-inkSoft">
                       <div>
                         <strong>盲测（OOS）最优规则：</strong>
                         {optRes.best_candidate.rule_plain_zh}
@@ -535,7 +535,7 @@ export function UnifiedSignalHubPanel() {
                     <span className="font-semibold text-ink">{sub.name_zh}</span>
                     <Badge tone="neutral">{sub.timeframe}</Badge>
                   </div>
-                  <div className="mt-0.5 text-[11px] text-muted">
+                  <div className="mt-0.5 text-nano text-muted">
                     {sub.last_summary_zh || `目标池：${sub.universe_ref} · 累计运行 ${sub.total_runs} 次，触发 ${sub.total_triggers} 条`}
                   </div>
                 </div>

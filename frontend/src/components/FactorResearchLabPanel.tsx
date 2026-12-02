@@ -450,14 +450,14 @@ export function FactorResearchLabPanel({
                             title={`${f.formula_plain_zh}\n${f.direction_label_zh}`}
                             onClick={() => toggleFactor(f.factor_id)}
                             className={clsx(
-                              "rounded-md border px-2 py-1 text-left text-[11px] transition-colors",
+                              "rounded-md border px-2 py-1 text-left text-nano transition-colors",
                               active
                                 ? "border-accent bg-accent/15 font-medium text-accent"
                                 : "border-border/70 bg-panel text-inkSoft hover:border-accent/40",
                             )}
                           >
                             <span>{f.name_zh}</span>
-                            <span className="ml-1 font-mono text-[10px] opacity-75">
+                            <span className="ml-1 font-mono text-nano opacity-75">
                               ({f.direction > 0 ? "+" : "-"})
                             </span>
                           </button>
@@ -537,7 +537,7 @@ export function FactorResearchLabPanel({
                           >
                             <Td>
                               <div className="font-medium text-ink">{f.name_zh}</div>
-                              <div className="font-mono text-[10px] text-muted">{f.factor_id}</div>
+                              <div className="font-mono text-nano text-muted">{f.factor_id}</div>
                             </Td>
                             <Td className="max-w-[240px] text-micro text-inkSoft">
                               <div>{f.direction_label_zh}</div>
@@ -606,7 +606,7 @@ export function FactorResearchLabPanel({
                     <div className="space-y-0.5 text-micro">
                       <div className="font-medium text-ink">
                         自动去冗余合成选股公式：
-                        <code className="ml-1.5 rounded bg-panel px-1.5 py-0.5 font-mono text-[11px] text-accent">
+                        <code className="ml-1.5 rounded bg-panel px-1.5 py-0.5 font-mono text-nano text-accent">
                           {evalRes.suggested_dsl_draft?.order_by || "—"}
                         </code>
                       </div>
@@ -814,7 +814,7 @@ export function FactorResearchLabPanel({
                               <tr>
                                 <Th>因子</Th>
                                 {evalRes.correlation_matrix.map((col) => (
-                                  <Th key={col.factor_id} className="text-right font-mono text-[10px]">
+                                  <Th key={col.factor_id} className="text-right font-mono text-nano">
                                     {col.factor_id}
                                   </Th>
                                 ))}
@@ -852,7 +852,7 @@ export function FactorResearchLabPanel({
                       ) : null}
 
                       {/* Disclosures */}
-                      <div className="rounded-lg border border-border/60 bg-surface/50 p-2.5 text-[11px] text-muted">
+                      <div className="rounded-lg border border-border/60 bg-surface/50 p-2.5 text-nano text-muted">
                         {evalRes.disclosures_zh.map((d, idx) => (
                           <div key={idx}>• {d}</div>
                         ))}
@@ -887,7 +887,7 @@ export function FactorResearchLabPanel({
                       <tr key={st.id}>
                         <Td className="font-medium text-ink">{st.name_zh}</Td>
                         <Td className="text-micro">{st.universe_label_zh || st.universe_ref}</Td>
-                        <Td className="font-mono text-[11px] text-muted">
+                        <Td className="font-mono text-nano text-muted">
                           {st.factor_ids.join(", ")}
                         </Td>
                         <Td>
@@ -979,8 +979,8 @@ export function FactorResearchLabPanel({
                   {trialsRes.items.map((tr) => (
                     <tr key={tr.id}>
                       <Td>
-                        <div className="font-mono text-[11px] text-ink">{tr.experiment_uid}</div>
-                        <div className="num text-[10px] text-muted">
+                        <div className="font-mono text-nano text-ink">{tr.experiment_uid}</div>
+                        <div className="num text-nano text-muted">
                           {tr.created_at ? tr.created_at.slice(0, 19).replace("T", " ") : "—"}
                         </div>
                       </Td>

@@ -634,7 +634,7 @@ function StrategyLabInner() {
           <div className="text-micro font-semibold text-ink">
             策略四步验证路线（点任意步骤直达对应工作区）
           </div>
-          <div className="flex flex-wrap items-center gap-1 text-[10.5px] text-muted">
+          <div className="flex flex-wrap items-center gap-1 text-nano text-muted">
             <span>状态流转：</span>
             <Badge tone="neutral">证据不足</Badge>
             <span>→</span>
@@ -948,7 +948,7 @@ function StrategyLabInner() {
                 </div>
                 {watchGroups.length > 0 ? (
                   <div className="mt-1.5 flex max-h-[82px] flex-wrap items-center gap-1 overflow-y-auto pr-0.5">
-                    <span className="text-[10.5px] text-muted">分组快填：</span>
+                    <span className="text-nano text-muted">分组快填：</span>
                     {watchGroups.map((g) => (
                       <button
                         key={g.id}
@@ -966,7 +966,7 @@ function StrategyLabInner() {
                             durationMs: 2400,
                           });
                         }}
-                        className="pressable rounded-pill border border-line bg-panelSolid px-2 py-0.5 text-[10.5px] font-medium text-inkSoft hover:border-accent/40 hover:text-accentStrong"
+                        className="pressable rounded-pill border border-line bg-panelSolid px-2 py-0.5 text-nano font-medium text-inkSoft hover:border-accent/40 hover:text-accentStrong"
                       >
                         {g.name} ({g.count})
                       </button>
@@ -1652,7 +1652,18 @@ function StrategyLabInner() {
 
 export default function StrategyPage() {
   return (
-    <Suspense fallback={<LoadingBlock label="正在初始化策略实验室…" rows={5} />}>
+    <Suspense
+      fallback={
+        <div className="space-y-3.5">
+          <PageHead
+            stage="策略执行 · 研究与验真"
+            title="策略中心"
+            subtitle="用大白话写策略、组合与单股深度回测、因子检验及 2× 交易成本压测，先验证再投入模拟交易（影子盘）。"
+          />
+          <LoadingBlock label="正在初始化策略中心…" rows={5} />
+        </div>
+      }
+    >
       <StrategyLabInner />
     </Suspense>
   );

@@ -299,7 +299,9 @@ function NewsFeedPanelImpl({
 
         {/* Feed body */}
         {loading && !feed ? (
-          <LoadingBlock label="正在聚合美/港/A 股与关联动态…" rows={compact ? 3 : 4} />
+          <div className="min-h-[280px]">
+            <LoadingBlock label="正在聚合美/港/A 股与关联动态…" rows={compact ? 4 : 5} />
+          </div>
         ) : error && !feed ? (
           <ErrorBlock
             title="市场动态暂不可用"
@@ -366,7 +368,7 @@ function NewsFeedPanelImpl({
                         </span>
                       )}
                     </div>
-                    <div className="mt-1 flex flex-wrap items-center gap-1.5 pl-5 text-[10.5px] text-muted">
+                    <div className="mt-1 flex flex-wrap items-center gap-1.5 pl-5 text-nano text-muted">
                       <span>{MARKET_LABEL[item.market] || item.market}</span>
                       <span>·</span>
                       <span className="truncate">{item.source}</span>
@@ -378,7 +380,7 @@ function NewsFeedPanelImpl({
                       {item.relation_label_zh ? (
                         <span
                           className={clsx(
-                            "rounded-pill px-1.5 py-0.5 text-[10px] font-medium",
+                            "rounded-pill px-1.5 py-0.5 text-nano font-medium",
                             item.relation_type === "DIRECT"
                               ? "bg-accentSoft/80 text-accentStrong"
                               : "bg-panelAlt text-inkSoft",
@@ -388,7 +390,7 @@ function NewsFeedPanelImpl({
                           {item.relation_label_zh}
                         </span>
                       ) : typeof item.relevance_score === "number" && item.relevance_score >= 7 ? (
-                        <span className="num rounded-pill bg-accentSoft/70 px-1.5 py-0.5 text-[10px] font-semibold text-accentStrong">
+                        <span className="num rounded-pill bg-accentSoft/70 px-1.5 py-0.5 text-nano font-semibold text-accentStrong">
                           相关 {item.relevance_score}/10
                         </span>
                       ) : null}
@@ -405,14 +407,14 @@ function NewsFeedPanelImpl({
                     </div>
                   </div>
                   <div className="flex shrink-0 flex-col items-end gap-1">
-                    <span className="num text-[10.5px] text-muted" title={formatDateTime(item.published_at)}>
+                    <span className="num text-nano text-muted" title={formatDateTime(item.published_at)}>
                       {relativeTime(item.published_at)}
                     </span>
                     <button
                       type="button"
                       onClick={() => void runAnalyze(item, false)}
                       title="基于实时行情与影子盘敞口生成多空影响分析"
-                      className="pressable inline-flex items-center gap-1 rounded-pill bg-accentSoft/80 px-2 py-0.5 text-[10.5px] font-medium text-accentStrong hover:bg-accent hover:text-white"
+                      className="pressable inline-flex items-center gap-1 rounded-pill bg-accentSoft/80 px-2 py-0.5 text-nano font-medium text-accentStrong hover:bg-accent hover:text-white"
                     >
                       <Sparkles className="h-2.5 w-2.5" aria-hidden />
                       分析
@@ -452,7 +454,7 @@ function NewsFeedPanelImpl({
                         {item.relation_label_zh ? (
                           <span
                             className={clsx(
-                              "rounded-pill px-1.5 py-0.5 text-[10px] font-semibold",
+                              "rounded-pill px-1.5 py-0.5 text-nano font-semibold",
                               item.relation_type === "DIRECT"
                                 ? "bg-accentSoft text-accentStrong"
                                 : "bg-panelAlt text-inkSoft",
@@ -465,7 +467,7 @@ function NewsFeedPanelImpl({
                         ) : typeof item.relevance_score === "number" ? (
                           <span
                             className={clsx(
-                              "num rounded-pill px-1.5 py-0.5 text-[10px] font-semibold",
+                              "num rounded-pill px-1.5 py-0.5 text-nano font-semibold",
                               item.relevance_score >= 8
                                 ? "bg-accentSoft text-accentStrong"
                                 : "bg-panelAlt text-inkSoft",

@@ -1401,7 +1401,7 @@ export function ChanlunChart({
                 ))
               : null}
           </div>
-          <span className="text-[10.5px]">
+          <span className="text-nano">
             {matchedIndicator || matchedLedgerSignals.length > 0
               ? "圆点[指标预览]=历史指标回溯 · 箭头[正式#/虚拟#]=已入账策略信号 · 实线青=确认笔"
               : "实线青=已确认笔 · 虚线橙=当下生长笔 · 深蓝粗线=线段 · 矩形框=笔中枢 [ZD, ZG]"}

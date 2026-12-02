@@ -332,12 +332,19 @@ def get_theme_rotation(
 ) -> Dict[str, Any]:
     """Fetch live historical bars via `gateway` and compute multi-horizon theme & sector rotation."""
     h_key = horizon if horizon in HORIZON_TRADING_DAYS else "5d"
-    cache_key = f"{h_key}:{int(bool(include_sectors))}:{','.join(sorted(watchlist_symbols or ()))}"
+    cache_key = f"theme_rotation:{h_key}:{int(bool(include_sectors))}:{','.join(sorted(watchlist_symbols or ()))}"
     now = time.monotonic()
-    if not refresh and cache_key in _ROTATION_CACHE:
+    stale_snapshot: Optional[Dict[str, Any]] = None
+    if cache_key in _ROTATION_CACHE:
         ts, cached = _ROTATION_CACHE[cache_key]
-        if now - ts < _CACHE_TTL_SECONDS:
+        stale_snapshot = cached
+        if not refresh and (now - ts < 600.0):
             return cached
+    if not refresh:
+        shared = gateway.cache.get(cache_key)
+        if isinstance(shared, dict):
+            _ROTATION_CACHE[cache_key] = (now, shared)
+            return shared
 
     all_symbols = {"SPY"}
     for t in VERSIONED_THEMES.values():
@@ -349,7 +356,7 @@ def get_theme_rotation(
 
     period = "6mo" if h_key == "60d" else "3mo"
     series_map: Dict[str, List[float]] = {}
-    with ThreadPoolExecutor(max_workers=8) as pool:
+    with ThreadPoolExecutor(max_workers=12) as pool:
         for sym, closes in pool.map(lambda s: _fetch_close_series(s, period=period), sorted(all_symbols)):
             series_map[sym] = closes
 
@@ -360,5 +367,10 @@ def get_theme_rotation(
         include_sectors=include_sectors,
         watchlist_symbols=watchlist_symbols,
     )
+    has_valid_theme = any(bool(t.get("eligible_for_ranking")) for t in result.get("themes", []))
+    if not has_valid_theme and stale_snapshot is not None:
+        return stale_snapshot
+
     _ROTATION_CACHE[cache_key] = (now, result)
+    gateway.cache.set(cache_key, result, ttl_seconds=600)
     return result

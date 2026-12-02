@@ -289,7 +289,7 @@ export function StrategyRobustnessPanel({
                                 )}
                               >
                                 {isRec ? (
-                                  <span className="absolute right-1 top-0.5 text-[10px] font-bold text-positive">
+                                  <span className="absolute right-1 top-0.5 text-nano font-bold text-positive">
                                     ★推荐
                                   </span>
                                 ) : null}
@@ -298,7 +298,7 @@ export function StrategyRobustnessPanel({
                                     ? cell.sharpe_ratio.toFixed(2)
                                     : "—"}
                                 </span>
-                                <span className="num text-[10.5px] opacity-85">
+                                <span className="num text-nano opacity-85">
                                   {cell.valid && cell.total_return_pct !== null
                                     ? fmtPct(cell.total_return_pct, 1)
                                     : "无效"}

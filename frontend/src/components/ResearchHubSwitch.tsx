@@ -47,9 +47,9 @@ export function ResearchHubSwitch({
           const canHandleLocally = onSelectLocalTab != null;
 
           const className = clsx(
-            "pressable inline-flex min-h-[36px] items-center gap-1.5 rounded-[10px] px-3 py-1.5 text-micro font-medium transition-colors duration-fast",
+            "pressable inline-flex min-h-[44px] sm:min-h-[38px] items-center gap-1.5 rounded-[10px] px-3 py-1.5 text-micro font-medium transition-colors duration-fast",
             isCurrent
-              ? "bg-gradient-to-r from-[#45B9F5] to-[#2474E9] text-white shadow-cta"
+              ? "bg-gradient-to-r from-[#1B6FD8] to-[#1454B0] text-white shadow-cta"
               : "text-inkSoft hover:bg-panelSolid/80 hover:text-ink",
           );
 

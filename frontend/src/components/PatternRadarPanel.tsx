@@ -254,7 +254,7 @@ export function PatternRadarPanel({ watchlistGroups, defaultUniverseRef }: Props
               <div key={grp.id} className="rounded-control border border-line bg-panelAlt/50 p-2.5">
                 <div className="mb-1.5 flex items-center justify-between">
                   <span className="text-micro font-semibold text-ink">{grp.label_zh}</span>
-                  <span className="text-[11px] text-muted">{grp.patterns.length} 项</span>
+                  <span className="text-nano text-muted">{grp.patterns.length} 项</span>
                 </div>
                 <div className="flex flex-wrap gap-1">
                   {grp.patterns.map((p) => {
@@ -266,7 +266,7 @@ export function PatternRadarPanel({ watchlistGroups, defaultUniverseRef }: Props
                         title={p.desc_zh}
                         onClick={() => toggleKey(p.key)}
                         className={clsx(
-                          "pressable rounded-pill border px-2 py-0.5 text-[11px] font-medium transition-colors",
+                          "pressable rounded-pill border px-2 py-0.5 text-nano font-medium transition-colors",
                           active
                             ? p.bias === "BEAR"
                               ? "border-negative bg-negative text-white"
@@ -351,7 +351,7 @@ export function PatternRadarPanel({ watchlistGroups, defaultUniverseRef }: Props
                         <Link href={`/stock/${encodeURIComponent(item.symbol)}`} className="font-semibold text-accent hover:underline">
                           {item.symbol}
                         </Link>
-                        <div className="text-[11px] text-muted">{item.name}</div>
+                        <div className="text-nano text-muted">{item.name}</div>
                       </Td>
                       <Td className="num font-medium">{fmtNumber(item.close, 2)}</Td>
                       <Td>

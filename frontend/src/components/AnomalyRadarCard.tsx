@@ -175,7 +175,7 @@ function AnomalyRadarCardImpl({
                       </div>
                       <p className="text-nano text-inkSoft">{item.plain_summary_zh}</p>
                       {item.caveats_zh.length > 0 ? (
-                        <div className="flex items-start gap-1 text-[11px] text-caution">
+                        <div className="flex items-start gap-1 text-nano text-caution">
                           <AlertCircle className="mt-0.5 h-3 w-3 shrink-0" aria-hidden />
                           <span>{item.caveats_zh[0]}</span>
                         </div>

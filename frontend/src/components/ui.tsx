@@ -125,7 +125,9 @@ export function Button({
   const classes = clsx(
     "relative inline-flex max-w-full items-center justify-center gap-1.5 whitespace-nowrap rounded-control font-medium",
     "focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus",
-    size === "sm" ? "px-3 py-1.5 text-label" : "px-4 py-2 text-body",
+    size === "sm"
+      ? "min-h-[40px] sm:min-h-[32px] px-3 py-1.5 text-label"
+      : "min-h-[44px] sm:min-h-[38px] px-4 py-2 text-body",
     VARIANTS[variant],
     (disabled || loading) && "cursor-not-allowed opacity-65",
     className,
@@ -208,6 +210,7 @@ export function SegmentedTabs<T extends string>({
   size = "sm",
   variant = "pill",
   className,
+  panelIdPrefix,
 }: {
   items: MotionTabItem<T>[];
   value: T;
@@ -216,6 +219,7 @@ export function SegmentedTabs<T extends string>({
   size?: "xs" | "sm" | "md";
   variant?: "pill" | "frosted" | "underline";
   className?: string;
+  panelIdPrefix?: string;
 }) {
   return (
     <MotionTabs
@@ -226,6 +230,7 @@ export function SegmentedTabs<T extends string>({
       size={size}
       variant={variant}
       className={className}
+      panelIdPrefix={panelIdPrefix}
     />
   );
 }
@@ -785,7 +790,7 @@ export function PageHead({
     <div className="flex flex-wrap items-end justify-between gap-3">
       <div className="min-w-0">
         {stage ? (
-          <div className="mb-1 text-[11px] font-semibold tracking-[0.06em] text-accentStrong/90">
+          <div className="mb-1 text-nano font-semibold tracking-[0.06em] text-accentStrong/90">
             {stage}
           </div>
         ) : null}

@@ -1405,7 +1405,7 @@ export function PortfolioBacktestEvolutionPanel({
                               : "border-negative/20 bg-negative/5 text-negative",
                       )}
                     >
-                      <div className="text-[10px] text-muted">{m.ym}</div>
+                      <div className="text-nano text-muted">{m.ym}</div>
                       <div className="num text-micro font-semibold">
                         {m.return_pct >= 0 ? "+" : ""}
                         {m.return_pct}%

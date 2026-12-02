@@ -1516,7 +1516,7 @@ function TrendWorkbenchInner() {
                     aria-label="选择要叠加到 K 线的趋势指标"
                     value={selectedIndicatorRef}
                     onChange={(e) => setSelectedIndicatorRef(e.target.value)}
-                    className="h-7 min-w-0 max-w-full rounded-control border border-lineStrong bg-panelSolid px-2 text-nano text-ink outline-none focus:border-accent sm:max-w-[260px]"
+                    className="h-9 sm:h-7 w-full min-w-0 max-w-full rounded-control border border-lineStrong bg-panelSolid px-2 text-nano text-ink outline-none focus:border-accent sm:w-auto sm:max-w-[260px]"
                   >
                     <option value="">不叠加额外指标（仅看走势结构 + MACD）</option>
                     <optgroup label="内置常用指标">
@@ -2405,7 +2405,18 @@ function TrendWorkbenchInner() {
 
 export default function TrendWorkbenchPage() {
   return (
-    <Suspense fallback={<LoadingBlock label="正在初始化 K 线趋势工作台…" rows={6} />}>
+    <Suspense
+      fallback={
+        <div className="space-y-3.5">
+          <PageHead
+            stage="深度分析 · 走势与回放"
+            title="K 线趋势工作台"
+            subtitle="多周期走势结构、支撑压力位、买卖信号与历史逐根回放验证。"
+          />
+          <LoadingBlock label="正在初始化 K 线趋势工作台…" rows={6} />
+        </div>
+      }
+    >
       <TrendWorkbenchInner />
     </Suspense>
   );

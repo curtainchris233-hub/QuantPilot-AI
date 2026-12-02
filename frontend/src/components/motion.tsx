@@ -430,6 +430,7 @@ export function InfoTip({
   label?: string;
   className?: string;
 }) {
+  const tipId = useId();
   const [hovered, setHovered] = useState(false);
   const [pinned, setPinned] = useState(false);
   const open = hovered || pinned;
@@ -494,19 +495,21 @@ export function InfoTip({
         type="button"
         aria-label={label}
         aria-expanded={open}
+        aria-describedby={open ? tipId : undefined}
         onFocus={() => setHovered(true)}
         onBlur={() => setHovered(false)}
         onClick={(e) => {
           e.stopPropagation();
           setPinned((v) => !v);
         }}
-        className="pressable inline-flex h-4 w-4 items-center justify-center rounded-full text-mutedSoft hover:text-accent focus-visible:text-accent"
+        className="pressable inline-flex h-5 w-5 items-center justify-center rounded-full text-mutedSoft hover:text-accent focus-visible:text-accent"
       >
         <HelpCircle className="h-3.5 w-3.5" aria-hidden />
       </button>
       {mounted && pos && typeof document !== "undefined"
         ? createPortal(
             <span
+              id={tipId}
               role="tooltip"
               style={{
                 left: pos.left,
@@ -555,6 +558,7 @@ export function MotionTabs<T extends string>({
   variant = "pill",
   className,
   ariaLabel,
+  panelIdPrefix,
 }: {
   items: MotionTabItem<T>[];
   value: T;
@@ -563,7 +567,9 @@ export function MotionTabs<T extends string>({
   variant?: "pill" | "frosted" | "underline";
   className?: string;
   ariaLabel?: string;
+  panelIdPrefix?: string;
 }) {
+  const tabGroupId = useId();
   const containerRef = useRef<HTMLDivElement | null>(null);
   const itemRefs = useRef<Record<string, HTMLButtonElement | null>>({});
   const hasMeasuredRef = useRef(false);
@@ -642,10 +648,10 @@ export function MotionTabs<T extends string>({
 
   const padCls =
     size === "xs"
-      ? "px-2 py-0.5 text-[11px]"
+      ? "px-2.5 py-1 text-nano min-h-[30px]"
       : size === "md"
-        ? "px-3.5 py-1.5 text-label"
-        : "px-2.5 py-1 text-micro";
+        ? "px-3.5 py-2 text-label min-h-[40px] sm:min-h-[36px]"
+        : "px-3 py-1.5 text-micro min-h-[34px]";
 
   if (variant === "underline") {
     return (
@@ -663,7 +669,7 @@ export function MotionTabs<T extends string>({
               transform: `translate3d(${indicator.x}px, 0, 0)`,
             }}
             className={clsx(
-              "pointer-events-none absolute bottom-0 left-0 h-[2.5px] rounded-full bg-gradient-to-r from-[#26C9BF] to-[#2486EC] will-change-transform",
+              "pointer-events-none absolute bottom-0 left-0 h-[2.5px] rounded-full bg-gradient-to-r from-[#26C9BF] to-[#165EC4] will-change-transform",
               indicator.animate && "transition-[transform,width] duration-normal ease-spring",
             )}
           />
@@ -673,7 +679,8 @@ export function MotionTabs<T extends string>({
           return (
             <button
               key={it.id}
-              id={`tab-${it.id}`}
+              id={`${tabGroupId}-tab-${it.id}`}
+              aria-controls={panelIdPrefix ? `${panelIdPrefix}-${it.id}` : undefined}
               ref={(el) => {
                 itemRefs.current[it.id] = el;
               }}
@@ -684,7 +691,7 @@ export function MotionTabs<T extends string>({
               onKeyDown={(e) => handleTabKeyDown(e, idx)}
               onClick={() => onChange(it.id)}
               className={clsx(
-                "pressable relative z-10 inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap px-3 py-2.5 text-body font-medium",
+                "pressable relative z-10 inline-flex min-h-[44px] sm:min-h-[40px] shrink-0 items-center gap-1.5 whitespace-nowrap px-3 py-2.5 text-body font-medium",
                 active ? "text-accentStrong" : "text-muted hover:text-ink",
               )}
             >
@@ -693,7 +700,7 @@ export function MotionTabs<T extends string>({
               {it.badge !== undefined && it.badge !== null ? (
                 <span
                   className={clsx(
-                    "num rounded-pill px-1.5 py-0.5 text-[10.5px] font-semibold leading-none",
+                    "num rounded-pill px-1.5 py-0.5 text-nano font-semibold leading-none",
                     it.badgeTone === "danger"
                       ? "bg-negative text-white"
                       : active
@@ -733,7 +740,7 @@ export function MotionTabs<T extends string>({
             "pointer-events-none absolute left-0 top-0 rounded-pill will-change-transform",
             variant === "frosted"
               ? "bg-panelSolid shadow-subcard ring-1 ring-lineStrong"
-              : "bg-gradient-to-r from-[#45B9F5] to-[#2474E9] shadow-[0_3px_10px_rgba(36,116,233,0.28)]",
+              : "bg-gradient-to-r from-[#1B6FD8] to-[#1454B0] shadow-[0_3px_10px_rgba(20,84,176,0.28)]",
             indicator.animate && "transition-[transform,width,height] duration-normal ease-spring",
           )}
         />
@@ -743,7 +750,8 @@ export function MotionTabs<T extends string>({
         return (
           <button
             key={it.id}
-            id={`tab-${it.id}`}
+            id={`${tabGroupId}-tab-${it.id}`}
+            aria-controls={panelIdPrefix ? `${panelIdPrefix}-${it.id}` : undefined}
             ref={(el) => {
               itemRefs.current[it.id] = el;
             }}
@@ -768,7 +776,7 @@ export function MotionTabs<T extends string>({
             {it.badge !== undefined && it.badge !== null ? (
               <span
                 className={clsx(
-                  "num rounded-pill px-1.5 py-0.5 text-[10px] font-semibold leading-none",
+                  "num rounded-pill px-1.5 py-0.5 text-nano font-semibold leading-none",
                   it.badgeTone === "danger"
                     ? "bg-negative text-white"
                     : active && variant === "pill"

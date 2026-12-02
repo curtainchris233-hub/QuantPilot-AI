@@ -114,8 +114,8 @@ function ThemeRotationCardImpl({ compact = false }: { compact?: boolean }) {
       />
 
       {state.status === "loading" ? (
-        <div className="border-t border-line p-4">
-          <LoadingBlock label="正在汇总各主线涨跌与领涨龙头…" rows={3} />
+        <div className="min-h-[250px] border-t border-line p-4">
+          <LoadingBlock label="正在汇总各主线涨跌与领涨龙头…" rows={4} />
         </div>
       ) : state.status === "error" ? (
         <div className="border-t border-line p-4">
@@ -183,7 +183,7 @@ function ThemeRotationCardImpl({ compact = false }: { compact?: boolean }) {
                   <div className="flex items-center justify-between gap-2">
                     <div className="flex min-w-0 items-center gap-1.5">
                       {t.rank ? (
-                        <span className="num inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-panelAlt text-[11px] font-bold text-ink">
+                        <span className="num inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-panelAlt text-nano font-bold text-ink">
                           {t.rank}
                         </span>
                       ) : null}
