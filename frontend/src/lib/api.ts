@@ -3860,24 +3860,77 @@ export type FeatureImportanceItem = {
   importance_pct: number;
 };
 
+export type ModelCardWindowObj = {
+  start_date?: string | null;
+  end_date?: string | null;
+  sample_count?: number | null;
+  embargo_days?: number | null;
+};
+
 export type ModelCardData = {
+  schema_version?: string;
   model_id?: string;
   model_version?: string;
-  target_horizon?: string;
-  train_window?: string;
-  oos_window?: string;
+  generated_at?: string | null;
+  data_cutoff_date?: string | null;
+  target_definition?: string | null;
+  target_horizon?: string | null;
+  prediction_horizon_days?: number | null;
+  train_window?: string | ModelCardWindowObj | null;
+  oos_window?: string | ModelCardWindowObj | null;
   train_samples?: number;
   oos_samples?: number;
   embargo_days?: number;
+  sample_count?: {
+    total_settled?: number;
+    train_samples?: number;
+    oos_samples?: number;
+    symbols_count?: number;
+  } | null;
   missingness_rate?: number | null;
+  missingness?: {
+    feature_missing_rate?: number | null;
+    label_unsettled_rate?: number | null;
+    per_feature_max_missing_rate?: number | null;
+  } | null;
   calibration_ece?: number | null;
   calibration_brier?: number | null;
+  calibration?: {
+    method?: string | null;
+    long_brier_score?: number | null;
+    short_brier_score?: number | null;
+    long_ece?: number | null;
+    short_ece?: number | null;
+    calibration_quality?: string | null;
+  } | null;
   oos_roc_auc?: number | null;
   null_baseline_auc?: number | null;
   null_baseline_brier?: number | null;
+  null_baseline?: {
+    method?: string | null;
+    null_roc_auc?: number | null;
+    prior_long_rate?: number | null;
+    prior_short_rate?: number | null;
+    null_brier_long?: number | null;
+    null_brier_short?: number | null;
+    brier_skill_score_long?: number | null;
+    brier_skill_score_short?: number | null;
+    beats_null_baseline?: boolean | null;
+  } | null;
   bootstrap_ci_95?: [number, number] | { low: number; high: number } | null;
+  confidence_interval_95?: {
+    method?: string | null;
+    n_bootstrap?: number | null;
+    long_roc_auc_ci_95?: [number, number] | null;
+    short_roc_auc_ci_95?: [number, number] | null;
+    long_brier_ci_95?: [number, number] | null;
+    short_brier_ci_95?: [number, number] | null;
+  } | null;
   quality_gate_status?: string;
+  quality_gate_passed?: boolean;
   formal_signal_eligible?: boolean;
+  formal_signal_block_reason?: string | null;
+  roc_auc_disclaimer?: string | null;
   limitations?: string[];
   [key: string]: unknown;
 };
@@ -7372,6 +7425,7 @@ export type EngineIndicatorPreviewResponse = {
   params: Record<string, unknown>;
   param_specs: EngineParamSpec[];
   bar_count: number;
+  bar_dates?: string[];
   plots: { name: string; overlay: boolean; color: string; values: (number | null)[] }[];
   signals: {
     bar_index: number;
@@ -7654,6 +7708,16 @@ export function previewEngineIndicator(payload: {
   period?: string;
   interval?: string;
   params?: Record<string, unknown>;
+  bars?: {
+    date?: string;
+    label?: string;
+    time?: string | number;
+    open: number;
+    high: number;
+    low: number;
+    close: number;
+    volume?: number;
+  }[];
 }): Promise<EngineIndicatorPreviewResponse> {
   return request<EngineIndicatorPreviewResponse>("/api/engine/indicators/preview", {
     method: "POST",
@@ -8348,6 +8412,8 @@ export function fetchEngineFormalSignals(params?: {
   classification?: string;
   opportunity_status?: string;
   market?: string;
+  symbol?: string;
+  before_or_on_date?: string;
   deployment_id?: number;
   limit?: number;
 }): Promise<EngineFormalSignalsListResponse> {
@@ -8355,6 +8421,8 @@ export function fetchEngineFormalSignals(params?: {
   if (params?.classification) qs.set("classification", params.classification);
   if (params?.opportunity_status) qs.set("opportunity_status", params.opportunity_status);
   if (params?.market) qs.set("market", params.market);
+  if (params?.symbol) qs.set("symbol", params.symbol);
+  if (params?.before_or_on_date) qs.set("before_or_on_date", params.before_or_on_date);
   if (params?.deployment_id !== undefined) qs.set("deployment_id", String(params.deployment_id));
   if (params?.limit !== undefined) qs.set("limit", String(params.limit));
   const suffix = qs.toString() ? `?${qs.toString()}` : "";
@@ -8624,6 +8692,566 @@ export function fetchEngineResearchTrials(params?: {
   const suffix = qs.toString() ? `?${qs.toString()}` : "";
   return request(`/api/engine/research/trials${suffix}`, { timeoutMs: 15_000 });
 }
+
+/* ------------------------------------------- v5.5 Autonomous Shadow Autopilot & Resend Alerts */
+
+export type EngineAutopilotEmailStatus = {
+  provider?: string | null;
+  configured: boolean;
+  ready_to_send: boolean;
+  resend_priority: boolean;
+  priority_label_zh?: string | null;
+  sender_masked?: string | null;
+  using_default_resend_from?: boolean;
+  sandbox_sender?: boolean;
+  sandbox_note_zh?: string | null;
+  recipients_masked: string[];
+  recipient_count: number;
+  status_plain_zh: string;
+};
+
+export type EngineAutopilotRecentOrder = {
+  id: number;
+  order_uid: string;
+  deployment_id: number;
+  deployment_name_zh: string;
+  symbol: string;
+  market: string;
+  side: string;
+  signal_bar_date: string;
+  filled_bar_date?: string | null;
+  target_weight_pct: number;
+  filled_qty: number;
+  reference_close_price: number;
+  fill_price?: number | null;
+  notional: number;
+  realized_pnl?: number | null;
+  status: string;
+  reason_zh?: string | null;
+};
+
+export type EngineAutopilotStatusResponse = {
+  autopilot_enabled: boolean;
+  default_execution_mode: string;
+  live_trading_locked: boolean;
+  live_trading_note_zh: string;
+  fleet_count: number;
+  running_count: number;
+  paused_count: number;
+  guardian_alert_count: number;
+  total_initial_capital: number;
+  total_equity: number;
+  total_pnl: number;
+  total_return_pct: number;
+  worst_drawdown_pct: number;
+  total_virtual_trades: number;
+  active_opportunities_count: number;
+  latest_watermark_date?: string | null;
+  last_evaluated_at?: string | null;
+  posterior_stats: {
+    evaluated_5d_count?: number;
+    win_rate_5d_pct?: number | null;
+    avg_ret_5d_pct?: number | null;
+    evaluated_20d_count?: number;
+    win_rate_20d_pct?: number | null;
+    avg_ret_20d_pct?: number | null;
+  };
+  email_status: EngineAutopilotEmailStatus;
+  headline_plain_zh: string;
+  deployments: EngineDeploymentItem[];
+  recent_signals: EngineFormalSignalItem[];
+  recent_orders: EngineAutopilotRecentOrder[];
+};
+
+export type EngineAutopilotRunResponse = {
+  ok: boolean;
+  ensured_fleet?: Record<string, unknown>;
+  deployments_scanned: number;
+  total_processed_bars: number;
+  total_new_signals: number;
+  total_filled_orders: number;
+  per_deployment: Array<{
+    deployment_id: number;
+    name_zh?: string | null;
+    processed_bars: number;
+    already_up_to_date: boolean;
+    data_blocked: boolean;
+    new_signals_count: number;
+    filled_virtual_orders: number;
+    summary_plain_zh?: string | null;
+  }>;
+  errors: Array<{ deployment_id?: number; error?: string }>;
+  email_delivery: {
+    attempted?: boolean;
+    ok?: boolean;
+    status?: string;
+    provider?: string | null;
+    message_id?: string | null;
+    signals_count?: number;
+    recipients_masked?: string[];
+    error?: string | null;
+    message_plain_zh?: string;
+  };
+  summary_plain_zh: string;
+  status: EngineAutopilotStatusResponse;
+};
+
+export type EngineAutopilotTestEmailResponse = {
+  ok: boolean;
+  status: string;
+  delivery_stage?: string | null;
+  provider?: string | null;
+  message_id?: string | null;
+  recipients_masked: string[];
+  subject?: string | null;
+  error?: string | null;
+  message_plain_zh: string;
+};
+
+export function fetchShadowAutopilotStatus(): Promise<EngineAutopilotStatusResponse> {
+  return request<EngineAutopilotStatusResponse>("/api/engine/autopilot/status", {
+    timeoutMs: 20_000,
+  });
+}
+
+export function runShadowAutopilot(payload?: {
+  lookback_bars?: number;
+  dispatch_email?: boolean;
+  force_email_resend?: boolean;
+  to?: string;
+  include_legacy_shadow?: boolean;
+}): Promise<EngineAutopilotRunResponse> {
+  return request<EngineAutopilotRunResponse>("/api/engine/autopilot/run", {
+    method: "POST",
+    body: JSON.stringify(payload || {}),
+    timeoutMs: 90_000,
+  });
+}
+
+export function sendTestOpportunityEmail(payload?: {
+  to?: string;
+}): Promise<EngineAutopilotTestEmailResponse> {
+  return request<EngineAutopilotTestEmailResponse>("/api/engine/autopilot/test-email", {
+    method: "POST",
+    body: JSON.stringify(payload || {}),
+    timeoutMs: 25_000,
+  });
+}
+
+// =============================================================================
+// V6.0 Plain-Chinese AI Strategy Copilot & Shadow Alpha Arena
+// =============================================================================
+
+export type EngineCopilotPresetItem = {
+  id: string;
+  title_zh: string;
+  badge_zh: string;
+  prompt: string;
+};
+
+export type EngineCopilotPresetsResponse = {
+  count: number;
+  llm_configured: boolean;
+  presets: EngineCopilotPresetItem[];
+};
+
+export type EngineCopilotSynthesizeResponse = {
+  prompt: string;
+  synthesis_mode: "DETERMINISTIC_QUANT_ENGINE" | "LLM_AST_VERIFIED" | string;
+  archetype: string;
+  archetype_label_zh: string;
+  name_zh: string;
+  code_hash: string;
+  universe_ref: string;
+  universe_label_zh: string;
+  benchmark_symbol: string;
+  max_allowed_dd_pct: number;
+  dsl: {
+    name_zh: string;
+    summary_plain_zh: string;
+    universe: string;
+    benchmark_symbol: string;
+    filter: string;
+    order_by: string;
+    top_n: number;
+    rebalance: string;
+    weight_scheme: string;
+  };
+  source_code: string;
+  referenced_fields: string[];
+  explanation: {
+    strategy_thesis_zh: string;
+    buy_rule_plain_zh: string;
+    ranking_rule_plain_zh: string;
+    risk_control_plain_zh: string;
+    weak_regime_warning_zh: string;
+  };
+  readiness: {
+    verdict: "PASS" | "WARN" | "REJECT" | string;
+    readiness_code: string;
+    label_zh: string;
+    summary_zh: string;
+  };
+  backtest?: {
+    symbols_evaluated?: number;
+    start_date?: string;
+    end_date?: string;
+    metrics: Record<string, number | string | null | undefined>;
+    cost_stress_2x?: {
+      net_return_1x_pct?: number;
+      net_return_2x_pct?: number;
+      return_erosion_pct?: number;
+      sharpe_1x?: number;
+      sharpe_2x?: number;
+      survives_2x_cost?: boolean;
+      summary_plain_zh?: string;
+    } | null;
+    plain_summary_zh?: string;
+    current_holdings?: Array<{
+      symbol: string;
+      qty: number;
+      avg_cost: number;
+      last_price: number;
+      market_value: number;
+      weight_pct: number;
+    }>;
+    equity_curve_tail?: Array<{
+      date: string;
+      equity: number;
+      benchmark?: number | null;
+    }>;
+  } | null;
+  backtest_error?: string | null;
+  generated_at: string;
+};
+
+export type EngineCopilotDeployShadowResponse = {
+  ok: boolean;
+  version_id: number;
+  version_tag: string;
+  deployment: EngineDeploymentItem;
+  initial_step?: Record<string, unknown> | null;
+  summary_plain_zh: string;
+};
+
+export type ShadowArenaLeaderboardItem = EngineDeploymentItem & {
+  rank: number;
+  fitness_score: number;
+  arena_tier: "CHAMPION_CANDIDATE" | "PROVING_GROUND" | "WATCH_WARNING" | "ELIMINATION_CANDIDATE" | string;
+  arena_tier_label_zh: string;
+  arena_advice_zh: string;
+  drawdown_budget_used_pct: number;
+  win_rate_5d_pct?: number | null;
+  avg_slippage_bps?: number | null;
+  open_positions_count: number;
+  recommended_allocation_pct: number;
+};
+
+export type ShadowArenaConsensusPick = {
+  symbol: string;
+  market: string;
+  strategies_count: number;
+  strategy_names_zh: string[];
+  conviction_score: number;
+  avg_target_weight_pct: number;
+  latest_price: number;
+  invalidation_price?: number | null;
+  status_label_zh: string;
+  actions: string[];
+  plain_summary_zh: string;
+};
+
+export type ShadowArenaAllocationItem = {
+  deployment_id: number;
+  name_zh: string;
+  arena_tier: string;
+  arena_tier_label_zh: string;
+  fitness_score: number;
+  recommended_allocation_pct: number;
+  reason_zh: string;
+};
+
+export type EngineShadowArenaResponse = {
+  generated_at: string;
+  total_strategies: number;
+  champions_count: number;
+  watch_count: number;
+  elimination_candidates_count: number;
+  arena_headline_zh: string;
+  leaderboard: ShadowArenaLeaderboardItem[];
+  consensus_picks: ShadowArenaConsensusPick[];
+  allocation_plan: ShadowArenaAllocationItem[];
+};
+
+export type EngineShadowArenaPruneResponse = {
+  ok: boolean;
+  dry_run: boolean;
+  pruned_count: number;
+  pruned: Array<{ deployment_id: number; name_zh: string; fitness_score: number }>;
+  message_plain_zh: string;
+  arena: EngineShadowArenaResponse;
+};
+
+export type EngineAutopilotDigestEmailResponse = {
+  ok: boolean;
+  status: string;
+  delivery_stage?: string | null;
+  provider?: string | null;
+  message_id?: string | null;
+  recipients_masked: string[];
+  subject?: string | null;
+  error?: string | null;
+  message_plain_zh: string;
+};
+
+export function fetchCopilotPresets(): Promise<EngineCopilotPresetsResponse> {
+  return request<EngineCopilotPresetsResponse>("/api/engine/copilot/presets", {
+    timeoutMs: 15_000,
+  });
+}
+
+export function synthesizeCopilotStrategy(payload: {
+  prompt: string;
+  universe_ref?: string;
+  use_llm?: boolean;
+  verify_now?: boolean;
+  period?: "6mo" | "1y" | "2y" | "3y";
+  initial_capital?: number;
+}): Promise<EngineCopilotSynthesizeResponse> {
+  return request<EngineCopilotSynthesizeResponse>("/api/engine/copilot/synthesize", {
+    method: "POST",
+    body: JSON.stringify(payload),
+    timeoutMs: 90_000,
+  });
+}
+
+export function deployCopilotStrategyToShadow(payload: {
+  source_code: string;
+  name_zh?: string;
+  universe_ref?: string;
+  benchmark_symbol?: string;
+  initial_capital?: number;
+  max_allowed_dd_pct?: number;
+  verdict?: string;
+  verdict_summary_zh?: string;
+  metrics_full?: Record<string, unknown>;
+  prompt?: string;
+  run_initial_step?: boolean;
+  lookback_bars?: number;
+}): Promise<EngineCopilotDeployShadowResponse> {
+  return request<EngineCopilotDeployShadowResponse>("/api/engine/copilot/deploy-shadow", {
+    method: "POST",
+    body: JSON.stringify(payload),
+    timeoutMs: 90_000,
+  });
+}
+
+export function fetchShadowArena(): Promise<EngineShadowArenaResponse> {
+  return request<EngineShadowArenaResponse>("/api/engine/autopilot/arena", {
+    timeoutMs: 20_000,
+  });
+}
+
+export function autoPruneShadowArena(payload?: {
+  dry_run?: boolean;
+}): Promise<EngineShadowArenaPruneResponse> {
+  return request<EngineShadowArenaPruneResponse>("/api/engine/autopilot/arena/auto-prune", {
+    method: "POST",
+    body: JSON.stringify(payload || {}),
+    timeoutMs: 25_000,
+  });
+}
+
+export function sendShadowArenaDigestEmail(payload?: {
+  to?: string;
+}): Promise<EngineAutopilotDigestEmailResponse> {
+  return request<EngineAutopilotDigestEmailResponse>("/api/engine/autopilot/send-digest", {
+    method: "POST",
+    body: JSON.stringify(payload || {}),
+    timeoutMs: 25_000,
+  });
+}
+
+// ---------- V6.1 Production Quantitative Analysis & Direct Shadow-Deployment Bridge ----------
+
+export type QuantAnalysisDimension = {
+  key: string;
+  label_zh: string;
+  score: number;
+  summary_zh: string;
+};
+
+export type QuantAnalysisPatternItem = {
+  key: string;
+  label_zh: string;
+  group_label_zh: string;
+  bias: "BULL" | "BEAR" | "NEUTRAL" | string;
+  hit_today: boolean;
+  desc_zh: string;
+};
+
+export type QuantAnalysisSignalBacktestItem = {
+  signal_id: string;
+  name_zh: string;
+  direction: "BUY" | "SELL" | string;
+  category_zh: string;
+  hit_today: boolean;
+  hit_last_5d: boolean;
+  rule_plain_zh: string;
+  historical_samples: number;
+  win_rate_5d_pct?: number | null;
+  win_rate_10d_pct?: number | null;
+  avg_ret_10d_pct?: number | null;
+  win_rate_20d_pct?: number | null;
+  avg_ret_20d_pct?: number | null;
+  historical_verdict_zh: string;
+};
+
+export type QuantAnalysisObservationPlan = {
+  entry_low: number;
+  entry_high: number;
+  stop_loss_price: number;
+  target_1_price: number;
+  target_2_price: number;
+  risk_reward_ratio: number;
+  plan_note_zh: string;
+};
+
+export type QuantAnalysisStrategyBlueprint = {
+  universe_ref: string;
+  universe_label_zh: string;
+  benchmark_symbol: string;
+  max_allowed_dd_pct: number;
+  recommended_signal_id?: string | null;
+  copilot_prompt_zh: string;
+  name_zh: string;
+};
+
+export type QuantAnalysisRadarItem = {
+  symbol: string;
+  market: string;
+  as_of_date?: string | null;
+  last_close: number;
+  composite_score: number;
+  regime_label_zh: string;
+  action_verdict: "STRONG_FOCUS" | "PULLBACK_WATCH" | "RISK_DEFENSE" | "NEUTRAL_WAIT" | string;
+  action_verdict_label_zh: string;
+  ret_5d_pct?: number | null;
+  ret_20d_pct?: number | null;
+  rsi_14?: number | null;
+  volume_ratio_5_20?: number | null;
+  active_signals_zh: string[];
+  active_patterns_zh: string[];
+  stop_loss_price?: number | null;
+  target_1_price?: number | null;
+  risk_reward_ratio?: number | null;
+};
+
+export type EngineQuantAnalysisRadarResponse = {
+  available: boolean;
+  universe_ref: string;
+  universe_label_zh: string;
+  scanned_count: number;
+  strong_focus_count: number;
+  signals_triggered_count: number;
+  headline_plain_zh: string;
+  items: QuantAnalysisRadarItem[];
+  generated_at: string;
+};
+
+export type EngineQuantSymbolAnalysisResponse = {
+  available: boolean;
+  symbol: string;
+  market: string;
+  reason_zh?: string | null;
+  as_of_date?: string | null;
+  bars_count: number;
+  last_close?: number | null;
+  composite_score?: number | null;
+  regime_label_zh?: string | null;
+  action_verdict?: string | null;
+  action_verdict_label_zh?: string | null;
+  dimensions: QuantAnalysisDimension[];
+  indicators: Record<string, number | null | undefined>;
+  observation_plan?: QuantAnalysisObservationPlan | null;
+  bullish_points_zh: string[];
+  caution_points_zh: string[];
+  active_patterns: QuantAnalysisPatternItem[];
+  signals_backtest: QuantAnalysisSignalBacktestItem[];
+  strategy_blueprint?: QuantAnalysisStrategyBlueprint | null;
+  honesty_note_zh?: string | null;
+  generated_at?: string | null;
+};
+
+export type EngineQuantLaunchShadowResponse = {
+  ok: boolean;
+  symbol: string;
+  draft: EngineCopilotSynthesizeResponse;
+  version_id: number;
+  version_tag: string;
+  deployment: EngineDeploymentItem;
+  initial_step?: Record<string, unknown> | null;
+  summary_plain_zh: string;
+};
+
+export function fetchQuantAnalysisRadar(params?: {
+  universe_ref?: string;
+  max_symbols?: number;
+  period?: "6mo" | "1y" | "2y";
+  signal?: AbortSignal;
+}): Promise<EngineQuantAnalysisRadarResponse> {
+  const qs = new URLSearchParams();
+  if (params?.universe_ref) qs.set("universe_ref", params.universe_ref);
+  if (params?.max_symbols != null) qs.set("max_symbols", String(params.max_symbols));
+  if (params?.period) qs.set("period", params.period);
+  const query = qs.toString();
+  return request<EngineQuantAnalysisRadarResponse>(
+    `/api/engine/quant-analysis/radar${query ? `?${query}` : ""}`,
+    {
+      signal: params?.signal,
+      timeoutMs: 65_000,
+    },
+  );
+}
+
+export function fetchSymbolQuantAnalysis(
+  symbol: string,
+  period: "6mo" | "1y" | "2y" = "2y",
+  options?: { signal?: AbortSignal },
+): Promise<EngineQuantSymbolAnalysisResponse> {
+  return request<EngineQuantSymbolAnalysisResponse>(
+    `/api/engine/quant-analysis/${encodeURIComponent(symbol)}?period=${encodeURIComponent(period)}`,
+    {
+      signal: options?.signal,
+      timeoutMs: 65_000,
+    },
+  );
+}
+
+export function launchQuantAnalysisToShadow(
+  symbol: string,
+  payload?: {
+    prompt?: string;
+    universe_ref?: string;
+    name_zh?: string;
+    initial_capital?: number;
+    max_allowed_dd_pct?: number;
+    verify_now?: boolean;
+    run_initial_step?: boolean;
+    period?: "6mo" | "1y" | "2y";
+  },
+): Promise<EngineQuantLaunchShadowResponse> {
+  return request<EngineQuantLaunchShadowResponse>(
+    `/api/engine/quant-analysis/${encodeURIComponent(symbol)}/launch-shadow`,
+    {
+      method: "POST",
+      body: JSON.stringify(payload || {}),
+      timeoutMs: 90_000,
+    },
+  );
+}
+
+
 
 
 

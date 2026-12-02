@@ -27,6 +27,7 @@ on:
         type: choice
         options:
           - sync
+          - autopilot
           - daily-report
           - brief
           - weekly-digest
@@ -149,10 +150,18 @@ jobs:
           if [ "${MODE}" = "both" ]; then
             python backend/worker.py --mode sync
             if [ "${HAS_SHARED_DB}" = "true" ] || [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+              python backend/worker.py --mode autopilot
               python backend/worker.py --mode daily-report
             else
-              echo "WARNING: DATABASE_URL secret is not configured; generating daily report without email send to avoid duplicate sends against VPS."
+              echo "WARNING: DATABASE_URL secret is not configured; running autopilot & daily report with --no-alerts to avoid duplicate sends."
+              python backend/worker.py --mode autopilot --no-alerts
               python backend/worker.py --mode daily-report --no-alerts
+            fi
+          elif [ "${MODE}" = "autopilot" ]; then
+            if [ "${HAS_SHARED_DB}" = "true" ] || [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+              python backend/worker.py --mode autopilot
+            else
+              python backend/worker.py --mode autopilot --no-alerts
             fi
           elif [ "${MODE}" = "daily-report" ]; then
             if [ "${HAS_SHARED_DB}" = "true" ] || [ "${{ github.event_name }}" = "workflow_dispatch" ]; then

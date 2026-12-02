@@ -7,11 +7,9 @@ import clsx from "clsx";
 import {
   AlertOctagon,
   BookOpenCheck,
-  Bot,
   CheckCircle2,
   Coins,
   Eye,
-  FlaskConical,
   Grid3X3,
   KeyRound,
   Lock,
@@ -35,6 +33,8 @@ import {
   createBrokerAccount,
   deleteBrokerAccount,
   fetchBrokerAccounts,
+  fetchEngineDeployments,
+  fetchEngineDeviationAudit,
   fetchExecutionOrders,
   fetchProtectionsStatus,
   fetchQuote,
@@ -51,6 +51,8 @@ import {
   type AggregatedPortfolioResponse,
   type BrokerAccountItem,
   type BrokerCatalogItem,
+  type EngineDeploymentItem,
+  type EngineDeviationOwnershipAuditResponse,
   type ExecutionOrderItem,
   type ProtectionsStatusResponse,
   type RiskEvaluationData,
@@ -100,6 +102,9 @@ import {
   maskMoney,
 } from "@/components/ui";
 import ShadowTradingPanel from "@/components/ShadowTradingPanel";
+import { ShadowAutopilotCockpit } from "@/components/ShadowAutopilotCockpit";
+import { ShadowAlphaArenaPanel } from "@/components/ShadowAlphaArenaPanel";
+import { FormalSignalsAndVirtualAccountPanel } from "@/components/FormalSignalsAndVirtualAccountPanel";
 import PortfolioRiskRadarPanel from "@/components/PortfolioRiskRadarPanel";
 import { TradeLawsChecklistCard } from "@/components/TradeLawsChecklistCard";
 import TradingBotsPanel, { type BotPrefillDraft } from "@/components/TradingBotsPanel";
@@ -128,7 +133,7 @@ const VALID_TABS: TradingTab[] = [
   "journal",
 ];
 
-type VisitorTradingTab = "portfolio_risk" | "onchain" | "safety_arch";
+type VisitorTradingTab = "shadow_autopilot" | "portfolio_risk" | "onchain" | "safety_arch";
 
 const INPUT =
   "w-full rounded-control border border-lineStrong bg-panelSolid px-2.5 py-1.5 text-label text-ink outline-none transition-colors duration-fast focus:border-accent focus-visible:ring-2 focus-visible:ring-focus/30";
@@ -192,50 +197,41 @@ function orderStatusMeta(status: string): { label: string; tone: PillTone } {
 
 function TradingVisitorHub({ initialTab }: { initialTab: VisitorTradingTab }) {
   const [vTab, setVTab] = useState<VisitorTradingTab>(initialTab);
+  const [refreshTick, setRefreshTick] = useState(0);
 
   return (
     <div className="space-y-3.5">
       <PageHead
-        title="自动交易与组合风控"
+        title="自动影子虚拟盘与风控中心"
         subtitle={
           <span className="inline-flex flex-wrap items-center gap-1.5">
-            <span>公开访客已硬隔离券商账户、委托表单与全局急停开关；可直接体验组合情景压测与链上六维风控模拟器。</span>
-            <Pill tone="neutral">公开只读模式 · 零实盘暴露</Pill>
+            <span>系统默认自动运行多策略影子虚拟盘，按真实市场规则次日开盘模拟下单并发送 Resend 交易机会提醒；真实资金券商通道默认安全锁定。</span>
+            <Pill tone="positive">默认自动影子盘 · 零真金风险</Pill>
           </span>
         }
         action={
-          <Button
-            href="/login?next=%2Ftrading"
-            variant="primary"
-            size="sm"
-            icon={<Lock className="h-3.5 w-3.5" aria-hidden />}
-          >
-            管理员登录解锁交易工作台
-          </Button>
+          <div className="flex flex-wrap items-center gap-2">
+            <Button href="/signals" variant="primary" size="sm">
+              交易机会台账 & 邮件提醒 →
+            </Button>
+            <Button href="/strategy" variant="secondary" size="sm">
+              研发新策略投入影子盘
+            </Button>
+          </div>
         }
       />
 
-      <Notice
-        tone="info"
-        title="资金与委托安全边界说明：未登录访客不展示任何可编辑下单表单或急停按钮"
-      >
-        <div className="flex flex-wrap items-center justify-between gap-2 text-micro">
-          <span>
-            券商/交易所 API 凭证、委托提交、全局 <code>Kill-Switch</code>、单策略实盘授权（M4）与影子盘操作均严格受管理员会话保护，未登录时不渲染委托入口亦不发起私有接口请求。您可在下方直接运行公开的{" "}
-            <strong>跨标的组合相关性压测</strong>、<strong>链上 DEX 六维无私钥风控测算</strong>，或查看三档资金安全架构说明。
-          </span>
-          <Button href="/strategy" size="sm" variant="secondary">
-            前往策略中心 12 阶段验真 →
-          </Button>
-        </div>
-      </Notice>
-
       <SegmentedTabs<VisitorTradingTab>
-        ariaLabel="公开访客交易与风控视图"
+        ariaLabel="自动影子虚拟盘与风控视图"
         size="md"
         value={vTab}
         onChange={setVTab}
         items={[
+          {
+            id: "shadow_autopilot",
+            label: "自动影子虚拟盘（默认实战）",
+            icon: <Wallet className="h-3.5 w-3.5" aria-hidden />,
+          },
           {
             id: "portfolio_risk",
             label: "组合压测 & 相关性矩阵",
@@ -243,18 +239,29 @@ function TradingVisitorHub({ initialTab }: { initialTab: VisitorTradingTab }) {
           },
           {
             id: "onchain",
-            label: "链上 DEX 六维风控模拟 (M4)",
+            label: "链上 DEX 六维风控模拟",
             icon: <Coins className="h-3.5 w-3.5" aria-hidden />,
           },
           {
             id: "safety_arch",
-            label: "三档安全模式与风控审计架构（演示）",
+            label: "实盘通道安全锁定说明",
             icon: <Eye className="h-3.5 w-3.5" aria-hidden />,
           },
         ]}
       />
 
       <MotionPanel panelKey={vTab}>
+        {vTab === "shadow_autopilot" ? (
+          <div className="space-y-4">
+            <ShadowAutopilotCockpit mode="full" onAfterRun={() => setRefreshTick((t) => t + 1)} />
+            <ShadowAlphaArenaPanel
+              refreshKey={refreshTick}
+              onAfterPrune={() => setRefreshTick((t) => t + 1)}
+            />
+            <FormalSignalsAndVirtualAccountPanel key={refreshTick} />
+            <ShadowTradingPanel refreshSignal={refreshTick} />
+          </div>
+        ) : null}
         {vTab === "portfolio_risk" ? <PortfolioRiskRadarPanel /> : null}
         {vTab === "onchain" ? <OnchainSpotRiskPanel /> : null}
         {vTab === "safety_arch" ? (
@@ -267,7 +274,7 @@ function TradingVisitorHub({ initialTab }: { initialTab: VisitorTradingTab }) {
                     <Badge tone="caution">架构说明与演示样例 · 无下单入口</Badge>
                   </span>
                 }
-                description="QuantPilot AI 严禁未经 12 阶段验真与人工授权的策略直接触碰真实资金。"
+                description="真实下单默认关闭；严禁未经样本外盲测检验、独立虚拟盘观察与人工独立授权的策略直接触碰真实资金。"
               />
               <div className="grid gap-3 border-t border-line p-4 lg:grid-cols-3">
                 {(["READ_ONLY_PAPER", "SEMI_AUTO", "LIVE_AUTO"] as const).map((m) => {
@@ -461,6 +468,8 @@ function TradingHubInner() {
   // Cross-tab Shadow -> Bot promotion prefill & Unified ConfirmDialog state
   const [botPrefill, setBotPrefill] = useState<BotPrefillDraft | null>(null);
   const [confirmState, setConfirmState] = useState<TradingConfirm | null>(null);
+  const [engineDeps, setEngineDeps] = useState<EngineDeploymentItem[]>([]);
+  const [engineAudit, setEngineAudit] = useState<EngineDeviationOwnershipAuditResponse | null>(null);
 
   const lastPushedTabRef = useRef<TradingTab | null>(null);
 
@@ -498,12 +507,14 @@ function TradingHubInner() {
     else setLoading(true);
     setError(null);
     try {
-      const [ov, acctsRes, ordRes, protRes, stratPosRes] = await Promise.all([
+      const [ov, acctsRes, ordRes, protRes, stratPosRes, depsRes, auditRes] = await Promise.all([
         fetchTradingPortfolioOverview(),
         fetchBrokerAccounts(),
         fetchExecutionOrders({ limit: 80 }),
         fetchProtectionsStatus().catch(() => null),
         fetchStrategyPositions().catch(() => ({ count: 0, items: [] as StrategyPositionRow[] })),
+        fetchEngineDeployments().catch(() => null),
+        fetchEngineDeviationAudit().catch(() => null),
       ]);
       setOverview(ov);
       setCatalog(acctsRes.catalog || []);
@@ -511,6 +522,8 @@ function TradingHubInner() {
       setStrategyPositions(stratPosRes.items || []);
       setPendingCount(ordRes.pending_confirm_count || 0);
       if (protRes) setProtections(protRes);
+      if (depsRes) setEngineDeps(depsRes.items || []);
+      if (auditRes) setEngineAudit(auditRes);
 
       if (ov.risk_policy) {
         const p = ov.risk_policy;
@@ -996,9 +1009,11 @@ function TradingHubInner() {
     const initialVTab: VisitorTradingTab =
       rawTab === "onchain"
         ? "onchain"
-        : rawTab && rawTab !== "portfolio_risk"
-          ? "safety_arch"
-          : "portfolio_risk";
+        : rawTab === "portfolio_risk"
+          ? "portfolio_risk"
+          : rawTab === "risk"
+            ? "safety_arch"
+            : "shadow_autopilot";
     return <TradingVisitorHub initialTab={initialVTab} />;
   }
 
@@ -1122,67 +1137,125 @@ function TradingHubInner() {
         </Card>
       ) : null}
 
-      {/* Primary Section Tabs (GPU measured sliding pill — zero transition-all) */}
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <SegmentedTabs
-          ariaLabel="自动交易导航"
-          size="md"
-          value={tab}
-          onChange={setTab}
-          items={[
-            {
-              id: "accounts" as TradingTab,
-              label: "账户与归因",
-              icon: <Wallet className="h-3.5 w-3.5" aria-hidden />,
-            },
-            {
-              id: "portfolio_risk" as TradingTab,
-              label: "组合压测",
-              icon: <Grid3X3 className="h-3.5 w-3.5" aria-hidden />,
-            },
-            {
-              id: "risk" as TradingTab,
-              label: "风控与授权",
-              icon: <SlidersHorizontal className="h-3.5 w-3.5" aria-hidden />,
-            },
-            {
-              id: "orders" as TradingTab,
-              label: "委托与审计",
-              icon: <ShieldCheck className="h-3.5 w-3.5" aria-hidden />,
-              badge: pendingCount > 0 ? pendingCount : undefined,
-              badgeTone: pendingCount > 0 ? "danger" : "neutral",
-            },
-            {
-              id: "onchain" as TradingTab,
-              label: "链上现货风控",
-              icon: <Coins className="h-3.5 w-3.5" aria-hidden />,
-            },
-            {
-              id: "shadow" as TradingTab,
-              label: "影子盘",
-              icon: <FlaskConical className="h-3.5 w-3.5" aria-hidden />,
-            },
-            {
-              id: "bots" as TradingTab,
-              label: "机器人",
-              icon: <Bot className="h-3.5 w-3.5" aria-hidden />,
-            },
-            {
-              id: "journal" as TradingTab,
-              label: "复盘日志",
-              icon: <BookOpenCheck className="h-3.5 w-3.5" aria-hidden />,
-            },
-          ]}
-        />
+      {/* V5.4: 5 Human-First Primary Section Tabs (100% backward-compatible with all 8 ?tab= routes) */}
+      <div className="space-y-2">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <SegmentedTabs
+            ariaLabel="自动交易导航"
+            size="md"
+            value={
+              tab === "onchain"
+                ? "portfolio_risk"
+                : tab === "bots" || tab === "shadow"
+                  ? "journal"
+                  : tab
+            }
+            onChange={(nextPrimary) => setTab(nextPrimary as TradingTab)}
+            items={[
+              {
+                id: "accounts",
+                label: "账户与虚拟盘",
+                icon: <Wallet className="h-3.5 w-3.5" aria-hidden />,
+              },
+              {
+                id: "orders",
+                label: "委托与审计",
+                icon: <ShieldCheck className="h-3.5 w-3.5" aria-hidden />,
+                badge: pendingCount > 0 ? pendingCount : undefined,
+                badgeTone: pendingCount > 0 ? "danger" : "neutral",
+              },
+              {
+                id: "portfolio_risk",
+                label: "组合与链上压测",
+                icon: <Grid3X3 className="h-3.5 w-3.5" aria-hidden />,
+              },
+              {
+                id: "risk",
+                label: "风控与授权",
+                icon: <SlidersHorizontal className="h-3.5 w-3.5" aria-hidden />,
+              },
+              {
+                id: "journal",
+                label: "复盘与自动化",
+                icon: <BookOpenCheck className="h-3.5 w-3.5" aria-hidden />,
+              },
+            ]}
+          />
 
-        <div className="flex flex-wrap items-center gap-1.5 text-nano text-muted">
-          <Link
-            href="/strategy"
-            className="pressable rounded-pill border border-accent/35 bg-accentSoft/60 px-2.5 py-0.5 font-medium text-accent hover:underline"
-          >
-            策略中心 & 12 阶段验真 →
-          </Link>
+          <div className="flex flex-wrap items-center gap-1.5 text-nano text-muted">
+            <Link
+              href="/signals?tab=formal"
+              className="pressable rounded-pill border border-lineStrong bg-panelSolid px-2.5 py-0.5 font-medium text-inkSoft hover:border-accent/40 hover:text-accentStrong"
+            >
+              策略信号账本 & 虚拟盘 →
+            </Link>
+            <Link
+              href="/strategy"
+              className="pressable rounded-pill border border-accent/35 bg-accentSoft/60 px-2.5 py-0.5 font-medium text-accent hover:underline"
+            >
+              策略中心 · 四步检验 →
+            </Link>
+          </div>
         </div>
+
+        {(tab === "portfolio_risk" || tab === "onchain") ? (
+          <div
+            className="flex flex-wrap items-center gap-1.5 rounded-control border border-line bg-panelAlt/45 px-2.5 py-1.5 text-nano"
+            aria-label="组合与链上风控子视图"
+          >
+            <span className="font-medium text-muted">风控压测子视图：</span>
+            {(
+              [
+                { id: "portfolio_risk" as TradingTab, label: "跨市场组合情景压测" },
+                { id: "onchain" as TradingTab, label: "链上现货六维风控" },
+              ] as const
+            ).map((sub) => (
+              <button
+                key={sub.id}
+                type="button"
+                onClick={() => setTab(sub.id)}
+                className={clsx(
+                  "pressable rounded-pill border px-2.5 py-0.5 font-medium transition-colors duration-fast",
+                  tab === sub.id
+                    ? "border-accent bg-accent text-white"
+                    : "border-line bg-panelSolid text-inkSoft hover:border-accent/45",
+                )}
+              >
+                {sub.label}
+              </button>
+            ))}
+          </div>
+        ) : null}
+
+        {(tab === "journal" || tab === "bots" || tab === "shadow") ? (
+          <div
+            className="flex flex-wrap items-center gap-1.5 rounded-control border border-line bg-panelAlt/45 px-2.5 py-1.5 text-nano"
+            aria-label="复盘日志与自动化归档子视图"
+          >
+            <span className="font-medium text-muted">复盘与自动化：</span>
+            {(
+              [
+                { id: "journal" as TradingTab, label: "复盘日志 (FIFO)" },
+                { id: "bots" as TradingTab, label: "自动执行机器人" },
+                { id: "shadow" as TradingTab, label: "单标影子盘归档" },
+              ] as const
+            ).map((sub) => (
+              <button
+                key={sub.id}
+                type="button"
+                onClick={() => setTab(sub.id)}
+                className={clsx(
+                  "pressable rounded-pill border px-2.5 py-0.5 font-medium transition-colors duration-fast",
+                  tab === sub.id
+                    ? "border-accent bg-accent text-white"
+                    : "border-line bg-panelSolid text-inkSoft hover:border-accent/45",
+                )}
+              >
+                {sub.label}
+              </button>
+            ))}
+          </div>
+        ) : null}
       </div>
 
       {(tab === "accounts" || tab === "risk" || tab === "orders") && loading && !overview ? (
@@ -1231,6 +1304,54 @@ function TradingHubInner() {
               ))
             )}
           </div>
+
+          {/* V5.3 / V5.4: Independent Multi-Symbol Strategy Virtual Accounts & Manual Core Position Protection */}
+          <Card>
+            <CardHeader
+              title="独立多标策略虚拟盘 & 底仓归属保护概览"
+              description="每条固化策略版本拥有独立虚拟资金账本（次日开盘成交 + 真实佣金滑点）；同时严格保护人工长期底仓（manual），禁止自动策略误卖。"
+              aside={
+                <Button size="sm" variant="secondary" href="/signals?tab=formal">
+                  管理策略虚拟盘与正式信号 →
+                </Button>
+              }
+            />
+            <div className="grid gap-2.5 border-t border-line p-3 sm:grid-cols-2 lg:grid-cols-4">
+              <div className="rounded-control border border-line bg-panelAlt/45 p-2.5">
+                <div className="text-nano text-muted">运行中独立虚拟盘 / 部署</div>
+                <div className="num mt-0.5 text-h3 font-semibold text-ink">
+                  {engineDeps.filter((d) => d.status === "RUNNING").length}
+                  <span className="ml-1 text-micro font-normal text-muted">
+                    / 共 {engineDeps.length} 个
+                  </span>
+                </div>
+              </div>
+              <div className="rounded-control border border-line bg-panelAlt/45 p-2.5">
+                <div className="text-nano text-muted">人工保护底仓笔数（禁止策略平仓）</div>
+                <div className="num mt-0.5 text-h3 font-semibold text-positive">
+                  {
+                    (engineAudit?.position_ownership || strategyPositions).filter(
+                      (p) => p.strategy_id === "manual",
+                    ).length
+                  }
+                </div>
+              </div>
+              <div className="rounded-control border border-line bg-panelAlt/45 p-2.5">
+                <div className="text-nano text-muted">虚拟盘平均开盘滑点偏差</div>
+                <div className="num mt-0.5 text-h3 font-semibold text-ink">
+                  {engineAudit?.virtual_execution_audit?.avg_open_slippage_bps != null
+                    ? `${fmtNumber(engineAudit.virtual_execution_audit.avg_open_slippage_bps, 1)} bps`
+                    : "—"}
+                </div>
+              </div>
+              <div className="rounded-control border border-line bg-panelAlt/45 p-2.5">
+                <div className="text-nano text-muted">策略健康守护预警 / 自动暂停</div>
+                <div className="num mt-0.5 text-h3 font-semibold text-ink">
+                  {(engineAudit?.guardian_alerts || []).length}
+                </div>
+              </div>
+            </div>
+          </Card>
 
           {/* Connected Broker Accounts */}
           <Card>
@@ -2538,10 +2659,17 @@ function TradingHubInner() {
 
       {/* ================================================= TAB 4: SHADOW TRADING & MORTALITY */}
       {tab === "shadow" ? (
-        <ShadowTradingPanel
-          refreshSignal={refreshSignal}
-          onPromoteToBot={handlePromoteShadowToBot}
-        />
+        <div className="space-y-4">
+          <ShadowAutopilotCockpit mode="full" onAfterRun={() => void loadAll(true)} />
+          <ShadowAlphaArenaPanel
+            refreshKey={refreshSignal}
+            onAfterPrune={() => void loadAll(true)}
+          />
+          <ShadowTradingPanel
+            refreshSignal={refreshSignal}
+            onPromoteToBot={handlePromoteShadowToBot}
+          />
+        </div>
       ) : null}
 
       {/* ================================================= TAB 5: AUTONOMOUS BOTS & AI VETO */}

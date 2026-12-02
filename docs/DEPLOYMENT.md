@@ -12,7 +12,11 @@
 
 ## GitHub 自动发布到 Vercel
 
-Vercel 网页项目的根目录设为 `frontend`。PR 的预览由 Vercel 的 GitHub 集成构建，正式版由 GitHub Actions 发布。两者都使用 [网页部署配置](../frontend/vercel.json)。
+Vercel 网页项目的根目录设为 `frontend`。PR 的预览由 Vercel 的 GitHub 集成构建，正式版由 GitHub Actions 发布。两者都使用 [网页部署配置](../frontend/vercel.json)，并由 `frontend/package.json` 中的 `engines.node = "22.x"` 锁定与 CI 一致的 Node 22 运行时。
+
+若遇到报错 `Command "cd frontend && npm ci" exited with 1`，通常只有以下两个原因：
+1. 分支尚未合入 `main`（旧分支仓库根目录仍残留历史 `vercel.json`，在已设置 Root Directory 为 `frontend` 的项目里重复执行 `cd frontend` 会直接找不到目录）——合入最新 `main` 即可恢复，仓库已通过自动测试禁止根目录重新引入 `vercel.json`。
+2. Vercel 控制台 `Settings → Build & Development Settings` 中手工开启了 `Install Command` 的 Override（覆盖值仍为 `cd frontend && npm ci`）——确认 `Root Directory` 为 `frontend` 并关闭 `Install Command` / `Build Command` 的手工覆盖，让 Vercel 自动读取 `frontend/vercel.json` 即可。
 
 本仓库只在 `main` 的三项检查全部通过后发布正式版。发布任务先构建并检查网页和后端，再切换线上入口。切换后会核对网站能读取策略列表。若检查失败，任务会尝试恢复上一版，并在 GitHub Actions 显示结果。
 

@@ -113,79 +113,101 @@ export function OrderflowAblationCard() {
           }
         />
       ) : (
-        <div className="border-t border-line space-y-3">
-          <div className="flex flex-wrap items-center justify-between gap-2 bg-panelAlt/60 px-4 py-2 text-micro">
-            <span className="inline-flex items-center gap-1.5 font-medium text-ink">
-              <ShieldCheck className="h-3.5 w-3.5 text-accent shrink-0" aria-hidden />
-              {data.verdict_label_zh}
-            </span>
-            <span className="num text-muted">
-              训练 {data.train_rows} 行 · 样本外 {data.oos_rows} 行（{data.symbols_count} 只标的）
-            </span>
-          </div>
+        (() => {
+          const finite = (v: unknown): number | null =>
+            typeof v === "number" && Number.isFinite(v) ? v : null;
+          const aucDelta = finite(data.deltas?.roc_auc_delta);
+          const brierDelta = finite(data.deltas?.brier_score_delta);
+          const topHitDelta = finite(data.deltas?.top_quantile_hit_rate_delta);
+          const ofTotalPct = finite(data.deltas?.orderflow_total_importance_pct);
+          const baseAuc = finite(data.baseline_24f?.roc_auc);
+          const augAuc = finite(data.augmented_28f?.roc_auc);
+          const baseBrier = finite(data.baseline_24f?.brier_score);
+          const augBrier = finite(data.augmented_28f?.brier_score);
+          const baseTopHit = finite(data.baseline_24f?.top_quantile_hit_rate);
+          const augTopHit = finite(data.augmented_28f?.top_quantile_hit_rate);
+          const ofFeatures = Array.isArray(data.orderflow_features) ? data.orderflow_features : [];
 
-          <div className="grid grid-cols-2 gap-px border-y border-line bg-line lg:grid-cols-4 [&>div]:bg-panel">
-            <Metric
-              label="样本外 ROC-AUC (24F → 28F)"
-              value={`${data.baseline_24f.roc_auc?.toFixed(3) ?? "—"} → ${data.augmented_28f.roc_auc?.toFixed(3) ?? "—"}`}
-              tone={data.deltas.roc_auc_delta > 0 ? "positive" : data.deltas.roc_auc_delta < 0 ? "negative" : "neutral"}
-              sub={`边际变化 ${data.deltas.roc_auc_delta >= 0 ? "+" : ""}${data.deltas.roc_auc_delta.toFixed(4)}`}
-            />
-            <Metric
-              label="样本外 Brier 误差 (越低越准)"
-              value={`${data.baseline_24f.brier_score?.toFixed(3) ?? "—"} → ${data.augmented_28f.brier_score?.toFixed(3) ?? "—"}`}
-              tone={data.deltas.brier_score_delta <= 0 ? "positive" : "negative"}
-              sub={`误差变化 ${data.deltas.brier_score_delta >= 0 ? "+" : ""}${data.deltas.brier_score_delta.toFixed(4)}`}
-            />
-            <Metric
-              label="Top 20% 分位命中率变化"
-              value={`${data.deltas.top_quantile_hit_rate_delta >= 0 ? "+" : ""}${(data.deltas.top_quantile_hit_rate_delta * 100).toFixed(1)}%`}
-              tone={data.deltas.top_quantile_hit_rate_delta >= 0 ? "positive" : "negative"}
-              sub={`24F ${((data.baseline_24f.top_quantile_hit_rate ?? 0) * 100).toFixed(1)}% vs 28F ${((data.augmented_28f.top_quantile_hit_rate ?? 0) * 100).toFixed(1)}%`}
-            />
-            <Metric
-              label="4 项订单流特征合计权重"
-              value={`${data.deltas.orderflow_total_importance_pct.toFixed(1)}%`}
-              sub="占 28 维 LightGBM 分裂增益"
-            />
-          </div>
-
-          {data.orderflow_features && data.orderflow_features.length > 0 ? (
-            <div className="px-4 pb-3.5">
-              <div className="mb-2 text-micro font-semibold text-inkSoft">
-                新增 4 维因果订单流因子重要性排名（共 28 维）
+          return (
+            <div className="border-t border-line space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2 bg-panelAlt/60 px-4 py-2 text-micro">
+                <span className="inline-flex items-center gap-1.5 font-medium text-ink">
+                  <ShieldCheck className="h-3.5 w-3.5 text-accent shrink-0" aria-hidden />
+                  {data.verdict_label_zh || "消融对比完成"}
+                </span>
+                <span className="num text-muted">
+                  训练 {data.train_rows ?? "—"} 行 · 样本外 {data.oos_rows ?? "—"} 行（{data.symbols_count ?? "—"} 只标的）
+                </span>
               </div>
-              <div className="grid gap-2.5 sm:grid-cols-2">
-                {data.orderflow_features.map((f) => (
-                  <div
-                    key={f.feature}
-                    className="rounded-subcard border border-line bg-panelAlt/45 px-3 py-2"
-                  >
-                    <div className="flex items-center justify-between text-micro">
-                      <span className="font-medium text-ink">
-                        {f.label_zh}
-                        <code className="ml-1.5 font-mono text-[10px] text-muted">{f.feature}</code>
-                      </span>
-                      <span
-                        className={clsx(
-                          "num font-semibold",
-                          f.rank_of_28 <= 12 ? "text-positive" : "text-inkSoft",
-                        )}
-                      >
-                        #{f.rank_of_28}/28 · {f.importance_share_pct.toFixed(1)}%
-                      </span>
-                    </div>
-                    <MotionBar
-                      percent={Math.min(100, Math.max(4, f.importance_share_pct * 5))}
-                      trackClassName="mt-1.5 h-1.5 bg-line/70"
-                      barClassName="bg-gradient-to-r from-[#26C9BF] to-[#2486EC]"
-                    />
+
+              <div className="grid grid-cols-2 gap-px border-y border-line bg-line lg:grid-cols-4 [&>div]:bg-panel">
+                <Metric
+                  label="样本外 ROC-AUC (24F → 28F)"
+                  value={`${baseAuc !== null ? baseAuc.toFixed(3) : "—"} → ${augAuc !== null ? augAuc.toFixed(3) : "—"}`}
+                  tone={aucDelta !== null && aucDelta > 0 ? "positive" : aucDelta !== null && aucDelta < 0 ? "negative" : "neutral"}
+                  sub={`边际变化 ${aucDelta !== null ? `${aucDelta >= 0 ? "+" : ""}${aucDelta.toFixed(4)}` : "—"}`}
+                />
+                <Metric
+                  label="样本外 Brier 误差 (越低越准)"
+                  value={`${baseBrier !== null ? baseBrier.toFixed(3) : "—"} → ${augBrier !== null ? augBrier.toFixed(3) : "—"}`}
+                  tone={brierDelta !== null && brierDelta <= 0 ? "positive" : "negative"}
+                  sub={`误差变化 ${brierDelta !== null ? `${brierDelta >= 0 ? "+" : ""}${brierDelta.toFixed(4)}` : "—"}`}
+                />
+                <Metric
+                  label="Top 20% 分位命中率变化"
+                  value={topHitDelta !== null ? `${topHitDelta >= 0 ? "+" : ""}${(topHitDelta * 100).toFixed(1)}%` : "—"}
+                  tone={topHitDelta !== null && topHitDelta >= 0 ? "positive" : "negative"}
+                  sub={`24F ${baseTopHit !== null ? (baseTopHit * 100).toFixed(1) : "—"}% vs 28F ${augTopHit !== null ? (augTopHit * 100).toFixed(1) : "—"}%`}
+                />
+                <Metric
+                  label="4 项订单流特征合计权重"
+                  value={ofTotalPct !== null ? `${ofTotalPct.toFixed(1)}%` : "—"}
+                  sub="占 28 维 LightGBM 分裂增益"
+                />
+              </div>
+
+              {ofFeatures.length > 0 ? (
+                <div className="px-4 pb-3.5">
+                  <div className="mb-2 text-micro font-semibold text-inkSoft">
+                    新增 4 维因果订单流因子重要性排名（共 28 维）
                   </div>
-                ))}
-              </div>
+                  <div className="grid gap-2.5 sm:grid-cols-2">
+                    {ofFeatures.map((f) => {
+                      const share = finite(f.importance_share_pct) ?? 0;
+                      const rank = finite(f.rank_of_28) ?? 28;
+                      return (
+                        <div
+                          key={f.feature}
+                          className="rounded-subcard border border-line bg-panelAlt/45 px-3 py-2"
+                        >
+                          <div className="flex items-center justify-between text-micro">
+                            <span className="font-medium text-ink">
+                              {f.label_zh || f.feature}
+                              <code className="ml-1.5 font-mono text-[10px] text-muted">{f.feature}</code>
+                            </span>
+                            <span
+                              className={clsx(
+                                "num font-semibold",
+                                rank <= 12 ? "text-positive" : "text-inkSoft",
+                              )}
+                            >
+                              #{rank}/28 · {share.toFixed(1)}%
+                            </span>
+                          </div>
+                          <MotionBar
+                            percent={Math.min(100, Math.max(4, share * 5))}
+                            trackClassName="mt-1.5 h-1.5 bg-line/70"
+                            barClassName="bg-gradient-to-r from-[#26C9BF] to-[#2486EC]"
+                          />
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              ) : null}
             </div>
-          ) : null}
-        </div>
+          );
+        })()
       )}
     </Card>
   );

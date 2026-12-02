@@ -68,12 +68,12 @@ import { GlacierSidebarBackdrop, QuantPilotLogo } from "@/components/GlacierArtw
 
 const SIDEBAR_NAV = [
   { href: "/", label: "投资工作台", shortLabel: "工作台", desc: "日报 · 机会 · 风险 · 脉搏", icon: Home },
-  { href: "/predictions", label: "AI 预测", shortLabel: "预测", desc: "概率校准 · 情景区间", icon: Sparkles },
+  { href: "/predictions", label: "AI 预测", shortLabel: "预测", desc: "实战量化 · AI 推演 · 影子盘", icon: Sparkles },
   { href: "/trend", label: "K 线趋势", shortLabel: "趋势", desc: "缠论 · 共振 · 历史回放", icon: TrendingUp },
   { href: "/research", label: "AI 研报", shortLabel: "研报", desc: "三分钟结论 · 证据链", icon: BookOpenText },
   { href: "/screener", label: "选股雷达", shortLabel: "选股", desc: "跨市场多因子扫描", icon: Compass },
-  { href: "/strategy", label: "策略中心", shortLabel: "策略", desc: "回测 · 六阶晋级 · 验真", icon: FlaskConical },
-  { href: "/signals", label: "信号中心", shortLabel: "信号", desc: "L1/L2/L3 · 日报 · 周报", icon: CircleAlert },
+  { href: "/strategy", label: "策略中心", shortLabel: "策略", desc: "四步检验 · 因子 · 组合", icon: FlaskConical },
+  { href: "/signals", label: "信号中心", shortLabel: "信号", desc: "正式账本 · 虚拟盘 · 日报", icon: CircleAlert },
   { href: "/trading", label: "自动交易", shortLabel: "交易", desc: "模拟盘 · 授权 · 硬风控", icon: ShieldCheck },
   { href: "/settings", label: "系统配置", shortLabel: "配置", desc: "偏好 · 通知 · 风控 · 诊断", icon: Settings2 },
 ] as const;

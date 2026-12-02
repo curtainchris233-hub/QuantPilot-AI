@@ -642,6 +642,1036 @@ async function installDeterministicApiMocks(page: Page) {
       });
     }
 
+    if (path.includes("/api/trend/analyze/")) {
+      const sym = decodeURIComponent(path.split("/").pop() || "NVDA").toUpperCase();
+      const mockBars = Array.from({ length: 30 }, (_, idx) => {
+        const day = String(idx + 1).padStart(2, "0");
+        const base = 130 + idx * 0.5;
+        return {
+          index: idx,
+          time: `2026-10-${day}`,
+          label: `2026-10-${day}`,
+          open: base,
+          high: base + 1.8,
+          low: base - 1.2,
+          close: base + 0.6,
+          volume: 4200000,
+          dif: 0.4,
+          dea: 0.3,
+          macd_hist: 0.2,
+        };
+      });
+      return route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          symbol: sym,
+          canonical_symbol: sym,
+          name: sym === "NVDA" ? "英伟达" : sym,
+          market: "us_equity",
+          currency: "USD",
+          requested_interval: "1d",
+          effective_interval: "1d",
+          interval_label: "日线",
+          degraded_interval_note: null,
+          data_quality: {
+            quality_status: "REALTIME",
+            source: "mock",
+            fetched_at: "2026-11-28T12:00:00Z",
+          },
+          chanlun: {
+            preset: "practical_4k",
+            ma_filter: true,
+            bars: mockBars,
+            merged_count: 22,
+            fractals: [],
+            strokes: [],
+            segments: [],
+            zhongshu: [],
+            signals: [],
+            pending: [],
+            divergences: [],
+          },
+          resonance: {
+            stance: "BULLISH",
+            verdict_label: "多周期偏多共振",
+            confidence: 76,
+            summary: "日线与周线均处于上升结构。",
+            levels: [],
+          },
+          plan: {
+            action: "BUY_PULLBACK",
+            action_label: "回踩关注",
+            direction: "LONG",
+            entry_zone: [142.0, 144.0],
+            stop_loss: 138.0,
+            target_1: 152.0,
+            target_2: 158.0,
+            risk_reward_ratio: 2.1,
+            trigger_condition: "回踩入场带分型企稳",
+            invalidation_condition: "有效跌破 138.00 收盘止损。",
+            rationale: "趋势结构保持多头排列。",
+          },
+          replay: {
+            is_replay: false,
+            total_bars: 30,
+            cutoff_index: 29,
+            cutoff_label: "2026-10-30",
+            cutoff_close: 145.1,
+            cutoff_change_pct: 1.24,
+            remaining_future_bars: 0,
+            ghost_future_bars: [],
+            signal_bookmarks: [],
+            outcome: null,
+          },
+        }),
+      });
+    }
+
+    if (path.endsWith("/api/engine/library")) {
+      return route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          strategies_count: 1,
+          indicators_count: 2,
+          strategies: [
+            {
+              id: "01_leader_pullback_rotation",
+              kind: "dsl_cross_section",
+              format: "dsl_json",
+              filename: "01_leader_pullback_rotation.json",
+              code_hash: "hash_s1",
+              name_zh: "核心龙头回踩轮动",
+              summary_plain_zh: "从主题分组挑选上升趋势中温和回踩的龙头股。",
+              category: "dsl_rotation",
+              suitable_market: "全市场",
+              risk_note_zh: "注意板块轮动换手摩擦。",
+              params: [],
+              source_code: "{}",
+            },
+          ],
+          indicators: [
+            {
+              id: "01_signal_forge_multi_confluence",
+              kind: "indicator_v2",
+              format: "python",
+              filename: "01_signal_forge_multi_confluence.py",
+              code_hash: "hash_i1",
+              name_zh: "多指标共振信号锻造台",
+              summary_plain_zh: "EMA、RSI、超级趋势共振时触发信号。",
+              category: "confluence",
+              suitable_market: "全市场",
+              risk_note_zh: "震荡市注意假突破。",
+              params: [],
+              source_code: "# mock",
+            },
+            {
+              id: "02_ttm_squeeze_momentum",
+              kind: "indicator_v2",
+              format: "python",
+              filename: "02_ttm_squeeze_momentum.py",
+              code_hash: "hash_i2",
+              name_zh: "TTM 波动率挤压爆发",
+              summary_plain_zh: "布林钻入肯特纳蓄势释放。",
+              category: "volatility",
+              suitable_market: "全市场",
+              risk_note_zh: "结合动能柱方向。",
+              params: [],
+              source_code: "# mock",
+            },
+          ],
+        }),
+      });
+    }
+
+    if (path.endsWith("/api/engine/indicators/preview")) {
+      const barDates = Array.from({ length: 30 }, (_, idx) => `2026-10-${String(idx + 1).padStart(2, "0")}`);
+      return route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          symbol: "NVDA",
+          interval: "1d",
+          code_hash: "hash_i1",
+          name_zh: "多指标共振信号锻造台",
+          description_zh: "多指标共振",
+          params: {},
+          param_specs: [],
+          bar_count: 30,
+          bar_dates: barDates,
+          plots: [
+            {
+              name: "EMA快线",
+              overlay: true,
+              color: "#2563eb",
+              values: barDates.map((_, idx) => 130.5 + idx * 0.48),
+            },
+          ],
+          signals: [
+            {
+              bar_index: 24,
+              bar_label: "2026-10-25",
+              signal_type: "BUY",
+              price: 142.6,
+              label_zh: "多指标多头共振",
+              reason_zh: "三项条件首次对齐",
+            },
+          ],
+          latest_signals: [],
+          summary: {},
+        }),
+      });
+    }
+
+    if (path.endsWith("/api/engine/autopilot/status")) {
+      return route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          autopilot_enabled: true,
+          default_execution_mode: "VIRTUAL_PAPER",
+          live_trading_locked: true,
+          live_trading_note_zh: "当前默认自动影子盘模拟运行，真实资金券商通道默认锁定。",
+          fleet_count: 3,
+          running_count: 3,
+          paused_count: 0,
+          guardian_alert_count: 0,
+          total_initial_capital: 300000,
+          total_equity: 312450,
+          total_pnl: 12450,
+          total_return_pct: 4.15,
+          worst_drawdown_pct: 3.2,
+          total_virtual_trades: 9,
+          active_opportunities_count: 2,
+          latest_watermark_date: "2026-10-28",
+          last_evaluated_at: "2026-11-28T12:00:00Z",
+          posterior_stats: { evaluated_5d_count: 4, win_rate_5d_pct: 75.0, avg_ret_5d_pct: 2.8 },
+          email_status: {
+            provider: "resend",
+            configured: true,
+            ready_to_send: true,
+            resend_priority: true,
+            priority_label_zh: "Resend API 优先已就绪",
+            sender_masked: "on***g@resend.dev",
+            using_default_resend_from: true,
+            sandbox_sender: true,
+            sandbox_note_zh: "当前使用 Resend 默认发件人 onboarding@resend.dev。",
+            recipients_masked: ["tr***r@example.com"],
+            recipient_count: 1,
+            status_plain_zh: "Resend 交易机会提醒已就绪（有新信号时自动直发邮箱）",
+          },
+          headline_plain_zh:
+            "自动影子盘已运行 3/3 套策略，虚拟总资产 $312,450（累计模拟收益 +4.15%，最大回撤 -3.2%），实盘资金通道保持安全锁定。",
+          deployments: [
+            {
+              id: 1,
+              name_zh: "美股龙头趋势回踩轮动（自动影子盘）",
+              version_id: 1,
+              version_tag: "v1.0-shadow",
+              version_verdict: "PASS",
+              mode: "VIRTUAL_PAPER",
+              classification: "FORMAL",
+              universe_ref: "pool:US",
+              benchmark_symbol: "QQQ",
+              timeframe: "1d",
+              initial_capital: 100000,
+              cash: 25000,
+              current_equity: 106200,
+              total_return_pct: 6.2,
+              peak_equity: 107000,
+              max_drawdown_pct: 1.9,
+              max_allowed_dd_pct: 15,
+              realistic_costs: true,
+              status: "RUNNING",
+              guardian_state: "HEALTHY",
+              total_evaluations: 15,
+              total_signals: 4,
+              total_virtual_trades: 4,
+            },
+          ],
+          recent_signals: [
+            {
+              id: 1,
+              signal_uid: "sig_9f8e7d6c5b4a",
+              deployment_id: 1,
+              version_id: 1,
+              version_tag: "v1.0-shadow",
+              strategy_name_zh: "美股龙头趋势回踩轮动（自动影子盘）",
+              classification: "FORMAL",
+              symbol: "NVDA",
+              symbol_name: "NVDA",
+              market: "US",
+              timeframe: "1d",
+              bar_date: "2026-10-28",
+              valid_until_date: "2026-11-04",
+              action: "ENTRY",
+              prev_weight_pct: 0,
+              target_weight_pct: 20,
+              reference_price: 144.1,
+              price_kind: "CLOSED_BAR_CLOSE_WAIT_NEXT_OPEN",
+              invalidation_price: 136.5,
+              data_quality: "VERIFIED",
+              opportunity_status: "ACTIVE",
+              execution_status: "VIRTUAL_FILLED",
+              delivery_status: "SENT",
+              outcome_status: "PARTIAL",
+              reason_zh: "收盘站稳 50 日均线且 20 日动量/低波综合排名前列",
+              detail_5part: {},
+            },
+          ],
+          recent_orders: [],
+        }),
+      });
+    }
+
+    if (path.endsWith("/api/engine/autopilot/run")) {
+      return route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          ok: true,
+          deployments_scanned: 3,
+          total_processed_bars: 5,
+          total_new_signals: 2,
+          total_filled_orders: 2,
+          per_deployment: [],
+          errors: [],
+          email_delivery: {
+            attempted: true,
+            ok: true,
+            status: "SENT",
+            provider: "resend",
+            message_plain_zh: "已通过 resend 成功发送 2 条交易机会提醒邮件！",
+          },
+          summary_plain_zh: "自动影子盘推演完成：扫描 3 套策略，新增交易机会 2 条，模拟成交 2 笔。",
+          status: {
+            autopilot_enabled: true,
+            default_execution_mode: "VIRTUAL_PAPER",
+            live_trading_locked: true,
+            live_trading_note_zh: "实盘资金通道保持安全锁定。",
+            fleet_count: 3,
+            running_count: 3,
+            paused_count: 0,
+            guardian_alert_count: 0,
+            total_initial_capital: 300000,
+            total_equity: 313800,
+            total_pnl: 13800,
+            total_return_pct: 4.6,
+            worst_drawdown_pct: 3.2,
+            total_virtual_trades: 11,
+            active_opportunities_count: 3,
+            latest_watermark_date: "2026-10-29",
+            posterior_stats: { evaluated_5d_count: 4, win_rate_5d_pct: 75.0 },
+            email_status: {
+              provider: "resend",
+              configured: true,
+              ready_to_send: true,
+              resend_priority: true,
+              recipients_masked: ["tr***r@example.com"],
+              recipient_count: 1,
+              status_plain_zh: "Resend 交易机会提醒已就绪",
+            },
+            headline_plain_zh: "自动影子盘已更新至 2026-10-29，虚拟总资产 $313,800（+4.60%）。",
+            deployments: [],
+            recent_signals: [],
+            recent_orders: [],
+          },
+        }),
+      });
+    }
+
+    if (path.endsWith("/api/engine/autopilot/test-email")) {
+      return route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          ok: true,
+          status: "SENT",
+          delivery_stage: "PROVIDER_ACCEPTED",
+          provider: "resend",
+          message_id: "re_e2e_test_001",
+          recipients_masked: ["tr***r@example.com"],
+          message_plain_zh: "测试交易机会邮件已通过 resend 发出，请检查收件箱。",
+        }),
+      });
+    }
+
+    if (path.endsWith("/api/engine/copilot/presets")) {
+      return route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          count: 2,
+          llm_configured: false,
+          presets: [
+            {
+              id: "us_pullback_leaders",
+              title_zh: "美股强势股回踩低吸",
+              badge_zh: "胜率优先",
+              prompt:
+                "帮我做一个美股核心龙头策略：只买站稳 50 日均线、回调不追高的强势股，每周调仓拿前 5 只，最大回撤超 15% 就停。",
+            },
+            {
+              id: "ai_semi_breakout",
+              title_zh: "AI 半导体主升浪先锋",
+              badge_zh: "高弹性进攻",
+              prompt: "聚焦半导体和 AI 芯片龙头，捕捉放量主升浪，每周换仓拿最强的 4 只，回撤红线 18%。",
+            },
+          ],
+        }),
+      });
+    }
+
+    if (path.endsWith("/api/engine/copilot/synthesize")) {
+      return route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          prompt: "美股站稳 50 日均线回踩低吸，每周选 5 只，最大回撤 15%",
+          synthesis_mode: "DETERMINISTIC_QUANT_ENGINE",
+          archetype: "pullback_trend",
+          archetype_label_zh: "趋势回踩低吸",
+          name_zh: "美股核心·趋势回踩低吸（AI 策略）",
+          code_hash: "e2ecopilot9988",
+          universe_ref: "pool:US",
+          universe_label_zh: "美股核心池",
+          benchmark_symbol: "QQQ",
+          max_allowed_dd_pct: 15,
+          dsl: {
+            name_zh: "美股核心·趋势回踩低吸（AI 策略）",
+            summary_plain_zh: "趋势向上回调低吸",
+            universe: "pool:US",
+            benchmark_symbol: "QQQ",
+            filter: "close > sma_50 and rsi_14 <= 66",
+            order_by: "0.45 * rank(ret_60d) + 0.30 * rank(cmf_20) - 0.25 * rank(volatility_20d)",
+            top_n: 5,
+            rebalance: "weekly",
+            weight_scheme: "inverse_vol",
+          },
+          source_code: '{"filter":"close > sma_50","order_by":"rank(ret_60d)","top_n":5}',
+          referenced_fields: ["close", "sma_50", "ret_60d"],
+          explanation: {
+            strategy_thesis_zh: "只在上升趋势回踩时低吸。",
+            buy_rule_plain_zh: "站稳 50 日均线且未过热。",
+            ranking_rule_plain_zh: "按中期趋势与资金流打分。",
+            risk_control_plain_zh: "每周换仓前 5 只，回撤红线 -15%。",
+            weak_regime_warning_zh: "单边闪崩熊市可能连续触发止损。",
+          },
+          readiness: {
+            verdict: "PASS",
+            readiness_code: "PASS_SHADOW_READY",
+            label_zh: "通过初审 · 推荐投入自动影子盘实战",
+            summary_zh: "历史回测收益 +18.60%，双倍成本抗压稳健，建议投入自动影子虚拟盘！",
+          },
+          backtest: {
+            symbols_evaluated: 12,
+            start_date: "2025-10-01",
+            end_date: "2026-10-28",
+            metrics: {
+              total_return_pct: 18.6,
+              excess_return_pct: 6.4,
+              cagr_pct: 18.6,
+              sharpe_ratio: 1.42,
+              max_drawdown_pct: 8.9,
+              trade_count: 24,
+            },
+            cost_stress_2x: {
+              net_return_1x_pct: 18.6,
+              net_return_2x_pct: 15.2,
+              survives_2x_cost: true,
+              summary_plain_zh: "成本翻倍后依然稳健。",
+            },
+            plain_summary_zh: "历史扣费收益 +18.60%，跑赢基准 QQQ +6.40%。",
+            current_holdings: [
+              { symbol: "NVDA", qty: 100, avg_cost: 130, last_price: 144.1, market_value: 14410, weight_pct: 22.5 },
+            ],
+          },
+          generated_at: "2026-11-28T12:00:00Z",
+        }),
+      });
+    }
+
+    if (path.endsWith("/api/engine/copilot/deploy-shadow")) {
+      return route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          ok: true,
+          version_id: 99,
+          version_tag: "v1-ai",
+          deployment: {
+            id: 99,
+            name_zh: "美股核心·趋势回踩低吸（AI 策略）",
+            version_id: 99,
+            version_tag: "v1-ai",
+            mode: "VIRTUAL_PAPER",
+            universe_ref: "pool:US",
+            benchmark_symbol: "QQQ",
+            initial_capital: 100000,
+            current_equity: 100000,
+            total_return_pct: 0,
+            max_drawdown_pct: 0,
+            max_allowed_dd_pct: 15,
+            status: "RUNNING",
+            guardian_state: "HEALTHY",
+          },
+          summary_plain_zh: "已成功固化策略「美股核心·趋势回踩低吸（AI 策略） (v1-ai)」并投入自动影子虚拟盘！",
+        }),
+      });
+    }
+
+    if (path.endsWith("/api/engine/autopilot/arena")) {
+      return route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          generated_at: "2026-11-28T12:00:00Z",
+          total_strategies: 3,
+          champions_count: 1,
+          watch_count: 0,
+          elimination_candidates_count: 0,
+          arena_headline_zh:
+            "当前竞技场共有 3 套影子策略（领跑主力 1 套）。目前第 1 名为「美股龙头趋势回踩轮动（自动影子盘）」，多策略共振聚焦 2 只核心标的。",
+          leaderboard: [
+            {
+              id: 1,
+              rank: 1,
+              name_zh: "美股龙头趋势回踩轮动（自动影子盘）",
+              version_id: 1,
+              version_tag: "v1.0-shadow",
+              mode: "VIRTUAL_PAPER",
+              universe_ref: "pool:US",
+              benchmark_symbol: "QQQ",
+              initial_capital: 100000,
+              current_equity: 106200,
+              total_return_pct: 6.2,
+              max_drawdown_pct: 1.9,
+              max_allowed_dd_pct: 15,
+              status: "RUNNING",
+              guardian_state: "HEALTHY",
+              total_virtual_trades: 4,
+              fitness_score: 79.4,
+              arena_tier: "CHAMPION_CANDIDATE",
+              arena_tier_label_zh: "领跑主力",
+              arena_advice_zh: "表现稳健且回撤受控，建议重点跟踪。",
+              drawdown_budget_used_pct: 12.7,
+              win_rate_5d_pct: 75.0,
+              avg_slippage_bps: 4.8,
+              open_positions_count: 2,
+              recommended_allocation_pct: 52.0,
+            },
+          ],
+          consensus_picks: [
+            {
+              symbol: "NVDA",
+              market: "US",
+              strategies_count: 2,
+              strategy_names_zh: ["美股龙头趋势回踩轮动（自动影子盘）", "全球核心 AI 算力动量先锋（自动影子盘）"],
+              conviction_score: 88.5,
+              avg_target_weight_pct: 21.5,
+              latest_price: 144.1,
+              invalidation_price: 136.5,
+              status_label_zh: "多策略共振看多",
+              actions: ["ENTRY", "HOLDING"],
+              plain_summary_zh: "同时被 2 套健康影子盘选中，平均仓位 21.5%。",
+            },
+          ],
+          allocation_plan: [
+            {
+              deployment_id: 1,
+              name_zh: "美股龙头趋势回踩轮动（自动影子盘）",
+              arena_tier: "CHAMPION_CANDIDATE",
+              arena_tier_label_zh: "领跑主力",
+              fitness_score: 79.4,
+              recommended_allocation_pct: 52.0,
+              reason_zh: "表现稳健且回撤受控。",
+            },
+          ],
+        }),
+      });
+    }
+
+    if (path.endsWith("/api/engine/autopilot/arena/auto-prune")) {
+      return route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          ok: true,
+          dry_run: false,
+          pruned_count: 0,
+          pruned: [],
+          message_plain_zh: "当前全部运行中的自动影子盘均在健康区间，无需淘汰任何策略。",
+          arena: {
+            generated_at: "2026-11-28T12:00:00Z",
+            total_strategies: 3,
+            champions_count: 1,
+            watch_count: 0,
+            elimination_candidates_count: 0,
+            arena_headline_zh: "全部影子策略运行健康。",
+            leaderboard: [],
+            consensus_picks: [],
+            allocation_plan: [],
+          },
+        }),
+      });
+    }
+
+    if (path.endsWith("/api/engine/autopilot/send-digest")) {
+      return route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          ok: true,
+          status: "SENT",
+          delivery_stage: "PROVIDER_ACCEPTED",
+          provider: "resend",
+          message_id: "re_e2e_digest_001",
+          recipients_masked: ["tr***r@example.com"],
+          message_plain_zh: "影子盘竞技场与共识精选速报已通过 resend 发往收件箱！",
+        }),
+      });
+    }
+
+    if (path.endsWith("/api/engine/quant-analysis/radar")) {
+      return route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          available: true,
+          universe_ref: "pool:US",
+          universe_label_zh: "美股核心池",
+          scanned_count: 2,
+          strong_focus_count: 1,
+          signals_triggered_count: 1,
+          headline_plain_zh: "已完成「美股核心池」2 只标的六维量化体检：1 只多维偏强、1 只近 5 日触发实战信号；领跑标的：NVDA(81分) / MSFT(66分)。",
+          items: [
+            {
+              symbol: "NVDA",
+              market: "US",
+              as_of_date: "2026-11-28",
+              last_close: 142.5,
+              composite_score: 81.4,
+              regime_label_zh: "多头主升/强势共振",
+              action_verdict: "STRONG_FOCUS",
+              action_verdict_label_zh: "多维量化偏强 · 适合纳入趋势/影子跟踪",
+              ret_5d_pct: 4.2,
+              ret_20d_pct: 11.8,
+              rsi_14: 61.5,
+              volume_ratio_5_20: 1.38,
+              active_signals_zh: ["强势放量突破"],
+              active_patterns_zh: ["多头吞没"],
+              stop_loss_price: 133.2,
+              target_1_price: 154.0,
+              risk_reward_ratio: 1.24,
+            },
+            {
+              symbol: "MSFT",
+              market: "US",
+              as_of_date: "2026-11-28",
+              last_close: 428.0,
+              composite_score: 66.2,
+              regime_label_zh: "中期多头回踩蓄势",
+              action_verdict: "PULLBACK_WATCH",
+              action_verdict_label_zh: "趋势向上 · 回踩低吸观察",
+              ret_5d_pct: 1.1,
+              ret_20d_pct: 4.5,
+              rsi_14: 53.0,
+              volume_ratio_5_20: 0.94,
+              active_signals_zh: [],
+              active_patterns_zh: [],
+              stop_loss_price: 412.0,
+              target_1_price: 448.0,
+              risk_reward_ratio: 1.25,
+            },
+          ],
+          generated_at: "2026-11-28T12:00:00Z",
+        }),
+      });
+    }
+
+    if (path.includes("/api/engine/quant-analysis/") && path.endsWith("/launch-shadow")) {
+      return route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          ok: true,
+          symbol: "NVDA",
+          version_id: 901,
+          version_tag: "v1.quant901",
+          draft: {
+            prompt: "围绕 NVDA 所属的半导体与晶圆设备池构建实战量化策略",
+            synthesis_mode: "DETERMINISTIC_QUANT_ENGINE",
+            archetype: "volume_money_flow",
+            archetype_label_zh: "量价资金共振主升浪",
+            name_zh: "NVDA 同线·半导体与晶圆设备量化实战（影子盘）",
+            code_hash: "quant901hash",
+            universe_ref: "theme:semiconductor",
+            universe_label_zh: "半导体与晶圆设备池",
+            benchmark_symbol: "QQQ",
+            max_allowed_dd_pct: 16.0,
+            dsl: { top_n: 4, rebalance: "weekly" },
+            source_code: "top_n = 4",
+            referenced_fields: ["close", "sma_20"],
+            explanation: {},
+            readiness: { verdict: "PASS" },
+            backtest: null,
+            backtest_error: null,
+            generated_at: "2026-11-28T12:00:00Z",
+          },
+          deployment: {
+            id: 501,
+            name_zh: "NVDA 同线·半导体与晶圆设备量化实战（影子盘）",
+            strategy_version_id: 901,
+            version_tag: "v1.quant901",
+            universe_ref: "theme:semiconductor",
+            benchmark_symbol: "QQQ",
+            execution_mode: "VIRTUAL_PAPER",
+            status: "RUNNING",
+            initial_capital: 100000,
+            cash_balance: 100000,
+            total_equity: 100000,
+            cumulative_return_pct: 0.0,
+            max_drawdown_pct: 0.0,
+            max_allowed_dd_pct: 16.0,
+          },
+          initial_step: { processed_bars: 10, new_signals: 1 },
+          summary_plain_zh: "已将「NVDA」量化分析结论直接落地为自动影子盘策略「NVDA 同线·半导体与晶圆设备量化实战（影子盘） (v1.quant901)」并开始零真金跟踪！",
+        }),
+      });
+    }
+
+    if (path.includes("/api/engine/quant-analysis/")) {
+      return route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          available: true,
+          symbol: "NVDA",
+          market: "US",
+          as_of_date: "2026-11-28",
+          bars_count: 504,
+          last_close: 142.5,
+          composite_score: 81.4,
+          regime_label_zh: "多头主升/强势共振",
+          action_verdict: "STRONG_FOCUS",
+          action_verdict_label_zh: "多维量化偏强 · 适合纳入趋势/影子跟踪",
+          dimensions: [
+            { key: "trend", label_zh: "趋势结构", score: 86.0, summary_zh: "MA20 136.40 / MA50 129.80 · ADX 28.4" },
+            { key: "momentum", label_zh: "动量与过热控制", score: 78.5, summary_zh: "20日 +11.8% · RSI 61.5" },
+            { key: "money_flow", label_zh: "量价资金共振", score: 82.0, summary_zh: "量比 1.38x · CMF +0.14" },
+            { key: "risk_control", label_zh: "波动与回撤风控", score: 72.0, summary_zh: "年化波动 36.2% · 60日回撤 -5.8%" },
+            { key: "signal_resonance", label_zh: "形态与实战信号", score: 84.0, summary_zh: "近5日命中 2 个形态 · 1 个实战信号" },
+          ],
+          indicators: {
+            close: 142.5,
+            ret_5d_pct: 4.2,
+            ret_20d_pct: 11.8,
+            rsi_14: 61.5,
+            volume_ratio_5_20: 1.38,
+          },
+          observation_plan: {
+            entry_low: 139.8,
+            entry_high: 143.9,
+            stop_loss_price: 133.2,
+            target_1_price: 154.0,
+            target_2_price: 161.8,
+            risk_reward_ratio: 1.24,
+            plan_note_zh: "基于 14 日真实波幅 ATR（5.40）自动标定：回踩关注带 139.80–143.90，防守失效参考 133.20，第一目标 154.00。",
+          },
+          bullish_points_zh: ["均线呈多头排列（收盘 142.50 > MA20 136.40 > MA50 129.80）。"],
+          caution_points_zh: ["任何技术与量化指标在突发财报或黑天鹅事件下都可能失效，请严守止损红线。"],
+          active_patterns: [
+            {
+              key: "bullish_engulfing",
+              label_zh: "多头吞没",
+              group_label_zh: "反转结构",
+              bias: "BULL",
+              hit_today: true,
+              desc_zh: "阳线实体包覆前一根阴线，买盘主导。",
+            },
+          ],
+          signals_backtest: [
+            {
+              signal_id: "breakout_volume",
+              name_zh: "强势放量突破",
+              direction: "BUY",
+              category_zh: "趋势突破",
+              hit_today: true,
+              hit_last_5d: true,
+              rule_plain_zh: "放量突破 20 日高点且站稳 50 日均线",
+              historical_samples: 14,
+              win_rate_5d_pct: 64.3,
+              win_rate_10d_pct: 71.4,
+              avg_ret_10d_pct: 4.82,
+              win_rate_20d_pct: 78.6,
+              avg_ret_20d_pct: 8.15,
+              historical_verdict_zh: "历史正期望（10日胜率 71.4%）",
+            },
+          ],
+          strategy_blueprint: {
+            universe_ref: "theme:semiconductor",
+            universe_label_zh: "半导体与晶圆设备池",
+            benchmark_symbol: "QQQ",
+            max_allowed_dd_pct: 16,
+            recommended_signal_id: "breakout_volume",
+            copilot_prompt_zh: "围绕 NVDA 所属的半导体与晶圆设备池构建实战量化策略：捕捉站上 20 日均线且放量走强、资金净流入的主升浪强势股，每周调仓精选前 4 只，最大回撤超 16% 自动暂停。",
+            name_zh: "NVDA 同线·半导体与晶圆设备量化实战（影子盘）",
+          },
+          honesty_note_zh: "量化分析与历史信号胜率严格基于已闭合日线与次日开盘价（NEXT_OPEN）扣费测算。",
+          generated_at: "2026-11-28T12:00:00Z",
+        }),
+      });
+    }
+
+    // Exact production nested-object ModelCard shape (regression guard against Minified React Error #31!)
+    if (path.endsWith("/api/predictions/radar")) {
+      return route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          available: false,
+          model_version: "lgbm_calibrated_5y_v4.5",
+          reason: "尚未生成 5Y 离线预测快照，可直接使用实战量化雷达或单标的推演。",
+          quality_gate: {
+            passed: false,
+            status: "INSUFFICIENT_OOS",
+            label_zh: "未通过质量门槛",
+            reason_zh: "冷启动尚未生成全池快照。",
+          },
+          formal_signal_eligible: false,
+          model_card: {
+            schema_version: "1.1",
+            model_version: "lgbm_calibrated_5y_v4.5",
+            target_definition: "Triple-Barrier NEXT_OPEN (UP +1.8xATR14 / DOWN -1.3xATR14, horizon=10d)",
+            train_window: { start_date: null, end_date: null, sample_count: 13825 },
+            oos_window: { start_date: null, end_date: null, sample_count: 3393, embargo_days: 11 },
+            missingness: { feature_missing_rate: 0.0024, label_unsettled_rate: 0.01, per_feature_max_missing_rate: 0.005 },
+            calibration: { method: "platt_sigmoid_chrono_cv", long_brier_score: 0.221, long_ece: 0.031 },
+            null_baseline: { method: "constant_train_prior", null_roc_auc: 0.5, beats_null_baseline: false },
+            confidence_interval_95: { method: "deterministic_bootstrap_200", long_roc_auc_ci_95: [0.495, 0.558] },
+            quality_gate_status: "INSUFFICIENT_OOS",
+            formal_signal_eligible: false,
+            roc_auc_disclaimer: "ROC-AUC 仅衡量历史排序区分能力，不构成自动交易资格。",
+          },
+          oos_scorecard: null,
+          feature_importance: [],
+          items: [],
+        }),
+      });
+    }
+
+    if (path.endsWith("/api/predictions/ablation")) {
+      return route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          available: false,
+          decision: "KEEP_24F",
+          verdict_label_zh: "样本准备中，诚实保留 24F 主模型。",
+          embargo_days: 11,
+          delta_source: "OHLCV_PROXY",
+          delta_source_badge_zh: "OHLCV 量价代理",
+          fidelity_pct_range: "50-70%",
+        }),
+      });
+    }
+
+    if (path.includes("/api/predictions/")) {
+      return route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          available: true,
+          source: "ON_DEMAND_SINGLE_SYMBOL",
+          symbol: "NVDA",
+          market: "US",
+          model_version: "lgbm_calibrated_5y_v4.5",
+          data_cutoff_date: "2026-11-28",
+          quality_gate: {
+            passed: false,
+            status: "WEAK_EDGE",
+            label_zh: "样本外边际偏弱",
+            reason_zh: "仅作研究参考，禁止直接生成正式交易信号。",
+          },
+          formal_signal_eligible: false,
+          model_card: {
+            schema_version: "1.1",
+            model_version: "lgbm_calibrated_5y_v4.5",
+            target_definition: "Triple-Barrier NEXT_OPEN (UP +1.8xATR14 / DOWN -1.3xATR14, horizon=10d)",
+            train_window: { start_date: "2022-01-03", end_date: "2025-11-28", sample_count: 980 },
+            oos_window: { start_date: "2025-12-15", end_date: "2026-11-28", sample_count: 230, embargo_days: 11 },
+            missingness: { feature_missing_rate: 0.0 },
+            calibration: { long_brier_score: 0.241, long_ece: 0.042 },
+            null_baseline: { null_roc_auc: 0.5 },
+            confidence_interval_95: { long_roc_auc_ci_95: [0.461, 0.542] },
+            quality_gate_status: "WEAK_EDGE",
+            formal_signal_eligible: false,
+          },
+          oos_scorecard: {
+            long_roc_auc: 0.512,
+            short_roc_auc: 0.508,
+            long_brier_score: 0.241,
+            short_brier_score: 0.238,
+            top_conviction_hit_rate_pct: 52.4,
+            base_long_rate_pct: 48.2,
+            top_conviction_count: 42,
+            train_samples: 980,
+            oos_samples: 230,
+            embargo_days: 11,
+          },
+          prediction: {
+            symbol: "NVDA",
+            market: "US",
+            last_close: 142.5,
+            live_price: 142.5,
+            up_probability: 0.54,
+            down_probability: 0.42,
+            net_edge: 0.12,
+            net_edge_pp: 12.0,
+            atr_pct_14: 3.1,
+            expected_return_low_pct: -2.4,
+            expected_return_high_pct: 5.8,
+            direction: "BULLISH_SWING",
+            direction_label_zh: "波段偏多",
+          },
+          spacetime_15d: {
+            available: true,
+            anchor_price: 142.5,
+            anchor_date: "2026-11-28",
+            history_tail: [
+              { date: "2026-11-26", close: 139.2 },
+              { date: "2026-11-27", close: 141.0 },
+              { date: "2026-11-28", close: 142.5 },
+            ],
+            points: [
+              { date: "2026-12-01", p25_price: 140.0, p50_price: 144.0, p75_price: 148.0, p50_ret_pct: 1.05 },
+              { date: "2026-12-02", p25_price: 139.5, p50_price: 145.2, p75_price: 150.5, p50_ret_pct: 1.89 },
+            ],
+          },
+          feature_importance: [{ feature: "ret_20d", importance_pct: 14.2 }],
+        }),
+      });
+    }
+
+    if (path.endsWith("/api/engine/formal-signals")) {
+      return route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          count: 1,
+          formal_active_count: 1,
+          research_active_count: 0,
+          posterior_stats: { evaluated_5d_count: 1, win_rate_5d_pct: 100.0, avg_ret_5d_pct: 3.4 },
+          items: [
+            {
+              id: 1,
+              signal_uid: "sig_9f8e7d6c5b4a",
+              deployment_id: 1,
+              version_id: 1,
+              version_tag: "v1.0-pass",
+              strategy_name_zh: "核心龙头回踩轮动",
+              classification: "FORMAL",
+              symbol: "NVDA",
+              symbol_name: "英伟达",
+              market: "US",
+              timeframe: "1d",
+              bar_date: "2026-10-28",
+              valid_until_date: "2026-11-04",
+              action: "ENTRY",
+              prev_weight_pct: 0,
+              target_weight_pct: 20,
+              reference_price: 144.1,
+              price_kind: "CLOSED_BAR_CLOSE_WAIT_NEXT_OPEN",
+              invalidation_price: 136.5,
+              data_quality: "VERIFIED",
+              opportunity_status: "ACTIVE",
+              execution_status: "NOT_REQUESTED",
+              delivery_status: "NOT_CONFIGURED",
+              outcome_status: "PENDING_WINDOW",
+              reason_zh: "满足过滤条件且截面排名靠前",
+              detail_5part: {
+                why_triggered_zh: "截面动量排名前列",
+                reliability_zh: "盲测 PASS",
+                how_to_observe_zh: "次日开盘参考",
+                account_plan_zh: "目标仓位 20%",
+                posterior_outcome_zh: "观察窗口内",
+              },
+            },
+          ],
+        }),
+      });
+    }
+
+    if (path.endsWith("/api/engine/deployments")) {
+      return route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          count: 1,
+          running_count: 1,
+          guardian_alert_count: 0,
+          items: [
+            {
+              id: 1,
+              name_zh: "核心算力虚拟盘",
+              version_id: 1,
+              version_tag: "v1.0-pass",
+              version_verdict: "PASS",
+              mode: "VIRTUAL_PAPER",
+              classification: "FORMAL",
+              universe_ref: "group:00｜核心投资池",
+              benchmark_symbol: "QQQ",
+              timeframe: "1d",
+              initial_capital: 100000,
+              cash: 80000,
+              current_equity: 103200,
+              total_return_pct: 3.2,
+              peak_equity: 103500,
+              max_drawdown_pct: 0.29,
+              max_allowed_dd_pct: 15.0,
+              realistic_costs: true,
+              status: "RUNNING",
+              guardian_state: "HEALTHY",
+              total_evaluations: 10,
+              total_signals: 2,
+              total_virtual_trades: 2,
+              is_archived: false,
+            },
+          ],
+        }),
+      });
+    }
+
+    if (path.endsWith("/api/engine/deployments/deviation-audit")) {
+      return route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          virtual_execution_audit: {
+            total_orders: 2,
+            filled_count: 2,
+            rejected_count: 0,
+            avg_open_slippage_bps: 4.8,
+          },
+          oms_strategy_slippage: [],
+          recent_oms_fills: [],
+          position_ownership: [
+            {
+              account_id: 1,
+              symbol: "NVDA",
+              strategy_id: "manual",
+              is_manual_protected: true,
+              quantity: 50,
+              avg_entry_price: 120.0,
+              realized_pnl: 0,
+            },
+          ],
+          guardian_alerts: [],
+        }),
+      });
+    }
+
     return route.fulfill({
       status: 200,
       contentType: "application/json",
@@ -872,11 +1902,40 @@ test.describe("QuantPilot AI v4.5.0 Web Workstation Smoke & 390px Responsive Sui
     await expect(page.getByText("$28.64")).toBeVisible();
   });
 
+  test("renders V5.4 4-step strategy workflow, K-line Indicator V2 & ledger signal overlay, and consolidated trading tabs", async ({
+    page,
+  }) => {
+    // 1. /strategy: 4-step human workflow + plain-Chinese status guide + backward-compatible ?tab=walk_forward
+    await page.goto("/strategy?tab=walk_forward", { waitUntil: "domcontentloaded" });
+    await expect(page.getByText("策略四步检验路线（点任意步骤直达对应工作区）")).toBeVisible();
+    await expect(page.getByText("① 选规则跑历史回测")).toBeVisible();
+    await expect(page.getByText("② 样本外与双倍成本抗压")).toBeVisible();
+    await expect(page.getByText("③ 前向独立虚拟盘模拟")).toBeVisible();
+    await expect(page.getByText("④ 正式提醒与守护暂停")).toBeVisible();
+    await expect(page.getByRole("button", { name: "运行样本外检验", exact: true })).toBeVisible();
+
+    // 2. /trend: Indicator V2 overlay selector + V5.3 signal_uid ledger toggle
+    await page.goto("/trend?symbol=NVDA", { waitUntil: "domcontentloaded" });
+    const indSelect = page.getByLabel("选择叠加到 K 线的 Indicator V2 指标");
+    await expect(indSelect).toBeVisible();
+    await indSelect.selectOption("tpl:01_signal_forge_multi_confluence");
+    await expect(page.getByText(/已叠：多指标共振信号锻造台/)).toBeVisible();
+    await expect(page.getByRole("button", { name: /策略账本信号/ })).toBeVisible();
+
+    // 3. /trading: consolidated 5 primary tabs + V5.3 virtual account & manual ownership bridge + ?tab=onchain deep link
+    await page.goto("/trading", { waitUntil: "domcontentloaded" });
+    await expect(page.getByText("独立多标策略虚拟盘 & 底仓归属保护概览")).toBeVisible();
+    await expect(page.getByRole("link", { name: "策略中心 · 四步检验 →" })).toBeVisible();
+
+    await page.goto("/trading?tab=onchain", { waitUntil: "domcontentloaded" });
+    await expect(page.getByRole("button", { name: "链上现货六维风控" })).toBeVisible();
+  });
+
   test("verifies zero horizontal overflow at 390px mobile viewport across core workstation routes", async ({
     page,
   }) => {
     await page.setViewportSize({ width: 390, height: 844 });
-    const sampleRoutes = ["/", "/trend", "/screener", "/strategy", "/settings"];
+    const sampleRoutes = ["/", "/predictions", "/trend", "/screener", "/strategy", "/signals", "/trading", "/settings"];
 
     for (const routePath of sampleRoutes) {
       await page.goto(routePath, { waitUntil: "domcontentloaded" });
@@ -890,6 +1949,185 @@ test.describe("QuantPilot AI v4.5.0 Web Workstation Smoke & 390px Responsive Sui
         `Route ${routePath} overflowed 390px mobile viewport: scrollWidth=${metrics.scrollWidth}`,
       ).toBeLessThanOrEqual(metrics.innerWidth + 2);
     }
+  });
+
+  test("runs V5.5 Autonomous Shadow Autopilot & Resend alerts in non-admin cloud deploy mode without crashes or login lockouts", async ({
+    page,
+  }) => {
+    const pageErrors: string[] = [];
+    page.on("pageerror", (err) => pageErrors.push(err.message));
+
+    // Override session + health + reachability to simulate Vercel production cloud deploy WITHOUT admin login
+    await page.route("**/api/qp/session", (route) =>
+      route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          authenticated: false,
+          gateway_auth_enabled: true,
+          role: "public",
+          access_tier: "PUBLIC_READ_ONLY",
+          runtime_mode: "cloud",
+          can_access_private: false,
+          can_mutate: false,
+          can_mutate_local_research: false,
+          can_execute_live: false,
+          user: null,
+        }),
+      }),
+    );
+    await page.route("**/api/settings/health", (route) =>
+      route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          app_name: "QuantPilot AI",
+          version: "4.5.0",
+          environment: "production",
+          runtime_mode: "cloud",
+          status: "HEALTHY",
+          database_connected: true,
+          cache_type: "memory",
+          checked_at: "2026-11-28T12:00:00Z",
+          auth_context: {
+            gateway_auth_enabled: true,
+            viewer_role: "public",
+            access_tier: "PUBLIC_READ_ONLY",
+            can_execute_live: false,
+          },
+          subsystems_v2: {
+            auth: { status: "OK", label_zh: "云端公开", detail: "PUBLIC_READ_ONLY" },
+            local_engine: { status: "OK", label_zh: "引擎在线", detail: "v4.5.0" },
+            data_feeds: { status: "OK", label_zh: "行情源就绪" },
+            cloud_api: { status: "OK", label_zh: "云端在线" },
+            background_scan: { status: "OK", label_zh: "后台扫描就绪" },
+            daily_report_scheduler: { status: "OK", label_zh: "定时调度就绪" },
+            notification_channels: { status: "OK", label_zh: "Resend 就绪" },
+            broker_execution: { status: "DISABLED", label_zh: "实盘已锁定" },
+            database: { status: "OK", label_zh: "数据库正常" },
+          },
+        }),
+      }),
+    );
+    await page.route("**/api/settings/reachability", (route) =>
+      route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          status: "REACHABLE",
+          version: "4.5.0",
+          runtime_mode: "cloud",
+          access_tier: "PUBLIC_READ_ONLY",
+          gateway_auth_enabled: true,
+          viewer_role: "public",
+          stages: {
+            api_process: { ok: true },
+            database: { ok: true, latency_ms: 1.5 },
+            cache: { ok: true, latency_ms: 0.4 },
+          },
+          total_latency_ms: 3.8,
+          checked_at: "2026-11-28T12:00:00Z",
+        }),
+      }),
+    );
+
+    // 1. Home `/` immediately displays the Autonomous Shadow Autopilot Cockpit
+    await page.goto("/", { waitUntil: "domcontentloaded" });
+    await expect(page.getByText("自动影子盘实战驾驶舱")).toBeVisible();
+    await expect(page.getByText("默认自动模拟下单 · 零真金风险")).toBeVisible();
+
+    // 2. `/signals` opens directly into live shadow opportunities + Resend alert card (no admin lock wall)
+    await page.goto("/signals", { waitUntil: "domcontentloaded" });
+    await expect(page.getByText("信号与交易机会中心")).toBeVisible();
+    await expect(page.getByText("Resend 优先 · 自动交易机会邮件提醒")).toBeVisible();
+    await page.getByRole("button", { name: "立即推演最新行情并模拟下单" }).click();
+    await expect(
+      page.getByTestId("shadow-autopilot-cockpit").getByText(/自动影子盘推演完成/),
+    ).toBeVisible();
+    await page.getByRole("button", { name: "发一封 Resend 测试机会邮件" }).click();
+    await expect(page.getByText(/Resend 测试交易机会邮件已发出/).first()).toBeVisible();
+
+    // 3. `/trading` opens directly into default Autonomous Shadow Virtual-Paper hub (zero real money)
+    await page.goto("/trading", { waitUntil: "domcontentloaded" });
+    await expect(page.getByText("自动影子虚拟盘与风控中心")).toBeVisible();
+    await expect(page.getByText("默认自动影子盘 · 零真金风险")).toBeVisible();
+
+    // 4. `/settings` renders Resend opportunity alert card without admin login
+    await page.goto("/settings", { waitUntil: "domcontentloaded" });
+    await expect(page.getByText("Resend 优先 · 自动交易机会邮件提醒")).toBeVisible();
+
+    // 5. V6.0 `/strategy?tab=copilot`: plain-Chinese AI Copilot -> 1x+2x backtest -> 1-click deploy to shadow
+    await page.goto("/strategy?tab=copilot", { waitUntil: "domcontentloaded" });
+    await expect(page.getByText("AI 一句话写策略 · 自动回测 & 一键投入影子盘")).toBeVisible();
+    await page.getByRole("button", { name: "立即生成策略并跑历史回测" }).click();
+    await expect(page.getByTestId("copilot-draft-result")).toBeVisible();
+    await expect(
+      page.getByTestId("copilot-draft-result").getByText("+18.60%", { exact: true }),
+    ).toBeVisible();
+    await page.getByRole("button", { name: "一键固化并投入自动影子虚拟盘" }).click();
+    await expect(page.getByText("策略已成功投入自动影子虚拟盘！").first()).toBeVisible();
+
+    // 6. V6.0 `/trading`: Shadow Alpha Arena leaderboard + Consensus Picks + Resend Digest
+    await page.goto("/trading", { waitUntil: "domcontentloaded" });
+    const arenaPanel = page.getByTestId("shadow-alpha-arena-panel");
+    await expect(arenaPanel).toBeVisible();
+    await expect(arenaPanel.getByText("影子盘竞技场 · 多策略共识焦点 & 优胜劣汰")).toBeVisible();
+    await expect(arenaPanel.getByText("多策略共振看多").first()).toBeVisible();
+    await arenaPanel.getByRole("button", { name: "发 Resend 精选速报" }).click();
+    await expect(
+      arenaPanel.getByText(/影子盘竞技场与共识精选速报已通过 resend 发往收件箱/).first(),
+    ).toBeVisible();
+
+    expect(pageErrors).toEqual([]);
+  });
+
+  test("renders V6.1 /predictions Quant Analysis 1-click Shadow Launch and nested ModelCard ML tab with zero React Error #31", async ({
+    page,
+  }) => {
+    const pageErrors: string[] = [];
+    page.on("pageerror", (err) => pageErrors.push(err.message));
+
+    // Simulate cloud non-admin deploy mode (no admin login)
+    await page.route("**/api/qp/session", (route) =>
+      route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          authenticated: false,
+          gateway_auth_enabled: true,
+          role: "public",
+          access_tier: "PUBLIC_READ_ONLY",
+          runtime_mode: "cloud",
+          can_access_private: false,
+          can_mutate: false,
+          can_mutate_local_research: false,
+          can_execute_live: false,
+          user: null,
+        }),
+      }),
+    );
+
+    await page.goto("/predictions", { waitUntil: "domcontentloaded" });
+    await expect(page.getByText("量化分析与 AI 推演中心")).toBeVisible();
+    const quantPanel = page.getByTestId("quant-analysis-workbench");
+    await expect(quantPanel).toBeVisible();
+    await expect(page.getByTestId("quant-composite-score-card").getByText("81.4")).toBeVisible();
+    await expect(quantPanel.getByText("强势放量突破").first()).toBeVisible();
+    await expect(quantPanel.getByText("71.4%").first()).toBeVisible();
+
+    await quantPanel.getByRole("button", { name: "一键据此生成策略并投入自动影子盘" }).click();
+    await expect(page.getByTestId("quant-launch-success")).toBeVisible();
+    await expect(page.getByTestId("quant-launch-success").getByText(/v1\.quant901/).first()).toBeVisible();
+
+    // Switch to Tab 2 (5Y ML with real nested ModelCard objects -> MUST NOT throw React Error #31!)
+    await page.getByRole("tab", { name: /5Y 校准 ML 概率/ }).click();
+    await expect(page.getByTestId("ml-5y-workbench")).toBeVisible();
+    const mcStrip = page.getByTestId("ml-model-card-strip");
+    await expect(mcStrip).toBeVisible();
+    await expect(mcStrip.getByText(/2022-01-03 ~ 2025-11-28/)).toBeVisible();
+    await expect(mcStrip.getByText("[0.461, 0.542]")).toBeVisible();
+
+    expect(pageErrors).toEqual([]);
   });
 
   test("visits all 9 primary sidebar routes without uncaught page errors", async ({ page }) => {

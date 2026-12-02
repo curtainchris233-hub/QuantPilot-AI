@@ -25,6 +25,8 @@ import {
   type ChanlunSignal,
   type ChanlunStroke,
   type ChanlunZhongshu,
+  type EngineFormalSignalItem,
+  type EngineIndicatorPreviewResponse,
   type GhostBar,
   type StructuralPlan,
 } from "@/lib/api";
@@ -49,6 +51,11 @@ export type ChanlunLayerToggles = {
   planZones: boolean;
   pending: boolean;
 };
+
+export type ChartIndicatorOverlay = Pick<
+  EngineIndicatorPreviewResponse,
+  "symbol" | "name_zh" | "code_hash" | "bar_dates" | "plots" | "signals"
+>;
 
 type HoverBarInfo = {
   label: string;
@@ -91,6 +98,8 @@ export function ChanlunChart({
   replayCutoffLabel = null,
   linkedCrosshairTime = null,
   onCrosshairTimeChange,
+  indicatorOverlay = null,
+  ledgerSignals = [],
 }: {
   bars: ChanlunBar[];
   symbol?: string;
@@ -111,6 +120,8 @@ export function ChanlunChart({
   replayCutoffLabel?: string | null;
   linkedCrosshairTime?: Time | null;
   onCrosshairTimeChange?: (time: Time | null) => void;
+  indicatorOverlay?: ChartIndicatorOverlay | null;
+  ledgerSignals?: EngineFormalSignalItem[];
 }) {
   const { isDark } = usePreferences();
   const mainWrapRef = useRef<HTMLDivElement | null>(null);
@@ -133,7 +144,42 @@ export function ChanlunChart({
   const [hover, setHover] = useState<HoverBarInfo | null>(null);
   const [fullscreen, setFullscreen] = useState(false);
   const [windowLimit, setWindowLimit] = useState<number>(ACTIVE_VIEWPORT_WINDOW);
+  const [subPaneMode, setSubPaneMode] = useState<"macd" | "indicator">("macd");
   const effectiveHeight = fullscreen ? 540 : height;
+
+  // Hard symbol-identity guard (Manual §14.1): never render a previous asset's indicator or signal overlay
+  const normChartSym = (symbol || "").trim().toUpperCase();
+  const matchedIndicator = useMemo(() => {
+    if (!indicatorOverlay) return null;
+    if (normChartSym && indicatorOverlay.symbol.trim().toUpperCase() !== normChartSym) {
+      return null;
+    }
+    return indicatorOverlay;
+  }, [indicatorOverlay, normChartSym]);
+
+  const matchedLedgerSignals = useMemo(() => {
+    if (!ledgerSignals || ledgerSignals.length === 0) return [];
+    return ledgerSignals.filter(
+      (s) => !normChartSym || s.symbol.trim().toUpperCase() === normChartSym,
+    );
+  }, [ledgerSignals, normChartSym]);
+
+  const mainOverlayPlots = useMemo(
+    () => (matchedIndicator?.plots || []).filter((p) => p.overlay !== false),
+    [matchedIndicator],
+  );
+  const subPanePlots = useMemo(
+    () => (matchedIndicator?.plots || []).filter((p) => p.overlay === false),
+    [matchedIndicator],
+  );
+
+  useEffect(() => {
+    if (subPanePlots.length > 0 && mainOverlayPlots.length === 0) {
+      setSubPaneMode("indicator");
+    } else if (subPanePlots.length === 0) {
+      setSubPaneMode("macd");
+    }
+  }, [matchedIndicator?.code_hash, subPanePlots.length, mainOverlayPlots.length]);
 
   useEffect(() => {
     if (!fullscreen) return;
@@ -198,6 +244,11 @@ export function ChanlunChart({
         isDark,
         effectiveHeight,
         windowStart: windowSlice.windowStartIndex,
+        indHash: matchedIndicator?.code_hash ?? null,
+        indBars: matchedIndicator?.bar_dates?.length ?? 0,
+        indSigCount: matchedIndicator?.signals?.length ?? 0,
+        ledgerSigs: matchedLedgerSignals.map((s) => `${s.signal_uid}:${s.opportunity_status}`).join(","),
+        subPaneMode,
       }),
     [
       ghostFutureBars.length,
@@ -216,6 +267,9 @@ export function ChanlunChart({
       isDark,
       effectiveHeight,
       windowSlice.windowStartIndex,
+      matchedIndicator,
+      matchedLedgerSignals,
+      subPaneMode,
     ],
   );
   const prevOverlaySigRef = useRef<string>("");
@@ -237,6 +291,8 @@ export function ChanlunChart({
       macdHistSeriesRef.current &&
       difSeriesRef.current &&
       deaSeriesRef.current &&
+      !matchedIndicator &&
+      subPaneMode === "macd" &&
       prevOverlaySigRef.current === overlayStructureSig &&
       ghostFutureBars.length === 0 &&
       diff.mode === "update_tail"
@@ -542,7 +598,63 @@ export function ChanlunChart({
       }
     }
 
-    // Series Markers: Fractals (顶/底) + Buy/Sell Points (1B/2B/3B/1S/2S/3S)
+    // Build exact visible bar timestamp lookup maps for Indicator V2 & V5.3 Ledger Signal alignment
+    const byExactLabel = new Map<string, ChanlunBar>();
+    const byDatePrefix = new Map<string, ChanlunBar>();
+    for (const b of visibleBars) {
+      byExactLabel.set(String(b.time), b);
+      byExactLabel.set(b.label, b);
+      byDatePrefix.set(b.label.slice(0, 10), b);
+    }
+    const resolveVisibleBarTime = (
+      rawKey: string | undefined | null,
+      fallbackIdx?: number,
+    ): Time | null => {
+      if (rawKey) {
+        const exact = byExactLabel.get(rawKey);
+        if (exact) return toChartTime(exact.time);
+        const byDay = byDatePrefix.get(rawKey.slice(0, 10));
+        if (byDay) return toChartTime(byDay.time);
+      }
+      if (
+        fallbackIdx !== undefined &&
+        (!matchedIndicator?.bar_dates || matchedIndicator.bar_dates.length === 0) &&
+        bars[fallbackIdx] &&
+        visibleTimeSet.has(String(bars[fallbackIdx].time))
+      ) {
+        return toChartTime(bars[fallbackIdx].time);
+      }
+      return null;
+    };
+
+    // Unified Engine Indicator V2 Main-Chart Overlay Curves (`overlay !== false`)
+    if (mainOverlayPlots.length > 0 && matchedIndicator) {
+      for (const plot of mainOverlayPlots) {
+        const ptsMap = new Map<string, LineData<Time>>();
+        const vals = plot.values || [];
+        for (let i = 0; i < vals.length; i += 1) {
+          const val = vals[i];
+          if (val === null || val === undefined || !Number.isFinite(Number(val))) continue;
+          const t = resolveVisibleBarTime(matchedIndicator.bar_dates?.[i], i);
+          if (t !== null) {
+            ptsMap.set(String(t), { time: t, value: Number(val) });
+          }
+        }
+        const pts = Array.from(ptsMap.values()).sort((a, b) => compareChartTime(a.time, b.time));
+        if (pts.length >= 2) {
+          const indSeries = mainChart.addLineSeries({
+            color: plot.color || "#06b6d4",
+            lineWidth: 2,
+            priceLineVisible: false,
+            lastValueVisible: true,
+            title: plot.name.slice(0, 14),
+          });
+          indSeries.setData(pts);
+        }
+      }
+    }
+
+    // Series Markers: Fractals + Chanlun Buy/Sell + Indicator V2 Preview Circles + V5.3 Authoritative signal_uid Arrows
     const markers: SeriesMarker<Time>[] = [];
     const sigTimeSet = new Set(signals.map((s) => String(s.time)));
     const strokePivotTimes = new Set<string>();
@@ -586,40 +698,158 @@ export function ChanlunChart({
       }
     }
 
+    // Indicator V2 Historical Preview Signals (Manual §14.1: distinct circle shape + cyan/amber + [指标预览] tag)
+    if (matchedIndicator?.signals && matchedIndicator.signals.length > 0) {
+      for (const isig of matchedIndicator.signals) {
+        const t = resolveVisibleBarTime(isig.bar_label, isig.bar_index);
+        if (t === null) continue;
+        const isBuy = String(isig.signal_type).toUpperCase() === "BUY";
+        markers.push({
+          time: t,
+          position: isBuy ? "belowBar" : "aboveBar",
+          color: isBuy ? "#0284c7" : "#d97706",
+          shape: "circle",
+          text: `[指标预览] ${isig.label_zh}`,
+          size: 0.9,
+        });
+      }
+    }
+
+    // V5.3 Recorded Strategy Ledger Signals carrying authoritative `signal_uid` (causal replay-safe)
+    if (matchedLedgerSignals.length > 0) {
+      const maxVisibleDate = visibleBars[visibleBars.length - 1]?.label.slice(0, 10) || "";
+      for (const lsig of matchedLedgerSignals) {
+        const sigDay = (lsig.bar_date || "").slice(0, 10);
+        if (replayMode && maxVisibleDate && sigDay > maxVisibleDate) continue;
+        const t = resolveVisibleBarTime(lsig.bar_date);
+        if (t === null) continue;
+        const isBuy = lsig.action === "ENTRY" || lsig.action === "INCREASE";
+        const isFormal = lsig.classification === "FORMAL";
+        const shortUid = (lsig.signal_uid || "").replace(/^sig_/, "").slice(0, 6);
+        const actZh =
+          lsig.action === "ENTRY"
+            ? "建仓"
+            : lsig.action === "INCREASE"
+              ? "加仓"
+              : lsig.action === "REDUCE"
+                ? "减仓"
+                : lsig.action === "RISK_STOP"
+                  ? "风控退出"
+                  : "平仓";
+        const prefix = isFormal ? `正式#${shortUid}` : `虚拟#${shortUid}`;
+        markers.push({
+          time: t,
+          position: isBuy ? "belowBar" : "aboveBar",
+          color: isFormal ? (isBuy ? "#059669" : "#e11d48") : isBuy ? "#7c3aed" : "#ea580c",
+          shape: isBuy ? "arrowUp" : "arrowDown",
+          text: `${prefix} ${actZh}`,
+          size: 1.35,
+        });
+      }
+    }
+
     markers.sort((a, b) => compareChartTime(a.time, b.time));
     candleSeries.setMarkers(markers);
 
-    // Lower MACD Sub-Chart Series
-    const macdHistSeries = macdChart.addHistogramSeries({
-      priceLineVisible: false,
-      lastValueVisible: false,
-    });
-    macdHistSeries.setData(
-      visibleBars.map((b) => ({
-        time: toChartTime(b.time),
-        value: b.macd_hist,
-        color:
-          b.macd_hist >= 0
-            ? "rgba(19, 131, 79, 0.72)"
-            : "rgba(215, 68, 89, 0.72)",
-      })),
-    );
+    // Lower Sub-Chart Series: either Indicator V2 Sub-Pane (`overlay === false`) or MACD (12, 26, 9)
+    let macdHistSeries: ISeriesApi<"Histogram"> | null = null;
+    let difSeries: ISeriesApi<"Line"> | null = null;
+    let deaSeries: ISeriesApi<"Line"> | null = null;
 
-    const difSeries = macdChart.addLineSeries({
-      color: "#2486EC",
-      lineWidth: 1,
-      priceLineVisible: false,
-      lastValueVisible: false,
-    });
-    difSeries.setData(visibleBars.map((b) => ({ time: toChartTime(b.time), value: b.dif })));
+    if (subPaneMode === "indicator" && subPanePlots.length > 0 && matchedIndicator) {
+      // Invisible full-window anchor keeps logical bar indices 1:1 synced with mainChart during warmup
+      const anchorSeries = macdChart.addLineSeries({
+        color: "rgba(0, 0, 0, 0)",
+        lineWidth: 1,
+        priceLineVisible: false,
+        lastValueVisible: false,
+        crosshairMarkerVisible: false,
+      });
+      anchorSeries.setData(visibleBars.map((b) => ({ time: toChartTime(b.time), value: 0 })));
 
-    const deaSeries = macdChart.addLineSeries({
-      color: "#D97706",
-      lineWidth: 1,
-      priceLineVisible: false,
-      lastValueVisible: false,
-    });
-    deaSeries.setData(visibleBars.map((b) => ({ time: toChartTime(b.time), value: b.dea })));
+      for (const plot of subPanePlots) {
+        const vals = plot.values || [];
+        if (plot.name.includes("柱")) {
+          const histPtsMap = new Map<string, HistogramData<Time>>();
+          for (let i = 0; i < vals.length; i += 1) {
+            const val = vals[i];
+            if (val === null || val === undefined || !Number.isFinite(Number(val))) continue;
+            const t = resolveVisibleBarTime(matchedIndicator.bar_dates?.[i], i);
+            if (t !== null) {
+              const numVal = Number(val);
+              histPtsMap.set(String(t), {
+                time: t,
+                value: numVal,
+                color: numVal >= 0 ? "rgba(14, 165, 233, 0.78)" : "rgba(217, 119, 6, 0.78)",
+              });
+            }
+          }
+          const histPts = Array.from(histPtsMap.values()).sort((a, b) =>
+            compareChartTime(a.time, b.time),
+          );
+          if (histPts.length >= 2) {
+            const hSeries = macdChart.addHistogramSeries({
+              priceLineVisible: false,
+              lastValueVisible: true,
+              title: plot.name.slice(0, 12),
+            });
+            hSeries.setData(histPts);
+          }
+        } else {
+          const ptsMap = new Map<string, LineData<Time>>();
+          for (let i = 0; i < vals.length; i += 1) {
+            const val = vals[i];
+            if (val === null || val === undefined || !Number.isFinite(Number(val))) continue;
+            const t = resolveVisibleBarTime(matchedIndicator.bar_dates?.[i], i);
+            if (t !== null) {
+              ptsMap.set(String(t), { time: t, value: Number(val) });
+            }
+          }
+          const pts = Array.from(ptsMap.values()).sort((a, b) => compareChartTime(a.time, b.time));
+          if (pts.length >= 2) {
+            const lSeries = macdChart.addLineSeries({
+              color: plot.color || "#8b5cf6",
+              lineWidth: 2,
+              priceLineVisible: false,
+              lastValueVisible: true,
+              title: plot.name.slice(0, 12),
+            });
+            lSeries.setData(pts);
+          }
+        }
+      }
+    } else {
+      macdHistSeries = macdChart.addHistogramSeries({
+        priceLineVisible: false,
+        lastValueVisible: false,
+      });
+      macdHistSeries.setData(
+        visibleBars.map((b) => ({
+          time: toChartTime(b.time),
+          value: b.macd_hist,
+          color:
+            b.macd_hist >= 0
+              ? "rgba(19, 131, 79, 0.72)"
+              : "rgba(215, 68, 89, 0.72)",
+        })),
+      );
+
+      difSeries = macdChart.addLineSeries({
+        color: "#2486EC",
+        lineWidth: 1,
+        priceLineVisible: false,
+        lastValueVisible: false,
+      });
+      difSeries.setData(visibleBars.map((b) => ({ time: toChartTime(b.time), value: b.dif })));
+
+      deaSeries = macdChart.addLineSeries({
+        color: "#D97706",
+        lineWidth: 1,
+        priceLineVisible: false,
+        lastValueVisible: false,
+      });
+      deaSeries.setData(visibleBars.map((b) => ({ time: toChartTime(b.time), value: b.dea })));
+    }
 
     mainChartRef.current = mainChart;
     macdChartRef.current = macdChart;
@@ -925,6 +1155,7 @@ export function ChanlunChart({
       macdChart.remove();
     };
   }, [
+    bars,
     visibleBars,
     ghostFutureBars,
     fractals,
@@ -938,6 +1169,12 @@ export function ChanlunChart({
     effectiveHeight,
     isIntraday,
     isDark,
+    replayMode,
+    matchedIndicator,
+    mainOverlayPlots,
+    subPanePlots,
+    matchedLedgerSignals,
+    subPaneMode,
     overlayStructureSig,
   ]);
 
@@ -1113,14 +1350,60 @@ export function ChanlunChart({
         />
       </div>
 
-      {/* Synced MACD (12, 26, 9) Sub-Chart for Divergence Inspection */}
+      {/* Synced Lower Sub-Chart (MACD 12,26,9 or Indicator V2 Sub-Pane) */}
       <div className="w-full overflow-hidden rounded-b-control border-x border-b border-line bg-panelAlt">
-        <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5 border-b border-line/60 px-2.5 py-1 text-nano text-muted">
-          <span>
-            MACD (12, 26, 9) · 窗口 {visibleBars.length}/{bars.length}（上限 {ACTIVE_VIEWPORT_WINDOW}→{MAX_PAN_HISTORY_WINDOW}）
-          </span>
-          <span>
-            实线青=已确认笔 · 虚线橙=当下生长笔 · 深蓝粗线=线段 · 矩形框=笔中枢 [ZD, ZG]
+        <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 border-b border-line/60 px-2.5 py-1 text-nano text-muted">
+          <div className="flex flex-wrap items-center gap-1.5">
+            {subPanePlots.length > 0 && matchedIndicator ? (
+              <div className="inline-flex items-center gap-1">
+                <button
+                  type="button"
+                  onClick={() => setSubPaneMode("macd")}
+                  className={clsx(
+                    "pressable rounded-pill border px-2 py-0.5 font-medium",
+                    subPaneMode === "macd"
+                      ? "border-accent/45 bg-accentSoft text-accentStrong"
+                      : "border-line bg-panelSolid text-muted hover:text-ink",
+                  )}
+                >
+                  MACD (12, 26, 9)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSubPaneMode("indicator")}
+                  className={clsx(
+                    "pressable rounded-pill border px-2 py-0.5 font-medium",
+                    subPaneMode === "indicator"
+                      ? "border-accent/45 bg-accentSoft text-accentStrong"
+                      : "border-line bg-panelSolid text-muted hover:text-ink",
+                  )}
+                >
+                  副图 · {matchedIndicator.name_zh}
+                </button>
+              </div>
+            ) : (
+              <span>MACD (12, 26, 9)</span>
+            )}
+            <span>
+              · 窗口 {visibleBars.length}/{bars.length}（上限 {ACTIVE_VIEWPORT_WINDOW}→{MAX_PAN_HISTORY_WINDOW}）
+            </span>
+            {matchedIndicator
+              ? matchedIndicator.plots.map((p) => (
+                  <span key={p.name} className="inline-flex items-center gap-1 text-inkSoft">
+                    <span
+                      className="inline-block h-2 w-2 rounded-full"
+                      style={{ backgroundColor: p.color || "#06b6d4" }}
+                      aria-hidden
+                    />
+                    {p.name}
+                  </span>
+                ))
+              : null}
+          </div>
+          <span className="text-[10.5px]">
+            {matchedIndicator || matchedLedgerSignals.length > 0
+              ? "圆点[指标预览]=历史指标回溯 · 箭头[正式#/虚拟#]=已入账策略信号 · 实线青=确认笔"
+              : "实线青=已确认笔 · 虚线橙=当下生长笔 · 深蓝粗线=线段 · 矩形框=笔中枢 [ZD, ZG]"}
           </span>
         </div>
         <div ref={macdContainerRef} className="w-full" style={{ height: 116 }} />

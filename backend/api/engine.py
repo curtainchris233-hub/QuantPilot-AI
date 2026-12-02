@@ -72,11 +72,39 @@ from engine.portfolio_runner import (
     execute_portfolio_backtest_request,
     resolve_strategy_input,
 )
+from engine.ai_strategy_copilot import (
+    deploy_copilot_draft_to_shadow,
+    list_copilot_presets,
+    synthesize_strategy_from_prompt,
+)
+from engine.autopilot import (
+    ensure_default_shadow_fleet,
+    get_shadow_autopilot_status,
+    run_shadow_autopilot_cycle,
+    trigger_test_opportunity_email,
+)
+from engine.shadow_arena import (
+    auto_prune_weak_shadow_deployments,
+    build_shadow_arena_report,
+    send_arena_alpha_digest_email,
+)
+from engine.quant_analysis import (
+    analyze_symbol_quant,
+    launch_quant_strategy_to_shadow,
+    scan_quant_analysis_radar,
+)
 from engine.universe_resolver import list_all_universe_options, resolve_universe
 from library.catalog import get_library_item, list_library_items
 from models.engine_models import EngineStrategySource, EngineStrategyVersion
 from schemas.engine import (
+    EngineAutopilotDigestEmailResponse,
+    EngineAutopilotRunResponse,
+    EngineAutopilotStatusResponse,
+    EngineAutopilotTestEmailResponse,
     EngineCompileResponse,
+    EngineCopilotDeployShadowResponse,
+    EngineCopilotPresetsResponse,
+    EngineCopilotSynthesizeResponse,
     EngineDeleteResponse,
     EngineDeploymentItemResponse,
     EngineDeploymentListResponse,
@@ -95,7 +123,12 @@ from schemas.engine import (
     EnginePatternCatalogResponse,
     EnginePatternScanResponse,
     EnginePortfolioBacktestResponse,
+    EngineQuantAnalysisRadarResponse,
+    EngineQuantLaunchShadowResponse,
+    EngineQuantSymbolAnalysisResponse,
     EngineResearchTrialsListResponse,
+    EngineShadowArenaPruneResponse,
+    EngineShadowArenaResponse,
     EngineSignalBacktestResponse,
     EngineSignalCatalogResponse,
     EngineSignalConfigResponse,
@@ -494,7 +527,7 @@ def evaluate_dsl_live(payload: Dict[str, Any] = Body(default={})):
 
 @router.post("/indicators/preview", response_model=EngineIndicatorPreviewResponse, response_model_exclude_unset=True)
 def preview_indicator_v2(payload: Dict[str, Any] = Body(default={})):
-    """Execute a curated or custom Indicator V2 script on a symbol's real OHLCV history."""
+    """Execute a curated or custom Indicator V2 script on a symbol's real OHLCV history (or active chart window)."""
     symbol = str(payload.get("symbol") or "NVDA").strip().upper()
     period = str(payload.get("period") or "1y").strip()
     interval = str(payload.get("interval") or "1d").strip().lower()
@@ -508,8 +541,26 @@ def preview_indicator_v2(payload: Dict[str, Any] = Body(default={})):
             raise HTTPException(status_code=404, detail={"code": "INDICATOR_NOT_FOUND", "message": "未找到该指标模板。"})
         source_code = tpl["source_code"]
 
-    iv = "60m" if interval == "1h" else interval
-    bars = gateway.get_bars(symbol, period=period, interval=iv) or []
+    provided_bars = payload.get("bars")
+    if isinstance(provided_bars, list) and len(provided_bars) >= 25:
+        bars: List[Dict[str, Any]] = []
+        for idx, b in enumerate(provided_bars[-5000:]):
+            if not isinstance(b, dict) or b.get("close") is None:
+                continue
+            bars.append(
+                {
+                    "date": str(b.get("date") or b.get("label") or b.get("time") or idx),
+                    "open": float(b["open"]),
+                    "high": float(b["high"]),
+                    "low": float(b["low"]),
+                    "close": float(b["close"]),
+                    "volume": float(b.get("volume") or 0.0),
+                }
+            )
+    else:
+        iv = "60m" if interval == "1h" else interval
+        bars = gateway.get_bars(symbol, period=period, interval=iv) or []
+
     if len(bars) < 25:
         raise HTTPException(status_code=400, detail={"code": "INSUFFICIENT_BARS", "message": f"{symbol} 可用历史 K 线不足（{len(bars)} 根）。"})
 
@@ -1202,6 +1253,8 @@ def get_engine_formal_signals(
     classification: Optional[str] = Query(None, description="FORMAL | RESEARCH_OBSERVE | ALL"),
     opportunity_status: Optional[str] = Query(None, description="ACTIVE_OR_NEW | NEW | ACTIVE | EXPIRED | SUPERSEDED | ALL"),
     market: Optional[str] = Query(None),
+    symbol: Optional[str] = Query(None, description="Filter by symbol code (e.g. NVDA, 0700.HK)"),
+    before_or_on_date: Optional[str] = Query(None, description="Causal replay cutoff YYYY-MM-DD"),
     deployment_id: Optional[int] = Query(None),
     limit: int = Query(80, ge=1, le=200),
 ):
@@ -1210,6 +1263,8 @@ def get_engine_formal_signals(
         classification=classification,
         opportunity_status=opportunity_status,
         market=market,
+        symbol=symbol,
+        before_or_on_date=before_or_on_date,
         deployment_id=deployment_id,
         limit=limit,
     )
@@ -1304,6 +1359,249 @@ def get_engine_research_trials(
 ):
     """Read the append-only V5.2 Research Trial Ledger (including cancelled, failed, and holdout-polluted runs)."""
     return list_research_trials(universe_ref=universe_ref, run_kind=run_kind, limit=limit)
+
+
+# =============================================================================
+# 11. V5.5 Autonomous Shadow Virtual-Paper Autopilot & Resend Opportunity Alerts
+# =============================================================================
+
+
+@router.get(
+    "/autopilot/status",
+    response_model=EngineAutopilotStatusResponse,
+    response_model_exclude_unset=True,
+)
+def get_engine_autopilot_status():
+    """Return live Autonomous Shadow Virtual-Paper fleet status, active trade opportunities, and Resend readiness."""
+    return get_shadow_autopilot_status(ensure_fleet=True)
+
+
+@router.post(
+    "/autopilot/run",
+    response_model=EngineAutopilotRunResponse,
+    response_model_exclude_unset=True,
+)
+def post_run_engine_autopilot(payload: Dict[str, Any] = Body(default={})):
+    """Run all active Virtual-Paper shadow strategies idempotently and dispatch Resend trade opportunity emails."""
+    body = dict(payload or {})
+    lookback = max(1, min(int(body.get("lookback_bars") or 15), 60))
+    dispatch_email = bool(body.get("dispatch_email", True))
+    force_resend = bool(body.get("force_email_resend", False))
+    override_recipients = body.get("to") or body.get("recipients")
+    include_legacy = bool(body.get("include_legacy_shadow", True))
+    return run_shadow_autopilot_cycle(
+        lookback_bars=lookback,
+        dispatch_email=dispatch_email,
+        force_email_resend=force_resend,
+        override_recipients=override_recipients,
+        include_legacy_shadow=include_legacy,
+    )
+
+
+@router.post(
+    "/autopilot/test-email",
+    response_model=EngineAutopilotTestEmailResponse,
+    response_model_exclude_unset=True,
+)
+def post_test_engine_opportunity_email(payload: Dict[str, Any] = Body(default={})):
+    """Send a clearly marked plain-Chinese Trade Opportunity Alert test email via Resend API-Key."""
+    body = dict(payload or {})
+    return trigger_test_opportunity_email(to=body.get("to") or body.get("recipients"))
+
+
+# =============================================================================
+# 12. V6.0 Plain-Chinese AI Strategy Copilot & Shadow Alpha Arena
+# =============================================================================
+
+
+@router.get(
+    "/copilot/presets",
+    response_model=EngineCopilotPresetsResponse,
+    response_model_exclude_unset=True,
+)
+def get_engine_copilot_presets():
+    """Return curated plain-Chinese strategy prompts and LLM readiness status."""
+    return list_copilot_presets()
+
+
+@router.post(
+    "/copilot/synthesize",
+    response_model=EngineCopilotSynthesizeResponse,
+    response_model_exclude_unset=True,
+)
+def post_synthesize_engine_copilot_strategy(payload: Dict[str, Any] = Body(default={})):
+    """Translate plain Chinese/English trading ideas into AST-verified Strategy DSL with optional live 1x+2x backtest."""
+    body = dict(payload or {})
+    prompt = str(body.get("prompt") or "").strip()
+    universe_ref = str(body.get("universe_ref") or "").strip() or None
+    use_llm = bool(body.get("use_llm", True))
+    verify_now = bool(body.get("verify_now", True))
+    period = str(body.get("period") or "1y").strip().lower()
+    if period not in ("6mo", "1y", "2y", "3y"):
+        period = "1y"
+    init_cap = max(5000.0, float(body.get("initial_capital") or 100000.0))
+    bars_override = body.get("bars_by_symbol") if isinstance(body.get("bars_by_symbol"), dict) else None
+    try:
+        return synthesize_strategy_from_prompt(
+            prompt=prompt,
+            universe_ref=universe_ref,
+            use_llm=use_llm,
+            verify_now=verify_now,
+            period=period,
+            initial_capital=init_cap,
+            bars_by_symbol_override=bars_override,
+        )
+    except (DslSyntaxError, ValueError) as exc:
+        raise HTTPException(
+            status_code=400,
+            detail={"code": "COPILOT_SYNTHESIS_INVALID", "message": str(exc)},
+        ) from exc
+
+
+@router.post(
+    "/copilot/deploy-shadow",
+    response_model=EngineCopilotDeployShadowResponse,
+    response_model_exclude_unset=True,
+)
+def post_deploy_copilot_strategy_to_shadow(payload: Dict[str, Any] = Body(default={})):
+    """Freeze an AST-verified Copilot DSL draft and launch an isolated Virtual-Paper Shadow deployment."""
+    body = dict(payload or {})
+    bars_override = body.get("bars_by_symbol") if isinstance(body.get("bars_by_symbol"), dict) else None
+    try:
+        return deploy_copilot_draft_to_shadow(body, bars_by_symbol_override=bars_override)
+    except (DslSyntaxError, ValueError) as exc:
+        raise HTTPException(
+            status_code=400,
+            detail={"code": "COPILOT_SHADOW_DEPLOY_INVALID", "message": str(exc)},
+        ) from exc
+
+
+@router.get(
+    "/autopilot/arena",
+    response_model=EngineShadowArenaResponse,
+    response_model_exclude_unset=True,
+)
+def get_engine_shadow_arena():
+    """Return the live Shadow Alpha Arena fitness leaderboard, cross-strategy consensus picks, and virtual allocation plan."""
+    return build_shadow_arena_report(ensure_fleet=True)
+
+
+@router.post(
+    "/autopilot/arena/auto-prune",
+    response_model=EngineShadowArenaPruneResponse,
+    response_model_exclude_unset=True,
+)
+def post_auto_prune_shadow_arena(payload: Dict[str, Any] = Body(default={})):
+    """Pause breached or elimination-tier VIRTUAL_PAPER shadow strategies while keeping at least 1 running."""
+    body = dict(payload or {})
+    return auto_prune_weak_shadow_deployments(dry_run=bool(body.get("dry_run", False)))
+
+
+@router.post(
+    "/autopilot/send-digest",
+    response_model=EngineAutopilotDigestEmailResponse,
+    response_model_exclude_unset=True,
+)
+def post_send_shadow_arena_digest_email(payload: Dict[str, Any] = Body(default={})):
+    """Send a plain-Chinese Resend Shadow Arena & Consensus Alpha Picks Digest email."""
+    body = dict(payload or {})
+    return send_arena_alpha_digest_email(to=body.get("to") or body.get("recipients"))
+
+
+# =============================================================================
+# 13. V6.1 Production Multi-Dimensional Quantitative Analysis & Shadow Launch
+# =============================================================================
+
+
+@router.get(
+    "/quant-analysis/radar",
+    response_model=EngineQuantAnalysisRadarResponse,
+    response_model_exclude_unset=True,
+)
+def get_engine_quant_analysis_radar(
+    universe_ref: str = Query("pool:US", description="pool:US | pool:CN | pool:HK | pool:CRYPTO | theme:semiconductor | theme:ai_infra"),
+    max_symbols: int = Query(12, ge=3, le=24),
+    period: str = Query("1y"),
+):
+    """Scan a market or theme pool using the strictly causal 6-dimension quant scorecard (zero-admin, cold-deploy ready)."""
+    clean_period = period.strip().lower()
+    if clean_period not in ("6mo", "1y", "2y"):
+        clean_period = "1y"
+    try:
+        return scan_quant_analysis_radar(
+            universe_ref=universe_ref.strip() or "pool:US",
+            max_symbols=max_symbols,
+            period=clean_period,
+        )
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=400,
+            detail={"code": "QUANT_RADAR_INVALID", "message": str(exc)},
+        ) from exc
+
+
+@router.get(
+    "/quant-analysis/{symbol}",
+    response_model=EngineQuantSymbolAnalysisResponse,
+    response_model_exclude_unset=True,
+)
+def get_engine_symbol_quant_analysis(
+    symbol: str,
+    period: str = Query("2y"),
+):
+    """Run full 6-dimension quantitative analysis, 36-pattern scan, 2Y NEXT_OPEN signal win-rate backtest, and strategy blueprint."""
+    from data_gateway.symbols import InvalidSymbolError
+
+    clean_period = period.strip().lower()
+    if clean_period not in ("1y", "2y", "3y"):
+        clean_period = "2y"
+    try:
+        return analyze_symbol_quant(symbol, period=clean_period)
+    except InvalidSymbolError as exc:
+        raise HTTPException(
+            status_code=400,
+            detail={"code": "INVALID_SYMBOL", "message": str(exc)},
+        ) from exc
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=400,
+            detail={"code": "QUANT_ANALYSIS_INVALID", "message": str(exc)},
+        ) from exc
+
+
+@router.post(
+    "/quant-analysis/{symbol}/launch-shadow",
+    response_model=EngineQuantLaunchShadowResponse,
+    response_model_exclude_unset=True,
+)
+def post_launch_quant_analysis_to_shadow(
+    symbol: str,
+    payload: Dict[str, Any] = Body(default={}),
+):
+    """Turn a symbol's quantitative analysis directly into an AST-verified VIRTUAL_PAPER shadow deployment."""
+    from data_gateway.symbols import InvalidSymbolError
+
+    body = dict(payload or {})
+    bars_override = body.get("bars_by_symbol") if isinstance(body.get("bars_by_symbol"), dict) else None
+    try:
+        return launch_quant_strategy_to_shadow(
+            symbol,
+            payload=body,
+            bars_by_symbol_override=bars_override,
+        )
+    except InvalidSymbolError as exc:
+        raise HTTPException(
+            status_code=400,
+            detail={"code": "INVALID_SYMBOL", "message": str(exc)},
+        ) from exc
+    except (DslSyntaxError, ValueError) as exc:
+        raise HTTPException(
+            status_code=400,
+            detail={"code": "QUANT_SHADOW_LAUNCH_INVALID", "message": str(exc)},
+        ) from exc
+
+
+
 
 
 

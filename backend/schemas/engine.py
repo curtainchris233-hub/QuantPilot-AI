@@ -98,6 +98,7 @@ class EngineIndicatorPreviewResponse(FlexibleSchema):
     params: Dict[str, Any] = {}
     param_specs: List[Dict[str, Any]] = []
     bar_count: int
+    bar_dates: List[str] = []
     plots: List[Dict[str, Any]] = []
     signals: List[Dict[str, Any]] = []
     latest_signals: List[Dict[str, Any]] = []
@@ -474,6 +475,178 @@ class EngineResearchTrialsListResponse(FlexibleSchema):
     polluted_count: int = 0
     failed_or_cancelled_count: int = 0
     items: List[Dict[str, Any]] = []
+
+
+class EngineAutopilotStatusResponse(FlexibleSchema):
+    autopilot_enabled: bool = True
+    default_execution_mode: str = "VIRTUAL_PAPER"
+    live_trading_locked: bool = True
+    live_trading_note_zh: str
+    fleet_count: int = 0
+    running_count: int = 0
+    paused_count: int = 0
+    guardian_alert_count: int = 0
+    total_initial_capital: float = 0.0
+    total_equity: float = 0.0
+    total_pnl: float = 0.0
+    total_return_pct: float = 0.0
+    worst_drawdown_pct: float = 0.0
+    total_virtual_trades: int = 0
+    active_opportunities_count: int = 0
+    latest_watermark_date: Optional[str] = None
+    last_evaluated_at: Optional[str] = None
+    posterior_stats: Dict[str, Any] = {}
+    email_status: Dict[str, Any] = {}
+    headline_plain_zh: str
+    deployments: List[EngineDeploymentItemResponse] = []
+    recent_signals: List[EngineFormalSignalItemResponse] = []
+    recent_orders: List[Dict[str, Any]] = []
+
+
+class EngineAutopilotRunResponse(FlexibleSchema):
+    ok: bool = True
+    ensured_fleet: Dict[str, Any] = {}
+    deployments_scanned: int = 0
+    total_processed_bars: int = 0
+    total_new_signals: int = 0
+    total_filled_orders: int = 0
+    per_deployment: List[Dict[str, Any]] = []
+    errors: List[Dict[str, Any]] = []
+    legacy_shadow: Optional[Dict[str, Any]] = None
+    email_delivery: Dict[str, Any] = {}
+    summary_plain_zh: str
+    status: EngineAutopilotStatusResponse
+
+
+class EngineAutopilotTestEmailResponse(FlexibleSchema):
+    ok: bool = False
+    status: str
+    delivery_stage: Optional[str] = None
+    provider: Optional[str] = None
+    message_id: Optional[str] = None
+    recipients_masked: List[str] = []
+    subject: Optional[str] = None
+    error: Optional[str] = None
+    message_plain_zh: str
+
+
+class EngineCopilotPresetsResponse(FlexibleSchema):
+    count: int = 0
+    llm_configured: bool = False
+    presets: List[Dict[str, Any]] = []
+
+
+class EngineCopilotSynthesizeResponse(FlexibleSchema):
+    prompt: str
+    synthesis_mode: str
+    archetype: str
+    archetype_label_zh: str
+    name_zh: str
+    code_hash: str
+    universe_ref: str
+    universe_label_zh: str
+    benchmark_symbol: str
+    max_allowed_dd_pct: float = 15.0
+    dsl: Dict[str, Any] = {}
+    source_code: str
+    referenced_fields: List[str] = []
+    explanation: Dict[str, Any] = {}
+    readiness: Dict[str, Any] = {}
+    backtest: Optional[Dict[str, Any]] = None
+    backtest_error: Optional[str] = None
+    generated_at: str
+
+
+class EngineCopilotDeployShadowResponse(FlexibleSchema):
+    ok: bool = True
+    version_id: int
+    version_tag: str
+    deployment: EngineDeploymentItemResponse
+    initial_step: Optional[Dict[str, Any]] = None
+    summary_plain_zh: str
+
+
+class EngineShadowArenaResponse(FlexibleSchema):
+    generated_at: str
+    total_strategies: int = 0
+    champions_count: int = 0
+    watch_count: int = 0
+    elimination_candidates_count: int = 0
+    arena_headline_zh: str
+    leaderboard: List[Dict[str, Any]] = []
+    consensus_picks: List[Dict[str, Any]] = []
+    allocation_plan: List[Dict[str, Any]] = []
+
+
+class EngineShadowArenaPruneResponse(FlexibleSchema):
+    ok: bool = True
+    dry_run: bool = False
+    pruned_count: int = 0
+    pruned: List[Dict[str, Any]] = []
+    message_plain_zh: str
+    arena: EngineShadowArenaResponse
+
+
+class EngineAutopilotDigestEmailResponse(FlexibleSchema):
+    ok: bool = False
+    status: str
+    delivery_stage: Optional[str] = None
+    provider: Optional[str] = None
+    message_id: Optional[str] = None
+    recipients_masked: List[str] = []
+    subject: Optional[str] = None
+    error: Optional[str] = None
+    message_plain_zh: str
+
+
+class EngineQuantAnalysisRadarResponse(FlexibleSchema):
+    available: bool = False
+    universe_ref: str = "pool:US"
+    universe_label_zh: str = ""
+    scanned_count: int = 0
+    strong_focus_count: int = 0
+    signals_triggered_count: int = 0
+    headline_plain_zh: str = ""
+    items: List[Dict[str, Any]] = []
+    generated_at: str
+
+
+class EngineQuantSymbolAnalysisResponse(FlexibleSchema):
+    available: bool = False
+    symbol: str
+    market: str = "US"
+    reason_zh: Optional[str] = None
+    as_of_date: Optional[str] = None
+    bars_count: int = 0
+    last_close: Optional[float] = None
+    composite_score: Optional[float] = None
+    regime_label_zh: Optional[str] = None
+    action_verdict: Optional[str] = None
+    action_verdict_label_zh: Optional[str] = None
+    dimensions: List[Dict[str, Any]] = []
+    indicators: Dict[str, Any] = {}
+    observation_plan: Optional[Dict[str, Any]] = None
+    bullish_points_zh: List[str] = []
+    caution_points_zh: List[str] = []
+    active_patterns: List[Dict[str, Any]] = []
+    signals_backtest: List[Dict[str, Any]] = []
+    strategy_blueprint: Optional[Dict[str, Any]] = None
+    honesty_note_zh: Optional[str] = None
+    generated_at: Optional[str] = None
+
+
+class EngineQuantLaunchShadowResponse(FlexibleSchema):
+    ok: bool = True
+    symbol: str
+    draft: EngineCopilotSynthesizeResponse
+    version_id: int
+    version_tag: str
+    deployment: EngineDeploymentItemResponse
+    initial_step: Optional[Dict[str, Any]] = None
+    summary_plain_zh: str
+
+
+
 
 
 

@@ -2,6 +2,9 @@
   "name": "quantpilot-frontend",
   "version": "4.5.0",
   "private": true,
+  "engines": {
+    "node": "22.x"
+  },
   "scripts": {
     "dev": "next dev -p 3000",
     "build": "next build",

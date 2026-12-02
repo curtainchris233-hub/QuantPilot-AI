@@ -157,7 +157,6 @@ export function FactorResearchLabPanel({
   }, []);
 
   const refreshSavedAndTrials = useCallback(async () => {
-    if (!canMutate) return;
     setLoadingTrials(true);
     try {
       const [stRes, trRes] = await Promise.all([
@@ -167,11 +166,11 @@ export function FactorResearchLabPanel({
       setSavedStudies(stRes.items || []);
       setTrialsRes(trRes);
     } catch {
-      /* optional in visitor mode */
+      /* graceful fallback when backend unreachable */
     } finally {
       setLoadingTrials(false);
     }
-  }, [canMutate]);
+  }, []);
 
   useEffect(() => {
     void refreshSavedAndTrials();
@@ -864,7 +863,7 @@ export function FactorResearchLabPanel({
           ) : null}
 
           {/* Saved Factor Studies */}
-          {canMutate && savedStudies.length > 0 ? (
+          {savedStudies.length > 0 ? (
             <Card>
               <CardHeader
                 title={`已保存的截面因子研究档案 (${savedStudies.length})`}
@@ -914,14 +913,16 @@ export function FactorResearchLabPanel({
                                 送入组合回测
                               </Button>
                             ) : null}
-                            <button
-                              type="button"
-                              onClick={() => void handleDeleteStudy(st.id)}
-                              className="rounded p-1 text-muted hover:text-negative"
-                              aria-label="删除因子研究记录"
-                            >
-                              <Trash2 className="h-3.5 w-3.5" aria-hidden />
-                            </button>
+                            {canMutate ? (
+                              <button
+                                type="button"
+                                onClick={() => void handleDeleteStudy(st.id)}
+                                className="rounded p-1 text-muted hover:text-negative"
+                                aria-label="删除因子研究记录"
+                              >
+                                <Trash2 className="h-3.5 w-3.5" aria-hidden />
+                              </button>
+                            ) : null}
                           </div>
                         </Td>
                       </tr>
@@ -955,12 +956,7 @@ export function FactorResearchLabPanel({
             }
           />
           <div className="px-4 pb-4">
-            {!canMutate ? (
-              <EmptyBlock
-                title="全量试验台账仅对本地研究或已登录管理员展示"
-                description="访客可切回左侧「透明跨市场因子实验室」直接运行因子 IC 与五分位检验。"
-              />
-            ) : !trialsRes || trialsRes.items.length === 0 ? (
+            {!trialsRes || trialsRes.items.length === 0 ? (
               <EmptyBlock
                 title="当前暂无研究试验记录"
                 description="运行截面因子检验、多标组合回测或三段式参数进化后，系统会自动在此追加不可篡改的试验审计流水。"

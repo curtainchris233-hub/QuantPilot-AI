@@ -62,17 +62,24 @@ export function SpacetimeProjectionChart({
     );
   }
 
-  const anchorPrice = projection.anchor_price ?? projection.points[0]?.p50_price ?? 0;
-  const rawTail = projection.history_tail || [];
+  const safeFinite = (v: unknown, fallback = 0): number =>
+    typeof v === "number" && Number.isFinite(v) ? v : fallback;
+
+  const anchorPrice = safeFinite(
+    projection.anchor_price ?? projection.points[0]?.p50_price,
+    0,
+  );
+  const rawTail = Array.isArray(projection.history_tail) ? projection.history_tail : [];
   const anchorDate =
-    projection.anchor_date || (rawTail.length > 0 ? rawTail[rawTail.length - 1].date : "T+0");
+    projection.anchor_date || (rawTail.length > 0 ? String(rawTail[rawTail.length - 1]?.date || "T+0") : "T+0");
 
   const rows: ChartRow[] = [];
   rawTail.forEach((pt, idx) => {
     const isLast = idx === rawTail.length - 1;
-    const closeVal = isLast && projection.reanchored_live ? anchorPrice : pt.close;
+    const rawClose = safeFinite(pt?.close, anchorPrice);
+    const closeVal = isLast && projection.reanchored_live ? anchorPrice : rawClose;
     rows.push({
-      date: pt.date,
+      date: String(pt?.date || ""),
       historyClose: Number(closeVal.toFixed(4)),
       p50: isLast ? Number(anchorPrice.toFixed(4)) : null,
       p25: isLast ? Number(anchorPrice.toFixed(4)) : null,
@@ -97,17 +104,20 @@ export function SpacetimeProjectionChart({
   }
 
   for (const pt of projection.points) {
-    const low = Math.min(pt.p25_price, pt.p75_price);
-    const high = Math.max(pt.p25_price, pt.p75_price);
+    const p25 = safeFinite(pt?.p25_price, anchorPrice);
+    const p50 = safeFinite(pt?.p50_price, anchorPrice);
+    const p75 = safeFinite(pt?.p75_price, anchorPrice);
+    const low = Math.min(p25, p75);
+    const high = Math.max(p25, p75);
     rows.push({
-      date: pt.date,
+      date: String(pt?.date || ""),
       historyClose: null,
-      p50: Number(pt.p50_price.toFixed(4)),
+      p50: Number(p50.toFixed(4)),
       p25: Number(low.toFixed(4)),
       p75: Number(high.toFixed(4)),
       corridorBase: Number(low.toFixed(4)),
       corridorBand: Number(Math.max(0, high - low).toFixed(4)),
-      ret50Pct: pt.p50_ret_pct,
+      ret50Pct: typeof pt?.p50_ret_pct === "number" && Number.isFinite(pt.p50_ret_pct) ? pt.p50_ret_pct : null,
     });
   }
 
@@ -306,8 +316,8 @@ export function SpacetimeProjectionChart({
           <span className="text-muted">相似情景回踩窗</span>
           {supWin ? (
             <span className="num font-semibold text-ink">
-              T+{supWin.step} ({supWin.date.slice(5)}) ·{" "}
-              <span className={clsx(supWin.ret_pct >= 0 ? "text-positive" : "text-negative")}>
+              T+{supWin.step} ({String(supWin.date ?? "").slice(5) || "—"}) ·{" "}
+              <span className={clsx((supWin.ret_pct ?? 0) >= 0 ? "text-positive" : "text-negative")}>
                 {fmtMoney(supWin.price, 2, ccy)}
               </span>
             </span>
@@ -319,8 +329,8 @@ export function SpacetimeProjectionChart({
           <span className="text-muted">相似情景上沿窗</span>
           {resWin ? (
             <span className="num font-semibold text-ink">
-              T+{resWin.step} ({resWin.date.slice(5)}) ·{" "}
-              <span className={clsx(resWin.ret_pct >= 0 ? "text-positive" : "text-negative")}>
+              T+{resWin.step} ({String(resWin.date ?? "").slice(5) || "—"}) ·{" "}
+              <span className={clsx((resWin.ret_pct ?? 0) >= 0 ? "text-positive" : "text-negative")}>
                 {fmtMoney(resWin.price, 2, ccy)}
               </span>
             </span>

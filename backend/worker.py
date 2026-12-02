@@ -752,13 +752,84 @@ def run_rd_discover(
         }
 
 
+def run_autopilot(
+    *,
+    include_alerts: bool = True,
+    lookback_bars: int = 15,
+    force_lease: bool = False,
+) -> Dict[str, Any]:
+    """Run the Autonomous Shadow Virtual-Paper fleet & dispatch Resend opportunity alert emails."""
+    _prepare_worker_db()
+    with worker_lease_guard("worker:autopilot", ttl_seconds=600, force=force_lease) as lease:
+        if not lease["acquired"]:
+            holder = lease.get("holder") or {}
+            logger.info(
+                "Skipping autopilot: lease worker:autopilot already held by %s until %s",
+                holder.get("owner_id", "another-worker"),
+                holder.get("expires_at", "unknown"),
+            )
+            return {
+                "mode": "autopilot",
+                "skipped": True,
+                "reason": "LEASE_HELD",
+                "deployments_scanned": 0,
+                "total_new_signals": 0,
+                "total_filled_orders": 0,
+                "holder": holder,
+            }
+
+        started_at = datetime.now(timezone.utc)
+        from engine.autopilot import run_shadow_autopilot_cycle
+
+        res = run_shadow_autopilot_cycle(
+            lookback_bars=lookback_bars,
+            dispatch_email=include_alerts,
+            include_legacy_shadow=True,
+        )
+        email_deliv = res.get("email_delivery") or {}
+        try:
+            record_job_run(
+                "shadow_autopilot",
+                status="OK" if res.get("ok") else "DEGRADED",
+                started_at=started_at,
+                scanned_count=int(res.get("deployments_scanned") or 0),
+                events_created=int(res.get("total_new_signals") or 0),
+                notifications_sent=1 if email_deliv.get("ok") else 0,
+                errors_count=len(res.get("errors") or []),
+                summary={
+                    "filled_orders": res.get("total_filled_orders", 0),
+                    "email_status": email_deliv.get("status"),
+                },
+                lease_owner=lease["owner_id"],
+            )
+        except Exception:  # noqa: BLE001
+            pass
+
+        return {
+            "mode": "autopilot",
+            "skipped": False,
+            "lease_owner": lease["owner_id"],
+            **res,
+        }
+
+
 def main(argv: Optional[List[str]] = None) -> int:
     parser = argparse.ArgumentParser(description="QuantPilot AI Standalone Worker CLI")
     parser.add_argument(
         "--mode",
-        choices=["sync", "brief", "daily-report", "weekly-digest", "train-ml", "rd-discover", "daemon", "monitor"],
+        choices=[
+            "sync",
+            "autopilot",
+            "brief",
+            "daily-report",
+            "weekly-digest",
+            "train-ml",
+            "rd-discover",
+            "daemon",
+            "monitor",
+        ],
         required=True,
-        help="Worker execution mode: sync, brief, daily-report, weekly-digest, train-ml, rd-discover, daemon, or monitor",
+        help="Worker execution mode: sync, autopilot, brief, daily-report, weekly-digest, train-ml, rd-discover, daemon, or monitor",
     )
     parser.add_argument(
         "--once",
@@ -773,7 +844,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     parser.add_argument(
         "--no-alerts",
         action="store_true",
-        help="Skip Sentinel alert / email dispatch after sync/brief/daily-report/weekly-digest/monitor",
+        help="Skip Sentinel alert / email dispatch after sync/autopilot/brief/daily-report/weekly-digest/monitor",
     )
     parser.add_argument(
         "--no-r2",
@@ -798,6 +869,21 @@ def main(argv: Optional[List[str]] = None) -> int:
             res.get("skipped", False),
             res["synced_count"],
             res["failed_count"],
+        )
+        return 0
+
+    if args.mode == "autopilot":
+        res = run_autopilot(
+            include_alerts=not args.no_alerts,
+            force_lease=args.force_lease,
+        )
+        logger.info(
+            "Shadow autopilot completed: skipped=%s deployments=%s signals=%s fills=%s email=%s",
+            res.get("skipped", False),
+            res.get("deployments_scanned", 0),
+            res.get("total_new_signals", 0),
+            res.get("total_filled_orders", 0),
+            (res.get("email_delivery") or {}).get("status"),
         )
         return 0
 

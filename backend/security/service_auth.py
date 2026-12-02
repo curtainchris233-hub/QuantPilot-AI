@@ -63,6 +63,23 @@ PUBLIC_READ_ROUTES = {
     "/api/engine/patterns",
     "/api/engine/signals/catalog",
     "/api/engine/factors/catalog",
+    "/api/engine/factors/studies",
+    "/api/engine/research/trials",
+    "/api/engine/sources",
+    "/api/engine/versions",
+    "/api/engine/versions/{version_id}",
+    "/api/engine/deployments",
+    "/api/engine/deployments/{deployment_id}/virtual-account",
+    "/api/engine/deployments/deviation-audit",
+    "/api/engine/formal-signals",
+    "/api/engine/subscriptions",
+    "/api/engine/autopilot/status",
+    "/api/engine/autopilot/arena",
+    "/api/engine/copilot/presets",
+    "/api/engine/quant-analysis/radar",
+    "/api/engine/quant-analysis/{symbol}",
+    "/api/trading/shadow/sessions",
+    "/api/trading/shadow/sessions/{session_id}",
 }
 PUBLIC_COMPUTE_ROUTES = {
     "/api/backtest/run",
@@ -74,6 +91,9 @@ PUBLIC_COMPUTE_ROUTES = {
     "/api/strategy-lab/factors/evaluate",
     "/api/trading/portfolio/diagnostics",
     "/api/trading/onchain/pretrade-check",
+    "/api/trading/shadow/sessions",
+    "/api/trading/shadow/sessions/{session_id}/step",
+    "/api/trading/shadow/sessions/step-all",
     "/api/screener/scan",
     "/api/scoring/custom-evaluate",
     "/api/engine/compile",
@@ -82,8 +102,24 @@ PUBLIC_COMPUTE_ROUTES = {
     "/api/engine/patterns/scan",
     "/api/engine/signals/scan",
     "/api/engine/signals/backtest",
+    "/api/engine/signals/optimize",
     "/api/engine/backtest/portfolio",
+    "/api/engine/evolution/run",
     "/api/engine/factors/evaluate",
+    "/api/engine/versions",
+    "/api/engine/deployments",
+    "/api/engine/deployments/{deployment_id}/step",
+    "/api/engine/autopilot/run",
+    "/api/engine/autopilot/test-email",
+    "/api/engine/autopilot/arena/auto-prune",
+    "/api/engine/autopilot/send-digest",
+    "/api/engine/copilot/synthesize",
+    "/api/engine/copilot/deploy-shadow",
+    "/api/engine/quant-analysis/{symbol}/launch-shadow",
+}
+PUBLIC_SHADOW_PATCH_ROUTES = {
+    "/api/engine/deployments/{deployment_id}",
+    "/api/trading/shadow/sessions/{session_id}",
 }
 # External webhook routes that enforce their own mandatory constant-time HMAC secret verification.
 WEBHOOK_HMAC_ROUTES = {
@@ -152,8 +188,9 @@ def require_gateway_access(request: Request) -> None:
     )
     public_read = request.method in {"GET", "HEAD"} and route in PUBLIC_READ_ROUTES
     public_compute = request.method == "POST" and route in PUBLIC_COMPUTE_ROUTES
+    public_shadow_patch = request.method == "PATCH" and route in PUBLIC_SHADOW_PATCH_ROUTES
     webhook_hmac = request.method == "POST" and route in WEBHOOK_HMAC_ROUTES
-    if not private_scope and (public_read or public_compute or webhook_hmac):
+    if not private_scope and (public_read or public_compute or public_shadow_patch or webhook_hmac):
         return
     raise HTTPException(
         status_code=403,
