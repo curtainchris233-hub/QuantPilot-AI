@@ -97,6 +97,8 @@ import {
 import { usePreferences } from "@/lib/preferences";
 import { useQuoteStream } from "@/lib/useQuoteStream";
 import { useViewer } from "@/lib/viewer";
+import { RefreshCountdownBadge } from "@/features/workbench/RefreshCountdownBadge";
+import { TrustPanel } from "@/features/workbench/TrustPanel";
 import {
   Button,
   Card,
@@ -214,7 +216,7 @@ export default function GlacierWorkbenchPage() {
   const [baseCurrency, setBaseCurrency] = useState<DisplayCurrency>("CNY");
   const baseCurrencyRef = useRef<DisplayCurrency>("CNY");
   const [rhythm, setRhythm] = useState<RefreshRhythm>(60);
-  const [countdown, setCountdown] = useState<number>(60);
+  const [countdownResetNonce, setCountdownResetNonce] = useState<number>(0);
   const [refreshTick, setRefreshTick] = useState(0);
   const [refreshing, setRefreshing] = useState(false);
   const [generatingBrief, setGeneratingBrief] = useState(false);
@@ -434,24 +436,9 @@ export default function GlacierWorkbenchPage() {
     return () => window.clearInterval(id);
   }, []);
 
-  // Controlled auto-refresh (pauses when tab is hidden)
-  useEffect(() => {
-    if (rhythm === 0) return;
-    let remaining = rhythm;
-    setCountdown(remaining);
-    const id = window.setInterval(() => {
-      if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
-      remaining -= 1;
-      if (remaining <= 0) {
-        remaining = rhythm;
-        setCountdown(rhythm);
-        void loadPulse(true);
-      } else {
-        setCountdown(remaining);
-      }
-    }, 1000);
-    return () => window.clearInterval(id);
-  }, [rhythm, loadPulse]);
+  const handleAutoPulseTick = useCallback(() => {
+    void loadPulse(true);
+  }, [loadPulse]);
 
   const refreshAll = useCallback(async () => {
     setRefreshing(true);
@@ -470,7 +457,7 @@ export default function GlacierWorkbenchPage() {
     } else {
       await loadPulse(true);
     }
-    setCountdown(rhythm || 60);
+    setCountdownResetNonce((n) => n + 1);
     setRefreshing(false);
   }, [
     canAccessPrivate,
@@ -1212,9 +1199,11 @@ export default function GlacierWorkbenchPage() {
                     { id: "300", label: "5m" },
                   ]}
                 />
-                {rhythm > 0 ? (
-                  <span className="num min-w-[26px] text-center text-[10px] text-muted">{countdown}s</span>
-                ) : null}
+                <RefreshCountdownBadge
+                  rhythm={rhythm}
+                  resetNonce={countdownResetNonce}
+                  onTriggerRefresh={handleAutoPulseTick}
+                />
                 <button
                   type="button"
                   onClick={() => void refreshAll()}
@@ -2448,62 +2437,3 @@ export default function GlacierWorkbenchPage() {
   );
 }
 
-function TrustPanel({
-  watchItems,
-  pulseCards,
-}: {
-  watchItems: WatchlistQuote[];
-  pulseCards: PulseCard[];
-}) {
-  const stats = { REALTIME: 0, DELAYED: 0, EOD: 0, STALE: 0, DEFERRED: 0, UNAVAILABLE: 0, UNKNOWN: 0 };
-  const all = [...watchItems, ...pulseCards];
-  for (const q of all) {
-    const k = q.quality_status;
-    if (
-      k === "REALTIME" ||
-      k === "DELAYED" ||
-      k === "EOD" ||
-      k === "STALE" ||
-      k === "DEFERRED" ||
-      k === "UNAVAILABLE"
-    ) {
-      stats[k] += 1;
-    } else {
-      stats.UNKNOWN += 1;
-    }
-  }
-  const rows: { label: string; tone: PillTone; value: number }[] = [
-    { label: "实时", tone: "positive", value: stats.REALTIME },
-    { label: "延迟", tone: "caution", value: stats.DELAYED },
-    { label: "收盘", tone: "neutral", value: stats.EOD },
-    { label: "缓存", tone: "caution", value: stats.STALE },
-    ...(stats.DEFERRED > 0 ? [{ label: "按需加载", tone: "neutral" as PillTone, value: stats.DEFERRED }] : []),
-    { label: "不可用", tone: "negative", value: stats.UNAVAILABLE },
-  ];
-
-  return (
-    <Card className="px-4 py-2.5">
-      <div className="flex flex-wrap items-center justify-between gap-2.5 text-micro">
-        <div className="flex flex-wrap items-center gap-2">
-          <span className="inline-flex items-center gap-1.5 font-semibold text-ink">
-            <ShieldCheck className="h-3.5 w-3.5 text-accent" aria-hidden />
-            数据质量与可信度分布
-          </span>
-          <div className="flex flex-wrap items-center gap-1.5">
-            {rows.map((r) => (
-              <Pill key={r.label} tone={r.value > 0 ? r.tone : "neutral"}>
-                {r.label} <span className="num font-semibold">{r.value}</span>
-              </Pill>
-            ))}
-          </div>
-        </div>
-        <div className="flex items-center gap-3 text-nano text-muted">
-          <span className="hidden sm:inline">缺失行情显式标注「不可用」，绝不伪造 0 或假曲线</span>
-          <Link href="/settings" className="font-medium text-accentStrong hover:underline">
-            数据源健康 →
-          </Link>
-        </div>
-      </div>
-    </Card>
-  );
-}
