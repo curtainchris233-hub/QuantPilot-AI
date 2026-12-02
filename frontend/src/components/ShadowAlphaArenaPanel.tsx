@@ -24,6 +24,7 @@ import {
   type ShadowArenaLeaderboardItem,
 } from "@/lib/api";
 import { buildCompositeQueryKey } from "@/lib/queryClient";
+import { useViewer } from "@/lib/viewer";
 import { useResource } from "@/hooks/useResource";
 import { useToast } from "@/components/motion";
 import {
@@ -75,10 +76,11 @@ function ShadowAlphaArenaPanelImpl({
   onAfterPrune?: () => void;
 }) {
   const { toast } = useToast();
+  const { ready: viewerReady, canMutate: viewerCanMutate } = useViewer();
+  const canMutate = viewerReady && viewerCanMutate;
   const queryClient = useQueryClient();
   const [pruning, setPruning] = useState(false);
   const [sendingDigest, setSendingDigest] = useState(false);
-  const [digestTo, setDigestTo] = useState("");
   const [actionBanner, setActionBanner] = useState<string | null>(null);
 
   const {
@@ -107,6 +109,7 @@ function ShadowAlphaArenaPanelImpl({
   }, [refetch, refreshKey]);
 
   const handleAutoPrune = async () => {
+    if (!canMutate) return;
     setPruning(true);
     setActionBanner(null);
     try {
@@ -115,7 +118,7 @@ function ShadowAlphaArenaPanelImpl({
       setActionBanner(res.message_plain_zh);
       toast({
         tone: res.pruned_count > 0 ? "success" : "info",
-        title: res.pruned_count > 0 ? `已淘汰暂停 ${res.pruned_count} 套落后影子盘` : "无需淘汰",
+        title: res.pruned_count > 0 ? `已淘汰暂停 ${res.pruned_count} 套落后模拟盘` : "无需淘汰",
         description: res.message_plain_zh,
       });
       onAfterPrune?.();
@@ -131,16 +134,15 @@ function ShadowAlphaArenaPanelImpl({
   };
 
   const handleSendDigest = async () => {
+    if (!canMutate) return;
     setSendingDigest(true);
     setActionBanner(null);
     try {
-      const res = await sendShadowArenaDigestEmail({
-        to: digestTo.trim() || undefined,
-      });
+      const res = await sendShadowArenaDigestEmail({});
       setActionBanner(res.message_plain_zh);
       toast({
         tone: res.ok ? "success" : "warn",
-        title: res.ok ? "影子盘精选速报已发出" : `速报未发出 (${res.status})`,
+        title: res.ok ? "模拟盘精选速报已提交发送" : `速报未发出 (${res.status})`,
         description: res.message_plain_zh,
       });
     } catch (err) {
@@ -157,7 +159,7 @@ function ShadowAlphaArenaPanelImpl({
   if (loading && !arena) {
     return (
       <Card>
-        <LoadingBlock label="正在计算影子盘竞技场优胜劣汰排名与多策略共识焦点…" rows={3} />
+        <LoadingBlock label="正在计算模拟盘竞技场优胜劣汰排名与多策略共识焦点…" rows={3} />
       </Card>
     );
   }
@@ -205,7 +207,7 @@ function ShadowAlphaArenaPanelImpl({
               >
                 刷新榜单
               </Button>
-              {!compactConsensusOnly ? (
+              {!compactConsensusOnly && canMutate ? (
                 <Button
                   variant={hasEliminations ? "primary" : "secondary"}
                   size="sm"
@@ -213,7 +215,7 @@ function ShadowAlphaArenaPanelImpl({
                   icon={<Scissors className="h-3.5 w-3.5" aria-hidden />}
                   onClick={() => void handleAutoPrune()}
                 >
-                  一键淘汰触线落后影子盘
+                  一键淘汰触线落后模拟盘
                 </Button>
               ) : null}
             </div>
@@ -232,17 +234,10 @@ function ShadowAlphaArenaPanelImpl({
             <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-1.5 text-label font-semibold text-ink">
                 <Flame className="h-4 w-4 text-positive" aria-hidden />
-                <span>多策略共振焦点标的（多套健康影子盘同时看多/持有）</span>
+                <span>多策略共振焦点标的（多套健康模拟盘同时看多/持有）</span>
                 <Badge tone="neutral">{consensusPicks.length} 只</Badge>
               </div>
-              <div className="flex flex-wrap items-center gap-1.5">
-                <input
-                  type="email"
-                  value={digestTo}
-                  onChange={(e) => setDigestTo(e.target.value)}
-                  placeholder="可选临时收件邮箱（留空则发默认邮箱）"
-                  className="w-56 max-w-full rounded-control border border-lineStrong bg-panelSolid px-2.5 py-1 text-nano text-ink outline-none focus:border-accent"
-                />
+              {canMutate ? (
                 <Button
                   variant="secondary"
                   size="sm"
@@ -252,7 +247,14 @@ function ShadowAlphaArenaPanelImpl({
                 >
                   发送精选速报邮件
                 </Button>
-              </div>
+              ) : (
+                <Link
+                  href="/login?next=/trading"
+                  className="text-micro font-medium text-accentStrong hover:underline"
+                >
+                  管理员登录后可管理淘汰与邮件速报 →
+                </Link>
+              )}
             </div>
 
             {consensusPicks.length === 0 ? (

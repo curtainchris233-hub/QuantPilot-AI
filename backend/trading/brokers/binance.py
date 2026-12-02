@@ -45,7 +45,12 @@ class BinanceBrokerAdapter(BaseBrokerAdapter):
     ):
         super().__init__(environment=environment, credentials=credentials, config=config)
         default_url = BINANCE_TESTNET_URL if self.is_testnet else BINANCE_LIVE_URL
-        self.base_url = str((config or {}).get("base_url") or default_url).strip().rstrip("/")
+        custom_url = str((config or {}).get("base_url") or "").strip().rstrip("/")
+        if custom_url:
+            from security.url_guard import validate_outbound_url
+
+            custom_url = validate_outbound_url(custom_url, label="交易所接口地址").rstrip("/")
+        self.base_url = custom_url or default_url
         self._injected_client = http_client
 
     @property

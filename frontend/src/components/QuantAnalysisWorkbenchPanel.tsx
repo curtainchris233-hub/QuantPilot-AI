@@ -25,10 +25,11 @@ import {
   fetchSymbolQuantAnalysis,
   launchQuantAnalysisToShadow,
   type EngineQuantAnalysisRadarResponse,
-  type EngineQuantLaunchShadowResponse,
   type EngineQuantSymbolAnalysisResponse,
 } from "@/lib/api";
 import { inferCurrencyFromSymbol, isValidNavigableSymbol } from "@/lib/format";
+import { useViewer } from "@/lib/viewer";
+import { saveVisitorShadowStrategy } from "@/lib/visitorSandbox";
 import { InfoTip, MotionBar, useToast } from "@/components/motion";
 import {
   Button,
@@ -121,7 +122,12 @@ export function QuantAnalysisWorkbenchPanel({
   const radarAbortRef = useRef<AbortController | null>(null);
 
   const [launching, setLaunching] = useState(false);
-  const [launchResult, setLaunchResult] = useState<EngineQuantLaunchShadowResponse | null>(null);
+  const [launchResult, setLaunchResult] = useState<{
+    name_zh: string;
+    version_tag: string;
+    summary_plain_zh: string;
+    is_local_sandbox?: boolean;
+  } | null>(null);
 
   useEffect(() => {
     setSymbolInput(selectedSymbol);
@@ -210,9 +216,35 @@ export function QuantAnalysisWorkbenchPanel({
     onSelectSymbol(check.normalized);
   };
 
+  const { ready: viewerReady, canMutate: viewerCanMutate } = useViewer();
+  const canMutate = viewerReady && viewerCanMutate;
+
   const handleLaunchShadow = async () => {
     const sym = analysis?.symbol || selectedSymbol;
     const bp = analysis?.strategy_blueprint;
+    if (!canMutate) {
+      const saved = saveVisitorShadowStrategy({
+        name_zh: bp?.name_zh || `${sym} 量化分析观察策略`,
+        symbol: sym,
+        universe_ref: bp?.universe_ref || "pool:US",
+        prompt: bp?.copilot_prompt_zh,
+        max_allowed_dd_pct: bp?.max_allowed_dd_pct ?? 15,
+      });
+      const summary = `已将「${saved.name_zh}」保存至当前浏览器本地模拟沙箱（不会修改共享云端模拟盘）。如需写入云端自动跟踪，请登录管理员账号。`;
+      setLaunchResult({
+        name_zh: saved.name_zh,
+        version_tag: saved.id,
+        summary_plain_zh: summary,
+        is_local_sandbox: true,
+      });
+      toast({
+        tone: "success",
+        title: `已保存至本地模拟沙箱（${saved.id}）`,
+        description: summary,
+        durationMs: 4200,
+      });
+      return;
+    }
     setLaunching(true);
     try {
       const res = await launchQuantAnalysisToShadow(sym, {
@@ -224,10 +256,15 @@ export function QuantAnalysisWorkbenchPanel({
         run_initial_step: true,
         period: "1y",
       });
-      setLaunchResult(res);
+      setLaunchResult({
+        name_zh: res.deployment?.name_zh || bp?.name_zh || `${sym} 模拟策略`,
+        version_tag: res.version_tag,
+        summary_plain_zh: res.summary_plain_zh,
+        is_local_sandbox: false,
+      });
       toast({
         tone: "success",
-        title: `已投入自动影子虚拟盘（${res.version_tag}）`,
+        title: `已投入自动模拟盘（${res.version_tag}）`,
         description: res.summary_plain_zh,
         durationMs: 4200,
       });
@@ -235,7 +272,7 @@ export function QuantAnalysisWorkbenchPanel({
       const err = e as ApiError;
       toast({
         tone: "danger",
-        title: "生成并投入影子盘失败",
+        title: "生成并投入模拟盘失败",
         description: err?.message || "请稍后重试，或点击「去 AI 写策略精调」手动生成。",
       });
     } finally {
@@ -668,10 +705,13 @@ export function QuantAnalysisWorkbenchPanel({
                         <div className="flex flex-wrap items-center justify-between gap-2 font-semibold text-positive">
                           <span className="inline-flex items-center gap-1.5">
                             <CheckCircle2 className="h-4 w-4" aria-hidden />
-                            已成功落地为影子虚拟盘运行策略：{launchResult.deployment?.name_zh}（
-                            {launchResult.version_tag}）
+                            {launchResult.is_local_sandbox
+                              ? `已保存至本地模拟沙箱：${launchResult.name_zh}（${launchResult.version_tag}）`
+                              : `已成功落地为自动模拟盘策略：${launchResult.name_zh}（${launchResult.version_tag}）`}
                           </span>
-                          <Pill tone="positive">VIRTUAL_PAPER · RUNNING</Pill>
+                          <Pill tone="positive">
+                            {launchResult.is_local_sandbox ? "本地沙箱 · 已保存" : "自动模拟盘 · 运行中"}
+                          </Pill>
                         </div>
                         <p className="mt-1 text-nano text-inkSoft">{launchResult.summary_plain_zh}</p>
                         <div className="mt-2 flex flex-wrap items-center gap-3 text-nano font-medium">
@@ -679,14 +719,14 @@ export function QuantAnalysisWorkbenchPanel({
                             href="/trading"
                             className="inline-flex items-center gap-1 text-accentStrong hover:underline"
                           >
-                            前往自动影子盘看持仓与赛马榜
+                            前往模拟与实盘看持仓与收益排行
                             <ArrowUpRight className="h-3 w-3" aria-hidden />
                           </Link>
                           <Link
                             href="/signals"
                             className="inline-flex items-center gap-1 text-accentStrong hover:underline"
                           >
-                            前往信号雷达看多策略共识精选
+                            前往信号中心看多策略共识精选
                             <ArrowUpRight className="h-3 w-3" aria-hidden />
                           </Link>
                         </div>

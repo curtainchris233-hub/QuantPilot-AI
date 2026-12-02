@@ -15,6 +15,7 @@ import {
   inferCurrencyFromSymbol,
 } from "@/components/ui";
 import { labelOrderSide } from "@/lib/format";
+import { resolveTradePlanOrderMeta } from "@/lib/tradePlanOrder";
 import { useLatestDefined, usePresence } from "@/lib/motion";
 import { useToast } from "@/components/motion";
 import { usePreferences } from "@/lib/preferences";
@@ -167,9 +168,14 @@ export default function TradePlanModal({ plan: rawPlan, open, onClose, onExecute
       ? parsedShares * parsedPrice
       : null;
 
+  const orderMeta = useMemo(() => resolveTradePlanOrderMeta(plan?.side), [plan?.side]);
+
   const cashAvailable = plan?.cash_available ?? null;
   const insufficientCash =
-    estAmount != null && cashAvailable != null && estAmount + 1 > cashAvailable;
+    orderMeta.requiresCashCheck &&
+    estAmount != null &&
+    cashAvailable != null &&
+    estAmount + 1 > cashAvailable;
 
   const canSubmit =
     Boolean(plan) && executable && !blocked && validation.length === 0 && !submitting && !result && !insufficientCash;
@@ -187,7 +193,7 @@ export default function TradePlanModal({ plan: rawPlan, open, onClose, onExecute
     try {
       const order = await confirmOrder({
         symbol: plan.symbol,
-        side: "BUY",
+        side: orderMeta.side,
         shares: parsedShares,
         price: parsedPrice,
         plan_id: null,
@@ -479,10 +485,10 @@ export default function TradePlanModal({ plan: rawPlan, open, onClose, onExecute
                       ? "可用现金不足"
                       : validation.length
                         ? "请先修正输入"
-                        : "确认模拟买入"
+                        : orderMeta.confirmLabel
                 }
               >
-                确认模拟买入
+                {orderMeta.confirmLabel}
               </Button>
             </>
           )}

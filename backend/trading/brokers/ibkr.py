@@ -43,7 +43,16 @@ class IbkrBrokerAdapter(BaseBrokerAdapter):
     ):
         super().__init__(environment=environment, credentials=credentials, config=config)
         cfg = config or {}
-        self.gateway_url = str(cfg.get("gateway_url") or DEFAULT_IBKR_GATEWAY_URL).strip().rstrip("/")
+        from config import get_effective_runtime_mode
+        from security.url_guard import validate_outbound_url
+
+        raw_gw = str(cfg.get("gateway_url") or DEFAULT_IBKR_GATEWAY_URL).strip().rstrip("/")
+        allow_local = get_effective_runtime_mode() != "cloud"
+        self.gateway_url = validate_outbound_url(
+            raw_gw,
+            allow_localhost=allow_local,
+            label="盈透网关地址",
+        ).rstrip("/")
         self.account_code = str(cfg.get("account_code") or "").strip()
         self._injected_client = http_client
 

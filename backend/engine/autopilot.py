@@ -16,8 +16,12 @@ from __future__ import annotations
 
 import json
 import logging
+import threading
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Mapping, Optional, Sequence
+
+from sqlalchemy import text
+from sqlalchemy.exc import IntegrityError
 
 import database
 from engine.deployments.deployment_runner import (
@@ -159,111 +163,219 @@ def _iso_utc(dt: Optional[datetime]) -> Optional[str]:
     return dt.replace(tzinfo=timezone.utc).isoformat()
 
 
-def ensure_default_shadow_fleet() -> Dict[str, Any]:
-    """Idempotently ensure the 3 default Virtual-Paper shadow strategies & deployments exist.
+_FLEET_SEED_LOCK = threading.Lock()
+_PG_FLEET_ADVISORY_LOCK_KEY = 705501
 
-    Strictly local DB operations (<20ms, ZERO network I/O) — safe to call on FastAPI startup
-    or serverless cold start.
-    """
+
+def _acquire_pg_fleet_advisory_lock(db: Any) -> None:
+    try:
+        bind = db.get_bind()
+        if bind is not None and getattr(bind.dialect, "name", "") == "postgresql":
+            db.execute(text("SELECT pg_advisory_xact_lock(:k)"), {"k": _PG_FLEET_ADVISORY_LOCK_KEY})
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def dedupe_default_shadow_fleet(*, dry_run: bool = False) -> Dict[str, Any]:
+    """Archive duplicate unarchived shadow strategy versions & deployments, keeping the earliest primary row."""
     database.ensure_engine_tables()
     db = database.SessionLocal()
-    created_versions = 0
-    created_deployments = 0
-    deployment_ids: List[int] = []
+    archived_versions: List[int] = []
+    archived_deployments: List[int] = []
     try:
-        for spec in DEFAULT_SHADOW_FLEET:
-            tpl_id = spec["template_id"]
-            dsl_json = json.dumps(spec["dsl"], ensure_ascii=False, sort_keys=True)
-            compiled = compile_strategy_dsl(dsl_json)
-
-            ver = (
-                db.query(EngineStrategyVersion)
-                .filter(
-                    EngineStrategyVersion.template_id == tpl_id,
-                    EngineStrategyVersion.is_archived == False,  # noqa: E712
-                )
-                .order_by(EngineStrategyVersion.id.asc())
-                .first()
+        _acquire_pg_fleet_advisory_lock(db)
+        seen_tpl: Dict[str, int] = {}
+        active_versions = (
+            db.query(EngineStrategyVersion)
+            .filter(
+                EngineStrategyVersion.is_archived == False,  # noqa: E712
+                EngineStrategyVersion.template_id.isnot(None),
             )
-            if ver is None:
-                ver = EngineStrategyVersion(
-                    template_id=tpl_id,
-                    version_tag=spec["version_tag"],
-                    name_zh=spec["name_zh"],
-                    kind="dsl_cross_section",
-                    universe_ref=spec["universe_ref"],
-                    benchmark_symbol=spec["benchmark_symbol"],
-                    code_hash=compiled.code_hash,
-                    source_code_snapshot=dsl_json,
-                    params_json=json.dumps(
-                        {
-                            "top_n": spec["dsl"]["top_n"],
-                            "rebalance": spec["dsl"]["rebalance"],
-                            "weight_scheme": spec["dsl"]["weight_scheme"],
-                        },
-                        ensure_ascii=False,
-                        sort_keys=True,
-                    ),
-                    verdict="PASS",
-                    verdict_summary_zh=spec["verdict_summary_zh"],
-                    lifecycle_status="PAPER",
-                    note_zh=spec["summary_plain_zh"],
-                    is_archived=False,
-                )
-                db.add(ver)
-                db.flush()
-                created_versions += 1
+            .order_by(EngineStrategyVersion.id.asc())
+            .all()
+        )
+        dup_version_ids = set()
+        for ver in active_versions:
+            tpl = str(ver.template_id or "").strip()
+            if not tpl:
+                continue
+            if tpl in seen_tpl:
+                archived_versions.append(int(ver.id))
+                dup_version_ids.add(int(ver.id))
+                if not dry_run:
+                    ver.is_archived = True
+            else:
+                seen_tpl[tpl] = int(ver.id)
 
-            dep = (
-                db.query(EngineDeployment)
-                .filter(
-                    EngineDeployment.version_id == ver.id,
-                    EngineDeployment.is_archived == False,  # noqa: E712
-                )
-                .order_by(EngineDeployment.id.asc())
-                .first()
-            )
-            if dep is None:
-                init_cap = float(spec["initial_capital"])
-                dep = EngineDeployment(
-                    name_zh=spec["name_zh"],
-                    version_id=ver.id,
-                    mode="VIRTUAL_PAPER",
-                    universe_ref=spec["universe_ref"],
-                    benchmark_symbol=spec["benchmark_symbol"],
-                    timeframe="1d",
-                    initial_capital=init_cap,
-                    cash=init_cap,
-                    current_equity=init_cap,
-                    peak_equity=init_cap,
-                    max_drawdown_pct=0.0,
-                    max_allowed_dd_pct=float(spec["max_allowed_dd_pct"]),
-                    realistic_costs=True,
-                    status="RUNNING",
-                    guardian_state="HEALTHY",
-                    guardian_reason_zh="自动影子盘默认已启动，等待最新闭合日线推演并自动记账模拟单。",
-                    last_watermark_date=None,
-                    last_summary_zh="默认自动影子虚拟盘已就绪，点击「立即推演」或等待定时巡检即可自动更新持仓与交易机会。",
-                    is_archived=False,
-                )
-                db.add(dep)
-                db.flush()
-                created_deployments += 1
-            deployment_ids.append(int(dep.id))
+        seen_dep: Dict[tuple[int, str], int] = {}
+        active_deps = (
+            db.query(EngineDeployment)
+            .filter(EngineDeployment.is_archived == False)  # noqa: E712
+            .order_by(EngineDeployment.id.asc())
+            .all()
+        )
+        for dep in active_deps:
+            key = (int(dep.version_id), str(dep.mode or "VIRTUAL_PAPER"))
+            if int(dep.version_id) in dup_version_ids or key in seen_dep:
+                archived_deployments.append(int(dep.id))
+                if not dry_run:
+                    dep.is_archived = True
+                    dep.status = "STOPPED"
+            else:
+                seen_dep[key] = int(dep.id)
 
-        if created_versions or created_deployments:
+        if not dry_run and (archived_versions or archived_deployments):
             db.commit()
         return {
-            "ensured": True,
-            "created_versions": created_versions,
-            "created_deployments": created_deployments,
-            "default_deployment_ids": deployment_ids,
+            "dry_run": dry_run,
+            "archived_version_ids": archived_versions,
+            "archived_deployment_ids": archived_deployments,
+            "archived_versions_count": len(archived_versions),
+            "archived_deployments_count": len(archived_deployments),
         }
     except Exception:
         db.rollback()
         raise
     finally:
         db.close()
+
+
+def ensure_default_shadow_fleet() -> Dict[str, Any]:
+    """Atomically & idempotently ensure the default Virtual-Paper shadow strategies & deployments exist.
+
+    Uses process lock + PostgreSQL `pg_advisory_xact_lock` + DB partial unique index fallback
+    so concurrent serverless cold starts NEVER create duplicate strategy rows (DATA-01).
+    """
+    database.ensure_engine_tables()
+    with _FLEET_SEED_LOCK:
+        db = database.SessionLocal()
+        created_versions = 0
+        created_deployments = 0
+        deployment_ids: List[int] = []
+        try:
+            _acquire_pg_fleet_advisory_lock(db)
+            for spec in DEFAULT_SHADOW_FLEET:
+                tpl_id = spec["template_id"]
+                dsl_json = json.dumps(spec["dsl"], ensure_ascii=False, sort_keys=True)
+                compiled = compile_strategy_dsl(dsl_json)
+
+                ver = (
+                    db.query(EngineStrategyVersion)
+                    .filter(
+                        EngineStrategyVersion.template_id == tpl_id,
+                        EngineStrategyVersion.is_archived == False,  # noqa: E712
+                    )
+                    .order_by(EngineStrategyVersion.id.asc())
+                    .first()
+                )
+                if ver is None:
+                    try:
+                        with db.begin_nested():
+                            ver = EngineStrategyVersion(
+                                template_id=tpl_id,
+                                version_tag=spec["version_tag"],
+                                name_zh=spec["name_zh"],
+                                kind="dsl_cross_section",
+                                universe_ref=spec["universe_ref"],
+                                benchmark_symbol=spec["benchmark_symbol"],
+                                code_hash=compiled.code_hash,
+                                source_code_snapshot=dsl_json,
+                                params_json=json.dumps(
+                                    {
+                                        "top_n": spec["dsl"]["top_n"],
+                                        "rebalance": spec["dsl"]["rebalance"],
+                                        "weight_scheme": spec["dsl"]["weight_scheme"],
+                                    },
+                                    ensure_ascii=False,
+                                    sort_keys=True,
+                                ),
+                                verdict="PASS",
+                                verdict_summary_zh=spec["verdict_summary_zh"],
+                                lifecycle_status="PAPER",
+                                note_zh=spec["summary_plain_zh"],
+                                is_archived=False,
+                            )
+                            db.add(ver)
+                            db.flush()
+                            created_versions += 1
+                    except IntegrityError:
+                        ver = (
+                            db.query(EngineStrategyVersion)
+                            .filter(
+                                EngineStrategyVersion.template_id == tpl_id,
+                                EngineStrategyVersion.is_archived == False,  # noqa: E712
+                            )
+                            .order_by(EngineStrategyVersion.id.asc())
+                            .first()
+                        )
+                if ver is None:
+                    continue
+
+                dep = (
+                    db.query(EngineDeployment)
+                    .filter(
+                        EngineDeployment.version_id == ver.id,
+                        EngineDeployment.mode == "VIRTUAL_PAPER",
+                        EngineDeployment.is_archived == False,  # noqa: E712
+                    )
+                    .order_by(EngineDeployment.id.asc())
+                    .first()
+                )
+                if dep is None:
+                    init_cap = float(spec["initial_capital"])
+                    try:
+                        with db.begin_nested():
+                            dep = EngineDeployment(
+                                name_zh=spec["name_zh"],
+                                version_id=ver.id,
+                                mode="VIRTUAL_PAPER",
+                                universe_ref=spec["universe_ref"],
+                                benchmark_symbol=spec["benchmark_symbol"],
+                                timeframe="1d",
+                                initial_capital=init_cap,
+                                cash=init_cap,
+                                current_equity=init_cap,
+                                peak_equity=init_cap,
+                                max_drawdown_pct=0.0,
+                                max_allowed_dd_pct=float(spec["max_allowed_dd_pct"]),
+                                realistic_costs=True,
+                                status="RUNNING",
+                                guardian_state="HEALTHY",
+                                guardian_reason_zh="自动影子盘默认已启动，等待最新闭合日线推演并自动记账模拟单。",
+                                last_watermark_date=None,
+                                last_summary_zh="默认自动影子虚拟盘已就绪，等待定时巡检或管理员触发更新。",
+                                is_archived=False,
+                            )
+                            db.add(dep)
+                            db.flush()
+                            created_deployments += 1
+                    except IntegrityError:
+                        dep = (
+                            db.query(EngineDeployment)
+                            .filter(
+                                EngineDeployment.version_id == ver.id,
+                                EngineDeployment.mode == "VIRTUAL_PAPER",
+                                EngineDeployment.is_archived == False,  # noqa: E712
+                            )
+                            .order_by(EngineDeployment.id.asc())
+                            .first()
+                        )
+                if dep is not None:
+                    deployment_ids.append(int(dep.id))
+
+            if created_versions or created_deployments:
+                db.commit()
+            return {
+                "ensured": True,
+                "created_versions": created_versions,
+                "created_deployments": created_deployments,
+                "default_deployment_ids": deployment_ids,
+            }
+        except Exception:
+            db.rollback()
+            raise
+        finally:
+            db.close()
 
 
 def _infer_deployment_currency(universe_ref: Optional[str], benchmark_symbol: Optional[str]) -> str:
@@ -625,7 +737,17 @@ def run_shadow_autopilot_cycle(
     }
 
 
-def trigger_test_opportunity_email(*, to: Any = None) -> Dict[str, Any]:
-    """Send a plain-Chinese Resend test trade opportunity alert email with live fleet stats."""
-    fleet = get_shadow_autopilot_status(ensure_fleet=True)
-    return send_test_opportunity_email(to=to, fleet_summary=fleet)
+def trigger_test_opportunity_email(
+    *,
+    to: Any = None,
+    enforce_daily_limit: bool = True,
+    actor: str = "admin",
+) -> Dict[str, Any]:
+    """Send a plain-Chinese test trade opportunity alert email with live fleet stats (daily-limited & audited)."""
+    fleet = get_shadow_autopilot_status(ensure_fleet=False)
+    return send_test_opportunity_email(
+        to=to,
+        fleet_summary=fleet,
+        enforce_daily_limit=enforce_daily_limit,
+        actor=actor,
+    )

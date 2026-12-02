@@ -488,9 +488,16 @@ def test_v60_cloud_public_access_allows_copilot_and_arena_while_keeping_live_tra
     assert "leaderboard" in r3.json()
     assert "consensus_picks" in r3.json()
 
-    r4 = client.post("/api/engine/autopilot/arena/auto-prune", headers=pub_headers, json={"dry_run": True})
-    assert r4.status_code == 200
-    assert r4.json()["ok"] is True
+    r4_pub = client.post("/api/engine/autopilot/arena/auto-prune", headers=pub_headers, json={"dry_run": True})
+    assert r4_pub.status_code == 403
+
+    admin_headers = {
+        "X-QuantPilot-Service-Secret": "v60-gateway-secret-for-test",
+        "X-QuantPilot-User-Role": "admin",
+    }
+    r4_admin = client.post("/api/engine/autopilot/arena/auto-prune", headers=admin_headers, json={"dry_run": True})
+    assert r4_admin.status_code == 200
+    assert r4_admin.json()["ok"] is True
 
     # Real-money broker accounts & live unlock stay strictly 403 forbidden for non-admin!
     r_live_acct = client.get("/api/trading/accounts", headers=pub_headers)

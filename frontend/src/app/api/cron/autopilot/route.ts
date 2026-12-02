@@ -1,23 +1,47 @@
+import crypto from "crypto";
 import { NextRequest, NextResponse } from "next/server";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
 
+const MIN_CRON_SECRET_LENGTH = 24;
+
+function constantTimeBearerMatch(authHeader: string | null, expectedSecret: string): boolean {
+  if (!authHeader) return false;
+  const prefix = "Bearer ";
+  if (!authHeader.startsWith(prefix)) return false;
+  const provided = authHeader.slice(prefix.length).trim();
+  if (!provided) return false;
+  const a = crypto.createHash("sha256").update(provided, "utf8").digest();
+  const b = crypto.createHash("sha256").update(expectedSecret, "utf8").digest();
+  return crypto.timingSafeEqual(a, b);
+}
+
 /**
  * Vercel Daily Cron Handler (`0 0 * * *` -> 08:00 BJT).
- * Wakes the live FastAPI engine (`POST /api/engine/autopilot/cron-tick`) to step the
- * 50/30/20 Autonomous Shadow Fleet and dispatch the 08:00 BJT Action Brief via Resend.
+ * Strictly Fail-Closed:
+ * - Returns HTTP 503 if `CRON_SECRET` is unset or shorter than 24 characters.
+ * - Verifies `Authorization: Bearer <CRON_SECRET>` using constant-time digest comparison (HTTP 401 on mismatch).
+ * - Authenticates to the FastAPI engine with dedicated least-privilege `X-QuantPilot-User-Role: cron`.
  */
 export async function GET(req: NextRequest) {
-  const cronSecret = process.env.CRON_SECRET?.trim();
-  if (cronSecret) {
-    const authHeader = req.headers.get("authorization");
-    if (authHeader !== `Bearer ${cronSecret}`) {
-      return NextResponse.json(
-        { ok: false, error: "CRON_UNAUTHORIZED" },
-        { status: 401 },
-      );
-    }
+  const cronSecret = process.env.CRON_SECRET?.trim() || "";
+  if (cronSecret.length < MIN_CRON_SECRET_LENGTH) {
+    return NextResponse.json(
+      {
+        ok: false,
+        error: "CRON_SECRET_NOT_CONFIGURED",
+        message: "服务端尚未配置长度不少于 24 位的 CRON_SECRET，定时任务入口已按安全策略默认关闭。",
+      },
+      { status: 503, headers: { "cache-control": "no-store" } },
+    );
+  }
+
+  if (!constantTimeBearerMatch(req.headers.get("authorization"), cronSecret)) {
+    return NextResponse.json(
+      { ok: false, error: "CRON_UNAUTHORIZED" },
+      { status: 401, headers: { "cache-control": "no-store" } },
+    );
   }
 
   const modeParam = req.nextUrl.searchParams.get("mode")?.trim().toLowerCase();
@@ -34,7 +58,7 @@ export async function GET(req: NextRequest) {
 
   const headers = new Headers({
     "content-type": "application/json",
-    "X-QuantPilot-User-Role": "public",
+    "X-QuantPilot-User-Role": "cron",
   });
   const serviceSecret = process.env.INTERNAL_SERVICE_SECRET?.trim();
   if (serviceSecret) {

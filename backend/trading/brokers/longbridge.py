@@ -58,7 +58,12 @@ class LongbridgeBrokerAdapter(BaseBrokerAdapter):
         http_client: Optional[httpx.Client] = None,
     ):
         super().__init__(environment=environment, credentials=credentials, config=config)
-        self.base_url = str((config or {}).get("base_url") or LONGBRIDGE_API_URL).strip().rstrip("/")
+        custom_url = str((config or {}).get("base_url") or "").strip().rstrip("/")
+        if custom_url:
+            from security.url_guard import validate_outbound_url
+
+            custom_url = validate_outbound_url(custom_url, label="券商接口地址").rstrip("/")
+        self.base_url = custom_url or LONGBRIDGE_API_URL
         self._injected_client = http_client
 
     def _secrets(self) -> tuple[str, str, str]:

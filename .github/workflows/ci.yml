@@ -71,6 +71,9 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      - name: Audit frontend dependencies for high/critical vulnerabilities
+        run: npm audit --audit-level=high
+
       - name: TypeScript typecheck
         run: npx tsc --noEmit
 

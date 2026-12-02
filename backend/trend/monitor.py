@@ -68,6 +68,15 @@ def _load_webhook_row() -> Dict[str, Any]:
         if row and row.value_json:
             parsed = json.loads(row.value_json)
             if isinstance(parsed, dict):
+                enc = str(parsed.get("url_encrypted") or "").strip()
+                if enc:
+                    try:
+                        from trading.vault import CredentialVault
+
+                        dec = CredentialVault().decrypt_dict(enc)
+                        parsed["url"] = str(dec.get("url") or "").strip()
+                    except Exception:
+                        parsed["url"] = ""
                 return parsed
     except Exception:
         return {}
@@ -93,6 +102,9 @@ def get_webhook_settings_public() -> Dict[str, Any]:
 
 
 def save_webhook_settings(payload: Dict[str, Any]) -> Dict[str, Any]:
+    from security.url_guard import validate_outbound_url
+    from trading.vault import CredentialVault
+
     ensure_trend_tables()
     existing = _load_webhook_row()
 
@@ -105,9 +117,7 @@ def save_webhook_settings(payload: Dict[str, Any]) -> Dict[str, Any]:
     if clear_url:
         final_url = ""
     elif isinstance(raw_url, str) and raw_url.strip():
-        final_url = raw_url.strip()
-        if not final_url.startswith(("http://", "https://")):
-            raise ValueError("Webhook URL must start with http:// or https://")
+        final_url = validate_outbound_url(raw_url.strip(), label="Webhook 推送地址")
     else:
         final_url = str(existing.get("url") or "").strip()
 
@@ -122,11 +132,12 @@ def save_webhook_settings(payload: Dict[str, Any]) -> Dict[str, Any]:
         else str(existing.get("telegram_chat_id") or "").strip()
     )
 
+    encrypted_url = CredentialVault().encrypt_dict({"url": final_url}) if final_url else ""
     now_iso = datetime.now(timezone.utc).isoformat()
     record = {
         "enabled": enabled,
         "provider": provider,
-        "url": final_url,
+        "url_encrypted": encrypted_url,
         "telegram_chat_id": chat_id,
         "updated_at": now_iso,
     }
@@ -158,6 +169,8 @@ def dispatch_webhook_message(
     override_cfg: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     """Send a notification to Feishu / DingTalk / Bark / Telegram / Generic JSON webhook."""
+    from security.url_guard import UnsafeOutboundUrlError, validate_outbound_url
+
     saved = _load_webhook_row()
     cfg = {**saved, **(override_cfg or {})}
     url = str(cfg.get("url") or saved.get("url") or "").strip()
@@ -166,8 +179,10 @@ def dispatch_webhook_message(
 
     if not url:
         return {"ok": False, "provider": provider, "message": "尚未配置 Webhook URL。"}
-    if not url.startswith(("http://", "https://")):
-        return {"ok": False, "provider": provider, "message": "Webhook URL 必须以 http:// 或 https:// 开头。"}
+    try:
+        url = validate_outbound_url(url, label="Webhook 推送地址")
+    except UnsafeOutboundUrlError as exc:
+        return {"ok": False, "provider": provider, "message": str(exc)}
 
     ct_upper = str(change_type or "").strip().upper()
     if ct_upper == "KILL_SWITCH":

@@ -381,12 +381,76 @@ def dispatch_opportunity_alert_emails(
         db.close()
 
 
+_TEST_EMAIL_DAILY_LIMIT = 5
+_TEST_EMAIL_AUDIT_KEY = "audit.test_opportunity_email_daily_v1"
+
+
+def _consume_test_email_daily_quota(*, actor: str, recipients_masked: List[str]) -> tuple[bool, int]:
+    """Atomically increment daily test email counter (max 5/day) and record audit trail in AppSetting."""
+    import json as _json
+    from models.setting import AppSetting
+
+    today = datetime.now(timezone.utc).astimezone(BJT).strftime("%Y-%m-%d")
+    database.ensure_settings_tables()
+    db = database.SessionLocal()
+    try:
+        row = db.query(AppSetting).filter_by(key=_TEST_EMAIL_AUDIT_KEY).first()
+        state: Dict[str, Any] = {}
+        if row and row.value_json:
+            try:
+                parsed = _json.loads(row.value_json)
+                if isinstance(parsed, dict):
+                    state = parsed
+            except Exception:
+                state = {}
+
+        if state.get("date") != today:
+            state = {"date": today, "count": 0, "events": []}
+
+        cur_count = int(state.get("count") or 0)
+        if cur_count >= _TEST_EMAIL_DAILY_LIMIT:
+            return False, cur_count
+
+        next_count = cur_count + 1
+        events = list(state.get("events") or [])
+        events.append(
+            {
+                "at_utc": datetime.now(timezone.utc).isoformat(),
+                "actor": actor,
+                "recipients_masked": recipients_masked,
+            }
+        )
+        state["count"] = next_count
+        state["events"] = events[-20:]
+        serialized = _json.dumps(state, ensure_ascii=False)
+        if row is None:
+            db.add(AppSetting(key=_TEST_EMAIL_AUDIT_KEY, value_json=serialized))
+        else:
+            row.value_json = serialized
+        db.commit()
+        logger.info(
+            "AUDIT test_opportunity_email actor=%s count=%d/%d recipients=%s",
+            actor,
+            next_count,
+            _TEST_EMAIL_DAILY_LIMIT,
+            recipients_masked,
+        )
+        return True, next_count
+    except Exception:
+        db.rollback()
+        return True, 1
+    finally:
+        db.close()
+
+
 def send_test_opportunity_email(
     *,
     to: Any = None,
     fleet_summary: Optional[Mapping[str, Any]] = None,
+    enforce_daily_limit: bool = True,
+    actor: str = "admin",
 ) -> Dict[str, Any]:
-    """Send a clearly marked test Trade Opportunity Alert email via Resend-first pipeline."""
+    """Send a clearly marked test Trade Opportunity Alert email via verified recipient (rate-limited 5/day & audited)."""
     recipients = resolve_alert_recipients(to)
     email_meta = email_config_public()
 
@@ -396,8 +460,8 @@ def send_test_opportunity_email(
             "status": "NOT_CONFIGURED",
             "provider": None,
             "recipients_masked": [mask_email(a) for a in recipients],
-            "error": "服务端尚未配置 RESEND_API_KEY（填入 RESEND_API_KEY 与收件邮箱即可生效）",
-            "message_plain_zh": "服务端尚未配置 RESEND_API_KEY。请在部署环境变量填入 RESEND_API_KEY 和 ALERT_EMAIL_TO 后重试。",
+            "error": "服务端尚未配置邮件发送密钥与收件箱，请先在管理员设置中完成配置。",
+            "message_plain_zh": "服务端尚未配置邮件发送服务，请先完成环境变量或管理员邮件配置后再测试。",
         }
     if not recipients:
         return {
@@ -405,9 +469,22 @@ def send_test_opportunity_email(
             "status": "NOT_CONFIGURED",
             "provider": email_meta.get("provider"),
             "recipients_masked": [],
-            "error": "未提供收件人邮箱，请先在输入框填写接收提醒的邮箱地址。",
-            "message_plain_zh": "请先输入收件人邮箱（或在环境变量配置 ALERT_EMAIL_TO）再发送测试邮件。",
+            "error": "未配置已认证的收件邮箱。",
+            "message_plain_zh": "请先配置接收提醒的收件邮箱后再发送测试邮件。",
         }
+
+    masked_recips = [mask_email(a) for a in recipients]
+    if enforce_daily_limit:
+        allowed, used_today = _consume_test_email_daily_quota(actor=actor, recipients_masked=masked_recips)
+        if not allowed:
+            return {
+                "ok": False,
+                "status": "RATE_LIMITED",
+                "provider": email_meta.get("provider"),
+                "recipients_masked": masked_recips,
+                "error": f"TEST_EMAIL_DAILY_LIMIT ({used_today}/{_TEST_EMAIL_DAILY_LIMIT})",
+                "message_plain_zh": f"今日测试邮件次数已达上限（{_TEST_EMAIL_DAILY_LIMIT} 次/日），请明日再试。",
+            }
 
     # Prefer up to 3 latest real shadow signals; otherwise use a clearly-labeled sample opportunity card
     sample_signals: List[Dict[str, Any]] = []
@@ -445,7 +522,7 @@ def send_test_opportunity_email(
             {
                 "symbol": "NVDA",
                 "market": "US",
-                "strategy_name_zh": "美股龙头趋势回调轮动（自动影子盘 · 测试样例）",
+                "strategy_name_zh": "美股龙头趋势回调轮动（模拟交易 · 测试样例）",
                 "bar_date": today_str,
                 "valid_until_date": today_str,
                 "action": "ENTRY",
@@ -453,7 +530,7 @@ def send_test_opportunity_email(
                 "target_weight_pct": 20.0,
                 "reference_price": 138.50,
                 "invalidation_price": 128.80,
-                "reason_zh": "【测试样例】收盘站稳 50 日均线且 20 日动量/量比排名前列，入选本周自动影子盘目标组合。",
+                "reason_zh": "【测试样例】收盘站稳 50 日均线且 20 日动量/量比排名前列，入选本周模拟组合。",
             }
         ]
 
@@ -476,12 +553,12 @@ def send_test_opportunity_email(
         "delivery_stage": res.delivery_stage,
         "provider": res.provider,
         "message_id": res.message_id,
-        "recipients_masked": [mask_email(a) for a in recipients],
+        "recipients_masked": masked_recips,
         "subject": subject,
         "error": res.error,
         "message_plain_zh": (
-            f"测试交易机会邮件已通过 {res.provider} 发出，请检查收件箱（若用 onboarding@resend.dev 请检查 Resend 注册邮箱）。"
+            f"测试交易机会邮件已提交发送（{res.provider}），请检查已绑定收件箱。"
             if res.ok
-            else f"测试邮件发送失败：{res.error or '请检查 RESEND_API_KEY 与收件邮箱权限'}"
+            else f"测试邮件发送失败：{res.error or '请检查邮件发送密钥与收件邮箱权限'}"
         ),
     }

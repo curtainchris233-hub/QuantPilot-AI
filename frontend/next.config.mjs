@@ -6,7 +6,7 @@ const nextConfig = {
   async rewrites() {
     return [
       {
-        source: '/api/:path((?!auth/|qp/|mastra/).*)',
+        source: '/api/:path((?!auth/|qp/|mastra/|cron/).*)',
         destination: '/api/qp/:path*',
       },
     ];

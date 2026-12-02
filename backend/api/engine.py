@@ -1385,8 +1385,48 @@ def get_engine_research_trials(
     response_model_exclude_unset=True,
 )
 def get_engine_autopilot_status():
-    """Return live Autonomous Shadow Virtual-Paper fleet status, active trade opportunities, and Resend readiness."""
-    return get_shadow_autopilot_status(ensure_fleet=True)
+    """Return live Autonomous Shadow Virtual-Paper fleet status, active trade opportunities, and mail readiness (read-only)."""
+    return get_shadow_autopilot_status(ensure_fleet=False)
+
+
+def _enforce_privileged_override_guard(
+    request: Request,
+    body: Dict[str, Any],
+    *,
+    allow_dispatch_flag: bool = False,
+) -> None:
+    """SEC-02 / SEC-03 defense-in-depth: forbid non-admin synthetic bar injection & email relay overrides."""
+    is_admin = bool(getattr(request.state, "can_access_private_data", False))
+    if is_admin:
+        return
+    if body.get("bars_by_symbol") is not None:
+        raise HTTPException(
+            status_code=403,
+            detail={
+                "code": "PRIVILEGED_OVERRIDE_FORBIDDEN",
+                "message": "仅管理员允许传入自定义历史 K 线覆盖参数。",
+            },
+        )
+    if body.get("to") or body.get("recipients") or body.get("override_to"):
+        raise HTTPException(
+            status_code=403,
+            detail={
+                "code": "EMAIL_OVERRIDE_FORBIDDEN",
+                "message": "禁止指定自定义收件邮箱，外发邮件仅限发送至管理员已认证收件箱。",
+            },
+        )
+    if (
+        bool(body.get("force_email"))
+        or bool(body.get("force_email_resend"))
+        or (not allow_dispatch_flag and bool(body.get("send_email")))
+    ):
+        raise HTTPException(
+            status_code=403,
+            detail={
+                "code": "EMAIL_DISPATCH_FORBIDDEN",
+                "message": "仅管理员可触发强制发信操作。",
+            },
+        )
 
 
 @router.post(
@@ -1394,9 +1434,13 @@ def get_engine_autopilot_status():
     response_model=EngineAutopilotRunResponse,
     response_model_exclude_unset=True,
 )
-def post_run_engine_autopilot(payload: Dict[str, Any] = Body(default={})):
+def post_run_engine_autopilot(
+    request: Request,
+    payload: Dict[str, Any] = Body(default={}),
+):
     """Run all active Virtual-Paper shadow strategies idempotently and dispatch Resend trade opportunity emails."""
     body = dict(payload or {})
+    _enforce_privileged_override_guard(request, body)
     lookback = max(1, min(int(body.get("lookback_bars") or 15), 60))
     dispatch_email = bool(body.get("dispatch_email", True))
     force_resend = bool(body.get("force_email_resend", False))
@@ -1416,10 +1460,31 @@ def post_run_engine_autopilot(payload: Dict[str, Any] = Body(default={})):
     response_model=EngineAutopilotTestEmailResponse,
     response_model_exclude_unset=True,
 )
-def post_test_engine_opportunity_email(payload: Dict[str, Any] = Body(default={})):
-    """Send a clearly marked plain-Chinese Trade Opportunity Alert test email via Resend API-Key."""
+def post_test_engine_opportunity_email(
+    request: Request,
+    payload: Dict[str, Any] = Body(default={}),
+):
+    """Send a clearly marked plain-Chinese Trade Opportunity Alert test email to the verified recipient only (rate-limited 5/day)."""
     body = dict(payload or {})
-    return trigger_test_opportunity_email(to=body.get("to") or body.get("recipients"))
+    if body.get("to") or body.get("recipients") or body.get("override_to"):
+        raise HTTPException(
+            status_code=403,
+            detail={
+                "code": "TEST_EMAIL_OVERRIDE_FORBIDDEN",
+                "message": "测试邮件仅允许发往已保存的认证收件邮箱，不支持临时覆盖任意目标地址。",
+            },
+        )
+    actor = str(getattr(request.state, "viewer_role", "admin") or "admin")
+    res = trigger_test_opportunity_email(to=None, enforce_daily_limit=True, actor=actor)
+    if res.get("status") == "RATE_LIMITED":
+        raise HTTPException(
+            status_code=429,
+            detail={
+                "code": "TEST_EMAIL_DAILY_LIMIT",
+                "message": res.get("message_plain_zh") or "今日测试邮件次数已达上限（5 次/日）。",
+            },
+        )
+    return res
 
 
 # =============================================================================
@@ -1442,9 +1507,13 @@ def get_engine_copilot_presets():
     response_model=EngineCopilotSynthesizeResponse,
     response_model_exclude_unset=True,
 )
-def post_synthesize_engine_copilot_strategy(payload: Dict[str, Any] = Body(default={})):
+def post_synthesize_engine_copilot_strategy(
+    request: Request,
+    payload: Dict[str, Any] = Body(default={}),
+):
     """Translate plain Chinese/English trading ideas into AST-verified Strategy DSL with optional live 1x+2x backtest."""
     body = dict(payload or {})
+    _enforce_privileged_override_guard(request, body)
     prompt = str(body.get("prompt") or "").strip()
     universe_ref = str(body.get("universe_ref") or "").strip() or None
     use_llm = bool(body.get("use_llm", True))
@@ -1476,9 +1545,13 @@ def post_synthesize_engine_copilot_strategy(payload: Dict[str, Any] = Body(defau
     response_model=EngineCopilotDeployShadowResponse,
     response_model_exclude_unset=True,
 )
-def post_deploy_copilot_strategy_to_shadow(payload: Dict[str, Any] = Body(default={})):
+def post_deploy_copilot_strategy_to_shadow(
+    request: Request,
+    payload: Dict[str, Any] = Body(default={}),
+):
     """Freeze an AST-verified Copilot DSL draft and launch an isolated Virtual-Paper Shadow deployment."""
     body = dict(payload or {})
+    _enforce_privileged_override_guard(request, body)
     bars_override = body.get("bars_by_symbol") if isinstance(body.get("bars_by_symbol"), dict) else None
     try:
         return deploy_copilot_draft_to_shadow(body, bars_by_symbol_override=bars_override)
@@ -1495,8 +1568,8 @@ def post_deploy_copilot_strategy_to_shadow(payload: Dict[str, Any] = Body(defaul
     response_model_exclude_unset=True,
 )
 def get_engine_shadow_arena():
-    """Return the live Shadow Alpha Arena fitness leaderboard, cross-strategy consensus picks, and virtual allocation plan."""
-    return build_shadow_arena_report(ensure_fleet=True)
+    """Return the live Shadow Alpha Arena fitness leaderboard, cross-strategy consensus picks, and virtual allocation plan (read-only)."""
+    return build_shadow_arena_report(ensure_fleet=False)
 
 
 @router.post(
@@ -1515,9 +1588,13 @@ def post_auto_prune_shadow_arena(payload: Dict[str, Any] = Body(default={})):
     response_model=EngineAutopilotDigestEmailResponse,
     response_model_exclude_unset=True,
 )
-def post_send_shadow_arena_digest_email(payload: Dict[str, Any] = Body(default={})):
-    """Send a plain-Chinese Resend Shadow Arena & Consensus Alpha Picks Digest email."""
+def post_send_shadow_arena_digest_email(
+    request: Request,
+    payload: Dict[str, Any] = Body(default={}),
+):
+    """Send a plain-Chinese Shadow Arena & Consensus Alpha Picks Digest email."""
     body = dict(payload or {})
+    _enforce_privileged_override_guard(request, body)
     return send_arena_alpha_digest_email(to=body.get("to") or body.get("recipients"))
 
 
@@ -1588,6 +1665,7 @@ def get_engine_symbol_quant_analysis(
     response_model_exclude_unset=True,
 )
 def post_launch_quant_analysis_to_shadow(
+    request: Request,
     symbol: str,
     payload: Dict[str, Any] = Body(default={}),
 ):
@@ -1595,6 +1673,7 @@ def post_launch_quant_analysis_to_shadow(
     from data_gateway.symbols import InvalidSymbolError
 
     body = dict(payload or {})
+    _enforce_privileged_override_guard(request, body)
     bars_override = body.get("bars_by_symbol") if isinstance(body.get("bars_by_symbol"), dict) else None
     try:
         return launch_quant_strategy_to_shadow(
@@ -1641,7 +1720,7 @@ def post_autopilot_email_vault_config(
     request: Request,
     payload: Dict[str, Any] = Body(default={}),
 ):
-    """Save Resend API-Key & recipient email encrypted with Fernet in PostgreSQL (write-only, masked, anti-tamper)."""
+    """Save email API-Key & recipient email encrypted with Fernet in DB (admin-only, write-only, masked)."""
     body = dict(payload or {})
     is_admin = bool(getattr(request.state, "can_access_private_data", False))
     try:
@@ -1655,7 +1734,7 @@ def post_autopilot_email_vault_config(
     except PermissionError as exc:
         raise HTTPException(
             status_code=403,
-            detail={"code": "EMAIL_VAULT_VERIFY_REQUIRED", "message": str(exc)},
+            detail={"code": "EMAIL_VAULT_ADMIN_REQUIRED", "message": str(exc)},
         ) from exc
     except ValueError as exc:
         raise HTTPException(
@@ -1664,7 +1743,8 @@ def post_autopilot_email_vault_config(
         ) from exc
 
     if bool(body.get("send_test_now", False)):
-        test_res = trigger_test_opportunity_email(to=None)
+        actor = str(getattr(request.state, "viewer_role", "admin") or "admin")
+        test_res = trigger_test_opportunity_email(to=None, enforce_daily_limit=True, actor=actor)
         saved["test_email_result"] = test_res
         if test_res.get("ok"):
             saved["message_plain_zh"] = (
@@ -1683,10 +1763,12 @@ def post_autopilot_email_vault_config(
     response_model_exclude_unset=True,
 )
 def post_autopilot_cron_tick(
+    request: Request,
     payload: Dict[str, Any] = Body(default={}),
 ):
-    """Unified idempotent 7x24 cron & browser-visit auto-catchup endpoint (`autopilot` | `morning_brief` | `if_stale`)."""
+    """Unified idempotent 7x24 cron tick (`autopilot` | `morning_brief` | `if_stale`). Requires admin or dedicated cron identity."""
     body = dict(payload or {})
+    _enforce_privileged_override_guard(request, body, allow_dispatch_flag=True)
     mode = str(body.get("mode") or "autopilot").strip().lower()
     dispatch_email = bool(body.get("dispatch_email", True))
     max_age_minutes = max(5, min(int(body.get("max_age_minutes", 360) or 360), 2880))
@@ -1717,10 +1799,12 @@ def get_autopilot_public_daily_brief(
     response_model_exclude_unset=True,
 )
 def post_autopilot_public_daily_brief(
+    request: Request,
     payload: Dict[str, Any] = Body(default={}),
 ):
-    """Rebuild today's Shadow Action Brief and optionally deliver it via Resend."""
+    """Rebuild today's Shadow Action Brief and optionally deliver it via email (admin-only)."""
     body = dict(payload or {})
+    _enforce_privileged_override_guard(request, body)
     bars_override = body.get("bars_by_symbol") if isinstance(body.get("bars_by_symbol"), dict) else None
     return build_public_shadow_daily_brief(
         force_refresh=bool(body.get("force_refresh", True)),
