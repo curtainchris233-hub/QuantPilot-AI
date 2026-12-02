@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import clsx from "clsx";
+import { useQueryClient } from "@tanstack/react-query";
 import {
   Award,
   Flame,
@@ -22,6 +23,8 @@ import {
   type EngineShadowArenaResponse,
   type ShadowArenaLeaderboardItem,
 } from "@/lib/api";
+import { buildCompositeQueryKey } from "@/lib/queryClient";
+import { useResource } from "@/hooks/useResource";
 import { useToast } from "@/components/motion";
 import {
   Badge,
@@ -38,6 +41,8 @@ import {
   Th,
   type PillTone,
 } from "@/components/ui";
+
+const SHADOW_ARENA_QUERY_KEY = buildCompositeQueryKey({ domain: "shadow.arena" });
 
 function tierTone(tier: string): PillTone {
   switch (tier) {
@@ -70,37 +75,43 @@ export function ShadowAlphaArenaPanel({
   onAfterPrune?: () => void;
 }) {
   const { toast } = useToast();
-  const [arena, setArena] = useState<EngineShadowArenaResponse | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  const queryClient = useQueryClient();
   const [pruning, setPruning] = useState(false);
   const [sendingDigest, setSendingDigest] = useState(false);
   const [digestTo, setDigestTo] = useState("");
   const [actionBanner, setActionBanner] = useState<string | null>(null);
 
-  const loadArena = useCallback(async (silent = false) => {
-    if (!silent) setLoading(true);
-    setError(null);
-    try {
-      const res = await fetchShadowArena();
-      setArena(res);
-    } catch (err) {
-      setError(err instanceof ApiError ? err.message : "暂未能读取影子盘竞技场数据");
-    } finally {
-      setLoading(false);
-    }
-  }, []);
+  const {
+    data: arena = null,
+    loading,
+    errorMessage: error,
+    refetch,
+  } = useResource<EngineShadowArenaResponse>({
+    queryKey: SHADOW_ARENA_QUERY_KEY,
+    queryFn: () => fetchShadowArena(),
+    freshness: "realtime",
+    errorFallback: "暂未能读取影子盘竞技场数据",
+  });
+
+  const loadArena = useCallback(
+    async (_silent = false) => {
+      await refetch();
+    },
+    [refetch],
+  );
 
   useEffect(() => {
-    void loadArena();
-  }, [loadArena, refreshKey]);
+    if (refreshKey > 0) {
+      void refetch();
+    }
+  }, [refetch, refreshKey]);
 
   const handleAutoPrune = async () => {
     setPruning(true);
     setActionBanner(null);
     try {
       const res = await autoPruneShadowArena({ dry_run: false });
-      setArena(res.arena);
+      queryClient.setQueryData(SHADOW_ARENA_QUERY_KEY, res.arena);
       setActionBanner(res.message_plain_zh);
       toast({
         tone: res.pruned_count > 0 ? "success" : "info",

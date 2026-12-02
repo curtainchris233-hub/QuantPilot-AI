@@ -1,8 +1,9 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useState } from "react";
 import { useRouter } from "next/navigation";
 import clsx from "clsx";
+import { useQueryClient } from "@tanstack/react-query";
 import { FlaskConical, Lock, RefreshCw, ShieldCheck } from "lucide-react";
 import {
   ApiError,
@@ -10,6 +11,8 @@ import {
   type OrderflowAblationResponse,
 } from "@/lib/api";
 import { labelAblationDecisionZh } from "@/lib/copy";
+import { buildCompositeQueryKey } from "@/lib/queryClient";
+import { useResource } from "@/hooks/useResource";
 import { useViewer } from "@/lib/viewer";
 import { InfoTip, MotionBar } from "@/components/motion";
 import {
@@ -23,40 +26,49 @@ import {
   Pill,
 } from "@/components/ui";
 
+const ABLATION_QUERY_KEY = buildCompositeQueryKey({ domain: "predictions.ablation" });
+
 export function OrderflowAblationCard() {
   const router = useRouter();
+  const queryClient = useQueryClient();
   const { canAccessPrivate } = useViewer();
-  const [data, setData] = useState<OrderflowAblationResponse | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [refreshing, setRefreshing] = useState(false);
-  const [err, setErr] = useState<string | null>(null);
+  const [forceRunning, setForceRunning] = useState(false);
+  const [forceErr, setForceErr] = useState<string | null>(null);
+
+  const { data, loading, errorMessage, refetch } = useResource<OrderflowAblationResponse>({
+    queryKey: ABLATION_QUERY_KEY,
+    queryFn: () => fetchOrderflowAblation(false),
+    freshness: "slow",
+    errorFallback: "暂时无法读取资金流因子增益检验结果",
+  });
 
   const load = useCallback(
     async (force = false) => {
-      if (force && !canAccessPrivate) {
+      if (!force) {
+        setForceErr(null);
+        await refetch();
+        return;
+      }
+      if (!canAccessPrivate) {
         router.push("/login?next=%2Fpredictions");
         return;
       }
-      if (force) setRefreshing(true);
-      else setLoading(true);
-      setErr(null);
+      setForceRunning(true);
+      setForceErr(null);
       try {
-        const res = await fetchOrderflowAblation(force);
-        setData(res);
+        const res = await fetchOrderflowAblation(true);
+        queryClient.setQueryData(ABLATION_QUERY_KEY, res);
       } catch (e) {
-        setErr((e as ApiError)?.message || "暂时无法读取资金流因子增益检验结果");
+        setForceErr((e as ApiError)?.message || "重新运行资金流因子增益检验失败");
       } finally {
-        setLoading(false);
-        setRefreshing(false);
+        setForceRunning(false);
       }
     },
-    [canAccessPrivate, router],
+    [canAccessPrivate, queryClient, refetch, router],
   );
 
-  useEffect(() => {
-    void load(false);
-  }, [load]);
-
+  const refreshing = forceRunning;
+  const err = forceErr ?? errorMessage;
   const decisionMeta = labelAblationDecisionZh(data?.decision);
 
   return (

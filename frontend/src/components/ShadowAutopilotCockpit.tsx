@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import clsx from "clsx";
+import { useQueryClient } from "@tanstack/react-query";
 import {
   Activity,
   ArrowRight,
@@ -28,6 +29,8 @@ import {
   type EngineFormalSignalItem,
 } from "@/lib/api";
 import { readSavedBaseCurrency, saveBaseCurrency, type DisplayCurrency } from "@/lib/format";
+import { buildCompositeQueryKey } from "@/lib/queryClient";
+import { useResource } from "@/hooks/useResource";
 import { useToast } from "@/components/motion";
 import {
   Badge,
@@ -36,12 +39,15 @@ import {
   CardHeader,
   EmptyBlock,
   ErrorBlock,
+  KpiCard,
   LoadingBlock,
   Notice,
   Pill,
   fmtMoney,
   type PillTone,
 } from "@/components/ui";
+
+const AUTOPILOT_STATUS_KEY = buildCompositeQueryKey({ domain: "shadow.autopilot.status" });
 
 type CockpitMode = "compact" | "full" | "email_only";
 
@@ -74,9 +80,7 @@ export function ShadowAutopilotCockpit({
   onAfterRun?: () => void;
 }) {
   const { toast } = useToast();
-  const [status, setStatus] = useState<EngineAutopilotStatusResponse | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  const queryClient = useQueryClient();
   const [runningCycle, setRunningCycle] = useState(false);
   const [testEmailTo, setTestEmailTo] = useState("");
   const [sendingTest, setSendingTest] = useState(false);
@@ -92,6 +96,18 @@ export function ShadowAutopilotCockpit({
 
   const autoCatchupAttemptedRef = useRef(false);
 
+  const {
+    data: status = null,
+    loading,
+    errorMessage: error,
+    refetch,
+  } = useResource<EngineAutopilotStatusResponse>({
+    queryKey: AUTOPILOT_STATUS_KEY,
+    queryFn: () => fetchShadowAutopilotStatus(),
+    freshness: "realtime",
+    errorFallback: "暂未能读取自动影子盘状态",
+  });
+
   useEffect(() => {
     const saved = readSavedBaseCurrency("CNY");
     if (saved === "CNY" || saved === "USD") {
@@ -104,22 +120,12 @@ export function ShadowAutopilotCockpit({
     saveBaseCurrency(next as DisplayCurrency);
   };
 
-  const loadStatus = useCallback(async (silent = false) => {
-    if (!silent) setLoading(true);
-    setError(null);
-    try {
-      const res = await fetchShadowAutopilotStatus();
-      setStatus(res);
-    } catch (err) {
-      setError(err instanceof ApiError ? err.message : "暂未能读取自动影子盘状态");
-    } finally {
-      setLoading(false);
-    }
-  }, []);
-
-  useEffect(() => {
-    void loadStatus();
-  }, [loadStatus]);
+  const loadStatus = useCallback(
+    async (_silent = false) => {
+      await refetch();
+    },
+    [refetch],
+  );
 
   // V7.0 Silent 7x24 browser-visit auto-catchup (`if_stale` > 6h)
   useEffect(() => {
@@ -141,14 +147,14 @@ export function ShadowAutopilotCockpit({
     })
       .then((tick) => {
         if (!tick.skipped_fresh && tick.status) {
-          setStatus(tick.status);
+          queryClient.setQueryData(AUTOPILOT_STATUS_KEY, tick.status);
           onAfterRun?.();
         }
       })
       .catch(() => {
         /* non-blocking silent catchup */
       });
-  }, [mode, status, onAfterRun]);
+  }, [mode, status, onAfterRun, queryClient]);
 
   const handleRunAutopilot = async () => {
     setRunningCycle(true);
@@ -159,7 +165,7 @@ export function ShadowAutopilotCockpit({
         dispatch_email: true,
         to: testEmailTo.trim() || undefined,
       });
-      setStatus(res.status);
+      queryClient.setQueryData(AUTOPILOT_STATUS_KEY, res.status);
       setLastRunBanner(res.summary_plain_zh);
       toast({
         tone: res.ok ? "success" : "warn",
@@ -566,72 +572,49 @@ export function ShadowAutopilotCockpit({
 
           {/* 4-KPI Profit Scorecard */}
           <div className="grid grid-cols-2 gap-2.5 lg:grid-cols-4">
-            <div className="rounded-subcard border border-line bg-panelSolid p-3">
-              <div className="flex items-center justify-between text-nano text-muted">
-                <span>影子盘折合总资产 ({displayCcy})</span>
-                <Wallet className="h-3.5 w-3.5 text-accent" aria-hidden />
-              </div>
-              <div className="num mt-1 text-title font-bold text-ink">
-                {fmtMoney(totalEqShown, 0, displayCcy)}
-              </div>
-              <div className="mt-0.5 text-nano text-muted">
-                初始虚拟本金 {fmtMoney(totalInitShown, 0, displayCcy)} · 实盘已锁定
-              </div>
-            </div>
-
-            <div className="rounded-subcard border border-line bg-panelSolid p-3">
-              <div className="flex items-center justify-between text-nano text-muted">
-                <span>累计模拟收益</span>
+            <KpiCard
+              label={`影子盘折合总资产 (${displayCcy})`}
+              icon={<Wallet className="h-3.5 w-3.5 text-accent" aria-hidden />}
+              value={fmtMoney(totalEqShown, 0, displayCcy)}
+              sub={`初始虚拟本金 ${fmtMoney(totalInitShown, 0, displayCcy)} · 实盘已锁定`}
+            />
+            <KpiCard
+              label="累计模拟收益"
+              icon={
                 <TrendingUp
                   className={clsx("h-3.5 w-3.5", retPositive ? "text-up" : "text-down")}
                   aria-hidden
                 />
-              </div>
-              <div
-                className={clsx(
-                  "num mt-1 text-title font-bold",
-                  retPositive ? "text-up" : "text-down",
-                )}
-              >
-                {status.total_return_pct >= 0 ? "+" : ""}
-                {status.total_return_pct.toFixed(2)}%
-              </div>
-              <div className="num mt-0.5 text-nano text-muted">
-                盈亏 {totalPnlShown >= 0 ? "+" : ""}
-                {fmtMoney(totalPnlShown, 0, displayCcy)} · 最大回撤 -{status.worst_drawdown_pct.toFixed(1)}%
-              </div>
-            </div>
-
-            <div className="rounded-subcard border border-line bg-panelSolid p-3">
-              <div className="flex items-center justify-between text-nano text-muted">
-                <span>跨市场策略组合</span>
-                <Activity className="h-3.5 w-3.5 text-accent" aria-hidden />
-              </div>
-              <div className="num mt-1 text-title font-bold text-ink">
-                {status.running_count}/{status.fleet_count} 套运行中
-              </div>
-              <div className="mt-0.5 text-nano text-muted">
-                已成交 <span className="num font-semibold text-ink">{status.total_virtual_trades}</span> 笔 · 有效机会{" "}
-                <span className="num font-semibold text-ink">{status.active_opportunities_count}</span> 条
-              </div>
-            </div>
-
-            <div className="rounded-subcard border border-line bg-panelSolid p-3">
-              <div className="flex items-center justify-between text-nano text-muted">
-                <span>5 日跟踪胜率与风控</span>
-                <ShieldCheck className="h-3.5 w-3.5 text-positive" aria-hidden />
-              </div>
-              <div className="num mt-1 text-title font-bold text-ink">
-                {status.posterior_stats?.win_rate_5d_pct != null
+              }
+              tone={retPositive ? "up" : "down"}
+              value={`${status.total_return_pct >= 0 ? "+" : ""}${status.total_return_pct.toFixed(2)}%`}
+              sub={`盈亏 ${totalPnlShown >= 0 ? "+" : ""}${fmtMoney(totalPnlShown, 0, displayCcy)} · 最大回撤 -${status.worst_drawdown_pct.toFixed(1)}%`}
+            />
+            <KpiCard
+              label="跨市场策略组合"
+              icon={<Activity className="h-3.5 w-3.5 text-accent" aria-hidden />}
+              value={`${status.running_count}/${status.fleet_count} 套运行中`}
+              sub={
+                <>
+                  已成交 <span className="num font-semibold text-ink">{status.total_virtual_trades}</span> 笔 · 有效机会{" "}
+                  <span className="num font-semibold text-ink">{status.active_opportunities_count}</span> 条
+                </>
+              }
+            />
+            <KpiCard
+              label="5 日跟踪胜率与风控"
+              icon={<ShieldCheck className="h-3.5 w-3.5 text-positive" aria-hidden />}
+              value={
+                status.posterior_stats?.win_rate_5d_pct != null
                   ? `${status.posterior_stats.win_rate_5d_pct.toFixed(1)}%`
-                  : "跟踪中"}
-              </div>
-              <div className="mt-0.5 text-nano text-muted">
-                {status.guardian_alert_count > 0
+                  : "跟踪中"
+              }
+              sub={
+                status.guardian_alert_count > 0
                   ? `${status.guardian_alert_count} 套触发回撤风控暂停`
-                  : `大盘保护伞在线 · 更新至 ${status.latest_watermark_date || "待首次推演"}`}
-              </div>
-            </div>
+                  : `大盘保护伞在线 · 更新至 ${status.latest_watermark_date || "待首次推演"}`
+              }
+            />
           </div>
 
           {/* 5-Strategy Cross-Market Fleet Grid */}

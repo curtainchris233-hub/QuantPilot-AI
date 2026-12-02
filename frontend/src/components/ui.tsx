@@ -2,8 +2,16 @@
 
 import clsx from "clsx";
 import Link from "next/link";
-import { type ElementType, ReactNode, useEffect, useId, useState } from "react";
-import { AlertCircle, Check, Loader2, RefreshCw } from "lucide-react";
+import {
+  forwardRef,
+  type ElementType,
+  type InputHTMLAttributes,
+  type ReactNode,
+  useEffect,
+  useId,
+  useState,
+} from "react";
+import { AlertCircle, Check, Loader2, Lock, RefreshCw } from "lucide-react";
 import { AnimatedNumber, MotionTabs, type MotionTabItem } from "@/components/motion";
 import { usePreferences } from "@/lib/preferences";
 export {
@@ -1061,3 +1069,103 @@ export function Sparkline({
     </svg>
   );
 }
+
+/* -------------------------- form & kpi primitives -------------------------- */
+
+/** Unified Glacier Glass text/number input primitive (replaces legacy components/ui/input). */
+export const Input = forwardRef<HTMLInputElement, InputHTMLAttributes<HTMLInputElement>>(
+  function Input({ className, type = "text", ...rest }, ref) {
+    return (
+      <input
+        ref={ref}
+        type={type}
+        className={clsx(
+          "flex min-h-[38px] w-full rounded-control border border-lineStrong bg-panelSolid px-3 py-1.5 text-label text-ink shadow-sm transition-colors duration-fast placeholder:text-mutedSoft focus-visible:border-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus/25 disabled:cursor-not-allowed disabled:opacity-50",
+          className,
+        )}
+        {...rest}
+      />
+    );
+  },
+);
+
+export type KpiTone = "default" | "up" | "down" | "positive" | "negative" | "accent" | "caution";
+
+const KPI_TONE_CLASS: Record<KpiTone, string> = {
+  default: "text-ink",
+  up: "text-up",
+  down: "text-down",
+  positive: "text-positive",
+  negative: "text-negative",
+  accent: "text-accentStrong",
+  caution: "text-caution",
+};
+
+/** Compact Glacier subcard KPI tile with strict tabular-nums alignment and optional icon/subtext. */
+export function KpiCard({
+  label,
+  value,
+  sub,
+  icon,
+  tone = "default",
+  className,
+}: {
+  label: ReactNode;
+  value: ReactNode;
+  sub?: ReactNode;
+  icon?: ReactNode;
+  tone?: KpiTone;
+  className?: string;
+}) {
+  return (
+    <div className={clsx("rounded-subcard border border-line bg-panelSolid p-3", className)}>
+      <div className="flex items-center justify-between gap-2 text-nano text-muted">
+        <span className="truncate">{label}</span>
+        {icon ? <span className="shrink-0">{icon}</span> : null}
+      </div>
+      <div className={clsx("num mt-1 text-title font-bold leading-tight", KPI_TONE_CLASS[tone])}>
+        {value}
+      </div>
+      {sub ? <div className="num mt-0.5 text-nano text-muted">{sub}</div> : null}
+    </div>
+  );
+}
+
+/** Unified permission boundary banner for public/local read-only vs admin actions. */
+export function PermissionNotice({
+  title,
+  description,
+  loginHref,
+  loginLabel = "前往登录",
+  className,
+}: {
+  title: string;
+  description: ReactNode;
+  loginHref?: string;
+  loginLabel?: string;
+  className?: string;
+}) {
+  return (
+    <div
+      role="status"
+      className={clsx(
+        "flex flex-wrap items-center justify-between gap-3 rounded-subcard border border-accent/25 bg-accentSoft/60 px-3.5 py-2.5 text-micro text-inkSoft",
+        className,
+      )}
+    >
+      <div className="flex min-w-0 items-start gap-2">
+        <Lock className="mt-0.5 h-3.5 w-3.5 shrink-0 text-accentStrong" aria-hidden />
+        <div className="min-w-0">
+          <div className="font-semibold text-ink">{title}</div>
+          <div className="mt-0.5 leading-relaxed text-muted">{description}</div>
+        </div>
+      </div>
+      {loginHref ? (
+        <Button size="sm" variant="secondary" href={loginHref}>
+          {loginLabel}
+        </Button>
+      ) : null}
+    </div>
+  );
+}
+

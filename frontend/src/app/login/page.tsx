@@ -5,17 +5,7 @@ import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { AlertCircle, ArrowRight, CheckCircle2, LogOut, ShieldCheck } from "lucide-react";
 import { authClient } from "@/lib/auth-client";
-import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardFooter,
-  CardHeader,
-  CardTitle,
-} from "@/components/ui/card";
-import { Input } from "@/components/ui/input";
+import { Badge, Button, Card, CardHeader, Input, PageHead } from "@/components/ui";
 
 function sanitizeReturnPath(raw: string | null): string {
   if (!raw) return "/";
@@ -98,38 +88,37 @@ function LoginFormInner() {
   };
 
   return (
-    <div className="mx-auto max-w-xl py-6">
-      <div className="mb-4">
-        <h1 className="text-h1 font-semibold tracking-tight text-ink">账户与访问控制</h1>
-        <p className="mt-1 text-label text-muted">
-          公开访客可直接使用跨市场行情、免费证据链研报、选股雷达与单标回测；私有组合、日报投递历史、即时通知管理及受控交易执行需管理员认证。
-        </p>
-      </div>
+    <div className="mx-auto max-w-xl space-y-4 py-6">
+      <PageHead
+        stage="系统 · 权限管理"
+        title="账户与访问控制"
+        subtitle="公开访客可直接使用跨市场行情、AI 证据链研报、选股雷达与回测；私有组合、早晚报管理及实盘风控变更需管理员认证。"
+      />
 
       <Card>
-        <CardHeader>
-          <div className="flex items-center justify-between gap-2">
-            <CardTitle className="flex items-center gap-2">
-              <ShieldCheck className="h-4 w-4 text-accent" aria-hidden />
-              登录 QuantPilot AI
-            </CardTitle>
-            {user ? (
-              <Badge variant={isAdmin ? "accent" : "positive"}>
+        <CardHeader
+          icon={<ShieldCheck className="h-4 w-4 text-accent" aria-hidden />}
+          title="登录 QuantPilot AI"
+          description={
+            <>
+              管理员账户由项目维护者统一开通（不开放公开自助注册）。
+              {nextPath !== "/" ? (
+                <span className="num ml-1 text-inkSoft">登录成功后将返回：{nextPath}</span>
+              ) : null}
+            </>
+          }
+          aside={
+            user ? (
+              <Badge tone={isAdmin ? "accent" : "positive"}>
                 {isAdmin ? "管理员已授权" : "只读账户"}
               </Badge>
             ) : (
-              <Badge variant="secondary">公开只读</Badge>
-            )}
-          </div>
-          <CardDescription>
-            管理员账户由项目维护者统一开通（不开放公开自助注册）。
-            {nextPath !== "/" ? (
-              <span className="num ml-1 text-inkSoft">登录成功后将返回：{nextPath}</span>
-            ) : null}
-          </CardDescription>
-        </CardHeader>
+              <Badge tone="neutral">公开只读</Badge>
+            )
+          }
+        />
 
-        <CardContent className="space-y-4">
+        <div className="space-y-4 border-t border-line p-4">
           {isPending ? (
             <div className="rounded-control border border-line bg-panelAlt px-3 py-4 text-label text-muted">
               正在检查当前会话状态…
@@ -147,22 +136,20 @@ function LoginFormInner() {
               </div>
 
               <div className="flex flex-wrap gap-2">
-                <Button asChild variant="default">
-                  <Link href={nextPath}>
-                    {nextPath !== "/" ? "返回原页面继续操作" : "进入投资工作台"}
-                    <ArrowRight className="h-4 w-4" aria-hidden />
-                  </Link>
+                <Button variant="primary" href={nextPath}>
+                  {nextPath !== "/" ? "返回原页面继续操作" : "进入投资工作台"}
+                  <ArrowRight className="h-4 w-4" aria-hidden />
                 </Button>
-                <Button asChild variant="secondary">
-                  <Link href="/research">前往 AI 研报</Link>
+                <Button variant="secondary" href="/research">
+                  前往 AI 研报
                 </Button>
                 <Button
                   type="button"
-                  variant="outline"
+                  variant="ghost"
                   onClick={handleSignOut}
                   disabled={submitting}
+                  icon={<LogOut className="h-4 w-4" aria-hidden />}
                 >
-                  <LogOut className="h-4 w-4" aria-hidden />
                   退出登录
                 </Button>
               </div>
@@ -204,7 +191,7 @@ function LoginFormInner() {
                   onChange={(e) => setPassword(e.target.value)}
                 />
               </div>
-              <Button type="submit" className="w-full" disabled={submitting}>
+              <Button type="submit" variant="primary" className="w-full" loading={submitting}>
                 {submitting ? "正在验证身份…" : "登录并同步权限"}
               </Button>
             </form>
@@ -229,14 +216,14 @@ function LoginFormInner() {
               <span>{infoMsg}</span>
             </div>
           ) : null}
-        </CardContent>
+        </div>
 
-        <CardFooter className="justify-between text-micro text-muted">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-line bg-panelAlt/40 px-4 py-3 text-micro text-muted">
           <span>不登录亦可完整使用公开研究、选股雷达与单标回测</span>
           <Link href={nextPath} className="font-medium text-accentStrong hover:underline">
             以公开只读模式返回 →
           </Link>
-        </CardFooter>
+        </div>
       </Card>
     </div>
   );
