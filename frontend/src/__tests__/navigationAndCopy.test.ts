@@ -7,16 +7,16 @@ import {
   SETTINGS_NAV_ITEM,
   isNavItemActive,
   resolvePageContext,
-} from "@/lib/navigation";
-import { resolveMarketColorPalette } from "@/lib/marketColors";
+} from "../lib/navigation";
+import { resolveMarketColorPalette } from "../lib/marketColors";
 import {
   ALERT_TIER_COPY,
   labelAblationDecisionZh,
   labelAllocationMethodZh,
   labelExecutionFillZh,
   labelModelGateZh,
-} from "@/lib/copy";
-import { RESOURCE_STALE_MS } from "@/hooks/useResource";
+} from "../lib/copy";
+import { RESOURCE_STALE_MS } from "../hooks/useResource";
 
 describe("7-Item IA Navigation & Unified Research Hub", () => {
   it("exposes exactly 7 primary nav items across 3 investor workflow stages plus utility /settings", () => {

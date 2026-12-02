@@ -2,8 +2,8 @@
 
 import { useCallback } from "react";
 import { useQuery, type QueryKey } from "@tanstack/react-query";
-import { ApiError } from "@/lib/api";
-import { COPY_COMMON } from "@/lib/copy";
+import { ApiError } from "../lib/api";
+import { COPY_COMMON } from "../lib/copy";
 
 export type ResourceFreshness = "realtime" | "standard" | "slow";
 

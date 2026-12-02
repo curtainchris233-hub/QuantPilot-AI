@@ -1521,13 +1521,19 @@ def test_t1_f17_05_frontend_honesty_labels_eod_and_measured_v2(e2e_helpers):
     eod_key_re = re.compile(r"""(?:['"]EOD['"]|\bEOD)\s*:""")
     assert eod_key_re.search(ui_code), "ui.tsx QUALITY_LABEL must explicitly map EOD"
 
-    # page.tsx must map EOD in BOTH QUALITY_META and TrustPanel (not just one)
+    # page.tsx must map EOD in BOTH QUALITY_META and TrustPanel (inline or modularized)
     trust_parts = re.split(r"\b(?:function|const)\s+TrustPanel\b", page_code, maxsplit=1)
-    assert len(trust_parts) == 2, "page.tsx must define TrustPanel"
-    page_before_trust, page_trust = trust_parts
+    if len(trust_parts) == 2:
+        page_before_trust, page_trust = trust_parts
+    else:
+        assert re.search(r"""\bTrustPanel\b""", page_code), "page.tsx must define or import TrustPanel"
+        trust_panel_path = e2e_helpers.REPO_ROOT / "frontend" / "src" / "features" / "workbench" / "TrustPanel.tsx"
+        assert trust_panel_path.is_file(), "Modularized TrustPanel.tsx must exist when imported by page.tsx"
+        page_before_trust = page_code
+        page_trust = _strip_ts_comments(trust_panel_path.read_text(encoding="utf-8"))
     assert eod_key_re.search(page_before_trust), "page.tsx QUALITY_META must explicitly map EOD"
     assert re.search(r"""(?:['"]EOD['"]|\bEOD)\s*:|===\s*['"]EOD['"]|\.EOD\b""", page_trust), (
-        "page.tsx TrustPanel must explicitly count/render EOD"
+        "TrustPanel must explicitly count/render EOD"
     )
 
     # stock/[symbol]/page.tsx must reference measured_v2 in executable TS code (not a comment)
