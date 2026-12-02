@@ -202,24 +202,12 @@ def save_resend_vault_config(
     Never echoes back the raw API key. Enforces anti-tampering verification when
     updating an already-configured DB vault from a public session.
     """
-    existing = load_decrypted_resend_vault()
-    existing_recips = _parse_clean_emails(existing.get("alert_email_to"))
-    existing_key = str(existing.get("api_key") or "").strip()
+    # SEC-02: Only administrators (or local_research owners) may modify persisted email vault configuration.
+    if not is_admin:
+        raise PermissionError("仅管理员可配置或修改邮件外发参数，请先登录管理员账号。")
 
-    # Anti-tamper check: if DB already holds a configured recipient, non-admin callers must confirm it
-    if not is_admin and existing_recips:
-        provided_verify = str(verify_current_email or "").strip().lower()
-        primary_existing = existing_recips[0].lower()
-        # Also allow when caller is keeping the exact same recipient email and only updating/re-saving
-        incoming_recips_check = _parse_clean_emails(alert_email_to)
-        same_primary = bool(incoming_recips_check and incoming_recips_check[0].lower() == primary_existing)
-        if not provided_verify and not (same_primary and not existing_key):
-            if provided_verify != primary_existing:
-                raise PermissionError(
-                    f"当前已绑定收件邮箱（{_mask_addr(existing_recips[0])}），修改配置请先输入原完整收件邮箱进行校验。"
-                )
-        elif provided_verify and provided_verify != primary_existing:
-            raise PermissionError("原收件邮箱校验不一致，已拒绝覆盖邮件配置。")
+    existing = load_decrypted_resend_vault()
+    existing_key = str(existing.get("api_key") or "").strip()
 
     clean_in_key = str(api_key or "").strip()
     if clean_in_key:

@@ -1,6 +1,6 @@
 {
   "name": "quantpilot-ai-desktop",
-  "version": "4.5.0",
+  "version": "4.6.0",
   "private": true,
   "description": "QuantPilot AI Desktop Workstation Shell (Electron + Next.js Standalone + Bundled Python Local Research Sidecar)",
   "author": "QuantPilot AI",

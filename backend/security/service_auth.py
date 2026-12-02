@@ -95,9 +95,6 @@ PUBLIC_COMPUTE_ROUTES = {
     "/api/strategy-lab/factors/evaluate",
     "/api/trading/portfolio/diagnostics",
     "/api/trading/onchain/pretrade-check",
-    "/api/trading/shadow/sessions",
-    "/api/trading/shadow/sessions/{session_id}/step",
-    "/api/trading/shadow/sessions/step-all",
     "/api/screener/scan",
     "/api/scoring/custom-evaluate",
     "/api/engine/compile",
@@ -110,23 +107,13 @@ PUBLIC_COMPUTE_ROUTES = {
     "/api/engine/backtest/portfolio",
     "/api/engine/evolution/run",
     "/api/engine/factors/evaluate",
-    "/api/engine/versions",
-    "/api/engine/deployments",
-    "/api/engine/deployments/{deployment_id}/step",
-    "/api/engine/autopilot/run",
-    "/api/engine/autopilot/cron-tick",
-    "/api/engine/autopilot/email-vault",
-    "/api/engine/autopilot/daily-brief",
-    "/api/engine/autopilot/test-email",
-    "/api/engine/autopilot/arena/auto-prune",
-    "/api/engine/autopilot/send-digest",
     "/api/engine/copilot/synthesize",
-    "/api/engine/copilot/deploy-shadow",
-    "/api/engine/quant-analysis/{symbol}/launch-shadow",
 }
-PUBLIC_SHADOW_PATCH_ROUTES = {
-    "/api/engine/deployments/{deployment_id}",
-    "/api/trading/shadow/sessions/{session_id}",
+# Public shadow PATCH mutations are disabled in cloud mode (SEC-02); require admin or local_research.
+PUBLIC_SHADOW_PATCH_ROUTES: set[str] = set()
+# Dedicated least-privilege cron identity (`X-QuantPilot-User-Role: cron` + `X-QuantPilot-Service-Secret`).
+CRON_ALLOWED_ROUTES = {
+    "/api/engine/autopilot/cron-tick",
 }
 # External webhook routes that enforce their own mandatory constant-time HMAC secret verification.
 WEBHOOK_HMAC_ROUTES = {
@@ -178,16 +165,27 @@ def require_gateway_access(request: Request) -> None:
         request.state.access_tier = "LOCAL_DEV"
         request.state.runtime_mode = runtime_mode
         request.state.can_access_private_data = True
+        request.state.is_cron = False
         return
 
     _require_gateway_secret(request.headers.get("X-QuantPilot-Service-Secret"))
-    is_admin = request.headers.get("X-QuantPilot-User-Role") == "admin"
-    request.state.viewer_role = "admin" if is_admin else "public"
-    request.state.access_tier = "ADMIN" if is_admin else "PUBLIC_READ_ONLY"
+    raw_role = (request.headers.get("X-QuantPilot-User-Role") or "").strip().lower()
+    is_admin = raw_role == "admin"
+    is_cron = raw_role == "cron"
+    request.state.viewer_role = "admin" if is_admin else ("cron" if is_cron else "public")
+    request.state.access_tier = "ADMIN" if is_admin else ("CRON" if is_cron else "PUBLIC_READ_ONLY")
     request.state.runtime_mode = runtime_mode
     request.state.can_access_private_data = is_admin
+    request.state.is_cron = is_cron
     if is_admin:
         return
+    if is_cron:
+        if request.method == "POST" and route in CRON_ALLOWED_ROUTES:
+            return
+        raise HTTPException(
+            status_code=403,
+            detail={"code": "CRON_SCOPE_FORBIDDEN", "message": "定时任务身份仅允许触发授权调度接口。"},
+        )
 
     private_scope = any(
         value.strip().upper() == "PRIVATE_OWNER"

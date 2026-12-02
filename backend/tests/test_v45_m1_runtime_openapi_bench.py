@@ -98,13 +98,15 @@ def test_b01_gitignore_env_template_and_baseline_docs():
     )
     assert res.returncode == 0
 
+    canonical_version = (REPO_ROOT / "VERSION").read_text(encoding="utf-8").strip()
     env_example = (REPO_ROOT / ".env.example").read_text(encoding="utf-8")
-    assert "APP_VERSION=4.5.0" in env_example
+    assert f"APP_VERSION={canonical_version}" in env_example
+    assert "DEBUG=false" in env_example
     assert "RUNTIME_MODE=" in env_example
     assert "QUANTPILOT_USER_DATA_DIR=" in env_example
     assert "LOCAL_SESSION_TOKEN=" in env_example
-    # Existing v4.4.0 health contract default preserved in Python config
-    assert settings.APP_VERSION == "4.4.0"
+    # Unified canonical version across root VERSION, .env.example, backend/config.py, frontend & desktop
+    assert settings.APP_VERSION == canonical_version
 
     roadmap = (REPO_ROOT / "docs" / "ROADMAP.md").read_text(encoding="utf-8")
     assert "Where QuantPilot AI Stands Today (`v4.3.0`)" not in roadmap
@@ -1328,7 +1330,8 @@ def test_a04_bff_route_ts_origin_token_floor_and_cloud_fallback(tmp_path: Path):
         encoding="utf-8",
     )
     (harness_dir / "lib" / "redis.ts").write_text(
-        "export async function checkRateLimit(_k: string, _o: unknown) { return { success: true, limit: 60, remaining: 59 }; }\n",
+        "export async function checkRateLimit(_k: string, _o: unknown) { return { success: true, limit: 60, remaining: 59, reset: 0, backend: 'memory-fallback' as const }; }\n"
+        "export async function checkDailyBudget(_k: string, _l = 20, _o?: { failClosed?: boolean }) { return { allowed: true, used: 1, limit: _l, remaining: Math.max(0, _l - 1), backend: 'memory-fallback' as const }; }\n",
         encoding="utf-8",
     )
     (harness_dir / "tsconfig.json").write_text(

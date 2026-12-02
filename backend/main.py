@@ -108,7 +108,7 @@ def _quantpilot_custom_openapi():
 
     schema = get_openapi(
         title=app.title,
-        version="4.4.0",
+        version=settings.APP_VERSION,
         description=app.description,
         routes=app.routes,
     )

@@ -30,7 +30,7 @@ export function GlossaryPopover({
       <div className="flex items-center justify-between border-b border-line px-3.5 py-2.5">
         <div>
           <div className="text-label font-semibold text-ink">常用术语与风控边界速查</div>
-          <div className="text-[10.5px] text-muted">用大白话讲清每个指标的含义与使用边界</div>
+          <div className="text-nano text-muted">用大白话讲清每个指标的含义与使用边界</div>
         </div>
         <button
           type="button"
@@ -49,7 +49,7 @@ export function GlossaryPopover({
           >
             <div className="font-semibold text-ink">{g.term}</div>
             <p className="mt-0.5 leading-relaxed text-inkSoft">{g.summary}</p>
-            <p className="mt-1 text-[10.5px] text-muted">风险边界：{g.boundary}</p>
+            <p className="mt-1 text-nano text-muted">风险边界：{g.boundary}</p>
           </div>
         ))}
       </div>

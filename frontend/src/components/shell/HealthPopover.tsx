@@ -40,7 +40,7 @@ export function HealthPopover({
       <div className="flex items-center justify-between gap-2 border-b border-line pb-2">
         <div>
           <div className="text-label font-semibold text-ink">{healthStatusLabelZh}</div>
-          <div className="num text-[10px] text-muted">
+          <div className="num text-nano text-muted">
             检查时间：{lastHealthCheckedAt ? relativeTimeZh(lastHealthCheckedAt) : "检测中"}
             {typeof probeLatencyMs === "number" ? ` · 响应 ${probeLatencyMs.toFixed(0)}ms` : ""}
           </div>
@@ -55,7 +55,7 @@ export function HealthPopover({
           <RefreshCw className={clsx("h-3.5 w-3.5", probingHealth && "qp-spinner")} aria-hidden />
         </button>
       </div>
-      <p className="mt-2 text-[11px] leading-relaxed text-muted">{healthImpactNoteZh}</p>
+      <p className="mt-2 text-nano leading-relaxed text-muted">{healthImpactNoteZh}</p>
       <ul className="mt-2 max-h-[260px] space-y-1.5 overflow-y-auto pr-0.5">
         {subsystemRows.map((row) => {
           const st = String(row.status || "").toUpperCase();
@@ -85,7 +85,7 @@ export function HealthPopover({
                 <span className="font-medium text-ink">{row.name}</span>
                 <span
                   className={clsx(
-                    "rounded-pill px-1.5 py-0.5 text-[10px] font-semibold",
+                    "rounded-pill px-1.5 py-0.5 text-nano font-semibold",
                     ok
                       ? "bg-positiveSoft text-positive"
                       : warn
@@ -96,7 +96,7 @@ export function HealthPopover({
                   {ok ? "正常" : warn ? "待命/受限" : "异常"}
                 </span>
               </div>
-              <div className="mt-0.5 text-[10.5px] text-muted">{row.desc}</div>
+              <div className="mt-0.5 text-nano text-muted">{row.desc}</div>
             </li>
           );
         })}

@@ -5,6 +5,7 @@ import clsx from "clsx";
 import {
   BookOpenText,
   ChevronRight,
+  KeyRound,
   Search,
   Sparkles,
   Star,
@@ -17,6 +18,14 @@ export interface SymbolSearchMatch {
   symbol: string;
   name: string;
   market: string;
+}
+
+const ADMIN_LOGIN_KEYWORDS = ["登录", "管理员", "admin", "login", "signin", "sign in"];
+
+function matchesAdminLoginKeyword(raw: string): boolean {
+  const q = raw.trim().toLowerCase();
+  if (!q) return false;
+  return ADMIN_LOGIN_KEYWORDS.some((kw) => kw.includes(q) || q.includes(kw));
 }
 
 export function GlobalSymbolSearch({
@@ -41,6 +50,7 @@ export function GlobalSymbolSearch({
   onEscape,
   onHoverIdx,
   onNavigate,
+  onNavigateAdminLogin,
   onTogglePin,
 }: {
   topSearchRef: RefObject<HTMLInputElement | null>;
@@ -64,8 +74,11 @@ export function GlobalSymbolSearch({
   onEscape: () => void;
   onHoverIdx: (idx: number) => void;
   onNavigate: (sym: string, target: "contextual" | "stock" | "trend" | "predictions" | "research") => void;
+  onNavigateAdminLogin?: () => void;
   onTogglePin: (sym: string) => void;
 }) {
+  const showAdminShortcut = Boolean(onNavigateAdminLogin && matchesAdminLoginKeyword(query));
+
   return (
     <div
       className="relative"
@@ -77,11 +90,11 @@ export function GlobalSymbolSearch({
     >
       <form role="search" onSubmit={onSubmit}>
         <label htmlFor="glacier-global-search" className="sr-only">
-          搜索股票代码或名称
+          搜索股票代码、名称或管理命令
         </label>
         <div
           className={clsx(
-            "flex h-9 w-[172px] items-center gap-2 rounded-pill border bg-panelSolid/90 px-3 shadow-[inset_0_1px_2px_rgba(50,96,150,0.06)] transition-[border-color,background-color] duration-fast ease-snappy lg:w-[296px]",
+            "flex h-9 w-[172px] items-center gap-2 rounded-pill border bg-panelSolid/95 px-3 shadow-[inset_0_1px_2px_rgba(50,96,150,0.06)] transition-[border-color,background-color] duration-fast ease-snappy lg:w-[296px]",
             searchError
               ? "border-negative/60 ring-2 ring-negative/20"
               : searchFocused
@@ -93,6 +106,10 @@ export function GlobalSymbolSearch({
           <input
             id="glacier-global-search"
             ref={topSearchRef}
+            role="combobox"
+            aria-expanded={searchFocused && presenceMounted}
+            aria-controls="glacier-global-search-listbox"
+            aria-autocomplete="list"
             value={query}
             onFocus={() => onFocusChange(true)}
             onChange={(e) => onQueryChange(e.target.value)}
@@ -106,9 +123,12 @@ export function GlobalSymbolSearch({
               } else if (e.key === "ArrowUp" && matchedSymbols.length > 0) {
                 e.preventDefault();
                 onArrowMove(-1);
+              } else if (e.key === "Enter" && showAdminShortcut && matchedSymbols.length === 0 && !queryValid) {
+                e.preventDefault();
+                onNavigateAdminLogin?.();
               }
             }}
-            placeholder="搜代码或名称（NVDA / 腾讯 / 600519）"
+            placeholder="搜代码、名称或输入「管理员登录」"
             autoComplete="off"
             spellCheck={false}
             className="w-full min-w-0 bg-transparent text-label text-ink placeholder:text-mutedSoft focus:outline-none"
@@ -123,7 +143,7 @@ export function GlobalSymbolSearch({
               <X className="h-3 w-3" aria-hidden />
             </button>
           ) : (
-            <kbd className="hidden shrink-0 rounded-md border border-line bg-panelAlt px-1.5 py-0.5 font-sans text-[10px] font-medium text-muted sm:inline-block">
+            <kbd className="hidden shrink-0 rounded-md border border-line bg-panelAlt px-1.5 py-0.5 font-sans text-nano font-medium text-muted sm:inline-block">
               ⌘K
             </kbd>
           )}
@@ -132,8 +152,11 @@ export function GlobalSymbolSearch({
 
       {presenceMounted ? (
         <div
+          id="glacier-global-search-listbox"
+          role="listbox"
+          aria-label="全局搜索与快捷入口"
           className={clsx(
-            "glass-card-dense absolute right-0 top-11 z-50 w-[336px] origin-top-right p-2.5 shadow-raised",
+            "absolute right-0 top-11 z-50 w-[340px] origin-top-right rounded-[16px] border border-lineStrong bg-panelSolid/95 p-2.5 shadow-raised backdrop-blur-md",
             "transition-[transform,opacity] duration-fast ease-out-expo",
             presenceState === "open"
               ? "translate-y-0 scale-100 opacity-100"
@@ -151,9 +174,32 @@ export function GlobalSymbolSearch({
 
           {query.trim() ? (
             <div className="space-y-1.5">
+              {showAdminShortcut ? (
+                <div className="pb-1">
+                  <div className="px-2 py-0.5 text-nano font-medium text-muted">快捷命令</div>
+                  <button
+                    type="button"
+                    role="option"
+                    aria-selected={matchedSymbols.length === 0}
+                    data-testid="search-admin-login"
+                    onMouseDown={(e) => {
+                      e.preventDefault();
+                      onNavigateAdminLogin?.();
+                    }}
+                    className="pressable mt-1 flex w-full items-center justify-between rounded-control border border-accent/35 bg-accentSoft/70 px-2.5 py-2 text-left text-label font-semibold text-accentStrong hover:bg-accentSoft"
+                  >
+                    <span className="inline-flex items-center gap-2">
+                      <KeyRound className="h-4 w-4 shrink-0" aria-hidden />
+                      <span>前往管理员登录</span>
+                    </span>
+                    <ChevronRight className="h-4 w-4 shrink-0" aria-hidden />
+                  </button>
+                </div>
+              ) : null}
+
               {matchedSymbols.length > 0 ? (
                 <div>
-                  <div className="px-2 py-0.5 text-[10.5px] font-medium text-muted">
+                  <div className="px-2 py-0.5 text-nano font-medium text-muted">
                     匹配标的（↑↓ 选择，Enter 直达{recentModuleLabel}）
                   </div>
                   <div className="mt-1 space-y-0.5">
@@ -161,6 +207,8 @@ export function GlobalSymbolSearch({
                       <button
                         key={m.symbol}
                         type="button"
+                        role="option"
+                        aria-selected={idx === activeSearchIdx}
                         onMouseDown={(e) => {
                           e.preventDefault();
                           onNavigate(m.symbol, "contextual");
@@ -177,14 +225,14 @@ export function GlobalSymbolSearch({
                           <strong className="num font-semibold text-ink">{m.symbol}</strong>
                           <span className="truncate text-micro text-muted">{m.name}</span>
                         </span>
-                        <span className="rounded-pill border border-line bg-panelSolid px-1.5 py-0.5 text-[10px] text-muted">
+                        <span className="rounded-pill border border-line bg-panelSolid px-1.5 py-0.5 text-nano text-muted">
                           {m.market}
                         </span>
                       </button>
                     ))}
                   </div>
                 </div>
-              ) : !queryValid ? (
+              ) : !queryValid && !showAdminShortcut ? (
                 <div className="rounded-control border border-line bg-panelAlt/80 px-3 py-2.5 text-micro text-inkSoft">
                   <div className="font-semibold text-ink">未找到匹配标的「{query.trim()}」</div>
                   <p className="mt-1 text-muted">
@@ -199,7 +247,7 @@ export function GlobalSymbolSearch({
                           e.preventDefault();
                           onNavigate(sym, "contextual");
                         }}
-                        className="num pressable rounded-pill border border-line bg-panelSolid px-2 py-0.5 text-[11px] font-medium text-ink hover:border-accent hover:text-accentStrong"
+                        className="num pressable rounded-pill border border-line bg-panelSolid px-2 py-0.5 text-nano font-medium text-ink hover:border-accent hover:text-accentStrong"
                       >
                         {sym}
                       </button>
@@ -210,7 +258,7 @@ export function GlobalSymbolSearch({
 
               {queryValid ? (
                 <div className="border-t border-line pt-1.5">
-                  <div className="px-2 py-0.5 text-[10.5px] font-medium text-muted">
+                  <div className="px-2 py-0.5 text-nano font-medium text-muted">
                     快速直达 · <span className="num font-semibold text-ink">{normalizedQuery}</span>
                   </div>
                   <button
@@ -264,7 +312,7 @@ export function GlobalSymbolSearch({
             <div className="space-y-2.5">
               {pinnedSymbols.length > 0 ? (
                 <div>
-                  <div className="flex items-center justify-between px-2 py-0.5 text-[10.5px] font-medium text-muted">
+                  <div className="flex items-center justify-between px-2 py-0.5 text-nano font-medium text-muted">
                     <span className="inline-flex items-center gap-1">
                       <Star className="h-3 w-3 fill-caution text-caution" aria-hidden />
                       我的常用
@@ -305,7 +353,7 @@ export function GlobalSymbolSearch({
               ) : null}
               {recent.length > 0 ? (
                 <div>
-                  <div className="flex items-center justify-between px-2 py-0.5 text-[10.5px] font-medium text-muted">
+                  <div className="flex items-center justify-between px-2 py-0.5 text-nano font-medium text-muted">
                     <span>最近查看</span>
                     <span>直达{recentModuleLabel}</span>
                   </div>
@@ -327,7 +375,7 @@ export function GlobalSymbolSearch({
                 </div>
               ) : null}
               <div>
-                <div className="px-2 py-0.5 text-[10.5px] font-medium text-muted">常用跨市场标的</div>
+                <div className="px-2 py-0.5 text-nano font-medium text-muted">常用跨市场标的</div>
                 <div className="mt-1 flex flex-wrap gap-1.5 px-1">
                   {POPULAR_SYMBOLS.slice(0, 6).map((p) => {
                     const pinned = pinnedSymbols.includes(p.symbol);

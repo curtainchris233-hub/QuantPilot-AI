@@ -525,7 +525,7 @@ export function RealtimeMonitorPanel() {
                           ) : (
                             <Pill tone="caution">研究候选 · 非自动实盘</Pill>
                           )}
-                          <span className="rounded-pill border border-line bg-surface px-2 py-0.5 text-[10.5px] font-medium text-muted">
+                          <span className="rounded-pill border border-line bg-surface px-2 py-0.5 text-nano font-medium text-muted">
                             第 {ev.episode_id} 轮 · {CATEGORY_LABEL[ev.category] || ev.category}
                           </span>
                         </div>
@@ -572,7 +572,7 @@ export function RealtimeMonitorPanel() {
                       ev.risk_budget_pct != null) && (
                       <div className="num grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-5">
                         <div className="rounded-control border border-line/60 bg-surface/70 px-2.5 py-1.5">
-                          <div className="text-[10.5px] text-muted">参考入场区间</div>
+                          <div className="text-nano text-muted">参考入场区间</div>
                           <div className="text-micro font-semibold text-ink">
                             {ev.entry_low != null && ev.entry_high != null
                               ? `${fmtMoney(ev.entry_low, 2, ccy)} – ${fmtMoney(ev.entry_high, 2, ccy)}`
@@ -582,26 +582,26 @@ export function RealtimeMonitorPanel() {
                           </div>
                         </div>
                         <div className="rounded-control border border-line/60 bg-surface/70 px-2.5 py-1.5">
-                          <div className="text-[10.5px] text-muted">止损参考位</div>
+                          <div className="text-nano text-muted">止损参考位</div>
                           <div className="text-micro font-semibold text-negative">
                             {ev.stop_loss != null ? fmtMoney(ev.stop_loss, 2, ccy) : "—"}
                           </div>
                         </div>
                         <div className="rounded-control border border-line/60 bg-surface/70 px-2.5 py-1.5">
-                          <div className="text-[10.5px] text-muted">止盈目标 T1 / T2</div>
+                          <div className="text-nano text-muted">止盈目标 T1 / T2</div>
                           <div className="text-micro font-semibold text-positive">
                             {ev.target_1 != null ? fmtMoney(ev.target_1, 2, ccy) : "—"}
                             {ev.target_2 != null ? ` / ${fmtMoney(ev.target_2, 2, ccy)}` : ""}
                           </div>
                         </div>
                         <div className="rounded-control border border-line/60 bg-surface/70 px-2.5 py-1.5">
-                          <div className="text-[10.5px] text-muted">预计风险收益比</div>
+                          <div className="text-nano text-muted">预计风险收益比</div>
                           <div className="text-micro font-semibold text-ink">
                             {ev.risk_reward_ratio != null ? `${ev.risk_reward_ratio.toFixed(2)} : 1` : "—"}
                           </div>
                         </div>
                         <div className="rounded-control border border-line/60 bg-surface/70 px-2.5 py-1.5">
-                          <div className="text-[10.5px] text-muted">建议风险预算</div>
+                          <div className="text-nano text-muted">建议风险预算</div>
                           <div className="text-micro font-semibold text-ink">
                             {ev.risk_budget_pct != null ? `${ev.risk_budget_pct.toFixed(2)}% 净值` : "—"}
                           </div>
@@ -633,7 +633,7 @@ export function RealtimeMonitorPanel() {
                     </div>
 
                     {/* Provenance, Historical Stats & End-to-End Latency Strip */}
-                    <div className="flex flex-wrap items-center justify-between gap-2 border-t border-line/50 pt-2 text-[11px] text-muted">
+                    <div className="flex flex-wrap items-center justify-between gap-2 border-t border-line/50 pt-2 text-nano text-muted">
                       <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
                         <span>来源：{ev.data_source || "gateway"}</span>
                         {qualMeta ? <Pill tone={qualMeta.tone}>{qualMeta.text}</Pill> : null}

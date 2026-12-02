@@ -71,14 +71,14 @@ export function SrAnchorLadderCard({ data }: { data: SrAnchorResponse | null }) 
           <div className="flex flex-col justify-between rounded-subcard border border-accent/35 bg-accentSoft/45 px-3 py-2">
             <div className="flex items-center justify-between gap-1 text-nano">
               <span className="font-bold text-accentStrong">实时现价锚比</span>
-              <span className="rounded-pill bg-panelSolid px-1.5 py-0.5 text-[10px] font-semibold text-inkSoft">
+              <span className="rounded-pill bg-panelSolid px-1.5 py-0.5 text-nano font-semibold text-inkSoft">
                 盘中零漂移
               </span>
             </div>
             <div className="num mt-1 text-[17px] font-bold tracking-tight text-ink">
               {fmtMoney(spot, 2, ccy)}
             </div>
-            <div className="mt-0.5 text-[10.5px] text-muted">
+            <div className="mt-0.5 text-nano text-muted">
               {data.flipped_resistance
                 ? `上方互换反压 ${fmtMoney(data.flipped_resistance, 2, ccy)}`
                 : data.flipped_support
@@ -153,14 +153,14 @@ function AnchorTile({
         <span className="num text-[15px] font-bold text-ink">{fmtMoney(lvl.price, 2, ccy)}</span>
         <span
           className={clsx(
-            "num text-[11px] font-semibold",
+            "num text-nano font-semibold",
             dist >= 0 ? "text-positive" : "text-negative",
           )}
         >
           {fmtPct(dist)}
         </span>
       </div>
-      <div className="mt-0.5 truncate text-[10.5px] text-muted" title={lvl.dynamic_role_zh || lvl.role_zh}>
+      <div className="mt-0.5 truncate text-nano text-muted" title={lvl.dynamic_role_zh || lvl.role_zh}>
         {lvl.dynamic_role_zh || lvl.role_zh}
       </div>
     </div>

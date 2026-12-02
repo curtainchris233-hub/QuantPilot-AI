@@ -21,3 +21,23 @@ Vercel 网页项目的根目录设为 `frontend`。PR 的预览由 Vercel 的 Gi
 本仓库只在 `main` 的三项检查全部通过后发布正式版。发布任务先构建并检查网页和后端，再切换线上入口。切换后会核对网站能读取策略列表。若检查失败，任务会尝试恢复上一版，并在 GitHub Actions 显示结果。
 
 仓库所有者需将能管理现有两个 Vercel 项目的团队访问令牌保存为 GitHub Actions 仓库机密 `VERCEL_TOKEN`。请在网页设置直接保存。缺少机密时，测试照常运行，发布步骤会显示提示。保存后可以在 GitHub Actions 的「CI」里选择 `main` 并手动运行一次，后续合并会自动触发。后端项目需开启对较大 Python 应用包的支持，设置 `VERCEL_SUPPORT_LARGE_FUNCTIONS=1`。
+
+## 生产安全与定时任务运维清单
+
+1. **配置高强度 `CRON_SECRET`（必需）**：在 Vercel 前端项目环境变量中配置至少 24 字符的随机 `CRON_SECRET`（例如 `openssl rand -hex 24`）。`/api/cron/autopilot` 采用 Fail-Closed 策略：未配置或长度不足 24 字符时直接返回 `503`，校验失败返回 `401`。
+2. **线上影子策略一次性去重（历史库升级必跑）**：在合入唯一索引保护后，对已存在的线上 Supabase PostgreSQL 执行一次预演与去重，清理历史并发产生的重复内置影子策略副本与早期访客测试策略：
+   ```bash
+   # 先预演确认待归档条目（只读）
+   DATABASE_URL="<DIRECT_POSTGRES_URL>" backend/.venv/bin/python scripts/dedupe_shadow_fleet.py --dry-run
+   # 确认无误后执行应用（保留每组最早活跃版本，其余软归档）
+   DATABASE_URL="<DIRECT_POSTGRES_URL>" backend/.venv/bin/python scripts/dedupe_shadow_fleet.py --apply
+   ```
+3. **发信域与外发边界**：演示站未配置已验证的发信域名与管理员发信密钥时，默认仅站内生成每日早晚报。如需启用 Resend 邮件推送，请配置 `RESEND_API_KEY`、`ALERT_EMAIL_TO` 及已验证域名的 `ALERT_EMAIL_FROM`；管理员测试发信内置每日限额与审计记录，公开访客无法触发外发或覆盖收件箱。
+4. **安全响应头与数据库备份**：`frontend/vercel.json` 与 `deploy/Caddyfile` 已配置 `Strict-Transport-Security`、`Permissions-Policy` 与 `Content-Security-Policy-Report-Only`。执行 `deploy/backup_db.sh` 时，建议设置 `BACKUP_AGE_RECIPIENT`（配合 `age`）或 `BACKUP_ENCRYPTION_KEY`（配合 OpenSSL AES-256-CBC PBKDF2）并开启 `REQUIRE_ENCRYPTED_R2_UPLOAD=true`，避免未加密备份上传至对象存储。
+
+## 中长期架构演进：常驻后端引擎解耦
+
+当前 Vercel Serverless 适合无状态 Next.js Web、BFF 网关与认证层，但对于多标的网格进化、长周期回测与常驻 APScheduler 定时调度存在冷启动与执行时长上限。建议中期演进为混合架构：
+
+- **Vercel**：仅托管 `frontend/`（Next.js Web UI + BFF 代理 + Better Auth + 限流网关），通过 `BACKEND_URL` 与 `INTERNAL_SERVICE_SECRET` 指向后端。
+- **常驻容器（2C4G VPS Docker Compose / Fly.io / Railway）**：部署 `backend/Dockerfile`（已启用非 root `quantpilot` 用户、`DEBUG=false` 与 `/healthz` 健康检查）及 `backend/worker.py`，连接同一 Supabase / TimescaleDB 实例与 Redis 缓存，彻底消除 Serverless 冷启动与长回测超时冲突。

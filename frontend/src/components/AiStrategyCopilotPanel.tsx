@@ -24,6 +24,8 @@ import {
   type EngineCopilotPresetItem,
   type EngineCopilotSynthesizeResponse,
 } from "@/lib/api";
+import { useViewer } from "@/lib/viewer";
+import { saveVisitorShadowStrategy } from "@/lib/visitorSandbox";
 import type { PortfolioDraftPrefill } from "@/components/PortfolioBacktestEvolutionPanel";
 import { ChevronToggle, Collapsible, useToast } from "@/components/motion";
 import {
@@ -38,14 +40,14 @@ import {
 
 const UNIVERSE_OPTIONS = [
   { value: "", label: "自动按大白话识别标的池（推荐）" },
-  { value: "pool:US", label: "美股核心池 (pool:US)" },
-  { value: "pool:CN", label: "A 股核心池 (pool:CN)" },
-  { value: "pool:HK", label: "港股重点池 (pool:HK)" },
-  { value: "pool:CRYPTO", label: "加密现货池 (pool:CRYPTO)" },
-  { value: "theme:semiconductor", label: "AI 半导体与晶圆设备池" },
-  { value: "theme:ai_infra", label: "AI 算力基础设施池" },
-  { value: "theme:optical", label: "光通信与高速互联池" },
-  { value: "theme:power", label: "电力电网与核能基荷池" },
+  { value: "pool:US", label: "美股核心池" },
+  { value: "pool:CN", label: "A 股核心池" },
+  { value: "pool:HK", label: "港股重点池" },
+  { value: "pool:CRYPTO", label: "加密现货池" },
+  { value: "theme:semiconductor", label: "半导体与晶圆设备主线" },
+  { value: "theme:ai_infra", label: "AI 算力基础设施主线" },
+  { value: "theme:optical", label: "光通信与高速互联主线" },
+  { value: "theme:power", label: "电力电网与核能基荷主线" },
 ];
 
 const DEFAULT_PRESETS: EngineCopilotPresetItem[] = [
@@ -105,6 +107,8 @@ export function AiStrategyCopilotPanel({
   onSendToPortfolio?: (draft: PortfolioDraftPrefill) => void;
 }) {
   const { toast } = useToast();
+  const { ready: viewerReady, canMutate: viewerCanMutate } = useViewer();
+  const canMutate = viewerReady && viewerCanMutate;
   const [presets, setPresets] = useState<EngineCopilotPresetItem[]>(DEFAULT_PRESETS);
   const [llmConfigured, setLlmConfigured] = useState(false);
   const [prompt, setPrompt] = useState(() => initialPrompt?.trim() || DEFAULT_PRESETS[0].prompt);
@@ -181,6 +185,25 @@ export function AiStrategyCopilotPanel({
 
   const handleDeployToShadow = async () => {
     if (!draft) return;
+    if (!canMutate) {
+      const saved = saveVisitorShadowStrategy({
+        name_zh: draft.name_zh,
+        universe_ref: draft.universe_ref,
+        benchmark_symbol: draft.benchmark_symbol,
+        source_code: draft.source_code,
+        prompt: draft.prompt,
+        max_allowed_dd_pct: draft.max_allowed_dd_pct,
+      });
+      const msg = `已将「${saved.name_zh}」保存在当前浏览器本地模拟沙箱（不影响线上共享模拟盘）。如需写入云端持续自动跟踪，请登录管理员账号。`;
+      setDeployedBanner(msg);
+      toast({
+        tone: "success",
+        title: "已保存至浏览器本地模拟沙箱",
+        description: msg,
+        action: { label: "管理员登录 →", href: "/login?next=/strategy?tab=copilot" },
+      });
+      return;
+    }
     setDeploying(true);
     setDeployedBanner(null);
     try {
@@ -203,12 +226,12 @@ export function AiStrategyCopilotPanel({
         tone: "success",
         title: `已投入自动影子虚拟盘 (${res.version_tag})`,
         description: res.summary_plain_zh,
-        action: { label: "去影子盘竞技场看战绩 →", href: "/trading" },
+        action: { label: "去模拟盘竞技场看战绩 →", href: "/trading" },
       });
     } catch (err) {
       toast({
         tone: "danger",
-        title: "投入自动影子盘失败",
+        title: "投入模拟盘失败",
         description: err instanceof ApiError ? err.message : "请稍后重试",
       });
     } finally {
@@ -240,7 +263,7 @@ export function AiStrategyCopilotPanel({
             <span className="flex flex-wrap items-center gap-2">
               <Bot className="h-4 w-4 text-accent" aria-hidden />
               <span>AI 一句话写策略 · 自动回测 & 一键投入影子盘</span>
-              <Pill tone="positive">安全 AST 编译 · 零代码门槛</Pill>
+              <Pill tone="positive">策略规则校验通过 · 零代码门槛</Pill>
               <Badge tone={llmConfigured ? "accent" : "neutral"}>
                 {llmConfigured ? "大模型精调 + 确定性引擎双保底" : "确定性量化合成引擎（免 Key 即用）"}
               </Badge>
@@ -273,7 +296,7 @@ export function AiStrategyCopilotPanel({
                 >
                   <Sparkles className="h-3 w-3 text-accent" aria-hidden />
                   <span>{item.title_zh}</span>
-                  <span className="rounded-pill bg-panelAlt px-1.5 py-0.5 text-[10px] text-muted">
+                  <span className="rounded-pill bg-panelAlt px-1.5 py-0.5 text-nano text-muted">
                     {item.badge_zh}
                   </span>
                 </button>
@@ -562,7 +585,7 @@ export function AiStrategyCopilotPanel({
               >
                 <span className="inline-flex items-center gap-1.5">
                   <Code2 className="h-3.5 w-3.5 text-accent" aria-hidden />
-                  <span>查看已通过安全 AST 编译的 Strategy DSL 规则源码</span>
+                  <span>查看进阶策略规则明细（已通过安全校验）</span>
                   <span className="num text-nano font-normal text-muted">
                     指纹 {draft.code_hash.slice(0, 10)} · 引用字段 {draft.referenced_fields.join(", ")}
                   </span>

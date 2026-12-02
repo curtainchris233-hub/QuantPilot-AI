@@ -327,12 +327,9 @@ class UziSkillAdapter:
 
         # Honest provenance label (SC-7): never claim 66 personas executed when 3 rules ran
         if self.mounted:
-            source_tag = (
-                f"UZI-Skill v{self.version} (deterministic 3-school rules; "
-                f"{self.investor_count} upstream personas detected)"
-            )
+            source_tag = f"多维度规则综合评估（扩展规则集 · {self.investor_count} 组视角）"
         else:
-            source_tag = "QuantPilot Builtin Multi-School Jury (deterministic 3-school rules)"
+            source_tag = "多维度规则综合评估（内置三派规则引擎）"
 
         return {
             "investment_modifier": inv_mod,

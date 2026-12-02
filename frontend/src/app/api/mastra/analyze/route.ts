@@ -67,9 +67,7 @@ export async function GET(req: NextRequest) {
         bear_thesis: r.bearThesis,
         risk_verdict: r.riskVerdict,
         synthesis_markdown: r.synthesisMarkdown,
-        r2_object_key: r.r2ObjectKey,
         model_name: r.modelName,
-        created_by: r.createdBy,
         created_at: r.createdAt.toISOString(),
       })),
     });

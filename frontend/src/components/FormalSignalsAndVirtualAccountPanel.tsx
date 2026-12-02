@@ -44,6 +44,7 @@ import {
   type EngineStrategyVersionItem,
   type EngineVirtualAccountResponse,
 } from "@/lib/api";
+import { labelExecutionStatusZh, labelUniversePoolZh } from "@/lib/copy";
 import {
   Badge,
   Button,
@@ -447,12 +448,12 @@ export function FormalSignalsAndVirtualAccountPanel() {
                           >
                             {sig.symbol}
                           </Link>
-                          <div className="text-[11px] text-muted">{sig.market} · 闭合日 {sig.bar_date}</div>
+                          <div className="text-nano text-muted">{sig.market} · 闭合日 {sig.bar_date}</div>
                         </Td>
                         <Td>
                           <Pill tone={act.tone}>{act.label}</Pill>
-                          <div className="num mt-0.5 text-[11px] text-muted">
-                            {sig.prev_weight_pct}% → {sig.target_weight_pct}%（{sig.execution_status}）
+                          <div className="num mt-0.5 text-nano text-muted">
+                            {sig.prev_weight_pct}% → {sig.target_weight_pct}%（{labelExecutionStatusZh(sig.execution_status).label}）
                           </div>
                         </Td>
                         <Td className="text-micro">
@@ -541,7 +542,7 @@ export function FormalSignalsAndVirtualAccountPanel() {
                   从不可变策略版本新建部署 / 独立虚拟账户
                 </span>
               }
-              description="绑定已固化的策略版本（锁定代码与参数），零真金按四市场规则在次日开盘（NEXT_OPEN）记录虚拟持仓、滑点费用与前向净值；回撤越线自动由策略健康守护器暂停。"
+              description="绑定已固化的策略版本（锁定规则与参数），使用虚拟资金按四市场规则在次日开盘价模拟成交，真实计入滑点费用与前向净值；回撤越线自动暂停。"
             />
 
             {versions.length === 0 ? (
@@ -564,7 +565,7 @@ export function FormalSignalsAndVirtualAccountPanel() {
                   >
                     {versions.map((v) => (
                       <option key={v.id} value={v.id}>
-                        [{v.verdict}] {v.name_zh} ({v.version_tag} · {v.universe_ref})
+                        [{v.verdict === "PASS" ? "已通过" : "观察中"}] {v.name_zh}（{v.version_tag} · {labelUniversePoolZh(v.universe_ref)}）
                       </option>
                     ))}
                   </select>
@@ -580,7 +581,7 @@ export function FormalSignalsAndVirtualAccountPanel() {
                     className="w-full rounded-lg border border-border bg-surface px-2.5 py-2 text-body text-ink"
                   >
                     <option value="VIRTUAL_PAPER">虚拟模拟账户 + 信号记账（推荐）</option>
-                    <option value="FORMAL_NOTIFY">纯正式信号通知（仅限 PASS 版本）</option>
+                    <option value="FORMAL_NOTIFY">纯正式信号通知（仅限已通过验证版本）</option>
                     <option value="RESEARCH_OBSERVE">纯研究观察（不记正式战绩）</option>
                   </select>
                 </label>
@@ -628,8 +629,8 @@ export function FormalSignalsAndVirtualAccountPanel() {
           {/* Deployments List */}
           <Card>
             <CardHeader
-              title="运行中的策略部署与策略健康守护（HEALTHY → WATCH → PAUSED）"
-              description="点击「推进闭合水位」可按日线水位幂等扫描最新行情并执行次日开盘虚拟撮合（重复点击零重复信号）。"
+              title="运行中的策略部署与健康守护（健康 → 警戒 → 自动暂停）"
+              description="点击「推进闭合水位」可按日线水位幂等扫描最新行情并按次日开盘价模拟撮合（重复点击零重复信号）。"
             />
 
             {deployments.length === 0 ? (
@@ -664,11 +665,11 @@ export function FormalSignalsAndVirtualAccountPanel() {
                               {dep.version_tag}
                             </Badge>
                           </div>
-                          <div className="text-[11px] text-muted">{dep.universe_ref}</div>
+                          <div className="text-nano text-muted">{labelUniversePoolZh(dep.universe_ref)}</div>
                         </Td>
                         <Td className="text-micro">
                           <Pill tone={dep.classification === "FORMAL" ? "positive" : "caution"}>
-                            {dep.classification === "FORMAL" ? "FORMAL 正式" : "RESEARCH 观察"}
+                            {dep.classification === "FORMAL" ? "正式策略" : "研究观察"}
                           </Pill>
                           <div className="num mt-0.5 text-muted">
                             水位：{dep.last_watermark_date || "尚未初始化"}
@@ -693,7 +694,7 @@ export function FormalSignalsAndVirtualAccountPanel() {
                         <Td>
                           <Pill tone={gm.tone}>{gm.label}</Pill>
                           {dep.guardian_reason_zh ? (
-                            <div className="mt-0.5 max-w-[230px] truncate text-[11px] text-muted" title={dep.guardian_reason_zh}>
+                            <div className="mt-0.5 max-w-[230px] truncate text-nano text-muted" title={dep.guardian_reason_zh}>
                               {dep.guardian_reason_zh}
                             </div>
                           ) : null}

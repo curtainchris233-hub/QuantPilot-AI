@@ -390,14 +390,14 @@ export default function OnchainSpotRiskPanel() {
                 {/* Key Quantitative Friction Metrics */}
                 <div className="num grid grid-cols-2 gap-2 sm:grid-cols-4">
                   <div className="rounded-control border border-line/70 bg-panelAlt/60 px-2.5 py-2">
-                    <div className="text-[10.5px] text-muted">池子 TVL / ±2% 深度</div>
+                    <div className="text-nano text-muted">池子 TVL / ±2% 深度</div>
                     <div className="mt-0.5 text-micro font-semibold text-ink">
                       {fmtMoney(evalResult.metrics.pool_tvl_usd, 0, "USD")} /{" "}
                       {fmtMoney(evalResult.metrics.depth_2pct_usd, 0, "USD")}
                     </div>
                   </div>
                   <div className="rounded-control border border-line/70 bg-panelAlt/60 px-2.5 py-2">
-                    <div className="text-[10.5px] text-muted">预估价格冲击</div>
+                    <div className="text-nano text-muted">预估价格冲击</div>
                     <div
                       className={clsx(
                         "mt-0.5 text-micro font-semibold",
@@ -411,14 +411,14 @@ export default function OnchainSpotRiskPanel() {
                     </div>
                   </div>
                   <div className="rounded-control border border-line/70 bg-panelAlt/60 px-2.5 py-2">
-                    <div className="text-[10.5px] text-muted">Gas 估算 / 占比</div>
+                    <div className="text-nano text-muted">Gas 估算 / 占比</div>
                     <div className="mt-0.5 text-micro font-semibold text-ink">
                       {fmtMoney(evalResult.metrics.gas_estimate_usd, 2, "USD")}（
                       {evalResult.metrics.gas_notional_pct.toFixed(2)}%）
                     </div>
                   </div>
                   <div className="rounded-control border border-line/70 bg-panelAlt/60 px-2.5 py-2">
-                    <div className="text-[10.5px] text-muted">总摩擦成本 / 最少到手</div>
+                    <div className="text-nano text-muted">总摩擦成本 / 最少到手</div>
                     <div className="mt-0.5 text-micro font-semibold text-ink">
                       {evalResult.metrics.total_friction_bps.toFixed(1)} bps ·{" "}
                       {fmtMoney(evalResult.metrics.min_amount_out_usd, 0, "USD")}
@@ -471,7 +471,7 @@ export default function OnchainSpotRiskPanel() {
                       </span>
                       <Pill tone="accent">私钥零触碰 · 未广播</Pill>
                     </div>
-                    <pre className="overflow-x-auto rounded border border-line/70 bg-panelAlt p-2.5 font-mono text-[11px] text-inkSoft">
+                    <pre className="overflow-x-auto rounded border border-line/70 bg-panelAlt p-2.5 font-mono text-nano text-inkSoft">
                       {JSON.stringify(evalResult.unsigned_intent, null, 2)}
                     </pre>
                   </div>
@@ -642,7 +642,7 @@ export default function OnchainSpotRiskPanel() {
                             <span className="num font-semibold text-ink">{item.symbol}</span>
                           </div>
                           <div
-                            className="mt-0.5 font-mono text-[10.5px] text-muted"
+                            className="mt-0.5 font-mono text-nano text-muted"
                             title={item.contract_address}
                           >
                             {shortAddr(item.contract_address)}

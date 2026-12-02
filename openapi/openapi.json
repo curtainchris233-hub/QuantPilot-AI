@@ -2749,10 +2749,36 @@
             "title": "Email Status",
             "type": "object"
           },
+          "filled_orders_count": {
+            "default": 0,
+            "title": "Filled Orders Count",
+            "type": "integer"
+          },
           "fleet_count": {
             "default": 0,
             "title": "Fleet Count",
             "type": "integer"
+          },
+          "formal_active_count": {
+            "default": 0,
+            "title": "Formal Active Count",
+            "type": "integer"
+          },
+          "fx_source": {
+            "default": "fallback_reference_anchor",
+            "title": "Fx Source",
+            "type": "string"
+          },
+          "fx_updated_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fx Updated At"
           },
           "guardian_alert_count": {
             "default": 0,
@@ -2799,6 +2825,17 @@
             "title": "Paused Count",
             "type": "integer"
           },
+          "portfolio_max_drawdown_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Portfolio Max Drawdown Pct"
+          },
           "posterior_stats": {
             "additionalProperties": true,
             "default": {},
@@ -2821,6 +2858,16 @@
             },
             "title": "Recent Signals",
             "type": "array"
+          },
+          "rejected_orders_count": {
+            "default": 0,
+            "title": "Rejected Orders Count",
+            "type": "integer"
+          },
+          "research_active_count": {
+            "default": 0,
+            "title": "Research Active Count",
+            "type": "integer"
           },
           "running_count": {
             "default": 0,
@@ -19219,7 +19266,7 @@
   "info": {
     "description": "Professional AI Research and Quantitative Investment Decision Platform",
     "title": "QuantPilot AI",
-    "version": "4.4.0"
+    "version": "4.6.0"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -19794,7 +19841,7 @@
     },
     "/api/engine/autopilot/arena": {
       "get": {
-        "description": "Return the live Shadow Alpha Arena fitness leaderboard, cross-strategy consensus picks, and virtual allocation plan.",
+        "description": "Return the live Shadow Alpha Arena fitness leaderboard, cross-strategy consensus picks, and virtual allocation plan (read-only).",
         "operationId": "get_engine_shadow_arena_api_engine_autopilot_arena_get",
         "responses": {
           "200": {
@@ -19860,7 +19907,7 @@
     },
     "/api/engine/autopilot/cron-tick": {
       "post": {
-        "description": "Unified idempotent 7x24 cron & browser-visit auto-catchup endpoint (`autopilot` | `morning_brief` | `if_stale`).",
+        "description": "Unified idempotent 7x24 cron tick (`autopilot` | `morning_brief` | `if_stale`). Requires admin or dedicated cron identity.",
         "operationId": "post_autopilot_cron_tick_api_engine_autopilot_cron_tick_post",
         "requestBody": {
           "content": {
@@ -19948,7 +19995,7 @@
         ]
       },
       "post": {
-        "description": "Rebuild today's Shadow Action Brief and optionally deliver it via Resend.",
+        "description": "Rebuild today's Shadow Action Brief and optionally deliver it via email (admin-only).",
         "operationId": "post_autopilot_public_daily_brief_api_engine_autopilot_daily_brief_post",
         "requestBody": {
           "content": {
@@ -20012,7 +20059,7 @@
         ]
       },
       "post": {
-        "description": "Save Resend API-Key & recipient email encrypted with Fernet in PostgreSQL (write-only, masked, anti-tamper).",
+        "description": "Save email API-Key & recipient email encrypted with Fernet in DB (admin-only, write-only, masked).",
         "operationId": "post_autopilot_email_vault_config_api_engine_autopilot_email_vault_post",
         "requestBody": {
           "content": {
@@ -20164,7 +20211,7 @@
     },
     "/api/engine/autopilot/send-digest": {
       "post": {
-        "description": "Send a plain-Chinese Resend Shadow Arena & Consensus Alpha Picks Digest email.",
+        "description": "Send a plain-Chinese Shadow Arena & Consensus Alpha Picks Digest email.",
         "operationId": "post_send_shadow_arena_digest_email_api_engine_autopilot_send_digest_post",
         "requestBody": {
           "content": {
@@ -20208,7 +20255,7 @@
     },
     "/api/engine/autopilot/status": {
       "get": {
-        "description": "Return live Autonomous Shadow Virtual-Paper fleet status, active trade opportunities, and Resend readiness.",
+        "description": "Return live Autonomous Shadow Virtual-Paper fleet status, active trade opportunities, and mail readiness (read-only).",
         "operationId": "get_engine_autopilot_status_api_engine_autopilot_status_get",
         "responses": {
           "200": {
@@ -20230,7 +20277,7 @@
     },
     "/api/engine/autopilot/test-email": {
       "post": {
-        "description": "Send a clearly marked plain-Chinese Trade Opportunity Alert test email via Resend API-Key.",
+        "description": "Send a clearly marked plain-Chinese Trade Opportunity Alert test email to the verified recipient only (rate-limited 5/day).",
         "operationId": "post_test_engine_opportunity_email_api_engine_autopilot_test_email_post",
         "requestBody": {
           "content": {

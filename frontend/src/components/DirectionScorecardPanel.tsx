@@ -88,7 +88,7 @@ export function DirectionScorecardPanel({
   const scorecardQuery = useQuery({
     queryKey: queryKeys.scorecard({ symbol, timeframe }),
     queryFn: ({ signal }) => fetchDirectionScorecard({ symbol, timeframe, limit: 30 }, { signal }),
-    enabled: Boolean(symbol),
+    enabled: Boolean(symbol) && canMutate,
   });
 
   const freezeMutation = useMutation({
@@ -166,7 +166,7 @@ export function DirectionScorecardPanel({
               value={direction}
               onChange={(e) => setDirection(e.target.value as ScorecardDirection)}
               aria-label="判断方向选择"
-              className="h-7 rounded-control border border-lineStrong bg-panelSolid px-2 text-nano text-ink"
+              className="h-8 rounded-control border border-lineStrong bg-panelSolid px-2 text-nano text-ink"
             >
               <option value="UP">看涨</option>
               <option value="DOWN">看跌</option>
@@ -219,7 +219,7 @@ export function DirectionScorecardPanel({
             </div>
           </div>
           <div className="rounded-control border border-line bg-panelSolid p-2">
-            <div className="text-nano text-muted">平均最大浮盈 / 浮亏</div>
+            <div className="text-nano text-muted">平均最大浮盈 / 最大浮亏</div>
             <div className="num mt-0.5 font-semibold text-ink">
               <span className="text-positive">
                 {summary.avg_mfe != null ? fmtPct(summary.avg_mfe) : "—"}
@@ -231,7 +231,7 @@ export function DirectionScorecardPanel({
             </div>
           </div>
           <div className="rounded-control border border-line bg-panelSolid p-2">
-            <div className="text-nano text-muted">中性 NEUTRAL / 总记录</div>
+            <div className="text-nano text-muted">观望记录 / 总记录</div>
             <div className="num mt-0.5 font-semibold text-ink">
               {summary.neutral_count} / {summary.total_count}
             </div>
@@ -239,26 +239,35 @@ export function DirectionScorecardPanel({
         </div>
       ) : null}
 
-      {scorecardQuery.isLoading ? (
+      {!canMutate ? (
+        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-line bg-panelAlt/35 px-4 py-3 text-micro text-inkSoft">
+          <span>
+            趋势判断复盘本属于私人记录账本，登录后可记下看涨/看跌判断并由系统自动跟踪 12 根 K 线后的胜率与回撤。
+          </span>
+          <Button size="sm" variant="primary" href="/login?next=/trend">
+            管理员登录
+          </Button>
+        </div>
+      ) : scorecardQuery.isLoading ? (
         <div className="border-t border-line px-4 py-4 text-center text-micro text-muted">
-          正在读取 {symbol} ({timeframe}) 冻结方向记分卡…
+          正在读取 {symbol}（{timeframe}）趋势判断复盘记录…
         </div>
       ) : items.length === 0 ? (
         <div className="border-t border-line">
           <EmptyBlock
-            title="暂无冻结方向判断记录"
-            description="点击右上角「冻结当前判断」将当前缠论结构锚价与止损/目标位不可篡改归档，12 根 K 线后验证胜率。"
+            title="暂无趋势判断复盘记录"
+            description="点击右上角「记下当前判断」把当前价位与止损/目标位归档，等市场走完 12 根 K 线后自动核对胜率。"
           />
         </div>
       ) : (
         <TableWrap>
           <thead>
             <tr>
-              <Th>发布时刻 (UTC)</Th>
-              <Th>方向</Th>
-              <Th align="right">锚价 / SL / TP</Th>
-              <Th>评估状态</Th>
-              <Th align="right">命中 / MFE / MAE</Th>
+              <Th>记录时间</Th>
+              <Th>判断方向</Th>
+              <Th align="right">锚价 / 止损 / 目标</Th>
+              <Th>验证状态</Th>
+              <Th align="right">命中 / 最大浮盈 / 最大浮亏</Th>
               <Th align="right">跳图回放</Th>
             </tr>
           </thead>
@@ -271,13 +280,15 @@ export function DirectionScorecardPanel({
                   : item.direction === "DOWN"
                     ? "negative"
                     : "caution";
+              const dirLabel =
+                item.direction === "UP" ? "看涨" : item.direction === "DOWN" ? "看跌" : "震荡观望";
               return (
                 <tr key={String(item.id)} className="border-t border-line/60 hover:bg-panelAlt/60">
                   <Td className="num text-nano text-muted">
                     {String(item.published_at_utc || "").slice(0, 16).replace("T", " ")}
                   </Td>
                   <Td>
-                    <Pill tone={dirTone}>{item.direction}</Pill>
+                    <Pill tone={dirTone}>{dirLabel}</Pill>
                   </Td>
                   <Td align="right" className="num text-nano text-inkSoft">
                     {fmtMoney(item.anchor_price, 2, currency)}

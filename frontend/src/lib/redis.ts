@@ -70,16 +70,17 @@ export type RateLimitResult = {
   limit: number;
   remaining: number;
   reset: number;
-  backend: "upstash" | "memory-fallback";
+  backend: "upstash" | "memory-fallback" | "fail-closed";
 };
 
 export async function checkRateLimit(
   identifier: string,
-  options?: { prefix?: string; limit?: number; window?: Duration },
+  options?: { prefix?: string; limit?: number; window?: Duration; failClosed?: boolean },
 ): Promise<RateLimitResult> {
   const prefix = options?.prefix ?? "qp:rl";
   const limit = options?.limit ?? 60;
   const window = options?.window ?? "1 m";
+  const failClosed = Boolean(options?.failClosed);
 
   const limiter = getLimiter(prefix, limit, window);
   if (limiter) {
@@ -93,7 +94,16 @@ export async function checkRateLimit(
         backend: "upstash",
       };
     } catch {
-      // Degrade cleanly to local memory window if Upstash is transiently unreachable.
+      if (failClosed) {
+        return {
+          success: false,
+          limit,
+          remaining: 0,
+          reset: Date.now() + parseWindowMs(window),
+          backend: "fail-closed",
+        };
+      }
+      // Degrade cleanly to local memory window for read routes if Upstash is transiently unreachable.
     }
   }
 
@@ -129,16 +139,18 @@ export type DailyBudgetResult = {
   used: number;
   limit: number;
   remaining: number;
-  backend: "upstash" | "memory-fallback";
+  backend: "upstash" | "memory-fallback" | "fail-closed";
 };
 
 export async function checkDailyBudget(
   scopeKey: string,
   maxPerDay = 20,
+  options?: { failClosed?: boolean },
 ): Promise<DailyBudgetResult> {
   const today = new Date().toISOString().slice(0, 10);
   const fullKey = `qp:budget:${scopeKey}:${today}`;
   const redis = getRedis();
+  const failClosed = Boolean(options?.failClosed);
 
   if (redis) {
     try {
@@ -154,6 +166,15 @@ export async function checkDailyBudget(
         backend: "upstash",
       };
     } catch {
+      if (failClosed) {
+        return {
+          allowed: false,
+          used: maxPerDay,
+          limit: maxPerDay,
+          remaining: 0,
+          backend: "fail-closed",
+        };
+      }
       // Fallback to in-process daily counter if Redis temporarily errors.
     }
   }

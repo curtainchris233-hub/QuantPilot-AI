@@ -25,10 +25,11 @@ import {
   fetchSymbolQuantAnalysis,
   launchQuantAnalysisToShadow,
   type EngineQuantAnalysisRadarResponse,
-  type EngineQuantLaunchShadowResponse,
   type EngineQuantSymbolAnalysisResponse,
 } from "@/lib/api";
 import { inferCurrencyFromSymbol, isValidNavigableSymbol } from "@/lib/format";
+import { useViewer } from "@/lib/viewer";
+import { saveVisitorShadowStrategy } from "@/lib/visitorSandbox";
 import { InfoTip, MotionBar, useToast } from "@/components/motion";
 import {
   Button,
@@ -121,7 +122,12 @@ export function QuantAnalysisWorkbenchPanel({
   const radarAbortRef = useRef<AbortController | null>(null);
 
   const [launching, setLaunching] = useState(false);
-  const [launchResult, setLaunchResult] = useState<EngineQuantLaunchShadowResponse | null>(null);
+  const [launchResult, setLaunchResult] = useState<{
+    name_zh: string;
+    version_tag: string;
+    summary_plain_zh: string;
+    is_local_sandbox?: boolean;
+  } | null>(null);
 
   useEffect(() => {
     setSymbolInput(selectedSymbol);
@@ -210,9 +216,35 @@ export function QuantAnalysisWorkbenchPanel({
     onSelectSymbol(check.normalized);
   };
 
+  const { ready: viewerReady, canMutate: viewerCanMutate } = useViewer();
+  const canMutate = viewerReady && viewerCanMutate;
+
   const handleLaunchShadow = async () => {
     const sym = analysis?.symbol || selectedSymbol;
     const bp = analysis?.strategy_blueprint;
+    if (!canMutate) {
+      const saved = saveVisitorShadowStrategy({
+        name_zh: bp?.name_zh || `${sym} 量化分析观察策略`,
+        symbol: sym,
+        universe_ref: bp?.universe_ref || "pool:US",
+        prompt: bp?.copilot_prompt_zh,
+        max_allowed_dd_pct: bp?.max_allowed_dd_pct ?? 15,
+      });
+      const summary = `已将「${saved.name_zh}」保存至当前浏览器本地模拟沙箱（不会修改共享云端模拟盘）。如需写入云端自动跟踪，请登录管理员账号。`;
+      setLaunchResult({
+        name_zh: saved.name_zh,
+        version_tag: saved.id,
+        summary_plain_zh: summary,
+        is_local_sandbox: true,
+      });
+      toast({
+        tone: "success",
+        title: `已保存至本地模拟沙箱（${saved.id}）`,
+        description: summary,
+        durationMs: 4200,
+      });
+      return;
+    }
     setLaunching(true);
     try {
       const res = await launchQuantAnalysisToShadow(sym, {
@@ -224,10 +256,15 @@ export function QuantAnalysisWorkbenchPanel({
         run_initial_step: true,
         period: "1y",
       });
-      setLaunchResult(res);
+      setLaunchResult({
+        name_zh: res.deployment?.name_zh || bp?.name_zh || `${sym} 模拟策略`,
+        version_tag: res.version_tag,
+        summary_plain_zh: res.summary_plain_zh,
+        is_local_sandbox: false,
+      });
       toast({
         tone: "success",
-        title: `已投入自动影子虚拟盘（${res.version_tag}）`,
+        title: `已投入自动模拟盘（${res.version_tag}）`,
         description: res.summary_plain_zh,
         durationMs: 4200,
       });
@@ -235,7 +272,7 @@ export function QuantAnalysisWorkbenchPanel({
       const err = e as ApiError;
       toast({
         tone: "danger",
-        title: "生成并投入影子盘失败",
+        title: "生成并投入模拟盘失败",
         description: err?.message || "请稍后重试，或点击「去 AI 写策略精调」手动生成。",
       });
     } finally {
@@ -264,25 +301,23 @@ export function QuantAnalysisWorkbenchPanel({
       {/* Plain-Chinese Value Proposition Strip */}
       <Notice
         tone="info"
-        title="实战量化分析 & 直接落地生产（免登录 · 即开即用 · 全程零未来函数）"
+        title="五维实战量化体检 & 直接落地模拟盘（免登录 · 即开即用 · 严格防未来函数）"
       >
         <span className="text-micro">
-          融合多维量化体检（趋势 / 动量过热 / 量价资金 / 波动回撤 / 36 种 K 线结构）与 2 年真实{" "}
-          <code className="font-mono text-[11px]">NEXT_OPEN</code>{" "}
-          次日开盘扣费信号回测；看完体检结论，点击下方按钮即可一键生成经 AST 校验的策略并投入自动影子虚拟盘（出现新买卖机会优先走 Resend 邮件提醒）。
+          融合五维量化体检（趋势结构 / 动量过热 / 量价资金 / 波动回撤 / 36 种 K 线形态）与 2 年真实次日开盘价扣费信号回测；看完体检结论，可一键生成策略并在本地沙箱试用，或由管理员投入共享模拟盘跟踪。
         </span>
       </Notice>
 
       <div className="grid grid-cols-1 gap-3.5 xl:grid-cols-12">
-        {/* Left 7 Cols: Single-Symbol 6-Dimension Quantitative Scorecard + Empirical Signal Backtest + Shadow Launch Bridge */}
-        <div className="space-y-3.5 xl:col-span-7">
+        {/* Left 7 Cols: Single-Symbol 5-Dimension Quantitative Scorecard + Empirical Signal Backtest + Shadow Launch Bridge */}
+        <div className="min-w-0 space-y-3.5 xl:col-span-7">
           <Card>
             <CardHeader
               title={
                 <div className="flex flex-wrap items-center gap-2">
                   <Compass className="h-4 w-4 text-accent" aria-hidden />
                   <span>
-                    六维实战量化体检 · <span className="num font-bold">{selectedSymbol}</span>
+                    五维实战量化体检 · <span className="num font-bold">{selectedSymbol}</span>
                   </span>
                   {analysis?.available && analysis.action_verdict_label_zh ? (
                     <Pill tone={verdictTone(analysis.action_verdict)}>
@@ -320,7 +355,7 @@ export function QuantAnalysisWorkbenchPanel({
                     </button>
                   </div>
                   {inputError ? (
-                    <span className="text-[11px] text-negative">{inputError}</span>
+                    <span className="text-nano text-negative">{inputError}</span>
                   ) : null}
                 </form>
               }
@@ -556,7 +591,7 @@ export function QuantAnalysisWorkbenchPanel({
                           <tr key={sig.signal_id} className="hover:bg-panelAlt/60">
                             <Td>
                               <div className="font-medium text-ink">{sig.name_zh}</div>
-                              <div className="text-[10.5px] text-muted">{sig.historical_verdict_zh}</div>
+                              <div className="text-nano text-muted">{sig.historical_verdict_zh}</div>
                             </Td>
                             <Td align="center">
                               {sig.hit_today ? (
@@ -668,10 +703,13 @@ export function QuantAnalysisWorkbenchPanel({
                         <div className="flex flex-wrap items-center justify-between gap-2 font-semibold text-positive">
                           <span className="inline-flex items-center gap-1.5">
                             <CheckCircle2 className="h-4 w-4" aria-hidden />
-                            已成功落地为影子虚拟盘运行策略：{launchResult.deployment?.name_zh}（
-                            {launchResult.version_tag}）
+                            {launchResult.is_local_sandbox
+                              ? `已保存至本地模拟沙箱：${launchResult.name_zh}（${launchResult.version_tag}）`
+                              : `已成功落地为自动模拟盘策略：${launchResult.name_zh}（${launchResult.version_tag}）`}
                           </span>
-                          <Pill tone="positive">VIRTUAL_PAPER · RUNNING</Pill>
+                          <Pill tone="positive">
+                            {launchResult.is_local_sandbox ? "本地沙箱 · 已保存" : "自动模拟盘 · 运行中"}
+                          </Pill>
                         </div>
                         <p className="mt-1 text-nano text-inkSoft">{launchResult.summary_plain_zh}</p>
                         <div className="mt-2 flex flex-wrap items-center gap-3 text-nano font-medium">
@@ -679,14 +717,14 @@ export function QuantAnalysisWorkbenchPanel({
                             href="/trading"
                             className="inline-flex items-center gap-1 text-accentStrong hover:underline"
                           >
-                            前往自动影子盘看持仓与赛马榜
+                            前往模拟与实盘看持仓与收益排行
                             <ArrowUpRight className="h-3 w-3" aria-hidden />
                           </Link>
                           <Link
                             href="/signals"
                             className="inline-flex items-center gap-1 text-accentStrong hover:underline"
                           >
-                            前往信号雷达看多策略共识精选
+                            前往信号中心看多策略共识精选
                             <ArrowUpRight className="h-3 w-3" aria-hidden />
                           </Link>
                         </div>
@@ -696,7 +734,7 @@ export function QuantAnalysisWorkbenchPanel({
                 ) : null}
 
                 {analysis.honesty_note_zh ? (
-                  <p className="text-[11px] text-muted">{analysis.honesty_note_zh}</p>
+                  <p className="text-nano text-muted">{analysis.honesty_note_zh}</p>
                 ) : null}
               </div>
             )}
@@ -704,8 +742,8 @@ export function QuantAnalysisWorkbenchPanel({
         </div>
 
         {/* Right 5 Cols: Multi-Market Live Quant Analysis Radar Leaderboard */}
-        <div className="space-y-3.5 xl:col-span-5" data-testid="quant-radar-leaderboard">
-          <Card>
+        <div className="min-w-0 space-y-3.5 xl:col-span-5" data-testid="quant-radar-leaderboard">
+          <Card className="overflow-hidden">
             <CardHeader
               title={
                 <span className="inline-flex flex-wrap items-center gap-1.5">
@@ -718,7 +756,7 @@ export function QuantAnalysisWorkbenchPanel({
               }
               description={
                 radar?.headline_plain_zh ||
-                "实时扫描跨市场核心池的六维量化得分，点击任意行立即查看 2 年信号实证并一键落地影子盘。"
+                "实时扫描跨市场核心池的五维量化得分，点击任意行立即查看 2 年信号实证并试用模拟策略。"
               }
               aside={
                 <Button
@@ -766,7 +804,8 @@ export function QuantAnalysisWorkbenchPanel({
                 description="请切换上方市场池或稍后重试，左侧仍支持直接输入任意标的代码体检。"
               />
             ) : (
-              <TableWrap>
+              <div className="overflow-x-auto">
+                <TableWrap>
                 <thead>
                   <tr>
                     <Th>标的</Th>
@@ -792,17 +831,17 @@ export function QuantAnalysisWorkbenchPanel({
                         <Td>
                           <div className="flex items-center gap-1.5">
                             <span className="num font-bold text-ink">{item.symbol}</span>
-                            <span className="rounded bg-panelAlt px-1 py-0.5 text-[10px] text-muted">
+                            <span className="rounded bg-panelAlt px-1 py-0.5 text-nano text-muted">
                               {item.market}
                             </span>
                           </div>
-                          <div className="text-[10.5px] text-muted">{item.regime_label_zh}</div>
+                          <div className="text-nano text-muted">{item.regime_label_zh}</div>
                         </Td>
                         <Td align="right">
                           <span className={clsx("num text-sm font-bold", scoreToneClass(scoreVal))}>
                             {safeFixed(scoreVal, 1)}
                           </span>
-                          <div className="num text-[10px] text-muted">
+                          <div className="num text-nano text-muted">
                             RR {safeFixed(item.risk_reward_ratio, 1)}:1
                           </div>
                         </Td>
@@ -815,7 +854,7 @@ export function QuantAnalysisWorkbenchPanel({
                           >
                             {safeSignedPct(item.ret_20d_pct)}
                           </div>
-                          <div className="text-[10.5px] text-muted">
+                          <div className="text-nano text-muted">
                             RSI {safeFixed(item.rsi_14, 0)}
                           </div>
                         </Td>
@@ -838,7 +877,8 @@ export function QuantAnalysisWorkbenchPanel({
                     );
                   })}
                 </tbody>
-              </TableWrap>
+                </TableWrap>
+              </div>
             )}
           </Card>
 
@@ -848,22 +888,22 @@ export function QuantAnalysisWorkbenchPanel({
               title={
                 <span className="inline-flex items-center gap-1.5">
                   <TrendingUp className="h-4 w-4 text-accent" aria-hidden />
-                  <span>从「看懂」到「自动赚钱测试」三步闭环</span>
+                  <span>从「看懂」到「模拟盘验证」三步闭环</span>
                 </span>
               }
             />
             <div className="space-y-2 border-t border-line px-4 py-3 text-micro text-inkSoft">
               <div className="flex items-start gap-2">
-                <span className="num mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-accentSoft text-[11px] font-bold text-accentStrong">
+                <span className="num mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-accentSoft text-nano font-bold text-accentStrong">
                   1
                 </span>
                 <div>
                   <strong className="text-ink">先挑高分标的：</strong>
-                  在上方跨市场雷达按六维得分筛选（优先选趋势强、量价共振且 RSI 未过热标的）。
+                  在上方跨市场雷达按五维得分筛选（优先选趋势强、量价共振且未过热的标的）。
                 </div>
               </div>
               <div className="flex items-start gap-2">
-                <span className="num mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-accentSoft text-[11px] font-bold text-accentStrong">
+                <span className="num mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-accentSoft text-nano font-bold text-accentStrong">
                   2
                 </span>
                 <div>
@@ -872,12 +912,12 @@ export function QuantAnalysisWorkbenchPanel({
                 </div>
               </div>
               <div className="flex items-start gap-2">
-                <span className="num mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-accentSoft text-[11px] font-bold text-accentStrong">
+                <span className="num mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-accentSoft text-nano font-bold text-accentStrong">
                   3
                 </span>
                 <div>
-                  <strong className="text-ink">一键投入自动影子盘：</strong>
-                  把量化结论直接冻结成策略投入虚拟盘每日自动盯盘、赛马淘汰劣质策略，并通过邮件推送高胜率交易机会。
+                  <strong className="text-ink">保存沙箱或投入模拟盘：</strong>
+                  访客可一键保存至本地模拟沙箱试跑；管理员可投入共享模拟盘自动跟踪与淘汰择优。
                 </div>
               </div>
             </div>

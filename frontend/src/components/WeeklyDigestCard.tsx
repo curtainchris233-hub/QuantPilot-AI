@@ -323,7 +323,7 @@ export function WeeklyDigestCard() {
             </div>
 
             <div className="rounded-subcard border border-line/70 bg-panelAlt/55 px-3.5 py-2.5">
-              <div className="text-nano text-muted">近 7 日 FIFO 闭环与执行滑点</div>
+              <div className="text-nano text-muted">近 7 日先买先卖配对成交与滑点</div>
               <div className="mt-1 text-body font-bold text-ink">
                 {fmtPrivateMoney(
                   activeJournalFx?.realized_7d_pnl ?? 0,

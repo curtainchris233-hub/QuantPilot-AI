@@ -43,11 +43,20 @@ def _attach_sqlite_pragmas(target_engine: Any) -> None:
 def _create_configured_engine(database_url: str):
     sqlite_mode = database_url.startswith("sqlite")
     c_args = {"check_same_thread": False, "timeout": 30} if sqlite_mode else {}
+    extra_kwargs: dict[str, Any] = (
+        {}
+        if sqlite_mode
+        else {
+            "pool_pre_ping": True,
+            "pool_recycle": 300,
+        }
+    )
     eng = create_engine(
         database_url,
         connect_args=c_args,
         echo=False,
         future=True,
+        **extra_kwargs,
     )
     if sqlite_mode:
         _attach_sqlite_pragmas(eng)
@@ -881,8 +890,76 @@ def ensure_engine_tables(target_engine=None) -> None:
                 EngineFactorExperiment.__table__,
             ],
         )
+        _ensure_engine_partial_unique_indexes(eng)
         if target_engine is None:
             _engine_tables_ready_engine_id = id(eng)
+
+
+def _ensure_engine_partial_unique_indexes(eng: Any) -> None:
+    """Create partial unique indexes preventing duplicate unarchived autopilot versions & deployments (DATA-01)."""
+    dialect_name = str(getattr(eng.dialect, "name", "") or "").lower()
+    false_lit = "FALSE" if dialect_name == "postgresql" else "0"
+    true_lit = "TRUE" if dialect_name == "postgresql" else "1"
+    try:
+        with eng.begin() as conn:
+            # Drop legacy overly-broad index names if present from earlier dev snapshots.
+            conn.execute(text("DROP INDEX IF EXISTS uq_engine_strategy_versions_active_tpl"))
+            conn.execute(text("DROP INDEX IF EXISTS uq_engine_deployments_active_ver_mode"))
+
+            # First archive any pre-existing duplicate active autopilot template versions/deployments
+            # so CREATE UNIQUE INDEX succeeds on legacy dirty databases.
+            conn.execute(
+                text(
+                    f"""
+                    UPDATE engine_strategy_versions
+                    SET is_archived = {true_lit}
+                    WHERE is_archived = {false_lit}
+                      AND template_id LIKE 'autopilot_%'
+                      AND id NOT IN (
+                        SELECT MIN(id)
+                        FROM engine_strategy_versions
+                        WHERE is_archived = {false_lit} AND template_id LIKE 'autopilot_%'
+                        GROUP BY template_id
+                      )
+                    """
+                )
+            )
+            conn.execute(
+                text(
+                    f"""
+                    UPDATE engine_deployments
+                    SET is_archived = {true_lit},
+                        status = 'STOPPED'
+                    WHERE is_archived = {false_lit}
+                      AND id NOT IN (
+                        SELECT MIN(id)
+                        FROM engine_deployments
+                        WHERE is_archived = {false_lit}
+                        GROUP BY version_id, mode, name_zh
+                      )
+                    """
+                )
+            )
+            conn.execute(
+                text(
+                    f"""
+                    CREATE UNIQUE INDEX IF NOT EXISTS uq_engine_strategy_versions_active_autopilot_tpl
+                    ON engine_strategy_versions (template_id)
+                    WHERE is_archived = {false_lit} AND template_id LIKE 'autopilot_%'
+                    """
+                )
+            )
+            conn.execute(
+                text(
+                    f"""
+                    CREATE UNIQUE INDEX IF NOT EXISTS uq_engine_deployments_active_ver_mode_name
+                    ON engine_deployments (version_id, mode, name_zh)
+                    WHERE is_archived = {false_lit}
+                    """
+                )
+            )
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("Partial unique index check for engine tables skipped: %s", exc)
 
 
 def init_db():

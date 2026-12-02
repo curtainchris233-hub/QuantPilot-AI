@@ -41,6 +41,8 @@ export function NotificationPopover({
 
   return (
     <div
+      role="dialog"
+      aria-label="提醒与待确认"
       className={clsx(
         "glass-card-dense absolute z-50 w-[min(340px,calc(100vw-24px))] origin-top-right overflow-hidden shadow-raised",
         "transition-[transform,opacity] duration-fast ease-out-expo",
@@ -54,7 +56,7 @@ export function NotificationPopover({
         <span className="text-label font-semibold text-ink">
           提醒与待确认
           {totalNotif > 0 ? (
-            <span className="num ml-1.5 rounded-pill bg-accentSoft px-1.5 py-0.5 text-[10px] font-semibold text-accentStrong">
+            <span className="num ml-1.5 rounded-pill bg-accentSoft px-1.5 py-0.5 text-nano font-semibold text-accentStrong">
               {totalNotif}
             </span>
           ) : null}
@@ -78,25 +80,25 @@ export function NotificationPopover({
       <div className="max-h-72 space-y-1.5 overflow-y-auto p-2.5">
         {isVisitor ? (
           <div className="rounded-subcard border border-line bg-panelAlt/80 p-3 text-micro leading-relaxed text-inkSoft">
-            <div className="font-semibold text-ink">影子盘买卖机会已免登录开放</div>
+            <div className="font-semibold text-ink">模拟交易（影子盘）买卖机会已免登录开放</div>
             <p className="mt-1 text-muted">
-              前往「信号中心」即可查看今日机会、每日早晚报与盘中异动；如需同步个人专属价格预警或待审实盘单，再登录账户即可。
+              前往「信号中心」即可查看今日机会、每日早晚报与盘中异动；如需同步个人专属价格预警或待审实盘单，请登录管理员账户。
             </p>
             <div className="mt-2.5 flex items-center gap-2">
               <Link
                 href="/signals"
                 onClick={onClose}
-                className="btn-glacier-primary inline-flex items-center gap-1 rounded-pill px-2.5 py-1 text-nano font-semibold"
+                className="btn-glacier-primary inline-flex min-h-[36px] items-center gap-1 rounded-pill px-3 py-1 text-nano font-semibold"
               >
                 查看今日买卖机会
               </Link>
               <Link
                 href={loginHref}
                 onClick={onClose}
-                className="pressable inline-flex items-center gap-1 rounded-pill border border-line bg-panelSolid px-2.5 py-1 text-nano font-medium text-inkSoft hover:text-accentStrong"
+                className="pressable inline-flex min-h-[36px] items-center gap-1 rounded-pill border border-line bg-panelSolid px-3 py-1 text-nano font-medium text-inkSoft hover:text-accentStrong"
               >
                 <LogIn className="h-3 w-3" aria-hidden />
-                账户登录
+                管理员登录
               </Link>
             </div>
           </div>

@@ -100,7 +100,7 @@ export function CandlestickChart({
   onCrosshairTimeChange?: (time: Time | null) => void;
   onRequestMoreHistory?: (requestedWindowBars: number) => void;
 }) {
-  const { isDark, marketColors } = usePreferences();
+  const { isDark, marketColors, marketColorScheme } = usePreferences();
   const containerRef = useRef<HTMLDivElement | null>(null);
   const [showMa5, setShowMa5] = useState(true);
   const [showMa20, setShowMa20] = useState(true);
@@ -606,7 +606,8 @@ export function CandlestickChart({
 
       <div className="mt-1.5 flex flex-wrap items-center justify-between gap-2 text-nano text-muted">
         <span>
-          增量渲染 · 活动窗口 {ACTIVE_VIEWPORT_WINDOW} 根（左拖自动懒加载至 {MAX_PAN_HISTORY_WINDOW} 根）· 绿涨红跌
+          增量渲染 · 活动窗口 {ACTIVE_VIEWPORT_WINDOW} 根（左拖自动懒加载至 {MAX_PAN_HISTORY_WINDOW} 根）·{" "}
+          {marketColorScheme === "cn" ? "红涨绿跌" : "绿涨红跌"}（涨跌均带正负号）
         </span>
         <span className="num">
           当前窗口 {fmtNumber(visibleBars.length, 0)} / 共 {fmtNumber(cleanBars.length, 0)} 根真实 K 线

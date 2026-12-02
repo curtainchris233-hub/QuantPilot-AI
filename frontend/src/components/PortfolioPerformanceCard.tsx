@@ -290,7 +290,7 @@ export function PortfolioPerformanceCard({
                       duration={420}
                     />
                   </div>
-                  <div className="text-[10.5px] text-muted">实测胜率</div>
+                  <div className="text-nano text-muted">实测胜率</div>
                 </div>
                 <div className="glass-subcard px-2.5 py-1.5 text-right">
                   <div
@@ -305,7 +305,7 @@ export function PortfolioPerformanceCard({
                       duration={420}
                     />
                   </div>
-                  <div className="text-[10.5px] text-muted">已实现回撤</div>
+                  <div className="text-nano text-muted">已实现回撤</div>
                 </div>
                 <div className="glass-subcard px-2.5 py-1.5 text-right">
                   <div className="text-body font-semibold text-ink">
@@ -315,7 +315,7 @@ export function PortfolioPerformanceCard({
                       duration={420}
                     />
                   </div>
-                  <div className="inline-flex items-center justify-end gap-0.5 text-[10.5px] text-muted">
+                  <div className="inline-flex items-center justify-end gap-0.5 text-nano text-muted">
                     <span>总盈亏比</span>
                     <InfoTip text="盈利总额除以亏损总额（Profit Factor），大于 1.5 通常代表策略具备正期望优势。" />
                   </div>
@@ -383,7 +383,7 @@ export function PortfolioPerformanceCard({
                         <div className="num text-micro font-bold leading-tight">
                           {latestPoint.unitNav.toFixed(4)}
                         </div>
-                        <div className="num text-[10px] opacity-90">
+                        <div className="num text-nano opacity-90">
                           ({fmtPct((latestPoint.unitNav - 1) * 100)})
                         </div>
                       </div>

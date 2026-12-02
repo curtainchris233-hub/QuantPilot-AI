@@ -264,9 +264,16 @@ def test_v61_quant_analysis_cloud_public_access_without_admin_while_live_locked(
         assert sym_data["symbol"] == "NVDA"
         assert len(sym_data["dimensions"]) == 5
 
-        r_launch = client.post("/api/engine/quant-analysis/NVDA/launch-shadow", json={}, headers=pub_headers)
-        assert r_launch.status_code == 200, r_launch.text
-        assert r_launch.json()["ok"] is True
+        r_launch_pub = client.post("/api/engine/quant-analysis/NVDA/launch-shadow", json={}, headers=pub_headers)
+        assert r_launch_pub.status_code == 403, r_launch_pub.text
+
+        admin_headers = {
+            "X-QuantPilot-Service-Secret": "test-v61-gw-token",
+            "X-QuantPilot-User-Role": "admin",
+        }
+        r_launch_admin = client.post("/api/engine/quant-analysis/NVDA/launch-shadow", json={}, headers=admin_headers)
+        assert r_launch_admin.status_code == 200, r_launch_admin.text
+        assert r_launch_admin.json()["ok"] is True
 
         # Live trading endpoints MUST stay 403 for public cloud visitors
         assert client.get("/api/trading/accounts", headers=pub_headers).status_code == 403

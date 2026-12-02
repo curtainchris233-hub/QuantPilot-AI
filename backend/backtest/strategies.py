@@ -474,8 +474,9 @@ def _compute_causal_chanlun_steps(
     lookback_window: int,
     bar_tuples: tuple,
 ) -> tuple:
-    from trend.chanlun import analyze_chanlun
+    from trend.chanlun import analyze_chanlun_fast_for_backtest, resolve_chanlun_config
 
+    cfg = resolve_chanlun_config(preset)
     raw_bars = [
         {
             "time": lbl,
@@ -494,7 +495,7 @@ def _compute_causal_chanlun_steps(
     out_steps: List[tuple] = []
     for i in range(warmup, n):
         start = max(0, i + 1 - lookback_window)
-        res = analyze_chanlun(raw_bars[start : i + 1], preset=preset, orderflow_events=())
+        res = analyze_chanlun_fast_for_backtest(raw_bars[start : i + 1], config=cfg)
         win_len = len(res["bars"])
         if win_len < 15:
             out_steps.append((i, None))

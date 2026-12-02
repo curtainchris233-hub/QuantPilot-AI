@@ -501,24 +501,24 @@ export function OrderflowLensCard({
         title={
           <span className="inline-flex flex-wrap items-center gap-1.5">
             <Waves className="h-4 w-4 text-accent" aria-hidden />
-            <span>订单流透镜 · CVD / Delta Pulse / 波段剖面</span>
+            <span>资金净流入与筹码密集区</span>
             {data ? (
               <span className="inline-flex items-center gap-1">
                 <Pill tone={sourceBadgeTone(data.delta_source)}>
                   {data.delta_source_badge_zh} · {data.fidelity_pct_range}
                 </Pill>
                 <InfoTip
-                  text={`${data.fidelity_label_zh}（数据源：${data.provider}）。加密现货优先启用免费真实逐笔主动买卖口径；股票在无 L2 逐笔时诚实披露近似精度，绝不伪造盘口数据。`}
+                  text={`${data.fidelity_label_zh}（数据源：${data.provider}）。包含累计主动买卖净量（CVD）、波动强度脉冲与波段筹码密集价位（POC / dPOC）；加密现货优先使用逐笔主动买卖，股票无逐笔数据时诚实标注近似精度。`}
                 />
               </span>
             ) : null}
           </span>
         }
-        description="追踪时段净主动买卖累计（CVD）、滚动 Z-Score 压迫热度、高潮/吸收背离，以及当前活跃波段 POC 与 dPOC。"
+        description="追踪盘中主动买盘与卖盘的净流入趋势、量能压迫热度以及当前活跃波段的筹码密集区。"
         aside={
           <div className="flex flex-wrap items-center gap-1.5">
             <SegmentedTabs
-              ariaLabel="订单流周期"
+              ariaLabel="资金流周期"
               size="xs"
               value={interval}
               onChange={(v) => setIntervalMode(v as "1d" | "60m")}
@@ -528,7 +528,7 @@ export function OrderflowLensCard({
               ]}
             />
             <SegmentedTabs
-              ariaLabel="CVD 锚定模式"
+              ariaLabel="累计计算方式"
               size="xs"
               variant="frosted"
               value={anchor}
@@ -554,17 +554,17 @@ export function OrderflowLensCard({
 
       {loading && !data ? (
         <div className="border-t border-line px-3 py-4">
-          <LoadingBlock label={`正在计算 ${symbol} 订单流 CVD、Delta Pulse 与活跃波段剖面…`} rows={5} />
+          <LoadingBlock label={`正在计算 ${symbol} 资金净流入与筹码密集区…`} rows={5} />
         </div>
       ) : error ? (
         <div className="border-t border-line px-3 py-3">
-          <ErrorBlock title="订单流透镜暂不可用" message={error} onRetry={() => load(true)} />
+          <ErrorBlock title="资金流分析暂不可用" message={error} onRetry={() => load(true)} />
         </div>
       ) : !data || !data.available ? (
         <div className="border-t border-line px-3 py-3">
           <EmptyBlock
             title="历史 K 线样本不足"
-            description="需要至少 10 根有效 K 线才能计算 CVD、Delta Z-Score 与活跃波段净 Delta 剖面。"
+            description="需要至少 10 根有效 K 线才能计算资金净流入趋势与活跃波段筹码密集区。"
           />
         </div>
       ) : (
@@ -572,17 +572,17 @@ export function OrderflowLensCard({
           {/* 4-Tile KPI Summary Strip */}
           <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
             <div className="glass-subcard px-2.5 py-2">
-              <div className="text-nano text-muted">订单流态势</div>
+              <div className="text-nano text-muted">资金流向态势</div>
               <div className="mt-1 flex flex-wrap items-center gap-1.5">
                 <Pill tone={stanceTone(data.summary.stance)}>{data.summary.stance_label_zh}</Pill>
               </div>
-              <div className="num mt-1 text-[11px] text-muted">
-                近 12 根：看涨 {data.summary.recent_bull_events} · 看空 {data.summary.recent_bear_events}
+              <div className="num mt-1 text-nano text-muted">
+                近 12 根：偏多 {data.summary.recent_bull_events} · 偏空 {data.summary.recent_bear_events}
               </div>
             </div>
 
             <div className="glass-subcard px-2.5 py-2">
-              <div className="text-nano text-muted">最新 Delta Z-Score</div>
+              <div className="text-nano text-muted">短期资金压迫强度</div>
               <div
                 className={clsx(
                   "num mt-0.5 text-[16px] font-bold",
@@ -596,13 +596,13 @@ export function OrderflowLensCard({
                 {data.summary.latest_delta_z >= 0 ? "+" : ""}
                 {data.summary.latest_delta_z.toFixed(2)}σ
               </div>
-              <div className="num text-[11px] text-muted">
-                单根净 Delta {fmtSignedVol(data.summary.latest_delta)}
+              <div className="num text-nano text-muted">
+                单根净主动量 {fmtSignedVol(data.summary.latest_delta)}
               </div>
             </div>
 
             <div className="glass-subcard px-2.5 py-2">
-              <div className="text-nano text-muted">活跃波段 POC / dPOC</div>
+              <div className="text-nano text-muted">筹码密集价 / 净买极值价</div>
               <div className="num mt-0.5 text-[14px] font-bold text-ink">
                 {data.leg_profile.poc_price != null
                   ? fmtMoney(data.leg_profile.poc_price, 2, currency)
@@ -622,14 +622,14 @@ export function OrderflowLensCard({
                     : "—"}
                 </span>
               </div>
-              <div className="text-[11px] text-muted">
-                dPOC 侧：{data.leg_profile.dpoc_side === "BUY" ? "买方主导" : data.leg_profile.dpoc_side === "SELL" ? "卖方主导" : "均衡"}（{data.leg_profile.bars_in_leg} 根）
+              <div className="text-nano text-muted">
+                资金主导方：{data.leg_profile.dpoc_side === "BUY" ? "买方主导" : data.leg_profile.dpoc_side === "SELL" ? "卖方主导" : "均衡"}（{data.leg_profile.bars_in_leg} 根）
               </div>
             </div>
 
             <div className="glass-subcard px-2.5 py-2">
               <div className="text-nano text-muted">
-                {anchor === "session" ? "当前时段净 CVD" : "区间累计净 CVD"}
+                {anchor === "session" ? "当前时段资金净流入" : "区间累计资金净流入"}
               </div>
               <div
                 className={clsx(
@@ -639,7 +639,7 @@ export function OrderflowLensCard({
               >
                 {fmtSignedVol(data.summary.latest_cvd)}
               </div>
-              <div className="text-[11px] text-muted">
+              <div className="text-nano text-muted">
                 周期：{data.effective_interval === "60m" ? "60分钟" : "日线"} · {data.bars_count} 根
               </div>
             </div>

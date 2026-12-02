@@ -63,16 +63,33 @@ import {
   type WatchlistQuote,
   type WorkbenchPulse,
 } from "@/lib/api";
+import dynamic from "next/dynamic";
 import { GlacierCardWatermark, GlacierHeroBackdrop } from "@/components/GlacierArtwork";
 import { rememberSymbol } from "@/components/Navbar";
-import { NewsFeedPanel } from "@/components/NewsFeedPanel";
 import { OnboardingGuide } from "@/components/OnboardingGuide";
 import { DynamicPortfolioPerformanceCard as PortfolioPerformanceCard } from "@/components/charts/dynamicCharts";
-import { MarketThermometerCard } from "@/components/MarketThermometerCard";
-import { SectorHeatmapCard } from "@/components/SectorHeatmapCard";
-import { ShadowAutopilotCockpit } from "@/components/ShadowAutopilotCockpit";
-import { ThemeRotationCard } from "@/components/ThemeRotationCard";
-import TradePlanModal from "@/components/TradePlanModal";
+
+const MarketThermometerCard = dynamic(
+  () => import("@/components/MarketThermometerCard").then((m) => m.MarketThermometerCard),
+  { loading: () => <div className="glass-card min-h-[305px] p-4"><div className="glacier-skeleton h-5 w-40 rounded-control" /><div className="glacier-skeleton mt-3 h-52 w-full rounded-subcard" /></div> },
+);
+const SectorHeatmapCard = dynamic(
+  () => import("@/components/SectorHeatmapCard").then((m) => m.SectorHeatmapCard),
+  { loading: () => <div className="glass-card min-h-[260px] p-4"><div className="glacier-skeleton h-5 w-32 rounded-control" /><div className="glacier-skeleton mt-3 h-44 w-full rounded-subcard" /></div> },
+);
+const ShadowAutopilotCockpit = dynamic(
+  () => import("@/components/ShadowAutopilotCockpit").then((m) => m.ShadowAutopilotCockpit),
+  { loading: () => <div className="glass-card min-h-[230px] p-4"><div className="glacier-skeleton h-5 w-52 rounded-control" /><div className="glacier-skeleton mt-3 h-36 w-full rounded-subcard" /></div> },
+);
+const ThemeRotationCard = dynamic(
+  () => import("@/components/ThemeRotationCard").then((m) => m.ThemeRotationCard),
+  { loading: () => <div className="glass-card min-h-[290px] p-4"><div className="glacier-skeleton h-5 w-48 rounded-control" /><div className="glacier-skeleton mt-3 h-48 w-full rounded-subcard" /></div> },
+);
+const NewsFeedPanel = dynamic(
+  () => import("@/components/NewsFeedPanel").then((m) => m.NewsFeedPanel),
+  { loading: () => <div className="glass-card min-h-[320px] p-4"><div className="glacier-skeleton h-5 w-36 rounded-control" /><div className="glacier-skeleton mt-3 h-56 w-full rounded-subcard" /></div> },
+);
+const TradePlanModal = dynamic(() => import("@/components/TradePlanModal"), { ssr: false });
 import {
   AnimatedNumber,
   Collapsible,
@@ -244,6 +261,7 @@ export default function GlacierWorkbenchPage() {
   const [groupToDelete, setGroupToDelete] = useState<WatchlistGroup | null>(null);
   const [deletingGroupBusy, setDeletingGroupBusy] = useState(false);
   const [localWatchSymbols, setLocalWatchSymbols] = useState<string[]>([]);
+  const [visitorWatchTab, setVisitorWatchTab] = useState<"core" | "local">("core");
 
   // Clock tick for re-evaluating session countdowns
   const [clockTick, setClockTick] = useState(0);
@@ -554,12 +572,13 @@ export default function GlacierWorkbenchPage() {
         }
         return next;
       });
+      setVisitorWatchTab("local");
       setNewWatchSym("");
       void loadDeferredQuotes([upper], true);
       toast({
         tone: "success",
-        title: `已加入我的本地关注池：${upper}`,
-        description: "已保存在当前浏览器，无需登录即可实时查价与跳转 K 线。",
+        title: `已加入本地自选：${upper}`,
+        description: "已保存在当前浏览器，随时可在「核心观察池 / 本地自选」间切换。",
         durationMs: 2600,
       });
       watchInputRef.current?.focus();
@@ -805,6 +824,17 @@ export default function GlacierWorkbenchPage() {
     [watchGroups, activeGroupId],
   );
   const watchItems: WatchlistQuote[] = useMemo(() => {
+    if (isVisitor) {
+      if (visitorWatchTab === "local") {
+        const bySym = new Map(allWatchItems.map((it) => [it.canonical_symbol.toUpperCase(), it]));
+        return localWatchSymbols
+          .map((sym) => bySym.get(sym.toUpperCase()))
+          .filter((it): it is WatchlistQuote => Boolean(it));
+      }
+      // Core pool tab always shows the full public catalog (708) without being overwritten by local picks
+      const coreSet = new Set(rawWatchItems.map((it) => it.canonical_symbol.toUpperCase()));
+      return allWatchItems.filter((it) => coreSet.has(it.canonical_symbol.toUpperCase()));
+    }
     if (!activeCustomGroup) return allWatchItems;
     const bySym = new Map(allWatchItems.map((it) => [it.canonical_symbol.toUpperCase(), it]));
     return activeCustomGroup.symbols.map(
@@ -833,7 +863,7 @@ export default function GlacierWorkbenchPage() {
           holding_quantity: 0,
         },
     );
-  }, [activeCustomGroup, allWatchItems]);
+  }, [isVisitor, visitorWatchTab, localWatchSymbols, rawWatchItems, activeCustomGroup, allWatchItems]);
 
   const filteredWatchItems: WatchlistQuote[] = useMemo(() => {
     const q = watchSearch.trim().toLowerCase();
@@ -1117,21 +1147,15 @@ export default function GlacierWorkbenchPage() {
         ) : null}
       </Collapsible>
 
-      {/* Skippable 3-Step Zero-Account Onboarding Guide (F14) */}
-      <OnboardingGuide />
-
-      {/* Autonomous Shadow Virtual-Paper Autopilot & Resend Opportunity Radar (V5.5 Default Experience) */}
-      <ShadowAutopilotCockpit mode="compact" />
-
-      {/* ================================================================ ROW 1: Task Summary (7 cols) + Market Overview (5 cols) */}
-      <div className="grid grid-cols-1 gap-3.5 xl:grid-cols-12 xl:items-start">
+      {/* ================================================================ ROW 1 (Above the Fold): <h1> Task Summary (7 cols) + Market Overview (5 cols) */}
+      <div className="grid grid-cols-1 gap-3.5 xl:grid-cols-12 xl:items-stretch">
         {/* Today's Investment Workbench Summary */}
-        <section className="glass-card relative flex flex-col justify-between overflow-hidden px-5 py-4 xl:col-span-7">
+        <section className="glass-card relative flex min-h-[176px] flex-col justify-between overflow-hidden px-5 py-4 xl:col-span-7">
           <GlacierHeroBackdrop />
 
           <div className="relative z-10 max-w-[680px]">
             <div className="flex flex-wrap items-center gap-1.5">
-              <span className="text-[11px] font-bold uppercase tracking-[0.11em] text-accentStrong">
+              <span className="text-nano font-bold uppercase tracking-[0.1em] text-accentStrong">
                 今日投资工作台
               </span>
               {liveClocks.map((clk) => (
@@ -1150,7 +1174,7 @@ export default function GlacierWorkbenchPage() {
               看清跨市场行情、重点机会与风险
             </h1>
             <p className="mt-1 text-body text-inkSoft">
-              覆盖美股、港股、A 股与加密现货，所有评分、研报与影子盘模拟均基于真实行情可核验计算，缺数直接明示。
+              覆盖美股、港股、A 股与加密现货，所有评分、研报与模拟交易（影子盘）均基于真实行情可核验计算，缺数直接明示。
             </p>
           </div>
 
@@ -1164,7 +1188,7 @@ export default function GlacierWorkbenchPage() {
                 <Compass className="h-3.5 w-3.5 text-accent" aria-hidden />
                 选股雷达
               </Button>
-              <Button variant="secondary" size="sm" href="/research" className="rounded-pill">
+              <Button variant="secondary" size="sm" href="/predictions?view=report" className="rounded-pill">
                 <Layers className="h-3.5 w-3.5 text-accent" aria-hidden />
                 AI 研报
               </Button>
@@ -1182,7 +1206,7 @@ export default function GlacierWorkbenchPage() {
               {sseConnected ? (
                 <Pill tone="positive" title="跨市场实时报价推送已连接">
                   <span className="inline-block h-1.5 w-1.5 rounded-full bg-positive" aria-hidden />
-                  实时行情已连接
+                  行情自动更新中
                 </Pill>
               ) : null}
               <div className="inline-flex items-center gap-1 rounded-pill border border-line bg-panelSolid/85 p-0.5 text-nano shadow-sm">
@@ -1220,7 +1244,7 @@ export default function GlacierWorkbenchPage() {
         </section>
 
         {/* Market Overview: Top-Right 3 Frosted Mini Cards with Lazy Sparklines */}
-        <Card className="flex flex-col justify-between xl:col-span-5">
+        <Card className="flex min-h-[176px] flex-col justify-between xl:col-span-5">
           <CardHeader
             title="市场概览"
             aside={
@@ -1289,7 +1313,7 @@ export default function GlacierWorkbenchPage() {
                           ) : (
                             <span className="text-muted">—</span>
                           )}
-                          <span className="num text-[10.5px] text-muted">{card.label}</span>
+                          <span className="num text-nano text-muted">{card.label}</span>
                         </div>
                       </div>
                       <div className="mt-2 h-8 w-full">
@@ -1302,7 +1326,7 @@ export default function GlacierWorkbenchPage() {
                             className="h-full w-full"
                           />
                         ) : (
-                          <div className="flex h-full items-center text-[10.5px] text-mutedSoft">
+                          <div className="flex h-full items-center text-nano text-mutedSoft">
                             {card.symbol.startsWith("^") ? "指数快照" : "按需加载走势"}
                           </div>
                         )}
@@ -1325,7 +1349,7 @@ export default function GlacierWorkbenchPage() {
               </div>
 
               {marketTab === "macro" && macroRates?.available ? (
-                <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 rounded-[12px] border border-line bg-panelAlt/75 px-3 py-2 text-[11px]">
+                <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 rounded-[12px] border border-line bg-panelAlt/75 px-3 py-2 text-nano">
                   <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
                     <span className="font-semibold text-accentStrong">Fed H.15 美债曲线</span>
                     {macroRates.yields["2Y"] != null ? (
@@ -1361,7 +1385,7 @@ export default function GlacierWorkbenchPage() {
                 </div>
               ) : null}
 
-              <div className="mt-2 flex items-center justify-between text-[10.5px] text-muted">
+              <div className="mt-2 flex items-center justify-between text-nano text-muted">
                 <span>
                   {marketTab === "us"
                     ? "美股采用 SPY / QQQ / DIA 真实 ETF 报价（非期货虚标）"
@@ -1381,6 +1405,9 @@ export default function GlacierWorkbenchPage() {
           )}
         </Card>
       </div>
+
+      {/* Slim expandable onboarding strip placed below the primary above-the-fold hero */}
+      <OnboardingGuide />
 
       {/* ================================================================ ROW 2: Portfolio/Public Hub (5) | Score + Opps (4) | Risk + Heatmap (3) */}
       <div className="grid grid-cols-1 gap-3.5 xl:grid-cols-12 xl:items-start">
@@ -1410,10 +1437,10 @@ export default function GlacierWorkbenchPage() {
               <div className="space-y-3 border-t border-line px-4 py-3.5">
                 <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
                   {[
-                    { sym: "NVDA", tag: "美股 AI 算力", href: "/research?symbol=NVDA" },
-                    { sym: "0700.HK", tag: "港股科技龙头", href: "/research?symbol=0700.HK" },
-                    { sym: "600519.SH", tag: "A 股核心消费", href: "/research?symbol=600519.SH" },
-                    { sym: "BTC-USDT", tag: "加密现货 7×24h", href: "/research?symbol=BTC-USDT" },
+                    { sym: "NVDA", tag: "美股 AI 算力", href: "/predictions?view=report&symbol=NVDA" },
+                    { sym: "0700.HK", tag: "港股科技龙头", href: "/predictions?view=report&symbol=0700.HK" },
+                    { sym: "600519.SH", tag: "A 股核心消费", href: "/predictions?view=report&symbol=600519.SH" },
+                    { sym: "BTC-USDT", tag: "加密现货 7×24h", href: "/predictions?view=report&symbol=BTC-USDT" },
                   ].map((item) => (
                     <Link
                       key={item.sym}
@@ -1422,7 +1449,7 @@ export default function GlacierWorkbenchPage() {
                       className="glass-subcard pressable-tile flex flex-col justify-between p-2.5 hover:border-accent/40"
                     >
                       <span className="num text-label font-bold text-ink">{item.sym}</span>
-                      <span className="mt-0.5 text-[10.5px] text-muted">{item.tag}</span>
+                      <span className="mt-0.5 text-nano text-muted">{item.tag}</span>
                     </Link>
                   ))}
                 </div>
@@ -1431,13 +1458,13 @@ export default function GlacierWorkbenchPage() {
                   <div className="rounded-subcard border border-line bg-panelAlt/70 p-3 text-micro">
                     <div className="font-semibold text-ink">已向访客开放的真实能力</div>
                     <p className="mt-1 leading-relaxed text-muted">
-                      跨市场选股雷达、22 项财报快照、缠论次根开盘事件统计、5Y 校准预测及单标/组合历史回测。
+                      跨市场选股雷达、22 项财报快照、走势结构与次日开盘统计、5 年校准概率及单股/组合历史回测。
                     </p>
                   </div>
                   <div className="rounded-subcard border border-line bg-panelAlt/70 p-3 text-micro">
                     <div className="font-semibold text-ink">需管理员授权的私有能力</div>
                     <p className="mt-1 leading-relaxed text-muted">
-                      个人模拟/实盘持仓净值、L1/L2 持仓信号监控、每日邮件投递、分策略实盘授权与自动交易机器人。
+                      个人模拟/实盘持仓净值、持仓风控预警与待复核交易计划、每日邮件投递、分策略实盘授权与自动交易管理。
                     </p>
                   </div>
                 </div>
@@ -1491,7 +1518,7 @@ export default function GlacierWorkbenchPage() {
                   <Button size="sm" variant="primary" href="/screener">
                     浏览全市场实时评分榜
                   </Button>
-                  <Button size="sm" variant="secondary" href="/research?symbol=NVDA">
+                  <Button size="sm" variant="secondary" href="/predictions?view=report&symbol=NVDA">
                     查看 NVDA 评分拆解
                   </Button>
                 </div>
@@ -1546,7 +1573,7 @@ export default function GlacierWorkbenchPage() {
                         </span>
                       </div>
                     ))}
-                    <div className="pt-0.5 text-[10.5px] text-muted">
+                    <div className="pt-0.5 text-nano text-muted">
                       覆盖 {signals.data.evaluated_count}/{signals.data.total_count} 标的 · 真实财报与量价多因子实测口径
                     </div>
                   </div>
@@ -1560,7 +1587,13 @@ export default function GlacierWorkbenchPage() {
             <CardHeader
               title={
                 <span className="flex items-center gap-1.5">
-                  <span>{isVisitor ? "核心观察池" : "投资机会观察"}</span>
+                  <span>
+                    {isVisitor
+                      ? visitorWatchTab === "local"
+                        ? "本地自选"
+                        : "核心观察池"
+                      : "投资机会观察"}
+                  </span>
                   <span className="num text-micro font-normal text-muted">
                     ({oppTab === "watch" || isVisitor ? filteredWatchItems.length : allEvaluatedSignals.length})
                   </span>
@@ -1568,7 +1601,16 @@ export default function GlacierWorkbenchPage() {
               }
               aside={
                 isVisitor ? (
-                  <Pill tone="neutral">本地自选免登录保存</Pill>
+                  <SegmentedTabs
+                    ariaLabel="切换核心观察池与本地自选"
+                    value={visitorWatchTab}
+                    onChange={setVisitorWatchTab}
+                    size="xs"
+                    items={[
+                      { id: "core", label: `核心观察池 (${rawWatchItems.length})` },
+                      { id: "local", label: `本地自选 (${localWatchSymbols.length})` },
+                    ]}
+                  />
                 ) : (
                   <SegmentedTabs
                     ariaLabel="筛选机会与自选池"
@@ -1577,8 +1619,8 @@ export default function GlacierWorkbenchPage() {
                     size="xs"
                     items={[
                       { id: "all", label: "全部" },
-                      { id: "l2", label: `L2 (${l2Items.length})` },
-                      { id: "l3", label: "L3" },
+                      { id: "l2", label: `待复核 (${l2Items.length})` },
+                      { id: "l3", label: "观察池" },
                       {
                         id: "watch",
                         label: allWatchItems.length > 0 ? `自选 (${allWatchItems.length})` : "自选池",
@@ -1589,13 +1631,13 @@ export default function GlacierWorkbenchPage() {
               }
             />
 
-            <MotionPanel panelKey={isVisitor ? "watch" : oppTab} className="flex flex-col">
+            <MotionPanel panelKey={isVisitor ? `watch-${visitorWatchTab}` : oppTab} className="flex flex-col">
               {oppTab === "watch" || isVisitor ? (
                 <div className="flex flex-col px-4 pb-3.5">
                   {canAccessPrivate && pulse.state === "ready" && allWatchItems.length < 50 ? (
                     <div className="mb-2 flex flex-wrap items-center justify-between gap-2 rounded-subcard border border-accent/25 bg-accentSoft/45 px-2.5 py-2 text-nano">
                       <span className="text-inkSoft">
-                        当前仅 <strong className="num text-ink">{allWatchItems.length}</strong> 只关注标的，可一键补齐内置长桥自选库（708 只标的 · 19 个分组）
+                        当前仅 <strong className="num text-ink">{allWatchItems.length}</strong> 只关注标的，可一键补齐内置跨市场自选清单（708 只标的）
                       </span>
                       <Button
                         type="button"
@@ -1604,7 +1646,7 @@ export default function GlacierWorkbenchPage() {
                         loading={importingCatalog}
                         icon={<Download className="h-3 w-3" />}
                         onClick={() => void handleImportCatalog()}
-                        className="h-7 px-2 text-[11px]"
+                        className="h-7 px-2 text-nano"
                       >
                         一键补齐 708 只自选
                       </Button>
@@ -1613,7 +1655,7 @@ export default function GlacierWorkbenchPage() {
 
                   {canAccessPrivate ? (
                     <>
-                      {/* Multi-Group Named Watchlist Tabs (collapsible for 19+ thematic groups) */}
+                      {/* Multi-Group Named Watchlist Tabs */}
                       <div
                         className={clsx(
                           "mb-2 flex flex-wrap items-center gap-1",
@@ -1624,7 +1666,7 @@ export default function GlacierWorkbenchPage() {
                           type="button"
                           onClick={() => setActiveGroupId("all")}
                           className={clsx(
-                            "pressable rounded-pill border px-2.5 py-0.5 text-[11px] font-medium",
+                            "pressable rounded-pill border px-2.5 py-0.5 text-nano font-medium",
                             activeGroupId === "all"
                               ? "border-accent/40 bg-accentSoft text-accentStrong"
                               : "border-line bg-panelSolid/80 text-muted hover:text-ink",
@@ -1638,7 +1680,7 @@ export default function GlacierWorkbenchPage() {
                             <span
                               key={g.id}
                               className={clsx(
-                                "inline-flex max-w-full items-center gap-1 rounded-pill border py-0.5 pl-2.5 pr-1.5 text-[11px] font-medium",
+                                "inline-flex max-w-full items-center gap-1 rounded-pill border py-0.5 pl-2.5 pr-1.5 text-nano font-medium",
                                 active
                                   ? "border-accent/40 bg-accentSoft text-accentStrong"
                                   : "border-line bg-panelSolid/80 text-muted hover:text-ink",
@@ -1670,7 +1712,7 @@ export default function GlacierWorkbenchPage() {
                           <button
                             type="button"
                             onClick={() => setShowAllGroups((v) => !v)}
-                            className="pressable rounded-pill border border-lineStrong bg-panelAlt/85 px-2 py-0.5 text-[11px] font-medium text-accentStrong hover:border-accent/40"
+                            className="pressable rounded-pill border border-lineStrong bg-panelAlt/85 px-2 py-0.5 text-nano font-medium text-accentStrong hover:border-accent/40"
                           >
                             {showAllGroups ? "收起分组" : `展开全部 ${watchGroups.length} 个分组`}
                           </button>
@@ -1679,6 +1721,7 @@ export default function GlacierWorkbenchPage() {
                           <form onSubmit={handleCreateGroup} className="inline-flex items-center gap-1">
                             <input
                               autoFocus
+                              aria-label="新建自选分组名称"
                               value={newGroupName}
                               onChange={(e) => setNewGroupName(e.target.value)}
                               onKeyDown={(e) => {
@@ -1688,12 +1731,12 @@ export default function GlacierWorkbenchPage() {
                                 }
                               }}
                               placeholder="分组名如 半导体"
-                              className="h-6 w-24 rounded-pill border border-accent/50 bg-panelSolid px-2 text-[11px] text-ink focus:outline-none"
+                              className="h-6 w-24 rounded-pill border border-accent/50 bg-panelSolid px-2 text-nano text-ink focus:outline-none"
                             />
                             <button
                               type="submit"
                               disabled={watchBusy}
-                              className="pressable rounded-pill bg-accent px-2 py-0.5 text-[10.5px] font-medium text-white"
+                              className="pressable rounded-pill bg-accent px-2 py-0.5 text-nano font-medium text-white"
                             >
                               保存
                             </button>
@@ -1702,7 +1745,7 @@ export default function GlacierWorkbenchPage() {
                           <button
                             type="button"
                             onClick={() => setCreatingGroup(true)}
-                            className="pressable inline-flex items-center gap-0.5 rounded-pill border border-dashed border-lineStrong px-2 py-0.5 text-[11px] text-muted hover:border-accent/40 hover:text-accentStrong"
+                            className="pressable inline-flex items-center gap-0.5 rounded-pill border border-dashed border-lineStrong px-2 py-0.5 text-nano text-muted hover:border-accent/40 hover:text-accentStrong"
                           >
                             <Plus className="h-2.5 w-2.5" aria-hidden />
                             新分组
@@ -1715,6 +1758,7 @@ export default function GlacierWorkbenchPage() {
                   <form onSubmit={handleAddWatch} className="mb-2 flex items-center gap-1.5">
                     <input
                       ref={watchInputRef}
+                      aria-label="添加关注标的"
                       value={newWatchSym}
                       onChange={(e) => {
                         setNewWatchSym(e.target.value);
@@ -1759,7 +1803,7 @@ export default function GlacierWorkbenchPage() {
                           aria-label="在关注列表中筛选标的"
                           autoComplete="off"
                           spellCheck={false}
-                          className="h-7 w-full rounded-control border border-line bg-panelAlt/70 pl-7 pr-6 text-[11.5px] text-ink placeholder:text-mutedSoft focus:border-accent focus:bg-panelSolid focus:outline-none"
+                          className="h-7 w-full rounded-control border border-line bg-panelAlt/70 pl-7 pr-6 text-nano text-ink placeholder:text-mutedSoft focus:border-accent focus:bg-panelSolid focus:outline-none"
                         />
                         {watchSearch ? (
                           <button
@@ -1782,7 +1826,7 @@ export default function GlacierWorkbenchPage() {
                           )
                         }
                         title="拉取当前可见列表前 30 只标的的最新实时报价"
-                        className="pressable inline-flex h-7 shrink-0 items-center gap-1 rounded-control border border-line bg-panelSolid px-2 text-[11px] font-medium text-inkSoft hover:border-accent/40 hover:text-accentStrong disabled:opacity-50"
+                        className="pressable inline-flex h-7 shrink-0 items-center gap-1 rounded-control border border-line bg-panelSolid px-2 text-nano font-medium text-inkSoft hover:border-accent/40 hover:text-accentStrong disabled:opacity-50"
                       >
                         <RefreshCw
                           className={clsx("h-3 w-3", loadingGroupQuotes && "animate-spin")}
@@ -1800,24 +1844,39 @@ export default function GlacierWorkbenchPage() {
                       title={
                         watchSearch.trim()
                           ? `未找到匹配「${watchSearch.trim()}」的标的`
-                          : activeCustomGroup
-                            ? `分组「${activeCustomGroup.name}」暂无标的`
-                            : "暂无观察标的"
+                          : isVisitor && visitorWatchTab === "local"
+                            ? "本地自选暂无标的"
+                            : activeCustomGroup
+                              ? `分组「${activeCustomGroup.name}」暂无标的`
+                              : "暂无观察标的"
                       }
                       description={
                         watchSearch.trim()
                           ? "可清空筛选关键词，或直接在上方输入框把它加入关注池。"
-                          : "可在上方输入代码或中文名归档美/港/A 股与加密现货。"
+                          : isVisitor && visitorWatchTab === "local"
+                            ? "在上方输入代码（如 NVDA / 0700.HK / 600519.SH）即可免登录保存至本机浏览器，同时不影响核心观察池。"
+                            : "可在上方输入代码或中文名归档美/港/A 股与加密现货。"
                       }
                     />
                   ) : (
                     <>
                       <div className="max-h-[290px] overflow-y-auto">
                         <table className="w-full table-fixed border-collapse text-micro">
+                          <thead className="sr-only">
+                            <tr>
+                              <th scope="col">标的</th>
+                              <th scope="col">最新价</th>
+                              <th scope="col">涨跌幅</th>
+                              {canAccessPrivate || visitorWatchTab === "local" ? (
+                                <th scope="col">操作</th>
+                              ) : null}
+                            </tr>
+                          </thead>
                           <tbody className="divide-y divide-line/70">
                             {visibleWatchItems.map((it) => {
                               const wCcy = inferCurrencyFromSymbol(it.canonical_symbol, it.currency);
                               const isDeferred = Boolean(it.quote_deferred) && it.price === null;
+                              const showRemoveCol = canAccessPrivate || visitorWatchTab === "local";
                               return (
                                 <tr key={it.canonical_symbol} className="group transition-colors duration-fast hover:bg-accent/[0.04]">
                                   <td className="min-w-0 py-1.5 pr-2">
@@ -1829,7 +1888,7 @@ export default function GlacierWorkbenchPage() {
                                       >
                                         {it.canonical_symbol}
                                       </Link>
-                                      <span className="min-w-0 truncate text-[10.5px] text-muted" title={it.name}>
+                                      <span className="min-w-0 truncate text-nano text-muted" title={it.name}>
                                         {it.name}
                                       </span>
                                     </div>
@@ -1841,7 +1900,7 @@ export default function GlacierWorkbenchPage() {
                                       <button
                                         type="button"
                                         onClick={() => void loadDeferredQuotes([it.canonical_symbol], true)}
-                                        className="pressable text-[11px] font-normal text-muted hover:text-accentStrong"
+                                        className="pressable text-nano font-normal text-muted hover:text-accentStrong"
                                         title="点击单独拉取最新报价"
                                       >
                                         {loadingGroupQuotes ? "加载中…" : "点此查价"}
@@ -1853,26 +1912,26 @@ export default function GlacierWorkbenchPage() {
                                   <td className="w-[64px] whitespace-nowrap py-1.5 pl-1.5 text-right">
                                     {it.price !== null ? <DeltaText value={it.change_percent} /> : "—"}
                                   </td>
-                                  {canAccessPrivate || localWatchSet.has(it.canonical_symbol.toUpperCase()) ? (
+                                  {showRemoveCol ? (
                                     <td className="w-[28px] py-1.5 pl-1 text-right">
-                                      <button
-                                        type="button"
-                                        onClick={() => void handleRemoveWatch(it.canonical_symbol)}
-                                        aria-label={`移除 ${it.canonical_symbol}`}
-                                        title={
-                                          !canAccessPrivate
-                                            ? "从本地关注移除"
-                                            : activeCustomGroup
-                                              ? `从「${activeCustomGroup.name}」移出`
-                                              : "移除自选（支持 5 秒撤销）"
-                                        }
-                                        className="pressable rounded p-1 text-mutedSoft opacity-75 transition-opacity hover:bg-negativeSoft hover:text-negative sm:opacity-0 sm:group-hover:opacity-100 focus:opacity-100"
-                                      >
-                                        <Trash2 className="h-3 w-3" aria-hidden />
-                                      </button>
+                                      {canAccessPrivate || localWatchSet.has(it.canonical_symbol.toUpperCase()) ? (
+                                        <button
+                                          type="button"
+                                          onClick={() => void handleRemoveWatch(it.canonical_symbol)}
+                                          aria-label={`移除 ${it.canonical_symbol}`}
+                                          title={
+                                            !canAccessPrivate
+                                              ? "从本地关注移除"
+                                              : activeCustomGroup
+                                                ? `从「${activeCustomGroup.name}」移出`
+                                                : "移除自选（支持 5 秒撤销）"
+                                          }
+                                          className="pressable rounded p-1 text-mutedSoft opacity-75 transition-opacity hover:bg-negativeSoft hover:text-negative sm:opacity-0 sm:group-hover:opacity-100 focus:opacity-100"
+                                        >
+                                          <Trash2 className="h-3 w-3" aria-hidden />
+                                        </button>
+                                      ) : null}
                                     </td>
-                                  ) : localWatchSymbols.length > 0 ? (
-                                    <td className="w-[28px] py-1.5 pl-1" />
                                   ) : null}
                                 </tr>
                               );
@@ -1882,7 +1941,7 @@ export default function GlacierWorkbenchPage() {
                       </div>
 
                       {filteredWatchItems.length > visibleWatchItems.length ? (
-                        <div className="mt-2 flex items-center justify-between gap-2 border-t border-line/60 pt-2 text-[11px] text-muted">
+                        <div className="mt-2 flex items-center justify-between gap-2 border-t border-line/60 pt-2 text-nano text-muted">
                           <span className="num">
                             已显示 {visibleWatchItems.length} / {filteredWatchItems.length} 只
                           </span>
@@ -1895,7 +1954,7 @@ export default function GlacierWorkbenchPage() {
                           </button>
                         </div>
                       ) : filteredWatchItems.length > 10 ? (
-                        <div className="mt-1.5 flex items-center justify-between border-t border-line/50 pt-1.5 text-[10.5px] text-muted">
+                        <div className="mt-1.5 flex items-center justify-between border-t border-line/50 pt-1.5 text-nano text-muted">
                           <span>共 {filteredWatchItems.length} 只标的</span>
                           <span>点代码进入个股深挖与 K 线分析</span>
                         </div>
@@ -1916,7 +1975,7 @@ export default function GlacierWorkbenchPage() {
                 <div className="overflow-x-auto px-2 pb-3">
                   <table className="w-full border-collapse text-micro">
                     <thead>
-                      <tr className="border-b border-line text-[10.5px] text-muted">
+                      <tr className="border-b border-line text-nano text-muted">
                         <th className="px-1.5 py-1.5 text-left font-semibold">代码</th>
                         <th className="px-1.5 py-1.5 text-center font-semibold">评分</th>
                         <th className="px-1.5 py-1.5 text-right font-semibold">最新价</th>
@@ -1947,7 +2006,7 @@ export default function GlacierWorkbenchPage() {
                                 <span className="num font-bold text-ink hover:text-accentStrong">
                                   {item.symbol}
                                 </span>
-                                <span className="hidden max-w-[68px] truncate text-[10.5px] text-muted 2xl:inline">
+                                <span className="hidden max-w-[68px] truncate text-nano text-muted 2xl:inline">
                                   {item.name}
                                 </span>
                               </Link>
@@ -2159,7 +2218,10 @@ export default function GlacierWorkbenchPage() {
         </div>
       </div>
 
-      {/* ================================================================ ROW 2.5: Multi-Horizon Theme Rotation & Breadth (v4.6) */}
+      {/* ================================================================ ROW 2.2: Compact Autonomous Shadow Cockpit Summary */}
+      <ShadowAutopilotCockpit mode="compact" />
+
+      {/* ================================================================ ROW 2.5: Multi-Horizon Theme Rotation & Breadth */}
       <ThemeRotationCard compact />
 
       {/* ================================================================ ROW 3: Actionable Signals/Movers (4) | Live News & Research (4) | AI Daily Highlights (4) */}
@@ -2178,13 +2240,13 @@ export default function GlacierWorkbenchPage() {
             }
           />
           <div className="flex flex-col justify-between gap-3 px-4 pb-4">
-            {/* Priority: L1 exits or L2 trade plans with manual review button */}
+            {/* Priority: risk exits or trade plans with manual review button */}
             {isVisitor ? (
               <div className="rounded-subcard border border-line bg-panelAlt/70 px-3 py-2.5 text-micro text-muted">
-                个人持仓 L1 止损与 L2 交易计划需管理员登录查看；下方展示公开核心池显著异动与近期财报窗口。
+                个人持仓风控止损与待复核交易计划需管理员登录查看；下方展示公开核心池显著异动与近期财报窗口。
               </div>
             ) : signals.state === "loading" ? (
-              <LoadingBlock label="正在核对 L1/L2 信号计划…" rows={2} />
+              <LoadingBlock label="正在核对风险提醒与交易计划…" rows={2} />
             ) : signals.state === "error" ? (
               <div className="rounded-subcard border border-caution/30 bg-cautionSoft/65 px-3 py-2.5 text-micro text-caution">
                 信号服务暂不可确认（{signals.error}），未将未知状态记为 0。
@@ -2204,7 +2266,7 @@ export default function GlacierWorkbenchPage() {
                         >
                           {item.symbol}
                         </Link>
-                        <Pill tone="negative">L1 风险退出</Pill>
+                        <Pill tone="negative">优先风控退出</Pill>
                       </div>
                       <p className="mt-0.5 truncate text-nano text-inkSoft">
                         {item.decision.title || "高风险或止损条件触发"}
@@ -2228,7 +2290,7 @@ export default function GlacierWorkbenchPage() {
                         >
                           {item.symbol}
                         </Link>
-                        <Pill tone="caution">L2 待复核</Pill>
+                        <Pill tone="caution">待复核计划</Pill>
                       </div>
                       <p className="mt-0.5 truncate text-nano text-muted">
                         价值 {item.scores?.investment ?? "—"} · 时机 {item.scores?.timing ?? "—"} · 风险{" "}
@@ -2249,7 +2311,7 @@ export default function GlacierWorkbenchPage() {
               </ul>
             ) : (
               <div className="rounded-subcard border border-line bg-panelAlt/70 px-3 py-2.5 text-micro text-muted">
-                当前无 L1 风险退出或 L2 待复核交易计划，保持纪律等待高置信度共振信号。
+                当前无紧急风控退出或待复核交易计划，保持纪律等待高置信度共振信号。
               </div>
             )}
 
@@ -2283,7 +2345,7 @@ export default function GlacierWorkbenchPage() {
 
               {pulse.state === "ready" && pulse.data.earnings_radar.upcoming.length > 0 ? (
                 <div className="pt-1">
-                  <div className="mb-1 flex items-center gap-1 text-[10.5px] font-semibold text-muted">
+                  <div className="mb-1 flex items-center gap-1 text-nano font-semibold text-muted">
                     <CalendarClock className="h-3 w-3 text-accent" aria-hidden />
                     近期财报窗口
                   </div>
@@ -2291,7 +2353,7 @@ export default function GlacierWorkbenchPage() {
                     {pulse.data.earnings_radar.upcoming.slice(0, 4).map((e) => (
                       <Link
                         key={e.symbol}
-                        href={`/research?symbol=${encodeURIComponent(e.symbol)}`}
+                        href={`/predictions?view=report&symbol=${encodeURIComponent(e.symbol)}`}
                         className="pressable inline-flex items-center gap-1 rounded-pill border border-line bg-panelSolid/85 px-2 py-0.5 text-nano font-medium text-ink hover:border-accent/40"
                       >
                         <span className="num font-semibold">{e.symbol}</span>
@@ -2322,7 +2384,7 @@ export default function GlacierWorkbenchPage() {
               title="今日决策要点"
               aside={
                 <Link
-                  href="/research"
+                  href="/predictions?view=report"
                   className="group inline-flex items-center gap-0.5 text-micro font-medium text-accentStrong hover:underline"
                 >
                   深度研报 <ChevronRight className="qp-icon-nudge-r h-3.5 w-3.5" aria-hidden />

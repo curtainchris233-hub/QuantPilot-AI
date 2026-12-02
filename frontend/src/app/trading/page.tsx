@@ -803,7 +803,16 @@ function TradingHubInner() {
   );
 
   if (!ready) {
-    return <LoadingBlock label="正在核验自动交易与风控访问权限…" rows={6} />;
+    return (
+      <div className="space-y-3">
+        <PageHead
+          stage="策略与执行 · 模拟跟单与风控"
+          title="模拟交易（影子盘）与风控"
+          subtitle="默认使用虚拟资金自动模拟下单、跟踪策略排行与组合风控压测，真实资金券商通道默认关闭锁定。"
+        />
+        <LoadingBlock label="正在核验模拟盘与风控访问模式…" rows={5} />
+      </div>
+    );
   }
 
   if (!canAccessPrivate) {
@@ -823,10 +832,19 @@ function TradingHubInner() {
 
   return (
     <div className="space-y-3">
+      <div
+        data-testid="page-admin-authorized-banner"
+        className="flex flex-wrap items-center justify-between gap-2 rounded-[14px] border border-positive/35 bg-positiveSoft/50 px-4 py-2.5 text-micro text-positive"
+      >
+        <span className="inline-flex items-center gap-2 font-medium">
+          <ShieldCheck className="h-4 w-4 shrink-0" aria-hidden />
+          <span>管理员已授权 · 共享模拟盘、风控策略与实盘闸门变更将自动写入审计日志</span>
+        </span>
+      </div>
       <PageHead
         stage="策略与执行 · 模拟跟单与风控"
-        title="自动影子盘"
-        subtitle="集中管理多策略自动影子盘、组合风控压测与券商账户；实盘下单需独立授权与硬风控校验。"
+        title="模拟交易（影子盘）与风控"
+        subtitle="集中管理多策略模拟交易（影子盘）、组合风控压测与券商账户；实盘下单需独立授权与硬风控校验。"
         action={
           <div className="flex flex-wrap items-center gap-2">
             <Button
@@ -1037,7 +1055,7 @@ function TradingHubInner() {
             <span className="font-medium text-muted">复盘与自动化：</span>
             {(
               [
-                { id: "journal" as TradingTab, label: "复盘日志 (FIFO)" },
+                { id: "journal" as TradingTab, label: "复盘日志（先买先卖）" },
                 { id: "bots" as TradingTab, label: "自动执行机器人" },
                 { id: "shadow" as TradingTab, label: "单标影子盘归档" },
               ] as const
@@ -1505,10 +1523,10 @@ function TradingHubInner() {
             )}
           </Card>
 
-          {/* Strategy-Level Position Attribution Table (M4 · StrategyPosition) */}
+          {/* Strategy-Level Position Attribution Table */}
           <Card>
             <CardHeader
-              title={`单策略级持仓归因台账（M4 · StrategyPosition · ${strategyPositions.length} 项）`}
+              title={`单策略持仓归因台账（${strategyPositions.length} 项）`}
               description="按 (账户, 策略标识, 标的) 独立核算各策略子仓位与已实现损益，严防机器人平仓误卖手动或其他策略仓位。"
             />
             {strategyPositions.length === 0 ? (
@@ -2617,7 +2635,18 @@ function TradingHubInner() {
 
 export default function TradingHubPage() {
   return (
-    <Suspense fallback={<LoadingBlock label="正在初始化自动交易工作台…" rows={6} />}>
+    <Suspense
+      fallback={
+        <div className="space-y-3">
+          <PageHead
+            stage="策略与执行 · 模拟跟单与风控"
+            title="模拟交易（影子盘）与风控"
+            subtitle="默认使用虚拟资金自动模拟下单、跟踪策略排行与组合风控压测，真实资金券商通道默认关闭锁定。"
+          />
+          <LoadingBlock label="正在初始化模拟交易工作台…" rows={6} />
+        </div>
+      }
+    >
       <TradingHubInner />
     </Suspense>
   );

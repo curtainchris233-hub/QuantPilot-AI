@@ -2,7 +2,7 @@
 
 import dynamic from "next/dynamic";
 import { useState } from "react";
-import { Coins, Eye, Grid3X3, Wallet } from "lucide-react";
+import { Coins, Eye, Grid3X3, Lock, Wallet } from "lucide-react";
 import { ShadowAutopilotCockpit } from "@/components/ShadowAutopilotCockpit";
 import { ShadowAlphaArenaPanel } from "@/components/ShadowAlphaArenaPanel";
 const FormalSignalsAndVirtualAccountPanel = dynamic(
@@ -60,19 +60,35 @@ export function TradingVisitorHub({ initialTab }: { initialTab: VisitorTradingTa
 
   return (
     <div className="space-y-3.5">
+      {/* Top Identity Banner: Explicit Public Visitor Mode + Admin Login CTA */}
+      <div
+        data-testid="page-admin-login-banner"
+        className="flex flex-wrap items-center justify-between gap-3 rounded-[14px] border border-accent/35 bg-accentSoft/45 px-4 py-3 text-micro shadow-subcard"
+      >
+        <div className="flex min-w-0 items-center gap-2.5 text-ink">
+          <Lock className="h-4 w-4 shrink-0 text-accentStrong" aria-hidden />
+          <span>
+            <strong>当前为公开浏览模式</strong> · 共享模拟盘持仓与风控压测可免费浏览；邮件配置、共享模拟盘管理与券商风控需管理员登录。
+          </span>
+        </div>
+        <Button variant="primary" size="sm" href="/login?next=/trading" className="shrink-0">
+          管理员登录
+        </Button>
+      </div>
+
       <PageHead
         stage="策略执行 · 模拟跟单与风控"
-        title="自动影子盘"
+        title="模拟交易（影子盘）与风控"
         subtitle={
           <span className="inline-flex flex-wrap items-center gap-1.5">
-            <span>默认使用虚拟资金按真实市场规则自动模拟下单并发送机会邮件；真实资金券商通道默认安全锁定。</span>
-            <Pill tone="positive">默认自动影子盘 · 零真金风险</Pill>
+            <span>默认使用虚拟资金按真实市场规则自动模拟成交并记录净值；真实资金券商通道默认安全锁定。</span>
+            <Pill tone="positive">虚拟模拟盘 · 零真金风险</Pill>
           </span>
         }
         action={
           <div className="flex flex-wrap items-center gap-2">
             <Button href="/signals" variant="primary" size="sm">
-              今日机会与邮件提醒 →
+              今日机会与早晚报 →
             </Button>
             <Button href="/strategy" variant="secondary" size="sm">
               去策略中心写新策略

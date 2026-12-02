@@ -88,32 +88,62 @@ function LoginFormInner() {
   };
 
   return (
-    <div className="mx-auto max-w-xl space-y-4 py-6">
+    <div className="mx-auto max-w-2xl space-y-4 py-6">
       <PageHead
-        stage="系统 · 权限管理"
-        title="账户与访问控制"
-        subtitle="公开访客可直接使用跨市场行情、AI 证据链研报、选股雷达与回测；私有组合、早晚报管理及实盘风控变更需管理员认证。"
+        stage="系统 · 管理员身份认证"
+        title="管理员登录 · QuantPilot AI"
+        subtitle="本系统为单团队/个人托管工作台，不开放公开自助注册；访客无需账号即可直接使用全部公开研究能力。"
       />
+
+      {/* Two-Column Visitor vs Admin Permission Comparison Table */}
+      <Card>
+        <div className="grid gap-3 p-4 sm:grid-cols-2">
+          <div className="rounded-subcard border border-line bg-panelAlt/50 p-3.5">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-label font-semibold text-ink">无需登录直接用（公开研究）</span>
+              <Badge tone="positive">全部开放</Badge>
+            </div>
+            <ul className="mt-2 space-y-1.5 text-micro text-inkSoft">
+              <li>• 多市场看盘、自选清单与宏观风险速览</li>
+              <li>• 选股雷达、K 线趋势与历史防泄密回放</li>
+              <li>• 个股多维量化体检与 AI 证据链研报</li>
+              <li>• 单股深度回测、模拟交易总览与站内早晚报</li>
+            </ul>
+          </div>
+          <div className="rounded-subcard border border-accent/30 bg-accentSoft/30 p-3.5">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-label font-semibold text-ink">管理员专属（托管操作）</span>
+              <Badge tone="accent">需登录</Badge>
+            </div>
+            <ul className="mt-2 space-y-1.5 text-micro text-inkSoft">
+              <li>• 邮件外发服务配置、收件邮箱与测试发送</li>
+              <li>• 共享模拟盘策略部署、自动淘汰与手动推演</li>
+              <li>• 后台定时任务、云端同步与趋势判断复盘本</li>
+              <li>• 券商连接、风控闸门与实盘安全锁管理</li>
+            </ul>
+          </div>
+        </div>
+      </Card>
 
       <Card>
         <CardHeader
           icon={<ShieldCheck className="h-4 w-4 text-accent" aria-hidden />}
-          title="登录 QuantPilot AI"
+          title="管理员邮箱登录"
           description={
             <>
-              管理员账户由项目维护者统一开通（不开放公开自助注册）。
+              仅限工作台维护者或授权管理员登录。
               {nextPath !== "/" ? (
-                <span className="num ml-1 text-inkSoft">登录成功后将返回：{nextPath}</span>
+                <span className="num ml-1 text-inkSoft">登录成功后将自动返回：{nextPath}</span>
               ) : null}
             </>
           }
           aside={
             user ? (
-              <Badge tone={isAdmin ? "accent" : "positive"}>
+              <Badge tone={isAdmin ? "positive" : "accent"}>
                 {isAdmin ? "管理员已授权" : "只读账户"}
               </Badge>
             ) : (
-              <Badge tone="neutral">公开只读</Badge>
+              <Badge tone="neutral">访客浏览模式</Badge>
             )
           }
         />
@@ -125,12 +155,12 @@ function LoginFormInner() {
             </div>
           ) : user ? (
             <div className="space-y-4">
-              <div className="rounded-control border border-accent/30 bg-accentSoft/70 p-3.5 text-label">
-                <div className="font-medium text-ink">{user.name || "已认证用户"}</div>
+              <div className="rounded-control border border-positive/35 bg-positiveSoft/60 p-3.5 text-label">
+                <div className="font-semibold text-ink">{user.name || "已认证管理员"}</div>
                 <div className="num text-micro text-inkSoft">{user.email}</div>
                 <div className="mt-2 text-micro text-muted">
                   {isAdmin
-                    ? "当前具备管理员权限，可管理每日投研早报、实时买卖与风控提醒、模拟盘及分策略授权配置。"
+                    ? "当前具备管理员权限，变更操作将自动写入审计日志；可管理邮件外发、共享模拟盘与风控闸门。"
                     : "当前账户具备公开投研查看权限。"}
                 </div>
               </div>
@@ -140,8 +170,8 @@ function LoginFormInner() {
                   {nextPath !== "/" ? "返回原页面继续操作" : "进入投资工作台"}
                   <ArrowRight className="h-4 w-4" aria-hidden />
                 </Button>
-                <Button variant="secondary" href="/research">
-                  前往 AI 研报
+                <Button variant="secondary" href="/predictions?view=report">
+                  前往投研分析
                 </Button>
                 <Button
                   type="button"
@@ -219,7 +249,7 @@ function LoginFormInner() {
         </div>
 
         <div className="flex flex-wrap items-center justify-between gap-2 border-t border-line bg-panelAlt/40 px-4 py-3 text-micro text-muted">
-          <span>不登录亦可完整使用公开研究、选股雷达与单标回测</span>
+          <span>不登录亦可完整使用公开研究、选股雷达与单股深度回测</span>
           <Link href={nextPath} className="font-medium text-accentStrong hover:underline">
             以公开只读模式返回 →
           </Link>
@@ -233,7 +263,14 @@ export default function LoginPage() {
   return (
     <Suspense
       fallback={
-        <div className="mx-auto max-w-xl py-6 text-label text-muted">正在加载访问控制页面…</div>
+        <div className="mx-auto max-w-2xl space-y-4">
+          <PageHead
+            stage="系统 · 权限管理"
+            title="管理员登录 · QuantPilot AI"
+            subtitle="访客无需登录即可免费使用全站看盘、选股、K 线、AI 研报与历史回测；登录仅用于管理员配置与私有账户管理。"
+          />
+          <div className="py-4 text-label text-muted">正在加载登录表单…</div>
+        </div>
       }
     >
       <LoginFormInner />

@@ -333,7 +333,7 @@ export function EventAnalysisDrawer({
                             看 K 线
                           </Link>
                           <Link
-                            href={`/research?symbol=${encodeURIComponent(asset.symbol)}`}
+                            href={`/predictions?view=report&symbol=${encodeURIComponent(asset.symbol)}`}
                             onClick={onClose}
                             className="inline-flex items-center gap-0.5 font-medium text-inkSoft hover:text-accentStrong"
                           >

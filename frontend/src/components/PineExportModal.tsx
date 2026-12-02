@@ -231,7 +231,7 @@ export function PineExportAction({
                       </div>
                     </div>
 
-                    <pre className="max-h-72 overflow-auto rounded-control border border-lineStrong bg-slate-950 p-3 font-mono text-[11.5px] leading-relaxed text-slate-100">
+                    <pre className="max-h-72 overflow-auto rounded-control border border-lineStrong bg-slate-950 p-3 font-mono text-nano leading-relaxed text-slate-100">
                       <code>{data.script}</code>
                     </pre>
                   </>
@@ -295,7 +295,7 @@ export function PineExportAction({
                           {copiedKey === "json" ? "已复制 JSON" : "复制 JSON 模板"}
                         </Button>
                       </div>
-                      <pre className="max-h-52 overflow-auto rounded-control border border-lineStrong bg-slate-950 p-3 font-mono text-[11.5px] leading-relaxed text-slate-100">
+                      <pre className="max-h-52 overflow-auto rounded-control border border-lineStrong bg-slate-950 p-3 font-mono text-nano leading-relaxed text-slate-100">
                         <code>{webhookJsonText}</code>
                       </pre>
                       <p className="text-nano text-muted">

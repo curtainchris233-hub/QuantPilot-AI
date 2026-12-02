@@ -45,6 +45,10 @@ import {
 import { useViewer } from "@/lib/viewer";
 import { QuantAnalysisWorkbenchPanel } from "@/components/QuantAnalysisWorkbenchPanel";
 import { ResearchHubSwitch } from "@/components/ResearchHubSwitch";
+const AiResearchBriefView = dynamic(
+  () => import("@/features/research/AiResearchBriefView").then((m) => m.AiResearchBriefView),
+  { loading: () => <LoadingBlock label="正在加载 AI 证据链研报…" rows={5} /> },
+);
 import { DynamicSpacetimeProjectionChart as SpacetimeProjectionChart } from "@/components/charts/dynamicCharts";
 const OrderflowAblationCard = dynamic(() => import("@/components/OrderflowAblationCard").then((m) => m.OrderflowAblationCard), { ssr: false, loading: () => <LoadingBlock label="正在加载资金流因子增益对比…" rows={4} /> });
 import { Collapsible, InfoTip, MotionBar, MotionPanel, useToast } from "@/components/motion";
@@ -70,7 +74,7 @@ import {
   type PillTone,
 } from "@/components/ui";
 
-type WorkbenchTab = "quant" | "ml_5y";
+type WorkbenchTab = "quant" | "research" | "ml_5y";
 type DirectionFilter = "all" | "bull" | "bear" | "neutral";
 
 const FEATURE_LABELS_ZH: Record<string, string> = {
@@ -172,9 +176,16 @@ function PredictionsWorkbenchInner() {
   const { canAccessPrivate } = useViewer();
   const querySym = searchParams.get("symbol")?.trim() || "";
   const queryTab = searchParams.get("tab")?.trim() || "";
+  const queryView = searchParams.get("view")?.trim() || "";
+
+  const resolveInitialTab = (tab: string, view: string): WorkbenchTab => {
+    if (view === "report" || tab === "report" || tab === "research") return "research";
+    if (tab === "ml_5y") return "ml_5y";
+    return "quant";
+  };
 
   const [activeTab, setActiveTab] = useState<WorkbenchTab>(() =>
-    queryTab === "ml_5y" ? "ml_5y" : "quant",
+    resolveInitialTab(queryTab, queryView),
   );
 
   const [selectedSymbol, setSelectedSymbol] = useState<string>(() => {
@@ -213,14 +224,38 @@ function PredictionsWorkbenchInner() {
         }
       }
       if (next.tab) {
-        const curTab = params.get("tab")?.trim() || "";
-        if (curTab !== next.tab) {
-          params.set("tab", next.tab);
-          changed = true;
+        if (next.tab === "research") {
+          if (params.get("view") !== "report") {
+            params.set("view", "report");
+            changed = true;
+          }
+          if (params.has("tab")) {
+            params.delete("tab");
+            changed = true;
+          }
+        } else if (next.tab === "ml_5y") {
+          if (params.get("tab") !== "ml_5y") {
+            params.set("tab", "ml_5y");
+            changed = true;
+          }
+          if (params.has("view")) {
+            params.delete("view");
+            changed = true;
+          }
+        } else {
+          if (params.has("view")) {
+            params.delete("view");
+            changed = true;
+          }
+          if (params.get("tab") && params.get("tab") !== "quant") {
+            params.delete("tab");
+            changed = true;
+          }
         }
       }
       if (!changed) return;
-      router.replace(`/predictions?${params.toString()}`, { scroll: false });
+      const qs = params.toString();
+      router.replace(qs ? `/predictions?${qs}` : "/predictions", { scroll: false });
     },
     [router, searchParams],
   );
@@ -231,12 +266,11 @@ function PredictionsWorkbenchInner() {
   };
 
   useEffect(() => {
-    if (queryTab === "ml_5y" && activeTab !== "ml_5y") {
-      setActiveTab("ml_5y");
-    } else if (queryTab === "quant" && activeTab !== "quant") {
-      setActiveTab("quant");
+    const target = resolveInitialTab(queryTab, queryView);
+    if (target !== activeTab) {
+      setActiveTab(target);
     }
-  }, [queryTab, activeTab]);
+  }, [queryTab, queryView, activeTab]);
 
   const loadRadar = useCallback(async (reanchor = true) => {
     setRadarLoading(true);
@@ -512,14 +546,23 @@ function PredictionsWorkbenchInner() {
   const [ablationOpen, setAblationOpen] = useState(false);
   const gateMeta = labelModelGateZh(gateStatus);
 
+  if (activeTab === "research") {
+    return (
+      <AiResearchBriefView
+        onSelectHubTab={handleTabChange}
+        onSymbolChange={handleSelectSymbol}
+      />
+    );
+  }
+
   return (
     <div className="space-y-3.5">
       <PageHead
         stage="深度分析 · 投研分析"
-        title={activeTab === "quant" ? "六维量化体检" : "5 年历史概率与情景"}
+        title={activeTab === "quant" ? "五维量化体检" : "5 年历史概率与情景"}
         subtitle={
           activeTab === "quant"
-            ? "六维量化体检、K 线形态与近 2 年次日开盘价信号胜率验证，支持一键生成策略投入自动影子盘。"
+            ? "五维量化体检、K 线形态与近 2 年次日开盘价信号胜率验证，支持一键生成策略投入模拟交易（影子盘）。"
             : `基于 5 年已收盘历史走势校准上涨与回撤概率（目标 +${upAtrMult.toFixed(1)}×波动 / 止损 -${downAtrMult.toFixed(1)}×波动），结合历史相似形态给出未来 15 日情景参考。`
         }
         action={
@@ -571,7 +614,7 @@ function PredictionsWorkbenchInner() {
         }
       />
 
-      {/* Unified Research Hub Switcher: 六维量化体检 / AI 证据链研报 / 5 年概率与情景 */}
+      {/* Unified Research Hub Switcher: 五维量化体检 / AI 证据链研报 / 5 年概率与情景 */}
       <div data-testid="predictions-mode-tabs">
         <ResearchHubSwitch
           active={activeTab}
@@ -828,7 +871,7 @@ function PredictionsWorkbenchInner() {
                         </Button>
                       </div>
                       {inputError ? (
-                        <span className="text-[11px] text-negative">{inputError}</span>
+                        <span className="text-nano text-negative">{inputError}</span>
                       ) : null}
                     </form>
                   }
@@ -881,7 +924,7 @@ function PredictionsWorkbenchInner() {
                             trackClassName="mt-1.5 h-1.5 bg-line"
                             barClassName="bg-gradient-to-r from-[#26C9BF] to-[#2486EC]"
                           />
-                          <div className="mt-1 text-[10.5px] text-muted">
+                          <div className="mt-1 text-nano text-muted">
                             目标涨幅 +
                             {activeAtrPct !== null ? (activeAtrPct * upAtrMult).toFixed(1) : "—"}%（
                             {upAtrMult.toFixed(1)}×近期波动）
@@ -900,7 +943,7 @@ function PredictionsWorkbenchInner() {
                             trackClassName="mt-1.5 h-1.5 bg-line"
                             barClassName="bg-gradient-to-r from-[#F59E0B] to-[#C73249]"
                           />
-                          <div className="mt-1 text-[10.5px] text-muted">
+                          <div className="mt-1 text-nano text-muted">
                             防守止损 -
                             {activeAtrPct !== null ? (activeAtrPct * downAtrMult).toFixed(1) : "—"}%（
                             {downAtrMult.toFixed(1)}×近期波动）
@@ -934,7 +977,7 @@ function PredictionsWorkbenchInner() {
                               ? `${activeRetLow >= 0 ? "+" : ""}${activeRetLow}% ~ ${activeRetHigh >= 0 ? "+" : ""}${activeRetHigh}%`
                               : "—"}
                           </div>
-                          <div className="text-[10.5px] text-muted">
+                          <div className="text-nano text-muted">
                             最新参考价 {fmtMoney(activePred.live_price ?? activePred.last_close, 2, ccy)}
                           </div>
                         </div>
@@ -973,7 +1016,7 @@ function PredictionsWorkbenchInner() {
                           K 线走势结构核验
                         </Link>
                         <Link
-                          href={`/research?symbol=${encodeURIComponent(matchedDetail.symbol)}`}
+                          href={`/predictions?view=report&symbol=${encodeURIComponent(matchedDetail.symbol)}`}
                           className="inline-flex items-center gap-1 font-medium text-accentStrong hover:underline"
                         >
                           <BookOpenText className="h-3.5 w-3.5" aria-hidden />
@@ -1037,8 +1080,8 @@ function PredictionsWorkbenchInner() {
                     description={
                       radar?.reason ||
                       (canAccessPrivate
-                        ? "左侧已自动为您实时计算单标的推演；点击下方按钮或切回「六维量化体检」直接扫描全市场。"
-                        : "当前实例尚未缓存多标的历史快照，您可直接切换到「六维量化体检」免登录扫描全市场，或在左侧输入任意代码实时推演。")
+                        ? "左侧已自动为您实时计算单标的推演；点击下方按钮或切回「五维量化体检」直接扫描全市场。"
+                        : "当前实例尚未缓存多标的历史快照，您可直接切换到「五维量化体检」免登录扫描全市场，或在左侧输入任意代码实时推演。")
                     }
                     action={
                       <div className="flex flex-wrap items-center justify-center gap-2">
@@ -1048,7 +1091,7 @@ function PredictionsWorkbenchInner() {
                           onClick={() => handleTabChange("quant")}
                           icon={<Compass className="h-3.5 w-3.5" aria-hidden />}
                         >
-                          切回六维量化体检
+                          切回五维量化体检
                         </Button>
                         {canAccessPrivate ? (
                           <Button
@@ -1101,7 +1144,7 @@ function PredictionsWorkbenchInner() {
                                 <Td>
                                   <div className="flex items-center gap-1.5">
                                     <span className="num font-bold text-ink">{item.symbol}</span>
-                                    <span className="text-[10px] text-muted">
+                                    <span className="text-nano text-muted">
                                       {POPULAR_SYMBOLS.find((p) => p.symbol === item.symbol)?.name.split(" ")[0] ||
                                         item.sector ||
                                         ""}
@@ -1222,7 +1265,18 @@ function PredictionsWorkbenchInner() {
 
 export default function PredictionsPage() {
   return (
-    <Suspense fallback={<LoadingBlock label="正在打开投研分析工作台…" rows={5} />}>
+    <Suspense
+      fallback={
+        <div className="space-y-3.5">
+          <PageHead
+            stage="深度分析 · 投研分析"
+            title="五维量化体检"
+            subtitle="五维量化体检、AI 证据链研报与 5 年历史概率情景参考，支持一键投入模拟交易（影子盘）。"
+          />
+          <LoadingBlock label="正在打开投研分析工作台…" rows={5} />
+        </div>
+      }
+    >
       <PredictionsWorkbenchInner />
     </Suspense>
   );

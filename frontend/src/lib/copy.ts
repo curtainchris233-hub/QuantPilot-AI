@@ -26,11 +26,11 @@ export const COPY_COMMON = {
 export const COPY_PERMISSIONS = {
   publicReadOnlyTitle: "当前为公开浏览模式",
   publicReadOnlyDesc:
-    "所有看盘、量化体检、历史回测、AI 研报与交易机会邮件订阅均可直接使用；仅账户保存、模型重训与实盘风控变更需要管理员登录。",
+    "所有看盘、多维量化体检、历史回测、AI 研报与站内早晚报均可免登录直接使用；邮件外发配置、共享模拟盘管理、模型更新与实盘风控变更需要管理员登录。",
   localResearchTitle: "当前为本地研究工作站模式",
   localResearchDesc:
-    "本地自选、策略实验与模拟影子盘均可自由操作；真实券商下单与云端定时任务仍受独立安全锁保护。",
-  adminLoginCta: "前往登录",
+    "本地自选、策略实验与模拟交易（影子盘）均可自由操作；真实券商下单与云端定时任务仍受独立安全锁保护。",
+  adminLoginCta: "管理员登录",
 } as const;
 
 /** Plain-Chinese labels for backend ML quality gate codes (never show raw WEAK_EDGE / FAILED_VALIDATION). */
@@ -83,7 +83,7 @@ export function labelAllocationMethodZh(method?: string | null): string {
   if (key.includes("cvar")) return "防大跌控回撤配权（极端损失最小化）";
   if (key.includes("min_var") || key.includes("minvar")) return "低波动稳健配权";
   if (key.includes("equal")) return "等权重平均分配";
-  return method || "均衡风险配权";
+  return "均衡风险配权";
 }
 
 /** Plain-Chinese execution timing label (replaces bare NEXT_OPEN). */
@@ -91,7 +91,152 @@ export function labelExecutionFillZh(mode?: string | null): string {
   const key = String(mode || "").toUpperCase();
   if (key === "NEXT_OPEN") return "次日开盘价成交（防未来函数）";
   if (key === "SAME_CLOSE") return "当日收盘价参考";
-  return mode || "次日开盘价成交";
+  return "次日开盘价成交";
+}
+
+/** Plain-Chinese execution status label (never pass raw VIRTUAL_REJECTED / VIRTUAL_FILLED / VIRTUAL_PENDING). */
+export function labelExecutionStatusZh(status?: string | null): {
+  label: string;
+  tone: "positive" | "caution" | "negative" | "accent" | "neutral";
+} {
+  const upper = String(status || "").trim().toUpperCase();
+  if (upper === "VIRTUAL_FILLED" || upper === "FILLED") {
+    return { label: "模拟已成交", tone: "positive" };
+  }
+  if (upper === "VIRTUAL_PENDING" || upper === "PENDING" || upper === "SUBMITTED") {
+    return { label: "待开盘模拟成交", tone: "accent" };
+  }
+  if (upper === "VIRTUAL_REJECTED" || upper === "REJECTED" || upper === "RISK_BLOCKED") {
+    return { label: "风控拦截，未模拟下单", tone: "caution" };
+  }
+  if (upper === "CANCELLED" || upper === "EXPIRED") {
+    return { label: "已撤销", tone: "neutral" };
+  }
+  if (upper === "FAILED" || upper === "ERROR") {
+    return { label: "执行失败", tone: "negative" };
+  }
+  return { label: "状态更新中", tone: "neutral" };
+}
+
+/** Plain-Chinese theme label (replaces raw theme:* keys). */
+export function labelThemeZh(raw?: string | null): string {
+  const key = String(raw || "").trim().toLowerCase();
+  const map: Record<string, string> = {
+    "theme:semiconductor": "半导体主线",
+    "theme:ai_infra": "AI 算力主线",
+    "theme:big_tech": "美股科技龙头主线",
+    "theme:china_tech": "中概科技主线",
+    "theme:hk_tech": "港股科技主线",
+    "theme:clean_energy": "新能源与电力主线",
+    "theme:healthcare": "医药健康主线",
+    "theme:consumer": "核心消费主线",
+    "theme:finance": "金融蓝筹主线",
+    "theme:crypto_major": "主流加密主线",
+    "theme:dividend": "高股息防御主线",
+    semiconductor: "半导体主线",
+    ai_infra: "AI 算力主线",
+    big_tech: "美股科技龙头主线",
+    china_tech: "中概科技主线",
+  };
+  if (map[key]) return map[key];
+  if (key.startsWith("theme:")) return "精选主题池";
+  return raw ? String(raw) : "精选主题池";
+}
+
+/** Plain-Chinese market pool label (replaces raw pool:US / pool:CN / pool:HK / pool:CRYPTO / theme:*). */
+export function labelUniversePoolZh(raw?: string | null): string {
+  const s = String(raw || "").trim();
+  const key = s.toLowerCase();
+  const poolMap: Record<string, string> = {
+    "pool:us": "美股核心池",
+    "pool:cn": "A 股核心池",
+    "pool:hk": "港股核心池",
+    "pool:crypto": "主流加密现货池",
+    "pool:all": "跨市场核心池",
+    "pool:global": "跨市场核心池",
+    "pool:watchlist": "当前观察池",
+    us: "美股核心池",
+    cn: "A 股核心池",
+    hk: "港股核心池",
+    crypto: "主流加密现货池",
+  };
+  if (poolMap[key]) return poolMap[key];
+  if (key.startsWith("theme:")) return labelThemeZh(s);
+  if (key.startsWith("pool:")) return "核心股票池";
+  return s || "核心股票池";
+}
+
+/** Plain-Chinese financial & risk metric names (replaces raw snake_case keys like revenue_growth_yoy). */
+export function labelMetricKeyZh(raw?: string | null): string {
+  const key = String(raw || "").trim().toLowerCase();
+  const dict: Record<string, string> = {
+    revenue_growth_yoy: "营收同比增长",
+    revenue_growth: "营收同比增速",
+    net_income_growth_yoy: "净利润同比增长",
+    earnings_growth_yoy: "盈利同比增长",
+    eps_growth_yoy: "每股收益同比增长",
+    fcf_to_revenue: "自由现金流占比",
+    free_cash_flow_margin: "自由现金流利润率",
+    fcf_yield: "自由现金流收益率",
+    gross_margin: "毛利率",
+    operating_margin: "营业利润率",
+    net_margin: "净利率",
+    roe: "净资产收益率",
+    roa: "总资产收益率",
+    roic: "投入资本回报率",
+    pe_ttm: "市盈率（滚动）",
+    forward_pe: "预期市盈率",
+    pb: "市净率",
+    ps: "市销率",
+    peg: "市盈增长比",
+    debt_to_equity: "资产负债比",
+    current_ratio: "流动比率",
+    dividend_yield: "股息率",
+    market_cap: "总市值",
+    max_adv_pct: "单日成交额占比上限",
+    max_drawdown_pct: "最大回撤",
+    sharpe: "夏普比率",
+    sortino: "下行风险收益比",
+    win_rate: "胜率",
+    profit_factor: "盈亏比",
+    volatility_20d: "近 20 日波动率",
+    ret_20d: "近 20 日涨跌幅",
+    ret_60d: "近 60 日涨跌幅",
+    rsi_14: "14 日强弱指标",
+    atr_14: "14 日平均波幅",
+    measured_v2: "内置综合评分体系",
+  };
+  if (dict[key]) return dict[key];
+  // Never leak raw snake_case metric identifiers directly to end users
+  if (/^[a-z0-9_]+$/.test(key) && key.includes("_")) {
+    return "财务与量化指标";
+  }
+  return raw ? String(raw) : "指标";
+}
+
+/** Plain-Chinese daily brief / alert email delivery stage taxonomy (MAIL-01). */
+export function labelDeliveryStageZh(status?: string | null): {
+  label: string;
+  desc: string;
+  tone: "positive" | "accent" | "caution" | "negative" | "neutral";
+} {
+  const upper = String(status || "").trim().toUpperCase();
+  if (upper === "DELIVERED") {
+    return { label: "已送达", desc: "收件方邮件服务器已确认签收。", tone: "positive" };
+  }
+  if (upper === "SENT" || upper === "ACCEPTED" || upper === "PROVIDER_ACCEPTED") {
+    return { label: "服务商已接收", desc: "已交由发信服务商投递，等待最终回执。", tone: "accent" };
+  }
+  if (upper === "QUEUED" || upper === "PENDING" || upper === "WAIT_SEND") {
+    return { label: "等待发送", desc: "内容已生成并进入外发队列。", tone: "accent" };
+  }
+  if (upper === "BOUNCED" || upper === "FAILED" || upper === "REJECTED") {
+    return { label: "退信 / 发送失败", desc: "邮件投递被退回，请核对发件域名或收件地址。", tone: "negative" };
+  }
+  if (upper === "NOT_CONFIGURED" || upper === "UNCONFIGURED" || upper === "IN_APP_ONLY") {
+    return { label: "未配置外发（仅站内生成）", desc: "当前演示环境为站内生成模式，管理员配置发信密钥后可自动外发。", tone: "neutral" };
+  }
+  return { label: "站内已生成", desc: "内容已保存在站内早晚报中心，可随时查阅。", tone: "neutral" };
 }
 
 /** Plain-Chinese alert priority tier labels (replaces bare L1/L2/L3). */

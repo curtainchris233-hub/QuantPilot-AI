@@ -1020,7 +1020,7 @@ async function installDeterministicApiMocks(page: Page) {
             recipients_masked: ["tr***r@example.com"],
             message_plain_zh: "测试交易机会邮件已通过 resend 发出。",
           },
-          message_plain_zh: "Resend 密钥与收件邮箱已通过 Fernet 加密保存至数据库（只写不读、自动脱敏），交易机会邮件提醒已立即生效！ 测试机会提醒邮件已同步发送！",
+          message_plain_zh: "邮件发送密钥与收件邮箱已加密安全保存至数据库（仅写入不回显），交易机会邮件提醒已立即生效！ 测试机会提醒邮件已同步发送！",
         }),
       });
     }
@@ -2257,32 +2257,36 @@ test.describe("QuantPilot AI v4.5.0 Web Workstation Smoke & 390px Responsive Sui
       }),
     );
 
-    // 1. Home `/` immediately displays the Autonomous Shadow Autopilot Cockpit
+    // 1. Home `/` immediately displays the Autonomous Shadow Autopilot Cockpit in read-only/sandbox visitor mode
     await page.goto("/", { waitUntil: "domcontentloaded" });
-    await expect(page.getByText("自动影子盘总览")).toBeVisible();
+    await expect(page.getByText("模拟交易（影子盘）总览")).toBeVisible();
     await expect(page.getByText("虚拟资金自动模拟 · 零真金风险")).toBeVisible();
 
-    // 2. `/signals` opens directly into live shadow opportunities + email alert card (no admin lock wall)
+    // 2. `/signals` opens directly into 4 unified tabs & consensus view (without duplicate cockpit)
     await page.goto("/signals", { waitUntil: "domcontentloaded" });
     await expect(page.getByRole("heading", { name: "信号中心", level: 1 })).toBeVisible();
-    await expect(page.getByText("交易机会邮件提醒")).toBeVisible();
-    await page.getByRole("button", { name: "立即更新行情并模拟下单" }).click();
-    await expect(
-      page.getByTestId("shadow-autopilot-cockpit").getByText(/自动影子盘推演完成/),
-    ).toBeVisible();
-    await page.getByRole("button", { name: "发送测试机会邮件" }).click();
-    await expect(page.getByText(/测试交易机会邮件已发出/).first()).toBeVisible();
+    await expect(page.getByRole("tab", { name: /今日买卖机会/ })).toBeVisible();
+    await expect(page.getByTestId("shadow-alpha-arena-panel")).toBeVisible();
 
-    // 3. `/trading` opens directly into default Autonomous Shadow Virtual-Paper hub (zero real money)
+    // 3. `/trading` opens directly into visitor Shadow hub with explicit Admin Login banner
     await page.goto("/trading", { waitUntil: "domcontentloaded" });
-    await expect(page.getByRole("heading", { name: "自动影子盘", level: 1 })).toBeVisible();
-    await expect(page.getByText("默认自动影子盘 · 零真金风险")).toBeVisible();
+    await expect(page.getByRole("heading", { name: "模拟交易（影子盘）与风控", level: 1 })).toBeVisible();
+    await expect(page.getByTestId("page-admin-login-banner")).toBeVisible();
+    await expect(page.getByText("虚拟模拟盘 · 零真金风险")).toBeVisible();
+    const arenaPanel = page.getByTestId("shadow-alpha-arena-panel");
+    await expect(arenaPanel).toBeVisible();
+    await expect(arenaPanel.getByText("影子盘竞技场 · 多策略共识焦点与优胜劣汰")).toBeVisible();
+    await expect(arenaPanel.getByText("多策略共振看多").first()).toBeVisible();
+    // Public visitor must NOT see admin-only digest trigger
+    await expect(arenaPanel.getByRole("button", { name: "发送精选速报邮件" })).toHaveCount(0);
 
-    // 4. `/settings` renders email opportunity alert card without admin login
+    // 4. `/settings` shows Admin Login banner + email status card (without exposing visitor write form)
     await page.goto("/settings", { waitUntil: "domcontentloaded" });
-    await expect(page.getByRole("heading", { name: /交易机会邮件提醒/ })).toBeVisible();
+    await expect(page.getByTestId("page-admin-login-banner")).toBeVisible();
+    await expect(page.getByRole("heading", { name: /交易机会邮件提醒/ }).first()).toBeVisible();
+    await expect(page.getByTestId("resend-vault-form")).toHaveCount(0);
 
-    // 5. V6.0 `/strategy?tab=copilot`: plain-Chinese AI Copilot -> 1x+2x backtest -> 1-click deploy to shadow
+    // 5. V6.0 `/strategy?tab=copilot`: visitor runs 1x+2x backtest and saves to local browser sandbox
     await page.goto("/strategy?tab=copilot", { waitUntil: "domcontentloaded" });
     await expect(page.getByText("AI 一句话写策略 · 自动回测 & 一键投入影子盘")).toBeVisible();
     await page.getByRole("button", { name: "立即生成策略并跑历史回测" }).click();
@@ -2291,78 +2295,19 @@ test.describe("QuantPilot AI v4.5.0 Web Workstation Smoke & 390px Responsive Sui
       page.getByTestId("copilot-draft-result").getByText("+18.60%", { exact: true }),
     ).toBeVisible();
     await page.getByRole("button", { name: "一键固化并投入自动影子虚拟盘" }).click();
-    await expect(page.getByText("策略已成功投入自动影子虚拟盘！").first()).toBeVisible();
-
-    // 6. V6.0 `/trading`: Shadow Alpha Arena leaderboard + Consensus Picks + Resend Digest
-    await page.goto("/trading", { waitUntil: "domcontentloaded" });
-    const arenaPanel = page.getByTestId("shadow-alpha-arena-panel");
-    await expect(arenaPanel).toBeVisible();
-    await expect(arenaPanel.getByText("影子盘竞技场 · 多策略共识焦点与优胜劣汰")).toBeVisible();
-    await expect(arenaPanel.getByText("多策略共振看多").first()).toBeVisible();
-    await arenaPanel.getByRole("button", { name: "发送精选速报邮件" }).click();
-    await expect(
-      arenaPanel.getByText(/影子盘竞技场与共识精选速报已通过 resend 发往收件箱/).first(),
-    ).toBeVisible();
+    await expect(page.getByText(/已保存至浏览器本地模拟沙箱/).first()).toBeVisible();
 
     expect(pageErrors).toEqual([]);
   });
 
-  test("renders V6.1 /predictions Quant Analysis 1-click Shadow Launch and nested ModelCard ML tab with zero React Error #31", async ({
+  test("renders V6.1 /predictions 5-dim Quant Analysis local sandbox launch and nested ModelCard ML tab with zero React Error #31", async ({
     page,
   }) => {
     const pageErrors: string[] = [];
     page.on("pageerror", (err) => pageErrors.push(err.message));
 
-    // Simulate cloud non-admin deploy mode (no admin login)
-    await page.route("**/api/qp/session", (route) =>
-      route.fulfill({
-        status: 200,
-        contentType: "application/json",
-        body: JSON.stringify({
-          authenticated: false,
-          gateway_auth_enabled: true,
-          role: "public",
-          access_tier: "PUBLIC_READ_ONLY",
-          runtime_mode: "cloud",
-          can_access_private: false,
-          can_mutate: false,
-          can_mutate_local_research: false,
-          can_execute_live: false,
-          user: null,
-        }),
-      }),
-    );
-
-    await page.goto("/predictions", { waitUntil: "domcontentloaded" });
-    await expect(page.getByRole("heading", { name: "六维量化体检", level: 1 })).toBeVisible();
-    const quantPanel = page.getByTestId("quant-analysis-workbench");
-    await expect(quantPanel).toBeVisible();
-    await expect(page.getByTestId("quant-composite-score-card").getByText("81.4")).toBeVisible();
-    await expect(quantPanel.getByText("强势放量突破").first()).toBeVisible();
-    await expect(quantPanel.getByText("71.4%").first()).toBeVisible();
-
-    await quantPanel.getByRole("button", { name: "一键据此生成策略并投入自动影子盘" }).click();
-    await expect(page.getByTestId("quant-launch-success")).toBeVisible();
-    await expect(page.getByTestId("quant-launch-success").getByText(/v1\.quant901/).first()).toBeVisible();
-
-    // Switch to Tab 2 via unified ResearchHubSwitch (5Y probability model with real nested ModelCard objects -> MUST NOT throw React Error #31!)
-    await page.getByTestId("research-hub-switcher").getByRole("button", { name: /5 年概率与情景/ }).click();
-    await expect(page.getByTestId("ml-5y-workbench")).toBeVisible();
-    const mcStrip = page.getByTestId("ml-model-card-strip");
-    await expect(mcStrip).toBeVisible();
-    await expect(mcStrip.getByText(/2022-01-03 ~ 2025-11-28/)).toBeVisible();
-    await expect(mcStrip.getByText("[0.461, 0.542]")).toBeVisible();
-
-    expect(pageErrors).toEqual([]);
-  });
-
-  test("delivers V7.0 Zero-Lockwall UX: CNY/USD toggle, Encrypted Resend Vault, Public Brief, Monitor, News Impact & Local Watchlist", async ({
-    page,
-  }) => {
-    const pageErrors: string[] = [];
-    page.on("pageerror", (err) => pageErrors.push(err.message));
-
-    const publicSessionBody = JSON.stringify({
+    // Simulate cloud non-admin deploy mode (no admin login) across session + health
+    const publicSession = JSON.stringify({
       authenticated: false,
       gateway_auth_enabled: true,
       role: "public",
@@ -2374,21 +2319,19 @@ test.describe("QuantPilot AI v4.5.0 Web Workstation Smoke & 390px Responsive Sui
       can_execute_live: false,
       user: null,
     });
-
-    // Simulate production Vercel cloud visitor (zero admin login)
     await page.route("**/api/qp/session", (route) =>
-      route.fulfill({ status: 200, contentType: "application/json", body: publicSessionBody }),
+      route.fulfill({ status: 200, contentType: "application/json", body: publicSession }),
     );
     await page.route("**/api/auth/me", (route) =>
-      route.fulfill({ status: 200, contentType: "application/json", body: publicSessionBody }),
+      route.fulfill({ status: 200, contentType: "application/json", body: publicSession }),
     );
-    await page.route("**/settings/health*", (route) =>
+    await page.route("**/api/settings/health*", (route) =>
       route.fulfill({
         status: 200,
         contentType: "application/json",
         body: JSON.stringify({
           app_name: "QuantPilot AI",
-          version: "4.5.0",
+          version: "4.6.0",
           environment: "production",
           runtime_mode: "cloud",
           status: "HEALTHY",
@@ -2401,14 +2344,103 @@ test.describe("QuantPilot AI v4.5.0 Web Workstation Smoke & 390px Responsive Sui
             access_tier: "PUBLIC_READ_ONLY",
             can_execute_live: false,
           },
+        }),
+      }),
+    );
+
+    await page.goto("/predictions", { waitUntil: "domcontentloaded" });
+    await expect(page.getByRole("heading", { name: "五维量化体检", level: 1 })).toBeVisible();
+    const quantPanel = page.getByTestId("quant-analysis-workbench");
+    await expect(quantPanel).toBeVisible();
+    await expect(page.getByTestId("quant-composite-score-card").getByText("81.4")).toBeVisible();
+    await expect(quantPanel.getByText("强势放量突破").first()).toBeVisible();
+    await expect(quantPanel.getByText("71.4%").first()).toBeVisible();
+
+    // Visitor launch saves safely to local browser sandbox without touching shared DB
+    await quantPanel.getByRole("button", { name: "一键据此生成策略并投入自动影子盘" }).click();
+    await expect(page.getByTestId("quant-launch-success")).toBeVisible();
+    await expect(page.getByTestId("quant-launch-success").getByText(/本地沙箱 · 已保存/).first()).toBeVisible();
+
+    // Switch to Tab 2 via unified ResearchHubSwitch (5Y probability model with real nested ModelCard objects -> MUST NOT throw React Error #31!)
+    await page.getByTestId("research-hub-switcher").getByRole("button", { name: /5 年概率与情景/ }).click();
+    await expect(page.getByTestId("ml-5y-workbench")).toBeVisible();
+    const mcStrip = page.getByTestId("ml-model-card-strip");
+    await expect(mcStrip).toBeVisible();
+    await expect(mcStrip.getByText(/2022-01-03 ~ 2025-11-28/)).toBeVisible();
+    await expect(mcStrip.getByText("[0.461, 0.542]")).toBeVisible();
+
+    expect(pageErrors).toEqual([]);
+  });
+
+  test("delivers V7.0 UX + Admin Security Boundaries: CNY/USD toggle, Local Watchlist, Public Brief/Monitor, and Admin-Only Encrypted Email Vault", async ({
+    page,
+  }) => {
+    const pageErrors: string[] = [];
+    page.on("pageerror", (err) => pageErrors.push(err.message));
+
+    let viewerIsAdmin = false;
+    const buildSessionBody = () =>
+      JSON.stringify(
+        viewerIsAdmin
+          ? {
+              authenticated: true,
+              gateway_auth_enabled: true,
+              role: "admin",
+              access_tier: "ADMIN",
+              runtime_mode: "cloud",
+              can_access_private: true,
+              can_mutate: true,
+              can_mutate_local_research: true,
+              can_execute_live: false,
+              user: { name: "Admin", email: "admin@example.com", role: "admin" },
+            }
+          : {
+              authenticated: false,
+              gateway_auth_enabled: true,
+              role: "public",
+              access_tier: "PUBLIC_READ_ONLY",
+              runtime_mode: "cloud",
+              can_access_private: false,
+              can_mutate: false,
+              can_mutate_local_research: false,
+              can_execute_live: false,
+              user: null,
+            },
+      );
+
+    await page.route("**/api/qp/session", (route) =>
+      route.fulfill({ status: 200, contentType: "application/json", body: buildSessionBody() }),
+    );
+    await page.route("**/api/auth/me", (route) =>
+      route.fulfill({ status: 200, contentType: "application/json", body: buildSessionBody() }),
+    );
+    await page.route("**/settings/health*", (route) =>
+      route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          app_name: "QuantPilot AI",
+          version: "4.6.0",
+          environment: "production",
+          runtime_mode: "cloud",
+          status: "HEALTHY",
+          database_connected: true,
+          cache_type: "memory",
+          checked_at: "2026-11-28T12:00:00Z",
+          auth_context: {
+            gateway_auth_enabled: true,
+            viewer_role: viewerIsAdmin ? "admin" : "public",
+            access_tier: viewerIsAdmin ? "ADMIN" : "PUBLIC_READ_ONLY",
+            can_execute_live: false,
+          },
           subsystems_v2: {
-            auth: { status: "OK", label_zh: "云端公开", detail: "PUBLIC_READ_ONLY" },
+            auth: { status: "OK", label_zh: viewerIsAdmin ? "管理员模式" : "云端公开", detail: viewerIsAdmin ? "ADMIN" : "PUBLIC_READ_ONLY" },
             local_engine: { status: "OK", label_zh: "引擎在线" },
             data_feeds: { status: "OK", label_zh: "行情源就绪" },
             cloud_api: { status: "OK", label_zh: "云端在线" },
             background_scan: { status: "OK", label_zh: "后台扫描就绪" },
             daily_report_scheduler: { status: "OK", label_zh: "定时调度就绪" },
-            notification_channels: { status: "OK", label_zh: "Resend 就绪" },
+            notification_channels: { status: "OK", label_zh: "邮件提醒就绪" },
             broker_execution: { status: "DISABLED", label_zh: "实盘已锁定" },
             database: { status: "OK", label_zh: "数据库正常" },
           },
@@ -2421,11 +2453,11 @@ test.describe("QuantPilot AI v4.5.0 Web Workstation Smoke & 390px Responsive Sui
         contentType: "application/json",
         body: JSON.stringify({
           status: "REACHABLE",
-          version: "4.5.0",
+          version: "4.6.0",
           runtime_mode: "cloud",
-          access_tier: "PUBLIC_READ_ONLY",
+          access_tier: viewerIsAdmin ? "ADMIN" : "PUBLIC_READ_ONLY",
           gateway_auth_enabled: true,
-          viewer_role: "public",
+          viewer_role: viewerIsAdmin ? "admin" : "public",
           stages: { api_process: { ok: true }, database: { ok: true }, cache: { ok: true } },
           total_latency_ms: 3.2,
           checked_at: "2026-11-28T12:00:00Z",
@@ -2433,8 +2465,8 @@ test.describe("QuantPilot AI v4.5.0 Web Workstation Smoke & 390px Responsive Sui
       }),
     );
 
-    // 1. Home `/`: default CNY + CNY/USD toggle + Local Browser Watchlist + Zero-lockwall News Impact Analysis
-    await page.goto("/", { waitUntil: "domcontentloaded" });
+    // 1. Visitor Home `/`: default CNY + CNY/USD toggle + Local Browser Watchlist + Zero-lockwall News Impact Analysis
+    await page.goto("/", { waitUntil: "load" });
     const skipOnboarding = page.getByRole("button", { name: /跳过/ });
     if (await skipOnboarding.isVisible().catch(() => false)) {
       await skipOnboarding.click();
@@ -2442,18 +2474,18 @@ test.describe("QuantPilot AI v4.5.0 Web Workstation Smoke & 390px Responsive Sui
 
     const cockpit = page.getByTestId("shadow-autopilot-cockpit");
     await expect(cockpit).toBeVisible();
-    await expect(cockpit.getByText(/影子盘折合总资产 \(CNY\)/)).toBeVisible();
+    await expect(cockpit.getByText(/模拟盘折合总资产 \(CNY\)/)).toBeVisible();
     await cockpit.getByRole("button", { name: "USD $" }).click();
-    await expect(cockpit.getByText(/影子盘折合总资产 \(USD\)/)).toBeVisible();
+    await expect(cockpit.getByText(/模拟盘折合总资产 \(USD\)/)).toBeVisible();
     await cockpit.getByRole("button", { name: "CNY ¥" }).click();
-    await expect(cockpit.getByText(/影子盘折合总资产 \(CNY\)/)).toBeVisible();
+    await expect(cockpit.getByText(/模拟盘折合总资产 \(CNY\)/)).toBeVisible();
 
     // Local watchlist add without login wall
     const watchInput = page.getByPlaceholder(/添加自选代码/);
     await expect(watchInput).toBeVisible();
     await watchInput.fill("TSLA");
     await page.getByRole("button", { name: "添加", exact: true }).click();
-    await expect(page.getByText(/已加入我的本地关注池：TSLA/).first()).toBeVisible();
+    await expect(page.getByText(/已加入本地自选：TSLA/).first()).toBeVisible();
 
     // News Impact Analysis button opens analysis drawer without redirecting to /login!
     await page.getByRole("button", { name: "分析", exact: true }).first().click();
@@ -2462,25 +2494,17 @@ test.describe("QuantPilot AI v4.5.0 Web Workstation Smoke & 390px Responsive Sui
     await expect(drawer.getByText("行业景气度与订单预期上修")).toBeVisible();
     await page.keyboard.press("Escape");
 
-    // 2. `/signals`: Unified 4-tab plain-Chinese layout + Encrypted Resend Vault save
-    await page.goto("/signals", { waitUntil: "domcontentloaded" });
+    // 2. Visitor `/signals`: 4-tab plain-Chinese layout + Public Brief & Monitor
+    await page.goto("/signals", { waitUntil: "load" });
     await expect(page.getByRole("tab", { name: /今日买卖机会/ })).toBeVisible();
     await expect(page.getByRole("tab", { name: /实战早晚报/ })).toBeVisible();
     await expect(page.getByRole("tab", { name: /盘中异动与扫描/ })).toBeVisible();
     await expect(page.getByRole("tab", { name: /历史胜率账本/ })).toBeVisible();
 
-    const vaultForm = page.getByTestId("resend-vault-form");
-    await expect(vaultForm).toBeVisible();
-    await vaultForm.getByLabel("Resend 发信密钥").fill("re_example_placeholder");
-    await vaultForm.getByLabel("默认收件邮箱").fill("trader@example.com");
-    await vaultForm.getByRole("button", { name: "加密保存并发一封测试邮件" }).click();
-    await expect(page.getByText(/Fernet 加密保存至数据库/).first()).toBeVisible();
-
-    // 3. `/signals?tab=brief` & `/signals?tab=monitor`: Zero admin lock walls!
     await page.getByRole("tab", { name: /实战早晚报/ }).click();
     const briefPanel = page.getByTestId("shadow-daily-brief-panel");
     await expect(briefPanel).toBeVisible();
-    await expect(briefPanel.getByText("今日实战早晚报 · 自动影子盘与精选机会")).toBeVisible();
+    await expect(briefPanel.getByText("今日实战早晚报 · 模拟交易（影子盘）与精选机会")).toBeVisible();
     await expect(briefPanel.getByText(/多头顺势 · 聚焦共振龙头/).first()).toBeVisible();
 
     await page.getByRole("tab", { name: /盘中异动与扫描/ }).click();
@@ -2489,10 +2513,31 @@ test.describe("QuantPilot AI v4.5.0 Web Workstation Smoke & 390px Responsive Sui
     await expect(monitorPanel.getByText("跨市场盘中异动与自动影子盘监控")).toBeVisible();
     await expect(monitorPanel.getByText(/NVDA 新开仓买入/).first()).toBeVisible();
 
+    // 3. Admin session: Encrypted Email Vault save on `/settings` + Autopilot Run & Arena Digest on `/trading`
+    viewerIsAdmin = true;
+    await page.goto("/settings", { waitUntil: "load" });
+    const vaultForm = page.getByTestId("resend-vault-form");
+    await expect(vaultForm).toBeVisible();
+    await vaultForm.getByLabel("邮件发送密钥").fill("re_example_placeholder");
+    await vaultForm.getByLabel("默认收件邮箱").fill("trader@example.com");
+    await vaultForm.getByRole("button", { name: "加密保存并发一封测试邮件" }).click();
+    await expect(page.getByText(/已加密安全保存/).first()).toBeVisible();
+
+    await page.goto("/trading?tab=shadow", { waitUntil: "load" });
+    await page.getByRole("button", { name: "立即更新行情并模拟下单" }).click();
+    await expect(
+      page.getByTestId("shadow-autopilot-cockpit").getByText(/自动影子盘推演完成/),
+    ).toBeVisible();
+    const adminArena = page.getByTestId("shadow-alpha-arena-panel");
+    await adminArena.getByRole("button", { name: "发送精选速报邮件" }).click();
+    await expect(
+      adminArena.getByText(/影子盘竞技场与共识精选速报已通过 resend 发往收件箱/).first(),
+    ).toBeVisible();
+
     expect(pageErrors).toEqual([]);
   });
 
-  test("verifies 7-item 3-stage sidebar, unified ResearchHubSwitch with symbol carry, and CN/US market color toggle", async ({
+  test("verifies 7-item 3-stage sidebar, unified ResearchHubSwitch inline report view, and CN/US market color toggle", async ({
     page,
     isMobile,
   }) => {
@@ -2505,7 +2550,7 @@ test.describe("QuantPilot AI v4.5.0 Web Workstation Smoke & 390px Responsive Sui
       const primaryNav = page.locator('nav[aria-label="主导航"]');
       await expect(primaryNav).toBeVisible();
       // 7 primary items in 3 investor workflow groups (excluding recent symbol pills)
-      await expect(primaryNav.locator("ul > li > a[aria-label]")).toHaveCount(7);
+      await expect(primaryNav.locator("ul > li > a")).toHaveCount(7);
       await expect(primaryNav.getByText("看盘发现")).toBeVisible();
       await expect(primaryNav.getByText("深度分析")).toBeVisible();
       await expect(primaryNav.getByText("策略执行")).toBeVisible();
@@ -2516,11 +2561,12 @@ test.describe("QuantPilot AI v4.5.0 Web Workstation Smoke & 390px Responsive Sui
       await expect(sidebar.locator('a[href="/settings"]')).toBeVisible();
     }
 
-    // Unified ResearchHubSwitch carries ?symbol=NVDA into /research while keeping 投研分析 active
+    // Unified ResearchHubSwitch switches cleanly to inline AI Evidence Report (?view=report&symbol=NVDA)
     const hubSwitch = page.getByTestId("research-hub-switcher");
     await expect(hubSwitch).toBeVisible();
-    await hubSwitch.getByRole("link", { name: /AI 证据链研报/ }).click();
-    await expect(page).toHaveURL(/\/research\?symbol=NVDA/);
+    await hubSwitch.getByRole("button", { name: /AI 证据链研报/ }).click();
+    await expect(page).toHaveURL(/\/predictions\?.*view=report/);
+    await expect(page).toHaveURL(/symbol=NVDA/);
     if (!isMobile) {
       await expect(page.locator('nav[aria-label="主导航"] a[href="/predictions"]')).toHaveAttribute(
         "aria-current",
@@ -2545,13 +2591,107 @@ test.describe("QuantPilot AI v4.5.0 Web Workstation Smoke & 390px Responsive Sui
     expect(pageErrors).toEqual([]);
   });
 
+  test("verifies public visitor 0-403 & 0-console-error across 7 primary routes, 4-point Admin Login visibility, /signals?tab=risk & /research redirect", async ({
+    page,
+    isMobile,
+  }) => {
+    const pageErrors: string[] = [];
+    const consoleErrors: string[] = [];
+    const forbiddenResponses: string[] = [];
+
+    page.on("pageerror", (err) => pageErrors.push(err.message));
+    page.on("console", (msg) => {
+      if (msg.type() === "error") consoleErrors.push(msg.text());
+    });
+    page.on("response", (res) => {
+      if (res.status() === 403) forbiddenResponses.push(`${res.status()} ${res.url()}`);
+    });
+
+    const publicSessionBody = JSON.stringify({
+      authenticated: false,
+      gateway_auth_enabled: true,
+      role: "public",
+      access_tier: "PUBLIC_READ_ONLY",
+      runtime_mode: "cloud",
+      can_access_private: false,
+      can_mutate: false,
+      can_mutate_local_research: false,
+      can_execute_live: false,
+      user: null,
+    });
+    await page.route("**/api/qp/session", (route) =>
+      route.fulfill({ status: 200, contentType: "application/json", body: publicSessionBody }),
+    );
+    await page.route("**/api/auth/me", (route) =>
+      route.fulfill({ status: 200, contentType: "application/json", body: publicSessionBody }),
+    );
+    await page.route("**/api/settings/health*", (route) =>
+      route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          app_name: "QuantPilot AI",
+          version: "4.6.0",
+          environment: "production",
+          runtime_mode: "cloud",
+          status: "HEALTHY",
+          database_connected: true,
+          cache_type: "memory",
+          checked_at: "2026-11-28T12:00:00Z",
+          auth_context: {
+            gateway_auth_enabled: true,
+            viewer_role: "public",
+            access_tier: "PUBLIC_READ_ONLY",
+            can_execute_live: false,
+          },
+        }),
+      }),
+    );
+    // Explicitly enforce 403 on admin-only endpoints to prove public visitor pages NEVER call them
+    for (const adminOnly of ["**/api/trend/scorecard*", "**/api/sync/handshake*", "**/api/tasks*"]) {
+      await page.route(adminOnly, (route) =>
+        route.fulfill({ status: 403, contentType: "application/json", body: JSON.stringify({ detail: "ADMIN_REQUIRED" }) }),
+      );
+    }
+
+    // 1. 4-point Admin Login CTA visibility on Home `/`
+    await page.goto("/", { waitUntil: "domcontentloaded" });
+    if (!isMobile) {
+      await expect(page.getByTestId("sidebar-admin-login")).toBeVisible();
+      await expect(page.getByTestId("topbar-admin-login")).toBeVisible();
+    } else {
+      await page.getByRole("button", { name: "打开导航菜单" }).click();
+      await expect(page.getByTestId("mobile-admin-login")).toBeVisible();
+      await page.keyboard.press("Escape");
+    }
+
+    // 2. Visit all 7 primary routes + /settings as public visitor with ZERO 403s
+    for (const routePath of ["/", "/screener", "/trend", "/predictions", "/strategy", "/signals", "/trading", "/settings"]) {
+      await page.goto(routePath, { waitUntil: "load" });
+      await expect(page.locator("h1").first()).toBeVisible();
+    }
+
+    // 3. `/signals?tab=risk` deep link lands on risk focus banner
+    await page.goto("/signals?tab=risk", { waitUntil: "load" });
+    await expect(page.getByTestId("signals-risk-focus-banner")).toBeVisible();
+
+    // 4. `/research?symbol=NVDA` redirects to `/predictions?view=report&symbol=NVDA`
+    await page.goto("/research?symbol=NVDA", { waitUntil: "load" });
+    await expect(page).toHaveURL(/\/predictions\?.*view=report/);
+    await expect(page).toHaveURL(/symbol=NVDA/);
+
+    expect(forbiddenResponses).toEqual([]);
+    expect(pageErrors).toEqual([]);
+    expect(consoleErrors).toEqual([]);
+  });
+
   test("visits all 9 primary routes without uncaught page errors", async ({ page }) => {
     const pageErrors: string[] = [];
     page.on("pageerror", (err) => pageErrors.push(err.message));
 
     for (const routePath of PRIMARY_ROUTES) {
-      await page.goto(routePath, { waitUntil: "domcontentloaded" });
-      await expect(page.locator("body")).not.toBeEmpty();
+      await page.goto(routePath, { waitUntil: "load" });
+      await expect(page.locator("h1").first()).toBeVisible();
     }
     expect(pageErrors).toEqual([]);
   });

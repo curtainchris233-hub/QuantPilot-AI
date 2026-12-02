@@ -277,11 +277,27 @@ def test_v70_resend_fernet_vault_env_priority_masking_and_anti_tamper(monkeypatc
         "X-QuantPilot-Service-Secret": "v70-gateway-secret-key",
         "X-QuantPilot-User-Role": "public",
     }
+    admin_hdr = {
+        "X-QuantPilot-Service-Secret": "v70-gateway-secret-key",
+        "X-QuantPilot-User-Role": "admin",
+    }
 
-    # 1. Initial public save encrypts into DB and NEVER echoes raw key
-    r_save = client.post(
+    # 0. Anonymous public visitor CANNOT write email vault in cloud mode (SEC-02)
+    r_pub_write = client.post(
         "/api/engine/autopilot/email-vault",
         headers=pub_hdr,
+        json={
+            "api_key": "re_example_placeholder",
+            "alert_email_to": "captain@example.com",
+            "send_test_now": False,
+        },
+    )
+    assert r_pub_write.status_code == 403, r_pub_write.text
+
+    # 1. Admin save encrypts into DB and NEVER echoes raw key
+    r_save = client.post(
+        "/api/engine/autopilot/email-vault",
+        headers=admin_hdr,
         json={
             "api_key": "re_example_placeholder",
             "alert_email_to": "captain@example.com",
@@ -309,24 +325,23 @@ def test_v70_resend_fernet_vault_env_priority_masking_and_anti_tamper(monkeypatc
     finally:
         db.close()
 
-    # 2. Anti-tamper guard: unverified overwrite attempt by stranger is blocked with 403!
+    # 2. Anti-tamper guard: non-admin overwrite attempt (even with email match) is strictly blocked with 403!
     r_hijack = client.post(
         "/api/engine/autopilot/email-vault",
         headers=pub_hdr,
-        json={"alert_email_to": "hijacker@example.com"},
+        json={"verify_current_email": "captain@example.com", "alert_email_to": "hijacker@example.com"},
     )
     assert r_hijack.status_code == 403
 
-    # 3. Verified update with matching original email succeeds!
+    # 3. Admin update succeeds and triggers test email to verified configured recipient!
     mock_resp = MagicMock()
     mock_resp.status_code = 200
     mock_resp.json.return_value = {"id": "re_msg_v70_vault"}
     with patch("sentinel.email_providers.httpx.post", return_value=mock_resp):
         r_upd = client.post(
             "/api/engine/autopilot/email-vault",
-            headers=pub_hdr,
+            headers=admin_hdr,
             json={
-                "verify_current_email": "captain@example.com",
                 "alert_email_to": "newcaptain@example.com",
                 "send_test_now": True,
             },
@@ -335,7 +350,7 @@ def test_v70_resend_fernet_vault_env_priority_masking_and_anti_tamper(monkeypatc
     assert r_upd.json()["recipients_masked"] == ["ne***n@example.com"]
     assert r_upd.json()["test_email_result"]["ok"] is True
 
-    # 4. Env var RESEND_API_KEY strictly overrides DB vault as #1 priority
+    # 4. Env var RESEND_API_KEY strictly overrides DB vault as #1 priority (read-only status stays public)
     monkeypatch.setattr(settings, "RESEND_API_KEY", "re_env_priority_placeholder")
     r_status = client.get("/api/engine/autopilot/email-vault", headers=pub_hdr)
     assert r_status.status_code == 200
@@ -359,6 +374,14 @@ def test_v70_zero_lockwalls_public_brief_monitor_cron_and_isolated_event_analyze
             "X-QuantPilot-Service-Secret": "v70-gateway-secret-key",
             "X-QuantPilot-User-Role": "public",
         }
+        admin_hdr = {
+            "X-QuantPilot-Service-Secret": "v70-gateway-secret-key",
+            "X-QuantPilot-User-Role": "admin",
+        }
+        cron_hdr = {
+            "X-QuantPilot-Service-Secret": "v70-gateway-secret-key",
+            "X-QuantPilot-User-Role": "cron",
+        }
 
         synth_bars = {
             "NVDA": _make_series(90, base=120.0, drift=0.003),
@@ -368,14 +391,22 @@ def test_v70_zero_lockwalls_public_brief_monitor_cron_and_isolated_event_analyze
             "SPY": _make_series(90, base=560.0, drift=0.0012),
         }
 
-        # 1. Cron-tick (`morning_brief`) works publicly, advances fleet, and writes durable BackgroundJobRun
+        # 0. Public visitor CANNOT invoke cron-tick or inject bars_by_symbol (SEC-01/SEC-02)
+        r_pub_tick = client.post(
+            "/api/engine/autopilot/cron-tick",
+            headers=pub_hdr,
+            json={"mode": "morning_brief", "dispatch_email": False},
+        )
+        assert r_pub_tick.status_code == 403
+
+        # 1. Admin cron-tick (`morning_brief`) with synthetic bars advances fleet & writes durable BackgroundJobRun
         with patch(
             "engine.autonomous_hub.scan_quant_analysis_radar",
             return_value={"items": []},
         ):
             r_tick = client.post(
                 "/api/engine/autopilot/cron-tick",
-                headers=pub_hdr,
+                headers=admin_hdr,
                 json={
                     "mode": "morning_brief",
                     "dispatch_email": False,
@@ -387,10 +418,10 @@ def test_v70_zero_lockwalls_public_brief_monitor_cron_and_isolated_event_analyze
         assert tick_body["ok"] is True
         assert tick_body["morning_brief"]["available"] is True
 
-        # Subsequent browser `if_stale` check returns `skipped_fresh=True` in milliseconds!
+        # Dedicated `cron` role can execute `if_stale` without injecting synthetic bars and returns `skipped_fresh=True`
         r_stale = client.post(
             "/api/engine/autopilot/cron-tick",
-            headers=pub_hdr,
+            headers=cron_hdr,
             json={"mode": "if_stale", "max_age_minutes": 360},
         )
         assert r_stale.status_code == 200

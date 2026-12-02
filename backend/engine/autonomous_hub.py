@@ -139,8 +139,8 @@ def build_public_shadow_daily_brief(
             pass
 
     # 2. Gather live Shadow Fleet + Arena Consensus + Cross-Market Top 3 Quant Radar
-    fleet = get_shadow_autopilot_status(ensure_fleet=True)
-    arena = build_shadow_arena_report()
+    fleet = get_shadow_autopilot_status(ensure_fleet=False)
+    arena = build_shadow_arena_report(ensure_fleet=False)
     consensus = arena.get("consensus_picks") or []
 
     radar_res = scan_quant_analysis_radar(
@@ -424,7 +424,7 @@ def build_public_shadow_monitor_feed(
     include_market_anomalies: bool = True,
 ) -> Dict[str, Any]:
     """Build a zero-lockwall live monitor feed combining Shadow L1/L2 signals & Market L3 anomalies."""
-    fleet = get_shadow_autopilot_status(ensure_fleet=True)
+    fleet = get_shadow_autopilot_status(ensure_fleet=False)
     sigs = fleet.get("recent_signals") or []
 
     items: List[Dict[str, Any]] = []

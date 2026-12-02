@@ -16,8 +16,12 @@ from __future__ import annotations
 
 import json
 import logging
+import threading
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Mapping, Optional, Sequence
+
+from sqlalchemy import text
+from sqlalchemy.exc import IntegrityError
 
 import database
 from engine.deployments.deployment_runner import (
@@ -33,6 +37,7 @@ from models.engine_models import (
     EngineFormalSignal,
     EngineStrategyVersion,
     EngineVirtualOrder,
+    EngineVirtualValuation,
 )
 from sentinel.email_providers import email_config_public, resolve_alert_recipients
 
@@ -159,111 +164,238 @@ def _iso_utc(dt: Optional[datetime]) -> Optional[str]:
     return dt.replace(tzinfo=timezone.utc).isoformat()
 
 
-def ensure_default_shadow_fleet() -> Dict[str, Any]:
-    """Idempotently ensure the 3 default Virtual-Paper shadow strategies & deployments exist.
+_FLEET_SEED_LOCK = threading.Lock()
+_PG_FLEET_ADVISORY_LOCK_KEY = 705501
 
-    Strictly local DB operations (<20ms, ZERO network I/O) — safe to call on FastAPI startup
-    or serverless cold start.
-    """
+
+def _acquire_pg_fleet_advisory_lock(db: Any) -> None:
+    try:
+        bind = db.get_bind()
+        if bind is not None and getattr(bind.dialect, "name", "") == "postgresql":
+            db.execute(text("SELECT pg_advisory_xact_lock(:k)"), {"k": _PG_FLEET_ADVISORY_LOCK_KEY})
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def dedupe_default_shadow_fleet(*, dry_run: bool = False) -> Dict[str, Any]:
+    """Archive duplicate unarchived default-autopilot shadow strategy versions & deployments, keeping the earliest primary row."""
     database.ensure_engine_tables()
     db = database.SessionLocal()
-    created_versions = 0
-    created_deployments = 0
-    deployment_ids: List[int] = []
+    archived_versions: List[int] = []
+    archived_deployments: List[int] = []
     try:
-        for spec in DEFAULT_SHADOW_FLEET:
-            tpl_id = spec["template_id"]
-            dsl_json = json.dumps(spec["dsl"], ensure_ascii=False, sort_keys=True)
-            compiled = compile_strategy_dsl(dsl_json)
-
-            ver = (
-                db.query(EngineStrategyVersion)
-                .filter(
-                    EngineStrategyVersion.template_id == tpl_id,
-                    EngineStrategyVersion.is_archived == False,  # noqa: E712
-                )
-                .order_by(EngineStrategyVersion.id.asc())
-                .first()
+        _acquire_pg_fleet_advisory_lock(db)
+        seen_tpl: Dict[str, int] = {}
+        autopilot_version_ids: set[int] = set()
+        active_versions = (
+            db.query(EngineStrategyVersion)
+            .filter(
+                EngineStrategyVersion.is_archived == False,  # noqa: E712
+                EngineStrategyVersion.template_id.like("autopilot_%"),
             )
-            if ver is None:
-                ver = EngineStrategyVersion(
-                    template_id=tpl_id,
-                    version_tag=spec["version_tag"],
-                    name_zh=spec["name_zh"],
-                    kind="dsl_cross_section",
-                    universe_ref=spec["universe_ref"],
-                    benchmark_symbol=spec["benchmark_symbol"],
-                    code_hash=compiled.code_hash,
-                    source_code_snapshot=dsl_json,
-                    params_json=json.dumps(
-                        {
-                            "top_n": spec["dsl"]["top_n"],
-                            "rebalance": spec["dsl"]["rebalance"],
-                            "weight_scheme": spec["dsl"]["weight_scheme"],
-                        },
-                        ensure_ascii=False,
-                        sort_keys=True,
-                    ),
-                    verdict="PASS",
-                    verdict_summary_zh=spec["verdict_summary_zh"],
-                    lifecycle_status="PAPER",
-                    note_zh=spec["summary_plain_zh"],
-                    is_archived=False,
-                )
-                db.add(ver)
-                db.flush()
-                created_versions += 1
+            .order_by(EngineStrategyVersion.id.asc())
+            .all()
+        )
+        dup_version_ids: set[int] = set()
+        for ver in active_versions:
+            tpl = str(ver.template_id or "").strip()
+            if not tpl:
+                continue
+            autopilot_version_ids.add(int(ver.id))
+            if tpl in seen_tpl:
+                archived_versions.append(int(ver.id))
+                dup_version_ids.add(int(ver.id))
+                if not dry_run:
+                    ver.is_archived = True
+            else:
+                seen_tpl[tpl] = int(ver.id)
 
-            dep = (
-                db.query(EngineDeployment)
-                .filter(
-                    EngineDeployment.version_id == ver.id,
-                    EngineDeployment.is_archived == False,  # noqa: E712
-                )
-                .order_by(EngineDeployment.id.asc())
-                .first()
-            )
-            if dep is None:
-                init_cap = float(spec["initial_capital"])
-                dep = EngineDeployment(
-                    name_zh=spec["name_zh"],
-                    version_id=ver.id,
-                    mode="VIRTUAL_PAPER",
-                    universe_ref=spec["universe_ref"],
-                    benchmark_symbol=spec["benchmark_symbol"],
-                    timeframe="1d",
-                    initial_capital=init_cap,
-                    cash=init_cap,
-                    current_equity=init_cap,
-                    peak_equity=init_cap,
-                    max_drawdown_pct=0.0,
-                    max_allowed_dd_pct=float(spec["max_allowed_dd_pct"]),
-                    realistic_costs=True,
-                    status="RUNNING",
-                    guardian_state="HEALTHY",
-                    guardian_reason_zh="自动影子盘默认已启动，等待最新闭合日线推演并自动记账模拟单。",
-                    last_watermark_date=None,
-                    last_summary_zh="默认自动影子虚拟盘已就绪，点击「立即推演」或等待定时巡检即可自动更新持仓与交易机会。",
-                    is_archived=False,
-                )
-                db.add(dep)
-                db.flush()
-                created_deployments += 1
-            deployment_ids.append(int(dep.id))
+        seen_autopilot_dep: Dict[tuple[int, str], int] = {}
+        seen_named_dep: Dict[tuple[int, str, str], int] = {}
+        active_deps = (
+            db.query(EngineDeployment)
+            .filter(EngineDeployment.is_archived == False)  # noqa: E712
+            .order_by(EngineDeployment.id.asc())
+            .all()
+        )
+        for dep in active_deps:
+            vid = int(dep.version_id)
+            mode = str(dep.mode or "VIRTUAL_PAPER")
+            name_zh = str(dep.name_zh or "")
+            is_dup = False
+            if vid in dup_version_ids:
+                is_dup = True
+            elif vid in autopilot_version_ids:
+                ap_key = (vid, mode)
+                if ap_key in seen_autopilot_dep:
+                    is_dup = True
+                else:
+                    seen_autopilot_dep[ap_key] = int(dep.id)
+            else:
+                named_key = (vid, mode, name_zh)
+                if named_key in seen_named_dep:
+                    is_dup = True
+                else:
+                    seen_named_dep[named_key] = int(dep.id)
 
-        if created_versions or created_deployments:
+            if is_dup:
+                archived_deployments.append(int(dep.id))
+                if not dry_run:
+                    dep.is_archived = True
+                    dep.status = "STOPPED"
+
+        if not dry_run and (archived_versions or archived_deployments):
             db.commit()
         return {
-            "ensured": True,
-            "created_versions": created_versions,
-            "created_deployments": created_deployments,
-            "default_deployment_ids": deployment_ids,
+            "dry_run": dry_run,
+            "archived_version_ids": archived_versions,
+            "archived_deployment_ids": archived_deployments,
+            "archived_versions_count": len(archived_versions),
+            "archived_deployments_count": len(archived_deployments),
         }
     except Exception:
         db.rollback()
         raise
     finally:
         db.close()
+
+
+def ensure_default_shadow_fleet() -> Dict[str, Any]:
+    """Atomically & idempotently ensure the default Virtual-Paper shadow strategies & deployments exist.
+
+    Uses process lock + PostgreSQL `pg_advisory_xact_lock` + DB partial unique index fallback
+    so concurrent serverless cold starts NEVER create duplicate strategy rows (DATA-01).
+    """
+    database.ensure_engine_tables()
+    with _FLEET_SEED_LOCK:
+        db = database.SessionLocal()
+        created_versions = 0
+        created_deployments = 0
+        deployment_ids: List[int] = []
+        try:
+            _acquire_pg_fleet_advisory_lock(db)
+            for spec in DEFAULT_SHADOW_FLEET:
+                tpl_id = spec["template_id"]
+                dsl_json = json.dumps(spec["dsl"], ensure_ascii=False, sort_keys=True)
+                compiled = compile_strategy_dsl(dsl_json)
+
+                ver = (
+                    db.query(EngineStrategyVersion)
+                    .filter(
+                        EngineStrategyVersion.template_id == tpl_id,
+                        EngineStrategyVersion.is_archived == False,  # noqa: E712
+                    )
+                    .order_by(EngineStrategyVersion.id.asc())
+                    .first()
+                )
+                if ver is None:
+                    try:
+                        with db.begin_nested():
+                            ver = EngineStrategyVersion(
+                                template_id=tpl_id,
+                                version_tag=spec["version_tag"],
+                                name_zh=spec["name_zh"],
+                                kind="dsl_cross_section",
+                                universe_ref=spec["universe_ref"],
+                                benchmark_symbol=spec["benchmark_symbol"],
+                                code_hash=compiled.code_hash,
+                                source_code_snapshot=dsl_json,
+                                params_json=json.dumps(
+                                    {
+                                        "top_n": spec["dsl"]["top_n"],
+                                        "rebalance": spec["dsl"]["rebalance"],
+                                        "weight_scheme": spec["dsl"]["weight_scheme"],
+                                    },
+                                    ensure_ascii=False,
+                                    sort_keys=True,
+                                ),
+                                verdict="PASS",
+                                verdict_summary_zh=spec["verdict_summary_zh"],
+                                lifecycle_status="PAPER",
+                                note_zh=spec["summary_plain_zh"],
+                                is_archived=False,
+                            )
+                            db.add(ver)
+                            db.flush()
+                            created_versions += 1
+                    except IntegrityError:
+                        ver = (
+                            db.query(EngineStrategyVersion)
+                            .filter(
+                                EngineStrategyVersion.template_id == tpl_id,
+                                EngineStrategyVersion.is_archived == False,  # noqa: E712
+                            )
+                            .order_by(EngineStrategyVersion.id.asc())
+                            .first()
+                        )
+                if ver is None:
+                    continue
+
+                dep = (
+                    db.query(EngineDeployment)
+                    .filter(
+                        EngineDeployment.version_id == ver.id,
+                        EngineDeployment.mode == "VIRTUAL_PAPER",
+                        EngineDeployment.is_archived == False,  # noqa: E712
+                    )
+                    .order_by(EngineDeployment.id.asc())
+                    .first()
+                )
+                if dep is None:
+                    init_cap = float(spec["initial_capital"])
+                    try:
+                        with db.begin_nested():
+                            dep = EngineDeployment(
+                                name_zh=spec["name_zh"],
+                                version_id=ver.id,
+                                mode="VIRTUAL_PAPER",
+                                universe_ref=spec["universe_ref"],
+                                benchmark_symbol=spec["benchmark_symbol"],
+                                timeframe="1d",
+                                initial_capital=init_cap,
+                                cash=init_cap,
+                                current_equity=init_cap,
+                                peak_equity=init_cap,
+                                max_drawdown_pct=0.0,
+                                max_allowed_dd_pct=float(spec["max_allowed_dd_pct"]),
+                                realistic_costs=True,
+                                status="RUNNING",
+                                guardian_state="HEALTHY",
+                                guardian_reason_zh="自动影子盘默认已启动，等待最新闭合日线推演并自动记账模拟单。",
+                                last_watermark_date=None,
+                                last_summary_zh="默认自动影子虚拟盘已就绪，等待定时巡检或管理员触发更新。",
+                                is_archived=False,
+                            )
+                            db.add(dep)
+                            db.flush()
+                            created_deployments += 1
+                    except IntegrityError:
+                        dep = (
+                            db.query(EngineDeployment)
+                            .filter(
+                                EngineDeployment.version_id == ver.id,
+                                EngineDeployment.mode == "VIRTUAL_PAPER",
+                                EngineDeployment.is_archived == False,  # noqa: E712
+                            )
+                            .order_by(EngineDeployment.id.asc())
+                            .first()
+                        )
+                if dep is not None:
+                    deployment_ids.append(int(dep.id))
+
+            if created_versions or created_deployments:
+                db.commit()
+            return {
+                "ensured": True,
+                "created_versions": created_versions,
+                "created_deployments": created_deployments,
+                "default_deployment_ids": deployment_ids,
+            }
+        except Exception:
+            db.rollback()
+            raise
+        finally:
+            db.close()
 
 
 def _infer_deployment_currency(universe_ref: Optional[str], benchmark_symbol: Optional[str]) -> str:
@@ -276,10 +408,12 @@ def _infer_deployment_currency(universe_ref: Optional[str], benchmark_symbol: Op
     return "USD"
 
 
-def _fast_fx_rates_to_usd_and_cny() -> Dict[str, float]:
-    """Non-blocking FX rates (uses in-memory cached FX if warm, else standard spot anchors)."""
+def _fast_fx_rates_to_usd_and_cny() -> Dict[str, Any]:
+    """Non-blocking FX rates with explicit source & timestamp provenance (DATA-02)."""
     usd_cny = 7.20
     hkd_usd = 0.128205  # 1 / 7.80 -> HK$585,000 == $75,000.00
+    fx_source = "fallback_reference_anchor"
+    fx_updated_at: Optional[str] = None
     try:
         from services import fx_rates as _fx_mod
 
@@ -288,6 +422,8 @@ def _fast_fx_rates_to_usd_and_cny() -> Dict[str, float]:
             r_map = mem["rates_vs_usd"]
             if r_map.get("CNY") and float(r_map["CNY"]) > 1.0:
                 usd_cny = float(r_map["CNY"])
+                fx_source = str(mem.get("source") or "cached_live_fx")
+                fx_updated_at = mem.get("fetched_at_utc") or _iso_utc(datetime.now(timezone.utc))
             if r_map.get("HKD") and float(r_map["HKD"]) > 1.0:
                 hkd_usd = 1.0 / float(r_map["HKD"])
     except Exception:  # noqa: BLE001
@@ -297,7 +433,67 @@ def _fast_fx_rates_to_usd_and_cny() -> Dict[str, float]:
         "CNY_TO_USD": 1.0 / max(usd_cny, 1e-6),
         "HKD_TO_USD": hkd_usd,
         "USD_CNY": round(usd_cny, 4),
+        "fx_source": fx_source,
+        "fx_updated_at": fx_updated_at,
     }
+
+
+def _compute_merged_portfolio_max_drawdown_pct(
+    db: Any,
+    deps: Sequence[EngineDeployment],
+    fx: Mapping[str, Any],
+) -> Optional[float]:
+    """Compute true combined portfolio max drawdown across same-currency/same-timestamp merged equity curves (DATA-02).
+
+    Returns `None` honestly when fewer than 2 valuation dates exist rather than fabricating or conflating
+    with single-strategy `worst_drawdown_pct`.
+    """
+    if not deps:
+        return None
+    dep_ids = [int(d.id) for d in deps]
+    to_usd_by_dep: Dict[int, float] = {}
+    last_eq_usd: Dict[int, float] = {}
+    for d in deps:
+        ccy = _infer_deployment_currency(d.universe_ref, d.benchmark_symbol)
+        rate = float(fx.get(f"{ccy}_TO_USD", 1.0))
+        to_usd_by_dep[int(d.id)] = rate
+        last_eq_usd[int(d.id)] = float(d.initial_capital or 0.0) * rate
+
+    vals = (
+        db.query(EngineVirtualValuation)
+        .filter(EngineVirtualValuation.deployment_id.in_(dep_ids))
+        .order_by(EngineVirtualValuation.bar_date.asc(), EngineVirtualValuation.id.asc())
+        .all()
+    )
+    if not vals:
+        return None
+
+    by_date: Dict[str, Dict[int, float]] = {}
+    for v in vals:
+        dt = str(v.bar_date or "").strip()
+        if not dt:
+            continue
+        by_date.setdefault(dt, {})[int(v.deployment_id)] = float(v.equity or 0.0) * to_usd_by_dep.get(
+            int(v.deployment_id), 1.0
+        )
+
+    dates = sorted(by_date.keys())
+    if len(dates) < 2:
+        return None
+
+    peak_total = sum(last_eq_usd.values())
+    max_dd = 0.0
+    for dt in dates:
+        for dep_id, eq_usd in by_date[dt].items():
+            last_eq_usd[dep_id] = eq_usd
+        total_eq = sum(last_eq_usd.values())
+        if total_eq > peak_total:
+            peak_total = total_eq
+        if peak_total > 0:
+            dd_pct = max(0.0, ((peak_total - total_eq) / peak_total) * 100.0)
+            if dd_pct > max_dd:
+                max_dd = dd_pct
+    return round(max_dd, 2)
 
 
 def _build_email_status_summary() -> Dict[str, Any]:
@@ -307,18 +503,23 @@ def _build_email_status_summary() -> Dict[str, Any]:
     ready = bool(meta.get("configured") and has_recips)
     key_source = str(meta.get("key_source") or "NONE")
     if ready and meta.get("provider") == "resend":
-        src_tag = "环境变量" if key_source == "ENV" else "网页端加密库"
-        status_zh = f"Resend 交易机会提醒已就绪（{src_tag} · 精选买卖与风控信号直发邮箱）"
+        src_tag = "环境变量" if key_source == "ENV" else "安全密文库"
+        status_zh = f"邮件外发已就绪（{src_tag} · 交易机会与风控提醒自动推送）"
+        delivery_stage = "READY"
     elif ready:
-        status_zh = f"邮件提醒已就绪（当前走 {meta.get('provider')}，建议优先配置 RESEND_API_KEY）"
+        status_zh = "邮件外发已就绪（已配置收件邮箱与发信服务）"
+        delivery_stage = "READY"
     elif meta.get("configured") and not has_recips:
-        status_zh = "已检测到邮件服务密钥，但尚未填写收件邮箱（在下方填入邮箱保存即可）"
+        status_zh = "已检测到发信密钥，但尚未配置收件邮箱（当前仅站内生成）"
+        delivery_stage = "NOT_CONFIGURED"
     else:
-        status_zh = "待配置 Resend API-Key 与收件邮箱（可直接在下方一键加密保存并测发信）"
+        status_zh = "当前为站内生成模式，未配置邮件外发（管理员登录后可配置）"
+        delivery_stage = "NOT_CONFIGURED"
     return {
         "provider": meta.get("provider"),
         "configured": bool(meta.get("configured")),
         "ready_to_send": ready,
+        "delivery_stage": delivery_stage,
         "resend_priority": bool(meta.get("resend_priority")),
         "key_source": key_source,
         "env_key_locked": bool(meta.get("env_key_locked")),
@@ -343,7 +544,7 @@ def get_shadow_autopilot_status(*, ensure_fleet: bool = True) -> Dict[str, Any]:
             logger.warning("Default shadow fleet bootstrap skipped: %s", exc)
 
     fx = _fast_fx_rates_to_usd_and_cny()
-    usd_cny = fx["USD_CNY"]
+    usd_cny = float(fx["USD_CNY"])
 
     database.ensure_engine_tables()
     db = database.SessionLocal()
@@ -367,7 +568,7 @@ def get_shadow_autopilot_status(*, ensure_fleet: bool = True) -> Dict[str, Any]:
         for d in deps:
             ser = serialize_deployment(d, vers.get(d.version_id))
             ccy = _infer_deployment_currency(d.universe_ref, d.benchmark_symbol)
-            to_usd = fx.get(f"{ccy}_TO_USD", 1.0)
+            to_usd = float(fx.get(f"{ccy}_TO_USD", 1.0))
             init_local = float(d.initial_capital or 0.0)
             eq_local = float(d.current_equity or 0.0)
             ser["account_currency"] = ccy
@@ -384,12 +585,24 @@ def get_shadow_autopilot_status(*, ensure_fleet: bool = True) -> Dict[str, Any]:
         total_pnl_cny = total_pnl_usd * usd_cny
 
         worst_dd = max((float(d.max_drawdown_pct or 0.0) for d in deps), default=0.0)
+        portfolio_dd = _compute_merged_portfolio_max_drawdown_pct(db, deps, fx)
         total_trades = sum(int(d.total_virtual_trades or 0) for d in deps)
         running_cnt = sum(1 for d in deps if d.status == "RUNNING")
         paused_cnt = sum(1 for d in deps if d.status != "RUNNING")
         guardian_alerts = sum(1 for d in deps if d.guardian_state in ("WATCH", "PAUSED_BY_GUARDIAN"))
         latest_eval_dt = max((d.last_evaluated_at for d in deps if d.last_evaluated_at is not None), default=None)
         latest_watermark = max((d.last_watermark_date for d in deps if d.last_watermark_date), default=None)
+
+        rejected_orders_count = (
+            db.query(EngineFormalSignal)
+            .filter(EngineFormalSignal.execution_status == "VIRTUAL_REJECTED")
+            .count()
+        )
+        filled_orders_count = (
+            db.query(EngineVirtualOrder)
+            .filter(EngineVirtualOrder.status == "FILLED")
+            .count()
+        )
 
         recent_orders_rows = (
             db.query(EngineVirtualOrder)
@@ -403,7 +616,7 @@ def get_shadow_autopilot_status(*, ensure_fleet: bool = True) -> Dict[str, Any]:
                 "id": o.id,
                 "order_uid": o.order_uid,
                 "deployment_id": o.deployment_id,
-                "deployment_name_zh": dep_name_map.get(o.deployment_id, f"影子策略 #{o.deployment_id}"),
+                "deployment_name_zh": dep_name_map.get(o.deployment_id, f"模拟策略 #{o.deployment_id}"),
                 "symbol": o.symbol,
                 "market": o.market,
                 "side": o.side,
@@ -424,31 +637,40 @@ def get_shadow_autopilot_status(*, ensure_fleet: bool = True) -> Dict[str, Any]:
         db.close()
 
     ledger = list_formal_signals_ledger(classification="ALL", opportunity_status="ALL", limit=20)
-    active_cnt = int(ledger.get("formal_active_count", 0)) + int(ledger.get("research_active_count", 0))
+    formal_cnt = int(ledger.get("formal_active_count", 0))
+    research_cnt = int(ledger.get("research_active_count", 0))
+    active_cnt = formal_cnt + research_cnt
     email_status = _build_email_status_summary()
 
+    dd_phrase = (
+        f"组合最大回撤 -{portfolio_dd:.1f}%（单策略最深回撤 -{worst_dd:.1f}%）"
+        if portfolio_dd is not None
+        else f"单策略最深回撤 -{worst_dd:.1f}%"
+    )
     if total_trades > 0:
         headline = (
-            f"自动影子盘已运行 {running_cnt}/{len(dep_items)} 套全天候跨市场策略（美股 50% · 港/A股 30% · 加密 20%），"
-            f"折合总资产 ${total_eq_usd:,.0f}（约 ¥{total_eq_cny:,.0f}，累计收益 {total_ret_pct:+.2f}%，最大回撤 -{worst_dd:.1f}%），"
-            f"累计模拟成交 {total_trades} 笔，当前有效机会 {active_cnt} 条。实盘资金通道保持安全锁定。"
+            f"模拟交易（影子盘）已运行 {running_cnt}/{len(dep_items)} 套跨市场策略，"
+            f"折合总资产 ${total_eq_usd:,.0f}（约 ¥{total_eq_cny:,.0f}，累计收益 {total_ret_pct:+.2f}%，{dd_phrase}），"
+            f"累计模拟成交 {total_trades} 笔，正式策略信号 {formal_cnt} 条、研究观察 {research_cnt} 条、风控拦截 {rejected_orders_count} 条。实盘通道保持安全锁定。"
         )
     else:
         headline = (
-            f"已自动就绪 {running_cnt} 套跨市场影子战队（美股 50% · 港/A股 30% · 加密 20%，总折合 ${total_init_usd:,.0f} / ¥{total_init_cny:,.0f}），"
-            "内置大盘弱势保护伞与单票 ATR 止损止盈，点击「立即推演」或等待 7×24 定时唤醒即可自动运行。"
+            f"已就绪 {running_cnt} 套跨市场模拟策略（总折合 ${total_init_usd:,.0f} / ¥{total_init_cny:,.0f}），"
+            "内置大盘弱势减仓保护与单票波动止损止盈；管理员可手动推演或由后台定时自动更新。"
         )
 
     return {
         "autopilot_enabled": True,
         "default_execution_mode": "VIRTUAL_PAPER",
         "live_trading_locked": True,
-        "live_trading_note_zh": "当前系统默认运行 7×24 自动影子虚拟盘（零真金风险），真实资金券商通道严格锁定，全站无需管理员登录即可开箱使用。",
+        "live_trading_note_zh": "当前系统默认运行虚拟模拟交易（影子盘，零真金风险），真实资金券商通道严格锁定；公开研究数据无需登录即可浏览。",
         "fleet_count": len(dep_items),
         "running_count": running_cnt,
         "paused_count": paused_cnt,
         "guardian_alert_count": guardian_alerts,
         "usd_cny_rate": usd_cny,
+        "fx_source": fx["fx_source"],
+        "fx_updated_at": fx["fx_updated_at"],
         "total_initial_capital": round(total_init_usd, 2),
         "total_equity": round(total_eq_usd, 2),
         "total_pnl": round(total_pnl_usd, 2),
@@ -457,8 +679,13 @@ def get_shadow_autopilot_status(*, ensure_fleet: bool = True) -> Dict[str, Any]:
         "total_pnl_cny": round(total_pnl_cny, 2),
         "total_return_pct": round(total_ret_pct, 2),
         "worst_drawdown_pct": round(worst_dd, 2),
+        "portfolio_max_drawdown_pct": portfolio_dd,
         "total_virtual_trades": total_trades,
         "active_opportunities_count": active_cnt,
+        "formal_active_count": formal_cnt,
+        "research_active_count": research_cnt,
+        "rejected_orders_count": rejected_orders_count,
+        "filled_orders_count": filled_orders_count,
         "latest_watermark_date": latest_watermark,
         "last_evaluated_at": _iso_utc(latest_eval_dt),
         "posterior_stats": ledger.get("posterior_stats") or {},
@@ -625,7 +852,17 @@ def run_shadow_autopilot_cycle(
     }
 
 
-def trigger_test_opportunity_email(*, to: Any = None) -> Dict[str, Any]:
-    """Send a plain-Chinese Resend test trade opportunity alert email with live fleet stats."""
-    fleet = get_shadow_autopilot_status(ensure_fleet=True)
-    return send_test_opportunity_email(to=to, fleet_summary=fleet)
+def trigger_test_opportunity_email(
+    *,
+    to: Any = None,
+    enforce_daily_limit: bool = True,
+    actor: str = "admin",
+) -> Dict[str, Any]:
+    """Send a plain-Chinese test trade opportunity alert email with live fleet stats (daily-limited & audited)."""
+    fleet = get_shadow_autopilot_status(ensure_fleet=False)
+    return send_test_opportunity_email(
+        to=to,
+        fleet_summary=fleet,
+        enforce_daily_limit=enforce_daily_limit,
+        actor=actor,
+    )

@@ -1349,15 +1349,28 @@ def test_llm_connection(payload: Dict[str, Any] = Body(default={})):
     import httpx
     from config import resolve_llm_config
     from research.service import sanitize_llm_error
+    from security.url_guard import UnsafeOutboundUrlError, validate_outbound_url
 
     cfg = resolve_llm_config()
     provider = str(payload.get("provider") or cfg.get("active_provider") or "deepseek").strip().lower()
-    base_url = str(payload.get("base_url") or cfg.get("base_url") or "").strip().rstrip("/")
+    saved_base_url = str(cfg.get("base_url") or "").strip().rstrip("/")
+    draft_base_url = str(payload.get("base_url") or "").strip().rstrip("/")
+    base_url = draft_base_url or saved_base_url
     model = str(payload.get("model") or cfg.get("active_model") or "").strip()
     draft_key = str(payload.get("api_key") or "").strip()
-    api_key = draft_key or str(cfg.get("api_key") or "").strip()
+    # SEC-04: Never transmit stored server-side API key to a caller-modified base_url.
+    base_url_changed = bool(draft_base_url and draft_base_url.lower() != saved_base_url.lower())
+    api_key = draft_key if base_url_changed else (draft_key or str(cfg.get("api_key") or "").strip())
     timeout = float(cfg.get("timeout_seconds") or 15.0)
 
+    if base_url_changed and not draft_key:
+        return {
+            "ok": False,
+            "provider": provider,
+            "model": model,
+            "latency_ms": 0.0,
+            "message": "更换接口地址测试时必须同时填入对应密钥（为防止密钥泄露，不会自动发送服务端已存密钥）。",
+        }
     if not api_key:
         return {
             "ok": False,
@@ -1366,13 +1379,15 @@ def test_llm_connection(payload: Dict[str, Any] = Body(default={})):
             "latency_ms": 0.0,
             "message": "尚未配置 API Key，请先填写或通过环境变量设置后再测试。",
         }
-    if not base_url.startswith(("http://", "https://")):
+    try:
+        base_url = validate_outbound_url(base_url, label="大模型接口地址").rstrip("/")
+    except UnsafeOutboundUrlError as exc:
         return {
             "ok": False,
             "provider": provider,
             "model": model,
             "latency_ms": 0.0,
-            "message": "Base URL 格式无效，必须以 http:// 或 https:// 开头。",
+            "message": str(exc),
         }
 
     t0 = time.perf_counter()

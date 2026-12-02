@@ -39,7 +39,7 @@ export function RefreshCountdownBadge({
   if (rhythm <= 0) return null;
 
   return (
-    <span className="num min-w-[26px] text-center text-[10px] text-muted" aria-live="off">
+    <span className="num min-w-[26px] text-center text-nano text-muted" aria-live="off">
       {countdown}s
     </span>
   );

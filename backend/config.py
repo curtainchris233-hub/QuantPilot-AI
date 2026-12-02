@@ -70,12 +70,28 @@ def _is_default_repo_sqlite_url(url: Optional[str]) -> bool:
     return False
 
 
+def _read_repo_version(default: str = "4.6.0") -> str:
+    """Read the canonical semantic version from the repository root VERSION file."""
+    for candidate in (BASE_DIR.parent / "VERSION", BASE_DIR / "VERSION"):
+        try:
+            if candidate.is_file():
+                val = candidate.read_text(encoding="utf-8").strip()
+                if val:
+                    return val
+        except OSError:
+            continue
+    return default
+
+
+_REPO_VERSION = _read_repo_version()
+
+
 class Settings(BaseSettings):
     APP_NAME: str = "QuantPilot AI"
-    APP_VERSION: str = "4.4.0"
+    APP_VERSION: str = _REPO_VERSION
     ENVIRONMENT: str = "development"
     RUNTIME_MODE: str = ""
-    DEBUG: bool = True
+    DEBUG: bool = False
     HOST: str = "127.0.0.1"
     PORT: int = 8000
 
@@ -267,6 +283,15 @@ def _load_saved_llm_row() -> dict:
             if row and row.value_json:
                 parsed = json.loads(row.value_json)
                 if isinstance(parsed, dict):
+                    enc = str(parsed.get("api_key_encrypted") or "").strip()
+                    if enc:
+                        try:
+                            from trading.vault import CredentialVault
+
+                            dec = CredentialVault().decrypt_dict(enc)
+                            parsed["api_key"] = str(dec.get("api_key") or "").strip()
+                        except Exception:
+                            parsed["api_key"] = ""
                     return parsed
         finally:
             db.close()
@@ -276,11 +301,13 @@ def _load_saved_llm_row() -> dict:
 
 
 def save_llm_settings(payload: dict) -> dict:
-    """Validate and persist server-side LLM configuration without ever returning raw keys."""
+    """Validate and persist server-side LLM configuration with Fernet-encrypted API key & SSRF check."""
     import json
     from datetime import datetime, timezone
     from database import SessionLocal, ensure_settings_tables
     from models.setting import AppSetting, LOCAL_AUTHORITATIVE
+    from security.url_guard import validate_outbound_url
+    from trading.vault import CredentialVault
 
     existing = _load_saved_llm_row()
     provider = str(
@@ -297,8 +324,8 @@ def save_llm_settings(payload: dict) -> dict:
     base_url_in = payload.get("base_url")
     if base_url_in is not None:
         base_url = str(base_url_in).strip().rstrip("/")
-        if base_url and not base_url.startswith(("http://", "https://")):
-            raise ValueError("base_url must start with http:// or https://")
+        if base_url:
+            base_url = validate_outbound_url(base_url, label="大模型接口地址").rstrip("/")
     else:
         base_url = str(existing.get("base_url") or "").strip().rstrip("/")
 
@@ -325,13 +352,14 @@ def save_llm_settings(payload: dict) -> dict:
     else:
         saved_key = str(existing.get("api_key") or "").strip()
 
+    encrypted_key = CredentialVault().encrypt_dict({"api_key": saved_key}) if saved_key else ""
     now_iso = datetime.now(timezone.utc).isoformat()
     record = {
         "provider": provider,
         "base_url": base_url or meta["base_url"],
         "model": model or meta["model"],
         "timeout_seconds": timeout_val,
-        "api_key": saved_key,
+        "api_key_encrypted": encrypted_key,
         "updated_at": now_iso,
     }
 

@@ -1013,7 +1013,7 @@ def get_cached_radar_snapshot(
         return {
             "available": False,
             "model_version": MODEL_VERSION,
-            "reason": "尚未生成 5Y 预测快照，请运行 worker --mode train-ml 或由管理员生成校准预测",
+            "reason": "当前标的暂无最新模型预测，等待每日定时更新或由管理员触发更新。",
             "items": [],
             "oos_scorecard": None,
             "quality_gate": q_gate,

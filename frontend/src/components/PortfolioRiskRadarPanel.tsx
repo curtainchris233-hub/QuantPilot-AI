@@ -505,7 +505,7 @@ export default function PortfolioRiskRadarPanel() {
                         >
                           <div>{sym}</div>
                           {symbolNameMap[sym.toUpperCase()] ? (
-                            <div className="truncate text-[10px] font-normal text-muted">
+                            <div className="truncate text-nano font-normal text-muted">
                               {symbolNameMap[sym.toUpperCase()]}
                             </div>
                           ) : null}
@@ -527,7 +527,7 @@ export default function PortfolioRiskRadarPanel() {
                           >
                             <div className="num font-semibold">{rowSym}</div>
                             {rowName ? (
-                              <div className="text-[10.5px] text-muted">{rowName}</div>
+                              <div className="text-nano text-muted">{rowName}</div>
                             ) : null}
                           </td>
                           {row.map((rho, cIdx) => {

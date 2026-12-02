@@ -188,7 +188,7 @@ export function ChanlunPendingCard({
                     >
                       距 {distSign}
                       {item.distance_pct.toFixed(2)}%
-                      {item.is_near ? <span className="text-[10px]">临近</span> : null}
+                      {item.is_near ? <span className="text-nano">临近</span> : null}
                     </span>
                     <div>
                       <span className="text-nano text-muted">{isBuy ? "止损 " : "失效位 "}</span>

@@ -137,7 +137,7 @@ export function SymbolTabStrip({
         className,
       )}
     >
-      <span className="shrink-0 px-1.5 text-[10.5px] font-medium text-muted">工作标签</span>
+      <span className="shrink-0 px-1.5 text-nano font-medium text-muted">工作标签</span>
       {tabs.map((sym) => {
         const active = sym === normalizedActive;
         return (
@@ -197,7 +197,7 @@ export function SymbolTabStrip({
           type="button"
           onClick={() => setAdding(true)}
           title="新开一个标的标签"
-          className="pressable inline-flex h-6 shrink-0 items-center gap-1 rounded-pill border border-dashed border-lineStrong px-2 text-[11px] font-medium text-muted hover:border-accent/50 hover:bg-panelSolid hover:text-accentStrong"
+          className="pressable inline-flex h-6 shrink-0 items-center gap-1 rounded-pill border border-dashed border-lineStrong px-2 text-nano font-medium text-muted hover:border-accent/50 hover:bg-panelSolid hover:text-accentStrong"
         >
           <Plus className="h-3 w-3" aria-hidden />
           <span className="hidden sm:inline">新标签</span>

@@ -23,32 +23,32 @@
   --qp-line-strong-rgb-alpha: 0.30;
 
   --qp-ink-rgb: 17 36 64;
-  --qp-ink-soft-rgb: 44 69 102;
-  --qp-muted-rgb: 68 94 125;
-  --qp-muted-soft-rgb: 96 122 152;
+  --qp-ink-soft-rgb: 38 62 94;
+  --qp-muted-rgb: 62 86 116;
+  --qp-muted-soft-rgb: 78 104 134;
 
-  --qp-accent-rgb: 36 134 236;
-  --qp-accent-strong-rgb: 22 96 189;
+  --qp-accent-rgb: 22 94 196;
+  --qp-accent-strong-rgb: 17 78 168;
   --qp-accent-soft-rgb: 226 241 254;
-  --qp-accent-cyan-rgb: 24 169 159;
+  --qp-accent-cyan-rgb: 14 128 120;
   --qp-accent-cyan-soft-rgb: 214 245 243;
 
-  --qp-positive-rgb: 19 131 79;
+  --qp-positive-rgb: 15 118 71;
   --qp-positive-soft-rgb: 223 245 234;
-  --qp-negative-rgb: 199 50 73;
+  --qp-negative-rgb: 192 42 66;
   --qp-negative-soft-rgb: 253 236 239;
-  --qp-caution-rgb: 150 84 12;
+  --qp-caution-rgb: 140 74 8;
   --qp-caution-soft-rgb: 254 243 226;
 
   /* Market quote movement colors (default CN: Red-Up / Green-Down; distinct from system status) */
-  --qp-up-rgb: 207 48 74;
+  --qp-up-rgb: 198 42 68;
   --qp-up-soft-rgb: 253 236 239;
-  --qp-down-rgb: 19 131 79;
+  --qp-down-rgb: 15 118 71;
   --qp-down-soft-rgb: 223 245 234;
 
   --qp-nav-base-rgb: 239 246 254;
-  --qp-nav-hover: rgba(36, 134, 236, 0.08);
-  --qp-focus-rgb: 36 134 236;
+  --qp-nav-hover: rgba(22, 94, 196, 0.09);
+  --qp-focus-rgb: 22 94 196;
 
   --qp-shadow-card: 0 4px 18px rgba(50, 96, 150, 0.08), 0 1px 2px rgba(17, 36, 64, 0.035);
   --qp-shadow-subcard: 0 2px 10px rgba(50, 96, 150, 0.05), inset 0 1px 0 rgba(255, 255, 255, 0.86);
@@ -74,16 +74,16 @@
   --glacier-sheen: inset 0 1px 0 rgba(255, 255, 255, 0.9);
   --glacier-blur: blur(18px) saturate(114%);
 
-  --brand-blue: #2486ec;
-  --brand-blue-start: #45b9f5;
-  --brand-blue-end: #2474e9;
+  --brand-blue: #165ec4;
+  --brand-blue-start: #1b6fd8;
+  --brand-blue-end: #1454b0;
   --brand-cyan: #26c9bf;
-  --brand-cyan-deep: #18a99f;
+  --brand-cyan-deep: #0e8078;
 
   --ink: #112440;
-  --ink-soft: #2c4566;
-  --ink-muted: #445e7d;
-  --focus: #2486ec;
+  --ink-soft: #263e5e;
+  --ink-muted: #3e5674;
+  --focus: #165ec4;
 
   /* Unified Apple-calibrated Motion Language */
   --ease-spring: cubic-bezier(0.22, 1.08, 0.36, 1);

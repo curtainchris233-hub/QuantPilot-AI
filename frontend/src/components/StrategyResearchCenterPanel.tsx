@@ -503,7 +503,7 @@ export function StrategyResearchCenterPanel({
       <Card>
         <EmptyBlock
           title="策略研究中心需要管理员登录"
-          description="登录后可查看研究记录和策略验证报告。访客可以在「单标回测」试用公开策略。"
+          description="登录后可查看研究记录和策略验证报告。访客可以在「单股深度回测」试用公开策略。"
           action={<Link className="font-medium text-accent underline" href="/login">管理员登录</Link>}
         />
       </Card>

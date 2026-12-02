@@ -238,15 +238,26 @@ def test_cloud_public_deploy_shadow_modules_open_while_live_trading_locked(monke
         resp = client.get(open_path, headers=public_hdr)
         assert resp.status_code == 200, f"{open_path} expected 200, got {resp.status_code}: {resp.text}"
 
-    # Test-email endpoint works without admin login and honestly reports NOT_CONFIGURED when key missing
-    r_test_mail = client.post(
+    # Test-email endpoint requires admin role in cloud mode (SEC-02); admin without key reports NOT_CONFIGURED
+    r_test_mail_pub = client.post(
         "/api/engine/autopilot/test-email",
         headers=public_hdr,
         json={"to": "user@example.com"},
     )
-    assert r_test_mail.status_code == 200, r_test_mail.text
-    assert r_test_mail.json()["ok"] is False
-    assert r_test_mail.json()["status"] == "NOT_CONFIGURED"
+    assert r_test_mail_pub.status_code == 403, r_test_mail_pub.text
+
+    admin_hdr = {
+        "X-QuantPilot-Service-Secret": "v55-test-gateway-secret",
+        "X-QuantPilot-User-Role": "admin",
+    }
+    r_test_mail_admin = client.post(
+        "/api/engine/autopilot/test-email",
+        headers=admin_hdr,
+        json={},
+    )
+    assert r_test_mail_admin.status_code == 200, r_test_mail_admin.text
+    assert r_test_mail_admin.json()["ok"] is False
+    assert r_test_mail_admin.json()["status"] == "NOT_CONFIGURED"
 
     # Real-money broker & admin-guarded routes MUST remain strictly 403!
     assert client.get("/api/trading/accounts", headers=public_hdr).status_code == 403

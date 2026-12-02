@@ -1,8 +1,9 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getServerSession, isAdminSession } from "@/lib/auth";
-import { checkRateLimit } from "@/lib/redis";
+import { checkDailyBudget, checkRateLimit } from "@/lib/redis";
 
 export const dynamic = "force-dynamic";
+export const maxDuration = 60;
 
 const ALLOWED_PREFIXES = new Set([
   "workbench",
@@ -71,12 +72,21 @@ function resolveServerRuntimeMode(): ServerRuntimeMode {
 }
 
 function getClientIp(req: NextRequest): string {
+  // SEC-05: Prefer Vercel's trusted edge header & x-real-ip; fall back to the rightmost
+  // (proxy-appended) x-forwarded-for entry rather than the spoofable leftmost value.
+  const vercelFwd = req.headers.get("x-vercel-forwarded-for");
+  if (vercelFwd) {
+    const parts = vercelFwd.split(",").map((s) => s.trim()).filter(Boolean);
+    if (parts.length > 0) return parts[parts.length - 1];
+  }
+  const realIp = req.headers.get("x-real-ip")?.trim();
+  if (realIp) return realIp;
   const fwd = req.headers.get("x-forwarded-for");
   if (fwd) {
-    const first = fwd.split(",")[0]?.trim();
-    if (first) return first;
+    const parts = fwd.split(",").map((s) => s.trim()).filter(Boolean);
+    if (parts.length > 0) return parts[parts.length - 1];
   }
-  return req.headers.get("x-real-ip")?.trim() || "127.0.0.1";
+  return "127.0.0.1";
 }
 
 async function proxyRequest(
@@ -282,17 +292,65 @@ async function proxyRequest(
   }
 
   if (runtimeMode !== "local_research" && serviceSecret && !admin) {
-    const rl = await checkRateLimit(`ip:${getClientIp(req)}`, {
-      prefix: "qp:bff:public",
-      limit: 60,
+    const clientIp = getClientIp(req);
+    const isMutatingOrCompute = method !== "GET" && method !== "HEAD";
+    const isPublicLlmRoute =
+      method === "POST" &&
+      (pathStr === "engine/copilot/synthesize" || pathStr === "intelligence/analyze-event");
+
+    if (isPublicLlmRoute) {
+      const llmRl = await checkRateLimit(`ip:${clientIp}`, {
+        prefix: "qp:bff:public-llm",
+        limit: 5,
+        window: "1 d",
+        failClosed: true,
+      });
+      if (!llmRl.success) {
+        return NextResponse.json(
+          {
+            detail: {
+              code: "LLM_RATE_LIMITED",
+              message: "今日公开 AI 合成/事件分析体验次数已达上限（5 次/日），登录管理员账号可解除限制。",
+            },
+          },
+          {
+            status: 429,
+            headers: {
+              "X-RateLimit-Limit": String(llmRl.limit),
+              "X-RateLimit-Remaining": String(llmRl.remaining),
+            },
+          },
+        );
+      }
+      const dailyBudgetCap = Number(process.env.PUBLIC_LLM_DAILY_BUDGET || "50") || 50;
+      const budget = await checkDailyBudget("public-llm", dailyBudgetCap, { failClosed: true });
+      if (!budget.allowed) {
+        return NextResponse.json(
+          {
+            detail: {
+              code: "PUBLIC_LLM_BUDGET_EXCEEDED",
+              message: "今日全站公开 AI 体验额度已用尽，请明日再试或使用规则模式。",
+            },
+          },
+          { status: 429 },
+        );
+      }
+    }
+
+    const rl = await checkRateLimit(`ip:${clientIp}`, {
+      prefix: isMutatingOrCompute ? "qp:bff:public-compute" : "qp:bff:public",
+      limit: isMutatingOrCompute ? 10 : 60,
       window: "1 m",
+      failClosed: isMutatingOrCompute,
     });
     if (!rl.success) {
       return NextResponse.json(
         {
           detail: {
             code: "RATE_LIMITED",
-            message: "公开访问频率过高，请稍后重试。",
+            message: isMutatingOrCompute
+              ? "公开计算请求过于频繁（上限 10 次/分钟），请稍后再试。"
+              : "公开访问频率过高，请稍后重试。",
           },
         },
         {

@@ -4,7 +4,7 @@
 export const OPENAPI_VERSION = "3.1.0" as const;
 export const OPENAPI_INFO = {
   title: "QuantPilot AI",
-  version: "4.4.0",
+  version: "4.6.0",
 } as const;
 
 export interface components {
@@ -430,7 +430,11 @@ export interface components {
       default_execution_mode?: string;
       deployments?: Array<components["schemas"]["EngineDeploymentItemResponse"]>;
       email_status?: Record<string, unknown>;
+      filled_orders_count?: number;
       fleet_count?: number;
+      formal_active_count?: number;
+      fx_source?: string;
+      fx_updated_at?: string | null;
       guardian_alert_count?: number;
       headline_plain_zh: string;
       last_evaluated_at?: string | null;
@@ -438,9 +442,12 @@ export interface components {
       live_trading_locked?: boolean;
       live_trading_note_zh: string;
       paused_count?: number;
+      portfolio_max_drawdown_pct?: number | null;
       posterior_stats?: Record<string, unknown>;
       recent_orders?: Array<Record<string, unknown>>;
       recent_signals?: Array<components["schemas"]["EngineFormalSignalItemResponse"]>;
+      rejected_orders_count?: number;
+      research_active_count?: number;
       running_count?: number;
       total_equity?: number;
       total_equity_cny?: number;

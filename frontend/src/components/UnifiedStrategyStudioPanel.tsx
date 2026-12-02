@@ -409,10 +409,10 @@ export function UnifiedStrategyStudioPanel({
                               </span>
                             </div>
                             {p.description_zh ? (
-                              <div className="mt-0.5 text-[11px] text-muted">{p.description_zh}</div>
+                              <div className="mt-0.5 text-nano text-muted">{p.description_zh}</div>
                             ) : null}
                             {p.param_type === "bool" ? (
-                              <label className="mt-1.5 inline-flex items-center gap-1.5 text-[11px] text-inkSoft">
+                              <label className="mt-1.5 inline-flex items-center gap-1.5 text-nano text-inkSoft">
                                 <input
                                   type="checkbox"
                                   checked={Boolean(paramValues[p.name] ?? p.default)}
@@ -511,7 +511,7 @@ export function UnifiedStrategyStudioPanel({
 
                   <details className="rounded-control border border-line bg-panelAlt/30 p-2.5">
                     <summary className="cursor-pointer font-medium text-inkSoft">查看完整模板源码</summary>
-                    <pre className="mt-2 max-h-64 overflow-auto rounded bg-panelSolid p-2.5 text-[11px] leading-relaxed text-inkSoft">
+                    <pre className="mt-2 max-h-64 overflow-auto rounded bg-panelSolid p-2.5 text-nano leading-relaxed text-inkSoft">
                       {selectedItem.source_code}
                     </pre>
                   </details>
@@ -532,7 +532,7 @@ export function UnifiedStrategyStudioPanel({
                         <div className="flex items-center gap-1.5">
                           <span className="font-semibold text-ink">{src.name_zh}</span>
                           <Badge tone="accent">{src.kind}</Badge>
-                          <span className="text-[11px] text-muted">Hash: {src.code_hash.slice(0, 8)}</span>
+                          <span className="text-nano text-muted">Hash: {src.code_hash.slice(0, 8)}</span>
                         </div>
                         {src.summary_plain_zh ? <p className="mt-0.5 text-muted">{src.summary_plain_zh}</p> : null}
                       </div>
@@ -679,7 +679,7 @@ export function UnifiedStrategyStudioPanel({
               </div>
             </div>
 
-            <div className="text-[11px] text-muted">
+            <div className="text-nano text-muted">
               常用字段：<code>close</code>, <code>sma_20</code>, <code>sma_50</code>, <code>sma_200</code>, <code>ret_5d</code>,{" "}
               <code>ret_20d</code>, <code>ret_60d</code>, <code>volatility_20d</code>, <code>rsi_14</code>, <code>adx_14</code>,{" "}
               <code>cmf_20</code>, <code>volume_ratio_5_20</code>, <code>drawdown_60d</code>, <code>pe_ratio</code>, <code>roe_ttm</code>
@@ -718,14 +718,14 @@ export function UnifiedStrategyStudioPanel({
                             <Link href={`/stock/${encodeURIComponent(row.symbol)}`} className="font-semibold text-accent hover:underline">
                               {row.symbol}
                             </Link>
-                            <div className="text-[11px] text-muted">{row.name}</div>
+                            <div className="text-nano text-muted">{row.name}</div>
                           </Td>
                           <Td className="num">{row.close !== null ? fmtNumber(row.close, 2) : "—"}</Td>
                           <Td className="num font-semibold text-accentStrong">{row.score !== null ? fmtNumber(row.score, 4) : "—"}</Td>
                           <Td className="num">
                             <Pill tone="positive">{row.target_weight_pct}%</Pill>
                           </Td>
-                          <Td className="text-[11px] text-muted">
+                          <Td className="text-nano text-muted">
                             {Object.entries(row.features)
                               .slice(0, 4)
                               .map(([k, v]) => `${k}=${v ?? "—"}`)

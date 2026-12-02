@@ -17,6 +17,10 @@ jobs:
           python-version: "3.12"
       - name: Scan tracked files for secrets and local paths
         run: python scripts/security_scan.py
+      - name: Scan UI TSX files for prohibited internal jargon
+        run: python scripts/check_ui_copy.py
+      - name: Enforce ruff noqa budget ratchet
+        run: python scripts/check_noqa_budget.py
 
   backend:
     name: Backend Tests (Python 3.12)
@@ -54,7 +58,7 @@ jobs:
         run: python -m pytest -v
 
   frontend:
-    name: Frontend Typecheck, Unit Tests, Build & Playwright E2E (Node 22)
+    name: Frontend Typecheck, Lint, Unit Tests, Build & Playwright E2E (Node 22)
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -71,8 +75,14 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      - name: Audit frontend dependencies for high/critical vulnerabilities
+        run: npm audit --audit-level=high
+
       - name: TypeScript typecheck
         run: npx tsc --noEmit
+
+      - name: ESLint lint check
+        run: npm run lint
 
       - name: Run Vitest unit tests
         run: npx vitest run
