@@ -1,7 +1,7 @@
 # QuantPilot AI — Glacier Glass FinTech Terminal UI/UX Design Specification
 
 > **文档性质**：产品现行视觉、交互与信息架构设计规范（Design Specification），与 `QuantPilot_AI_Glacier_Glass_UI_Prompt.md` 保持单一事实来源。
-> **版本**：Spec v4.4 · 2026-11-28（对齐代码基线 `v4.4.0` · 全站体验升级与里程碑 M4）
+> **版本**：Spec v4.5 · 2026-12-02（对齐现行信息架构：7 项三阶段主导航 + 底部系统设置、统一「投研分析」工作台、默认红涨绿跌与人民币折算、单一 `ui.tsx` 原语库与模块化 `shell/` / `features/` / `next/dynamic` 懒加载）
 
 ---
 
@@ -90,16 +90,18 @@ Glacier Light · Glacier Dark Polar Midnight · Frost Translucent Panels · Cris
 ### B. 左侧可折叠唯一主导航栏 Sidebar（桌面 `md+`，`220px` 展开 ↔ `68px` 图标栏）
 
 - `768–1279px` 首次访问自动折叠为 `68px` 紧凑图标栏，状态持久化 `localStorage("qp.sidebarCollapsed")`。
-- 9 个真实主路由项（全站统一命名 **`策略中心`**，带 GPU 竖向滑动冰蓝渐变激活胶囊）：
-  1. `/` 投资工作台（总览 · 脉搏 · 决策）
-  2. `/predictions` AI 预测（5Y 校准 · 质量门控 · 15D 情景走廊）
-  3. `/trend` K 线趋势（缠论 Pro · `NEXT_OPEN` 统计 · 回放）
-  4. `/research` AI 研报（3 分钟结论速览 · 证据链 · 反方压测）
-  5. `/screener` 选股雷达（多市场 · 六大主题池 · 近似候选）
-  6. `/strategy` 策略中心（6/12 阶验真 · 因子 · 八族比武 · RD-Agent · 回测）
-  7. `/signals` 信号中心（实时监控 · 投递阶段机 · 晨报 · 周报 · Brier）
-  8. `/trading` 自动交易（多券商 · 分策略实盘授权 · 部分成交 OMS · 链上现货 DEX 风控）
-  9. `/settings` 系统配置（个人偏好 · 消息通知 · 交易风控 · 连通性诊断与高级配置）
+- **7 项三阶段主导航**（按投资者日常工作流组织，带 GPU 竖向滑动冰蓝渐变激活胶囊）+ **底部工具停靠区 `系统设置`**（与系统状态胶囊并列，桌面与移动端抽屉一致）：
+  - **看盘发现**
+    1. `/` **投资工作台**（今日市场脉搏、自动影子盘驾驶舱、自选池与快讯）
+    2. `/screener` **选股雷达**（多市场评分筛选、热门主线与 36 种 K 线形态扫描）
+  - **深度分析**
+    3. `/trend` **K 线趋势**（多周期走势结构、指标与信号叠加、历史回放）
+    4. `/predictions` **投研分析**（统一承接 `/predictions` 与 `/research`；顶部 `ResearchHubSwitch` 三视角切换「六维量化体检」「AI 证据链研报」「5 年概率与情景」，携 `?symbol=` 无缝联动并保持侧栏高亮）
+  - **策略执行**
+    5. `/strategy` **策略中心**（AI 一句话写策略、四步验证路线、单标/组合回测与因子实验）
+    6. `/signals` **信号中心**（今日买卖机会、实战早晚报、盘中异动与历史胜率账本）
+    7. `/trading` **自动影子盘**（默认零真金虚拟盘与竞技场、组合压测、链上风控与受控实盘闸门）
+  - **底部工具停靠区**：`/settings` **系统设置**（外观主题、红涨绿跌/绿涨红跌配色习惯、玻璃/高对比清晰度、默认人民币/美元/港币折算、金额隐私遮罩、通知与数据源连通诊断）。
 - 另附公开合规页 `/privacy`（隐私说明）、`/terms`（研究用途与风险声明）及 `/login`（管理员登录，配置 `noindex`）。
 
 ### C. 中央工作区与打印样式
@@ -211,7 +213,8 @@ Glacier Light · Glacier Dark Polar Midnight · Frost Translucent Panels · Cris
 | **高光描边 & 分隔线** | `--glacier-rim` / `line` / `lineStrong` | `rgba(255, 255, 255, 0.88)` / `rgba(98, 132, 169, 0.16..0.30)` | `rgba(116, 166, 220, 0.16)` / `rgba(44, 76, 112, 0.55)` / `rgba(62, 102, 146, 0.65)` |
 | **文字层级（WCAG AA）** | `ink` / `inkSoft` / `muted` / `mutedSoft` | `#112440` / `#354F70` / `#536C8A` / `#7A93B0` | `#E6F0FA` / `#A4BCD6` / `#7A96B5` / `#58728F` |
 | **品牌主蓝与冰青** | `accent` / `accentStrong` / `accentSoft` / `accentCyan` | `#2486EC` / `#1969C9` / `#E2F1FE` / `#18A99F` | `#389BFF` / `#62B8FF` / `#143052` / `#26C9BF` |
-| **金融与风险语义色** | `positive` / `negative` / `caution` | `#13834F` / `#C73249` / `#A15B0E` | `#28CD82` / `#F45C70` / `#F5AE38` |
+| **系统状态与风险语义色** | `positive` / `negative` / `caution` | `#13834F` / `#C73249` / `#A15B0E`（绿正常/红异常，与行情涨跌解耦） | `#28CD82` / `#F45C70` / `#F5AE38`（绿正常/红异常，与行情涨跌解耦） |
+| **行情涨跌语义色（可切换）** | `--qp-up-rgb` / `--qp-down-rgb`（`up` / `down`） | 默认 `cn` 红涨绿跌（`#C73249` / `#13834F`）；`html[data-market-colors="us"]` 切换绿涨红跌 | 默认 `cn` 红涨绿跌（`#F45C70` / `#28CD82`）；`html[data-market-colors="us"]` 切换绿涨红跌 |
 
 ### 5.2 字体与字号阶梯
 
@@ -269,12 +272,16 @@ Glacier Light · Glacier Dark Polar Midnight · Frost Translucent Panels · Cris
 
 ## 08. 技术实现与组件规范
 
-- **技术栈**：Next.js 15 (App Router) · React 19 · TypeScript · Tailwind CSS 3.4 · Lucide Icons · TradingView `lightweight-charts` · Recharts。
-- **自研金融原语库**：
-  - `src/components/ui.tsx`：`Card` / `GlassCard`、`CardHeader`、`Button` / `GlassButton`、`SegmentedTabs`、`Badge`、`QualityBadge` / `DataQualityBadge`、`Pill` / `StatusPill`、`Sparkline`、`ScoreGauge`、`RiskGauge`、`Metric` / `MetricCard`、`Notice`、`InlineSkeleton`、`LoadingBlock` / `Skeleton`、`ErrorBlock` / `ErrorState`、`EmptyBlock` / `EmptyState`、`TableWrap` / `FinancialTable`、`Th`、`Td`、`PageHead`、`maskMoney`、`fmtPrivateMoney`、`PrivateMoney`。
+- **技术栈**：Next.js 15 (App Router) · React 19 · TypeScript（零显式 `any`）· Tailwind CSS 3.4 · TanStack Query + Virtual · Lucide Icons · TradingView `lightweight-charts` · Recharts。
+- **单一自研金融原语库**（已彻底清理重复目录 `src/components/ui/*`）：
+  - `src/components/ui.tsx`：`Card` / `GlassCard`、`CardHeader`、`Button` / `GlassButton`、`Input`、`KpiCard`、`PermissionNotice`、`SegmentedTabs`、`Badge`、`QualityBadge` / `DataQualityBadge`、`Pill` / `StatusPill`、`DeltaText`（自动联动 `up/down` 配色）、`Sparkline`、`ScoreGauge`、`RiskGauge`、`Metric` / `MetricCard`、`Notice`、`InlineSkeleton`、`LoadingBlock` / `Skeleton`、`ErrorBlock` / `ErrorState`、`EmptyBlock` / `EmptyState`、`TableWrap` / `FinancialTable`、`Th`、`Td`、`PageHead`、`maskMoney`、`fmtPrivateMoney`、`PrivateMoney`。
   - `src/components/motion.tsx`：`ToastProvider` / `useToast`、`ConfirmDialog`、`InfoTip`、`MotionTabs`、`Collapsible`、`AnimatedNumber`、`ChevronToggle`、`IconSwap`、`MotionBar`、`MotionPanel`、`PriceFlash`。
-  - `src/lib/preferences.tsx` & `src/lib/useQuoteStream.ts`：`PreferencesProvider`（`Glacier Light` ↔ `Glacier Dark` 主题切换与 `⌘+Shift+H` Zen 金额隐私遮罩）与可见性感知 Serverless-safe SSE 行情流 Hook。
-  - 业务组件：`Navbar`、`WorkbenchShell`、`GlacierArtwork`、`SymbolTabStrip`、`CandlestickChart`、`ChanlunChart`、`ChanlunPendingCard`、`OrderflowLensCard`、`OrderflowAblationCard`、`CashParkingPanel`、`StrategyRobustnessPanel`、`PortfolioRiskRadarPanel`、`PineExportModal`、`PineWebhookBridgeCard`、`WeeklyDigestCard`、`TradeLawsChecklistCard`、`BrierCalibrationCard`、`SpacetimeProjectionChart`、`SrAnchorLadderCard`、`MarketThermometerCard`、`OptionsWallCard`、`PortfolioPerformanceCard`、`SectorHeatmapCard`、`ScoreBreakdownChart`、`BacktestEquityChart`、`NewsFeedPanel`、`EventAnalysisDrawer`、`BriefMarkdown`、`PriceAlertModal`、`TradePlanModal`、`ShadowTradingPanel`、`TradingBotsPanel`、`TradeJournalPanel`、`LlmSettingsCard`、`WebhookSettingsCard`。
+  - **模块化壳层与域目录**：
+    - `src/components/shell/`：`DesktopSidebar`、`MobileNavDrawer`、`GlobalSymbolSearch`、`HealthPopover`、`NotificationPopover`、`GlossaryPopover`、`FooterNote`、`navIcons`（由 `Navbar.tsx` 统一编排）。
+    - `src/components/charts/dynamicCharts.tsx`：重型图表与非首屏面板的 `next/dynamic(..., { ssr: false })` 懒加载统一入口与定高骨架占位。
+    - `src/features/<domain>/`：按业务域拆分的大页子模块（`workbench/RefreshCountdownBadge`、`workbench/TrustPanel`、`strategy/BacktestView`、`trading/TradingVisitorHub`、`trend/ChanlunEventStudyCard`、`settings/SettingsAppearanceZone`）。
+    - `src/hooks/useResource.ts` & `src/hooks/useSymbolParam.ts`：统一分级缓存（`realtime` / `standard` / `slow`）数据请求与路由标的同步 Hook。
+    - `src/lib/preferences.tsx`、`src/lib/marketColors.ts`、`src/lib/navigation.ts`、`src/lib/copy.ts`、`src/lib/useQuoteStream.ts`：双主题/清晰度/红涨绿跌/隐私遮罩偏好、导航单一事实来源、通俗中文文案词典与可见性感知 SSE 行情流。
 
 ---
 

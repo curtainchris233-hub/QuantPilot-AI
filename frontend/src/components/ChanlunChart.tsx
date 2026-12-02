@@ -123,7 +123,7 @@ export function ChanlunChart({
   indicatorOverlay?: ChartIndicatorOverlay | null;
   ledgerSignals?: EngineFormalSignalItem[];
 }) {
-  const { isDark } = usePreferences();
+  const { isDark, marketColors } = usePreferences();
   const mainWrapRef = useRef<HTMLDivElement | null>(null);
   const mainContainerRef = useRef<HTMLDivElement | null>(null);
   const overlayCanvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -416,12 +416,12 @@ export function ChanlunChart({
 
     // Candlesticks (visible window + optional ghost future candles when reveal_outcome=true)
     const candleSeries: ISeriesApi<"Candlestick"> = mainChart.addCandlestickSeries({
-      upColor: "#13834F",
-      downColor: "#D74459",
-      borderUpColor: "#13834F",
-      borderDownColor: "#D74459",
-      wickUpColor: "#13834F",
-      wickDownColor: "#D74459",
+      upColor: marketColors.up,
+      downColor: marketColors.down,
+      borderUpColor: marketColors.up,
+      borderDownColor: marketColors.down,
+      wickUpColor: marketColors.up,
+      wickDownColor: marketColors.down,
     });
 
     const candleData: CandlestickData<Time>[] = [
@@ -434,7 +434,7 @@ export function ChanlunChart({
       })),
       ...ghostFutureBars.map((fb) => {
         const up = fb.close >= fb.open;
-        const c = up ? "rgba(19, 131, 79, 0.28)" : "rgba(215, 68, 89, 0.28)";
+        const c = up ? marketColors.upAlpha : marketColors.downAlpha;
         return {
           time: toChartTime(fb.time),
           open: fb.open,
@@ -1169,6 +1169,7 @@ export function ChanlunChart({
     effectiveHeight,
     isIntraday,
     isDark,
+    marketColors,
     replayMode,
     matchedIndicator,
     mainOverlayPlots,
@@ -1269,10 +1270,10 @@ export function ChanlunChart({
               开 <strong className="num text-inkSoft">{fmtMoney(active.open, 2, currency)}</strong>
             </span>
             <span className="text-muted">
-              高 <strong className="num text-positive">{fmtMoney(active.high, 2, currency)}</strong>
+              高 <strong className="num text-up">{fmtMoney(active.high, 2, currency)}</strong>
             </span>
             <span className="text-muted">
-              低 <strong className="num text-negative">{fmtMoney(active.low, 2, currency)}</strong>
+              低 <strong className="num text-down">{fmtMoney(active.low, 2, currency)}</strong>
             </span>
             <span className="text-muted">
               收 <strong className="num text-ink">{fmtMoney(active.close, 2, currency)}</strong>
@@ -1281,7 +1282,7 @@ export function ChanlunChart({
               <span
                 className={clsx(
                   "num font-medium",
-                  active.changePct >= 0 ? "text-positive" : "text-negative",
+                  active.changePct >= 0 ? "text-up" : "text-down",
                 )}
               >
                 {fmtPct(active.changePct)}
@@ -1295,7 +1296,7 @@ export function ChanlunChart({
             <span className="text-[#d97706]">
               DEA <strong className="num">{fmtNumber(active.dea, 3)}</strong>
             </span>
-            <span className={active.macd_hist >= 0 ? "text-positive" : "text-negative"}>
+            <span className={active.macd_hist >= 0 ? "text-up" : "text-down"}>
               MACD <strong className="num">{fmtNumber(active.macd_hist, 3)}</strong>
             </span>
             {linkedCrosshairTime !== null ? (

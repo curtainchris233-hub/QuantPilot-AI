@@ -98,7 +98,7 @@ export function OrderflowLensCard({
   symbol: string;
   currency?: string | null;
 }) {
-  const { isDark } = usePreferences();
+  const { isDark, marketColors } = usePreferences();
   const [interval, setIntervalMode] = useState<"1d" | "60m">("1d");
   const [anchor, setAnchor] = useState<"session" | "continuous">("session");
   const [showHeatmap, setShowHeatmap] = useState<boolean>(true);
@@ -228,12 +228,12 @@ export function OrderflowLensCard({
     });
 
     const candleSeries = mainChart.addCandlestickSeries({
-      upColor: "#13834F",
-      downColor: "#D74459",
-      borderUpColor: "#13834F",
-      borderDownColor: "#D74459",
-      wickUpColor: "#13834F",
-      wickDownColor: "#D74459",
+      upColor: marketColors.up,
+      downColor: marketColors.down,
+      borderUpColor: marketColors.up,
+      borderDownColor: marketColors.down,
+      wickUpColor: marketColors.up,
+      wickDownColor: marketColors.down,
     });
 
     const candleData: CandlestickData<Time>[] = series.map((b) => {
@@ -280,7 +280,7 @@ export function OrderflowLensCard({
         markers.push({
           time: toChartTime(ev.time),
           position: isBull ? "belowBar" : "aboveBar",
-          color: isBull ? "#13834F" : "#D74459",
+          color: isBull ? marketColors.up : marketColors.down,
           shape: ev.category === "CLIMAX" ? "circle" : isBull ? "arrowUp" : "arrowDown",
           text: shortTag,
           size: 0.9,
@@ -490,7 +490,7 @@ export function OrderflowLensCard({
       mainChart.remove();
       cvdChart.remove();
     };
-  }, [data, series, showHeatmap, showProfile, showMarkers, isDark]);
+  }, [data, series, showHeatmap, showProfile, showMarkers, isDark, marketColors]);
 
   const recentEvents = useMemo(() => (data?.events || []).slice(-5).reverse(), [data]);
 

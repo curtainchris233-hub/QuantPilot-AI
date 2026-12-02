@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import clsx from "clsx";
 import { Activity, AlertCircle, Eye, RefreshCw } from "lucide-react";
@@ -20,7 +20,7 @@ import {
   Pill,
 } from "@/components/ui";
 
-export function AnomalyRadarCard({
+function AnomalyRadarCardImpl({
   symbols,
   limit = 8,
   title = "今日放量与异动观察",
@@ -211,3 +211,5 @@ export function AnomalyRadarCard({
     </Card>
   );
 }
+
+export const AnomalyRadarCard = memo(AnomalyRadarCardImpl);

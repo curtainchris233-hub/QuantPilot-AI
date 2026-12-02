@@ -47,14 +47,11 @@ import {
 import { useViewer } from "@/lib/viewer";
 import { rememberSymbol } from "@/components/Navbar";
 import { OptionsWallCard } from "@/components/OptionsWallCard";
-import { OrderflowLensCard } from "@/components/OrderflowLensCard";
+import { DynamicOrderflowLensCard as OrderflowLensCard, DynamicSpacetimeProjectionChart as SpacetimeProjectionChart, DynamicCandlestickChart as CandlestickChart, DynamicScoreBreakdownChart as ScoreBreakdownChart } from "@/components/charts/dynamicCharts";
 import { PriceAlertModal } from "@/components/PriceAlertModal";
-import { SpacetimeProjectionChart } from "@/components/SpacetimeProjectionChart";
 import { SrAnchorLadderCard } from "@/components/SrAnchorLadderCard";
 import { SymbolTabStrip } from "@/components/SymbolTabStrip";
 import TradePlanModal from "@/components/TradePlanModal";
-import { CandlestickChart } from "@/components/CandlestickChart";
-import { ScoreBreakdownChart } from "@/components/ScoreBreakdownChart";
 import { NewsFeedPanel } from "@/components/NewsFeedPanel";
 import { useLiveQuotes } from "@/hooks/useLiveQuotes";
 import { useQuoteStream } from "@/lib/useQuoteStream";
@@ -1143,7 +1140,7 @@ function ScoreCard({
 
 function formatMethodLabel(method?: string | null): string {
   if (!method) return "未标明";
-  if (method === "measured_v2") return "实测多因子 v2";
+  if (method === "measured_v2") return "多维实测评分";
   if (method === "heuristic_v1" || method === "heuristic") return "经验代理口径";
   if (method === "unavailable") return "数据缺失停算";
   return method;

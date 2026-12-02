@@ -649,7 +649,7 @@ export function RealtimeMonitorPanel() {
                               ? ` (${ev.historical_stats.settled}笔)`
                               : ""}
                             {ev.historical_stats.brier_score != null
-                              ? ` · Brier ${ev.historical_stats.brier_score.toFixed(3)}`
+                              ? ` · 校准误差 ${ev.historical_stats.brier_score.toFixed(3)}`
                               : ""}
                           </span>
                         ) : null}
@@ -663,7 +663,7 @@ export function RealtimeMonitorPanel() {
                         ) : null}
                         {slaOk !== null ? (
                           <Pill tone={slaOk ? "positive" : "caution"}>
-                            {slaOk ? "≤60s SLA 达标" : "超出 60s SLA"}
+                            {slaOk ? "≤60s 及时送达" : "送达偏慢 (>60s)"}
                           </Pill>
                         ) : null}
                       </div>
@@ -677,7 +677,7 @@ export function RealtimeMonitorPanel() {
       ) : (
         <div>
           {delivLoading ? (
-            <LoadingBlock label="正在加载统一通知投递台账…" rows={4} />
+            <LoadingBlock label="正在加载消息推送记录…" rows={4} />
           ) : delivError ? (
             <ErrorBlock
               title="无法加载推送记录"
@@ -687,7 +687,7 @@ export function RealtimeMonitorPanel() {
           ) : deliveries.length === 0 ? (
             <EmptyBlock
               title="暂无通知推送记录"
-              description="价格/均线提醒、L1/L2 实时信号、持仓风控、熔断告警与后台监控异常将统一归档于此（提交前落盘 Outbox，绝不伪造成功）。"
+              description="价格/均线提醒、买卖计划、持仓风控与系统异常都会统一记录在此，发送前先落盘留痕。"
             />
           ) : (
             <TableWrap>
@@ -743,7 +743,7 @@ export function RealtimeMonitorPanel() {
                         {d.status === "SENT" ? (
                           <span className="num text-positive" title={d.provider_message_id || ""}>
                             {d.provider_message_id
-                              ? `ID: ${d.provider_message_id.slice(0, 18)}`
+                              ? `回执: ${d.provider_message_id.slice(0, 18)}`
                               : `耗时 ${fmtLatency(d.latency_ms)}`}
                           </span>
                         ) : (
@@ -764,10 +764,10 @@ export function RealtimeMonitorPanel() {
       <div className="flex flex-wrap items-center justify-between gap-2 border-t border-line/70 px-4 py-2 text-nano text-muted">
         <span className="inline-flex items-center gap-1">
           <Bell className="h-3 w-3" aria-hidden />
-          支持通道：真实邮件 (Resend/SMTP)、PushPlus (微信)、Telegram Bot、Bark (iOS)、Discord 及自定义 Webhook。
+          支持通道：邮件提醒、微信推送（PushPlus）、Telegram、Bark (iOS)、Discord 及自定义推送。
         </span>
         <Link href="/settings" className="text-accentStrong hover:underline">
-          前往系统配置查看通道与任务心跳 →
+          前往系统设置查看通道与巡检状态 →
         </Link>
       </div>
     </Card>
@@ -833,15 +833,15 @@ function PublicShadowMonitorPanel() {
           icon={<Radar className="h-4 w-4" aria-hidden />}
           title={
             <span className="flex flex-wrap items-center gap-2">
-              <span>跨市场盘中异动与自动影子盘实时监控</span>
-              <Pill tone={counts.L1 > 0 ? "negative" : "neutral"}>L1 风控离场 {counts.L1}</Pill>
-              <Pill tone={counts.L2 > 0 ? "caution" : "neutral"}>L2 影子调仓 {counts.L2}</Pill>
-              <Pill tone="neutral">L3 量价异动 {counts.L3}</Pill>
+              <span>跨市场盘中异动与自动影子盘监控</span>
+              <Pill tone={counts.L1 > 0 ? "negative" : "neutral"}>风控退出 {counts.L1}</Pill>
+              <Pill tone={counts.L2 > 0 ? "caution" : "neutral"}>调仓机会 {counts.L2}</Pill>
+              <Pill tone="neutral">盘中观察 {counts.L3}</Pill>
             </span>
           }
           description={
             feed?.headline_plain_zh ||
-            "汇总 50/30/20 自动影子盘最新止损/买卖信号（L1/L2）与跨市场放量跳空异动（L3），无需管理员登录即可实时巡检。"
+            "汇总跨市场自动影子盘的最新止损退出、买卖调仓机会与放量跳空异动，免登录即可实时查看。"
           }
           aside={
             <div className="flex flex-wrap items-center gap-1.5">
@@ -868,23 +868,23 @@ function PublicShadowMonitorPanel() {
 
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line/70 px-4 py-2.5">
           <SegmentedTabs<"ALL" | "L1" | "L2" | "L3">
-            ariaLabel="按信号级别筛选盘中监控流"
+            ariaLabel="按提醒类型筛选盘中监控流"
             size="sm"
             value={levelFilter}
             onChange={setLevelFilter}
             items={[
               { id: "ALL", label: "全部动态" },
-              { id: "L1", label: `L1 风控离场 (${counts.L1})` },
-              { id: "L2", label: `L2 调仓机会 (${counts.L2})` },
-              { id: "L3", label: `L3 量价观察 (${counts.L3})` },
+              { id: "L1", label: `风控退出 (${counts.L1})` },
+              { id: "L2", label: `调仓机会 (${counts.L2})` },
+              { id: "L3", label: `量价观察 (${counts.L3})` },
             ]}
           />
           {feed?.email_channel ? (
             <span className="text-nano text-muted">
-              通知通道：
+              邮件通知：
               {feed.email_channel.configured
-                ? `${feed.email_channel.priority_label_zh || feed.email_channel.provider || "Resend"} 已就绪`
-                : "待绑定 Resend 邮箱"}
+                ? `${feed.email_channel.priority_label_zh || "邮件提醒"} 已就绪`
+                : "待绑定收件邮箱"}
             </span>
           ) : null}
         </div>
@@ -896,8 +896,8 @@ function PublicShadowMonitorPanel() {
             <ErrorBlock title="监控流加载失败" message={error} onRetry={() => void loadFeed(levelFilter)} />
           ) : !feed || feed.items.length === 0 ? (
             <EmptyBlock
-              title="当前筛选级别下暂无活跃信号或异动"
-              description="点击右上角「立即推演并巡检」，系统将对 50/30/20 影子舰队与跨市场核心池执行最新行情扫描。"
+              title="当前筛选下暂无活跃提醒或异动"
+              description="点击右上角「立即推演并巡检」，系统将对跨市场影子组合与核心标的执行最新行情扫描。"
               action={
                 <Button size="sm" variant="primary" loading={scanning} onClick={() => void handleScanAndStep()}>
                   立即推演并巡检

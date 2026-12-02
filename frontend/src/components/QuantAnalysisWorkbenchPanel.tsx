@@ -348,7 +348,7 @@ export function QuantAnalysisWorkbenchPanel({
 
             {analysisLoading ? (
               <LoadingBlock
-                label={`正在运行 ${selectedSymbol} 六维因果量化评分、36 种 K 线形态与 2 年 NEXT_OPEN 信号胜率实证…`}
+                label={`正在运行 ${selectedSymbol} 六维量化评分、36 种 K 线形态与近 2 年次日开盘价信号胜率验证…`}
                 rows={5}
               />
             ) : analysisError ? (
@@ -524,13 +524,13 @@ export function QuantAnalysisWorkbenchPanel({
                   </div>
                 ) : null}
 
-                {/* 5. 2-Year Real NEXT_OPEN Signal Backtest Verification Table */}
+                {/* 5. 2-Year Real Next-Open Signal Backtest Verification Table */}
                 <div className="space-y-2">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <span className="inline-flex items-center gap-1.5 text-micro font-semibold text-ink">
                       <Activity className="h-3.5 w-3.5 text-accent" aria-hidden />
-                      6 大实战信号 · {period === "2y" ? "2年" : "1年"} 真实 NEXT_OPEN 胜率回测
-                      <InfoTip text="所有买/卖信号均严格按触发日收盘确认、次日开盘价（NEXT_OPEN）进场并扣除双边手续费滑点测算，零未来函数。" />
+                      6 大实战信号 · 近 {period === "2y" ? "2 年" : "1 年"} 次日开盘价真实胜率
+                      <InfoTip text="所有买/卖信号均按触发日收盘确认、次日开盘价进场并扣除双边手续费和滑点测算，杜绝未来函数。" />
                     </span>
                     <span className="num text-nano text-muted">
                       有效日线 {analysis.bars_count} 根
@@ -590,9 +590,9 @@ export function QuantAnalysisWorkbenchPanel({
                               className={clsx(
                                 "num font-semibold",
                                 (safeNum(sig.avg_ret_10d_pct) ?? 0) > 0
-                                  ? "text-positive"
+                                  ? "text-up"
                                   : (safeNum(sig.avg_ret_10d_pct) ?? 0) < 0
-                                    ? "text-negative"
+                                    ? "text-down"
                                     : "text-muted",
                               )}
                             >
@@ -618,13 +618,13 @@ export function QuantAnalysisWorkbenchPanel({
                       <div className="flex items-center gap-2">
                         <Rocket className="h-4 w-4 text-accentStrong" aria-hidden />
                         <span className="text-sm font-bold text-ink">
-                          把本次量化分析直接落实到生产（自动影子虚拟盘）
+                          一键转为自动影子盘策略（持续跟踪验证）
                         </span>
                       </div>
                       <div className="flex flex-wrap items-center gap-1.5 text-nano">
                         <Pill tone="accent">{blueprint.universe_label_zh}</Pill>
                         <Pill tone="neutral">回撤保护 {blueprint.max_allowed_dd_pct}%</Pill>
-                        <Pill tone="positive">零真金 · Resend 提醒</Pill>
+                        <Pill tone="positive">零真金 · 邮件提醒</Pill>
                       </div>
                     </div>
 
@@ -868,7 +868,7 @@ export function QuantAnalysisWorkbenchPanel({
                 </span>
                 <div>
                   <strong className="text-ink">再看 2 年实证胜率：</strong>
-                  核对左侧 6 大实战信号在过去 2 年次日开盘价（NEXT_OPEN）下的真实胜率与盈亏比，拒绝拍脑袋追高。
+                  核对左侧 6 大实战信号在过去 2 年次日开盘价成交下的真实胜率与盈亏比，拒绝拍脑袋追高。
                 </div>
               </div>
               <div className="flex items-start gap-2">
@@ -877,7 +877,7 @@ export function QuantAnalysisWorkbenchPanel({
                 </span>
                 <div>
                   <strong className="text-ink">一键投入自动影子盘：</strong>
-                  把量化结论直接冻结成策略投入虚拟盘每日自动盯盘、赛马淘汰劣质策略，并通过 Resend 邮件推送高胜率交易机会。
+                  把量化结论直接冻结成策略投入虚拟盘每日自动盯盘、赛马淘汰劣质策略，并通过邮件推送高胜率交易机会。
                 </div>
               </div>
             </div>

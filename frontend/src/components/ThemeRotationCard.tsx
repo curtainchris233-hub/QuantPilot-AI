@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import clsx from "clsx";
 import { AlertTriangle, Compass, Flame, RefreshCw, TrendingUp } from "lucide-react";
@@ -32,7 +32,7 @@ const HORIZON_OPTIONS: { id: HorizonKey; label: string }[] = [
   { id: "60d", label: "近 1 季" },
 ];
 
-export function ThemeRotationCard({ compact = false }: { compact?: boolean }) {
+function ThemeRotationCardImpl({ compact = false }: { compact?: boolean }) {
   const [horizon, setHorizon] = useState<HorizonKey>("5d");
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [fetching, setFetching] = useState(false);
@@ -265,3 +265,5 @@ export function ThemeRotationCard({ compact = false }: { compact?: boolean }) {
     </Card>
   );
 }
+
+export const ThemeRotationCard = memo(ThemeRotationCardImpl);

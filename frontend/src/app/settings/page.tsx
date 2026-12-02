@@ -45,6 +45,7 @@ import { DatasetImportExportCard } from "@/components/DatasetImportExportCard";
 import { DataSourceCatalogCard } from "@/components/DataSourceCatalogCard";
 import { LlmSettingsCard } from "@/components/LlmSettingsCard";
 import { ShadowAutopilotCockpit } from "@/components/ShadowAutopilotCockpit";
+import { SettingsAppearanceZone } from "@/features/settings/SettingsAppearanceZone";
 import { SystemReliabilityCard } from "@/components/SystemReliabilityCard";
 import { WebhookSettingsCard } from "@/components/WebhookSettingsCard";
 import {
@@ -98,10 +99,10 @@ const WEIGHT_LABEL: Record<string, string> = {
 };
 
 const THRESHOLD_LABEL: Record<string, string> = {
-  l2_min_investment: "L2 最低投资评分",
-  l2_min_timing: "L2 最低时机评分",
-  l2_max_risk: "L2 最高风险评分",
-  l1_max_risk_trigger: "L1 风险触发阈值",
+  l2_min_investment: "交易计划最低投资分",
+  l2_min_timing: "交易计划最低时机分",
+  l2_max_risk: "交易计划最高风险分",
+  l1_max_risk_trigger: "风控退出触发红线",
 };
 
 const SUBSYSTEM_V2_LIST: { key: SubsystemV2Key; label: string; desc: string }[] = [
@@ -129,6 +130,8 @@ export default function SettingsPage() {
     setClarity,
     privacyMasked,
     togglePrivacy,
+    marketColorScheme,
+    setMarketColorScheme,
   } = usePreferences();
 
   const [zone, setZone] = useState<SettingsZone>("all");
@@ -491,101 +494,18 @@ export default function SettingsPage() {
 
       {/* ================================================= ZONE 1: 个人偏好 */}
       {showPreferences ? (
-        <section aria-labelledby="zone-preferences-heading" className="space-y-2.5">
-          <div className="flex items-center gap-2 px-0.5">
-            <span className="glacier-accent-bar" aria-hidden />
-            <h2 id="zone-preferences-heading" className="text-body font-semibold text-ink">
-              1. 个人偏好（当前浏览器实时生效）
-            </h2>
-            <Pill tone="accent">无需登录 · 即改即存</Pill>
-          </div>
-          <Card>
-            <div className="grid grid-cols-1 gap-3 p-4 sm:grid-cols-2 xl:grid-cols-4">
-              <div className="space-y-2 rounded-subcard border border-line bg-panelSolid p-3">
-                <div className="flex items-center justify-between text-micro font-semibold text-ink">
-                  <span>外观主题</span>
-                  {theme === "dark" ? (
-                    <Moon className="h-3.5 w-3.5 text-accent" aria-hidden />
-                  ) : (
-                    <Sun className="h-3.5 w-3.5 text-accent" aria-hidden />
-                  )}
-                </div>
-                <p className="text-nano text-muted">切换冰川日间浅色或深海夜间护眼配色。</p>
-                <SegmentedTabs<"light" | "dark">
-                  ariaLabel="切换浅色与深色主题"
-                  size="xs"
-                  value={theme}
-                  onChange={setTheme}
-                  items={[
-                    { id: "light", label: "浅色 Light" },
-                    { id: "dark", label: "深色 Dark" },
-                  ]}
-                />
-              </div>
-
-              <div className="space-y-2 rounded-subcard border border-line bg-panelSolid p-3">
-                <div className="flex items-center justify-between text-micro font-semibold text-ink">
-                  <span>材质清晰度</span>
-                  <Sparkles className="h-3.5 w-3.5 text-accent" aria-hidden />
-                </div>
-                <p className="text-nano text-muted">
-                  「实心高对比」关闭半透明毛玻璃，适合长时间盯盘阅读密集表格。
-                </p>
-                <SegmentedTabs<"glass" | "crisp">
-                  ariaLabel="切换毛玻璃与高对比实心模式"
-                  size="xs"
-                  value={crispMode ? "crisp" : "glass"}
-                  onChange={(v) => setClarity(v)}
-                  items={[
-                    { id: "glass", label: "冰川毛玻璃" },
-                    { id: "crisp", label: "实心高对比" },
-                  ]}
-                />
-              </div>
-
-              <div className="space-y-2 rounded-subcard border border-line bg-panelSolid p-3">
-                <div className="flex items-center justify-between text-micro font-semibold text-ink">
-                  <span>默认组合折算币种</span>
-                  <Pill tone="neutral">{baseCurrency}</Pill>
-                </div>
-                <p className="text-nano text-muted">用于组合压测、复盘日志与周报净值汇总显示。</p>
-                <SegmentedTabs<DisplayCurrency>
-                  ariaLabel="默认折算币种"
-                  size="xs"
-                  value={baseCurrency}
-                  onChange={handleBaseCurrencyChange}
-                  items={[
-                    { id: "CNY", label: "¥ CNY" },
-                    { id: "USD", label: "$ USD" },
-                    { id: "HKD", label: "HK$" },
-                  ]}
-                />
-              </div>
-
-              <div className="space-y-2 rounded-subcard border border-line bg-panelSolid p-3">
-                <div className="flex items-center justify-between text-micro font-semibold text-ink">
-                  <span>金额隐私遮罩</span>
-                  {privacyMasked ? (
-                    <EyeOff className="h-3.5 w-3.5 text-caution" aria-hidden />
-                  ) : (
-                    <Eye className="h-3.5 w-3.5 text-positive" aria-hidden />
-                  )}
-                </div>
-                <p className="text-nano text-muted">
-                  快捷键 <code>⌘/Ctrl + Shift + H</code>，截图或演示时隐藏账户绝对金额。
-                </p>
-                <Button
-                  size="sm"
-                  variant={privacyMasked ? "primary" : "secondary"}
-                  onClick={togglePrivacy}
-                  className="w-full"
-                >
-                  {privacyMasked ? "已隐藏金额（点击显示）" : "显示真实金额（点击遮罩）"}
-                </Button>
-              </div>
-            </div>
-          </Card>
-        </section>
+        <SettingsAppearanceZone
+          theme={theme}
+          onThemeChange={setTheme}
+          marketColorScheme={marketColorScheme}
+          onMarketColorSchemeChange={setMarketColorScheme}
+          crispMode={crispMode}
+          onClarityChange={setClarity}
+          baseCurrency={baseCurrency}
+          onBaseCurrencyChange={handleBaseCurrencyChange}
+          privacyMasked={privacyMasked}
+          onTogglePrivacy={togglePrivacy}
+        />
       ) : null}
 
       {/* ================================================= ZONE 2: 消息通知 */}
@@ -594,9 +514,9 @@ export default function SettingsPage() {
           <div className="flex items-center gap-2 px-0.5">
             <span className="glacier-accent-bar" aria-hidden />
             <h2 id="zone-notifications-heading" className="text-body font-semibold text-ink">
-              2. 消息通知（Resend 优先交易机会提醒 · 每日投研邮件 · Webhook）
+              2. 消息通知（交易机会邮件提醒 · 每日早报 · 外部推送）
             </h2>
-            <Pill tone="positive">Resend 交易机会提醒免登录可用</Pill>
+            <Pill tone="positive">邮件提醒免登录可用</Pill>
           </div>
           <div className="space-y-3">
             <ShadowAutopilotCockpit mode="email_only" />
@@ -617,7 +537,7 @@ export default function SettingsPage() {
             <div className="flex items-center gap-2">
               <span className="glacier-accent-bar" aria-hidden />
               <h2 id="zone-trading-risk-heading" className="text-body font-semibold text-ink">
-                3. 交易与风控（三维评分融合权重 · L1/L2 触发阈值）
+                3. 评分与风控（三维综合评分权重 · 提醒触发红线）
               </h2>
             </div>
             <Link

@@ -11,12 +11,26 @@ import {
 } from "react";
 import { useToast } from "@/components/motion";
 
-export type ThemeMode = "light" | "dark";
-export type ClarityMode = "glass" | "crisp";
+import {
+  resolveMarketColorPalette,
+  type ClarityMode,
+  type MarketColorPalette,
+  type MarketColorScheme,
+  type ThemeMode,
+} from "@/lib/marketColors";
+
+export {
+  resolveMarketColorPalette,
+  type ClarityMode,
+  type MarketColorPalette,
+  type MarketColorScheme,
+  type ThemeMode,
+};
 
 export const THEME_KEY = "qp.theme";
 export const CLARITY_KEY = "qp.glacierClarity";
 export const PRIVACY_KEY = "qp.privacyMask";
+export const MARKET_COLORS_KEY = "qp.marketColors";
 
 export type PreferencesContextValue = {
   theme: ThemeMode;
@@ -30,6 +44,10 @@ export type PreferencesContextValue = {
   privacyMasked: boolean;
   setPrivacyMasked: (masked: boolean) => void;
   togglePrivacy: () => void;
+  marketColorScheme: MarketColorScheme;
+  setMarketColorScheme: (next: MarketColorScheme) => void;
+  toggleMarketColorScheme: () => void;
+  marketColors: MarketColorPalette;
 };
 
 const DEFAULT_PREFERENCES: PreferencesContextValue = {
@@ -44,6 +62,10 @@ const DEFAULT_PREFERENCES: PreferencesContextValue = {
   privacyMasked: false,
   setPrivacyMasked: () => {},
   togglePrivacy: () => {},
+  marketColorScheme: "cn",
+  setMarketColorScheme: () => {},
+  toggleMarketColorScheme: () => {},
+  marketColors: resolveMarketColorPalette("light", "cn"),
 };
 
 const PreferencesContext = createContext<PreferencesContextValue>(DEFAULT_PREFERENCES);
@@ -70,11 +92,17 @@ function applyDomPrivacy(masked: boolean) {
   document.documentElement.dataset.privacy = masked ? "masked" : "visible";
 }
 
+function applyDomMarketColors(scheme: MarketColorScheme) {
+  if (typeof document === "undefined") return;
+  document.documentElement.dataset.marketColors = scheme;
+}
+
 export function PreferencesProvider({ children }: { children: ReactNode }) {
   const { toast } = useToast();
   const [theme, setThemeState] = useState<ThemeMode>("light");
   const [clarity, setClarityState] = useState<ClarityMode>("glass");
   const [privacyMasked, setPrivacyState] = useState<boolean>(false);
+  const [marketColorScheme, setMarketColorSchemeState] = useState<MarketColorScheme>("cn");
 
   // Hydrate persisted preferences on mount without SSR mismatch
   useEffect(() => {
@@ -93,6 +121,11 @@ export function PreferencesProvider({ children }: { children: ReactNode }) {
       const initialMasked = savedPrivacy === "1" || savedPrivacy === "true";
       setPrivacyState(initialMasked);
       applyDomPrivacy(initialMasked);
+
+      const savedMarketColors = window.localStorage.getItem(MARKET_COLORS_KEY);
+      const initialMarketColors: MarketColorScheme = savedMarketColors === "us" ? "us" : "cn";
+      setMarketColorSchemeState(initialMarketColors);
+      applyDomMarketColors(initialMarketColors);
     } catch {
       /* storage unavailable */
     }
@@ -193,6 +226,44 @@ export function PreferencesProvider({ children }: { children: ReactNode }) {
     });
   }, [toast]);
 
+  const setMarketColorScheme = useCallback(
+    (next: MarketColorScheme) => {
+      setMarketColorSchemeState(next);
+      applyDomMarketColors(next);
+      try {
+        window.localStorage.setItem(MARKET_COLORS_KEY, next);
+      } catch {
+        /* ignore */
+      }
+      toast({
+        tone: "info",
+        title: next === "cn" ? "涨跌配色已设为「红涨绿跌」" : "涨跌配色已设为「绿涨红跌」",
+        description: "全站涨跌幅、收益与 K 线图已实时同步；系统状态灯仍保持绿健康/红异常。",
+        durationMs: 2200,
+      });
+    },
+    [toast],
+  );
+
+  const toggleMarketColorScheme = useCallback(() => {
+    setMarketColorSchemeState((prev) => {
+      const next: MarketColorScheme = prev === "cn" ? "us" : "cn";
+      applyDomMarketColors(next);
+      try {
+        window.localStorage.setItem(MARKET_COLORS_KEY, next);
+      } catch {
+        /* ignore */
+      }
+      toast({
+        tone: "info",
+        title: next === "cn" ? "涨跌配色已切换为「红涨绿跌」" : "涨跌配色已切换为「绿涨红跌」",
+        description: "全站涨跌幅与 K 线图已实时更新。",
+        durationMs: 2200,
+      });
+      return next;
+    });
+  }, [toast]);
+
   // Global shortcut: Cmd+Shift+H / Ctrl+Shift+H toggles Zen Amount Privacy Masking
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -213,6 +284,11 @@ export function PreferencesProvider({ children }: { children: ReactNode }) {
     return () => document.removeEventListener("keydown", onKeyDown);
   }, [togglePrivacy]);
 
+  const marketColors = useMemo(
+    () => resolveMarketColorPalette(theme, marketColorScheme),
+    [theme, marketColorScheme],
+  );
+
   const value = useMemo<PreferencesContextValue>(
     () => ({
       theme,
@@ -226,6 +302,10 @@ export function PreferencesProvider({ children }: { children: ReactNode }) {
       privacyMasked,
       setPrivacyMasked,
       togglePrivacy,
+      marketColorScheme,
+      setMarketColorScheme,
+      toggleMarketColorScheme,
+      marketColors,
     }),
     [
       theme,
@@ -237,6 +317,10 @@ export function PreferencesProvider({ children }: { children: ReactNode }) {
       privacyMasked,
       setPrivacyMasked,
       togglePrivacy,
+      marketColorScheme,
+      setMarketColorScheme,
+      toggleMarketColorScheme,
+      marketColors,
     ],
   );
 

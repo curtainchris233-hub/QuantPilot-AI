@@ -1,14 +1,18 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useState } from "react";
 import { useRouter } from "next/navigation";
 import clsx from "clsx";
+import { useQueryClient } from "@tanstack/react-query";
 import { FlaskConical, Lock, RefreshCw, ShieldCheck } from "lucide-react";
 import {
   ApiError,
   fetchOrderflowAblation,
   type OrderflowAblationResponse,
 } from "@/lib/api";
+import { labelAblationDecisionZh } from "@/lib/copy";
+import { buildCompositeQueryKey } from "@/lib/queryClient";
+import { useResource } from "@/hooks/useResource";
 import { useViewer } from "@/lib/viewer";
 import { InfoTip, MotionBar } from "@/components/motion";
 import {
@@ -22,41 +26,50 @@ import {
   Pill,
 } from "@/components/ui";
 
+const ABLATION_QUERY_KEY = buildCompositeQueryKey({ domain: "predictions.ablation" });
+
 export function OrderflowAblationCard() {
   const router = useRouter();
+  const queryClient = useQueryClient();
   const { canAccessPrivate } = useViewer();
-  const [data, setData] = useState<OrderflowAblationResponse | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [refreshing, setRefreshing] = useState(false);
-  const [err, setErr] = useState<string | null>(null);
+  const [forceRunning, setForceRunning] = useState(false);
+  const [forceErr, setForceErr] = useState<string | null>(null);
+
+  const { data, loading, errorMessage, refetch } = useResource<OrderflowAblationResponse>({
+    queryKey: ABLATION_QUERY_KEY,
+    queryFn: () => fetchOrderflowAblation(false),
+    freshness: "slow",
+    errorFallback: "暂时无法读取资金流因子增益检验结果",
+  });
 
   const load = useCallback(
     async (force = false) => {
-      if (force && !canAccessPrivate) {
+      if (!force) {
+        setForceErr(null);
+        await refetch();
+        return;
+      }
+      if (!canAccessPrivate) {
         router.push("/login?next=%2Fpredictions");
         return;
       }
-      if (force) setRefreshing(true);
-      else setLoading(true);
-      setErr(null);
+      setForceRunning(true);
+      setForceErr(null);
       try {
-        const res = await fetchOrderflowAblation(force);
-        setData(res);
+        const res = await fetchOrderflowAblation(true);
+        queryClient.setQueryData(ABLATION_QUERY_KEY, res);
       } catch (e) {
-        setErr((e as ApiError)?.message || "读取订单流 ML 消融记分卡失败");
+        setForceErr((e as ApiError)?.message || "重新运行资金流因子增益检验失败");
       } finally {
-        setLoading(false);
-        setRefreshing(false);
+        setForceRunning(false);
       }
     },
-    [canAccessPrivate, router],
+    [canAccessPrivate, queryClient, refetch, router],
   );
 
-  useEffect(() => {
-    void load(false);
-  }, [load]);
-
-  const promoted = data?.decision === "PROMOTE_28F";
+  const refreshing = forceRunning;
+  const err = forceErr ?? errorMessage;
+  const decisionMeta = labelAblationDecisionZh(data?.decision);
 
   return (
     <Card className="overflow-hidden">
@@ -64,19 +77,15 @@ export function OrderflowAblationCard() {
         title={
           <span className="flex flex-wrap items-center gap-2">
             <FlaskConical className="h-4 w-4 text-accent" aria-hidden />
-            <span>订单流特征样本外消融实验（24F 基线 vs 28F 增强）</span>
-            <InfoTip text="严格在同一组 Purged Embargo（11 交易日隔离带）样本外窗口对比 24 维技术/宏观基线与叠加 4 维因果订单流特征的 28 维模型；仅当 AUC 提升 ≥ +0.003 且 Brier 不劣化时才允许晋级。" />
-            {data ? (
-              <Pill tone={promoted ? "positive" : "neutral"}>
-                {promoted ? "已达晋级门槛 (PROMOTE_28F)" : "诚实保留 24F 主模型"}
-              </Pill>
-            ) : null}
+            <span>资金流因子增益检验（基础版 vs 加入资金流版）</span>
+            <InfoTip text="在完全隔离的历史验证窗口（预留 11 个交易日缓冲期）内，对比只用量价宏观指标的基础模型与叠加资金流指标的增强模型；只有区分度明确提升且概率偏差不放大时，才会采纳增强版。" />
+            {data ? <Pill tone={decisionMeta.tone}>{decisionMeta.label}</Pill> : null}
           </span>
         }
         description={
           data
-            ? `口径披露：${data.delta_source_badge_zh || data.delta_source}（保真度 ${data.fidelity_pct_range}）· 隔离带 ${data.embargo_days} 日`
-            : "对比订单流因子对 10 日突破概率预测的真实样本外边际增益。"
+            ? `资金流口径：${data.delta_source_badge_zh || data.delta_source}（估计准确度 ${data.fidelity_pct_range}）· 隔离缓冲 ${data.embargo_days} 日`
+            : "检验叠加资金流指标后，对未来 10 日突破概率判断是否带来真实提升。"
         }
         aside={
           <Button
@@ -84,7 +93,7 @@ export function OrderflowAblationCard() {
             variant="secondary"
             loading={refreshing}
             onClick={() => load(true)}
-            title={!canAccessPrivate ? "管理员登录后可触发全量重算消融实验" : undefined}
+            title={!canAccessPrivate ? "管理员登录后可重新运行全量对比验证" : undefined}
             icon={
               !canAccessPrivate ? (
                 <Lock className="h-3.5 w-3.5 text-muted" aria-hidden />
@@ -93,22 +102,22 @@ export function OrderflowAblationCard() {
               )
             }
           >
-            {canAccessPrivate ? "重跑消融检验" : "登录重跑消融"}
+            {canAccessPrivate ? "重新对比验证" : "登录重跑验证"}
           </Button>
         }
       />
 
       {loading ? (
-        <LoadingBlock label="正在读取 24F vs 28F 隔离带样本外消融记分卡…" rows={4} />
+        <LoadingBlock label="正在读取资金流因子增益对比结果…" rows={4} />
       ) : err ? (
-        <ErrorBlock title="消融记分卡加载失败" message={err} onRetry={() => load(false)} />
+        <ErrorBlock title="因子对比读取失败" message={err} onRetry={() => load(false)} />
       ) : !data || !data.available || !data.baseline_24f || !data.augmented_28f || !data.deltas ? (
         <EmptyBlock
-          title="消融实验样本准备中"
-          description={data?.verdict_label_zh || "积累足够多标的历史面板后可生成 24F vs 28F 消融对比。"}
+          title="对比实验样本准备中"
+          description={data?.verdict_label_zh || "积累足够多标的历史走势数据后，将自动展示基础版与资金流增强版的对比结论。"}
           action={
             <Button size="sm" variant="secondary" onClick={() => load(true)}>
-              {canAccessPrivate ? "立即运算消融对比" : "管理员登录运算"}
+              {canAccessPrivate ? "立即运行对比检验" : "管理员登录运行"}
             </Button>
           }
         />
@@ -133,43 +142,43 @@ export function OrderflowAblationCard() {
               <div className="flex flex-wrap items-center justify-between gap-2 bg-panelAlt/60 px-4 py-2 text-micro">
                 <span className="inline-flex items-center gap-1.5 font-medium text-ink">
                   <ShieldCheck className="h-3.5 w-3.5 text-accent shrink-0" aria-hidden />
-                  {data.verdict_label_zh || "消融对比完成"}
+                  {data.verdict_label_zh || "对比检验已完成"}
                 </span>
                 <span className="num text-muted">
-                  训练 {data.train_rows ?? "—"} 行 · 样本外 {data.oos_rows ?? "—"} 行（{data.symbols_count ?? "—"} 只标的）
+                  训练 {data.train_rows ?? "—"} 条 · 独立验证 {data.oos_rows ?? "—"} 条（覆盖 {data.symbols_count ?? "—"} 只标的）
                 </span>
               </div>
 
               <div className="grid grid-cols-2 gap-px border-y border-line bg-line lg:grid-cols-4 [&>div]:bg-panel">
                 <Metric
-                  label="样本外 ROC-AUC (24F → 28F)"
+                  label="历史区分度（基础 → 增强）"
                   value={`${baseAuc !== null ? baseAuc.toFixed(3) : "—"} → ${augAuc !== null ? augAuc.toFixed(3) : "—"}`}
                   tone={aucDelta !== null && aucDelta > 0 ? "positive" : aucDelta !== null && aucDelta < 0 ? "negative" : "neutral"}
-                  sub={`边际变化 ${aucDelta !== null ? `${aucDelta >= 0 ? "+" : ""}${aucDelta.toFixed(4)}` : "—"}`}
+                  sub={`净变化 ${aucDelta !== null ? `${aucDelta >= 0 ? "+" : ""}${aucDelta.toFixed(4)}` : "—"}`}
                 />
                 <Metric
-                  label="样本外 Brier 误差 (越低越准)"
+                  label="概率校准误差（越低越准）"
                   value={`${baseBrier !== null ? baseBrier.toFixed(3) : "—"} → ${augBrier !== null ? augBrier.toFixed(3) : "—"}`}
                   tone={brierDelta !== null && brierDelta <= 0 ? "positive" : "negative"}
                   sub={`误差变化 ${brierDelta !== null ? `${brierDelta >= 0 ? "+" : ""}${brierDelta.toFixed(4)}` : "—"}`}
                 />
                 <Metric
-                  label="Top 20% 分位命中率变化"
+                  label="高把握前 20% 胜率变化"
                   value={topHitDelta !== null ? `${topHitDelta >= 0 ? "+" : ""}${(topHitDelta * 100).toFixed(1)}%` : "—"}
                   tone={topHitDelta !== null && topHitDelta >= 0 ? "positive" : "negative"}
-                  sub={`24F ${baseTopHit !== null ? (baseTopHit * 100).toFixed(1) : "—"}% vs 28F ${augTopHit !== null ? (augTopHit * 100).toFixed(1) : "—"}%`}
+                  sub={`基础版 ${baseTopHit !== null ? (baseTopHit * 100).toFixed(1) : "—"}% vs 增强版 ${augTopHit !== null ? (augTopHit * 100).toFixed(1) : "—"}%`}
                 />
                 <Metric
-                  label="4 项订单流特征合计权重"
+                  label="4 项资金流指标合计占比"
                   value={ofTotalPct !== null ? `${ofTotalPct.toFixed(1)}%` : "—"}
-                  sub="占 28 维 LightGBM 分裂增益"
+                  sub="在全部 28 项判断因子中的权重"
                 />
               </div>
 
               {ofFeatures.length > 0 ? (
                 <div className="px-4 pb-3.5">
                   <div className="mb-2 text-micro font-semibold text-inkSoft">
-                    新增 4 维因果订单流因子重要性排名（共 28 维）
+                    4 项资金流指标贡献排名（共 28 项判断因子）
                   </div>
                   <div className="grid gap-2.5 sm:grid-cols-2">
                     {ofFeatures.map((f) => {
@@ -183,7 +192,6 @@ export function OrderflowAblationCard() {
                           <div className="flex items-center justify-between text-micro">
                             <span className="font-medium text-ink">
                               {f.label_zh || f.feature}
-                              <code className="ml-1.5 font-mono text-[10px] text-muted">{f.feature}</code>
                             </span>
                             <span
                               className={clsx(
@@ -191,7 +199,7 @@ export function OrderflowAblationCard() {
                                 rank <= 12 ? "text-positive" : "text-inkSoft",
                               )}
                             >
-                              #{rank}/28 · {share.toFixed(1)}%
+                              第 {rank} 位 / 28 · {share.toFixed(1)}%
                             </span>
                           </div>
                           <MotionBar

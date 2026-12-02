@@ -2280,7 +2280,7 @@ test.describe("QuantPilot AI v4.5.0 Web Workstation Smoke & 390px Responsive Sui
 
     // 4. `/settings` renders email opportunity alert card without admin login
     await page.goto("/settings", { waitUntil: "domcontentloaded" });
-    await expect(page.getByText("交易机会邮件提醒")).toBeVisible();
+    await expect(page.getByRole("heading", { name: /交易机会邮件提醒/ })).toBeVisible();
 
     // 5. V6.0 `/strategy?tab=copilot`: plain-Chinese AI Copilot -> 1x+2x backtest -> 1-click deploy to shadow
     await page.goto("/strategy?tab=copilot", { waitUntil: "domcontentloaded" });
@@ -2297,9 +2297,9 @@ test.describe("QuantPilot AI v4.5.0 Web Workstation Smoke & 390px Responsive Sui
     await page.goto("/trading", { waitUntil: "domcontentloaded" });
     const arenaPanel = page.getByTestId("shadow-alpha-arena-panel");
     await expect(arenaPanel).toBeVisible();
-    await expect(arenaPanel.getByText("影子盘竞技场 · 多策略共识焦点 & 优胜劣汰")).toBeVisible();
+    await expect(arenaPanel.getByText("影子盘竞技场 · 多策略共识焦点与优胜劣汰")).toBeVisible();
     await expect(arenaPanel.getByText("多策略共振看多").first()).toBeVisible();
-    await arenaPanel.getByRole("button", { name: "发 Resend 精选速报" }).click();
+    await arenaPanel.getByRole("button", { name: "发送精选速报邮件" }).click();
     await expect(
       arenaPanel.getByText(/影子盘竞技场与共识精选速报已通过 resend 发往收件箱/).first(),
     ).toBeVisible();
@@ -2334,7 +2334,7 @@ test.describe("QuantPilot AI v4.5.0 Web Workstation Smoke & 390px Responsive Sui
     );
 
     await page.goto("/predictions", { waitUntil: "domcontentloaded" });
-    await expect(page.getByRole("heading", { name: "量化分析", level: 1 })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "六维量化体检", level: 1 })).toBeVisible();
     const quantPanel = page.getByTestId("quant-analysis-workbench");
     await expect(quantPanel).toBeVisible();
     await expect(page.getByTestId("quant-composite-score-card").getByText("81.4")).toBeVisible();
@@ -2345,8 +2345,8 @@ test.describe("QuantPilot AI v4.5.0 Web Workstation Smoke & 390px Responsive Sui
     await expect(page.getByTestId("quant-launch-success")).toBeVisible();
     await expect(page.getByTestId("quant-launch-success").getByText(/v1\.quant901/).first()).toBeVisible();
 
-    // Switch to Tab 2 (Historical Probability Model with real nested ModelCard objects -> MUST NOT throw React Error #31!)
-    await page.getByRole("tab", { name: /历史概率模型与 15 日情景/ }).click();
+    // Switch to Tab 2 via unified ResearchHubSwitch (5Y probability model with real nested ModelCard objects -> MUST NOT throw React Error #31!)
+    await page.getByTestId("research-hub-switcher").getByRole("button", { name: /5 年概率与情景/ }).click();
     await expect(page.getByTestId("ml-5y-workbench")).toBeVisible();
     const mcStrip = page.getByTestId("ml-model-card-strip");
     await expect(mcStrip).toBeVisible();
@@ -2433,7 +2433,7 @@ test.describe("QuantPilot AI v4.5.0 Web Workstation Smoke & 390px Responsive Sui
       }),
     );
 
-    // 1. Home `/`: CNY/USD toggle + Local Browser Watchlist + Zero-lockwall News Impact Analysis
+    // 1. Home `/`: default CNY + CNY/USD toggle + Local Browser Watchlist + Zero-lockwall News Impact Analysis
     await page.goto("/", { waitUntil: "domcontentloaded" });
     const skipOnboarding = page.getByRole("button", { name: /跳过/ });
     if (await skipOnboarding.isVisible().catch(() => false)) {
@@ -2442,6 +2442,9 @@ test.describe("QuantPilot AI v4.5.0 Web Workstation Smoke & 390px Responsive Sui
 
     const cockpit = page.getByTestId("shadow-autopilot-cockpit");
     await expect(cockpit).toBeVisible();
+    await expect(cockpit.getByText(/影子盘折合总资产 \(CNY\)/)).toBeVisible();
+    await cockpit.getByRole("button", { name: "USD $" }).click();
+    await expect(cockpit.getByText(/影子盘折合总资产 \(USD\)/)).toBeVisible();
     await cockpit.getByRole("button", { name: "CNY ¥" }).click();
     await expect(cockpit.getByText(/影子盘折合总资产 \(CNY\)/)).toBeVisible();
 
@@ -2477,19 +2480,72 @@ test.describe("QuantPilot AI v4.5.0 Web Workstation Smoke & 390px Responsive Sui
     await page.getByRole("tab", { name: /实战早晚报/ }).click();
     const briefPanel = page.getByTestId("shadow-daily-brief-panel");
     await expect(briefPanel).toBeVisible();
-    await expect(briefPanel.getByText("今日实战早晚报 · 自动影子盘与六维焦点")).toBeVisible();
+    await expect(briefPanel.getByText("今日实战早晚报 · 自动影子盘与精选机会")).toBeVisible();
     await expect(briefPanel.getByText(/多头顺势 · 聚焦共振龙头/).first()).toBeVisible();
 
     await page.getByRole("tab", { name: /盘中异动与扫描/ }).click();
     const monitorPanel = page.getByTestId("shadow-monitor-panel");
     await expect(monitorPanel).toBeVisible();
-    await expect(monitorPanel.getByText("跨市场盘中异动与自动影子盘实时监控")).toBeVisible();
+    await expect(monitorPanel.getByText("跨市场盘中异动与自动影子盘监控")).toBeVisible();
     await expect(monitorPanel.getByText(/NVDA 新开仓买入/).first()).toBeVisible();
 
     expect(pageErrors).toEqual([]);
   });
 
-  test("visits all 9 primary sidebar routes without uncaught page errors", async ({ page }) => {
+  test("verifies 7-item 3-stage sidebar, unified ResearchHubSwitch with symbol carry, and CN/US market color toggle", async ({
+    page,
+    isMobile,
+  }) => {
+    const pageErrors: string[] = [];
+    page.on("pageerror", (err) => pageErrors.push(err.message));
+
+    await page.goto("/predictions?symbol=NVDA", { waitUntil: "domcontentloaded" });
+
+    if (!isMobile) {
+      const primaryNav = page.locator('nav[aria-label="主导航"]');
+      await expect(primaryNav).toBeVisible();
+      // 7 primary items in 3 investor workflow groups (excluding recent symbol pills)
+      await expect(primaryNav.locator("ul > li > a[aria-label]")).toHaveCount(7);
+      await expect(primaryNav.getByText("看盘发现")).toBeVisible();
+      await expect(primaryNav.getByText("深度分析")).toBeVisible();
+      await expect(primaryNav.getByText("策略执行")).toBeVisible();
+      // 投研分析 is highlighted on /predictions
+      await expect(primaryNav.locator('a[href="/predictions"]')).toHaveAttribute("aria-current", "page");
+      // 系统设置 sits cleanly in the bottom utility dock inside aside
+      const sidebar = page.locator('aside[aria-label="侧边栏"]');
+      await expect(sidebar.locator('a[href="/settings"]')).toBeVisible();
+    }
+
+    // Unified ResearchHubSwitch carries ?symbol=NVDA into /research while keeping 投研分析 active
+    const hubSwitch = page.getByTestId("research-hub-switcher");
+    await expect(hubSwitch).toBeVisible();
+    await hubSwitch.getByRole("link", { name: /AI 证据链研报/ }).click();
+    await expect(page).toHaveURL(/\/research\?symbol=NVDA/);
+    if (!isMobile) {
+      await expect(page.locator('nav[aria-label="主导航"] a[href="/predictions"]')).toHaveAttribute(
+        "aria-current",
+        "page",
+      );
+    }
+
+    // Settings: default Red-Up / Green-Down ("cn") -> toggle to Green-Up / Red-Down ("us") & persist
+    await page.goto("/settings", { waitUntil: "domcontentloaded" });
+    await expect(page.locator("html")).toHaveAttribute("data-market-colors", "cn");
+    const colorCard = page.getByTestId("market-color-scheme-card");
+    await expect(colorCard).toBeVisible();
+    await colorCard.getByRole("tab", { name: "绿涨红跌" }).click();
+    await expect(page.locator("html")).toHaveAttribute("data-market-colors", "us");
+    const stored = await page.evaluate(() => window.localStorage.getItem("qp.marketColors"));
+    expect(stored).toBe("us");
+
+    // Toggle back to CN Red-Up so subsequent tests see default
+    await colorCard.getByRole("tab", { name: "红涨绿跌" }).click();
+    await expect(page.locator("html")).toHaveAttribute("data-market-colors", "cn");
+
+    expect(pageErrors).toEqual([]);
+  });
+
+  test("visits all 9 primary routes without uncaught page errors", async ({ page }) => {
     const pageErrors: string[] = [];
     page.on("pageerror", (err) => pageErrors.push(err.message));
 

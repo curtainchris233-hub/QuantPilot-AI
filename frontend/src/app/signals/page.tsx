@@ -1,5 +1,6 @@
 "use client";
 
+import dynamic from "next/dynamic";
 import { Suspense, useCallback, useEffect, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import {
@@ -28,16 +29,22 @@ import {
   type SignalCalibrationReportResponse,
 } from "@/lib/api";
 import { useViewer } from "@/lib/viewer";
-import { BrierCalibrationCard } from "@/components/BrierCalibrationCard";
-import { DailyReportCenter } from "@/components/DailyReportCenter";
-import { FormalSignalsAndVirtualAccountPanel } from "@/components/FormalSignalsAndVirtualAccountPanel";
-import { PineWebhookBridgeCard } from "@/components/PineWebhookBridgeCard";
+const BrierCalibrationCard = dynamic(() => import("@/components/BrierCalibrationCard").then((m) => m.BrierCalibrationCard), { ssr: false, loading: () => <LoadingBlock label="正在加载胜率校准看板…" rows={4} /> });
+const DailyReportCenter = dynamic(() => import("@/components/DailyReportCenter").then((m) => m.DailyReportCenter), { ssr: false, loading: () => <LoadingBlock label="正在加载今日实战早晚报…" rows={4} /> });
+const FormalSignalsAndVirtualAccountPanel = dynamic(
+  () => import("@/components/FormalSignalsAndVirtualAccountPanel").then((m) => m.FormalSignalsAndVirtualAccountPanel),
+  { ssr: false, loading: () => <LoadingBlock label="正在加载策略信号账本与虚拟净值…" rows={5} /> },
+);
+const PineWebhookBridgeCard = dynamic(
+  () => import("@/components/PineWebhookBridgeCard").then((m) => m.PineWebhookBridgeCard),
+  { ssr: false, loading: () => <LoadingBlock label="正在加载外部策略提醒接入配置…" rows={4} /> },
+);
 import { PriceAlertModal } from "@/components/PriceAlertModal";
-import { RealtimeMonitorPanel } from "@/components/RealtimeMonitorPanel";
+const RealtimeMonitorPanel = dynamic(() => import("@/components/RealtimeMonitorPanel").then((m) => m.RealtimeMonitorPanel), { ssr: false, loading: () => <LoadingBlock label="正在加载盘中异动与推送监控…" rows={4} /> });
 import { ShadowAlphaArenaPanel } from "@/components/ShadowAlphaArenaPanel";
 import { ShadowAutopilotCockpit } from "@/components/ShadowAutopilotCockpit";
-import { UnifiedSignalHubPanel } from "@/components/UnifiedSignalHubPanel";
-import { WeeklyDigestCard } from "@/components/WeeklyDigestCard";
+const UnifiedSignalHubPanel = dynamic(() => import("@/components/UnifiedSignalHubPanel").then((m) => m.UnifiedSignalHubPanel), { ssr: false, loading: () => <LoadingBlock label="正在加载统一信号聚合视图…" rows={4} /> });
+const WeeklyDigestCard = dynamic(() => import("@/components/WeeklyDigestCard").then((m) => m.WeeklyDigestCard), { ssr: false, loading: () => <LoadingBlock label="正在加载组合周度归因报告…" rows={4} /> });
 import {
   Badge,
   Button,

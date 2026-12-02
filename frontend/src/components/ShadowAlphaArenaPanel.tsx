@@ -1,8 +1,9 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { memo, useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import clsx from "clsx";
+import { useQueryClient } from "@tanstack/react-query";
 import {
   Award,
   Flame,
@@ -22,6 +23,8 @@ import {
   type EngineShadowArenaResponse,
   type ShadowArenaLeaderboardItem,
 } from "@/lib/api";
+import { buildCompositeQueryKey } from "@/lib/queryClient";
+import { useResource } from "@/hooks/useResource";
 import { useToast } from "@/components/motion";
 import {
   Badge,
@@ -38,6 +41,8 @@ import {
   Th,
   type PillTone,
 } from "@/components/ui";
+
+const SHADOW_ARENA_QUERY_KEY = buildCompositeQueryKey({ domain: "shadow.arena" });
 
 function tierTone(tier: string): PillTone {
   switch (tier) {
@@ -60,7 +65,7 @@ function fmtPriceSimple(price?: number | null, market?: string | null): string {
   return `${prefix}${price >= 1 ? price.toFixed(2) : price.toFixed(4)}`;
 }
 
-export function ShadowAlphaArenaPanel({
+function ShadowAlphaArenaPanelImpl({
   refreshKey = 0,
   compactConsensusOnly = false,
   onAfterPrune,
@@ -70,37 +75,43 @@ export function ShadowAlphaArenaPanel({
   onAfterPrune?: () => void;
 }) {
   const { toast } = useToast();
-  const [arena, setArena] = useState<EngineShadowArenaResponse | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  const queryClient = useQueryClient();
   const [pruning, setPruning] = useState(false);
   const [sendingDigest, setSendingDigest] = useState(false);
   const [digestTo, setDigestTo] = useState("");
   const [actionBanner, setActionBanner] = useState<string | null>(null);
 
-  const loadArena = useCallback(async (silent = false) => {
-    if (!silent) setLoading(true);
-    setError(null);
-    try {
-      const res = await fetchShadowArena();
-      setArena(res);
-    } catch (err) {
-      setError(err instanceof ApiError ? err.message : "暂未能读取影子盘竞技场数据");
-    } finally {
-      setLoading(false);
-    }
-  }, []);
+  const {
+    data: arena = null,
+    loading,
+    errorMessage: error,
+    refetch,
+  } = useResource<EngineShadowArenaResponse>({
+    queryKey: SHADOW_ARENA_QUERY_KEY,
+    queryFn: () => fetchShadowArena(),
+    freshness: "realtime",
+    errorFallback: "暂未能读取影子盘竞技场数据",
+  });
+
+  const loadArena = useCallback(
+    async (_silent = false) => {
+      await refetch();
+    },
+    [refetch],
+  );
 
   useEffect(() => {
-    void loadArena();
-  }, [loadArena, refreshKey]);
+    if (refreshKey > 0) {
+      void refetch();
+    }
+  }, [refetch, refreshKey]);
 
   const handleAutoPrune = async () => {
     setPruning(true);
     setActionBanner(null);
     try {
       const res = await autoPruneShadowArena({ dry_run: false });
-      setArena(res.arena);
+      queryClient.setQueryData(SHADOW_ARENA_QUERY_KEY, res.arena);
       setActionBanner(res.message_plain_zh);
       toast({
         tone: res.pruned_count > 0 ? "success" : "info",
@@ -129,14 +140,14 @@ export function ShadowAlphaArenaPanel({
       setActionBanner(res.message_plain_zh);
       toast({
         tone: res.ok ? "success" : "warn",
-        title: res.ok ? "Resend 影子盘精选速报已发出" : `速报未发出 (${res.status})`,
+        title: res.ok ? "影子盘精选速报已发出" : `速报未发出 (${res.status})`,
         description: res.message_plain_zh,
       });
     } catch (err) {
       toast({
         tone: "danger",
         title: "发送精选速报失败",
-        description: err instanceof ApiError ? err.message : "请检查网络或 Resend 配置",
+        description: err instanceof ApiError ? err.message : "请检查网络或发信邮箱设置",
       });
     } finally {
       setSendingDigest(false);
@@ -175,7 +186,7 @@ export function ShadowAlphaArenaPanel({
           title={
             <span className="flex flex-wrap items-center gap-2">
               <Trophy className="h-4 w-4 text-accent" aria-hidden />
-              <span>影子盘竞技场 · 多策略共识焦点 & 优胜劣汰</span>
+              <span>影子盘竞技场 · 多策略共识焦点与优胜劣汰</span>
               <Pill tone="positive">领跑主力 {championsCount}</Pill>
               {watchCount > 0 ? <Pill tone="caution">偏弱预警 {watchCount}</Pill> : null}
               {hasEliminations ? (
@@ -229,7 +240,7 @@ export function ShadowAlphaArenaPanel({
                   type="email"
                   value={digestTo}
                   onChange={(e) => setDigestTo(e.target.value)}
-                  placeholder="可选临时收件邮箱（默认读 ALERT_EMAIL_TO）"
+                  placeholder="可选临时收件邮箱（留空则发默认邮箱）"
                   className="w-56 max-w-full rounded-control border border-lineStrong bg-panelSolid px-2.5 py-1 text-nano text-ink outline-none focus:border-accent"
                 />
                 <Button
@@ -239,7 +250,7 @@ export function ShadowAlphaArenaPanel({
                   icon={<Send className="h-3.5 w-3.5" aria-hidden />}
                   onClick={() => void handleSendDigest()}
                 >
-                  发 Resend 精选速报
+                  发送精选速报邮件
                 </Button>
               </div>
             </div>
@@ -447,7 +458,7 @@ export function ShadowAlphaArenaPanel({
                 </span>
                 <span className="inline-flex items-center gap-1">
                   <Mail className="h-3 w-3" aria-hidden />
-                  <span>Resend 精选速报支持一键直发收件箱</span>
+                  <span>精选速报邮件支持一键直发收件箱</span>
                 </span>
               </div>
             </div>
@@ -457,3 +468,5 @@ export function ShadowAlphaArenaPanel({
     </div>
   );
 }
+
+export const ShadowAlphaArenaPanel = memo(ShadowAlphaArenaPanelImpl);

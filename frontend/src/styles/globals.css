@@ -40,6 +40,12 @@
   --qp-caution-rgb: 150 84 12;
   --qp-caution-soft-rgb: 254 243 226;
 
+  /* Market quote movement colors (default CN: Red-Up / Green-Down; distinct from system status) */
+  --qp-up-rgb: 207 48 74;
+  --qp-up-soft-rgb: 253 236 239;
+  --qp-down-rgb: 19 131 79;
+  --qp-down-soft-rgb: 223 245 234;
+
   --qp-nav-base-rgb: 239 246 254;
   --qp-nav-hover: rgba(36, 134, 236, 0.08);
   --qp-focus-rgb: 36 134 236;
@@ -134,6 +140,12 @@ html[data-theme="dark"] {
   --qp-caution-rgb: 247 182 68;
   --qp-caution-soft-rgb: 62 43 16;
 
+  /* Dark mode CN Red-Up / Green-Down default */
+  --qp-up-rgb: 244 92 112;
+  --qp-up-soft-rgb: 64 22 34;
+  --qp-down-rgb: 44 212 136;
+  --qp-down-soft-rgb: 14 54 40;
+
   --qp-nav-base-rgb: 11 22 38;
   --qp-nav-hover: rgba(56, 155, 255, 0.14);
   --qp-focus-rgb: 56 155 255;
@@ -165,6 +177,22 @@ html[data-theme="dark"] {
   --ink-soft: #b8cee5;
   --ink-muted: #92aecc;
   --focus: #389bff;
+}
+
+/* Optional US/International Green-Up / Red-Down market color override */
+html[data-market-colors="us"]:not(.dark):not([data-theme="dark"]) {
+  --qp-up-rgb: 19 131 79;
+  --qp-up-soft-rgb: 223 245 234;
+  --qp-down-rgb: 199 50 73;
+  --qp-down-soft-rgb: 253 236 239;
+}
+
+html.dark[data-market-colors="us"],
+html[data-theme="dark"][data-market-colors="us"] {
+  --qp-up-rgb: 44 212 136;
+  --qp-up-soft-rgb: 14 54 40;
+  --qp-down-rgb: 246 102 120;
+  --qp-down-soft-rgb: 64 22 34;
 }
 
 /* High-clarity toggle mode (reduced translucency for dense financial tables) */

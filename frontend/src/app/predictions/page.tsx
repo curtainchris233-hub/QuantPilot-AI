@@ -1,5 +1,7 @@
 "use client";
 
+import dynamic from "next/dynamic";
+
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
@@ -42,9 +44,11 @@ import {
 } from "@/lib/format";
 import { useViewer } from "@/lib/viewer";
 import { QuantAnalysisWorkbenchPanel } from "@/components/QuantAnalysisWorkbenchPanel";
-import { SpacetimeProjectionChart } from "@/components/SpacetimeProjectionChart";
-import { OrderflowAblationCard } from "@/components/OrderflowAblationCard";
-import { InfoTip, MotionBar, MotionPanel, useToast } from "@/components/motion";
+import { ResearchHubSwitch } from "@/components/ResearchHubSwitch";
+import { DynamicSpacetimeProjectionChart as SpacetimeProjectionChart } from "@/components/charts/dynamicCharts";
+const OrderflowAblationCard = dynamic(() => import("@/components/OrderflowAblationCard").then((m) => m.OrderflowAblationCard), { ssr: false, loading: () => <LoadingBlock label="正在加载资金流因子增益对比…" rows={4} /> });
+import { Collapsible, InfoTip, MotionBar, MotionPanel, useToast } from "@/components/motion";
+import { labelModelGateZh } from "@/lib/copy";
 import {
   Button,
   Card,
@@ -505,11 +509,14 @@ function PredictionsWorkbenchInner() {
   const activeRetLow = finiteNum(activePred?.expected_return_low_pct);
   const activeRetHigh = finiteNum(activePred?.expected_return_high_pct);
 
+  const [ablationOpen, setAblationOpen] = useState(false);
+  const gateMeta = labelModelGateZh(gateStatus);
+
   return (
     <div className="space-y-3.5">
       <PageHead
-        stage="图表与研究 · 量化体检与胜率"
-        title="量化分析"
+        stage="深度分析 · 投研分析"
+        title={activeTab === "quant" ? "六维量化体检" : "5 年历史概率与情景"}
         subtitle={
           activeTab === "quant"
             ? "六维量化体检、K 线形态与近 2 年次日开盘价信号胜率验证，支持一键生成策略投入自动影子盘。"
@@ -564,28 +571,13 @@ function PredictionsWorkbenchInner() {
         }
       />
 
-      {/* Primary Mode Switcher: Production Quant Analysis (Default) vs Historical Probability Model */}
-      <div className="flex flex-wrap items-center justify-between gap-2" data-testid="predictions-mode-tabs">
-        <SegmentedTabs
-          ariaLabel="切换量化分析视角"
-          value={activeTab}
-          onChange={handleTabChange}
-          items={[
-            {
-              id: "quant",
-              label: "六维量化体检与影子盘",
-              icon: <Compass className="h-3.5 w-3.5" aria-hidden />,
-            },
-            {
-              id: "ml_5y",
-              label: "历史概率模型与 15 日情景",
-              icon: <Sparkles className="h-3.5 w-3.5" aria-hidden />,
-            },
-          ]}
+      {/* Unified Research Hub Switcher: 六维量化体检 / AI 证据链研报 / 5 年概率与情景 */}
+      <div data-testid="predictions-mode-tabs">
+        <ResearchHubSwitch
+          active={activeTab}
+          symbol={selectedSymbol}
+          onSelectLocalTab={handleTabChange}
         />
-        <span className="text-nano text-muted">
-          当前标的：<strong className="num text-ink">{selectedSymbol}</strong>（双视角联动）
-        </span>
       </div>
 
       {activeTab === "quant" ? (
@@ -604,55 +596,50 @@ function PredictionsWorkbenchInner() {
             </span>
           </Notice>
 
-          {/* OOS Quality Gate & Formal-Signal Block Warning Banner (WEAK_EDGE / FAILED_VALIDATION) */}
+          {/* Quality Gate & Formal-Signal Block Warning Banner */}
           {formalSignalBlocked ? (
             <Notice
               tone={gateStatus === "FAILED_VALIDATION" ? "danger" : "warn"}
-              title={`模型质量闸门拦截（${gateStatus || activeQualityGate?.label_zh || "WEAK_EDGE"}）· 已禁止进入正式 L1/L2 信号与实盘链路`}
+              title={`历史验证未达标（${gateMeta.label}）· 已禁止生成正式买卖计划`}
             >
               <div className="flex flex-wrap items-center gap-2 text-micro">
                 <ShieldAlert className="h-4 w-4 shrink-0 text-caution" aria-hidden />
-                <Pill tone={gateStatus === "FAILED_VALIDATION" ? "negative" : "caution"}>
-                  {gateStatus || "WEAK_EDGE"} · formal_signal_eligible = false
-                </Pill>
+                <Pill tone={gateMeta.tone}>{gateMeta.label}</Pill>
                 <span>
-                  {activeQualityGate?.reason_zh ||
-                    "当前样本外区分度（ROC-AUC ≤ 0.52）或概率校准误差（ECE / Brier）未达正式信号准入阈值，模型输出强制降级为纯研究参考，严禁生成正式交易信号。"}
+                  {activeQualityGate?.reason_zh || gateMeta.desc}
                 </span>
               </div>
             </Notice>
           ) : null}
 
-          {/* Row 1: Out-of-Sample Purged Scorecard & Standardized ModelCard */}
+          {/* Row 1: Out-of-Sample Purged Scorecard & Transparency Card */}
           <Card>
             <CardHeader
               className="!px-3.5 !pb-2 !pt-2.5"
               title={
                 <span className="inline-flex flex-wrap items-center gap-1.5">
                   <ShieldCheck className="h-4 w-4 text-accent" aria-hidden />
-                  <span>样本外（OOS）真实校准记分卡 & 列式数据湖</span>
-                  <InfoTip text="训练集与样本外验证集之间强制留出 11 个交易日隔离带（Embargo），彻底杜绝 10 日三重屏障标签跨越边界泄漏；仅当 OOS ROC-AUC > 0.52 且 Brier < 0.25 时标记通过质量闸门。" />
+                  <span>历史模拟验证成绩单与透明度披露</span>
+                  <InfoTip text="训练集与历史考核集之间强制留出 11 个交易日缓冲隔离带，防止未来信息泄漏；仅当历史区分度高于 0.52 且概率偏差达标时，才会放行进入信号参考。" />
                   {activeQualityGate ? (
                     <Pill tone={qualityGateTone(activeQualityGate.status, activeQualityGate.passed)}>
-                      {activeQualityGate.label_zh || activeQualityGate.status || "质量评估"}
+                      {activeQualityGate.label_zh || gateMeta.label}
                     </Pill>
                   ) : null}
                   {formalSignalBlocked ? (
-                    <Pill tone="negative">禁止正式信号 (WEAK_EDGE / FAILED_VALIDATION)</Pill>
+                    <Pill tone="negative">仅作研究参考 · 不触发正式交易</Pill>
                   ) : formalSignalEligible === true ? (
-                    <Pill tone="positive">通过质量闸门 · 允许信号融合</Pill>
+                    <Pill tone="positive">通过历史校验 · 可辅助参考</Pill>
                   ) : null}
                 </span>
               }
               aside={
                 <div className="flex flex-wrap items-center gap-1.5 text-nano">
-                  <Pill tone="accent">
-                    {radar?.model_version || matchedDetail?.model_version || "lgbm_calibrated_5y_v4.5"}
-                  </Pill>
+                  <Pill tone="accent">5 年校准概率模型</Pill>
                   {radar?.parquet_lake?.available ? (
                     <span className="inline-flex items-center gap-1 rounded-pill border border-line bg-panelSolid px-2 py-0.5 text-inkSoft">
                       <Database className="h-3 w-3 text-accent" aria-hidden />
-                      Parquet {safeLocale(radar.parquet_lake.rows, "0")} 行
+                      历史样本 {safeLocale(radar.parquet_lake.rows, "0")} 条
                     </span>
                   ) : null}
                 </div>
@@ -660,7 +647,7 @@ function PredictionsWorkbenchInner() {
             />
             <div className="grid grid-cols-2 gap-px border-t border-line bg-line lg:grid-cols-4 [&>div]:bg-panel">
               <Metric
-                label="做多样本外 ROC-AUC"
+                label="上涨预测区分度"
                 value={
                   finiteNum(activeScorecard?.long_roc_auc) !== null
                     ? fmtNumber(activeScorecard?.long_roc_auc as number, 3)
@@ -668,7 +655,7 @@ function PredictionsWorkbenchInner() {
                 }
                 sub={
                   finiteNum(activeScorecard?.long_brier_score) !== null
-                    ? `Brier 校准误差 ${safeFixed(activeScorecard?.long_brier_score, 4)}（阈值 >0.520）`
+                    ? `校准误差 ${safeFixed(activeScorecard?.long_brier_score, 4)}（需 >0.520）`
                     : "待生成全池快照"
                 }
                 tone={
@@ -680,7 +667,7 @@ function PredictionsWorkbenchInner() {
                 }
               />
               <Metric
-                label="回撤防守 ROC-AUC"
+                label="回撤防守区分度"
                 value={
                   finiteNum(activeScorecard?.short_roc_auc) !== null
                     ? fmtNumber(activeScorecard?.short_roc_auc as number, 3)
@@ -688,12 +675,12 @@ function PredictionsWorkbenchInner() {
                 }
                 sub={
                   finiteNum(activeScorecard?.short_brier_score) !== null
-                    ? `Brier 校准误差 ${safeFixed(activeScorecard?.short_brier_score, 4)}`
-                    : "双向三重屏障独立建模"
+                    ? `校准误差 ${safeFixed(activeScorecard?.short_brier_score, 4)}`
+                    : "上涨与回撤风险分别独立检验"
                 }
               />
               <Metric
-                label="高确信样本外命中率"
+                label="高把握机会命中率"
                 value={
                   finiteNum(activeScorecard?.top_conviction_hit_rate_pct) !== null
                     ? `${safeFixed(activeScorecard?.top_conviction_hit_rate_pct, 1)}%`
@@ -701,8 +688,8 @@ function PredictionsWorkbenchInner() {
                 }
                 sub={
                   activeScorecard
-                    ? `基准自然胜率 ${safeFixed(activeScorecard.base_long_rate_pct, 1)}%（Top 样本 ${activeScorecard.top_conviction_count ?? 0} 笔）`
-                    : "前 20% 高概率分位实测"
+                    ? `市场自然胜率 ${safeFixed(activeScorecard.base_long_rate_pct, 1)}%（前 20% 样本 ${activeScorecard.top_conviction_count ?? 0} 笔）`
+                    : "前 20% 高把握区间历史实测"
                 }
                 tone={
                   finiteNum(activeScorecard?.top_conviction_hit_rate_pct) !== null &&
@@ -714,75 +701,75 @@ function PredictionsWorkbenchInner() {
                 }
               />
               <Metric
-                label="样本规模 / 隔离带"
+                label="训练 / 独立考核样本"
                 value={
                   activeScorecard
                     ? `${safeLocale(activeScorecard.train_samples, "0")} / ${safeLocale(activeScorecard.oos_samples, "0")}`
                     : "—"
                 }
-                sub={`训练 / OOS · 隔离带 ${activeScorecard?.embargo_days ?? 11} 日`}
+                sub={`中间隔离缓冲 ${activeScorecard?.embargo_days ?? 11} 个交易日`}
               />
             </div>
 
-            {/* Standardized ModelCard Disclosure Strip (100% React Error #31 Safe!) */}
+            {/* Standardized Model Transparency Strip */}
             <div className="border-t border-line bg-panelAlt/40 px-4 py-3" data-testid="ml-model-card-strip">
               <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
                 <span className="inline-flex items-center gap-1.5 text-micro font-semibold text-ink">
                   <FileCheck2 className="h-3.5 w-3.5 text-accent" aria-hidden />
-                  标准化模型透明度卡片（ModelCard）
+                  模型数据范围与检验透明度
                 </span>
                 <div className="flex flex-wrap items-center gap-1.5 text-nano">
                   <Pill tone={formalSignalBlocked ? "negative" : "positive"}>
-                    {formalSignalBlocked ? "正式信号状态：已拦截" : "正式信号状态：可融合"}
+                    {formalSignalBlocked ? "正式买卖提醒：已拦截" : "正式买卖提醒：可参考"}
                   </Pill>
                   <span className="num text-muted">
-                    目标窗口：
+                    考察周期：
                     {typeof activeModelCard?.target_definition === "string" && activeModelCard.target_definition
                       ? activeModelCard.target_definition
-                      : activeModelCard?.target_horizon || `${horizonDays}D Triple-Barrier`}
+                      : activeModelCard?.target_horizon || `未来 ${horizonDays} 个交易日`}
                   </span>
                 </div>
               </div>
               <div className="grid grid-cols-2 gap-2 text-nano sm:grid-cols-3 lg:grid-cols-6">
                 <div className="rounded-control border border-line bg-panelSolid px-2.5 py-1.5">
-                  <div className="text-muted">训练 / OOS 区间</div>
+                  <div className="text-muted">训练 / 考核时间段</div>
                   <div className="num mt-0.5 font-medium text-ink">
                     {trainWindowText} / {oosWindowText}
                   </div>
                 </div>
                 <div className="rounded-control border border-line bg-panelSolid px-2.5 py-1.5">
-                  <div className="text-muted">缺失率 (Missingness)</div>
+                  <div className="text-muted">原始数据缺失率</div>
                   <div className="num mt-0.5 font-medium text-ink">
                     {missingnessRate !== null ? `${(missingnessRate * 100).toFixed(2)}%` : "—"}
                   </div>
                 </div>
                 <div className="rounded-control border border-line bg-panelSolid px-2.5 py-1.5">
-                  <div className="text-muted">校准 ECE / Brier</div>
+                  <div className="text-muted">概率偏差（越低越准）</div>
                   <div className="num mt-0.5 font-medium text-ink">
                     {calibrationEce !== null ? calibrationEce.toFixed(4) : "—"} /{" "}
                     {calibrationBrier !== null ? calibrationBrier.toFixed(4) : "—"}
                   </div>
                 </div>
                 <div className="rounded-control border border-line bg-panelSolid px-2.5 py-1.5">
-                  <div className="text-muted">零假设基准 AUC</div>
+                  <div className="text-muted">随机猜测基准</div>
                   <div className="num mt-0.5 font-medium text-ink">
                     {nullBaselineAuc !== null ? nullBaselineAuc.toFixed(3) : "0.500"}
                   </div>
                 </div>
                 <div className="rounded-control border border-line bg-panelSolid px-2.5 py-1.5">
-                  <div className="text-muted">Bootstrap 95% CI</div>
+                  <div className="text-muted">95% 置信区间</div>
                   <div className="num mt-0.5 font-medium text-ink">{bootstrapCiText}</div>
                 </div>
                 <div className="rounded-control border border-line bg-panelSolid px-2.5 py-1.5">
-                  <div className="text-muted">闸门裁决</div>
+                  <div className="text-muted">校验结论</div>
                   <div className="num mt-0.5 font-semibold text-ink">
-                    {gateStatus || activeQualityGate?.label_zh || "PENDING"}
+                    {activeQualityGate?.label_zh || gateMeta.label}
                   </div>
                 </div>
               </div>
               {modelCardNotes.length > 0 ? (
                 <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-nano text-muted">
-                  <span className="font-medium text-inkSoft">已知局限性与口径：</span>
+                  <span className="font-medium text-inkSoft">使用边界说明：</span>
                   {modelCardNotes.map((lim, idx) => (
                     <span key={idx}>• {lim}</span>
                   ))}
@@ -801,7 +788,7 @@ function PredictionsWorkbenchInner() {
                     <div className="flex flex-wrap items-center gap-2">
                       <Sparkles className="h-4 w-4 text-accent" aria-hidden />
                       <span>
-                        单标校准概率 & 15 日历史相似情景带 ·{" "}
+                        单标的校准概率与 15 日情景带 ·{" "}
                         <span className="num font-bold">{selectedSymbol}</span>
                       </span>
                       {activePred ? (
@@ -870,12 +857,12 @@ function PredictionsWorkbenchInner() {
                 {detailLoading || !matchedDetail ? (
                   detailError ? (
                     <ErrorBlock
-                      title={`${selectedSymbol} 预测加载失败`}
+                      title={`${selectedSymbol} 概率推演加载失败`}
                       message={detailError}
                       onRetry={() => loadSymbolDetail(selectedSymbol, true)}
                     />
                   ) : (
-                    <LoadingBlock label={`正在计算 ${selectedSymbol} 的因果校准概率与 15 日情景走廊…`} rows={5} />
+                    <LoadingBlock label={`正在测算 ${selectedSymbol} 的历史校准概率与 15 日情景走廊…`} rows={5} />
                   )
                 ) : (
                   <div className="space-y-3 border-t border-line px-4 py-3.5">
@@ -884,27 +871,27 @@ function PredictionsWorkbenchInner() {
                       <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
                         <div className="glass-subcard p-3">
                           <div className="flex items-center justify-between text-micro">
-                            <span className="text-muted">{horizonDays}日先触上轨概率</span>
-                            <strong className="num text-[16px] text-positive">
+                            <span className="text-muted">{horizonDays}日先触目标概率</span>
+                            <strong className="num text-[16px] text-up">
                               {activeUpProb !== null ? `${(activeUpProb * 100).toFixed(1)}%` : "—"}
                             </strong>
                           </div>
                           <MotionBar
                             percent={Math.round((activeUpProb ?? 0) * 100)}
                             trackClassName="mt-1.5 h-1.5 bg-line"
-                            barClassName="bg-gradient-to-r from-[#26C9BF] to-[#13834F]"
+                            barClassName="bg-gradient-to-r from-[#26C9BF] to-[#2486EC]"
                           />
                           <div className="mt-1 text-[10.5px] text-muted">
-                            止盈屏障 +
+                            目标涨幅 +
                             {activeAtrPct !== null ? (activeAtrPct * upAtrMult).toFixed(1) : "—"}%（
-                            {upAtrMult.toFixed(1)}×ATR）
+                            {upAtrMult.toFixed(1)}×近期波动）
                           </div>
                         </div>
 
                         <div className="glass-subcard p-3">
                           <div className="flex items-center justify-between text-micro">
                             <span className="text-muted">{horizonDays}日先触止损概率</span>
-                            <strong className="num text-[16px] text-negative">
+                            <strong className="num text-[16px] text-down">
                               {activeDownProb !== null ? `${(activeDownProb * 100).toFixed(1)}%` : "—"}
                             </strong>
                           </div>
@@ -914,9 +901,9 @@ function PredictionsWorkbenchInner() {
                             barClassName="bg-gradient-to-r from-[#F59E0B] to-[#C73249]"
                           />
                           <div className="mt-1 text-[10.5px] text-muted">
-                            防守下轨 -
+                            防守止损 -
                             {activeAtrPct !== null ? (activeAtrPct * downAtrMult).toFixed(1) : "—"}%（
-                            {downAtrMult.toFixed(1)}×ATR · 双触止损优先）
+                            {downAtrMult.toFixed(1)}×近期波动）
                           </div>
                         </div>
 
@@ -924,15 +911,15 @@ function PredictionsWorkbenchInner() {
                           <div className="flex items-center justify-between text-micro">
                             <span className="inline-flex items-center gap-1 text-muted">
                               <span>多空概率净差</span>
-                              <InfoTip text="净差 = 10日先触上轨概率 − 10日先触止损概率，单位为百分点（pp），衡量概率差而非预期涨跌幅。" />
+                              <InfoTip text="净差 = 未来 10 日先触目标概率 − 先触止损概率，单位为百分点（pp），反映偏多还是偏防守倾向。" />
                             </span>
                             <strong
                               className={clsx(
                                 "num text-[16px]",
                                 (activeNetEdgePp ?? 0) > 4
-                                  ? "text-positive"
+                                  ? "text-up"
                                   : (activeNetEdgePp ?? 0) < -4
-                                    ? "text-negative"
+                                    ? "text-down"
                                     : "text-ink",
                               )}
                             >
@@ -942,13 +929,13 @@ function PredictionsWorkbenchInner() {
                             </strong>
                           </div>
                           <div className="num text-micro font-medium text-inkSoft">
-                            15日历史相似情景区间（非{horizonDays}日期望收益）：
+                            15 日历史相似情景区间：
                             {activeRetLow !== null && activeRetHigh !== null
                               ? `${activeRetLow >= 0 ? "+" : ""}${activeRetLow}% ~ ${activeRetHigh >= 0 ? "+" : ""}${activeRetHigh}%`
                               : "—"}
                           </div>
                           <div className="text-[10.5px] text-muted">
-                            最新锚价 {fmtMoney(activePred.live_price ?? activePred.last_close, 2, ccy)}
+                            最新参考价 {fmtMoney(activePred.live_price ?? activePred.last_close, 2, ccy)}
                           </div>
                         </div>
                       </div>
@@ -965,17 +952,17 @@ function PredictionsWorkbenchInner() {
                     {/* Action Links to Cross-Verify with Deterministic Engines */}
                     <div className="flex flex-wrap items-center justify-between gap-2 border-t border-line/70 pt-2.5 text-micro">
                       <span className="text-nano text-muted">
-                        已闭合日线截止 {matchedDetail.data_cutoff_date || "—"} · 来源{" "}
+                        已收盘日线截止 {matchedDetail.data_cutoff_date || "—"} · 来源{" "}
                         {matchedDetail.source === "PRECOMPUTED_SNAPSHOT"
-                          ? "预计算校准快照 (<50ms)"
-                          : "单标的已收盘因果推演"}
+                          ? "预计算校准快照"
+                          : "单标的收盘实时测算"}
                       </span>
                       <div className="flex flex-wrap items-center gap-2">
                         <Link
                           href={`/stock/${encodeURIComponent(matchedDetail.symbol)}`}
                           className="inline-flex items-center gap-1 font-medium text-accentStrong hover:underline"
                         >
-                          个股详情 & S/R 锚点
+                          个股详情与支撑压力位
                           <ArrowUpRight className="h-3.5 w-3.5" aria-hidden />
                         </Link>
                         <Link
@@ -983,7 +970,7 @@ function PredictionsWorkbenchInner() {
                           className="inline-flex items-center gap-1 font-medium text-accentStrong hover:underline"
                         >
                           <TrendingUp className="h-3.5 w-3.5" aria-hidden />
-                          缠论结构核验
+                          K 线走势结构核验
                         </Link>
                         <Link
                           href={`/research?symbol=${encodeURIComponent(matchedDetail.symbol)}`}
@@ -1005,7 +992,7 @@ function PredictionsWorkbenchInner() {
                 <CardHeader
                   title={
                     <span className="inline-flex flex-wrap items-center gap-1.5">
-                      <span>多标的 5Y 校准概率观察榜</span>
+                      <span>多标的 5 年概率观察榜</span>
                       {activeSnapshotMeta ? (
                         <Pill tone={activeSnapshotMeta.is_stale ? "caution" : "neutral"}>
                           {activeSnapshotMeta.status_label_zh || "快照状态"}
@@ -1022,7 +1009,7 @@ function PredictionsWorkbenchInner() {
                             ? ` · 距今 ${safeFixed(activeSnapshotMeta?.age_hours, 1)}h`
                             : ""
                         }`
-                      : "按多空概率净差（百分点 pp）排序，点击任意行切换左侧 15 日情景带"
+                      : "按多空概率净差排序，点击任意标的同步查看左侧 15 日情景带"
                   }
                   aside={
                     <SegmentedTabs
@@ -1041,17 +1028,17 @@ function PredictionsWorkbenchInner() {
                 />
 
                 {radarLoading ? (
-                  <LoadingBlock label="正在读取预计算 5Y 校准雷达…" rows={4} />
+                  <LoadingBlock label="正在读取多标的 5 年概率观察榜…" rows={4} />
                 ) : radarError ? (
-                  <ErrorBlock title="雷达读取失败" message={radarError} onRetry={() => loadRadar(true)} />
+                  <ErrorBlock title="观察榜读取失败" message={radarError} onRetry={() => loadRadar(true)} />
                 ) : !radar?.available || radarItems.length === 0 ? (
                   <EmptyBlock
-                    title="尚未生成全市场 5Y 预计算快照"
+                    title="尚未生成全市场 5 年预计算快照"
                     description={
                       radar?.reason ||
                       (canAccessPrivate
-                        ? "左侧已自动为您实时计算单标的推演；点击下方按钮或切回「实战量化分析」直接开展跨市场扫描。"
-                        : "当前云端实例尚未缓存多标的 ML 快照，您可直接使用「实战量化分析」页签免登录扫全市场，或在左侧输入任意代码实时推演。")
+                        ? "左侧已自动为您实时计算单标的推演；点击下方按钮或切回「六维量化体检」直接扫描全市场。"
+                        : "当前实例尚未缓存多标的历史快照，您可直接切换到「六维量化体检」免登录扫描全市场，或在左侧输入任意代码实时推演。")
                     }
                     action={
                       <div className="flex flex-wrap items-center justify-center gap-2">
@@ -1061,7 +1048,7 @@ function PredictionsWorkbenchInner() {
                           onClick={() => handleTabChange("quant")}
                           icon={<Compass className="h-3.5 w-3.5" aria-hidden />}
                         >
-                          切回实战量化雷达
+                          切回六维量化体检
                         </Button>
                         {canAccessPrivate ? (
                           <Button
@@ -1071,7 +1058,7 @@ function PredictionsWorkbenchInner() {
                             onClick={handleTrainSnapshot}
                             icon={<Cpu className="h-3.5 w-3.5" aria-hidden />}
                           >
-                            立即生成 5Y 快照
+                            立即生成 5 年快照
                           </Button>
                         ) : null}
                       </div>
@@ -1082,15 +1069,15 @@ function PredictionsWorkbenchInner() {
                     {filteredItems.length === 0 ? (
                       <EmptyBlock
                         title="当前筛选下无匹配标的"
-                        description="可切回「全部」查看完整横截面校准分布。"
+                        description="可切回「全部」查看完整观察列表。"
                       />
                     ) : (
                       <TableWrap>
                         <thead>
                           <tr>
                             <Th>标的</Th>
-                            <Th align="right">上行 / 回撤</Th>
-                            <Th align="right">净差 (pp)</Th>
+                            <Th align="right">上涨 / 回撤</Th>
+                            <Th align="right">概率净差</Th>
                             <Th align="right">倾向</Th>
                           </tr>
                         </thead>
@@ -1122,11 +1109,11 @@ function PredictionsWorkbenchInner() {
                                   </div>
                                 </Td>
                                 <Td align="right" className="num text-micro">
-                                  <span className="font-semibold text-positive">
+                                  <span className="font-semibold text-up">
                                     {upP !== null ? `${(upP * 100).toFixed(0)}%` : "—"}
                                   </span>
                                   {" / "}
-                                  <span className="text-negative">
+                                  <span className="text-down">
                                     {dnP !== null ? `${(dnP * 100).toFixed(0)}%` : "—"}
                                   </span>
                                 </Td>
@@ -1135,9 +1122,9 @@ function PredictionsWorkbenchInner() {
                                   className={clsx(
                                     "num font-semibold",
                                     (edgePp ?? 0) > 4
-                                      ? "text-positive"
+                                      ? "text-up"
                                       : (edgePp ?? 0) < -4
-                                        ? "text-negative"
+                                        ? "text-down"
                                         : "text-inkSoft",
                                   )}
                                 >
@@ -1164,16 +1151,16 @@ function PredictionsWorkbenchInner() {
                 )}
               </Card>
 
-              {/* Top-10 Causal Feature Importance */}
+              {/* Top-10 Core Signal Factor Contributions */}
               <Card>
                 <CardHeader
-                  title="LightGBM 核心因果特征贡献度 (Top 10)"
-                  description="综合双向模型的分裂增益占比，透明披露驱动概率排序的主导量价与宏观因子。"
+                  title="核心判断因子贡献榜（前 10 项）"
+                  description="展示本次历史概率测算中权重最高的量价、趋势与大盘宏观因子。"
                 />
                 {activeImportance.length === 0 ? (
                   <EmptyBlock
-                    title="暂无特征贡献拆解"
-                    description="完成模型训练后将展示 Top 10 因子权重。"
+                    title="暂无因子权重拆解"
+                    description="生成 5 年概率快照后将展示前 10 项核心驱动因子。"
                   />
                 ) : (
                   <div className="space-y-2 border-t border-line px-4 py-3">
@@ -1184,7 +1171,6 @@ function PredictionsWorkbenchInner() {
                           <div className="flex items-center justify-between text-micro">
                             <span className="font-medium text-inkSoft">
                               {FEATURE_LABELS_ZH[f.feature] || f.feature}
-                              <code className="ml-1.5 font-mono text-[10px] text-muted">{f.feature}</code>
                             </span>
                             <span className="num font-semibold text-ink">{imp.toFixed(1)}%</span>
                           </div>
@@ -1202,8 +1188,32 @@ function PredictionsWorkbenchInner() {
             </div>
           </div>
 
-          {/* v3.7 Purged OOS Orderflow Feature Ablation Scorecard */}
-          <OrderflowAblationCard />
+          {/* Progressive Disclosure: Advanced Orderflow Factor Gain Verification */}
+          <Card>
+            <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-3">
+              <div>
+                <div className="text-body font-semibold text-ink">
+                  进阶模型诊断：资金流因子增益对比
+                </div>
+                <div className="text-micro text-muted">
+                  对比纯量价基础版与叠加资金流增强版在历史独立考核窗口上的真实胜率差异（默认折叠以保持界面清爽）。
+                </div>
+              </div>
+              <Button
+                size="sm"
+                variant="secondary"
+                onClick={() => setAblationOpen((v) => !v)}
+                aria-expanded={ablationOpen}
+              >
+                {ablationOpen ? "收起进阶诊断" : "展开进阶诊断"}
+              </Button>
+            </div>
+            <Collapsible open={ablationOpen}>
+              <div className="border-t border-line p-3">
+                <OrderflowAblationCard />
+              </div>
+            </Collapsible>
+          </Card>
         </div>
       )}
     </div>
@@ -1212,7 +1222,7 @@ function PredictionsWorkbenchInner() {
 
 export default function PredictionsPage() {
   return (
-    <Suspense fallback={<LoadingBlock label="正在初始化量化分析与 AI 推演工作台…" rows={5} />}>
+    <Suspense fallback={<LoadingBlock label="正在打开投研分析工作台…" rows={5} />}>
       <PredictionsWorkbenchInner />
     </Suspense>
   );
