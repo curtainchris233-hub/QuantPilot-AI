@@ -2,7 +2,7 @@
 
 import clsx from "clsx";
 import Link from "next/link";
-import { ReactNode, useEffect, useId, useState } from "react";
+import { type ElementType, ReactNode, useEffect, useId, useState } from "react";
 import { AlertCircle, Check, Loader2, RefreshCw } from "lucide-react";
 import { AnimatedNumber, MotionTabs, type MotionTabItem } from "@/components/motion";
 import { usePreferences } from "@/lib/preferences";
@@ -25,7 +25,7 @@ export function Card({
   children: ReactNode;
   className?: string;
   variant?: "glass" | "dense" | "subtle";
-  as?: any;
+  as?: ElementType;
 }) {
   const surface =
     variant === "dense"
@@ -762,11 +762,13 @@ export function Notice({
 
 export function PageHead({
   title,
+  stage,
   subtitle,
   meta,
   action,
 }: {
   title: string;
+  stage?: string;
   subtitle?: ReactNode;
   meta?: ReactNode;
   action?: ReactNode;
@@ -774,8 +776,15 @@ export function PageHead({
   return (
     <div className="flex flex-wrap items-end justify-between gap-3">
       <div className="min-w-0">
+        {stage ? (
+          <div className="mb-1 text-[11px] font-semibold tracking-[0.06em] text-accentStrong/90">
+            {stage}
+          </div>
+        ) : null}
         <h1 className="text-h1 font-bold tracking-tight text-ink">{title}</h1>
-        {subtitle ? <p className="mt-1 text-body text-inkSoft">{subtitle}</p> : null}
+        {subtitle ? (
+          <p className="mt-1 max-w-[780px] text-body leading-relaxed text-inkSoft">{subtitle}</p>
+        ) : null}
         {meta ? <div className="mt-1.5">{meta}</div> : null}
       </div>
       {action ? <div className="flex shrink-0 flex-wrap items-center gap-2">{action}</div> : null}

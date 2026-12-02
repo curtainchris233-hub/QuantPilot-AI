@@ -40,9 +40,9 @@ export function BrierCalibrationCard({
         <div className="flex flex-wrap items-center gap-1.5">
           <Scale className="h-3.5 w-3.5 text-accent" aria-hidden />
           <span className="text-micro font-semibold text-ink">
-            Brier 概率自我计分与 T1 止损竞速校准（v3.6）
+            历史预测准确度与止盈止损校准
           </span>
-          <InfoTip text="仅在触发日之后的已收盘日线结算：Target 1 先于止损触及记为 WIN，止损先触及或同日双触（日内先后未知）一律按保守原则记为 LOSS。满 20 笔已结算后按 实际命中率 / 预测均值 向下修正胜率（只降不升）。" />
+          <InfoTip text="仅在信号触发次日起按已收盘日线结算：先触及目标位记为命中，先触及止损位或同日双触一律按保守原则记为未命中。满 20 笔后按实际命中率对偏高预估做向下校准（只降不升）。" />
         </div>
         <div className="flex flex-wrap items-center gap-1.5">
           <Pill tone={brierTone(brier_score)}>

@@ -179,10 +179,10 @@ export function contextualSymbolHref(symbol: string, pathname: string): string {
 }
 
 export function contextualSymbolModuleLabel(pathname: string): string {
-  if (pathname.startsWith("/research")) return "研报";
-  if (pathname.startsWith("/trend")) return "趋势";
-  if (pathname.startsWith("/predictions")) return "预测";
-  return "详情";
+  if (pathname.startsWith("/research")) return "AI 研报";
+  if (pathname.startsWith("/trend")) return "K 线趋势";
+  if (pathname.startsWith("/predictions")) return "量化分析";
+  return "个股详情";
 }
 
 /** Collapse accidental double Chinese/ASCII periods (P2-02). */

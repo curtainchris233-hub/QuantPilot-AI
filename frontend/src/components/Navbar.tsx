@@ -58,6 +58,14 @@ import {
   rememberSymbolGlobal,
   relativeTimeZh,
 } from "@/lib/format";
+import {
+  INVESTOR_GLOSSARY,
+  NAV_GROUPS,
+  PRIMARY_NAV_ITEMS,
+  isNavHrefActive,
+  resolvePageContext,
+  type NavIconKey,
+} from "@/lib/navigation";
 import { usePresence } from "@/lib/motion";
 import { usePreferences } from "@/lib/preferences";
 import { useViewer } from "@/lib/viewer";
@@ -66,50 +74,17 @@ import { SyncConflictModal } from "@/components/SyncConflictModal";
 import { IconSwap, useToast } from "@/components/motion";
 import { GlacierSidebarBackdrop, QuantPilotLogo } from "@/components/GlacierArtwork";
 
-const SIDEBAR_NAV = [
-  { href: "/", label: "投资工作台", shortLabel: "工作台", desc: "日报 · 机会 · 风险 · 脉搏", icon: Home },
-  { href: "/predictions", label: "AI 预测", shortLabel: "预测", desc: "实战量化 · AI 推演 · 影子盘", icon: Sparkles },
-  { href: "/trend", label: "K 线趋势", shortLabel: "趋势", desc: "缠论 · 共振 · 历史回放", icon: TrendingUp },
-  { href: "/research", label: "AI 研报", shortLabel: "研报", desc: "三分钟结论 · 证据链", icon: BookOpenText },
-  { href: "/screener", label: "选股雷达", shortLabel: "选股", desc: "跨市场多因子扫描", icon: Compass },
-  { href: "/strategy", label: "策略中心", shortLabel: "策略", desc: "四步检验 · 因子 · 组合", icon: FlaskConical },
-  { href: "/signals", label: "信号中心", shortLabel: "信号", desc: "正式账本 · 虚拟盘 · 日报", icon: CircleAlert },
-  { href: "/trading", label: "自动交易", shortLabel: "交易", desc: "模拟盘 · 授权 · 硬风控", icon: ShieldCheck },
-  { href: "/settings", label: "系统配置", shortLabel: "配置", desc: "偏好 · 通知 · 风控 · 诊断", icon: Settings2 },
-] as const;
-
-const QUANT_GLOSSARY = [
-  {
-    term: "缠论中枢与 1B / 2B / 3B",
-    summary: "至少三笔重叠构成的价格密集成交区为中枢（ZG/ZD）。1B 为趋势背驰转折点，2B 为回抽确认，3B 为突破回踩不破 ZG 的趋势延续观察点；对应 1S/2S/3S 为卖方结构。",
-    boundary: "属于结构化规则识别，需结合量能与止损位使用，不代表确定性涨跌。",
-  },
-  {
-    term: "L1 / L2 / L3 三级信号",
-    summary: "L1 为优先处理的风险退出或止损预警；L2 为满足已验证规则、待人工复核的交易计划（非自动下单指令）；L3 为观察池跟踪。",
-    boundary: "数据过期或策略未通过验真时不会升级为正式 L2 机会。",
-  },
-  {
-    term: "样本外（OOS）与走步验证（WFO）",
-    summary: "将历史数据严格拆分为开发集与未参与调参的保留样本外区间，并用滚动窗口检验参数在不同市场阶段的一致性。",
-    boundary: "防止在单一历史区间反复试参制造虚假高收益。",
-  },
-  {
-    term: "DSR 与 PBO 过拟合检验",
-    summary: "DSR（去偏夏普比率）对累计参数尝试次数做多重检验惩罚；PBO（回测过拟合概率）评估样本内最优参数在样本外跑输中位数的风险。",
-    boundary: "每次试验均计入累计分母，避免只展示幸存最优回测。",
-  },
-  {
-    term: "零资金影子盘与模拟成交",
-    summary: "影子盘以零真实资金按实时收盘行情记录不可篡改的信号触发与理论滑点；模拟成交进一步演练订单拆分、部分成交与风控拒单。",
-    boundary: "研究性试跑与正式准入考核分轨统计，未达标不得申请实盘授权。",
-  },
-  {
-    term: "硬风控与全局急停（Kill-Switch）",
-    summary: "服务端独立校验仓位上限、单笔风险、日内回撤与分策略授权；触发全局急停后立即阻断新开仓并撤销在途未成交委托。",
-    boundary: "前端隐藏不能替代服务端风控，已有持仓按既定风控策略处理。",
-  },
-] as const;
+const NAV_ICON_MAP: Record<NavIconKey, typeof Home> = {
+  home: Home,
+  screener: Compass,
+  trend: TrendingUp,
+  quant: Sparkles,
+  research: BookOpenText,
+  strategy: FlaskConical,
+  signals: CircleAlert,
+  shadow: ShieldCheck,
+  settings: Settings2,
+};
 
 function readRecent(): string[] {
   if (typeof window === "undefined") return [];
@@ -131,36 +106,12 @@ export function rememberSymbol(symbol: string) {
   rememberSymbolGlobal(symbol);
 }
 
-function isActive(pathname: string, href: string) {
-  if (href === "/") return pathname === "/";
-  return pathname === href || pathname.startsWith(`${href}/`);
-}
-
-function resolvePageContext(pathname: string): { title: string; desc: string } {
-  const nav = SIDEBAR_NAV.find((t) => isActive(pathname, t.href));
-  if (nav) return { title: nav.label, desc: nav.desc };
-  if (pathname.startsWith("/stock/")) {
-    const sym = decodeURIComponent(pathname.replace("/stock/", "").split("/")[0] || "");
-    return { title: sym ? `个股详情 · ${sym.toUpperCase()}` : "个股详情", desc: "多维评分 · K 线 · 订单流与交易计划" };
-  }
-  if (pathname.startsWith("/login")) {
-    return { title: "账户与访问控制", desc: "公开只读与授权管理员权限切换" };
-  }
-  if (pathname.startsWith("/privacy")) {
-    return { title: "隐私说明", desc: "数据范围 · 本地偏好与账户隔离" };
-  }
-  if (pathname.startsWith("/terms")) {
-    return { title: "使用条款与免责声明", desc: "研究边界 · 模拟验证与风险提示" };
-  }
-  return { title: "QuantPilot AI", desc: "跨市场可追溯投研与量化策略验证工作台" };
-}
-
 function modeBadgeMeta(policy: RiskPolicyData | null): { label: string; dot: string } {
-  if (!policy) return { label: "模拟盘", dot: "bg-accent" };
+  if (!policy) return { label: "自动影子盘", dot: "bg-accent" };
   if (policy.kill_switch_active) return { label: "急停锁定", dot: "bg-negative" };
   if (policy.execution_mode === "LIVE_AUTO") return { label: "全自动实盘", dot: "bg-positive" };
-  if (policy.execution_mode === "SEMI_AUTO") return { label: "半自动审批", dot: "bg-caution" };
-  return { label: "只读模拟", dot: "bg-accent" };
+  if (policy.execution_mode === "SEMI_AUTO") return { label: "人工确认执行", dot: "bg-caution" };
+  return { label: "影子模拟", dot: "bg-accent" };
 }
 
 export function NavBar({
@@ -264,7 +215,7 @@ export function NavBar({
   const [sidePill, setSidePill] = useState({ y: 0, h: 0, ready: false, animate: false });
 
   const activeSideHref = useMemo(
-    () => SIDEBAR_NAV.find((t) => isActive(pathname, t.href))?.href || null,
+    () => PRIMARY_NAV_ITEMS.find((t) => isNavHrefActive(pathname, t.href))?.href || null,
     [pathname],
   );
 
@@ -613,56 +564,60 @@ export function NavBar({
     const labels: { key: SubsystemV2Key; name: string; fallbackDesc: string; fallbackStatus: string }[] = [
       {
         key: "auth",
-        name: "身份与权限域",
-        fallbackDesc: isVisitor ? "公开只读访客模式" : runtimeMode === "local_research" ? "本地研究所有者（禁触实盘）" : "已授权完整模式",
+        name: "访问模式与权限",
+        fallbackDesc: isVisitor
+          ? "公开研究模式（自动影子盘免登录可用）"
+          : runtimeMode === "local_research"
+            ? "本地研究模式（真实券商已隔离）"
+            : "已授权账户模式",
         fallbackStatus: legacy?.auth_role?.status || (isVisitor ? "PUBLIC_READ_ONLY" : "OK"),
       },
       {
         key: "local_engine",
-        name: "本地分析与任务引擎",
-        fallbackDesc: "Parquet + DuckDB 推送与本地异步任务",
+        name: "本地分析引擎",
+        fallbackDesc: "历史行情读取、回测与后台任务处理",
         fallbackStatus: health ? "OK" : "STANDBY",
       },
       {
         key: "data_feeds",
-        name: "多源行情网关",
-        fallbackDesc: legacy?.market_data?.label_zh || "实时/收盘多源行情与降级熔断",
+        name: "多市场行情源",
+        fallbackDesc: legacy?.market_data?.label_zh || "美股、港股、A 股与加密行情获取",
         fallbackStatus: legacy?.market_data?.status || (health ? "OK" : "UNKNOWN"),
       },
       {
         key: "cloud_api",
-        name: "云端协同接口",
-        fallbackDesc: "版本化同步与云端复验服务",
+        name: "云端同步服务",
+        fallbackDesc: "自选清单、偏好与策略草稿同步",
         fallbackStatus: isOffline ? "OFFLINE" : health ? "OK" : "STANDBY",
       },
       {
         key: "background_scan",
-        name: "后台 60s 巡检",
-        fallbackDesc: legacy?.scheduler_worker?.label_zh || "L1/L2/L3 异动监测",
+        name: "后台巡检任务",
+        fallbackDesc: legacy?.scheduler_worker?.label_zh || "定时扫描跨市场异动与策略信号",
         fallbackStatus: legacy?.scheduler_worker?.status || "STANDBY",
       },
       {
         key: "daily_report_scheduler",
-        name: "08:00 日报调度",
-        fallbackDesc: "北京时间 08:00 跨市场投研日报",
+        name: "每日早报定时",
+        fallbackDesc: "每天 08:00 自动生成跨市场行动早报",
         fallbackStatus: runtimeMode === "local_research" ? "DISABLED_LOCAL" : "STANDBY",
       },
       {
         key: "notification_channels",
-        name: "邮件与外部推送",
-        fallbackDesc: legacy?.email_push?.label_zh || "Resend 幂等投递与 Webhook",
+        name: "邮件提醒通道",
+        fallbackDesc: legacy?.email_push?.label_zh || "交易机会提醒与早报邮件发送",
         fallbackStatus: legacy?.email_push?.status || "UNCONFIGURED",
       },
       {
         key: "broker_execution",
-        name: "OMS 与硬风控",
-        fallbackDesc: legacy?.broker_trading?.label_zh || "服务端硬风控、急停与账户隔离",
+        name: "风控与实盘安全锁",
+        fallbackDesc: legacy?.broker_trading?.label_zh || "真实资金默认关闭，服务端风控守护",
         fallbackStatus: legacy?.broker_trading?.status || "READY",
       },
       {
         key: "database",
-        name: "数据库存储层",
-        fallbackDesc: health?.persistence_backend || "SQLite WAL / PostgreSQL",
+        name: "数据存储服务",
+        fallbackDesc: health?.database_connected ? "策略账本与历史记录正常落盘" : "等待数据库连接",
         fallbackStatus: health?.database_connected ? "OK" : health ? "DEGRADED" : "UNKNOWN",
       },
     ];
@@ -691,7 +646,7 @@ export function NavBar({
       >
         <div className="flex items-center justify-between border-b border-line px-3.5 py-2.5">
           <span className="text-label font-semibold text-ink">
-            实时提醒与待复核
+            提醒与待确认
             {totalNotif > 0 ? (
               <span className="num ml-1.5 rounded-pill bg-accentSoft px-1.5 py-0.5 text-[10px] font-semibold text-accentStrong">
                 {totalNotif}
@@ -710,32 +665,32 @@ export function NavBar({
             </button>
           ) : (
             <span className="text-nano text-muted">
-              {isVisitor ? "公开只读" : "已清空"}
+              {isVisitor ? "自动影子盘开放中" : "已全部查看"}
             </span>
           )}
         </div>
         <div className="max-h-72 space-y-1.5 overflow-y-auto p-2.5">
           {isVisitor ? (
             <div className="rounded-subcard border border-line bg-panelAlt/80 p-3 text-micro leading-relaxed text-inkSoft">
-              <div className="font-semibold text-ink">私有实时提醒需管理员登录</div>
+              <div className="font-semibold text-ink">影子盘买卖机会已免登录开放</div>
               <p className="mt-1 text-muted">
-                公开访客可前往信号中心查看分级规则与固定流程示例；个人自选异动、L1/L2 实时推送与待复核委托仅向已授权账户开放。
+                前往「信号中心」即可查看今日机会、每日早晚报与盘中异动；如需同步个人专属价格预警或待审实盘单，再登录账户即可。
               </p>
               <div className="mt-2.5 flex items-center gap-2">
                 <Link
-                  href={loginHref}
+                  href="/signals"
                   onClick={() => setNotifOpen(false)}
                   className="btn-glacier-primary inline-flex items-center gap-1 rounded-pill px-2.5 py-1 text-nano font-semibold"
                 >
-                  <LogIn className="h-3 w-3" aria-hidden />
-                  管理员登录
+                  查看今日买卖机会
                 </Link>
                 <Link
-                  href="/signals"
+                  href={loginHref}
                   onClick={() => setNotifOpen(false)}
-                  className="pressable rounded-pill border border-line bg-panelSolid px-2.5 py-1 text-nano font-medium text-inkSoft hover:text-accentStrong"
+                  className="pressable inline-flex items-center gap-1 rounded-pill border border-line bg-panelSolid px-2.5 py-1 text-nano font-medium text-inkSoft hover:text-accentStrong"
                 >
-                  查看信号分级说明
+                  <LogIn className="h-3 w-3" aria-hidden />
+                  账户登录
                 </Link>
               </div>
             </div>
@@ -747,7 +702,7 @@ export function NavBar({
                   onClick={() => setNotifOpen(false)}
                   className="pressable flex items-center justify-between rounded-subcard border border-caution/25 bg-cautionSoft/85 px-3 py-2 text-label text-ink hover:bg-cautionSoft"
                 >
-                  <span className="font-medium">半自动待人工确认委托</span>
+                  <span className="font-medium">待人工确认委托</span>
                   <span className="num rounded-pill bg-caution px-2 py-0.5 text-nano font-semibold text-white">
                     {pendingOrders} 笔
                   </span>
@@ -771,7 +726,7 @@ export function NavBar({
                   </Link>
                 ))
               ) : pendingOrders === 0 ? (
-                <div className="py-5 text-center text-label text-muted">暂无未读结构变化或待审单</div>
+                <div className="py-5 text-center text-label text-muted">暂无新的走势提醒或待审委托</div>
               ) : null}
             </>
           )}
@@ -789,7 +744,7 @@ export function NavBar({
             onClick={() => setNotifOpen(false)}
             className="group inline-flex items-center gap-0.5 font-medium text-accentStrong hover:underline"
           >
-            查看趋势监测
+            查看 K 线趋势
             <ChevronRight className="qp-icon-nudge-r h-3.5 w-3.5" aria-hidden />
           </Link>
         </div>
@@ -838,7 +793,7 @@ export function NavBar({
                 QuantPilot AI
               </span>
               <span className="block truncate text-[10.5px] tracking-[0.02em] text-muted">
-                证据投研 · 策略验真
+                多市场投研 · 影子盘验真
               </span>
             </span>
           </Link>
@@ -855,8 +810,8 @@ export function NavBar({
           ) : null}
         </div>
 
-        {/* Primary Navigation Links */}
-        <nav aria-label="主导航" className="relative z-10 min-h-0 w-full flex-1 overflow-y-auto px-2.5 py-2">
+        {/* Primary Navigation Links (4-Stage Investor Workflow) */}
+        <nav aria-label="主导航" className="relative z-10 min-h-0 w-full flex-1 overflow-y-auto px-2.5 py-1.5">
           <div ref={sideListRef} className="relative">
             {sidePill.ready ? (
               <span
@@ -872,75 +827,95 @@ export function NavBar({
                 )}
               />
             ) : null}
-            <ul className="relative z-10 flex flex-col gap-1">
-              {SIDEBAR_NAV.map((item) => {
-                const active = isActive(pathname, item.href);
-                const Icon = item.icon;
-                const badge =
-                  item.href === "/trend"
-                    ? trendUnread
-                    : item.href === "/trading"
-                      ? pendingOrders
-                      : 0;
-                return (
-                  <li key={item.href}>
-                    <Link
-                      ref={(el) => {
-                        sideItemRefs.current[item.href] = el;
-                      }}
-                      href={item.href}
-                      aria-current={active ? "page" : undefined}
-                      aria-label={`${item.label}（${item.desc}）`}
-                      title={collapsed ? `${item.label} · ${item.desc}` : undefined}
+            <div className="relative z-10 space-y-2.5">
+              {NAV_GROUPS.map((group, groupIdx) => (
+                <div key={group.id}>
+                  {collapsed ? (
+                    groupIdx > 0 ? (
+                      <div className="mx-2 my-1.5 h-px bg-line/70" aria-hidden />
+                    ) : null
+                  ) : (
+                    <div
                       className={clsx(
-                        "pressable relative flex w-full rounded-[12px]",
-                        collapsed
-                          ? "flex-col items-center gap-1 px-1 py-2"
-                          : "items-center gap-2.5 px-3 py-2.5",
-                        active ? "text-white" : "text-inkSoft hover:bg-panelAlt/80 hover:text-ink",
+                        "px-3 pb-1 text-[10.5px] font-semibold tracking-[0.06em] text-muted/85",
+                        groupIdx > 0 && "pt-0.5",
                       )}
                     >
-                      <Icon
-                        className={clsx(
-                          "shrink-0 transition-colors duration-fast",
-                          collapsed ? "h-[18px] w-[18px]" : "h-[17px] w-[17px]",
-                          active ? "text-white" : "text-inkSoft",
-                        )}
-                        aria-hidden
-                      />
-                      {collapsed ? (
-                        <>
-                          <span className="whitespace-nowrap text-[10.5px] font-medium leading-none tracking-tight">
-                            {item.shortLabel}
-                          </span>
-                          {badge > 0 ? (
-                            <span className="num animate-qp-badge-pop absolute right-1.5 top-1.5 rounded-full bg-negative px-1 text-[9px] font-semibold leading-tight text-white shadow-sm">
-                              {badge > 9 ? "9+" : badge}
-                            </span>
-                          ) : null}
-                        </>
-                      ) : (
-                        <>
-                          <span className="min-w-0 flex-1 truncate text-[13.5px] font-medium leading-tight">
-                            {item.label}
-                          </span>
-                          {badge > 0 ? (
-                            <span
+                      {group.label}
+                    </div>
+                  )}
+                  <ul className="flex flex-col gap-0.5">
+                    {group.items.map((item) => {
+                      const active = isNavHrefActive(pathname, item.href);
+                      const Icon = NAV_ICON_MAP[item.iconKey];
+                      const badge =
+                        item.href === "/trend"
+                          ? trendUnread
+                          : item.href === "/trading"
+                            ? pendingOrders
+                            : 0;
+                      return (
+                        <li key={item.href}>
+                          <Link
+                            ref={(el) => {
+                              sideItemRefs.current[item.href] = el;
+                            }}
+                            href={item.href}
+                            aria-current={active ? "page" : undefined}
+                            aria-label={`${item.label}（${item.desc}）`}
+                            title={collapsed ? `${item.label} · ${item.desc}` : undefined}
+                            className={clsx(
+                              "pressable relative flex w-full rounded-[12px]",
+                              collapsed
+                                ? "flex-col items-center gap-1 px-1 py-2"
+                                : "items-center gap-2.5 px-3 py-2",
+                              active ? "text-white" : "text-inkSoft hover:bg-panelAlt/80 hover:text-ink",
+                            )}
+                          >
+                            <Icon
                               className={clsx(
-                                "num animate-qp-badge-pop rounded-full px-1.5 py-0.5 text-[10.5px] font-semibold leading-none",
-                                active ? "bg-white/25 text-white" : "bg-negative text-white",
+                                "shrink-0 transition-colors duration-fast",
+                                collapsed ? "h-[18px] w-[18px]" : "h-[16.5px] w-[16.5px]",
+                                active ? "text-white" : "text-inkSoft",
                               )}
-                            >
-                              {badge}
-                            </span>
-                          ) : null}
-                        </>
-                      )}
-                    </Link>
-                  </li>
-                );
-              })}
-            </ul>
+                              aria-hidden
+                            />
+                            {collapsed ? (
+                              <>
+                                <span className="whitespace-nowrap text-[10.5px] font-medium leading-none tracking-tight">
+                                  {item.shortLabel}
+                                </span>
+                                {badge > 0 ? (
+                                  <span className="num animate-qp-badge-pop absolute right-1.5 top-1.5 rounded-full bg-negative px-1 text-[9px] font-semibold leading-tight text-white shadow-sm">
+                                    {badge > 9 ? "9+" : badge}
+                                  </span>
+                                ) : null}
+                              </>
+                            ) : (
+                              <>
+                                <span className="min-w-0 flex-1 truncate text-[13.5px] font-medium leading-tight">
+                                  {item.label}
+                                </span>
+                                {badge > 0 ? (
+                                  <span
+                                    className={clsx(
+                                      "num animate-qp-badge-pop rounded-full px-1.5 py-0.5 text-[10.5px] font-semibold leading-none",
+                                      active ? "bg-white/25 text-white" : "bg-negative text-white",
+                                    )}
+                                  >
+                                    {badge}
+                                  </span>
+                                ) : null}
+                              </>
+                            )}
+                          </Link>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                </div>
+              ))}
+            </div>
           </div>
 
           {/* Contextual Recent Symbols (preserves Research / Trend / Predictions module!) */}
@@ -955,7 +930,7 @@ export function NavBar({
                   <li key={s}>
                     <Link
                       href={contextualSymbolHref(s, pathname)}
-                      title={`在当前${recentModuleLabel}模块查看 ${s}`}
+                      title={`在${recentModuleLabel}中查看 ${s}`}
                       className="num pressable inline-block rounded-pill border border-line bg-panelSolid px-2.5 py-0.5 text-micro font-medium text-inkSoft shadow-sm hover:-translate-y-[1px] hover:border-accent/45 hover:text-accentStrong"
                     >
                       {s}
@@ -967,7 +942,7 @@ export function NavBar({
           ) : null}
         </nav>
 
-        {/* Bottom 5-Subsystem Health Card (or Expand Button when collapsed) */}
+        {/* Bottom Service Health Card (or Expand Button when collapsed) */}
         <div
           ref={healthCardRef}
           className={clsx(
@@ -992,13 +967,11 @@ export function NavBar({
                 onClick={() => setHealthPopoverOpen((v) => !v)}
                 aria-expanded={healthPopoverOpen}
                 className="pressable-tile w-full rounded-[14px] border border-line bg-panelSolid/90 px-3 py-2.5 text-left shadow-subcard backdrop-blur-md hover:border-accent/35"
-                title="点击查看五大子系统运行状态与数据时间"
+                title="点击查看各项服务运行状态与最近检查时间"
               >
                 <div className="flex items-center justify-between gap-2">
-                  <span className="text-label font-semibold text-ink">服务状态</span>
-                  <span className="num rounded-pill bg-accentSoft px-1.5 py-0.5 text-[10px] font-semibold text-accentStrong">
-                    v{health?.version || "4.5.0"}
-                  </span>
+                  <span className="text-label font-semibold text-ink">系统状态</span>
+                  <span className="text-[10.5px] font-medium text-accentStrong">详情</span>
                 </div>
                 <div className="mt-1.5 flex items-center gap-1.5 text-micro text-inkSoft">
                   <span
@@ -1028,16 +1001,16 @@ export function NavBar({
               {healthPopoverOpen ? (
                 <div
                   role="dialog"
-                  aria-label="九大子系统服务状态摘要"
+                  aria-label="系统运行状态详情"
                   className="glass-card-dense absolute bottom-full left-3 z-50 mb-2 w-[300px] p-3 shadow-raised"
                 >
                   <div className="flex items-center justify-between gap-2 border-b border-line pb-2">
                     <div>
                       <div className="text-label font-semibold text-ink">{healthStatusLabelZh}</div>
                       <div className="num text-[10px] text-muted">
-                        探针时间：{lastHealthCheckedAt ? relativeTimeZh(lastHealthCheckedAt) : "检测中"}
+                        检查时间：{lastHealthCheckedAt ? relativeTimeZh(lastHealthCheckedAt) : "检测中"}
                         {typeof health?.probe_latency_ms === "number"
-                          ? ` · ${health.probe_latency_ms.toFixed(0)}ms`
+                          ? ` · 响应 ${health.probe_latency_ms.toFixed(0)}ms`
                           : ""}
                       </div>
                     </div>
@@ -1045,7 +1018,7 @@ export function NavBar({
                       type="button"
                       onClick={handleManualHealthProbe}
                       disabled={probingHealth}
-                      aria-label="立即重新检测健康状态"
+                      aria-label="立即重新检查系统状态"
                       className="pressable rounded-pill border border-line bg-panelAlt p-1.5 text-inkSoft hover:text-accentStrong disabled:opacity-50"
                     >
                       <RefreshCw className={clsx("h-3.5 w-3.5", probingHealth && "qp-spinner")} aria-hidden />
@@ -1103,7 +1076,7 @@ export function NavBar({
                       onClick={() => setHealthPopoverOpen(false)}
                       className="font-medium text-accentStrong hover:underline"
                     >
-                      打开系统配置与诊断 →
+                      前往系统设置与诊断 →
                     </Link>
                   </div>
                 </div>
@@ -1113,7 +1086,7 @@ export function NavBar({
         </div>
       </aside>
 
-      {/* Desktop (md+) Sticky Glacier Top Toolbar — Single Nav Architecture (no duplicate 8-item tab bar!) */}
+      {/* Desktop (md+) Sticky Glacier Top Toolbar — Single Nav Architecture */}
       <header
         className={clsx(
           "glass-topbar sticky top-0 z-30 hidden h-[60px] items-center transition-[padding-left] duration-gentle ease-in-out-apple md:flex",
@@ -1121,17 +1094,22 @@ export function NavBar({
         )}
       >
         <div className="mx-auto flex w-full max-w-[1620px] items-center justify-between gap-3 px-4 lg:px-6">
-          {/* Left Contextual Workspace Breadcrumb + Runtime Mode Banner + Updated Provenance */}
+          {/* Left Contextual Workspace Breadcrumb + Runtime Mode Banner */}
           <div className="flex min-w-0 items-center gap-2.5">
             <span className="glacier-accent-bar" aria-hidden />
             <div className="min-w-0">
               <div className="flex items-center gap-2">
+                {pageCtx.stageLabel ? (
+                  <span className="hidden text-micro font-medium text-muted xl:inline">
+                    {pageCtx.stageLabel} /
+                  </span>
+                ) : null}
                 <span className="truncate text-lead font-semibold tracking-tight text-ink">
                   {pageCtx.title}
                 </span>
                 <span
                   data-testid="runtime-mode-banner"
-                  title={`${runtimeBanner.labelZh} (${runtimeBanner.labelEn}) · 数据/探针更新时间：${lastHealthCheckedAt || "检测中"}`}
+                  title={`${runtimeBanner.labelZh} (${runtimeBanner.labelEn}) · 状态更新时间：${lastHealthCheckedAt || "检测中"}`}
                   className={clsx(
                     "inline-flex shrink-0 items-center gap-1.5 rounded-pill border px-2 py-0.5 text-[10.5px] font-semibold",
                     runtimeBanner.toneClass,
@@ -1323,8 +1301,8 @@ export function NavBar({
                             }}
                             className="pressable flex w-full items-center justify-between rounded-control px-2.5 py-1.5 text-left text-label text-ink hover:bg-accentSoft/70"
                           >
-                            <span>个股详情与 K 线评分</span>
-                            <span className="text-nano text-muted">/stock</span>
+                            <span>个股详情与综合评分</span>
+                            <ChevronRight className="h-3.5 w-3.5 text-muted" aria-hidden />
                           </button>
                           <button
                             type="button"
@@ -1334,8 +1312,19 @@ export function NavBar({
                             }}
                             className="pressable flex w-full items-center justify-between rounded-control px-2.5 py-1.5 text-left text-label text-ink hover:bg-accentSoft/70"
                           >
-                            <span>缠论结构与多周期共振</span>
+                            <span>K 线趋势与历史复盘</span>
                             <TrendingUp className="h-3.5 w-3.5 text-accent" aria-hidden />
+                          </button>
+                          <button
+                            type="button"
+                            onMouseDown={(e) => {
+                              e.preventDefault();
+                              navigateSymbol(normalizedQuery, "predictions");
+                            }}
+                            className="pressable flex w-full items-center justify-between rounded-control px-2.5 py-1.5 text-left text-label text-ink hover:bg-accentSoft/70"
+                          >
+                            <span>量化分析与历史胜率</span>
+                            <Sparkles className="h-3.5 w-3.5 text-accent" aria-hidden />
                           </button>
                           <button
                             type="button"
@@ -1345,7 +1334,7 @@ export function NavBar({
                             }}
                             className="pressable flex w-full items-center justify-between rounded-control px-2.5 py-1.5 text-left text-label text-ink hover:bg-accentSoft/70"
                           >
-                            <span>三分钟结论与证据链研报</span>
+                            <span>AI 研报与证据来源</span>
                             <BookOpenText className="h-3.5 w-3.5 text-accent" aria-hidden />
                           </button>
                         </div>
@@ -1467,8 +1456,8 @@ export function NavBar({
             <button
               type="button"
               onClick={() => setJobsOpen(true)}
-              aria-label="打开后台任务中心"
-              title="后台任务中心：查看或取消正在运行的回测与选股扫描"
+              aria-label="打开运行任务"
+              title="运行任务：查看或取消正在执行的回测与选股扫描"
               className="pressable inline-flex h-9 items-center gap-1.5 rounded-pill border border-line bg-panelSolid/90 px-2.5 text-micro font-medium text-inkSoft shadow-sm hover:border-lineStrong hover:text-ink"
             >
               <Cpu className="h-3.5 w-3.5 text-accent" aria-hidden />
@@ -1479,22 +1468,22 @@ export function NavBar({
             <button
               type="button"
               onClick={() => setSyncOpen(true)}
-              aria-label="打开本地与云端备份同步"
-              title="本地与云端备份同步：同步自选股、显示偏好和研究笔记"
+              aria-label="打开云端同步"
+              title="云端同步：备份和同步自选股、界面偏好与研究笔记"
               className="pressable inline-flex h-9 items-center gap-1.5 rounded-pill border border-line bg-panelSolid/90 px-2.5 text-micro font-medium text-inkSoft shadow-sm hover:border-lineStrong hover:text-ink"
             >
               <ArrowLeftRight className="h-3.5 w-3.5 text-accent" aria-hidden />
               <span className="hidden xl:inline">同步</span>
             </button>
 
-            {/* Quant Glossary Popover (P2-02) */}
+            {/* Plain-Chinese Investor Glossary Popover */}
             <div ref={glossaryRef} className="relative">
               <button
                 type="button"
                 onClick={() => setGlossaryOpen((v) => !v)}
-                aria-label="查看量化术语速查"
+                aria-label="查看常用术语速查"
                 aria-expanded={glossaryOpen}
-                title="量化专业术语与边界说明（缠论 / OOS / DSR / L1-L3 / 硬风控）"
+                title="常用投资与风控术语速查（影子盘 / 移动止盈 / 样本外检验 / 风险分级）"
                 className={clsx(
                   "pressable inline-flex h-9 items-center gap-1.5 rounded-pill border px-2.5 text-micro font-medium shadow-sm",
                   glossaryOpen
@@ -1509,9 +1498,9 @@ export function NavBar({
               {glossaryPresence.mounted ? (
                 <div
                   role="dialog"
-                  aria-label="量化术语与研究边界速查"
+                  aria-label="常用投资与风控术语速查"
                   className={clsx(
-                    "glass-card-dense absolute right-0 top-11 z-50 w-[min(400px,calc(100vw-24px))] origin-top-right overflow-hidden shadow-raised",
+                    "glass-card-dense absolute right-0 top-11 z-50 w-[min(410px,calc(100vw-24px))] origin-top-right overflow-hidden shadow-raised",
                     "transition-[transform,opacity] duration-fast ease-out-expo",
                     glossaryPresence.state === "open"
                       ? "translate-y-0 scale-100 opacity-100"
@@ -1520,8 +1509,8 @@ export function NavBar({
                 >
                   <div className="flex items-center justify-between border-b border-line px-3.5 py-2.5">
                     <div>
-                      <div className="text-label font-semibold text-ink">量化术语与研究边界速查</div>
-                      <div className="text-[10.5px] text-muted">保留专业深度，明确每项指标的作用与适用边界</div>
+                      <div className="text-label font-semibold text-ink">常用术语与风控边界速查</div>
+                      <div className="text-[10.5px] text-muted">用大白话讲清每个指标的含义与使用边界</div>
                     </div>
                     <button
                       type="button"
@@ -1532,15 +1521,15 @@ export function NavBar({
                       <X className="h-3.5 w-3.5" aria-hidden />
                     </button>
                   </div>
-                  <div className="max-h-[380px] space-y-2 overflow-y-auto p-3">
-                    {QUANT_GLOSSARY.map((g) => (
+                  <div className="max-h-[400px] space-y-2 overflow-y-auto p-3">
+                    {INVESTOR_GLOSSARY.map((g) => (
                       <div
                         key={g.term}
                         className="rounded-subcard border border-line/80 bg-panelAlt/75 px-3 py-2 text-micro"
                       >
                         <div className="font-semibold text-ink">{g.term}</div>
                         <p className="mt-0.5 leading-relaxed text-inkSoft">{g.summary}</p>
-                        <p className="mt-1 text-[10.5px] text-muted">边界：{g.boundary}</p>
+                        <p className="mt-1 text-[10.5px] text-muted">风险边界：{g.boundary}</p>
                       </div>
                     ))}
                   </div>
@@ -1553,7 +1542,7 @@ export function NavBar({
               <button
                 type="button"
                 onClick={() => setNotifOpen((o) => !o)}
-                aria-label="查看结构变化与待审批提醒"
+                aria-label="查看提醒与待确认"
                 aria-expanded={notifOpen}
                 className="pressable relative flex h-9 w-9 items-center justify-center rounded-pill border border-line bg-panelSolid/90 text-inkSoft shadow-sm hover:border-lineStrong hover:text-ink"
               >
@@ -1574,10 +1563,10 @@ export function NavBar({
               onClick={togglePrivacy}
               title={
                 privacyMasked
-                  ? "已开启金额隐私脱敏（点击或按 ⌘+Shift+H 恢复真实金额）"
-                  : "金额隐私脱敏：隐藏账户净值与盈亏金额，保留股价与涨跌幅（⌘+Shift+H）"
+                  ? "已开启金额隐私遮罩（点击或按 ⌘+Shift+H 恢复显示）"
+                  : "金额隐私遮罩：隐藏账户净值与盈亏金额，保留股价与涨跌幅（⌘+Shift+H）"
               }
-              aria-label="切换金额隐私脱敏"
+              aria-label="切换金额隐私遮罩"
               aria-pressed={privacyMasked}
               className={clsx(
                 "pressable flex h-9 w-9 items-center justify-center rounded-pill border shadow-sm",
@@ -1597,8 +1586,8 @@ export function NavBar({
             <button
               type="button"
               onClick={toggleTheme}
-              title={isDark ? "当前：极地暗夜主题（点击切回冰川晨光）" : "切换为极地暗夜主题"}
-              aria-label="切换冰川暗夜与晨光主题"
+              title={isDark ? "当前：深色极夜主题（点击切回浅色晨光）" : "切换为深色极夜主题"}
+              aria-label="切换浅色与深色主题"
               aria-pressed={isDark}
               className={clsx(
                 "pressable flex h-9 w-9 items-center justify-center rounded-pill border shadow-sm",
@@ -1618,8 +1607,8 @@ export function NavBar({
             <button
               type="button"
               onClick={toggleClarity}
-              title={crispMode ? "当前：高清晰读数模式（点击切回冰川通透）" : "当前：冰川通透模式（点击切换高清晰）"}
-              aria-label="切换玻璃清晰度模式"
+              title={crispMode ? "当前：高对比读数模式（点击切回通透玻璃）" : "当前：通透玻璃模式（点击切换高对比）"}
+              aria-label="切换界面清晰度"
               aria-pressed={crispMode}
               className={clsx(
                 "pressable flex h-9 w-9 items-center justify-center rounded-pill border shadow-sm",
@@ -1635,25 +1624,25 @@ export function NavBar({
               />
             </button>
 
-            {/* Role-Aware Account / Visitor Login Entry (P0-02) */}
+            {/* Role-Aware Account / Visitor Login Entry */}
             {isVisitor ? (
               <Link
                 href={loginHref}
-                title="当前为公开只读研究模式；点击登录管理员账户以访问私有组合、日报历史与模拟交易"
+                title="自动影子盘与投研功能已免登录开放；登录账户可管理私有自选分组与高级风控设置"
                 className="pressable inline-flex h-9 items-center gap-1.5 rounded-pill border border-accent/40 bg-accentSoft/90 px-2.5 text-micro font-semibold text-accentStrong shadow-sm hover:bg-accent hover:text-white lg:px-3"
               >
                 <LogIn className="h-3.5 w-3.5" aria-hidden />
                 <span>
-                  <span className="hidden lg:inline">公开只读 · </span>登录
+                  <span className="hidden lg:inline">账户 · </span>登录
                 </span>
               </Link>
             ) : (
               <Link
-                href="/trading?tab=accounts"
+                href="/trading"
                 title={
                   user?.email
-                    ? `已授权账户 ${user.email} · 点击查看交易安全模式`
-                    : "点击管理账户与三档交易安全模式"
+                    ? `当前账户 ${user.email} · 点击查看影子盘与风控状态`
+                    : "查看影子盘与风控安全模式"
                 }
                 className="pressable flex h-9 items-center gap-2 rounded-pill border border-line bg-panelSolid/95 pl-1.5 pr-2 shadow-sm hover:border-accent/40 lg:pr-3"
               >
@@ -1670,9 +1659,9 @@ export function NavBar({
         </div>
       </header>
 
-      {/* Mobile / Narrow (< md): Glacier Top Bar + Slide-over Drawer */}
+      {/* Mobile / Narrow (< md): Glacier Top Bar + Slide-over Drawer (all touch targets >= 44px) */}
       <header className="glass-topbar sticky top-0 z-30 md:hidden">
-        <div className="mx-auto flex h-14 max-w-7xl items-center gap-1.5 px-2.5">
+        <div className="mx-auto flex h-14 max-w-7xl items-center gap-1.5 px-2">
           <button
             ref={menuButtonRef}
             type="button"
@@ -1685,7 +1674,7 @@ export function NavBar({
             <Menu className="h-5 w-5" aria-hidden />
           </button>
 
-          <Link href="/" className="pressable flex shrink-0 items-center gap-1.5" aria-label="QuantPilot AI 工作台">
+          <Link href="/" className="pressable flex shrink-0 items-center gap-1.5" aria-label="QuantPilot AI 投资工作台">
             <QuantPilotLogo className="h-7 w-7" />
             <span className="hidden text-[14px] font-bold tracking-tight text-ink sm:inline">QuantPilot AI</span>
           </Link>
@@ -1696,7 +1685,7 @@ export function NavBar({
             </label>
             <div
               className={clsx(
-                "flex h-9 w-full max-w-[148px] items-center gap-1.5 rounded-pill border bg-panelSolid/90 px-2.5 shadow-sm sm:max-w-[196px]",
+                "flex h-10 w-full max-w-[144px] items-center gap-1.5 rounded-pill border bg-panelSolid/90 px-2.5 shadow-sm sm:max-w-[196px]",
                 searchError ? "border-negative/60" : "border-line focus-within:border-accent/55",
               )}
             >
@@ -1733,14 +1722,14 @@ export function NavBar({
             </button>
           </form>
 
-          {/* Mobile Glacier Dark <-> Light Toggle */}
+          {/* Mobile Glacier Dark <-> Light Toggle (44x44 touch target) */}
           <button
             type="button"
             onClick={toggleTheme}
-            aria-label={isDark ? "切回冰川晨光主题" : "切换为极地暗夜主题"}
+            aria-label={isDark ? "切回浅色晨光主题" : "切换为深色极夜主题"}
             aria-pressed={isDark}
             className={clsx(
-              "pressable flex h-10 w-10 shrink-0 items-center justify-center rounded-pill border",
+              "pressable flex h-11 w-11 shrink-0 items-center justify-center rounded-pill border",
               isDark
                 ? "border-accent/45 bg-accentSoft text-accentStrong"
                 : "border-line bg-panelSolid/90 text-inkSoft",
@@ -1753,18 +1742,18 @@ export function NavBar({
             />
           </button>
 
-          {/* Mobile Notification Popover */}
+          {/* Mobile Notification Popover (44x44 touch target) */}
           <div ref={mobileNotifRef} className="relative shrink-0">
             <button
               type="button"
               onClick={() => setNotifOpen((o) => !o)}
-              aria-label="查看结构变化与待审批提醒"
+              aria-label="查看提醒与待确认"
               aria-expanded={notifOpen}
-              className="pressable relative flex h-10 w-10 items-center justify-center rounded-pill border border-line bg-panelSolid/90 text-inkSoft"
+              className="pressable relative flex h-11 w-11 items-center justify-center rounded-pill border border-line bg-panelSolid/90 text-inkSoft"
             >
               <Bell className="h-4 w-4" aria-hidden />
               {totalNotif > 0 ? (
-                <span className="animate-qp-badge-pop absolute right-2 top-2 h-2 w-2 rounded-full bg-negative ring-2 ring-panelSolid" />
+                <span className="animate-qp-badge-pop absolute right-2.5 top-2.5 h-2 w-2 rounded-full bg-negative ring-2 ring-panelSolid" />
               ) : null}
             </button>
             {renderNotifPopover("right-0 top-12")}
@@ -1782,7 +1771,7 @@ export function NavBar({
               type="button"
               onClick={() => setSearchError(null)}
               aria-label="关闭搜索提示"
-              className="shrink-0 p-0.5"
+              className="shrink-0 p-1"
             >
               <X className="h-3.5 w-3.5" aria-hidden />
             </button>
@@ -1790,7 +1779,7 @@ export function NavBar({
         ) : null}
       </header>
 
-      {/* Mobile Left-Edge Slide-Over Drawer */}
+      {/* Mobile Left-Edge Slide-Over Drawer (matches 4-stage desktop IA) */}
       {drawerPresence.mounted && typeof document !== "undefined"
         ? createPortal(
             <div className="fixed inset-0 z-50 md:hidden" role="presentation">
@@ -1831,82 +1820,91 @@ export function NavBar({
                 </div>
 
                 <nav aria-label="移动端导航" className="relative z-10 flex-1 overflow-y-auto px-2.5 py-3">
-                  <ul className="space-y-1">
-                    {SIDEBAR_NAV.map((item) => {
-                      const active = isActive(pathname, item.href);
-                      const Icon = item.icon;
-                      const badge =
-                        item.href === "/trend"
-                          ? trendUnread
-                          : item.href === "/trading"
-                            ? pendingOrders
-                            : 0;
-                      return (
-                        <li key={item.href}>
-                          <Link
-                            href={item.href}
-                            aria-current={active ? "page" : undefined}
-                            className={clsx(
-                              "group pressable flex min-h-[44px] items-center gap-3 rounded-[12px] px-3 py-2.5",
-                              active
-                                ? "bg-gradient-to-r from-[#45B9F5] to-[#2474E9] text-white shadow-cta"
-                                : "text-inkSoft hover:bg-panelAlt hover:text-ink",
-                            )}
-                          >
-                            <Icon className="h-4 w-4 shrink-0" aria-hidden />
-                            <div className="min-w-0 flex-1">
-                              <div className="text-body font-medium leading-tight">{item.label}</div>
-                              <div className={clsx("text-nano", active ? "text-white/85" : "text-muted")}>
-                                {item.desc}
-                              </div>
-                            </div>
-                            {badge > 0 ? (
-                              <span
-                                className={clsx(
-                                  "num rounded-full px-1.5 py-0.5 text-[10.5px] font-semibold leading-none",
-                                  active ? "bg-white/25 text-white" : "bg-negative text-white",
-                                )}
-                              >
-                                {badge}
-                              </span>
-                            ) : (
-                              <ChevronRight
-                                className={clsx(
-                                  "qp-icon-nudge-r h-4 w-4",
-                                  active ? "text-white/80" : "text-mutedSoft",
-                                )}
-                                aria-hidden
-                              />
-                            )}
-                          </Link>
-                        </li>
-                      );
-                    })}
-                  </ul>
+                  <div className="space-y-3">
+                    {NAV_GROUPS.map((group) => (
+                      <div key={group.id}>
+                        <div className="px-3 pb-1 text-[10.5px] font-semibold tracking-[0.06em] text-muted">
+                          {group.label}
+                        </div>
+                        <ul className="space-y-1">
+                          {group.items.map((item) => {
+                            const active = isNavHrefActive(pathname, item.href);
+                            const Icon = NAV_ICON_MAP[item.iconKey];
+                            const badge =
+                              item.href === "/trend"
+                                ? trendUnread
+                                : item.href === "/trading"
+                                  ? pendingOrders
+                                  : 0;
+                            return (
+                              <li key={item.href}>
+                                <Link
+                                  href={item.href}
+                                  aria-current={active ? "page" : undefined}
+                                  className={clsx(
+                                    "group pressable flex min-h-[44px] items-center gap-3 rounded-[12px] px-3 py-2.5",
+                                    active
+                                      ? "bg-gradient-to-r from-[#45B9F5] to-[#2474E9] text-white shadow-cta"
+                                      : "text-inkSoft hover:bg-panelAlt hover:text-ink",
+                                  )}
+                                >
+                                  <Icon className="h-4 w-4 shrink-0" aria-hidden />
+                                  <div className="min-w-0 flex-1">
+                                    <div className="text-body font-medium leading-tight">{item.label}</div>
+                                    <div className={clsx("text-nano", active ? "text-white/85" : "text-muted")}>
+                                      {item.desc}
+                                    </div>
+                                  </div>
+                                  {badge > 0 ? (
+                                    <span
+                                      className={clsx(
+                                        "num rounded-full px-1.5 py-0.5 text-[10.5px] font-semibold leading-none",
+                                        active ? "bg-white/25 text-white" : "bg-negative text-white",
+                                      )}
+                                    >
+                                      {badge}
+                                    </span>
+                                  ) : (
+                                    <ChevronRight
+                                      className={clsx(
+                                        "qp-icon-nudge-r h-4 w-4",
+                                        active ? "text-white/80" : "text-mutedSoft",
+                                      )}
+                                      aria-hidden
+                                    />
+                                  )}
+                                </Link>
+                              </li>
+                            );
+                          })}
+                        </ul>
+                      </div>
+                    ))}
+                  </div>
                 </nav>
 
-                <div className="relative z-10 space-y-2.5 border-t border-line px-4 py-3 text-micro text-muted">
+                <div className="relative z-10 space-y-2 border-t border-line px-4 py-3 text-micro text-muted">
                   <div className="grid grid-cols-3 gap-1.5">
                     <button
                       type="button"
                       onClick={toggleTheme}
-                      className="pressable min-h-[38px] rounded-control border border-line bg-panelSolid px-2 py-1.5 text-center text-nano font-medium text-ink"
+                      className="pressable min-h-[44px] rounded-control border border-line bg-panelSolid px-2 py-1.5 text-center text-nano font-medium text-ink"
                     >
-                      {isDark ? "晨光模式" : "暗夜模式"}
+                      {isDark ? "浅色主题" : "深色主题"}
                     </button>
                     <button
                       type="button"
                       onClick={togglePrivacy}
-                      className="pressable min-h-[38px] rounded-control border border-line bg-panelSolid px-2 py-1.5 text-center text-nano font-medium text-ink"
+                      className="pressable min-h-[44px] rounded-control border border-line bg-panelSolid px-2 py-1.5 text-center text-nano font-medium text-ink"
                     >
-                      {privacyMasked ? "显示金额" : "金额脱敏"}
+                      {privacyMasked ? "显示金额" : "隐藏金额"}
                     </button>
                     <button
                       type="button"
                       onClick={toggleClarity}
-                      className="pressable min-h-[38px] rounded-control border border-line bg-panelSolid px-2 py-1.5 text-center text-nano font-medium text-ink"
+                      className="pressable min-h-[44px] rounded-control border border-line bg-panelSolid px-2 py-1.5 text-center text-nano font-medium text-ink"
                     >
-                      {crispMode ? "冰川通透" : "高清读数"}
+                      {crispMode ? "通透玻璃" : "高对比"}
                     </button>
                   </div>
                   <div className="grid grid-cols-2 gap-1.5">
@@ -1916,9 +1914,9 @@ export function NavBar({
                         setDrawerOpen(false);
                         setJobsOpen(true);
                       }}
-                      className="pressable min-h-[36px] rounded-control border border-line bg-panelSolid px-2 py-1 text-center text-nano font-medium text-ink"
+                      className="pressable min-h-[44px] rounded-control border border-line bg-panelSolid px-2 py-1 text-center text-nano font-medium text-ink"
                     >
-                      异步任务队列
+                      运行任务
                     </button>
                     <button
                       type="button"
@@ -1926,9 +1924,9 @@ export function NavBar({
                         setDrawerOpen(false);
                         setSyncOpen(true);
                       }}
-                      className="pressable min-h-[36px] rounded-control border border-line bg-panelSolid px-2 py-1 text-center text-nano font-medium text-ink"
+                      className="pressable min-h-[44px] rounded-control border border-line bg-panelSolid px-2 py-1 text-center text-nano font-medium text-ink"
                     >
-                      云同步 / 409
+                      云端同步
                     </button>
                   </div>
                   <div className="flex items-center justify-between gap-2 pt-0.5">
@@ -1939,10 +1937,10 @@ export function NavBar({
                       <Link
                         href={loginHref}
                         onClick={() => setDrawerOpen(false)}
-                        className="inline-flex items-center gap-1 rounded-pill bg-accentSoft px-2.5 py-1 text-nano font-semibold text-accentStrong"
+                        className="inline-flex min-h-[36px] items-center gap-1 rounded-pill bg-accentSoft px-3 py-1 text-nano font-semibold text-accentStrong"
                       >
                         <LogIn className="h-3 w-3" aria-hidden />
-                        管理员登录
+                        账户登录
                       </Link>
                     ) : (
                       <span className="text-inkSoft">模式：{modeMeta.label}</span>
@@ -1975,19 +1973,19 @@ export function FooterNote() {
     <footer className="mt-8 border-t border-line bg-panel/65 backdrop-blur-sm">
       <div className="mx-auto flex max-w-[1620px] flex-wrap items-center justify-between gap-2 px-4 py-3.5 text-micro text-muted lg:px-6">
         <span>
-          <strong className="font-semibold text-inkSoft">QuantPilot AI</strong> · 每个研究结论追溯原始证据，每个量化策略先经样本外与成本验证再进入风控流程
+          <strong className="font-semibold text-inkSoft">QuantPilot AI</strong> · 结论可追溯至真实数据，策略先经历史成本与影子盘验证，真实交易默认关闭
         </span>
         <div className="flex flex-wrap items-center gap-3">
-          <span>行情含实时/延迟/收盘分级，仅作研究与模拟验证，不构成任何投资建议</span>
+          <span>所有分析与模拟结果仅供个人研究参考，不构成投资建议</span>
           <span aria-hidden className="text-lineStrong">·</span>
           <Link href="/terms" className="font-medium text-inkSoft hover:text-accentStrong hover:underline">
-            使用条款与免责声明
+            使用条款与风险声明
           </Link>
           <Link href="/privacy" className="font-medium text-inkSoft hover:text-accentStrong hover:underline">
             隐私说明
           </Link>
           <Link href="/settings" className="font-medium text-inkSoft hover:text-accentStrong hover:underline">
-            系统状态与反馈
+            系统设置与诊断
           </Link>
         </div>
       </div>

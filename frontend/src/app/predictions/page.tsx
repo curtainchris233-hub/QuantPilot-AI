@@ -508,11 +508,12 @@ function PredictionsWorkbenchInner() {
   return (
     <div className="space-y-3.5">
       <PageHead
-        title="量化分析与 AI 推演中心"
+        stage="图表与研究 · 量化体检与胜率"
+        title="量化分析"
         subtitle={
           activeTab === "quant"
-            ? "融合跨市场六维量化体检、36 种 K 线形态、2 年 NEXT_OPEN 信号实证胜率，一键将量化结论冻结为策略投入自动影子虚拟盘。"
-            : `基于 5 年长面板因果特征、已收盘日线 NEXT_OPEN 三重屏障标注（+${upAtrMult.toFixed(1)}×ATR / -${downAtrMult.toFixed(1)}×ATR）与 Platt 校准 LightGBM，融合非重叠 KNN-5 历史相似形态与 15 日情景区间。`
+            ? "六维量化体检、K 线形态与近 2 年次日开盘价信号胜率验证，支持一键生成策略投入自动影子盘。"
+            : `基于 5 年已收盘历史走势校准上涨与回撤概率（目标 +${upAtrMult.toFixed(1)}×波动 / 止损 -${downAtrMult.toFixed(1)}×波动），结合历史相似形态给出未来 15 日情景参考。`
         }
         action={
           activeTab === "quant" ? (
@@ -522,14 +523,14 @@ function PredictionsWorkbenchInner() {
                 className="inline-flex h-8 items-center gap-1.5 rounded-pill border border-lineStrong bg-panelSolid px-3 text-micro font-medium text-inkSoft transition-colors hover:border-accent/50 hover:text-ink"
               >
                 <Rocket className="h-3.5 w-3.5 text-accent" aria-hidden />
-                查看自动影子盘
+                前往自动影子盘
               </Link>
               <Link
                 href="/strategy?tab=copilot"
                 className="inline-flex h-8 items-center gap-1.5 rounded-pill border border-accent/40 bg-accentSoft px-3 text-micro font-semibold text-accentStrong transition-colors hover:bg-accentSoft/80"
               >
                 <Sparkles className="h-3.5 w-3.5" aria-hidden />
-                AI 写策略
+                用大白话写策略
               </Link>
             </div>
           ) : (
@@ -541,7 +542,7 @@ function PredictionsWorkbenchInner() {
                 onClick={handleRefreshReanchor}
                 icon={<RefreshCw className="h-3.5 w-3.5" aria-hidden />}
               >
-                现价毫秒重锚定
+                按最新价重算
               </Button>
               <Button
                 size="sm"
@@ -556,34 +557,34 @@ function PredictionsWorkbenchInner() {
                   )
                 }
               >
-                {canAccessPrivate ? "生成/刷新 5Y 校准快照" : "登录刷新 5Y 快照"}
+                {canAccessPrivate ? "更新模型快照" : "登录更新快照"}
               </Button>
             </div>
           )
         }
       />
 
-      {/* Primary Mode Switcher: Production Quant Analysis (Default) vs 5Y Calibrated ML */}
+      {/* Primary Mode Switcher: Production Quant Analysis (Default) vs Historical Probability Model */}
       <div className="flex flex-wrap items-center justify-between gap-2" data-testid="predictions-mode-tabs">
         <SegmentedTabs
-          ariaLabel="切换量化分析与 AI 推演模式"
+          ariaLabel="切换量化分析视角"
           value={activeTab}
           onChange={handleTabChange}
           items={[
             {
               id: "quant",
-              label: "实战量化分析 & 一键落地影子盘",
+              label: "六维量化体检与影子盘",
               icon: <Compass className="h-3.5 w-3.5" aria-hidden />,
             },
             {
               id: "ml_5y",
-              label: "5Y 校准 ML 概率 & 15 日时空情景带",
+              label: "历史概率模型与 15 日情景",
               icon: <Sparkles className="h-3.5 w-3.5" aria-hidden />,
             },
           ]}
         />
         <span className="text-nano text-muted">
-          当前跟踪标的：<strong className="num text-ink">{selectedSymbol}</strong>（双视角自动同步）
+          当前标的：<strong className="num text-ink">{selectedSymbol}</strong>（双视角联动）
         </span>
       </div>
 
@@ -595,11 +596,11 @@ function PredictionsWorkbenchInner() {
       ) : (
         <div className="space-y-3.5" data-testid="ml-5y-workbench">
           {/* Mandatory Probabilistic Honesty Banner */}
-          <Notice tone="info" title="概率校准推演声明（严格零未来函数 · 仅基于已闭合日线）">
+          <Notice tone="info" title="概率模型参考声明（仅基于已收盘历史数据）">
             <span className="text-micro">
               {radar?.disclaimer ||
                 matchedDetail?.disclaimer ||
-                "本页所有上涨/回撤概率均在已收盘日线与时间序列隔离带（Purged Embargo = 11 交易日）下经 Platt Sigmoid 校准评估，仅反映历史相似量价结构下的条件概率分布，绝不构成确定性涨跌承诺或自动下单指令。"}
+                "本页上涨与回撤概率均在严格隔离历史验证区间下测算并做过校准，仅反映历史相似走势下的统计分布，绝不构成确定性涨跌承诺或自动下单指令。"}
             </span>
           </Notice>
 

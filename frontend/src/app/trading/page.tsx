@@ -202,49 +202,50 @@ function TradingVisitorHub({ initialTab }: { initialTab: VisitorTradingTab }) {
   return (
     <div className="space-y-3.5">
       <PageHead
-        title="自动影子虚拟盘与风控中心"
+        stage="策略与执行 · 模拟跟单与风控"
+        title="自动影子盘"
         subtitle={
           <span className="inline-flex flex-wrap items-center gap-1.5">
-            <span>系统默认自动运行多策略影子虚拟盘，按真实市场规则次日开盘模拟下单并发送 Resend 交易机会提醒；真实资金券商通道默认安全锁定。</span>
+            <span>默认使用虚拟资金按真实市场规则自动模拟下单并发送机会邮件；真实资金券商通道默认安全锁定。</span>
             <Pill tone="positive">默认自动影子盘 · 零真金风险</Pill>
           </span>
         }
         action={
           <div className="flex flex-wrap items-center gap-2">
             <Button href="/signals" variant="primary" size="sm">
-              交易机会台账 & 邮件提醒 →
+              今日机会与邮件提醒 →
             </Button>
             <Button href="/strategy" variant="secondary" size="sm">
-              研发新策略投入影子盘
+              去策略中心写新策略
             </Button>
           </div>
         }
       />
 
       <SegmentedTabs<VisitorTradingTab>
-        ariaLabel="自动影子虚拟盘与风控视图"
+        ariaLabel="自动影子盘功能视图"
         size="md"
         value={vTab}
         onChange={setVTab}
         items={[
           {
             id: "shadow_autopilot",
-            label: "自动影子虚拟盘（默认实战）",
+            label: "影子盘总览与榜单",
             icon: <Wallet className="h-3.5 w-3.5" aria-hidden />,
           },
           {
             id: "portfolio_risk",
-            label: "组合压测 & 相关性矩阵",
+            label: "组合风控与相关性压测",
             icon: <Grid3X3 className="h-3.5 w-3.5" aria-hidden />,
           },
           {
             id: "onchain",
-            label: "链上 DEX 六维风控模拟",
+            label: "链上现货风控模拟",
             icon: <Coins className="h-3.5 w-3.5" aria-hidden />,
           },
           {
             id: "safety_arch",
-            label: "实盘通道安全锁定说明",
+            label: "实盘安全锁说明",
             icon: <Eye className="h-3.5 w-3.5" aria-hidden />,
           },
         ]}
@@ -1023,8 +1024,9 @@ function TradingHubInner() {
   return (
     <div className="space-y-3">
       <PageHead
-        title="自动交易"
-        subtitle="多券商/交易所统一接入（本地模拟 · OKX · 币安 · 长桥 · IBKR · 链上 DEX 现货风控）· 单策略实盘授权 · 三档安全模式与硬风控熔断"
+        stage="策略与执行 · 模拟跟单与风控"
+        title="自动影子盘"
+        subtitle="集中管理多策略自动影子盘、组合风控压测与券商账户；实盘下单需独立授权与硬风控校验。"
         action={
           <div className="flex flex-wrap items-center gap-2">
             <Button

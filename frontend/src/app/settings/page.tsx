@@ -105,15 +105,15 @@ const THRESHOLD_LABEL: Record<string, string> = {
 };
 
 const SUBSYSTEM_V2_LIST: { key: SubsystemV2Key; label: string; desc: string }[] = [
-  { key: "auth", label: "认证与权限", desc: "本地研究/管理员会话闸门" },
-  { key: "local_engine", label: "本地量化引擎", desc: "内嵌回测/缠论/异步作业" },
-  { key: "data_feeds", label: "多市场行情源", desc: "美/港/A/加密行情与数据韧性" },
-  { key: "cloud_api", label: "云端同步网关", desc: "可选云端草稿/实验同步" },
-  { key: "background_scan", label: "后台扫描任务", desc: "全池定时信号扫描与缓存" },
-  { key: "daily_report_scheduler", label: "每日投研调度", desc: "08:00 BJT 自动日报调度器" },
-  { key: "notification_channels", label: "通知推送通道", desc: "邮件与 Webhook 推送网关" },
-  { key: "broker_execution", label: "券商实盘通道", desc: "仅云端授权后启用实盘路由" },
-  { key: "database", label: "持久化数据库", desc: "SQLite/PostgreSQL 状态落盘" },
+  { key: "auth", label: "访问模式与权限", desc: "区分公开研究、本地研究与管理员模式" },
+  { key: "local_engine", label: "本地量化引擎", desc: "历史回测、走势分析与后台任务运行" },
+  { key: "data_feeds", label: "多市场行情源", desc: "美股、港股、A 股与加密行情接入状态" },
+  { key: "cloud_api", label: "云端同步服务", desc: "自选清单、界面偏好与策略草稿同步" },
+  { key: "background_scan", label: "后台巡检任务", desc: "跨市场定时扫描与缓存更新" },
+  { key: "daily_report_scheduler", label: "每日早报定时", desc: "每天 08:00 自动生成投研行动早报" },
+  { key: "notification_channels", label: "消息提醒通道", desc: "交易机会邮件与外部通知推送" },
+  { key: "broker_execution", label: "券商实盘安全锁", desc: "实盘通道默认关闭，仅授权后启用" },
+  { key: "database", label: "数据存储服务", desc: "策略账本、持仓与历史记录持久化" },
 ];
 
 const INPUT =
@@ -430,8 +430,9 @@ export default function SettingsPage() {
   return (
     <div className={`space-y-4 ${DENSE_TABLE}`}>
       <PageHead
-        title="系统配置与 Resend 邮件提醒"
-        subtitle="界面偏好、Resend 交易机会提醒测试与行情数据源状态均可免登录直接使用；实盘券商与全局管理员凭据保持安全隔离。"
+        stage="系统 · 偏好与诊断"
+        title="系统设置"
+        subtitle="管理外观偏好、交易机会邮件提醒、数据源状态与系统体检；常用功能免登录即可直接使用。"
         action={
           <div className="flex flex-wrap items-center gap-2">
             {canAccessPrivate ? (
@@ -459,30 +460,30 @@ export default function SettingsPage() {
       />
 
       <SegmentedTabs<SettingsZone>
-        ariaLabel="系统配置四大分区切换"
+        ariaLabel="系统设置分区切换"
         variant="underline"
         value={zone}
         onChange={setZone}
         items={[
-          { id: "all", label: "全部四区总览" },
+          { id: "all", label: "全部设置" },
           {
             id: "preferences",
-            label: "个人偏好",
+            label: "外观与显示",
             icon: <Palette className="h-3.5 w-3.5" aria-hidden />,
           },
           {
             id: "notifications",
-            label: "消息通知",
+            label: "邮件与提醒",
             icon: <BellRing className="h-3.5 w-3.5" aria-hidden />,
           },
           {
             id: "trading_risk",
-            label: "交易与风控",
+            label: "评分与风控",
             icon: <ShieldCheck className="h-3.5 w-3.5" aria-hidden />,
           },
           {
             id: "advanced_health",
-            label: "高级配置与系统健康",
+            label: "数据源与系统体检",
             icon: <Activity className="h-3.5 w-3.5" aria-hidden />,
           },
         ]}

@@ -644,8 +644,9 @@ export default function ScreenerPage() {
   return (
     <div className={`space-y-3 ${DENSE_TABLE}`}>
       <PageHead
+        stage="看盘发现 · 筛选关注标的"
         title="选股雷达"
-        subtitle="跨市场（美股 / A 股 / 港股 / 加密现货）、19 个长桥主题自选分组多因子扫描与 36 种 K 线形态雷达；同池切换预设与排序 0ms 瞬时生效，不构成买入建议。"
+        subtitle="按市场、热门主线或 K 线形态快速筛选关注标的，直接对比基本面、时机与风险得分（仅研究参考，不构成买卖建议）。"
         meta={
           <span className="text-micro text-muted">
             当前股票池：<span className="font-semibold text-inkSoft">{activePoolLabel}</span>
@@ -673,7 +674,7 @@ export default function ScreenerPage() {
               onClick={() => setCapabilitiesOpen((v) => !v)}
               icon={<Globe2 className="h-3.5 w-3.5 text-accent" />}
             >
-              {capabilitiesOpen ? "收起跨市场能力" : "跨市场能力矩阵"}
+              {capabilitiesOpen ? "收起市场说明" : "各市场数据覆盖"}
             </Button>
             <Button
               variant="secondary"
@@ -688,17 +689,17 @@ export default function ScreenerPage() {
         }
       />
 
-      {/* P3-01 / T23: Cross-Market Capability Disclosure Matrix */}
+      {/* Cross-Market Capability Disclosure Matrix */}
       <Collapsible open={capabilitiesOpen}>
         <Card>
           <CardHeader
             title={
               <span className="flex items-center gap-1.5 text-body">
                 <Globe2 className="h-4 w-4 text-accent" aria-hidden />
-                跨市场能力覆盖矩阵（行情 / 财报 / 研报 / 5Y 预测 / 回测 / 模拟与链上风控）
+                各市场数据与功能覆盖说明
               </span>
             }
-            description="明确披露各市场当前已验证能力、降级回退边界与适用性说明，绝不将不支持的估值或交易链路伪装为可用。"
+            description="明示美股、港股、A 股与加密现货当前已支持的数据范围与边界，不支持的指标一律留空，不作估算伪造。"
           />
           {capabilities.length === 0 ? (
             <div className="border-t border-line px-4 py-3 text-micro text-muted">正在加载跨市场能力覆盖清单…</div>

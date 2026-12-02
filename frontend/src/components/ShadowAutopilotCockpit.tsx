@@ -197,7 +197,7 @@ export function ShadowAutopilotCockpit({
       await loadStatus(true);
       toast({
         tone: "success",
-        title: sendTestNow ? "Resend 加密绑定成功并已触发测试信" : "Resend 密钥与收件邮箱已加密保存",
+        title: sendTestNow ? "邮件提醒已加密绑定并发送测试信" : "邮件提醒配置已加密保存",
         description: res.message_plain_zh || "交易机会提醒与每日 08:00 早报已立即生效。",
       });
     } catch (err) {
@@ -205,7 +205,7 @@ export function ShadowAutopilotCockpit({
       setVaultFeedback(null);
       toast({
         tone: "danger",
-        title: "未能保存 Resend 邮件配置",
+        title: "未能保存邮件配置",
         description: msg,
       });
     } finally {
@@ -221,7 +221,7 @@ export function ShadowAutopilotCockpit({
       });
       toast({
         tone: res.ok ? "success" : "warn",
-        title: res.ok ? "Resend 测试交易机会邮件已发出" : `邮件未发出 (${res.status})`,
+        title: res.ok ? "测试交易机会邮件已发出" : `邮件未发出 (${res.status})`,
         description: res.message_plain_zh,
       });
     } catch (err) {
@@ -241,8 +241,8 @@ export function ShadowAutopilotCockpit({
         <LoadingBlock
           label={
             mode === "email_only"
-              ? "正在读取 Resend 交易机会邮件通道状态…"
-              : "正在唤醒 50/30/20 跨市场自动影子虚拟盘舰队…"
+              ? "正在检查邮件提醒通道状态…"
+              : "正在加载跨市场自动影子盘状态…"
           }
           rows={3}
         />
@@ -286,20 +286,20 @@ export function ShadowAutopilotCockpit({
         title={
           <span className="flex flex-wrap items-center gap-2">
             <Mail className="h-4 w-4 text-accent" aria-hidden />
-            <span>Resend 优先 · 自动交易机会邮件提醒</span>
+            <span>交易机会邮件提醒</span>
             <Pill tone={email.ready_to_send ? "positive" : email.configured ? "caution" : "neutral"}>
               {email.ready_to_send
                 ? email.resend_priority
-                  ? "Resend 优先已就绪"
+                  ? "Resend 通道已就绪"
                   : `${email.provider || "邮件"} 已就绪`
                 : email.configured
                   ? "待填收件邮箱"
-                  : "待配 RESEND_API_KEY"}
+                  : "待配置发信密钥"}
             </Pill>
             {email.key_source === "ENV" ? (
-              <Badge tone="accent">环境变量锁定</Badge>
+              <Badge tone="accent">服务端已配置</Badge>
             ) : email.key_source === "DB_ENCRYPTED" ? (
-              <Badge tone="positive">Fernet 加密入库</Badge>
+              <Badge tone="positive">已加密保存</Badge>
             ) : null}
           </span>
         }
@@ -318,34 +318,34 @@ export function ShadowAutopilotCockpit({
       <div className="space-y-3 border-t border-line p-4">
         <div className="grid gap-2.5 sm:grid-cols-3">
           <div className="rounded-subcard border border-line bg-panelSolid p-3">
-            <div className="text-nano text-muted">当前优先发信通道</div>
+            <div className="text-nano text-muted">当前发信通道</div>
             <div className="mt-1 text-label font-semibold text-ink">
               {email.provider === "resend"
-                ? "Resend API（#1 优先）"
+                ? "Resend 邮件服务（优先）"
                 : email.provider
                   ? email.provider.toUpperCase()
                   : "未配置（推荐 Resend）"}
             </div>
             <div className="mt-0.5 text-nano text-muted">
-              发件人：{email.sender_masked || "自动使用 onboarding@resend.dev"}
+              发件人：{email.sender_masked || "默认使用 onboarding@resend.dev"}
             </div>
           </div>
           <div className="rounded-subcard border border-line bg-panelSolid p-3">
-            <div className="text-nano text-muted">已绑定默认收件邮箱</div>
+            <div className="text-nano text-muted">默认收件邮箱</div>
             <div className="mt-1 text-label font-semibold text-ink">
               {email.recipients_masked.length > 0
                 ? email.recipients_masked.join("、")
-                : "暂未配置（下方可直接加密绑定）"}
+                : "暂未绑定（下方可直接加密保存）"}
             </div>
             <div className="mt-0.5 text-nano text-muted">
-              环境变量优先，未设环境变量时支持网页端 Fernet 加密保存
+              优先读取服务端配置，也可在下方直接加密绑定
             </div>
           </div>
           <div className="rounded-subcard border border-line bg-panelSolid p-3">
             <div className="text-nano text-muted">双轨防骚扰机制</div>
-            <div className="mt-1 text-label font-semibold text-ink">精选买卖/止损即时推 + 08:00 早报</div>
+            <div className="mt-1 text-label font-semibold text-ink">精选机会/止损即时推 + 08:00 早报</div>
             <div className="mt-0.5 text-nano text-muted">
-              弱势行情直说「管住手」，内置幂等锁绝不重复轰炸
+              弱势行情直说「管住手」，同一信号绝不重复轰炸
             </div>
           </div>
         </div>
@@ -356,7 +356,7 @@ export function ShadowAutopilotCockpit({
           </Notice>
         ) : null}
 
-        {/* V7.0 Inline Encrypted Resend Vault Form (Env-First, DB Fernet Fallback) */}
+        {/* Inline Encrypted Email Vault Form (Env-First, DB Encrypted Fallback) */}
         <div
           className="space-y-2.5 rounded-subcard border border-line bg-panelAlt/35 p-3"
           data-testid="resend-vault-form"
@@ -366,11 +366,11 @@ export function ShadowAutopilotCockpit({
               <KeyRound className="h-3.5 w-3.5 text-accent" aria-hidden />
               <span>
                 {email.env_key_locked
-                  ? "服务端环境变量 RESEND_API_KEY 已优先锁定（下方可补充默认收件邮箱）"
-                  : "网页端一键绑定 Resend API-Key 与收件邮箱（Fernet 加密存库 · 只写不回显）"}
+                  ? "服务端已优先配置发信密钥（下方可补充默认收件邮箱）"
+                  : "一键绑定 Resend 发信密钥与收件邮箱（加密保存 · 仅写入不回显）"}
               </span>
             </div>
-            <span className="text-nano text-muted">无需买域名 · 填完即刻生效</span>
+            <span className="text-nano text-muted">无需自备域名 · 保存后立即生效</span>
           </div>
 
           <div className="grid gap-2 sm:grid-cols-2">
@@ -382,10 +382,10 @@ export function ShadowAutopilotCockpit({
                 onChange={(e) => setVaultApiKey(e.target.value)}
                 placeholder={
                   email.configured
-                    ? "已加密保存 re_***（留空保持不变，或输入新 re_ 密钥替换）"
-                    : "粘贴 Resend API-Key（以 re_ 开头）"
+                    ? "已加密保存密钥（留空保持不变，或输入新 re_ 密钥替换）"
+                    : "粘贴 Resend 发信密钥（以 re_ 开头）"
                 }
-                aria-label="Resend API-Key"
+                aria-label="Resend 发信密钥"
                 className="min-w-0 rounded-control border border-lineStrong bg-panelSolid px-3 py-1.5 text-micro text-ink outline-none focus:border-accent"
               />
             ) : null}
@@ -396,7 +396,7 @@ export function ShadowAutopilotCockpit({
               placeholder={
                 email.recipients_masked.length > 0
                   ? `新收件邮箱（当前 ${email.recipients_masked[0]}，留空保持不变）`
-                  : "接收交易机会提醒的邮箱（如 you@example.com）"
+                  : "接收提醒的邮箱（如 you@example.com）"
               }
               aria-label="默认收件邮箱"
               className="min-w-0 rounded-control border border-lineStrong bg-panelSolid px-3 py-1.5 text-micro text-ink outline-none focus:border-accent"
@@ -409,7 +409,7 @@ export function ShadowAutopilotCockpit({
                 type="email"
                 value={vaultVerifyEmail}
                 onChange={(e) => setVaultVerifyEmail(e.target.value)}
-                placeholder={`防篡改校验：修改已绑定的配置前，请输入原完整邮箱（${email.recipients_masked[0] || "原邮箱"}）`}
+                placeholder={`安全校验：修改已绑定的配置前，请输入原完整邮箱（${email.recipients_masked[0] || "原邮箱"}）`}
                 aria-label="原收件邮箱校验"
                 className="min-w-[220px] flex-1 rounded-control border border-caution/50 bg-panelSolid px-3 py-1.5 text-micro text-ink outline-none focus:border-accent"
               />
@@ -438,7 +438,7 @@ export function ShadowAutopilotCockpit({
         </div>
 
         {email.sandbox_note_zh ? (
-          <Notice tone="info" title="Resend 零域名极速模式提示">
+          <Notice tone="info" title="发信模式提示">
             <span className="text-micro">{email.sandbox_note_zh}</span>
           </Notice>
         ) : null}
@@ -463,7 +463,7 @@ export function ShadowAutopilotCockpit({
             icon={<Send className="h-3.5 w-3.5" aria-hidden />}
             onClick={() => void handleSendTestEmail()}
           >
-            发一封 Resend 测试机会邮件
+            发送测试机会邮件
           </Button>
         </div>
       </div>
@@ -485,10 +485,10 @@ export function ShadowAutopilotCockpit({
           title={
             <span className="flex flex-wrap items-center gap-2">
               <Sparkles className="h-4 w-4 text-accent" aria-hidden />
-              <span>自动影子盘实战驾驶舱</span>
-              <Pill tone="positive">默认自动模拟下单 · 零真金风险</Pill>
+              <span>自动影子盘总览</span>
+              <Pill tone="positive">虚拟资金自动模拟 · 零真金风险</Pill>
               <Pill tone={email.ready_to_send ? "accent" : "neutral"}>
-                {email.ready_to_send ? "Resend 机会提醒已连线" : "Resend 邮件待配密钥"}
+                {email.ready_to_send ? "邮件提醒已开启" : "邮件提醒待配置"}
               </Pill>
             </span>
           }
@@ -533,7 +533,7 @@ export function ShadowAutopilotCockpit({
                 icon={<Play className="h-3.5 w-3.5" aria-hidden />}
                 onClick={() => void handleRunAutopilot()}
               >
-                立即推演最新行情并模拟下单
+                立即更新行情并模拟下单
               </Button>
               <Button
                 variant="secondary"
@@ -541,7 +541,7 @@ export function ShadowAutopilotCockpit({
                 href="/strategy?tab=copilot"
                 icon={<Sparkles className="h-3.5 w-3.5 text-accent" aria-hidden />}
               >
-                AI 一句话加新影子策略
+                新建影子策略
               </Button>
               {mode === "compact" ? (
                 <Button
@@ -550,7 +550,7 @@ export function ShadowAutopilotCockpit({
                   href="/trading"
                   icon={<ArrowRight className="h-3.5 w-3.5" aria-hidden />}
                 >
-                  竞技场明细
+                  全部明细
                 </Button>
               ) : null}
             </div>
@@ -559,7 +559,7 @@ export function ShadowAutopilotCockpit({
 
         <div className="space-y-4 border-t border-line p-4">
           {lastRunBanner ? (
-            <Notice tone="success" title="刚完成一轮自动影子盘推演">
+            <Notice tone="success" title="已完成本轮影子盘推演">
               <span className="text-micro">{lastRunBanner}</span>
             </Notice>
           ) : null}
@@ -568,14 +568,14 @@ export function ShadowAutopilotCockpit({
           <div className="grid grid-cols-2 gap-2.5 lg:grid-cols-4">
             <div className="rounded-subcard border border-line bg-panelSolid p-3">
               <div className="flex items-center justify-between text-nano text-muted">
-                <span>全舰队折合总资产 ({displayCcy})</span>
+                <span>影子盘折合总资产 ({displayCcy})</span>
                 <Wallet className="h-3.5 w-3.5 text-accent" aria-hidden />
               </div>
               <div className="num mt-1 text-title font-bold text-ink">
                 {fmtMoney(totalEqShown, 0, displayCcy)}
               </div>
               <div className="mt-0.5 text-nano text-muted">
-                初始本金 {fmtMoney(totalInitShown, 0, displayCcy)} · 实盘已锁定
+                初始虚拟本金 {fmtMoney(totalInitShown, 0, displayCcy)} · 实盘已锁定
               </div>
             </div>
 
@@ -604,11 +604,11 @@ export function ShadowAutopilotCockpit({
 
             <div className="rounded-subcard border border-line bg-panelSolid p-3">
               <div className="flex items-center justify-between text-nano text-muted">
-                <span>50/30/20 全天候舰队</span>
+                <span>跨市场策略组合</span>
                 <Activity className="h-3.5 w-3.5 text-accent" aria-hidden />
               </div>
               <div className="num mt-1 text-title font-bold text-ink">
-                {status.running_count}/{status.fleet_count} 套
+                {status.running_count}/{status.fleet_count} 套运行中
               </div>
               <div className="mt-0.5 text-nano text-muted">
                 已成交 <span className="num font-semibold text-ink">{status.total_virtual_trades}</span> 笔 · 有效机会{" "}
@@ -618,7 +618,7 @@ export function ShadowAutopilotCockpit({
 
             <div className="rounded-subcard border border-line bg-panelSolid p-3">
               <div className="flex items-center justify-between text-nano text-muted">
-                <span>事后胜率 & ATR 保护伞</span>
+                <span>5 日跟踪胜率与风控</span>
                 <ShieldCheck className="h-3.5 w-3.5 text-positive" aria-hidden />
               </div>
               <div className="num mt-1 text-title font-bold text-ink">
@@ -628,8 +628,8 @@ export function ShadowAutopilotCockpit({
               </div>
               <div className="mt-0.5 text-nano text-muted">
                 {status.guardian_alert_count > 0
-                  ? `${status.guardian_alert_count} 套触发回撤风控预警`
-                  : `大盘保护伞在线 · 水位 ${status.latest_watermark_date || "待首次推演"}`}
+                  ? `${status.guardian_alert_count} 套触发回撤风控暂停`
+                  : `大盘保护伞在线 · 更新至 ${status.latest_watermark_date || "待首次推演"}`}
               </div>
             </div>
           </div>
