@@ -27,6 +27,8 @@ export interface PrimaryNavItem {
   readonly stageId: NavStageId;
   readonly stageLabel: string;
   readonly iconKey: NavIconKey;
+  /** Optional extra path prefixes highlighted under this nav item (e.g. /research under 投研分析). */
+  readonly matchPrefixes?: readonly string[];
 }
 
 export interface NavStageGroup {
@@ -35,6 +37,7 @@ export interface NavStageGroup {
   readonly items: readonly PrimaryNavItem[];
 }
 
+/** 7-item primary investor workflow navigation across 3 clear stages. */
 export const NAV_GROUPS: readonly NavStageGroup[] = [
   {
     id: "discover",
@@ -62,7 +65,7 @@ export const NAV_GROUPS: readonly NavStageGroup[] = [
   },
   {
     id: "analyze",
-    label: "图表与研究",
+    label: "深度分析",
     items: [
       {
         href: "/trend",
@@ -70,32 +73,24 @@ export const NAV_GROUPS: readonly NavStageGroup[] = [
         shortLabel: "K 线",
         desc: "走势结构 · 指标 · 历史复盘",
         stageId: "analyze",
-        stageLabel: "图表与研究",
+        stageLabel: "深度分析",
         iconKey: "trend",
       },
       {
         href: "/predictions",
-        label: "量化分析",
-        shortLabel: "量化",
-        desc: "六维体检 · 胜率 · 走势情景",
+        label: "投研分析",
+        shortLabel: "投研",
+        desc: "量化体检 · AI 研报 · 概率情景",
         stageId: "analyze",
-        stageLabel: "图表与研究",
+        stageLabel: "深度分析",
         iconKey: "quant",
-      },
-      {
-        href: "/research",
-        label: "AI 研报",
-        shortLabel: "研报",
-        desc: "核心结论 · 风险 · 证据来源",
-        stageId: "analyze",
-        stageLabel: "图表与研究",
-        iconKey: "research",
+        matchPrefixes: ["/predictions", "/research"],
       },
     ],
   },
   {
     id: "execute",
-    label: "策略与执行",
+    label: "策略执行",
     items: [
       {
         href: "/strategy",
@@ -103,7 +98,7 @@ export const NAV_GROUPS: readonly NavStageGroup[] = [
         shortLabel: "策略",
         desc: "写策略 · 回测 · 成本检验",
         stageId: "execute",
-        stageLabel: "策略与执行",
+        stageLabel: "策略执行",
         iconKey: "strategy",
       },
       {
@@ -112,7 +107,7 @@ export const NAV_GROUPS: readonly NavStageGroup[] = [
         shortLabel: "信号",
         desc: "买卖机会 · 早晚报 · 胜率账本",
         stageId: "execute",
-        stageLabel: "策略与执行",
+        stageLabel: "策略执行",
         iconKey: "signals",
       },
       {
@@ -121,25 +116,54 @@ export const NAV_GROUPS: readonly NavStageGroup[] = [
         shortLabel: "影子盘",
         desc: "模拟跟单 · 组合风控 · 实盘锁",
         stageId: "execute",
-        stageLabel: "策略与执行",
+        stageLabel: "策略执行",
         iconKey: "shadow",
       },
     ],
   },
+] as const;
+
+/** Utility footer navigation item rendered cleanly beside System Status. */
+export const SETTINGS_NAV_ITEM: PrimaryNavItem = {
+  href: "/settings",
+  label: "系统设置",
+  shortLabel: "设置",
+  desc: "外观配色 · 邮件提醒 · 状态诊断",
+  stageId: "system",
+  stageLabel: "系统",
+  iconKey: "settings",
+};
+
+/** Unified top-level switcher shared by /predictions and /research under「投研分析」. */
+export interface ResearchHubTab {
+  readonly id: "quant" | "research" | "ml_5y";
+  readonly label: string;
+  readonly shortLabel: string;
+  readonly desc: string;
+  readonly href: string;
+}
+
+export const RESEARCH_HUB_TABS: readonly ResearchHubTab[] = [
   {
-    id: "system",
-    label: "系统",
-    items: [
-      {
-        href: "/settings",
-        label: "系统设置",
-        shortLabel: "设置",
-        desc: "外观偏好 · 邮件提醒 · 状态诊断",
-        stageId: "system",
-        stageLabel: "系统",
-        iconKey: "settings",
-      },
-    ],
+    id: "quant",
+    label: "六维量化体检",
+    shortLabel: "量化体检",
+    desc: "六维评分 · K 线形态 · 次日胜率",
+    href: "/predictions",
+  },
+  {
+    id: "research",
+    label: "AI 证据链研报",
+    shortLabel: "AI 研报",
+    desc: "核心结论 · 财报估值 · 证据追溯",
+    href: "/research",
+  },
+  {
+    id: "ml_5y",
+    label: "5 年概率与情景",
+    shortLabel: "概率情景",
+    desc: "历史校准胜率 · 未来 15 日情景",
+    href: "/predictions?tab=ml_5y",
   },
 ] as const;
 
@@ -150,12 +174,40 @@ export function isNavHrefActive(pathname: string, href: string): boolean {
   return pathname === href || pathname.startsWith(`${href}/`);
 }
 
+export function isNavItemActive(pathname: string, item: Pick<PrimaryNavItem, "href" | "matchPrefixes">): boolean {
+  if (item.matchPrefixes && item.matchPrefixes.length > 0) {
+    return item.matchPrefixes.some((prefix) => isNavHrefActive(pathname, prefix));
+  }
+  return isNavHrefActive(pathname, item.href);
+}
+
 export function resolvePageContext(pathname: string): {
   title: string;
   desc: string;
   stageLabel?: string;
 } {
-  const nav = PRIMARY_NAV_ITEMS.find((t) => isNavHrefActive(pathname, t.href));
+  if (isNavHrefActive(pathname, "/research")) {
+    return {
+      title: "投研分析 · AI 研报",
+      desc: "核心结论 · 风险提示 · 可追溯证据来源",
+      stageLabel: "深度分析",
+    };
+  }
+  if (isNavHrefActive(pathname, "/predictions")) {
+    return {
+      title: "投研分析 · 量化体检",
+      desc: "六维体检 · 历史胜率 · 走势情景",
+      stageLabel: "深度分析",
+    };
+  }
+  if (isNavHrefActive(pathname, SETTINGS_NAV_ITEM.href)) {
+    return {
+      title: SETTINGS_NAV_ITEM.label,
+      desc: SETTINGS_NAV_ITEM.desc,
+      stageLabel: SETTINGS_NAV_ITEM.stageLabel,
+    };
+  }
+  const nav = PRIMARY_NAV_ITEMS.find((t) => isNavItemActive(pathname, t));
   if (nav) {
     return { title: nav.label, desc: nav.desc, stageLabel: nav.stageLabel };
   }
@@ -164,7 +216,7 @@ export function resolvePageContext(pathname: string): {
     return {
       title: sym ? `个股详情 · ${sym.toUpperCase()}` : "个股详情",
       desc: "综合评分 · K 线 · 资金流与交易计划",
-      stageLabel: "图表与研究",
+      stageLabel: "深度分析",
     };
   }
   if (pathname.startsWith("/login")) {

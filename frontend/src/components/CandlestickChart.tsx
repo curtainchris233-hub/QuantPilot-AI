@@ -100,7 +100,7 @@ export function CandlestickChart({
   onCrosshairTimeChange?: (time: Time | null) => void;
   onRequestMoreHistory?: (requestedWindowBars: number) => void;
 }) {
-  const { isDark } = usePreferences();
+  const { isDark, marketColors } = usePreferences();
   const containerRef = useRef<HTMLDivElement | null>(null);
   const [showMa5, setShowMa5] = useState(true);
   const [showMa20, setShowMa20] = useState(true);
@@ -223,12 +223,12 @@ export function CandlestickChart({
     chartRef.current = chart;
 
     const candleSeries = chart.addCandlestickSeries({
-      upColor: "#13834F",
-      downColor: "#D74459",
-      borderUpColor: "#13834F",
-      borderDownColor: "#D74459",
-      wickUpColor: "#13834F",
-      wickDownColor: "#D74459",
+      upColor: marketColors.up,
+      downColor: marketColors.down,
+      borderUpColor: marketColors.up,
+      borderDownColor: marketColors.down,
+      wickUpColor: marketColors.up,
+      wickDownColor: marketColors.down,
     });
     candleSeriesRef.current = candleSeries;
 
@@ -372,7 +372,7 @@ export function CandlestickChart({
       volSeries.update({
         time: tail.date as Time,
         value: Number.isFinite(tail.volume) && tail.volume > 0 ? tail.volume : 0,
-        color: tail.close >= tail.open ? "rgba(19, 131, 79, 0.26)" : "rgba(215, 68, 89, 0.26)",
+        color: tail.close >= tail.open ? marketColors.upAlpha : marketColors.downAlpha,
       });
       const ma5Pt = computeTailSmaPoint(visibleBars, 5);
       if (ma5Pt && ma5Ref.current) ma5Ref.current.update(ma5Pt);
@@ -396,7 +396,7 @@ export function CandlestickChart({
     const volData: HistogramData<Time>[] = visibleBars.map((b) => ({
       time: b.date as Time,
       value: Number.isFinite(b.volume) && b.volume > 0 ? b.volume : 0,
-      color: b.close >= b.open ? "rgba(19, 131, 79, 0.26)" : "rgba(215, 68, 89, 0.26)",
+      color: b.close >= b.open ? marketColors.upAlpha : marketColors.downAlpha,
     }));
     volSeries.setData(volData);
 
@@ -406,7 +406,7 @@ export function CandlestickChart({
 
     renderedBarsRef.current = visibleBars;
     chart.timeScale().fitContent();
-  }, [visibleBars]);
+  }, [visibleBars, marketColors]);
 
   // Linked MTF external crosshair synchronization
   useEffect(() => {
@@ -447,7 +447,24 @@ export function CandlestickChart({
         borderColor: isDark ? "rgba(62, 102, 146, 0.28)" : "#DCEAF8",
       },
     });
-  }, [isDark]);
+    candleSeriesRef.current?.applyOptions({
+      upColor: marketColors.up,
+      downColor: marketColors.down,
+      borderUpColor: marketColors.up,
+      borderDownColor: marketColors.down,
+      wickUpColor: marketColors.up,
+      wickDownColor: marketColors.down,
+    });
+    if (volSeriesRef.current && renderedBarsRef.current.length >= 2) {
+      volSeriesRef.current.setData(
+        renderedBarsRef.current.map((b) => ({
+          time: b.date as Time,
+          value: Number.isFinite(b.volume) && b.volume > 0 ? b.volume : 0,
+          color: b.close >= b.open ? marketColors.upAlpha : marketColors.downAlpha,
+        })),
+      );
+    }
+  }, [isDark, marketColors]);
 
   useEffect(() => {
     ma5Ref.current?.applyOptions({ visible: showMa5 });
@@ -489,7 +506,7 @@ export function CandlestickChart({
             回放态已自动锁定实盘下单操作
             {replayCutoffLabel ? `（截点 ${replayCutoffLabel}）` : ""}
           </span>
-          <Pill tone="caution">REPLAY LOCKED</Pill>
+          <Pill tone="caution">历史回放模式</Pill>
         </div>
       ) : null}
 
@@ -503,10 +520,10 @@ export function CandlestickChart({
               开 <strong className="num text-inkSoft">{fmtMoney(active.open, 2, currency)}</strong>
             </span>
             <span className="text-muted">
-              高 <strong className="num text-positive">{fmtMoney(active.high, 2, currency)}</strong>
+              高 <strong className="num text-up">{fmtMoney(active.high, 2, currency)}</strong>
             </span>
             <span className="text-muted">
-              低 <strong className="num text-negative">{fmtMoney(active.low, 2, currency)}</strong>
+              低 <strong className="num text-down">{fmtMoney(active.low, 2, currency)}</strong>
             </span>
             <span className="text-muted">
               收 <strong className="num text-ink">{fmtMoney(active.close, 2, currency)}</strong>
@@ -515,7 +532,7 @@ export function CandlestickChart({
               <span
                 className={clsx(
                   "num font-medium",
-                  active.changePct >= 0 ? "text-positive" : "text-negative",
+                  active.changePct >= 0 ? "text-up" : "text-down",
                 )}
               >
                 {fmtPct(active.changePct)}

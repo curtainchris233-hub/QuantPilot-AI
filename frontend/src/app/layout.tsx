@@ -26,7 +26,7 @@ export const metadata: Metadata = {
   },
 };
 
-const FLASH_FREE_PREFS_SCRIPT = `(function(){try{var root=document.documentElement;var t=localStorage.getItem("qp.theme");var d=t==="dark"?"dark":"light";root.dataset.theme=d;root.classList.toggle("dark",d==="dark");var c=localStorage.getItem("qp.glacierClarity");if(c==="crisp"){root.setAttribute("data-clarity","crisp");}else{root.removeAttribute("data-clarity");}var p=localStorage.getItem("qp.privacyMask");root.dataset.privacy=(p==="1"||p==="true")?"masked":"visible";}catch(e){}})();`;
+const FLASH_FREE_PREFS_SCRIPT = `(function(){try{var root=document.documentElement;var t=localStorage.getItem("qp.theme");var d=t==="dark"?"dark":"light";root.dataset.theme=d;root.classList.toggle("dark",d==="dark");var c=localStorage.getItem("qp.glacierClarity");if(c==="crisp"){root.setAttribute("data-clarity","crisp");}else{root.removeAttribute("data-clarity");}var p=localStorage.getItem("qp.privacyMask");root.dataset.privacy=(p==="1"||p==="true")?"masked":"visible";var mc=localStorage.getItem("qp.marketColors");root.dataset.marketColors=mc==="us"?"us":"cn";}catch(e){}})();`;
 
 export default function RootLayout({
   children,

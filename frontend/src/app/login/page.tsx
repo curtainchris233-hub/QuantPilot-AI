@@ -141,7 +141,7 @@ function LoginFormInner() {
                 <div className="num text-micro text-inkSoft">{user.email}</div>
                 <div className="mt-2 text-micro text-muted">
                   {isAdmin
-                    ? "当前具备管理员权限，可查看每日投研日报投递记录、L1/L2 实时提醒、模拟盘与分策略授权配置。"
+                    ? "当前具备管理员权限，可管理每日投研早报、实时买卖与风控提醒、模拟盘及分策略授权配置。"
                     : "当前账户具备公开投研查看权限。"}
                 </div>
               </div>

@@ -536,12 +536,12 @@ export function StrategyResearchCenterPanel({
           icon={<ShieldCheck className="h-4 w-4 text-accent" aria-hidden />}
           title={
             <span className="flex flex-wrap items-center gap-2">
-              <span>可信策略研究中心 · 六阶晋级与 12 阶底层验真流水线</span>
-              <Badge tone="accent">NEXT_OPEN 真实撮合</Badge>
-              <Pill tone="neutral">DSR ≥ 90% · PBO ≤ 35%</Pill>
+              <span>策略严选与防过拟合验证中心</span>
+              <Badge tone="accent">次日开盘价真实撮合</Badge>
+              <Pill tone="neutral">防过拟合硬门槛</Pill>
             </span>
           }
-          description="主流程展示「1.研究假设 → 2.真实成本回测 → 3.样本外与走步验证 → 4.稳健性与压力测试 → 5.零资金影子盘 → 6.实盘授权与自动冻结」六大晋级阶梯，底层全部 12 阶防过拟合门槛不折不扣强制执行。"
+          description="完整覆盖「1. 提出思路 → 2. 扣费回测 → 3. 未来行情模拟检验 → 4. 压力测试 → 5. 零资金影子盘 → 6. 授权与熔断」六步筛选，过滤只在历史里碰巧好看的策略。"
           aside={
             <div className="flex flex-wrap items-center gap-1.5">
               <Button
@@ -974,33 +974,33 @@ export function StrategyResearchCenterPanel({
 
               <div className="grid grid-cols-2 gap-px border border-line bg-line lg:grid-cols-5 [&>div]:bg-panel">
                 <Metric
-                  label="样本外净 Sharpe"
+                  label="考核段风险收益比"
                   value={activeReport.oos_sharpe != null ? fmtNumber(activeReport.oos_sharpe, 2) : "—"}
-                  hint={`冻结门槛 ≥ ${activeReport.frozen_thresholds?.min_oos_sharpe ?? 0.6}`}
+                  hint={`达标门槛 ≥ ${activeReport.frozen_thresholds?.min_oos_sharpe ?? 0.6}`}
                 />
                 <Metric
-                  label="独立保留集净收益"
+                  label="独立考核段净收益"
                   value={activeReport.oos_return_pct != null ? fmtPct(activeReport.oos_return_pct) : "—"}
-                  hint="尾部 25% 密封样本窗"
+                  hint="尾部 25% 密封行情区间"
                 />
                 <Metric
-                  label="去偏夏普概率 DSR"
+                  label="扣除运气成分可信度"
                   value={activeReport.dsr_pct != null ? `${fmtNumber(activeReport.dsr_pct, 1)}%` : "—"}
-                  hint={`冻结门槛 ≥ ${activeReport.frozen_thresholds?.min_dsr_pct ?? 90}%`}
+                  hint={`达标门槛 ≥ ${activeReport.frozen_thresholds?.min_dsr_pct ?? 90}%`}
                 />
                 <Metric
-                  label="过拟合概率 PBO"
+                  label="历史过拟合风险"
                   value={activeReport.pbo != null ? `${fmtNumber(activeReport.pbo * 100, 1)}%` : "—"}
-                  hint={`CPCV 门槛 ≤ ${(activeReport.frozen_thresholds?.max_pbo ?? 0.35) * 100}%`}
+                  hint={`需控制在 ≤ ${(activeReport.frozen_thresholds?.max_pbo ?? 0.35) * 100}%`}
                 />
                 <Metric
-                  label="2x 成本 + 2% 容量压力"
+                  label="双倍手续费与滑点压测"
                   value={
                     activeReport.stress_2x_return_pct != null
                       ? fmtPct(activeReport.stress_2x_return_pct)
                       : "—"
                   }
-                  hint="手续费滑点翻倍后净收益"
+                  hint="成本翻倍后的模拟净收益"
                 />
               </div>
 
@@ -1389,12 +1389,12 @@ export function StrategyResearchCenterPanel({
               icon={<Cpu className="h-4 w-4 text-accent" aria-hidden />}
               title={
                 <span className="flex flex-wrap items-center gap-2">
-                  <span>受控 RD-Agent 自动化策略研发闭环 · AST 因果白名单沙箱</span>
-                  <Badge tone="accent">密封保留集单次拆封锁</Badge>
+                  <span>受控 AI 策略研发沙箱 · 安全因果验证闭环</span>
+                  <Badge tone="accent">独立考核段单次封锁</Badge>
                   <Pill tone="neutral">AI 禁止改门槛 / 禁直开实盘</Pill>
                 </span>
               }
-              description="遵循「经济逻辑假设 → AST 因果白名单沙箱 → 前 75% 开发集净化 WFO / CPCV 筛选 → 25% 密封保留集单次终测 → 只增知识账本归档」闭环；全部失败与被沙箱拒绝的试错永久保留并推高 DSR 试验计数 N。"
+              description="遵循「提出交易假设 → 安全公式沙箱检验（严禁未来数据）→ 前 75% 开发集滚动筛查 → 尾部 25% 密封考核段单次终测 → 全程留痕」闭环，所有失败试错永久记录并计入防过拟合惩罚。"
               aside={
                 <Button
                   size="sm"
@@ -1403,7 +1403,7 @@ export function StrategyResearchCenterPanel({
                   onClick={handleRunRD}
                   icon={<Play className="h-3.5 w-3.5" aria-hidden />}
                 >
-                  对 {symbol || "QQQ"} 启动受控 RD-Agent 研发 (4 轮)
+                  对 {symbol || "QQQ"} 启动 4 轮受控 AI 研发
                 </Button>
               }
             />
@@ -1411,29 +1411,29 @@ export function StrategyResearchCenterPanel({
             {rdOverview ? (
               <div className="grid grid-cols-2 gap-px border-t border-line bg-line lg:grid-cols-5 [&>div]:bg-panel">
                 <Metric
-                  label="累计研发会话"
+                  label="累计研发轮次"
                   value={String(rdOverview.counts.total_sessions)}
-                  hint="每次会话保留集额度 ≤ 1"
+                  hint="每轮独立考核额度 ≤ 1 次"
                 />
                 <Metric
-                  label="永久归档假设总数"
+                  label="永久留痕假设总数"
                   value={String(rdOverview.counts.total_hypotheses)}
-                  hint="只增不删 (DELETE 返回 405)"
+                  hint="只增不删，防报喜不报忧"
                 />
                 <Metric
-                  label="胜出影子候选 (禁实盘)"
+                  label="胜出影子盘候选"
                   value={String(rdOverview.counts.promoted_shadow_candidates)}
-                  hint="仍须 ≥14 天影子盘 + 人工签署"
+                  hint="仍须 ≥14 天影子盘验证"
                 />
                 <Metric
-                  label="诚实淘汰 / 沙箱拦截"
+                  label="淘汰 / 沙箱拦截"
                   value={`${rdOverview.counts.eliminated_or_rejected} / ${rdOverview.counts.sandbox_rejected}`}
-                  hint={`保留集额度阻断 ${rdOverview.counts.holdout_budget_blocked} 次`}
+                  hint={`防刷题拦截 ${rdOverview.counts.holdout_budget_blocked} 次`}
                 />
                 <Metric
-                  label="RD 累计试验计数 N"
+                  label="累计历史试错次数"
                   value={String(rdOverview.counts.cumulative_rd_trials)}
-                  hint="同步计入 DSR 多重检验惩罚"
+                  hint="同步计入防过拟合惩罚"
                 />
               </div>
             ) : null}
@@ -1443,10 +1443,10 @@ export function StrategyResearchCenterPanel({
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex flex-wrap items-center gap-2 text-micro font-semibold text-ink">
                   <Lock className="h-3.5 w-3.5 text-accent" aria-hidden />
-                  <span>AST 白名单安全因果表达式沙箱验真（仅开发集 · 零 exec/eval · 禁止负向未来偏移）</span>
+                  <span>自定义因子公式安全沙箱验真（仅开发集 · 禁止引用未来价格）</span>
                 </div>
                 <span className="num text-nano text-muted">
-                  允许变量: {rdOverview?.sandbox_spec?.allowed_variables?.join(", ") || "open, high, low, close, volume, vwap, ret1, dollar_vol, clv"}
+                  可用字段: {rdOverview?.sandbox_spec?.allowed_variables?.join(", ") || "open, high, low, close, volume, vwap, ret1, dollar_vol, clv"}
                 </span>
               </div>
               <div className="grid gap-2 lg:grid-cols-[1fr_2fr_auto]">

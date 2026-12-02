@@ -81,7 +81,7 @@ export function ShadowAutopilotCockpit({
   const [testEmailTo, setTestEmailTo] = useState("");
   const [sendingTest, setSendingTest] = useState(false);
   const [lastRunBanner, setLastRunBanner] = useState<string | null>(null);
-  const [displayCcy, setDisplayCcy] = useState<"USD" | "CNY">("USD");
+  const [displayCcy, setDisplayCcy] = useState<"USD" | "CNY">("CNY");
 
   // V7.0 Encrypted Resend Vault state
   const [vaultApiKey, setVaultApiKey] = useState("");
@@ -93,7 +93,7 @@ export function ShadowAutopilotCockpit({
   const autoCatchupAttemptedRef = useRef(false);
 
   useEffect(() => {
-    const saved = readSavedBaseCurrency("USD");
+    const saved = readSavedBaseCurrency("CNY");
     if (saved === "CNY" || saved === "USD") {
       setDisplayCcy(saved);
     }
@@ -583,14 +583,14 @@ export function ShadowAutopilotCockpit({
               <div className="flex items-center justify-between text-nano text-muted">
                 <span>累计模拟收益</span>
                 <TrendingUp
-                  className={clsx("h-3.5 w-3.5", retPositive ? "text-positive" : "text-negative")}
+                  className={clsx("h-3.5 w-3.5", retPositive ? "text-up" : "text-down")}
                   aria-hidden
                 />
               </div>
               <div
                 className={clsx(
                   "num mt-1 text-title font-bold",
-                  retPositive ? "text-positive" : "text-negative",
+                  retPositive ? "text-up" : "text-down",
                 )}
               >
                 {status.total_return_pct >= 0 ? "+" : ""}
@@ -684,7 +684,7 @@ export function ShadowAutopilotCockpit({
                       <div
                         className={clsx(
                           "num text-body font-bold",
-                          depPos ? "text-positive" : "text-negative",
+                          depPos ? "text-up" : "text-down",
                         )}
                       >
                         {depPos ? "+" : ""}

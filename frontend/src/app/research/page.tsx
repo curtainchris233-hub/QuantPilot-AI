@@ -44,6 +44,7 @@ import {
 import { guardSymbolIdentity } from "@/lib/queryClient";
 import { useViewer } from "@/lib/viewer";
 import { rememberSymbol } from "@/components/Navbar";
+import { ResearchHubSwitch } from "@/components/ResearchHubSwitch";
 import { CompanyIntelligencePanel } from "@/components/CompanyIntelligencePanel";
 import { NewsFeedPanel } from "@/components/NewsFeedPanel";
 import {
@@ -444,8 +445,8 @@ function ResearchWorkbenchInner() {
   return (
     <div className="space-y-3">
       <PageHead
-        stage="图表与研究 · 深度研报"
-        title="AI 研报"
+        stage="深度分析 · 投研分析"
+        title="AI 证据链研报"
         subtitle="三分钟看懂核心研究结论、看多依据、风险清单与证伪条件，每条判断均可定位到原始数据来源。"
         action={
           <div className="flex flex-wrap items-center gap-1.5">
@@ -518,6 +519,8 @@ function ResearchWorkbenchInner() {
           </div>
         }
       />
+
+      <ResearchHubSwitch active="research" symbol={activeSym} />
 
       {/* Symbol Switcher + Watchlist Pills */}
       <Card className="print:hidden">

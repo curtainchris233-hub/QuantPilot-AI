@@ -129,14 +129,14 @@ export function ShadowAlphaArenaPanel({
       setActionBanner(res.message_plain_zh);
       toast({
         tone: res.ok ? "success" : "warn",
-        title: res.ok ? "Resend 影子盘精选速报已发出" : `速报未发出 (${res.status})`,
+        title: res.ok ? "影子盘精选速报已发出" : `速报未发出 (${res.status})`,
         description: res.message_plain_zh,
       });
     } catch (err) {
       toast({
         tone: "danger",
         title: "发送精选速报失败",
-        description: err instanceof ApiError ? err.message : "请检查网络或 Resend 配置",
+        description: err instanceof ApiError ? err.message : "请检查网络或发信邮箱设置",
       });
     } finally {
       setSendingDigest(false);
@@ -175,7 +175,7 @@ export function ShadowAlphaArenaPanel({
           title={
             <span className="flex flex-wrap items-center gap-2">
               <Trophy className="h-4 w-4 text-accent" aria-hidden />
-              <span>影子盘竞技场 · 多策略共识焦点 & 优胜劣汰</span>
+              <span>影子盘竞技场 · 多策略共识焦点与优胜劣汰</span>
               <Pill tone="positive">领跑主力 {championsCount}</Pill>
               {watchCount > 0 ? <Pill tone="caution">偏弱预警 {watchCount}</Pill> : null}
               {hasEliminations ? (
@@ -229,7 +229,7 @@ export function ShadowAlphaArenaPanel({
                   type="email"
                   value={digestTo}
                   onChange={(e) => setDigestTo(e.target.value)}
-                  placeholder="可选临时收件邮箱（默认读 ALERT_EMAIL_TO）"
+                  placeholder="可选临时收件邮箱（留空则发默认邮箱）"
                   className="w-56 max-w-full rounded-control border border-lineStrong bg-panelSolid px-2.5 py-1 text-nano text-ink outline-none focus:border-accent"
                 />
                 <Button
@@ -239,7 +239,7 @@ export function ShadowAlphaArenaPanel({
                   icon={<Send className="h-3.5 w-3.5" aria-hidden />}
                   onClick={() => void handleSendDigest()}
                 >
-                  发 Resend 精选速报
+                  发送精选速报邮件
                 </Button>
               </div>
             </div>
@@ -447,7 +447,7 @@ export function ShadowAlphaArenaPanel({
                 </span>
                 <span className="inline-flex items-center gap-1">
                   <Mail className="h-3 w-3" aria-hidden />
-                  <span>Resend 精选速报支持一键直发收件箱</span>
+                  <span>精选速报邮件支持一键直发收件箱</span>
                 </span>
               </div>
             </div>

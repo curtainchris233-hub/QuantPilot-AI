@@ -62,7 +62,9 @@ import {
   INVESTOR_GLOSSARY,
   NAV_GROUPS,
   PRIMARY_NAV_ITEMS,
+  SETTINGS_NAV_ITEM,
   isNavHrefActive,
+  isNavItemActive,
   resolvePageContext,
   type NavIconKey,
 } from "@/lib/navigation";
@@ -215,7 +217,7 @@ export function NavBar({
   const [sidePill, setSidePill] = useState({ y: 0, h: 0, ready: false, animate: false });
 
   const activeSideHref = useMemo(
-    () => PRIMARY_NAV_ITEMS.find((t) => isNavHrefActive(pathname, t.href))?.href || null,
+    () => PRIMARY_NAV_ITEMS.find((t) => isNavItemActive(pathname, t))?.href || null,
     [pathname],
   );
 
@@ -846,7 +848,7 @@ export function NavBar({
                   )}
                   <ul className="flex flex-col gap-0.5">
                     {group.items.map((item) => {
-                      const active = isNavHrefActive(pathname, item.href);
+                      const active = isNavItemActive(pathname, item);
                       const Icon = NAV_ICON_MAP[item.iconKey];
                       const badge =
                         item.href === "/trend"
@@ -942,26 +944,66 @@ export function NavBar({
           ) : null}
         </nav>
 
-        {/* Bottom Service Health Card (or Expand Button when collapsed) */}
+        {/* Bottom Utility Dock: 系统设置 + 系统状态 (or collapsed utility buttons) */}
         <div
           ref={healthCardRef}
           className={clsx(
             "relative z-10 w-full shrink-0",
-            collapsed ? "flex justify-center border-t border-line py-2.5" : "p-3",
+            collapsed ? "flex flex-col items-center gap-1.5 border-t border-line py-2.5" : "space-y-2 border-t border-line/70 p-3",
           )}
         >
           {collapsed && onToggleCollapse ? (
-            <button
-              type="button"
-              onClick={onToggleCollapse}
-              title={`展开侧边栏（${healthStatusLabelZh}）`}
-              aria-label="展开侧边栏"
-              className="pressable rounded-control p-2 text-muted hover:bg-panelAlt hover:text-ink"
-            >
-              <PanelLeftOpen className="h-4 w-4" aria-hidden />
-            </button>
+            <>
+              <Link
+                href={SETTINGS_NAV_ITEM.href}
+                aria-current={isNavHrefActive(pathname, SETTINGS_NAV_ITEM.href) ? "page" : undefined}
+                aria-label={`${SETTINGS_NAV_ITEM.label}（${SETTINGS_NAV_ITEM.desc}）`}
+                title={`${SETTINGS_NAV_ITEM.label} · ${SETTINGS_NAV_ITEM.desc}`}
+                className={clsx(
+                  "pressable flex flex-col items-center gap-1 rounded-[12px] px-2 py-1.5",
+                  isNavHrefActive(pathname, SETTINGS_NAV_ITEM.href)
+                    ? "bg-gradient-to-r from-[#45B9F5] to-[#2474E9] text-white shadow-cta"
+                    : "text-inkSoft hover:bg-panelAlt hover:text-ink",
+                )}
+              >
+                <Settings2 className="h-[17px] w-[17px]" aria-hidden />
+                <span className="text-[10px] font-medium leading-none">{SETTINGS_NAV_ITEM.shortLabel}</span>
+              </Link>
+              <button
+                type="button"
+                onClick={onToggleCollapse}
+                title={`展开侧边栏（${healthStatusLabelZh}）`}
+                aria-label="展开侧边栏"
+                className="pressable rounded-control p-2 text-muted hover:bg-panelAlt hover:text-ink"
+              >
+                <PanelLeftOpen className="h-4 w-4" aria-hidden />
+              </button>
+            </>
           ) : (
             <>
+              <Link
+                href={SETTINGS_NAV_ITEM.href}
+                aria-current={isNavHrefActive(pathname, SETTINGS_NAV_ITEM.href) ? "page" : undefined}
+                aria-label={`${SETTINGS_NAV_ITEM.label}（${SETTINGS_NAV_ITEM.desc}）`}
+                className={clsx(
+                  "pressable flex w-full items-center gap-2.5 rounded-[12px] px-3 py-2 text-[13px] font-medium",
+                  isNavHrefActive(pathname, SETTINGS_NAV_ITEM.href)
+                    ? "bg-gradient-to-r from-[#45B9F5] to-[#2474E9] text-white shadow-cta"
+                    : "border border-line bg-panelSolid/80 text-inkSoft hover:border-accent/35 hover:text-ink",
+                )}
+              >
+                <Settings2 className="h-4 w-4 shrink-0" aria-hidden />
+                <span className="min-w-0 flex-1 truncate">{SETTINGS_NAV_ITEM.label}</span>
+                <span
+                  className={clsx(
+                    "text-[10.5px]",
+                    isNavHrefActive(pathname, SETTINGS_NAV_ITEM.href) ? "text-white/85" : "text-muted",
+                  )}
+                >
+                  配色/通知
+                </span>
+              </Link>
+
               <button
                 type="button"
                 onClick={() => setHealthPopoverOpen((v) => !v)}
@@ -1828,7 +1870,7 @@ export function NavBar({
                         </div>
                         <ul className="space-y-1">
                           {group.items.map((item) => {
-                            const active = isNavHrefActive(pathname, item.href);
+                            const active = isNavItemActive(pathname, item);
                             const Icon = NAV_ICON_MAP[item.iconKey];
                             const badge =
                               item.href === "/trend"
@@ -1884,6 +1926,28 @@ export function NavBar({
                 </nav>
 
                 <div className="relative z-10 space-y-2 border-t border-line px-4 py-3 text-micro text-muted">
+                  <Link
+                    href={SETTINGS_NAV_ITEM.href}
+                    onClick={() => setDrawerOpen(false)}
+                    aria-current={isNavHrefActive(pathname, SETTINGS_NAV_ITEM.href) ? "page" : undefined}
+                    className={clsx(
+                      "pressable flex min-h-[44px] w-full items-center gap-2.5 rounded-[12px] px-3 py-2 text-body font-medium",
+                      isNavHrefActive(pathname, SETTINGS_NAV_ITEM.href)
+                        ? "bg-gradient-to-r from-[#45B9F5] to-[#2474E9] text-white shadow-cta"
+                        : "border border-line bg-panelSolid text-ink hover:border-accent/40",
+                    )}
+                  >
+                    <Settings2 className="h-4 w-4 shrink-0" aria-hidden />
+                    <span className="flex-1">{SETTINGS_NAV_ITEM.label}</span>
+                    <span
+                      className={clsx(
+                        "text-nano",
+                        isNavHrefActive(pathname, SETTINGS_NAV_ITEM.href) ? "text-white/85" : "text-muted",
+                      )}
+                    >
+                      配色 · 邮件 · 体检
+                    </span>
+                  </Link>
                   <div className="grid grid-cols-3 gap-1.5">
                     <button
                       type="button"

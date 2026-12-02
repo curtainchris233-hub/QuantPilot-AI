@@ -169,7 +169,7 @@ export default function PortfolioRiskRadarPanel() {
       toast({
         tone: "success",
         title: `已完成 ${parsed.length} 只标的自定义篮子风控推演`,
-        description: "相关性矩阵、情景冲击与 skfolio 目标权重已同步更新。",
+        description: "相关性矩阵、压力情景冲击与分散化目标权重已同步更新。",
       });
     } catch (ex) {
       setErr((ex as ApiError)?.message || "自定义组合推演失败");
@@ -229,7 +229,7 @@ export default function PortfolioRiskRadarPanel() {
             <span className="flex flex-wrap items-center gap-2">
               <Grid3X3 className="h-4 w-4 text-accent" aria-hidden />
               <span>跨标的组合相关性热力图 & 极端情景压力测试</span>
-              <InfoTip text="基于 Ledoit-Wolf (2004) 收缩协方差识别持仓同涨同跌拥挤簇，叠加四大跨市场情景的零残差多币种（资产端 + 汇率端）冲击拆解，并通过 skfolio 输出 HRP / Min-CVaR 分散化配仓差额。" />
+              <InfoTip text="通过稳健收益率相关性识别同涨同跌的拥挤持仓，叠加四大跨市场压力情景的多币种冲击测算，并给出分散化与防大跌目标配仓参考。" />
               {summary ? <Pill tone={vMeta.tone}>{vMeta.label}</Pill> : null}
             </span>
           }
@@ -312,7 +312,7 @@ export default function PortfolioRiskRadarPanel() {
         </Collapsible>
 
         {loading ? (
-          <LoadingBlock label="正在对齐跨市场收盘序列并运算 Ledoit-Wolf 收缩协方差与四大压力情景…" rows={5} />
+          <LoadingBlock label="正在对齐跨市场收盘走势并测算持仓相关性与四大压力情景…" rows={5} />
         ) : err ? (
           <ErrorBlock title="组合风控雷达加载失败" message={err} onRetry={() => loadDefault(activeCcy)} />
         ) : !data || !data.available || !summary ? (
@@ -422,7 +422,7 @@ export default function PortfolioRiskRadarPanel() {
             title={
               <span className="flex flex-wrap items-center gap-2">
                 <Sparkles className="h-4 w-4 text-accent" aria-hidden />
-                <span>Mastra 跨标的组合风控与对冲顾问结论</span>
+                <span>AI 跨标的组合风控与对冲建议</span>
                 <Pill
                   tone={
                     aiResult.verdict.risk_posture === "DEFENSIVE_TRIM_NEEDED"
@@ -432,7 +432,11 @@ export default function PortfolioRiskRadarPanel() {
                         : "positive"
                   }
                 >
-                  {aiResult.verdict.risk_posture}
+                  {aiResult.verdict.risk_posture === "DEFENSIVE_TRIM_NEEDED"
+                    ? "建议降仓防守"
+                    : aiResult.verdict.risk_posture === "ELEVATED_CROWDING"
+                      ? "持仓偏拥挤"
+                      : "结构均衡"}
                 </Pill>
                 <Pill tone="neutral">{aiResult.model_name}</Pill>
               </span>
@@ -457,7 +461,7 @@ export default function PortfolioRiskRadarPanel() {
               </ul>
             </div>
             <div className="rounded-subcard border border-line bg-panelAlt/65 p-3">
-              <div className="text-label font-semibold text-ink">对冲取舍 & 证伪条件</div>
+              <div className="text-label font-semibold text-ink">对冲取舍与证伪条件</div>
               <ul className="mt-1.5 space-y-1 text-micro text-inkSoft">
                 {aiResult.verdict.hedge_tradeoffs.map((line, i) => (
                   <li key={`h-${i}`}>· {line}</li>
@@ -471,8 +475,7 @@ export default function PortfolioRiskRadarPanel() {
             </div>
           </div>
           <div className="border-t border-line bg-panelAlt/40 px-4 py-2 text-nano text-muted">
-            {aiResult.disclaimer}（Tokens: {aiResult.token_usage.input_tokens} in /{" "}
-            {aiResult.token_usage.output_tokens} out）
+            {aiResult.disclaimer}
           </div>
         </Card>
       ) : null}
@@ -483,8 +486,8 @@ export default function PortfolioRiskRadarPanel() {
           <div className="grid grid-cols-1 gap-3.5 xl:grid-cols-12">
             <Card className="xl:col-span-7">
               <CardHeader
-                title="Ledoit-Wolf 收缩日收益率相关性矩阵 (N × N)"
-                description={`口径：基于共同交易日日收益率序列的 Ledoit-Wolf 收缩 Pearson 相关系数 · 窗口 ${data.date_range || "—"}（${data.aligned_days ?? 0} 日）· 截至 ${data.as_of?.slice(0, 10) || "—"}。红框 (ρ ≥ 0.82) 代表高度拥挤对；绿框 (ρ ≤ -0.12) 提供负相关对冲。`}
+                title="持仓日收益相关性矩阵（识别同涨同跌风险）"
+                description={`基于共同交易日收益的相关系数 · 统计窗口 ${data.date_range || "—"}（${data.aligned_days ?? 0} 天）· 截至 ${data.as_of?.slice(0, 10) || "—"}。红框（相关性 ≥ 0.82）表示高度同向扎堆；绿框（≤ -0.12）具备自然对冲效果。`}
               />
               <div className="overflow-x-auto border-t border-line p-4">
                 <table className="w-full border-separate border-spacing-1.5 text-center text-micro">
@@ -722,16 +725,16 @@ export default function PortfolioRiskRadarPanel() {
             </div>
           </Card>
 
-          {/* Row 4: skfolio HRP & Min-CVaR Target Weight Comparison Table */}
+          {/* Row 4: Target Weight Comparison Table */}
           <Card>
             <CardHeader
               title={
                 <span className="flex items-center gap-2">
                   <Scale className="h-4 w-4 text-accent" aria-hidden />
-                  <span>skfolio 风险贡献与目标调仓对比表（HRP vs Min-CVaR）</span>
+                  <span>风险贡献与目标调仓对比（均衡分散 vs 防大跌）</span>
                 </span>
               }
-              description="对比当前仓位占比、波动风险贡献度与层次聚类风险平价 (HRP) / 最小尾部 CVaR 最优配比（偏差 ≥ ±4% 触发调仓提示）。"
+              description="对比当前仓位占比、波动风险贡献度与分散化目标配比（偏差 ≥ ±4% 时提示关注再平衡）。"
             />
             <TableWrap>
               <thead>
@@ -740,9 +743,9 @@ export default function PortfolioRiskRadarPanel() {
                   <Th align="right">评估市值 ({activeCcy})</Th>
                   <Th align="right">当前权重</Th>
                   <Th align="right">风险贡献占比</Th>
-                  <Th align="right">HRP 目标配权</Th>
-                  <Th align="right">Min-CVaR 目标</Th>
-                  <Th align="right">HRP 调仓差额</Th>
+                  <Th align="right">分散目标配权</Th>
+                  <Th align="right">防大跌配权</Th>
+                  <Th align="right">建议调仓差额</Th>
                   <Th align="right">实测 Beta / 年化波幅</Th>
                   <Th align="right">诊断建议</Th>
                 </tr>

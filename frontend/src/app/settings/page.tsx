@@ -98,10 +98,10 @@ const WEIGHT_LABEL: Record<string, string> = {
 };
 
 const THRESHOLD_LABEL: Record<string, string> = {
-  l2_min_investment: "L2 最低投资评分",
-  l2_min_timing: "L2 最低时机评分",
-  l2_max_risk: "L2 最高风险评分",
-  l1_max_risk_trigger: "L1 风险触发阈值",
+  l2_min_investment: "交易计划最低投资分",
+  l2_min_timing: "交易计划最低时机分",
+  l2_max_risk: "交易计划最高风险分",
+  l1_max_risk_trigger: "风控退出触发红线",
 };
 
 const SUBSYSTEM_V2_LIST: { key: SubsystemV2Key; label: string; desc: string }[] = [
@@ -129,6 +129,8 @@ export default function SettingsPage() {
     setClarity,
     privacyMasked,
     togglePrivacy,
+    marketColorScheme,
+    setMarketColorScheme,
   } = usePreferences();
 
   const [zone, setZone] = useState<SettingsZone>("all");
@@ -500,7 +502,7 @@ export default function SettingsPage() {
             <Pill tone="accent">无需登录 · 即改即存</Pill>
           </div>
           <Card>
-            <div className="grid grid-cols-1 gap-3 p-4 sm:grid-cols-2 xl:grid-cols-4">
+            <div className="grid grid-cols-1 gap-3 p-4 sm:grid-cols-2 xl:grid-cols-5">
               <div className="space-y-2 rounded-subcard border border-line bg-panelSolid p-3">
                 <div className="flex items-center justify-between text-micro font-semibold text-ink">
                   <span>外观主题</span>
@@ -519,6 +521,33 @@ export default function SettingsPage() {
                   items={[
                     { id: "light", label: "浅色 Light" },
                     { id: "dark", label: "深色 Dark" },
+                  ]}
+                />
+              </div>
+
+              <div
+                className="space-y-2 rounded-subcard border border-line bg-panelSolid p-3"
+                data-testid="market-color-scheme-card"
+              >
+                <div className="flex items-center justify-between text-micro font-semibold text-ink">
+                  <span>涨跌配色习惯</span>
+                  <span className="inline-flex items-center gap-1 text-nano font-semibold">
+                    <span className="text-up">涨</span>
+                    <span className="text-muted">/</span>
+                    <span className="text-down">跌</span>
+                  </span>
+                </div>
+                <p className="text-nano text-muted">
+                  默认红涨绿跌；仅作用于行情与 K 线，系统状态灯保持绿正常/红异常。
+                </p>
+                <SegmentedTabs<"cn" | "us">
+                  ariaLabel="切换行情涨跌配色"
+                  size="xs"
+                  value={marketColorScheme}
+                  onChange={setMarketColorScheme}
+                  items={[
+                    { id: "cn", label: "红涨绿跌" },
+                    { id: "us", label: "绿涨红跌" },
                   ]}
                 />
               </div>
@@ -545,10 +574,10 @@ export default function SettingsPage() {
 
               <div className="space-y-2 rounded-subcard border border-line bg-panelSolid p-3">
                 <div className="flex items-center justify-between text-micro font-semibold text-ink">
-                  <span>默认组合折算币种</span>
+                  <span>默认折算币种</span>
                   <Pill tone="neutral">{baseCurrency}</Pill>
                 </div>
-                <p className="text-nano text-muted">用于组合压测、复盘日志与周报净值汇总显示。</p>
+                <p className="text-nano text-muted">用于影子盘净值、组合压测与周报汇总，默认人民币。</p>
                 <SegmentedTabs<DisplayCurrency>
                   ariaLabel="默认折算币种"
                   size="xs"
@@ -594,9 +623,9 @@ export default function SettingsPage() {
           <div className="flex items-center gap-2 px-0.5">
             <span className="glacier-accent-bar" aria-hidden />
             <h2 id="zone-notifications-heading" className="text-body font-semibold text-ink">
-              2. 消息通知（Resend 优先交易机会提醒 · 每日投研邮件 · Webhook）
+              2. 消息通知（交易机会邮件提醒 · 每日早报 · 外部推送）
             </h2>
-            <Pill tone="positive">Resend 交易机会提醒免登录可用</Pill>
+            <Pill tone="positive">邮件提醒免登录可用</Pill>
           </div>
           <div className="space-y-3">
             <ShadowAutopilotCockpit mode="email_only" />
@@ -617,7 +646,7 @@ export default function SettingsPage() {
             <div className="flex items-center gap-2">
               <span className="glacier-accent-bar" aria-hidden />
               <h2 id="zone-trading-risk-heading" className="text-body font-semibold text-ink">
-                3. 交易与风控（三维评分融合权重 · L1/L2 触发阈值）
+                3. 评分与风控（三维综合评分权重 · 提醒触发红线）
               </h2>
             </div>
             <Link

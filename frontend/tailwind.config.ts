@@ -13,6 +13,8 @@ const config: Config = {
   content: [
     "./src/pages/**/*.{js,ts,jsx,tsx,mdx}",
     "./src/components/**/*.{js,ts,jsx,tsx,mdx}",
+    "./src/features/**/*.{js,ts,jsx,tsx,mdx}",
+    "./src/lib/**/*.{js,ts,jsx,tsx,mdx}",
     "./src/app/**/*.{js,ts,jsx,tsx,mdx}",
   ],
   darkMode: ["class", '[data-theme="dark"]'],
@@ -40,20 +42,25 @@ const config: Config = {
         accentSoft: withAlpha("--qp-accent-soft-rgb"),
         accentCyan: withAlpha("--qp-accent-cyan-rgb"),
         accentCyanSoft: withAlpha("--qp-accent-cyan-soft-rgb"),
-        // Financial & risk semantics
+        // System health & risk semantics (green = healthy/safe, red = error/stop)
         positive: withAlpha("--qp-positive-rgb"),
         positiveSoft: withAlpha("--qp-positive-soft-rgb"),
         negative: withAlpha("--qp-negative-rgb"),
         negativeSoft: withAlpha("--qp-negative-soft-rgb"),
         caution: withAlpha("--qp-caution-rgb"),
         cautionSoft: withAlpha("--qp-caution-soft-rgb"),
+        // Market quote movement semantics (CN Red-Up/Green-Down default, switchable to US Green-Up)
+        up: withAlpha("--qp-up-rgb"),
+        upSoft: withAlpha("--qp-up-soft-rgb"),
+        down: withAlpha("--qp-down-rgb"),
+        downSoft: withAlpha("--qp-down-soft-rgb"),
         // Legacy aliases harmonized to CSS variables
         background: withAlpha("--qp-canvas-rgb"),
         surface: withAlpha("--qp-panel-rgb", "0.78"),
         surfaceLight: withAlpha("--qp-panel-alt-rgb", "0.86"),
         borderDark: withAlpha("--qp-line-rgb", "0.18"),
-        bullish: withAlpha("--qp-positive-rgb"),
-        bearish: withAlpha("--qp-negative-rgb"),
+        bullish: withAlpha("--qp-up-rgb"),
+        bearish: withAlpha("--qp-down-rgb"),
         warning: withAlpha("--qp-caution-rgb"),
         // Frosted navigation tokens
         navBase: withAlpha("--qp-nav-base-rgb"),

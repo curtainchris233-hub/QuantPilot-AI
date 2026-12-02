@@ -379,7 +379,7 @@ export function formatDateTime(iso?: string | null): string {
 
 export function DeltaText({ value, digits = 2 }: { value: number | null | undefined; digits?: number }) {
   if (value === null || value === undefined) return <span className="text-muted">—</span>;
-  const tone = value > 0 ? "text-positive" : value < 0 ? "text-negative" : "text-muted";
+  const tone = value > 0 ? "text-up" : value < 0 ? "text-down" : "text-muted";
   return <span className={clsx("num font-medium", tone)}>{fmtPct(value, digits)}</span>;
 }
 
@@ -925,6 +925,7 @@ export function Sparkline({
   label?: string;
   className?: string;
 }) {
+  const { marketColors } = usePreferences();
   const gradientId = `spark-area-${useId().replace(/[^a-zA-Z0-9_-]/g, "")}`;
 
   const n = data.length;
@@ -953,7 +954,12 @@ export function Sparkline({
           ? "negative"
           : "accent"
       : "accent";
-  const stroke = SPARK_TONES[resolvedTone];
+  const stroke =
+    resolvedTone === "positive"
+      ? marketColors.up
+      : resolvedTone === "negative"
+        ? marketColors.down
+        : SPARK_TONES.accent;
 
   // Break the series into contiguous runs: a null ends a run, never interpolates.
   const segments: { x: number; y: number }[][] = [];

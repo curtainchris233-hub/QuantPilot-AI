@@ -1383,8 +1383,8 @@ function StrategyLabInner() {
             {batchState.state === "idle" ? (
               <Card>
                 <EmptyBlock
-                  title="多标的批量扫描 & 风险平价配仓"
-                  description="横向比较同一策略在多个股票/加密货币上的夏普、VaR 与总盈亏比，并基于 Ledoit-Wolf 收缩协方差矩阵计算等风险贡献（风险平价）与最小方差配仓。"
+                  title="多标的批量扫描与风险分散配仓"
+                  description="横向比较同一策略在多个股票/加密标的上的风险收益比、极端亏损幅度与总盈亏比，并自动测算风险均衡与低波动配仓方案。"
                   action={
                     <Button
                       variant="primary"
@@ -1400,7 +1400,7 @@ function StrategyLabInner() {
             ) : null}
             {batchState.state === "loading" ? (
               <Card>
-                <LoadingBlock label="正在批量回测多标的并求解 Ledoit-Wolf 风险平价权重…" rows={6} />
+                <LoadingBlock label="正在批量回测多标的并测算风险均衡配仓比例…" rows={6} />
               </Card>
             ) : null}
             {batchState.state === "error" ? (
@@ -1414,7 +1414,7 @@ function StrategyLabInner() {
                 <Card>
                   <CardHeader
                     title={`多标的策略表现排行榜（成功 ${batchState.data.succeeded_count}/${batchState.data.count}）`}
-                    description="按夏普比率与累计收益降序排列，支持将表现优异的标的直接部署至影子盘前向验证。"
+                    description="按风险收益比与累计收益降序排列，支持将表现突出的标的直接部署到自动影子盘跟踪。"
                   />
                   <TableWrap>
                     <thead>
@@ -1422,9 +1422,9 @@ function StrategyLabInner() {
                         <Th>标的</Th>
                         <Th align="right">累计收益</Th>
                         <Th align="right">最大回撤</Th>
-                        <Th align="right">夏普</Th>
-                        <Th align="right">95% VaR / CVaR</Th>
-                        <Th align="right">胜率 / 总盈亏比</Th>
+                        <Th align="right">夏普比</Th>
+                        <Th align="right">单日风险估算</Th>
+                        <Th align="right">胜率 / 盈亏比</Th>
                         <Th align="right">交易数</Th>
                         <Th align="right">操作</Th>
                       </tr>
@@ -1443,12 +1443,12 @@ function StrategyLabInner() {
                                 align="right"
                                 className={clsx(
                                   "num font-semibold",
-                                  (row.total_return_pct || 0) >= 0 ? "text-positive" : "text-negative",
+                                  (row.total_return_pct || 0) >= 0 ? "text-up" : "text-down",
                                 )}
                               >
                                 {fmtPct(row.total_return_pct)}
                               </Td>
-                              <Td align="right" className="num text-negative">
+                              <Td align="right" className="num text-down">
                                 {fmtPct(-(row.max_drawdown_pct || 0))}
                               </Td>
                               <Td align="right" className="num">
@@ -1481,25 +1481,25 @@ function StrategyLabInner() {
                   </TableWrap>
                 </Card>
 
-                {/* skfolio Risk Parity, HRP, Min-Variance & Min-CVaR Card */}
+                {/* Portfolio Risk Parity / HRP / Min-Variance / Min-CVaR Allocation Card */}
                 {batchState.data.portfolio_allocation ? (
                   <Card>
                     <CardHeader
                       title={
                         <span className="flex items-center gap-1.5">
                           <ShieldCheck className="h-4 w-4 text-accent" aria-hidden />
-                          skfolio 机构级组合优化 · 风险平价 / HRP / Min-CVaR
-                          <InfoTip text="由开源组合库 skfolio（BSD-3）+ Ledoit-Wolf 收缩协方差驱动：同时给出等风险贡献（Risk Parity）、层次聚类风险平价（HRP）、最小方差与最小 95% CVaR 尾部风险配仓。" />
+                          组合仓位优化方案（均衡分散 · 低波动 · 防大跌）
+                          <InfoTip text="结合历史收益率相关性自动计算多种组合配仓方案：均衡风控（各标的承担同等波动风险）、按相关性分层分散（避免扎堆同涨同跌）、低波动防守以及防极端大跌配仓。" />
                         </span>
                       }
                       description={batchState.data.portfolio_allocation.note}
                       aside={
                         <div className="flex flex-wrap items-center gap-1.5 text-nano">
                           <Badge tone="accent">
-                            对齐样本 {batchState.data.portfolio_allocation.aligned_observations} 日
+                            对齐交易日 {batchState.data.portfolio_allocation.aligned_observations} 天
                           </Badge>
                           <Badge tone="neutral">
-                            收缩系数 λ={batchState.data.portfolio_allocation.ledoit_wolf_shrinkage}
+                            稳健平滑系数 {batchState.data.portfolio_allocation.ledoit_wolf_shrinkage}
                           </Badge>
                         </div>
                       }
@@ -1508,25 +1508,25 @@ function StrategyLabInner() {
                       {(
                         [
                           {
-                            title: "风险平价 Risk Parity（等风险贡献）",
+                            title: "等风险配仓（让每只标的承担相近波动）",
                             data: batchState.data.portfolio_allocation.risk_parity,
                           },
                           ...(batchState.data.portfolio_allocation.hrp
                             ? [
                                 {
-                                  title: "层次风险平价 HRP（抗协方差噪声）",
+                                  title: "分层分散配仓（按相关性拆解拥挤板块）",
                                   data: batchState.data.portfolio_allocation.hrp,
                                 },
                               ]
                             : []),
                           {
-                            title: "最小方差 Min-Variance（低波防守）",
+                            title: "低波动稳健配仓（追求净值平稳）",
                             data: batchState.data.portfolio_allocation.min_variance,
                           },
                           ...(batchState.data.portfolio_allocation.min_cvar
                             ? [
                                 {
-                                  title: "最小尾部风险 Min-CVaR（95% 防极端回撤）",
+                                  title: "防大跌控回撤配仓（压缩极端单日亏损）",
                                   data: batchState.data.portfolio_allocation.min_cvar,
                                 },
                               ]
@@ -1539,7 +1539,7 @@ function StrategyLabInner() {
                             <span className="num text-nano text-muted">
                               年化波动 {fmtRate(box.data.annualized_volatility_pct, 2)}
                               {box.data.cvar_95_1d_pct != null
-                                ? ` · 95% CVaR -${box.data.cvar_95_1d_pct.toFixed(2)}%`
+                                ? ` · 极端单日估损 -${box.data.cvar_95_1d_pct.toFixed(2)}%`
                                 : ""}
                             </span>
                           </div>

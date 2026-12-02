@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
+import clsx from "clsx";
 import {
   AlertTriangle,
   CheckCircle2,
@@ -605,10 +606,10 @@ function PublicShadowDailyBriefPanel() {
       const deliv = res.email_delivery || {};
       toast({
         tone: deliv.ok ? "success" : "warn",
-        title: deliv.ok ? "实战早晚报已通过 Resend 发出" : "站内早晚报已生成（邮件未发出）",
+        title: deliv.ok ? "实战早晚报已发出" : "站内早晚报已生成（邮件未发出）",
         description:
           deliv.message_plain_zh ||
-          "如需接收邮件，请在「今日买卖机会」或「系统配置」中绑定 Resend API-Key 与收件邮箱。",
+          "如需接收邮件，请在「今日买卖机会」或「系统设置」中填写发信密钥与收件邮箱。",
       });
     } catch (e) {
       toast({
@@ -624,7 +625,7 @@ function PublicShadowDailyBriefPanel() {
   if (loading && !brief) {
     return (
       <Card>
-        <LoadingBlock label="正在生成 50/30/20 自动影子盘今日实战早晚报…" rows={4} />
+        <LoadingBlock label="正在生成跨市场自动影子盘今日实战早晚报…" rows={4} />
       </Card>
     );
   }
@@ -655,12 +656,12 @@ function PublicShadowDailyBriefPanel() {
           title={
             <span className="flex flex-wrap items-center gap-2">
               <Mail className="h-4 w-4 text-accent" aria-hidden />
-              <span>今日实战早晚报 · 自动影子盘与六维焦点</span>
+              <span>今日实战早晚报 · 自动影子盘与精选机会</span>
               <Pill tone={stanceTone}>{brief.stance_label_zh}</Pill>
-              <Badge tone="neutral">{brief.date_bjt} BJT</Badge>
+              <Badge tone="neutral">{brief.date_bjt} 北京时间</Badge>
             </span>
           }
-          description="每日 08:00 BJT 自动汇总 50/30/20 跨市场影子盘、多策略共识与六维高分机会；弱势市况直说「管住手」，无需管理员登录即可阅读与重发。"
+          description="每天早上 8:00 自动汇总跨市场影子盘、多策略共识与高分观察标的；弱势市况直说「管住手」，免登录即可阅读与重发。"
           aside={
             <div className="flex flex-wrap items-center gap-1.5">
               <Button
@@ -679,7 +680,7 @@ function PublicShadowDailyBriefPanel() {
                 icon={<Send className="h-3.5 w-3.5" aria-hidden />}
                 onClick={() => void handleSendToEmail()}
               >
-                通过 Resend 发送至邮箱
+                发送早晚报至邮箱
               </Button>
             </div>
           }
@@ -695,24 +696,29 @@ function PublicShadowDailyBriefPanel() {
 
           <div className="grid grid-cols-2 gap-2.5 lg:grid-cols-4">
             <div className="rounded-subcard border border-line bg-panelSolid p-3">
-              <div className="text-nano text-muted">运行中全天候影子舰队</div>
+              <div className="text-nano text-muted">运行中跨市场影子组合</div>
               <div className="num mt-1 text-title font-bold text-ink">
                 {fs.running_count ?? 5}/{fs.fleet_count ?? 5} 套
               </div>
               <div className="mt-0.5 text-nano text-muted">美股 50% · 港/A股 30% · 加密 20%</div>
             </div>
             <div className="rounded-subcard border border-line bg-panelSolid p-3">
-              <div className="text-nano text-muted">虚拟总资产 (USD / CNY)</div>
+              <div className="text-nano text-muted">模拟总资产（人民币 / 美元）</div>
               <div className="num mt-1 text-body font-bold text-ink">
-                {fmtMoney(fs.total_equity_usd ?? 500000, 0, "USD")}
+                {fmtMoney(fs.total_equity_cny ?? 3600000, 0, "CNY")}
               </div>
               <div className="num mt-0.5 text-nano text-muted">
-                约 {fmtMoney(fs.total_equity_cny ?? 3600000, 0, "CNY")}
+                约 {fmtMoney(fs.total_equity_usd ?? 500000, 0, "USD")}
               </div>
             </div>
             <div className="rounded-subcard border border-line bg-panelSolid p-3">
               <div className="text-nano text-muted">累计模拟收益 / 最大回撤</div>
-              <div className="num mt-1 text-title font-bold text-ink">
+              <div
+                className={clsx(
+                  "num mt-1 text-title font-bold",
+                  (fs.total_return_pct ?? 0) >= 0 ? "text-up" : "text-down",
+                )}
+              >
                 {(fs.total_return_pct ?? 0) >= 0 ? "+" : ""}
                 {(fs.total_return_pct ?? 0).toFixed(2)}%
               </div>
@@ -739,7 +745,7 @@ function PublicShadowDailyBriefPanel() {
               onChange={setViewMode}
               items={[
                 { id: "markdown", label: "站内大白话研读" },
-                { id: "email", label: "手机邮件 HTML 预览" },
+                { id: "email", label: "手机邮件预览" },
               ]}
             />
             <span className="text-nano text-muted">
@@ -752,7 +758,7 @@ function PublicShadowDailyBriefPanel() {
               <Notice tone="info">
                 <span className="inline-flex items-center gap-1.5 text-micro">
                   <Smartphone className="h-3.5 w-3.5" aria-hidden />
-                  下方为每日 08:00 BJT 发往 Resend 收件箱的手机端 HTML 邮件沙箱预览。
+                  下方为每天早上 8:00 发往收件箱的手机端邮件预览。
                 </span>
               </Notice>
               <div className="flex justify-center rounded-control border border-line bg-surface p-3">

@@ -13,10 +13,50 @@ import { useToast } from "@/components/motion";
 
 export type ThemeMode = "light" | "dark";
 export type ClarityMode = "glass" | "crisp";
+export type MarketColorScheme = "cn" | "us";
 
 export const THEME_KEY = "qp.theme";
 export const CLARITY_KEY = "qp.glacierClarity";
 export const PRIVACY_KEY = "qp.privacyMask";
+export const MARKET_COLORS_KEY = "qp.marketColors";
+
+export type MarketColorPalette = {
+  /** Hex color for rising prices / positive returns */
+  up: string;
+  /** Hex color for falling prices / negative returns */
+  down: string;
+  /** Soft fill hex for rising badges/zones */
+  upSoft: string;
+  /** Soft fill hex for falling badges/zones */
+  downSoft: string;
+  /** Semi-transparent RGBA for rising volume/area fills */
+  upAlpha: string;
+  /** Semi-transparent RGBA for falling volume/area fills */
+  downAlpha: string;
+};
+
+export function resolveMarketColorPalette(
+  theme: ThemeMode,
+  scheme: MarketColorScheme,
+): MarketColorPalette {
+  const isDark = theme === "dark";
+  const red = isDark
+    ? { hex: "#F45C70", soft: "#401622", alpha: "rgba(244, 92, 112, 0.34)" }
+    : { hex: "#CF304A", soft: "#FDECEF", alpha: "rgba(207, 48, 74, 0.28)" };
+  const green = isDark
+    ? { hex: "#2CD488", soft: "#0E3628", alpha: "rgba(44, 212, 136, 0.32)" }
+    : { hex: "#13834F", soft: "#DFF5EA", alpha: "rgba(19, 131, 79, 0.26)" };
+  const up = scheme === "cn" ? red : green;
+  const down = scheme === "cn" ? green : red;
+  return {
+    up: up.hex,
+    down: down.hex,
+    upSoft: up.soft,
+    downSoft: down.soft,
+    upAlpha: up.alpha,
+    downAlpha: down.alpha,
+  };
+}
 
 export type PreferencesContextValue = {
   theme: ThemeMode;
@@ -30,6 +70,10 @@ export type PreferencesContextValue = {
   privacyMasked: boolean;
   setPrivacyMasked: (masked: boolean) => void;
   togglePrivacy: () => void;
+  marketColorScheme: MarketColorScheme;
+  setMarketColorScheme: (next: MarketColorScheme) => void;
+  toggleMarketColorScheme: () => void;
+  marketColors: MarketColorPalette;
 };
 
 const DEFAULT_PREFERENCES: PreferencesContextValue = {
@@ -44,6 +88,10 @@ const DEFAULT_PREFERENCES: PreferencesContextValue = {
   privacyMasked: false,
   setPrivacyMasked: () => {},
   togglePrivacy: () => {},
+  marketColorScheme: "cn",
+  setMarketColorScheme: () => {},
+  toggleMarketColorScheme: () => {},
+  marketColors: resolveMarketColorPalette("light", "cn"),
 };
 
 const PreferencesContext = createContext<PreferencesContextValue>(DEFAULT_PREFERENCES);
@@ -70,11 +118,17 @@ function applyDomPrivacy(masked: boolean) {
   document.documentElement.dataset.privacy = masked ? "masked" : "visible";
 }
 
+function applyDomMarketColors(scheme: MarketColorScheme) {
+  if (typeof document === "undefined") return;
+  document.documentElement.dataset.marketColors = scheme;
+}
+
 export function PreferencesProvider({ children }: { children: ReactNode }) {
   const { toast } = useToast();
   const [theme, setThemeState] = useState<ThemeMode>("light");
   const [clarity, setClarityState] = useState<ClarityMode>("glass");
   const [privacyMasked, setPrivacyState] = useState<boolean>(false);
+  const [marketColorScheme, setMarketColorSchemeState] = useState<MarketColorScheme>("cn");
 
   // Hydrate persisted preferences on mount without SSR mismatch
   useEffect(() => {
@@ -93,6 +147,11 @@ export function PreferencesProvider({ children }: { children: ReactNode }) {
       const initialMasked = savedPrivacy === "1" || savedPrivacy === "true";
       setPrivacyState(initialMasked);
       applyDomPrivacy(initialMasked);
+
+      const savedMarketColors = window.localStorage.getItem(MARKET_COLORS_KEY);
+      const initialMarketColors: MarketColorScheme = savedMarketColors === "us" ? "us" : "cn";
+      setMarketColorSchemeState(initialMarketColors);
+      applyDomMarketColors(initialMarketColors);
     } catch {
       /* storage unavailable */
     }
@@ -193,6 +252,44 @@ export function PreferencesProvider({ children }: { children: ReactNode }) {
     });
   }, [toast]);
 
+  const setMarketColorScheme = useCallback(
+    (next: MarketColorScheme) => {
+      setMarketColorSchemeState(next);
+      applyDomMarketColors(next);
+      try {
+        window.localStorage.setItem(MARKET_COLORS_KEY, next);
+      } catch {
+        /* ignore */
+      }
+      toast({
+        tone: "info",
+        title: next === "cn" ? "涨跌配色已设为「红涨绿跌」" : "涨跌配色已设为「绿涨红跌」",
+        description: "全站涨跌幅、收益与 K 线图已实时同步；系统状态灯仍保持绿健康/红异常。",
+        durationMs: 2200,
+      });
+    },
+    [toast],
+  );
+
+  const toggleMarketColorScheme = useCallback(() => {
+    setMarketColorSchemeState((prev) => {
+      const next: MarketColorScheme = prev === "cn" ? "us" : "cn";
+      applyDomMarketColors(next);
+      try {
+        window.localStorage.setItem(MARKET_COLORS_KEY, next);
+      } catch {
+        /* ignore */
+      }
+      toast({
+        tone: "info",
+        title: next === "cn" ? "涨跌配色已切换为「红涨绿跌」" : "涨跌配色已切换为「绿涨红跌」",
+        description: "全站涨跌幅与 K 线图已实时更新。",
+        durationMs: 2200,
+      });
+      return next;
+    });
+  }, [toast]);
+
   // Global shortcut: Cmd+Shift+H / Ctrl+Shift+H toggles Zen Amount Privacy Masking
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -213,6 +310,11 @@ export function PreferencesProvider({ children }: { children: ReactNode }) {
     return () => document.removeEventListener("keydown", onKeyDown);
   }, [togglePrivacy]);
 
+  const marketColors = useMemo(
+    () => resolveMarketColorPalette(theme, marketColorScheme),
+    [theme, marketColorScheme],
+  );
+
   const value = useMemo<PreferencesContextValue>(
     () => ({
       theme,
@@ -226,6 +328,10 @@ export function PreferencesProvider({ children }: { children: ReactNode }) {
       privacyMasked,
       setPrivacyMasked,
       togglePrivacy,
+      marketColorScheme,
+      setMarketColorScheme,
+      toggleMarketColorScheme,
+      marketColors,
     }),
     [
       theme,
@@ -237,6 +343,10 @@ export function PreferencesProvider({ children }: { children: ReactNode }) {
       privacyMasked,
       setPrivacyMasked,
       togglePrivacy,
+      marketColorScheme,
+      setMarketColorScheme,
+      toggleMarketColorScheme,
+      marketColors,
     ],
   );
 
