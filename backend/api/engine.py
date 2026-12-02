@@ -20,7 +20,7 @@ from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional, Sequence
 
 import pandas as pd
-from fastapi import APIRouter, Body, HTTPException, Query
+from fastapi import APIRouter, Body, HTTPException, Query, Request
 
 import database
 from data_gateway.gateway import gateway
@@ -83,6 +83,15 @@ from engine.autopilot import (
     run_shadow_autopilot_cycle,
     trigger_test_opportunity_email,
 )
+from engine.autonomous_hub import (
+    build_public_shadow_daily_brief,
+    build_public_shadow_monitor_feed,
+    run_autopilot_cron_tick,
+)
+from engine.email_vault import (
+    get_resend_vault_public_status,
+    save_resend_vault_config,
+)
 from engine.shadow_arena import (
     auto_prune_weak_shadow_deployments,
     build_shadow_arena_report,
@@ -97,6 +106,7 @@ from engine.universe_resolver import list_all_universe_options, resolve_universe
 from library.catalog import get_library_item, list_library_items
 from models.engine_models import EngineStrategySource, EngineStrategyVersion
 from schemas.engine import (
+    EngineAutopilotCronTickResponse,
     EngineAutopilotDigestEmailResponse,
     EngineAutopilotRunResponse,
     EngineAutopilotStatusResponse,
@@ -126,9 +136,12 @@ from schemas.engine import (
     EngineQuantAnalysisRadarResponse,
     EngineQuantLaunchShadowResponse,
     EngineQuantSymbolAnalysisResponse,
+    EngineResendVaultStatusResponse,
     EngineResearchTrialsListResponse,
     EngineShadowArenaPruneResponse,
     EngineShadowArenaResponse,
+    EngineShadowDailyBriefResponse,
+    EngineShadowMonitorFeedResponse,
     EngineSignalBacktestResponse,
     EngineSignalCatalogResponse,
     EngineSignalConfigResponse,
@@ -1601,7 +1614,134 @@ def post_launch_quant_analysis_to_shadow(
         ) from exc
 
 
+# =============================================================================
+# 14. V7.0 7x24 Autonomous Loop, Encrypted Resend Vault & Zero-Lockwall Brief/Monitor
+# =============================================================================
 
 
+@router.get(
+    "/autopilot/email-vault",
+    response_model=EngineResendVaultStatusResponse,
+    response_model_exclude_unset=True,
+)
+def get_autopilot_email_vault_status():
+    """Return strictly non-secret Resend API-Key & recipient configuration status (Env-first, Fernet DB fallback)."""
+    return {
+        "ok": True,
+        **get_resend_vault_public_status(),
+    }
 
 
+@router.post(
+    "/autopilot/email-vault",
+    response_model=EngineResendVaultStatusResponse,
+    response_model_exclude_unset=True,
+)
+def post_autopilot_email_vault_config(
+    request: Request,
+    payload: Dict[str, Any] = Body(default={}),
+):
+    """Save Resend API-Key & recipient email encrypted with Fernet in PostgreSQL (write-only, masked, anti-tamper)."""
+    body = dict(payload or {})
+    is_admin = bool(getattr(request.state, "can_access_private_data", False))
+    try:
+        saved = save_resend_vault_config(
+            api_key=body.get("api_key"),
+            alert_email_to=body.get("alert_email_to") or body.get("to"),
+            alert_email_from=body.get("alert_email_from") or body.get("from"),
+            verify_current_email=body.get("verify_current_email"),
+            is_admin=is_admin,
+        )
+    except PermissionError as exc:
+        raise HTTPException(
+            status_code=403,
+            detail={"code": "EMAIL_VAULT_VERIFY_REQUIRED", "message": str(exc)},
+        ) from exc
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=400,
+            detail={"code": "EMAIL_VAULT_INVALID", "message": str(exc)},
+        ) from exc
+
+    if bool(body.get("send_test_now", False)):
+        test_res = trigger_test_opportunity_email(to=None)
+        saved["test_email_result"] = test_res
+        if test_res.get("ok"):
+            saved["message_plain_zh"] = (
+                f"{saved.get('message_plain_zh', '')} 测试机会提醒邮件已同步发送！"
+            ).strip()
+        elif test_res.get("message_plain_zh"):
+            saved["message_plain_zh"] = (
+                f"{saved.get('message_plain_zh', '')}（测试邮件提示：{test_res.get('message_plain_zh')}）"
+            ).strip()
+    return saved
+
+
+@router.post(
+    "/autopilot/cron-tick",
+    response_model=EngineAutopilotCronTickResponse,
+    response_model_exclude_unset=True,
+)
+def post_autopilot_cron_tick(
+    payload: Dict[str, Any] = Body(default={}),
+):
+    """Unified idempotent 7x24 cron & browser-visit auto-catchup endpoint (`autopilot` | `morning_brief` | `if_stale`)."""
+    body = dict(payload or {})
+    mode = str(body.get("mode") or "autopilot").strip().lower()
+    dispatch_email = bool(body.get("dispatch_email", True))
+    max_age_minutes = max(5, min(int(body.get("max_age_minutes", 360) or 360), 2880))
+    bars_override = body.get("bars_by_symbol") if isinstance(body.get("bars_by_symbol"), dict) else None
+    return run_autopilot_cron_tick(
+        mode=mode,
+        dispatch_email=dispatch_email,
+        max_age_minutes=max_age_minutes,
+        bars_by_symbol_override=bars_override,
+    )
+
+
+@router.get(
+    "/autopilot/daily-brief",
+    response_model=EngineShadowDailyBriefResponse,
+    response_model_exclude_unset=True,
+)
+def get_autopilot_public_daily_brief(
+    refresh: bool = Query(False, description="Force rebuild of today's Shadow Morning/Evening Action Brief"),
+):
+    """Return today's plain-Chinese Shadow Action Brief without requiring admin login."""
+    return build_public_shadow_daily_brief(force_refresh=bool(refresh))
+
+
+@router.post(
+    "/autopilot/daily-brief",
+    response_model=EngineShadowDailyBriefResponse,
+    response_model_exclude_unset=True,
+)
+def post_autopilot_public_daily_brief(
+    payload: Dict[str, Any] = Body(default={}),
+):
+    """Rebuild today's Shadow Action Brief and optionally deliver it via Resend."""
+    body = dict(payload or {})
+    bars_override = body.get("bars_by_symbol") if isinstance(body.get("bars_by_symbol"), dict) else None
+    return build_public_shadow_daily_brief(
+        force_refresh=bool(body.get("force_refresh", True)),
+        send_email_now=bool(body.get("send_email", False)),
+        force_email=bool(body.get("force_email", False)),
+        override_to=body.get("to") or body.get("recipients"),
+        bars_by_symbol_override=bars_override,
+    )
+
+
+@router.get(
+    "/autopilot/monitor-feed",
+    response_model=EngineShadowMonitorFeedResponse,
+    response_model_exclude_unset=True,
+)
+def get_autopilot_public_monitor_feed(
+    level: Optional[str] = Query(None, description="ALL | L1 | L2 | L3"),
+    include_anomalies: bool = Query(True, description="Include L3 cross-market volume/gap anomalies"),
+):
+    """Return live Shadow L1/L2 signals & L3 market anomalies without requiring admin login."""
+    return build_public_shadow_monitor_feed(
+        level=level,
+        include_market_anomalies=bool(include_anomalies),
+    )

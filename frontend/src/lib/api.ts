@@ -8164,6 +8164,9 @@ export type EngineDeploymentItem = {
   last_evaluated_at?: string | null;
   last_summary_zh?: string | null;
   is_archived: boolean;
+  account_currency?: string | null;
+  equity_usd?: number | null;
+  equity_cny?: number | null;
   created_at?: string | null;
   updated_at?: string | null;
 };
@@ -8700,6 +8703,9 @@ export type EngineAutopilotEmailStatus = {
   configured: boolean;
   ready_to_send: boolean;
   resend_priority: boolean;
+  key_source?: "ENV" | "DB_ENCRYPTED" | "NONE" | string;
+  env_key_locked?: boolean;
+  requires_email_verification_to_modify?: boolean;
   priority_label_zh?: string | null;
   sender_masked?: string | null;
   using_default_resend_from?: boolean;
@@ -8739,9 +8745,13 @@ export type EngineAutopilotStatusResponse = {
   running_count: number;
   paused_count: number;
   guardian_alert_count: number;
+  usd_cny_rate?: number;
   total_initial_capital: number;
   total_equity: number;
   total_pnl: number;
+  total_initial_capital_cny?: number;
+  total_equity_cny?: number;
+  total_pnl_cny?: number;
   total_return_pct: number;
   worst_drawdown_pct: number;
   total_virtual_trades: number;
@@ -9251,9 +9261,164 @@ export function launchQuantAnalysisToShadow(
   );
 }
 
+// ---------- V7.0 7x24 Autonomous Loop, Encrypted Resend Vault & Zero-Lockwall Brief/Monitor ----------
 
+export type EngineResendVaultStatusResponse = {
+  ok: boolean;
+  configured: boolean;
+  ready_to_send: boolean;
+  key_source: "ENV" | "DB_ENCRYPTED" | "NONE" | string;
+  env_key_locked: boolean;
+  env_recipient_locked: boolean;
+  requires_email_verification_to_modify: boolean;
+  recipients_masked: string[];
+  recipient_count: number;
+  custom_sender_configured: boolean;
+  updated_at?: string | null;
+  test_email_result?: EngineAutopilotTestEmailResponse | null;
+  message_plain_zh?: string | null;
+};
 
+export type EngineAutopilotCronTickResponse = {
+  ok: boolean;
+  mode: string;
+  skipped_fresh: boolean;
+  age_minutes?: number | null;
+  autopilot?: Record<string, unknown> | null;
+  morning_brief?: Record<string, unknown> | null;
+  summary_plain_zh: string;
+  status?: EngineAutopilotStatusResponse | null;
+};
 
+export type EngineShadowDailyBriefResponse = {
+  available: boolean;
+  cache_hit: boolean;
+  date_bjt: string;
+  generated_at: string;
+  stance: "OFFENSIVE" | "BALANCED" | "DEFENSIVE" | string;
+  stance_label_zh: string;
+  action_guide_zh: string;
+  fleet_summary: {
+    fleet_count?: number;
+    running_count?: number;
+    total_equity_usd?: number;
+    total_equity_cny?: number;
+    total_return_pct?: number;
+    worst_drawdown_pct?: number;
+    total_virtual_trades?: number;
+  };
+  consensus_picks: ShadowArenaConsensusPick[];
+  top_opportunities: QuantAnalysisRadarItem[];
+  risk_exits: EngineFormalSignalItem[];
+  markdown: string;
+  email_html: string;
+  email_delivery: {
+    attempted?: boolean;
+    ok?: boolean;
+    status?: string;
+    provider?: string | null;
+    message_id?: string | null;
+    recipients_masked?: string[];
+    error?: string | null;
+    message_plain_zh?: string;
+  };
+};
 
+export type EngineShadowMonitorFeedItem = {
+  event_id: string;
+  symbol: string;
+  market: string;
+  level: "L1" | "L2" | "L3" | string;
+  direction: "LONG" | "EXIT" | "RISK" | "WATCH" | string;
+  category_zh: string;
+  strategy_name_zh?: string | null;
+  title_zh: string;
+  trigger_price?: number | null;
+  stop_loss?: number | null;
+  target_weight_pct?: number | null;
+  reason_zh: string;
+  delivery_status?: string | null;
+  bar_date?: string | null;
+  is_formal_signal: boolean;
+};
 
+export type EngineShadowMonitorFeedResponse = {
+  available: boolean;
+  generated_at: string;
+  active_counts: { L1: number; L2: number; L3: number };
+  total_count: number;
+  email_channel: {
+    configured: boolean;
+    provider?: string | null;
+    priority_label_zh?: string | null;
+    recipients_masked: string[];
+  };
+  headline_plain_zh: string;
+  items: EngineShadowMonitorFeedItem[];
+};
+
+export function fetchResendVaultStatus(): Promise<EngineResendVaultStatusResponse> {
+  return request<EngineResendVaultStatusResponse>("/api/engine/autopilot/email-vault", {
+    timeoutMs: 15_000,
+  });
+}
+
+export function saveResendVaultConfig(payload: {
+  api_key?: string;
+  alert_email_to?: string;
+  alert_email_from?: string;
+  verify_current_email?: string;
+  send_test_now?: boolean;
+}): Promise<EngineResendVaultStatusResponse> {
+  return request<EngineResendVaultStatusResponse>("/api/engine/autopilot/email-vault", {
+    method: "POST",
+    body: JSON.stringify(payload),
+    timeoutMs: 35_000,
+  });
+}
+
+export function triggerAutopilotCronTick(payload?: {
+  mode?: "autopilot" | "morning_brief" | "if_stale" | "both";
+  dispatch_email?: boolean;
+  max_age_minutes?: number;
+}): Promise<EngineAutopilotCronTickResponse> {
+  return request<EngineAutopilotCronTickResponse>("/api/engine/autopilot/cron-tick", {
+    method: "POST",
+    body: JSON.stringify(payload || { mode: "if_stale", max_age_minutes: 360 }),
+    timeoutMs: 90_000,
+  });
+}
+
+export function fetchShadowDailyBrief(refresh = false): Promise<EngineShadowDailyBriefResponse> {
+  const qs = refresh ? "?refresh=true" : "";
+  return request<EngineShadowDailyBriefResponse>(`/api/engine/autopilot/daily-brief${qs}`, {
+    timeoutMs: 65_000,
+  });
+}
+
+export function generateOrSendShadowDailyBrief(payload?: {
+  force_refresh?: boolean;
+  send_email?: boolean;
+  force_email?: boolean;
+  to?: string;
+}): Promise<EngineShadowDailyBriefResponse> {
+  return request<EngineShadowDailyBriefResponse>("/api/engine/autopilot/daily-brief", {
+    method: "POST",
+    body: JSON.stringify(payload || { force_refresh: true, send_email: false }),
+    timeoutMs: 90_000,
+  });
+}
+
+export function fetchShadowMonitorFeed(params?: {
+  level?: "ALL" | "L1" | "L2" | "L3";
+  include_anomalies?: boolean;
+}): Promise<EngineShadowMonitorFeedResponse> {
+  const qs = new URLSearchParams();
+  if (params?.level && params.level !== "ALL") qs.set("level", params.level);
+  if (params?.include_anomalies === false) qs.set("include_anomalies", "false");
+  const suffix = qs.toString() ? `?${qs.toString()}` : "";
+  return request<EngineShadowMonitorFeedResponse>(`/api/engine/autopilot/monitor-feed${suffix}`, {
+    timeoutMs: 30_000,
+  });
+}
 

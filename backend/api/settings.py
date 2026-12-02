@@ -567,16 +567,20 @@ def _build_subsystems_v2(
         df_label = "数据库不可达，行情缓存离线"
         df_next = "请恢复数据库连接后重试行情拉取。"
         df_blocks = True
-    elif cooldown_cnt > 0 or degraded_src > 0:
+    elif cooldown_cnt > 0 or (degraded_src > 0 and healthy_src == 0):
         df_status = "degraded"
         df_fresh = "stale" if healthy_src == 0 else "fresh"
-        df_label = f"部分行情源降级/冷却中（冷却 {cooldown_cnt}，异常 {degraded_src}）"
+        df_label = f"部分行情源冷却降级（冷却 {cooldown_cnt}，异常 {degraded_src}）"
         df_next = "已自动切换备用行情源或回退本地缓存；待冷却期满后自动恢复。"
         df_blocks = False
     else:
         df_status = "healthy"
         df_fresh = "fresh" if latest_sync else "no_sample"
-        df_label = "行情与数据网关正常"
+        df_label = (
+            f"主行情源在线正常（可用 {healthy_src} 路，自动多源容灾就绪）"
+            if healthy_src > 0
+            else "行情与数据网关正常"
+        )
         df_next = None
         df_blocks = False
     data_feeds_entry = {

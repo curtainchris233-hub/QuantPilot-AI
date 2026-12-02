@@ -153,7 +153,12 @@ jobs:
               python backend/worker.py --mode autopilot
               python backend/worker.py --mode daily-report
             else
-              echo "WARNING: DATABASE_URL secret is not configured; running autopilot & daily report with --no-alerts to avoid duplicate sends."
+              echo "INFO: Waking live Vercel PostgreSQL Shadow Autopilot & 08:00 BJT Brief via /api/qp/engine/autopilot/cron-tick..."
+              REMOTE_BASE="${PUBLIC_BASE_URL:-https://quantpilot-ai-rust.vercel.app}"
+              REMOTE_BASE="${REMOTE_BASE%/}"
+              curl -fsS --max-time 75 -X POST "${REMOTE_BASE}/api/qp/engine/autopilot/cron-tick" \
+                -H "Content-Type: application/json" \
+                -d '{"mode":"morning_brief","dispatch_email":true}' || echo "WARNING: remote morning_brief cron-tick skipped or timed out."
               python backend/worker.py --mode autopilot --no-alerts
               python backend/worker.py --mode daily-report --no-alerts
             fi
@@ -161,6 +166,11 @@ jobs:
             if [ "${HAS_SHARED_DB}" = "true" ] || [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
               python backend/worker.py --mode autopilot
             else
+              REMOTE_BASE="${PUBLIC_BASE_URL:-https://quantpilot-ai-rust.vercel.app}"
+              REMOTE_BASE="${REMOTE_BASE%/}"
+              curl -fsS --max-time 75 -X POST "${REMOTE_BASE}/api/qp/engine/autopilot/cron-tick" \
+                -H "Content-Type: application/json" \
+                -d '{"mode":"autopilot","dispatch_email":true}' || echo "WARNING: remote autopilot cron-tick skipped or timed out."
               python backend/worker.py --mode autopilot --no-alerts
             fi
           elif [ "${MODE}" = "daily-report" ]; then
@@ -172,5 +182,14 @@ jobs:
             fi
           else
             python backend/worker.py --mode "${MODE}"
+            if [ "${MODE}" = "sync" ] && [ "${HAS_SHARED_DB}" != "true" ]; then
+              echo "INFO: Waking live Vercel PostgreSQL Shadow Autopilot for multi-session catchup..."
+              REMOTE_BASE="${PUBLIC_BASE_URL:-https://quantpilot-ai-rust.vercel.app}"
+              REMOTE_BASE="${REMOTE_BASE%/}"
+              curl -fsS --max-time 75 -X POST "${REMOTE_BASE}/api/qp/engine/autopilot/cron-tick" \
+                -H "Content-Type: application/json" \
+                -d '{"mode":"autopilot","dispatch_email":true}' || echo "WARNING: remote sync cron-tick skipped or timed out."
+            fi
           fi
+
 

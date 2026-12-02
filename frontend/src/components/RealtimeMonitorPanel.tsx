@@ -8,7 +8,6 @@ import {
   ArrowUpRight,
   Bell,
   Clock,
-  Lock,
   Radar,
   RefreshCw,
   Send,
@@ -17,9 +16,12 @@ import {
 import {
   ApiError,
   fetchMonitorEvents,
+  fetchShadowMonitorFeed,
   fetchSystemReliabilityStatus,
   fetchUnifiedDeliveries,
+  triggerAutopilotCronTick,
   triggerMonitorScan,
+  type EngineShadowMonitorFeedResponse,
   type MonitorSignalEvent,
   type SystemReliabilityStatus,
   type UnifiedNotificationDelivery,
@@ -243,24 +245,7 @@ export function RealtimeMonitorPanel() {
   }
 
   if (!canAccessPrivate) {
-    return (
-      <Card>
-        <EmptyBlock
-          title="独立多市场实时监控仅向管理员开放"
-          description="实时持仓信号巡检与外发通知台账涉及私有账户与推送通道记录；公开访客可查看 Brier 概率校准报告与 TradingView 三闸联审演示。"
-          action={
-            <Button
-              size="sm"
-              variant="primary"
-              href="/login?next=%2Fsignals%3Ftab%3Dalerts"
-              icon={<Lock className="h-3.5 w-3.5" />}
-            >
-              管理员登录查看监控台账
-            </Button>
-          }
-        />
-      </Card>
-    );
+    return <PublicShadowMonitorPanel />;
   }
 
   const monitorJob =
@@ -788,3 +773,182 @@ export function RealtimeMonitorPanel() {
     </Card>
   );
 }
+
+function PublicShadowMonitorPanel() {
+  const { toast } = useToast();
+  const [levelFilter, setLevelFilter] = useState<"ALL" | "L1" | "L2" | "L3">("ALL");
+  const [feed, setFeed] = useState<EngineShadowMonitorFeedResponse | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [scanning, setScanning] = useState(false);
+
+  const loadFeed = useCallback(async (lvl: "ALL" | "L1" | "L2" | "L3") => {
+    setLoading(true);
+    setError(null);
+    try {
+      const res = await fetchShadowMonitorFeed({ level: lvl });
+      setFeed(res);
+    } catch (e) {
+      setError((e as ApiError).message || "读取盘中异动与影子信号流失败");
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadFeed(levelFilter);
+  }, [levelFilter, loadFeed]);
+
+  const handleScanAndStep = async () => {
+    setScanning(true);
+    try {
+      const tick = await triggerAutopilotCronTick({
+        mode: "autopilot",
+        dispatch_email: true,
+      });
+      await loadFeed(levelFilter);
+      toast({
+        tone: tick.ok ? "success" : "warn",
+        title: "跨市场影子盘巡检已同步刷新",
+        description: tick.summary_plain_zh,
+      });
+    } catch (e) {
+      toast({
+        tone: "danger",
+        title: "巡检刷新失败",
+        description: (e as ApiError).message || "请稍后重试。",
+      });
+    } finally {
+      setScanning(false);
+    }
+  };
+
+  const counts = feed?.active_counts || { L1: 0, L2: 0, L3: 0 };
+
+  return (
+    <Card>
+      <div data-testid="shadow-monitor-panel">
+        <CardHeader
+          className={CARD_HEAD}
+          icon={<Radar className="h-4 w-4" aria-hidden />}
+          title={
+            <span className="flex flex-wrap items-center gap-2">
+              <span>跨市场盘中异动与自动影子盘实时监控</span>
+              <Pill tone={counts.L1 > 0 ? "negative" : "neutral"}>L1 风控离场 {counts.L1}</Pill>
+              <Pill tone={counts.L2 > 0 ? "caution" : "neutral"}>L2 影子调仓 {counts.L2}</Pill>
+              <Pill tone="neutral">L3 量价异动 {counts.L3}</Pill>
+            </span>
+          }
+          description={
+            feed?.headline_plain_zh ||
+            "汇总 50/30/20 自动影子盘最新止损/买卖信号（L1/L2）与跨市场放量跳空异动（L3），无需管理员登录即可实时巡检。"
+          }
+          aside={
+            <div className="flex flex-wrap items-center gap-1.5">
+              <Button
+                size="sm"
+                variant="secondary"
+                icon={<RefreshCw className="h-3.5 w-3.5" aria-hidden />}
+                onClick={() => void loadFeed(levelFilter)}
+              >
+                刷新
+              </Button>
+              <Button
+                size="sm"
+                variant="primary"
+                loading={scanning}
+                icon={<Activity className="h-3.5 w-3.5" aria-hidden />}
+                onClick={() => void handleScanAndStep()}
+              >
+                立即推演并巡检
+              </Button>
+            </div>
+          }
+        />
+
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line/70 px-4 py-2.5">
+          <SegmentedTabs<"ALL" | "L1" | "L2" | "L3">
+            ariaLabel="按信号级别筛选盘中监控流"
+            size="sm"
+            value={levelFilter}
+            onChange={setLevelFilter}
+            items={[
+              { id: "ALL", label: "全部动态" },
+              { id: "L1", label: `L1 风控离场 (${counts.L1})` },
+              { id: "L2", label: `L2 调仓机会 (${counts.L2})` },
+              { id: "L3", label: `L3 量价观察 (${counts.L3})` },
+            ]}
+          />
+          {feed?.email_channel ? (
+            <span className="text-nano text-muted">
+              通知通道：
+              {feed.email_channel.configured
+                ? `${feed.email_channel.priority_label_zh || feed.email_channel.provider || "Resend"} 已就绪`
+                : "待绑定 Resend 邮箱"}
+            </span>
+          ) : null}
+        </div>
+
+        <div className="p-4">
+          {loading && !feed ? (
+            <LoadingBlock label="正在加载跨市场影子信号与量价异动流…" rows={4} />
+          ) : error && !feed ? (
+            <ErrorBlock title="监控流加载失败" message={error} onRetry={() => void loadFeed(levelFilter)} />
+          ) : !feed || feed.items.length === 0 ? (
+            <EmptyBlock
+              title="当前筛选级别下暂无活跃信号或异动"
+              description="点击右上角「立即推演并巡检」，系统将对 50/30/20 影子舰队与跨市场核心池执行最新行情扫描。"
+              action={
+                <Button size="sm" variant="primary" loading={scanning} onClick={() => void handleScanAndStep()}>
+                  立即推演并巡检
+                </Button>
+              }
+            />
+          ) : (
+            <div className="grid grid-cols-1 gap-2.5 lg:grid-cols-2">
+              {feed.items.map((it) => {
+                const lvlTone = LEVEL_TONE[it.level] || "neutral";
+                const ccy = inferCurrencyFromSymbol(it.symbol);
+                return (
+                  <div
+                    key={it.event_id}
+                    className="rounded-subcard border border-line bg-panelSolid p-3 transition-colors hover:border-accent/40"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-1.5">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <Pill tone={lvlTone}>{it.level}</Pill>
+                        <Link
+                          href={`/trend?symbol=${encodeURIComponent(it.symbol)}`}
+                          className="num inline-flex items-center gap-0.5 text-body font-bold text-ink hover:text-accentStrong hover:underline"
+                        >
+                          <span>{it.symbol}</span>
+                          <ArrowUpRight className="h-3.5 w-3.5" aria-hidden />
+                        </Link>
+                        <Badge tone="neutral">{MARKET_LABEL[it.market] || it.market}</Badge>
+                      </div>
+                      <span className="num text-nano text-muted">{it.bar_date || "最新"}</span>
+                    </div>
+
+                    <div className="mt-1.5 text-label font-semibold text-ink">{it.title_zh}</div>
+                    <p className="mt-1 line-clamp-2 text-micro leading-relaxed text-inkSoft">
+                      {it.reason_zh}
+                    </p>
+
+                    <div className="mt-2 flex flex-wrap items-center justify-between gap-2 border-t border-line/60 pt-1.5 text-nano text-muted">
+                      <span>{it.category_zh}</span>
+                      <span className="num">
+                        {it.trigger_price != null ? `参考价 ${fmtMoney(it.trigger_price, 2, ccy)}` : ""}
+                        {it.stop_loss != null ? ` · 止损 ${fmtMoney(it.stop_loss, 2, ccy)}` : ""}
+                      </span>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      </div>
+    </Card>
+  );
+}
+

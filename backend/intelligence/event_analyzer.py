@@ -187,6 +187,7 @@ def analyze_market_event(
     category: Optional[str] = None,
     symbols: Optional[Sequence[str]] = None,
     force_refresh: bool = False,
+    public_only: bool = False,
 ) -> Dict[str, Any]:
     """Generate a strictly grounded impact analysis for a news event or market dynamic."""
     ensure_intelligence_tables()
@@ -232,7 +233,8 @@ def analyze_market_event(
     llm_cfg = resolve_llm_config()
     llm_configured = bool(llm_cfg.get("configured"))
     mode_tag = "llm" if llm_configured else "det"
-    cache_key = f"{resolved_news_id}:{mode_tag}:{','.join(canonical_symbols[:3])}"
+    scope_tag = "pub" if public_only else "priv"
+    cache_key = f"{resolved_news_id}:{mode_tag}:{','.join(canonical_symbols[:3])}:{scope_tag}"
 
     if not force_refresh:
         db = SessionLocal()
@@ -248,8 +250,28 @@ def analyze_market_event(
         finally:
             db.close()
 
-    wl_set = {it["canonical_symbol"] for it in get_watchlist()["items"]}
-    holdings = _load_holding_map()
+    if public_only:
+        from intelligence.workbench_service import DEFAULT_STARTER_WATCHLIST
+
+        wl_set = {str(it.get("symbol") or "").upper() for it in DEFAULT_STARTER_WATCHLIST}
+        holdings: Dict[str, Dict[str, Any]] = {}
+        try:
+            from models.engine_models import EngineVirtualPosition
+
+            db = SessionLocal()
+            try:
+                v_rows = db.query(EngineVirtualPosition).filter(EngineVirtualPosition.quantity > 1e-9).all()
+                for vr in v_rows:
+                    sym_u = str(vr.symbol or "").upper()
+                    prev_q = float((holdings.get(sym_u) or {}).get("quantity") or 0.0)
+                    holdings[sym_u] = {"quantity": round(prev_q + float(vr.quantity or 0.0), 4)}
+            finally:
+                db.close()
+        except Exception:  # noqa: BLE001
+            holdings = {}
+    else:
+        wl_set = {it["canonical_symbol"] for it in get_watchlist()["items"]}
+        holdings = _load_holding_map()
 
     event_fact = {
         "news_id": resolved_news_id,

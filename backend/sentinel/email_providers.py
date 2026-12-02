@@ -36,7 +36,14 @@ def sanitize_provider_error(raw: Any, limit: int = 480) -> str:
     text = str(raw or "")
     text = _URL_RE.sub("[URL]", text)
     text = _SECRET_RE.sub("[REDACTED]", text)
-    for secret in (settings.RESEND_API_KEY, settings.SMTP_PASSWORD):
+    dyn_key = ""
+    try:
+        from engine.email_vault import resolve_effective_resend_credentials
+
+        dyn_key = str(resolve_effective_resend_credentials().get("api_key") or "")
+    except Exception:  # noqa: BLE001
+        dyn_key = ""
+    for secret in (settings.RESEND_API_KEY, settings.SMTP_PASSWORD, dyn_key):
         s = (secret or "").strip()
         if s and len(s) >= 6:
             text = text.replace(s, "[REDACTED]")
@@ -192,15 +199,43 @@ class EmailSendResult:
 DEFAULT_RESEND_FROM = "QuantPilot AI <onboarding@resend.dev>"
 
 
+def _effective_resend_vault() -> Dict[str, Any]:
+    try:
+        from engine.email_vault import resolve_effective_resend_credentials
+
+        return resolve_effective_resend_credentials()
+    except Exception:  # noqa: BLE001
+        return {
+            "api_key": (settings.RESEND_API_KEY or "").strip(),
+            "recipients": [],
+            "sender_from": (settings.ALERT_EMAIL_FROM or "").strip(),
+            "key_source": "ENV" if (settings.RESEND_API_KEY or "").strip() else "NONE",
+            "env_key_locked": bool((settings.RESEND_API_KEY or "").strip()),
+            "env_recipient_locked": False,
+            "db_has_key": False,
+            "db_recipients": [],
+        }
+
+
+def _resolve_resend_api_key() -> str:
+    env_k = (settings.RESEND_API_KEY or "").strip()
+    if env_k:
+        return env_k
+    return str(_effective_resend_vault().get("api_key") or "").strip()
+
+
 def resolve_resend_from() -> str:
-    """Resolve Resend sender address, falling back to Resend's built-in onboarding sender."""
+    """Resolve Resend sender address, falling back to DB vault then Resend's onboarding sender."""
     configured = (settings.ALERT_EMAIL_FROM or "").strip()
-    return configured or DEFAULT_RESEND_FROM
+    if configured:
+        return configured
+    vault_from = str(_effective_resend_vault().get("sender_from") or "").strip()
+    return vault_from or DEFAULT_RESEND_FROM
 
 
 def _resend_configured() -> bool:
-    """Resend is active as soon as RESEND_API_KEY is provided (sender defaults to onboarding@resend.dev)."""
-    return bool((settings.RESEND_API_KEY or "").strip())
+    """Resend is active as soon as RESEND_API_KEY (env or encrypted vault) is provided."""
+    return bool(_resolve_resend_api_key())
 
 
 def _smtp_configured() -> bool:
@@ -231,17 +266,24 @@ def resolve_email_provider() -> Optional[str]:
 
 
 def default_recipients() -> List[str]:
-    return parse_recipients(settings.DAILY_REPORT_RECIPIENTS) or parse_recipients(settings.ALERT_EMAIL_TO)
+    return (
+        parse_recipients(settings.DAILY_REPORT_RECIPIENTS)
+        or parse_recipients(settings.ALERT_EMAIL_TO)
+        or list(_effective_resend_vault().get("recipients") or [])
+    )
 
 
 def resolve_alert_recipients(override: Any = None) -> List[str]:
-    """Resolve outbound alert recipients from override -> env vars -> saved UI report config."""
+    """Resolve outbound alert recipients from override -> env vars -> encrypted vault -> saved UI report config."""
     direct = parse_recipients(override)
     if direct:
         return direct
     env_recips = parse_recipients(settings.ALERT_EMAIL_TO) or parse_recipients(settings.DAILY_REPORT_RECIPIENTS)
     if env_recips:
         return env_recips
+    vault_recips = list(_effective_resend_vault().get("recipients") or [])
+    if vault_recips:
+        return vault_recips
     try:
         import json as _json
         import database as _database
@@ -266,25 +308,38 @@ def resolve_alert_recipients(override: Any = None) -> List[str]:
 def email_config_public() -> Dict[str, Any]:
     """Non-secret status for the settings UI (never returns keys or passwords)."""
     provider = resolve_email_provider()
+    vault_info = _effective_resend_vault()
     sender = ""
     using_default_from = False
     if provider == "resend":
         sender = resolve_resend_from()
-        using_default_from = not bool((settings.ALERT_EMAIL_FROM or "").strip())
+        using_default_from = sender == DEFAULT_RESEND_FROM
     elif provider == "smtp":
         sender = (settings.SMTP_FROM or settings.SMTP_USER).strip()
     sandbox = provider == "resend" and "resend.dev" in sender.lower()
     recips = resolve_alert_recipients()
+    key_source = str(vault_info.get("key_source") or "NONE")
     if provider == "resend":
-        priority_label = "Resend API 优先已就绪"
+        priority_label = (
+            "Resend API 优先已就绪（环境变量锁定）"
+            if key_source == "ENV"
+            else "Resend API 优先已就绪（网页端 Fernet 加密保存）"
+        )
     elif provider == "smtp":
         priority_label = "SMTP 备用通道已就绪（建议配置 RESEND_API_KEY 获得更高送达率）"
     else:
-        priority_label = "未配置邮件密钥（仅需配置 RESEND_API_KEY 与收件邮箱即可自动发信）"
+        priority_label = "未配置邮件密钥（可直接粘贴 Resend API-Key 与收件邮箱一键启用）"
+    requires_verify = bool(
+        not vault_info.get("env_key_locked")
+        and (vault_info.get("db_has_key") or len(vault_info.get("db_recipients") or []) > 0)
+    )
     return {
         "provider": provider,
         "configured": provider is not None,
         "resend_priority": provider == "resend",
+        "key_source": key_source,
+        "env_key_locked": bool(vault_info.get("env_key_locked")),
+        "requires_email_verification_to_modify": requires_verify,
         "priority_label_zh": priority_label,
         "requested_provider": (settings.EMAIL_PROVIDER or "auto").strip().lower(),
         "resend_configured": _resend_configured(),
@@ -294,7 +349,7 @@ def email_config_public() -> Dict[str, Any]:
         "sandbox_sender": sandbox,
         "sandbox_note_zh": (
             "当前使用 Resend 默认发件人 onboarding@resend.dev，已可直接发信到你的 Resend 注册邮箱；"
-            "如需发给其他收件人，在 Resend 绑定域名后补充 ALERT_EMAIL_FROM 即可。"
+            "如需发给其他收件人，在 Resend 绑定域名后补充发件人地址即可。"
             if sandbox
             else None
         ),
@@ -309,8 +364,9 @@ class ResendProvider:
         self.timeout = timeout
 
     def send(self, msg: OutgoingEmail) -> EmailSendResult:
+        api_key = _resolve_resend_api_key()
         headers = {
-            "Authorization": f"Bearer {settings.RESEND_API_KEY.strip()}",
+            "Authorization": f"Bearer {api_key}",
             "Content-Type": "application/json",
         }
         if msg.idempotency_key:

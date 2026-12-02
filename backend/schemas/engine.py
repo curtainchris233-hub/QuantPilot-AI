@@ -347,6 +347,9 @@ class EngineDeploymentItemResponse(FlexibleSchema):
     last_evaluated_at: Optional[str] = None
     last_summary_zh: Optional[str] = None
     is_archived: bool = False
+    account_currency: Optional[str] = None
+    equity_usd: Optional[float] = None
+    equity_cny: Optional[float] = None
     created_at: Optional[str] = None
     updated_at: Optional[str] = None
 
@@ -486,9 +489,13 @@ class EngineAutopilotStatusResponse(FlexibleSchema):
     running_count: int = 0
     paused_count: int = 0
     guardian_alert_count: int = 0
+    usd_cny_rate: float = 7.20
     total_initial_capital: float = 0.0
     total_equity: float = 0.0
     total_pnl: float = 0.0
+    total_initial_capital_cny: float = 0.0
+    total_equity_cny: float = 0.0
+    total_pnl_cny: float = 0.0
     total_return_pct: float = 0.0
     worst_drawdown_pct: float = 0.0
     total_virtual_trades: int = 0
@@ -644,6 +651,61 @@ class EngineQuantLaunchShadowResponse(FlexibleSchema):
     deployment: EngineDeploymentItemResponse
     initial_step: Optional[Dict[str, Any]] = None
     summary_plain_zh: str
+
+
+class EngineResendVaultStatusResponse(FlexibleSchema):
+    ok: bool = True
+    configured: bool = False
+    ready_to_send: bool = False
+    key_source: str = "NONE"
+    env_key_locked: bool = False
+    env_recipient_locked: bool = False
+    requires_email_verification_to_modify: bool = False
+    recipients_masked: List[str] = []
+    recipient_count: int = 0
+    custom_sender_configured: bool = False
+    updated_at: Optional[str] = None
+    test_email_result: Optional[Dict[str, Any]] = None
+    message_plain_zh: Optional[str] = None
+
+
+class EngineAutopilotCronTickResponse(FlexibleSchema):
+    ok: bool = True
+    mode: str = "autopilot"
+    skipped_fresh: bool = False
+    age_minutes: Optional[float] = None
+    autopilot: Optional[Dict[str, Any]] = None
+    morning_brief: Optional[Dict[str, Any]] = None
+    summary_plain_zh: str = ""
+    status: Optional[EngineAutopilotStatusResponse] = None
+
+
+class EngineShadowDailyBriefResponse(FlexibleSchema):
+    available: bool = True
+    cache_hit: bool = False
+    date_bjt: str
+    generated_at: str
+    stance: str
+    stance_label_zh: str
+    action_guide_zh: str
+    fleet_summary: Dict[str, Any] = {}
+    consensus_picks: List[Dict[str, Any]] = []
+    top_opportunities: List[Dict[str, Any]] = []
+    risk_exits: List[Dict[str, Any]] = []
+    markdown: str = ""
+    email_html: str = ""
+    email_delivery: Dict[str, Any] = {}
+
+
+class EngineShadowMonitorFeedResponse(FlexibleSchema):
+    available: bool = True
+    generated_at: str
+    active_counts: Dict[str, int] = {}
+    total_count: int = 0
+    email_channel: Dict[str, Any] = {}
+    headline_plain_zh: str = ""
+    items: List[Dict[str, Any]] = []
+
 
 
 

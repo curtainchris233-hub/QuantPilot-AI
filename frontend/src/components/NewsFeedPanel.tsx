@@ -2,12 +2,10 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
-import { usePathname, useRouter } from "next/navigation";
 import clsx from "clsx";
 import {
   BookOpenText,
   ExternalLink,
-  Lock,
   Newspaper,
   RefreshCw,
   Search,
@@ -39,7 +37,7 @@ import {
   SegmentedTabs,
   formatDateTime,
 } from "@/components/ui";
-import { MotionPanel, useToast } from "@/components/motion";
+import { MotionPanel } from "@/components/motion";
 
 type ScopeKey = "all" | "watchlist" | "us" | "hk" | "cn" | "macro";
 
@@ -83,10 +81,7 @@ export function NewsFeedPanel({
   refreshSignal?: number;
   compact?: boolean;
 }) {
-  const { canAccessPrivate, isVisitor } = useViewer();
-  const { toast } = useToast();
-  const router = useRouter();
-  const pathname = usePathname();
+  const { isVisitor } = useViewer();
   const [scope, setScope] = useState<ScopeKey>("all");
   const [filterText, setFilterText] = useState("");
   const [loading, setLoading] = useState(true);
@@ -142,23 +137,8 @@ export function NewsFeedPanel({
     }
   }, [refreshSignal, loadNews]);
 
-  const promptVisitorLogin = useCallback(() => {
-    const nextUrl = `/login?next=${encodeURIComponent(pathname || "/")}`;
-    toast({
-      tone: "info",
-      title: "影响分析需管理员登录",
-      description: "事件敞口与 AI 研判涉及私有自选/持仓与模型额度，请登录后使用。",
-      durationMs: 2800,
-    });
-    router.push(nextUrl);
-  }, [pathname, router, toast]);
-
   const runAnalyze = useCallback(
     async (item: NewsItem, force = false) => {
-      if (!canAccessPrivate) {
-        promptVisitorLogin();
-        return;
-      }
       setAnalysis({ state: "loading", item });
       try {
         const data = await analyzeMarketEvent({
@@ -184,7 +164,7 @@ export function NewsFeedPanel({
         });
       }
     },
-    [canAccessPrivate, promptVisitorLogin],
+    [],
   );
 
   const visibleItems = useMemo(() => {
@@ -431,24 +411,11 @@ export function NewsFeedPanel({
                     <button
                       type="button"
                       onClick={() => void runAnalyze(item, false)}
-                      title={
-                        canAccessPrivate
-                          ? "基于实时行情与持仓敞口生成事件影响分析"
-                          : "影响分析需管理员登录后使用"
-                      }
-                      className={clsx(
-                        "pressable inline-flex items-center gap-1 rounded-pill px-2 py-0.5 text-[10.5px] font-medium",
-                        canAccessPrivate
-                          ? "bg-accentSoft/80 text-accentStrong hover:bg-accent hover:text-white"
-                          : "border border-line bg-panelAlt text-muted hover:border-accent/40 hover:text-ink",
-                      )}
+                      title="基于实时行情与影子盘敞口生成多空影响分析"
+                      className="pressable inline-flex items-center gap-1 rounded-pill bg-accentSoft/80 px-2 py-0.5 text-[10.5px] font-medium text-accentStrong hover:bg-accent hover:text-white"
                     >
-                      {canAccessPrivate ? (
-                        <Sparkles className="h-2.5 w-2.5" aria-hidden />
-                      ) : (
-                        <Lock className="h-2.5 w-2.5" aria-hidden />
-                      )}
-                      {canAccessPrivate ? "分析" : "登录分析"}
+                      <Sparkles className="h-2.5 w-2.5" aria-hidden />
+                      分析
                     </button>
                   </div>
                 </li>
@@ -577,19 +544,10 @@ export function NewsFeedPanel({
                         size="sm"
                         variant="secondary"
                         onClick={() => void runAnalyze(item, false)}
-                        className={clsx(
-                          "whitespace-nowrap",
-                          canAccessPrivate
-                            ? "border-accent/35 text-accent hover:bg-accentSoft/60"
-                            : "border-line text-muted hover:text-ink",
-                        )}
+                        className="whitespace-nowrap border-accent/35 text-accent hover:bg-accentSoft/60"
                       >
-                        {canAccessPrivate ? (
-                          <Sparkles className="h-3.5 w-3.5" aria-hidden />
-                        ) : (
-                          <Lock className="h-3.5 w-3.5" aria-hidden />
-                        )}
-                        {canAccessPrivate ? "影响分析" : "登录后分析"}
+                        <Sparkles className="h-3.5 w-3.5" aria-hidden />
+                        影响分析
                       </Button>
                     </div>
                   </div>
