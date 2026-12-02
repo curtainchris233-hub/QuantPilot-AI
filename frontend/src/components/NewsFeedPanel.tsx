@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import clsx from "clsx";
 import {
@@ -68,7 +68,7 @@ function relativeTime(iso: string): string {
   return formatDateTime(iso);
 }
 
-export function NewsFeedPanel({
+function NewsFeedPanelImpl({
   symbol,
   title = "实时动态与研报快讯",
   limit = 20,
@@ -580,3 +580,4 @@ export function NewsFeedPanel({
   );
 }
 
+export const NewsFeedPanel = memo(NewsFeedPanelImpl);

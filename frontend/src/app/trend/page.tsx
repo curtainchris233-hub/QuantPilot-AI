@@ -77,7 +77,8 @@ import {
 import { guardSymbolIdentity, queryKeys } from "@/lib/queryClient";
 import { evaluateReplayOrderLock } from "@/lib/syncConflict";
 import { useViewer } from "@/lib/viewer";
-import { ChanlunChart, type ChanlunLayerToggles } from "@/components/ChanlunChart";
+import type { ChanlunLayerToggles } from "@/components/ChanlunChart";
+import { DynamicChanlunChart as ChanlunChart } from "@/components/charts/dynamicCharts";
 import { ChanlunPendingCard } from "@/components/ChanlunPendingCard";
 import { DirectionScorecardPanel } from "@/components/DirectionScorecardPanel";
 import { rememberSymbol } from "@/components/Navbar";

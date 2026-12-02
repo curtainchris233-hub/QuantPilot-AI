@@ -1,19 +1,24 @@
 "use client";
 
+import dynamic from "next/dynamic";
 import { useState } from "react";
 import { Coins, Eye, Grid3X3, Wallet } from "lucide-react";
 import { ShadowAutopilotCockpit } from "@/components/ShadowAutopilotCockpit";
 import { ShadowAlphaArenaPanel } from "@/components/ShadowAlphaArenaPanel";
-import { FormalSignalsAndVirtualAccountPanel } from "@/components/FormalSignalsAndVirtualAccountPanel";
+const FormalSignalsAndVirtualAccountPanel = dynamic(
+  () => import("@/components/FormalSignalsAndVirtualAccountPanel").then((m) => m.FormalSignalsAndVirtualAccountPanel),
+  { ssr: false, loading: () => <LoadingBlock label="正在加载策略虚拟账本与净值曲线…" rows={5} /> },
+);
 import ShadowTradingPanel from "@/components/ShadowTradingPanel";
-import PortfolioRiskRadarPanel from "@/components/PortfolioRiskRadarPanel";
-import OnchainSpotRiskPanel from "@/components/OnchainSpotRiskPanel";
+const PortfolioRiskRadarPanel = dynamic(() => import("@/components/PortfolioRiskRadarPanel"), { ssr: false, loading: () => <LoadingBlock label="正在加载组合风控与相关性压测…" rows={5} /> });
+const OnchainSpotRiskPanel = dynamic(() => import("@/components/OnchainSpotRiskPanel"), { ssr: false, loading: () => <LoadingBlock label="正在加载链上现货风控模拟…" rows={5} /> });
 import { MotionPanel } from "@/components/motion";
 import {
   Badge,
   Button,
   Card,
   CardHeader,
+  LoadingBlock,
   PageHead,
   Pill,
   SegmentedTabs,

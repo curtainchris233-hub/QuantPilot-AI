@@ -67,7 +67,7 @@ import { GlacierCardWatermark, GlacierHeroBackdrop } from "@/components/GlacierA
 import { rememberSymbol } from "@/components/Navbar";
 import { NewsFeedPanel } from "@/components/NewsFeedPanel";
 import { OnboardingGuide } from "@/components/OnboardingGuide";
-import { PortfolioPerformanceCard } from "@/components/PortfolioPerformanceCard";
+import { DynamicPortfolioPerformanceCard as PortfolioPerformanceCard } from "@/components/charts/dynamicCharts";
 import { MarketThermometerCard } from "@/components/MarketThermometerCard";
 import { SectorHeatmapCard } from "@/components/SectorHeatmapCard";
 import { ShadowAutopilotCockpit } from "@/components/ShadowAutopilotCockpit";

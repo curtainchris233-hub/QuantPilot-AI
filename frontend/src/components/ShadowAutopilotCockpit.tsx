@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import clsx from "clsx";
 import { useQueryClient } from "@tanstack/react-query";
@@ -72,7 +72,7 @@ function fmtPriceSimple(price?: number | null, market?: string | null) {
   return `${prefix}${Math.abs(price) >= 1 ? price.toFixed(2) : price.toFixed(4)}`;
 }
 
-export function ShadowAutopilotCockpit({
+function ShadowAutopilotCockpitImpl({
   mode = "full",
   onAfterRun,
 }: {
@@ -779,3 +779,5 @@ export function ShadowAutopilotCockpit({
     </div>
   );
 }
+
+export const ShadowAutopilotCockpit = memo(ShadowAutopilotCockpitImpl);

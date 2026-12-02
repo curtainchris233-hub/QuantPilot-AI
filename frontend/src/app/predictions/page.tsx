@@ -1,5 +1,7 @@
 "use client";
 
+import dynamic from "next/dynamic";
+
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
@@ -43,8 +45,8 @@ import {
 import { useViewer } from "@/lib/viewer";
 import { QuantAnalysisWorkbenchPanel } from "@/components/QuantAnalysisWorkbenchPanel";
 import { ResearchHubSwitch } from "@/components/ResearchHubSwitch";
-import { SpacetimeProjectionChart } from "@/components/SpacetimeProjectionChart";
-import { OrderflowAblationCard } from "@/components/OrderflowAblationCard";
+import { DynamicSpacetimeProjectionChart as SpacetimeProjectionChart } from "@/components/charts/dynamicCharts";
+const OrderflowAblationCard = dynamic(() => import("@/components/OrderflowAblationCard").then((m) => m.OrderflowAblationCard), { ssr: false, loading: () => <LoadingBlock label="正在加载资金流因子增益对比…" rows={4} /> });
 import { Collapsible, InfoTip, MotionBar, MotionPanel, useToast } from "@/components/motion";
 import { labelModelGateZh } from "@/lib/copy";
 import {

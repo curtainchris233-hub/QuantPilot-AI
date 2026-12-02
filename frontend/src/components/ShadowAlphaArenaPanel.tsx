@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { memo, useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import clsx from "clsx";
 import { useQueryClient } from "@tanstack/react-query";
@@ -65,7 +65,7 @@ function fmtPriceSimple(price?: number | null, market?: string | null): string {
   return `${prefix}${price >= 1 ? price.toFixed(2) : price.toFixed(4)}`;
 }
 
-export function ShadowAlphaArenaPanel({
+function ShadowAlphaArenaPanelImpl({
   refreshKey = 0,
   compactConsensusOnly = false,
   onAfterPrune,
@@ -468,3 +468,5 @@ export function ShadowAlphaArenaPanel({
     </div>
   );
 }
+
+export const ShadowAlphaArenaPanel = memo(ShadowAlphaArenaPanelImpl);

@@ -1,5 +1,6 @@
 "use client";
 
+import dynamic from "next/dynamic";
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import clsx from "clsx";
@@ -46,15 +47,13 @@ import {
 import { useViewer } from "@/lib/viewer";
 import { AiStrategyCopilotPanel } from "@/components/AiStrategyCopilotPanel";
 import { AsyncJobsDrawer } from "@/components/AsyncJobsDrawer";
-import { CashParkingPanel } from "@/components/CashParkingPanel";
-import { StrategyResearchCenterPanel } from "@/components/StrategyResearchCenterPanel";
-import { StrategyRobustnessPanel } from "@/components/StrategyRobustnessPanel";
-import { UnifiedStrategyStudioPanel } from "@/components/UnifiedStrategyStudioPanel";
-import {
-  PortfolioBacktestEvolutionPanel,
-  type PortfolioDraftPrefill,
-} from "@/components/PortfolioBacktestEvolutionPanel";
-import { FactorResearchLabPanel } from "@/components/FactorResearchLabPanel";
+const CashParkingPanel = dynamic(() => import("@/components/CashParkingPanel").then((m) => m.CashParkingPanel), { ssr: false, loading: () => <LoadingBlock label="正在加载现金停泊防守分析…" rows={4} /> });
+const StrategyResearchCenterPanel = dynamic(() => import("@/components/StrategyResearchCenterPanel").then((m) => m.StrategyResearchCenterPanel), { ssr: false, loading: () => <LoadingBlock label="正在加载策略严选与防过拟合验证中心…" rows={5} /> });
+const StrategyRobustnessPanel = dynamic(() => import("@/components/StrategyRobustnessPanel").then((m) => m.StrategyRobustnessPanel), { ssr: false, loading: () => <LoadingBlock label="正在加载参数高原与稳健性压测…" rows={5} /> });
+const UnifiedStrategyStudioPanel = dynamic(() => import("@/components/UnifiedStrategyStudioPanel").then((m) => m.UnifiedStrategyStudioPanel), { ssr: false, loading: () => <LoadingBlock label="正在加载统一策略工作室…" rows={5} /> });
+import type { PortfolioDraftPrefill } from "@/components/PortfolioBacktestEvolutionPanel";
+const PortfolioBacktestEvolutionPanel = dynamic(() => import("@/components/PortfolioBacktestEvolutionPanel").then((m) => m.PortfolioBacktestEvolutionPanel), { ssr: false, loading: () => <LoadingBlock label="正在加载组合回测与进化面板…" rows={5} /> });
+const FactorResearchLabPanel = dynamic(() => import("@/components/FactorResearchLabPanel").then((m) => m.FactorResearchLabPanel), { ssr: false, loading: () => <LoadingBlock label="正在加载因子研究实验室…" rows={5} /> });
 import { SyncConflictModal } from "@/components/SyncConflictModal";
 import { BacktestView } from "@/features/strategy/BacktestView";
 import {

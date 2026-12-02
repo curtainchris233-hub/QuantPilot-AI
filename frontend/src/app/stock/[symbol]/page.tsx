@@ -47,14 +47,11 @@ import {
 import { useViewer } from "@/lib/viewer";
 import { rememberSymbol } from "@/components/Navbar";
 import { OptionsWallCard } from "@/components/OptionsWallCard";
-import { OrderflowLensCard } from "@/components/OrderflowLensCard";
+import { DynamicOrderflowLensCard as OrderflowLensCard, DynamicSpacetimeProjectionChart as SpacetimeProjectionChart, DynamicCandlestickChart as CandlestickChart, DynamicScoreBreakdownChart as ScoreBreakdownChart } from "@/components/charts/dynamicCharts";
 import { PriceAlertModal } from "@/components/PriceAlertModal";
-import { SpacetimeProjectionChart } from "@/components/SpacetimeProjectionChart";
 import { SrAnchorLadderCard } from "@/components/SrAnchorLadderCard";
 import { SymbolTabStrip } from "@/components/SymbolTabStrip";
 import TradePlanModal from "@/components/TradePlanModal";
-import { CandlestickChart } from "@/components/CandlestickChart";
-import { ScoreBreakdownChart } from "@/components/ScoreBreakdownChart";
 import { NewsFeedPanel } from "@/components/NewsFeedPanel";
 import { useLiveQuotes } from "@/hooks/useLiveQuotes";
 import { useQuoteStream } from "@/lib/useQuoteStream";

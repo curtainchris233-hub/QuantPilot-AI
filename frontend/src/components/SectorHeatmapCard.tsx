@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import clsx from "clsx";
 import { Loader2 } from "lucide-react";
@@ -118,7 +118,7 @@ function tileStyle(
       };
 }
 
-export function SectorHeatmapCard({ refreshSignal = 0 }: { refreshSignal?: number }) {
+function SectorHeatmapCardImpl({ refreshSignal = 0 }: { refreshSignal?: number }) {
   const { isDark } = usePreferences();
   const [period, setPeriod] = useState<SectorPeriod>("1d");
   const [fetching, setFetching] = useState(false);
@@ -307,3 +307,4 @@ export function SectorHeatmapCard({ refreshSignal = 0 }: { refreshSignal?: numbe
   );
 }
 
+export const SectorHeatmapCard = memo(SectorHeatmapCardImpl);

@@ -1,5 +1,6 @@
 "use client";
 
+import dynamic from "next/dynamic";
 import { Fragment, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
@@ -105,13 +106,13 @@ import ShadowTradingPanel from "@/components/ShadowTradingPanel";
 import { ShadowAutopilotCockpit } from "@/components/ShadowAutopilotCockpit";
 import { TradingVisitorHub, TRADING_MODE_META, type VisitorTradingTab } from "@/features/trading/TradingVisitorHub";
 import { ShadowAlphaArenaPanel } from "@/components/ShadowAlphaArenaPanel";
-import { FormalSignalsAndVirtualAccountPanel } from "@/components/FormalSignalsAndVirtualAccountPanel";
-import PortfolioRiskRadarPanel from "@/components/PortfolioRiskRadarPanel";
-import { TradeLawsChecklistCard } from "@/components/TradeLawsChecklistCard";
-import TradingBotsPanel, { type BotPrefillDraft } from "@/components/TradingBotsPanel";
-import TradeJournalPanel from "@/components/TradeJournalPanel";
-import StrategyApprovalPanel from "@/components/StrategyApprovalPanel";
-import OnchainSpotRiskPanel from "@/components/OnchainSpotRiskPanel";
+const PortfolioRiskRadarPanel = dynamic(() => import("@/components/PortfolioRiskRadarPanel"), { ssr: false, loading: () => <LoadingBlock label="正在加载组合风控与相关性雷达…" rows={5} /> });
+const TradeLawsChecklistCard = dynamic(() => import("@/components/TradeLawsChecklistCard").then((m) => m.TradeLawsChecklistCard), { ssr: false, loading: () => <LoadingBlock label="正在加载交易纪律自检清单…" rows={4} /> });
+import type { BotPrefillDraft } from "@/components/TradingBotsPanel";
+const TradingBotsPanel = dynamic(() => import("@/components/TradingBotsPanel"), { ssr: false, loading: () => <LoadingBlock label="正在加载受控策略执行机器人…" rows={5} /> });
+const TradeJournalPanel = dynamic(() => import("@/components/TradeJournalPanel"), { ssr: false, loading: () => <LoadingBlock label="正在加载交易复盘与资金日志…" rows={5} /> });
+const StrategyApprovalPanel = dynamic(() => import("@/components/StrategyApprovalPanel"), { ssr: false, loading: () => <LoadingBlock label="正在加载分策略实盘授权面板…" rows={4} /> });
+const OnchainSpotRiskPanel = dynamic(() => import("@/components/OnchainSpotRiskPanel"), { ssr: false, loading: () => <LoadingBlock label="正在加载链上现货风控模块…" rows={5} /> });
 
 type TradingTab =
   | "accounts"

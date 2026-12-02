@@ -6,7 +6,7 @@ import clsx from "clsx";
 import { Grid3X3, Lock, Rocket, ShieldCheck } from "lucide-react";
 import type { BacktestResult } from "@/lib/api";
 import { fmtRate, inferCurrencyFromSymbol } from "@/lib/format";
-import { BacktestEquityChart } from "@/components/BacktestEquityChart";
+import { DynamicBacktestEquityChart as BacktestEquityChart } from "@/components/charts/dynamicCharts";
 import { InfoTip } from "@/components/motion";
 import {
   Badge,
