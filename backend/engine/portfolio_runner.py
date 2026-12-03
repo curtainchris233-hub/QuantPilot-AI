@@ -99,13 +99,30 @@ def resolve_strategy_input(payload: Mapping[str, Any]) -> Dict[str, Any]:
 
     if not kind:
         stripped = source_code.lstrip()
-        kind = "dsl_cross_section" if stripped.startswith("{") else "strategy_v2"
+        if stripped.startswith("{"):
+            try:
+                parsed_kind_probe = json.loads(stripped)
+                if isinstance(parsed_kind_probe, Mapping) and parsed_kind_probe.get("adapter_id"):
+                    kind = "builtin_portfolio"
+                else:
+                    kind = "dsl_cross_section"
+            except Exception:
+                kind = "dsl_cross_section"
+        else:
+            kind = "strategy_v2"
 
     if kind == "dsl_cross_section":
         compiled = compile_strategy_dsl(source_code)
         name_zh = name_zh or compiled.name_zh
         universe_ref = universe_ref or compiled.universe_ref or "group:00｜核心投资池"
         benchmark_symbol = benchmark_symbol or compiled.benchmark_symbol or "QQQ"
+    elif kind == "builtin_portfolio":
+        from engine.builtin_portfolio_adapters import compile_builtin_portfolio_spec
+
+        compiled_b = compile_builtin_portfolio_spec(source_code)
+        name_zh = name_zh or compiled_b.name_zh
+        universe_ref = universe_ref or compiled_b.universe_ref or "pool:US"
+        benchmark_symbol = benchmark_symbol or compiled_b.benchmark_symbol or "QQQ"
     else:
         name_zh = name_zh or "Python 策略 V2 组合"
         universe_ref = universe_ref or "group:00｜核心投资池"
@@ -193,11 +210,15 @@ def _resolve_and_prepare_data(
         if cancel_check is not None and cancel_check():
             raise InterruptedError("JOB_CANCELLED")
         fetch_list = list(target_syms)
+        extra_syms = list(payload.get("_extra_overlay_symbols") or [])
+        for ex_s in extra_syms:
+            if ex_s and ex_s not in fetch_list:
+                fetch_list.append(ex_s)
         if benchmark_symbol and benchmark_symbol not in fetch_list:
             fetch_list.append(benchmark_symbol)
         fetched = _fetch_bars_parallel(fetch_list, period=period)
         bench_bars = fetched.get(benchmark_symbol)
-        bars_map = {s: fetched[s] for s in target_syms if s in fetched}
+        bars_map = {s: fetched[s] for s in list(target_syms) + extra_syms if s in fetched}
 
     if not bars_map:
         raise ValueError("未能获取到有效历史日线行情，请稍后重试或切换其他标的池。")
@@ -220,10 +241,31 @@ def execute_portfolio_backtest_request(
 ) -> Dict[str, Any]:
     """Resolve inputs, fetch data, and execute a multi-symbol portfolio backtest with 2x cost stress comparison."""
     from engine.factors.analyzer import compute_dataset_fingerprint, record_research_trial
+    from engine.risk_overlay import overlay_extra_symbols, parse_risk_overlay_config
 
     strat = resolve_strategy_input(payload)
+    overlay_raw: Dict[str, Any] = {}
+    try:
+        src_obj = json.loads(strat["source_code"] or "{}")
+        if isinstance(src_obj, Mapping):
+            if isinstance(src_obj.get("risk_overlay"), Mapping):
+                overlay_raw["risk_overlay"] = dict(src_obj["risk_overlay"])
+            if src_obj.get("cash_parking_symbol"):
+                overlay_raw["cash_parking_symbol"] = src_obj["cash_parking_symbol"]
+    except Exception:
+        pass
+    if isinstance(payload.get("risk_overlay"), Mapping):
+        overlay_raw["risk_overlay"] = {
+            **(overlay_raw.get("risk_overlay") or {}),
+            **dict(payload["risk_overlay"]),
+        }
+    extra_overlay_syms = overlay_extra_symbols(parse_risk_overlay_config(overlay_raw, legacy_shadow_default=False))
+    enriched_payload = dict(payload)
+    if extra_overlay_syms:
+        enriched_payload["_extra_overlay_symbols"] = extra_overlay_syms
+
     prepared, universe_label = _resolve_and_prepare_data(
-        payload,
+        enriched_payload,
         resolved_universe_ref=strat["universe_ref"],
         benchmark_symbol=strat["benchmark_symbol"],
         max_symbols_cap=max_symbols_cap,
@@ -237,6 +279,7 @@ def execute_portfolio_backtest_request(
     init_cap = float(payload.get("initial_capital") or 100000.0)
     max_sw = float(payload.get("max_single_weight") or 0.35)
     stop_pct = float(payload["stop_loss_pct"]) if payload.get("stop_loss_pct") else None
+    risk_overlay_arg = payload.get("risk_overlay") if isinstance(payload.get("risk_overlay"), Mapping) else None
     warm = int(payload.get("warmup_bars") or 30)
     reb = payload.get("rebalance")
     top_n_val = int(payload["top_n"]) if payload.get("top_n") is not None else None
@@ -263,6 +306,7 @@ def execute_portfolio_backtest_request(
             realistic_costs=bool(payload.get("realistic_costs", True)),
             cost_multiplier=base_cost_mult,
             stop_loss_pct=stop_pct,
+            risk_overlay=risk_overlay_arg,
             start_date=payload.get("start_date"),
             end_date=payload.get("end_date"),
             warmup_bars=warm,
@@ -286,6 +330,7 @@ def execute_portfolio_backtest_request(
                 realistic_costs=True,
                 cost_multiplier=stress_mult,
                 stop_loss_pct=stop_pct,
+                risk_overlay=risk_overlay_arg,
                 start_date=payload.get("start_date"),
                 end_date=payload.get("end_date"),
                 warmup_bars=warm,

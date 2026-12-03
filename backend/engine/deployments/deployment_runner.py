@@ -48,12 +48,26 @@ from backtest.execution_model import (
     round_sell_quantity,
 )
 from data_gateway.gateway import gateway
+from engine.builtin_portfolio_adapters import (
+    BuiltinPortfolioEvaluator,
+    compile_builtin_portfolio_spec,
+)
 from engine.portfolio_backtester import (
     _apply_dsl_param_overrides,
     _apply_weight_cap,
     _collect_v2_intents_by_date,
     _is_causal_rebalance_day,
     prepare_portfolio_data,
+    run_portfolio_backtest,
+)
+from engine.risk_overlay import (
+    RiskOverlayConfig,
+    apply_cash_parking_overlay,
+    apply_vol_target_overlay,
+    compute_regime_scale,
+    evaluate_daily_position_stops,
+    overlay_extra_symbols,
+    parse_risk_overlay_config,
 )
 from engine.universe_resolver import resolve_universe
 from models.engine_models import (
@@ -703,6 +717,39 @@ def step_deployment(
         if ver is None:
             raise ValueError("关联的策略版本不存在。")
 
+        frozen_params = _parse_json(ver.params_json, {})
+        kind_norm = str(ver.kind or "dsl_cross_section").strip().lower()
+        pre_spec_overlay: Dict[str, Any] = {}
+        try:
+            parsed_src = json.loads(ver.source_code_snapshot or "{}")
+            if isinstance(parsed_src, Mapping):
+                if isinstance(parsed_src.get("risk_overlay"), Mapping):
+                    pre_spec_overlay["risk_overlay"] = dict(parsed_src["risk_overlay"])
+                for ok in ("cash_parking_symbol", "target_vol_pct"):
+                    if parsed_src.get(ok) is not None:
+                        pre_spec_overlay[ok] = parsed_src.get(ok)
+        except Exception:
+            pass
+        merged_overlay_in = dict(pre_spec_overlay)
+        if isinstance(frozen_params, Mapping):
+            if isinstance(frozen_params.get("risk_overlay"), Mapping):
+                merged_overlay_in["risk_overlay"] = {
+                    **(merged_overlay_in.get("risk_overlay") or {}),
+                    **dict(frozen_params["risk_overlay"]),
+                }
+            for ok in ("regime_cash_shield", "daily_atr_stop_enabled", "cash_parking_symbol", "target_vol_pct"):
+                if ok in frozen_params and frozen_params[ok] is not None:
+                    merged_overlay_in[ok] = frozen_params[ok]
+        overlay_cfg: RiskOverlayConfig = parse_risk_overlay_config(
+            merged_overlay_in,
+            legacy_shadow_default=True,
+        )
+        if dep.mode != "VIRTUAL_PAPER" and overlay_cfg.daily_atr_stop_enabled:
+            overlay_cfg = RiskOverlayConfig(
+                **{**overlay_cfg.to_dict(), "daily_atr_stop_enabled": False}
+            )
+        extra_overlay_syms = overlay_extra_symbols(overlay_cfg)
+
         # Resolve & load market bars
         if bars_by_symbol is not None:
             raw_map = {str(k).strip().upper(): list(v) for k, v in bars_by_symbol.items() if v}
@@ -710,7 +757,7 @@ def step_deployment(
         else:
             syms, _norm_ref, _label_zh, _name_map = resolve_universe(
                 universe_ref=dep.universe_ref,
-                max_symbols=35,
+                max_symbols=45,
             )
             if not syms:
                 dep.status = "DATA_BLOCKED"
@@ -727,11 +774,14 @@ def step_deployment(
                     "summary_plain_zh": dep.last_summary_zh,
                 }
             fetch_list = list(syms)
+            for ex_s in extra_overlay_syms:
+                if ex_s not in fetch_list:
+                    fetch_list.append(ex_s)
             if dep.benchmark_symbol and dep.benchmark_symbol not in fetch_list:
                 fetch_list.append(dep.benchmark_symbol)
             fetched = _fetch_bars_parallel(fetch_list, period="1y")
             bench_raw = fetched.get(dep.benchmark_symbol)
-            raw_map = {s: fetched[s] for s in syms if s in fetched}
+            raw_map = {s: fetched[s] for s in list(syms) + list(extra_overlay_syms) if s in fetched}
 
         prepared = prepare_portfolio_data(
             raw_map,
@@ -809,15 +859,27 @@ def step_deployment(
             }
 
         # Prepare frozen strategy execution program
-        frozen_params = _parse_json(ver.params_json, {})
-        kind_norm = str(ver.kind or "dsl_cross_section").strip().lower()
         compiled_dsl = None
+        compiled_builtin = None
+        builtin_evaluator = None
         v2_intents_by_date: Dict[str, Dict[str, List[Dict[str, Any]]]] = {}
 
         if kind_norm == "dsl_cross_section":
             compiled_dsl, _ = _apply_dsl_param_overrides(ver.source_code_snapshot, frozen_params)
             eff_rebalance = compiled_dsl.rebalance
             eff_top_n = compiled_dsl.top_n
+        elif kind_norm == "builtin_portfolio":
+            compiled_builtin = compile_builtin_portfolio_spec(
+                ver.source_code_snapshot,
+                param_overrides=frozen_params,
+            )
+            builtin_evaluator = BuiltinPortfolioEvaluator(
+                compiled_builtin,
+                prepared.ohlcv_by_symbol,
+                prepared.feature_panels,
+            )
+            eff_rebalance = compiled_builtin.rebalance
+            eff_top_n = compiled_builtin.top_n
         else:
             eff_rebalance = str(frozen_params.get("rebalance") or "daily").lower()
             eff_top_n = max(1, min(int(frozen_params.get("top_n") or 8), 30))
@@ -892,11 +954,10 @@ def step_deployment(
 
         new_signals_emitted: List[EngineFormalSignal] = []
         filled_orders_count = 0
+        # Keep `prev_date_cursor = None` when a brand-new deployment has no prior watermark yet
+        # so `_is_causal_rebalance_day(dk, None, eff_rebalance)` fires its initial entry on Day 1,
+        # achieving exact schedule parity with `portfolio_backtester.py` across weekly/monthly cadences.
         prev_date_cursor = dep.last_watermark_date
-        if prev_date_cursor is None:
-            first_idx = all_dates.index(target_dates[0])
-            if first_idx > 0:
-                prev_date_cursor = all_dates[first_idx - 1]
 
         for dk in target_dates:
             # ------------------------------------------------------------------
@@ -1193,36 +1254,24 @@ def step_deployment(
             _evaluate_guardian(dep, ver, closed_cnt)
 
             # ------------------------------------------------------------------
-            # 4) Close Signal Evaluation (Regime Cash-Shield + Daily ATR Stop/Trail + Dedupe Watermark)
+            # 4) Close Signal Evaluation (Shared RiskOverlay + Dedupe Watermark)
             # ------------------------------------------------------------------
             desired_weights_pct: Optional[Dict[str, float]] = None
             reason_by_sym: Dict[str, str] = {}
             risk_stop_syms: set[str] = set()
+            parking_sym_cfg = overlay_cfg.cash_parking_symbol
+            eff_max_single_w = max(0.05, min(1.0, overlay_cfg.max_single_weight_pct / 100.0))
 
-            regime_shield_enabled = bool(frozen_params.get("regime_cash_shield", True))
-            daily_atr_stop_enabled = bool(
-                dep.mode == "VIRTUAL_PAPER" and frozen_params.get("daily_atr_stop_enabled", True)
+            regime_scale, regime_note_zh = compute_regime_scale(
+                bench_df, dk, dep.benchmark_symbol, overlay_cfg
             )
-            regime_scale = 1.0
-            regime_note_zh = ""
-            if regime_shield_enabled and not bench_df.empty:
-                b_slice = bench_df.loc[bench_df.index <= dk, "close"]
-                if len(b_slice) >= 50:
-                    ma_win = 200 if len(b_slice) >= 200 else 50
-                    b_close = float(b_slice.iloc[-1])
-                    b_ma = float(b_slice.tail(ma_win).mean())
-                    b_prev20 = float(b_slice.iloc[-21]) if len(b_slice) >= 21 else b_close
-                    b_ret20 = (b_close / max(b_prev20, 1e-9)) - 1.0
-                    if b_close < b_ma and b_ret20 < -0.03:
-                        regime_scale = 0.40
-                        regime_note_zh = (
-                            f"【大盘弱势保护伞已开启：基准 {dep.benchmark_symbol} 收盘 {b_close:.2f} 跌破 {ma_win} 日均线且 20 日回撤 {b_ret20 * 100:.1f}%，自动降为 ≤40% 仓位并保留 ≥60% 现金避险】"
-                        )
 
             if kind_norm == "dsl_cross_section" and compiled_dsl is not None:
                 if _is_causal_rebalance_day(dk, prev_date_cursor, eff_rebalance):
                     snap_rows: List[Dict[str, Any]] = []
                     for sym in symbols:
+                        if parking_sym_cfg and sym == parking_sym_cfg:
+                            continue
                         panel = prepared.feature_panels[sym]
                         if dk not in panel.index:
                             continue
@@ -1235,7 +1284,7 @@ def step_deployment(
                             it["symbol"]: float(it.get("target_weight_pct") or 0.0) / 100.0
                             for it in (eval_res.get("selected") or [])
                         }
-                        capped = _apply_weight_cap(raw_w, 0.35)
+                        capped = _apply_weight_cap(raw_w, eff_max_single_w)
                         desired_weights_pct = {
                             s: round(w * 100.0 * regime_scale, 2) for s, w in capped.items()
                         }
@@ -1244,6 +1293,23 @@ def step_deployment(
                             reason_by_sym[s_code] = (
                                 f"满足过滤条件且截面综合得分排第 #{it['rank']}（得分 {it.get('score')}），入选 {eff_rebalance} Top-{eff_top_n} 轮动组合{regime_note_zh}"
                             )
+                    else:
+                        desired_weights_pct = {}
+            elif kind_norm == "builtin_portfolio" and builtin_evaluator is not None:
+                if _is_causal_rebalance_day(dk, prev_date_cursor, eff_rebalance):
+                    raw_pct, builtin_rsns = builtin_evaluator.evaluate_date(
+                        dk,
+                        symbols,
+                        max_single_weight_pct=eff_max_single_w * 100.0,
+                    )
+                    if regime_scale < 1.0:
+                        desired_weights_pct = {
+                            s: round(w * regime_scale, 2) for s, w in raw_pct.items()
+                        }
+                    else:
+                        desired_weights_pct = dict(raw_pct)
+                    for s_code, rsn in builtin_rsns.items():
+                        reason_by_sym[s_code] = f"{rsn}{regime_note_zh}"
             else:
                 day_intents = v2_intents_by_date.get(dk)
                 if day_intents:
@@ -1252,7 +1318,10 @@ def step_deployment(
                         for s, pr in pos_rows.items()
                         if pr.quantity > 1e-9
                     }
-                    slot_pct = round(min(35.0, 100.0 / max(1, min(eff_top_n, max(1, len(symbols))))), 2)
+                    slot_pct = round(
+                        min(eff_max_single_w * 100.0, 100.0 / max(1, min(eff_top_n, max(1, len(symbols))))),
+                        2,
+                    )
                     for sym, intents in day_intents.items():
                         for intent in intents:
                             act = str(intent.get("action") or "").upper()
@@ -1267,8 +1336,27 @@ def step_deployment(
                                 reason_by_sym[sym] = f"{rsn}{regime_note_zh}"
                     desired_weights_pct = cur_map
 
-            # Daily per-position ATR Hard Stop & Trailing Profit Lock (runs every trading day, even between rebalances!)
-            if daily_atr_stop_enabled:
+            # Apply volatility-target & defensive cash-parking overlays on signal days
+            if desired_weights_pct is not None and overlay_cfg.any_active():
+                desired_weights_pct, vol_note_zh = apply_vol_target_overlay(
+                    desired_weights_pct, prepared.feature_panels, dk, overlay_cfg
+                )
+                if vol_note_zh:
+                    for s_code in list(desired_weights_pct.keys()):
+                        if s_code in reason_by_sym:
+                            reason_by_sym[s_code] = f"{reason_by_sym[s_code]}{vol_note_zh}"
+                desired_weights_pct, park_sym, park_rsn = apply_cash_parking_overlay(
+                    desired_weights_pct,
+                    prepared.feature_panels,
+                    prepared.ohlcv_by_symbol,
+                    dk,
+                    overlay_cfg,
+                )
+                if park_sym and park_rsn:
+                    reason_by_sym[park_sym] = park_rsn
+
+            # Daily per-position ATR Hard Stop & Trailing Profit Lock (shared identically with backtester!)
+            if overlay_cfg.daily_atr_stop_enabled:
                 pending_sell_syms = {
                     r.symbol
                     for r in db.query(EngineVirtualOrder)
@@ -1279,67 +1367,48 @@ def step_deployment(
                     )
                     .all()
                 }
-                for sym, pr in pos_rows.items():
-                    if pr.quantity <= 1e-9 or sym in pending_sell_syms:
-                        continue
-                    b_now = bar_lookup.get(sym, {}).get(dk)
-                    if b_now is None or b_now["close"] <= 0:
-                        continue
-                    spec_chk = specs.get(sym) or resolve_market_execution_spec(sym)
-                    # Respect A-share T+1: cannot queue same-day stop if bought today, wait until next bar
-                    if spec_chk.t_plus_one and pr.last_buy_date == dk:
-                        continue
-                    entry_px = float(pr.avg_entry_price or 0.0)
-                    if entry_px <= 0:
-                        continue
-                    close_px = float(b_now["close"])
-                    panel_s = prepared.feature_panels.get(sym)
-                    atr_cur = (
-                        float(panel_s.loc[dk, "atr_14"])
-                        if (panel_s is not None and dk in panel_s.index and pd.notna(panel_s.loc[dk, "atr_14"]))
-                        else entry_px * 0.035
-                    )
-                    if atr_cur <= 0:
-                        atr_cur = entry_px * 0.035
-
-                    df_s = prepared.ohlcv_by_symbol.get(sym)
-                    peak_close = entry_px
-                    if df_s is not None and not df_s.empty:
-                        buy_dt = pr.last_buy_date or target_dates[0]
-                        held_closes = df_s.loc[(df_s.index >= buy_dt) & (df_s.index <= dk), "close"]
-                        if not held_closes.empty:
-                            peak_close = max(entry_px, float(held_closes.max()))
-
-                    hard_stop_px = max(entry_px - 2.0 * atr_cur, entry_px * 0.92)
-                    trail_active = peak_close >= entry_px * 1.15
-                    trail_stop_px = peak_close - 2.2 * atr_cur
-
-                    stop_reason_zh: Optional[str] = None
-                    is_hard_stop = False
-                    if close_px <= hard_stop_px:
-                        is_hard_stop = True
-                        loss_pct = ((close_px / entry_px) - 1.0) * 100.0
-                        stop_reason_zh = (
-                            f"触发日度 ATR 硬止损保护：收盘 {close_px:.2f} 跌破防守线 {hard_stop_px:.2f}（浮亏 {loss_pct:.1f}%），次日开盘果断清仓控回撤"
+                held_snapshot = {
+                    s_h: {
+                        "quantity": float(pr_h.quantity or 0.0),
+                        "avg_entry_price": float(pr_h.avg_entry_price or 0.0),
+                        "last_buy_date": pr_h.last_buy_date,
+                    }
+                    for s_h, pr_h in pos_rows.items()
+                    if float(pr_h.quantity or 0.0) > 1e-9
+                }
+                stops_hit = evaluate_daily_position_stops(
+                    held_snapshot,
+                    prepared.feature_panels,
+                    prepared.ohlcv_by_symbol,
+                    bar_lookup,
+                    specs,
+                    dk,
+                    overlay_cfg,
+                    pending_sell_syms=pending_sell_syms,
+                    fallback_start_date=target_dates[0],
+                )
+                if stops_hit:
+                    if desired_weights_pct is None:
+                        desired_weights_pct = {
+                            s_hold: round((float(p_hold.market_value) / max(cur_eq, 1e-9)) * 100.0, 2)
+                            for s_hold, p_hold in pos_rows.items()
+                            if p_hold.quantity > 1e-9
+                        }
+                    for stop_sym, (is_hard, stop_reason_zh) in stops_hit.items():
+                        desired_weights_pct[stop_sym] = 0.0
+                        reason_by_sym[stop_sym] = stop_reason_zh
+                        if is_hard:
+                            risk_stop_syms.add(stop_sym)
+                    if overlay_cfg.cash_parking_symbol:
+                        desired_weights_pct, park_sym2, park_rsn2 = apply_cash_parking_overlay(
+                            desired_weights_pct,
+                            prepared.feature_panels,
+                            prepared.ohlcv_by_symbol,
+                            dk,
+                            overlay_cfg,
                         )
-                    elif trail_active and close_px <= trail_stop_px and close_px > entry_px * 1.02:
-                        gain_pct = ((close_px / entry_px) - 1.0) * 100.0
-                        peak_pct = ((peak_close / entry_px) - 1.0) * 100.0
-                        stop_reason_zh = (
-                            f"触发移动止盈锁利：持仓最高曾浮盈 +{peak_pct:.1f}%（最高收盘 {peak_close:.2f}），现回落超 2.2×ATR 至 {close_px:.2f}，次日开盘落袋锁定 +{gain_pct:.1f}% 利润（防坐过山车）"
-                        )
-
-                    if stop_reason_zh:
-                        if desired_weights_pct is None:
-                            desired_weights_pct = {
-                                s_hold: round((float(p_hold.market_value) / max(cur_eq, 1e-9)) * 100.0, 2)
-                                for s_hold, p_hold in pos_rows.items()
-                                if p_hold.quantity > 1e-9
-                            }
-                        desired_weights_pct[sym] = 0.0
-                        reason_by_sym[sym] = stop_reason_zh
-                        if is_hard_stop:
-                            risk_stop_syms.add(sym)
+                        if park_sym2 and park_rsn2:
+                            reason_by_sym[park_sym2] = park_rsn2
 
             if desired_weights_pct is not None:
                 # Baseline current target weights per symbol (from virtual position or active signal)
@@ -1604,3 +1673,267 @@ def list_formal_signals_ledger(
         }
     finally:
         db.close()
+
+
+def replay_deployment_parity(
+    deployment_id: int,
+    *,
+    lookback_bars: int = 60,
+    bars_by_symbol: Optional[Mapping[str, Sequence[Mapping[str, Any]]]] = None,
+    benchmark_bars: Optional[Sequence[Mapping[str, Any]]] = None,
+    max_nav_drift_bps: float = 120.0,
+) -> Dict[str, Any]:
+    """Accelerated Historical Shadow Replay & Backtest-vs-Shadow Parity Audit (V7.1).
+
+    Creates an isolated ephemeral `VIRTUAL_PAPER` shadow deployment for the target deployment's
+    frozen `EngineStrategyVersion`, steps it day-by-day through the real `step_deployment`
+    state machine over the trailing `lookback_bars` trading days, compares every day against
+    `run_portfolio_backtest` using the exact same `RiskOverlayConfig`, and cleans up all
+    ephemeral DB rows cleanly without ever mutating the live deployment.
+    """
+    database.ensure_engine_tables()
+    eff_lookback = max(10, min(int(lookback_bars or 60), 250))
+
+    db = database.SessionLocal()
+    try:
+        src_dep = db.query(EngineDeployment).filter(EngineDeployment.id == int(deployment_id)).first()
+        if src_dep is None:
+            raise ValueError(f"未找到部署 ID={deployment_id}。")
+        ver = db.query(EngineStrategyVersion).filter(EngineStrategyVersion.id == src_dep.version_id).first()
+        if ver is None:
+            raise ValueError(f"部署 #{deployment_id} 关联的策略版本不存在。")
+
+        dep_name = str(src_dep.name_zh)
+        universe_ref = str(src_dep.universe_ref)
+        benchmark_symbol = str(src_dep.benchmark_symbol)
+        init_cap = float(src_dep.initial_capital or 100000.0)
+        max_dd_limit = float(src_dep.max_allowed_dd_pct or 20.0)
+        realistic_costs = bool(src_dep.realistic_costs)
+        ver_id = int(ver.id)
+        ver_kind = str(ver.kind or "dsl_cross_section").strip().lower()
+        ver_source = str(ver.source_code_snapshot or "")
+        frozen_params = _parse_json(ver.params_json, {})
+    finally:
+        db.close()
+
+    spec_overlay_raw: Dict[str, Any] = {}
+    try:
+        parsed_src = json.loads(ver_source or "{}")
+        if isinstance(parsed_src, Mapping):
+            if isinstance(parsed_src.get("risk_overlay"), Mapping):
+                spec_overlay_raw["risk_overlay"] = dict(parsed_src["risk_overlay"])
+            for ok in ("cash_parking_symbol", "target_vol_pct"):
+                if parsed_src.get(ok) is not None:
+                    spec_overlay_raw[ok] = parsed_src.get(ok)
+    except Exception:
+        pass
+    merged_overlay_in = dict(spec_overlay_raw)
+    if isinstance(frozen_params, Mapping):
+        if isinstance(frozen_params.get("risk_overlay"), Mapping):
+            merged_overlay_in["risk_overlay"] = {
+                **(merged_overlay_in.get("risk_overlay") or {}),
+                **dict(frozen_params["risk_overlay"]),
+            }
+        for ok in ("regime_cash_shield", "daily_atr_stop_enabled", "cash_parking_symbol", "target_vol_pct"):
+            if ok in frozen_params and frozen_params[ok] is not None:
+                merged_overlay_in[ok] = frozen_params[ok]
+    overlay_cfg = parse_risk_overlay_config(merged_overlay_in, legacy_shadow_default=True)
+    extra_overlay_syms = overlay_extra_symbols(overlay_cfg)
+
+    if bars_by_symbol is not None:
+        raw_map = {str(k).strip().upper(): list(v) for k, v in bars_by_symbol.items() if v}
+        bench_raw = list(benchmark_bars) if benchmark_bars is not None else raw_map.get(benchmark_symbol)
+    else:
+        syms, _nref, _lzh, _nmap = resolve_universe(universe_ref=universe_ref, max_symbols=45)
+        fetch_list = list(syms)
+        for ex_s in extra_overlay_syms:
+            if ex_s not in fetch_list:
+                fetch_list.append(ex_s)
+        if benchmark_symbol and benchmark_symbol not in fetch_list:
+            fetch_list.append(benchmark_symbol)
+        fetched = _fetch_bars_parallel(fetch_list, period="1y")
+        bench_raw = fetched.get(benchmark_symbol)
+        raw_map = {s: fetched[s] for s in list(syms) + list(extra_overlay_syms) if s in fetched}
+
+    prepared = prepare_portfolio_data(
+        raw_map,
+        benchmark_symbol=benchmark_symbol,
+        benchmark_bars=bench_raw,
+        min_bars_per_symbol=20,
+    )
+    if not prepared.ohlcv_by_symbol or len(prepared.all_dates) < 25:
+        raise ValueError("历史行情数据不足（少于 25 个交易日），无法执行影子盘历史加速回放与偏差核验。")
+
+    n_back = max(5, min(eff_lookback, max(5, len(prepared.all_dates) - 20)))
+    replay_dates = prepared.all_dates[-n_back:]
+    win_start, win_end = replay_dates[0], replay_dates[-1]
+
+    temp_dep_id: Optional[int] = None
+    db_tmp = database.SessionLocal()
+    try:
+        ephemeral = EngineDeployment(
+            name_zh=f"__replay_audit_{deployment_id}_{int(_utcnow_naive().timestamp())}"[:140],
+            version_id=ver_id,
+            mode="VIRTUAL_PAPER",
+            universe_ref=universe_ref[:160],
+            benchmark_symbol=benchmark_symbol[:32],
+            timeframe="1d",
+            initial_capital=init_cap,
+            cash=init_cap,
+            current_equity=init_cap,
+            peak_equity=init_cap,
+            max_drawdown_pct=0.0,
+            max_allowed_dd_pct=99.0,
+            realistic_costs=realistic_costs,
+            status="RUNNING",
+            guardian_state="HEALTHY",
+            is_archived=True,
+        )
+        db_tmp.add(ephemeral)
+        db_tmp.commit()
+        db_tmp.refresh(ephemeral)
+        temp_dep_id = int(ephemeral.id)
+    finally:
+        db_tmp.close()
+
+    try:
+        step_res = step_deployment(
+            temp_dep_id,
+            bars_by_symbol=raw_map,
+            benchmark_bars=bench_raw,
+            lookback_bars=n_back,
+        )
+
+        db_read = database.SessionLocal()
+        try:
+            vals = (
+                db_read.query(EngineVirtualValuation)
+                .filter(EngineVirtualValuation.deployment_id == temp_dep_id)
+                .order_by(EngineVirtualValuation.bar_date.asc())
+                .all()
+            )
+            filled_orders = (
+                db_read.query(EngineVirtualOrder)
+                .filter(
+                    EngineVirtualOrder.deployment_id == temp_dep_id,
+                    EngineVirtualOrder.status == "FILLED",
+                )
+                .all()
+            )
+            emitted_sigs = (
+                db_read.query(EngineFormalSignal)
+                .filter(EngineFormalSignal.deployment_id == temp_dep_id)
+                .all()
+            )
+            shadow_curve = {v.bar_date: float(v.equity) for v in vals}
+            max_conserv_err = max(
+                (abs((float(v.cash) + float(v.holdings_value)) - float(v.equity)) for v in vals),
+                default=0.0,
+            )
+            shadow_max_dd = max((float(v.drawdown_pct or 0.0) for v in vals), default=0.0)
+            shadow_final_eq = float(vals[-1].equity) if vals else init_cap
+            shadow_orders_cnt = len(filled_orders)
+            sigs_cnt = len(emitted_sigs)
+            risk_stop_cnt = sum(1 for s in emitted_sigs if s.action == "RISK_STOP")
+        finally:
+            db_read.close()
+    finally:
+        if temp_dep_id is not None:
+            db_clean = database.SessionLocal()
+            try:
+                db_clean.query(EngineFormalSignal).filter_by(deployment_id=temp_dep_id).delete(synchronize_session=False)
+                db_clean.query(EngineVirtualOrder).filter_by(deployment_id=temp_dep_id).delete(synchronize_session=False)
+                db_clean.query(EngineVirtualPosition).filter_by(deployment_id=temp_dep_id).delete(synchronize_session=False)
+                db_clean.query(EngineVirtualValuation).filter_by(deployment_id=temp_dep_id).delete(synchronize_session=False)
+                db_clean.query(EngineDeployment).filter_by(id=temp_dep_id).delete(synchronize_session=False)
+                db_clean.commit()
+            finally:
+                db_clean.close()
+
+    bt_res = run_portfolio_backtest(
+        kind=ver_kind,
+        source_code=ver_source,
+        prepared=prepared,
+        name_zh=dep_name,
+        universe_ref=universe_ref,
+        params=frozen_params,
+        initial_capital=init_cap,
+        realistic_costs=realistic_costs,
+        risk_overlay=overlay_cfg.to_dict(),
+        start_date=win_start,
+        end_date=win_end,
+        warmup_bars=0,
+        lightweight=False,
+    )
+    bt_curve_rows = bt_res.get("equity_curve") or []
+    bt_curve = {str(pt["date"]): float(pt["equity"]) for pt in bt_curve_rows}
+    bt_final_eq = float((bt_res.get("metrics") or {}).get("final_equity") or init_cap)
+    bt_ret_pct = float((bt_res.get("metrics") or {}).get("total_return_pct") or 0.0)
+    bt_max_dd = float((bt_res.get("metrics") or {}).get("max_drawdown_pct") or 0.0)
+    bt_trade_cnt = int((bt_res.get("metrics") or {}).get("trade_count") or 0)
+
+    shadow_ret_pct = ((shadow_final_eq / max(init_cap, 1e-9)) - 1.0) * 100.0
+    final_drift_bps = (abs(shadow_final_eq - bt_final_eq) / max(init_cap, 1e-9)) * 10000.0
+
+    comparison: List[Dict[str, Any]] = []
+    max_daily_drift_bps = 0.0
+    for dt in replay_dates:
+        b_eq = bt_curve.get(dt)
+        s_eq = shadow_curve.get(dt)
+        if b_eq is None or s_eq is None:
+            continue
+        d_bps = (abs(s_eq - b_eq) / max(init_cap, 1e-9)) * 10000.0
+        if d_bps > max_daily_drift_bps:
+            max_daily_drift_bps = d_bps
+        comparison.append(
+            {
+                "date": dt,
+                "backtest_equity": round(b_eq, 2),
+                "shadow_equity": round(s_eq, 2),
+                "drift_bps": round(d_bps, 2),
+            }
+        )
+
+    parity_ok = (
+        final_drift_bps <= float(max_nav_drift_bps)
+        and max_conserv_err < 0.05
+        and len(comparison) >= max(2, len(replay_dates) // 2)
+    )
+    verdict = "PASS" if parity_ok else "WARN"
+    summary_zh = (
+        f"历史影子回放核验{'通过' if parity_ok else '存在偏差提示'}（{win_start} ~ {win_end}，共 {len(comparison)} 个交易日）："
+        f"回测收益 {bt_ret_pct:+.2f}% vs 影子盘回放 {shadow_ret_pct:+.2f}%，"
+        f"期末净值偏差 {final_drift_bps:.1f} bps（最大日偏差 {max_daily_drift_bps:.1f} bps），"
+        f"账本守恒最大误差 {max_conserv_err:.4f}，模拟成交 {shadow_orders_cnt} 笔 / 正式信号 {sigs_cnt} 条。"
+    )
+
+    return {
+        "deployment_id": int(deployment_id),
+        "deployment_name_zh": dep_name,
+        "version_id": ver_id,
+        "kind": ver_kind,
+        "window_start": win_start,
+        "window_end": win_end,
+        "trading_days": len(comparison),
+        "initial_capital": round(init_cap, 2),
+        "max_allowed_dd_pct": max_dd_limit,
+        "risk_overlay": overlay_cfg.to_dict(),
+        "parity_verdict": verdict,
+        "nav_drift_bps": round(final_drift_bps, 2),
+        "max_daily_drift_bps": round(max_daily_drift_bps, 2),
+        "ledger_max_conservation_error": round(max_conserv_err, 6),
+        "backtest_final_equity": round(bt_final_eq, 2),
+        "shadow_final_equity": round(shadow_final_eq, 2),
+        "backtest_return_pct": round(bt_ret_pct, 2),
+        "shadow_return_pct": round(shadow_ret_pct, 2),
+        "return_diff_pct": round(shadow_ret_pct - bt_ret_pct, 2),
+        "backtest_max_dd_pct": round(bt_max_dd, 2),
+        "shadow_max_dd_pct": round(shadow_max_dd, 2),
+        "backtest_trade_count": bt_trade_cnt,
+        "shadow_filled_orders_count": shadow_orders_cnt,
+        "signals_emitted_count": sigs_cnt,
+        "risk_stop_signals_count": risk_stop_cnt,
+        "processed_bars": int(step_res.get("processed_bars") or 0),
+        "equity_comparison": comparison[-120:],
+        "summary_plain_zh": summary_zh,
+    }

@@ -75,6 +75,13 @@ DEFAULT_DSL_FIELDS: Tuple[str, ...] = (
     "volume_ratio_1_20",
     "amihud_20d",
     "drawdown_60d",
+    "orderflow_absorption_20d",
+    "dist_vwap_20",
+    "liquidity_improvement_20d",
+    "efficiency_ratio_20d",
+    "vol_compression_ratio",
+    "upside_downside_vol_ratio",
+    "setup_quality_score",
     "pe_ratio",
     "pb_ratio",
     "roe_ttm",
@@ -337,6 +344,9 @@ class CompiledDslProgram:
     code_hash: str
     _filter_fn: Optional[Callable[[pd.DataFrame], pd.Series]]
     _order_fn: Callable[[pd.DataFrame], pd.Series]
+    risk_overlay: Optional[Dict[str, Any]] = None
+    cash_parking_symbol: Optional[str] = None
+    target_vol_pct: Optional[float] = None
 
     def evaluate_cross_section(self, panel_df: pd.DataFrame) -> Dict[str, Any]:
         """Evaluate filter + order_by + top_n + target weights on a cross-sectional snapshot DataFrame.
@@ -489,20 +499,40 @@ def compile_strategy_dsl(
     if rebalance not in ("daily", "weekly", "monthly"):
         rebalance = "weekly"
     weight_scheme = str(data.get("weight_scheme") or "equal").strip().lower()
+    if weight_scheme in ("inv_vol", "risk_parity"):
+        weight_scheme = "inverse_vol"
     if weight_scheme not in ("equal", "inverse_vol", "score_weighted"):
         weight_scheme = "equal"
 
-    canonical_payload = json.dumps(
-        {
-            "filter": filter_expr,
-            "order_by": order_by_expr,
-            "top_n": top_n,
-            "rebalance": rebalance,
-            "weight_scheme": weight_scheme,
-        },
-        sort_keys=True,
-        ensure_ascii=False,
+    raw_parking = str(data.get("cash_parking_symbol") or "").strip().upper()
+    cash_parking_symbol = raw_parking if (raw_parking and raw_parking not in ("NONE", "CASH", "NULL")) else None
+    target_vol_pct: Optional[float] = None
+    if data.get("target_vol_pct") is not None and data.get("target_vol_pct") != "":
+        try:
+            tv = float(data["target_vol_pct"])
+            if math.isfinite(tv) and tv > 0:
+                target_vol_pct = max(0.05, min(1.50, tv))
+        except (TypeError, ValueError):
+            target_vol_pct = None
+    risk_overlay: Optional[Dict[str, Any]] = (
+        dict(data["risk_overlay"]) if isinstance(data.get("risk_overlay"), Mapping) else None
     )
+
+    canonical_obj: Dict[str, Any] = {
+        "filter": filter_expr,
+        "order_by": order_by_expr,
+        "top_n": top_n,
+        "rebalance": rebalance,
+        "weight_scheme": weight_scheme,
+    }
+    if cash_parking_symbol:
+        canonical_obj["cash_parking_symbol"] = cash_parking_symbol
+    if target_vol_pct is not None:
+        canonical_obj["target_vol_pct"] = round(target_vol_pct, 4)
+    if risk_overlay:
+        canonical_obj["risk_overlay"] = risk_overlay
+    canonical_payload = json.dumps(canonical_obj, sort_keys=True, ensure_ascii=False)
+
     return CompiledDslProgram(
         name_zh=str(data.get("name_zh") or data.get("name") or "自定义选股轮动策略").strip(),
         summary_plain_zh=str(
@@ -521,6 +551,9 @@ def compile_strategy_dsl(
         code_hash=compute_code_hash(canonical_payload),
         _filter_fn=filter_fn,
         _order_fn=order_fn,
+        risk_overlay=risk_overlay,
+        cash_parking_symbol=cash_parking_symbol,
+        target_vol_pct=target_vol_pct,
     )
 
 

@@ -1,6 +1,6 @@
 {
-  "version": "2026-11-29-longbridge",
-  "source_note": "Imported from user Longbridge watchlist export (707 valid US/HK/CN/Crypto tickers + 0700.HK across 19 thematic groups)",
+  "version": "2026-12-02-longbridge-v71",
+  "source_note": "Synchronized from 长桥自选股_2026-11-29.xlsx (708 tradable US/HK/CN/Crypto tickers across 19 thematic groups) + 13 US defensive ETF / blue-chip & major crypto spot strategy-pool tickers (721 total).",
   "items": [
     {
       "symbol": "NVDA",
@@ -4249,6 +4249,84 @@
       "name": "Desay SV",
       "group": "13｜港股中概与全球个股",
       "pinned": false
+    },
+    {
+      "symbol": "SHY",
+      "name": "iShares 1-3 Year Treasury Bond ETF",
+      "group": "17｜宏观商品债券与私募",
+      "pinned": false
+    },
+    {
+      "symbol": "XLF",
+      "name": "Financial Select Sector SPDR Fund",
+      "group": "15｜行业主题ETF",
+      "pinned": false
+    },
+    {
+      "symbol": "JNJ",
+      "name": "Johnson & Johnson",
+      "group": "10｜医疗与生物科技",
+      "pinned": false
+    },
+    {
+      "symbol": "MA",
+      "name": "Mastercard",
+      "group": "09｜金融与数字资产",
+      "pinned": false
+    },
+    {
+      "symbol": "ETH-USDT",
+      "name": "Ethereum Spot (ETH/USDT)",
+      "group": "09｜金融与数字资产",
+      "pinned": false
+    },
+    {
+      "symbol": "SOL-USDT",
+      "name": "Solana Spot (SOL/USDT)",
+      "group": "09｜金融与数字资产",
+      "pinned": false
+    },
+    {
+      "symbol": "BNB-USDT",
+      "name": "BNB Spot (BNB/USDT)",
+      "group": "09｜金融与数字资产",
+      "pinned": false
+    },
+    {
+      "symbol": "LINK-USDT",
+      "name": "Chainlink Spot (LINK/USDT)",
+      "group": "09｜金融与数字资产",
+      "pinned": false
+    },
+    {
+      "symbol": "AVAX-USDT",
+      "name": "Avalanche Spot (AVAX/USDT)",
+      "group": "09｜金融与数字资产",
+      "pinned": false
+    },
+    {
+      "symbol": "XRP-USDT",
+      "name": "XRP Spot (XRP/USDT)",
+      "group": "09｜金融与数字资产",
+      "pinned": false
+    },
+    {
+      "symbol": "ADA-USDT",
+      "name": "Cardano Spot (ADA/USDT)",
+      "group": "09｜金融与数字资产",
+      "pinned": false
+    },
+    {
+      "symbol": "DOGE-USDT",
+      "name": "Dogecoin Spot (DOGE/USDT)",
+      "group": "09｜金融与数字资产",
+      "pinned": false
+    },
+    {
+      "symbol": "SUI-USDT",
+      "name": "Sui Spot (SUI/USDT)",
+      "group": "09｜金融与数字资产",
+      "pinned": false
     }
   ],
   "groups": [
@@ -4708,7 +4786,18 @@
         "BAC",
         "BRK.A",
         "V",
-        "JPM"
+        "JPM",
+        "MA",
+        "ETH-USDT",
+        "SOL-USDT",
+        "BNB-USDT",
+        "LINK-USDT",
+        "AVAX-USDT",
+        "XRP-USDT",
+        "ADA-USDT",
+        "DOGE-USDT",
+        "SUI-USDT",
+        "BTC-USDT"
       ]
     },
     {
@@ -4748,7 +4837,8 @@
         "NVO",
         "ABSI",
         "TEM",
-        "LLY"
+        "LLY",
+        "JNJ"
       ]
     },
     {
@@ -5039,7 +5129,8 @@
         "SKYY",
         "ARKK",
         "IXN",
-        "IYW"
+        "IYW",
+        "XLF"
       ]
     },
     {
@@ -5129,7 +5220,8 @@
         "GDX",
         "BIL",
         "GOVZ",
-        "TLT"
+        "TLT",
+        "SHY"
       ]
     }
   ]
