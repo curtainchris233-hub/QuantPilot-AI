@@ -340,7 +340,25 @@ def create_deployment(payload: Mapping[str, Any]) -> Dict[str, Any]:
 
         init_cap = max(1000.0, float(payload.get("initial_capital") or 100000.0))
         max_dd = min(80.0, max(3.0, float(payload.get("max_allowed_dd_pct") or 20.0)))
-        name_zh = str(payload.get("name_zh") or "").strip() or f"{ver.name_zh} ({ver.version_tag})"
+        raw_name_zh = str(payload.get("name_zh") or "").strip()
+        base_name_zh = (raw_name_zh or f"{ver.name_zh} ({ver.version_tag})")[:140]
+        name_zh = base_name_zh
+        if not raw_name_zh:
+            existing_names = {
+                str(r[0] or "")
+                for r in db.query(EngineDeployment.name_zh)
+                .filter(
+                    EngineDeployment.version_id == ver.id,
+                    EngineDeployment.mode == mode,
+                    EngineDeployment.is_archived.is_(False),
+                )
+                .all()
+            }
+            if name_zh in existing_names:
+                suffix = 2
+                while f"{base_name_zh[:130]} #{suffix}" in existing_names:
+                    suffix += 1
+                name_zh = f"{base_name_zh[:130]} #{suffix}"
         universe_ref = str(payload.get("universe_ref") or ver.universe_ref or "group:00｜核心投资池").strip()
         bench = str(payload.get("benchmark_symbol") or ver.benchmark_symbol or "QQQ").strip().upper()
 

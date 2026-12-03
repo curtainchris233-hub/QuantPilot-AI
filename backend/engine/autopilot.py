@@ -294,10 +294,10 @@ def ensure_default_shadow_fleet() -> Dict[str, Any]:
                     seen_templates[key] = int(dep_id)
             if expected_templates.issubset(seen_templates.keys()):
                 return {
+                    "ensured": True,
                     "created_versions": 0,
                     "created_deployments": 0,
-                    "deployment_ids": [seen_templates[spec["template_id"]] for spec in DEFAULT_SHADOW_FLEET],
-                    "fleet_size": len(DEFAULT_SHADOW_FLEET),
+                    "default_deployment_ids": [seen_templates[spec["template_id"]] for spec in DEFAULT_SHADOW_FLEET],
                 }
 
             _acquire_pg_fleet_advisory_lock(db)
