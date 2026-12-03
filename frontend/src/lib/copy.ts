@@ -149,6 +149,8 @@ export function labelUniversePoolZh(raw?: string | null): string {
   const key = s.toLowerCase();
   const poolMap: Record<string, string> = {
     "pool:us": "美股核心池",
+    "pool:us_broad": "美股跨行业均衡池",
+    "pool:us_etf": "美股股债金 ETF 池",
     "pool:cn": "A 股核心池",
     "pool:hk": "港股核心池",
     "pool:crypto": "主流加密现货池",
@@ -156,6 +158,8 @@ export function labelUniversePoolZh(raw?: string | null): string {
     "pool:global": "跨市场核心池",
     "pool:watchlist": "当前观察池",
     us: "美股核心池",
+    us_broad: "美股跨行业均衡池",
+    us_etf: "美股股债金 ETF 池",
     cn: "A 股核心池",
     hk: "港股核心池",
     crypto: "主流加密现货池",

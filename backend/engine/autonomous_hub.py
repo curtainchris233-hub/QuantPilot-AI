@@ -33,7 +33,11 @@ from zoneinfo import ZoneInfo
 import database
 from engine.autopilot import get_shadow_autopilot_status, run_shadow_autopilot_cycle
 from engine.quant_analysis import scan_quant_analysis_radar
-from engine.shadow_arena import build_shadow_arena_report
+from engine.shadow_arena import (
+    build_shadow_arena_report,
+    list_arena_audit_events,
+    run_arena_governance_cycle,
+)
 from models.monitor import BackgroundJobRun
 from models.setting import AppSetting
 from sentinel.email_providers import (
@@ -217,6 +221,7 @@ def build_public_shadow_daily_brief(
         md_lines.append("- **今日无 ≥62 分的强势买点**：大盘或个股处于震荡分歧期，今天不勉强出手。")
     md_lines.append("")
 
+    recent_arena_audits = list_arena_audit_events(limit=5).get("items") or []
     md_lines.append("## 四、近期风控止损与移动止盈提醒")
     if risk_exits:
         for r in risk_exits:
@@ -225,6 +230,15 @@ def build_public_shadow_daily_brief(
             )
     else:
         md_lines.append("- 当前持仓未触发 ATR 硬止损或回撤熔断红线，各影子盘风控状态正常。")
+    md_lines.append("")
+    md_lines.append("## 五、无人值守影子赛马守护动态（严格仅限虚拟盘）")
+    if recent_arena_audits:
+        for ev in recent_arena_audits[:4]:
+            md_lines.append(
+                f"- **[{ev.get('event_type_label_zh')}] {ev.get('strategy_name_zh')}**：{ev.get('reason_zh')}"
+            )
+    else:
+        md_lines.append("- 全舰队运行平稳，近期未触发 3 日冷静期淘汰、分市场保底拦截或低相关自动补位。")
     md_lines.append("")
     md_lines.append("---")
     md_lines.append("*免责声明：本早晚报全部基于已闭合历史行情与自动影子虚拟盘（VIRTUAL_PAPER）生成，不触碰任何真实券商资金，亦不构成确定性收益承诺。*")
@@ -249,6 +263,18 @@ def build_public_shadow_daily_brief(
             "<tr><td colspan='5' style='padding:12px;color:#64748b;text-align:center;'>"
             "今日无高胜率买点 — 建议管住手、保留现金观望"
             "</td></tr>"
+        )
+
+    arena_audit_html = ""
+    if recent_arena_audits:
+        audit_li = "".join(
+            f"<li style='margin:4px 0;'><strong>[{html.escape(str(ev.get('event_type_label_zh') or ''))}] "
+            f"{html.escape(str(ev.get('strategy_name_zh') or ''))}</strong>：{html.escape(str(ev.get('reason_zh') or ''))}</li>"
+            for ev in recent_arena_audits[:4]
+        )
+        arena_audit_html = (
+            "<h3 style='font-size:15px;margin:16px 0 6px;'>无人值守影子赛马守护动态</h3>"
+            f"<ul style='margin:0;padding-left:18px;font-size:12px;color:#334155;'>{audit_li}</ul>"
         )
 
     email_html = f"""
@@ -276,6 +302,7 @@ def build_public_shadow_daily_brief(
         </thead>
         <tbody>{picks_rows_html}</tbody>
       </table>
+      {arena_audit_html}
       <p style="margin-top:16px;font-size:11px;color:#64748b;">
         说明：本邮件由 QuantPilot 自动影子盘（VIRTUAL_PAPER）生成，零真实资金风险，历史胜率与参考价位不构成收益承诺。
       </p>
@@ -558,6 +585,16 @@ def run_autopilot_cron_tick(
         include_legacy_shadow=(bars_by_symbol_override is None),
     )
 
+    governance_res: Optional[Dict[str, Any]] = None
+    try:
+        governance_res = run_arena_governance_cycle(
+            trigger_source=f"autopilot_cron:{norm_mode}",
+            dry_run=False,
+            ensure_fleet=False,
+        )
+    except Exception as exc:
+        logger.debug("Arena governance cycle skipped during cron tick: %s", exc)
+
     brief_res: Optional[Dict[str, Any]] = None
     if norm_mode in ("morning_brief", "both"):
         brief_res = build_public_shadow_daily_brief(
@@ -586,6 +623,8 @@ def run_autopilot_cron_tick(
             "mode": norm_mode,
             "coverage_status": "OK" if cycle_res.get("ok") else "DEGRADED",
             "coverage_summary_zh": cycle_res.get("summary_plain_zh"),
+            "arena_eliminated": int((governance_res or {}).get("eliminated_count") or 0),
+            "arena_promoted": int((governance_res or {}).get("promoted_count") or 0),
         },
     )
 
@@ -594,6 +633,7 @@ def run_autopilot_cron_tick(
         "mode": norm_mode,
         "skipped_fresh": False,
         "autopilot": cycle_res,
+        "arena_governance": governance_res,
         "morning_brief": brief_res,
         "summary_plain_zh": (
             f"{cycle_res.get('summary_plain_zh')} "

@@ -322,6 +322,8 @@ def serialize_deployment(
         "total_virtual_trades": int(dep.total_virtual_trades or 0),
         "last_evaluated_at": _iso_utc(dep.last_evaluated_at),
         "last_summary_zh": dep.last_summary_zh,
+        "consecutive_elim_days": int(getattr(dep, "consecutive_elim_days", 0) or 0),
+        "last_elim_check_date": getattr(dep, "last_elim_check_date", None),
         "is_archived": bool(dep.is_archived),
         "created_at": _iso_utc(dep.created_at),
         "updated_at": _iso_utc(dep.updated_at),
