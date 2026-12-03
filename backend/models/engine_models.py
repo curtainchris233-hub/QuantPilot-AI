@@ -169,6 +169,8 @@ class EngineDeployment(Base):
     total_virtual_trades = Column(Integer, nullable=False, default=0)
     last_evaluated_at = Column(DateTime, nullable=True)
     last_summary_zh = Column(Text, nullable=True)
+    consecutive_elim_days = Column(Integer, nullable=False, default=0)
+    last_elim_check_date = Column(String(16), nullable=True)
     is_archived = Column(Boolean, nullable=False, default=False)
     created_at = Column(DateTime, nullable=False, default=_utcnow_naive, index=True)
     updated_at = Column(DateTime, nullable=False, default=_utcnow_naive, onupdate=_utcnow_naive)
@@ -373,6 +375,30 @@ class EngineFactorExperiment(Base):
     draft_dsl_json = Column(Text, nullable=True)
     is_archived = Column(Boolean, nullable=False, default=False)
     created_at = Column(DateTime, nullable=False, default=_utcnow_naive, index=True)
+
+
+class EngineArenaAuditEvent(Base):
+    """Persistent audit ledger for unattended VIRTUAL_PAPER Shadow Arena governance (V7.2).
+
+    Records every cooldown tick, guardrail block (per-market floor / correlation >= 0.75 / active cap),
+    automatic elimination pause, and automatic promotion event — strictly isolated from real trading.
+    """
+
+    __tablename__ = "engine_arena_audit_events"
+
+    id = Column(Integer, primary_key=True, index=True)
+    event_type = Column(
+        String(32), nullable=False, index=True
+    )  # AUTO_ELIMINATE | AUTO_PROMOTE | COOLDOWN_TICK | GUARDRAIL_BLOCKED | MANUAL_PRUNE
+    deployment_id = Column(Integer, nullable=True, index=True)
+    version_id = Column(Integer, nullable=True, index=True)
+    market_group = Column(String(24), nullable=False, default="US", index=True)
+    strategy_name_zh = Column(String(160), nullable=False)
+    reason_zh = Column(Text, nullable=False)
+    metrics_json = Column(Text, nullable=True)
+    trigger_source = Column(String(48), nullable=False, default="autopilot_cron")
+    created_at = Column(DateTime, nullable=False, default=_utcnow_naive, index=True)
+
 
 
 

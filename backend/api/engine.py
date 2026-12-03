@@ -56,6 +56,7 @@ from engine.deployments.deployment_runner import (
     get_virtual_account_detail,
     list_deployments,
     list_formal_signals_ledger,
+    replay_deployment_parity,
     step_deployment,
     update_deployment,
 )
@@ -67,19 +68,26 @@ from engine.factors import (
     list_research_trials,
     list_saved_factor_studies,
 )
+from engine.portfolio_backtester import PreparedPortfolioData, prepare_portfolio_data
 from engine.portfolio_runner import (
     execute_evolution_request,
     execute_portfolio_backtest_request,
     resolve_strategy_input,
 )
+from engine.portfolio_validator import validate_orthogonal_strategy_matrix
+from engine.risk_overlay import overlay_extra_symbols, parse_risk_overlay_config
 from engine.ai_strategy_copilot import (
     deploy_copilot_draft_to_shadow,
     list_copilot_presets,
     synthesize_strategy_from_prompt,
 )
 from engine.autopilot import (
+    DEFAULT_SHADOW_FLEET,
+    _spec_source_and_params,
     ensure_default_shadow_fleet,
     get_shadow_autopilot_status,
+    list_orthogonal_strategy_templates,
+    load_shadow_fleet_benchmarks,
     run_shadow_autopilot_cycle,
     trigger_test_opportunity_email,
 )
@@ -95,6 +103,8 @@ from engine.email_vault import (
 from engine.shadow_arena import (
     auto_prune_weak_shadow_deployments,
     build_shadow_arena_report,
+    list_arena_audit_events,
+    run_arena_governance_cycle,
     send_arena_alpha_digest_email,
 )
 from engine.quant_analysis import (
@@ -106,6 +116,8 @@ from engine.universe_resolver import list_all_universe_options, resolve_universe
 from library.catalog import get_library_item, list_library_items
 from models.engine_models import EngineStrategySource, EngineStrategyVersion
 from schemas.engine import (
+    EngineArenaAuditLogResponse,
+    EngineArenaGovernanceResponse,
     EngineAutopilotCronTickResponse,
     EngineAutopilotDigestEmailResponse,
     EngineAutopilotRunResponse,
@@ -130,12 +142,14 @@ from schemas.engine import (
     EngineIndicatorPreviewResponse,
     EngineLibraryItemResponse,
     EngineLibraryResponse,
+    EngineOrthogonalTemplatesResponse,
     EnginePatternCatalogResponse,
     EnginePatternScanResponse,
     EnginePortfolioBacktestResponse,
     EngineQuantAnalysisRadarResponse,
     EngineQuantLaunchShadowResponse,
     EngineQuantSymbolAnalysisResponse,
+    EngineReplayParityResponse,
     EngineResendVaultStatusResponse,
     EngineResearchTrialsListResponse,
     EngineShadowArenaPruneResponse,
@@ -155,6 +169,7 @@ from schemas.engine import (
     EngineSubscriptionsListResponse,
     EngineSubscriptionTestResponse,
     EngineUniversesResponse,
+    EngineValidateMatrixResponse,
     EngineVirtualAccountResponse,
 )
 
@@ -1829,3 +1844,241 @@ def get_autopilot_public_monitor_feed(
         level=level,
         include_market_anomalies=bool(include_anomalies),
     )
+
+
+# =============================================================================
+# 15. V7.2 Orthogonal Five-Pillar Matrix, Accelerated Shadow Replay & Arena Governance
+# =============================================================================
+
+
+@router.get(
+    "/portfolio/templates",
+    response_model=EngineOrthogonalTemplatesResponse,
+    response_model_exclude_unset=True,
+)
+def get_engine_orthogonal_portfolio_templates():
+    """Return all 10 five-pillar orthogonal strategy templates with authentic empirical IS/OOS/Holdout & correlation benchmarks."""
+    return list_orthogonal_strategy_templates()
+
+
+@router.post(
+    "/portfolio/validate-matrix",
+    response_model=EngineValidateMatrixResponse,
+    response_model_exclude_unset=True,
+)
+def post_engine_validate_orthogonal_matrix(
+    request: Request,
+    payload: Dict[str, Any] = Body(default={}),
+):
+    """Validate selected orthogonal strategies for IS/OOS/Holdout, 2x cost survival, parameter plateau, and pairwise correlation matrix."""
+    body = dict(payload or {})
+    _enforce_privileged_override_guard(request, body)
+    high_corr_threshold = max(0.30, min(float(body.get("high_corr_threshold", 0.75) or 0.75), 0.99))
+    raw_tpl_ids = [str(t).strip() for t in (body.get("template_ids") or []) if str(t).strip()]
+    custom_strategies = body.get("strategies") if isinstance(body.get("strategies"), list) else []
+    use_cached = bool(body.get("use_cached_benchmarks", True)) and not custom_strategies and body.get("bars_by_symbol") is None
+
+    # Fast serverless-safe path: slice authentic pre-computed real-market benchmark manifest
+    if use_cached:
+        manifest = load_shadow_fleet_benchmarks()
+        bm_map = manifest.get("strategies") or {}
+        selected_ids = [tid for tid in raw_tpl_ids if tid in bm_map] if raw_tpl_ids else list(bm_map.keys())
+        if selected_ids:
+            full_cm = manifest.get("correlation_matrix") or {}
+            sub_cm: Dict[str, Dict[str, Optional[float]]] = {}
+            abs_pairs: List[float] = []
+            high_pairs: List[Dict[str, Any]] = []
+            for i, sid_a in enumerate(selected_ids):
+                sub_cm[sid_a] = {}
+                for j, sid_b in enumerate(selected_ids):
+                    val = (full_cm.get(sid_a) or {}).get(sid_b)
+                    sub_cm[sid_a][sid_b] = val
+                    if j > i and val is not None:
+                        abs_pairs.append(abs(float(val)))
+                        if abs(float(val)) >= high_corr_threshold:
+                            high_pairs.append(
+                                {
+                                    "strategy_a": sid_a,
+                                    "strategy_a_name_zh": str((bm_map.get(sid_a) or {}).get("name_zh") or sid_a),
+                                    "strategy_b": sid_b,
+                                    "strategy_b_name_zh": str((bm_map.get(sid_b) or {}).get("name_zh") or sid_b),
+                                    "correlation": round(float(val), 4),
+                                }
+                            )
+            sub_strats = [bm_map[sid] for sid in selected_ids if sid in bm_map]
+            return {
+                "strategy_count": len(sub_strats),
+                "pass_count": sum(1 for s in sub_strats if s.get("verdict") == "PASS"),
+                "warn_count": sum(1 for s in sub_strats if s.get("verdict") == "WARN"),
+                "reject_count": sum(1 for s in sub_strats if s.get("verdict") == "REJECT"),
+                "avg_abs_pairwise_corr": round(sum(abs_pairs) / len(abs_pairs), 4) if abs_pairs else None,
+                "high_corr_threshold": high_corr_threshold,
+                "high_correlation_pairs": high_pairs,
+                "correlation_matrix": sub_cm,
+                "combined_equal_weight_metrics": manifest.get("combined_equal_weight_metrics") or {},
+                "strategies": sub_strats,
+                "source": "empirical_benchmark",
+            }
+
+    # Live empirical evaluation path (custom strategies or live override) — cap at 6 strategies per call
+    entries: List[Dict[str, Any]] = []
+    spec_by_id = {s["template_id"]: s for s in DEFAULT_SHADOW_FLEET}
+    if custom_strategies:
+        for idx, item in enumerate(custom_strategies[:6]):
+            if not isinstance(item, dict):
+                continue
+            entries.append(
+                {
+                    "strategy_id": str(item.get("strategy_id") or f"custom_{idx + 1}"),
+                    "name_zh": str(item.get("name_zh") or f"自定义策略 #{idx + 1}"),
+                    "kind": str(item.get("kind") or "dsl_cross_section"),
+                    "source_code": (
+                        item["source_code"]
+                        if isinstance(item.get("source_code"), str)
+                        else json.dumps(item.get("source_code") or {}, ensure_ascii=False)
+                    ),
+                    "universe_ref": str(item.get("universe_ref") or "pool:US"),
+                    "benchmark_symbol": str(item.get("benchmark_symbol") or "QQQ").upper(),
+                    "params": dict(item.get("params") or {}),
+                    "risk_overlay": item.get("risk_overlay") if isinstance(item.get("risk_overlay"), dict) else None,
+                    "initial_capital": float(item.get("initial_capital") or 100000.0),
+                    "max_allowed_dd_pct": float(item.get("max_allowed_dd_pct") or 20.0),
+                }
+            )
+    else:
+        chosen = [spec_by_id[tid] for tid in raw_tpl_ids if tid in spec_by_id][:6] or DEFAULT_SHADOW_FLEET[:4]
+        for spec in chosen:
+            k, src_json, _ch, prm = _spec_source_and_params(spec)
+            entries.append(
+                {
+                    "strategy_id": spec["template_id"],
+                    "name_zh": spec["name_zh"],
+                    "kind": k,
+                    "source_code": src_json,
+                    "universe_ref": spec["universe_ref"],
+                    "benchmark_symbol": spec["benchmark_symbol"],
+                    "params": prm,
+                    "risk_overlay": spec.get("risk_overlay"),
+                    "initial_capital": float(spec["initial_capital"]),
+                    "max_allowed_dd_pct": float(spec["max_allowed_dd_pct"]),
+                }
+            )
+
+    if not entries:
+        raise HTTPException(
+            status_code=400,
+            detail={"code": "VALIDATE_MATRIX_EMPTY", "message": "请至少选择 1 套策略再执行矩阵实证校验。"},
+        )
+
+    bars_override = body.get("bars_by_symbol") if isinstance(body.get("bars_by_symbol"), dict) else None
+    period = str(body.get("period") or "2y").strip().lower()
+    if period not in ("1y", "2y", "3y"):
+        period = "2y"
+
+    prepared_by_key: Dict[str, PreparedPortfolioData] = {}
+    for ent in entries:
+        uref = ent["universe_ref"]
+        bench = ent["benchmark_symbol"]
+        ov_cfg = parse_risk_overlay_config({"risk_overlay": ent.get("risk_overlay") or {}}, legacy_shadow_default=False)
+        extra = overlay_extra_symbols(ov_cfg)
+        pkey = f"{uref}|{bench}|{'+'.join(extra)}"
+        ent["prepared_key"] = pkey
+        if pkey not in prepared_by_key:
+            if bars_override is not None:
+                raw_map = {str(k).upper(): list(v) for k, v in bars_override.items() if v}
+                bench_raw = raw_map.get(bench)
+            else:
+                syms, _nref, _lzh, _nmap = resolve_universe(universe_ref=uref, max_symbols=30)
+                fetch_syms = list(dict.fromkeys(list(syms) + extra + ([bench] if bench else [])))
+                fetched = _fetch_bars_parallel(fetch_syms, period=period)
+                bench_raw = fetched.get(bench)
+                raw_map = {s: fetched[s] for s in list(syms) + extra if s in fetched}
+            prepared_by_key[pkey] = prepare_portfolio_data(
+                raw_map,
+                benchmark_symbol=bench,
+                benchmark_bars=bench_raw,
+                min_bars_per_symbol=25,
+            )
+
+    try:
+        res = validate_orthogonal_strategy_matrix(
+            entries,
+            prepared_by_key=prepared_by_key,
+            high_corr_threshold=high_corr_threshold,
+            warmup_bars=25,
+        )
+        res["source"] = "live_validation"
+        return res
+    except (DslSyntaxError, ValueError) as exc:
+        raise HTTPException(
+            status_code=400,
+            detail={"code": "VALIDATE_MATRIX_FAILED", "message": str(exc)},
+        ) from exc
+
+
+@router.post(
+    "/deployments/{deployment_id}/replay-parity",
+    response_model=EngineReplayParityResponse,
+    response_model_exclude_unset=True,
+)
+def post_engine_deployment_replay_parity(
+    request: Request,
+    deployment_id: int,
+    payload: Dict[str, Any] = Body(default={}),
+):
+    """Run an isolated accelerated historical Shadow Replay & Backtest-vs-Shadow parity audit (admin-only)."""
+    body = dict(payload or {})
+    _enforce_privileged_override_guard(request, body)
+    lookback_bars = max(15, min(int(body.get("lookback_bars", 60) or 60), 180))
+    max_nav_drift_bps = max(10.0, min(float(body.get("max_nav_drift_bps", 120.0) or 120.0), 1000.0))
+    bars_override = body.get("bars_by_symbol") if isinstance(body.get("bars_by_symbol"), dict) else None
+    bench_override = body.get("benchmark_bars") if isinstance(body.get("benchmark_bars"), list) else None
+    try:
+        return replay_deployment_parity(
+            deployment_id,
+            lookback_bars=lookback_bars,
+            bars_by_symbol=bars_override,
+            benchmark_bars=bench_override,
+            max_nav_drift_bps=max_nav_drift_bps,
+        )
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=400,
+            detail={"code": "REPLAY_PARITY_FAILED", "message": str(exc)},
+        ) from exc
+
+
+@router.get(
+    "/shadow-arena/audit-log",
+    response_model=EngineArenaAuditLogResponse,
+    response_model_exclude_unset=True,
+)
+def get_engine_shadow_arena_audit_log(
+    limit: int = Query(50, ge=1, le=200),
+    event_type: Optional[str] = Query(None, description="AUTO_ELIMINATE | AUTO_PROMOTE | COOLDOWN_TICK | GUARDRAIL_BLOCKED | MANUAL_PRUNE"),
+):
+    """Return persistent unattended Shadow Arena governance audit log & institutional guardrails (public read)."""
+    return list_arena_audit_events(limit=limit, event_type=event_type)
+
+
+@router.post(
+    "/shadow-arena/governance-cycle",
+    response_model=EngineArenaGovernanceResponse,
+    response_model_exclude_unset=True,
+)
+def post_engine_shadow_arena_governance_cycle(
+    request: Request,
+    payload: Dict[str, Any] = Body(default={}),
+):
+    """Execute one institutional-guardrail Shadow Arena elimination & promotion cycle strictly on VIRTUAL_PAPER (admin-only)."""
+    body = dict(payload or {})
+    return run_arena_governance_cycle(
+        trigger_source="manual_admin",
+        dry_run=bool(body.get("dry_run", False)),
+        max_active_cap=max(1, min(int(body.get("max_active_cap", 10) or 10), 20)),
+        cooldown_days=max(1, min(int(body.get("cooldown_days", 3) or 3), 14)),
+        max_corr_threshold=max(0.30, min(float(body.get("max_corr_threshold", 0.75) or 0.75), 0.99)),
+        check_date=body.get("check_date"),
+        ensure_fleet=bool(body.get("ensure_fleet", False)),
+    )
+

@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import dynamic from "next/dynamic";
 import clsx from "clsx";
 import {
   Archive,
@@ -47,6 +48,7 @@ import {
   type EngineStrategyVersionItem,
   type EngineUniverseGroup,
   type LocalJobRecord,
+  type OrthogonalStrategyTemplateItem,
 } from "@/lib/api";
 import {
   Badge,
@@ -67,11 +69,19 @@ import { Collapsible, MotionBar, useToast } from "@/components/motion";
 import { usePreferences } from "@/lib/preferences";
 import { useViewer } from "@/lib/viewer";
 
+const OrthogonalStrategyMatrixPanel = dynamic(
+  () =>
+    import("@/features/strategy/OrthogonalStrategyMatrixPanel").then(
+      (m) => m.OrthogonalStrategyMatrixPanel,
+    ),
+  { ssr: false },
+);
+
 export type PortfolioDraftPrefill = {
   sourceMode: "template" | "user_source" | "inline";
   templateId?: string;
   sourceId?: number;
-  kind: "dsl_cross_section" | "strategy_v2";
+  kind: "dsl_cross_section" | "strategy_v2" | "builtin_portfolio";
   nameZh: string;
   sourceCode: string;
   universeRef?: string;
@@ -354,15 +364,20 @@ export function PortfolioBacktestEvolutionPanel({
         if (strategyChoice === "inline:draft") {
           base.source_code = info.sourceCode;
         }
-        if (info.kind === "dsl_cross_section") {
+        const rawParams = info.params || {};
+        const overlayCfg = rawParams.risk_overlay;
+        if (overlayCfg && typeof overlayCfg === "object" && !Array.isArray(overlayCfg)) {
+          base.risk_overlay = overlayCfg;
+        }
+        if (info.kind === "dsl_cross_section" || info.kind === "builtin_portfolio") {
           base.params = {
-            ...(info.params || {}),
+            ...rawParams,
             top_n: topN,
             rebalance,
             weight_scheme: weightScheme,
           };
-        } else if (info.params && Object.keys(info.params).length > 0) {
-          base.params = info.params;
+        } else if (Object.keys(rawParams).length > 0) {
+          base.params = rawParams;
         }
       }
       return { ...base, ...(extra || {}) };
@@ -598,7 +613,12 @@ export function PortfolioBacktestEvolutionPanel({
   const handleLoadVersionIntoForm = (ver: EngineStrategyVersionItem) => {
     setCustomInline({
       sourceMode: "inline",
-      kind: ver.kind === "dsl_cross_section" ? "dsl_cross_section" : "strategy_v2",
+      kind:
+        ver.kind === "builtin_portfolio"
+          ? "builtin_portfolio"
+          : ver.kind === "dsl_cross_section"
+            ? "dsl_cross_section"
+            : "strategy_v2",
       nameZh: `${ver.name_zh} (${ver.version_tag})`,
       sourceCode: ver.source_code_snapshot,
       universeRef: ver.universe_ref,
@@ -614,12 +634,53 @@ export function PortfolioBacktestEvolutionPanel({
     toast({ tone: "info", title: `已回载版本 ${ver.version_tag} 的不可变快照参数，可直接复测` });
   };
 
+  const handleLoadOrthogonalTemplate = useCallback(
+    (item: OrthogonalStrategyTemplateItem) => {
+      const normalizedKind: PortfolioDraftPrefill["kind"] =
+        item.kind === "builtin_portfolio"
+          ? "builtin_portfolio"
+          : item.kind === "strategy_v2"
+            ? "strategy_v2"
+            : "dsl_cross_section";
+      const mergedParams: Record<string, unknown> = {
+        ...(item.params || {}),
+        ...(item.risk_overlay && Object.keys(item.risk_overlay).length > 0
+          ? { risk_overlay: item.risk_overlay }
+          : {}),
+      };
+      setCustomInline({
+        sourceMode: "inline",
+        kind: normalizedKind,
+        nameZh: item.name_zh,
+        sourceCode: item.source_code,
+        universeRef: item.universe_ref,
+        benchmarkSymbol: item.benchmark_symbol,
+        params: mergedParams,
+      });
+      setStrategyChoice("inline:draft");
+      setCustomSymbolsText("");
+      setUniverseRef(item.universe_ref);
+      setBenchmarkSymbol(item.benchmark_symbol);
+      if (typeof item.params?.top_n === "number") setTopN(item.params.top_n);
+      if (typeof item.params?.rebalance === "string") setRebalance(item.params.rebalance);
+      if (typeof item.params?.weight_scheme === "string") setWeightScheme(item.params.weight_scheme);
+      toast({
+        tone: "info",
+        title: `已载入「${item.name_zh}」`,
+        description: "已同步载入标的池与同源风控配置，点击「运行组合回测」即可体验。",
+      });
+    },
+    [toast],
+  );
+
   const tickColor = isDark ? "#92AECC" : "#445E7D";
   const gridColor = isDark ? "rgba(112,160,214,0.18)" : "rgba(98,132,169,0.18)";
   const isBusy = runningBacktest || runningEvolution;
 
   return (
     <div className="space-y-4">
+      <OrthogonalStrategyMatrixPanel onLoadTemplate={handleLoadOrthogonalTemplate} />
+
       {/* 1. Configuration Card */}
       <Card>
         <CardHeader
@@ -707,10 +768,12 @@ export function PortfolioBacktestEvolutionPanel({
               ) : null}
               <optgroup label="跨市场公共核心池">
                 <option value="pool:US">美股核心池</option>
+                <option value="pool:US_BROAD">美股跨行业均衡池</option>
+                <option value="pool:US_ETF">美股股债金 ETF 池</option>
                 <option value="pool:CN">A 股核心池</option>
                 <option value="pool:HK">港股核心池</option>
                 <option value="pool:CRYPTO">加密现货核心池</option>
-                <option value="watchlist:all">全部 708 只自选（自动走后台异步）</option>
+                <option value="watchlist:all">全部 721 只自选（自动走后台异步）</option>
               </optgroup>
             </select>
           </label>

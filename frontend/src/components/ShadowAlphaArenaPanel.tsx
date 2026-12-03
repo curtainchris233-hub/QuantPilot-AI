@@ -1,6 +1,7 @@
 "use client";
 
 import { memo, useCallback, useEffect, useState } from "react";
+import dynamic from "next/dynamic";
 import Link from "next/link";
 import clsx from "clsx";
 import { useQueryClient } from "@tanstack/react-query";
@@ -43,6 +44,14 @@ import {
   Th,
   type PillTone,
 } from "@/components/ui";
+
+const ShadowParityAndAuditPanel = dynamic(
+  () =>
+    import("@/features/signals/ShadowParityAndAuditPanel").then(
+      (m) => m.ShadowParityAndAuditPanel,
+    ),
+  { ssr: false },
+);
 
 const SHADOW_ARENA_QUERY_KEY = buildCompositeQueryKey({ domain: "shadow.arena" });
 
@@ -468,6 +477,15 @@ function ShadowAlphaArenaPanelImpl({
           ) : null}
         </div>
       </Card>
+
+      <ShadowParityAndAuditPanel
+        leaderboard={leaderboard}
+        compactMode={compactConsensusOnly}
+        onAfterGovernance={() => {
+          void loadArena(true);
+          onAfterPrune?.();
+        }}
+      />
     </div>
   );
 }

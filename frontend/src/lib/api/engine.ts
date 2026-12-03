@@ -2128,3 +2128,234 @@ export function fetchShadowMonitorFeed(params?: {
   });
 }
 
+/* ------------------------------------------- V7.2 Five-Pillar Orthogonal Matrix & Arena Governance */
+
+export type FivePillarSpec = {
+  price_formation_zh?: string;
+  liquidity_change_zh?: string;
+  market_regime_zh?: string;
+  opportunity_quality_zh?: string;
+  payoff_asymmetry_zh?: string;
+};
+
+export type OrthogonalStrategyTemplateItem = {
+  template_id: string;
+  version_tag: string;
+  name_zh: string;
+  summary_plain_zh: string;
+  kind: "dsl_cross_section" | "builtin_portfolio" | "strategy_v2" | string;
+  market_group: "US" | "CRYPTO" | "HK" | "CN" | string;
+  strategy_family: string;
+  strategy_family_zh: string;
+  five_pillars?: FivePillarSpec;
+  universe_ref: string;
+  benchmark_symbol: string;
+  initial_capital: number;
+  max_allowed_dd_pct: number;
+  code_hash: string;
+  source_code: string;
+  params: Record<string, unknown>;
+  risk_overlay: Record<string, unknown>;
+  verdict: "PASS" | "WARN" | "REJECT" | string;
+  verdict_summary_zh: string;
+  metrics_full_1x?: Record<string, number | string | null> | null;
+  metrics_oos?: Record<string, number | string | null> | null;
+  metrics_holdout?: Record<string, number | string | null> | null;
+  cost_stress_2x?: {
+    net_return_1x_pct?: number;
+    net_return_2x_pct?: number;
+    return_erosion_pct?: number;
+    sharpe_1x?: number;
+    sharpe_2x?: number;
+    survives_2x_cost?: boolean;
+  } | null;
+  plateau?: {
+    neighbors_tested?: number;
+    robust_neighbors?: number;
+    plateau_ratio_pct?: number;
+  } | null;
+  benchmark_generated_at?: string | null;
+  benchmark_data_source?: string | null;
+};
+
+export type EngineOrthogonalTemplatesResponse = {
+  count: number;
+  generated_at?: string | null;
+  data_source?: string | null;
+  avg_abs_pairwise_corr?: number | null;
+  correlation_matrix: Record<string, Record<string, number | null>>;
+  high_correlation_pairs: {
+    strategy_a: string;
+    strategy_a_name_zh?: string;
+    strategy_b: string;
+    strategy_b_name_zh?: string;
+    correlation: number;
+  }[];
+  combined_equal_weight_metrics?: {
+    trading_days?: number;
+    total_return_pct?: number;
+    sharpe_ratio?: number;
+    max_drawdown_pct?: number;
+  };
+  items: OrthogonalStrategyTemplateItem[];
+};
+
+export type EngineValidateMatrixResponse = {
+  strategy_count: number;
+  pass_count: number;
+  warn_count: number;
+  reject_count: number;
+  avg_abs_pairwise_corr?: number | null;
+  high_corr_threshold: number;
+  high_correlation_pairs: {
+    strategy_a: string;
+    strategy_a_name_zh?: string;
+    strategy_b: string;
+    strategy_b_name_zh?: string;
+    correlation: number;
+  }[];
+  correlation_matrix: Record<string, Record<string, number | null>>;
+  combined_equal_weight_metrics?: Record<string, number | null>;
+  strategies: Record<string, unknown>[];
+  source: string;
+};
+
+export type EngineReplayParityResponse = {
+  deployment_id: number;
+  version_id: number;
+  name_zh: string;
+  kind: string;
+  window_start: string;
+  window_end: string;
+  trading_days: number;
+  parity_verdict: "PASS" | "WARN" | string;
+  max_nav_drift_bps: number;
+  final_nav_drift_bps: number;
+  allowed_drift_bps: number;
+  backtest_return_pct: number;
+  shadow_return_pct: number;
+  backtest_max_dd_pct: number;
+  shadow_max_dd_pct: number;
+  ledger_max_conservation_error: number;
+  backtest_trade_count: number;
+  shadow_filled_orders: number;
+  shadow_signals_count: number;
+  shadow_risk_stop_count: number;
+  backtest_overlay_stop_exits: number;
+  risk_overlay: Record<string, unknown>;
+  daily_comparison: {
+    date: string;
+    backtest_equity: number;
+    shadow_equity: number;
+    drift_bps: number;
+  }[];
+  summary_plain_zh: string;
+};
+
+export type EngineArenaAuditEventItem = {
+  id: number;
+  event_type: "AUTO_ELIMINATE" | "AUTO_PROMOTE" | "COOLDOWN_TICK" | "GUARDRAIL_BLOCKED" | "MANUAL_PRUNE" | string;
+  event_type_label_zh: string;
+  deployment_id?: number | null;
+  version_id?: number | null;
+  market_group: string;
+  market_group_label_zh: string;
+  strategy_name_zh: string;
+  reason_zh: string;
+  metrics: Record<string, unknown>;
+  trigger_source: string;
+  created_at?: string | null;
+};
+
+export type EngineArenaAuditLogResponse = {
+  count: number;
+  counts_by_type: Record<string, number>;
+  guardrails: {
+    scope?: string;
+    scope_label_zh?: string;
+    cooldown_days?: number;
+    min_per_market_floor?: number;
+    max_active_cap?: number;
+    max_corr_threshold?: number;
+    require_pass_verdict?: boolean;
+    require_2x_cost_survival?: boolean;
+  };
+  items: EngineArenaAuditEventItem[];
+};
+
+export type EngineArenaGovernanceResponse = {
+  ok: boolean;
+  dry_run: boolean;
+  check_date: string;
+  trigger_source: string;
+  active_virtual_paper_count: number;
+  max_active_cap: number;
+  cooldown_days: number;
+  max_corr_threshold: number;
+  eliminated_count: number;
+  promoted_count: number;
+  cooldown_count: number;
+  guardrail_blocked_count: number;
+  eliminated: Record<string, unknown>[];
+  promoted: Record<string, unknown>[];
+  cooldown_ticks: Record<string, unknown>[];
+  guardrail_blocks: Record<string, unknown>[];
+  events: EngineArenaAuditEventItem[];
+  guardrails: Record<string, unknown>;
+  summary_plain_zh: string;
+};
+
+export function fetchOrthogonalStrategyTemplates(): Promise<EngineOrthogonalTemplatesResponse> {
+  return request<EngineOrthogonalTemplatesResponse>("/api/engine/portfolio/templates", {
+    timeoutMs: 20_000,
+  });
+}
+
+export function validateOrthogonalStrategyMatrix(payload?: {
+  template_ids?: string[];
+  high_corr_threshold?: number;
+  use_cached_benchmarks?: boolean;
+}): Promise<EngineValidateMatrixResponse> {
+  return request<EngineValidateMatrixResponse>("/api/engine/portfolio/validate-matrix", {
+    method: "POST",
+    body: JSON.stringify(payload || {}),
+    timeoutMs: 90_000,
+  });
+}
+
+export function replayDeploymentParity(
+  deploymentId: number,
+  payload?: { lookback_bars?: number; max_nav_drift_bps?: number },
+): Promise<EngineReplayParityResponse> {
+  return request<EngineReplayParityResponse>(`/api/engine/deployments/${deploymentId}/replay-parity`, {
+    method: "POST",
+    body: JSON.stringify(payload || { lookback_bars: 60 }),
+    timeoutMs: 90_000,
+  });
+}
+
+export function fetchShadowArenaAuditLog(params?: {
+  limit?: number;
+  event_type?: string;
+}): Promise<EngineArenaAuditLogResponse> {
+  const qs = new URLSearchParams();
+  if (params?.limit) qs.set("limit", String(params.limit));
+  if (params?.event_type) qs.set("event_type", params.event_type);
+  const suffix = qs.toString() ? `?${qs.toString()}` : "";
+  return request<EngineArenaAuditLogResponse>(`/api/engine/shadow-arena/audit-log${suffix}`, {
+    timeoutMs: 15_000,
+  });
+}
+
+export function runShadowArenaGovernanceCycle(payload?: {
+  dry_run?: boolean;
+  max_active_cap?: number;
+  cooldown_days?: number;
+  max_corr_threshold?: number;
+}): Promise<EngineArenaGovernanceResponse> {
+  return request<EngineArenaGovernanceResponse>("/api/engine/shadow-arena/governance-cycle", {
+    method: "POST",
+    body: JSON.stringify(payload || { dry_run: false }),
+    timeoutMs: 30_000,
+  });
+}

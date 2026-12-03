@@ -386,6 +386,35 @@ export interface components {
       worker_summary?: Record<string, unknown>;
       [key: string]: unknown;
     };
+    EngineArenaAuditLogResponse: {
+      count?: number;
+      counts_by_type?: Record<string, number>;
+      guardrails?: Record<string, unknown>;
+      items?: Array<Record<string, unknown>>;
+      [key: string]: unknown;
+    };
+    EngineArenaGovernanceResponse: {
+      active_virtual_paper_count?: number;
+      check_date: string;
+      cooldown_count?: number;
+      cooldown_days?: number;
+      cooldown_ticks?: Array<Record<string, unknown>>;
+      dry_run?: boolean;
+      eliminated?: Array<Record<string, unknown>>;
+      eliminated_count?: number;
+      events?: Array<Record<string, unknown>>;
+      guardrail_blocked_count?: number;
+      guardrail_blocks?: Array<Record<string, unknown>>;
+      guardrails?: Record<string, unknown>;
+      max_active_cap?: number;
+      max_corr_threshold?: number;
+      ok?: boolean;
+      promoted?: Array<Record<string, unknown>>;
+      promoted_count?: number;
+      summary_plain_zh?: string;
+      trigger_source?: string;
+      [key: string]: unknown;
+    };
     EngineAutopilotCronTickResponse: {
       age_minutes?: number | null;
       autopilot?: Record<string, unknown> | null;
@@ -751,6 +780,17 @@ export interface components {
       strategies_count: number;
       [key: string]: unknown;
     };
+    EngineOrthogonalTemplatesResponse: {
+      avg_abs_pairwise_corr?: number | null;
+      combined_equal_weight_metrics?: Record<string, unknown>;
+      correlation_matrix?: Record<string, Record<string, number | null>>;
+      count?: number;
+      data_source?: string | null;
+      generated_at?: string | null;
+      high_correlation_pairs?: Array<Record<string, unknown>>;
+      items?: Array<Record<string, unknown>>;
+      [key: string]: unknown;
+    };
     EnginePatternCatalogResponse: {
       groups?: Array<Record<string, unknown>>;
       total_patterns: number;
@@ -844,6 +884,33 @@ export interface components {
       signals_backtest?: Array<Record<string, unknown>>;
       strategy_blueprint?: Record<string, unknown> | null;
       symbol: string;
+      [key: string]: unknown;
+    };
+    EngineReplayParityResponse: {
+      allowed_drift_bps: number;
+      backtest_max_dd_pct: number;
+      backtest_overlay_stop_exits: number;
+      backtest_return_pct: number;
+      backtest_trade_count: number;
+      daily_comparison?: Array<Record<string, unknown>>;
+      deployment_id: number;
+      final_nav_drift_bps: number;
+      kind: string;
+      ledger_max_conservation_error: number;
+      max_nav_drift_bps: number;
+      name_zh: string;
+      parity_verdict: string;
+      risk_overlay?: Record<string, unknown>;
+      shadow_filled_orders: number;
+      shadow_max_dd_pct: number;
+      shadow_return_pct: number;
+      shadow_risk_stop_count: number;
+      shadow_signals_count: number;
+      summary_plain_zh?: string;
+      trading_days: number;
+      version_id: number;
+      window_end: string;
+      window_start: string;
       [key: string]: unknown;
     };
     EngineResearchTrialsListResponse: {
@@ -1082,6 +1149,20 @@ export interface components {
     EngineUniversesResponse: {
       watchlist_groups?: Array<Record<string, unknown>>;
       watchlist_total?: number;
+      [key: string]: unknown;
+    };
+    EngineValidateMatrixResponse: {
+      avg_abs_pairwise_corr?: number | null;
+      combined_equal_weight_metrics?: Record<string, unknown>;
+      correlation_matrix?: Record<string, Record<string, number | null>>;
+      high_corr_threshold?: number;
+      high_correlation_pairs?: Array<Record<string, unknown>>;
+      pass_count?: number;
+      reject_count?: number;
+      source?: string;
+      strategies?: Array<Record<string, unknown>>;
+      strategy_count?: number;
+      warn_count?: number;
       [key: string]: unknown;
     };
     EngineVirtualAccountResponse: {
@@ -2960,6 +3041,8 @@ export type DataSourceHealthItem = components["schemas"]["DataSourceHealthItem"]
 export type DatasetImportResponse = components["schemas"]["DatasetImportResponse"];
 export type DexPretradeCheckResponse = components["schemas"]["DexPretradeCheckResponse"];
 export type DiagnosticsExportResponse = components["schemas"]["DiagnosticsExportResponse"];
+export type EngineArenaAuditLogResponse = components["schemas"]["EngineArenaAuditLogResponse"];
+export type EngineArenaGovernanceResponse = components["schemas"]["EngineArenaGovernanceResponse"];
 export type EngineAutopilotCronTickResponse = components["schemas"]["EngineAutopilotCronTickResponse"];
 export type EngineAutopilotDigestEmailResponse = components["schemas"]["EngineAutopilotDigestEmailResponse"];
 export type EngineAutopilotRunResponse = components["schemas"]["EngineAutopilotRunResponse"];
@@ -2985,12 +3068,14 @@ export type EngineFormalSignalsListResponse = components["schemas"]["EngineForma
 export type EngineIndicatorPreviewResponse = components["schemas"]["EngineIndicatorPreviewResponse"];
 export type EngineLibraryItemResponse = components["schemas"]["EngineLibraryItemResponse"];
 export type EngineLibraryResponse = components["schemas"]["EngineLibraryResponse"];
+export type EngineOrthogonalTemplatesResponse = components["schemas"]["EngineOrthogonalTemplatesResponse"];
 export type EnginePatternCatalogResponse = components["schemas"]["EnginePatternCatalogResponse"];
 export type EnginePatternScanResponse = components["schemas"]["EnginePatternScanResponse"];
 export type EnginePortfolioBacktestResponse = components["schemas"]["EnginePortfolioBacktestResponse"];
 export type EngineQuantAnalysisRadarResponse = components["schemas"]["EngineQuantAnalysisRadarResponse"];
 export type EngineQuantLaunchShadowResponse = components["schemas"]["EngineQuantLaunchShadowResponse"];
 export type EngineQuantSymbolAnalysisResponse = components["schemas"]["EngineQuantSymbolAnalysisResponse"];
+export type EngineReplayParityResponse = components["schemas"]["EngineReplayParityResponse"];
 export type EngineResearchTrialsListResponse = components["schemas"]["EngineResearchTrialsListResponse"];
 export type EngineResendVaultStatusResponse = components["schemas"]["EngineResendVaultStatusResponse"];
 export type EngineShadowArenaPruneResponse = components["schemas"]["EngineShadowArenaPruneResponse"];
@@ -3010,6 +3095,7 @@ export type EngineSubscriptionItemResponse = components["schemas"]["EngineSubscr
 export type EngineSubscriptionTestResponse = components["schemas"]["EngineSubscriptionTestResponse"];
 export type EngineSubscriptionsListResponse = components["schemas"]["EngineSubscriptionsListResponse"];
 export type EngineUniversesResponse = components["schemas"]["EngineUniversesResponse"];
+export type EngineValidateMatrixResponse = components["schemas"]["EngineValidateMatrixResponse"];
 export type EngineVirtualAccountResponse = components["schemas"]["EngineVirtualAccountResponse"];
 export type EventAnalysisResponse = components["schemas"]["EventAnalysisResponse"];
 export type ExecutionOrdersListResponse = components["schemas"]["ExecutionOrdersListResponse"];
@@ -6144,6 +6230,21 @@ export interface operations {
       };
     };
   };
+  get_engine_orthogonal_portfolio_templates_api_engine_portfolio_templates_get: {
+    parameters: {
+      path?: never;
+      query?: never;
+      header?: never;
+    };
+    requestBody?: never;
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["EngineOrthogonalTemplatesResponse"];
+        };
+      };
+    };
+  };
   get_engine_quant_analysis_radar_api_engine_quant_analysis_radar_get: {
     parameters: {
       path?: never;
@@ -6203,6 +6304,29 @@ export interface operations {
       "200": {
         content: {
           "application/json": components["schemas"]["EngineShadowArenaResponse"];
+        };
+      };
+    };
+  };
+  get_engine_shadow_arena_audit_log_api_engine_shadow_arena_audit_log_get: {
+    parameters: {
+      path?: never;
+      query?: {
+        event_type?: string | null;
+        limit?: number;
+      };
+      header?: never;
+    };
+    requestBody?: never;
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["EngineArenaAuditLogResponse"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
         };
       };
     };
@@ -7721,6 +7845,56 @@ export interface operations {
       };
     };
   };
+  post_engine_deployment_replay_parity_api_engine_deployments__deployment_id__replay_parity_post: {
+    parameters: {
+      path: {
+        deployment_id: number;
+      };
+      query?: never;
+      header?: never;
+    };
+    requestBody?: {
+      content: {
+        "application/json": Record<string, unknown>;
+      };
+    };
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["EngineReplayParityResponse"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  post_engine_shadow_arena_governance_cycle_api_engine_shadow_arena_governance_cycle_post: {
+    parameters: {
+      path?: never;
+      query?: never;
+      header?: never;
+    };
+    requestBody?: {
+      content: {
+        "application/json": Record<string, unknown>;
+      };
+    };
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["EngineArenaGovernanceResponse"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
   post_engine_subscription_api_engine_subscriptions_post: {
     parameters: {
       path?: never;
@@ -7736,6 +7910,30 @@ export interface operations {
       "200": {
         content: {
           "application/json": components["schemas"]["EngineSubscriptionItemResponse"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  post_engine_validate_orthogonal_matrix_api_engine_portfolio_validate_matrix_post: {
+    parameters: {
+      path?: never;
+      query?: never;
+      header?: never;
+    };
+    requestBody?: {
+      content: {
+        "application/json": Record<string, unknown>;
+      };
+    };
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["EngineValidateMatrixResponse"];
         };
       };
       "422": {
@@ -9002,6 +9200,9 @@ export interface paths {
   "/api/engine/deployments/{deployment_id}": {
     patch: operations["patch_engine_deployment_api_engine_deployments__deployment_id__patch"];
   };
+  "/api/engine/deployments/{deployment_id}/replay-parity": {
+    post: operations["post_engine_deployment_replay_parity_api_engine_deployments__deployment_id__replay_parity_post"];
+  };
   "/api/engine/deployments/{deployment_id}/step": {
     post: operations["post_step_engine_deployment_api_engine_deployments__deployment_id__step_post"];
   };
@@ -9048,6 +9249,12 @@ export interface paths {
   "/api/engine/patterns/scan": {
     post: operations["scan_patterns_api_engine_patterns_scan_post"];
   };
+  "/api/engine/portfolio/templates": {
+    get: operations["get_engine_orthogonal_portfolio_templates_api_engine_portfolio_templates_get"];
+  };
+  "/api/engine/portfolio/validate-matrix": {
+    post: operations["post_engine_validate_orthogonal_matrix_api_engine_portfolio_validate_matrix_post"];
+  };
   "/api/engine/quant-analysis/radar": {
     get: operations["get_engine_quant_analysis_radar_api_engine_quant_analysis_radar_get"];
   };
@@ -9059,6 +9266,12 @@ export interface paths {
   };
   "/api/engine/research/trials": {
     get: operations["get_engine_research_trials_api_engine_research_trials_get"];
+  };
+  "/api/engine/shadow-arena/audit-log": {
+    get: operations["get_engine_shadow_arena_audit_log_api_engine_shadow_arena_audit_log_get"];
+  };
+  "/api/engine/shadow-arena/governance-cycle": {
+    post: operations["post_engine_shadow_arena_governance_cycle_api_engine_shadow_arena_governance_cycle_post"];
   };
   "/api/engine/signals/backtest": {
     post: operations["backtest_engine_signal_api_engine_signals_backtest_post"];

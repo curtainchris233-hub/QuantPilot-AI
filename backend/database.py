@@ -335,6 +335,10 @@ _ADDED_COLUMNS = {
         "next_run_at": ("DATETIME", "TIMESTAMP"),
         "trace_id": ("VARCHAR(64)", "VARCHAR(64)"),
     },
+    "engine_deployments": {
+        "consecutive_elim_days": ("INTEGER DEFAULT 0", "INTEGER DEFAULT 0"),
+        "last_elim_check_date": ("VARCHAR(16)", "VARCHAR(16)"),
+    },
 }
 
 
@@ -901,6 +905,7 @@ def ensure_engine_tables(target_engine=None) -> None:
         if target_engine is None and _engine_tables_ready_engine_id == id(eng):
             return
         from models.engine_models import (
+            EngineArenaAuditEvent,
             EngineDeployment,
             EngineFactorExperiment,
             EngineFormalSignal,
@@ -930,8 +935,10 @@ def ensure_engine_tables(target_engine=None) -> None:
                 EngineVirtualValuation.__table__,
                 EngineResearchTrial.__table__,
                 EngineFactorExperiment.__table__,
+                EngineArenaAuditEvent.__table__,
             ],
         )
+        _migrate_columns(eng)
         _ensure_engine_partial_unique_indexes(eng)
         if target_engine is None:
             _engine_tables_ready_engine_id = id(eng)

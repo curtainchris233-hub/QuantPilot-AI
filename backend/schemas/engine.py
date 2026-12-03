@@ -714,8 +714,82 @@ class EngineShadowMonitorFeedResponse(FlexibleSchema):
     items: List[Dict[str, Any]] = []
 
 
+class EngineOrthogonalTemplatesResponse(FlexibleSchema):
+    count: int = 0
+    generated_at: Optional[str] = None
+    data_source: Optional[str] = None
+    avg_abs_pairwise_corr: Optional[float] = None
+    correlation_matrix: Dict[str, Dict[str, Optional[float]]] = {}
+    high_correlation_pairs: List[Dict[str, Any]] = []
+    combined_equal_weight_metrics: Dict[str, Any] = {}
+    items: List[Dict[str, Any]] = []
 
 
+class EngineValidateMatrixResponse(FlexibleSchema):
+    strategy_count: int = 0
+    pass_count: int = 0
+    warn_count: int = 0
+    reject_count: int = 0
+    avg_abs_pairwise_corr: Optional[float] = None
+    high_corr_threshold: float = 0.75
+    high_correlation_pairs: List[Dict[str, Any]] = []
+    correlation_matrix: Dict[str, Dict[str, Optional[float]]] = {}
+    combined_equal_weight_metrics: Dict[str, Any] = {}
+    strategies: List[Dict[str, Any]] = []
+    source: str = "empirical_benchmark"
 
 
+class EngineReplayParityResponse(FlexibleSchema):
+    deployment_id: int
+    version_id: int
+    name_zh: str
+    kind: str
+    window_start: str
+    window_end: str
+    trading_days: int
+    parity_verdict: str
+    max_nav_drift_bps: float
+    final_nav_drift_bps: float
+    allowed_drift_bps: float
+    backtest_return_pct: float
+    shadow_return_pct: float
+    backtest_max_dd_pct: float
+    shadow_max_dd_pct: float
+    ledger_max_conservation_error: float
+    backtest_trade_count: int
+    shadow_filled_orders: int
+    shadow_signals_count: int
+    shadow_risk_stop_count: int
+    backtest_overlay_stop_exits: int
+    risk_overlay: Dict[str, Any] = {}
+    daily_comparison: List[Dict[str, Any]] = []
+    summary_plain_zh: str = ""
 
+
+class EngineArenaAuditLogResponse(FlexibleSchema):
+    count: int = 0
+    counts_by_type: Dict[str, int] = {}
+    guardrails: Dict[str, Any] = {}
+    items: List[Dict[str, Any]] = []
+
+
+class EngineArenaGovernanceResponse(FlexibleSchema):
+    ok: bool = True
+    dry_run: bool = False
+    check_date: str
+    trigger_source: str = "manual_admin"
+    active_virtual_paper_count: int = 0
+    max_active_cap: int = 10
+    cooldown_days: int = 3
+    max_corr_threshold: float = 0.75
+    eliminated_count: int = 0
+    promoted_count: int = 0
+    cooldown_count: int = 0
+    guardrail_blocked_count: int = 0
+    eliminated: List[Dict[str, Any]] = []
+    promoted: List[Dict[str, Any]] = []
+    cooldown_ticks: List[Dict[str, Any]] = []
+    guardrail_blocks: List[Dict[str, Any]] = []
+    events: List[Dict[str, Any]] = []
+    guardrails: Dict[str, Any] = {}
+    summary_plain_zh: str = ""

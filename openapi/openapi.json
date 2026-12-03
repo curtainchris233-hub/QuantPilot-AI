@@ -2473,6 +2473,166 @@
         "title": "DiagnosticsExportResponse",
         "type": "object"
       },
+      "EngineArenaAuditLogResponse": {
+        "additionalProperties": true,
+        "properties": {
+          "count": {
+            "default": 0,
+            "title": "Count",
+            "type": "integer"
+          },
+          "counts_by_type": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "default": {},
+            "title": "Counts By Type",
+            "type": "object"
+          },
+          "guardrails": {
+            "additionalProperties": true,
+            "default": {},
+            "title": "Guardrails",
+            "type": "object"
+          },
+          "items": {
+            "default": [],
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "title": "EngineArenaAuditLogResponse",
+        "type": "object"
+      },
+      "EngineArenaGovernanceResponse": {
+        "additionalProperties": true,
+        "properties": {
+          "active_virtual_paper_count": {
+            "default": 0,
+            "title": "Active Virtual Paper Count",
+            "type": "integer"
+          },
+          "check_date": {
+            "title": "Check Date",
+            "type": "string"
+          },
+          "cooldown_count": {
+            "default": 0,
+            "title": "Cooldown Count",
+            "type": "integer"
+          },
+          "cooldown_days": {
+            "default": 3,
+            "title": "Cooldown Days",
+            "type": "integer"
+          },
+          "cooldown_ticks": {
+            "default": [],
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Cooldown Ticks",
+            "type": "array"
+          },
+          "dry_run": {
+            "default": false,
+            "title": "Dry Run",
+            "type": "boolean"
+          },
+          "eliminated": {
+            "default": [],
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Eliminated",
+            "type": "array"
+          },
+          "eliminated_count": {
+            "default": 0,
+            "title": "Eliminated Count",
+            "type": "integer"
+          },
+          "events": {
+            "default": [],
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Events",
+            "type": "array"
+          },
+          "guardrail_blocked_count": {
+            "default": 0,
+            "title": "Guardrail Blocked Count",
+            "type": "integer"
+          },
+          "guardrail_blocks": {
+            "default": [],
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Guardrail Blocks",
+            "type": "array"
+          },
+          "guardrails": {
+            "additionalProperties": true,
+            "default": {},
+            "title": "Guardrails",
+            "type": "object"
+          },
+          "max_active_cap": {
+            "default": 10,
+            "title": "Max Active Cap",
+            "type": "integer"
+          },
+          "max_corr_threshold": {
+            "default": 0.75,
+            "title": "Max Corr Threshold",
+            "type": "number"
+          },
+          "ok": {
+            "default": true,
+            "title": "Ok",
+            "type": "boolean"
+          },
+          "promoted": {
+            "default": [],
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Promoted",
+            "type": "array"
+          },
+          "promoted_count": {
+            "default": 0,
+            "title": "Promoted Count",
+            "type": "integer"
+          },
+          "summary_plain_zh": {
+            "default": "",
+            "title": "Summary Plain Zh",
+            "type": "string"
+          },
+          "trigger_source": {
+            "default": "manual_admin",
+            "title": "Trigger Source",
+            "type": "string"
+          }
+        },
+        "required": [
+          "check_date"
+        ],
+        "title": "EngineArenaGovernanceResponse",
+        "type": "object"
+      },
       "EngineAutopilotCronTickResponse": {
         "additionalProperties": true,
         "properties": {
@@ -4633,6 +4793,93 @@
         "title": "EngineLibraryResponse",
         "type": "object"
       },
+      "EngineOrthogonalTemplatesResponse": {
+        "additionalProperties": true,
+        "properties": {
+          "avg_abs_pairwise_corr": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Avg Abs Pairwise Corr"
+          },
+          "combined_equal_weight_metrics": {
+            "additionalProperties": true,
+            "default": {},
+            "title": "Combined Equal Weight Metrics",
+            "type": "object"
+          },
+          "correlation_matrix": {
+            "additionalProperties": {
+              "additionalProperties": {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "type": "object"
+            },
+            "default": {},
+            "title": "Correlation Matrix",
+            "type": "object"
+          },
+          "count": {
+            "default": 0,
+            "title": "Count",
+            "type": "integer"
+          },
+          "data_source": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Data Source"
+          },
+          "generated_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Generated At"
+          },
+          "high_correlation_pairs": {
+            "default": [],
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "High Correlation Pairs",
+            "type": "array"
+          },
+          "items": {
+            "default": [],
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "title": "EngineOrthogonalTemplatesResponse",
+        "type": "object"
+      },
       "EnginePatternCatalogResponse": {
         "additionalProperties": true,
         "properties": {
@@ -5232,6 +5479,140 @@
           "symbol"
         ],
         "title": "EngineQuantSymbolAnalysisResponse",
+        "type": "object"
+      },
+      "EngineReplayParityResponse": {
+        "additionalProperties": true,
+        "properties": {
+          "allowed_drift_bps": {
+            "title": "Allowed Drift Bps",
+            "type": "number"
+          },
+          "backtest_max_dd_pct": {
+            "title": "Backtest Max Dd Pct",
+            "type": "number"
+          },
+          "backtest_overlay_stop_exits": {
+            "title": "Backtest Overlay Stop Exits",
+            "type": "integer"
+          },
+          "backtest_return_pct": {
+            "title": "Backtest Return Pct",
+            "type": "number"
+          },
+          "backtest_trade_count": {
+            "title": "Backtest Trade Count",
+            "type": "integer"
+          },
+          "daily_comparison": {
+            "default": [],
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Daily Comparison",
+            "type": "array"
+          },
+          "deployment_id": {
+            "title": "Deployment Id",
+            "type": "integer"
+          },
+          "final_nav_drift_bps": {
+            "title": "Final Nav Drift Bps",
+            "type": "number"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "ledger_max_conservation_error": {
+            "title": "Ledger Max Conservation Error",
+            "type": "number"
+          },
+          "max_nav_drift_bps": {
+            "title": "Max Nav Drift Bps",
+            "type": "number"
+          },
+          "name_zh": {
+            "title": "Name Zh",
+            "type": "string"
+          },
+          "parity_verdict": {
+            "title": "Parity Verdict",
+            "type": "string"
+          },
+          "risk_overlay": {
+            "additionalProperties": true,
+            "default": {},
+            "title": "Risk Overlay",
+            "type": "object"
+          },
+          "shadow_filled_orders": {
+            "title": "Shadow Filled Orders",
+            "type": "integer"
+          },
+          "shadow_max_dd_pct": {
+            "title": "Shadow Max Dd Pct",
+            "type": "number"
+          },
+          "shadow_return_pct": {
+            "title": "Shadow Return Pct",
+            "type": "number"
+          },
+          "shadow_risk_stop_count": {
+            "title": "Shadow Risk Stop Count",
+            "type": "integer"
+          },
+          "shadow_signals_count": {
+            "title": "Shadow Signals Count",
+            "type": "integer"
+          },
+          "summary_plain_zh": {
+            "default": "",
+            "title": "Summary Plain Zh",
+            "type": "string"
+          },
+          "trading_days": {
+            "title": "Trading Days",
+            "type": "integer"
+          },
+          "version_id": {
+            "title": "Version Id",
+            "type": "integer"
+          },
+          "window_end": {
+            "title": "Window End",
+            "type": "string"
+          },
+          "window_start": {
+            "title": "Window Start",
+            "type": "string"
+          }
+        },
+        "required": [
+          "deployment_id",
+          "version_id",
+          "name_zh",
+          "kind",
+          "window_start",
+          "window_end",
+          "trading_days",
+          "parity_verdict",
+          "max_nav_drift_bps",
+          "final_nav_drift_bps",
+          "allowed_drift_bps",
+          "backtest_return_pct",
+          "shadow_return_pct",
+          "backtest_max_dd_pct",
+          "shadow_max_dd_pct",
+          "ledger_max_conservation_error",
+          "backtest_trade_count",
+          "shadow_filled_orders",
+          "shadow_signals_count",
+          "shadow_risk_stop_count",
+          "backtest_overlay_stop_exits"
+        ],
+        "title": "EngineReplayParityResponse",
         "type": "object"
       },
       "EngineResearchTrialsListResponse": {
@@ -6598,6 +6979,96 @@
           }
         },
         "title": "EngineUniversesResponse",
+        "type": "object"
+      },
+      "EngineValidateMatrixResponse": {
+        "additionalProperties": true,
+        "properties": {
+          "avg_abs_pairwise_corr": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Avg Abs Pairwise Corr"
+          },
+          "combined_equal_weight_metrics": {
+            "additionalProperties": true,
+            "default": {},
+            "title": "Combined Equal Weight Metrics",
+            "type": "object"
+          },
+          "correlation_matrix": {
+            "additionalProperties": {
+              "additionalProperties": {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "type": "object"
+            },
+            "default": {},
+            "title": "Correlation Matrix",
+            "type": "object"
+          },
+          "high_corr_threshold": {
+            "default": 0.75,
+            "title": "High Corr Threshold",
+            "type": "number"
+          },
+          "high_correlation_pairs": {
+            "default": [],
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "High Correlation Pairs",
+            "type": "array"
+          },
+          "pass_count": {
+            "default": 0,
+            "title": "Pass Count",
+            "type": "integer"
+          },
+          "reject_count": {
+            "default": 0,
+            "title": "Reject Count",
+            "type": "integer"
+          },
+          "source": {
+            "default": "empirical_benchmark",
+            "title": "Source",
+            "type": "string"
+          },
+          "strategies": {
+            "default": [],
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Strategies",
+            "type": "array"
+          },
+          "strategy_count": {
+            "default": 0,
+            "title": "Strategy Count",
+            "type": "integer"
+          },
+          "warn_count": {
+            "default": 0,
+            "title": "Warn Count",
+            "type": "integer"
+          }
+        },
+        "title": "EngineValidateMatrixResponse",
         "type": "object"
       },
       "EngineVirtualAccountResponse": {
@@ -20737,6 +21208,61 @@
         ]
       }
     },
+    "/api/engine/deployments/{deployment_id}/replay-parity": {
+      "post": {
+        "description": "Run an isolated accelerated historical Shadow Replay & Backtest-vs-Shadow parity audit (admin-only).",
+        "operationId": "post_engine_deployment_replay_parity_api_engine_deployments__deployment_id__replay_parity_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "deployment_id",
+            "required": true,
+            "schema": {
+              "title": "Deployment Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": true,
+                "default": {},
+                "title": "Payload",
+                "type": "object"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EngineReplayParityResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Post Engine Deployment Replay Parity",
+        "tags": [
+          "Unified Strategy & Signal Engine v5"
+        ]
+      }
+    },
     "/api/engine/deployments/{deployment_id}/step": {
       "post": {
         "description": "Advance deployment closed-bar watermark idempotently, updating formal signals, virtual account & Guardian.",
@@ -21495,6 +22021,72 @@
         ]
       }
     },
+    "/api/engine/portfolio/templates": {
+      "get": {
+        "description": "Return all 10 five-pillar orthogonal strategy templates with authentic empirical IS/OOS/Holdout & correlation benchmarks.",
+        "operationId": "get_engine_orthogonal_portfolio_templates_api_engine_portfolio_templates_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EngineOrthogonalTemplatesResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Get Engine Orthogonal Portfolio Templates",
+        "tags": [
+          "Unified Strategy & Signal Engine v5"
+        ]
+      }
+    },
+    "/api/engine/portfolio/validate-matrix": {
+      "post": {
+        "description": "Validate selected orthogonal strategies for IS/OOS/Holdout, 2x cost survival, parameter plateau, and pairwise correlation matrix.",
+        "operationId": "post_engine_validate_orthogonal_matrix_api_engine_portfolio_validate_matrix_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": true,
+                "default": {},
+                "title": "Payload",
+                "type": "object"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EngineValidateMatrixResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Post Engine Validate Orthogonal Matrix",
+        "tags": [
+          "Unified Strategy & Signal Engine v5"
+        ]
+      }
+    },
     "/api/engine/quant-analysis/radar": {
       "get": {
         "description": "Scan a market or theme pool using the strictly causal 6-dimension quant scorecard (zero-admin, cold-deploy ready).",
@@ -21746,6 +22338,114 @@
           }
         },
         "summary": "Get Engine Research Trials",
+        "tags": [
+          "Unified Strategy & Signal Engine v5"
+        ]
+      }
+    },
+    "/api/engine/shadow-arena/audit-log": {
+      "get": {
+        "description": "Return persistent unattended Shadow Arena governance audit log & institutional guardrails (public read).",
+        "operationId": "get_engine_shadow_arena_audit_log_api_engine_shadow_arena_audit_log_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "AUTO_ELIMINATE | AUTO_PROMOTE | COOLDOWN_TICK | GUARDRAIL_BLOCKED | MANUAL_PRUNE",
+            "in": "query",
+            "name": "event_type",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "AUTO_ELIMINATE | AUTO_PROMOTE | COOLDOWN_TICK | GUARDRAIL_BLOCKED | MANUAL_PRUNE",
+              "title": "Event Type"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EngineArenaAuditLogResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Engine Shadow Arena Audit Log",
+        "tags": [
+          "Unified Strategy & Signal Engine v5"
+        ]
+      }
+    },
+    "/api/engine/shadow-arena/governance-cycle": {
+      "post": {
+        "description": "Execute one institutional-guardrail Shadow Arena elimination & promotion cycle strictly on VIRTUAL_PAPER (admin-only).",
+        "operationId": "post_engine_shadow_arena_governance_cycle_api_engine_shadow_arena_governance_cycle_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": true,
+                "default": {},
+                "title": "Payload",
+                "type": "object"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EngineArenaGovernanceResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Post Engine Shadow Arena Governance Cycle",
         "tags": [
           "Unified Strategy & Signal Engine v5"
         ]
