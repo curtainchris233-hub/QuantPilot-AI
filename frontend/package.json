@@ -2,6 +2,7 @@
   "name": "quantpilot-frontend",
   "version": "4.6.0",
   "private": true,
+  "sideEffects": ["*.css", "**/*.css"],
   "engines": {
     "node": "22.x"
   },
@@ -42,6 +43,7 @@
     "zod": "^4.6.7"
   },
   "devDependencies": {
+    "@axe-core/playwright": "^4.14.1",
     "@playwright/test": "^1.65.1",
     "@types/node": "^22.10.2",
     "@types/react": "^19.0.1",

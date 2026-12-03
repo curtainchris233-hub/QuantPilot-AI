@@ -490,10 +490,10 @@ export function ScoreGauge({
     <div
       className="relative flex shrink-0 flex-col items-center justify-center"
       style={{ width: size, height: size * 0.86 }}
-      role="meter"
-      aria-label={label}
-      aria-valuemin={0}
-      aria-valuemax={100}
+      role={valid ? "meter" : "img"}
+      aria-label={valid ? label : `${label}（暂无数据）`}
+      aria-valuemin={valid ? 0 : undefined}
+      aria-valuemax={valid ? 100 : undefined}
       aria-valuenow={valid ? Math.round(clamped) : undefined}
     >
       <svg viewBox="0 0 120 102" className="h-full w-full overflow-visible">
@@ -595,10 +595,10 @@ export function RiskGauge({
     <div
       className="relative flex shrink-0 flex-col items-center justify-center"
       style={{ width: size, height: size * 0.84 }}
-      role="meter"
-      aria-label={label}
-      aria-valuemin={0}
-      aria-valuemax={100}
+      role={valid ? "meter" : "img"}
+      aria-label={valid ? label : `${label}（暂无数据）`}
+      aria-valuemin={valid ? 0 : undefined}
+      aria-valuemax={valid ? 100 : undefined}
       aria-valuenow={valid ? Math.round(clamped) : undefined}
     >
       <svg viewBox="0 0 120 100" className="h-full w-full overflow-visible">
@@ -809,7 +809,12 @@ export function PageHead({
 
 export function TableWrap({ children, minWidth = "min-w-[640px]" }: { children: ReactNode; minWidth?: string }) {
   return (
-    <div className="w-full max-w-full overflow-x-auto">
+    <div
+      tabIndex={0}
+      role="region"
+      aria-label="数据表格"
+      className="w-full max-w-full overflow-x-auto focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus/40"
+    >
       <table className={clsx("w-full border-collapse text-body", minWidth)}>{children}</table>
     </div>
   );

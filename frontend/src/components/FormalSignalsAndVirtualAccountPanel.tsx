@@ -355,6 +355,7 @@ export function FormalSignalsAndVirtualAccountPanel() {
             aside={
               <div className="flex flex-wrap items-center gap-2 text-micro">
                 <select
+                  aria-label="筛选信号级别"
                   value={classFilter}
                   onChange={(e) => setClassFilter(e.target.value as "FORMAL" | "RESEARCH_OBSERVE" | "ALL")}
                   className="rounded-lg border border-border bg-surface px-2 py-1 text-micro text-ink"
@@ -364,6 +365,7 @@ export function FormalSignalsAndVirtualAccountPanel() {
                   <option value="RESEARCH_OBSERVE">仅看研究观察 (RESEARCH)</option>
                 </select>
                 <select
+                  aria-label="筛选信号有效期"
                   value={oppFilter}
                   onChange={(e) => setOppFilter(e.target.value as "ACTIVE_OR_NEW" | "ALL")}
                   className="rounded-lg border border-border bg-surface px-2 py-1 text-micro text-ink"
