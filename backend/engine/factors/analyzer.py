@@ -82,7 +82,7 @@ def check_holdout_pollution(
             db.query(EngineResearchTrial)
             .filter(
                 EngineResearchTrial.holdout_window_key == window_key,
-                EngineResearchTrial.holdout_unsealed == True,  # noqa: E712
+                EngineResearchTrial.holdout_unsealed.is_(True),
                 EngineResearchTrial.status == "SUCCEEDED",
             )
             .all()

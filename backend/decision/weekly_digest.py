@@ -103,7 +103,7 @@ def _collect_portfolio_multi_fx() -> Dict[str, Any]:
             try:
                 q = gateway.get_quote(h.symbol) or {}
                 cur_p = float(q.get("price") or 0.0)
-            except Exception:  # noqa: BLE001
+            except Exception:
                 cur_p = 0.0
             if cur_p <= 0:
                 cur_p = float(h.current_price or h.avg_cost or 0.0)
@@ -342,7 +342,7 @@ def _collect_forward_risk_radar() -> Dict[str, Any]:
                         "severity": ev.get("impact") or ev.get("severity") or "HIGH",
                     }
                 )
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:
         logger.debug("Weekly digest macro calendar skipped: %s", exc)
 
     vix_info: Dict[str, Any] = {"vix_spot": None, "vix_term_ratio": None, "state": "UNAVAILABLE", "hard_brake": False}
@@ -356,7 +356,7 @@ def _collect_forward_risk_radar() -> Dict[str, Any]:
             "state": vs.get("regime_label_zh") or vs.get("state") or ("倒挂警戒" if vs.get("hard_brake") else "常态顺水"),
             "hard_brake": bool(vs.get("hard_brake")),
         }
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:
         logger.debug("Weekly digest VIX regime skipped: %s", exc)
 
     temp_info: Dict[str, Any] = {"score": None, "zone_label": "未采样"}
@@ -369,7 +369,7 @@ def _collect_forward_risk_radar() -> Dict[str, Any]:
             "score": therm.get("temperature_score") if therm.get("temperature_score") is not None else therm.get("score"),
             "zone_label": therm.get("zone_label_zh") or therm.get("zone_label") or therm.get("regime") or "中性区间",
         }
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:
         logger.debug("Weekly digest thermometer skipped: %s", exc)
 
     # Check cached FundamentalSnapshotRecord rows first so weekly digest stays fast and zero-blocking offline
@@ -395,9 +395,9 @@ def _collect_forward_risk_radar() -> Dict[str, Any]:
                             "action": "48h 硬黑窗禁开新仓" if edays <= 2 else "半仓保护观察",
                         }
                     )
-            except Exception:  # noqa: BLE001
+            except Exception:
                 continue
-    except Exception:  # noqa: BLE001
+    except Exception:
         pass
     finally:
         db.close()

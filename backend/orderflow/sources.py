@@ -346,7 +346,7 @@ def load_orderflow_bars_with_provenance(
                 "ltf_coverage_pct": 100.0,
                 "degraded_from": None,
             }
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:
             logger.info("Crypto TRUE orderflow unavailable for %s (%s); degrading to gateway bars", canonical, exc)
 
     # Fetch base bars from DataGateway
@@ -397,7 +397,7 @@ def load_orderflow_bars_with_provenance(
                         "degraded_from": "TRUE" if market == "crypto" else None,
                         "effective_interval": norm_iv,
                     }
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:
             logger.debug("LTF_PROXY 60m lookup skipped for %s: %s", canonical, exc)
 
     # Tier 3: BAR_PROXY deterministic OHLCV CLV fallback

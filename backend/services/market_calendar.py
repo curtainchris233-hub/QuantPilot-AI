@@ -78,7 +78,7 @@ def _get_exchange_calendar(code: str):
         import exchange_calendars as xcals  # type: ignore
 
         return xcals.get_calendar(code)
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:
         logger.warning("exchange_calendars unavailable for %s: %s", code, type(exc).__name__)
         return None
 
@@ -91,7 +91,7 @@ def _extra_holidays(market: str) -> set:
         raw = (get_runtime_config() or {}).get("market_holidays") or {}
         vals = raw.get(market) or []
         return {str(v)[:10] for v in vals if v}
-    except Exception:  # noqa: BLE001
+    except Exception:
         return set()
 
 
@@ -100,7 +100,7 @@ def _calendar_covers(cal, d: date) -> bool:
         first = cal.first_session.date()
         last = cal.last_session.date()
         return first <= d <= last
-    except Exception:  # noqa: BLE001
+    except Exception:
         return False
 
 
@@ -115,7 +115,7 @@ def is_trading_day(market: str, d: date) -> Tuple[bool, str]:
     if cal is not None and _calendar_covers(cal, d):
         try:
             return bool(cal.is_session(d.isoformat())), CALENDAR_MODE_EXCHANGE
-        except Exception:  # noqa: BLE001
+        except Exception:
             pass
     return d.weekday() < 5, CALENDAR_MODE_FALLBACK
 
@@ -131,7 +131,7 @@ def session_close_utc(market: str, d: date) -> Optional[datetime]:
             if cal.is_session(d.isoformat()):
                 close = cal.session_close(d.isoformat())
                 return close.to_pydatetime().astimezone(timezone.utc)
-        except Exception:  # noqa: BLE001
+        except Exception:
             pass
     tz = ZoneInfo(MARKET_TZ[mkt])
     return datetime.combine(d, _FALLBACK_CLOSE[mkt], tzinfo=tz).astimezone(timezone.utc)
@@ -287,7 +287,7 @@ def _parse_ts(raw: Any) -> Optional[datetime]:
         s = str(raw).strip().replace("Z", "+00:00")
         dt = datetime.fromisoformat(s)
         return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
-    except Exception:  # noqa: BLE001
+    except Exception:
         return None
 
 
@@ -333,9 +333,9 @@ def _session_bounds_utc(
                     if bs is not None and be is not None and str(bs) != "NaT" and str(be) != "NaT":
                         break_start_utc = bs.to_pydatetime().astimezone(timezone.utc)
                         break_end_utc = be.to_pydatetime().astimezone(timezone.utc)
-                except Exception:  # noqa: BLE001
+                except Exception:
                     pass
-        except Exception:  # noqa: BLE001
+        except Exception:
             open_utc = None
             close_utc = None
 

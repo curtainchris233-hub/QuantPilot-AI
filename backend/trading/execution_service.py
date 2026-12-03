@@ -145,7 +145,7 @@ def get_executor_lease_status(lease_key: str, target_engine=None) -> Optional[Di
     elif isinstance(exp_raw, str):
         try:
             active = datetime.fromisoformat(exp_raw.replace("Z", "+00:00")).replace(tzinfo=None) > now_dt
-        except Exception:  # noqa: BLE001
+        except Exception:
             active = False
     return {
         "lease_key": row["lease_key"],
@@ -292,7 +292,7 @@ def executor_lease_guard(
         if claim.get("acquired"):
             try:
                 release_executor_lease(lease_key, claim["owner_id"])
-            except Exception as exc:  # noqa: BLE001
+            except Exception as exc:
                 logger.warning("Failed to release executor lease %s: %s", lease_key, type(exc).__name__)
 
 
@@ -383,7 +383,7 @@ def _query_venue_order(adapter: Any, ord_row: ExecutionOrder) -> Optional[Dict[s
             )
             if isinstance(res, dict):
                 return res
-        except Exception:  # noqa: BLE001
+        except Exception:
             return None
 
     if getattr(adapter, "broker_id", "") == "okx" and hasattr(adapter, "_request"):
@@ -416,7 +416,7 @@ def _query_venue_order(adapter: Any, ord_row: ExecutionOrder) -> Optional[Dict[s
             if "51603" in msg or "does not exist" in msg.lower():
                 return {"_not_found": True}
             return None
-        except Exception:  # noqa: BLE001
+        except Exception:
             return None
     return None
 
@@ -431,7 +431,7 @@ def _query_venue_fills(adapter: Any, ord_row: ExecutionOrder) -> List[Dict[str, 
                 symbol=ord_row.symbol,
             )
             return [r for r in (rows or []) if isinstance(r, dict)]
-        except Exception:  # noqa: BLE001
+        except Exception:
             return []
 
     if getattr(adapter, "broker_id", "") == "okx" and hasattr(adapter, "_request"):
@@ -441,7 +441,7 @@ def _query_venue_fills(adapter: Any, ord_row: ExecutionOrder) -> List[Dict[str, 
         try:
             payload = adapter._request("GET", "/api/v5/trade/fills", params=params)
             raw_rows = payload.get("data") or []
-        except Exception:  # noqa: BLE001
+        except Exception:
             return []
 
         norm_cl = _normalize_okx_cl_ord_id(ord_row.client_order_id)
@@ -523,7 +523,7 @@ def record_execution_fills(
                 if ts_num > 1e11:
                     ts_num /= 1000.0
                 filled_dt = datetime.fromtimestamp(ts_num, tz=timezone.utc).replace(tzinfo=None)
-            except Exception:  # noqa: BLE001
+            except Exception:
                 pass
 
         fill_row = ExecutionFill(

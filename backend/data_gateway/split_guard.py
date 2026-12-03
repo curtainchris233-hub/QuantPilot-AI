@@ -98,7 +98,7 @@ def fetch_latest_yahoo_split_factor(yahoo_symbol: str, timeout: float = 4.0) -> 
         den = float(sp.get("denominator") or 0)
         if num > 0 and den > 0 and num != den:
             return num / den
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:
         logger.debug("Yahoo split lookup failed for %s: %s", yahoo_symbol, exc)
     return None
 

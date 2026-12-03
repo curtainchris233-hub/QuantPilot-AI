@@ -43,7 +43,7 @@ import {
 } from "@/lib/format";
 import { guardSymbolIdentity } from "@/lib/queryClient";
 import { useViewer } from "@/lib/viewer";
-import { rememberSymbol } from "@/components/Navbar";
+import { rememberSymbolGlobal as rememberSymbol } from "@/lib/format";
 import { ResearchHubSwitch } from "@/components/ResearchHubSwitch";
 import { CompanyIntelligencePanel } from "@/components/CompanyIntelligencePanel";
 import { NewsFeedPanel } from "@/components/NewsFeedPanel";

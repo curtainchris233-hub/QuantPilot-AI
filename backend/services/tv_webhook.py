@@ -170,7 +170,7 @@ def _load_saved_secret_record() -> Dict[str, Any]:
             "secret": secret_plain,
             "updated_at": parsed.get("updated_at"),
         }
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:
         logger.warning("Could not read saved TradingView webhook secret: %s", type(exc).__name__)
         return {}
     finally:
@@ -568,7 +568,7 @@ def ingest_tradingview_webhook(
                 evaluated = ScoreFusionEngine.evaluate_symbol(canonical, save_to_db=False)
                 if isinstance(evaluated, dict) and evaluated.get("investment_score") is not None:
                     scores = evaluated
-            except Exception:  # noqa: BLE001
+            except Exception:
                 scores = None
 
     if scores is None:
@@ -855,7 +855,7 @@ def ingest_tradingview_webhook(
                 ord_obj = draft_res.get("order") or {}
                 if ord_obj.get("status") == "PENDING_CONFIRM" and ord_obj.get("id") is not None:
                     execution_order_id = int(ord_obj["id"])
-            except Exception as exc:  # noqa: BLE001
+            except Exception as exc:
                 logger.debug("Optional PENDING_CONFIRM order draft skipped for %s: %s", canonical, exc)
 
     event_row = TradingViewWebhookEvent(

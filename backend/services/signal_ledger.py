@@ -302,7 +302,7 @@ def record_signal_event(
         db.commit()
         db.refresh(row)
         return _serialize_entry(row)
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:
         db.rollback()
         logger.debug("Signal ledger record skipped for %s: %s", dedupe_key, exc)
         return None
@@ -367,7 +367,7 @@ def backfill_open_signals(
                     ]
                     cleaned.sort(key=lambda b: str(b["date"])[:10])
                     bars_cache[sym] = cleaned
-                except Exception as exc:  # noqa: BLE001
+                except Exception as exc:
                     logger.debug("Backfill bars fetch failed for %s: %s", sym, exc)
                     bars_cache[sym] = []
 

@@ -74,7 +74,7 @@ def _load_default_watchlist_catalog() -> Tuple[List[Dict[str, Any]], List[Dict[s
             groups = raw.get("groups")
             if isinstance(items, list) and items and isinstance(groups, list) and groups:
                 return items, groups
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:
         logger.warning("Failed to load default_watchlist_catalog.json, using fallback: %s", exc)
     return list(_FALLBACK_STARTER_WATCHLIST), list(_FALLBACK_STARTER_GROUPS)
 
@@ -195,7 +195,7 @@ def get_watchlist() -> Dict[str, Any]:
             "persisted": False,
             "updated_at": None,
         }
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:
         logger.warning("Failed to load personal_watchlist: %s", exc)
         items = _seed_default_items()
         return {
@@ -363,7 +363,7 @@ def _load_custom_groups_raw() -> Tuple[List[Dict[str, Any]], bool, Optional[str]
                         if norm:
                             groups.append(norm)
                 return groups, True, parsed.get("updated_at")
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:
         logger.warning("Failed to load personal_watchlist_groups: %s", exc)
     finally:
         db.close()
@@ -485,7 +485,7 @@ def add_symbol_to_group(group_id: str, symbol: str) -> Tuple[Dict[str, Any], Dic
     # Also ensure symbol is present in primary personal watchlist so quotes load automatically
     try:
         add_watchlist_item(canonical, group=target["name"])
-    except Exception:  # noqa: BLE001
+    except Exception:
         pass
 
     return saved, target, already
@@ -669,7 +669,7 @@ def _load_earnings_radar(target_symbols: List[str], holdings: Dict[str, Dict[str
                 )
             else:
                 undisclosed.append(sym)
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:
         logger.warning("Failed to load earnings radar: %s", exc)
     finally:
         db.close()
@@ -714,7 +714,7 @@ def get_workbench_pulse(refresh: bool = False, *, public_only: bool = False) -> 
             sym = spec["symbol"]
             try:
                 q = gateway.get_quote(sym, force_refresh=refresh)
-            except Exception as exc:  # noqa: BLE001
+            except Exception as exc:
                 logger.warning("Pulse quote fetch failed for %s: %s", sym, exc)
                 q = {
                     "symbol": sym,
@@ -785,7 +785,7 @@ def get_workbench_pulse(refresh: bool = False, *, public_only: bool = False) -> 
     def _fetch_one_quote(sym: str) -> Tuple[str, Dict[str, Any]]:
         try:
             return sym, gateway.get_quote(sym, force_refresh=refresh)
-        except Exception:  # noqa: BLE001
+        except Exception:
             return sym, {
                 "symbol": sym,
                 "canonical_symbol": sym,
@@ -877,7 +877,7 @@ def get_workbench_pulse(refresh: bool = False, *, public_only: bool = False) -> 
         sym = spec["symbol"]
         try:
             q = gateway.get_quote(sym, force_refresh=refresh)
-        except Exception:  # noqa: BLE001
+        except Exception:
             q = {
                 "symbol": sym,
                 "canonical_symbol": sym,

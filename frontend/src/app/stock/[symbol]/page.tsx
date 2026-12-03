@@ -45,7 +45,7 @@ import {
   labelMetricKey,
 } from "@/lib/format";
 import { useViewer } from "@/lib/viewer";
-import { rememberSymbol } from "@/components/Navbar";
+import { rememberSymbolGlobal as rememberSymbol } from "@/lib/format";
 import { OptionsWallCard } from "@/components/OptionsWallCard";
 import { DynamicOrderflowLensCard as OrderflowLensCard, DynamicSpacetimeProjectionChart as SpacetimeProjectionChart, DynamicCandlestickChart as CandlestickChart, DynamicScoreBreakdownChart as ScoreBreakdownChart } from "@/components/charts/dynamicCharts";
 import { PriceAlertModal } from "@/components/PriceAlertModal";

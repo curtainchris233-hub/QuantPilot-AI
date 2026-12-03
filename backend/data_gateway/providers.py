@@ -402,7 +402,7 @@ def fetch_tencent_bars(
                 last_err = f"HTTP {resp.status_code} ({code})"
                 continue
             payload = resp.json()
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:
             last_err = f"{type(exc).__name__} ({code})"
             continue
 
@@ -619,7 +619,7 @@ def _fast_get(fast: Any, *attr_names: str) -> Optional[float]:
                 val = safe_float(getattr(fast, name, None))
             if val is not None:
                 return val
-        except Exception:  # noqa: BLE001
+        except Exception:
             continue
     return None
 
@@ -688,7 +688,7 @@ def fetch_yfinance_quote(ident: Dict[str, str]) -> Dict[str, Any]:
         info = ticker.info or {}
         if not isinstance(info, dict):
             info = {}
-    except Exception:  # noqa: BLE001
+    except Exception:
         info = {}
 
     trailing_pe = safe_float(info.get("trailingPE"))
@@ -789,7 +789,7 @@ def fetch_tencent_rt_quote(ident: Dict[str, str], timeout: float = 5.0) -> Dict[
                 last_err = f"HTTP {resp.status_code} ({code})"
                 continue
             text = decode_tencent_response(resp)
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:
             last_err = f"{type(exc).__name__} ({code})"
             continue
 
@@ -895,7 +895,7 @@ def fetch_tencent_valuation(ident: Dict[str, str], timeout: float = 5.0) -> Dict
                 last_err = f"HTTP {resp.status_code} ({code})"
                 continue
             text = decode_tencent_response(resp)
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:
             last_err = f"{type(exc).__name__} ({code})"
             continue
 

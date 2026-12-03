@@ -75,7 +75,7 @@ def _utc_naive(dt: Optional[datetime] = None) -> datetime:
 def _ensure_settings_table() -> None:
     try:
         Base.metadata.create_all(bind=database.engine, tables=[AppSetting.__table__])
-    except Exception:  # noqa: BLE001
+    except Exception:
         pass
 
 
@@ -154,7 +154,7 @@ def get_report_settings() -> Dict[str, Any]:
                     if chs:
                         cfg["channels"] = list(dict.fromkeys(chs))
                 cfg["updated_at"] = saved.get("updated_at")
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:
         logger.debug("Failed to load daily_report_config: %s", exc)
     finally:
         db.close()
@@ -434,7 +434,7 @@ def _reconcile_resend_before_retry(
         if resp.status_code >= 300:
             return None
         body = resp.json()
-    except Exception:  # noqa: BLE001
+    except Exception:
         return None
 
     latency = round((time.perf_counter() - t0) * 1000.0, 1)
@@ -561,7 +561,7 @@ def _send_secondary_channel(channel: str, title: str, text_body: str) -> Dict[st
             "error": None,
             "latency_ms": round((time.perf_counter() - t0) * 1000.0, 1),
         }
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:
         return {
             "ok": False,
             "status": "FAILED",
@@ -914,7 +914,7 @@ def list_daily_reports(limit: int = 30, offset: int = 0) -> Dict[str, Any]:
                         evaluated_count = int(cnts.get("evaluated", 0))
                     if "failed" in cnts:
                         failed_count = int(cnts.get("failed", 0))
-                except Exception:  # noqa: BLE001
+                except Exception:
                     pass
             stale_p = bool(primary and primary.status == "PENDING" and _is_stale_pending(primary))
             stage_meta = (
@@ -979,7 +979,7 @@ def get_daily_report_detail(date_str: str) -> Optional[Dict[str, Any]]:
         if r.report_json:
             try:
                 parsed = json.loads(r.report_json)
-            except Exception:  # noqa: BLE001
+            except Exception:
                 parsed = None
         return {
             "id": r.id,
@@ -1090,7 +1090,7 @@ def daily_report_due_job(now_utc: Optional[datetime] = None) -> Dict[str, Any]:
                 errors_count=failed_d,
                 summary={"date": date_str, "trigger": "scheduler"},
             )
-        except Exception:  # noqa: BLE001
+        except Exception:
             pass
         logger.info(
             "Daily report scheduler run date=%s sent=%s failed=%s unconfigured=%s",

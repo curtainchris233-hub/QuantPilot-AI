@@ -290,7 +290,7 @@ def _analyze_bars_dataframe(
                     "historical_verdict_zh": hist_verdict_zh,
                 }
             )
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:
             logger.debug("Quant signal %s skipped for %s: %s", sig_id, symbol, exc)
 
     signals_report.sort(
@@ -590,7 +590,7 @@ def scan_quant_analysis_radar(
                     "risk_reward_ratio": plan["risk_reward_ratio"],
                 }
             )
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:
             logger.debug("Quant radar item skipped for %s: %s", sym, exc)
 
     items.sort(key=lambda x: (x["composite_score"], x.get("ret_20d_pct") or -999.0), reverse=True)

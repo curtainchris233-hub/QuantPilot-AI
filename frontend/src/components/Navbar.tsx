@@ -312,13 +312,14 @@ export function NavBar({
       }
     };
 
+    const menuButtonEl = menuButtonRef.current;
     document.addEventListener("keydown", onKeyDown);
     return () => {
       window.clearTimeout(timer);
       document.removeEventListener("keydown", onKeyDown);
       desktop?.removeEventListener?.("change", onBreakpoint);
       document.body.style.overflow = bodyOverflow;
-      (previouslyFocused || menuButtonRef.current)?.focus?.();
+      (previouslyFocused || menuButtonEl)?.focus?.();
     };
   }, [drawerOpen, drawerPresence.mounted]);
 

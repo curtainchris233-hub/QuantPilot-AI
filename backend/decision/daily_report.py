@@ -129,7 +129,7 @@ def _parse_iso_to_bjt(raw: Any) -> str:
         if dt.tzinfo is None:
             dt = dt.replace(tzinfo=timezone.utc)
         return dt.astimezone(BJT).strftime("%Y-%m-%d %H:%M BJT")
-    except Exception:  # noqa: BLE001
+    except Exception:
         return str(raw)
 
 
@@ -214,7 +214,7 @@ def _build_universe(explicit_universe: Optional[Sequence[str]], enabled_markets:
         wl = get_watchlist() or {}
         for item in wl.get("items") or []:
             _add(item.get("canonical_symbol") or item.get("symbol") or "")
-    except Exception:  # noqa: BLE001
+    except Exception:
         pass
     if "CRYPTO" in enabled_markets:
         for s in DEFAULT_CRYPTO_UNIVERSE:
@@ -259,7 +259,7 @@ def _collect_market_section(
                 q = us_indices[sym]
             else:
                 q = gateway.get_quote(sym) or {}
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:
             q = {"quality_status": QualityStatus.UNAVAILABLE, "error": type(exc).__name__}
 
         price = _safe_float(q.get("price"))
@@ -354,7 +354,7 @@ def _collect_macro_section(now_utc: datetime, us_overview: Dict[str, Any]) -> Di
                 risk_flags.append("美债 10Y-2Y 收益率曲线倒挂")
         else:
             metrics.append({"label": "美债收益率与资金利率", "value": "暂不可用（Fed H.15 / NY Fed 数据源未返回）"})
-    except Exception:  # noqa: BLE001
+    except Exception:
         metrics.append({"label": "美债收益率与资金利率", "value": "暂不可用"})
 
     # 2. VIX Regime
@@ -382,7 +382,7 @@ def _collect_macro_section(now_utc: datetime, us_overview: Dict[str, Any]) -> Di
                 risk_flags.append(f"流动性压力信号 {liq['stress_count']} 项")
         else:
             metrics.append({"label": "跨市场流动性", "value": "暂不可用（降级跳过）"})
-    except Exception:  # noqa: BLE001
+    except Exception:
         metrics.append({"label": "波动率与流动性", "value": "暂不可用"})
 
     # 3. FX Rates
@@ -396,7 +396,7 @@ def _collect_macro_section(now_utc: datetime, us_overview: Dict[str, Any]) -> Di
         if cny and hkd:
             metrics.append({"label": "主要汇率基准", "value": f"USD/CNY {cny:.4f} · USD/HKD {hkd:.4f}（质量：{fx.get('fx_quality') or 'unknown'}）"})
             sources.append("fx_rates")
-    except Exception:  # noqa: BLE001
+    except Exception:
         pass
 
     # 4. Cached macro headlines (best-effort, non-blocking)
@@ -417,7 +417,7 @@ def _collect_macro_section(now_utc: datetime, us_overview: Dict[str, Any]) -> Di
             )
         if headlines:
             sources.append("market_news")
-    except Exception:  # noqa: BLE001
+    except Exception:
         pass
 
     uniq_src = list(dict.fromkeys(sources))
@@ -474,7 +474,7 @@ def _collect_sector_group(
                         "as_of": q.get("updated_at"),
                     }
                 )
-        except Exception:  # noqa: BLE001
+        except Exception:
             continue
 
     if not items:
@@ -553,7 +553,7 @@ def _compute_watchlist_changes(
             if isinstance(pm, dict) and pm:
                 prev_date = prev.date_str
                 prev_map = {str(k): str(v) for k, v in pm.items()}
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:
         logger.debug("Previous daily report diff skipped: %s", exc)
     finally:
         db.close()
@@ -629,7 +629,7 @@ def _collect_holding_risks(
                     price = _safe_float(q.get("price"))
                     source = str(q.get("source") or source)
                     as_of = _parse_iso_to_bjt(q.get("updated_at"))
-            except Exception:  # noqa: BLE001
+            except Exception:
                 price = None
 
         pnl_pct = round(((price - avg_cost) / avg_cost) * 100.0, 2) if (price and avg_cost > 0) else None
@@ -697,7 +697,7 @@ def _collect_event_calendar(
                 )
         else:
             macro_note = "宏观事件日历源暂不可用（已降级，未伪造事件）。"
-    except Exception:  # noqa: BLE001
+    except Exception:
         macro_note = "宏观事件日历源暂不可用。"
 
     # Upcoming earnings (next 14 days from persisted fundamentals)
@@ -719,7 +719,7 @@ def _collect_event_calendar(
                 if edays is None and getattr(r, "payload_json", None):
                     try:
                         edays = json.loads(r.payload_json or "{}").get("next_earnings_days")
-                    except Exception:  # noqa: BLE001
+                    except Exception:
                         edays = None
                 if isinstance(edays, (int, float)) and 0 <= edays <= 14:
                     earnings_upcoming.append(
@@ -733,7 +733,7 @@ def _collect_event_calendar(
                 sources.append("fundamental_snapshots")
         finally:
             db.close()
-    except Exception:  # noqa: BLE001
+    except Exception:
         pass
     earnings_upcoming.sort(key=lambda x: x["days"])
 
@@ -815,7 +815,7 @@ def _collect_strategy_status(now_utc: datetime) -> Dict[str, Any]:
             "obituaries": obituaries,
         }
         sources.append("shadow_engine")
-    except Exception:  # noqa: BLE001
+    except Exception:
         pass
 
     bots_info = {"total": 0, "running": 0, "paused": 0, "halted": 0}
@@ -842,7 +842,7 @@ def _collect_strategy_status(now_utc: datetime) -> Dict[str, Any]:
             sources.append("trading_bots/risk_policy")
         finally:
             db.close()
-    except Exception:  # noqa: BLE001
+    except Exception:
         pass
 
     ledger_info: Dict[str, Any] = {
@@ -869,7 +869,7 @@ def _collect_strategy_status(now_utc: datetime) -> Dict[str, Any]:
             "calibration_active": bool(cal.get("calibration_active")),
         }
         sources.append("signal_ledger")
-    except Exception:  # noqa: BLE001
+    except Exception:
         pass
 
     # 6-Part Credible Strategy Governance Snapshot (v4.1)
@@ -960,7 +960,7 @@ def _collect_strategy_status(now_utc: datetime) -> Dict[str, Any]:
                     for h in (rd_ov.get("hypotheses") or [])[:3]
                 ],
             }
-        except Exception:  # noqa: BLE001
+        except Exception:
             pass
 
         governance_info = {
@@ -975,7 +975,7 @@ def _collect_strategy_status(now_utc: datetime) -> Dict[str, Any]:
             "total_trials_searched": int((triage_res.get("counts") or {}).get("total_trials_searched") or 0),
         }
         sources.append("strategy_lab_12stage")
-    except Exception:  # noqa: BLE001
+    except Exception:
         pass
 
     # Unified V5.3 Authoritative Formal Signal Ledger & Virtual Accounts (Manual Ch. 11 & 12)
@@ -1038,7 +1038,7 @@ def _collect_strategy_status(now_utc: datetime) -> Dict[str, Any]:
             ],
         }
         sources.append("v5_formal_signal_ledger")
-    except Exception:  # noqa: BLE001
+    except Exception:
         pass
 
     return {
@@ -1358,7 +1358,7 @@ def generate_daily_report(
     # 1. US overview (kept for backward compatibility in API/tests; reused by US market section)
     try:
         us_overview = gateway.get_market_overview() or {}
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:
         logger.warning("get_market_overview failed during daily report: %s", type(exc).__name__)
         us_overview = {"indices": {}, "market_regime": None, "vix_level": None, "vix_available": False}
 
@@ -1389,7 +1389,7 @@ def generate_daily_report(
                 equity = eq if eq > 0 else None
         finally:
             db.close()
-    except Exception:  # noqa: BLE001
+    except Exception:
         equity = None
 
     # 4. Evaluate universe
@@ -1505,7 +1505,7 @@ def generate_daily_report(
                 l2_signals.append(item)
             else:
                 l3_signals.append(item)
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:
             failed.append({"symbol": str(sym), "reason": type(exc).__name__})
 
     l1_signals.sort(key=lambda x: float(x["risk_score"]), reverse=True)
@@ -1706,7 +1706,7 @@ def generate_daily_report(
             db.commit()
             db.refresh(rec)
             brief_id = rec.id
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:
             db.rollback()
             persist_error = f"{type(exc).__name__}: {exc}"
             logger.error("Failed to persist daily report %s: %s", date_bjt, persist_error)

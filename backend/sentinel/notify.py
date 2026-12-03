@@ -110,7 +110,7 @@ def _load_saved_webhook() -> Dict[str, Any]:
         from trend.monitor import _load_webhook_row
 
         return _load_webhook_row() or {}
-    except Exception:  # noqa: BLE001
+    except Exception:
         return {}
 
 
@@ -124,7 +124,7 @@ def unified_channels_status() -> Dict[str, Dict[str, Any]]:
         saved_r = get_report_settings().get("recipients") or []
         if saved_r:
             recips = saved_r
-    except Exception:  # noqa: BLE001
+    except Exception:
         pass
 
     wh = _load_saved_webhook()
@@ -215,7 +215,7 @@ def format_signal_event_payload(ev: Dict[str, Any]) -> Dict[str, str]:
     if isinstance(hist, str):
         try:
             hist = json.loads(hist)
-        except Exception:  # noqa: BLE001
+        except Exception:
             hist = {}
     if hist.get("win_rate_pct") is not None:
         hist_str = (
@@ -323,7 +323,7 @@ def _send_telegram(title: str, body: str, timeout: float = 10.0) -> Dict[str, An
             return {"ok": True, "status": "SENT", "provider": "telegram", "message_id": f"tg:{mid}" if mid else "tg:ok", "latency_ms": lat}
         desc = data.get("description") if isinstance(data, dict) else ""
         return {"ok": False, "status": "FAILED", "provider": "telegram", "error": _sanitize_error(f"Telegram HTTP {resp.status_code}: {desc}"), "latency_ms": lat}
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:
         return {"ok": False, "status": "FAILED", "provider": "telegram", "error": _sanitize_error(f"{type(exc).__name__}: {exc}"), "latency_ms": round((time.perf_counter() - t0) * 1000.0, 1)}
 
 
@@ -350,7 +350,7 @@ def _send_bark(title: str, body: str, *, level: str = "L2", url: str = "", timeo
             return {"ok": True, "status": "SENT", "provider": "bark", "message_id": f"bark:{int(time.time())}", "latency_ms": lat}
         msg = data.get("message") if isinstance(data, dict) else ""
         return {"ok": False, "status": "FAILED", "provider": "bark", "error": _sanitize_error(f"Bark HTTP {resp.status_code}: {msg}"), "latency_ms": lat}
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:
         return {"ok": False, "status": "FAILED", "provider": "bark", "error": _sanitize_error(f"{type(exc).__name__}: {exc}"), "latency_ms": round((time.perf_counter() - t0) * 1000.0, 1)}
 
 
@@ -371,7 +371,7 @@ def _send_pushplus(title: str, body: str, timeout: float = 10.0) -> Dict[str, An
             mid = str(data.get("data") or "") if isinstance(data, dict) else ""
             return {"ok": True, "status": "SENT", "provider": "pushplus", "message_id": f"pp:{mid}" if mid else f"pp:{int(time.time())}", "latency_ms": lat}
         return {"ok": False, "status": "FAILED", "provider": "pushplus", "error": _sanitize_error(f"PushPlus HTTP {resp.status_code} code={data.get('code') if isinstance(data, dict) else ''}"), "latency_ms": lat}
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:
         return {"ok": False, "status": "FAILED", "provider": "pushplus", "error": _sanitize_error(f"{type(exc).__name__}: {exc}"), "latency_ms": round((time.perf_counter() - t0) * 1000.0, 1)}
 
 
@@ -386,7 +386,7 @@ def _send_discord(title: str, body: str, timeout: float = 10.0) -> Dict[str, Any
         if 200 <= resp.status_code < 300:
             return {"ok": True, "status": "SENT", "provider": "discord", "message_id": f"dc:{int(time.time())}", "latency_ms": lat}
         return {"ok": False, "status": "FAILED", "provider": "discord", "error": _sanitize_error(f"Discord HTTP {resp.status_code}"), "latency_ms": lat}
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:
         return {"ok": False, "status": "FAILED", "provider": "discord", "error": _sanitize_error(f"{type(exc).__name__}: {exc}"), "latency_ms": round((time.perf_counter() - t0) * 1000.0, 1)}
 
 
@@ -431,7 +431,7 @@ def _send_saved_webhook(
         if 200 <= resp.status_code < 300:
             return {"ok": True, "status": "SENT", "provider": provider, "message_id": f"wh:{provider}:{int(time.time())}", "latency_ms": lat}
         return {"ok": False, "status": "FAILED", "provider": provider, "error": _sanitize_error(f"Webhook HTTP {resp.status_code}"), "latency_ms": lat}
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:
         return {"ok": False, "status": "FAILED", "provider": provider, "error": _sanitize_error(f"{type(exc).__name__}: {exc}"), "latency_ms": round((time.perf_counter() - t0) * 1000.0, 1)}
 
 
@@ -609,7 +609,7 @@ def dispatch_unified_notification(
                 saved_r = get_report_settings().get("recipients") or []
                 if saved_r:
                     recips = saved_r
-            except Exception:  # noqa: BLE001
+            except Exception:
                 pass
             html_out = html_body or (
                 f'<div style="font-family:sans-serif;max-width:600px;margin:0 auto;padding:16px;">'

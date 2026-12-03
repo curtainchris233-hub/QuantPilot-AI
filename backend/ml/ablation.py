@@ -124,7 +124,7 @@ def run_orderflow_ablation_experiment(
         }
 
     labeled_all = apply_triple_barrier_labeling(feat_28, horizon=horizon)
-    settled = labeled_all[(labeled_all["label_settled"] == True) & labeled_all["y_long"].notna()].copy()  # noqa: E712
+    settled = labeled_all[(labeled_all["label_settled"].astype(bool)) & labeled_all["y_long"].notna()].copy()
 
     train_df, oos_df = _purged_chronological_split(settled, horizon=horizon)
     if len(train_df) < 40 or len(oos_df) < 15:

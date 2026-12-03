@@ -227,7 +227,7 @@ def get_macro_calendar_snapshot(
                 events = list(raw)
             else:
                 events = parse_forexfactory_events(raw)
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:
             logger.debug("Injected macro calendar fetcher failed: %s", exc)
             degraded = True
     else:
@@ -242,7 +242,7 @@ def get_macro_calendar_snapshot(
                 events = _fetch_forexfactory_raw(timeout=DEFAULT_TIMEOUT_SECONDS)
                 with _CAL_LOCK:
                     _CAL_CACHE = (time.monotonic(), DEFAULT_CACHE_TTL_SECONDS, list(events), False)
-            except Exception as exc:  # noqa: BLE001
+            except Exception as exc:
                 logger.debug("Macro calendar fetch degraded: %s", exc)
                 degraded = True
                 with _CAL_LOCK:

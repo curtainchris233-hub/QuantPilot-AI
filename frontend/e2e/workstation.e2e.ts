@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import AxeBuilder from "@axe-core/playwright";
 
 const PRIMARY_ROUTES = [
   "/",
@@ -2694,5 +2695,53 @@ test.describe("QuantPilot AI v4.5.0 Web Workstation Smoke & 390px Responsive Sui
       await expect(page.locator("h1").first()).toBeVisible();
     }
     expect(pageErrors).toEqual([]);
+  });
+
+  test("enforces per-request nonce CSP without unsafe-inline in script-src and passes WCAG 2.2 AA axe-core audit with 0 critical/serious violations", async ({
+    page,
+  }) => {
+    const cspErrors: string[] = [];
+    page.on("console", (msg) => {
+      if (msg.type() === "error" && /Content Security Policy|CSP/i.test(msg.text())) {
+        cspErrors.push(msg.text());
+      }
+    });
+
+    const firstResp = await page.goto("/", { waitUntil: "domcontentloaded" });
+    expect(firstResp).not.toBeNull();
+    const cspHeader = firstResp?.headers()["content-security-policy"] || "";
+    expect(cspHeader).toContain("script-src");
+    expect(cspHeader).toMatch(/script-src[^;]*'nonce-[A-Za-z0-9+/=]+'/);
+    expect(cspHeader).not.toMatch(/script-src[^;]*'unsafe-inline'/);
+    const secondResp = await page.goto("/screener", { waitUntil: "domcontentloaded" });
+    const cspHeader2 = secondResp?.headers()["content-security-policy"] || "";
+    expect(cspHeader2).toMatch(/script-src[^;]*'nonce-[A-Za-z0-9+/=]+'/);
+    expect(cspHeader2).not.toEqual(cspHeader);
+
+    // Run automated WCAG 2.2 AA axe-core scan across representative core routes
+    const auditRoutes = ["/", "/screener", "/signals", "/predictions", "/login"];
+    for (const routePath of auditRoutes) {
+      await page.goto(routePath, { waitUntil: "domcontentloaded" });
+      await expect(page.locator("h1").first()).toBeVisible();
+      await page.waitForTimeout(300);
+      const results = await new AxeBuilder({ page })
+        .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"])
+        .analyze();
+      const blocking = results.violations.filter(
+        (v) => v.impact === "critical" || v.impact === "serious",
+      );
+      expect(
+        blocking.map((v) => ({
+          route: routePath,
+          id: v.id,
+          impact: v.impact,
+          help: v.help,
+          nodes: v.nodes.slice(0, 3).map((n) => n.html.slice(0, 140)),
+        })),
+        `WCAG 2.2 AA critical/serious violations on ${routePath}`,
+      ).toEqual([]);
+    }
+
+    expect(cspErrors).toEqual([]);
   });
 });

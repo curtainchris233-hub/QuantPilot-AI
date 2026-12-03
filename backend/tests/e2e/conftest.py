@@ -2189,7 +2189,7 @@ def provider_harness(monkeypatch: pytest.MonkeyPatch) -> ProviderHarness:
 
         if hasattr(_gw, "resilience") and hasattr(_gw.resilience, "reset"):
             _gw.resilience.reset()
-    except Exception:  # noqa: BLE001
+    except Exception:
         pass
 
     harness = ProviderHarness()

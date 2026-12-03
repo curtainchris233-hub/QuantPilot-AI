@@ -58,7 +58,7 @@ class AlertDispatcher:
                 body_json = resp.json()
                 if isinstance(body_json, dict) and body_json.get("message"):
                     detail = f": {body_json['message']}"
-            except Exception:  # noqa: BLE001
+            except Exception:
                 pass
             raise RuntimeError(f"Resend HTTP {resp.status_code}{detail}")
 

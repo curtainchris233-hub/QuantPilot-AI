@@ -41,7 +41,7 @@ def sanitize_provider_error(raw: Any, limit: int = 480) -> str:
         from engine.email_vault import resolve_effective_resend_credentials
 
         dyn_key = str(resolve_effective_resend_credentials().get("api_key") or "")
-    except Exception:  # noqa: BLE001
+    except Exception:
         dyn_key = ""
     for secret in (settings.RESEND_API_KEY, settings.SMTP_PASSWORD, dyn_key):
         s = (secret or "").strip()
@@ -204,7 +204,7 @@ def _effective_resend_vault() -> Dict[str, Any]:
         from engine.email_vault import resolve_effective_resend_credentials
 
         return resolve_effective_resend_credentials()
-    except Exception:  # noqa: BLE001
+    except Exception:
         return {
             "api_key": (settings.RESEND_API_KEY or "").strip(),
             "recipients": [],
@@ -300,7 +300,7 @@ def resolve_alert_recipients(override: Any = None) -> List[str]:
                         return parsed
         finally:
             db.close()
-    except Exception:  # noqa: BLE001
+    except Exception:
         pass
     return []
 
@@ -410,7 +410,7 @@ class ResendProvider:
         body: Any
         try:
             body = resp.json()
-        except Exception:  # noqa: BLE001
+        except Exception:
             body = {"raw": resp.text[:300]}
         if resp.status_code < 300 and isinstance(body, dict) and body.get("id"):
             return EmailSendResult(
@@ -497,7 +497,7 @@ class SmtpProvider:
             finally:
                 try:
                     server.quit()
-                except Exception:  # noqa: BLE001
+                except Exception:
                     pass
         except smtplib.SMTPAuthenticationError as exc:
             return EmailSendResult(
@@ -574,7 +574,7 @@ def send_email(msg: OutgoingEmail, provider: Optional[str] = None) -> EmailSendR
         )
     try:
         return prov.send(msg)
-    except Exception as exc:  # noqa: BLE001 - defensive: providers should not raise
+    except Exception as exc:  # defensive: providers should not raise
         logger.warning("Email provider %s raised %s", prov.name, type(exc).__name__)
         return EmailSendResult(
             ok=False, status="FAILED", provider=prov.name,

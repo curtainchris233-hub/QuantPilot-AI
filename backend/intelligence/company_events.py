@@ -319,7 +319,7 @@ def get_company_events_intelligence(symbol: str, *, limit: int = 12, timeout: fl
             else:
                 quality_status = "PARTIAL"
                 source_note_zh = "暂未在 SEC 索引中找到该代码的 CIK 编号（可能是 ETF 或非 SEC 申报主体）。"
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:
             logger.debug("SEC submissions fetch failed for %s: %s", canon, type(exc).__name__)
             quality_status = "DEGRADED"
             source_note_zh = "当前网络暂未拉回 SEC EDGAR 公告列表，可直接点开下方官方入口查证原文。"

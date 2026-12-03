@@ -303,7 +303,7 @@ def get_universe():
         opts = list_all_universe_options()
         wl_total = opts.get("watchlist_total")
         wl_groups = opts.get("watchlist_groups") or []
-    except Exception:  # noqa: BLE001
+    except Exception:
         pass
 
     return {
@@ -349,7 +349,7 @@ def scan_stocks(filters: Optional[Dict[str, Any]] = Body(default={})):
     # Prefetch shared market overview and regional benchmark bars once outside per-symbol evaluation
     try:
         shared_overview = gateway.get_market_overview()
-    except Exception:  # noqa: BLE001
+    except Exception:
         shared_overview = None
 
     bench_cache: Dict[str, Any] = {}
@@ -363,7 +363,7 @@ def scan_stocks(filters: Optional[Dict[str, Any]] = Body(default={})):
                 else:
                     b_bars = gateway.get_historical_bars(b_sym, period="1y")
                 bench_cache[b_sym] = b_bars or []
-        except Exception:  # noqa: BLE001
+        except Exception:
             pass
 
     def _eval_one(sym: str) -> Dict[str, Any]:
@@ -467,7 +467,7 @@ def scan_stocks(filters: Optional[Dict[str, Any]] = Body(default={})):
                 sym_k = fut_map[fut]
                 try:
                     ordered_res[sym_k] = fut.result()
-                except Exception as exc:  # noqa: BLE001
+                except Exception as exc:
                     logger.warning("Screener evaluation failed for %s: %s", sym_k, exc)
                     ordered_res[sym_k] = {"_kind": "error", "symbol": sym_k, "message": f"评估失败：{type(exc).__name__}"}
             raw_outcomes = [ordered_res[s] for s in target_symbols]
@@ -475,7 +475,7 @@ def scan_stocks(filters: Optional[Dict[str, Any]] = Body(default={})):
         for s in target_symbols:
             try:
                 raw_outcomes.append(_eval_one(s))
-            except Exception as exc:  # noqa: BLE001
+            except Exception as exc:
                 logger.warning("Screener evaluation failed for %s: %s", s, exc)
                 raw_outcomes.append({"_kind": "error", "symbol": s, "message": f"评估失败：{type(exc).__name__}"})
 

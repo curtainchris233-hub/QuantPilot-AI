@@ -378,7 +378,7 @@ def get_sector_heatmap(
                 "as_of": None,
                 "available": False,
             }
-        except Exception:  # noqa: BLE001
+        except Exception:
             return {
                 "symbol": sym,
                 "name": meta["name"],
@@ -629,7 +629,7 @@ async def stream_market_quotes(
         for sym in canonical_list:
             try:
                 out.append(gateway.get_quote(sym))
-            except Exception:  # noqa: BLE001
+            except Exception:
                 out.append({"symbol": sym, "price": None, "quality_status": QualityStatus.UNAVAILABLE})
         return out
 

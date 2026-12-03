@@ -173,7 +173,7 @@ def _acquire_pg_fleet_advisory_lock(db: Any) -> None:
         bind = db.get_bind()
         if bind is not None and getattr(bind.dialect, "name", "") == "postgresql":
             db.execute(text("SELECT pg_advisory_xact_lock(:k)"), {"k": _PG_FLEET_ADVISORY_LOCK_KEY})
-    except Exception:  # noqa: BLE001
+    except Exception:
         pass
 
 
@@ -190,7 +190,7 @@ def dedupe_default_shadow_fleet(*, dry_run: bool = False) -> Dict[str, Any]:
         active_versions = (
             db.query(EngineStrategyVersion)
             .filter(
-                EngineStrategyVersion.is_archived == False,  # noqa: E712
+                EngineStrategyVersion.is_archived.is_(False),
                 EngineStrategyVersion.template_id.like("autopilot_%"),
             )
             .order_by(EngineStrategyVersion.id.asc())
@@ -263,16 +263,43 @@ def dedupe_default_shadow_fleet(*, dry_run: bool = False) -> Dict[str, Any]:
 def ensure_default_shadow_fleet() -> Dict[str, Any]:
     """Atomically & idempotently ensure the default Virtual-Paper shadow strategies & deployments exist.
 
-    Uses process lock + PostgreSQL `pg_advisory_xact_lock` + DB partial unique index fallback
-    so concurrent serverless cold starts NEVER create duplicate strategy rows (DATA-01).
+    Uses a 1-query fast-path when all default templates already have active deployments, and falls back to
+    process lock + PostgreSQL `pg_advisory_xact_lock` + DB partial unique indexes so concurrent serverless
+    cold starts NEVER create duplicate strategy rows (DATA-01).
     """
     database.ensure_engine_tables()
+    expected_templates = {spec["template_id"] for spec in DEFAULT_SHADOW_FLEET}
     with _FLEET_SEED_LOCK:
         db = database.SessionLocal()
         created_versions = 0
         created_deployments = 0
         deployment_ids: List[int] = []
         try:
+            existing_rows = (
+                db.query(EngineStrategyVersion.template_id, EngineDeployment.id)
+                .join(EngineDeployment, EngineDeployment.version_id == EngineStrategyVersion.id)
+                .filter(
+                    EngineStrategyVersion.is_archived.is_(False),
+                    EngineStrategyVersion.template_id.in_(expected_templates),
+                    EngineDeployment.mode == "VIRTUAL_PAPER",
+                    EngineDeployment.is_archived.is_(False),
+                )
+                .order_by(EngineDeployment.id.asc())
+                .all()
+            )
+            seen_templates: dict[str, int] = {}
+            for tpl_id, dep_id in existing_rows:
+                key = str(tpl_id or "")
+                if key and key not in seen_templates:
+                    seen_templates[key] = int(dep_id)
+            if expected_templates.issubset(seen_templates.keys()):
+                return {
+                    "ensured": True,
+                    "created_versions": 0,
+                    "created_deployments": 0,
+                    "default_deployment_ids": [seen_templates[spec["template_id"]] for spec in DEFAULT_SHADOW_FLEET],
+                }
+
             _acquire_pg_fleet_advisory_lock(db)
             for spec in DEFAULT_SHADOW_FLEET:
                 tpl_id = spec["template_id"]
@@ -283,7 +310,7 @@ def ensure_default_shadow_fleet() -> Dict[str, Any]:
                     db.query(EngineStrategyVersion)
                     .filter(
                         EngineStrategyVersion.template_id == tpl_id,
-                        EngineStrategyVersion.is_archived == False,  # noqa: E712
+                        EngineStrategyVersion.is_archived.is_(False),
                     )
                     .order_by(EngineStrategyVersion.id.asc())
                     .first()
@@ -323,7 +350,7 @@ def ensure_default_shadow_fleet() -> Dict[str, Any]:
                             db.query(EngineStrategyVersion)
                             .filter(
                                 EngineStrategyVersion.template_id == tpl_id,
-                                EngineStrategyVersion.is_archived == False,  # noqa: E712
+                                EngineStrategyVersion.is_archived.is_(False),
                             )
                             .order_by(EngineStrategyVersion.id.asc())
                             .first()
@@ -336,7 +363,7 @@ def ensure_default_shadow_fleet() -> Dict[str, Any]:
                     .filter(
                         EngineDeployment.version_id == ver.id,
                         EngineDeployment.mode == "VIRTUAL_PAPER",
-                        EngineDeployment.is_archived == False,  # noqa: E712
+                        EngineDeployment.is_archived.is_(False),
                     )
                     .order_by(EngineDeployment.id.asc())
                     .first()
@@ -375,7 +402,7 @@ def ensure_default_shadow_fleet() -> Dict[str, Any]:
                             .filter(
                                 EngineDeployment.version_id == ver.id,
                                 EngineDeployment.mode == "VIRTUAL_PAPER",
-                                EngineDeployment.is_archived == False,  # noqa: E712
+                                EngineDeployment.is_archived.is_(False),
                             )
                             .order_by(EngineDeployment.id.asc())
                             .first()
@@ -426,7 +453,7 @@ def _fast_fx_rates_to_usd_and_cny() -> Dict[str, Any]:
                 fx_updated_at = mem.get("fetched_at_utc") or _iso_utc(datetime.now(timezone.utc))
             if r_map.get("HKD") and float(r_map["HKD"]) > 1.0:
                 hkd_usd = 1.0 / float(r_map["HKD"])
-    except Exception:  # noqa: BLE001
+    except Exception:
         pass
     return {
         "USD_TO_USD": 1.0,
@@ -540,7 +567,7 @@ def get_shadow_autopilot_status(*, ensure_fleet: bool = True) -> Dict[str, Any]:
     if ensure_fleet:
         try:
             ensure_default_shadow_fleet()
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:
             logger.warning("Default shadow fleet bootstrap skipped: %s", exc)
 
     fx = _fast_fx_rates_to_usd_and_cny()
@@ -715,7 +742,7 @@ def run_shadow_autopilot_cycle(
         deps = (
             db.query(EngineDeployment)
             .filter(
-                EngineDeployment.is_archived == False,  # noqa: E712
+                EngineDeployment.is_archived.is_(False),
                 EngineDeployment.status.in_(("RUNNING", "DATA_BLOCKED")),
             )
             .order_by(EngineDeployment.id.asc())
@@ -759,7 +786,7 @@ def run_shadow_autopilot_cycle(
             for sig in res.get("new_signals") or []:
                 if sig.get("id") is not None:
                     emitted_signal_dicts.append({**sig, "_dep_meta": dep_obj})
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:
             logger.warning("Shadow autopilot step skipped for deployment %s: %s", dep_id, exc)
             errors.append({"deployment_id": dep_id, "error": str(exc)[:240]})
 
@@ -769,7 +796,7 @@ def run_shadow_autopilot_cycle(
             from trading.shadow_engine import step_all_running_shadow_sessions
 
             legacy_shadow_result = step_all_running_shadow_sessions(force_refresh=False)
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:
             logger.debug("Legacy shadow session step skipped: %s", exc)
 
     status_after = get_shadow_autopilot_status(ensure_fleet=False)

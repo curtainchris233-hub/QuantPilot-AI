@@ -193,7 +193,7 @@ def build_deviation_and_ownership_audit(
         guardian_rows = (
             db.query(EngineDeployment)
             .filter(
-                EngineDeployment.is_archived == False,  # noqa: E712
+                EngineDeployment.is_archived.is_(False),
                 EngineDeployment.guardian_state.in_(("WATCH", "PAUSED_BY_GUARDIAN")),
             )
             .order_by(EngineDeployment.updated_at.desc())

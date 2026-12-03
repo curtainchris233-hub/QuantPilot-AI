@@ -249,7 +249,7 @@ def test_data01_shadow_fleet_idempotency_and_read_only_get():
             v.template_id
             for v in db.query(EngineStrategyVersion)
             .filter(
-                EngineStrategyVersion.is_archived == False,  # noqa: E712
+                EngineStrategyVersion.is_archived.is_(False),
                 EngineStrategyVersion.template_id.in_([s["template_id"] for s in DEFAULT_SHADOW_FLEET]),
             )
             .all()

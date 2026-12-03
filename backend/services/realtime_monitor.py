@@ -111,11 +111,11 @@ def ensure_durable_job_run_schema(target_engine=None) -> None:
                             try:
                                 with conn.begin_nested():
                                     conn.execute(sa_text(f"ALTER TABLE background_job_runs ADD COLUMN {col} {ddl}"))
-                            except Exception as exc:  # noqa: BLE001
+                            except Exception as exc:
                                 msg = str(exc).lower()
                                 if "duplicate column" not in msg and "already exists" not in msg:
                                     logger.warning("Could not add background_job_runs.%s: %s", col, exc)
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:
             logger.debug("ensure_durable_job_run_schema inspection skipped: %s", exc)
         if target_engine is None:
             _durable_monitor_ready_engine_id = id(eng)
@@ -150,7 +150,7 @@ def _parse_ts(raw: Any) -> Optional[datetime]:
     try:
         dt = datetime.fromisoformat(str(raw).strip().replace("Z", "+00:00"))
         return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
-    except Exception:  # noqa: BLE001
+    except Exception:
         return None
 
 
@@ -211,7 +211,7 @@ def _load_historical_stats_cache() -> Dict[str, Any]:
                 "brier_score": cal.get("brier_score"),
             },
         }
-    except Exception:  # noqa: BLE001
+    except Exception:
         return {"LONG": {}, "EXIT": {}}
 
 
@@ -248,7 +248,7 @@ def _build_monitor_universe(explicit: Optional[Sequence[str]] = None) -> List[st
             _add(sym)
         for item in (get_watchlist() or {}).get("items") or []:
             _add(item.get("canonical_symbol") or item.get("symbol") or "")
-    except Exception:  # noqa: BLE001
+    except Exception:
         pass
 
     for s in cfg.get("default_universe") or settings.DEFAULT_UNIVERSE:
@@ -265,7 +265,7 @@ def serialize_signal_event(row: SignalEvent) -> Dict[str, Any]:
     if row.historical_stats_json:
         try:
             hist = json.loads(row.historical_stats_json)
-        except Exception:  # noqa: BLE001
+        except Exception:
             hist = None
     payload_meta: Dict[str, Any] = {}
     if row.payload_json:
@@ -273,7 +273,7 @@ def serialize_signal_event(row: SignalEvent) -> Dict[str, Any]:
             parsed_p = json.loads(row.payload_json)
             if isinstance(parsed_p, dict):
                 payload_meta = parsed_p
-        except Exception:  # noqa: BLE001
+        except Exception:
             payload_meta = {}
     tier = getattr(row, "signal_tier", None) or "RESEARCH_CANDIDATE"
     market_ts_iso = row.market_event_ts.isoformat() if row.market_event_ts else None
@@ -383,7 +383,7 @@ def upsert_signal_event(
             if latest.payload_json:
                 try:
                     prev_sub = str(json.loads(latest.payload_json).get("sub_type") or "")
-                except Exception:  # noqa: BLE001
+                except Exception:
                     prev_sub = ""
             new_sub = str(candidate.get("sub_type") or "")
             escalated_same_l1 = level == "L1" and new_sub == "RISK_EXIT" and prev_sub == "LOGIC_INVALIDATED"
@@ -799,7 +799,7 @@ def claim_durable_job_run(
             from sentinel.lease_lock import release_worker_lease
 
             release_worker_lease(lease_name, eff_owner, target_engine=database.engine)
-        except Exception:  # noqa: BLE001
+        except Exception:
             pass
         raise
     finally:
@@ -922,7 +922,7 @@ def complete_durable_job_run(
             from sentinel.lease_lock import release_worker_lease
 
             release_worker_lease(lease_name, owner_id, target_engine=database.engine)
-        except Exception:  # noqa: BLE001
+        except Exception:
             pass
 
     if updated:
@@ -979,7 +979,7 @@ def durable_job_run_guard(
                     lease_name=claim["lease_name"],
                 )
                 ctx_state["completed"] = True
-            except Exception:  # noqa: BLE001
+            except Exception:
                 pass
         raise
     finally:
@@ -993,7 +993,7 @@ def durable_job_run_guard(
                     stage="COMPLETED",
                     lease_name=claim["lease_name"],
                 )
-            except Exception:  # noqa: BLE001
+            except Exception:
                 pass
 
 
@@ -1126,7 +1126,7 @@ def run_monitor_cycle(
                     )
             finally:
                 db.close()
-        except Exception:  # noqa: BLE001
+        except Exception:
             holdings = {}
 
         max_stale_s = max(60, int(settings.MONITOR_MAX_STALE_SECONDS or 900))
@@ -1295,7 +1295,7 @@ def run_monitor_cycle(
                                             strategy_version_tag=ver_row.version_tag,
                                             expected_return_pct=_safe_float(exp_m.get("oos_return_pct")),
                                         )
-                    except Exception as exc_v:  # noqa: BLE001
+                    except Exception as exc_v:
                         logger.debug("Verified strategy scan skipped for %s: %s", canon, exc_v)
 
                 # 1b) Strategy / DecisionMatrix evaluation (L1 risk / L2 research candidate / L3)
@@ -1514,7 +1514,7 @@ def run_monitor_cycle(
                                 if res["notification"]:
                                     notifications_sent += res["notification"]["sent_count"]
 
-            except Exception as exc:  # noqa: BLE001
+            except Exception as exc:
                 errors.append({"symbol": canon, "error": type(exc).__name__})
 
         # 4) Invalidate any active events whose conditions broke or expired
@@ -1532,7 +1532,7 @@ def run_monitor_cycle(
             from strategy_lab.registry import evaluate_strategy_drift_and_health
 
             evaluate_strategy_drift_and_health(dispatch_notifications=dispatch_notifications)
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:
             logger.debug("Strategy drift sweep skipped: %s", exc)
 
         # 5) Price/SMA alerts sweep (on already-refreshed quotes)
@@ -1542,7 +1542,7 @@ def run_monitor_cycle(
                 from services.price_alerts import check_all_price_alerts
 
                 price_alert_summary = check_all_price_alerts(force_refresh=False)
-            except Exception as exc:  # noqa: BLE001
+            except Exception as exc:
                 errors.append({"symbol": "PRICE_ALERTS", "error": type(exc).__name__})
 
         # 6) Optional trend structure delta sweep
@@ -1552,7 +1552,7 @@ def run_monitor_cycle(
                 from trend.monitor import scan_watchlist_trends
 
                 trend_summary = scan_watchlist_trends(trigger_alerts=True, force_refresh=False)
-            except Exception as exc:  # noqa: BLE001
+            except Exception as exc:
                 errors.append({"symbol": "TREND_MONITOR", "error": type(exc).__name__})
 
         total_universe_count = len(target_universe)
@@ -1636,7 +1636,7 @@ def run_monitor_cycle(
             "errors": errors,
             "ran_at": started.isoformat(),
         }
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:
         err_msg = f"{type(exc).__name__}: {exc}"
         record_job_run(
             "monitor_cycle",
@@ -1661,7 +1661,7 @@ def run_monitor_cycle(
                     channels=channels,
                     confirmed_ts=_utc_now(),
                 )
-            except Exception:  # noqa: BLE001
+            except Exception:
                 pass
         raise
 
@@ -1767,7 +1767,7 @@ def get_system_reliability_status() -> Dict[str, Any]:
             if latest and latest.summary_json:
                 try:
                     parsed_summary = json.loads(latest.summary_json)
-                except Exception:  # noqa: BLE001
+                except Exception:
                     parsed_summary = None
             if latest and latest.finished_at:
                 age_s = max(0.0, round((now_naive - latest.finished_at).total_seconds(), 1))
@@ -1794,7 +1794,7 @@ def get_system_reliability_status() -> Dict[str, Any]:
                     if not rcfg.get("enabled", True):
                         is_stale = False
                         stale_reason_zh = "定时邮件外发已在设置中关闭（仍可手动站内生成）"
-                except Exception:  # noqa: BLE001
+                except Exception:
                     pass
             jobs_status.append(
                 {
@@ -1871,7 +1871,7 @@ def get_system_reliability_status() -> Dict[str, Any]:
                 )
         finally:
             db_l.close()
-    except Exception:  # noqa: BLE001
+    except Exception:
         active_leases = []
 
     latest_hb = None
@@ -1885,7 +1885,7 @@ def get_system_reliability_status() -> Dict[str, Any]:
         from data_gateway.scheduler import scheduler
 
         sched_running = bool(scheduler.running)
-    except Exception:  # noqa: BLE001
+    except Exception:
         sched_running = False
 
     return {

@@ -166,12 +166,12 @@ def update_bypass(payload):
 
 
 def read_staged(request):
-    for delay in (1, 2, 4, 8, None):
+    for delay in (2, 4, 8, 12, None):
         try:
-            with opener.open(request, timeout=48) as response:
+            with opener.open(request, timeout=60) as response:
                 return response.read()
         except HTTPError as exc:
-            warming_up = exc.code in (401, 403)
+            warming_up = exc.code in (401, 403, 502, 503, 504)
             if exc.code == 302:
                 location = urlsplit(exc.headers.get("Location", ""))
                 warming_up = (
@@ -181,7 +181,13 @@ def read_staged(request):
                 )
             if delay is None or not warming_up:
                 raise
+            print(f"Staged {path} warming up (HTTP {exc.code}); retrying in {delay}s...", file=sys.stderr)
             exc.close()
+            time.sleep(delay)
+        except OSError as exc:
+            if delay is None:
+                raise
+            print(f"Staged {path} transient network/cold-start error ({type(exc).__name__}: {exc}); retrying in {delay}s...", file=sys.stderr)
             time.sleep(delay)
 
 
@@ -191,7 +197,10 @@ try:
         request = Request(url + path, headers={"x-vercel-protection-bypass": secret})
         body = read_staged(request)
         if path == "/healthz":
-            passed = json.loads(body).get("status") == "HEALTHY"
+            parsed = json.loads(body)
+            passed = parsed.get("status") == "HEALTHY"
+            if not passed:
+                print(f"Unexpected /healthz payload: {parsed!r}", file=sys.stderr)
         else:
             passed = b"QuantPilot AI" in body
         if not passed:
@@ -199,9 +208,14 @@ try:
     finally:
         update_bypass({"revoke": {"secret": secret, "regenerate": False}})
 except HTTPError as exc:
-    sys.exit(f"Staged verification at {path} failed (HTTP {exc.code}).")
-except (OSError, ValueError):
-    sys.exit(f"Staged verification at {path} failed.")
+    detail = ""
+    try:
+        detail = exc.read().decode("utf-8", errors="replace")[:240].strip()
+    except Exception:
+        pass
+    sys.exit(f"Staged verification at {path} failed (HTTP {exc.code}): {detail}")
+except (OSError, ValueError) as exc:
+    sys.exit(f"Staged verification at {path} failed ({type(exc).__name__}: {exc}).")
 print(f"Verified staged deployment at {path}.")
 PY_PROBE
 }
@@ -218,24 +232,32 @@ previous_web=$(read_deployment "$web_host" "$web_project")
 check_release_commit
 
 verify_live() {
-    local health strategies home_html risk_html robots_txt sitemap_xml autopilot_status daily_brief research_nvda cron_status run_status engine web
-    for attempt in 1 2 3 4; do
+    local health="" strategies="" home_html="" home_headers="" risk_html="" robots_txt="" sitemap_xml="" autopilot_status="" daily_brief="" research_nvda="" cron_status="" run_status="" engine="" web=""
+    for attempt in 1 2 3 4 5; do
+        cron_status=""
+        run_status=""
         engine=$(read_deployment "$engine_host" "$engine_project") || engine=""
         web=$(read_deployment "$web_host" "$web_project") || web=""
-        if [[ "$engine" == "$new_engine" && "$web" == "$new_web" ]] &&
-            health=$(curl -fsS --max-time 25 "https://$engine_host/healthz") &&
-            strategies=$(curl -fsS --max-time 40 "https://$web_host/api/backtest/strategies") &&
-            home_html=$(curl -fsS --max-time 30 "https://$web_host/") &&
-            risk_html=$(curl -fsS --max-time 30 "https://$web_host/signals?tab=risk") &&
+        if [[ "$engine" != "$new_engine" || "$web" != "$new_web" ]]; then
+            echo "Attempt $attempt: waiting for live aliases (engine=$engine web=$web)..." >&2
+            sleep 5
+            continue
+        fi
+        if health=$(curl -fsS --max-time 35 "https://$engine_host/healthz") &&
+            strategies=$(curl -fsS --max-time 45 "https://$web_host/api/backtest/strategies") &&
+            home_headers=$(curl -fsS -D - -o /dev/null --max-time 35 "https://$web_host/") &&
+            home_html=$(curl -fsS --max-time 35 "https://$web_host/") &&
+            risk_html=$(curl -fsS --max-time 35 "https://$web_host/signals?tab=risk") &&
             robots_txt=$(curl -fsS --max-time 20 "https://$web_host/robots.txt") &&
             sitemap_xml=$(curl -fsS --max-time 20 "https://$web_host/sitemap.xml") &&
-            autopilot_status=$(curl -fsS --max-time 30 "https://$web_host/api/engine/autopilot/status") &&
-            daily_brief=$(curl -fsS --max-time 30 "https://$web_host/api/engine/autopilot/daily-brief") &&
-            research_nvda=$(curl -fsS --max-time 45 "https://$web_host/api/research/NVDA") &&
+            autopilot_status=$(curl -fsS --max-time 35 "https://$web_host/api/engine/autopilot/status") &&
+            daily_brief=$(curl -fsS --max-time 35 "https://$web_host/api/engine/autopilot/daily-brief") &&
+            research_nvda=$(curl -fsS --max-time 50 "https://$web_host/api/research/NVDA") &&
             cron_status=$(curl -sS --max-time 20 -o /dev/null -w '%{http_code}' "https://$web_host/api/cron/autopilot") &&
             run_status=$(curl -sS --max-time 20 -o /dev/null -w '%{http_code}' -X POST "https://$web_host/api/engine/autopilot/run") &&
             python3 -c 'import json, sys; assert json.load(sys.stdin)["status"] == "HEALTHY"' <<< "$health" &&
             python3 -c 'import json, sys; rows = json.load(sys.stdin); assert isinstance(rows, list) and len(rows) > 0' <<< "$strategies" &&
+            python3 -c 'import sys; hdrs = {k.strip().lower(): v.strip() for line in sys.stdin if ":" in line for k, v in [line.split(":", 1)]}; csp = hdrs.get("content-security-policy", ""); script_src = next((p.strip() for p in csp.split(";") if p.strip().startswith("script-src ")), ""); assert "\x27nonce-" in script_src and "\x27unsafe-inline\x27" not in script_src, f"bad CSP: {csp!r}"; assert hdrs.get("access-control-allow-origin") != "*", "HTML must not expose wildcard CORS"' <<< "$home_headers" &&
             python3 -c 'import sys; html = sys.stdin.read(); assert "QuantPilot AI" in html and "<h1" in html' <<< "$home_html" &&
             python3 -c 'import sys; html = sys.stdin.read(); assert "QuantPilot" in html and "<h1" in html' <<< "$risk_html" &&
             python3 -c 'import sys; body = sys.stdin.read(); assert "Sitemap:" in body' <<< "$robots_txt" &&
@@ -245,10 +267,11 @@ verify_live() {
             python3 -c 'import json, sys; data = json.load(sys.stdin); assert isinstance(data, dict) and data.get("symbol")' <<< "$research_nvda" &&
             [[ "$cron_status" == "401" || "$cron_status" == "403" || "$cron_status" == "503" ]] &&
             [[ "$run_status" == "401" || "$run_status" == "403" ]]; then
-            echo "Live production checks passed (healthz, strategies, SSR h1, /signals?tab=risk, robots/sitemap, autopilot/brief, research/NVDA, cron=$cron_status, anon-run=$run_status)."
+            echo "Live production checks passed (healthz, strategies, nonce-CSP/no-wildcard-CORS, SSR h1, /signals?tab=risk, robots/sitemap, autopilot/brief, research/NVDA, cron=$cron_status, anon-run=$run_status)."
             return 0
         fi
-        sleep 5
+        echo "Attempt $attempt: live production check incomplete (cron=${cron_status:-n/a}, anon-run=${run_status:-n/a}); retrying in 6s..." >&2
+        sleep 6
     done
     return 1
 }

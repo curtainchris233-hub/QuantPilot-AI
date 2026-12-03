@@ -55,9 +55,10 @@ export function EventAnalysisDrawer({
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
 
+  const activeTitle = lastActive ? lastActive.item.title : "";
   useEffect(() => {
     setFocusedEvidence(null);
-  }, [lastActive ? lastActive.item.title : ""]);
+  }, [activeTitle]);
 
   // Accessible Escape + Focus Trap + Focus Restore + Scroll Lock (reads drawerRef lazily after portal mount)
   useEffect(() => {

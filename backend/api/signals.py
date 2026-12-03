@@ -126,7 +126,7 @@ def get_active_signals():
                 l2.append(payload)
             else:
                 l3.append(payload)
-        except Exception as e:  # noqa: BLE001 - reported to the client
+        except Exception as e:  # reported to the client
             logger.warning("Signal evaluation failed for %s: %s", sym, e)
             errors.append({"symbol": sym, "message": f"评估失败：{type(e).__name__}"})
 
@@ -166,7 +166,7 @@ def get_daily_brief(force_regenerate: bool = False):
                 if record.report_json:
                     try:
                         parsed_report = json.loads(record.report_json)
-                    except Exception:  # noqa: BLE001
+                    except Exception:
                         parsed_report = None
                 deliveries = (
                     db.query(DailyReportDelivery)
@@ -213,7 +213,7 @@ def get_daily_brief(force_regenerate: bool = False):
 
         try:
             brief = DailyBriefGenerator.generate()
-        except Exception as e:  # noqa: BLE001
+        except Exception as e:
             logger.error("Daily brief generation failed: %s", e)
             raise HTTPException(
                 status_code=503,
@@ -492,7 +492,7 @@ def confirm_order(order_payload: Dict[str, Any] = Body(...)):
     except HTTPException:
         db.rollback()
         raise
-    except Exception as e:  # noqa: BLE001
+    except Exception as e:
         db.rollback()
         logger.exception("Order execution failed")
         raise HTTPException(
@@ -934,7 +934,7 @@ def api_get_weekly_digest(
             force_regenerate=force_regenerate,
             redact_private=not can_private,
         )
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:
         logger.error("Weekly digest generation failed: %s", exc)
         raise HTTPException(
             status_code=503,
