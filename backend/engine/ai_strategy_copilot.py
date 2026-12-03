@@ -436,7 +436,7 @@ def _try_llm_refine_dsl(
         # Strict AST whitelist gate — rejects any hallucinated field or unsafe expression!
         compile_strategy_dsl(candidate)
         return candidate
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:
         logger.info("Copilot LLM refinement skipped (using AST-verified deterministic engine): %s", type(exc).__name__)
         return None
 
@@ -562,7 +562,7 @@ def synthesize_strategy_from_prompt(
                 "current_holdings": (bt_res.get("current_holdings") or [])[:10],
                 "equity_curve_tail": (bt_res.get("equity_curve") or [])[-90:],
             }
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:
             backtest_error = str(exc)[:300]
             logger.warning("Copilot instant backtest skipped: %s", exc)
 
@@ -678,7 +678,7 @@ def deploy_copilot_draft_to_shadow(
                 enforce_freshness=False,
             )
             dep = first_step.get("deployment") or dep
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:
             logger.warning("Copilot shadow deployment initial step skipped: %s", exc)
 
     return {

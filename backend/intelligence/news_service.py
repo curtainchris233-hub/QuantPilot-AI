@@ -571,7 +571,7 @@ def _fetch_cn_hk_rss_news(known_symbols: Set[str]) -> List[Dict[str, Any]]:
                 known_symbols=known_symbols,
             )
             collected.extend(parsed[:8])
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:
             errors.append(f"{src_name}: {type(exc).__name__}")
     if not collected and errors:
         raise RuntimeError("; ".join(errors))
@@ -624,7 +624,7 @@ def _persist_news_items(items: List[Dict[str, Any]]) -> None:
                 if not rec.summary and it.get("summary"):
                     rec.summary = it["summary"]
         db.commit()
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:
         logger.warning("Failed to persist market news items: %s", exc)
         db.rollback()
     finally:
@@ -1031,7 +1031,7 @@ def get_market_news(
                 try:
                     batch = fut.result()
                     _absorb(batch, tag)
-                except Exception as exc:  # noqa: BLE001
+                except Exception as exc:
                     source_errors.append(f"{label}: {type(exc).__name__}")
         except TimeoutError:
             source_errors.append("live_feed_budget_exceeded")

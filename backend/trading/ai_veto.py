@@ -413,11 +413,11 @@ def evaluate_trade_veto(
     elif auto_live_regime:
         try:
             vix_snap = get_vix_regime_snapshot(force_refresh=False)
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:
             logger.debug("Veto VIX regime fetch skipped: %s", exc)
         try:
             liq_snap = get_cross_market_liquidity(force_refresh=False)
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:
             logger.debug("Veto liquidity fetch skipped: %s", exc)
 
     crash_snap: Optional[Dict[str, Any]] = crash_halt
@@ -426,7 +426,7 @@ def evaluate_trade_veto(
         if use_bars is None and auto_live_regime:
             try:
                 use_bars = gateway.get_historical_bars(canonical, period="1mo", interval="1d", force_refresh=False)
-            except Exception as exc:  # noqa: BLE001
+            except Exception as exc:
                 logger.debug("Veto crash bars fetch skipped for %s: %s", canonical, exc)
                 use_bars = None
         if use_bars:
@@ -436,7 +436,7 @@ def evaluate_trade_veto(
     if cal_snap is None and auto_live_regime:
         try:
             cal_snap = get_macro_calendar_snapshot(force_refresh=False)
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:
             logger.debug("Veto macro calendar fetch skipped: %s", exc)
 
     # 3. Deterministic hard rules

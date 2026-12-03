@@ -167,7 +167,7 @@ def _us_market_session_code(now_utc: Optional[datetime] = None) -> str:
             return "HOLIDAY"
         et = dt_utc.astimezone(_ET_TZ)
         return "WEEKEND" if et.weekday() >= 5 else "OVERNIGHT"
-    except Exception:  # noqa: BLE001
+    except Exception:
         et = dt_utc.astimezone(_ET_TZ)
         if et.weekday() >= 5:
             return "WEEKEND"
@@ -246,7 +246,7 @@ def _fetch_series_batch(symbols: Sequence[str], range_str: str = "1mo", timeout:
             pts = _fetch_yahoo_chart_closes(sym, range_str=range_str, timeout=timeout)
             if pts:
                 return sym, pts
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:
             logger.debug("Yahoo v8 series fetch failed for %s: %s", sym, exc)
 
         # Symbol-specific zero-key fallbacks
@@ -255,14 +255,14 @@ def _fetch_series_batch(symbols: Sequence[str], range_str: str = "1mo", timeout:
                 pts = _fetch_cboe_vix_fallback(timeout=timeout)
                 if pts:
                     return sym, pts
-            except Exception as exc:  # noqa: BLE001
+            except Exception as exc:
                 logger.debug("CBOE _VIX fallback failed: %s", exc)
         elif sym == "DX-Y.NYB":
             try:
                 pts = _fetch_yahoo_chart_closes("UUP", range_str=range_str, timeout=timeout)
                 if pts:
                     return sym, pts
-            except Exception as exc:  # noqa: BLE001
+            except Exception as exc:
                 logger.debug("UUP fallback for DXY failed: %s", exc)
         return sym, []
 

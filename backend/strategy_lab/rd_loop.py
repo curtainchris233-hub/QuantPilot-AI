@@ -323,7 +323,7 @@ def _propose_llm_hypothesis(
             "norm_window": int(parsed.get("norm_window") or 20),
             "markets": ["CN", "HK", "US", "CRYPTO"],
         }
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:
         logger.info("Optional LLM proposer skipped cleanly: %s", type(exc).__name__)
         return None
 

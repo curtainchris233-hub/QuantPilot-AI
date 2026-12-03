@@ -225,7 +225,7 @@ def dispatch_webhook_message(
             "provider": provider,
             "message": f"Webhook 返回 HTTP {resp.status_code}",
         }
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:
         safe_err = sanitize_llm_error(f"{type(exc).__name__}", url)
         return {"ok": False, "provider": provider, "message": f"推送失败：{safe_err}"}
 
@@ -495,7 +495,7 @@ def scan_watchlist_trends(
                     "fresh_2bar": fresh_2bar,
                 }
             )
-        except (InvalidSymbolError, Exception) as exc:  # noqa: BLE001
+        except (InvalidSymbolError, Exception) as exc:
             logger.warning("Trend watchlist scan failed for %s: %s", sym, exc)
             radar_items.append(
                 {
@@ -691,7 +691,7 @@ def scan_watchlist_trends(
                 stop_loss_price=lw["stop_loss_price"],
                 target_1_price=lw["target_1_price"],
             )
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:
             logger.debug("Signal ledger write skipped for trend %s: %s", lw["symbol"], exc)
 
     sent_ids: List[int] = []
@@ -731,7 +731,7 @@ def scan_watchlist_trends(
                 dedupe_base=f"TREND:{pd['symbol']}:{pd['change_type']}:{pd['fp'][:12]}",
                 channels=["email", "pushplus", "telegram", "bark", "discord"],
             )
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:
             logger.debug("Unified trend notify skipped for %s: %s", pd["symbol"], exc)
 
     if sent_ids:

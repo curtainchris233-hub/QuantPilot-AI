@@ -101,7 +101,7 @@ def _record_job_run(
             db.commit()
         finally:
             db.close()
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:
         logger.debug("BackgroundJobRun write skipped for %s: %s", job_name, exc)
 
 
@@ -135,7 +135,7 @@ def build_public_shadow_daily_brief(
                             return cached
             finally:
                 db.close()
-        except Exception:  # noqa: BLE001
+        except Exception:
             pass
 
     # 2. Gather live Shadow Fleet + Arena Consensus + Cross-Market Top 3 Quant Radar
@@ -310,7 +310,7 @@ def build_public_shadow_daily_brief(
                             already_sent_today = True
                     finally:
                         db.close()
-                except Exception:  # noqa: BLE001
+                except Exception:
                     pass
 
             if already_sent_today:
@@ -346,7 +346,7 @@ def build_public_shadow_daily_brief(
                             db.commit()
                         finally:
                             db.close()
-                    except Exception:  # noqa: BLE001
+                    except Exception:
                         pass
                 email_delivery = {
                     "attempted": True,
@@ -401,7 +401,7 @@ def build_public_shadow_daily_brief(
                 db.commit()
             finally:
                 db.close()
-        except Exception:  # noqa: BLE001
+        except Exception:
             pass
 
     elapsed_ms = (time.perf_counter() - t0) * 1000.0
@@ -492,7 +492,7 @@ def build_public_shadow_monitor_feed(
                         "is_formal_signal": False,
                     }
                 )
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:
             logger.debug("Public monitor anomaly enrichment skipped: %s", exc)
 
     lvl_norm = str(level or "ALL").strip().upper()
@@ -548,7 +548,7 @@ def run_autopilot_cron_tick(
                         "summary_plain_zh": f"自动影子盘距上次推演仅 {age_min:.0f} 分钟，无需重复补跑。",
                         "status": cur_status,
                     }
-            except Exception:  # noqa: BLE001
+            except Exception:
                 pass
 
     cycle_res = run_shadow_autopilot_cycle(

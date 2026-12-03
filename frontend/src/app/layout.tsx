@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { headers } from "next/headers";
 import "@/styles/globals.css";
 import { WorkbenchShell } from "@/components/WorkbenchShell";
 
@@ -62,16 +63,20 @@ const STRUCTURED_DATA_JSON_LD = JSON.stringify({
 
 const FLASH_FREE_PREFS_SCRIPT = `(function(){try{var root=document.documentElement;var t=localStorage.getItem("qp.theme");var d=t==="dark"?"dark":"light";root.dataset.theme=d;root.classList.toggle("dark",d==="dark");var c=localStorage.getItem("qp.glacierClarity");if(c==="crisp"){root.setAttribute("data-clarity","crisp");}else{root.removeAttribute("data-clarity");}var p=localStorage.getItem("qp.privacyMask");root.dataset.privacy=(p==="1"||p==="true")?"masked":"visible";var mc=localStorage.getItem("qp.marketColors");root.dataset.marketColors=mc==="us"?"us":"cn";}catch(e){}})();`;
 
-export default function RootLayout({
+export default async function RootLayout({
   children,
 }: Readonly<{
   children: React.ReactNode;
 }>) {
+  const hdrs = await headers();
+  const nonce = hdrs.get("x-nonce") || undefined;
+
   return (
     <html lang="zh-CN" suppressHydrationWarning>
       <head>
-        <script dangerouslySetInnerHTML={{ __html: FLASH_FREE_PREFS_SCRIPT }} />
+        <script nonce={nonce} dangerouslySetInnerHTML={{ __html: FLASH_FREE_PREFS_SCRIPT }} />
         <script
+          nonce={nonce}
           type="application/ld+json"
           dangerouslySetInnerHTML={{ __html: STRUCTURED_DATA_JSON_LD }}
         />

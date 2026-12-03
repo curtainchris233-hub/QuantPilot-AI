@@ -545,7 +545,7 @@ def test_ensure_default_account_cold_db_ddl_race_and_wal_snapshot_c2_bug1(tmp_pa
                 barrier.wait(timeout=5)
                 acc = database.ensure_default_account()
                 results.append(acc)
-            except Exception as exc:  # noqa: BLE001
+            except Exception as exc:
                 errors.append(exc)
 
         threads = [threading.Thread(target=_cold_worker) for _ in range(8)]

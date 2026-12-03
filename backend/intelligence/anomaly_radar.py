@@ -365,7 +365,7 @@ def scan_anomaly_radar(
     for raw in (symbols or DEFAULT_RADAR_UNIVERSE):
         try:
             canon = resolve_symbol_identity(str(raw))["canonical"]
-        except Exception:  # noqa: BLE001
+        except Exception:
             continue
         if canon not in seen:
             seen.add(canon)
@@ -375,7 +375,7 @@ def scan_anomaly_radar(
         try:
             bars = gateway.get_historical_bars(sym, period="3mo", interval="1d") or []
             return analyze_symbol_bars_for_anomaly(sym, bars)
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:
             logger.debug("Anomaly scan failed for %s: %s", sym, type(exc).__name__)
             return None
 

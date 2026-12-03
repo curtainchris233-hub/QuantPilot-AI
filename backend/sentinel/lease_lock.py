@@ -99,7 +99,7 @@ def _try_upstash_acquire(lease_name: str, owner_id: str, ttl_seconds: int, force
         if resp.status_code == 200:
             payload = resp.json()
             return payload.get("result") == "OK"
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:
         logger.warning("Upstash lease fast-path unavailable (%s); falling back to DB lease.", type(exc).__name__)
     return None
 
@@ -118,7 +118,7 @@ def _try_upstash_release(lease_name: str, owner_id: str) -> None:
             json=["EVAL", lua, "1", redis_key, owner_id],
             timeout=2.0,
         )
-    except Exception:  # noqa: BLE001
+    except Exception:
         pass
 
 
@@ -286,5 +286,5 @@ def worker_lease_guard(
                     owner_id=claim["owner_id"],
                     target_engine=target_engine,
                 )
-            except Exception as exc:  # noqa: BLE001
+            except Exception as exc:
                 logger.warning("Failed to release worker lease %s: %s", lease_name, type(exc).__name__)

@@ -38,7 +38,7 @@ def pytest_configure(config: pytest.Config) -> None:
 def _isolate_outbound_notification_secrets(monkeypatch: pytest.MonkeyPatch) -> None:
     try:
         from config import settings
-    except Exception:  # noqa: BLE001
+    except Exception:
         return
     for key in _OUTBOUND_SECRET_VARS:
         monkeypatch.setenv(key, "")

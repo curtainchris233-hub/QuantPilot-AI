@@ -1169,7 +1169,7 @@ def evaluate_strategy_drift_and_health(*, dispatch_notifications: bool = True) -
                         },
                         dispatch_notifications=True,
                     )
-                except Exception as exc:  # noqa: BLE001
+                except Exception as exc:
                     logger.warning("Strategy drift L1 notification failed: %s", exc)
 
     return {

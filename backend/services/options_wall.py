@@ -361,7 +361,7 @@ def get_options_wall(
             exp, fetched_spot, calls, puts = _OPTIONS_FETCHER_OVERRIDE(canonical)
         else:
             exp, fetched_spot, calls, puts = _fetch_live_yfinance_chain(ident["yahoo"])
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:
         logger.debug("Options chain fetch degraded for %s: %s", canonical, exc)
         return {
             "symbol": canonical,

@@ -1997,7 +1997,7 @@ def test_record_health_concurrent_first_failures_atomic_upsert_adv1():
             try:
                 barrier.wait(timeout=5)
                 gw._record_health(src, latency_ms=12.5, success=False, err_msg="timeout")
-            except Exception as exc:  # noqa: BLE001
+            except Exception as exc:
                 errors.append(exc)
 
         threads = [threading.Thread(target=_worker) for _ in range(8)]

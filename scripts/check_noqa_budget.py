@@ -15,8 +15,8 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 BACKEND_DIR = REPO_ROOT / "backend"
 NOQA_RE = re.compile(r"#\s*noqa\b")
 
-MAX_PROD_NOQA = 282
-MAX_TOTAL_NOQA = 308
+MAX_PROD_NOQA = 25
+MAX_TOTAL_NOQA = 50
 
 
 def main() -> int:

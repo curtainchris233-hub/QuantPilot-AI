@@ -194,7 +194,7 @@ def get_short_otc_intelligence(symbol: str) -> Dict[str, Any]:
         raw_dtc = fund.get("short_ratio")
         if raw_dtc is not None:
             dtc = float(raw_dtc)
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:
         logger.debug("Short interest lookup skipped for %s: %s", canon, type(exc).__name__)
 
     return build_short_otc_report(

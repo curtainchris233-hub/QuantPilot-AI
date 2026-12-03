@@ -181,7 +181,7 @@ class DualModeCache:
             self._next_retry_at = 0.0
             logger.info("DualModeCache connected to Redis.")
             return client
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:
             self._redis = None
             self._last_redis_error = type(exc).__name__
             self._next_retry_at = time.monotonic() + self._reconnect_cooldown_seconds
@@ -221,7 +221,7 @@ class DualModeCache:
         if client is not None:
             try:
                 raw = client.get(f"{self.KEY_PREFIX}{key}")
-            except Exception as exc:  # noqa: BLE001
+            except Exception as exc:
                 self._degrade_redis(client, exc, "GET")
             else:
                 if raw is None:
@@ -290,7 +290,7 @@ class DualModeCache:
                 with self._lock:
                     self._sets += 1
                 return True
-            except Exception as exc:  # noqa: BLE001
+            except Exception as exc:
                 self._degrade_redis(client, exc, "SETEX")
 
         expires_at = time.monotonic() + ttl_float
@@ -313,7 +313,7 @@ class DualModeCache:
                     chunk = keys[i : i + 500]
                     if chunk:
                         removed += int(client.delete(*chunk))
-            except Exception as exc:  # noqa: BLE001
+            except Exception as exc:
                 self._degrade_redis(client, exc, "INVALIDATE")
 
         with self._lock:
@@ -350,7 +350,7 @@ class DualModeCache:
                         "redis_error": None,
                         "backend_mode": "redis",
                     }
-                except Exception as exc:  # noqa: BLE001
+                except Exception as exc:
                     self._redis = None
                     self._last_redis_error = type(exc).__name__
                     self._next_retry_at = time.monotonic() + self._reconnect_cooldown_seconds

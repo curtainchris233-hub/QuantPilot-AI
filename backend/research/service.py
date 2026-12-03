@@ -216,7 +216,7 @@ def _call_llm_synthesis(
             "ok",
             None,
         )
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:
         err_msg = sanitize_llm_error(f"{type(exc).__name__}: {exc}", api_key)
         logger.warning("LLM synthesis degraded to deterministic brief for %s: %s", canonical, err_msg)
         return None, "error_fallback", err_msg

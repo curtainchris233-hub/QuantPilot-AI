@@ -318,7 +318,7 @@ def _fetch_close_series(symbol: str, period: str = "6mo") -> Tuple[str, List[flo
             if isinstance(b, dict) and b.get("close") is not None and float(b["close"]) > 0
         ]
         return symbol, closes
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:
         logger.debug("Rotation series fetch failed for %s: %s", symbol, type(exc).__name__)
         return symbol, []
 

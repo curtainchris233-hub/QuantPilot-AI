@@ -355,26 +355,68 @@ def _is_benign_idempotent_ddl_error(exc: Exception) -> bool:
     return "duplicate column name" in msg or "already exists" in msg
 
 
-def _migrate_columns(target_engine=None, *, extra_ddl_steps: Optional[Sequence[str]] = None):
+def _migrate_columns(
+    target_engine=None,
+    *,
+    extra_ddl_steps: Optional[Sequence[str]] = None,
+    existing_tables: Optional[set[str]] = None,
+):
     eng = target_engine or engine
     is_pg = eng.dialect.name == "postgresql"
     inspector = inspect(eng)
-    existing_tables = set(inspector.get_table_names())
+    if existing_tables is None:
+        existing_tables = set(inspector.get_table_names())
+
+    target_tables = [t for t in _ADDED_COLUMNS.keys() if t in existing_tables]
+    columns_by_table: dict[str, set[str]] = {}
+    if is_pg and target_tables:
+        try:
+            with eng.connect() as conn:
+                rows = conn.execute(
+                    text(
+                        "SELECT table_name, column_name "
+                        "FROM information_schema.columns "
+                        "WHERE table_schema = current_schema() "
+                        "  AND table_name = ANY(:tables)"
+                    ),
+                    {"tables": target_tables},
+                ).fetchall()
+            for tbl_name, col_name in rows:
+                columns_by_table.setdefault(str(tbl_name), set()).add(str(col_name))
+        except Exception:  # pragma: no cover - fallback to inspector
+            columns_by_table = {}
 
     pending_columns: List[Tuple[str, str, str]] = []
-    for table, columns in _ADDED_COLUMNS.items():
-        if table not in existing_tables:
-            continue
-        present = {c["name"] for c in inspector.get_columns(table)}
+    for table in target_tables:
+        columns = _ADDED_COLUMNS[table]
+        present = columns_by_table.get(table)
+        if present is None:
+            present = {c["name"] for c in inspector.get_columns(table)}
         for name, ddl_pair in columns.items():
             if name in present:
                 continue
             ddl = ddl_pair[1] if is_pg else ddl_pair[0]
             pending_columns.append((table, name, ddl))
 
-    needs_hist_unique_idx = (
-        "historical_bars" in existing_tables and not _has_unique_symbol_date(inspector)
-    )
+    needs_hist_unique_idx = False
+    if "historical_bars" in existing_tables:
+        if is_pg:
+            try:
+                with eng.connect() as conn:
+                    idx_row = conn.execute(
+                        text(
+                            "SELECT 1 FROM pg_indexes "
+                            "WHERE schemaname = current_schema() "
+                            "  AND tablename = 'historical_bars' "
+                            "  AND indexname = 'uq_historical_bars_symbol_date' "
+                            "LIMIT 1"
+                        )
+                    ).fetchone()
+                needs_hist_unique_idx = idx_row is None and not _has_unique_symbol_date(inspector)
+            except Exception:  # pragma: no cover
+                needs_hist_unique_idx = not _has_unique_symbol_date(inspector)
+        else:
+            needs_hist_unique_idx = not _has_unique_symbol_date(inspector)
     extra_steps = [str(stmt) for stmt in (extra_ddl_steps or ()) if str(stmt).strip()]
 
     if not pending_columns and not needs_hist_unique_idx and not extra_steps:
@@ -900,7 +942,38 @@ def _ensure_engine_partial_unique_indexes(eng: Any) -> None:
     dialect_name = str(getattr(eng.dialect, "name", "") or "").lower()
     false_lit = "FALSE" if dialect_name == "postgresql" else "0"
     true_lit = "TRUE" if dialect_name == "postgresql" else "1"
+    target_indexes = {
+        "uq_engine_strategy_versions_active_autopilot_tpl",
+        "uq_engine_deployments_active_ver_mode_name",
+    }
     try:
+        # Fast-path: 1 lightweight read; skip all DDL/UPDATE writes when indexes already exist.
+        with eng.connect() as conn:
+            if dialect_name == "postgresql":
+                rows = conn.execute(
+                    text(
+                        "SELECT indexname FROM pg_indexes "
+                        "WHERE schemaname = current_schema() "
+                        "  AND indexname IN ("
+                        "    'uq_engine_strategy_versions_active_autopilot_tpl',"
+                        "    'uq_engine_deployments_active_ver_mode_name'"
+                        "  )"
+                    )
+                ).fetchall()
+            else:
+                rows = conn.execute(
+                    text(
+                        "SELECT name FROM sqlite_master WHERE type = 'index' "
+                        "  AND name IN ("
+                        "    'uq_engine_strategy_versions_active_autopilot_tpl',"
+                        "    'uq_engine_deployments_active_ver_mode_name'"
+                        "  )"
+                    )
+                ).fetchall()
+            existing = {str(r[0]) for r in rows}
+            if target_indexes.issubset(existing):
+                return
+
         with eng.begin() as conn:
             # Drop legacy overly-broad index names if present from earlier dev snapshots.
             conn.execute(text("DROP INDEX IF EXISTS uq_engine_strategy_versions_active_tpl"))
@@ -958,7 +1031,7 @@ def _ensure_engine_partial_unique_indexes(eng: Any) -> None:
                     """
                 )
             )
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:
         logger.warning("Partial unique index check for engine tables skipped: %s", exc)
 
 
@@ -992,8 +1065,13 @@ def init_db():
             rebind_database_engine(sqlite_url_for_path(target_sqlite))
 
     with _schema_lock:
-        Base.metadata.create_all(bind=engine)
-        _migrate_columns(engine)
+        existing_tables = set(inspect(engine).get_table_names())
+        missing_tables = [t for t in Base.metadata.sorted_tables if t.name not in existing_tables]
+        if missing_tables:
+            Base.metadata.create_all(bind=engine, tables=missing_tables)
+            existing_tables.update(t.name for t in missing_tables)
+        _migrate_columns(engine, existing_tables=existing_tables)
+        _ensure_engine_partial_unique_indexes(engine)
         _settings_tables_ready_engine_id = id(engine)
         _market_tables_ready_engine_id = id(engine)
         _intelligence_tables_ready_engine_id = id(engine)
@@ -1044,12 +1122,13 @@ def ensure_default_account(db=None):
 
     # Guard table creation with _schema_lock (matching ensure_market_tables) so
     # concurrent cold-DB calls never race on non-atomic CREATE TABLE.
-    try:
-        with _schema_lock:
-            Base.metadata.create_all(bind=target_eng, tables=[SimulatedAccount.__table__])
-    except Exception as e:
-        logger.error("Could not ensure simulated_account table: %s", e)
-        return None
+    if _trading_tables_ready_engine_id != id(target_eng):
+        try:
+            with _schema_lock:
+                Base.metadata.create_all(bind=target_eng, tables=[SimulatedAccount.__table__])
+        except Exception as e:
+            logger.error("Could not ensure simulated_account table: %s", e)
+            return None
 
     session = SessionLocal() if owns_session else db
     try:

@@ -788,7 +788,7 @@ def evaluate_symbol_trade_laws(payload: Dict[str, Any]) -> Dict[str, Any]:
         if not isinstance(bars, list):
             try:
                 bars = gateway.get_historical_bars(canonical, period="3mo", interval="1d", force_refresh=False)
-            except Exception as exc:  # noqa: BLE001
+            except Exception as exc:
                 logger.debug("Trade laws bars fetch failed for %s: %s", canonical, exc)
                 bars = []
         metrics = compute_market_metrics_from_bars(bars or [], symbol=canonical)
@@ -822,7 +822,7 @@ def evaluate_symbol_trade_laws(payload: Dict[str, Any]) -> Dict[str, Any]:
                     d_max = (pred.get("lake_summary") or {}).get("date_max")
                     if d_max:
                         payload = {**payload, "oos_end": d_max}
-        except Exception:  # noqa: BLE001
+        except Exception:
             pass
 
     entry_px = _num(payload.get("entry_price") if "entry_price" in payload else payload.get("entry"))

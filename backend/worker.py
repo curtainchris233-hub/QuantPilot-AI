@@ -52,7 +52,7 @@ def _prepare_worker_db() -> None:
     ensure_durable_job_run_schema()
     try:
         recover_stale_job_runs()
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:
         logger.debug("Stale job recovery skipped: %s", exc)
 
 
@@ -177,7 +177,7 @@ def run_sync(
                     business_key=bkey,
                     lease_owner=lease["owner_id"],
                 )
-            except Exception:  # noqa: BLE001
+            except Exception:
                 pass
 
             return {
@@ -256,7 +256,7 @@ def run_brief(
                         "unconfigured_count": 0,
                         "skipped_reason": "REPORT_DELIVERY_DISABLED",
                     }
-            except Exception as e:  # noqa: BLE001
+            except Exception as e:
                 logger.warning("Daily report delivery failed in brief mode: %s", type(e).__name__)
             alert_summary = dispatcher.scan_and_dispatch_signals(market_date=date_str)
 
@@ -274,7 +274,7 @@ def run_brief(
                 errors_count=failed_d,
                 summary={"date": date_str, "trigger": "worker_brief"},
             )
-        except Exception:  # noqa: BLE001
+        except Exception:
             pass
 
         return {
@@ -357,7 +357,7 @@ def run_daily_report(
                         brief["markdown"].encode("utf-8"),
                         content_type="text/markdown; charset=utf-8",
                     )
-                except Exception as e:  # noqa: BLE001
+                except Exception as e:
                     logger.warning("R2 daily report archive skipped: %s", type(e).__name__)
 
             heartbeat_durable_job_run(
@@ -405,7 +405,7 @@ def run_daily_report(
                     business_key=bkey,
                     lease_owner=lease["owner_id"],
                 )
-            except Exception:  # noqa: BLE001
+            except Exception:
                 pass
 
             return {
@@ -464,7 +464,7 @@ def run_train_ml(
                 summary={"symbols_scored": scored_cnt, "data_cutoff_date": snap.get("data_cutoff_date")},
                 error_detail=(None if snap.get("available") else str(snap.get("reason") or "ML 训练未就绪")),
             )
-        except Exception:  # noqa: BLE001
+        except Exception:
             pass
         return {
             "mode": "train-ml",
@@ -568,7 +568,7 @@ def run_weekly_digest(
                 started_at=started_at,
                 summary={"period_key": period_key},
             )
-        except Exception:  # noqa: BLE001
+        except Exception:
             pass
 
         return {
@@ -704,7 +704,7 @@ def run_monitor_daemon(
                                     res["notifications_sent"],
                                     res["invalidated_count"],
                                 )
-                    except Exception as exc:  # noqa: BLE001
+                    except Exception as exc:
                         logger.error("Monitor cycle raised %s: %s", type(exc).__name__, exc)
                     next_sweep = time.monotonic() + interval_s
 
@@ -742,7 +742,7 @@ def run_rd_discover(
                     use_llm=False,
                 )
                 sessions_out.append(res["session"])
-            except Exception as exc:  # noqa: BLE001
+            except Exception as exc:
                 logger.warning("RD-Agent discovery skipped for %s: %s", sym, type(exc).__name__)
         return {
             "mode": "rd-discover",
@@ -802,7 +802,7 @@ def run_autopilot(
                 },
                 lease_owner=lease["owner_id"],
             )
-        except Exception:  # noqa: BLE001
+        except Exception:
             pass
 
         return {

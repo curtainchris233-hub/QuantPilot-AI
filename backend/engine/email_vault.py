@@ -129,7 +129,7 @@ def load_decrypted_resend_vault() -> Dict[str, Any]:
     except (InvalidToken, ValueError, TypeError) as exc:
         logger.warning("Resend email vault decrypt skipped (key rotated or invalid): %s", exc)
         return {}
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:
         logger.debug("Resend email vault lookup skipped: %s", exc)
         return {}
 

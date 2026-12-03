@@ -117,7 +117,7 @@ def _fetch_live_price_and_sma(
             p = q.get("price")
             if isinstance(p, (int, float)) and math.isfinite(float(p)) and float(p) > 0:
                 price = float(p)
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:
         logger.debug("Quote fetch for alert %s failed: %s", symbol, exc)
 
     if sma_period is not None:
@@ -128,7 +128,7 @@ def _fetch_live_price_and_sma(
             sma_val = compute_sma(closes, sma_period)
             if price is None and closes:
                 price = closes[-1]
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:
             logger.debug("Bars fetch for SMA alert %s failed: %s", symbol, exc)
     return price, sma_val
 
@@ -190,7 +190,7 @@ def create_price_alert(
     try:
         fut = _PROBE_EXECUTOR.submit(_fetch_live_price_and_sma, canonical, clean_sma, force_refresh=False)
         current_price, current_sma = fut.result(timeout=1.2)
-    except (FuturesTimeoutError, Exception) as exc:  # noqa: BLE001
+    except (FuturesTimeoutError, Exception) as exc:
         logger.debug("Fast baseline probe skipped for alert %s: %s", canonical, exc)
     last_side: Optional[str] = None
     already_met = False
@@ -372,7 +372,7 @@ def _dispatch_alert_webhook(row: PriceAlert, price: float, ref_level: float) -> 
             symbol=row.symbol,
             change_type=change_type,
         )
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:
         logger.warning("Alert webhook dispatch failed for %s: %s", row.symbol, exc)
         return {"ok": False, "message": str(exc)}
 
@@ -513,7 +513,7 @@ def check_all_price_alerts(
                 reference_level=ref_level,
                 triggered_at=now_naive,
             )
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:
             logger.debug("Signal ledger write skipped for alert #%s: %s", alert_id, exc)
 
         if notify_wh:
@@ -545,7 +545,7 @@ def check_all_price_alerts(
                     channels=["email", "pushplus", "telegram", "bark", "discord"],
                     confirmed_ts=now_naive,
                 )
-            except Exception as exc:  # noqa: BLE001
+            except Exception as exc:
                 logger.debug("Unified notification for price alert #%s skipped: %s", alert_id, exc)
 
     return {

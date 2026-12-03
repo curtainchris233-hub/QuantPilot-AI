@@ -74,7 +74,7 @@ def sync_market_data_job():
                 errors_count=sync_errors,
                 error_detail=(f"{sync_errors}/{len(universe)} 只标的行情同步异常" if sync_errors > 0 else None),
             )
-        except Exception:  # noqa: BLE001
+        except Exception:
             pass
         logger.info("Scheduled market data sync completed (status=%s, errors=%s).", "OK" if sync_errors == 0 else "DEGRADED", sync_errors)
     except Exception as e:
@@ -90,7 +90,7 @@ def sync_market_data_job():
                 errors_count=sync_errors + 1,
                 error_detail=f"{type(e).__name__}: {e}",
             )
-        except Exception:  # noqa: BLE001
+        except Exception:
             pass
 
 def daily_report_scheduler_tick():

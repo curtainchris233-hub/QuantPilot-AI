@@ -273,7 +273,7 @@ class ProviderResilienceController:
             result = fn()
             call.result = result
             return result, False
-        except BaseException as exc:  # noqa: BLE001
+        except BaseException as exc:
             call.error = exc
             raise
         finally:
@@ -292,7 +292,7 @@ class ProviderResilienceController:
         def _runner() -> None:
             try:
                 fn()
-            except Exception as exc:  # noqa: BLE001
+            except Exception as exc:
                 logger.debug("SWR background refresh failed for %s: %s", key, exc)
             finally:
                 with self._lock:
@@ -301,7 +301,7 @@ class ProviderResilienceController:
         try:
             self._swr_executor.submit(_runner)
             return True
-        except Exception:  # noqa: BLE001
+        except Exception:
             with self._lock:
                 self._swr_inflight.discard(key)
             return False

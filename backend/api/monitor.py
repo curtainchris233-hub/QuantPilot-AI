@@ -77,7 +77,7 @@ def api_trigger_monitor_scan(payload: Optional[Dict[str, Any]] = Body(default=No
             include_price_alerts=include_price_alerts,
             include_trends=include_trends,
         )
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:
         logger.error("On-demand monitor scan failed: %s", exc)
         raise HTTPException(
             status_code=503,

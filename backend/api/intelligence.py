@@ -317,7 +317,7 @@ def intelligence_data_catalog():
                 for provider in catalog["providers"]
             ]
         }
-    except Exception:  # noqa: BLE001
+    except Exception:
         health = {}
     return build_data_source_catalog_report(gateway_health=health)
 
@@ -358,7 +358,7 @@ def intelligence_theme_rotation(
         try:
             wl = get_watchlist()
             wl_syms = [str(it.get("symbol") or "") for it in (wl.get("items") or []) if it.get("symbol")]
-        except Exception:  # noqa: BLE001
+        except Exception:
             wl_syms = []
     return get_theme_rotation(
         horizon=horizon,

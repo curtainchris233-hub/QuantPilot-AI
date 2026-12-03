@@ -137,7 +137,7 @@ def _probe_redis() -> Dict[str, Any]:
             "cache_type": "进程内缓存（Redis 已连通，网关当前使用 LRU）",
             "cache_stats": cache_stats,
         }
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:
         return {
             "redis_configured": True,
             "redis_connected": False,
@@ -149,7 +149,7 @@ def _probe_redis() -> Dict[str, Any]:
         if client is not None and hasattr(client, "close"):
             try:
                 client.close()
-            except Exception:  # noqa: BLE001
+            except Exception:
                 pass
 
 
@@ -285,7 +285,7 @@ def _build_public_safe_subsystems(
                         iso = lu.isoformat()
                         if latest_source_sync is None or iso > latest_source_sync:
                             latest_source_sync = iso
-        except Exception:  # noqa: BLE001
+        except Exception:
             pass
 
     mkt_status = "DOWN" if not db_ok else ("DEGRADED" if degraded_sources > 0 and healthy_sources == 0 else "HEALTHY")
@@ -305,7 +305,7 @@ def _build_public_safe_subsystems(
         from data_gateway.scheduler import scheduler
 
         in_proc_running = bool(getattr(scheduler, "running", False))
-    except Exception:  # noqa: BLE001
+    except Exception:
         pass
 
     last_monitor_at = None
@@ -334,7 +334,7 @@ def _build_public_safe_subsystems(
                 )
                 if r_row and r_row.finished_at:
                     last_report_at = r_row.finished_at.isoformat()
-        except Exception:  # noqa: BLE001
+        except Exception:
             pass
 
     if runtime_mode == "local_research":
@@ -369,7 +369,7 @@ def _build_public_safe_subsystems(
         configured_channels = sum(
             1 for v in (ch_stat or {}).values() if isinstance(v, dict) and v.get("configured")
         )
-    except Exception:  # noqa: BLE001
+    except Exception:
         pass
     if db_ok:
         try:
@@ -379,7 +379,7 @@ def _build_public_safe_subsystems(
             report_enabled = bool(rcfg.get("enabled", report_enabled))
             send_time = str(rcfg.get("send_time") or send_time)
             report_tz = str(rcfg.get("timezone") or report_tz)
-        except Exception:  # noqa: BLE001
+        except Exception:
             pass
 
     push_status = "READY" if configured_channels > 0 else "UNCONFIGURED"
@@ -404,7 +404,7 @@ def _build_public_safe_subsystems(
                 if pol is not None:
                     exec_mode = str(pol.execution_mode or "READ_ONLY_PAPER")
                     kill_active = bool(pol.kill_switch_active)
-        except Exception:  # noqa: BLE001
+        except Exception:
             pass
 
     broker_sub = {
@@ -528,13 +528,13 @@ def _build_subsystems_v2(
         import duckdb  # noqa: F401
 
         duckdb_ok = True
-    except Exception:  # noqa: BLE001
+    except Exception:
         duckdb_ok = False
     try:
         import polars  # noqa: F401
 
         polars_ok = True
-    except Exception:  # noqa: BLE001
+    except Exception:
         polars_ok = False
     local_eng_status = "healthy" if db_ok else "degraded"
     local_engine_entry = {
@@ -676,7 +676,7 @@ def _build_subsystems_v2(
                     .order_by(BackgroundJobRun.id.desc())
                     .first()
                 )
-        except Exception:  # noqa: BLE001
+        except Exception:
             pass
         try:
             from models.signal import DailyReportDelivery
@@ -692,7 +692,7 @@ def _build_subsystems_v2(
                     )["delivery_stage"]
                     dt_ref = d_row.sent_at or d_row.updated_at or d_row.created_at
                     latest_deliv_at = dt_ref.isoformat() if dt_ref else None
-        except Exception:  # noqa: BLE001
+        except Exception:
             pass
 
     # 5. background_scan — 60s independent monitor & worker heartbeat
@@ -776,7 +776,7 @@ def _build_subsystems_v2(
             report_enabled = bool(rcfg.get("enabled", report_enabled))
             send_time = str(rcfg.get("send_time") or send_time)
             report_tz = str(rcfg.get("timezone") or report_tz)
-        except Exception:  # noqa: BLE001
+        except Exception:
             pass
 
     if runtime_mode == "local_research":
@@ -868,7 +868,7 @@ def _build_subsystems_v2(
             with database.SessionLocal() as db:
                 unknown_cnt = db.query(ExecutionOrder).filter_by(status="UNKNOWN_OUTCOME").count()
                 cancel_pending_cnt = db.query(ExecutionOrder).filter_by(status="CANCEL_PENDING").count()
-        except Exception:  # noqa: BLE001
+        except Exception:
             pass
 
     if runtime_mode == "local_research":
@@ -991,7 +991,7 @@ def _collect_health_snapshot(request: Request) -> Dict[str, Any]:
     try:
         with database.engine.connect() as conn:
             conn.exec_driver_sql("SELECT 1")
-    except Exception as e:  # noqa: BLE001
+    except Exception as e:
         db_ok = False
         db_error = type(e).__name__
 
@@ -1082,7 +1082,7 @@ def _collect_safe_worker_and_oms_summaries(db_ok: bool) -> tuple[Dict[str, Any],
                         "finished_at": row.finished_at.isoformat() if row.finished_at else None,
                         "duration_ms": row.duration_ms,
                     }
-    except Exception:  # noqa: BLE001
+    except Exception:
         pass
 
     try:
@@ -1108,9 +1108,9 @@ def _collect_safe_worker_and_oms_summaries(db_ok: bool) -> tuple[Dict[str, Any],
             oms_summary["order_status_counts"] = counts
             try:
                 oms_summary["execution_fills_count"] = db.query(ExecutionFill).count()
-            except Exception:  # noqa: BLE001
+            except Exception:
                 oms_summary["execution_fills_count"] = 0
-    except Exception:  # noqa: BLE001
+    except Exception:
         pass
 
     return worker_summary, oms_summary
@@ -1167,7 +1167,7 @@ def get_reachability_probe(request: Request):
         with database.engine.connect() as conn:
             conn.exec_driver_sql("SELECT 1")
         db_ms = round((time.perf_counter() - t_db) * 1000.0, 2)
-    except Exception:  # noqa: BLE001
+    except Exception:
         db_ok = False
         db_ms = round((time.perf_counter() - t_db) * 1000.0, 2)
 
@@ -1250,7 +1250,7 @@ def update_app_config(payload: Dict[str, Any] = Body(...)):
             status_code=400,
             detail={"code": exc.code, "message": exc.message},
         )
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:
         logger.error("Failed to persist config update: %s", exc)
         raise HTTPException(
             status_code=500,
@@ -1265,7 +1265,7 @@ def update_app_config(payload: Dict[str, Any] = Body(...)):
             if row is not None and row.scope != SYNCABLE:
                 row.scope = SYNCABLE
                 db.commit()
-    except Exception:  # noqa: BLE001
+    except Exception:
         pass
 
     if status_str == "NO_CHANGE":
@@ -1319,7 +1319,7 @@ def update_llm_settings(payload: Dict[str, Any] = Body(...)):
             status_code=400,
             detail={"code": "INVALID_LLM_CONFIG", "message": str(exc)},
         )
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:
         logger.error("Failed to save LLM settings: %s", type(exc).__name__)
         raise HTTPException(
             status_code=500,
@@ -1439,7 +1439,7 @@ def test_llm_connection(payload: Dict[str, Any] = Body(default={})):
             "latency_ms": elapsed_ms,
             "message": f"接口返回异常：{err_text}",
         }
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:
         elapsed_ms = round((time.perf_counter() - t0) * 1000.0, 1)
         err_text = sanitize_llm_error(f"{type(exc).__name__}: {exc}", api_key)
         return {

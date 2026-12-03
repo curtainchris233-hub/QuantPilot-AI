@@ -777,7 +777,7 @@ class MarketDataGateway:
                         if not success:
                             record.error_count = int(record.error_count or 0) + 1
                 db.commit()
-            except Exception as exc:  # noqa: BLE001
+            except Exception as exc:
                 logger.error("Error saving data source health for %s: %s", source_name, exc)
                 db.rollback()
             finally:
@@ -828,7 +828,7 @@ class MarketDataGateway:
                     self._record_health(prov_name, elapsed_ms, True, was_fallback=was_fallback)
                     return result
                 raise RuntimeError(f"{prov_name} returned empty bars for {ident['canonical']}")
-            except Exception as exc:  # noqa: BLE001
+            except Exception as exc:
                 elapsed_ms = (time.perf_counter() - t0) * 1000.0
                 self.resilience.record_failure(prov_name, str(exc))
                 self._record_health(
@@ -1025,7 +1025,7 @@ class MarketDataGateway:
                 self._save_quote_to_db(quote_data)
                 self.cache.set(cache_key, quote_data, ttl_seconds=TTL_QUOTE)
                 return dict(quote_data)
-            except Exception as exc:  # noqa: BLE001
+            except Exception as exc:
                 elapsed_ms = (time.perf_counter() - t0) * 1000.0
                 self.resilience.record_failure(prov_name, str(exc))
                 self._record_health(
@@ -1306,7 +1306,7 @@ class MarketDataGateway:
                             if full_res and full_res.bars:
                                 self_consistent_bars = full_res.bars
                                 used_adj_mode = full_res.adjustment_mode
-                        except Exception as exc:  # noqa: BLE001
+                        except Exception as exc:
                             logger.warning(
                                 "Full self-consistent refetch via %s failed for %s: %s",
                                 bar_result.source,
@@ -1635,7 +1635,7 @@ class MarketDataGateway:
                         }
                         self.cache.set(cache_key, {"bars": res.bars, "provenance": prov}, ttl_seconds=180)
                         return res.bars, prov
-                except Exception as exc:  # noqa: BLE001
+                except Exception as exc:
                     elapsed_ms = (time.perf_counter() - t0) * 1000.0
                     self._record_health(prov_name, elapsed_ms, False, str(exc))
                     logger.warning("%s bar fetch failed via %s for %s: %s", target_iv, prov_name, canonical, exc)
@@ -1968,7 +1968,7 @@ class MarketDataGateway:
                 q_crypto = self.get_quote(canonical)
                 crypto_mcap = safe_float(q_crypto.get("market_cap"))
                 crypto_name = safe_str(q_crypto.get("name")) or canonical
-            except Exception:  # noqa: BLE001
+            except Exception:
                 pass
             not_applicable = [
                 k for k in FUNDAMENTAL_22_FIELDS if k not in ("market_cap", "beta")
@@ -2016,7 +2016,7 @@ class MarketDataGateway:
                 self._record_health("yfinance", elapsed_ms, True)
             else:
                 raise RuntimeError(f"yfinance returned empty info for {canonical}")
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:
             elapsed_ms = (time.perf_counter() - t0) * 1000.0
             self._record_health("yfinance", elapsed_ms, False, str(exc))
             logger.warning("yfinance fundamentals failed for %s: %s", canonical, exc)
@@ -2069,7 +2069,7 @@ class MarketDataGateway:
                     self._record_health("tencent_rt", elapsed_ms, True, was_fallback=True)
                 else:
                     raise RuntimeError(f"Tencent valuation empty for {canonical}")
-            except Exception as exc:  # noqa: BLE001
+            except Exception as exc:
                 elapsed_ms = (time.perf_counter() - t1) * 1000.0
                 self.resilience.record_failure("tencent_rt", str(exc))
                 self._record_health(
@@ -2098,7 +2098,7 @@ class MarketDataGateway:
                     self._record_health("sec_edgar", elapsed_ms, True, was_fallback=True)
                 else:
                     raise RuntimeError(f"SEC EDGAR returned no GAAP fields for {canonical}")
-            except Exception as exc:  # noqa: BLE001
+            except Exception as exc:
                 elapsed_ms = (time.perf_counter() - t2) * 1000.0
                 self.resilience.record_failure("sec_edgar", str(exc))
                 self._record_health("sec_edgar", elapsed_ms, False, str(exc), was_fallback=True)
@@ -2127,7 +2127,7 @@ class MarketDataGateway:
                     self._record_health("nasdaq_api", elapsed_ms, True, was_fallback=True)
                 else:
                     raise RuntimeError(f"Nasdaq summary empty for {canonical}")
-            except Exception as exc:  # noqa: BLE001
+            except Exception as exc:
                 elapsed_ms = (time.perf_counter() - t3) * 1000.0
                 self.resilience.record_failure("nasdaq_api", str(exc))
                 self._record_health("nasdaq_api", elapsed_ms, False, str(exc), was_fallback=True)
@@ -2366,7 +2366,7 @@ class MarketDataGateway:
             from services.market_calendar import get_all_live_market_sessions
 
             sessions = get_all_live_market_sessions()
-        except Exception:  # noqa: BLE001
+        except Exception:
             sessions = []
 
         return {
@@ -2404,7 +2404,7 @@ class MarketDataGateway:
             self.resilience.record_success("federal_reserve")
             self._record_health("federal_reserve", elapsed, True)
             sources_used.append("federal_reserve_h15")
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:
             elapsed = (time.perf_counter() - t0) * 1000.0
             self.resilience.record_failure("federal_reserve", str(exc))
             self._record_health("federal_reserve", elapsed, False, str(exc))
@@ -2413,7 +2413,7 @@ class MarketDataGateway:
         try:
             sofr_data = self._fetch_nyfed_sofr()
             sources_used.append("nyfed_sofr")
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:
             errors.append(f"nyfed_sofr: {exc}")
 
         has_data = bool(yields_data or sofr_data)
@@ -2493,7 +2493,7 @@ class MarketDataGateway:
                     }
             finally:
                 db.close()
-        except Exception:  # noqa: BLE001
+        except Exception:
             pass
 
         enriched = []
@@ -2574,7 +2574,7 @@ class MarketDataGateway:
                     pass
             q.updated_at = eff_naive
             db.commit()
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:
             logger.error("Failed to save quote %s: %s", canonical, exc)
             db.rollback()
         finally:
@@ -2735,7 +2735,7 @@ class MarketDataGateway:
 
             db.commit()
             return len(rows)
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:
             logger.error("Error upserting historical bars for %s: %s", canonical_symbol, exc)
             db.rollback()
             return 0
@@ -2886,7 +2886,7 @@ class MarketDataGateway:
                     for k, v in row.items():
                         setattr(rec, k, v)
             db.commit()
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:
             logger.error("Error persisting fundamentals for %s: %s", canonical, exc)
             db.rollback()
         finally:

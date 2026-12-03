@@ -50,7 +50,7 @@ try:
     _otel_trace = _otel_trace_mod
     _otel_metrics = _otel_metrics_mod
     _OTEL_API_AVAILABLE = True
-except Exception:  # noqa: BLE001
+except Exception:
     _OTEL_API_AVAILABLE = False
 
 if _OTEL_API_AVAILABLE:
@@ -73,13 +73,13 @@ if _OTEL_API_AVAILABLE:
         if type(cur_mp).__name__ in ("ProxyMeterProvider", "NoOpMeterProvider", "_ProxyMeterProvider"):
             _otel_metrics.set_meter_provider(MeterProvider(resource=_resource))
         _OTEL_SDK_AVAILABLE = True
-    except Exception:  # noqa: BLE001
+    except Exception:
         _OTEL_SDK_AVAILABLE = False
 
     try:
         _otel_tracer = _otel_trace.get_tracer("quantpilot.ai", str(getattr(settings, "APP_VERSION", "4.5.0")))
         _otel_meter = _otel_metrics.get_meter("quantpilot.ai", str(getattr(settings, "APP_VERSION", "4.5.0")))
-    except Exception:  # noqa: BLE001
+    except Exception:
         _otel_tracer = None
         _otel_meter = None
 
@@ -134,7 +134,7 @@ def resolve_trace_id(
             ctx = span.get_span_context() if span is not None else None
             if ctx is not None and getattr(ctx, "trace_id", 0):
                 return f"{ctx.trace_id:032x}"
-        except Exception:  # noqa: BLE001
+        except Exception:
             pass
     return uuid.uuid4().hex
 
@@ -396,7 +396,7 @@ def emit_structured_event(
     log_fn = getattr(logger, entry["level"].lower(), logger.info)
     try:
         log_fn(json.dumps(entry, ensure_ascii=False))
-    except Exception:  # noqa: BLE001
+    except Exception:
         pass
     return entry
 
@@ -547,7 +547,7 @@ class BoundedMetricsRegistry:
                     ctr = _otel_meter.create_counter(full_name)
                     self._otel_counters[full_name] = ctr
                 ctr.add(float(value), attributes=clean)
-            except Exception:  # noqa: BLE001
+            except Exception:
                 pass
 
     def observe(
@@ -577,7 +577,7 @@ class BoundedMetricsRegistry:
                     hist = _otel_meter.create_histogram(full_name)
                     self._otel_histograms[full_name] = hist
                 hist.record(fval, attributes=clean)
-            except Exception:  # noqa: BLE001
+            except Exception:
                 pass
 
     def snapshot(self) -> Dict[str, Any]:
@@ -669,7 +669,7 @@ async def telemetry_http_middleware(request: Request, call_next):
     if _otel_tracer is not None:
         try:
             span_cm = _otel_tracer.start_as_current_span(f"{method} {route_group}")
-        except Exception:  # noqa: BLE001
+        except Exception:
             span_cm = None
 
     status_code = 500
@@ -680,18 +680,18 @@ async def telemetry_http_middleware(request: Request, call_next):
                     span.set_attribute("http.method", method)
                     span.set_attribute("http.route", route_group)
                     span.set_attribute("quantpilot.domain", domain)
-                except Exception:  # noqa: BLE001
+                except Exception:
                     pass
                 response = await call_next(request)
                 status_code = int(getattr(response, "status_code", 200))
                 try:
                     span.set_attribute("http.status_code", status_code)
-                except Exception:  # noqa: BLE001
+                except Exception:
                     pass
         else:
             response = await call_next(request)
             status_code = int(getattr(response, "status_code", 200))
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:
         elapsed_ms = round((time.perf_counter() - t0) * 1000.0, 2)
         metrics_registry.increment(
             domain,

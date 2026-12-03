@@ -81,7 +81,7 @@ def api_generate_daily_report(payload: Optional[Dict[str, Any]] = Body(default=N
     universe = body.get("universe") if isinstance(body.get("universe"), list) else None
     try:
         res = generate_daily_report(universe=universe, markets=markets, persist=True)
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:
         logger.error("Daily report generation failed: %s", exc)
         raise HTTPException(
             status_code=503,

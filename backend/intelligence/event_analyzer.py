@@ -141,7 +141,7 @@ def _invoke_llm_event_synthesis(
             "ok",
             None,
         )
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:
         err_msg = sanitize_llm_error(f"{type(exc).__name__}: {exc}", api_key)
         logger.warning("Event LLM synthesis failed: %s", err_msg)
         return None, "error_fallback", err_msg
@@ -267,7 +267,7 @@ def analyze_market_event(
                     holdings[sym_u] = {"quantity": round(prev_q + float(vr.quantity or 0.0), 4)}
             finally:
                 db.close()
-        except Exception:  # noqa: BLE001
+        except Exception:
             holdings = {}
     else:
         wl_set = {it["canonical_symbol"] for it in get_watchlist()["items"]}
@@ -302,7 +302,7 @@ def analyze_market_event(
         holding = holdings.get(sym)
         try:
             quote = gateway.get_quote(sym)
-        except Exception:  # noqa: BLE001
+        except Exception:
             quote = {"symbol": sym, "price": None, "quality_status": QualityStatus.UNAVAILABLE}
 
         q_status = quote.get("quality_status") or QualityStatus.UNAVAILABLE
@@ -314,7 +314,7 @@ def analyze_market_event(
         if price is not None:
             try:
                 score_data = ScoreFusionEngine.evaluate_symbol(sym, save_to_db=False)
-            except Exception:  # noqa: BLE001
+            except Exception:
                 score_data = None
 
         comp = score_data.get("composite_score") if score_data and score_data.get("data_quality", {}).get("score_status") != "UNAVAILABLE" else None
@@ -449,7 +449,7 @@ def analyze_market_event(
                 existing.payload_json = serialized
                 existing.created_at = now_naive
             db.commit()
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:
             logger.warning("Failed to cache event analysis: %s", exc)
             db.rollback()
         finally:

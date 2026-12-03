@@ -46,6 +46,9 @@ jobs:
       - name: Install Python dependencies
         run: pip install -r requirements.txt
 
+      - name: Audit Python dependencies with pip-audit
+        run: pip install -q pip-audit && python -m pip_audit -r requirements.txt --desc off
+
       - name: Install Frontend dependencies (for TS AST, Vitest & Desktop shell verification)
         working-directory: frontend
         run: npm ci
@@ -81,8 +84,8 @@ jobs:
       - name: TypeScript typecheck
         run: npx tsc --noEmit
 
-      - name: ESLint lint check
-        run: npm run lint
+      - name: ESLint lint check (0 errors, 0 warnings)
+        run: npx next lint --max-warnings=0
 
       - name: Run Vitest unit tests
         run: npx vitest run

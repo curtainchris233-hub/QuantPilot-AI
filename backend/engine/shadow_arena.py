@@ -123,7 +123,7 @@ def build_shadow_arena_report(*, ensure_fleet: bool = True) -> Dict[str, Any]:
     if ensure_fleet:
         try:
             ensure_default_shadow_fleet()
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:
             logger.debug("Arena fleet ensure skipped: %s", exc)
 
     database.ensure_engine_tables()
