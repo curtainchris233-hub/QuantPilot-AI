@@ -135,14 +135,14 @@ def _cleanup_deployment(dep_id: int) -> None:
 
 
 def test_v70_50_30_20_fleet_allocation_and_cny_usd_valuation():
-    assert len(DEFAULT_SHADOW_FLEET) == 5
+    assert len(DEFAULT_SHADOW_FLEET) == 10
     universes = {spec["universe_ref"] for spec in DEFAULT_SHADOW_FLEET}
-    assert {"pool:US", "theme:semiconductor", "pool:HK", "pool:CN", "pool:CRYPTO"} == universes
+    assert {"pool:US", "pool:US_BROAD", "pool:US_ETF", "pool:HK", "pool:CN", "pool:CRYPTO"} == universes
 
     ensure_default_shadow_fleet()
     status = get_shadow_autopilot_status(ensure_fleet=False)
-    assert status["fleet_count"] >= 5
-    assert status["total_initial_capital"] >= 490_000.0
+    assert status["fleet_count"] >= 10
+    assert status["total_initial_capital"] >= 900_000.0
     assert status["total_equity_cny"] > status["total_equity"] * 6.0
     assert status["usd_cny_rate"] > 5.0
 

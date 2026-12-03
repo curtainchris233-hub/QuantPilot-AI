@@ -355,8 +355,8 @@ def run_strategy_evolution(
 ) -> Dict[str, Any]:
     """Run three-stage IS -> OOS -> Blind Holdout parameter evolution over `prepared` data."""
     kind_norm = str(kind or "dsl_cross_section").strip().lower()
-    if kind_norm not in ("dsl_cross_section", "strategy_v2"):
-        raise ValueError(f"参数进化仅支持 dsl_cross_section 或 strategy_v2，收到：{kind_norm}")
+    if kind_norm not in ("dsl_cross_section", "strategy_v2", "builtin_portfolio"):
+        raise ValueError(f"参数进化仅支持 dsl_cross_section、builtin_portfolio 或 strategy_v2，收到：{kind_norm}")
 
     method = str(search_method or "adaptive_refine").strip().lower()
     if method not in ("grid", "random", "adaptive_refine"):
@@ -377,6 +377,34 @@ def run_strategy_evolution(
             param_space=param_space,
         )
         code_hash = compile_strategy_dsl(source_code).code_hash
+    elif kind_norm == "builtin_portfolio":
+        from engine.builtin_portfolio_adapters import compile_builtin_portfolio_spec
+
+        compiled_b = compile_builtin_portfolio_spec(source_code, param_overrides=base_params)
+        baseline = {
+            **compiled_b.params,
+            "top_n": compiled_b.top_n,
+            "rebalance": compiled_b.rebalance,
+            "weight_scheme": compiled_b.weight_scheme,
+        }
+        max_n = max(1, min(len(prepared.ohlcv_by_symbol), 10))
+        space = {
+            "top_n": sorted({max(1, min(max_n, v)) for v in (2, 3, 4, 5, baseline["top_n"])}),
+            "weight_scheme": ["equal", "inverse_vol"],
+        }
+        if compiled_b.adapter_id == "pead_catalyst_drift":
+            space["hold_bars"] = [7, 10, 14]
+        elif compiled_b.adapter_id == "crypto_liquidity_orderflow":
+            space["entry_z"] = [0.40, 0.55, 0.75]
+        elif compiled_b.adapter_id == "chanlun_multitimeframe_resonance":
+            space["min_adx"] = [12.0, 15.0, 20.0]
+        else:
+            space["rebalance"] = ["weekly", "monthly"]
+        if param_space:
+            for k, vals in param_space.items():
+                if isinstance(vals, (list, tuple)) and vals:
+                    space[k] = list(vals)
+        code_hash = compiled_b.code_hash
     else:
         baseline, space, _ = _build_v2_candidate_space(
             source_code,

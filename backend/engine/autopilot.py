@@ -18,12 +18,14 @@ import json
 import logging
 import threading
 from datetime import datetime, timezone
+from pathlib import Path
 from typing import Any, Dict, List, Mapping, Optional, Sequence
 
 from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 
 import database
+from engine.builtin_portfolio_adapters import compile_builtin_portfolio_spec
 from engine.deployments.deployment_runner import (
     list_formal_signals_ledger,
     serialize_deployment,
@@ -32,6 +34,7 @@ from engine.deployments.deployment_runner import (
 )
 from engine.dsl_compiler import compile_strategy_dsl
 from engine.opportunity_mailer import dispatch_opportunity_alert_emails, send_test_opportunity_email
+from engine.risk_overlay import default_risk_overlay_for_market
 from models.engine_models import (
     EngineDeployment,
     EngineFormalSignal,
@@ -43,119 +46,598 @@ from sentinel.email_providers import email_config_public, resolve_alert_recipien
 
 logger = logging.getLogger(__name__)
 
+_BENCHMARK_MANIFEST_PATH = Path(__file__).resolve().with_name("shadow_fleet_benchmarks.json")
+
+
+def load_shadow_fleet_benchmarks() -> Dict[str, Any]:
+    """Load pre-computed real-data empirical IS/OOS/Holdout/plateau benchmarks (zero boot network I/O)."""
+    try:
+        if _BENCHMARK_MANIFEST_PATH.is_file():
+            raw = json.loads(_BENCHMARK_MANIFEST_PATH.read_text(encoding="utf-8"))
+            if isinstance(raw, dict):
+                return raw
+    except Exception as exc:
+        logger.debug("Could not read shadow_fleet_benchmarks.json: %s", exc)
+    return {"strategies": {}, "correlation_matrix": {}, "high_correlation_pairs": []}
+
 
 DEFAULT_SHADOW_FLEET: List[Dict[str, Any]] = [
+    # ------------------------------------------------------------------
+    # US Equities — 6 Orthogonal Strategy Families (5-Pillar Modern Quant)
+    # ------------------------------------------------------------------
     {
         "template_id": "autopilot_us_core_trend_v1",
-        "version_tag": "v1.0-shadow",
-        "name_zh": "美股龙头趋势回踩轮动（自动影子盘）",
-        "summary_plain_zh": "在美股高流动性核心龙头中，筛选站稳 50 日均线且未过热的标的，配合大盘牛熊保护伞与单票 ATR 移动止盈止损每周自动调仓（配比 25%）。",
+        "version_tag": "v2.1-five-pillars",
+        "kind": "dsl_cross_section",
+        "market_group": "US",
+        "strategy_family": "trend_low_vol",
+        "strategy_family_zh": "机构吸收与路径效率主力",
+        "name_zh": "美股机构买盘吸收与高效趋势（五维主力）",
+        "summary_plain_zh": "放弃预测短线涨跌，专注捕捉路径效率清晰（Kaufman ER）、买盘持续吸收筹码且冲击成本收敛的高质量趋势龙头；机会不足时保留空位停泊超短美债 SGOV，叠加保本棘轮与宽幅移动止盈获取右尾不对称收益。",
         "universe_ref": "pool:US",
         "benchmark_symbol": "QQQ",
-        "initial_capital": 125000.0,
-        "max_allowed_dd_pct": 15.0,
+        "initial_capital": 100000.0,
+        "max_allowed_dd_pct": 16.0,
+        "five_pillars": {
+            "price_formation_zh": "追踪 20 日收盘位置×相对放量的买盘筹码吸收强度（orderflow_absorption_20d）与机构 VWAP 成本支撑",
+            "liquidity_change_zh": "要求边际冲击成本改善（liquidity_improvement_20d > -0.50），剔除缩量虚涨与流动性脆弱标的",
+            "market_regime_zh": "考夫曼路径效率比（efficiency_ratio_20d >= 0.20）过滤无序拉锯震荡 + QQQ 弱势保护伞自动切 SGOV",
+            "opportunity_quality_zh": "五维综合机会质量分（setup_quality_score >= 42）把关，宁缺毋滥，单票上限 35%，余钱停泊短债",
+            "payoff_asymmetry_zh": "优选上行/下行波动偏度比占优标的 + 浮盈 11% 启动保本棘轮截断左尾 + 2.4×ATR 移动止盈放飞右尾",
+        },
+        "risk_overlay": {
+            **default_risk_overlay_for_market(
+                "US",
+                cash_parking_symbol="SGOV",
+                regime_cash_shield=True,
+                daily_atr_stop_enabled=True,
+                target_vol_pct=0.22,
+            ).to_dict(),
+            "regime_bear_scale": 0.25,
+        },
         "dsl": {
-            "name_zh": "美股龙头趋势回踩轮动（自动影子盘）",
-            "summary_plain_zh": "美股核心龙头趋势+低波风险平价周频轮动（Top 5）",
+            "name_zh": "美股机构买盘吸收与高效趋势（五维主力）",
+            "summary_plain_zh": "路径效率过滤 + 机构买盘吸收 + 边际流动性改善 + 上下行波动偏度优选（Top 5 + SGOV）",
             "universe": "pool:US",
             "benchmark_symbol": "QQQ",
-            "filter": "close > sma_50 and rsi_14 < 76 and volume_ratio_5_20 >= 0.7",
-            "order_by": "0.50 * rank(ret_20d) + 0.30 * rank(ret_60d) - 0.20 * rank(volatility_20d)",
+            "filter": "close > sma_50 and efficiency_ratio_20d >= 0.20 and liquidity_improvement_20d > -0.50 and setup_quality_score >= 42 and rsi_14 < 78",
+            "order_by": "0.30 * rank(orderflow_absorption_20d) + 0.30 * rank(efficiency_ratio_20d) + 0.25 * rank(upside_downside_vol_ratio) - 0.15 * rank(volatility_20d)",
             "top_n": 5,
             "rebalance": "weekly",
             "weight_scheme": "inverse_vol",
+            "cash_parking_symbol": "SGOV",
+            "target_vol_pct": 0.22,
+            "risk_overlay": {
+                **default_risk_overlay_for_market(
+                    "US",
+                    cash_parking_symbol="SGOV",
+                    regime_cash_shield=True,
+                    daily_atr_stop_enabled=True,
+                    target_vol_pct=0.22,
+                ).to_dict(),
+                "regime_bear_scale": 0.25,
+            },
         },
-        "verdict_summary_zh": "美股主力影子策略（25% 仓位权重）：闭合日线次日开盘撮合 + 大盘弱势降仓 + 单票 ATR 止损止盈。",
+        "verdict_summary_zh": "五维趋势主力：路径效率识别趋势态 + 买盘吸收与边际流动性验证成色 + 保本棘轮截断左尾。",
     },
     {
-        "template_id": "autopilot_ai_semi_vanguard_v1",
-        "version_tag": "v1.0-shadow",
-        "name_zh": "AI 算力与半导体强势先锋（自动影子盘）",
-        "summary_plain_zh": "聚焦全球半导体与算力核心龙头，捕捉 20 日均线之上的主升动量核心，盈利拉开后自动启动移动止盈锁利（配比 25%）。",
-        "universe_ref": "theme:semiconductor",
+        "template_id": "autopilot_us_vol_squeeze_v1",
+        "version_tag": "v2.1-five-pillars",
+        "kind": "dsl_cross_section",
+        "market_group": "US",
+        "strategy_family": "vol_squeeze_breakout",
+        "strategy_family_zh": "波动压缩凸性突破",
+        "name_zh": "美股波动压缩与流动性扩张凸性突破",
+        "summary_plain_zh": "研究波动率收敛蓄势后的供需失衡释放机制：在短长周期波动压缩、站上 20 日机构 VWAP 且流动性加深时顺势切入，以紧凑初始止损博取波动率扩张期的右尾正偏度爆发。",
+        "universe_ref": "pool:US_BROAD",
         "benchmark_symbol": "QQQ",
-        "initial_capital": 125000.0,
+        "initial_capital": 100000.0,
         "max_allowed_dd_pct": 18.0,
+        "five_pillars": {
+            "price_formation_zh": "布林带宽压缩蓄势后向布林上沿放量释放（bb_pct_b >= 0.65 & 站稳 VWAP），捕捉筹码锁定后的供需失衡点",
+            "liquidity_change_zh": "边际冲击成本稳定与短周期成交量放大（volume_ratio_5_20 >= 0.95）共振，拒绝无量假突破",
+            "market_regime_zh": "ADX >= 18 趋势启动状态确认 + QQQ 宏观保护伞",
+            "opportunity_quality_zh": "优先选择前期带宽最紧（-rank(bb_width)）的高压缩蓄势形态，低质量杂波期自动留空停泊 SGOV",
+            "payoff_asymmetry_zh": "窄幅蓄势带提供天然近端止损（-8% / 2.2×ATR）+ 浮盈 12% 启动宽幅移动止盈吃足波动扩张右尾",
+        },
+        "risk_overlay": {
+            **default_risk_overlay_for_market(
+                "US",
+                cash_parking_symbol="SGOV",
+                regime_cash_shield=True,
+                daily_atr_stop_enabled=True,
+                target_vol_pct=0.22,
+            ).to_dict(),
+            "regime_bear_scale": 0.25,
+            "atr_stop_mult": 2.2,
+            "trailing_activate_pct": 0.12,
+        },
         "dsl": {
-            "name_zh": "AI 算力与半导体强势先锋（自动影子盘）",
-            "summary_plain_zh": "半导体与晶圆设备强势动量周频先锋（Top 4）",
-            "universe": "theme:semiconductor",
+            "name_zh": "美股波动压缩与流动性扩张凸性突破",
+            "summary_plain_zh": "带宽收窄蓄势 + 放量释放突破 + 边际流动性稳定（Top 4 + SGOV）",
+            "universe": "pool:US_BROAD",
             "benchmark_symbol": "QQQ",
-            "filter": "close > sma_20 and rsi_14 < 78",
-            "order_by": "0.60 * rank(ret_20d) + 0.40 * rank(ret_60d)",
+            "filter": "close > sma_20 and dist_vwap_20 > 0 and adx_14 >= 18 and bb_pct_b >= 0.65 and volume_ratio_5_20 >= 0.95 and liquidity_improvement_20d > -0.60 and rsi_14 < 80",
+            "order_by": "0.40 * rank(ret_10d) + 0.25 * rank(adx_14) - 0.25 * rank(bb_width) + 0.10 * rank(upside_downside_vol_ratio)",
             "top_n": 4,
             "rebalance": "weekly",
-            "weight_scheme": "score_weighted",
+            "weight_scheme": "inverse_vol",
+            "cash_parking_symbol": "SGOV",
+            "target_vol_pct": 0.22,
+            "risk_overlay": {
+                **default_risk_overlay_for_market(
+                    "US",
+                    cash_parking_symbol="SGOV",
+                    regime_cash_shield=True,
+                    daily_atr_stop_enabled=True,
+                    target_vol_pct=0.22,
+                ).to_dict(),
+                "regime_bear_scale": 0.25,
+                "atr_stop_mult": 2.2,
+                "trailing_activate_pct": 0.12,
+            },
         },
-        "verdict_summary_zh": "美股/全球算力进攻影子策略（25% 仓位权重）：主升浪精选 + 18% 回撤熔断红线 + 移动止盈。",
+        "verdict_summary_zh": "凸性突破家族：以低波收敛带的窄止损换取波动扩张期的右尾爆发（典型高盈亏比结构）。",
     },
     {
+        "template_id": "autopilot_us_pullback_reversion_v1",
+        "version_tag": "v2.1-five-pillars",
+        "kind": "dsl_cross_section",
+        "market_group": "US",
+        "strategy_family": "pullback_mean_reversion",
+        "strategy_family_zh": "流动性承接回踩回归",
+        "name_zh": "美股跨行业长牛缩量回踩与资金承接",
+        "summary_plain_zh": "在跨行业蓝筹池中识别长期上升通道（站稳 200 日均线）内的短期情绪错杀：仅在抛压衰竭、边际流动性未恶化且资金流企稳时低吸，以近端支撑止损博取均值修复。",
+        "universe_ref": "pool:US_BROAD",
+        "benchmark_symbol": "SPY",
+        "initial_capital": 100000.0,
+        "max_allowed_dd_pct": 15.0,
+        "five_pillars": {
+            "price_formation_zh": "捕捉长期机构底仓（>SMA200）未松动前提下的短线散户恐慌回吐与逢低承接（CMF 企稳）",
+            "liquidity_change_zh": "要求回调过程未伴随冲击成本失控恶化（liquidity_improvement_20d > -0.65），排除基本面崩塌式出逃",
+            "market_regime_zh": "跨行业多头结构过滤 + SPY 宏观保护伞，在大盘系统性去杠杆期自动退守 SGOV",
+            "opportunity_quality_zh": "严卡超卖深度与流动性承接共振，无符合回踩形态标的时绝不勉强满仓",
+            "payoff_asymmetry_zh": "紧贴均线/下轨低吸（1.8×ATR / -7% 近端止损 + 8% 保本棘轮），与动量突破形成天然低相关对冲",
+        },
+        "risk_overlay": {
+            **default_risk_overlay_for_market(
+                "US",
+                cash_parking_symbol="SGOV",
+                regime_cash_shield=True,
+                daily_atr_stop_enabled=True,
+                target_vol_pct=0.18,
+            ).to_dict(),
+            "regime_bear_scale": 0.25,
+            "atr_stop_mult": 1.8,
+            "max_stop_loss_pct": 0.07,
+            "breakeven_activate_pct": 0.08,
+        },
+        "dsl": {
+            "name_zh": "美股跨行业长牛缩量回踩与资金承接",
+            "summary_plain_zh": "跨行业长期多头回调抛压衰竭 + 边际流动性稳定 + CMF 资金承接（Top 5 + SGOV）",
+            "universe": "pool:US_BROAD",
+            "benchmark_symbol": "SPY",
+            "filter": "close > sma_200 and rsi_14 < 48 and bb_pct_b < 0.45 and liquidity_improvement_20d > -0.65 and cmf_20 > -0.10",
+            "order_by": "-0.40 * rank(rsi_14) - 0.25 * rank(ret_5d) + 0.20 * rank(cmf_20) + 0.15 * rank(liquidity_improvement_20d)",
+            "top_n": 5,
+            "rebalance": "weekly",
+            "weight_scheme": "inverse_vol",
+            "cash_parking_symbol": "SGOV",
+            "target_vol_pct": 0.18,
+            "risk_overlay": {
+                **default_risk_overlay_for_market(
+                    "US",
+                    cash_parking_symbol="SGOV",
+                    regime_cash_shield=True,
+                    daily_atr_stop_enabled=True,
+                    target_vol_pct=0.18,
+                ).to_dict(),
+                "regime_bear_scale": 0.25,
+                "atr_stop_mult": 1.8,
+                "max_stop_loss_pct": 0.07,
+                "breakeven_activate_pct": 0.08,
+            },
+        },
+        "verdict_summary_zh": "缩量承接均值回归：靠价格错杀后的供需再平衡获利，与趋势策略高度互补。",
+    },
+    {
+        "template_id": "autopilot_us_etf_dual_mom_v1",
+        "version_tag": "v2.1-five-pillars",
+        "kind": "builtin_portfolio",
+        "market_group": "US",
+        "strategy_family": "etf_dual_momentum",
+        "strategy_family_zh": "宏观状态与跨资产轮动",
+        "name_zh": "美股跨资产市场状态与股债金双动量",
+        "summary_plain_zh": "以宏观市场状态为核心锚点：当风险资产处于正期望趋势态时持有最强宽基/行业 ETF；一旦权益端绝对动量转负，立即切换至黄金 GLD、长债 TLT 或超短美债 SGOV 规避系统性熊市。",
+        "universe_ref": "pool:US_ETF",
+        "benchmark_symbol": "SPY",
+        "initial_capital": 100000.0,
+        "max_allowed_dd_pct": 12.0,
+        "five_pillars": {
+            "price_formation_zh": "机构大类资产再平衡驱动的中期跨资产资金迁徙（权益 vs 黄金 vs 国债）",
+            "liquidity_change_zh": "全池限定高流动性核心指数/商品/国债 ETF，冲击成本极低、容量充裕",
+            "market_regime_zh": "相对动量（优选最强进攻端）+ 绝对动量（识别风险资产整体牛熊状态）双层状态机",
+            "opportunity_quality_zh": "权益端无正动量标的时主动放弃进攻，切换避险资产吃票息/避险溢价",
+            "payoff_asymmetry_zh": "月频低换手截断熊市深幅左尾回撤 + 16% 目标波动率控仓稳健复利",
+        },
+        "risk_overlay": default_risk_overlay_for_market(
+            "US_ETF", regime_cash_shield=False, daily_atr_stop_enabled=True, target_vol_pct=0.16
+        ).to_dict(),
+        "builtin_spec": {
+            "adapter_id": "etf_dual_momentum_rotation",
+            "name_zh": "美股跨资产市场状态与股债金双动量",
+            "summary_plain_zh": "美股宽基/行业 ETF 进攻 + GLD/TLT/SGOV 市场状态自动防御切换（Top 3）",
+            "universe": "pool:US_ETF",
+            "benchmark_symbol": "SPY",
+            "top_n": 3,
+            "rebalance": "monthly",
+            "weight_scheme": "inverse_vol",
+            "params": {},
+            "risk_overlay": default_risk_overlay_for_market(
+                "US_ETF", regime_cash_shield=False, daily_atr_stop_enabled=True, target_vol_pct=0.16
+            ).to_dict(),
+        },
+        "verdict_summary_zh": "宏观市场状态压舱石：不猜顶底，按股债金资金迁徙状态自动攻防转换。",
+    },
+    {
+        "template_id": "autopilot_us_pead_drift_v1",
+        "version_tag": "v2.1-five-pillars",
+        "kind": "builtin_portfolio",
+        "market_group": "US",
+        "strategy_family": "pead_catalyst_drift",
+        "strategy_family_zh": "信息定价与催化漂移",
+        "name_zh": "美股催化定价不足与放量吸收漂移（PEAD）",
+        "summary_plain_zh": "直接利用经典价格形成机制（重大财报/催化后市场对新基本面信息渐进式重估）：仅参与向上跳空、放量且收在日内高位的真吸收突破，持有 10 日窗口，无高分催化时资金停泊 SGOV。",
+        "universe_ref": "pool:US_BROAD",
+        "benchmark_symbol": "SPY",
+        "initial_capital": 100000.0,
+        "max_allowed_dd_pct": 16.0,
+        "five_pillars": {
+            "price_formation_zh": "财报/重大事件后的信息反应不足与机构分批建仓引发的持续定价漂移（Post-Catalyst Drift）",
+            "liquidity_change_zh": "要求跳空当日成交量 ≥ 20 日均量 1.35 倍且收盘位于日内振幅上沿（≥58%），确认主动买盘真实承接",
+            "market_regime_zh": "个股站稳 20 日均线 + SPY 弱势保护伞双重护航，逆风市况自动缩减单笔暴露",
+            "opportunity_quality_zh": "纯事件机会驱动：无合格跳空催化标的时保持空仓停泊 SGOV，资金使用效率极高",
+            "payoff_asymmetry_zh": "缺口支撑破位即快刀止损 + 浮盈 10% 保本棘轮 + 10 日时间止盈锁定事件重估右尾",
+        },
+        "risk_overlay": {
+            **default_risk_overlay_for_market(
+                "US",
+                cash_parking_symbol="SGOV",
+                regime_cash_shield=True,
+                daily_atr_stop_enabled=True,
+                target_vol_pct=0.20,
+            ).to_dict(),
+            "regime_bear_scale": 0.25,
+            "breakeven_activate_pct": 0.10,
+        },
+        "builtin_spec": {
+            "adapter_id": "pead_catalyst_drift",
+            "name_zh": "美股催化定价不足与放量吸收漂移（PEAD）",
+            "summary_plain_zh": "严格因果跳空放量真吸收 + 10 日机构重估漂移（Top 4 + 20%控波 + SGOV 停泊）",
+            "universe": "pool:US_BROAD",
+            "benchmark_symbol": "SPY",
+            "top_n": 4,
+            "rebalance": "daily",
+            "weight_scheme": "equal",
+            "params": {"gap_pct": 0.015, "vol_mult": 1.35, "hold_bars": 10},
+            "risk_overlay": {
+                **default_risk_overlay_for_market(
+                    "US",
+                    cash_parking_symbol="SGOV",
+                    regime_cash_shield=True,
+                    daily_atr_stop_enabled=True,
+                    target_vol_pct=0.20,
+                ).to_dict(),
+                "regime_bear_scale": 0.25,
+                "breakeven_activate_pct": 0.10,
+            },
+        },
+        "verdict_summary_zh": "价格形成机制代表策略：赚取信息渐进重估与机构建仓漂移的高确定性窗口。",
+    },
+    {
+        "template_id": "autopilot_us_chanlun_resonance_v1",
+        "version_tag": "v2.1-five-pillars",
+        "kind": "builtin_portfolio",
+        "market_group": "US",
+        "strategy_family": "chanlun_resonance",
+        "strategy_family_zh": "中枢供需结构共振",
+        "name_zh": "美股多周期中枢筹码沉淀与结构共振",
+        "summary_plain_zh": "从多空筹码交换与中枢平衡打破机制出发：在跨行业蓝筹池高周期多头状态下，严格等待闭合 K 线确认的二买（回踩抬高底分型）或三买（脱离中枢上沿）结构信号，破结构低点即离场。",
+        "universe_ref": "pool:US_BROAD",
+        "benchmark_symbol": "SPY",
+        "initial_capital": 100000.0,
+        "max_allowed_dd_pct": 16.0,
+        "five_pillars": {
+            "price_formation_zh": "中枢区间充分换手后的供需平衡打破（三买）与回抽确认买盘支撑抬升（二买）",
+            "liquidity_change_zh": "跨行业高流动性龙头池逆波动配权，规避低流动性小票毛刺假分型",
+            "market_regime_zh": "高周期 50 日均线多头 + ADX >= 18 趋势强度共振，拒绝下跌中继弱反弹",
+            "opportunity_quality_zh": "严格因果分型（仅用已闭合 K 线、零重绘）+ 最小笔跨度过滤低级别噪音",
+            "payoff_asymmetry_zh": "以前底分型结构位与 2.2×ATR 作刚性防守，以中枢脱离后的趋势延伸获取高盈亏比",
+        },
+        "risk_overlay": {
+            **default_risk_overlay_for_market(
+                "US",
+                cash_parking_symbol="SGOV",
+                regime_cash_shield=True,
+                daily_atr_stop_enabled=True,
+                target_vol_pct=0.20,
+            ).to_dict(),
+            "regime_bear_scale": 0.25,
+            "atr_stop_mult": 2.2,
+            "max_stop_loss_pct": 0.08,
+            "breakeven_activate_pct": 0.10,
+        },
+        "builtin_spec": {
+            "adapter_id": "chanlun_multitimeframe_resonance",
+            "name_zh": "美股多周期中枢筹码沉淀与结构共振",
+            "summary_plain_zh": "因果缠论二买/三买供需结构突破 + 高周期趋势状态共振（跨行业 Top 4 + SGOV）",
+            "universe": "pool:US_BROAD",
+            "benchmark_symbol": "SPY",
+            "top_n": 4,
+            "rebalance": "weekly",
+            "weight_scheme": "inverse_vol",
+            "params": {"min_bi_bars": 5, "min_adx": 18.0, "max_hold_bars": 25},
+            "risk_overlay": {
+                **default_risk_overlay_for_market(
+                    "US",
+                    cash_parking_symbol="SGOV",
+                    regime_cash_shield=True,
+                    daily_atr_stop_enabled=True,
+                    target_vol_pct=0.20,
+                ).to_dict(),
+                "regime_bear_scale": 0.25,
+                "atr_stop_mult": 2.2,
+                "max_stop_loss_pct": 0.08,
+                "breakeven_activate_pct": 0.10,
+            },
+        },
+        "verdict_summary_zh": "供需结构正交家族：不靠滞后均线交叉，靠中枢换手结构突破与严格结构止损取胜。",
+    },
+    # ------------------------------------------------------------------
+    # Crypto Spot 7x24 — 2 Orthogonal Strategy Families (10 Liquid Majors)
+    # ------------------------------------------------------------------
+    {
+        "template_id": "autopilot_crypto_trend_7x24_v1",
+        "version_tag": "v2.1-five-pillars",
+        "kind": "dsl_cross_section",
+        "market_group": "CRYPTO",
+        "strategy_family": "crypto_trend_vol_target",
+        "strategy_family_zh": "加密路径效率与右尾凸性",
+        "name_zh": "主流加密现货路径效率与右尾凸性趋势（7×24）",
+        "summary_plain_zh": "针对加密市场高偏度、强状态分化特征：在 10 大主流现货中仅参与路径效率达标、边际流动性充沛且上行波动占优的币种，叠加 45% 目标波动率控仓与 BTC 弱势保护伞截断熊市回撤。",
+        "universe_ref": "pool:CRYPTO",
+        "benchmark_symbol": "BTC-USDT",
+        "initial_capital": 100000.0,
+        "max_allowed_dd_pct": 22.0,
+        "five_pillars": {
+            "price_formation_zh": "7×24 全球增量资金入场驱动的持续单边定价与主升动量扩散",
+            "liquidity_change_zh": "监控 Amihud 边际流动性改善度（> -0.75），避开深度枯竭插针币种",
+            "market_regime_zh": "BTC 牛熊状态保护伞 + 20 日均线多头过滤加密深熊磨损期",
+            "opportunity_quality_zh": "优选上行波动偏度占优的高流动性主流现货，弱势期自动退守 USDT",
+            "payoff_asymmetry_zh": "0× 纯现货无杠杆清算 + 45% 目标波动控仓 + 宽幅 2.5×ATR 吊灯止盈完整捕捉加密大级别右尾",
+        },
+        "risk_overlay": default_risk_overlay_for_market(
+            "CRYPTO", regime_cash_shield=True, daily_atr_stop_enabled=True, target_vol_pct=0.45
+        ).to_dict(),
+        "dsl": {
+            "name_zh": "主流加密现货路径效率与右尾凸性趋势（7×24）",
+            "summary_plain_zh": "10 大主流现货右侧趋势 + 边际流动性过滤 + 右尾偏度优选 + 45% 控波（Top 3）",
+            "universe": "pool:CRYPTO",
+            "benchmark_symbol": "BTC-USDT",
+            "filter": "close > sma_20 and liquidity_improvement_20d > -0.75 and rsi_14 < 80",
+            "order_by": "0.50 * rank(ret_20d) + 0.25 * rank(ret_60d) + 0.10 * rank(upside_downside_vol_ratio) - 0.15 * rank(volatility_20d)",
+            "top_n": 3,
+            "rebalance": "weekly",
+            "weight_scheme": "inverse_vol",
+            "target_vol_pct": 0.45,
+            "risk_overlay": default_risk_overlay_for_market(
+                "CRYPTO", regime_cash_shield=True, daily_atr_stop_enabled=True, target_vol_pct=0.45
+            ).to_dict(),
+        },
+        "verdict_summary_zh": "加密右尾凸性主力：45% 波动控仓截断深熊左尾，保留牛市主升段完整右尾弹性。",
+    },
+    {
+        "template_id": "autopilot_crypto_liquidity_flow_v1",
+        "version_tag": "v2.1-five-pillars",
+        "kind": "builtin_portfolio",
+        "market_group": "CRYPTO",
+        "strategy_family": "crypto_liquidity_flow",
+        "strategy_family_zh": "加密订单流吸收与流动性护盾",
+        "name_zh": "加密现货订单流吸收与冲击成本护盾（0× 现货）",
+        "summary_plain_zh": "直接建模加密市场微观流动性变化与主动买盘吸收（CLV×相对量能 Z-Score）：仅在主动买盘显著吸收抛压且 Amihud 冲击成本平稳时顺势持仓，一旦流动性恶化立即清仓防守。",
+        "universe_ref": "pool:CRYPTO",
+        "benchmark_symbol": "BTC-USDT",
+        "initial_capital": 100000.0,
+        "max_allowed_dd_pct": 22.0,
+        "five_pillars": {
+            "price_formation_zh": "收盘相对振幅位置（CLV）乘以相对成交量 Z-Score，识别大资金挂单吸收与主动扫盘",
+            "liquidity_change_zh": "内嵌 Amihud 非流动性冲击 Z-Score 硬护盾（illiq_z >= 2.2 立即熔断清仓防闪崩）",
+            "market_regime_zh": "双周期均线守护 + BTC 大盘风险状态缩放",
+            "opportunity_quality_zh": "周频低换手抑制双倍滑点损耗，仅在 flow_z >= 0.55 高置信吸收区出手",
+            "payoff_asymmetry_zh": "0× 现货杜绝杠杆清算 + 45% 目标波动控仓 + -14% 防插针止损与 16% 保本棘轮",
+        },
+        "risk_overlay": default_risk_overlay_for_market(
+            "CRYPTO", regime_cash_shield=True, daily_atr_stop_enabled=True, target_vol_pct=0.45
+        ).to_dict(),
+        "builtin_spec": {
+            "adapter_id": "crypto_liquidity_orderflow",
+            "name_zh": "加密现货订单流吸收与冲击成本护盾（0× 现货）",
+            "summary_plain_zh": "10 大加密现货 CLV 订单流吸收 Z-Score + Amihud 冲击成本护盾（周频 Top 3）",
+            "universe": "pool:CRYPTO",
+            "benchmark_symbol": "BTC-USDT",
+            "top_n": 3,
+            "rebalance": "weekly",
+            "weight_scheme": "inverse_vol",
+            "params": {"flow_window": 16, "entry_z": 0.55, "exit_z": -0.30},
+            "risk_overlay": default_risk_overlay_for_market(
+                "CRYPTO", regime_cash_shield=True, daily_atr_stop_enabled=True, target_vol_pct=0.45
+            ).to_dict(),
+        },
+        "verdict_summary_zh": "加密微观流动性正交家族：专注主动吸收流与冲击成本突变防护。",
+    },
+    # ------------------------------------------------------------------
+    # HK & CN Baselines — Upgraded with 5-Pillar Liquidity & State Gates
+    # ------------------------------------------------------------------
+    {
         "template_id": "autopilot_hk_tech_core_v1",
-        "version_tag": "v1.0-shadow",
-        "name_zh": "港股科技与核心龙头双核（自动影子盘）",
-        "summary_plain_zh": "覆盖恒生科技与港股高流动性龙头（整手与印花税真实计费），在大盘企稳期捕捉港股主升修复波段（配比 15%）。",
+        "version_tag": "v2.1-five-pillars",
+        "kind": "dsl_cross_section",
+        "market_group": "HK",
+        "strategy_family": "hk_tech_trend",
+        "strategy_family_zh": "港股流动性与趋势基线",
+        "name_zh": "港股核心龙头流动性改善与趋势双核",
+        "summary_plain_zh": "港股高度受离岸流动性驱动：在恒指核心龙头中要求边际流动性改善、路径效率达标且买盘吸收转正时才参与波段，大盘弱势期严格控仓（真实计入港股整手与双边印花税）。",
         "universe_ref": "pool:HK",
         "benchmark_symbol": "2800.HK",
         "initial_capital": 585000.0,
         "max_allowed_dd_pct": 15.0,
+        "five_pillars": {
+            "price_formation_zh": "离岸外资与南向资金合力推动的买盘吸收（orderflow_absorption_20d）",
+            "liquidity_change_zh": "港股易现流动性折价陷阱，强制要求 liquidity_improvement_20d > -0.55",
+            "market_regime_zh": "2800.HK 盈富基金牛熊保护伞 + 路径效率过滤港股阴跌震荡",
+            "opportunity_quality_zh": "高印花税环境下严卡 setup_quality_score >= 42，低质量期宁可持现",
+            "payoff_asymmetry_zh": "2.0×ATR / -8% 刚性止损 + 浮盈 11% 保本棘轮防港股冲高回落",
+        },
+        "risk_overlay": default_risk_overlay_for_market("HK", target_vol_pct=0.22).to_dict(),
         "dsl": {
-            "name_zh": "港股科技与核心龙头双核（自动影子盘）",
-            "summary_plain_zh": "港股重点龙头趋势与低波优选（Top 3）",
+            "name_zh": "港股核心龙头流动性改善与趋势双核",
+            "summary_plain_zh": "港股龙头边际流动性改善 + 买盘吸收 + 路径效率优选（Top 3）",
             "universe": "pool:HK",
             "benchmark_symbol": "2800.HK",
-            "filter": "close > sma_20 and rsi_14 < 75",
-            "order_by": "0.55 * rank(ret_20d) + 0.25 * rank(ret_60d) - 0.20 * rank(volatility_20d)",
+            "filter": "close > sma_20 and efficiency_ratio_20d >= 0.18 and liquidity_improvement_20d > -0.55 and setup_quality_score >= 42 and rsi_14 < 75",
+            "order_by": "0.35 * rank(orderflow_absorption_20d) + 0.30 * rank(liquidity_improvement_20d) + 0.20 * rank(upside_downside_vol_ratio) - 0.15 * rank(volatility_20d)",
             "top_n": 3,
             "rebalance": "weekly",
             "weight_scheme": "inverse_vol",
+            "target_vol_pct": 0.22,
+            "risk_overlay": default_risk_overlay_for_market("HK", target_vol_pct=0.22).to_dict(),
         },
-        "verdict_summary_zh": "港股核心影子策略（HK$585k ≈ $75k，15% 权重）：真实港股整手与印花税计费 + 2800.HK 牛熊保护伞。",
+        "verdict_summary_zh": "港股流动性驱动基线（HK$585k）：真实港股整手与印花税计费 + 离岸流动性枯竭过滤。",
     },
     {
         "template_id": "autopilot_cn_bluechip_shield_v1",
-        "version_tag": "v1.0-shadow",
-        "name_zh": "A 股核心蓝筹趋势稳健（自动影子盘）",
-        "summary_plain_zh": "精选沪深高流动性行业龙头与宽基 ETF（严格遵循 T+1 与 100 股整手规则），趋势向上吃波段、弱势握现金（配比 15%）。",
+        "version_tag": "v2.1-five-pillars",
+        "kind": "dsl_cross_section",
+        "market_group": "CN",
+        "strategy_family": "cn_bluechip_shield",
+        "strategy_family_zh": "A股结构承接稳健基线",
+        "name_zh": "A 股核心蓝筹资金吸收与稳健趋势",
+        "summary_plain_zh": "精选沪深高流动性龙头与宽基 ETF（严格遵循 T+1 与 100 股整手规则），结合资金吸收强度、边际流动性改善与 510300.SH 市场状态保护伞，震荡弱市握现防守、主升期稳步跟随。",
         "universe_ref": "pool:CN",
         "benchmark_symbol": "510300.SH",
         "initial_capital": 540000.0,
         "max_allowed_dd_pct": 12.0,
+        "five_pillars": {
+            "price_formation_zh": "机构底仓稳固前提下的量价买盘吸收与 20 日均线成本支撑",
+            "liquidity_change_zh": "过滤缩量阴跌与冲击成本放大标的（liquidity_improvement_20d > -0.55）",
+            "market_regime_zh": "沪深 300（510300.SH）市场状态保护伞 + 20% 目标波动控仓",
+            "opportunity_quality_zh": "T+1 隔夜风险约束下严选 setup_quality_score >= 42 的高质量形态",
+            "payoff_asymmetry_zh": "严守 -8% / 2.0×ATR 隔夜次日止损 + 浮盈 11% 保本棘轮稳固波段胜果",
+        },
+        "risk_overlay": default_risk_overlay_for_market("CN", target_vol_pct=0.20).to_dict(),
         "dsl": {
-            "name_zh": "A 股核心蓝筹趋势稳健（自动影子盘）",
-            "summary_plain_zh": "沪深核心龙头趋势低波周频精选（Top 3）",
+            "name_zh": "A 股核心蓝筹资金吸收与稳健趋势",
+            "summary_plain_zh": "沪深龙头买盘吸收 + 边际流动性健康 + 低波风险平价周频精选（Top 3）",
             "universe": "pool:CN",
             "benchmark_symbol": "510300.SH",
-            "filter": "close > sma_20 and rsi_14 < 74",
-            "order_by": "0.50 * rank(ret_20d) + 0.30 * rank(ret_60d) - 0.20 * rank(volatility_20d)",
+            "filter": "close > sma_20 and efficiency_ratio_20d >= 0.16 and liquidity_improvement_20d > -0.55 and setup_quality_score >= 42 and rsi_14 < 74",
+            "order_by": "0.35 * rank(orderflow_absorption_20d) + 0.30 * rank(efficiency_ratio_20d) + 0.20 * rank(upside_downside_vol_ratio) - 0.15 * rank(volatility_20d)",
             "top_n": 3,
             "rebalance": "weekly",
             "weight_scheme": "inverse_vol",
+            "target_vol_pct": 0.20,
+            "risk_overlay": default_risk_overlay_for_market("CN", target_vol_pct=0.20).to_dict(),
         },
-        "verdict_summary_zh": "A 股稳健影子策略（¥540k ≈ $75k，15% 权重）：严格 A 股 T+1 / 涨跌停规则 + 510300.SH 牛熊保护伞。",
-    },
-    {
-        "template_id": "autopilot_crypto_trend_7x24_v1",
-        "version_tag": "v1.0-shadow",
-        "name_zh": "主流加密现货趋势动量（自动影子盘）",
-        "summary_plain_zh": "7×24 跟踪 BTC / ETH / SOL 等主流加密现货，站上均线捕捉右侧波段，跌破 BTC 长期趋势自动半仓避险（配比 20%）。",
-        "universe_ref": "pool:CRYPTO",
-        "benchmark_symbol": "BTC-USDT",
-        "initial_capital": 100000.0,
-        "max_allowed_dd_pct": 20.0,
-        "dsl": {
-            "name_zh": "主流加密现货趋势动量（自动影子盘）",
-            "summary_plain_zh": "主流加密现货右侧趋势轮动（Top 2）",
-            "universe": "pool:CRYPTO",
-            "benchmark_symbol": "BTC-USDT",
-            "filter": "close > sma_20 and rsi_14 < 80",
-            "order_by": "0.65 * rank(ret_20d) + 0.35 * rank(ret_60d)",
-            "top_n": 2,
-            "rebalance": "weekly",
-            "weight_scheme": "inverse_vol",
-        },
-        "verdict_summary_zh": "加密现货影子策略（$100k，20% 权重）：7×24 现货无杠杆右侧趋势 + 单币 ATR 硬止损与移动止盈。",
+        "verdict_summary_zh": "A 股五维稳健基线（¥540k）：严格 A 股 T+1 / 涨跌停规则 + 资金吸收与状态控仓。",
     },
 ]
+
+
+def _spec_source_and_params(spec: Mapping[str, Any]) -> tuple[str, str, str, Dict[str, Any]]:
+    """Return `(kind, source_json, code_hash, params_dict)` for any DEFAULT_SHADOW_FLEET entry."""
+    kind = str(spec.get("kind") or "dsl_cross_section").strip().lower()
+    overlay = dict(spec.get("risk_overlay") or {})
+    if kind == "builtin_portfolio":
+        src_obj = dict(spec["builtin_spec"])
+        src_json = json.dumps(src_obj, ensure_ascii=False, sort_keys=True)
+        compiled = compile_builtin_portfolio_spec(src_json)
+        params = {
+            **compiled.params,
+            "top_n": compiled.top_n,
+            "rebalance": compiled.rebalance,
+            "weight_scheme": compiled.weight_scheme,
+            "risk_overlay": overlay,
+            "market_group": spec.get("market_group") or "US",
+            "strategy_family": spec.get("strategy_family") or "",
+        }
+        return kind, src_json, compiled.code_hash, params
+
+    src_obj = dict(spec["dsl"])
+    src_json = json.dumps(src_obj, ensure_ascii=False, sort_keys=True)
+    compiled_dsl = compile_strategy_dsl(src_json)
+    params = {
+        "top_n": compiled_dsl.top_n,
+        "rebalance": compiled_dsl.rebalance,
+        "weight_scheme": compiled_dsl.weight_scheme,
+        "risk_overlay": overlay,
+        "market_group": spec.get("market_group") or "US",
+        "strategy_family": spec.get("strategy_family") or "",
+    }
+    return "dsl_cross_section", src_json, compiled_dsl.code_hash, params
+
+
+def list_orthogonal_strategy_templates() -> Dict[str, Any]:
+    """Return all 10 orthogonal strategy templates enriched with authentic empirical benchmarks."""
+    manifest = load_shadow_fleet_benchmarks()
+    bench_map = manifest.get("strategies") or {}
+    items: List[Dict[str, Any]] = []
+    for spec in DEFAULT_SHADOW_FLEET:
+        tpl_id = spec["template_id"]
+        kind, src_json, code_hash, params = _spec_source_and_params(spec)
+        bm = bench_map.get(tpl_id) or {}
+        honest_verdict = str(bm.get("verdict") or "WARN").upper()
+        if honest_verdict not in ("PASS", "WARN", "REJECT"):
+            honest_verdict = "WARN"
+        items.append(
+            {
+                "template_id": tpl_id,
+                "version_tag": spec["version_tag"],
+                "name_zh": spec["name_zh"],
+                "summary_plain_zh": spec["summary_plain_zh"],
+                "kind": kind,
+                "market_group": spec.get("market_group") or "US",
+                "strategy_family": spec.get("strategy_family") or "",
+                "strategy_family_zh": spec.get("strategy_family_zh") or "",
+                "five_pillars": spec.get("five_pillars") or {},
+                "universe_ref": spec["universe_ref"],
+                "benchmark_symbol": spec["benchmark_symbol"],
+                "initial_capital": float(spec["initial_capital"]),
+                "max_allowed_dd_pct": float(spec["max_allowed_dd_pct"]),
+                "code_hash": code_hash,
+                "source_code": src_json,
+                "params": params,
+                "risk_overlay": spec.get("risk_overlay") or {},
+                "verdict": honest_verdict,
+                "verdict_summary_zh": str(bm.get("verdict_summary_zh") or spec["verdict_summary_zh"]),
+                "metrics_full_1x": bm.get("metrics_full_1x"),
+                "metrics_oos": bm.get("metrics_oos"),
+                "metrics_holdout": bm.get("metrics_holdout"),
+                "cost_stress_2x": bm.get("cost_stress_2x"),
+                "plateau": bm.get("plateau"),
+                "benchmark_generated_at": manifest.get("generated_at"),
+                "benchmark_data_source": manifest.get("data_source"),
+            }
+        )
+    return {
+        "count": len(items),
+        "generated_at": manifest.get("generated_at"),
+        "data_source": manifest.get("data_source"),
+        "avg_abs_pairwise_corr": manifest.get("avg_abs_pairwise_corr"),
+        "correlation_matrix": manifest.get("correlation_matrix") or {},
+        "high_correlation_pairs": manifest.get("high_correlation_pairs") or [],
+        "combined_equal_weight_metrics": manifest.get("combined_equal_weight_metrics") or {},
+        "items": items,
+    }
 
 
 def _iso_utc(dt: Optional[datetime]) -> Optional[str]:
@@ -301,10 +783,26 @@ def ensure_default_shadow_fleet() -> Dict[str, Any]:
                 }
 
             _acquire_pg_fleet_advisory_lock(db)
+            bench_manifest = load_shadow_fleet_benchmarks()
+            bench_by_tpl = bench_manifest.get("strategies") or {}
             for spec in DEFAULT_SHADOW_FLEET:
                 tpl_id = spec["template_id"]
-                dsl_json = json.dumps(spec["dsl"], ensure_ascii=False, sort_keys=True)
-                compiled = compile_strategy_dsl(dsl_json)
+                kind, src_json, code_hash, params_dict = _spec_source_and_params(spec)
+                bm = bench_by_tpl.get(tpl_id) or {}
+                honest_verdict = str(bm.get("verdict") or "WARN").upper()
+                if honest_verdict not in ("PASS", "WARN", "REJECT"):
+                    honest_verdict = "WARN"
+                verdict_summary = str(bm.get("verdict_summary_zh") or spec["verdict_summary_zh"])
+                oos_json = (
+                    json.dumps(bm["metrics_oos"], ensure_ascii=False, sort_keys=True)
+                    if isinstance(bm.get("metrics_oos"), Mapping)
+                    else None
+                )
+                hold_json = (
+                    json.dumps(bm["metrics_holdout"], ensure_ascii=False, sort_keys=True)
+                    if isinstance(bm.get("metrics_holdout"), Mapping)
+                    else None
+                )
 
                 ver = (
                     db.query(EngineStrategyVersion)
@@ -322,22 +820,16 @@ def ensure_default_shadow_fleet() -> Dict[str, Any]:
                                 template_id=tpl_id,
                                 version_tag=spec["version_tag"],
                                 name_zh=spec["name_zh"],
-                                kind="dsl_cross_section",
+                                kind=kind,
                                 universe_ref=spec["universe_ref"],
                                 benchmark_symbol=spec["benchmark_symbol"],
-                                code_hash=compiled.code_hash,
-                                source_code_snapshot=dsl_json,
-                                params_json=json.dumps(
-                                    {
-                                        "top_n": spec["dsl"]["top_n"],
-                                        "rebalance": spec["dsl"]["rebalance"],
-                                        "weight_scheme": spec["dsl"]["weight_scheme"],
-                                    },
-                                    ensure_ascii=False,
-                                    sort_keys=True,
-                                ),
-                                verdict="PASS",
-                                verdict_summary_zh=spec["verdict_summary_zh"],
+                                code_hash=code_hash,
+                                source_code_snapshot=src_json,
+                                params_json=json.dumps(params_dict, ensure_ascii=False, sort_keys=True),
+                                metrics_oos_json=oos_json,
+                                metrics_holdout_json=hold_json,
+                                verdict=honest_verdict,
+                                verdict_summary_zh=verdict_summary,
                                 lifecycle_status="PAPER",
                                 note_zh=spec["summary_plain_zh"],
                                 is_archived=False,

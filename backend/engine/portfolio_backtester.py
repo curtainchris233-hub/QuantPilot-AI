@@ -39,9 +39,22 @@ from backtest.execution_model import (
     round_buy_quantity,
     round_sell_quantity,
 )
+from engine.builtin_portfolio_adapters import (
+    BuiltinPortfolioEvaluator,
+    CompiledBuiltinPortfolio,
+    compile_builtin_portfolio_spec,
+)
 from engine.dsl_compiler import CompiledDslProgram, DEFAULT_DSL_FIELDS, DslSyntaxError, compile_strategy_dsl
 from engine.indicators_builtin import extract_causal_feature_panel
 from engine.param_parser import compute_code_hash
+from engine.risk_overlay import (
+    RiskOverlayConfig,
+    apply_cash_parking_overlay,
+    apply_vol_target_overlay,
+    compute_regime_scale,
+    evaluate_daily_position_stops,
+    parse_risk_overlay_config,
+)
 from engine.sandbox_runner import run_strategy_v2_signals
 
 _FUNDAMENTAL_FIELDS = frozenset(
@@ -353,6 +366,7 @@ def run_portfolio_backtest(
     realistic_costs: bool = True,
     cost_multiplier: float = 1.0,
     stop_loss_pct: Optional[float] = None,
+    risk_overlay: Optional[Mapping[str, Any]] = None,
     start_date: Optional[str] = None,
     end_date: Optional[str] = None,
     warmup_bars: int = 30,
@@ -366,12 +380,15 @@ def run_portfolio_backtest(
 
     init_cap = max(1000.0, float(initial_capital or 100000.0))
     kind_norm = str(kind or "dsl_cross_section").strip().lower()
-    if kind_norm not in ("dsl_cross_section", "strategy_v2"):
-        raise ValueError(f"组合回测仅支持 dsl_cross_section 或 strategy_v2，收到：{kind_norm}")
+    if kind_norm not in ("dsl_cross_section", "strategy_v2", "builtin_portfolio"):
+        raise ValueError(f"组合回测仅支持 dsl_cross_section、builtin_portfolio 或 strategy_v2，收到：{kind_norm}")
 
     compiled_dsl: Optional[CompiledDslProgram] = None
+    compiled_builtin: Optional[CompiledBuiltinPortfolio] = None
+    builtin_evaluator: Optional[BuiltinPortfolioEvaluator] = None
     effective_params: Dict[str, Any] = dict(params or {})
     v2_intents_by_date: Dict[str, Dict[str, List[Dict[str, Any]]]] = {}
+    spec_overlay_raw: Dict[str, Any] = {}
 
     if kind_norm == "dsl_cross_section":
         dsl_overrides = dict(params or {})
@@ -387,6 +404,39 @@ def run_portfolio_backtest(
         eff_top_n = compiled_dsl.top_n
         eff_weight_scheme = compiled_dsl.weight_scheme
         eff_name = compiled_dsl.name_zh or name_zh
+        if compiled_dsl.risk_overlay:
+            spec_overlay_raw["risk_overlay"] = dict(compiled_dsl.risk_overlay)
+        if compiled_dsl.cash_parking_symbol:
+            spec_overlay_raw["cash_parking_symbol"] = compiled_dsl.cash_parking_symbol
+        if compiled_dsl.target_vol_pct is not None:
+            spec_overlay_raw["target_vol_pct"] = compiled_dsl.target_vol_pct
+    elif kind_norm == "builtin_portfolio":
+        b_overrides = dict(params or {})
+        if top_n is not None:
+            b_overrides["top_n"] = top_n
+        if rebalance:
+            b_overrides["rebalance"] = rebalance
+        if weight_scheme:
+            b_overrides["weight_scheme"] = weight_scheme
+        compiled_builtin = compile_builtin_portfolio_spec(source_code, param_overrides=b_overrides)
+        builtin_evaluator = BuiltinPortfolioEvaluator(
+            compiled_builtin,
+            prepared.ohlcv_by_symbol,
+            prepared.feature_panels,
+        )
+        code_hash = compiled_builtin.code_hash
+        eff_rebalance = compiled_builtin.rebalance
+        eff_top_n = compiled_builtin.top_n
+        eff_weight_scheme = compiled_builtin.weight_scheme
+        eff_name = compiled_builtin.name_zh or name_zh
+        effective_params = {
+            **compiled_builtin.params,
+            "top_n": eff_top_n,
+            "rebalance": eff_rebalance,
+            "weight_scheme": eff_weight_scheme,
+        }
+        if compiled_builtin.risk_overlay:
+            spec_overlay_raw["risk_overlay"] = dict(compiled_builtin.risk_overlay)
     else:
         code_hash = compute_code_hash(source_code)
         eff_rebalance = str(rebalance or "daily").strip().lower()
@@ -402,6 +452,32 @@ def run_portfolio_backtest(
                 params=params,
                 max_date=end_date,
             )
+
+    # Resolve unified causal RiskOverlayConfig (explicit arg > params > strategy spec)
+    merged_overlay_input: Dict[str, Any] = dict(spec_overlay_raw)
+    if isinstance(params, Mapping):
+        if isinstance(params.get("risk_overlay"), Mapping):
+            merged_overlay_input["risk_overlay"] = {
+                **(merged_overlay_input.get("risk_overlay") or {}),
+                **dict(params["risk_overlay"]),
+            }
+        for ok in ("regime_cash_shield", "daily_atr_stop_enabled", "cash_parking_symbol", "target_vol_pct"):
+            if ok in params and params[ok] is not None:
+                merged_overlay_input[ok] = params[ok]
+    if isinstance(risk_overlay, Mapping):
+        merged_overlay_input["risk_overlay"] = {
+            **(merged_overlay_input.get("risk_overlay") or {}),
+            **dict(risk_overlay),
+        }
+    overlay_cfg: RiskOverlayConfig = parse_risk_overlay_config(
+        merged_overlay_input,
+        legacy_shadow_default=False,
+    )
+    eff_max_single_weight = (
+        max(0.05, min(1.0, overlay_cfg.max_single_weight_pct / 100.0))
+        if overlay_cfg.any_active()
+        else max_single_weight
+    )
 
     # Determine evaluation date window while preserving prior bars as causal warmup.
     all_dates = prepared.all_dates
@@ -499,11 +575,13 @@ def run_portfolio_backtest(
     limit_locked_skips = 0
     t_plus_one_skips = 0
     stop_loss_exits = 0
+    overlay_stop_exits = 0
 
     equity_curve: List[Dict[str, Any]] = []
     trades_log: List[Dict[str, Any]] = []
     rebalance_history: List[Dict[str, Any]] = []
     holdings_counts: List[int] = []
+    risk_holdings_counts: List[int] = []
 
     peak_equity = init_cap
     max_dd_pct = 0.0
@@ -849,6 +927,10 @@ def run_portfolio_backtest(
         pos_val = sum(pos.qty * last_known_close.get(sym, pos.avg_cost) for sym, pos in positions.items())
         equity = cash + pos_val
         holdings_counts.append(len(positions))
+        park_sym_chk = overlay_cfg.cash_parking_symbol
+        risk_holdings_counts.append(
+            sum(1 for s_k, p_v in positions.items() if p_v.qty > 1e-9 and (not park_sym_chk or s_k != park_sym_chk))
+        )
 
         if equity > peak_equity:
             peak_equity = equity
@@ -894,10 +976,19 @@ def run_portfolio_backtest(
         # Step C: Close signal generation (STRICTLY CAUSAL for t+1 open)
         # ------------------------------------------------------------------
         if day_idx < len(eval_dates) - 1:
+            regime_scale, regime_note = compute_regime_scale(
+                bench_df, dk, prepared.benchmark_symbol, overlay_cfg
+            )
+            desired_weights_pct: Optional[Dict[str, float]] = None
+            step_reason = ""
+            parking_sym_cfg = overlay_cfg.cash_parking_symbol
+
             if kind_norm == "dsl_cross_section" and compiled_dsl is not None:
                 if _is_causal_rebalance_day(dk, prev_eval_date, eff_rebalance):
                     snap_rows: List[Dict[str, Any]] = []
                     for sym in symbols:
+                        if parking_sym_cfg and sym == parking_sym_cfg:
+                            continue
                         panel = prepared.feature_panels[sym]
                         if dk not in panel.index:
                             continue
@@ -911,16 +1002,33 @@ def run_portfolio_backtest(
                             item["symbol"]: float(item.get("target_weight_pct") or 0.0) / 100.0
                             for item in (eval_res.get("selected") or [])
                         }
-                        pending_targets = _apply_weight_cap(raw_w, max_single_weight)
-                        pending_reason = f"周期调仓（{eff_rebalance}，入选 {len(pending_targets)} 只）"
+                        capped = _apply_weight_cap(raw_w, eff_max_single_weight)
+                        desired_weights_pct = {
+                            s: round(w * 100.0 * regime_scale, 2) for s, w in capped.items()
+                        }
+                        step_reason = f"周期调仓（{eff_rebalance}，入选 {len(desired_weights_pct)} 只）{regime_note}"
                     else:
-                        pending_targets = {}
-                        pending_reason = "无可用标的，转现金观望"
+                        desired_weights_pct = {}
+                        step_reason = f"无可用标的，转现金/避险观望{regime_note}"
+            elif kind_norm == "builtin_portfolio" and builtin_evaluator is not None:
+                if _is_causal_rebalance_day(dk, prev_eval_date, eff_rebalance):
+                    raw_pct, _rsns = builtin_evaluator.evaluate_date(
+                        dk,
+                        symbols,
+                        max_single_weight_pct=eff_max_single_weight * 100.0,
+                    )
+                    if regime_scale < 1.0:
+                        desired_weights_pct = {
+                            s: round(w * regime_scale, 2) for s, w in raw_pct.items()
+                        }
+                    else:
+                        desired_weights_pct = dict(raw_pct)
+                    step_reason = f"原生策略调仓（{eff_rebalance}，入选 {len(desired_weights_pct)} 只）{regime_note}"
             else:
                 day_intents = v2_intents_by_date.get(dk)
                 if day_intents:
                     changed = False
-                    slot_w = min(max_single_weight, 1.0 / max(1, min(eff_top_n, max(1, len(symbols)))))
+                    slot_w = min(eff_max_single_weight, 1.0 / max(1, min(eff_top_n, max(1, len(symbols)))))
                     for sym, intents in day_intents.items():
                         for intent in intents:
                             act = str(intent.get("action") or "").upper()
@@ -939,16 +1047,88 @@ def run_portfolio_backtest(
                                 v2_active_targets.pop(sym, None)
                                 changed = True
                     if changed:
-                        # Keep at most top_n concurrent names deterministically
                         if len(v2_active_targets) > eff_top_n:
                             trimmed = sorted(v2_active_targets.items(), key=lambda kv: (-kv[1], kv[0]))[:eff_top_n]
                             v2_active_targets = dict(trimmed)
                         total_w = sum(v2_active_targets.values())
-                        if total_w > 1.0:
-                            pending_targets = _apply_weight_cap(v2_active_targets, max_single_weight)
-                        else:
-                            pending_targets = dict(v2_active_targets)
-                        pending_reason = "策略 V2 信号调仓"
+                        base_v2 = (
+                            _apply_weight_cap(v2_active_targets, eff_max_single_weight)
+                            if total_w > 1.0
+                            else dict(v2_active_targets)
+                        )
+                        desired_weights_pct = {
+                            s: round(w * 100.0 * regime_scale, 2) for s, w in base_v2.items()
+                        }
+                        step_reason = f"策略 V2 信号调仓{regime_note}"
+
+            # Apply volatility target & defensive cash-parking overlays on signal days
+            if desired_weights_pct is not None and overlay_cfg.any_active():
+                desired_weights_pct, vol_note = apply_vol_target_overlay(
+                    desired_weights_pct, prepared.feature_panels, dk, overlay_cfg
+                )
+                if vol_note:
+                    step_reason = f"{step_reason}{vol_note}"
+                desired_weights_pct, _park_sym, park_rsn = apply_cash_parking_overlay(
+                    desired_weights_pct,
+                    prepared.feature_panels,
+                    prepared.ohlcv_by_symbol,
+                    dk,
+                    overlay_cfg,
+                )
+                if park_rsn and not step_reason:
+                    step_reason = park_rsn
+
+            # Daily per-position ATR hard-stop & trailing profit lock (runs EVERY bar, even between rebalances!)
+            if overlay_cfg.daily_atr_stop_enabled and positions:
+                held_snapshot = {
+                    s: {
+                        "quantity": p.qty,
+                        "avg_entry_price": p.avg_cost,
+                        "last_buy_date": p.last_entry_date,
+                    }
+                    for s, p in positions.items()
+                    if p.qty > 1e-9
+                }
+                stops_hit = evaluate_daily_position_stops(
+                    held_snapshot,
+                    prepared.feature_panels,
+                    prepared.ohlcv_by_symbol,
+                    bar_lookup,
+                    specs,
+                    dk,
+                    overlay_cfg,
+                    fallback_start_date=eval_dates[0],
+                )
+                if stops_hit:
+                    if desired_weights_pct is None:
+                        desired_weights_pct = {
+                            s_h: round(
+                                (p_h.qty * last_known_close.get(s_h, p_h.avg_cost) / max(equity, 1e-9)) * 100.0,
+                                2,
+                            )
+                            for s_h, p_h in positions.items()
+                            if p_h.qty > 1e-9
+                        }
+                    for stop_sym, (_is_hard, stop_rsn) in stops_hit.items():
+                        desired_weights_pct[stop_sym] = 0.0
+                        overlay_stop_exits += 1
+                        step_reason = stop_rsn
+                    if overlay_cfg.cash_parking_symbol:
+                        desired_weights_pct, _ps, _pr = apply_cash_parking_overlay(
+                            desired_weights_pct,
+                            prepared.feature_panels,
+                            prepared.ohlcv_by_symbol,
+                            dk,
+                            overlay_cfg,
+                        )
+
+            if desired_weights_pct is not None:
+                pending_targets = {
+                    s: round(w / 100.0, 6)
+                    for s, w in desired_weights_pct.items()
+                    if w > 0
+                }
+                pending_reason = step_reason or "策略调仓"
 
         prev_eval_date = dk
 
@@ -986,6 +1166,28 @@ def run_portfolio_backtest(
     gross_win = sum(wins)
     gross_loss = abs(sum(losses))
     profit_factor = (gross_win / gross_loss) if gross_loss > 1e-9 else (3.0 if gross_win > 0 else 0.0)
+
+    avg_win_pnl = (gross_win / len(wins)) if wins else 0.0
+    avg_loss_pnl = (gross_loss / len(losses)) if losses else 0.0
+    payoff_asymmetry_ratio = (
+        (avg_win_pnl / avg_loss_pnl)
+        if avg_loss_pnl > 1e-9
+        else (2.5 if avg_win_pnl > 0 else 0.0)
+    )
+    pain_sum = float(np.abs(downside).sum()) if len(downside) > 0 else 0.0
+    gain_sum = float(daily_rets.sum()) if n_days > 0 else 0.0
+    gain_to_pain_ratio = (gain_sum / pain_sum) if pain_sum > 1e-9 else (3.0 if gain_sum > 0 else 0.0)
+    if n_days >= 10:
+        p95 = float(np.percentile(daily_rets, 95))
+        p05 = abs(float(np.percentile(daily_rets, 5)))
+        tail_asymmetry_ratio = (p95 / p05) if p05 > 1e-9 else (2.0 if p95 > 0 else 1.0)
+    else:
+        tail_asymmetry_ratio = 1.0
+    active_exposure_pct = (
+        (sum(1 for c_cnt in risk_holdings_counts if c_cnt > 0) / len(risk_holdings_counts)) * 100.0
+        if risk_holdings_counts
+        else 0.0
+    )
 
     avg_equity = float(np.mean(eq_arr)) if len(eq_arr) else init_cap
     annual_turnover_pct = (total_traded_notional / max(avg_equity, 1e-9)) / years * 100.0
@@ -1036,7 +1238,8 @@ def run_portfolio_backtest(
     plain_summary = (
         f"在 {eval_dates[0]} 至 {eval_dates[-1]}（共 {len(eval_dates)} 个交易日）内，按 {eff_rebalance} 周期在 {len(symbols)} 只标的中运行「{eff_name}」，"
         f"初始资金 {init_cap:,.0f} 扣除手续费与滑点后期末净值 {final_equity:,.0f}（净收益 {total_return_pct:+.2f}%，"
-        f"{outperform_word}基准 {bench_label} {abs(excess_return_pct):.2f}%），最大回撤 -{max_dd_pct:.2f}%，夏普比率 {sharpe:.2f}。"
+        f"{outperform_word}基准 {bench_label} {abs(excess_return_pct):.2f}%），最大回撤 -{max_dd_pct:.2f}%，夏普比率 {sharpe:.2f}，"
+        f"盈亏不对称比 {min(payoff_asymmetry_ratio, 99.99):.2f}x（择机出击率 {active_exposure_pct:.0f}%）。"
     )
     if len(closed_pnls) == 0 and total_traded_notional <= 0:
         plain_summary += " 本区间未触发任何成交，建议放宽筛选条件或拉长回测区间。"
@@ -1061,6 +1264,10 @@ def run_portfolio_backtest(
         "max_drawdown_duration_days": int(max_dd_days),
         "win_rate_pct": round(win_rate_pct, 2),
         "profit_factor": round(min(profit_factor, 99.99), 2),
+        "payoff_asymmetry_ratio": round(min(payoff_asymmetry_ratio, 99.99), 2),
+        "gain_to_pain_ratio": round(max(-99.99, min(gain_to_pain_ratio, 99.99)), 2),
+        "tail_asymmetry_ratio": round(min(tail_asymmetry_ratio, 99.99), 2),
+        "active_exposure_pct": round(active_exposure_pct, 1),
         "trade_count": int(sum(symbol_trade_count.values())),
         "closed_trade_count": int(len(closed_pnls)),
         "rebalance_count": int(len(rebalance_history)),
@@ -1076,7 +1283,8 @@ def run_portfolio_backtest(
             "suspended_skips": int(suspended_skips),
             "limit_locked_skips": int(limit_locked_skips),
             "t_plus_one_skips": int(t_plus_one_skips),
-            "stop_loss_exits": int(stop_loss_exits),
+            "stop_loss_exits": int(stop_loss_exits + overlay_stop_exits),
+            "overlay_stop_exits": int(overlay_stop_exits),
         }
     )
 
@@ -1095,6 +1303,7 @@ def run_portfolio_backtest(
         "top_n": eff_top_n,
         "weight_scheme": eff_weight_scheme,
         "params": effective_params,
+        "risk_overlay": overlay_cfg.to_dict(),
         "realistic_costs": bool(realistic_costs),
         "metrics": metrics,
         "execution_diagnostics": exec_diag,

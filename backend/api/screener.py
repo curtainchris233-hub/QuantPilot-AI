@@ -16,11 +16,31 @@ logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/screener", tags=["Stock Screener"])
 
-# Default core US universe (21 symbols — preserved as default scan pool)
+# Default core US universe (21 high-liquidity US leaders — backward-compatible with screener/E2E contracts)
 SCREENER_UNIVERSE: List[str] = [
     "NVDA", "AAPL", "MSFT", "AMZN", "GOOGL", "META", "TSLA",
     "AMD", "AVGO", "COST", "NFLX", "PLTR", "QCOM", "TXN",
     "CRM", "INTC", "MU", "SMCI", "UBER", "PANW", "COIN",
+]
+
+# Expanded 57-stock US cross-sector universe merging Longbridge 00｜核心投资池 + non-tech blue chips
+US_BROAD_UNIVERSE: List[str] = list(
+    dict.fromkeys(
+        SCREENER_UNIVERSE
+        + [
+            "TSM", "ASML", "LRCX", "AMAT", "KLAC", "MRVL", "STX",
+            "ANET", "COHR", "LITE", "CRDO", "VRT", "ETN", "GEV", "CEG",
+            "RKLB", "ASTS", "NBIS",
+            "LLY", "JPM", "WMT", "V", "MA", "XOM", "CVX", "UNH",
+            "JNJ", "MRK", "CAT", "HD", "SHOP", "SPOT", "CME", "VRTX",
+            "DHR", "BSX",
+        ]
+    )
+)
+
+US_ETF_UNIVERSE: List[str] = [
+    "QQQ", "SPY", "VOO", "IWM", "SMH", "XLK", "XLE",
+    "XLF", "VFH", "XLV", "GLD", "TLT", "SGOV", "SHY",
 ]
 
 MARKET_POOLS: Dict[str, Dict[str, Any]] = {
@@ -29,7 +49,21 @@ MARKET_POOLS: Dict[str, Dict[str, Any]] = {
         "label_zh": "美股核心池",
         "market": "us_equity",
         "symbols": SCREENER_UNIVERSE,
-        "description_zh": "标普 500 与纳指 100 高流动性核心股票池（21 只）",
+        "description_zh": "标普 500 与纳指 100 高流动性核心科技与消费龙头（21 只）",
+    },
+    "US_BROAD": {
+        "id": "US_BROAD",
+        "label_zh": "美股跨行业均衡池",
+        "market": "us_equity",
+        "symbols": US_BROAD_UNIVERSE,
+        "description_zh": "融合长桥核心投资池、算力基建与医疗/金融/消费/工业能源蓝筹（57 只）",
+    },
+    "US_ETF": {
+        "id": "US_ETF",
+        "label_zh": "美股宏观与股债金 ETF 池",
+        "market": "us_equity",
+        "symbols": US_ETF_UNIVERSE,
+        "description_zh": "宽基指数、核心行业及黄金/长债/超短美债（GLD/TLT/SGOV/SHY）防御轮动池（14 只）",
     },
     "CN": {
         "id": "CN",
@@ -56,8 +90,11 @@ MARKET_POOLS: Dict[str, Dict[str, Any]] = {
         "id": "CRYPTO",
         "label_zh": "加密现货池",
         "market": "crypto",
-        "symbols": ["BTC-USDT", "ETH-USDT", "SOL-USDT", "BNB-USDT"],
-        "description_zh": "主流加密现货交易对（7×24h 交易，不套用股票 PE/PB 财报指标）",
+        "symbols": [
+            "BTC-USDT", "ETH-USDT", "SOL-USDT", "BNB-USDT", "LINK-USDT",
+            "AVAX-USDT", "XRP-USDT", "ADA-USDT", "DOGE-USDT", "SUI-USDT",
+        ],
+        "description_zh": "10 大主流高流动性加密现货交易对（7×24h 零杠杆，不套用股票 PE/PB 财报指标）",
     },
 }
 
