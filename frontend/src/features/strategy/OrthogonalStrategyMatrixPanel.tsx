@@ -158,8 +158,9 @@ function OrthogonalStrategyMatrixPanelImpl({
   const corrMatrix = data.correlation_matrix ?? {};
 
   return (
-    <Card data-testid="orthogonal-strategy-matrix-panel">
-      <CardHeader
+    <div data-testid="orthogonal-strategy-matrix-panel">
+      <Card>
+        <CardHeader
         title={
           <span className="flex flex-wrap items-center gap-2">
             <Layers className="h-4 w-4 text-accent" aria-hidden />
@@ -484,7 +485,8 @@ function OrthogonalStrategyMatrixPanelImpl({
           </span>
         </Notice>
       </div>
-    </Card>
+      </Card>
+    </div>
   );
 }
 
