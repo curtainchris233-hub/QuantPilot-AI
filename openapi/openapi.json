@@ -1998,6 +1998,73 @@
         "title": "DailyReportsListResponse",
         "type": "object"
       },
+      "DataQualityAuditResponse": {
+        "additionalProperties": true,
+        "properties": {
+          "bars": {
+            "additionalProperties": true,
+            "default": {},
+            "title": "Bars",
+            "type": "object"
+          },
+          "canonical_symbol": {
+            "title": "Canonical Symbol",
+            "type": "string"
+          },
+          "checked_at": {
+            "title": "Checked At",
+            "type": "string"
+          },
+          "fundamentals": {
+            "additionalProperties": true,
+            "default": {},
+            "title": "Fundamentals",
+            "type": "object"
+          },
+          "market": {
+            "title": "Market",
+            "type": "string"
+          },
+          "market_timezone": {
+            "title": "Market Timezone",
+            "type": "string"
+          },
+          "overall_status": {
+            "title": "Overall Status",
+            "type": "string"
+          },
+          "quality_score": {
+            "title": "Quality Score",
+            "type": "integer"
+          },
+          "quote": {
+            "additionalProperties": true,
+            "default": {},
+            "title": "Quote",
+            "type": "object"
+          },
+          "summary_plain_zh": {
+            "title": "Summary Plain Zh",
+            "type": "string"
+          },
+          "symbol": {
+            "title": "Symbol",
+            "type": "string"
+          }
+        },
+        "required": [
+          "symbol",
+          "canonical_symbol",
+          "market",
+          "market_timezone",
+          "checked_at",
+          "overall_status",
+          "quality_score",
+          "summary_plain_zh"
+        ],
+        "title": "DataQualityAuditResponse",
+        "type": "object"
+      },
       "DataSourceCatalogResponse": {
         "additionalProperties": true,
         "properties": {
@@ -8134,6 +8201,17 @@
             ],
             "title": "Name"
           },
+          "net_income": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Net Income"
+          },
           "next_earnings_days": {
             "anyOf": [
               {
@@ -8158,6 +8236,17 @@
               }
             ],
             "title": "Not Applicable Fields"
+          },
+          "operating_cash_flow": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Operating Cash Flow"
           },
           "operating_margin": {
             "anyOf": [
@@ -8268,6 +8357,17 @@
             ],
             "title": "Roe"
           },
+          "roic": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Roic"
+          },
           "sector": {
             "anyOf": [
               {
@@ -8279,9 +8379,42 @@
             ],
             "title": "Sector"
           },
+          "shareholders_equity": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Shareholders Equity"
+          },
           "symbol": {
             "title": "Symbol",
             "type": "string"
+          },
+          "total_assets": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Total Assets"
+          },
+          "total_liabilities": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Total Liabilities"
           },
           "total_revenue": {
             "anyOf": [
@@ -9087,6 +9220,18 @@
             ],
             "title": "Curve Inverted"
           },
+          "macro_indicators": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Macro Indicators"
+          },
           "quality_status": {
             "anyOf": [
               {
@@ -9552,6 +9697,184 @@
           "cache_hit"
         ],
         "title": "MarketSnapshotResponse",
+        "type": "object"
+      },
+      "MarketSyncItem": {
+        "additionalProperties": true,
+        "properties": {
+          "anomaly_count": {
+            "default": 0,
+            "title": "Anomaly Count",
+            "type": "integer"
+          },
+          "bars_count": {
+            "default": 0,
+            "title": "Bars Count",
+            "type": "integer"
+          },
+          "bars_source": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Bars Source"
+          },
+          "canonical_symbol": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Canonical Symbol"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "fundamentals_refreshed": {
+            "default": false,
+            "title": "Fundamentals Refreshed",
+            "type": "boolean"
+          },
+          "ok": {
+            "title": "Ok",
+            "type": "boolean"
+          },
+          "price": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Price"
+          },
+          "quality_status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Quality Status"
+          },
+          "quote_quality": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Quote Quality"
+          },
+          "quote_source": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Quote Source"
+          },
+          "symbol": {
+            "title": "Symbol",
+            "type": "string"
+          }
+        },
+        "required": [
+          "symbol",
+          "ok"
+        ],
+        "title": "MarketSyncItem",
+        "type": "object"
+      },
+      "MarketSyncResponse": {
+        "additionalProperties": true,
+        "properties": {
+          "duration_ms": {
+            "title": "Duration Ms",
+            "type": "number"
+          },
+          "failed_count": {
+            "title": "Failed Count",
+            "type": "integer"
+          },
+          "finished_at": {
+            "title": "Finished At",
+            "type": "string"
+          },
+          "items": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/MarketSyncItem"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "ok": {
+            "title": "Ok",
+            "type": "boolean"
+          },
+          "period": {
+            "title": "Period",
+            "type": "string"
+          },
+          "requested_count": {
+            "title": "Requested Count",
+            "type": "integer"
+          },
+          "started_at": {
+            "title": "Started At",
+            "type": "string"
+          },
+          "summary_plain_zh": {
+            "title": "Summary Plain Zh",
+            "type": "string"
+          },
+          "synced_count": {
+            "title": "Synced Count",
+            "type": "integer"
+          },
+          "total_anomalies": {
+            "title": "Total Anomalies",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "ok",
+          "started_at",
+          "finished_at",
+          "duration_ms",
+          "period",
+          "requested_count",
+          "synced_count",
+          "failed_count",
+          "total_anomalies",
+          "summary_plain_zh"
+        ],
+        "title": "MarketSyncResponse",
         "type": "object"
       },
       "MarketTemperatureResponse": {
@@ -24093,13 +24416,13 @@
             }
           },
           {
-            "description": "1d, 1h, 60m, 4h, 240m, 1wk, 1mo",
+            "description": "1d, 1m, 5m, 15m, 30m, 1h, 60m, 4h, 240m, 1wk, 1mo",
             "in": "query",
             "name": "interval",
             "required": false,
             "schema": {
               "default": "1d",
-              "description": "1d, 1h, 60m, 4h, 240m, 1wk, 1mo",
+              "description": "1d, 1m, 5m, 15m, 30m, 1h, 60m, 4h, 240m, 1wk, 1mo",
               "title": "Interval",
               "type": "string"
             }
@@ -24132,6 +24455,73 @@
           }
         },
         "summary": "Get Bars",
+        "tags": [
+          "Market Data"
+        ]
+      }
+    },
+    "/api/market/data-quality/{symbol}": {
+      "get": {
+        "description": "Run unified OHLCV structural, outlier, gap, freshness, and fundamental coverage audit (V2.0 Phase 1).",
+        "operationId": "get_symbol_data_quality_api_market_data_quality__symbol__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "symbol",
+            "required": true,
+            "schema": {
+              "title": "Symbol",
+              "type": "string"
+            }
+          },
+          {
+            "description": "5d, 1mo, 3mo, 6mo, 1y, 2y, 3y, 5y",
+            "in": "query",
+            "name": "period",
+            "required": false,
+            "schema": {
+              "default": "1y",
+              "description": "5d, 1mo, 3mo, 6mo, 1y, 2y, 3y, 5y",
+              "title": "Period",
+              "type": "string"
+            }
+          },
+          {
+            "description": "1d, 1m, 5m, 15m, 30m, 1h, 60m, 4h, 240m, 1wk, 1mo",
+            "in": "query",
+            "name": "interval",
+            "required": false,
+            "schema": {
+              "default": "1d",
+              "description": "1d, 1m, 5m, 15m, 30m, 1h, 60m, 4h, 240m, 1wk, 1mo",
+              "title": "Interval",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DataQualityAuditResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Symbol Data Quality",
         "tags": [
           "Market Data"
         ]
@@ -25341,6 +25731,50 @@
           }
         },
         "summary": "Stream Market Quotes",
+        "tags": [
+          "Market Data"
+        ]
+      }
+    },
+    "/api/market/sync": {
+      "post": {
+        "description": "Admin-only on-demand incremental sync for quotes, OHLCV bars, fundamentals, and OHLCV anomaly audits.",
+        "operationId": "trigger_market_incremental_sync_api_market_sync_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": true,
+                "default": {},
+                "title": "Payload",
+                "type": "object"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MarketSyncResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Trigger Market Incremental Sync",
         "tags": [
           "Market Data"
         ]

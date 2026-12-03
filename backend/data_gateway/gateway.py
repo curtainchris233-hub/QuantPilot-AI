@@ -49,6 +49,7 @@ from data_gateway.openbb_providers import (
     fetch_fed_treasury_yields,
     fetch_fed_us10y_quote,
     fetch_finnhub_quote,
+    fetch_fred_macro_indicators,
     fetch_nasdaq_bars,
     fetch_nasdaq_fundamentals,
     fetch_nasdaq_quote,
@@ -60,6 +61,17 @@ from data_gateway.openbb_providers import (
     supports_finnhub,
     supports_nasdaq,
     supports_sec_edgar,
+)
+from data_gateway.commercial_providers import (
+    fetch_alpha_vantage_bars,
+    fetch_alpha_vantage_fundamentals,
+    fetch_fmp_fundamentals,
+    fetch_fmp_quote,
+    fetch_polygon_bars,
+    fetch_polygon_quote,
+    supports_alpha_vantage,
+    supports_fmp,
+    supports_polygon,
 )
 from data_gateway.quality import (
     QualityStatus,
@@ -107,6 +119,13 @@ INTERVAL_MAP: Dict[str, str] = {
     "1mo": "1mo",
     "1M": "1mo",
     "1MO": "1mo",
+    "1m": "1m",
+    "5m": "5m",
+    "5M": "5m",
+    "15m": "15m",
+    "15M": "15m",
+    "30m": "30m",
+    "30M": "30m",
     "1h": "60m",
     "1H": "60m",
     "60m": "60m",
@@ -116,6 +135,8 @@ INTERVAL_MAP: Dict[str, str] = {
     "240m": "4h",
     "240M": "4h",
 }
+
+INTRADAY_INTERVALS: Tuple[str, ...] = ("1m", "5m", "15m", "30m", "60m", "4h")
 
 FUNDAMENTAL_22_FIELDS: Tuple[str, ...] = (
     "sector",
@@ -140,6 +161,15 @@ FUNDAMENTAL_22_FIELDS: Tuple[str, ...] = (
     "dividend_yield",
     "beta",
     "next_earnings_days",
+)
+
+FINANCIAL_STATEMENT_6_FIELDS: Tuple[str, ...] = (
+    "net_income",
+    "operating_cash_flow",
+    "total_assets",
+    "total_liabilities",
+    "shareholders_equity",
+    "roic",
 )
 
 
@@ -183,16 +213,17 @@ def _normalize_period(period: Optional[str]) -> str:
 
 
 def _normalize_interval(interval: Optional[str]) -> str:
+    supported_msg = "1d, 1m, 5m, 15m, 30m, 1h, 60m, 4h, 240m, 1wk, 1mo"
     if interval is None:
         return "1d"
     if not isinstance(interval, str):
-        raise ValueError(f"Unsupported interval {interval!r}; supported: 1d, 1h, 60m, 4h, 240m, 1wk, 1mo")
+        raise ValueError(f"Unsupported interval {interval!r}; supported: {supported_msg}")
     raw = interval.strip()
     if not raw:
-        raise ValueError(f"Unsupported interval {interval!r}; supported: 1d, 1h, 60m, 4h, 240m, 1wk, 1mo")
+        raise ValueError(f"Unsupported interval {interval!r}; supported: {supported_msg}")
     norm = INTERVAL_MAP.get(raw) or INTERVAL_MAP.get(raw.upper()) or INTERVAL_MAP.get(raw.lower())
     if not norm:
-        raise ValueError(f"Unsupported interval {interval!r}; supported: 1d, 1h, 60m, 4h, 240m, 1wk, 1mo")
+        raise ValueError(f"Unsupported interval {interval!r}; supported: {supported_msg}")
     return norm
 
 
@@ -610,6 +641,29 @@ class MarketDataGateway:
     def _fetch_nyfed_sofr(self) -> Dict[str, Any]:
         return fetch_nyfed_sofr()
 
+    def _fetch_fred_macro_indicators(self) -> Dict[str, Any]:
+        return fetch_fred_macro_indicators()
+
+    def _fetch_polygon_quote(self, ident: Dict[str, str]) -> Dict[str, Any]:
+        return fetch_polygon_quote(ident)
+
+    def _fetch_polygon_bars(
+        self, ident: Dict[str, str], *, days_back: int = 365, interval: str = "1d", adjusted: bool = True
+    ) -> BarFetchResult:
+        return fetch_polygon_bars(ident, days_back=days_back, interval=interval, adjusted=adjusted)
+
+    def _fetch_fmp_quote(self, ident: Dict[str, str]) -> Dict[str, Any]:
+        return fetch_fmp_quote(ident)
+
+    def _fetch_fmp_fundamentals(self, ident: Dict[str, str]) -> Dict[str, Any]:
+        return fetch_fmp_fundamentals(ident)
+
+    def _fetch_alpha_vantage_bars(self, ident: Dict[str, str], *, outputsize: str = "compact") -> BarFetchResult:
+        return fetch_alpha_vantage_bars(ident, outputsize=outputsize)
+
+    def _fetch_alpha_vantage_fundamentals(self, ident: Dict[str, str]) -> Dict[str, Any]:
+        return fetch_alpha_vantage_fundamentals(ident)
+
     def _fetch_yahoo_v8_intraday_bars(
         self, ident: Dict[str, str], range_str: str = "3mo", interval: str = "60m"
     ) -> BarFetchResult:
@@ -649,6 +703,14 @@ class MarketDataGateway:
             return self._fetch_cboe_bars(ident)
         if prov_name == "nasdaq_api":
             return self._fetch_nasdaq_bars(ident, limit=max(60, tencent_count))
+        if prov_name == "polygon":
+            days_back = max(30, int(tencent_count * 1.5))
+            return self._fetch_polygon_bars(
+                ident, days_back=days_back, interval="1d", adjusted=not prefer_raw
+            )
+        if prov_name == "alpha_vantage":
+            out_size = "full" if tencent_count > 90 else "compact"
+            return self._fetch_alpha_vantage_bars(ident, outputsize=out_size)
         if prov_name == "tencent":
             return self._fetch_tencent_bars(ident, count=tencent_count)
         if prov_name == "stooq":
@@ -670,6 +732,10 @@ class MarketDataGateway:
             return self._fetch_nasdaq_quote(ident)
         if prov_name == "finnhub":
             return self._fetch_finnhub_quote(ident)
+        if prov_name == "polygon":
+            return self._fetch_polygon_quote(ident)
+        if prov_name == "fmp":
+            return self._fetch_fmp_quote(ident)
         if prov_name == "federal_reserve":
             return self._fetch_fed_us10y_quote(ident)
         if prov_name == "tencent_rt":
@@ -687,6 +753,12 @@ class MarketDataGateway:
             return supports_nasdaq(ident)
         if prov_name == "finnhub":
             return supports_finnhub(ident)
+        if prov_name == "polygon":
+            return supports_polygon(ident)
+        if prov_name == "fmp":
+            return supports_fmp(ident)
+        if prov_name == "alpha_vantage":
+            return supports_alpha_vantage(ident)
         if prov_name == "federal_reserve":
             return supports_federal_reserve(ident)
         if prov_name in ("tencent", "tencent_rt"):
@@ -1157,8 +1229,8 @@ class MarketDataGateway:
         norm_interval = _normalize_interval(interval)
         canonical = ident["canonical"]
 
-        # Intraday 1h/60m and 4h/240m route through multi-provider intraday + LocalMarketStore persistence
-        if norm_interval in ("60m", "4h"):
+        # Intraday minute/hourly intervals (1m/5m/15m/30m/60m/4h) route through multi-provider intraday store
+        if norm_interval in INTRADAY_INTERVALS:
             trend_bars, trend_prov = self.get_trend_bars(
                 symbol,
                 interval=norm_interval,
@@ -1517,9 +1589,9 @@ class MarketDataGateway:
         force_refresh: bool = False,
         closed_only: bool = False,
     ) -> List[Dict[str, Any]]:
-        """Unified OHLCV bar accessor for v5 Strategy, Signal & Factor Engine (`1d`/`1wk`/`1mo`/`1h`/`4h`)."""
+        """Unified OHLCV bar accessor (`1d`/`1wk`/`1mo`/`1m`/`5m`/`15m`/`30m`/`1h`/`4h`)."""
         raw_iv = (interval or "1d").strip().lower()
-        if raw_iv in ("60m", "1h", "4h", "240m"):
+        if raw_iv in ("1m", "5m", "15m", "30m", "60m", "1h", "4h", "240m"):
             bars, _ = self.get_trend_bars(
                 symbol,
                 interval=raw_iv,
@@ -1542,20 +1614,33 @@ class MarketDataGateway:
         period: Optional[str] = None,
         force_refresh: bool = False,
     ) -> Tuple[List[Dict[str, Any]], Dict[str, Any]]:
-        """Fetch multi-timeframe OHLCV bars (`1mo`, `1wk`, `1d`, `4h`/`240m`, `60m`/`1h`) for Chanlun & charts."""
+        """Fetch multi-timeframe OHLCV bars (`1mo`, `1wk`, `1d`, `4h`, `60m`, `30m`, `15m`, `5m`, `1m`)."""
         ident = resolve_symbol_identity(symbol)
         meta = resolve_bar_instrument_meta(symbol)
         canonical = ident["canonical"]
         raw_iv = (interval or "1d").strip().lower()
 
-        if raw_iv in ("60m", "1h", "4h", "240m"):
-            target_iv = "4h" if raw_iv in ("4h", "240m") else "60m"
-            store_iv = "4h" if target_iv == "4h" else "1h"
-            range_str = (period or "3mo").strip().lower()
-            if range_str not in ("5d", "1mo", "3mo", "6mo"):
-                range_str = "3mo"
+        if raw_iv in ("1m", "5m", "15m", "30m", "60m", "1h", "4h", "240m"):
+            if raw_iv in ("4h", "240m"):
+                target_iv = "4h"
+                store_iv = "4h"
+            elif raw_iv in ("60m", "1h"):
+                target_iv = "60m"
+                store_iv = "1h"
+            else:
+                target_iv = raw_iv
+                store_iv = raw_iv
 
-            ns = "trend_4h" if target_iv == "4h" else "trend_60m"
+            if target_iv == "1m":
+                range_str = "5d"
+            elif target_iv in ("5m", "15m", "30m"):
+                req_r = (period or "1mo").strip().lower()
+                range_str = req_r if req_r in ("5d", "1mo") else "1mo"
+            else:
+                req_r = (period or "3mo").strip().lower()
+                range_str = req_r if req_r in ("5d", "1mo", "3mo", "6mo") else "3mo"
+
+            ns = f"trend_{target_iv}"
             cache_key = build_composite_market_cache_key(
                 ns,
                 canonical_symbol=canonical,
@@ -1589,6 +1674,19 @@ class MarketDataGateway:
                         ("yahoo_v8", lambda: self._fetch_yahoo_v8_intraday_bars(ident, range_str=range_str, interval=target_iv)),
                         ("yfinance", lambda: self._fetch_yfinance_intraday_bars(ident, period=range_str, interval=target_iv)),
                     ]
+                )
+            if supports_polygon(ident):
+                days_map = {"5d": 7, "1mo": 31, "3mo": 92, "6mo": 184}
+                intraday_candidates.append(
+                    (
+                        "polygon",
+                        lambda: self._fetch_polygon_bars(
+                            ident,
+                            days_back=days_map.get(range_str, 31),
+                            interval=target_iv,
+                            adjusted=True,
+                        ),
+                    )
                 )
 
             for prov_name, fn in intraday_candidates:
@@ -2149,16 +2247,88 @@ class MarketDataGateway:
 
         roe = _pick_float(yf_raw_fields["roe"], sec_fields.get("roe"))
         gross_margin = _pick_float(yf_raw_fields["gross_margin"], sec_fields.get("gross_margin"))
-        operating_margin = _pick_float(yf_raw_fields["operating_margin"], sec_fields.get("operating_margin"))
-        debt_to_equity = _pick_float(yf_raw_fields["debt_to_equity"], sec_fields.get("debt_to_equity"))
-        current_ratio = _pick_float(yf_raw_fields["current_ratio"], sec_fields.get("current_ratio"))
-        fcf_merged = _pick_float(fcf, sec_fields.get("free_cash_flow"))
-        tot_rev_merged = _pick_float(tot_rev, sec_fields.get("total_revenue"))
-        rev_growth_merged = _pick_float(rev_growth, sec_fields.get("revenue_growth_yoy"))
-        earn_growth_merged = _pick_float(earn_growth, sec_fields.get("earnings_growth_yoy"))
+        # Tier 2e: Optional commercial fundamentals (FMP / Alpha Vantage — skipped cleanly when keys unset)
+        fmp_fields: Dict[str, Any] = {}
+        if supports_fmp(ident) and not self.resilience.is_in_cooldown("fmp"):
+            tried.append("fmp")
+            t4 = time.perf_counter()
+            try:
+                with self.resilience.acquire_slot("fmp"):
+                    fmp_raw = self._fetch_fmp_fundamentals(ident)
+                elapsed_ms = (time.perf_counter() - t4) * 1000.0
+                if isinstance(fmp_raw, dict) and any(v is not None for v in fmp_raw.values()):
+                    fmp_fields = fmp_raw
+                    self.resilience.record_success("fmp")
+                    self._record_health("fmp", elapsed_ms, True, was_fallback=True)
+            except Exception as exc:
+                elapsed_ms = (time.perf_counter() - t4) * 1000.0
+                self.resilience.record_failure("fmp", str(exc))
+                self._record_health("fmp", elapsed_ms, False, str(exc), was_fallback=True)
 
-        sector = yf_raw_fields["sector"] if yf_raw_fields["sector"] is not None else safe_str(ndq_fields.get("sector"))
-        industry = yf_raw_fields["industry"] if yf_raw_fields["industry"] is not None else safe_str(ndq_fields.get("industry"))
+        av_fields: Dict[str, Any] = {}
+        if supports_alpha_vantage(ident) and (pe_so_far is None or yf_raw_fields["roe"] is None) and not self.resilience.is_in_cooldown("alpha_vantage"):
+            tried.append("alpha_vantage")
+            t5 = time.perf_counter()
+            try:
+                with self.resilience.acquire_slot("alpha_vantage"):
+                    av_raw = self._fetch_alpha_vantage_fundamentals(ident)
+                elapsed_ms = (time.perf_counter() - t5) * 1000.0
+                if isinstance(av_raw, dict) and any(v is not None for k, v in av_raw.items() if k != "name"):
+                    av_fields = av_raw
+                    self.resilience.record_success("alpha_vantage")
+                    self._record_health("alpha_vantage", elapsed_ms, True, was_fallback=True)
+            except Exception as exc:
+                elapsed_ms = (time.perf_counter() - t5) * 1000.0
+                self.resilience.record_failure("alpha_vantage", str(exc))
+                self._record_health("alpha_vantage", elapsed_ms, False, str(exc), was_fallback=True)
+
+        operating_margin = _pick_float(
+            yf_raw_fields["operating_margin"],
+            sec_fields.get("operating_margin"),
+            fmp_fields.get("operating_margin"),
+            av_fields.get("operating_margin"),
+        )
+        debt_to_equity = _pick_float(
+            yf_raw_fields["debt_to_equity"],
+            sec_fields.get("debt_to_equity"),
+            fmp_fields.get("debt_to_equity"),
+        )
+        current_ratio = _pick_float(
+            yf_raw_fields["current_ratio"],
+            sec_fields.get("current_ratio"),
+            fmp_fields.get("current_ratio"),
+        )
+        fcf_merged = _pick_float(fcf, sec_fields.get("free_cash_flow"))
+        tot_rev_merged = _pick_float(tot_rev, sec_fields.get("total_revenue"), av_fields.get("total_revenue"))
+        rev_growth_merged = _pick_float(rev_growth, sec_fields.get("revenue_growth_yoy"), av_fields.get("revenue_growth_yoy"))
+        earn_growth_merged = _pick_float(earn_growth, sec_fields.get("earnings_growth_yoy"), av_fields.get("earnings_growth_yoy"))
+        pe_ttm = _pick_float(pe_ttm, fmp_fields.get("pe_ttm"), av_fields.get("pe_ttm"))
+        pb = _pick_float(pb, fmp_fields.get("pb"), av_fields.get("pb"))
+        ps_ttm_merged = _pick_float(yf_raw_fields["ps_ttm"], fmp_fields.get("ps_ttm"), av_fields.get("ps_ttm"))
+        ev_ebitda_merged = _pick_float(yf_raw_fields["ev_ebitda"], fmp_fields.get("ev_ebitda"), av_fields.get("ev_ebitda"))
+        roe = _pick_float(roe, fmp_fields.get("roe"), av_fields.get("roe"))
+        gross_margin = _pick_float(gross_margin, fmp_fields.get("gross_margin"))
+        market_cap = _pick_float(market_cap, av_fields.get("market_cap"))
+        dividend_yield = _pick_float(dividend_yield, fmp_fields.get("dividend_yield"), av_fields.get("dividend_yield"))
+
+        # Extended financial statement & ROIC fields (V2.0 Phase 1)
+        net_income_merged = _pick_float(info.get("netIncomeToCommon"), sec_fields.get("net_income"))
+        operating_cash_flow_merged = _pick_float(info.get("operatingCashflow"), sec_fields.get("operating_cash_flow"))
+        total_assets_merged = _pick_float(sec_fields.get("total_assets"))
+        total_liabilities_merged = _pick_float(sec_fields.get("total_liabilities"))
+        shareholders_equity_merged = _pick_float(sec_fields.get("shareholders_equity"))
+        roic_merged = _pick_float(sec_fields.get("roic"), fmp_fields.get("roic"))
+
+        sector = (
+            yf_raw_fields["sector"]
+            if yf_raw_fields["sector"] is not None
+            else (safe_str(ndq_fields.get("sector")) or safe_str(av_fields.get("sector")))
+        )
+        industry = (
+            yf_raw_fields["industry"]
+            if yf_raw_fields["industry"] is not None
+            else (safe_str(ndq_fields.get("industry")) or safe_str(av_fields.get("industry")))
+        )
 
         fcf_to_rev = (
             round(fcf_merged / tot_rev_merged, 4)
@@ -2167,7 +2337,7 @@ class MarketDataGateway:
         )
 
         # MD-6c: PEG computation preserving earnings_growth_yoy == 0.0 (never falling back on falsy 0.0!)
-        peg_ratio = yf_raw_fields["peg_ratio"]
+        peg_ratio = _pick_float(yf_raw_fields["peg_ratio"], fmp_fields.get("peg_ratio"), av_fields.get("peg_ratio"))
         if peg_ratio is None and pe_ttm is not None and pe_ttm > 0:
             growth = earn_growth_merged if earn_growth_merged is not None else rev_growth_merged
             if growth is not None and growth > 0.01:
@@ -2191,10 +2361,10 @@ class MarketDataGateway:
             "industry": industry,
             "market_cap": market_cap,
             "pe_ttm": pe_ttm,
-            "forward_pe": forward_pe,
+            "forward_pe": _pick_float(forward_pe, av_fields.get("forward_pe")),
             "pb": pb,
-            "ps_ttm": yf_raw_fields["ps_ttm"],
-            "ev_ebitda": yf_raw_fields["ev_ebitda"],
+            "ps_ttm": ps_ttm_merged,
+            "ev_ebitda": ev_ebitda_merged,
             "peg_ratio": peg_ratio,
             "roe": roe,
             "gross_margin": gross_margin,
@@ -2207,11 +2377,19 @@ class MarketDataGateway:
             "total_revenue": tot_rev_merged,
             "fcf_to_revenue": fcf_to_rev,
             "dividend_yield": dividend_yield,
-            "beta": yf_raw_fields["beta"],
+            "beta": _pick_float(yf_raw_fields["beta"], av_fields.get("beta")),
             "next_earnings_days": next_earnings_days,
+            "net_income": net_income_merged,
+            "operating_cash_flow": operating_cash_flow_merged,
+            "total_assets": total_assets_merged,
+            "total_liabilities": total_liabilities_merged,
+            "shareholders_equity": shareholders_equity_merged,
+            "roic": roic_merged,
         }
 
-        has_any_real_metric = any(fields[k] is not None for k in FUNDAMENTAL_22_FIELDS)
+        has_any_real_metric = any(
+            fields[k] is not None for k in (*FUNDAMENTAL_22_FIELDS, *FINANCIAL_STATEMENT_6_FIELDS)
+        )
         if has_any_real_metric:
             contributors: List[str] = []
             yf_contributed = yf_succeeded and (
@@ -2230,7 +2408,7 @@ class MarketDataGateway:
             sec_contributed = bool(
                 sec_fields
                 and any(
-                    yf_raw_fields[k] is None and safe_float(sec_fields.get(k)) is not None
+                    yf_raw_fields.get(k) is None and safe_float(sec_fields.get(k)) is not None
                     for k in (
                         "total_revenue",
                         "gross_margin",
@@ -2241,6 +2419,12 @@ class MarketDataGateway:
                         "free_cash_flow",
                         "revenue_growth_yoy",
                         "earnings_growth_yoy",
+                        "net_income",
+                        "operating_cash_flow",
+                        "total_assets",
+                        "total_liabilities",
+                        "shareholders_equity",
+                        "roic",
                     )
                 )
             )
@@ -2259,6 +2443,10 @@ class MarketDataGateway:
             )
             if ndq_contributed:
                 contributors.append("nasdaq_api")
+            if fmp_fields:
+                contributors.append("fmp")
+            if av_fields:
+                contributors.append("alpha_vantage")
             source = "+".join(contributors) if contributors else "yfinance"
 
             name = (
@@ -2416,7 +2604,19 @@ class MarketDataGateway:
         except Exception as exc:
             errors.append(f"nyfed_sofr: {exc}")
 
-        has_data = bool(yields_data or sofr_data)
+        macro_indicators: Optional[Dict[str, Any]] = None
+        try:
+            macro_indicators = self._fetch_fred_macro_indicators()
+            if isinstance(macro_indicators, dict) and macro_indicators.get("available"):
+                sources_used.append(str(macro_indicators.get("source") or "fred_public_csv"))
+        except Exception as exc:
+            errors.append(f"fred_macro: {exc}")
+
+        has_data = bool(
+            yields_data
+            or sofr_data
+            or (isinstance(macro_indicators, dict) and macro_indicators.get("available"))
+        )
         yields_map = yields_data.get("yields", {}) if yields_data else {}
         prev_map = yields_data.get("prev_yields", {}) if yields_data else {}
         curve_points = []
@@ -2453,7 +2653,8 @@ class MarketDataGateway:
             "available": has_data,
             "quality_status": QualityStatus.EOD if has_data else QualityStatus.UNAVAILABLE,
             "as_of_date": (yields_data.get("as_of_date") if yields_data else None)
-            or (sofr_data.get("effective_date") if sofr_data else None),
+            or (sofr_data.get("effective_date") if sofr_data else None)
+            or (macro_indicators.get("cpi_as_of") if isinstance(macro_indicators, dict) else None),
             "fetched_at": datetime.now(timezone.utc).isoformat(),
             "cache_hit": False,
             "sources_used": sources_used,
@@ -2466,6 +2667,7 @@ class MarketDataGateway:
             "curve_signal": curve_signal,
             "curve_label_zh": curve_label_zh,
             "sofr": sofr_data,
+            "macro_indicators": macro_indicators,
         }
         if has_data:
             self.cache.set(cache_key, payload, ttl_seconds=3600)
@@ -2863,7 +3065,7 @@ class MarketDataGateway:
             "fetched_at": fetched_naive,
             "updated_at": now_naive,
         }
-        for field_name in FUNDAMENTAL_22_FIELDS:
+        for field_name in (*FUNDAMENTAL_22_FIELDS, *FINANCIAL_STATEMENT_6_FIELDS):
             row[field_name] = snapshot.get(field_name)
 
         ensure_market_tables()
@@ -2936,8 +3138,8 @@ class MarketDataGateway:
                 "currency": trading_ccy,
                 "financial_currency": fin_ccy,
             }
-            for field_name in FUNDAMENTAL_22_FIELDS:
-                payload[field_name] = getattr(rec, field_name)
+            for field_name in (*FUNDAMENTAL_22_FIELDS, *FINANCIAL_STATEMENT_6_FIELDS):
+                payload[field_name] = getattr(rec, field_name, None)
             dy_cached = safe_float(payload.get("dividend_yield"))
             if dy_cached is not None and dy_cached > 0.20 and "yfinance" in str(rec.source or "").lower():
                 payload["dividend_yield"] = round(dy_cached / 100.0, 6)
@@ -2959,6 +3161,142 @@ class MarketDataGateway:
             )
         finally:
             db.close()
+
+    # ------------------------------------------------------------------
+    # Incremental Market Sync + Anomaly Verification (V2.0 Phase 1)
+    # ------------------------------------------------------------------
+    def sync_symbol_incremental(
+        self,
+        symbol: str,
+        *,
+        period: str = "3mo",
+        refresh_fundamentals: bool = True,
+        force_refresh: bool = False,
+    ) -> Dict[str, Any]:
+        """Incrementally sync quote, historical OHLCV bars, and optional fundamentals with anomaly audit."""
+        from data_gateway.anomaly import audit_ohlcv_bars
+
+        try:
+            ident = resolve_symbol_identity(symbol)
+            canonical = ident["canonical"]
+            quote = self.get_quote(canonical, force_refresh=force_refresh)
+            bars, bar_prov = self.get_bars_with_provenance(
+                canonical, period=period, interval="1d", force_refresh=force_refresh
+            )
+            fund_ok = False
+            if refresh_fundamentals:
+                try:
+                    f_snap = self.get_fundamentals(canonical, force_refresh=force_refresh)
+                    f_qual = (f_snap.get("provenance") or {}).get("quality_status")
+                    fund_ok = f_qual != QualityStatus.UNAVAILABLE
+                except Exception:
+                    fund_ok = False
+
+            bar_audit = audit_ohlcv_bars(
+                bars,
+                symbol=canonical,
+                market=ident["market"],
+                interval="1d",
+                timezone_name=ident["timezone"],
+                source=str(bar_prov.get("source") or "unknown"),
+                quality_status=str(bar_prov.get("quality_status") or QualityStatus.UNAVAILABLE),
+                split_guard_meta=bar_prov.get("split_guard"),
+            )
+            q_qual = normalize_quality_status(quote.get("quality_status"))
+            ok = q_qual != QualityStatus.UNAVAILABLE and len(bars) > 0
+            return {
+                "symbol": symbol,
+                "canonical_symbol": canonical,
+                "ok": ok,
+                "price": quote.get("price") if ok else None,
+                "quote_source": quote.get("source"),
+                "quote_quality": q_qual,
+                "bars_count": len(bars),
+                "bars_source": bar_prov.get("source"),
+                "anomaly_count": int(bar_audit["anomaly_count"]),
+                "quality_status": bar_audit["status"],
+                "fundamentals_refreshed": fund_ok,
+                "error": None if ok else (quote.get("error") or "QUOTE_OR_BARS_UNAVAILABLE"),
+            }
+        except Exception as exc:
+            return {
+                "symbol": symbol,
+                "canonical_symbol": None,
+                "ok": False,
+                "price": None,
+                "quote_source": None,
+                "quote_quality": QualityStatus.UNAVAILABLE,
+                "bars_count": 0,
+                "bars_source": None,
+                "anomaly_count": 0,
+                "quality_status": "UNAVAILABLE",
+                "fundamentals_refreshed": False,
+                "error": f"{type(exc).__name__}: {exc}",
+            }
+
+    def sync_universe_incremental(
+        self,
+        symbols: List[str],
+        *,
+        period: str = "3mo",
+        refresh_fundamentals: bool = True,
+        force_refresh: bool = False,
+        max_workers: int = 4,
+    ) -> Dict[str, Any]:
+        """Incrementally sync a batch of symbols with per-symbol OHLCV anomaly counts and latency stats."""
+        from concurrent.futures import ThreadPoolExecutor
+
+        started_dt = datetime.now(timezone.utc)
+        t0 = time.perf_counter()
+        clean_syms = list(dict.fromkeys([s.strip() for s in symbols if isinstance(s, str) and s.strip()]))[:60]
+
+        if len(clean_syms) > 1 and max_workers > 1:
+            with ThreadPoolExecutor(max_workers=min(max_workers, len(clean_syms))) as pool:
+                items = list(
+                    pool.map(
+                        lambda s: self.sync_symbol_incremental(
+                            s,
+                            period=period,
+                            refresh_fundamentals=refresh_fundamentals,
+                            force_refresh=force_refresh,
+                        ),
+                        clean_syms,
+                    )
+                )
+        else:
+            items = [
+                self.sync_symbol_incremental(
+                    s,
+                    period=period,
+                    refresh_fundamentals=refresh_fundamentals,
+                    force_refresh=force_refresh,
+                )
+                for s in clean_syms
+            ]
+
+        duration_ms = round((time.perf_counter() - t0) * 1000.0, 2)
+        finished_dt = datetime.now(timezone.utc)
+        synced_count = sum(1 for it in items if it["ok"])
+        failed_count = len(items) - synced_count
+        total_anomalies = sum(int(it.get("anomaly_count") or 0) for it in items)
+
+        summary_zh = (
+            f"增量同步完成：成功 {synced_count}/{len(items)} 只"
+            f"（失败 {failed_count} 只，检出 K 线异常 {total_anomalies} 项，耗时 {duration_ms:.0f} ms）。"
+        )
+        return {
+            "ok": len(items) == 0 or synced_count > 0,
+            "started_at": started_dt.isoformat(),
+            "finished_at": finished_dt.isoformat(),
+            "duration_ms": duration_ms,
+            "period": period,
+            "requested_count": len(items),
+            "synced_count": synced_count,
+            "failed_count": failed_count,
+            "total_anomalies": total_anomalies,
+            "summary_plain_zh": summary_zh,
+            "items": items,
+        }
 
 
 gateway = MarketDataGateway()

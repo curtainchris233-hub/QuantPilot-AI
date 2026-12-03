@@ -145,6 +145,12 @@ class FundamentalsResponse(FlexibleSchema):
     dividend_yield: Optional[float] = None
     beta: Optional[float] = None
     next_earnings_days: Optional[int] = None
+    net_income: Optional[float] = None
+    operating_cash_flow: Optional[float] = None
+    total_assets: Optional[float] = None
+    total_liabilities: Optional[float] = None
+    shareholders_equity: Optional[float] = None
+    roic: Optional[float] = None
     not_applicable_fields: Optional[List[str]] = None
     disclosed_at_utc: Optional[str] = None
     available_at_utc: Optional[str] = None
@@ -170,8 +176,59 @@ class MacroRatesResponse(FlexibleSchema):
     spread_10y_2y: Optional[float] = None
     curve_inverted: Optional[bool] = None
     sofr: Optional[Dict[str, Any]] = None
+    macro_indicators: Optional[Dict[str, Any]] = None
     source: Optional[str] = None
     quality_status: Optional[QualityStatusType] = None
+
+
+class DataQualityAnomalyItem(FlexibleSchema):
+    code: str
+    severity: str
+    date: Optional[str] = None
+    detail_zh: str
+
+
+class DataQualityAuditResponse(FlexibleSchema):
+    symbol: str
+    canonical_symbol: str
+    market: str
+    market_timezone: str
+    checked_at: str
+    overall_status: str
+    quality_score: int
+    summary_plain_zh: str
+    quote: Dict[str, Any] = {}
+    bars: Dict[str, Any] = {}
+    fundamentals: Dict[str, Any] = {}
+
+
+class MarketSyncItem(FlexibleSchema):
+    symbol: str
+    canonical_symbol: Optional[str] = None
+    ok: bool
+    price: Optional[float] = None
+    quote_source: Optional[str] = None
+    quote_quality: Optional[str] = None
+    bars_count: int = 0
+    bars_source: Optional[str] = None
+    anomaly_count: int = 0
+    quality_status: Optional[str] = None
+    fundamentals_refreshed: bool = False
+    error: Optional[str] = None
+
+
+class MarketSyncResponse(FlexibleSchema):
+    ok: bool
+    started_at: str
+    finished_at: str
+    duration_ms: float
+    period: str
+    requested_count: int
+    synced_count: int
+    failed_count: int
+    total_anomalies: int
+    summary_plain_zh: str
+    items: List[MarketSyncItem] = []
 
 
 class ProviderCatalogResponse(FlexibleSchema):

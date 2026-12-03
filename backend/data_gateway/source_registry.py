@@ -53,7 +53,12 @@ def get_source_registry_entries() -> List[Dict[str, Any]]:
     finnhub_ready = _env_present("FINNHUB_API_KEYS") or _env_present("FINNHUB_API_KEY")
     fred_ready = _env_present("FRED_API_KEY")
     polygon_ready = _env_present("POLYGON_API_KEY")
+    fmp_ready = _env_present("FMP_API_KEY")
+    av_ready = _env_present("ALPHA_VANTAGE_API_KEY")
     alpaca_ready = _env_present("ALPACA_API_KEY") and _env_present("ALPACA_API_SECRET")
+    any_optional_key = bool(
+        finnhub_ready or fred_ready or polygon_ready or fmp_ready or av_ready or alpaca_ready
+    )
 
     return [
         # ---- S0 Official Free Public Sources ----
@@ -75,18 +80,18 @@ def get_source_registry_entries() -> List[Dict[str, Any]]:
         },
         {
             "source_id": "federal_reserve_h15",
-            "name_zh": "美联储官方利率与国债曲线（Fed H.15 / SOFR）",
+            "name_zh": "美联储官方利率与宏观经济指标（Fed H.15 / SOFR / FRED）",
             "tier": "S0",
             "tier_label_zh": SOURCE_TIER_META["S0"]["label_zh"],
             "entitlement": "FREE_PUBLIC",
             "configured": True,
             "available": True,
             "markets": ["MACRO"],
-            "market_labels_zh": ["宏观利率"],
-            "delay_label_zh": "官方按工作日更新",
-            "capabilities_zh": ["美债收益率曲线", "10年-2年利差", "隔夜基准利率"],
-            "plain_summary_zh": "直接读取美联储公开利率数据，用来判断市场资金面偏紧还是偏松。",
-            "limitations_zh": "按美国工作日更新，非秒级变动。",
+            "market_labels_zh": ["宏观利率", "通胀就业"],
+            "delay_label_zh": "官方按工作日/月度公布",
+            "capabilities_zh": ["美债收益率曲线", "10年-2年利差与 SOFR", "美国 CPI 通胀与失业率/非农就业"],
+            "plain_summary_zh": "直接读取美联储 H.15、NY Fed 与 FRED 官方公开数据，实时跟踪利率、通胀与就业周期。",
+            "limitations_zh": "宏观通胀与就业指标按官方月度周期发布，非秒级变动。",
             "formal_signal_eligible": True,
         },
         {
@@ -133,8 +138,8 @@ def get_source_registry_entries() -> List[Dict[str, Any]]:
             "markets": ["US", "HK", "CN", "MACRO"],
             "market_labels_zh": ["美股", "港股", "A 股", "全球指数"],
             "delay_label_zh": "日线复权完整，盘中可能延迟约 15 分钟",
-            "capabilities_zh": ["跨市场日线与小时线", "板块与主题强弱计算", "财报日期与期权链快照"],
-            "plain_summary_zh": "最省心的免费跨市场数据源，覆盖美股、港股、A 股及主要指数，支持前复权校验。",
+            "capabilities_zh": ["跨市场日线/周线/月线及分钟线", "板块与主题强弱计算", "财报日期与期权链快照"],
+            "plain_summary_zh": "最省心的免费跨市场数据源，覆盖美股、港股、A 股及主要指数，支持前复权与异常校验。",
             "limitations_zh": "属于免费公开行情，不保证毫秒级成交价；网络波动时会自动切换备用源。",
             "formal_signal_eligible": True,
         },
@@ -165,7 +170,7 @@ def get_source_registry_entries() -> List[Dict[str, Any]]:
             "markets": ["CRYPTO"],
             "market_labels_zh": ["加密现货"],
             "delay_label_zh": "7×24 小时实时公开报价",
-            "capabilities_zh": ["现货实时价", "日线/4小时/1小时 K 线", "现货成交量异动"],
+            "capabilities_zh": ["现货实时价", "日线/4小时/1小时/分钟级 K 线", "现货成交量异动"],
             "plain_summary_zh": "免密钥读取主流加密现货公开行情，只做现货研究与风控，不支持高杠杆合约实盘。",
             "limitations_zh": "只读公开行情，不连接任何实盘资金钱包或私钥。",
             "formal_signal_eligible": True,
@@ -173,19 +178,19 @@ def get_source_registry_entries() -> List[Dict[str, Any]]:
         # ---- S1 Optional User-Authorized Feeds ----
         {
             "source_id": "user_broker_optional",
-            "name_zh": "可选增强密钥（Finnhub / FRED / Alpaca 模拟盘）",
+            "name_zh": "可选增强密钥（Polygon / FMP / Alpha Vantage / Finnhub / FRED）",
             "tier": "S1",
             "tier_label_zh": SOURCE_TIER_META["S1"]["label_zh"],
             "entitlement": "USER_KEY_OPTIONAL",
-            "configured": bool(finnhub_ready or fred_ready or alpaca_ready),
-            "available": bool(finnhub_ready or fred_ready or alpaca_ready),
+            "configured": any_optional_key,
+            "available": any_optional_key,
             "markets": ["US", "MACRO"],
             "market_labels_zh": ["美股", "宏观"],
             "delay_label_zh": "取决于你自己填入的接口套餐",
-            "capabilities_zh": ["可选低延迟美股报价", "可选扩展宏观指标", "可选美股模拟盘同步"],
+            "capabilities_zh": ["可选机构级美股报价与分钟线", "可选 FMP 财报比率与估值补全", "可选 FRED 官方 API 序列"],
             "plain_summary_zh": (
-                "检测到你已配置部分可选增强密钥，系统会在需要时自动使用。"
-                if (finnhub_ready or fred_ready or alpaca_ready)
+                "检测到你已配置部分可选增强密钥，系统会在需要时自动作为备用/增强源接入。"
+                if any_optional_key
                 else "完全可选——不填也能免费使用全部核心看盘、研究和回测功能。"
             ),
             "limitations_zh": "密钥仅保存在你的本地或安全服务端，不会暴露给浏览器。",

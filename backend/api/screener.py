@@ -43,6 +43,22 @@ US_ETF_UNIVERSE: List[str] = [
     "XLF", "VFH", "XLV", "GLD", "TLT", "SGOV", "SHY",
 ]
 
+# Candidate US universe (105 high-liquidity S&P 500 & NASDAQ 100 cross-sector stocks for V2.0 Phase 1)
+US_CANDIDATE_UNIVERSE: List[str] = list(
+    dict.fromkeys(
+        US_BROAD_UNIVERSE
+        + [
+            "ORCL", "ADBE", "NOW", "INTU", "SNPS", "CDNS", "CRWD", "DDOG", "SNOW", "NET",
+            "APP", "TTD", "MELI", "BKNG", "ABNB", "DASH", "PYPL", "SQ", "COIN", "HOOD",
+            "BAC", "GS", "MS", "BLK", "SPGI", "ICE", "SCHW", "AXP", "BRK-B", "PGR",
+            "ABBV", "TMO", "ISRG", "AMGN", "GILD", "REGN", "ELV", "SYK", "MDT", "PFE",
+            "PG", "KO", "PEP", "MCD", "SBUX", "NKE", "LOW", "TJX", "DIS", "CMCSA",
+            "GE", "HON", "UNP", "DE", "LMT", "RTX", "BA", "LIN", "FCX", "NEE",
+            "COP", "SLB", "EOG", "MPC", "PSX",
+        ]
+    )
+)
+
 MARKET_POOLS: Dict[str, Dict[str, Any]] = {
     "US": {
         "id": "US",
@@ -57,6 +73,13 @@ MARKET_POOLS: Dict[str, Dict[str, Any]] = {
         "market": "us_equity",
         "symbols": US_BROAD_UNIVERSE,
         "description_zh": "融合长桥核心投资池、算力基建与医疗/金融/消费/工业能源蓝筹（57 只）",
+    },
+    "US_CANDIDATE": {
+        "id": "US_CANDIDATE",
+        "label_zh": "美股标普500/纳指100候选池",
+        "market": "us_equity",
+        "symbols": US_CANDIDATE_UNIVERSE,
+        "description_zh": "覆盖科技/半导体/云软件/医疗/金融/消费/工业/能源的 100+ 只高流动性美股候选池",
     },
     "US_ETF": {
         "id": "US_ETF",

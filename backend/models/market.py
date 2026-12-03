@@ -88,6 +88,14 @@ class FundamentalSnapshotRecord(Base):
     beta = Column(Float, nullable=True)
     next_earnings_days = Column(Integer, nullable=True)
 
+    # Extended audited financial statements & ROIC (V2.0 Phase 1 — nullable, never sentinel 0.0)
+    net_income = Column(Float, nullable=True)
+    operating_cash_flow = Column(Float, nullable=True)
+    total_assets = Column(Float, nullable=True)
+    total_liabilities = Column(Float, nullable=True)
+    shareholders_equity = Column(Float, nullable=True)
+    roic = Column(Float, nullable=True)
+
     # Provenance & Point-in-Time (PIT) disclosure metadata (B02 / A12)
     source = Column(String(64), nullable=False, default="yfinance")
     quality_status = Column(String(32), nullable=False, default="DELAYED")  # UPPERCASE QualityStatus

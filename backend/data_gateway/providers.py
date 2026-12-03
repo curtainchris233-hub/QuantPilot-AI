@@ -26,7 +26,7 @@ HTTP_HEADERS: Dict[str, str] = {
 }
 
 MARKET_BAR_PROVIDERS: Dict[str, List[str]] = {
-    "us_equity": ["yahoo_v8", "yfinance", "cboe_cdn", "nasdaq_api", "tencent", "stooq"],
+    "us_equity": ["yahoo_v8", "yfinance", "cboe_cdn", "nasdaq_api", "polygon", "alpha_vantage", "tencent", "stooq"],
     "hk_equity": ["yahoo_v8", "tencent", "yfinance"],
     "a_share": ["tencent", "yahoo_v8", "yfinance"],
     "crypto": ["okx_public", "binance_public", "yahoo_v8", "yfinance"],
@@ -39,6 +39,8 @@ MARKET_QUOTE_PROVIDERS: Dict[str, List[str]] = {
         "cboe_cdn",
         "nasdaq_api",
         "finnhub",
+        "polygon",
+        "fmp",
         "federal_reserve",
         "tencent_rt",
     ],
@@ -1091,16 +1093,29 @@ def _parse_yahoo_v8_intraday_payload(
     return bars, (meta if isinstance(meta, dict) else {})
 
 
+_INTRADAY_SPAN_SECONDS: Dict[str, int] = {
+    "1m": 60,
+    "5m": 300,
+    "15m": 900,
+    "30m": 1800,
+    "60m": 3600,
+    "1h": 3600,
+    "4h": 14400,
+    "240m": 14400,
+}
+
+
 def fetch_yahoo_v8_intraday_bars(
     ident: Dict[str, str],
     range_str: str = "3mo",
     interval: str = "60m",
     timeout: float = 8.0,
 ) -> BarFetchResult:
-    """Fetch 60m/1h or 4h/240m intraday OHLCV bars from Yahoo v8 (with causal 60m->4h fallback)."""
+    """Fetch minute/hourly intraday OHLCV bars (1m/5m/15m/30m/60m/4h) from Yahoo v8."""
     url = f"https://query1.finance.yahoo.com/v8/finance/chart/{ident['yahoo']}"
-    want_4h = str(interval).strip().lower() in ("4h", "240m")
-    span_sec = 14400 if want_4h else 3600
+    iv_low = str(interval).strip().lower()
+    want_4h = iv_low in ("4h", "240m")
+    span_sec = _INTRADAY_SPAN_SECONDS.get(iv_low, 3600)
 
     resp = requests.get(
         url,
@@ -1154,10 +1169,11 @@ def fetch_yfinance_intraday_bars(
     period: str = "3mo",
     interval: str = "60m",
 ) -> BarFetchResult:
-    """Fallback 60m/1h or 4h/240m intraday OHLCV fetcher via yfinance (with causal 60m->4h fallback)."""
+    """Fallback minute/hourly intraday OHLCV fetcher via yfinance (1m/5m/15m/30m/60m/4h)."""
     ticker = yf.Ticker(ident["yahoo"])
-    want_4h = str(interval).strip().lower() in ("4h", "240m")
-    span_sec = 14400 if want_4h else 3600
+    iv_low = str(interval).strip().lower()
+    want_4h = iv_low in ("4h", "240m")
+    span_sec = _INTRADAY_SPAN_SECONDS.get(iv_low, 3600)
     used_fallback_60m = False
 
     try:
@@ -1330,17 +1346,22 @@ def fetch_okx_public_bars(
     limit: int = 300,
     timeout: float = 8.0,
 ) -> BarFetchResult:
-    """Fetch crypto spot OHLCV candles from OKX public REST API (supports 1d, 4h/240m, and 60m/1h)."""
+    """Fetch crypto spot OHLCV candles from OKX public REST API (supports 1d, 4h, 60m, 30m, 15m, 5m, 1m)."""
     inst_id = crypto_okx_inst_id(ident["canonical"])
     iv_low = str(interval or "1d").strip().lower()
-    if iv_low in ("4h", "240m"):
-        bar_param = "4H"
+    okx_intra = {
+        "1m": ("1m", 60),
+        "5m": ("5m", 300),
+        "15m": ("15m", 900),
+        "30m": ("30m", 1800),
+        "60m": ("1H", 3600),
+        "1h": ("1H", 3600),
+        "4h": ("4H", 14400),
+        "240m": ("4H", 14400),
+    }
+    if iv_low in okx_intra:
+        bar_param, bar_span_sec = okx_intra[iv_low]
         is_intraday = True
-        bar_span_sec = 14400
-    elif iv_low in ("60m", "1h"):
-        bar_param = "1H"
-        is_intraday = True
-        bar_span_sec = 3600
     else:
         bar_param = "1Dutc"
         is_intraday = False
@@ -1396,17 +1417,22 @@ def fetch_binance_public_bars(
     limit: int = 365,
     timeout: float = 8.0,
 ) -> BarFetchResult:
-    """Fetch crypto spot OHLCV klines from Binance public REST API (supports 1d, 4h/240m, and 60m/1h)."""
+    """Fetch crypto spot OHLCV klines from Binance public REST API (supports 1d, 4h, 60m, 30m, 15m, 5m, 1m)."""
     pair = crypto_binance_symbol(ident["canonical"])
     iv_low = str(interval or "1d").strip().lower()
-    if iv_low in ("4h", "240m"):
-        iv_param = "4h"
+    bin_intra = {
+        "1m": ("1m", 60_000.0),
+        "5m": ("5m", 300_000.0),
+        "15m": ("15m", 900_000.0),
+        "30m": ("30m", 1_800_000.0),
+        "60m": ("1h", 3_600_000.0),
+        "1h": ("1h", 3_600_000.0),
+        "4h": ("4h", 14_400_000.0),
+        "240m": ("4h", 14_400_000.0),
+    }
+    if iv_low in bin_intra:
+        iv_param, bar_span_ms = bin_intra[iv_low]
         is_intraday = True
-        bar_span_ms = 14_400_000.0
-    elif iv_low in ("60m", "1h"):
-        iv_param = "1h"
-        is_intraday = True
-        bar_span_ms = 3_600_000.0
     else:
         iv_param = "1d"
         is_intraday = False

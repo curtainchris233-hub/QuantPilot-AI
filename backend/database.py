@@ -246,6 +246,12 @@ _ADDED_COLUMNS = {
     "fundamentals_snapshots": {
         "disclosed_at_utc": ("DATETIME", "TIMESTAMP"),
         "available_at_utc": ("DATETIME", "TIMESTAMP"),
+        "net_income": ("FLOAT", "DOUBLE PRECISION"),
+        "operating_cash_flow": ("FLOAT", "DOUBLE PRECISION"),
+        "total_assets": ("FLOAT", "DOUBLE PRECISION"),
+        "total_liabilities": ("FLOAT", "DOUBLE PRECISION"),
+        "shareholders_equity": ("FLOAT", "DOUBLE PRECISION"),
+        "roic": ("FLOAT", "DOUBLE PRECISION"),
     },
     "simulated_orders": {
         "notional": ("FLOAT DEFAULT 0.0", "DOUBLE PRECISION DEFAULT 0.0"),

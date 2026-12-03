@@ -633,6 +633,7 @@ def parse_sec_companyfacts(payload: Dict[str, Any]) -> Dict[str, Any]:
             "StockholdersEquityIncludingPortionAttributableToNoncontrollingInterest",
         ),
     )
+    total_assets, _ = _extract_latest_annual_fact(us_gaap, ("Assets",))
     curr_assets, _ = _extract_latest_annual_fact(us_gaap, ("AssetsCurrent",))
     curr_liab, _ = _extract_latest_annual_fact(us_gaap, ("LiabilitiesCurrent",))
     total_liab, _ = _extract_latest_annual_fact(us_gaap, ("Liabilities",))
@@ -681,6 +682,16 @@ def parse_sec_companyfacts(payload: Dict[str, Any]) -> Dict[str, Any]:
         if (op_cf is not None and capex is not None)
         else None
     )
+    invested_capital = (
+        (equity + max(0.0, long_term_debt or 0.0))
+        if (equity is not None and equity > 0)
+        else None
+    )
+    roic = (
+        round((op_income * 0.79) / invested_capital, 4)
+        if (op_income is not None and invested_capital is not None and invested_capital > 0)
+        else None
+    )
     revenue_growth_yoy = (
         round((revenue - prev_revenue) / abs(prev_revenue), 4)
         if (revenue is not None and prev_revenue is not None and abs(prev_revenue) > 0)
@@ -721,6 +732,12 @@ def parse_sec_companyfacts(payload: Dict[str, Any]) -> Dict[str, Any]:
     return {
         "name": safe_str(payload.get("entityName")),
         "total_revenue": revenue,
+        "net_income": net_income,
+        "operating_cash_flow": op_cf,
+        "total_assets": total_assets,
+        "total_liabilities": total_liab,
+        "shareholders_equity": equity,
+        "roic": roic,
         "gross_margin": gross_margin,
         "operating_margin": operating_margin,
         "roe": roe,
@@ -1144,7 +1161,178 @@ def get_provider_catalog() -> List[Dict[str, Any]]:
             "description": (
                 "已检测到 FRED_API_KEY，可用于扩展宏观经济时间序列。"
                 if fred_configured
-                else "可选增强源：当前已由美联储 H.15 + NY Fed SOFR 零 Key 提供完整美债与利率数据。"
+                else "零 Key 已通过 FRED 公开 CSV 提供美国 CPI/失业率/非农就业；配置 FRED_API_KEY 可切换官方 JSON 接口。"
+            ),
+        },
+        {
+            "id": "polygon",
+            "name": "Polygon.io US Equities & Intraday (Optional)",
+            "tier": "OPTIONAL_KEY",
+            "configured": bool((os.environ.get("POLYGON_API_KEY") or settings.POLYGON_API_KEY or "").strip()),
+            "markets": ["美股"],
+            "capabilities": ["美股日线/分钟线 OHLCV", "复权报价与备用链路"],
+            "origin": "V2.0 Modular Data Center",
+            "description": (
+                "已检测到 POLYGON_API_KEY，已挂载至美股行情与分钟级 K 线备用链路。"
+                if bool((os.environ.get("POLYGON_API_KEY") or settings.POLYGON_API_KEY or "").strip())
+                else "可选商业源：在 .env 配置 POLYGON_API_KEY 即可自动接入美股聚合报价与分钟级行情。"
+            ),
+        },
+        {
+            "id": "fmp",
+            "name": "Financial Modeling Prep (Optional)",
+            "tier": "OPTIONAL_KEY",
+            "configured": bool((os.environ.get("FMP_API_KEY") or settings.FMP_API_KEY or "").strip()),
+            "markets": ["美股"],
+            "capabilities": ["美股报价", "TTM 估值与 ROIC 财务比率补全"],
+            "origin": "V2.0 Modular Data Center",
+            "description": (
+                "已检测到 FMP_API_KEY，已挂载至美股报价与财报比率补全链路。"
+                if bool((os.environ.get("FMP_API_KEY") or settings.FMP_API_KEY or "").strip())
+                else "可选商业源：在 .env 配置 FMP_API_KEY 可增强美股财务比率与估值覆盖。"
+            ),
+        },
+        {
+            "id": "alpha_vantage",
+            "name": "Alpha Vantage US Daily & Overview (Optional)",
+            "tier": "OPTIONAL_KEY",
+            "configured": bool((os.environ.get("ALPHA_VANTAGE_API_KEY") or settings.ALPHA_VANTAGE_API_KEY or "").strip()),
+            "markets": ["美股"],
+            "capabilities": ["美股复权日线", "公司基本面概览"],
+            "origin": "V2.0 Modular Data Center",
+            "description": (
+                "已检测到 ALPHA_VANTAGE_API_KEY，已挂载至美股日线与基本面备用链路。"
+                if bool((os.environ.get("ALPHA_VANTAGE_API_KEY") or settings.ALPHA_VANTAGE_API_KEY or "").strip())
+                else "可选商业源：在 .env 配置 ALPHA_VANTAGE_API_KEY 即可自动启用美股日线备用源。"
             ),
         },
     ]
+
+
+def _parse_fred_csv_series(csv_text: str) -> List[Tuple[str, float]]:
+    """Parse FRED public CSV (`DATE,VALUE`) into ascending `(iso_date, float_value)` pairs."""
+    out: List[Tuple[str, float]] = []
+    if not isinstance(csv_text, str) or not csv_text.strip():
+        return out
+    reader = csv.reader(io.StringIO(csv_text))
+    header_seen = False
+    for row in reader:
+        if not row or len(row) < 2:
+            continue
+        d_raw = str(row[0]).strip()
+        if not header_seen and not (len(d_raw) >= 10 and d_raw[4] == "-"):
+            header_seen = True
+            continue
+        header_seen = True
+        val = safe_float(row[1])
+        if val is None:
+            continue
+        out.append((d_raw[:10], val))
+    return out
+
+
+def _fetch_fred_series(series_id: str, timeout: float = 5.0) -> Tuple[List[Tuple[str, float]], str]:
+    """Fetch an official FRED macro series via FRED API (if key configured) or public FRED CSV."""
+    fred_key = (os.environ.get("FRED_API_KEY") or settings.FRED_API_KEY or "").strip()
+    if fred_key:
+        resp = requests.get(
+            "https://api.stlouisfed.org/fred/series/observations",
+            params={
+                "series_id": series_id,
+                "api_key": fred_key,
+                "file_type": "json",
+                "sort_order": "desc",
+                "limit": "24",
+            },
+            headers=HTTP_HEADERS,
+            timeout=timeout,
+        )
+        if resp.status_code == 200:
+            obs = (resp.json() or {}).get("observations") or []
+            pts: List[Tuple[str, float]] = []
+            for item in obs:
+                if not isinstance(item, dict):
+                    continue
+                val = safe_float(item.get("value"))
+                d_str = str(item.get("date") or "")[:10]
+                if val is not None and len(d_str) == 10:
+                    pts.append((d_str, val))
+            pts.sort(key=lambda x: x[0])
+            if pts:
+                return pts, "fred_api"
+
+    resp_csv = requests.get(
+        "https://fred.stlouisfed.org/graph/fredgraph.csv",
+        params={"id": series_id},
+        headers=HTTP_HEADERS,
+        timeout=timeout,
+    )
+    if resp_csv.status_code != 200:
+        raise RuntimeError(f"FRED CSV HTTP {resp_csv.status_code} ({series_id})")
+    pts = _parse_fred_csv_series(resp_csv.text)
+    if not pts:
+        raise RuntimeError(f"FRED CSV empty for {series_id}")
+    return pts[-24:], "fred_public_csv"
+
+
+def fetch_fred_macro_indicators(timeout: float = 5.0) -> Dict[str, Any]:
+    """Fetch official US inflation (CPI YoY), unemployment (UNRATE), payrolls (PAYEMS), and Fed Funds."""
+    indicators: Dict[str, Any] = {
+        "cpi_yoy_pct": None,
+        "cpi_as_of": None,
+        "unemployment_rate_pct": None,
+        "unemployment_as_of": None,
+        "nonfarm_payrolls_mom_k": None,
+        "payrolls_as_of": None,
+        "fed_funds_rate_pct": None,
+        "fed_funds_as_of": None,
+        "source": None,
+    }
+    sources: List[str] = []
+
+    try:
+        cpi_pts, src = _fetch_fred_series("CPIAUCSL", timeout=timeout)
+        if len(cpi_pts) >= 13:
+            latest_d, latest_v = cpi_pts[-1]
+            prev_yr_v = cpi_pts[-13][1]
+            if prev_yr_v > 0:
+                indicators["cpi_yoy_pct"] = round(((latest_v - prev_yr_v) / prev_yr_v) * 100.0, 2)
+                indicators["cpi_as_of"] = latest_d
+                sources.append(src)
+    except Exception:
+        pass
+
+    try:
+        un_pts, src = _fetch_fred_series("UNRATE", timeout=timeout)
+        if un_pts:
+            indicators["unemployment_rate_pct"] = round(un_pts[-1][1], 2)
+            indicators["unemployment_as_of"] = un_pts[-1][0]
+            sources.append(src)
+    except Exception:
+        pass
+
+    try:
+        pay_pts, src = _fetch_fred_series("PAYEMS", timeout=timeout)
+        if len(pay_pts) >= 2:
+            indicators["nonfarm_payrolls_mom_k"] = round(pay_pts[-1][1] - pay_pts[-2][1], 1)
+            indicators["payrolls_as_of"] = pay_pts[-1][0]
+            sources.append(src)
+    except Exception:
+        pass
+
+    try:
+        ff_pts, src = _fetch_fred_series("FEDFUNDS", timeout=timeout)
+        if ff_pts:
+            indicators["fed_funds_rate_pct"] = round(ff_pts[-1][1], 2)
+            indicators["fed_funds_as_of"] = ff_pts[-1][0]
+            sources.append(src)
+    except Exception:
+        pass
+
+    indicators["source"] = sources[0] if sources else None
+    indicators["available"] = any(
+        indicators[k] is not None
+        for k in ("cpi_yoy_pct", "unemployment_rate_pct", "nonfarm_payrolls_mom_k", "fed_funds_rate_pct")
+    )
+    return indicators
+

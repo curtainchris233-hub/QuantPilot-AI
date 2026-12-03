@@ -184,6 +184,9 @@ class Settings(BaseSettings):
     FINNHUB_API_KEY: str = ""
     FINNHUB_API_KEYS: str = ""
     FRED_API_KEY: str = ""
+    POLYGON_API_KEY: str = ""
+    FMP_API_KEY: str = ""
+    ALPHA_VANTAGE_API_KEY: str = ""
 
     # CORS
     CORS_ORIGINS: List[str] = [
