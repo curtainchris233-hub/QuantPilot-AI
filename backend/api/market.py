@@ -1,6 +1,6 @@
 from typing import Any, Dict, List, Optional
 
-from fastapi import APIRouter, HTTPException, Query, Request, Response
+from fastapi import APIRouter, Body, HTTPException, Query, Request, Response
 from fastapi.responses import StreamingResponse
 
 from config import settings
@@ -15,6 +15,7 @@ from database import SessionLocal, ensure_market_tables
 from models.market import DataSourceHealth
 from schemas.market import (
     BarItem,
+    DataQualityAuditResponse,
     DataSourceHealthItem,
     DatasetImportResponse,
     FundamentalsResponse,
@@ -24,6 +25,7 @@ from schemas.market import (
     MarketOverviewResponse,
     MarketRegimeResponse,
     MarketSnapshotResponse,
+    MarketSyncResponse,
     MarketTemperatureResponse,
     OptionsWallResponse,
     ProviderCatalogResponse,
@@ -137,7 +139,7 @@ def get_batch_quotes(symbols: Optional[str] = Query(None, description="Comma-sep
 def get_bars(
     symbol: str,
     period: str = Query("1y", description="5d, 1mo, 3mo, 6mo, 1y, 2y, 3y, 5y"),
-    interval: str = Query("1d", description="1d, 1h, 60m, 4h, 240m, 1wk, 1mo"),
+    interval: str = Query("1d", description="1d, 1m, 5m, 15m, 30m, 1h, 60m, 4h, 240m, 1wk, 1mo"),
 ):
     """
     Get historical OHLCV bars for candlestick charts and quantitative calculation.
@@ -960,6 +962,88 @@ def export_market_dataset(
         media_type=media_type,
         headers={"Content-Disposition": f'attachment; filename="{filename}"'},
     )
+
+
+@router.get(
+    "/data-quality/{symbol}",
+    response_model=DataQualityAuditResponse,
+    response_model_exclude_unset=True,
+)
+def get_symbol_data_quality(
+    symbol: str,
+    period: str = Query("1y", description="5d, 1mo, 3mo, 6mo, 1y, 2y, 3y, 5y"),
+    interval: str = Query("1d", description="1d, 1m, 5m, 15m, 30m, 1h, 60m, 4h, 240m, 1wk, 1mo"),
+):
+    """Run unified OHLCV structural, outlier, gap, freshness, and fundamental coverage audit (V2.0 Phase 1)."""
+    from data_gateway.anomaly import audit_symbol_data_quality
+
+    try:
+        return audit_symbol_data_quality(
+            symbol,
+            period=period,
+            interval=interval,
+            gateway_instance=gateway,
+        )
+    except InvalidSymbolError as exc:
+        raise _invalid_symbol_http(exc)
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=400,
+            detail={"code": "INVALID_PARAMETER", "message": str(exc)},
+        )
+
+
+@router.post(
+    "/sync",
+    response_model=MarketSyncResponse,
+    response_model_exclude_unset=True,
+)
+def trigger_market_incremental_sync(payload: Dict[str, Any] = Body(default={})):
+    """Admin-only on-demand incremental sync for quotes, OHLCV bars, fundamentals, and OHLCV anomaly audits."""
+    raw_symbols = payload.get("symbols")
+    pool_id = str(payload.get("pool") or "").strip().upper()
+    period = str(payload.get("period") or "3mo").strip().lower()
+    refresh_fundamentals = bool(payload.get("refresh_fundamentals", True))
+    force_refresh = bool(payload.get("force_refresh", False))
+
+    symbol_list: List[str] = []
+    if isinstance(raw_symbols, list) and raw_symbols:
+        for tok in raw_symbols:
+            if not isinstance(tok, str) or not tok.strip():
+                continue
+            try:
+                resolve_symbol_identity(tok.strip())
+            except InvalidSymbolError as exc:
+                raise _invalid_symbol_http(exc)
+            symbol_list.append(tok.strip())
+    elif pool_id:
+        from api.screener import MARKET_POOLS
+
+        pool_cfg = MARKET_POOLS.get(pool_id)
+        if not pool_cfg:
+            raise HTTPException(
+                status_code=400,
+                detail={"code": "UNKNOWN_POOL", "message": f"未知标的池：{pool_id}"},
+            )
+        symbol_list = list(pool_cfg["symbols"])
+    else:
+        from runtime_config import get_runtime_config
+
+        symbol_list = list(get_runtime_config().get("default_universe") or settings.DEFAULT_UNIVERSE)
+
+    try:
+        return gateway.sync_universe_incremental(
+            symbol_list,
+            period=period,
+            refresh_fundamentals=refresh_fundamentals,
+            force_refresh=force_refresh,
+        )
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=400,
+            detail={"code": "INVALID_PARAMETER", "message": str(exc)},
+        )
+
 
 
 

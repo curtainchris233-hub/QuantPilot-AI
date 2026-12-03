@@ -306,6 +306,20 @@ export interface components {
       total: number;
       [key: string]: unknown;
     };
+    DataQualityAuditResponse: {
+      bars?: Record<string, unknown>;
+      canonical_symbol: string;
+      checked_at: string;
+      fundamentals?: Record<string, unknown>;
+      market: string;
+      market_timezone: string;
+      overall_status: string;
+      quality_score: number;
+      quote?: Record<string, unknown>;
+      summary_plain_zh: string;
+      symbol: string;
+      [key: string]: unknown;
+    };
     DataSourceCatalogResponse: {
       as_of: string;
       counts?: Record<string, unknown>;
@@ -1301,8 +1315,10 @@ export interface components {
       market_cap?: number | null;
       market_timezone?: string | null;
       name?: string | null;
+      net_income?: number | null;
       next_earnings_days?: number | null;
       not_applicable_fields?: Array<string> | null;
+      operating_cash_flow?: number | null;
       operating_margin?: number | null;
       pb?: number | null;
       pe_ttm?: number | null;
@@ -1313,8 +1329,12 @@ export interface components {
       ps_ttm?: number | null;
       revenue_growth_yoy?: number | null;
       roe?: number | null;
+      roic?: number | null;
       sector?: string | null;
+      shareholders_equity?: number | null;
       symbol: string;
+      total_assets?: number | null;
+      total_liabilities?: number | null;
       total_revenue?: number | null;
       [key: string]: unknown;
     };
@@ -1445,6 +1465,7 @@ export interface components {
       as_of?: string | null;
       available?: boolean | null;
       curve_inverted?: boolean | null;
+      macro_indicators?: Record<string, unknown> | null;
       quality_status?: "REALTIME" | "DELAYED" | "EOD" | "STALE" | "UNAVAILABLE" | "PIT_FILTERED" | (string & {}) | null;
       sofr?: Record<string, unknown> | null;
       source?: string | null;
@@ -1504,6 +1525,35 @@ export interface components {
       source_id: string;
       symbol: string;
       venue: string;
+      [key: string]: unknown;
+    };
+    MarketSyncItem: {
+      anomaly_count?: number;
+      bars_count?: number;
+      bars_source?: string | null;
+      canonical_symbol?: string | null;
+      error?: string | null;
+      fundamentals_refreshed?: boolean;
+      ok: boolean;
+      price?: number | null;
+      quality_status?: string | null;
+      quote_quality?: string | null;
+      quote_source?: string | null;
+      symbol: string;
+      [key: string]: unknown;
+    };
+    MarketSyncResponse: {
+      duration_ms: number;
+      failed_count: number;
+      finished_at: string;
+      items?: Array<components["schemas"]["MarketSyncItem"]>;
+      ok: boolean;
+      period: string;
+      requested_count: number;
+      started_at: string;
+      summary_plain_zh: string;
+      synced_count: number;
+      total_anomalies: number;
       [key: string]: unknown;
     };
     MarketTemperatureResponse: {
@@ -3036,6 +3086,7 @@ export type DailyReportDetailResponse = components["schemas"]["DailyReportDetail
 export type DailyReportGenerateResponse = components["schemas"]["DailyReportGenerateResponse"];
 export type DailyReportSendResponse = components["schemas"]["DailyReportSendResponse"];
 export type DailyReportsListResponse = components["schemas"]["DailyReportsListResponse"];
+export type DataQualityAuditResponse = components["schemas"]["DataQualityAuditResponse"];
 export type DataSourceCatalogResponse = components["schemas"]["DataSourceCatalogResponse"];
 export type DataSourceHealthItem = components["schemas"]["DataSourceHealthItem"];
 export type DatasetImportResponse = components["schemas"]["DatasetImportResponse"];
@@ -3127,6 +3178,8 @@ export type MarketNewsResponse = components["schemas"]["MarketNewsResponse"];
 export type MarketOverviewResponse = components["schemas"]["MarketOverviewResponse"];
 export type MarketRegimeResponse = components["schemas"]["MarketRegimeResponse"];
 export type MarketSnapshotResponse = components["schemas"]["MarketSnapshotResponse"];
+export type MarketSyncItem = components["schemas"]["MarketSyncItem"];
+export type MarketSyncResponse = components["schemas"]["MarketSyncResponse"];
 export type MarketTemperatureResponse = components["schemas"]["MarketTemperatureResponse"];
 export type ModelCard = components["schemas"]["ModelCard"];
 export type ModelCardCalibration = components["schemas"]["ModelCardCalibration"];
@@ -6894,6 +6947,31 @@ export interface operations {
       };
     };
   };
+  get_symbol_data_quality_api_market_data_quality__symbol__get: {
+    parameters: {
+      path: {
+        symbol: string;
+      };
+      query?: {
+        interval?: string;
+        period?: string;
+      };
+      header?: never;
+    };
+    requestBody?: never;
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["DataQualityAuditResponse"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
   get_symbol_guards_api_market_guards__symbol__get: {
     parameters: {
       path: {
@@ -8648,6 +8726,30 @@ export interface operations {
       };
     };
   };
+  trigger_market_incremental_sync_api_market_sync_post: {
+    parameters: {
+      path?: never;
+      query?: never;
+      header?: never;
+    };
+    requestBody?: {
+      content: {
+        "application/json": Record<string, unknown>;
+      };
+    };
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["MarketSyncResponse"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
   trigger_predictions_training_api_predictions_train_post: {
     parameters: {
       path?: never;
@@ -9362,6 +9464,9 @@ export interface paths {
   "/api/market/bars/{symbol}": {
     get: operations["get_bars_api_market_bars__symbol__get"];
   };
+  "/api/market/data-quality/{symbol}": {
+    get: operations["get_symbol_data_quality_api_market_data_quality__symbol__get"];
+  };
   "/api/market/datasets/export": {
     get: operations["export_market_dataset_api_market_datasets_export_get"];
   };
@@ -9415,6 +9520,9 @@ export interface paths {
   };
   "/api/market/stream": {
     get: operations["stream_market_quotes_api_market_stream_get"];
+  };
+  "/api/market/sync": {
+    post: operations["trigger_market_incremental_sync_api_market_sync_post"];
   };
   "/api/market/temperature": {
     get: operations["get_market_temperature_api_market_temperature_get"];

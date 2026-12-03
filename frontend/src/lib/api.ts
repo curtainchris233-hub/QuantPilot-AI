@@ -92,6 +92,94 @@ export function fetchDataStatus(
   return request<DataSourceHealth[]>("/api/market/status", { signal: opts?.signal });
 }
 
+export interface MarketDataQualityAudit {
+  symbol: string;
+  canonical_symbol: string;
+  market: string;
+  market_timezone: string;
+  checked_at: string;
+  overall_status: "HEALTHY" | "WARN" | "DEGRADED" | "UNAVAILABLE" | string;
+  quality_score: number;
+  summary_plain_zh: string;
+  quote: {
+    price?: number | null;
+    source?: string | null;
+    quality_status?: string | null;
+    updated_at?: string | null;
+  };
+  bars: {
+    bar_count: number;
+    status: string;
+    score: number;
+    anomaly_count: number;
+    checks?: Record<string, unknown>;
+    anomalies?: Array<{ code: string; severity: string; date?: string | null; detail_zh: string }>;
+  };
+  fundamentals: {
+    available: boolean;
+    quality_status: string;
+    source: string;
+    applicable_fields: number;
+    populated_fields: number;
+    coverage_pct: number;
+    missing_fields: string[];
+  };
+}
+
+export interface MarketIncrementalSyncResponse {
+  ok: boolean;
+  started_at: string;
+  finished_at: string;
+  duration_ms: number;
+  period: string;
+  requested_count: number;
+  synced_count: number;
+  failed_count: number;
+  total_anomalies: number;
+  summary_plain_zh: string;
+  items: Array<{
+    symbol: string;
+    canonical_symbol?: string | null;
+    ok: boolean;
+    price?: number | null;
+    quote_source?: string | null;
+    quote_quality?: string | null;
+    bars_count: number;
+    bars_source?: string | null;
+    anomaly_count: number;
+    quality_status?: string | null;
+    fundamentals_refreshed: boolean;
+    error?: string | null;
+  }>;
+}
+
+export function fetchSymbolDataQuality(
+  symbol: string,
+  period = "1y",
+  interval = "1d",
+  opts?: { signal?: AbortSignal },
+): Promise<MarketDataQualityAudit> {
+  const sym = encodeURIComponent(symbol.trim().toUpperCase());
+  const params = new URLSearchParams({ period, interval });
+  return request<MarketDataQualityAudit>(`/api/market/data-quality/${sym}?${params.toString()}`, {
+    signal: opts?.signal,
+  });
+}
+
+export function triggerMarketIncrementalSync(payload?: {
+  symbols?: string[];
+  pool?: string;
+  period?: string;
+  refresh_fundamentals?: boolean;
+  force_refresh?: boolean;
+}): Promise<MarketIncrementalSyncResponse> {
+  return request<MarketIncrementalSyncResponse>("/api/market/sync", {
+    method: "POST",
+    body: JSON.stringify(payload ?? {}),
+    timeoutMs: 90_000,
+  });
+}
+
 export function fetchScore(
   symbol: string,
   opts?: { signal?: AbortSignal },

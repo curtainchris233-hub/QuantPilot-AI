@@ -150,6 +150,7 @@ export function labelUniversePoolZh(raw?: string | null): string {
   const poolMap: Record<string, string> = {
     "pool:us": "美股核心池",
     "pool:us_broad": "美股跨行业均衡池",
+    "pool:us_candidate": "美股标普500/纳指100候选池",
     "pool:us_etf": "美股股债金 ETF 池",
     "pool:cn": "A 股核心池",
     "pool:hk": "港股核心池",

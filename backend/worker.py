@@ -110,13 +110,32 @@ def run_sync(
             symbols = _combined_universe()
             synced: List[Dict[str, Any]] = []
             failed: List[Dict[str, str]] = []
+            total_anomalies = 0
 
             overview = gateway.get_market_overview()
+            from data_gateway.anomaly import audit_ohlcv_bars
 
             for sym in symbols:
                 try:
                     q = gateway.get_quote(sym, force_refresh=True)
-                    bars = gateway.get_historical_bars(sym, period="3mo")
+                    bars, bar_prov = gateway.get_bars_with_provenance(sym, period="3mo", interval="1d")
+                    fund_ok = False
+                    try:
+                        f_snap = gateway.get_fundamentals(sym, force_refresh=False)
+                        fund_ok = (f_snap.get("provenance") or {}).get("quality_status") != "UNAVAILABLE"
+                    except Exception:
+                        fund_ok = False
+                    bar_audit = audit_ohlcv_bars(
+                        bars,
+                        symbol=bar_prov.get("canonical_symbol") or sym,
+                        market=bar_prov.get("market") or q.get("market") or "us_equity",
+                        interval="1d",
+                        timezone_name=bar_prov.get("timezone") or q.get("market_timezone") or "America/New_York",
+                        source=str(bar_prov.get("source") or "unknown"),
+                        quality_status=str(bar_prov.get("quality_status") or "UNAVAILABLE"),
+                        split_guard_meta=bar_prov.get("split_guard"),
+                    )
+                    total_anomalies += int(bar_audit.get("anomaly_count") or 0)
                     if q.get("quality_status") == "UNAVAILABLE":
                         failed.append({"symbol": sym, "reason": "QUOTE_UNAVAILABLE"})
                     else:
@@ -127,6 +146,8 @@ def run_sync(
                                 "source": q.get("source"),
                                 "quality_status": q.get("quality_status"),
                                 "bars_count": len(bars),
+                                "anomaly_count": int(bar_audit.get("anomaly_count") or 0),
+                                "fundamentals_ok": fund_ok,
                             }
                         )
                 except Exception as e:
@@ -151,6 +172,7 @@ def run_sync(
                 },
                 "synced": synced,
                 "failed": failed,
+                "total_anomalies": total_anomalies,
             }
 
             r2_meta = None
@@ -172,7 +194,11 @@ def run_sync(
                     started_at=started_at,
                     scanned_count=len(symbols),
                     errors_count=len(failed),
-                    summary={"synced_count": len(synced), "failed_count": len(failed)},
+                    summary={
+                        "synced_count": len(synced),
+                        "failed_count": len(failed),
+                        "total_anomalies": total_anomalies,
+                    },
                     error_detail=(f"{len(failed)}/{len(symbols)} 标的同步失败" if failed else None),
                     business_key=bkey,
                     lease_owner=lease["owner_id"],
@@ -185,6 +211,7 @@ def run_sync(
                 "skipped": False,
                 "synced_count": len(synced),
                 "failed_count": len(failed),
+                "total_anomalies": total_anomalies,
                 "r2": r2_meta,
                 "alerts": alert_summary,
                 "job_run_id": job_claim.get("run_id"),
