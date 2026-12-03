@@ -235,9 +235,9 @@ def test_market_bars_bare_array_and_invalid_param_400_h3(monkeypatch):
     assert isinstance(body, list)
     assert body == sample_bars
 
-    # Restore real validation on period/interval
+    # Restore real validation on period/interval (5m is now supported in V2.0 Phase 1; use 7m for invalid check)
     monkeypatch.undo()
-    bad_interval = client.get("/api/market/bars/NVDA?period=3mo&interval=5m")
+    bad_interval = client.get("/api/market/bars/NVDA?period=3mo&interval=7m")
     assert bad_interval.status_code == 400
     assert bad_interval.json()["detail"]["code"] == "INVALID_PARAMETER"
 
