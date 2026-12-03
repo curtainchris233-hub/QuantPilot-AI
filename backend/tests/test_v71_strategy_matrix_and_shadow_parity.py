@@ -159,8 +159,8 @@ def test_v71_watchlist_catalog_and_pools_expanded():
     for req in ("TSM", "RKLB", "VRT", "GEV", "CEG", "SGOV", "SHY", "GLD", "TLT", "XLF", "JNJ", "MA", "BTC-USDT", "ETH-USDT", "SOL-USDT", "LINK-USDT", "SUI-USDT"):
         assert req in wl_syms, f"Expected {req} in default watchlist catalog"
 
-    assert len(MARKET_POOLS["US"]["symbols"]) >= 35
-    assert len(MARKET_POOLS["US_BROAD"]["symbols"]) >= 50
+    assert len(MARKET_POOLS["US"]["symbols"]) == 21
+    assert len(MARKET_POOLS["US_BROAD"]["symbols"]) >= 55
     assert len(MARKET_POOLS["US_ETF"]["symbols"]) >= 14
     assert {"GLD", "TLT", "SGOV", "SHY", "QQQ", "SPY"}.issubset(set(MARKET_POOLS["US_ETF"]["symbols"]))
     assert len(MARKET_POOLS["CRYPTO"]["symbols"]) == 10

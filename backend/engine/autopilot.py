@@ -129,7 +129,7 @@ DEFAULT_SHADOW_FLEET: List[Dict[str, Any]] = [
         "strategy_family_zh": "波动压缩凸性突破",
         "name_zh": "美股波动压缩与流动性扩张凸性突破",
         "summary_plain_zh": "研究波动率收敛蓄势后的供需失衡释放机制：在短长周期波动压缩、站上 20 日机构 VWAP 且流动性加深时顺势切入，以紧凑初始止损博取波动率扩张期的右尾正偏度爆发。",
-        "universe_ref": "pool:US",
+        "universe_ref": "pool:US_BROAD",
         "benchmark_symbol": "QQQ",
         "initial_capital": 100000.0,
         "max_allowed_dd_pct": 18.0,
@@ -155,7 +155,7 @@ DEFAULT_SHADOW_FLEET: List[Dict[str, Any]] = [
         "dsl": {
             "name_zh": "美股波动压缩与流动性扩张凸性突破",
             "summary_plain_zh": "带宽收窄蓄势 + 放量释放突破 + 边际流动性稳定（Top 4 + SGOV）",
-            "universe": "pool:US",
+            "universe": "pool:US_BROAD",
             "benchmark_symbol": "QQQ",
             "filter": "close > sma_20 and dist_vwap_20 > 0 and adx_14 >= 18 and bb_pct_b >= 0.65 and volume_ratio_5_20 >= 0.95 and liquidity_improvement_20d > -0.60 and rsi_14 < 80",
             "order_by": "0.40 * rank(ret_10d) + 0.25 * rank(adx_14) - 0.25 * rank(bb_width) + 0.10 * rank(upside_downside_vol_ratio)",
