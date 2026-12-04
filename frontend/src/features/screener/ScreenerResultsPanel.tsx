@@ -5,7 +5,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import clsx from "clsx";
 import { ArrowUpRight, Lock, Star } from "lucide-react";
-import { fetchBars } from "@/lib/api";
+import { fetchBars, type ScreenerAnalysisCoverage } from "@/lib/api";
 import { useResource } from "@/hooks/useResource";
 import {
   DeltaText,
@@ -27,7 +27,13 @@ import {
 import { MotionTabs } from "@/components/motion";
 import { PAGE_SIZES, type ScreenerTab, type ScreenerData } from "./useScreenerData";
 import { ScoreBadge, ScoreText, SortableTh } from "./ScreenerComponents";
-import { statusLabelZh } from "./screenerHelpers";
+import {
+  analysisStatusLabelZh,
+  financialCoverageDisplay,
+  nextEarningsLabelZh,
+  peTtmStatusLabelZh,
+  statusLabelZh,
+} from "./screenerHelpers";
 
 /** 结果行迷你走势：只对当前页标的请求真实日线，缺失时留空而不是画假线。 */
 function useSparkBars(symbols: string[]) {
@@ -104,6 +110,56 @@ function pageList(page: number, total: number): (number | "gap")[] {
   if (page < total - 2) push("gap");
   push(total);
   return out;
+}
+
+function AnalysisCoverageSummary({
+  coverage,
+}: {
+  coverage: ScreenerAnalysisCoverage;
+}) {
+  const gapEntries = Object.entries(coverage.gap_counts || {})
+    .filter(([, count]) => count > 0)
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 4);
+  const total = coverage.total_evaluated ?? 0;
+  const complete = coverage.complete_count ?? 0;
+  const partial = coverage.partial_count ?? 0;
+
+  return (
+    <div
+      aria-label="分析完整度摘要"
+      className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-line bg-panelAlt/35 px-4 py-1.5 text-nano text-muted"
+      title={coverage.definition_zh}
+    >
+      <span className="font-medium text-inkSoft">分析完整度</span>
+      <span>
+        完整 <span className="num font-semibold text-positive">{complete}</span>
+        <span className="num"> / {total}</span>
+      </span>
+      <span>
+        部分 <span className="num font-semibold text-caution">{partial}</span>
+      </span>
+      <span>
+        财务完整 <span className="num font-semibold text-inkSoft">{coverage.financial_complete_count ?? 0}</span>
+      </span>
+      <span>
+        财务部分 <span className="num font-semibold text-inkSoft">{coverage.financial_partial_count ?? 0}</span>
+      </span>
+      <span>
+        财务不适用 <span className="num font-semibold text-inkSoft">{coverage.financial_na_count ?? 0}</span>
+      </span>
+      {gapEntries.length > 0 ? (
+        <span className="flex min-w-0 items-center gap-1 overflow-hidden">
+          <span className="shrink-0">主要缺口</span>
+          {gapEntries.map(([key, count]) => (
+            <span key={key} className="shrink-0 rounded-pill bg-cautionSoft/70 px-1.5 py-0.5 text-caution">
+              {coverage.gap_labels_zh?.[key] || "适用输入"} <span className="num">{count}</span>
+            </span>
+          ))}
+        </span>
+      ) : null}
+    </div>
+  );
 }
 
 /**
@@ -278,6 +334,9 @@ export function ScreenerResultsPanel({ data, className }: { data: ScreenerData; 
 
       {result.state === "ready" ? (
         <div className={clsx("transition-opacity duration-fast", busy && "opacity-60")}>
+          {result.data.analysis_coverage ? (
+            <AnalysisCoverageSummary coverage={result.data.analysis_coverage} />
+          ) : null}
           {result.data.status === "PARTIAL" ? (
             <div className="px-4 pt-2">
               <Notice tone="warn" title={`${result.data.failed_count} 只标的评分失败，未纳入本次筛选`}>
@@ -373,6 +432,9 @@ export function ScreenerResultsPanel({ data, className }: { data: ScreenerData; 
                       desc={applied.sort_desc}
                       onToggle={toggleColumnSort}
                     />
+                    <Th align="left" className="min-w-[118px] px-1.5">
+                      <span title="适用财务输入的覆盖度与整体分析是否完整">分析完整度</span>
+                    </Th>
                     <SortableTh
                       label="交易时机"
                       col="timing_score"
@@ -398,6 +460,25 @@ export function ScreenerResultsPanel({ data, className }: { data: ScreenerData; 
                     const unavailable = item.score_status === "UNAVAILABLE";
                     const ccy = item.currency || inferCurrencyFromSymbol(item.symbol);
                     const spark = sparkBars[key] || [];
+                    const coverageDisplay = financialCoverageDisplay(item);
+                    const analysisComplete = item.analysis_status === "COMPLETE";
+                    const analysisTitle = [
+                      `${analysisStatusLabelZh(item)}：${item.analysis_status_reason_zh || "后端未返回原因"}`,
+                      coverageDisplay.detail,
+                      item.investment_unavailable_input_labels_zh?.length
+                        ? `财务缺失：${item.investment_unavailable_input_labels_zh.join("、")}`
+                        : "",
+                      item.not_applicable_input_labels_zh?.length
+                        ? `财务不适用：${item.not_applicable_input_labels_zh.join("、")}`
+                        : "",
+                      item.risk_unavailable_input_labels_zh?.length
+                        ? `风险缺失：${item.risk_unavailable_input_labels_zh.join("、")}`
+                        : "",
+                      `PE：${peTtmStatusLabelZh(item)}`,
+                      `财报日期：${nextEarningsLabelZh(item)}`,
+                    ]
+                      .filter(Boolean)
+                      .join("；");
                     return (
                       <tr
                         key={item.symbol}
@@ -493,6 +574,33 @@ export function ScreenerResultsPanel({ data, className }: { data: ScreenerData; 
                         </Td>
                         <Td align="right" className="px-1.5">
                           <ScoreBadge value={item.composite_score} unavailable={unavailable} />
+                        </Td>
+                        <Td align="left" className="px-1.5">
+                          <div className="min-w-[112px]" title={analysisTitle}>
+                            <span
+                              className={clsx(
+                                "flex items-center gap-1 text-nano font-semibold",
+                                analysisComplete ? "text-positive" : "text-caution",
+                              )}
+                            >
+                              <span
+                                aria-hidden
+                                className={clsx(
+                                  "h-1.5 w-1.5 shrink-0 rounded-full",
+                                  analysisComplete ? "bg-positive" : "bg-caution",
+                                )}
+                              />
+                              {analysisStatusLabelZh(item)}
+                            </span>
+                            <span
+                              className={clsx(
+                                "num mt-0.5 block whitespace-nowrap text-nano",
+                                coverageDisplay.tone === "caution" ? "text-caution" : "text-muted",
+                              )}
+                            >
+                              {coverageDisplay.summary}
+                            </span>
+                          </div>
                         </Td>
                         <Td align="right" className="px-1.5">
                           <ScoreText value={item.timing_score} unavailable={unavailable} />

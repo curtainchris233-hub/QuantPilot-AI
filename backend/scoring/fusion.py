@@ -64,6 +64,7 @@ class ScoreFusionEngine:
         force_refresh: bool = False,
         _prefetched: Optional[Dict[str, Any]] = None,
         as_of_utc: Optional[str] = None,
+        asset_class_override: Optional[str] = None,
     ) -> Dict[str, Any]:
         from data_gateway.pit_fundamentals import apply_fundamentals_pit_guard, validate_as_of_utc
 
@@ -148,6 +149,12 @@ class ScoreFusionEngine:
                     "pit_filtered": True,
                     "pit_status": "UNAVAILABLE_AT_AS_OF",
                 },
+            }
+
+        if isinstance(fundamentals, dict) and asset_class_override:
+            fundamentals = {
+                **fundamentals,
+                "asset_class": str(asset_class_override).strip().lower(),
             }
 
         overview = pre.get("overview")
@@ -270,6 +277,7 @@ class ScoreFusionEngine:
         fund_prov = fund_dict.get("provenance") if isinstance(fund_dict.get("provenance"), dict) else {}
 
         fundamentals_summary = {
+            "asset_class": fund_dict.get("asset_class") or market,
             "sector": fund_dict.get("sector"),
             "industry": fund_dict.get("industry"),
             "market_cap": fund_dict.get("market_cap") if (fund_dict.get("market_cap") is not None or block_live_valuation) else quote.get("market_cap"),
@@ -288,7 +296,12 @@ class ScoreFusionEngine:
             "current_ratio": fund_dict.get("current_ratio"),
             "fcf_to_revenue": fund_dict.get("fcf_to_revenue"),
             "beta": fund_dict.get("beta"),
-            "next_earnings_days": fund_dict.get("next_earnings_days"),
+            "next_earnings_days": (
+                None
+                if str(fund_dict.get("asset_class") or "").strip().lower()
+                in {"crypto", "etf", "fund", "index"}
+                else fund_dict.get("next_earnings_days")
+            ),
             "net_income": fund_dict.get("net_income"),
             "source": fund_prov.get("source"),
             "quality_status": fund_prov.get("quality_status"),
@@ -345,8 +358,10 @@ class ScoreFusionEngine:
                 "vix_level": vix,
                 "price_available": bool(price and price > 0),
                 "inputs_complete": (
-                    (inv.get("provenance") or {}).get("status") in ("OK", "NOT_APPLICABLE_CRYPTO")
-                    and (rsk.get("provenance") or {}).get("status") in ("OK", "NOT_APPLICABLE_CRYPTO")
+                    (inv.get("provenance") or {}).get("status")
+                    in ("OK", "NOT_APPLICABLE_CRYPTO", "NOT_APPLICABLE_ASSET")
+                    and (rsk.get("provenance") or {}).get("status")
+                    in ("OK", "NOT_APPLICABLE_CRYPTO", "NOT_APPLICABLE_ASSET")
                     and bool(bars and len(bars) >= 20)
                 ),
                 "score_status": cls._score_status(
@@ -396,10 +411,11 @@ class ScoreFusionEngine:
             return "STALE_INPUT"
         if not bars or len(bars) < 20:
             return "PARTIAL"
-        if inv_status not in (None, "OK", "NOT_APPLICABLE_CRYPTO") or rsk_status not in (
+        if inv_status not in (None, "OK", "NOT_APPLICABLE_CRYPTO", "NOT_APPLICABLE_ASSET") or rsk_status not in (
             None,
             "OK",
             "NOT_APPLICABLE_CRYPTO",
+            "NOT_APPLICABLE_ASSET",
         ):
             return "PARTIAL_INPUTS"
         return "OK"

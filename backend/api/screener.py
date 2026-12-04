@@ -1,5 +1,6 @@
 import logging
 import os
+from collections import Counter
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
@@ -10,6 +11,15 @@ from config import settings
 from data_gateway.gateway import gateway
 from data_gateway.symbols import InvalidSymbolError, resolve_symbol_identity
 from runtime_config import get_runtime_config
+from scoring.financial_semantics import (
+    CORPORATE_FINANCIAL_INPUT_KEYS,
+    CORPORATE_FINANCIAL_INPUT_LABELS_ZH,
+    PE_APPLICABLE,
+    PE_MISSING,
+    PE_STATUS_LABELS_ZH,
+    RISK_INPUT_KEYS,
+    RISK_INPUT_LABELS_ZH,
+)
 from scoring.fusion import ScoreFusionEngine, _market_benchmark_symbol
 
 logger = logging.getLogger(__name__)
@@ -42,6 +52,11 @@ US_ETF_UNIVERSE: List[str] = [
     "QQQ", "SPY", "VOO", "IWM", "SMH", "XLK", "XLE",
     "XLF", "VFH", "XLV", "GLD", "TLT", "SGOV", "SHY",
 ]
+
+# These assets are ETFs by product identity (not by a guessed ticker shape).
+# The US_ETF pool contributes its complete catalog; the CN/HK broad pools also
+# contain these explicitly known exchange-traded funds.
+KNOWN_ETF_SYMBOLS = set(US_ETF_UNIVERSE) | {"510300.SH", "2800.HK", "3033.HK"}
 
 # Candidate US universe (105 high-liquidity S&P 500 & NASDAQ 100 cross-sector stocks for V2.0 Phase 1)
 US_CANDIDATE_UNIVERSE: List[str] = list(
@@ -377,9 +392,53 @@ def _build_primary_driver_zh(
     elif rsk <= 35:
         notes.append(f"低波动防守 ({rsk:.1f})")
 
-    if inv_status not in (None, "OK", "NOT_APPLICABLE_CRYPTO"):
+    if inv_status == "NOT_APPLICABLE_ASSET":
+        notes.append("ETF/指数无单一公司财报，公司估值输入不适用")
+    elif inv_status not in (None, "OK", "NOT_APPLICABLE_CRYPTO"):
         notes.append("部分财报缺项按中性 50 降级")
     return "；".join(notes)
+
+
+def _resolve_asset_class_override(
+    filters: Dict[str, Any],
+    canonical: str,
+    market: str,
+    pool_id: str,
+) -> str:
+    """Resolve the semantic asset class from explicit metadata, never from a coverage target."""
+    requested = str(filters.get("asset_class_override") or "").strip().lower()
+    if requested in {"equity", "etf", "fund", "index", "crypto"}:
+        return requested
+    if market == "crypto":
+        return "crypto"
+    if pool_id.upper() == "US_ETF" or canonical.upper() in KNOWN_ETF_SYMBOLS:
+        return "etf"
+    return "equity"
+
+
+def _structured_keys(
+    provenance: Dict[str, Any],
+    structured_key: str,
+    legacy_key: str,
+    allowed: tuple[str, ...],
+) -> List[str]:
+    """Prefer structured keys, with a bounded legacy-string fallback for old cached payloads."""
+    raw_structured = provenance.get(structured_key)
+    if isinstance(raw_structured, list):
+        keys = [str(item).strip() for item in raw_structured if str(item).strip() in allowed]
+    else:
+        raw_legacy = provenance.get(legacy_key)
+        legacy = raw_legacy if isinstance(raw_legacy, list) else []
+        keys = [
+            key
+            for key in allowed
+            if any(str(item).startswith(f"{key}（") or str(item) == key for item in legacy)
+        ]
+    return [key for key in allowed if key in set(keys)]
+
+
+def _labels_for_keys(keys: List[str], labels: Dict[str, str]) -> List[str]:
+    return [labels.get(key, key) for key in keys]
 
 
 from schemas.screener import ScreenerScanResponse, ScreenerUniverseResponse
@@ -480,15 +539,22 @@ def scan_stocks(filters: Optional[Dict[str, Any]] = Body(default={})):
         if canonical != b_sym and b_sym in bench_cache:
             pre["benchmark_bars"] = bench_cache[b_sym]
 
-        scores = ScoreFusionEngine.evaluate_symbol(canonical, save_to_db=False, _prefetched=pre)
+        asset_class = _resolve_asset_class_override(filters, canonical, ident["market"], pool_id)
+        scores = ScoreFusionEngine.evaluate_symbol(
+            canonical,
+            save_to_db=False,
+            _prefetched=pre,
+            asset_class_override=asset_class,
+        )
         fund_sum = scores.get("fundamentals_summary") or {}
         is_crypto = ident["market"] == "crypto"
+        is_non_corporate = asset_class in {"crypto", "etf", "fund", "index"}
 
         mkt_cap = _positive_or_none(fund_sum.get("market_cap"))
         if mkt_cap is None:
             mkt_cap = _positive_or_none(quote.get("market_cap"))
 
-        if is_crypto:
+        if is_non_corporate:
             pe_val: Optional[float] = None
             pb_val: Optional[float] = None
         else:
@@ -504,29 +570,121 @@ def scan_stocks(filters: Optional[Dict[str, Any]] = Body(default={})):
         score_method = inv_prov.get("method") or "measured_v2"
         score_status = (scores.get("data_quality") or {}).get("score_status") or "OK"
         inputs_complete = bool((scores.get("data_quality") or {}).get("inputs_complete", score_status == "OK"))
-        financial_inputs = [
-            "gross_margin",
-            "operating_margin",
-            "roe",
-            "revenue_growth_yoy",
-            "earnings_growth_yoy",
-            "debt_to_equity",
-            "current_ratio",
-            "pe_ttm",
-            "peg_ratio",
-            "fcf_to_revenue",
-        ]
+        financial_inputs = list(CORPORATE_FINANCIAL_INPUT_KEYS)
         measured_financial = (inv_prov.get("measured_inputs") or {})
-        measured_financial_count = sum(
-            1 for key in financial_inputs if measured_financial.get(key) is not None
+        pe_ttm_status = (
+            inv_prov.get("pe_ttm_status")
+            or fund_sum.get("pe_ttm_status")
+            or (PE_APPLICABLE if pe_val is not None else PE_MISSING)
         )
-        financial_coverage_pct = round(
-            measured_financial_count / len(financial_inputs) * 100.0,
-            1,
+        pe_ttm_label_zh = (
+            inv_prov.get("pe_ttm_label_zh")
+            or fund_sum.get("pe_ttm_label_zh")
+            or PE_STATUS_LABELS_ZH.get(pe_ttm_status, "未标注")
         )
-        missing_financial = [
-            key for key in financial_inputs if measured_financial.get(key) is None
+        not_applicable_inputs = _structured_keys(
+            inv_prov,
+            "not_applicable_input_keys",
+            "not_applicable_inputs",
+            CORPORATE_FINANCIAL_INPUT_KEYS,
+        )
+        if pe_ttm_status not in (PE_APPLICABLE, PE_MISSING) and "pe_ttm" not in not_applicable_inputs:
+            not_applicable_inputs.append("pe_ttm")
+        if is_non_corporate:
+            not_applicable_inputs = [
+                key for key in financial_inputs if key in set(not_applicable_inputs)
+            ]
+            if not not_applicable_inputs:
+                not_applicable_inputs = list(financial_inputs)
+        not_applicable_set = set(not_applicable_inputs)
+        applicable_financial_inputs = [
+            key for key in financial_inputs if key not in not_applicable_set
         ]
+        measured_financial_count = sum(
+            1 for key in applicable_financial_inputs if measured_financial.get(key) is not None
+        )
+        financial_inputs_expected = len(applicable_financial_inputs)
+        missing_financial = [
+            key for key in applicable_financial_inputs if measured_financial.get(key) is None
+        ]
+        if financial_inputs_expected == 0:
+            financial_coverage_pct: Optional[float] = None
+            financial_coverage_status = "NOT_APPLICABLE"
+        else:
+            financial_coverage_pct = round(
+                measured_financial_count / financial_inputs_expected * 100.0,
+                1,
+            )
+            if missing_financial:
+                financial_coverage_status = "PARTIAL" if measured_financial_count else "UNAVAILABLE"
+            else:
+                financial_coverage_status = "COMPLETE"
+
+        risk_not_applicable_inputs = _structured_keys(
+            rsk_prov,
+            "not_applicable_input_keys",
+            "not_applicable_inputs",
+            RISK_INPUT_KEYS,
+        )
+        risk_unavailable_inputs = _structured_keys(
+            rsk_prov,
+            "unavailable_input_keys",
+            "unavailable_inputs",
+            RISK_INPUT_KEYS,
+        )
+        if not risk_unavailable_inputs:
+            heuristics = rsk_prov.get("heuristic_components")
+            if isinstance(heuristics, list):
+                risk_unavailable_inputs = [
+                    key for key in RISK_INPUT_KEYS if key in set(map(str, heuristics))
+                ]
+        if is_non_corporate:
+            for key in ("valuation_risk", "event_risk"):
+                if key not in risk_not_applicable_inputs:
+                    risk_not_applicable_inputs.append(key)
+            risk_unavailable_inputs = [
+                key for key in risk_unavailable_inputs if key not in {"valuation_risk", "event_risk"}
+            ]
+        elif pe_ttm_status not in (PE_APPLICABLE, PE_MISSING):
+            if "valuation_risk" not in risk_not_applicable_inputs:
+                risk_not_applicable_inputs.append("valuation_risk")
+            risk_unavailable_inputs = [
+                key for key in risk_unavailable_inputs if key != "valuation_risk"
+            ]
+
+        analysis_complete = bool(
+            inputs_complete
+            and not missing_financial
+            and not risk_unavailable_inputs
+            and score_status != "UNAVAILABLE"
+        )
+        analysis_status = "COMPLETE" if analysis_complete else "PARTIAL"
+        reason_parts: List[str] = []
+        if missing_financial:
+            reason_parts.append(f"财务缺失 {len(missing_financial)} 项")
+        if risk_unavailable_inputs:
+            reason_parts.append(f"风险输入缺失 {len(risk_unavailable_inputs)} 项")
+        if not reason_parts and score_status not in ("OK", "UNAVAILABLE"):
+            reason_parts.append("数据质量未达完整")
+        if analysis_complete:
+            analysis_status_reason_zh = (
+                "无适用的公司财报输入；风险输入完整"
+                if financial_inputs_expected == 0
+                else "适用财务与风险输入均已获取"
+            )
+        else:
+            analysis_status_reason_zh = "；".join(reason_parts) or "分析输入不完整"
+        next_earnings_days = (
+            None
+            if is_non_corporate
+            else (
+                rsk_prov.get("measured_inputs", {}).get("next_earnings_days")
+                if isinstance(rsk_prov.get("measured_inputs"), dict)
+                else fund_sum.get("next_earnings_days")
+            )
+        )
+        if next_earnings_days is None and not is_non_corporate:
+            next_earnings_days = fund_sum.get("next_earnings_days")
 
         inv_s = float(scores["investment_score"])
         tim_s = float(scores["timing_score"])
@@ -539,8 +697,9 @@ def scan_stocks(filters: Optional[Dict[str, Any]] = Body(default={})):
                 "symbol": canonical,
                 "name": quote.get("name") or scores.get("name") or canonical,
                 "market": ident["market"],
+                "asset_class": asset_class,
                 "currency": quote.get("currency") or ident["currency"],
-                "valuation_applicable": not is_crypto,
+                "valuation_applicable": not is_non_corporate,
                 "price": round(price, 4),
                 "change_percent": round(float(quote.get("change_percent") or 0.0), 2),
                 "price_as_of": quote.get("updated_at"),
@@ -554,11 +713,33 @@ def scan_stocks(filters: Optional[Dict[str, Any]] = Body(default={})):
                 "composite_score": comp_s,
                 "score_status": score_status,
                 "inputs_complete": inputs_complete,
-                "formal_rank_eligible": inputs_complete,
+                "analysis_status": analysis_status,
+                "analysis_status_reason_zh": analysis_status_reason_zh,
+                "formal_rank_eligible": analysis_complete,
                 "financial_inputs_measured": measured_financial_count,
-                "financial_inputs_expected": len(financial_inputs),
+                "financial_inputs_expected": financial_inputs_expected,
                 "financial_coverage_pct": financial_coverage_pct,
+                "financial_coverage_status": financial_coverage_status,
                 "missing_financial_inputs": missing_financial,
+                "investment_unavailable_inputs": missing_financial,
+                "investment_unavailable_input_labels_zh": _labels_for_keys(
+                    missing_financial, CORPORATE_FINANCIAL_INPUT_LABELS_ZH
+                ),
+                "risk_unavailable_inputs": risk_unavailable_inputs,
+                "risk_unavailable_input_labels_zh": _labels_for_keys(
+                    risk_unavailable_inputs, RISK_INPUT_LABELS_ZH
+                ),
+                "not_applicable_inputs": not_applicable_inputs,
+                "not_applicable_input_labels_zh": _labels_for_keys(
+                    not_applicable_inputs, CORPORATE_FINANCIAL_INPUT_LABELS_ZH
+                ),
+                "risk_not_applicable_inputs": risk_not_applicable_inputs,
+                "risk_not_applicable_input_labels_zh": _labels_for_keys(
+                    risk_not_applicable_inputs, RISK_INPUT_LABELS_ZH
+                ),
+                "pe_ttm_status": pe_ttm_status,
+                "pe_ttm_label_zh": pe_ttm_label_zh,
+                "next_earnings_days": next_earnings_days,
                 "score_method": score_method,
                 "fundamentals_status": inv_prov.get("status"),
                 "risk_inputs_status": rsk_prov.get("status"),
@@ -622,7 +803,7 @@ def scan_stocks(filters: Optional[Dict[str, Any]] = Body(default={})):
         row = out["item"]
         all_items.append(row)
 
-        if complete_analysis_only and not row.get("inputs_complete"):
+        if complete_analysis_only and row.get("analysis_status") != "COMPLETE":
             excluded["incomplete_data"] += 1
             continue
 
@@ -704,17 +885,59 @@ def scan_stocks(filters: Optional[Dict[str, Any]] = Body(default={})):
     scanned_ok = len(target_symbols) - failed_count
     methods_used = sorted({r.get("score_method", "measured_v2") for r in all_items}) or ["measured_v2"]
     partial_fund_count = sum(
-        1 for r in all_items if r.get("fundamentals_status") not in (None, "OK", "NOT_APPLICABLE_CRYPTO")
+        1
+        for r in all_items
+        if r.get("financial_coverage_status") in ("PARTIAL", "UNAVAILABLE")
     )
-    degraded_inputs_count = sum(1 for r in all_items if not r.get("inputs_complete", True))
-    complete_analysis_count = len(all_items) - degraded_inputs_count
+    complete_analysis_count = sum(
+        1 for r in all_items if r.get("analysis_status") == "COMPLETE"
+    )
+    partial_analysis_count = len(all_items) - complete_analysis_count
+    degraded_inputs_count = partial_analysis_count
     financial_complete_count = sum(
-        1 for r in all_items if r.get("financial_inputs_measured") == r.get("financial_inputs_expected")
+        1
+        for r in all_items
+        if r.get("financial_coverage_status") == "COMPLETE"
+        and int(r.get("financial_inputs_expected") or 0) > 0
     )
+    financial_partial_count = sum(
+        1 for r in all_items if r.get("financial_coverage_status") == "PARTIAL"
+    )
+    financial_unavailable_count = sum(
+        1 for r in all_items if r.get("financial_coverage_status") == "UNAVAILABLE"
+    )
+    financial_na_count = sum(
+        1 for r in all_items if r.get("financial_coverage_status") == "NOT_APPLICABLE"
+    )
+    risk_complete_count = sum(
+        1 for r in all_items if not r.get("risk_unavailable_inputs")
+    )
+    investment_gap_counter: Counter[str] = Counter(
+        key
+        for row in all_items
+        for key in (row.get("investment_unavailable_inputs") or [])
+    )
+    risk_gap_counter: Counter[str] = Counter(
+        key
+        for row in all_items
+        for key in (row.get("risk_unavailable_inputs") or [])
+    )
+    not_applicable_counter: Counter[str] = Counter(
+        key
+        for row in all_items
+        for key in (row.get("not_applicable_inputs") or [])
+    )
+    gap_counter = investment_gap_counter + risk_gap_counter
+    gap_labels_zh = {
+        key: CORPORATE_FINANCIAL_INPUT_LABELS_ZH.get(key)
+        or RISK_INPUT_LABELS_ZH.get(key)
+        or key
+        for key in gap_counter
+    }
     coverage_status = (
         "PARTIAL_SCAN_ERRORS"
         if failed_count > 0
-        else ("PARTIAL_INPUTS" if degraded_inputs_count > 0 else "COMPLETE")
+        else ("PARTIAL_INPUTS" if partial_analysis_count > 0 else "COMPLETE")
     )
 
     rcfg = get_runtime_config() or {}
@@ -723,14 +946,19 @@ def scan_stocks(filters: Optional[Dict[str, Any]] = Body(default={})):
     tim_w = float(sw.get("timing_weight", 0.45))
     rsk_p = float(sw.get("risk_penalty", 0.25))
 
-    if degraded_inputs_count:
+    method_label_zh = (
+        "真实财报实测模型"
+        if all(method == "measured_v2" for method in methods_used)
+        else "后端返回的评分模型"
+    )
+    if partial_analysis_count:
         score_note = (
-            f"投资评分采用真实财报多因子模型（{', '.join(methods_used)}）；"
-            f"本池共 {degraded_inputs_count} 只标的存在部分财报或未来财报日期缺口并按中性 50 分降级，筛选结果不构成买入建议。"
+            f"投资评分采用{method_label_zh}；"
+            f"本池共 {partial_analysis_count} 只标的存在适用财务或风险输入缺口，缺失分项按中性分处理并逐项披露；筛选结果不构成买入建议。"
         )
     else:
         score_note = (
-            f"投资评分采用真实财报多因子模型（{', '.join(methods_used)}），"
+            f"投资评分采用{method_label_zh}，"
             "由毛利率、营业利润率、ROE、营收/利润增速、负债流动比、PE/PEG 与自由现金流实测计算；仅用于筛选排序，不构成买入建议。"
         )
 
@@ -744,15 +972,37 @@ def scan_stocks(filters: Optional[Dict[str, Any]] = Body(default={})):
         "partial_fundamentals_count": partial_fund_count,
         "degraded_inputs_count": degraded_inputs_count,
         "complete_analysis_count": complete_analysis_count,
-        "partial_analysis_count": degraded_inputs_count,
+        "partial_analysis_count": partial_analysis_count,
         "financial_complete_count": financial_complete_count,
+        "financial_partial_count": financial_partial_count,
+        "financial_na_count": financial_na_count,
         "analysis_coverage": {
             "total_evaluated": len(all_items),
             "complete_count": complete_analysis_count,
-            "partial_count": degraded_inputs_count,
+            "partial_count": partial_analysis_count,
             "financial_complete_count": financial_complete_count,
-            "financial_inputs_expected": 10,
-            "definition_zh": "每只标的展示财报核心输入已获取数量；仅完整输入可进入正式排名，缺失项按中性分处理并在明细中披露。",
+            "financial_partial_count": financial_partial_count,
+            "financial_unavailable_count": financial_unavailable_count,
+            "financial_na_count": financial_na_count,
+            "risk_complete_count": risk_complete_count,
+            "financial_applicable_inputs_total": sum(
+                int(row.get("financial_inputs_expected") or 0) for row in all_items
+            ),
+            "financial_applicable_inputs_measured": sum(
+                int(row.get("financial_inputs_measured") or 0) for row in all_items
+            ),
+            "financial_not_applicable_inputs_total": sum(
+                len(row.get("not_applicable_inputs") or []) for row in all_items
+            ),
+            "investment_gap_counts": dict(investment_gap_counter),
+            "risk_gap_counts": dict(risk_gap_counter),
+            "gap_counts": dict(gap_counter),
+            "gap_labels_zh": gap_labels_zh,
+            "not_applicable_counts": dict(not_applicable_counter),
+            "definition_zh": (
+                "财务覆盖率只以适用输入为分母；资产类型不适用或亏损导致的估值输入会单列，"
+                "不会计入缺失或强行记为完整。完整分析要求适用财务输入与风险输入均无缺失。"
+            ),
         },
         "matches_count": len(results),
         "excluded": excluded,

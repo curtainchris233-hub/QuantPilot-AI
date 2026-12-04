@@ -514,6 +514,7 @@ export type ScreenerFilters = {
   min_composite_score?: number;
   max_pe?: number;
   max_pb?: number;
+  complete_analysis_only?: boolean;
   sort_by?: string;
   sort_desc?: boolean;
 };
@@ -522,6 +523,7 @@ export type ScreenerItem = {
   symbol: string;
   name: string;
   market?: string;
+  asset_class?: string;
   currency?: string;
   valuation_applicable?: boolean;
   price: number;
@@ -537,6 +539,25 @@ export type ScreenerItem = {
   composite_score: number;
   score_status?: string;
   inputs_complete?: boolean;
+  analysis_status?: "COMPLETE" | "PARTIAL" | string;
+  analysis_status_reason_zh?: string;
+  formal_rank_eligible?: boolean;
+  financial_inputs_measured?: number | null;
+  financial_inputs_expected?: number | null;
+  financial_coverage_pct?: number | null;
+  financial_coverage_status?: "COMPLETE" | "PARTIAL" | "UNAVAILABLE" | "NOT_APPLICABLE" | string;
+  missing_financial_inputs?: string[];
+  investment_unavailable_inputs?: string[];
+  investment_unavailable_input_labels_zh?: string[];
+  risk_unavailable_inputs?: string[];
+  risk_unavailable_input_labels_zh?: string[];
+  not_applicable_inputs?: string[];
+  not_applicable_input_labels_zh?: string[];
+  risk_not_applicable_inputs?: string[];
+  risk_not_applicable_input_labels_zh?: string[];
+  pe_ttm_status?: string | null;
+  pe_ttm_label_zh?: string | null;
+  next_earnings_days?: number | null;
   score_method?: string;
   fundamentals_status?: string | null;
   risk_inputs_status?: string | null;
@@ -582,6 +603,26 @@ export type ScreenerUniverseResponse = {
   capabilities?: MarketCapabilityRow[];
 };
 
+export type ScreenerAnalysisCoverage = {
+  total_evaluated?: number;
+  complete_count?: number;
+  partial_count?: number;
+  financial_complete_count?: number;
+  financial_partial_count?: number;
+  financial_unavailable_count?: number;
+  financial_na_count?: number;
+  risk_complete_count?: number;
+  financial_applicable_inputs_total?: number;
+  financial_applicable_inputs_measured?: number;
+  financial_not_applicable_inputs_total?: number;
+  investment_gap_counts?: Record<string, number>;
+  risk_gap_counts?: Record<string, number>;
+  gap_counts?: Record<string, number>;
+  gap_labels_zh?: Record<string, string>;
+  not_applicable_counts?: Record<string, number>;
+  definition_zh?: string;
+};
+
 export type ScreenerResult = {
   status: "OK" | "PARTIAL" | string;
   coverage_status?: "COMPLETE" | "PARTIAL_INPUTS" | "PARTIAL_SCAN_ERRORS" | string;
@@ -591,6 +632,12 @@ export type ScreenerResult = {
   failed_count: number;
   partial_fundamentals_count?: number;
   degraded_inputs_count?: number;
+  complete_analysis_count?: number;
+  partial_analysis_count?: number;
+  financial_complete_count?: number;
+  financial_partial_count?: number;
+  financial_na_count?: number;
+  analysis_coverage?: ScreenerAnalysisCoverage;
   matches_count: number;
   excluded: Record<string, number>;
   score_formula?: {

@@ -17,6 +17,53 @@ PE_NOT_APPLICABLE_ZERO_PROFIT = "not_applicable_zero_profit"
 PE_NOT_APPLICABLE_ASSET = "not_applicable_asset"
 PE_NOT_APPLICABLE_INCONSISTENT = "not_applicable_inconsistent"
 
+NON_CORPORATE_ASSET_CLASSES = {"crypto", "etf", "fund", "index"}
+
+#: Financial inputs used by the investment score.  Keep this catalog shared so
+#: completeness denominators are derived from real semantics rather than a
+#: duplicated, drifting number in the public API layer.
+CORPORATE_FINANCIAL_INPUT_KEYS = (
+    "gross_margin",
+    "operating_margin",
+    "roe",
+    "revenue_growth_yoy",
+    "earnings_growth_yoy",
+    "debt_to_equity",
+    "current_ratio",
+    "pe_ttm",
+    "peg_ratio",
+    "fcf_to_revenue",
+)
+
+CORPORATE_FINANCIAL_INPUT_LABELS_ZH = {
+    "gross_margin": "毛利率",
+    "operating_margin": "营业利润率",
+    "roe": "净资产收益率",
+    "revenue_growth_yoy": "营收同比增速",
+    "earnings_growth_yoy": "利润同比增速",
+    "debt_to_equity": "资产负债比",
+    "current_ratio": "流动比率",
+    "pe_ttm": "滚动市盈率",
+    "peg_ratio": "PEG 估值比率",
+    "fcf_to_revenue": "自由现金流/营收",
+}
+
+RISK_INPUT_KEYS = (
+    "volatility",
+    "max_drawdown",
+    "valuation_risk",
+    "event_risk",
+    "systemic_risk",
+)
+
+RISK_INPUT_LABELS_ZH = {
+    "volatility": "历史波动率",
+    "max_drawdown": "最大回撤",
+    "valuation_risk": "PE 估值风险",
+    "event_risk": "未来财报日期",
+    "systemic_risk": "市场系统性风险（VIX）",
+}
+
 PE_STATUS_LABELS_ZH = {
     PE_APPLICABLE: "适用",
     PE_MISSING: "数据缺失",
@@ -48,7 +95,7 @@ def classify_pe(
     provider value separately when auditing is required.
     """
 
-    if str(asset_class or "").strip().lower() in {"crypto", "index", "etf", "fund"}:
+    if str(asset_class or "").strip().lower() in NON_CORPORATE_ASSET_CLASSES:
         return PE_NOT_APPLICABLE_ASSET, None
 
     pe = _finite(pe_ttm)
