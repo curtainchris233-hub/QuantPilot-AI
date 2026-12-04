@@ -257,8 +257,33 @@ export function fetchScreener(
   });
 }
 
-export function fetchHealth(): Promise<SystemHealth> {
-  return request<SystemHealth>("/api/settings/health");
+function isCompleteHealthPayload(value: unknown): value is SystemHealth {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+  const payload = value as Record<string, unknown>;
+  const subsystems = payload.subsystems_v2;
+  return (
+    typeof payload.app_name === "string" &&
+    typeof payload.version === "string" &&
+    typeof payload.environment === "string" &&
+    typeof payload.status === "string" &&
+    payload.status.trim().length > 0 &&
+    typeof payload.checked_at === "string" &&
+    typeof payload.database_connected === "boolean" &&
+    Boolean(subsystems) &&
+    typeof subsystems === "object" &&
+    !Array.isArray(subsystems)
+  );
+}
+
+export async function fetchHealth(): Promise<SystemHealth> {
+  const payload = await request<unknown>("/api/settings/health");
+  if (!isCompleteHealthPayload(payload)) {
+    throw new ApiError(
+      "健康检查失败：后端返回了空或不完整的健康状态，无法确认服务与数据库是否正常。",
+      { code: "INVALID_HEALTH_PAYLOAD" },
+    );
+  }
+  return payload;
 }
 
 export function fetchReachability(): Promise<ReachabilityProbe> {
