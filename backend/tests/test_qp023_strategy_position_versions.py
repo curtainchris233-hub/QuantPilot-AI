@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import sys
 from pathlib import Path
 
 import pytest
@@ -10,15 +9,11 @@ from fastapi.testclient import TestClient
 from sqlalchemy import create_engine, inspect, text
 from sqlalchemy.exc import IntegrityError
 
-BACKEND_DIR = Path(__file__).resolve().parent.parent
-if str(BACKEND_DIR) not in sys.path:
-    sys.path.insert(0, str(BACKEND_DIR))
-
-import database  # noqa: E402
-from database import SessionLocal  # noqa: E402
-from main import app  # noqa: E402
-from models.trading import StrategyPosition  # noqa: E402
-from trading.execution_service import list_strategy_positions  # noqa: E402
+import database
+from database import SessionLocal
+from main import app
+from models.trading import StrategyPosition
+from trading.execution_service import list_strategy_positions
 
 
 def _order_payload(**overrides):

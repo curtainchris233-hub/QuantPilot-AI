@@ -2,32 +2,27 @@
 
 from __future__ import annotations
 
-import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
 
-BACKEND_DIR = Path(__file__).resolve().parent.parent
-if str(BACKEND_DIR) not in sys.path:
-    sys.path.insert(0, str(BACKEND_DIR))
-
-import database  # noqa: E402
-from config import settings  # noqa: E402
-from database import SessionLocal, ensure_default_account  # noqa: E402
-from engine import autopilot  # noqa: E402
-from main import app  # noqa: E402
-from models.engine_models import EngineDeployment, EngineStrategyVersion  # noqa: E402
-from models.trade import PortfolioHolding, SimulatedOrder  # noqa: E402
-from models.trading import (  # noqa: E402
+import database
+from config import settings
+from database import SessionLocal, ensure_default_account
+from engine import autopilot
+from main import app
+from models.engine_models import EngineDeployment, EngineStrategyVersion
+from models.trade import PortfolioHolding, SimulatedOrder
+from models.trading import (
     AccountSnapshot,
     BrokerAccount,
     ExecutionFill,
     ExecutionOrder,
 )
-from trading import execution_service  # noqa: E402
-from trading.brokers.base import BrokerAdapterError  # noqa: E402
+from trading import execution_service
+from trading.brokers.base import BrokerAdapterError
 
 
 def _order_payload(**overrides):
