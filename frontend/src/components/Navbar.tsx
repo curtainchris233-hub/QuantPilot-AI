@@ -687,7 +687,11 @@ export function NavBar({
         )}
       >
         {marketLabel(market)}
-        <span className="ml-1">{currentSession?.phaseLabel || "计算中"}</span>
+        {/* 交易时段由浏览器时钟按交易所时区推算，服务端渲染必然可能跨分钟不一致：
+            这里是有意的「以客户端时间为准」的文本，用 React 官方开关跳过水合比对。 */}
+        <span className="ml-1" suppressHydrationWarning>
+          {currentSession?.phaseLabel || "计算中"}
+        </span>
       </span>
     </div>
   );
