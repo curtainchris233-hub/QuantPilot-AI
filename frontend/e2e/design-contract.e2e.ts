@@ -482,3 +482,61 @@ test.describe("⑥ 自检：检测器被抓到违规时必须报错（防止「�
     );
   });
 });
+
+test.describe("⑦ QP-013 首页 768×1024 顶栏响应式与动作可达性", () => {
+  for (const theme of THEMES) {
+    test(`${THEME_LABEL[theme]}主题：整页不溢出，搜索、提醒和账户菜单均可操作`, async ({ page }) => {
+      const viewport = { width: 768, height: 1024 };
+      await openPage(page, "/", { theme, viewport });
+
+      const appliedTheme = await page.evaluate(() => {
+        const root = document.documentElement;
+        if (root.dataset.theme) return root.dataset.theme;
+        return root.classList.contains("dark") ? "dark" : "light";
+      });
+      expect(appliedTheme, `768×1024 的主题未生效：期望 ${theme}，实际 ${appliedTheme}`).toBe(
+        theme,
+      );
+
+      const overflow = await measureHorizontalOverflow(page);
+      expect(
+        overflow.scrollWidth,
+        `首页在 768×1024 · ${THEME_LABEL[theme]}主题出现整页横向溢出：` +
+          `scrollWidth ${overflow.scrollWidth} > clientWidth ${overflow.clientWidth}。` +
+          `疑似元素：${overflow.offenders.join("；") || "未定位到"}`,
+      ).toBeLessThanOrEqual(overflow.clientWidth);
+
+      const search = page.getByRole("combobox", {
+        name: "搜索股票代码、名称、市场与管理命令",
+      });
+      await expect(search, "窄桌面顶栏的全局搜索必须可见且可输入").toBeVisible();
+      await search.fill("NVDA");
+      await expect(
+        page.getByRole("dialog", { name: "全局搜索与快捷入口" }),
+        "输入搜索词后应打开真实的搜索面板",
+      ).toBeVisible();
+      await page.keyboard.press("Escape");
+      await expect(page.getByRole("dialog", { name: "全局搜索与快捷入口" })).toBeHidden();
+
+      const notification = page.getByRole("button", { name: /^查看提醒与待确认/ });
+      await expect(notification, "窄桌面顶栏的提醒入口必须可见").toBeVisible();
+      await notification.click();
+      await expect(
+        page.getByRole("dialog", { name: "提醒与待确认" }),
+        "点击提醒入口后应打开提醒面板",
+      ).toBeVisible();
+      await page.keyboard.press("Escape");
+      await expect(page.getByRole("dialog", { name: "提醒与待确认" })).toBeHidden();
+
+      const account = page.getByTestId("topbar-account-menu");
+      await expect(account, "窄桌面顶栏的头像账户入口必须可见").toBeVisible();
+      await account.click();
+      const accountMenu = page.getByRole("menu", { name: "账户菜单" });
+      await expect(accountMenu, "点击头像后应打开账户菜单").toBeVisible();
+      await expect(
+        accountMenu.getByRole("menuitem", { name: "系统设置与邮件配置" }),
+        "账户菜单中的真实入口必须可访问",
+      ).toBeVisible();
+    });
+  }
+});
