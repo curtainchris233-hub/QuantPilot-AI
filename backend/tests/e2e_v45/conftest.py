@@ -2513,7 +2513,10 @@ class RuntimeDomainWorkspace:
             self._tc_cm.__exit__(None, None, None)
         finally:
             with self._lock:
-                clear_runtime_caches()
+                try:
+                    clear_runtime_caches()
+                except Exception:
+                    pass
                 db_mod = self._db_mod
                 for attr_name in list(vars(db_mod).keys()):
                     if attr_name.endswith("_ready_engine_id"):

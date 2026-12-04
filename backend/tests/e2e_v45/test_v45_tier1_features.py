@@ -280,26 +280,36 @@ def test_t1_f02_04_user_data_dir_with_spaces_and_cjk_persists_watchlist_and_bars
 def test_t1_f02_05_zero_writes_to_install_directory_during_local_research_session(
     tmp_path, v45_helpers
 ):
+    import database as database_module
+
+    baseline_engine = database_module.engine
+    baseline_bind = database_module.SessionLocal.kw.get("bind")
     install_data_dir = v45_helpers.BACKEND_DIR / "data"
     before_mtimes = _snapshot_tree_mtimes(install_data_dir)
 
     sub_mp = pytest.MonkeyPatch()
     ws = v45_helpers.create_domain_workspace(tmp_path / "sub_ws", sub_mp)
-    isolated_ud = tmp_path / "strictly_isolated_ud"
-    client = ws.make_local_client(isolated_ud)
-    assert client.get("/api/market/quote/NVDA").status_code == 200
-    assert client.get("/api/market/bars/NVDA?period=3mo&interval=1d").status_code == 200
-    assert client.post("/api/workbench/watchlist/items", json={"symbol": "0700.HK"}).status_code == 200
-    assert client.post(
-        "/api/backtest/run", json={"symbol": "NVDA", "strategy_id": "ma_trend_cross", "period": "1y"}
-    ).status_code == 200
-    ws.close()
-    sub_mp.undo()
+    try:
+        isolated_ud = tmp_path / "strictly_isolated_ud"
+        client = ws.make_local_client(isolated_ud)
+        assert client.get("/api/market/quote/NVDA").status_code == 200
+        assert client.get("/api/market/bars/NVDA?period=3mo&interval=1d").status_code == 200
+        assert client.post("/api/workbench/watchlist/items", json={"symbol": "0700.HK"}).status_code == 200
+        assert client.post(
+            "/api/backtest/run", json={"symbol": "NVDA", "strategy_id": "ma_trend_cross", "period": "1y"}
+        ).status_code == 200
+    finally:
+        try:
+            ws.close()
+        finally:
+            sub_mp.undo()
 
     after_mtimes = _snapshot_tree_mtimes(install_data_dir)
     assert after_mtimes == before_mtimes, (
         f"Install directory backend/data was mutated across local_research session + close(): before={before_mtimes}, after={after_mtimes}"
     )
+    assert database_module.engine is baseline_engine
+    assert database_module.SessionLocal.kw.get("bind") is baseline_bind
     leaked_handlers = [
         getattr(h, "baseFilename", "")
         for h in logging.getLogger().handlers

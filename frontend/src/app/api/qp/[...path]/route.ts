@@ -32,6 +32,7 @@ const ALLOWED_PREFIXES = new Set([
   "sync",
   "engine",
   "search",
+  "securities",
 ]);
 
 type ServerRuntimeMode = "local_research" | "cloud" | "development";

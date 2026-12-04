@@ -240,4 +240,17 @@ describe("pattern radar limits and coverage", () => {
     expect(source).toContain("本页不展示演示委托或模拟样例");
     expect(source).toContain("管理员角色不等于实盘许可");
   });
+
+  it("allows the BFF proxy to reach unified search and securities coverage", () => {
+    const source = readFileSync(
+      new URL("../app/api/qp/[...path]/route.ts", import.meta.url),
+      "utf8",
+    );
+    const allowlist = source.slice(
+      source.indexOf("const ALLOWED_PREFIXES"),
+      source.indexOf("]);", source.indexOf("const ALLOWED_PREFIXES")),
+    );
+    expect(allowlist).toContain('"search"');
+    expect(allowlist).toContain('"securities"');
+  });
 });
