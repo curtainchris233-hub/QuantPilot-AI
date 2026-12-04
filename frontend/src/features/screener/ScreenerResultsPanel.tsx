@@ -309,7 +309,7 @@ export function ScreenerResultsPanel({ data, className }: { data: ScreenerData; 
                           max_pb: "",
                         })
                       }
-                      className="pressable rounded-control bg-accent px-3 py-1.5 text-micro font-semibold text-onAccent"
+                      className="pressable rounded-control border border-lineStrong bg-panelSolid px-3 py-1.5 text-micro font-semibold text-accentStrong"
                     >
                       查看全部标的（清除门槛）
                     </button>

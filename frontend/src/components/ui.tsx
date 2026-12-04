@@ -302,9 +302,29 @@ export const DataQualityBadge = QualityBadge;
 
 /* ------------------------------- numbers ------------------------------ */
 
+/**
+ * 千分位分组（确定性）。
+ *
+ * 不用 `toLocaleString("en-US")`：服务端 Node 与浏览器 Chromium 的 ICU 数据版本
+ * 可能不同（例如分组符号或窄空格），会让同一段文字在 SSR 与客户端不一致，
+ * 触发 React 水合错误 #418。这里用纯字符串实现，保证两端输出完全一致。
+ */
+function groupThousands(text: string): string {
+  const [intPart, fracPart] = text.split(".");
+  const sign = intPart.startsWith("-") ? "-" : "";
+  const digitsOnly = sign ? intPart.slice(1) : intPart;
+  const grouped = digitsOnly.replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+  return `${sign}${grouped}${fracPart ? `.${fracPart}` : ""}`;
+}
+
+function deterministicFixed(value: number, digits: number): string {
+  if (!Number.isFinite(value)) return "—";
+  return groupThousands(value.toFixed(digits));
+}
+
 export function fmtNumber(value: number | null | undefined, digits = 2): string {
   if (value === null || value === undefined || Number.isNaN(value)) return "—";
-  return value.toLocaleString("en-US", { minimumFractionDigits: digits, maximumFractionDigits: digits });
+  return deterministicFixed(value, digits);
 }
 
 export function currencySymbol(currency?: string | null): string {
@@ -325,10 +345,7 @@ export function fmtMoney(
 ): string {
   if (value === null || value === undefined || Number.isNaN(value)) return "—";
   const sign = value < 0 ? "-" : "";
-  return `${sign}${currencySymbol(currency)}${Math.abs(value).toLocaleString("en-US", {
-    minimumFractionDigits: digits,
-    maximumFractionDigits: digits,
-  })}`;
+  return `${sign}${currencySymbol(currency)}${deterministicFixed(Math.abs(value), digits)}`;
 }
 
 export function maskMoney(currency?: string | null): string {
@@ -383,7 +400,7 @@ export function fmtCompact(
   if (abs >= 1e12) return `${prefix}${(value / 1e12).toFixed(2)}T`;
   if (abs >= 1e9) return `${prefix}${(value / 1e9).toFixed(1)}B`;
   if (abs >= 1e6) return `${prefix}${(value / 1e6).toFixed(1)}M`;
-  return `${prefix}${value.toLocaleString("en-US")}`;
+  return `${prefix}${groupThousands(value.toFixed(0))}`;
 }
 
 export function formatDateTime(iso?: string | null): string {
