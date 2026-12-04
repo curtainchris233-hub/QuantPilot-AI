@@ -166,9 +166,11 @@ def update_bypass(payload):
 
 
 def read_staged(request):
-    for delay in (2, 4, 8, 12, None):
+    # 冷启动实测可能连续数分钟无响应（web 与 engine 都会出现）。
+    # 这里的窗口只是「等它活过来」，不放宽任何校验内容。
+    for delay in (5, 10, 20, 30, 45, 60, 60, 60, None):
         try:
-            with opener.open(request, timeout=60) as response:
+            with opener.open(request, timeout=90) as response:
                 return response.read()
         except HTTPError as exc:
             warming_up = exc.code in (401, 403, 502, 503, 504)
@@ -224,8 +226,18 @@ engine_url=$(stage_app backend)
 web_url=$(stage_app web)
 new_engine=$(read_deployment "$engine_url" "$engine_project")
 new_web=$(read_deployment "$web_url" "$web_project")
-verify_staged "$engine_project" "$engine_url" /healthz
-verify_staged "$web_project" "$web_url" /login
+verify_staged_with_retry() {
+    local project=$1 url=$2 path=$3
+    if verify_staged "$project" "$url" "$path"; then
+        return 0
+    fi
+    echo "Staged verification at $path failed once; retrying the whole probe after 30s (cold start)." >&2
+    sleep 30
+    verify_staged "$project" "$url" "$path"
+}
+
+verify_staged_with_retry "$engine_project" "$engine_url" /healthz
+verify_staged_with_retry "$web_project" "$web_url" /login
 
 previous_engine=$(read_deployment "$engine_host" "$engine_project")
 previous_web=$(read_deployment "$web_host" "$web_project")
