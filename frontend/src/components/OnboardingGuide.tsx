@@ -94,7 +94,7 @@ export function OnboardingGuide() {
                 className={clsx(
                   "num pressable rounded-pill border px-2 py-0.5 text-nano font-medium transition-colors",
                   idx === activeStep
-                    ? "border-accent bg-accent text-white"
+                    ? "border-accent bg-accent text-onAccent"
                     : "border-line bg-panelAlt text-muted hover:text-ink",
                 )}
               >
@@ -141,7 +141,7 @@ export function OnboardingGuide() {
           <div className="flex shrink-0 flex-wrap items-center gap-1.5">
             <Link
               href={current.href}
-              className="pressable inline-flex items-center gap-1 rounded-pill border border-accent/40 bg-accentSoft px-3 py-1 text-nano font-semibold text-accentStrong hover:bg-accent hover:text-white"
+              className="pressable inline-flex items-center gap-1 rounded-pill border border-accent/40 bg-accentSoft px-3 py-1 text-nano font-semibold text-accentStrong hover:bg-accent hover:text-onAccent"
             >
               {current.cta}
               <ArrowRight className="h-3 w-3" aria-hidden />

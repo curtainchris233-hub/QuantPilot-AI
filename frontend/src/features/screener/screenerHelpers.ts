@@ -6,53 +6,124 @@ import type {
   ScreenerResult,
 } from "@/lib/api";
 
-export const DENSE_TABLE = "[&_th]:py-1.5";
-export const SAVED_PRESETS_KEY = "qp.screener.savedPresets.v1";
-
 export type LoadState =
   | { state: "idle" }
   | { state: "loading" }
   | { state: "ready"; data: ScreenerResult }
   | { state: "error"; error: string; code?: string };
 
+export const SAVED_PRESETS_KEY = "qp.screener.savedPresets.v1";
+
 export const SORT_OPTIONS: { value: string; label: string }[] = [
   { value: "composite_score", label: "综合评分" },
   { value: "investment_score", label: "投资价值评分" },
   { value: "timing_score", label: "交易时机评分" },
   { value: "risk_score", label: "风险评分（越低越安全）" },
+  { value: "change_percent", label: "当日涨跌幅" },
+  { value: "price", label: "最新价" },
   { value: "market_cap", label: "总市值" },
   { value: "pe_ratio", label: "市盈率 PE" },
   { value: "pb_ratio", label: "市净率 PB" },
 ];
 
+/** 未命中原因（后端 excluded 字典的 key → 人话解释）。 */
 export const EXCLUDED_LABEL: Record<string, string> = {
-  investment: "投资评分未达标",
-  timing: "时机评分未达标",
+  investment: "投资价值评分未达标",
+  timing: "交易时机评分未达标",
   risk: "风险评分过高",
   composite: "综合评分未达标",
-  pe: "市盈率（PE）超出上限或缺失",
-  pb: "市净率（PB）超出上限或缺失",
+  pe: "市盈率超出上限或缺失",
+  pb: "市净率超出上限或缺失",
   no_price: "缺少有效价格数据",
 };
 
-export const MARKET_POOL_IDS = new Set(["US", "CN", "HK", "CRYPTO", "ALL"]);
+/**
+ * 后端可识别的市场股票池 ID（含美股细分池）。
+ * 这些 ID 必须走 `market` 参数，否则后端会当成主题名并回落到默认池。
+ */
+export const MARKET_POOL_IDS = new Set([
+  "US",
+  "US_BROAD",
+  "US_CANDIDATE",
+  "US_ETF",
+  "CN",
+  "HK",
+  "CRYPTO",
+  "ALL",
+]);
 
 export const FALLBACK_MARKETS: ScreenerPoolSpec[] = [
-  { id: "US", label_zh: "美股核心池", market: "US", symbols: [], description_zh: "美股高流动性核心资产" },
-  { id: "CN", label_zh: "A 股核心池", market: "CN", symbols: [], description_zh: "沪深龙头代表资产" },
-  { id: "HK", label_zh: "港股重点池", market: "HK", symbols: [], description_zh: "港股科技与高股息核心标的" },
-  { id: "CRYPTO", label_zh: "加密现货池", market: "CRYPTO", symbols: [], description_zh: "主流加密现货资产" },
+  { id: "US", label_zh: "美股核心池", market: "us_equity", symbols: [], description_zh: "美股高流动性核心资产" },
+  { id: "US_BROAD", label_zh: "美股跨行业均衡池", market: "us_equity", symbols: [], description_zh: "跨行业均衡美股池" },
+  { id: "CN", label_zh: "A 股核心池", market: "a_share", symbols: [], description_zh: "沪深龙头代表资产" },
+  { id: "HK", label_zh: "港股重点池", market: "hk_equity", symbols: [], description_zh: "港股科技与高股息核心标的" },
+  { id: "CRYPTO", label_zh: "加密现货池", market: "crypto", symbols: [], description_zh: "主流加密现货资产" },
   { id: "ALL", label_zh: "跨市场综合池", market: "ALL", symbols: [], description_zh: "美/A/港/加密综合横截面" },
 ];
 
 export const FALLBACK_THEMES: ScreenerPoolSpec[] = [
-  { id: "semiconductor", label_zh: "半导体与算力芯片", symbols: [], description_zh: "GPU / 先进制程 / EDA" },
-  { id: "ai_infra", label_zh: "AI 基础设施", symbols: [], description_zh: "云基础设施与大模型算力底座" },
+  { id: "semiconductor", label_zh: "半导体与晶圆设备", symbols: [], description_zh: "GPU / 先进制程 / EDA" },
+  { id: "ai_infra", label_zh: "AI 算力基础设施", symbols: [], description_zh: "云基础设施与大模型算力底座" },
   { id: "optical", label_zh: "光通信与高速互联", symbols: [], description_zh: "800G/1.6T 光模块与交换芯片" },
-  { id: "liquid_cooling", label_zh: "液冷与温控基建", symbols: [], description_zh: "数据中心热管理与配电设备" },
-  { id: "power", label_zh: "电力与核能基建", symbols: [], description_zh: "AI 数据中心电力与清洁基荷能源" },
-  { id: "storage", label_zh: "高带宽存储与闪存", symbols: [], description_zh: "HBM / DRAM / 企业级存储" },
+  { id: "liquid_cooling", label_zh: "液冷与数据中心温控", symbols: [], description_zh: "数据中心热管理与配电设备" },
+  { id: "power", label_zh: "电力电网与核能基荷", symbols: [], description_zh: "AI 数据中心电力与清洁基荷能源" },
+  { id: "storage", label_zh: "HBM 与企业级存储", symbols: [], description_zh: "HBM / DRAM / 企业级存储" },
 ];
+
+/** 市场分组：一组市场股票池归在一个「市场」下，供左栏与工具条联合选择。 */
+export type MarketGroupId = "us" | "hk" | "cn" | "crypto" | "all";
+
+export type MarketGroup = {
+  id: MarketGroupId;
+  label: string;
+  defaultPool: string;
+  /** 匹配后端 pool.market 前缀（用于把任意股票池归组）。 */
+  marketPrefixes: string[];
+};
+
+export const MARKET_GROUPS: MarketGroup[] = [
+  { id: "us", label: "美股", defaultPool: "US", marketPrefixes: ["us_equity", "us"] },
+  { id: "hk", label: "港股", defaultPool: "HK", marketPrefixes: ["hk_equity", "hk"] },
+  { id: "cn", label: "A 股", defaultPool: "CN", marketPrefixes: ["a_share", "cn"] },
+  { id: "crypto", label: "加密资产", defaultPool: "CRYPTO", marketPrefixes: ["crypto"] },
+  { id: "all", label: "跨市场", defaultPool: "ALL", marketPrefixes: ["all"] },
+];
+
+export type PoolKind = "market" | "theme" | "watchlist";
+
+export function isWatchlistPool(poolId: string): boolean {
+  return poolId.startsWith("group:") || poolId === "watchlist:all";
+}
+
+export function poolKind(poolId: string): PoolKind {
+  if (isWatchlistPool(poolId)) return "watchlist";
+  if (MARKET_POOL_IDS.has(poolId.toUpperCase())) return "market";
+  return "theme";
+}
+
+export function groupOfPool(
+  poolId: string,
+  markets: ScreenerPoolSpec[],
+): MarketGroupId | null {
+  if (poolKind(poolId) !== "market") return null;
+  const upper = poolId.toUpperCase();
+  const spec = markets.find((m) => m.id.toUpperCase() === upper);
+  const marketKey = (spec?.market || upper).toLowerCase();
+  const group = MARKET_GROUPS.find((g) =>
+    g.marketPrefixes.some((prefix) => marketKey === prefix || marketKey.startsWith(`${prefix}_`)),
+  );
+  return group?.id ?? "us";
+}
+
+export function poolsOfGroup(markets: ScreenerPoolSpec[], group: MarketGroupId): ScreenerPoolSpec[] {
+  return markets.filter((m) => groupOfPool(m.id, markets) === group);
+}
+
+export function groupLabel(group: MarketGroupId | "theme" | "watchlist"): string {
+  if (group === "theme") return "主题池";
+  if (group === "watchlist") return "自选池";
+  return MARKET_GROUPS.find((g) => g.id === group)?.label || "股票池";
+}
 
 export type ThresholdState = {
   min_investment_score: string;
@@ -75,11 +146,16 @@ export type SavedPreset = {
   thresholds: ThresholdState;
 };
 
+/**
+ * 默认展示全量横截面排序（不设门槛），用户可随时收紧：
+ * 后端当前评分分布下，旧默认门槛（综合≥55 且 风险≤70）在美股核心池几乎全部被过滤，
+ * 首屏直接给 0 条结果会让人误以为没有数据。真实分布与门槛完全由用户控制。
+ */
 export const DEFAULT_THRESHOLDS: ThresholdState = {
-  min_investment_score: "55",
-  min_timing_score: "45",
-  max_risk_score: "70",
-  min_composite_score: "55",
+  min_investment_score: "",
+  min_timing_score: "",
+  max_risk_score: "",
+  min_composite_score: "",
   max_pe: "",
   max_pb: "",
   sort_by: "composite_score",
@@ -176,16 +252,36 @@ export function compact(filters: ScreenerFilters): ScreenerFilters {
   return out;
 }
 
+/** 把界面状态翻译成后端筛选参数（保留原有全部查询参数）。 */
+export function buildFilters(form: FormState): ScreenerFilters {
+  const kind = poolKind(form.pool);
+  const upperPool = form.pool.toUpperCase();
+  return compact({
+    market: kind === "market" ? upperPool : undefined,
+    theme: kind === "theme" ? form.pool : undefined,
+    watchlist_group: kind === "watchlist" ? form.pool : undefined,
+    min_investment_score: num(form.min_investment_score),
+    min_timing_score: num(form.min_timing_score),
+    max_risk_score: num(form.max_risk_score),
+    min_composite_score: num(form.min_composite_score),
+    max_pe: num(form.max_pe),
+    max_pb: num(form.max_pb),
+    sort_by: form.sort_by,
+    sort_desc: form.sort_desc,
+  });
+}
+
+const SCORE_KEYS = new Set(["investment_score", "timing_score", "risk_score", "composite_score"]);
+
 export function sortKeyValue(item: ScreenerItem, key: string): number | null {
-  if (
-    item.score_status === "UNAVAILABLE" &&
-    key !== "market_cap" &&
-    key !== "pe_ratio" &&
-    key !== "pb_ratio"
-  ) {
-    return null;
-  }
+  if (SCORE_KEYS.has(key) && item.score_status === "UNAVAILABLE") return null;
   switch (key) {
+    case "price":
+      return typeof item.price === "number" && item.price > 0 ? item.price : null;
+    case "change_percent":
+      return typeof item.change_percent === "number" && Number.isFinite(item.change_percent)
+        ? item.change_percent
+        : null;
     case "investment_score":
       return item.investment_score ?? null;
     case "timing_score":
@@ -201,6 +297,22 @@ export function sortKeyValue(item: ScreenerItem, key: string): number | null {
     default:
       return item.composite_score ?? null;
   }
+}
+
+export function sortItems(items: ScreenerItem[], sortBy: string, sortDesc: boolean): ScreenerItem[] {
+  const next = [...items];
+  next.sort((a, b) => {
+    const va = sortKeyValue(a, sortBy);
+    const vb = sortKeyValue(b, sortBy);
+    const aMissing = va === null || !Number.isFinite(va);
+    const bMissing = vb === null || !Number.isFinite(vb);
+    if (aMissing && bMissing) return a.symbol.localeCompare(b.symbol);
+    if (aMissing) return 1;
+    if (bMissing) return -1;
+    if (va === vb) return a.symbol.localeCompare(b.symbol);
+    return sortDesc ? vb - va : va - vb;
+  });
+  return next;
 }
 
 export function evaluateClientFilters(
@@ -292,4 +404,43 @@ export function evaluateClientFilters(
 
   candidates.sort((a, b) => a.gap_score - b.gap_score || b.composite_score - a.composite_score);
   return { matched, excluded, nearMisses: candidates.slice(0, 5) };
+}
+
+/** 有效数值的算术平均；没有任何有效值时返回 null（不填 0）。 */
+export function averageOf(values: (number | null | undefined)[]): number | null {
+  const usable = values.filter((v): v is number => typeof v === "number" && Number.isFinite(v));
+  if (usable.length === 0) return null;
+  return usable.reduce((sum, v) => sum + v, 0) / usable.length;
+}
+
+/** 评分分档（只用于配色，不改变展示数值）。 */
+export function scoreTone(score: number | null | undefined): "positive" | "accent" | "caution" | "neutral" {
+  if (typeof score !== "number" || !Number.isFinite(score)) return "neutral";
+  if (score >= 80) return "positive";
+  if (score >= 55) return "accent";
+  if (score >= 35) return "neutral";
+  return "caution";
+}
+
+/** 后端状态码翻成人话：界面不出现裸状态码/英文缩写。 */
+export function statusLabelZh(raw?: string | null): string {
+  if (!raw) return "后端未返回";
+  const map: Record<string, string> = {
+    OK: "完整",
+    COMPLETE: "完整",
+    PARTIAL: "部分缺失（按中性 50 分）",
+    PARTIAL_INPUTS: "部分输入缺失（按中性 50 分）",
+    PARTIAL_SCAN_ERRORS: "部分标的评分失败",
+    NOT_APPLICABLE_CRYPTO: "不适用（加密资产无公司财报）",
+    UNAVAILABLE: "不可用",
+  };
+  return map[raw] || "未标注";
+}
+
+/** 风险分档（后端风险评分越高越危险），仅作为文字提示与配色依据。 */
+export function riskLevel(score: number | null | undefined): { label: string; tone: "positive" | "caution" | "negative" | "neutral" } {
+  if (typeof score !== "number" || !Number.isFinite(score)) return { label: "不可用", tone: "neutral" };
+  if (score >= 70) return { label: "偏高", tone: "negative" };
+  if (score >= 55) return { label: "中等", tone: "caution" };
+  return { label: "偏低", tone: "positive" };
 }

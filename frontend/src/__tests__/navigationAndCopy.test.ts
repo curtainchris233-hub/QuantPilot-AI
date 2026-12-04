@@ -1,13 +1,14 @@
 import { describe, expect, it } from "vitest";
 import {
   INVESTOR_GLOSSARY,
-  NAV_GROUPS,
   PRIMARY_NAV_ITEMS,
   RESEARCH_HUB_TABS,
   SETTINGS_NAV_ITEM,
+  WORKSPACE_NAV_ITEMS,
   isNavItemActive,
   resolvePageContext,
 } from "../lib/navigation";
+import { MARKET_SWITCH_ITEMS, MARKET_INDEX_SPECS, marketIndexSymbols } from "../lib/markets";
 import { resolveMarketColorPalette } from "../lib/marketColors";
 import {
   ALERT_TIER_COPY,
@@ -23,11 +24,19 @@ import {
 } from "../lib/copy";
 import { RESOURCE_STALE_MS } from "../hooks/useResource";
 
-describe("7-Item IA Navigation & Unified Research Hub", () => {
-  it("exposes exactly 7 primary nav items across 3 investor workflow stages plus utility /settings", () => {
-    expect(NAV_GROUPS).toHaveLength(3);
-    expect(NAV_GROUPS.map((g) => g.label)).toEqual(["看盘发现", "深度分析", "策略执行"]);
-    expect(PRIMARY_NAV_ITEMS).toHaveLength(7);
+describe("Flat 8-Item IA Navigation & Unified Research Hub", () => {
+  it("exposes exactly 8 flat primary nav items in the approved order (no group captions)", () => {
+    expect(PRIMARY_NAV_ITEMS).toHaveLength(8);
+    expect(PRIMARY_NAV_ITEMS.map((item) => item.label)).toEqual([
+      "投资工作台",
+      "选股雷达",
+      "K线趋势",
+      "投研分析",
+      "策略中心",
+      "信号中心",
+      "模拟交易",
+      "系统设置",
+    ]);
     expect(PRIMARY_NAV_ITEMS.map((item) => item.href)).toEqual([
       "/",
       "/screener",
@@ -36,8 +45,33 @@ describe("7-Item IA Navigation & Unified Research Hub", () => {
       "/strategy",
       "/signals",
       "/trading",
+      "/settings",
     ]);
+    // 系统设置 is the eighth item and stays available as the named export.
+    expect(WORKSPACE_NAV_ITEMS).toHaveLength(7);
     expect(SETTINGS_NAV_ITEM.href).toBe("/settings");
+    expect(SETTINGS_NAV_ITEM.label).toBe("系统设置");
+    // 「自动影子盘」 was renamed to 「模拟交易」; the route and matchPrefixes are unchanged.
+    const trading = PRIMARY_NAV_ITEMS.find((item) => item.href === "/trading");
+    expect(trading?.label).toBe("模拟交易");
+    expect(isNavItemActive("/trading", trading!)).toBe(true);
+  });
+
+  it("keeps the four-market switch and six index cards per market in one source", () => {
+    expect(MARKET_SWITCH_ITEMS.map((m) => m.label)).toEqual(["美股", "港股", "A股", "加密"]);
+    for (const tab of ["us", "hk", "cn", "crypto"] as const) {
+      expect(MARKET_INDEX_SPECS[tab]).toHaveLength(6);
+      expect(marketIndexSymbols(tab)).toHaveLength(6);
+    }
+    // Default 美股 state must render exactly the six indices of the approved reference.
+    expect(MARKET_INDEX_SPECS.us.map((s) => s.symbol)).toEqual([
+      "^IXIC",
+      "^GSPC",
+      "^DJI",
+      "^HSI",
+      "000001.SS",
+      "BTC-USDT",
+    ]);
   });
 
   it("highlights 投研分析 on both /predictions and /research without broken links", () => {

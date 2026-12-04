@@ -61,7 +61,8 @@ import {
 } from "@/lib/format";
 import { labelModelGateZh } from "@/lib/copy";
 import { useViewer } from "@/lib/viewer";
-import { ResearchHubSwitch } from "@/components/ResearchHubSwitch";
+import { ResearchPageHeader } from "@/features/predictions/ResearchPageHeader";
+import { ResearchSymbolBar } from "@/features/predictions/ResearchSymbolBar";
 import {
   FEATURE_LABELS_ZH,
   directionTone,
@@ -372,11 +373,13 @@ export function Ml5YearWorkbenchPanel({
 
   return (
     <div className="space-y-3.5">
-      <PageHead
-        stage="深度分析 · 投研分析"
+      <ResearchPageHeader
+        activeTab="ml_5y"
+        symbol={selectedSymbol}
         title="5 年历史概率与情景"
         subtitle={`基于 5 年已收盘历史走势校准上涨与回撤概率（目标 +${upAtrMult.toFixed(1)}×波动 / 止损 -${downAtrMult.toFixed(1)}×波动），结合历史相似形态给出未来 15 日情景参考。`}
-        action={
+        onSelectTab={onSelectHubTab}
+        actions={
           <div className="flex flex-wrap items-center gap-2">
             <Button
               size="sm"
@@ -406,13 +409,7 @@ export function Ml5YearWorkbenchPanel({
         }
       />
 
-      <div data-testid="predictions-mode-tabs">
-        <ResearchHubSwitch
-          active="ml_5y"
-          symbol={selectedSymbol}
-          onSelectLocalTab={onSelectHubTab}
-        />
-      </div>
+      <ResearchSymbolBar symbol={selectedSymbol} onSelectSymbol={onSelectSymbol} variant="ml_5y" />
 
         <div className="space-y-3.5" data-testid="ml-5y-workbench">
           {/* Mandatory Probabilistic Honesty Banner */}

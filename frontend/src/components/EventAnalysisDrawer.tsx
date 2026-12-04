@@ -266,7 +266,7 @@ export function EventAnalysisDrawer({
                           key={ref}
                           type="button"
                           onClick={() => jumpToEvidence(ref)}
-                          className="num pressable rounded bg-panelSolid px-1.5 py-0.5 text-nano font-semibold text-accentStrong hover:bg-accent hover:text-white"
+                          className="num pressable rounded bg-panelSolid px-1.5 py-0.5 text-nano font-semibold text-accentStrong hover:bg-accent hover:text-onAccent"
                           title="点击定位对应原始证据"
                         >
                           [{ref.replace(/^\[|\]$/g, "")}]

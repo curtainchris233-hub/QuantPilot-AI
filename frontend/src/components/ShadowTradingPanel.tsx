@@ -1008,7 +1008,7 @@ export default function ShadowTradingPanel({
                             <Skull className="h-4 w-4" aria-hidden />
                             策略墓碑（永久封存不可复活）
                           </div>
-                          <span className="num text-nano text-negative/85">
+                          <span className="num text-nano text-negative">
                             淘汰时间：{formatDateTime(s.obituary.died_at)}
                           </span>
                         </div>
@@ -1041,7 +1041,7 @@ export default function ShadowTradingPanel({
                           </ul>
                         ) : null}
 
-                        <div className="mt-2 border-t border-negative/20 pt-1.5 text-nano text-negative/90">
+                        <div className="mt-2 border-t border-negative/20 pt-1.5 text-nano text-negative">
                           遵循淘汰铁律：触线实例禁止原地复活。请根据上述教训调整策略或风控参数，并在策略实验室重新通过样本外检验后开启新会话。
                         </div>
                       </div>

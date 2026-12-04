@@ -48,6 +48,7 @@ import {
   mergeBackendAndClientSessionClocks,
   type MarketSessionClock,
 } from "@/lib/marketSession";
+import { useMarketTab } from "@/lib/marketPulse";
 import { usePreferences } from "@/lib/preferences";
 import { useQuoteStream } from "@/lib/useQuoteStream";
 import { useViewer } from "@/lib/viewer";
@@ -60,6 +61,46 @@ import {
   type RefreshRhythm,
 } from "./workbenchHelpers";
 
+/**
+ * Normalises a pulse payload so a partial/degraded response can never crash the
+ * workbench. Missing sections stay empty and every panel renders its own
+ * "unavailable" state instead of inventing numbers.
+ */
+function normalizePulse(raw: WorkbenchPulse | null | undefined): WorkbenchPulse {
+  const safe = (raw || {}) as Partial<WorkbenchPulse>;
+  const markets = (safe.markets || {}) as Partial<WorkbenchPulse["markets"]>;
+  const watchlist = (safe.watchlist || {}) as Partial<WorkbenchPulse["watchlist"]>;
+  const earnings = (safe.earnings_radar || {}) as Partial<WorkbenchPulse["earnings_radar"]>;
+  return {
+    as_of: safe.as_of || "",
+    cache_hit: Boolean(safe.cache_hit),
+    sessions: Array.isArray(safe.sessions) ? safe.sessions : [],
+    all_sessions: Array.isArray(safe.all_sessions) ? safe.all_sessions : undefined,
+    vix_available: Boolean(safe.vix_available),
+    vix_level: typeof safe.vix_level === "number" ? safe.vix_level : null,
+    market_regime: safe.market_regime ?? null,
+    markets: {
+      us: Array.isArray(markets.us) ? markets.us : [],
+      hk: Array.isArray(markets.hk) ? markets.hk : [],
+      cn: Array.isArray(markets.cn) ? markets.cn : [],
+      macro: Array.isArray(markets.macro) ? markets.macro : [],
+    },
+    crypto_pulse: Array.isArray(safe.crypto_pulse) ? safe.crypto_pulse : [],
+    watchlist: {
+      items: Array.isArray(watchlist.items) ? watchlist.items : [],
+      count: typeof watchlist.count === "number" ? watchlist.count : 0,
+      persisted: Boolean(watchlist.persisted),
+      updated_at: watchlist.updated_at ?? null,
+    },
+    movers: Array.isArray(safe.movers) ? safe.movers : [],
+    earnings_radar: {
+      upcoming: Array.isArray(earnings.upcoming) ? earnings.upcoming : [],
+      undisclosed_symbols: Array.isArray(earnings.undisclosed_symbols) ? earnings.undisclosed_symbols : [],
+      undisclosed_count: typeof earnings.undisclosed_count === "number" ? earnings.undisclosed_count : 0,
+    },
+  };
+}
+
 export function useWorkbenchState() {
   const { ready: viewerReady, canAccessPrivate, isVisitor } = useViewer();
   const [pulse, setPulse] = useState<LoadState<WorkbenchPulse>>({ state: "loading" });
@@ -70,7 +111,8 @@ export function useWorkbenchState() {
   const [policy, setPolicy] = useState<RiskPolicyData | null>(null);
   const [bars, setBars] = useState<Record<string, LoadState<Bar[]>>>({});
 
-  const [marketTab, setMarketTab] = useState<OverviewMarketTab>("us");
+  // Market selection is shared with the global top bar (single source of truth).
+  const { marketTab, setMarketTab } = useMarketTab();
   const [oppTab, setOppTab] = useState<OppFilterTab>("all");
   const [baseCurrency, setBaseCurrency] = useState<DisplayCurrency>("CNY");
   const baseCurrencyRef = useRef<DisplayCurrency>("CNY");
@@ -113,7 +155,7 @@ export function useWorkbenchState() {
   const loadPulse = useCallback(async (force = false) => {
     setPulse((prev) => (prev.state === "ready" ? prev : { state: "loading" }));
     try {
-      setPulse({ state: "ready", data: await fetchWorkbenchPulse(force) });
+      setPulse({ state: "ready", data: normalizePulse(await fetchWorkbenchPulse(force)) });
     } catch (e) {
       const err = e as ApiError;
       setPulse((prev) =>

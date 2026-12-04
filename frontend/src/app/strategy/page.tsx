@@ -16,7 +16,13 @@ import {
 import { normalizeSymbolInput } from "@/lib/format";
 import { AiStrategyCopilotPanel } from "@/components/AiStrategyCopilotPanel";
 import { MotionPanel } from "@/components/motion";
-import { Badge, Button, Card, LoadingBlock, PageHead, SegmentedTabs } from "@/components/ui";
+import { Badge, Button, LoadingBlock, PageHead, Pill, SegmentedTabs } from "@/components/ui";
+import {
+  StrategyValidationFlow,
+  type ValidationStep,
+  type ValidationStepStatus,
+} from "@/features/strategy/StrategyValidationFlow";
+import { TaskStatePill, type BacktestTaskState } from "@/features/strategy/StrategyBacktestPanels";
 import { DENSE_TABLE, type LabTab } from "@/features/strategy/strategyHelpers";
 import { useStrategyLabState } from "@/features/strategy/useStrategyLabState";
 
@@ -63,6 +69,39 @@ const FactorResearchLabPanel = dynamic(
   () => import("@/components/FactorResearchLabPanel").then((m) => m.FactorResearchLabPanel),
   { ssr: false, loading: () => <LoadingBlock label="正在加载因子研究实验室…" rows={5} /> },
 );
+
+/** 五个功能入口；文案与 04-strategy.png 顶部页签一致，能力与改造前一一对应。 */
+const PRIMARY_TABS: { id: LabTab; label: string; icon: React.ReactNode }[] = [
+  { id: "copilot", label: "AI写策略", icon: <Bot className="h-3.5 w-3.5" aria-hidden /> },
+  { id: "portfolio", label: "多标组合回测", icon: <Layers className="h-3.5 w-3.5" aria-hidden /> },
+  { id: "single", label: "单股回测", icon: <LineChart className="h-3.5 w-3.5" aria-hidden /> },
+  { id: "factors", label: "因子实验室", icon: <FlaskConical className="h-3.5 w-3.5" aria-hidden /> },
+  { id: "studio", label: "策略工坊", icon: <ShieldCheck className="h-3.5 w-3.5" aria-hidden /> },
+];
+
+/** 单股回测与进阶稳健性检验（原有能力，仍从「单股回测」页签下方直达）。 */
+const SINGLE_SUB_TOOLS: { id: LabTab; label: string }[] = [
+  { id: "single", label: "单股深度回测" },
+  { id: "walk_forward", label: "未来行情滚动检验" },
+  { id: "robustness", label: "参数稳健与随机压测" },
+  { id: "cash_parking", label: "大盘均线避险轮动" },
+  { id: "batch", label: "多股对比与分散配仓" },
+];
+
+function taskStateOf(state: "idle" | "loading" | "ready" | "error"): BacktestTaskState {
+  if (state === "loading") return "running";
+  if (state === "error") return "failed";
+  if (state === "ready") return "done";
+  return "idle";
+}
+
+/** 验证流程的步骤状态：与回测四态一一对应（未运行 → pending）。 */
+function stepStatusOf(state: "idle" | "loading" | "ready" | "error"): ValidationStepStatus {
+  if (state === "loading") return "running";
+  if (state === "error") return "failed";
+  if (state === "ready") return "done";
+  return "pending";
+}
 
 function StrategyLabInner() {
   const sl = useStrategyLabState();
@@ -115,192 +154,140 @@ function StrategyLabInner() {
     handleQueueAsyncJob,
   } = sl;
 
+  const isBacktestView =
+    tab === "portfolio" ||
+    tab === "single" ||
+    tab === "walk_forward" ||
+    tab === "batch" ||
+    tab === "robustness" ||
+    tab === "cash_parking";
+
+  const runtimeLabel = runtimeMode === "local_research" ? "本地研究模式" : "云端托管模式";
+  const backtestState = taskStateOf(result.state);
+  const wfTaskState = taskStateOf(wfState.state);
+  const batchTaskState = taskStateOf(batchState.state);
+  const backtestStep = stepStatusOf(result.state);
+  const wfStep = stepStatusOf(wfState.state);
+
+  const singleSteps: ValidationStep[] = [
+    {
+      key: "rules",
+      label: "创建规则",
+      status: selectedStrategy ? "done" : "pending",
+      detail: selectedStrategy ? selectedStrategy.name || selectedStrategy.id : "先在下方选择内置策略",
+    },
+    {
+      key: "backtest",
+      label: "历史回测",
+      status: backtestStep,
+      detail:
+        result.state === "ready"
+          ? `${form.symbol} · ${result.data.trades?.length ?? 0} 笔成交（历史模拟，非实盘）`
+          : result.state === "error"
+            ? result.error
+            : result.state === "loading"
+              ? "执行中 · 可离开页面"
+              : "配置参数后运行回测",
+    },
+    {
+      key: "oos",
+      label: "样本外验证",
+      status: wfStep,
+      detail:
+        wfState.state === "ready"
+          ? "未来行情滚动检验已完成"
+          : wfState.state === "error"
+            ? wfState.error
+            : wfState.state === "loading"
+              ? "执行中"
+              : "尚未运行，切到「未来行情滚动检验」页签执行",
+    },
+    {
+      key: "paper",
+      label: "模拟交易",
+      status: deployingShadow ? "running" : "pending",
+      detail: "回测通过后可投入自动影子盘（模拟，不碰真钱）",
+      onSelect: () => router.push("/trading"),
+    },
+  ];
+
   return (
-    <div className={`min-w-0 space-y-3 overflow-x-clip ${DENSE_TABLE}`}>
-      <PageHead
-        stage="策略与执行 · 写策略与验证"
-        title="策略中心"
-        subtitle="用大白话写下交易想法，系统自动转为可执行规则并完成含真实费率与双倍成本回测，验证通过即可一键投入自动影子盘。"
-        action={
-          <div className="flex flex-wrap items-center gap-1.5">
-            <Button
-              variant="secondary"
-              size="sm"
-              onClick={() => setJobsDrawerOpen(true)}
-              icon={<ListTodo className="h-3.5 w-3.5 text-accent" aria-hidden />}
-            >
-              运行任务
-            </Button>
-            <Button
-              variant="secondary"
-              size="sm"
-              onClick={() => setSyncModalOpen(true)}
-              icon={<GitCompareArrows className="h-3.5 w-3.5 text-accent" aria-hidden />}
-            >
-              云端同步
-            </Button>
-            <Button variant="primary" size="sm" href="/trading" icon={<Rocket className="h-3.5 w-3.5" aria-hidden />}>
-              前往自动影子盘 →
-            </Button>
-          </div>
-        }
-      />
-
-      <Card className="p-3">
-        <div className="flex flex-wrap items-center justify-between gap-2 pb-2">
-          <div className="text-micro font-semibold text-ink">策略四步验证路线（点任意步骤直达对应工作区）</div>
-          <div className="flex flex-wrap items-center gap-1 text-nano text-muted">
-            <span>状态流转：</span>
-            <Badge tone="neutral">证据不足</Badge>
-            <span>→</span>
-            <Badge tone="negative">需要改进</Badge>
-            <span>→</span>
-            <Badge tone="caution">可进入模拟</Badge>
-            <span>→</span>
-            <Badge tone="accent">模拟观察中</Badge>
-            <span>→</span>
-            <Badge tone="positive">可发正式提醒</Badge>
-            <span>/</span>
-            <Badge tone="neutral">已暂停</Badge>
-          </div>
+    <div className={clsx("min-w-0 space-y-3 overflow-x-clip", DENSE_TABLE)}>
+      {/* 标题行：标题 + 真实运行模式 + 口径声明（与 00 工作台同一写法，原图同行为徽标） */}
+      <div className="flex flex-wrap items-center justify-between gap-2 px-0.5">
+        <div className="flex min-w-0 flex-wrap items-center gap-2">
+          <h1 className="text-[24px] font-bold leading-8 tracking-tight text-ink">策略中心</h1>
+          <Pill tone="neutral" title="运行模式来自后端会话，不是装饰文案">
+            {runtimeLabel}
+          </Pill>
+          <Pill tone="caution">仅回测与模拟 · 不连接实盘</Pill>
         </div>
-
-        <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
-          <button
-            type="button"
-            onClick={() => handleTabChange(tab === "copilot" ? "studio" : "copilot")}
-            className={clsx(
-              "pressable rounded-control border p-2.5 text-left transition-colors duration-fast",
-              tab === "copilot" || tab === "single" || tab === "studio" || tab === "factors"
-                ? "border-accent/55 bg-accentSoft/45"
-                : "border-line bg-panelAlt/40 hover:border-accent/35",
-            )}
+        <div className="flex flex-wrap items-center gap-1.5">
+          <Button
+            variant="secondary"
+            size="sm"
+            onClick={() => setJobsDrawerOpen(true)}
+            icon={<ListTodo className="h-3.5 w-3.5 text-accent" aria-hidden />}
           >
-            <div className="flex items-center justify-between gap-1 text-label font-semibold text-ink">
-              <span>① 选规则跑历史回测</span>
-              <Badge tone="neutral">第 1 步</Badge>
-            </div>
-            <p className="mt-1 text-nano text-muted">
-              用大白话生成、选内置模板或组合选股因子，按真实手续费与次日开盘价检验历史表现。
-            </p>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => handleTabChange("portfolio")}
-            className={clsx(
-              "pressable rounded-control border p-2.5 text-left transition-colors duration-fast",
-              tab === "portfolio" || tab === "walk_forward" || tab === "robustness"
-                ? "border-accent/55 bg-accentSoft/45"
-                : "border-line bg-panelAlt/40 hover:border-accent/35",
-            )}
+            运行任务
+          </Button>
+          <Button
+            variant="secondary"
+            size="sm"
+            onClick={() => setSyncModalOpen(true)}
+            icon={<GitCompareArrows className="h-3.5 w-3.5 text-accent" aria-hidden />}
           >
-            <div className="flex items-center justify-between gap-1 text-label font-semibold text-ink">
-              <span>② 样本外与双倍成本抗压</span>
-              <Badge tone="caution">第 2 步</Badge>
-            </div>
-            <p className="mt-1 text-nano text-muted">
-              通过未来区间防过拟合验证与双倍手续费压测，筛掉只靠运气好看的假高收益。
-            </p>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => router.push("/trading")}
-            className="pressable rounded-control border border-line bg-panelAlt/40 p-2.5 text-left transition-colors duration-fast hover:border-accent/35"
-          >
-            <div className="flex items-center justify-between gap-1 text-label font-semibold text-ink">
-              <span>③ 前向独立虚拟盘模拟</span>
-              <Badge tone="accent">第 3 步</Badge>
-            </div>
-            <p className="mt-1 text-nano text-muted">
-              一键投入自动影子盘，每天按新收盘行情模拟下单、记录收益并在榜单优胜劣汰。
-            </p>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => router.push("/signals")}
-            className="pressable rounded-control border border-line bg-panelAlt/40 p-2.5 text-left transition-colors duration-fast hover:border-accent/35"
-          >
-            <div className="flex items-center justify-between gap-1 text-label font-semibold text-ink">
-              <span>④ 正式提醒与守护暂停</span>
-              <Badge tone="positive">第 4 步</Badge>
-            </div>
-            <p className="mt-1 text-nano text-muted">
-              精选买卖与止损机会直发邮箱提醒；回撤超线自动暂停开新仓，全程不碰真钱。
-            </p>
-          </button>
+            云端同步
+          </Button>
+          <Button variant="primary" size="sm" href="/trading" icon={<Rocket className="h-3.5 w-3.5" aria-hidden />}>
+            前往自动影子盘
+          </Button>
         </div>
-      </Card>
+      </div>
 
-      <div className="space-y-2">
+      <section data-design-region="策略入口" aria-label="策略入口" className="glass-card min-w-0 px-3 pt-1">
         <SegmentedTabs
-          ariaLabel="策略中心模式"
+          ariaLabel="策略中心功能入口"
           size="md"
-          variant="frosted"
+          variant="underline"
+          underlineSurface
+          className="border-b-0"
           value={primaryTab === "governance" ? "studio" : primaryTab}
           onChange={(nextPrimary) => handleTabChange(nextPrimary)}
-          items={[
-            { id: "copilot", label: "AI 一句话写策略", icon: <Bot className="h-3.5 w-3.5" aria-hidden /> },
-            { id: "portfolio", label: "多股组合回测与优化", icon: <Layers className="h-3.5 w-3.5" aria-hidden /> },
-            { id: "single", label: "单股深度回测", icon: <LineChart className="h-3.5 w-3.5" aria-hidden /> },
-            { id: "factors", label: "选股因子检验", icon: <FlaskConical className="h-3.5 w-3.5" aria-hidden /> },
-            { id: "studio", label: "策略模板与档案", icon: <ShieldCheck className="h-3.5 w-3.5" aria-hidden /> },
-          ]}
+          items={PRIMARY_TABS.map((item) => ({ id: item.id, label: item.label, icon: item.icon }))}
         />
-
         {tab === "studio" || tab === "governance" ? (
-          <div
-            className="flex flex-wrap items-center gap-1.5 rounded-control border border-line bg-panelAlt/45 px-2.5 py-1.5 text-nano"
-            aria-label="策略模板与历史档案切换"
-          >
+          <div className="flex flex-wrap items-center gap-1.5 border-t border-line px-1 py-1.5 text-nano">
             <span className="font-medium text-muted">子视图：</span>
-            <button
-              type="button"
-              onClick={() => handleTabChange("studio")}
-              className={clsx(
-                "pressable rounded-pill border px-2.5 py-0.5 font-medium transition-colors duration-fast",
-                tab === "studio"
-                  ? "border-accent bg-accent text-white"
-                  : "border-line bg-panelSolid text-inkSoft hover:border-accent/45",
-              )}
-            >
-              策略模板与规则库
-            </button>
-            <button
-              type="button"
-              onClick={() => handleTabChange("governance")}
-              className={clsx(
-                "pressable rounded-pill border px-2.5 py-0.5 font-medium transition-colors duration-fast",
-                tab === "governance"
-                  ? "border-accent bg-accent text-white"
-                  : "border-line bg-panelSolid text-inkSoft hover:border-accent/45",
-              )}
-            >
-              历史版本与检验档案
-            </button>
+            {[
+              { id: "studio" as LabTab, label: "策略模板与规则库" },
+              { id: "governance" as LabTab, label: "历史版本与检验档案" },
+            ].map((sub) => (
+              <button
+                key={sub.id}
+                type="button"
+                onClick={() => handleTabChange(sub.id)}
+                className={clsx(
+                  "pressable rounded-pill border px-2.5 py-0.5 font-medium transition-colors duration-fast",
+                  tab === sub.id
+                    ? "border-accent bg-accent text-onAccent"
+                    : "border-line bg-panelSolid text-inkSoft hover:border-accent/45",
+                )}
+              >
+                {sub.label}
+              </button>
+            ))}
           </div>
         ) : null}
+      </section>
 
-        {isSingleDiagnosticGroup ? (
-          <details
-            open={tab !== "single"}
-            className="rounded-control border border-line bg-panelAlt/45 px-3 py-1.5 text-nano"
-          >
-            <summary className="cursor-pointer select-none font-medium text-inkSoft hover:text-ink">
-              展开进阶稳健性检验工具（未来行情滚动检验 / 参数稳健与随机压测 / 大盘均线避险 / 多股对比配仓）
-            </summary>
-            <div className="mt-2 flex flex-wrap items-center gap-1.5 pb-0.5" aria-label="单股与进阶稳健性诊断子工具">
-              {(
-                [
-                  { id: "single" as LabTab, label: "单股深度回测" },
-                  { id: "walk_forward" as LabTab, label: "未来行情滚动检验" },
-                  { id: "robustness" as LabTab, label: "参数稳健与随机压测" },
-                  { id: "cash_parking" as LabTab, label: "大盘均线避险轮动" },
-                  { id: "batch" as LabTab, label: "多股对比与分散配仓" },
-                ] as const
-              ).map((sub) => (
+      {tab === "portfolio" ? null : isBacktestView ? (
+        <>
+          <StrategyValidationFlow steps={singleSteps} />
+          {isSingleDiagnosticGroup ? (
+            <div className="flex flex-wrap items-center gap-1.5 rounded-control border border-line bg-panelAlt/45 px-2.5 py-1.5 text-nano">
+              <span className="font-medium text-muted">进阶稳健性检验：</span>
+              {SINGLE_SUB_TOOLS.map((sub) => (
                 <button
                   key={sub.id}
                   type="button"
@@ -308,7 +295,7 @@ function StrategyLabInner() {
                   className={clsx(
                     "pressable rounded-pill border px-2.5 py-1 font-medium transition-colors duration-fast",
                     tab === sub.id
-                      ? "border-accent bg-accent text-white"
+                      ? "border-accent bg-accent text-onAccent"
                       : "border-line bg-panelSolid text-inkSoft hover:border-accent/45",
                   )}
                 >
@@ -316,42 +303,107 @@ function StrategyLabInner() {
                 </button>
               ))}
             </div>
-          </details>
-        ) : null}
-      </div>
+          ) : null}
+          <div className="grid min-w-0 items-start gap-3 xl:grid-cols-[minmax(300px,29%)_minmax(0,1fr)]">
+            <div data-design-region="回测配置" aria-label="回测配置" className="min-w-0">
+              <StrategyExecutionForm
+                tab={tab}
+                form={form}
+                patch={patch}
+                strategies={strategies}
+                loadStrategies={loadStrategies}
+                groupedStrategies={groupedStrategies}
+                selectedStrategy={selectedStrategy}
+                currentMarket={currentMarket}
+                wfSplits={wfSplits}
+                setWfSplits={setWfSplits}
+                batchSymbols={batchSymbols}
+                setBatchSymbols={setBatchSymbols}
+                canAccessPrivate={canAccessPrivate}
+                fillingWatchlist={fillingWatchlist}
+                fillBatchFromWatchlist={fillBatchFromWatchlist}
+                watchGroups={watchGroups}
+                showAdvanced={showAdvanced}
+                setShowAdvanced={setShowAdvanced}
+                advancedSummary={advancedSummary}
+                queuingJob={queuingJob}
+                handleQueueAsyncJob={handleQueueAsyncJob}
+                handleFormSubmit={handleFormSubmit}
+                singleLoading={result.state === "loading"}
+                wfLoading={wfState.state === "loading"}
+                batchLoading={batchState.state === "loading"}
+                narrow
+              />
+            </div>
+            <div data-design-region="回测结果" aria-label="回测结果" className="min-w-0 space-y-3">
+              <div className="glass-card flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5">
+                <h2 className="flex flex-wrap items-center gap-1.5 text-lead font-semibold text-ink">
+                  回测结果
+                  <TaskStatePill
+                    state={tab === "walk_forward" ? wfTaskState : tab === "batch" ? batchTaskState : backtestState}
+                  />
+                  <Pill tone="caution">历史模拟 · 非实盘业绩</Pill>
+                </h2>
+                <span className="text-nano text-muted">
+                  当前标的：<span className="num text-inkSoft">{form.symbol}</span> · 周期{" "}
+                  <span className="num text-inkSoft">{form.period}</span>
+                </span>
+              </div>
+              <MotionPanel panelKey={tab} className="space-y-3">
+                {tab === "single" || tab === "walk_forward" || tab === "batch" ? (
+                  <StrategyDiagnosticsTabs
+                    tab={tab}
+                    symbol={form.symbol}
+                    result={result}
+                    filledDefaults={filledDefaults}
+                    wfState={wfState}
+                    batchState={batchState}
+                    canAccessPrivate={canAccessPrivate}
+                    deployingShadow={deployingShadow}
+                    runSingle={() => runSingle()}
+                    runWalkForward={runWalkForward}
+                    runBatch={runBatch}
+                    deployToShadow={deployToShadow}
+                    onSwitchTab={handleTabChange}
+                  />
+                ) : null}
+                {tab === "cash_parking" ? (
+                  <CashParkingPanel
+                    symbol={form.symbol}
+                    strategyId={form.strategy_id}
+                    period={form.period}
+                    execPayload={commonExecPayload()}
+                  />
+                ) : null}
+                {tab === "robustness" ? (
+                  <StrategyRobustnessPanel
+                    symbol={form.symbol}
+                    strategyId={form.strategy_id}
+                    period={form.period}
+                    initialCapital={commonExecPayload().initial_capital}
+                    commission={commonExecPayload().commission}
+                    slippagePct={commonExecPayload().slippage_pct}
+                    stopLossPct={commonExecPayload().stop_loss_pct}
+                    takeProfitPct={commonExecPayload().take_profit_pct}
+                    cooldownBars={commonExecPayload().cooldown_bars}
+                    preloadedTrades={result.state === "ready" ? result.data.trades : undefined}
+                  />
+                ) : null}
+              </MotionPanel>
+            </div>
+          </div>
+        </>
+      ) : null}
 
-      {tab !== "copilot" && tab !== "studio" && tab !== "factors" && tab !== "portfolio" ? (
-        <StrategyExecutionForm
-          tab={tab}
-          form={form}
-          patch={patch}
-          strategies={strategies}
-          loadStrategies={loadStrategies}
-          groupedStrategies={groupedStrategies}
-          selectedStrategy={selectedStrategy}
-          currentMarket={currentMarket}
-          wfSplits={wfSplits}
-          setWfSplits={setWfSplits}
-          batchSymbols={batchSymbols}
-          setBatchSymbols={setBatchSymbols}
-          canAccessPrivate={canAccessPrivate}
-          fillingWatchlist={fillingWatchlist}
-          fillBatchFromWatchlist={fillBatchFromWatchlist}
-          watchGroups={watchGroups}
-          showAdvanced={showAdvanced}
-          setShowAdvanced={setShowAdvanced}
-          advancedSummary={advancedSummary}
-          queuingJob={queuingJob}
-          handleQueueAsyncJob={handleQueueAsyncJob}
-          handleFormSubmit={handleFormSubmit}
-          singleLoading={result.state === "loading"}
-          wfLoading={wfState.state === "loading"}
-          batchLoading={batchState.state === "loading"}
+      {tab === "portfolio" ? (
+        <PortfolioBacktestEvolutionPanel
+          prefill={portfolioPrefill}
+          onPrefillConsumed={() => setPortfolioPrefill(null)}
         />
       ) : null}
 
-      <MotionPanel panelKey={tab} className="space-y-3">
-        {tab === "copilot" ? (
+      {tab === "copilot" ? (
+        <MotionPanel panelKey="copilot">
           <AiStrategyCopilotPanel
             initialPrompt={initialPrompt}
             onSendToPortfolio={(draft) => {
@@ -359,9 +411,11 @@ function StrategyLabInner() {
               handleTabChange("portfolio");
             }}
           />
-        ) : null}
+        </MotionPanel>
+      ) : null}
 
-        {tab === "studio" ? (
+      {tab === "studio" ? (
+        <MotionPanel panelKey="studio">
           <UnifiedStrategyStudioPanel
             defaultSymbol={normalizeSymbolInput(form.symbol) || "NVDA"}
             onSendToPortfolio={(draft) => {
@@ -369,25 +423,22 @@ function StrategyLabInner() {
               handleTabChange("portfolio");
             }}
           />
-        ) : null}
+        </MotionPanel>
+      ) : null}
 
-        {tab === "factors" ? (
+      {tab === "factors" ? (
+        <MotionPanel panelKey="factors">
           <FactorResearchLabPanel
             onSendToPortfolio={(draft) => {
               setPortfolioPrefill(draft);
               handleTabChange("portfolio");
             }}
           />
-        ) : null}
+        </MotionPanel>
+      ) : null}
 
-        {tab === "portfolio" ? (
-          <PortfolioBacktestEvolutionPanel
-            prefill={portfolioPrefill}
-            onPrefillConsumed={() => setPortfolioPrefill(null)}
-          />
-        ) : null}
-
-        {tab === "governance" ? (
+      {tab === "governance" ? (
+        <MotionPanel panelKey="governance">
           <StrategyResearchCenterPanel
             symbol={normalizeSymbolInput(form.symbol) || "AAPL"}
             strategyId={form.strategy_id}
@@ -399,50 +450,17 @@ function StrategyLabInner() {
             takeProfitPct={commonExecPayload(form).take_profit_pct}
             cooldownBars={commonExecPayload(form).cooldown_bars}
           />
-        ) : null}
+        </MotionPanel>
+      ) : null}
 
-        {tab === "single" || tab === "walk_forward" || tab === "batch" ? (
-          <StrategyDiagnosticsTabs
-            tab={tab}
-            symbol={form.symbol}
-            result={result}
-            filledDefaults={filledDefaults}
-            wfState={wfState}
-            batchState={batchState}
-            canAccessPrivate={canAccessPrivate}
-            deployingShadow={deployingShadow}
-            runSingle={() => runSingle()}
-            runWalkForward={runWalkForward}
-            runBatch={runBatch}
-            deployToShadow={deployToShadow}
-            onSwitchTab={handleTabChange}
-          />
-        ) : null}
-
-        {tab === "cash_parking" ? (
-          <CashParkingPanel
-            symbol={form.symbol}
-            strategyId={form.strategy_id}
-            period={form.period}
-            execPayload={commonExecPayload()}
-          />
-        ) : null}
-
-        {tab === "robustness" ? (
-          <StrategyRobustnessPanel
-            symbol={form.symbol}
-            strategyId={form.strategy_id}
-            period={form.period}
-            initialCapital={commonExecPayload().initial_capital}
-            commission={commonExecPayload().commission}
-            slippagePct={commonExecPayload().slippage_pct}
-            stopLossPct={commonExecPayload().stop_loss_pct}
-            takeProfitPct={commonExecPayload().take_profit_pct}
-            cooldownBars={commonExecPayload().cooldown_bars}
-            preloadedTrades={result.state === "ready" ? result.data.trades : undefined}
-          />
-        ) : null}
-      </MotionPanel>
+      {isBacktestView ? (
+        <p className="text-nano leading-relaxed text-muted">
+          <Badge tone="neutral">口径说明</Badge>{" "}
+          本页「回测」= 历史行情模拟；「模拟交易 / 自动影子盘」= 前向虚拟盘成交记录；两者都不代表实盘业绩，也不会触达真实资金。
+          结论三档：<span className="text-positive">可跟</span> / <span className="text-caution">观察</span> /{" "}
+          <span className="text-negative">别碰</span>，样本少于 10 笔不显示胜率。
+        </p>
+      ) : null}
 
       <AsyncJobsDrawer
         open={jobsDrawerOpen}
@@ -465,11 +483,7 @@ export default function StrategyPage() {
     <Suspense
       fallback={
         <div className="space-y-3.5">
-          <PageHead
-            stage="策略执行 · 研究与验真"
-            title="策略中心"
-            subtitle="用大白话写策略、组合与单股深度回测、因子检验及 2× 交易成本压测，先验证再投入模拟交易（影子盘）。"
-          />
+          <PageHead title="策略中心" />
           <LoadingBlock label="正在初始化策略中心…" rows={5} />
         </div>
       }

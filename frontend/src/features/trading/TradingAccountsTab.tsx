@@ -191,7 +191,7 @@ export function TradingAccountsTab({ th }: { th: TradingHubState }) {
                     className={clsx(
                       "pressable rounded-control border px-3 py-1.5 text-label font-medium transition-colors duration-fast",
                       newBroker === c.broker
-                        ? "border-accent bg-accent text-white"
+                        ? "border-accent bg-accent text-onAccent"
                         : "border-lineStrong bg-panelSolid text-inkSoft hover:border-accent",
                     )}
                   >

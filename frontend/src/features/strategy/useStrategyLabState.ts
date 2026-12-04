@@ -50,7 +50,7 @@ export function useStrategyLabState() {
   const queryTab = searchParams.get("tab")?.trim() || "";
   const initialPrompt = searchParams.get("prompt")?.trim() || undefined;
 
-  const [tab, setTab] = useState<LabTab>(() => parseLabTab(queryTab) ?? (querySym ? "single" : "copilot"));
+  const [tab, setTab] = useState<LabTab>(() => parseLabTab(queryTab) ?? (querySym ? "single" : "portfolio"));
   const [portfolioPrefill, setPortfolioPrefill] = useState<PortfolioDraftPrefill | null>(null);
   const defaultTabAppliedRef = useRef(false);
   const [strategies, setStrategies] = useState<LoadState<Strategy[]>>({ state: "loading" });
@@ -84,7 +84,7 @@ export function useStrategyLabState() {
     }
     if (viewerReady && !defaultTabAppliedRef.current) {
       defaultTabAppliedRef.current = true;
-      setTab(querySym ? "single" : "copilot");
+      setTab(querySym ? "single" : "portfolio");
     }
   }, [queryTab, querySym, viewerReady]);
 

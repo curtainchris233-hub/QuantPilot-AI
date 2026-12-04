@@ -6,7 +6,7 @@ export type LoadState<T> =
   | { state: "ready"; data: T }
   | { state: "error"; error: string; code?: string };
 
-export type OverviewMarketTab = "us" | "hk" | "cn" | "crypto" | "macro";
+export type { OverviewMarketTab } from "@/lib/markets";
 export type OppFilterTab = "all" | "l2" | "l3" | "watch";
 export type RefreshRhythm = 0 | 60 | 300;
 

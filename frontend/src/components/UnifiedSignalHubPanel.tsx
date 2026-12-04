@@ -374,8 +374,8 @@ export function UnifiedSignalHubPanel() {
                   "pressable rounded-pill border px-3 py-1 text-micro font-medium transition-colors",
                   selectedSignalId === sig.signal_id
                     ? sig.direction === "EXIT_RISK"
-                      ? "border-negative bg-negative text-white"
-                      : "border-accent bg-accent text-white"
+                      ? "border-negative bg-negative text-onSolid"
+                      : "border-accent bg-accent text-onAccent"
                     : "border-lineStrong bg-panelSolid text-inkSoft hover:border-accent/50",
                 )}
               >

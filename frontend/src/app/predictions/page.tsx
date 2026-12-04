@@ -1,15 +1,19 @@
 "use client";
 
 import { Suspense, useCallback, useEffect, useState } from "react";
-import Link from "next/link";
 import dynamic from "next/dynamic";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Rocket, Sparkles } from "lucide-react";
-import { LoadingBlock, PageHead } from "@/components/ui";
+import { Button, LoadingBlock } from "@/components/ui";
 import { getLastSymbol, isValidNavigableSymbol, rememberSymbolGlobal } from "@/lib/format";
-import { ResearchHubSwitch } from "@/components/ResearchHubSwitch";
-import { QuantAnalysisWorkbenchPanel } from "@/components/QuantAnalysisWorkbenchPanel";
+import { ResearchPageHeader } from "@/features/predictions/ResearchPageHeader";
+import { ResearchSymbolBar } from "@/features/predictions/ResearchSymbolBar";
 import type { ResearchHubTab } from "@/features/predictions/predictionHelpers";
+
+const QuantAnalysisWorkbenchPanel = dynamic(
+  () => import("@/components/QuantAnalysisWorkbenchPanel").then((m) => m.QuantAnalysisWorkbenchPanel),
+  { ssr: false, loading: () => <LoadingBlock label="正在加载五维量化体检面板…" rows={5} /> },
+);
 
 const AiResearchBriefView = dynamic(
   () => import("@/features/research/AiResearchBriefView").then((m) => m.AiResearchBriefView),
@@ -134,8 +138,9 @@ function PredictionsWorkbenchInner() {
   if (activeTab === "research") {
     return (
       <AiResearchBriefView
-        onSelectHubTab={handleTabChange}
+        symbol={selectedSymbol}
         onSymbolChange={handleSelectSymbol}
+        onSelectHubTab={handleTabChange}
       />
     );
   }
@@ -151,38 +156,36 @@ function PredictionsWorkbenchInner() {
   }
 
   return (
-    <div className="space-y-3.5">
-      <PageHead
-        stage="深度分析 · 投研分析"
+    <div className="space-y-3">
+      <ResearchPageHeader
+        activeTab="quant"
+        symbol={selectedSymbol}
         title="五维量化体检"
         subtitle="五维量化体检、K 线形态与近 2 年次日开盘价信号胜率验证，支持一键生成策略投入模拟交易（影子盘）。"
-        action={
-          <div className="flex flex-wrap items-center gap-2">
-            <Link
+        onSelectTab={handleTabChange}
+        actions={
+          <>
+            <Button
+              size="sm"
+              variant="secondary"
               href="/trading"
-              className="inline-flex h-8 items-center gap-1.5 rounded-pill border border-lineStrong bg-panelSolid px-3 text-micro font-medium text-inkSoft transition-colors hover:border-accent/50 hover:text-ink"
+              icon={<Rocket className="h-3.5 w-3.5 text-accent" aria-hidden />}
             >
-              <Rocket className="h-3.5 w-3.5 text-accent" aria-hidden />
               前往自动影子盘
-            </Link>
-            <Link
+            </Button>
+            <Button
+              size="sm"
+              variant="secondary"
               href="/strategy?tab=copilot"
-              className="inline-flex h-8 items-center gap-1.5 rounded-pill border border-accent/40 bg-accentSoft px-3 text-micro font-semibold text-accentStrong transition-colors hover:bg-accentSoft/80"
+              icon={<Sparkles className="h-3.5 w-3.5" aria-hidden />}
             >
-              <Sparkles className="h-3.5 w-3.5" aria-hidden />
               用大白话写策略
-            </Link>
-          </div>
+            </Button>
+          </>
         }
       />
 
-      <div data-testid="predictions-mode-tabs">
-        <ResearchHubSwitch
-          active="quant"
-          symbol={selectedSymbol}
-          onSelectLocalTab={handleTabChange}
-        />
-      </div>
+      <ResearchSymbolBar symbol={selectedSymbol} onSelectSymbol={handleSelectSymbol} variant="quant" />
 
       <QuantAnalysisWorkbenchPanel
         selectedSymbol={selectedSymbol}
@@ -196,12 +199,10 @@ export default function PredictionsPage() {
   return (
     <Suspense
       fallback={
-        <div className="space-y-3.5">
-          <PageHead
-            stage="深度分析 · 投研分析"
-            title="五维量化体检"
-            subtitle="五维量化体检、AI 证据链研报与 5 年历史概率情景参考，支持一键投入模拟交易（影子盘）。"
-          />
+        <div className="space-y-3">
+          <div className="flex flex-wrap items-center gap-2">
+            <h1 className="text-[24px] font-bold leading-8 tracking-tight text-ink">投研分析</h1>
+          </div>
           <LoadingBlock label="正在加载投研分析工作台…" rows={5} />
         </div>
       }

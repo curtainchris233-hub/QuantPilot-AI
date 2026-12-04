@@ -4,23 +4,16 @@ import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import {
   Activity,
-  BellRing,
   CheckCircle2,
   Database,
   Download,
-  Eye,
-  EyeOff,
   Layers,
   Lock,
-  Moon,
-  Palette,
   Plug,
   RefreshCw,
   Save,
   Settings2,
   ShieldCheck,
-  Sparkles,
-  Sun,
   Wifi,
 } from "lucide-react";
 import {
@@ -45,7 +38,17 @@ import { DatasetImportExportCard } from "@/components/DatasetImportExportCard";
 import { DataSourceCatalogCard } from "@/components/DataSourceCatalogCard";
 import { LlmSettingsCard } from "@/components/LlmSettingsCard";
 import { ShadowAutopilotCockpit } from "@/components/ShadowAutopilotCockpit";
-import { SettingsAppearanceZone } from "@/features/settings/SettingsAppearanceZone";
+import {
+  SettingsCategoryNav,
+  settingsPanelId,
+  settingsTabId,
+  type SettingsCategoryKey,
+} from "@/features/settings/SettingsCategoryNav";
+import {
+  SettingsAppearanceZone,
+  type SettingsAppearanceValues,
+} from "@/features/settings/SettingsAppearanceZone";
+import { SettingsStatusRail } from "@/features/settings/SettingsStatusRail";
 import { SystemReliabilityCard } from "@/components/SystemReliabilityCard";
 import { WebhookSettingsCard } from "@/components/WebhookSettingsCard";
 import {
@@ -56,9 +59,7 @@ import {
   ErrorBlock,
   LoadingBlock,
   Notice,
-  PageHead,
   Pill,
-  SegmentedTabs,
   TableWrap,
   Td,
   Th,
@@ -76,7 +77,6 @@ import { useViewer } from "@/lib/viewer";
 
 const DENSE_TABLE = "[&_th]:py-1";
 
-type SettingsZone = "all" | "preferences" | "notifications" | "trading_risk" | "advanced_health";
 
 type LoadState<T> =
   | { state: "loading" }
@@ -120,21 +120,66 @@ const SUBSYSTEM_V2_LIST: { key: SubsystemV2Key; label: string; desc: string }[] 
 const INPUT =
   "num w-full rounded-control border border-lineStrong bg-panelSolid px-2 py-1 text-label text-ink outline-none focus-visible:ring-2 focus-visible:ring-focus/30";
 
+/**
+ * 右侧「数据服务状态」四个服务位 → 后端真实子系统键（/api/settings/health 的 subsystems_v2）。
+ * 参考图的四项名称对齐到同语义的真实子系统，不新增假服务。
+ */
+const RAIL_SERVICE_ROWS: { key: SubsystemV2Key; label: string }[] = [
+  { key: "data_feeds", label: "实时行情服务" },
+  { key: "database", label: "基础数据服务" },
+  { key: "local_engine", label: "策略计算服务" },
+  { key: "notification_channels", label: "信号推送服务" },
+];
+
+/** 子系统状态 → 状态栏短标签与语义色；未知状态如实显示「未知」，不假装正常。 */
+function shortSubsystemStatus(raw?: string | null): {
+  statusText: string;
+  tone: "positive" | "caution" | "negative" | "neutral";
+} {
+  const status = (raw || "").trim().toLowerCase();
+  if (!status) return { statusText: "未知", tone: "neutral" };
+  if (["healthy", "ok", "reachable", "ready"].includes(status)) {
+    return { statusText: "正常", tone: "positive" };
+  }
+  if (["degraded", "warn", "warning", "cooldown"].includes(status)) {
+    return { statusText: "降级", tone: "caution" };
+  }
+  if (status === "stale") return { statusText: "数据过期", tone: "caution" };
+  if (["unconfigured", "not_configured", "disabled", "standby"].includes(status)) {
+    return { statusText: "未配置", tone: "neutral" };
+  }
+  if (status === "idle") return { statusText: "待调度", tone: "neutral" };
+  if (["offline", "error", "failed", "down"].includes(status)) {
+    return { statusText: "异常", tone: "negative" };
+  }
+  return { statusText: labelHealthStatus(raw || ""), tone: "neutral" };
+}
+
 export default function SettingsPage() {
   const { toast } = useToast();
-  const { ready, canAccessPrivate, canMutateLocalResearch, runtimeMode, refreshHealth } = useViewer();
+  const {
+    ready,
+    role,
+    accessTier,
+    runtimeMode,
+    gatewayAuthEnabled,
+    canAccessPrivate,
+    canMutateLocalResearch,
+    canExecuteLive,
+    refreshHealth,
+  } = useViewer();
   const {
     theme,
     setTheme,
-    crispMode,
+    clarity,
     setClarity,
     privacyMasked,
-    togglePrivacy,
+    setPrivacyMasked,
     marketColorScheme,
     setMarketColorScheme,
   } = usePreferences();
 
-  const [zone, setZone] = useState<SettingsZone>("all");
+  const [category, setCategory] = useState<SettingsCategoryKey>("appearance");
   const [baseCurrency, setBaseCurrency] = useState<DisplayCurrency>("CNY");
   useEffect(() => {
     setBaseCurrency(readSavedBaseCurrency("CNY"));
@@ -343,16 +388,45 @@ export default function SettingsPage() {
     void loadAll(false, canAccessPrivate);
   }, [ready, canAccessPrivate, loadAll]);
 
-  const handleBaseCurrencyChange = (ccy: DisplayCurrency) => {
-    setBaseCurrency(ccy);
-    saveBaseCurrency(ccy);
-    toast({
-      tone: "info",
-      title: `默认估值货币已切换为 ${ccy}`,
-      description: "组合压测、复盘日志与周报将默认以此币种折算。",
-      durationMs: 2200,
-    });
-  };
+  const roleTone: "positive" | "accent" = canAccessPrivate ? "positive" : "accent";
+
+  /**
+   * 「保存设置」：把外观草稿逐项交给既有的偏好机制落盘
+   * （主题/涨跌色/材质 → <html> 数据属性 + localStorage；币种 → qp.baseCurrency；隐私 → qp.privacyMask）。
+   * 写入后刷新或重开页面仍然保持；不改后端契约、不新增存储键。
+   */
+  const applyAppearance = useCallback(
+    (next: SettingsAppearanceValues) => {
+      if (next.theme !== theme) setTheme(next.theme);
+      if (next.marketColorScheme !== marketColorScheme) {
+        setMarketColorScheme(next.marketColorScheme);
+      }
+      if (next.clarity !== clarity) setClarity(next.clarity);
+      if (next.baseCurrency !== baseCurrency) {
+        setBaseCurrency(next.baseCurrency);
+        saveBaseCurrency(next.baseCurrency);
+      }
+      if (next.privacyMasked !== privacyMasked) setPrivacyMasked(next.privacyMasked);
+      toast({
+        tone: "success",
+        title: "外观偏好已保存",
+        description: "已写入本机偏好（浏览器本地存储），立即生效，刷新或重开页面后保持。",
+        durationMs: 2800,
+      });
+    },
+    [
+      baseCurrency,
+      clarity,
+      marketColorScheme,
+      privacyMasked,
+      setClarity,
+      setMarketColorScheme,
+      setPrivacyMasked,
+      setTheme,
+      theme,
+      toast,
+    ],
+  );
 
   const isDirty = (() => {
     if (config.state !== "ready") return false;
@@ -425,135 +499,109 @@ export default function SettingsPage() {
   };
 
   const adapterEntries = adapters.state === "ready" ? Object.entries(adapters.data) : [];
-  const showPreferences = zone === "all" || zone === "preferences";
-  const showNotifications = zone === "all" || zone === "notifications";
-  const showTradingRisk = zone === "all" || zone === "trading_risk";
-  const showAdvancedHealth = zone === "all" || zone === "advanced_health";
+  const runtimeLabel =
+    runtimeMode === "local_research"
+      ? "本地研究模式"
+      : runtimeMode === "cloud"
+        ? "云端托管模式"
+        : "开发模式";
+  const roleLabel = !ready
+    ? "身份检测中"
+    : role === "admin"
+      ? "管理员"
+      : role === "local_owner"
+        ? "本地研究所有者"
+        : "访客浏览";
+  const accessTierLabel =
+    accessTier === "ADMIN"
+      ? "管理员"
+      : accessTier === "LOCAL_RESEARCH"
+        ? "本地研究"
+        : accessTier === "LOCAL_DEV"
+          ? "本地开发"
+          : accessTier === "PUBLIC_READ_ONLY"
+            ? "公开只读"
+            : "检测中";
+
+  // 右侧「数据服务状态」四个服务位：全部来自 /api/settings/health 的 subsystems_v2，
+  // 状态缺失时显示「未知」，不填任何演示值。
+  const railServices = RAIL_SERVICE_ROWS.map((meta) => {
+    const item = health.state === "ready" ? health.data.subsystems_v2?.[meta.key] : undefined;
+    const short = shortSubsystemStatus(item?.status);
+    return {
+      key: meta.key,
+      label: meta.label,
+      statusText: short.statusText,
+      tone: short.tone,
+      detail: [item?.label_zh, item?.message, item?.detail].filter(Boolean).join(" · ") || undefined,
+    };
+  });
+  const servicesState: "loading" | "ready" | "error" =
+    health.state === "loading" ? "loading" : health.state === "error" ? "error" : "ready";
 
   return (
-    <div className={`space-y-4 ${DENSE_TABLE}`}>
-      <PageHead
-        stage="系统 · 偏好与诊断"
-        title="系统设置"
-        subtitle="管理外观偏好、交易机会邮件提醒、数据源状态与系统体检；常用功能免登录即可直接使用。"
-        action={
-          <div className="flex flex-wrap items-center gap-2">
-            {canAccessPrivate ? (
-              <Button
-                variant="secondary"
-                size="sm"
-                loading={exportingDiag}
-                icon={<Download className="h-3.5 w-3.5" aria-hidden />}
-                onClick={() => void handleExportDiagnostics()}
-              >
-                导出脱敏诊断包
-              </Button>
-            ) : null}
-            <Button
-              variant="secondary"
-              size="sm"
-              loading={refreshing}
-              icon={<RefreshCw className="h-3.5 w-3.5" />}
-              onClick={() => void loadAll(true, canAccessPrivate)}
-            >
-              重新检查
-            </Button>
-          </div>
-        }
-      />
+    <div className={`min-w-0 space-y-3 ${DENSE_TABLE}`}>
+      {/* 标题行：标题 + 真实运行模式（参考图此处为「演示数据」徽标；本页不展示演示数据） */}
+      <div className="flex flex-wrap items-center justify-between gap-2 px-0.5">
+        <div className="flex min-w-0 flex-wrap items-center gap-2">
+          <h1 className="text-[24px] font-bold leading-8 tracking-tight text-ink">系统设置</h1>
+          <Pill tone="neutral" title="运行模式与当前身份来自后端会话，不是装饰文案">
+            {runtimeLabel} · {roleLabel}
+          </Pill>
+        </div>
+      </div>
 
-      {/* Top Identity Banner: Explicit Visitor vs Admin Authorization */}
-      {ready ? (
-        !canAccessPrivate ? (
-          <div
-            data-testid="page-admin-login-banner"
-            className="flex flex-wrap items-center justify-between gap-3 rounded-[14px] border border-accent/35 bg-accentSoft/45 px-4 py-3 text-micro shadow-subcard"
-          >
-            <div className="flex min-w-0 items-center gap-2.5 text-ink">
-              <Lock className="h-4 w-4 shrink-0 text-accentStrong" aria-hidden />
-              <span>
-                <strong>当前为公开浏览模式</strong> · 外观与涨跌色偏好可在本地保存；邮件外发配置、共享模拟盘管理与券商风控需管理员登录。
-              </span>
-            </div>
-            <Button
-              variant="primary"
-              size="sm"
-              href="/login?next=/settings"
-              className="shrink-0"
-            >
-              管理员登录
-            </Button>
-          </div>
-        ) : (
-          <div
-            data-testid="page-admin-authorized-banner"
-            className="flex flex-wrap items-center justify-between gap-2 rounded-[14px] border border-positive/35 bg-positiveSoft/50 px-4 py-2.5 text-micro text-positive"
-          >
-            <span className="inline-flex items-center gap-2 font-medium">
-              <ShieldCheck className="h-4 w-4 shrink-0" aria-hidden />
-              <span>
-                {runtimeMode === "local_research"
-                  ? "本地研究模式已就绪 · 配置仅作用于当前本地工作站"
-                  : "管理员已授权 · 邮件、模型与风控配置变更将写入审计日志"}
-              </span>
-            </span>
-          </div>
-        )
-      ) : null}
+      <div className="grid min-w-0 items-start gap-3 xl:grid-cols-[204px_minmax(0,1fr)_minmax(290px,344px)]">
+        {/* 左：设置分类导航 */}
+        <SettingsCategoryNav value={category} onChange={setCategory} />
 
-      <SegmentedTabs<SettingsZone>
-        ariaLabel="系统设置分区切换"
-        variant="underline"
-        value={zone}
-        onChange={setZone}
-        items={[
-          { id: "all", label: "全部设置" },
-          {
-            id: "preferences",
-            label: "外观与显示",
-            icon: <Palette className="h-3.5 w-3.5" aria-hidden />,
-          },
-          {
-            id: "notifications",
-            label: "邮件与提醒",
-            icon: <BellRing className="h-3.5 w-3.5" aria-hidden />,
-          },
-          {
-            id: "trading_risk",
-            label: "评分与风控",
-            icon: <ShieldCheck className="h-3.5 w-3.5" aria-hidden />,
-          },
-          {
-            id: "advanced_health",
-            label: "数据源与系统体检",
-            icon: <Activity className="h-3.5 w-3.5" aria-hidden />,
-          },
-        ]}
-      />
+        {/* 中：当前分类的参数表单 */}
+        <div className="min-w-0 space-y-3">
 
-      {/* ================================================= ZONE 1: 个人偏好 */}
-      {showPreferences ? (
+      {/* ================================================= 外观与显示 */}
+      {category === "appearance" ? (
         <SettingsAppearanceZone
-          theme={theme}
-          onThemeChange={setTheme}
-          marketColorScheme={marketColorScheme}
-          onMarketColorSchemeChange={setMarketColorScheme}
-          crispMode={crispMode}
-          onClarityChange={setClarity}
-          baseCurrency={baseCurrency}
-          onBaseCurrencyChange={handleBaseCurrencyChange}
-          privacyMasked={privacyMasked}
-          onTogglePrivacy={togglePrivacy}
+          values={{ theme, marketColorScheme, clarity, baseCurrency, privacyMasked }}
+          onSave={applyAppearance}
         />
       ) : null}
 
-      {/* ================================================= ZONE 2: 消息通知 */}
-      {showNotifications ? (
-        <section aria-labelledby="zone-notifications-heading" className="space-y-2.5">
-          <div className="flex items-center gap-2 px-0.5">
+      {/* ================================================= 数据与行情 */}
+      {category === "data" ? (
+        <section
+          role="tabpanel"
+          id={settingsPanelId("data")}
+          aria-labelledby={settingsTabId("data")}
+          aria-label="数据与行情"
+          tabIndex={-1}
+          className="space-y-3"
+        >
+          <div className="flex flex-wrap items-center gap-2 px-0.5">
             <span className="glacier-accent-bar" aria-hidden />
-            <h2 id="zone-notifications-heading" className="text-body font-semibold text-ink">
-              2. 消息通知（交易机会邮件提醒 · 每日早报 · 外部推送）
+            <h2 className="text-body font-semibold text-ink">
+              数据与行情（数据来源说明 · 本地数据集导入导出）
+            </h2>
+            <Pill tone="neutral">只读说明 · 本地数据集</Pill>
+          </div>
+          <DataSourceCatalogCard />
+          <DatasetImportExportCard canMutate={canMutateLocalResearch} />
+        </section>
+      ) : null}
+
+      {/* ================================================= 消息与邮件 */}
+      {category === "notifications" ? (
+        <section
+          role="tabpanel"
+          id={settingsPanelId("notifications")}
+          aria-labelledby={settingsTabId("notifications")}
+          aria-label="消息与邮件"
+          tabIndex={-1}
+          className="space-y-2.5"
+        >
+          <div className="flex flex-wrap items-center gap-2 px-0.5">
+            <span className="glacier-accent-bar" aria-hidden />
+            <h2 className="text-body font-semibold text-ink">
+              消息与邮件（交易机会邮件提醒 · 每日早报 · 外部推送）
             </h2>
             <Pill tone={canAccessPrivate ? "positive" : "caution"}>
               {canAccessPrivate ? "管理员可配置外发" : "公开只读 · 配置需管理员登录"}
@@ -571,14 +619,21 @@ export default function SettingsPage() {
         </section>
       ) : null}
 
-      {/* ================================================= ZONE 3: 交易与风控 */}
-      {showTradingRisk ? (
-        <section aria-labelledby="zone-trading-risk-heading" className="space-y-2.5">
-          <div className="flex items-center justify-between gap-2 px-0.5">
+      {/* ================================================= 模拟交易与风控 */}
+      {category === "trading_risk" ? (
+        <section
+          role="tabpanel"
+          id={settingsPanelId("trading_risk")}
+          aria-labelledby={settingsTabId("trading_risk")}
+          aria-label="模拟交易与风控"
+          tabIndex={-1}
+          className="space-y-2.5"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2 px-0.5">
             <div className="flex items-center gap-2">
               <span className="glacier-accent-bar" aria-hidden />
-              <h2 id="zone-trading-risk-heading" className="text-body font-semibold text-ink">
-                3. 评分与风控（三维综合评分权重 · 提醒触发红线）
+              <h2 className="text-body font-semibold text-ink">
+                模拟交易与风控（三维综合评分权重 · 提醒触发红线）
               </h2>
             </div>
             <Link
@@ -747,14 +802,127 @@ export default function SettingsPage() {
         </section>
       ) : null}
 
-      {/* ================================================= ZONE 4: 高级配置与系统健康 */}
-      {showAdvancedHealth ? (
-        <section aria-labelledby="zone-advanced-heading" className="space-y-3">
-          <div className="flex items-center gap-2 px-0.5">
+      {/* ================================================= 账户与权限 */}
+      {category === "account" ? (
+        <section
+          role="tabpanel"
+          id={settingsPanelId("account")}
+          aria-labelledby={settingsTabId("account")}
+          aria-label="账户与权限"
+          tabIndex={-1}
+          className="space-y-3"
+        >
+          <div className="flex flex-wrap items-center gap-2 px-0.5">
             <span className="glacier-accent-bar" aria-hidden />
-            <h2 id="zone-advanced-heading" className="text-body font-semibold text-ink">
-              4. 高级配置与系统健康（连通性探针 · 数据网关 · AI 大模型）
+            <h2 className="text-body font-semibold text-ink">账户与权限（当前身份 · 访问级别 · 管理员入口）</h2>
+            <Pill tone={canAccessPrivate ? "positive" : "caution"}>
+              {canAccessPrivate ? "管理员已授权" : "访客浏览 · 只读公开数据"}
+            </Pill>
+          </div>
+
+          <Card>
+            <CardHeader
+              title={
+                <span className="flex items-center gap-1.5 text-body">
+                  <ShieldCheck className="h-3.5 w-3.5 text-accent" aria-hidden />
+                  当前身份与访问级别
+                </span>
+              }
+              description="以下状态来自后端会话与健康检查，不是界面开关：页面不提供任何越权或降级入口。"
+            />
+            <dl className="grid gap-x-6 px-4 pb-1 sm:grid-cols-2">
+              <Row label="当前角色" pill={{ tone: roleTone, text: roleLabel }} />
+              <Row label="访问级别" value={accessTierLabel} />
+              <Row label="运行模式" value={runtimeLabel} />
+              <Row
+                label="登录网关"
+                pill={{
+                  tone: gatewayAuthEnabled ? "positive" : "neutral",
+                  text: gatewayAuthEnabled ? "已开启" : "本地免登录",
+                }}
+              />
+              <Row
+                label="修改本地研究配置"
+                pill={{
+                  tone: canMutateLocalResearch ? "positive" : "neutral",
+                  text: canMutateLocalResearch ? "允许" : "未授权",
+                }}
+              />
+              <Row
+                label="实盘下单权限"
+                pill={{
+                  tone: canExecuteLive ? "caution" : "neutral",
+                  text: canExecuteLive ? "已授权（需二次确认）" : "默认关闭",
+                }}
+              />
+            </dl>
+            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-line px-4 py-2.5">
+              <span className="min-w-0 text-micro text-muted">
+                评分权重与阈值、邮件与模型密钥、共享模拟盘与风控参数仅管理员可改。
+              </span>
+              <div className="flex flex-wrap items-center gap-1.5">
+                {canAccessPrivate ? (
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    loading={exportingDiag}
+                    icon={<Download className="h-3.5 w-3.5" aria-hidden />}
+                    onClick={() => void handleExportDiagnostics()}
+                  >
+                    导出脱敏诊断包
+                  </Button>
+                ) : null}
+                {canAccessPrivate ? (
+                  <Pill tone="positive">已登录管理员</Pill>
+                ) : (
+                  <Button
+                    variant="primary"
+                    size="sm"
+                    href="/login?next=%2Fsettings"
+                    icon={<Lock className="h-3.5 w-3.5" aria-hidden />}
+                  >
+                    管理员登录
+                  </Button>
+                )}
+              </div>
+            </div>
+          </Card>
+
+          <Card>
+            <CardHeader
+              title={
+                <span className="flex items-center gap-1.5 text-body">
+                  <ShieldCheck className="h-3.5 w-3.5 text-accent" aria-hidden />
+                  权限边界（按当前仓库事实）
+                </span>
+              }
+            />
+            <ul className="space-y-1.5 px-4 pb-4 text-micro leading-relaxed text-inkSoft">
+              <li>访客：可读公开行情、研报、选股与回测结果；可修改本机外观偏好（仅存本机浏览器）。</li>
+              <li>管理员：可改评分权重与阈值、邮件与模型密钥、共享模拟盘与风控参数；变更写入审计日志。</li>
+              <li>实盘下单：默认关闭，需单独授权并二次确认；本页不提供任何打开实盘的快捷开关。</li>
+              <li>密钥安全：接口只返回「是否已配置 / 掩码」，明文密钥不回显、不写入日志与响应。</li>
+            </ul>
+          </Card>
+        </section>
+      ) : null}
+
+      {/* ================================================= 系统状态 */}
+      {category === "system" ? (
+        <section
+          role="tabpanel"
+          id={settingsPanelId("system")}
+          aria-labelledby={settingsTabId("system")}
+          aria-label="系统状态"
+          tabIndex={-1}
+          className="space-y-3"
+        >
+          <div className="flex flex-wrap items-center gap-2 px-0.5">
+            <span className="glacier-accent-bar" aria-hidden />
+            <h2 className="text-body font-semibold text-ink">
+              系统状态（子系统健康 · 连通性自检 · 数据源实测 · 诊断导出）
             </h2>
+            <Pill tone="neutral">{runtimeLabel}</Pill>
           </div>
 
           {/* Interactive 3-Stage Reachability Diagnostic Card (P0-03 / T16) */}
@@ -924,12 +1092,6 @@ export default function SettingsPage() {
               </div>
             )}
           </Card>
-
-          {/* v4.6 Plain-Chinese Data Source Transparency (Free vs Unlicensed Paid) */}
-          <DataSourceCatalogCard />
-
-          {/* Local CSV / Parquet Dataset Import & Export (USER_IMPORTED) */}
-          <DatasetImportExportCard canMutate={canMutateLocalResearch} />
 
           {canAccessPrivate ? (
             <div className="space-y-3">
@@ -1259,6 +1421,23 @@ export default function SettingsPage() {
           ) : null}
         </section>
       ) : null}
+        </div>
+
+        {/* 右：系统状态与账户/管理员入口 */}
+        <SettingsStatusRail
+          services={railServices}
+          servicesState={servicesState}
+          servicesError={health.state === "error" ? health.error : undefined}
+          checkedAt={health.state === "ready" ? health.data.checked_at : null}
+          refreshing={refreshing}
+          onRefresh={() => void loadAll(true, canAccessPrivate)}
+          roleLabel={roleLabel}
+          roleTone={roleTone}
+          isAdmin={canAccessPrivate}
+          accessTierLabel={accessTierLabel}
+          runtimeLabel={runtimeLabel}
+        />
+      </div>
     </div>
   );
 }
@@ -1275,7 +1454,7 @@ function Row({
   value?: string;
   tone?: "positive" | "negative";
   num?: boolean;
-  pill?: { tone: "positive" | "negative" | "caution" | "neutral"; text: string };
+  pill?: { tone: "positive" | "negative" | "caution" | "neutral" | "accent"; text: string };
   detail?: string;
 }) {
   return (

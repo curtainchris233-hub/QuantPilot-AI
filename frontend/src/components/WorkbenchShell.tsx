@@ -4,6 +4,7 @@ import { useEffect, useState, type ReactNode } from "react";
 import clsx from "clsx";
 import { FooterNote, NavBar } from "@/components/Navbar";
 import { ToastProvider } from "@/components/motion";
+import { MarketTabProvider } from "@/lib/marketPulse";
 import { PreferencesProvider } from "@/lib/preferences";
 import { QueryProvider } from "@/lib/queryClient";
 import { ViewerCapabilitiesProvider } from "@/lib/viewer";
@@ -19,7 +20,7 @@ export function WorkbenchShell({ children }: { children: ReactNode }) {
       if (saved === "1") {
         setCollapsed(true);
       } else if (saved === null && window.innerWidth >= 768 && window.innerWidth < 1280) {
-        // 1024-1279px defaults to compact icon rail so main 12-col content breathes cleanly
+        // 1024-1279px defaults to the compact 64px rail so main content keeps its columns
         setCollapsed(true);
       }
     } catch {
@@ -44,18 +45,24 @@ export function WorkbenchShell({ children }: { children: ReactNode }) {
       <ToastProvider>
         <PreferencesProvider>
           <ViewerCapabilitiesProvider>
-            <NavBar collapsed={collapsed} onToggleCollapse={toggle} />
-            <div
-              className={clsx(
-                "flex min-w-0 flex-1 flex-col transition-[padding-left] duration-gentle ease-in-out-apple",
-                collapsed ? "md:pl-[68px]" : "md:pl-[220px]",
-              )}
-            >
-              <main id="main" className="w-full min-w-0 flex-1 overflow-x-clip px-3.5 py-4 md:px-5 md:py-4 lg:px-6 lg:py-5">
-                <div className="mx-auto w-full min-w-0 max-w-[1620px]">{children}</div>
-              </main>
-              <FooterNote />
-            </div>
+            <MarketTabProvider>
+              <NavBar collapsed={collapsed} onToggleCollapse={toggle} />
+              <div
+                className={clsx(
+                  "flex min-w-0 flex-1 flex-col transition-[padding-left] duration-gentle ease-in-out-apple",
+                  collapsed ? "md:pl-[64px]" : "md:pl-[168px]",
+                )}
+              >
+                <main
+                  id="main"
+                  data-design-shell="main"
+                  className="w-full min-w-0 flex-1 overflow-x-clip p-3 md:p-4"
+                >
+                  <div className="mx-auto w-full min-w-0 max-w-[1560px]">{children}</div>
+                </main>
+                <FooterNote />
+              </div>
+            </MarketTabProvider>
           </ViewerCapabilitiesProvider>
         </PreferencesProvider>
       </ToastProvider>

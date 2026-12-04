@@ -379,7 +379,7 @@ export function PortfolioPerformanceCard({
                 <>
                   <div className="relative h-[220px] w-full">
                     {latestPoint ? (
-                      <div className="pointer-events-none absolute right-2 top-1 z-10 rounded-[10px] bg-gradient-to-r from-[#45B9F5] to-[#2474E9] px-2.5 py-1 text-right text-white shadow-cta">
+                      <div className="pointer-events-none absolute right-2 top-1 z-10 rounded-[10px] bg-gradient-to-r from-[#1B6FD8] to-[#1454B0] px-2.5 py-1 text-right text-white shadow-cta">
                         <div className="num text-micro font-bold leading-tight">
                           {latestPoint.unitNav.toFixed(4)}
                         </div>

@@ -311,7 +311,7 @@ export function AsyncJobsDrawer({
                         type="button"
                         disabled={cancelMutation.isPending}
                         onClick={() => cancelMutation.mutate(job.job_id)}
-                        className="pressable inline-flex items-center gap-1 rounded-pill border border-negative/35 bg-negativeSoft/70 px-2 py-0.5 text-nano font-medium text-negative hover:bg-negative hover:text-white"
+                        className="pressable inline-flex items-center gap-1 rounded-pill border border-negative/35 bg-negativeSoft/70 px-2 py-0.5 text-nano font-medium text-negative hover:bg-negative hover:text-onSolid"
                       >
                         <StopCircle className="h-3 w-3" aria-hidden />
                         取消

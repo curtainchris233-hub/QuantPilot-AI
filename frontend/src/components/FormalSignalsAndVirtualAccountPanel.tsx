@@ -45,6 +45,7 @@ import {
   type EngineVirtualAccountResponse,
 } from "@/lib/api";
 import { labelExecutionStatusZh, labelUniversePoolZh } from "@/lib/copy";
+import { MIN_WIN_RATE_SAMPLES, formatWinRateText } from "@/features/signals/signalTabs";
 import {
   Badge,
   Button,
@@ -385,18 +386,30 @@ export function FormalSignalsAndVirtualAccountPanel() {
                 <strong className="num ml-1 text-ink">
                   {signalsRes.posterior_stats.evaluated_5d_count ?? 0} 笔
                 </strong>
-                {signalsRes.posterior_stats.win_rate_5d_pct != null
-                  ? `（胜率 ${signalsRes.posterior_stats.win_rate_5d_pct}% · 均值 ${signalsRes.posterior_stats.avg_ret_5d_pct}%）`
-                  : ""}
+                {formatWinRateText(
+                  signalsRes.posterior_stats.win_rate_5d_pct,
+                  signalsRes.posterior_stats.evaluated_5d_count,
+                )
+                  ? `（胜率 ${formatWinRateText(
+                      signalsRes.posterior_stats.win_rate_5d_pct,
+                      signalsRes.posterior_stats.evaluated_5d_count,
+                    )} · 均值 ${signalsRes.posterior_stats.avg_ret_5d_pct}%）`
+                  : `（样本不足 ${MIN_WIN_RATE_SAMPLES} 笔，不显示胜率）`}
               </span>
               <span>
                 20日已到期后验样本：
                 <strong className="num ml-1 text-ink">
                   {signalsRes.posterior_stats.evaluated_20d_count ?? 0} 笔
                 </strong>
-                {signalsRes.posterior_stats.win_rate_20d_pct != null
-                  ? `（胜率 ${signalsRes.posterior_stats.win_rate_20d_pct}% · 均值 ${signalsRes.posterior_stats.avg_ret_20d_pct}%）`
-                  : ""}
+                {formatWinRateText(
+                  signalsRes.posterior_stats.win_rate_20d_pct,
+                  signalsRes.posterior_stats.evaluated_20d_count,
+                )
+                  ? `（胜率 ${formatWinRateText(
+                      signalsRes.posterior_stats.win_rate_20d_pct,
+                      signalsRes.posterior_stats.evaluated_20d_count,
+                    )} · 均值 ${signalsRes.posterior_stats.avg_ret_20d_pct}%）`
+                  : `（样本不足 ${MIN_WIN_RATE_SAMPLES} 笔，不显示胜率）`}
               </span>
             </div>
           ) : null}

@@ -7,22 +7,22 @@ import clsx from "clsx";
 import {
   ArrowLeftRight,
   Bell,
-  BookOpen,
   Cloud,
+  BookOpen,
   Contrast,
   Cpu,
   Eye,
   EyeOff,
-  HardDrive,
   KeyRound,
   LogOut,
   Menu,
   Moon,
+  RefreshCw,
   Search,
   Settings2,
   ShieldCheck,
-  Sparkles,
   Sun,
+  UserRound,
   WifiOff,
   X,
 } from "lucide-react";
@@ -46,7 +46,8 @@ import {
   rememberSymbolGlobal,
   relativeTimeZh,
 } from "@/lib/format";
-import { resolvePageContext } from "@/lib/navigation";
+import { useMarketIndexQuotes, useMarketSessions, useSwitchableMarket } from "@/lib/marketPulse";
+import { MARKET_SWITCH_ITEMS, marketCodeForTab, marketLabel } from "@/lib/markets";
 import { usePresence } from "@/lib/motion";
 import { usePreferences } from "@/lib/preferences";
 import { useViewer } from "@/lib/viewer";
@@ -59,6 +60,7 @@ import { GlobalSymbolSearch } from "@/components/shell/GlobalSymbolSearch";
 import { GlossaryPopover } from "@/components/shell/GlossaryPopover";
 import { MobileNavDrawer } from "@/components/shell/MobileNavDrawer";
 import { NotificationPopover } from "@/components/shell/NotificationPopover";
+import { fmtNumber, fmtPct } from "@/components/ui";
 
 export { FooterNote } from "@/components/shell/FooterNote";
 
@@ -121,13 +123,17 @@ export function NavBar({
   } = useViewer();
   const isAdmin = role === "admin";
 
+  const [market, setMarket] = useSwitchableMarket();
+  const { clocks: sessionClocks } = useMarketSessions();
+  const { rows: indexRows } = useMarketIndexQuotes(market);
+
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [jobsOpen, setJobsOpen] = useState(false);
   const [syncOpen, setSyncOpen] = useState(false);
   const [notifOpen, setNotifOpen] = useState(false);
   const [glossaryOpen, setGlossaryOpen] = useState(false);
   const [healthPopoverOpen, setHealthPopoverOpen] = useState(false);
-  const [adminMenuOpen, setAdminMenuOpen] = useState(false);
+  const [accountMenuOpen, setAccountMenuOpen] = useState(false);
   const [searchFocused, setSearchFocused] = useState(false);
   const [activeSearchIdx, setActiveSearchIdx] = useState(0);
   const [searchError, setSearchError] = useState<string | null>(null);
@@ -178,7 +184,7 @@ export function NavBar({
   const mobileNotifRef = useRef<HTMLDivElement | null>(null);
   const glossaryRef = useRef<HTMLDivElement | null>(null);
   const healthCardRef = useRef<HTMLDivElement | null>(null);
-  const adminMenuRef = useRef<HTMLDivElement | null>(null);
+  const accountMenuRef = useRef<HTMLDivElement | null>(null);
   const topSearchRef = useRef<HTMLInputElement | null>(null);
   const mobileSearchRef = useRef<HTMLInputElement | null>(null);
 
@@ -194,14 +200,14 @@ export function NavBar({
     setNotifOpen(false);
     setGlossaryOpen(false);
     setHealthPopoverOpen(false);
-    setAdminMenuOpen(false);
+    setAccountMenuOpen(false);
     setSearchError(null);
     if (typeof window !== "undefined") {
       setCurrentSearchStr(window.location.search || "");
     }
   }, [pathname]);
 
-  // Fetch private unread counts & risk policy ONLY when viewer is authorized (zero doomed 403s for visitors!)
+  // Fetch private unread counts & risk policy ONLY when viewer is authorized (zero doomed 403s for visitors)
   useEffect(() => {
     if (!viewerReady || !canAccessPrivate) {
       setTrendUnread(0);
@@ -236,7 +242,7 @@ export function NavBar({
 
   // Close popovers on outside click or Escape
   useEffect(() => {
-    if (!notifOpen && !glossaryOpen && !healthPopoverOpen && !adminMenuOpen) return;
+    if (!notifOpen && !glossaryOpen && !healthPopoverOpen && !accountMenuOpen) return;
     const onDown = (e: MouseEvent) => {
       const target = e.target as Node;
       if (notifOpen) {
@@ -250,8 +256,8 @@ export function NavBar({
       if (healthPopoverOpen && !healthCardRef.current?.contains(target)) {
         setHealthPopoverOpen(false);
       }
-      if (adminMenuOpen && !adminMenuRef.current?.contains(target)) {
-        setAdminMenuOpen(false);
+      if (accountMenuOpen && !accountMenuRef.current?.contains(target)) {
+        setAccountMenuOpen(false);
       }
     };
     const onKey = (e: KeyboardEvent) => {
@@ -259,7 +265,7 @@ export function NavBar({
         setNotifOpen(false);
         setGlossaryOpen(false);
         setHealthPopoverOpen(false);
-        setAdminMenuOpen(false);
+        setAccountMenuOpen(false);
       }
     };
     document.addEventListener("mousedown", onDown);
@@ -268,7 +274,7 @@ export function NavBar({
       document.removeEventListener("mousedown", onDown);
       document.removeEventListener("keydown", onKey);
     };
-  }, [notifOpen, glossaryOpen, healthPopoverOpen, adminMenuOpen]);
+  }, [notifOpen, glossaryOpen, healthPopoverOpen, accountMenuOpen]);
 
   // Drawer accessibility: Escape, focus trap, scroll lock
   useEffect(() => {
@@ -444,7 +450,7 @@ export function NavBar({
   );
 
   const handleSignOut = useCallback(async () => {
-    setAdminMenuOpen(false);
+    setAccountMenuOpen(false);
     try {
       await authClient.signOut();
       if (typeof window !== "undefined") {
@@ -499,14 +505,17 @@ export function NavBar({
 
   const totalNotif = trendUnread + pendingOrders;
   const modeMeta = modeBadgeMeta(policy);
-  const pageCtx = useMemo(() => resolvePageContext(pathname), [pathname]);
   const recentModuleLabel = useMemo(() => contextualSymbolModuleLabel(pathname), [pathname]);
+
+  const currentSession = useMemo(
+    () => sessionClocks.find((c) => marketCodeForTab(market) === c.code) || null,
+    [sessionClocks, market],
+  );
 
   const runtimeBanner = useMemo(() => {
     if (isOffline) {
       return {
         labelZh: "离线快照",
-        labelEn: "Offline Snapshot",
         toneClass: "border-caution/40 bg-cautionSoft/85 text-caution",
         dotClass: "bg-caution",
         Icon: WifiOff,
@@ -515,15 +524,13 @@ export function NavBar({
     if (runtimeMode === "local_research") {
       return {
         labelZh: "本地研究",
-        labelEn: "Local Research",
         toneClass: "border-accent/35 bg-accentSoft/85 text-accentStrong",
         dotClass: "bg-accent",
-        Icon: HardDrive,
+        Icon: Cloud,
       };
     }
     return {
       labelZh: "云端已连接",
-      labelEn: "Cloud Connected",
       toneClass: "border-positive/35 bg-positiveSoft/85 text-positive",
       dotClass: "bg-positive",
       Icon: Cloud,
@@ -538,7 +545,7 @@ export function NavBar({
         key: "auth",
         name: "访问模式与权限",
         fallbackDesc: isVisitor
-          ? "公开研究模式（自动影子盘免登录可用）"
+          ? "公开研究模式（模拟交易免登录可用）"
           : runtimeMode === "local_research"
             ? "本地研究模式（真实券商已隔离）"
             : "已授权账户模式",
@@ -623,6 +630,88 @@ export function NavBar({
     />
   );
 
+  /* -------------------------------------------------------------- helper UI */
+
+  const marketSwitch = (compact = false) => (
+    <div
+      role="group"
+      aria-label="切换市场"
+      className={clsx(
+        "flex shrink-0 items-center rounded-[10px] bg-panelAlt p-[3px]",
+        compact ? "gap-0.5" : "gap-0.5",
+      )}
+    >
+      {MARKET_SWITCH_ITEMS.map((item) => {
+        const active = market === item.id;
+        return (
+          <button
+            key={item.id}
+            type="button"
+            data-market-switch={item.id}
+            aria-pressed={active}
+            onClick={() => setMarket(item.id)}
+            className={clsx(
+              "pressable rounded-[8px] font-semibold transition-colors duration-fast",
+              compact ? "px-2 py-1 text-nano" : "px-3 py-[5px] text-micro",
+              active ? "bg-accent text-onAccent shadow-sm" : "text-inkSoft hover:text-ink",
+            )}
+          >
+            {item.label}
+          </button>
+        );
+      })}
+    </div>
+  );
+
+  const marketStatus = (
+    <div
+      data-market-status
+      title={
+        currentSession
+          ? `${marketLabel(market)}：${currentSession.phaseLabel}${currentSession.countdownText ? ` · ${currentSession.countdownText}` : ""}（交易时段按交易所时区实时计算）`
+          : `${marketLabel(market)}：交易时段计算中`
+      }
+      className="flex shrink-0 items-center gap-1.5"
+    >
+      <span
+        className={clsx(
+          "h-1.5 w-1.5 shrink-0 rounded-full",
+          currentSession?.isOpen ? "bg-positive" : "bg-mutedSoft",
+        )}
+        aria-hidden
+      />
+      <span
+        className={clsx(
+          "whitespace-nowrap text-micro font-medium",
+          currentSession?.isOpen ? "text-positive" : "text-inkSoft",
+        )}
+      >
+        {marketLabel(market)}
+        <span className="ml-1">{currentSession?.phaseLabel || "计算中"}</span>
+      </span>
+    </div>
+  );
+
+  const indexSummary = (visibleClass: string, idx: number) => {
+    const row = indexRows[idx];
+    if (!row) return null;
+    const price = row.usable ? row.quote?.price ?? null : null;
+    const chg = row.usable ? row.quote?.change_percent ?? null : null;
+    const tone =
+      chg === null ? "text-muted" : chg > 0 ? "text-up" : chg < 0 ? "text-down" : "text-muted";
+    return (
+      <li key={row.spec.symbol} className={clsx("flex shrink-0 items-center gap-1.5", visibleClass)}>
+        <span className="whitespace-nowrap text-label font-medium text-inkSoft">{row.spec.label}</span>
+        <span className="num whitespace-nowrap text-label font-semibold text-ink">
+          {price !== null ? fmtNumber(price, 2) : "不可用"}
+        </span>
+        <span className={clsx("num whitespace-nowrap text-micro font-semibold", tone)}>
+          {chg !== null ? fmtPct(chg) : "—"}
+        </span>
+      </li>
+    );
+  };
+
   return (
     <>
       <DesktopSidebar
@@ -631,8 +720,6 @@ export function NavBar({
         pathname={pathname}
         trendUnread={trendUnread}
         pendingOrders={pendingOrders}
-        recent={recent}
-        recentModuleLabel={recentModuleLabel}
         isVisitor={isVisitor}
         isAdmin={isAdmin}
         userEmail={user?.email}
@@ -652,53 +739,38 @@ export function NavBar({
         onManualHealthProbe={handleManualHealthProbe}
       />
 
-      {/* Desktop (md+) Sticky Glacier Top Toolbar — Single Nav Architecture */}
+      {/* Desktop sticky top bar — brand / market switch / market status / indices / search / bell / account */}
       <header
-        className={clsx(
-          "glass-topbar sticky top-0 z-30 hidden h-[60px] items-center transition-[padding-left] duration-gentle ease-in-out-apple md:flex",
-          collapsed ? "pl-[68px]" : "pl-[220px]",
-        )}
+        data-design-shell="topbar"
+        className="qp-topbar sticky top-0 z-30 hidden h-[60px] shrink-0 items-center md:flex"
       >
-        <div className="mx-auto flex w-full max-w-[1620px] items-center justify-between gap-3 px-4 lg:px-6">
-          {/* Left Contextual Workspace Breadcrumb + Runtime Mode Banner */}
-          <div className="flex min-w-0 items-center gap-2.5">
-            <span className="glacier-accent-bar" aria-hidden />
-            <div className="min-w-0">
-              <div className="flex items-center gap-2">
-                {pageCtx.stageLabel ? (
-                  <span className="hidden text-micro font-medium text-muted xl:inline">
-                    {pageCtx.stageLabel} /
-                  </span>
-                ) : null}
-                <span className="truncate text-lead font-semibold tracking-tight text-ink">
-                  {pageCtx.title}
-                </span>
-                <span
-                  data-testid="runtime-mode-banner"
-                  title={`${runtimeBanner.labelZh} (${runtimeBanner.labelEn}) · 状态更新时间：${lastHealthCheckedAt || "检测中"}`}
-                  className={clsx(
-                    "inline-flex shrink-0 items-center gap-1.5 rounded-pill border px-2 py-0.5 text-nano font-semibold",
-                    runtimeBanner.toneClass,
-                  )}
-                >
-                  <runtimeBanner.Icon className="h-3 w-3" aria-hidden />
-                  <span>{runtimeBanner.labelZh}</span>
-                  {lastHealthCheckedAt ? (
-                    <span className="num hidden opacity-80 xl:inline">
-                      · {relativeTimeZh(lastHealthCheckedAt)}
-                    </span>
-                  ) : null}
-                </span>
-                <span className="hidden rounded-pill border border-line bg-panelAlt/85 px-2 py-0.5 text-nano font-medium text-muted 2xl:inline-flex">
-                  {pageCtx.desc}
-                </span>
-              </div>
-            </div>
-          </div>
+        <div className="flex h-full w-full min-w-0 items-center gap-3 px-4">
+          <Link
+            href="/"
+            title="QuantPilot AI 投资工作台"
+            className="pressable flex shrink-0 items-center gap-2"
+          >
+            <QuantPilotLogo className="h-7 w-7" />
+            <span className="whitespace-nowrap text-[17px] font-bold tracking-tight text-ink">
+              QuantPilot AI
+            </span>
+          </Link>
 
-          {/* Right Controls: Global Search (⌘K) + (Admin/Local: Jobs + Sync) + Glossary + Notifications + Privacy/Theme/Clarity + Prominent Admin Login */}
-          <div className="flex shrink-0 items-center gap-1.5 lg:gap-2">
-            {/* Global Symbol Search Pill with Format Validation & Contextual Routing */}
+          <span className="h-5 w-px shrink-0 bg-line" aria-hidden />
+
+          {marketSwitch()}
+
+          {marketStatus}
+
+          <span className="h-5 w-px shrink-0 bg-line" aria-hidden />
+
+          <ul className="flex min-w-0 items-center gap-3">
+            {indexSummary("hidden xl:flex", 0)}
+            {indexSummary("hidden 2xl:flex", 1)}
+            {indexSummary("hidden 2xl:flex", 2)}
+          </ul>
+
+          <div className="ml-auto flex shrink-0 items-center gap-2">
             <GlobalSymbolSearch
               topSearchRef={topSearchRef}
               query={query}
@@ -739,234 +811,226 @@ export function NavBar({
               onTogglePin={togglePinSymbol}
             />
 
-            {/* Background Tasks & Cloud Sync — Hidden for public visitors to eliminate doomed 403 clicks */}
-            {canMutateLocalResearch ? (
-              <>
-                <button
-                  type="button"
-                  onClick={() => setJobsOpen(true)}
-                  aria-label="打开运行任务"
-                  title="运行任务：查看或取消正在执行的回测与选股扫描"
-                  className="pressable inline-flex h-9 items-center gap-1.5 rounded-pill border border-line bg-panelSolid/90 px-2.5 text-micro font-medium text-inkSoft shadow-sm hover:border-lineStrong hover:text-ink"
-                >
-                  <Cpu className="h-3.5 w-3.5 text-accent" aria-hidden />
-                  <span className="hidden xl:inline">任务</span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => setSyncOpen(true)}
-                  aria-label="打开云端同步"
-                  title="云端同步：备份和同步自选股、界面偏好与研究笔记"
-                  className="pressable inline-flex h-9 items-center gap-1.5 rounded-pill border border-line bg-panelSolid/90 px-2.5 text-micro font-medium text-inkSoft shadow-sm hover:border-lineStrong hover:text-ink"
-                >
-                  <ArrowLeftRight className="h-3.5 w-3.5 text-accent" aria-hidden />
-                  <span className="hidden xl:inline">同步</span>
-                </button>
-              </>
-            ) : null}
-
-            {/* Plain-Chinese Investor Glossary Popover */}
-            <div ref={glossaryRef} className="relative">
-              <button
-                type="button"
-                onClick={() => setGlossaryOpen((v) => !v)}
-                aria-label="查看常用术语速查"
-                aria-expanded={glossaryOpen}
-                title="常用投资与风控术语速查（模拟盘 / 移动止盈 / 样本外检验 / 风险分级）"
-                className={clsx(
-                  "pressable inline-flex h-9 items-center gap-1.5 rounded-pill border px-2.5 text-micro font-medium shadow-sm",
-                  glossaryOpen
-                    ? "border-accent/45 bg-accentSoft text-accentStrong"
-                    : "border-line bg-panelSolid/90 text-inkSoft hover:border-lineStrong hover:text-ink",
-                )}
-              >
-                <BookOpen className="h-3.5 w-3.5 text-accent" aria-hidden />
-                <span className="hidden lg:inline">术语</span>
-              </button>
-
-              <GlossaryPopover
-                mounted={glossaryPresence.mounted}
-                state={glossaryPresence.state}
-                onClose={() => setGlossaryOpen(false)}
-              />
-            </div>
-
-            {/* Notification Bell Popover */}
             <div ref={notifRef} className="relative">
               <button
                 type="button"
                 onClick={() => setNotifOpen((o) => !o)}
                 aria-label="查看提醒与待确认"
                 aria-expanded={notifOpen}
-                className="pressable relative flex h-9 w-9 items-center justify-center rounded-pill border border-line bg-panelSolid/90 text-inkSoft shadow-sm hover:border-lineStrong hover:text-ink"
+                className="pressable relative flex h-8 w-8 items-center justify-center rounded-control text-inkSoft hover:bg-panelAlt hover:text-ink"
               >
-                <Bell className="h-4 w-4" aria-hidden />
+                <Bell className="h-[18px] w-[18px]" aria-hidden />
                 {totalNotif > 0 ? (
                   <span
-                    className="animate-qp-badge-pop absolute right-1.5 top-1.5 h-2 w-2 rounded-full bg-negative ring-2 ring-panelSolid"
+                    className="animate-qp-badge-pop absolute right-1 top-1 h-2 w-2 rounded-full bg-negative ring-2 ring-panelSolid"
                     aria-hidden
                   />
                 ) : null}
               </button>
-              {renderNotifPopover("right-0 top-11")}
+              {renderNotifPopover("right-0 top-10")}
             </div>
 
-            {/* Zen Amount Privacy Mask Toggle (Cmd+Shift+H) */}
-            <button
-              type="button"
-              onClick={togglePrivacy}
-              title={
-                privacyMasked
-                  ? "已开启金额隐私遮罩（点击或按 ⌘+Shift+H 恢复显示）"
-                  : "金额隐私遮罩：隐藏账户净值与盈亏金额，保留股价与涨跌幅（⌘+Shift+H）"
-              }
-              aria-label="切换金额隐私遮罩"
-              aria-pressed={privacyMasked}
-              className={clsx(
-                "pressable flex h-9 w-9 items-center justify-center rounded-pill border shadow-sm",
-                privacyMasked
-                  ? "border-accent/45 bg-accentSoft text-accentStrong"
-                  : "border-line bg-panelSolid/90 text-inkSoft hover:border-lineStrong hover:text-accentStrong",
-              )}
-            >
-              <IconSwap
-                active={privacyMasked}
-                onIcon={<EyeOff className="h-4 w-4 text-accentStrong" />}
-                offIcon={<Eye className="h-4 w-4" />}
-              />
-            </button>
-
-            {/* Glacier Dark / Light Theme Toggle */}
-            <button
-              type="button"
-              onClick={toggleTheme}
-              title={isDark ? "当前：深色极夜主题（点击切回浅色晨光）" : "切换为深色极夜主题"}
-              aria-label="切换浅色与深色主题"
-              aria-pressed={isDark}
-              className={clsx(
-                "pressable flex h-9 w-9 items-center justify-center rounded-pill border shadow-sm",
-                isDark
-                  ? "border-accent/45 bg-accentSoft text-accentStrong"
-                  : "border-line bg-panelSolid/90 text-inkSoft hover:border-lineStrong hover:text-accentStrong",
-              )}
-            >
-              <IconSwap
-                active={isDark}
-                onIcon={<Sun className="h-4 w-4 text-accentStrong" />}
-                offIcon={<Moon className="h-4 w-4" />}
-              />
-            </button>
-
-            {/* Glass Clarity Mode Toggle */}
-            <button
-              type="button"
-              onClick={toggleClarity}
-              title={crispMode ? "当前：高对比读数模式（点击切回通透玻璃）" : "当前：通透玻璃模式（点击切换高对比）"}
-              aria-label="切换界面清晰度"
-              aria-pressed={crispMode}
-              className={clsx(
-                "pressable flex h-9 w-9 items-center justify-center rounded-pill border shadow-sm",
-                crispMode
-                  ? "border-accent/45 bg-accentSoft text-accentStrong"
-                  : "border-line bg-panelSolid/90 text-inkSoft hover:border-lineStrong hover:text-accentStrong",
-              )}
-            >
-              <IconSwap
-                active={crispMode}
-                onIcon={<Sparkles className="h-4 w-4 text-accentStrong" />}
-                offIcon={<Contrast className="h-4 w-4" />}
-              />
-            </button>
-
-            {/* ② Prominent Topbar Rightmost Admin Login / Admin Quick Menu */}
-            {isVisitor ? (
-              <Link
-                href={loginHref}
-                data-testid="topbar-admin-login"
-                title="管理员登录：配置邮件推送、管理共享模拟盘与风控闸门（公开研究功能无需登录）"
-                className="pressable inline-flex h-9 shrink-0 items-center gap-1.5 rounded-pill bg-[#165EC4] px-3.5 text-micro font-semibold text-white shadow-cta hover:bg-[#124FA8]"
+            {/* Account avatar: admin login entry + low-priority tools that no longer fit the bar */}
+            <div ref={accountMenuRef} className="relative">
+              <button
+                type="button"
+                data-testid="topbar-account-menu"
+                onClick={() => setAccountMenuOpen((v) => !v)}
+                aria-expanded={accountMenuOpen}
+                aria-haspopup="menu"
+                aria-label="账户菜单"
+                title={
+                  isVisitor
+                    ? "访客浏览模式 · 管理员登录与更多工具"
+                    : user?.email
+                      ? `已登录（${user.email}）`
+                      : "账户与更多工具"
+                }
+                className="pressable flex h-8 w-8 items-center justify-center rounded-full bg-accent text-onAccent shadow-[0_2px_8px_rgba(49,92,245,0.28)] hover:bg-accentStrong"
               >
-                <KeyRound className="h-3.5 w-3.5 shrink-0" aria-hidden />
-                <span className="whitespace-nowrap">管理员登录</span>
-              </Link>
-            ) : isAdmin ? (
-              <div ref={adminMenuRef} className="relative">
-                <button
-                  type="button"
-                  data-testid="topbar-admin-menu"
-                  onClick={() => setAdminMenuOpen((v) => !v)}
-                  aria-expanded={adminMenuOpen}
-                  aria-haspopup="menu"
-                  title={user?.email ? `管理员已登录（${user.email}）` : "管理员已登录"}
-                  className="pressable inline-flex h-9 shrink-0 items-center gap-1.5 rounded-pill border border-positive/40 bg-positiveSoft/85 px-3 text-micro font-semibold text-positive shadow-sm hover:bg-positiveSoft"
+                <UserRound className="h-4 w-4" aria-hidden />
+              </button>
+              {accountMenuOpen ? (
+                <div
+                  role="menu"
+                  aria-label="账户菜单"
+                  className="absolute right-0 top-10 z-50 w-60 rounded-card border border-line bg-panelSolid p-1.5 shadow-raised"
                 >
-                  <ShieldCheck className="h-3.5 w-3.5 shrink-0" aria-hidden />
-                  <span className="whitespace-nowrap">管理员</span>
-                </button>
-                {adminMenuOpen ? (
-                  <div
-                    role="menu"
-                    aria-label="管理员快捷菜单"
-                    className="absolute right-0 top-11 z-50 w-52 rounded-[14px] border border-lineStrong bg-panelSolid/95 p-1.5 shadow-raised backdrop-blur-md"
+                  <div className="border-b border-line px-2.5 py-2">
+                    <div className="flex items-center gap-1.5 text-micro font-semibold text-ink">
+                      <span className={clsx("h-1.5 w-1.5 rounded-full", modeMeta.dot)} aria-hidden />
+                      <span>{isVisitor ? "访客浏览模式" : isAdmin ? "管理员已登录" : "本地研究模式"}</span>
+                    </div>
+                    <div className="num mt-0.5 truncate text-nano text-muted">
+                      {user?.email || runtimeBanner.labelZh}
+                    </div>
+                  </div>
+
+                  <Link
+                    href="/settings"
+                    role="menuitem"
+                    onClick={() => setAccountMenuOpen(false)}
+                    className="flex items-center gap-2 rounded-control px-2.5 py-2 text-micro font-medium text-ink hover:bg-panelAlt"
                   >
-                    {user?.email ? (
-                      <div className="num border-b border-line px-2.5 py-2 text-nano text-muted">
-                        {user.email}
-                      </div>
-                    ) : null}
-                    <Link
-                      href="/settings"
+                    <Settings2 className="h-3.5 w-3.5 text-accent" aria-hidden />
+                    <span>系统设置与邮件配置</span>
+                  </Link>
+                  <Link
+                    href="/login"
+                    role="menuitem"
+                    onClick={() => setAccountMenuOpen(false)}
+                    className="flex items-center gap-2 rounded-control px-2.5 py-2 text-micro font-medium text-ink hover:bg-panelAlt"
+                  >
+                    <ShieldCheck className="h-3.5 w-3.5 text-positive" aria-hidden />
+                    <span>账户与权限状态</span>
+                  </Link>
+
+                  <div className="my-1 h-px bg-line" aria-hidden />
+
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setAccountMenuOpen(false);
+                      setGlossaryOpen(true);
+                    }}
+                    className="flex w-full items-center gap-2 rounded-control px-2.5 py-2 text-left text-micro font-medium text-ink hover:bg-panelAlt"
+                  >
+                    <BookOpen className="h-3.5 w-3.5 text-accent" aria-hidden />
+                    <span>术语速查</span>
+                  </button>
+                  {canMutateLocalResearch ? (
+                    <button
+                      type="button"
                       role="menuitem"
-                      onClick={() => setAdminMenuOpen(false)}
-                      className="flex items-center gap-2 rounded-control px-2.5 py-2 text-micro font-medium text-ink hover:bg-panelAlt"
+                      onClick={() => {
+                        setAccountMenuOpen(false);
+                        setJobsOpen(true);
+                      }}
+                      className="flex w-full items-center gap-2 rounded-control px-2.5 py-2 text-left text-micro font-medium text-ink hover:bg-panelAlt"
                     >
-                      <Settings2 className="h-3.5 w-3.5 text-accent" aria-hidden />
-                      <span>系统设置与邮件配置</span>
-                    </Link>
-                    <Link
-                      href="/login"
+                      <Cpu className="h-3.5 w-3.5 text-accent" aria-hidden />
+                      <span>运行任务</span>
+                    </button>
+                  ) : null}
+                  {canMutateLocalResearch ? (
+                    <button
+                      type="button"
                       role="menuitem"
-                      onClick={() => setAdminMenuOpen(false)}
-                      className="flex items-center gap-2 rounded-control px-2.5 py-2 text-micro font-medium text-ink hover:bg-panelAlt"
+                      onClick={() => {
+                        setAccountMenuOpen(false);
+                        setSyncOpen(true);
+                      }}
+                      className="flex w-full items-center gap-2 rounded-control px-2.5 py-2 text-left text-micro font-medium text-ink hover:bg-panelAlt"
                     >
-                      <ShieldCheck className="h-3.5 w-3.5 text-positive" aria-hidden />
-                      <span>账户与权限状态</span>
+                      <ArrowLeftRight className="h-3.5 w-3.5 text-accent" aria-hidden />
+                      <span>云端同步</span>
+                    </button>
+                  ) : null}
+                  <button
+                    type="button"
+                    role="menuitemcheckbox"
+                    onClick={toggleTheme}
+                    aria-checked={isDark}
+                    className="flex w-full items-center gap-2 rounded-control px-2.5 py-2 text-left text-micro font-medium text-ink hover:bg-panelAlt"
+                  >
+                    {isDark ? (
+                      <Sun className="h-3.5 w-3.5 text-accent" aria-hidden />
+                    ) : (
+                      <Moon className="h-3.5 w-3.5 text-accent" aria-hidden />
+                    )}
+                    <span>{isDark ? "切换到浅色主题" : "切换到深色主题"}</span>
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitemcheckbox"
+                    onClick={togglePrivacy}
+                    aria-checked={privacyMasked}
+                    className="flex w-full items-center gap-2 rounded-control px-2.5 py-2 text-left text-micro font-medium text-ink hover:bg-panelAlt"
+                  >
+                    {privacyMasked ? (
+                      <EyeOff className="h-3.5 w-3.5 text-accent" aria-hidden />
+                    ) : (
+                      <Eye className="h-3.5 w-3.5 text-accent" aria-hidden />
+                    )}
+                    <span>{privacyMasked ? "显示金额" : "隐藏金额"}</span>
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitemcheckbox"
+                    onClick={toggleClarity}
+                    aria-checked={crispMode}
+                    className="flex w-full items-center gap-2 rounded-control px-2.5 py-2 text-left text-micro font-medium text-ink hover:bg-panelAlt"
+                  >
+                    <Contrast className="h-3.5 w-3.5 text-accent" aria-hidden />
+                    <span>{crispMode ? "切回通透模式" : "高对比读数模式"}</span>
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setAccountMenuOpen(false);
+                      setHealthPopoverOpen(true);
+                    }}
+                    className="flex w-full items-center gap-2 rounded-control px-2.5 py-2 text-left text-micro font-medium text-ink hover:bg-panelAlt"
+                  >
+                    <RefreshCw className="h-3.5 w-3.5 text-accent" aria-hidden />
+                    <span>系统状态：{healthStatusLabelZh}</span>
+                  </button>
+
+                  <div className="my-1 h-px bg-line" aria-hidden />
+                  {isVisitor ? (
+                    <Link
+                      href={loginHref}
+                      role="menuitem"
+                      data-testid="topbar-admin-login"
+                      onClick={() => setAccountMenuOpen(false)}
+                      className="flex items-center gap-2 rounded-control bg-accent px-2.5 py-2 text-micro font-semibold text-onAccent hover:bg-accentStrong"
+                    >
+                      <KeyRound className="h-3.5 w-3.5" aria-hidden />
+                      <span>管理员登录</span>
                     </Link>
+                  ) : isAdmin ? (
                     <button
                       type="button"
                       role="menuitem"
                       onClick={() => void handleSignOut()}
-                      className="mt-1 flex w-full items-center gap-2 rounded-control border-t border-line px-2.5 py-2 text-left text-micro font-medium text-negative hover:bg-negativeSoft/60"
+                      className="flex w-full items-center gap-2 rounded-control px-2.5 py-2 text-left text-micro font-medium text-negative hover:bg-negativeSoft/60"
                     >
                       <LogOut className="h-3.5 w-3.5" aria-hidden />
                       <span>退出登录</span>
                     </button>
-                  </div>
-                ) : null}
-              </div>
-            ) : (
-              <Link
-                href="/trading"
-                title="本地研究工作站 · 点击查看模拟交易与风控模式"
-                className="pressable flex h-9 items-center gap-2 rounded-pill border border-line bg-panelSolid/95 pl-1.5 pr-2.5 shadow-sm hover:border-accent/40"
-              >
-                <span className="flex h-6 w-6 items-center justify-center rounded-full bg-[#165EC4] text-nano font-bold text-white shadow-sm">
-                  QP
-                </span>
-                <span className="flex items-center gap-1.5 text-micro font-medium text-ink">
-                  <span className={clsx("h-1.5 w-1.5 rounded-full", modeMeta.dot)} aria-hidden />
-                  <span className="hidden lg:inline">{modeMeta.label}</span>
-                </span>
-              </Link>
-            )}
+                  ) : (
+                    <Link
+                      href="/login"
+                      role="menuitem"
+                      onClick={() => setAccountMenuOpen(false)}
+                      className="flex items-center gap-2 rounded-control bg-accent px-2.5 py-2 text-micro font-semibold text-onAccent hover:bg-accentStrong"
+                    >
+                      <KeyRound className="h-3.5 w-3.5" aria-hidden />
+                      <span>登录管理员账户</span>
+                    </Link>
+                  )}
+                </div>
+              ) : null}
+            </div>
+            {/* Glossary popover anchor (opened from the account menu) */}
+            <div ref={glossaryRef} className="relative">
+              {glossaryOpen ? (
+                <GlossaryPopover
+                  mounted={glossaryPresence.mounted}
+                  state={glossaryPresence.state}
+                  onClose={() => setGlossaryOpen(false)}
+                />
+              ) : null}
+            </div>
           </div>
         </div>
       </header>
 
-      {/* Mobile / Narrow (< md): Glacier Top Bar + Slide-over Drawer (all touch targets >= 44px) */}
-      <header className="glass-topbar sticky top-0 z-30 md:hidden">
-        <div className="mx-auto flex h-14 max-w-7xl items-center gap-1.5 px-2">
+      {/* Mobile / Narrow (< md): brand + market switch + search + bell + account */}
+      <header className="qp-topbar sticky top-0 z-30 md:hidden">
+        <div className="flex h-14 items-center gap-1.5 px-2">
           <button
             ref={menuButtonRef}
             type="button"
@@ -979,18 +1043,46 @@ export function NavBar({
             <Menu className="h-5 w-5" aria-hidden />
           </button>
 
-          <Link href="/" className="pressable flex shrink-0 items-center gap-1.5" aria-label="QuantPilot AI 投资工作台">
+          <Link href="/" className="pressable flex shrink-0 items-center" aria-label="QuantPilot AI 投资工作台">
             <QuantPilotLogo className="h-7 w-7" />
-            <span className="hidden text-[14px] font-bold tracking-tight text-ink sm:inline">QuantPilot AI</span>
           </Link>
 
-          <form onSubmit={submitSearch} className="ml-auto flex min-w-0 flex-1 justify-end" role="search">
+          <div className="ml-1 min-w-0 flex-1 overflow-x-auto">{marketSwitch(true)}</div>
+
+          <div ref={mobileNotifRef} className="relative shrink-0">
+            <button
+              type="button"
+              onClick={() => setNotifOpen((o) => !o)}
+              aria-label="查看提醒与待确认"
+              aria-expanded={notifOpen}
+              className="pressable relative flex h-10 w-10 items-center justify-center rounded-control text-inkSoft hover:bg-panelAlt"
+            >
+              <Bell className="h-4 w-4" aria-hidden />
+              {totalNotif > 0 ? (
+                <span className="animate-qp-badge-pop absolute right-2 top-2 h-2 w-2 rounded-full bg-negative ring-2 ring-panelSolid" />
+              ) : null}
+            </button>
+            {renderNotifPopover("right-0 top-11")}
+          </div>
+
+          <Link
+            href={isVisitor ? loginHref : "/login"}
+            aria-label={isVisitor ? "管理员登录" : "账户与权限"}
+            title={isVisitor ? "管理员登录" : "账户与权限"}
+            className="pressable flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-accent text-onAccent"
+          >
+            <UserRound className="h-4 w-4" aria-hidden />
+          </Link>
+        </div>
+
+        <div className="flex items-center gap-2 border-t border-line px-2 py-1.5">
+          <form onSubmit={submitSearch} className="flex min-w-0 flex-1" role="search">
             <label htmlFor="symbol-search-mobile" className="sr-only">
               搜索股票代码或名称
             </label>
             <div
               className={clsx(
-                "flex h-10 w-full max-w-[144px] items-center gap-1.5 rounded-pill border bg-panelSolid/90 px-2.5 shadow-sm sm:max-w-[196px]",
+                "flex h-9 w-full items-center gap-1.5 rounded-pill border bg-panelAlt px-2.5",
                 searchError ? "border-negative/60" : "border-line focus-within:border-accent/55",
               )}
             >
@@ -1003,7 +1095,7 @@ export function NavBar({
                   setQuery(e.target.value);
                   if (searchError) setSearchError(null);
                 }}
-                placeholder="搜代码/名称"
+                placeholder="搜代码/名称（如 AAPL、00700）"
                 autoComplete="off"
                 spellCheck={false}
                 className="w-full min-w-0 bg-transparent text-label text-ink placeholder:text-mutedSoft focus:outline-none"
@@ -1026,46 +1118,9 @@ export function NavBar({
               搜索
             </button>
           </form>
-
-          {/* Mobile Glacier Dark <-> Light Toggle (44x44 touch target) */}
-          <button
-            type="button"
-            onClick={toggleTheme}
-            aria-label={isDark ? "切回浅色晨光主题" : "切换为深色极夜主题"}
-            aria-pressed={isDark}
-            className={clsx(
-              "pressable flex h-11 w-11 shrink-0 items-center justify-center rounded-pill border",
-              isDark
-                ? "border-accent/45 bg-accentSoft text-accentStrong"
-                : "border-line bg-panelSolid/90 text-inkSoft",
-            )}
-          >
-            <IconSwap
-              active={isDark}
-              onIcon={<Sun className="h-4 w-4" />}
-              offIcon={<Moon className="h-4 w-4" />}
-            />
-          </button>
-
-          {/* Mobile Notification Popover (44x44 touch target) */}
-          <div ref={mobileNotifRef} className="relative shrink-0">
-            <button
-              type="button"
-              onClick={() => setNotifOpen((o) => !o)}
-              aria-label="查看提醒与待确认"
-              aria-expanded={notifOpen}
-              className="pressable relative flex h-11 w-11 items-center justify-center rounded-pill border border-line bg-panelSolid/90 text-inkSoft"
-            >
-              <Bell className="h-4 w-4" aria-hidden />
-              {totalNotif > 0 ? (
-                <span className="animate-qp-badge-pop absolute right-2.5 top-2.5 h-2 w-2 rounded-full bg-negative ring-2 ring-panelSolid" />
-              ) : null}
-            </button>
-            {renderNotifPopover("right-0 top-12")}
-          </div>
+          <>{marketStatus}</>
         </div>
 
-        {/* Mobile inline validation feedback if an invalid ticker was submitted */}
         {searchError ? (
           <div
             role="alert"

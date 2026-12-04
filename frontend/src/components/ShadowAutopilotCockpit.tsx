@@ -511,7 +511,7 @@ function ShadowAutopilotCockpitImpl({
                   className={clsx(
                     "rounded-pill px-2 py-0.5 font-semibold transition-colors",
                     displayCcy === "USD"
-                      ? "bg-accent text-white"
+                      ? "bg-accent text-onAccent"
                       : "text-muted hover:text-ink",
                   )}
                 >
@@ -523,7 +523,7 @@ function ShadowAutopilotCockpitImpl({
                   className={clsx(
                     "rounded-pill px-2 py-0.5 font-semibold transition-colors",
                     displayCcy === "CNY"
-                      ? "bg-accent text-white"
+                      ? "bg-accent text-onAccent"
                       : "text-muted hover:text-ink",
                   )}
                 >

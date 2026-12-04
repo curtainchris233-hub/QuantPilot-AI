@@ -1,7 +1,7 @@
 "use client";
 
 import dynamic from "next/dynamic";
-import { Suspense } from "react";
+import { Suspense, useCallback, useRef } from "react";
 import Link from "next/link";
 import clsx from "clsx";
 import {
@@ -28,6 +28,8 @@ import {
 import { inferCurrencyFromSymbol, labelOrderSide, normalizeSymbolInput } from "@/lib/format";
 import { TradingVisitorHub, type VisitorTradingTab } from "@/features/trading/TradingVisitorHub";
 import { useTradingHubState } from "@/features/trading/useTradingHubState";
+import { usePaperTradingState } from "@/features/trading/usePaperTradingState";
+import { PaperTradingDashboard } from "@/features/trading/PaperTradingDashboard";
 import type { TradingTab } from "@/features/trading/tradingHelpers";
 
 const TradingAccountsTab = dynamic(
@@ -73,6 +75,20 @@ const OnchainSpotRiskPanel = dynamic(() => import("@/components/OnchainSpotRiskP
 
 function TradingHubInner() {
   const th = useTradingHubState();
+  const paper = usePaperTradingState({
+    enabled: th.ready && th.canAccessPrivate,
+    refreshSignal: th.refreshSignal,
+  });
+  const managementRef = useRef<HTMLElement | null>(null);
+  const openManagement = useCallback(
+    (next?: TradingTab) => {
+      if (next) th.setTab(next);
+      window.requestAnimationFrame(() => {
+        managementRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+      });
+    },
+    [th],
+  );
   const {
     ready,
     canAccessPrivate,
@@ -142,9 +158,27 @@ function TradingHubInner() {
 
   return (
     <div className="space-y-3">
+      <PaperTradingDashboard
+        state={paper}
+        policy={policy}
+        overviewAccounts={accounts.map((acct) => ({
+          environment: acct.environment,
+          access_mode: acct.access_mode,
+        }))}
+        refreshing={refreshing || paper.refreshing}
+        onRefresh={handleGlobalRefresh}
+        onOpenManagement={openManagement}
+      />
+
+      <section
+        ref={managementRef}
+        id="trading-management"
+        aria-label="账户与风控管理"
+        className="space-y-3 border-t border-line pt-3"
+      >
       <div
         data-testid="page-admin-authorized-banner"
-        className="flex flex-wrap items-center justify-between gap-2 rounded-[14px] border border-positive/35 bg-positiveSoft/50 px-4 py-2.5 text-micro text-positive"
+        className="flex flex-wrap items-center justify-between gap-2 rounded-subcard border border-positive/35 bg-positiveSoft/50 px-4 py-2 text-micro text-positive"
       >
         <span className="inline-flex items-center gap-2 font-medium">
           <ShieldCheck className="h-4 w-4 shrink-0" aria-hidden />
@@ -152,12 +186,15 @@ function TradingHubInner() {
         </span>
       </div>
 
-      <PageHead
-        stage="策略与执行 · 模拟跟单与风控"
-        title="模拟交易（影子盘）与风控"
-        subtitle="集中管理多策略模拟交易（影子盘）、组合风控压测与券商账户；实盘下单需独立授权与硬风控校验。"
-        action={
-          <div className="flex flex-wrap items-center gap-2">
+      <div className="flex flex-wrap items-end justify-between gap-3">
+        <div className="min-w-0">
+          <h2 className="text-h3 font-semibold tracking-tight text-ink">账户、委托与风控管理</h2>
+          <p className="mt-0.5 max-w-[820px] text-nano leading-relaxed text-muted">
+            集中管理多策略模拟交易（影子盘）、组合风控压测与券商账户；实盘变更需独立授权与硬风控校验，并写入审计日志。
+            实盘通道默认关闭，本页第一屏不提供任何一键开启实盘的入口。
+          </p>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
             <Button
               variant="secondary"
               size="sm"
@@ -206,9 +243,8 @@ function TradingHubInner() {
                 </Button>
               )}
             </div>
-          </div>
-        }
-      />
+        </div>
+      </div>
 
       {policy ? (
         <Card
@@ -325,7 +361,7 @@ function TradingHubInner() {
                 className={clsx(
                   "pressable rounded-pill border px-2.5 py-0.5 font-medium transition-colors duration-fast",
                   tab === sub.id
-                    ? "border-accent bg-accent text-white"
+                    ? "border-accent bg-accent text-onAccent"
                     : "border-line bg-panelSolid text-inkSoft hover:border-accent/45",
                 )}
               >
@@ -355,7 +391,7 @@ function TradingHubInner() {
                 className={clsx(
                   "pressable rounded-pill border px-2.5 py-0.5 font-medium transition-colors duration-fast",
                   tab === sub.id
-                    ? "border-accent bg-accent text-white"
+                    ? "border-accent bg-accent text-onAccent"
                     : "border-line bg-panelSolid text-inkSoft hover:border-accent/45",
                 )}
               >
@@ -400,6 +436,8 @@ function TradingHubInner() {
         {tab === "portfolio_risk" ? <PortfolioRiskRadarPanel /> : null}
         {tab === "onchain" ? <OnchainSpotRiskPanel /> : null}
       </MotionPanel>
+
+      </section>
 
       <ConfirmDialog
         open={confirmState !== null}

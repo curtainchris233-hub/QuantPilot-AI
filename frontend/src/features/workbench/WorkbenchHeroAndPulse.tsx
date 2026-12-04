@@ -230,7 +230,7 @@ export function WorkbenchHeroAndPulse({ wb }: { wb: WorkbenchState }) {
                           className="h-full w-full"
                         />
                       ) : (
-                        <div className="flex h-full items-center text-nano text-mutedSoft">
+                        <div className="flex h-full items-center text-nano text-muted">
                           {card.symbol.startsWith("^") ? "指数快照" : "按需加载走势"}
                         </div>
                       )}

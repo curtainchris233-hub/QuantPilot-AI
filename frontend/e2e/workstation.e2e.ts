@@ -2183,10 +2183,13 @@ test.describe("QuantPilot AI v4.5.0 Web Workstation Smoke & 390px Responsive Sui
   });
 
   test("renders Settings plain-language system health status and data source honesty catalog", async ({ page }) => {
-    await page.goto("/settings", { waitUntil: "domcontentloaded" });
+    await page.goto("/settings", { waitUntil: "load" });
+    // 08 系统设置按「设置分类」切换参数表单：先看数据与行情，再看系统状态
+    await page.getByRole("tab", { name: "数据与行情" }).click();
+    await expect(page.getByText("数据来源说明（免费可用 vs 未接入付费数据）")).toBeVisible();
+    await page.getByRole("tab", { name: "系统状态" }).click();
     await expect(page.getByText("系统各项功能运行状态")).toBeVisible();
     await expect(page.getByText("本地量化引擎")).toBeVisible();
-    await expect(page.getByText("数据来源说明（免费可用 vs 未接入付费数据）")).toBeVisible();
     await expect(page.getByRole("button", { name: /导出脱敏诊断包/ }).first()).toBeVisible();
   });
 
@@ -2352,19 +2355,26 @@ test.describe("QuantPilot AI v4.5.0 Web Workstation Smoke & 390px Responsive Sui
   test("renders V5.4 4-step strategy workflow, K-line Indicator V2 & ledger signal overlay, and consolidated trading tabs", async ({
     page,
   }) => {
-    // 1. /strategy: 4-step human workflow + plain-Chinese status guide + backward-compatible ?tab=walk_forward
+    // 1. /strategy: 回测视图顶端「创建规则 → 历史回测 → 样本外验证 → 模拟交易」验证流程 + 左配置右结果
+    //    设计基准：docs/design/approved/reference/04-strategy.png（旧的四张大卡片说明已被批准设计替换）
     await page.goto("/strategy?tab=walk_forward", { waitUntil: "domcontentloaded" });
-    await expect(page.getByText("策略四步验证路线（点任意步骤直达对应工作区）")).toBeVisible();
-    await expect(page.getByText("① 选规则跑历史回测")).toBeVisible();
-    await expect(page.getByText("② 样本外与双倍成本抗压")).toBeVisible();
-    await expect(page.getByText("③ 前向独立虚拟盘模拟")).toBeVisible();
-    await expect(page.getByText("④ 正式提醒与守护暂停")).toBeVisible();
+    const validationFlow = page.getByRole("region", { name: "验证流程" });
+    await expect(validationFlow).toBeVisible();
+    for (const step of ["创建规则", "历史回测", "样本外验证", "模拟交易"]) {
+      await expect(validationFlow.getByText(step, { exact: true })).toBeVisible();
+    }
+    await expect(page.locator('[data-design-region="回测配置"]')).toBeVisible();
+    await expect(page.locator('[data-design-region="回测结果"]')).toBeVisible();
     await expect(page.getByRole("button", { name: "运行样本外检验", exact: true })).toBeVisible();
 
-    // 2. /trend: Indicator overlay selector + strategy ledger signal toggle
+    // 2. /trend: 指标叠加面板（默认收起，点「指标」展开）+ 策略账本信号开关
     await page.goto("/trend?symbol=NVDA", { waitUntil: "domcontentloaded" });
     const indSelect = page.getByLabel("选择要叠加到 K 线的趋势指标");
-    await expect(indSelect).toBeVisible();
+    // dev 模式首屏 hydration 未完成时点击会被吞掉，用 toPass 重试「展开面板 → 断言可见」
+    await expect(async () => {
+      await page.getByRole("button", { name: "指标", exact: true }).click();
+      await expect(indSelect).toBeVisible({ timeout: 1500 });
+    }).toPass({ timeout: 20_000 });
     await indSelect.selectOption("tpl:01_signal_forge_multi_confluence");
     await expect(page.getByText(/已叠：多指标共振信号锻造台/)).toBeVisible();
     await expect(page.getByRole("button", { name: /策略账本信号/ })).toBeVisible();
@@ -2502,8 +2512,9 @@ test.describe("QuantPilot AI v4.5.0 Web Workstation Smoke & 390px Responsive Sui
     await expect(arenaPanel.getByRole("button", { name: "发送精选速报邮件" })).toHaveCount(0);
 
     // 4. `/settings` shows Admin Login banner + email status card (without exposing visitor write form)
-    await page.goto("/settings", { waitUntil: "domcontentloaded" });
+    await page.goto("/settings", { waitUntil: "load" });
     await expect(page.getByTestId("page-admin-login-banner")).toBeVisible();
+    await page.getByRole("tab", { name: "消息与邮件" }).click();
     await expect(page.getByRole("heading", { name: /交易机会邮件提醒/ }).first()).toBeVisible();
     await expect(page.getByTestId("resend-vault-form")).toHaveCount(0);
 
@@ -2737,6 +2748,7 @@ test.describe("QuantPilot AI v4.5.0 Web Workstation Smoke & 390px Responsive Sui
     // 3. Admin session: Encrypted Email Vault save on `/settings` + Autopilot Run & Arena Digest on `/trading`
     viewerIsAdmin = true;
     await page.goto("/settings", { waitUntil: "load" });
+    await page.getByRole("tab", { name: "消息与邮件" }).click();
     const vaultForm = page.getByTestId("resend-vault-form");
     await expect(vaultForm).toBeVisible();
     await vaultForm.getByLabel("邮件发送密钥").fill("re_example_placeholder");
@@ -2770,11 +2782,11 @@ test.describe("QuantPilot AI v4.5.0 Web Workstation Smoke & 390px Responsive Sui
     if (!isMobile) {
       const primaryNav = page.locator('nav[aria-label="主导航"]');
       await expect(primaryNav).toBeVisible();
-      // 7 primary items in 3 investor workflow groups (excluding recent symbol pills)
-      await expect(primaryNav.locator("ul > li > a")).toHaveCount(7);
-      await expect(primaryNav.getByText("看盘发现")).toBeVisible();
-      await expect(primaryNav.getByText("深度分析")).toBeVisible();
-      await expect(primaryNav.getByText("策略执行")).toBeVisible();
+      // Flat 8-item navigation (approved design contract §1): no group captions,
+      // 系统设置 is the eighth item and /settings stays reachable.
+      await expect(primaryNav.locator("ul > li > a")).toHaveCount(8);
+      await expect(primaryNav.locator('a[href="/trading"]')).toHaveText("模拟交易");
+      await expect(primaryNav.locator('a[href="/settings"]')).toHaveText("系统设置");
       // 投研分析 is highlighted on /predictions
       await expect(primaryNav.locator('a[href="/predictions"]')).toHaveAttribute("aria-current", "page");
       // 系统设置 sits cleanly in the bottom utility dock inside aside
@@ -2795,19 +2807,19 @@ test.describe("QuantPilot AI v4.5.0 Web Workstation Smoke & 390px Responsive Sui
       );
     }
 
-    // Settings: default Red-Up / Green-Down ("cn") -> toggle to Green-Up / Red-Down ("us") & persist
-    await page.goto("/settings", { waitUntil: "domcontentloaded" });
-    await expect(page.locator("html")).toHaveAttribute("data-market-colors", "cn");
+    // Settings: 涨跌配色单选 → 「保存设置」后立即生效并写入本机偏好（草稿式保存，参考图行为）
+    await page.goto("/settings", { waitUntil: "load" });
     const colorCard = page.getByTestId("market-color-scheme-card");
     await expect(colorCard).toBeVisible();
-    await colorCard.getByRole("tab", { name: "绿涨红跌" }).click();
-    await expect(page.locator("html")).toHaveAttribute("data-market-colors", "us");
-    const stored = await page.evaluate(() => window.localStorage.getItem("qp.marketColors"));
-    expect(stored).toBe("us");
-
-    // Toggle back to CN Red-Up so subsequent tests see default
-    await colorCard.getByRole("tab", { name: "红涨绿跌" }).click();
+    await colorCard.getByRole("radio", { name: "红涨绿跌" }).click();
+    await page.getByRole("button", { name: "保存设置" }).click();
     await expect(page.locator("html")).toHaveAttribute("data-market-colors", "cn");
+    expect(await page.evaluate(() => window.localStorage.getItem("qp.marketColors"))).toBe("cn");
+
+    await colorCard.getByRole("radio", { name: "绿涨红跌" }).click();
+    await page.getByRole("button", { name: "保存设置" }).click();
+    await expect(page.locator("html")).toHaveAttribute("data-market-colors", "us");
+    expect(await page.evaluate(() => window.localStorage.getItem("qp.marketColors"))).toBe("us");
 
     expect(pageErrors).toEqual([]);
   });
@@ -2885,7 +2897,10 @@ test.describe("QuantPilot AI v4.5.0 Web Workstation Smoke & 390px Responsive Sui
     await page.goto("/", { waitUntil: "domcontentloaded" });
     if (!isMobile) {
       await expect(page.getByTestId("sidebar-admin-login")).toBeVisible();
+      // 顶栏管理员入口已按批准设计收进账号菜单（Navbar 顶栏只保留搜索/通知/账号）
+      await page.getByTestId("topbar-account-menu").click();
       await expect(page.getByTestId("topbar-admin-login")).toBeVisible();
+      await page.keyboard.press("Escape");
     } else {
       await page.getByRole("button", { name: "打开导航菜单" }).click();
       await expect(page.getByTestId("mobile-admin-login")).toBeVisible();

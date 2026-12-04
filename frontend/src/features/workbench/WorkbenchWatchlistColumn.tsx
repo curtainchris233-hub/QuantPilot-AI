@@ -317,7 +317,7 @@ export function WorkbenchWatchlistColumn({ wb }: { wb: WorkbenchState }) {
                       <button
                         type="submit"
                         disabled={watchBusy}
-                        className="pressable rounded-pill bg-accent px-2 py-0.5 text-nano font-medium text-white"
+                        className="pressable rounded-pill bg-accent px-2 py-0.5 text-nano font-medium text-onAccent"
                       >
                         保存
                       </button>

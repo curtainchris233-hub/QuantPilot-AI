@@ -1,80 +1,120 @@
 "use client";
 
-import dynamic from "next/dynamic";
-import Link from "next/link";
 import clsx from "clsx";
 import {
-  ChevronLeft,
-  ChevronRight,
-  Eye,
-  EyeOff,
+  BarChart3,
+  ChevronDown,
   History,
   Layers,
   Link2,
-  Pause,
-  Play,
-  SkipBack,
-  SkipForward,
+  PencilRuler,
+  RefreshCw,
   Sparkles,
+  Star,
 } from "lucide-react";
-import type { ChanlunPreset } from "@/lib/api";
+import type { ChanlunPreset, StructuralPlan } from "@/lib/api";
 import { DynamicChanlunChart as ChanlunChart } from "@/components/charts/dynamicCharts";
 import { Collapsible, IconSwap, InfoTip } from "@/components/motion";
 import {
   Badge,
   Button,
-  Card,
-  CardHeader,
+  EmptyBlock,
   ErrorBlock,
   LoadingBlock,
-  Notice,
   Pill,
-  SegmentedTabs,
+  QualityBadge,
   fmtMoney,
+  fmtNumber,
   fmtPct,
 } from "@/components/ui";
 import type { TrendWorkbenchState } from "./useTrendWorkbenchState";
-import { INTERVAL_OPTIONS, LAYER_META, PRESET_OPTIONS, outcomeMeta } from "./trendHelpers";
+import { TrendIndicatorDetail } from "./TrendIndicatorDetail";
+import { TrendReplayPanel } from "./TrendReplayPanel";
+import { TrendSignalTable } from "./TrendSignalTable";
+import {
+  INTERVAL_OPTIONS,
+  LAYER_META,
+  PRESET_OPTIONS,
+  UNAVAILABLE,
+  fmtSigned,
+  fmtVolumeZh,
+  type KeyLevelItem,
+} from "./trendHelpers";
 
-const ChanlunEventStudyCard = dynamic(
-  () => import("./ChanlunEventStudyCard").then((m) => m.ChanlunEventStudyCard),
-  { loading: () => <div className="glass-card min-h-[160px] p-4" /> },
-);
-const ChanlunPendingCard = dynamic(
-  () => import("@/components/ChanlunPendingCard").then((m) => m.ChanlunPendingCard),
-  { loading: () => <div className="glass-card min-h-[160px] p-4" /> },
-);
-const DirectionScorecardPanel = dynamic(
-  () => import("@/components/DirectionScorecardPanel").then((m) => m.DirectionScorecardPanel),
-  { loading: () => <div className="glass-card min-h-[180px] p-4" /> },
-);
+/** 后端缺计划字段时用显式「不可用」占位，图表与抽屉都不读假数据。 */
+const PLAN_FALLBACK: StructuralPlan = {
+  symbol: "",
+  currency: "USD",
+  mode: "LONG_FIRST",
+  direction: "NONE",
+  action: "UNAVAILABLE",
+  action_label: "计划不可用",
+  entry_zone: null,
+  trigger_price: null,
+  trigger_condition: "不可用",
+  stop_loss: null,
+  target_1: null,
+  target_2: null,
+  risk_reward_ratio: null,
+  invalidation_condition: null,
+  rationale: "不可用",
+};
 
+const BOTTOM_TABS = [
+  { id: "signals" as const, label: "交易信号" },
+  { id: "indicator" as const, label: "指标详情" },
+  { id: "replay" as const, label: "历史复盘" },
+];
+
+function StatCell({
+  label,
+  value,
+  tone,
+  title,
+}: {
+  label: string;
+  value: string;
+  tone?: "up" | "down" | "muted";
+  title?: string;
+}) {
+  return (
+    <div className="flex items-baseline gap-1" title={title}>
+      <dt className="shrink-0 text-muted">{label}</dt>
+      <dd
+        className={clsx(
+          "num truncate font-medium",
+          tone === "up" ? "text-up" : tone === "down" ? "text-down" : tone === "muted" ? "text-muted" : "text-ink",
+        )}
+      >
+        {value}
+      </dd>
+    </div>
+  );
+}
+
+/** 中栏：主图（K 线 + 成交量，面积最大）+ 下方交易信号/指标详情/历史复盘。 */
 export function TrendCenterStage({ tw }: { tw: TrendWorkbenchState }) {
   const {
     canAccessPrivate,
-    canMutateLocalResearch,
     symbol,
     interval,
-    linkedMtf,
-    setLinkedMtf,
-    linkedCrosshairTime,
-    setLinkedCrosshairTime,
-    preset,
-    setPreset,
-    maFilter,
-    setMaFilter,
-    sliderDraft,
-    setSliderDraft,
-    playing,
-    setPlaying,
-    revealOutcome,
-    setRevealOutcome,
-    layers,
     loading,
     refreshing,
     error,
     matchedAnalysis,
+    planSafe,
+    replaySafe,
     isReplayActive,
+    preset,
+    setPreset,
+    maFilter,
+    setMaFilter,
+    linkedMtf,
+    setLinkedMtf,
+    linkedCrosshairTime,
+    setLinkedCrosshairTime,
+    layers,
+    toggleLayer,
     companionSpec,
     linkedMtfQuery,
     matchedLinkedAnalysis,
@@ -88,115 +128,253 @@ export function TrendCenterStage({ tw }: { tw: TrendWorkbenchState }) {
     symbolLedgerSignalsQuery,
     ccy,
     confirmedStrokeCount,
+    headerQuote,
+    keyLevels,
+    momentum,
+    bottomTab,
+    setBottomTab,
+    indicatorPanelOpen,
+    setIndicatorPanelOpen,
+    drawPanelOpen,
+    setDrawPanelOpen,
+    inWatchlist,
+    watchPending,
     loadAnalysis,
+    handleToggleWatch,
     handleIntervalChange,
-    toggleLayer,
     enterReplay,
     exitReplay,
-    stepReplay,
-    handleJumpToScorecardCutoff,
-    jumpBookmark,
   } = tw;
 
+  const sym = matchedAnalysis?.canonical_symbol || symbol;
+  const name = matchedAnalysis?.name || "";
+  const quality = matchedAnalysis?.data_quality;
+  const indicatorOptions = indicatorLibQuery.data?.indicators || [];
+  const customIndicators = customIndicatorsQuery.data?.items || [];
+
+  const priceText =
+    typeof headerQuote.price === "number"
+      ? fmtMoney(headerQuote.price, 2, ccy)
+      : UNAVAILABLE;
+  const changeText =
+    typeof headerQuote.change === "number" ? fmtSigned(headerQuote.change) : "—";
+  const changePctText =
+    typeof headerQuote.changePct === "number" ? `${fmtSigned(headerQuote.changePct)}%` : "—";
+  const changeTone =
+    typeof headerQuote.changePct === "number"
+      ? headerQuote.changePct > 0
+        ? "text-up"
+        : headerQuote.changePct < 0
+          ? "text-down"
+          : "text-inkSoft"
+      : "text-muted";
+
+  const priceLines = keyLevels
+    .filter((lv: KeyLevelItem) => lv.key !== "strongSupport" && typeof lv.price === "number")
+    .map((lv: KeyLevelItem) => ({
+      price: lv.price as number,
+      title: lv.label,
+      color:
+        lv.key === "resistance"
+          ? "rgba(207, 48, 74, 0.75)"
+          : "rgba(19, 131, 79, 0.75)",
+      dotted: lv.key === "support",
+      labelColor: lv.key === "resistance" ? "#C73249" : "#13834F",
+      labelBorder:
+        lv.key === "resistance" ? "rgba(215,68,89,0.35)" : "rgba(19,131,79,0.35)",
+    }));
+
   return (
-    <div className="order-1 min-w-0 space-y-3 xl:order-2">
-      <Card>
-        {/* Chart Toolbar: Timeframes + Chanlun Pro Presets + Layer Toggles */}
-        <div className="space-y-2 border-b border-line px-3 py-2">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex flex-wrap items-center gap-2">
-              <SegmentedTabs
-                ariaLabel="K 线周期切换"
-                size="xs"
-                value={interval}
-                onChange={handleIntervalChange}
-                items={INTERVAL_OPTIONS.map((opt) => ({ id: opt.id, label: opt.label }))}
-              />
-
-              <SegmentedTabs
-                ariaLabel="缠论成笔口径切换"
-                size="xs"
-                variant="frosted"
-                value={preset}
-                onChange={(next) => setPreset(next as ChanlunPreset)}
-                items={PRESET_OPTIONS.map((opt) => ({ id: opt.id, label: opt.label }))}
-              />
-
-              <div className="inline-flex items-center gap-1">
+    <div className="order-1 flex min-h-0 min-w-0 flex-col gap-2 md:order-none">
+      <section data-design-region="K线图与成交量" className="glass-card shrink-0">
+        {/* 标的与行情表头 */}
+        <div className="px-3 pt-2.5">
+          <div className="flex flex-wrap items-start justify-between gap-x-3 gap-y-1">
+            <div className="min-w-0">
+              <div className="flex min-w-0 flex-wrap items-center gap-1.5">
                 <button
                   type="button"
-                  aria-pressed={maFilter}
-                  onClick={() => setMaFilter((v) => !v)}
-                  className={clsx(
-                    "pressable rounded-pill border px-2 py-0.5 text-nano font-medium transition-colors duration-fast",
-                    maFilter
-                      ? "border-caution/45 bg-cautionSoft text-caution"
-                      : "border-line bg-panelSolid text-muted hover:text-ink",
-                  )}
+                  onClick={() => loadAnalysis({ forceRefresh: true })}
+                  className="pressable inline-flex items-center gap-1 rounded-control text-lead font-semibold text-ink hover:text-accentStrong"
+                  title={`刷新 ${sym} 走势数据`}
                 >
-                  MA60 逆势标注
+                  <span className="num">{sym}</span>
+                  <RefreshCw className={clsx("h-3.5 w-3.5 text-muted", refreshing && "animate-spin")} aria-hidden />
                 </button>
-                <InfoTip text="开启后不隐藏逆势买卖点，仅对低于 MA60 的买点或高于 MA60 的卖点附加逆势风险标签，兼顾抄底一买与顺势风控。" />
+                <span className="max-w-[180px] truncate text-label text-muted" title={name}>
+                  {name}
+                </span>
+                <QualityBadge quality={quality?.quality_status} asOf={quality?.fetched_at} />
+                {isReplayActive ? <Pill tone="caution">回放截点视角</Pill> : null}
               </div>
-
-              <button
-                type="button"
-                aria-pressed={linkedMtf}
-                onClick={() => {
-                  setLinkedMtf((v) => !v);
-                  setLinkedCrosshairTime(null);
-                }}
-                className={clsx(
-                  "pressable inline-flex items-center gap-1 rounded-pill border px-2 py-0.5 text-nano font-medium transition-colors duration-fast",
-                  linkedMtf
-                    ? "border-accent/45 bg-accentSoft text-accentStrong"
-                    : "border-line bg-panelSolid text-muted hover:text-ink",
+              <div className="mt-0.5 flex flex-wrap items-baseline gap-x-2 gap-y-0">
+                <span className="num text-[26px] font-semibold leading-8 tracking-tight text-ink">
+                  {priceText}
+                </span>
+                <span className={clsx("num text-lead font-semibold", changeTone)}>{changeText}</span>
+                <span className={clsx("num text-lead font-semibold", changeTone)}>{changePctText}</span>
+                {headerQuote.fromQuote ? null : (
+                  <span className="text-nano text-muted">（按 K 线收盘口径）</span>
                 )}
-                title="开启 1d / 4h / 1h 双周期因果联动十字准星对比"
-              >
-                <Link2 className="h-3 w-3" aria-hidden />
-                MTF 联动 ({companionSpec.label})
-              </button>
+              </div>
             </div>
 
-            {matchedAnalysis ? (
-              <span className="num inline-flex items-center gap-1 text-nano text-muted">
-                <span>
-                  确认笔 {confirmedStrokeCount} · 中枢 {matchedAnalysis.chanlun.zhongshu.length} · 信号{" "}
-                  {matchedAnalysis.chanlun.signals.length}
-                </span>
-                <InfoTip text="中枢是连续三笔价格重叠形成的多空筹码密集区 [ZD, ZG]。实用新笔需 4 合并 K 成笔，严格五K采用经典 5 合并 K 两阶段扫描并过滤孤立噪点。" />
-              </span>
-            ) : null}
+            <div className="flex flex-wrap items-start justify-end gap-2">
+              <dl className="grid grid-cols-3 gap-x-3 gap-y-0 text-nano">
+                <StatCell label="今开" value={headerQuote.open != null ? fmtMoney(headerQuote.open, 2, ccy) : UNAVAILABLE} />
+                <StatCell
+                  label="最高"
+                  value={headerQuote.high != null ? fmtMoney(headerQuote.high, 2, ccy) : UNAVAILABLE}
+                  tone="up"
+                />
+                <StatCell
+                  label="成交量"
+                  value={fmtVolumeZh(headerQuote.volume)}
+                  title="当前报价成交量（股/张），非成交额"
+                />
+                <StatCell label="昨收" value={headerQuote.prevClose != null ? fmtMoney(headerQuote.prevClose, 2, ccy) : UNAVAILABLE} />
+                <StatCell
+                  label="最低"
+                  value={headerQuote.low != null ? fmtMoney(headerQuote.low, 2, ccy) : UNAVAILABLE}
+                  tone="down"
+                />
+                <StatCell
+                  label="成交额"
+                  value={UNAVAILABLE}
+                  tone="muted"
+                  title="后端行情接口未提供成交额口径，按「缺失不填估算值」规则留空"
+                />
+              </dl>
+              <Button
+                size="sm"
+                variant="secondary"
+                onClick={handleToggleWatch}
+                loading={watchPending}
+                aria-pressed={canAccessPrivate ? inWatchlist : undefined}
+                className="!min-h-[30px] !px-2.5 !py-1 !text-label"
+                title={
+                  !canAccessPrivate
+                    ? "登录后可保存个人自选监测"
+                    : inWatchlist
+                      ? "已在自选监测池，点击移出"
+                      : "加入自选监测池"
+                }
+                icon={
+                  <IconSwap
+                    active={canAccessPrivate && inWatchlist}
+                    className="h-3.5 w-3.5"
+                    onIcon={<Star className="h-3.5 w-3.5 fill-current" />}
+                    offIcon={<Star className="h-3.5 w-3.5" />}
+                  />
+                }
+              >
+                {canAccessPrivate && inWatchlist ? "已加入自选" : "加入自选"}
+              </Button>
+            </div>
           </div>
+        </div>
 
-          <div className="flex flex-wrap items-center gap-1" aria-label="缠论画线图层开关">
-            <Layers className="mr-0.5 h-3.5 w-3.5 text-muted" aria-hidden />
-            {LAYER_META.map((l) => {
-              const on = layers[l.key];
+        {/* 周期切换 + 指标/画线/历史回放 */}
+        <div className="mt-1.5 flex flex-wrap items-center justify-between gap-1 border-t border-line/70 px-2.5 py-1">
+          <div
+            role="tablist"
+            aria-label="K 线周期切换"
+            className="flex min-w-0 items-center gap-0.5 overflow-x-auto"
+          >
+            {INTERVAL_OPTIONS.map((opt) => {
+              const active = interval === opt.id;
               return (
                 <button
-                  key={l.key}
+                  key={opt.id}
                   type="button"
-                  title={l.hint}
-                  aria-pressed={on}
-                  onClick={() => toggleLayer(l.key)}
+                  role="tab"
+                  aria-selected={active}
+                  onClick={() => handleIntervalChange(opt.id)}
                   className={clsx(
-                    "pressable rounded-pill border px-2 py-0.5 text-nano font-medium transition-colors duration-fast",
-                    on
-                      ? "border-accent/40 bg-accentSoft text-accentStrong"
-                      : "border-line bg-panelSolid text-muted hover:text-ink",
+                    "pressable -mb-px whitespace-nowrap border-b-2 px-2 py-1 text-label font-medium transition-colors duration-fast",
+                    active
+                      ? "border-accent text-accentStrong"
+                      : "border-transparent text-inkSoft hover:text-ink",
                   )}
                 >
-                  {l.label}
+                  {opt.label}
                 </button>
               );
             })}
           </div>
+          <div className="flex shrink-0 items-center gap-1">
+            <button
+              type="button"
+              aria-expanded={indicatorPanelOpen}
+              onClick={() => {
+                setIndicatorPanelOpen((v) => !v);
+                if (!indicatorPanelOpen) setDrawPanelOpen(false);
+              }}
+              className={clsx(
+                "pressable inline-flex items-center gap-1 rounded-control border px-2 py-1 text-nano font-medium",
+                indicatorPanelOpen || selectedIndicatorRef
+                  ? "border-accent/45 bg-accentSoft text-accentStrong"
+                  : "border-line bg-panelSolid text-inkSoft hover:text-ink",
+              )}
+            >
+              <BarChart3 className="h-3.5 w-3.5" aria-hidden />
+              指标
+              <ChevronDown
+                className={clsx("h-3 w-3 transition-transform duration-fast", indicatorPanelOpen && "rotate-180")}
+                aria-hidden
+              />
+            </button>
+            <button
+              type="button"
+              aria-expanded={drawPanelOpen}
+              onClick={() => {
+                setDrawPanelOpen((v) => !v);
+                if (!drawPanelOpen) setIndicatorPanelOpen(false);
+              }}
+              className={clsx(
+                "pressable inline-flex items-center gap-1 rounded-control border px-2 py-1 text-nano font-medium",
+                drawPanelOpen
+                  ? "border-accent/45 bg-accentSoft text-accentStrong"
+                  : "border-line bg-panelSolid text-inkSoft hover:text-ink",
+              )}
+            >
+              <PencilRuler className="h-3.5 w-3.5" aria-hidden />
+              画线
+              <ChevronDown
+                className={clsx("h-3 w-3 transition-transform duration-fast", drawPanelOpen && "rotate-180")}
+                aria-hidden
+              />
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                if (isReplayActive) {
+                  exitReplay();
+                } else {
+                  enterReplay();
+                }
+              }}
+              disabled={!matchedAnalysis || (!isReplayActive && (matchedAnalysis?.replay.total_bars ?? 0) < 15)}
+              aria-pressed={isReplayActive}
+              className={clsx(
+                "pressable inline-flex items-center gap-1 rounded-control border px-2 py-1 text-nano font-medium disabled:opacity-55",
+                isReplayActive
+                  ? "border-caution/50 bg-cautionSoft text-caution"
+                  : "border-line bg-panelSolid text-inkSoft hover:text-ink",
+              )}
+              title={isReplayActive ? "退出历史回放返回最新 K 线" : "进入零未来函数历史回放"}
+            >
+              <History className="h-3.5 w-3.5" aria-hidden />
+              {isReplayActive ? "退出回放" : "历史回放"}
+            </button>
+          </div>
+        </div>
 
-          <div className="flex min-w-0 flex-wrap items-center justify-between gap-2 border-t border-line/70 pt-2 text-nano">
-            <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">
-              <span className="inline-flex items-center gap-1 font-medium text-inkSoft">
+        {/* 指标叠加面板 */}
+        <Collapsible open={indicatorPanelOpen}>
+          <div className="space-y-1.5 border-t border-line/60 bg-panelAlt/40 px-2.5 py-2">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="inline-flex items-center gap-1 text-nano font-medium text-inkSoft">
                 <Sparkles className="h-3.5 w-3.5 text-accent" aria-hidden />
                 叠加趋势指标
               </span>
@@ -204,19 +382,19 @@ export function TrendCenterStage({ tw }: { tw: TrendWorkbenchState }) {
                 aria-label="选择要叠加到 K 线的趋势指标"
                 value={selectedIndicatorRef}
                 onChange={(e) => setSelectedIndicatorRef(e.target.value)}
-                className="h-9 sm:h-7 w-full min-w-0 max-w-full rounded-control border border-lineStrong bg-panelSolid px-2 text-nano text-ink outline-none focus:border-accent sm:w-auto sm:max-w-[260px]"
+                className="h-7 min-w-0 max-w-full flex-1 rounded-control border border-lineStrong bg-panelSolid px-2 text-nano text-ink outline-none focus:border-accent sm:max-w-[300px] sm:flex-none"
               >
-                <option value="">不叠加额外指标（仅看走势结构 + MACD）</option>
+                <option value="">不叠加额外指标（仅走势结构 + 均线 + MACD）</option>
                 <optgroup label="内置常用指标">
-                  {(indicatorLibQuery.data?.indicators || []).map((ind) => (
+                  {indicatorOptions.map((ind) => (
                     <option key={ind.id} value={`tpl:${ind.id}`}>
                       {ind.name_zh}
                     </option>
                   ))}
                 </optgroup>
-                {(customIndicatorsQuery.data?.items || []).length > 0 ? (
+                {customIndicators.length > 0 ? (
                   <optgroup label="我保存的自定义指标">
-                    {(customIndicatorsQuery.data?.items || []).map((src) => (
+                    {customIndicators.map((src) => (
                       <option key={src.id} value={`src:${src.id}`}>
                         {src.name_zh}
                       </option>
@@ -228,7 +406,7 @@ export function TrendCenterStage({ tw }: { tw: TrendWorkbenchState }) {
                 <button
                   type="button"
                   onClick={() => setSelectedIndicatorRef("")}
-                  className="pressable rounded-pill border border-line bg-panelSolid px-2 py-0.5 text-muted hover:text-ink"
+                  className="pressable rounded-pill border border-line bg-panelSolid px-2 py-0.5 text-nano text-muted hover:text-ink"
                 >
                   清除指标
                 </button>
@@ -237,12 +415,13 @@ export function TrendCenterStage({ tw }: { tw: TrendWorkbenchState }) {
                 <Badge tone="neutral">计算指标中…</Badge>
               ) : indicatorOverlayQuery.data ? (
                 <Badge tone="accent">
-                  已叠：{indicatorOverlayQuery.data.name_zh}（历史点位 {indicatorOverlayQuery.data.signals.length}）
+                  已叠：{indicatorOverlayQuery.data.name_zh}（历史点位{" "}
+                  {indicatorOverlayQuery.data.signals.length}）
                 </Badge>
               ) : null}
+              <InfoTip text="叠加指标来自引擎指标库（/api/engine/*），点位为历史回溯预览；圆点为指标预览信号，与已入账策略信号严格分色。" />
             </div>
-
-            <div className="flex flex-wrap items-center gap-1.5">
+            <div className="flex flex-wrap items-center gap-1.5 text-nano">
               {canAccessPrivate ? (
                 <>
                   <button
@@ -250,375 +429,276 @@ export function TrendCenterStage({ tw }: { tw: TrendWorkbenchState }) {
                     aria-pressed={showLedgerSignals}
                     onClick={() => setShowLedgerSignals((v) => !v)}
                     className={clsx(
-                      "pressable inline-flex items-center gap-1 rounded-pill border px-2.5 py-0.5 font-medium transition-colors duration-fast",
+                      "pressable inline-flex items-center gap-1 rounded-pill border px-2 py-0.5 font-medium",
                       showLedgerSignals
                         ? "border-positive/45 bg-positiveSoft/70 text-positive"
                         : "border-line bg-panelSolid text-muted hover:text-ink",
                     )}
-                    title="在 K 线上标注当前标的已入账的正式或影子策略买卖点，与指标预览点位严格分色区分"
+                    title="在 K 线上标注该标的已入账的正式或影子策略买卖点，与指标预览点位分色区分"
                   >
                     策略账本信号
                     {symbolLedgerSignalsQuery.data ? ` (${symbolLedgerSignalsQuery.data.items.length})` : ""}
                   </button>
                   {(symbolLedgerSignalsQuery.data?.items.length || 0) > 0 ? (
-                    <Link href="/signals?tab=formal" className="pressable text-accent hover:underline">
+                    <a href="/signals?tab=formal" className="pressable text-accent hover:underline">
                       查看信号账本 →
-                    </Link>
+                    </a>
                   ) : null}
                 </>
               ) : (
-                <span className="text-muted">圆点=指标历史回溯预览</span>
+                <span className="text-muted">访客可叠加指标预览；策略账本信号需登录</span>
               )}
             </div>
           </div>
-        </div>
+        </Collapsible>
 
-        {isReplayActive && matchedAnalysis ? (
-          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-caution/40 bg-cautionSoft/45 px-3 py-2 text-micro">
-            <div className="flex flex-wrap items-center gap-2">
-              <Pill tone="caution">历史回放模式生效中 · 下单已锁定</Pill>
-              <span className="font-semibold text-ink">
-                当前截断日期：<span className="num">{matchedAnalysis.replay.cutoff_label}</span>
-              </span>
-              <span className="num text-inkSoft">
-                截点收盘 {fmtMoney(matchedAnalysis.replay.cutoff_close, 2, ccy)} · 隐藏后续{" "}
-                {matchedAnalysis.replay.remaining_future_bars} 根 K 线（零未来函数重算）
-              </span>
-            </div>
-            <Button size="sm" variant="secondary" onClick={exitReplay}>
-              退出回放返回最新 K 线
-            </Button>
-          </div>
-        ) : null}
-
-        {matchedAnalysis?.degraded_interval_note ? (
-          <div className="border-b border-line px-3 py-2">
-            <Notice tone="info">{matchedAnalysis.degraded_interval_note}</Notice>
-          </div>
-        ) : null}
-
-        {loading && !matchedAnalysis ? (
-          <LoadingBlock label={`正在计算 ${symbol} 缠论分型/笔/中枢与三周期共振…`} rows={8} />
-        ) : error ? (
-          <ErrorBlock
-            title="趋势结构计算失败"
-            message={error}
-            onRetry={() => loadAnalysis({ forceRefresh: true })}
-          />
-        ) : matchedAnalysis ? (
-          <div className={clsx("space-y-3 p-2.5 transition-opacity duration-fast", refreshing && "opacity-75")}>
-            <ChanlunChart
-              bars={matchedAnalysis.chanlun.bars}
-              symbol={matchedAnalysis.canonical_symbol}
-              ghostFutureBars={matchedAnalysis.replay.ghost_future_bars}
-              fractals={matchedAnalysis.chanlun.fractals}
-              strokes={matchedAnalysis.chanlun.strokes}
-              segments={matchedAnalysis.chanlun.segments}
-              zhongshu={matchedAnalysis.chanlun.zhongshu}
-              signals={matchedAnalysis.chanlun.signals}
-              pending={matchedAnalysis.chanlun.pending || []}
-              plan={matchedAnalysis.plan}
-              layers={layers}
-              currency={ccy}
-              intervalLabel={matchedAnalysis.interval_label}
-              isIntraday={
-                matchedAnalysis.effective_interval === "60m" ||
-                matchedAnalysis.effective_interval === "4h" ||
-                matchedAnalysis.effective_interval === "240m"
-              }
-              replayMode={isReplayActive}
-              replayCutoffLabel={matchedAnalysis.replay.cutoff_label}
-              linkedCrosshairTime={linkedMtf ? linkedCrosshairTime : null}
-              onCrosshairTimeChange={linkedMtf ? setLinkedCrosshairTime : undefined}
-              indicatorOverlay={selectedIndicatorRef ? indicatorOverlayQuery.data || null : null}
-              ledgerSignals={
-                canAccessPrivate && showLedgerSignals ? symbolLedgerSignalsQuery.data?.items || [] : []
-              }
-              height={420}
-            />
-
-            {linkedMtf ? (
-              <div className="rounded-subcard border border-accent/30 bg-panelAlt/40 p-2.5">
-                <div className="mb-2 flex items-center justify-between text-nano">
-                  <span className="inline-flex items-center gap-1.5 font-semibold text-accentStrong">
-                    <Link2 className="h-3.5 w-3.5" aria-hidden />
-                    联动次周期（{companionSpec.label} · {companionSpec.id}）因果十字准星对齐
-                  </span>
-                  <span className="text-muted">仅对齐已闭合完成 K 线，杜绝高周期前视</span>
-                </div>
-                {linkedMtfQuery.isLoading ? (
-                  <LoadingBlock label={`正在同步 ${symbol} ${companionSpec.label} 结构…`} rows={3} />
-                ) : matchedLinkedAnalysis ? (
-                  <ChanlunChart
-                    bars={matchedLinkedAnalysis.chanlun.bars}
-                    symbol={matchedLinkedAnalysis.canonical_symbol}
-                    fractals={matchedLinkedAnalysis.chanlun.fractals}
-                    strokes={matchedLinkedAnalysis.chanlun.strokes}
-                    segments={matchedLinkedAnalysis.chanlun.segments}
-                    zhongshu={matchedLinkedAnalysis.chanlun.zhongshu}
-                    signals={matchedLinkedAnalysis.chanlun.signals}
-                    pending={matchedLinkedAnalysis.chanlun.pending || []}
-                    plan={matchedLinkedAnalysis.plan}
-                    layers={layers}
-                    currency={ccy}
-                    intervalLabel={matchedLinkedAnalysis.interval_label}
-                    isIntraday={
-                      matchedLinkedAnalysis.effective_interval === "60m" ||
-                      matchedLinkedAnalysis.effective_interval === "4h" ||
-                      matchedLinkedAnalysis.effective_interval === "240m"
-                    }
-                    replayMode={isReplayActive}
-                    linkedCrosshairTime={linkedCrosshairTime}
-                    onCrosshairTimeChange={setLinkedCrosshairTime}
-                    height={280}
-                  />
-                ) : null}
-              </div>
-            ) : null}
-          </div>
-        ) : null}
-      </Card>
-
-      {matchedAnalysis?.chanlun.signal_stats ? (
-        <ChanlunEventStudyCard
-          stats={matchedAnalysis.chanlun.signal_stats}
-          intervalLabel={matchedAnalysis.interval_label}
-        />
-      ) : null}
-
-      {matchedAnalysis ? (
-        <ChanlunPendingCard
-          pending={matchedAnalysis.chanlun.pending || []}
-          divergences={matchedAnalysis.chanlun.divergences || []}
-          diagnostics={matchedAnalysis.chanlun.diagnostics}
-          currency={ccy}
-          onJumpBar={enterReplay}
-          totalBars={matchedAnalysis.replay.total_bars}
-        />
-      ) : null}
-
-      {matchedAnalysis ? (
-        <Card>
-          <CardHeader
-            title={
-              <span className="flex items-center gap-1.5 text-body">
-                <History className="h-4 w-4 text-accent" aria-hidden />
-                历史回放检验台 · 「当时到底能不能看出来？」
-              </span>
-            }
-            description="严格以截断切片重算笔/中枢、共振与风控计划，杜绝事后重绘；支持键盘 ← / → 单步、Space 播放、Esc 退出。"
-            aside={
-              isReplayActive ? (
-                <Button size="sm" variant="secondary" onClick={exitReplay}>
-                  退出回放返回最新
-                </Button>
-              ) : (
-                <Button
-                  size="sm"
-                  variant="primary"
-                  onClick={() => enterReplay()}
-                  disabled={matchedAnalysis.replay.total_bars < 15}
-                  icon={<History className="h-3.5 w-3.5" aria-hidden />}
+        {/* 画线（缠论图层与成笔口径）面板 */}
+        <Collapsible open={drawPanelOpen}>
+          <div className="space-y-1.5 border-t border-line/60 bg-panelAlt/40 px-2.5 py-2">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="text-nano font-medium text-inkSoft">成笔口径</span>
+              {PRESET_OPTIONS.map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  aria-pressed={preset === opt.id}
+                  title={opt.hint}
+                  onClick={() => setPreset(opt.id as ChanlunPreset)}
+                  className={clsx(
+                    "pressable rounded-pill border px-2 py-0.5 text-nano font-medium",
+                    preset === opt.id
+                      ? "border-accent/45 bg-accentSoft text-accentStrong"
+                      : "border-line bg-panelSolid text-muted hover:text-ink",
+                  )}
                 >
-                  进入历史回放
-                </Button>
-              )
-            }
-          />
-
-          {(matchedAnalysis.replay.signal_bookmarks || []).length > 0 ? (
-            <div className="flex flex-wrap items-center gap-1.5 border-t border-line px-3 py-2 text-nano">
-              <span className="text-muted">一键穿越至历史买卖点：</span>
-              {(matchedAnalysis.replay.signal_bookmarks || []).slice(-6).map((bm) => {
-                const selected = isReplayActive && matchedAnalysis.replay.cutoff_index === bm.bar_idx;
+                  {opt.label}
+                </button>
+              ))}
+              <span className="mx-1 h-3.5 w-px bg-line" aria-hidden />
+              <button
+                type="button"
+                aria-pressed={maFilter}
+                onClick={() => setMaFilter((v) => !v)}
+                title="开启后不隐藏逆势买卖点，仅对低于 MA60 的买点或高于 MA60 的卖点附加逆势风险标签"
+                className={clsx(
+                  "pressable rounded-pill border px-2 py-0.5 text-nano font-medium",
+                  maFilter
+                    ? "border-caution/45 bg-cautionSoft text-caution"
+                    : "border-line bg-panelSolid text-muted hover:text-ink",
+                )}
+              >
+                MA60 逆势标注
+              </button>
+              <button
+                type="button"
+                aria-pressed={linkedMtf}
+                onClick={() => {
+                  setLinkedMtf((v) => !v);
+                  setLinkedCrosshairTime(null);
+                }}
+                title="开启 1d / 4h / 1h 双周期因果联动十字准星对比"
+                className={clsx(
+                  "pressable inline-flex items-center gap-1 rounded-pill border px-2 py-0.5 text-nano font-medium",
+                  linkedMtf
+                    ? "border-accent/45 bg-accentSoft text-accentStrong"
+                    : "border-line bg-panelSolid text-muted hover:text-ink",
+                )}
+              >
+                <Link2 className="h-3 w-3" aria-hidden />
+                MTF 联动（{companionSpec.label}）
+              </button>
+            </div>
+            <div className="flex flex-wrap items-center gap-1">
+              <Layers className="mr-0.5 h-3.5 w-3.5 text-muted" aria-hidden />
+              {LAYER_META.map((layer) => {
+                const on = layers[layer.key];
                 return (
                   <button
-                    key={`${bm.code}-${bm.bar_idx}`}
+                    key={layer.key}
                     type="button"
-                    aria-pressed={selected}
-                    title={selected ? "再次点击退出回放" : `穿越至 ${bm.label} ${bm.code}`}
-                    onClick={() => (selected ? exitReplay() : enterReplay(bm.bar_idx))}
+                    title={layer.hint}
+                    aria-pressed={on}
+                    onClick={() => toggleLayer(layer.key)}
                     className={clsx(
-                      "pressable num inline-flex items-center gap-1 rounded border px-2 py-0.5 font-medium transition-colors duration-fast",
-                      selected
-                        ? "border-accent bg-accent text-white"
-                        : bm.side === "BUY"
-                          ? "border-positive/30 bg-positiveSoft text-positive hover:border-positive"
-                          : "border-negative/30 bg-negativeSoft text-negative hover:border-negative",
+                      "pressable rounded-pill border px-2 py-0.5 text-nano font-medium",
+                      on
+                        ? "border-accent/40 bg-accentSoft text-accentStrong"
+                        : "border-line bg-panelSolid text-muted hover:text-ink",
                     )}
                   >
-                    <span>{bm.code}</span>
-                    <span className="opacity-85">{bm.label}</span>
+                    {layer.label}
                   </button>
                 );
               })}
             </div>
-          ) : null}
+            {matchedAnalysis ? (
+              <p className="num text-nano text-muted">
+                确认笔 {confirmedStrokeCount} · 中枢 {matchedAnalysis.chanlun.zhongshu.length} · 信号{" "}
+                {matchedAnalysis.chanlun.signals.length} · 分型 {matchedAnalysis.chanlun.fractals.length}
+              </p>
+            ) : null}
+          </div>
+        </Collapsible>
 
-          <Collapsible open={isReplayActive}>
-            <div className="space-y-2.5 border-t border-line bg-panelAlt/60 px-3 py-3">
-              <div className="flex flex-wrap items-center justify-between gap-2 text-micro">
-                <div className="flex flex-wrap items-center gap-2">
-                  <Badge tone="accent">
-                    截点 #{matchedAnalysis.replay.cutoff_index + 1} / {matchedAnalysis.replay.total_bars}
-                  </Badge>
-                  <span className="num font-semibold text-ink">{matchedAnalysis.replay.cutoff_label}</span>
-                  <span className="num text-inkSoft">
-                    收盘 {fmtMoney(matchedAnalysis.replay.cutoff_close, 2, ccy)}
-                  </span>
-                </div>
-                <span className="num text-nano text-muted">
-                  截点后还有 {matchedAnalysis.replay.remaining_future_bars} 根未知 K 线
-                </span>
-              </div>
+        {/* 主图 + 成交量 */}
+        <div className={clsx("px-2 pb-2 pt-1.5 transition-opacity duration-fast", refreshing && "opacity-80")}>
+          {error ? (
+            <ErrorBlock
+              title="趋势结构计算失败"
+              message={error}
+              onRetry={() => loadAnalysis({ forceRefresh: true })}
+            />
+          ) : matchedAnalysis ? (
+            <div className="min-w-0">
+              <ChanlunChart
+                bars={matchedAnalysis.chanlun.bars}
+                symbol={matchedAnalysis.canonical_symbol}
+                ghostFutureBars={replaySafe?.ghost_future_bars || []}
+                fractals={matchedAnalysis.chanlun.fractals}
+                strokes={matchedAnalysis.chanlun.strokes}
+                segments={matchedAnalysis.chanlun.segments}
+                zhongshu={matchedAnalysis.chanlun.zhongshu}
+                signals={matchedAnalysis.chanlun.signals}
+                pending={matchedAnalysis.chanlun.pending || []}
+                plan={planSafe ?? PLAN_FALLBACK}
+                layers={layers}
+                currency={ccy}
+                intervalLabel={matchedAnalysis.interval_label}
+                isIntraday={
+                  matchedAnalysis.effective_interval === "60m" ||
+                  matchedAnalysis.effective_interval === "4h" ||
+                  matchedAnalysis.effective_interval === "240m"
+                }
+                replayMode={isReplayActive}
+                replayCutoffLabel={replaySafe?.cutoff_label || null}
+                linkedCrosshairTime={linkedMtf ? linkedCrosshairTime : null}
+                onCrosshairTimeChange={linkedMtf ? setLinkedCrosshairTime : undefined}
+                indicatorOverlay={selectedIndicatorRef ? indicatorOverlayQuery.data || null : null}
+                ledgerSignals={
+                  canAccessPrivate && showLedgerSignals ? symbolLedgerSignalsQuery.data?.items || [] : []
+                }
+                priceLines={priceLines}
+                height={226}
+                subHeight={106}
+              />
 
-              <div className="flex items-center gap-2">
-                <label htmlFor="replay-cutoff-slider" className="sr-only">
-                  历史回放 K 线位置滑块
-                </label>
-                <input
-                  id="replay-cutoff-slider"
-                  type="range"
-                  min={10}
-                  max={Math.max(10, matchedAnalysis.replay.total_bars - 2)}
-                  value={sliderDraft ?? matchedAnalysis.replay.cutoff_index}
-                  onChange={(e) => {
-                    setPlaying(false);
-                    setSliderDraft(Number(e.target.value));
-                  }}
-                  className="h-1.5 w-full cursor-pointer accent-accent"
-                />
-              </div>
+              {matchedAnalysis.degraded_interval_note ? (
+                <p className="mt-1 rounded-control border border-caution/40 bg-cautionSoft/40 px-2 py-1 text-nano text-ink">
+                  {matchedAnalysis.degraded_interval_note}
+                </p>
+              ) : null}
 
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex flex-wrap items-center gap-1.5">
-                  <Button
-                    size="sm"
-                    variant="secondary"
-                    onClick={() => jumpBookmark(-1)}
-                    title="跳至前一个缠论买卖点"
-                    icon={<SkipBack className="h-3.5 w-3.5" aria-hidden />}
-                  >
-                    上一信号
-                  </Button>
-                  <Button
-                    size="sm"
-                    variant="secondary"
-                    onClick={() => stepReplay(-1)}
-                    icon={<ChevronLeft className="h-3.5 w-3.5" aria-hidden />}
-                  >
-                    退一根
-                  </Button>
-                  <Button
-                    size="sm"
-                    variant={playing ? "secondary" : "primary"}
-                    onClick={() => setPlaying((p) => !p)}
-                    icon={
-                      <IconSwap
-                        active={playing}
-                        className="h-3.5 w-3.5"
-                        onIcon={<Pause className="h-3.5 w-3.5" />}
-                        offIcon={<Play className="h-3.5 w-3.5" />}
-                      />
-                    }
-                  >
-                    {playing ? "暂停推演" : "逐根推演"}
-                  </Button>
-                  <Button size="sm" variant="secondary" onClick={() => stepReplay(1)}>
-                    进一根
-                    <ChevronRight className="h-3.5 w-3.5" aria-hidden />
-                  </Button>
-                  <Button
-                    size="sm"
-                    variant="secondary"
-                    onClick={() => jumpBookmark(1)}
-                    title="跳至后一个缠论买卖点"
-                  >
-                    下一信号
-                    <SkipForward className="h-3.5 w-3.5" aria-hidden />
-                  </Button>
-                </div>
-
-                <Button
-                  size="sm"
-                  variant={revealOutcome ? "primary" : "secondary"}
-                  onClick={() => setRevealOutcome((r) => !r)}
-                  icon={
-                    <IconSwap
-                      active={revealOutcome}
-                      className="h-3.5 w-3.5"
-                      onIcon={<EyeOff className="h-3.5 w-3.5" />}
-                      offIcon={<Eye className="h-3.5 w-3.5" />}
-                    />
-                  }
-                >
-                  {revealOutcome ? "隐藏后续走势" : "揭晓后续走势与胜负"}
-                </Button>
-              </div>
-
-              <Collapsible open={Boolean(revealOutcome && matchedAnalysis.replay.outcome)}>
-                {matchedAnalysis.replay.outcome ? (
-                  <div className="rounded-control border border-lineStrong bg-panelSolid p-2.5">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div className="flex items-center gap-2">
-                        <Pill tone={outcomeMeta(matchedAnalysis.replay.outcome).tone}>
-                          {outcomeMeta(matchedAnalysis.replay.outcome).label}
-                        </Pill>
-                        {matchedAnalysis.replay.outcome.outcome_label ? (
-                          <span className="num text-nano text-muted">
-                            结果发生于 {matchedAnalysis.replay.outcome.outcome_label}
-                          </span>
-                        ) : null}
-                      </div>
-                      <div className="flex flex-wrap items-center gap-3 text-nano">
-                        {matchedAnalysis.replay.outcome.mfe_pct !== undefined ? (
-                          <span className="num inline-flex items-center gap-1 text-positive">
-                            <span>最大顺向 MFE {fmtPct(matchedAnalysis.replay.outcome.mfe_pct)}</span>
-                            <InfoTip text="MFE（最大顺向浮盈）为入场后曾经达到过的最高有利涨幅；MAE（最大逆向浮亏）为曾经承受过的最大不利回撤。" />
-                          </span>
-                        ) : null}
-                        {matchedAnalysis.replay.outcome.mae_pct !== undefined ? (
-                          <span className="num text-negative">
-                            最大逆向 MAE -{Math.abs(matchedAnalysis.replay.outcome.mae_pct).toFixed(2)}%
-                          </span>
-                        ) : null}
-                        {matchedAnalysis.replay.outcome.forward_return_pct !== undefined ? (
-                          <span className="num text-inkSoft">
-                            后续区间涨跌 {fmtPct(matchedAnalysis.replay.outcome.forward_return_pct)}
-                          </span>
-                        ) : null}
-                      </div>
-                    </div>
-                    <p className="mt-1.5 text-label text-inkSoft">
-                      {matchedAnalysis.replay.outcome.summary}
-                    </p>
+              {linkedMtf ? (
+                <div className="mt-1.5 rounded-subcard border border-accent/30 bg-panelAlt/40 p-2">
+                  <div className="mb-1 flex items-center justify-between text-nano">
+                    <span className="inline-flex items-center gap-1.5 font-semibold text-accentStrong">
+                      <Link2 className="h-3.5 w-3.5" aria-hidden />
+                      联动次周期（{companionSpec.label} · {companionSpec.id}）因果十字准星对齐
+                    </span>
+                    <span className="text-muted">仅对齐已闭合 K 线，杜绝高周期前视</span>
                   </div>
-                ) : null}
-              </Collapsible>
+                  {linkedMtfQuery.isLoading ? (
+                    <LoadingBlock label={`正在同步 ${sym} ${companionSpec.label} 结构…`} rows={2} />
+                  ) : matchedLinkedAnalysis ? (
+                    <ChanlunChart
+                      bars={matchedLinkedAnalysis.chanlun.bars}
+                      symbol={matchedLinkedAnalysis.canonical_symbol}
+                      fractals={matchedLinkedAnalysis.chanlun.fractals}
+                      strokes={matchedLinkedAnalysis.chanlun.strokes}
+                      segments={matchedLinkedAnalysis.chanlun.segments}
+                      zhongshu={matchedLinkedAnalysis.chanlun.zhongshu}
+                      signals={matchedLinkedAnalysis.chanlun.signals}
+                      pending={matchedLinkedAnalysis.chanlun.pending || []}
+                      plan={matchedLinkedAnalysis.plan}
+                      layers={layers}
+                      currency={ccy}
+                      intervalLabel={matchedLinkedAnalysis.interval_label}
+                      isIntraday={
+                        matchedLinkedAnalysis.effective_interval === "60m" ||
+                        matchedLinkedAnalysis.effective_interval === "4h" ||
+                        matchedLinkedAnalysis.effective_interval === "240m"
+                      }
+                      replayMode={isReplayActive}
+                      linkedCrosshairTime={linkedCrosshairTime}
+                      onCrosshairTimeChange={setLinkedCrosshairTime}
+                      height={170}
+                      subHeight={78}
+                      showMaRow={false}
+                    />
+                  ) : null}
+                </div>
+              ) : null}
             </div>
-          </Collapsible>
-        </Card>
-      ) : null}
+          ) : (
+            <div className="min-h-[442px]">
+              <LoadingBlock
+                label={
+                  error
+                    ? "趋势结构计算失败"
+                    : loading
+                      ? `正在计算 ${sym} 的 K 线与成交量…`
+                      : "正在同步 K 线…"
+                }
+                rows={5}
+              />
+            </div>
+          )}
+        </div>
+      </section>
 
-      {matchedAnalysis ? (
-        <DirectionScorecardPanel
-          symbol={matchedAnalysis.canonical_symbol}
-          interval={matchedAnalysis.effective_interval || interval}
-          anchorPrice={matchedAnalysis.replay.cutoff_close}
-          stopPrice={matchedAnalysis.plan.stop_loss}
-          targetPrice={matchedAnalysis.plan.target_1}
-          defaultDirection={
-            matchedAnalysis.resonance.stance === "BULLISH"
-              ? "UP"
-              : matchedAnalysis.resonance.stance === "BEARISH"
-                ? "DOWN"
-                : "NEUTRAL"
-          }
-          currency={ccy}
-          canMutate={canMutateLocalResearch}
-          onJumpToCutoffUtc={handleJumpToScorecardCutoff}
-        />
-      ) : null}
+      {/* 交易信号 / 指标详情 / 历史复盘 */}
+      <section
+        data-design-region="交易信号"
+        className="glass-card flex min-h-[168px] flex-1 flex-col overflow-hidden"
+      >
+        <div className="flex shrink-0 items-center justify-between gap-2 border-b border-line px-2">
+          <div role="tablist" aria-label="信号与复盘" className="flex items-center gap-0.5">
+            {BOTTOM_TABS.map((tab) => {
+              const active = bottomTab === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={active}
+                  onClick={() => setBottomTab(tab.id)}
+                  className={clsx(
+                    "pressable -mb-px whitespace-nowrap border-b-2 px-2.5 py-1.5 text-label font-medium transition-colors duration-fast",
+                    active
+                      ? "border-accent text-accentStrong"
+                      : "border-transparent text-inkSoft hover:text-ink",
+                  )}
+                >
+                  {tab.label}
+                </button>
+              );
+            })}
+          </div>
+          <div className="flex items-center gap-1">
+            {matchedAnalysis ? (
+              <span className="num hidden text-nano text-muted sm:inline">
+                {matchedAnalysis.interval_label} · {momentum.barsCount} 根 K 线
+              </span>
+            ) : null}
+            <QualityBadge quality={quality?.quality_status} asOf={quality?.fetched_at} />
+          </div>
+        </div>
+        <div className="min-h-0 flex-1 overflow-y-auto">
+          {!matchedAnalysis ? (
+            bottomTab === "signals" ? (
+              <EmptyBlock title="正在同步买卖点" description="K 线加载完成后自动填充信号清单。" />
+            ) : (
+              <LoadingBlock label="正在准备分析数据…" rows={3} />
+            )
+          ) : bottomTab === "signals" ? (
+            <TrendSignalTable tw={tw} />
+          ) : bottomTab === "indicator" ? (
+            <TrendIndicatorDetail tw={tw} />
+          ) : (
+            <TrendReplayPanel tw={tw} />
+          )}
+        </div>
+      </section>
     </div>
   );
 }

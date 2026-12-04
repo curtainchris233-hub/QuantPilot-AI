@@ -1,27 +1,20 @@
 "use client";
 
-import type { ReactNode } from "react";
-import Link from "next/link";
+import { useId, type ReactNode } from "react";
 import clsx from "clsx";
-import { AlertTriangle, ArrowDown, ArrowUp, Lock, Star } from "lucide-react";
-import type { ScreenerItem } from "@/lib/api";
-import {
-  Badge,
-  DeltaText,
-  Pill,
-  QualityBadge,
-  Td,
-  Th,
-  fmtCompact,
-  fmtMoney,
-  fmtNumber,
-  inferCurrencyFromSymbol,
-} from "@/components/ui";
+import { ArrowDown, ArrowUp, Check, ChevronDown, ChevronsUpDown } from "lucide-react";
+import { Badge, Th, fmtNumber } from "@/components/ui";
+import { Collapsible } from "@/components/motion";
+import { scoreTone } from "./screenerHelpers";
+
+/* ------------------------------------------------------------- capability */
 
 export function CapBadge({ ok, naLabel = "规划/降级" }: { ok: boolean; naLabel?: string }) {
   if (ok) return <Badge tone="positive">已支持</Badge>;
   return <Badge tone="neutral">{naLabel}</Badge>;
 }
+
+/* ----------------------------------------------------------------- sorting */
 
 export function SortableTh({
   label,
@@ -29,22 +22,29 @@ export function SortableTh({
   activeCol,
   desc,
   onToggle,
+  align = "right",
+  title,
 }: {
   label: string;
   col: string;
   activeCol: string;
   desc: boolean;
   onToggle: (c: string) => void;
+  align?: "left" | "right" | "center";
+  title?: string;
 }) {
   const active = activeCol === col;
   return (
-    <Th align="right">
+    <Th align={align} className="px-1.5">
       <button
         type="button"
         onClick={() => onToggle(col)}
+        title={title || `按${label}排序`}
+        aria-label={`按${label}排序${active ? (desc ? "（当前降序）" : "（当前升序）") : ""}`}
         className={clsx(
-          "pressable inline-flex items-center justify-end gap-0.5 font-semibold hover:text-accentStrong",
-          active ? "text-accentStrong" : "text-muted",
+          "pressable inline-flex items-center gap-0.5 font-semibold hover:text-accentStrong",
+          align === "right" ? "justify-end" : "justify-start",
+          active ? "text-accentStrong" : "text-inkSoft",
         )}
       >
         <span>{label}</span>
@@ -54,194 +54,189 @@ export function SortableTh({
           ) : (
             <ArrowUp className="h-3 w-3" aria-hidden />
           )
-        ) : null}
+        ) : (
+          <ChevronsUpDown className="h-3 w-3 opacity-45" aria-hidden />
+        )}
       </button>
     </Th>
   );
 }
 
-export function ScreenerRow({
-  item,
-  inWatch,
-  watchBusy,
-  canAccessPrivate,
-  onToggleWatch,
-}: {
-  item: ScreenerItem;
-  inWatch: boolean;
-  watchBusy: boolean;
-  canAccessPrivate: boolean;
-  onToggleWatch: () => void;
-}) {
-  const unavailable = item.score_status === "UNAVAILABLE";
-  const scoreTitle = unavailable ? "数据源未返回足够输入，该标的没有可用评分" : undefined;
-  const ccy = item.currency || inferCurrencyFromSymbol(item.symbol);
-  const valApplicable = item.valuation_applicable !== false;
-  const incompleteTitle =
-    item.inputs_complete === false
-      ? `部分输入暂缺（${[item.fundamentals_status, item.risk_inputs_status].filter(Boolean).join(" / ") || "财务或波动率项"}），已按 50 分中性先验处理`
-      : undefined;
+/* ------------------------------------------------------------------ scores */
 
-  return (
-    <tr className="group transition-colors duration-fast hover:bg-accent/[0.04]">
-      <Td className="sticky left-0 z-10 bg-panelSolid/95 backdrop-blur-sm">
-        <Link href={`/stock/${encodeURIComponent(item.symbol)}`} className="block">
-          <div className="flex flex-wrap items-baseline gap-1.5">
-            <span className="num text-label font-semibold text-ink group-hover:text-accentStrong">
-              {item.symbol}
-            </span>
-            <span className="max-w-[11rem] truncate text-micro text-muted">{item.name}</span>
-            {unavailable ? (
-              <Pill tone="negative" title={scoreTitle}>
-                <AlertTriangle className="h-2.5 w-2.5" aria-hidden />
-                无评分
-              </Pill>
-            ) : item.inputs_complete === false ? (
-              <Pill tone="caution" title={incompleteTitle}>
-                含缺省中性项
-              </Pill>
-            ) : null}
-          </div>
-          {item.primary_driver_zh ? (
-            <div className="mt-0.5 max-w-[16rem] truncate text-nano text-muted">
-              {item.primary_driver_zh}
-            </div>
-          ) : null}
-        </Link>
-      </Td>
-      <Td align="right" className="num text-ink">
-        {item.price && item.price > 0 ? fmtMoney(item.price, 2, ccy) : "—"}
-      </Td>
-      <Td align="right">
-        <DeltaText value={item.price && item.price > 0 ? item.change_percent : null} />
-      </Td>
-      <Td align="right" className="num text-muted">
-        {item.market_cap && item.market_cap > 0 ? fmtCompact(item.market_cap, ccy) : "—"}
-      </Td>
-      <Td align="right" className="num text-muted">
-        {!valApplicable ? (
-          <span className="text-mutedSoft" title="加密现货资产无公司财报市盈率">
-            N/A
-          </span>
-        ) : item.pe_ratio != null && item.pe_ratio > 0 ? (
-          fmtNumber(item.pe_ratio, 1)
-        ) : item.pe_ratio != null && item.pe_ratio < 0 ? (
-          <span className="text-caution" title={`TTM 市盈率为负（${item.pe_ratio.toFixed(1)}）`}>
-            亏损
-          </span>
-        ) : (
-          "—"
-        )}
-      </Td>
-      <Td align="right" className="num text-muted">
-        {!valApplicable ? (
-          <span className="text-mutedSoft" title="加密现货资产无公司财报市净率">
-            N/A
-          </span>
-        ) : item.pb_ratio != null && item.pb_ratio > 0 ? (
-          fmtNumber(item.pb_ratio, 2)
-        ) : (
-          "—"
-        )}
-      </Td>
-      <Td align="right" className="num text-inkSoft">
-        <Score value={item.investment_score} unavailable={unavailable} title={scoreTitle} />
-      </Td>
-      <Td align="right" className="num text-inkSoft">
-        <Score value={item.timing_score} unavailable={unavailable} title={scoreTitle} />
-      </Td>
-      <Td align="right" className="num text-inkSoft">
-        <Score value={item.risk_score} unavailable={unavailable} title={scoreTitle} />
-      </Td>
-      <Td align="right" className="num font-semibold text-ink">
-        <Score value={item.composite_score} unavailable={unavailable} title={scoreTitle} />
-      </Td>
-      <Td align="right">
-        <QualityBadge quality={item.price_quality} asOf={item.price_as_of} />
-      </Td>
-      <Td align="right">
-        <button
-          type="button"
-          disabled={watchBusy}
-          onClick={onToggleWatch}
-          aria-pressed={canAccessPrivate ? inWatch : undefined}
-          aria-label={
-            !canAccessPrivate
-              ? `登录后可将 ${item.symbol} 加入个人自选`
-              : inWatch
-                ? `从自选移除 ${item.symbol}`
-                : `将 ${item.symbol} 加入自选`
-          }
-          title={
-            !canAccessPrivate
-              ? "登录后可保存到个人自选池"
-              : inWatch
-                ? "已在自选（点击移除）"
-                : "一键加入自选"
-          }
-          className={clsx(
-            "pressable inline-flex h-7 w-7 items-center justify-center rounded-full disabled:opacity-45",
-            !canAccessPrivate
-              ? "text-mutedSoft hover:bg-panelAlt hover:text-accent"
-              : inWatch
-                ? "bg-cautionSoft/90 text-caution"
-                : "text-mutedSoft hover:bg-panelAlt hover:text-caution",
-          )}
-        >
-          {!canAccessPrivate ? (
-            <Lock className="h-3 w-3" aria-hidden />
-          ) : (
-            <Star className={clsx("h-3.5 w-3.5", inWatch && "fill-current")} aria-hidden />
-          )}
-        </button>
-      </Td>
-    </tr>
-  );
-}
-
-export function Score({
-  value,
-  unavailable,
-  title,
-}: {
-  value: number;
-  unavailable: boolean;
-  title?: string;
-}) {
-  if (unavailable) {
-    return (
-      <span className="text-muted" title={title}>
-        —
-      </span>
-    );
+export function ScoreBadge({ value, unavailable }: { value: number | null | undefined; unavailable?: boolean }) {
+  if (unavailable || value === null || value === undefined || !Number.isFinite(value)) {
+    return <span className="text-micro text-muted">不可用</span>;
   }
-  return <>{fmtNumber(value, 0)}</>;
-}
-
-export function Stat({ label, value }: { label: string; value: number }) {
+  const tone = scoreTone(value);
   return (
-    <span>
-      {label} <span className="num text-label font-semibold text-ink">{value}</span>
+    <span
+      className={clsx(
+        "num inline-flex min-w-[46px] items-center justify-center rounded-control px-1.5 py-0.5 text-label font-semibold",
+        tone === "positive" && "bg-positiveSoft text-positive",
+        tone === "accent" && "bg-accentSoft text-accentStrong",
+        tone === "caution" && "bg-cautionSoft text-caution",
+        tone === "neutral" && "bg-panelAlt text-inkSoft",
+      )}
+    >
+      {fmtNumber(value, 1)}
     </span>
   );
 }
 
-export function GroupLabel({ children }: { children: ReactNode }) {
+export function ScoreText({
+  value,
+  unavailable,
+  title,
+}: {
+  value: number | null | undefined;
+  unavailable?: boolean;
+  title?: string;
+}) {
+  if (unavailable || value === null || value === undefined || !Number.isFinite(value)) {
+    return (
+      <span className="text-micro text-muted" title={title}>
+        不可用
+      </span>
+    );
+  }
   return (
-    <div className="col-span-full pt-0.5 text-nano font-semibold uppercase tracking-wide text-muted">
-      {children}
+    <span className="num text-label text-inkSoft" title={title}>
+      {fmtNumber(value, 1)}
+    </span>
+  );
+}
+
+/* -------------------------------------------------------- filter controls */
+
+export function FilterSection({
+  title,
+  open,
+  onToggle,
+  children,
+  hint,
+}: {
+  title: string;
+  open: boolean;
+  onToggle: () => void;
+  children: ReactNode;
+  hint?: ReactNode;
+}) {
+  const panelId = useId();
+  return (
+    <div className="border-b border-line/80 last:border-b-0">
+      <h3 className="m-0">
+        <button
+          type="button"
+          onClick={onToggle}
+          aria-expanded={open}
+          aria-controls={panelId}
+          className="flex w-full items-center justify-between gap-2 px-4 py-1.5 text-left"
+        >
+          <span className="text-label font-semibold text-ink">{title}</span>
+          <ChevronDown
+            className={clsx(
+              "h-4 w-4 shrink-0 text-muted transition-transform duration-fast",
+              !open && "-rotate-90",
+            )}
+            aria-hidden
+          />
+        </button>
+      </h3>
+      <Collapsible open={open}>
+        <div id={panelId} className="px-4 pb-2">
+          {children}
+          {hint ? <p className="mt-1.5 text-nano leading-relaxed text-muted">{hint}</p> : null}
+        </div>
+      </Collapsible>
     </div>
   );
 }
 
-export function Field({ label, hint, children }: { label: string; hint?: string; children: ReactNode }) {
+export function ChoiceRow({
+  label,
+  count,
+  checked,
+  onSelect,
+  title,
+}: {
+  label: string;
+  count?: number | null;
+  checked: boolean;
+  onSelect: () => void;
+  title?: string;
+}) {
   return (
-    <label className="block min-w-0 space-y-1">
-      <div className="flex flex-wrap items-baseline justify-between gap-2">
-        <span className="text-micro font-medium text-inkSoft">{label}</span>
-        {hint ? <span className="text-nano text-muted">{hint}</span> : null}
+    <button
+      type="button"
+      role="radio"
+      aria-checked={checked}
+      title={title}
+      onClick={onSelect}
+      className={clsx(
+        "flex w-full items-center gap-2 rounded-control px-1 py-0.5 text-left transition-colors duration-fast",
+        "hover:bg-accent/[0.06] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-focus",
+      )}
+    >
+      <span
+        aria-hidden
+        className={clsx(
+          "flex h-4 w-4 shrink-0 items-center justify-center rounded-[4px] border transition-colors duration-fast",
+          checked ? "border-accent bg-accent text-onAccent" : "border-lineStrong bg-panelSolid",
+        )}
+      >
+        {checked ? <Check className="h-3 w-3" strokeWidth={3} /> : null}
+      </span>
+      <span className={clsx("min-w-0 flex-1 truncate text-label", checked ? "font-medium text-ink" : "text-inkSoft")}>
+        {label}
+      </span>
+      {typeof count === "number" ? (
+        <span className="num hidden shrink-0 text-micro text-muted 2xl:inline">({count})</span>
+      ) : null}
+    </button>
+  );
+}
+
+export function RangeField({
+  label,
+  kind,
+  value,
+  onChange,
+  showLabel = false,
+}: {
+  label: string;
+  kind: "min" | "max";
+  value: string;
+  onChange: (next: string) => void;
+  showLabel?: boolean;
+}) {
+  const inputId = useId();
+  const numeric = Number(value);
+  const current = value !== "" && Number.isFinite(numeric) ? Math.max(0, Math.min(100, numeric)) : 0;
+  const unlimited = value === "" || current === 0;
+  return (
+    <div className="space-y-0.5">
+      <div className="flex items-center justify-between gap-2 text-nano leading-4">
+        <label htmlFor={inputId} className={clsx("font-medium text-inkSoft", !showLabel && "sr-only")}>
+          {label}
+        </label>
+        <span className="num text-muted">{unlimited ? "不限" : `${kind === "min" ? "≥" : "≤"} ${current} 分`}</span>
       </div>
-      {children}
-    </label>
+      <input
+        id={inputId}
+        type="range"
+        min={0}
+        max={100}
+        step={1}
+        value={current}
+        aria-valuetext={unlimited ? "不限" : `${kind === "min" ? "不低于" : "不高于"} ${current} 分`}
+        onChange={(e) => {
+          const next = Number(e.target.value);
+          onChange(next === 0 ? "" : String(next));
+        }}
+        className="h-1.5 w-full cursor-pointer accent-accent"
+      />
+
+    </div>
   );
 }

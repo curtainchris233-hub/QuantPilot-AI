@@ -111,7 +111,7 @@ export function NotificationPopover({
                 className="pressable flex items-center justify-between rounded-subcard border border-caution/25 bg-cautionSoft/85 px-3 py-2 text-label text-ink hover:bg-cautionSoft"
               >
                 <span className="font-medium">待人工确认委托</span>
-                <span className="num rounded-pill bg-caution px-2 py-0.5 text-nano font-semibold text-white">
+                <span className="num rounded-pill bg-caution px-2 py-0.5 text-nano font-semibold text-onSolid">
                   {pendingOrders} 笔
                 </span>
               </Link>

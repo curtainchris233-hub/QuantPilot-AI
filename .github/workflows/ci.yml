@@ -5,6 +5,11 @@ on:
     branches: [main]
   pull_request:
   workflow_dispatch:
+    inputs:
+      update_visual_baselines:
+        description: "重新生成视觉回归基线（仅在有批准理由时勾选；会产出新的基线文件）"
+        type: boolean
+        default: false
 
 jobs:
   security-scan:
@@ -98,6 +103,34 @@ jobs:
 
       - name: Run Playwright Web E2E smoke & 390px mobile tests
         run: npx playwright test --project=desktop-1366x768 --project=mobile-390x844
+
+      # 设计布局合同：数据驱动自 docs/design/approved/pages.json，失败即阻断合并。
+      - name: Design layout contract (pages.json: routes / regions / shell / nav / viewports)
+        run: npm run test:design
+
+      # 视觉回归：CI 一律不允许写基线（--update-snapshots=none），只做比对。
+      # 像素基线按平台分开存放（字体/抗锯齿跨平台不同），没有 Linux 基线时明确提示而不是静默通过。
+      - name: Visual regression compare (baselines are never updated here)
+        if: ${{ github.event_name != 'workflow_dispatch' || inputs.update_visual_baselines != true }}
+        run: |
+          if ls e2e/__screenshots__/*-linux.png >/dev/null 2>&1; then
+            npm run test:visual
+          else
+            echo "::notice::仓库里没有 Linux 像素基线（frontend/e2e/__screenshots__/*-linux.png），本步跳过比对。像素基线按平台分开存放，不能拿 macOS 截图顶替；需要时用 workflow_dispatch 勾选 update_visual_baselines 生成。"
+          fi
+
+      # 仅在显式 workflow_dispatch 且勾选 update_visual_baselines 时更新基线（须有批准理由）。
+      - name: Visual regression baseline update (explicit dispatch only)
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.update_visual_baselines == true }}
+        run: npm run test:design:update
+
+      - name: Upload regenerated visual baselines
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.update_visual_baselines == true }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: visual-baselines
+          path: frontend/e2e/__screenshots__
+          if-no-files-found: error
 
   deploy:
     name: Deploy production to Vercel

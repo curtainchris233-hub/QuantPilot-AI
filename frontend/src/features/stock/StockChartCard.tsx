@@ -1,0 +1,250 @@
+"use client";
+
+/**
+ * 07 个股详情 · 「K线行情」
+ *
+ * 结构对齐原图：标题 + 数据质量 → 今日开高低收/成交量/成交额/换手率一行 →
+ * 周期页签（5日 / 日K / 周K / 月K）+ 区间 → K 线图。
+ *
+ * 口径（布局合同 §2「共享标的身份和来源」）：
+ * - 行情数字只取 `/api/market/quote/{symbol}`，与顶栏、01/02/03 页同一个网关结果；
+ * - K 线只取 `/api/market/bars/{symbol}`，与 02 K线趋势同一个接口；
+ * - 后端没有的字段（成交额、换手率）显示「不可用」并说明原因，不用现价 × 成交量估算冒充。
+ */
+
+import { useMemo, useState } from "react";
+import dynamic from "next/dynamic";
+import clsx from "clsx";
+import { ArrowRight, Info } from "lucide-react";
+import { Pill, SegmentedTabs } from "@/components/ui";
+import type { Quote } from "@/lib/api";
+import type { StockDetail } from "./useStockDetail";
+import { useStockBars } from "./useStockDetail";
+import { fmtPrice, fmtVolume, qualityLabel, qualityTone, type StockMarketCode } from "./stockHelpers";
+
+const Chart = dynamic(() => import("@/components/CandlestickChart").then((m) => m.CandlestickChart), {
+  ssr: false,
+  loading: () => (
+    <div className="flex h-[280px] items-center justify-center text-label text-muted">正在加载交互 K 线…</div>
+  ),
+});
+
+type ChartTab = "5d" | "day" | "week" | "month";
+
+const CHART_TABS: { id: ChartTab; label: string; interval: string; fixedPeriod?: string }[] = [
+  { id: "5d", label: "5日", interval: "1d", fixedPeriod: "5d" },
+  { id: "day", label: "日K", interval: "1d" },
+  { id: "week", label: "周K", interval: "1wk" },
+  { id: "month", label: "月K", interval: "1mo" },
+];
+
+const RANGES = [
+  { id: "1mo", label: "近 1 个月" },
+  { id: "3mo", label: "近 3 个月" },
+  { id: "6mo", label: "近 6 个月" },
+  { id: "1y", label: "近 1 年" },
+  { id: "2y", label: "近 2 年" },
+  { id: "3y", label: "近 3 年" },
+  { id: "5y", label: "近 5 年" },
+] as const;
+
+const INTERVAL_LABEL: Record<string, string> = {
+  "1d": "日线",
+  "1wk": "周线",
+  "1mo": "月线",
+};
+
+function QuoteStat({
+  label,
+  value,
+  hint,
+  tone,
+}: {
+  label: string;
+  value: string;
+  hint?: string;
+  tone?: "up" | "down" | null;
+}) {
+  const missing = value === "不可用";
+  return (
+    <div className="min-w-0" title={hint}>
+      <div className="whitespace-nowrap text-nano text-muted">{label}</div>
+      <div
+        className={clsx(
+          "num mt-0.5 truncate text-label font-semibold tabular-nums",
+          missing ? "text-muted" : tone === "up" ? "text-up" : tone === "down" ? "text-down" : "text-ink",
+        )}
+      >
+        {value}
+      </div>
+    </div>
+  );
+}
+
+function quoteStatValue(
+  quote: Quote | null,
+  field: "open" | "high" | "low" | "previous_close",
+  digits = 2,
+): string {
+  if (!quote) return "不可用";
+  const value = quote[field];
+  return typeof value === "number" && Number.isFinite(value) ? fmtPrice(value, digits) : "不可用";
+}
+
+export function StockChartCard({
+  detail,
+  height = 208,
+  showRanges = true,
+}: {
+  detail: StockDetail;
+  height?: number;
+  showRanges?: boolean;
+}) {
+  const { symbol, marketCode, currency, quote } = detail;
+  const [tab, setTab] = useState<ChartTab>("day");
+  const [range, setRange] = useState<string>("6mo");
+
+  /** 周/月 K 配太短的区间只剩几根柱子，切页签时把区间抬到能看清趋势的默认值。 */
+  const changeTab = (next: ChartTab) => {
+    setTab(next);
+    if (next === "week" && ["1mo", "3mo", "6mo"].includes(range)) setRange("1y");
+    if (next === "month" && ["1mo", "3mo", "6mo"].includes(range)) setRange("3y");
+  };
+
+  const activeTab = CHART_TABS.find((item) => item.id === tab) ?? CHART_TABS[1];
+  const period = activeTab.fixedPeriod ?? range;
+  const { bars, loading, error, refetch } = useStockBars(symbol, period, activeTab.interval);
+
+  const q = quote.data;
+  const priceAvailable = Boolean(q && typeof q.price === "number" && q.price > 0);
+
+  const stats = useMemo(
+    () => [
+      {
+        label: "今开",
+        value: quoteStatValue(q, "open"),
+        hint: "今日开盘价（后端 quote.open）；缺失时不会用最新价代替",
+      },
+      {
+        label: "最高",
+        value: quoteStatValue(q, "high"),
+        hint: "今日最高价（后端 quote.high）",
+      },
+      {
+        label: "最低",
+        value: quoteStatValue(q, "low"),
+        hint: "今日最低价（后端 quote.low）",
+      },
+      {
+        label: "昨收",
+        value: quoteStatValue(q, "previous_close"),
+        hint: "上一交易日收盘价（后端 quote.previous_close）；缺失时不会用现价代替",
+      },
+      {
+        label: "成交量",
+        value: q ? fmtVolume(q.volume, marketCode) : "不可用",
+        hint: "当日成交量（后端 quote.volume）",
+      },
+      {
+        label: "成交额",
+        value: "不可用",
+        hint: "后端行情契约未提供成交额字段，本页不按「成交量 × 现价」估算冒充",
+      },
+      {
+        label: "换手率",
+        value: "不可用",
+        hint: "后端未提供流通股本，无法计算换手率，因此不显示估算值",
+      },
+    ],
+    [q, marketCode],
+  );
+
+  const rangeLabel = RANGES.find((item) => item.id === period)?.label ?? `近 ${period}`;
+
+  return (
+    <section data-design-region="K线行情" className="glass-card min-w-0">
+      <div className="flex flex-wrap items-center justify-between gap-2 px-4 pt-2.5">
+        <div className="flex min-w-0 items-center gap-2">
+          <h2 className="text-lead font-semibold tracking-tight text-ink">K线行情</h2>
+          <Pill
+            tone={priceAvailable ? qualityTone(q?.quality_status) : "negative"}
+            title={`数据来源 ${q?.source || "后端未标注"}；更新时间按交易所时区显示在页面顶部`}
+          >
+            {priceAvailable ? qualityLabel(q?.quality_status) : "行情不可用"}
+          </Pill>
+          <span className="hidden text-nano text-muted sm:inline">
+            {currency} · {INTERVAL_LABEL[activeTab.interval] || "日线"} · {rangeLabel}
+          </span>
+        </div>
+        <div className="flex flex-wrap items-center gap-1.5">
+          <SegmentedTabs
+            ariaLabel="K线周期"
+            size="xs"
+            value={tab}
+            onChange={changeTab}
+            items={CHART_TABS.map((item) => ({ id: item.id, label: item.label }))}
+          />
+          {showRanges ? (
+            <select
+              aria-label="K线区间"
+              value={period}
+              onChange={(event) => setRange(event.target.value)}
+              disabled={Boolean(activeTab.fixedPeriod)}
+              className="h-[30px] rounded-control border border-line bg-panelSolid px-2 text-micro font-medium text-inkSoft focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus disabled:opacity-60"
+            >
+              {RANGES.map((item) => (
+                <option key={item.id} value={item.id}>
+                  {item.label}
+                </option>
+              ))}
+            </select>
+          ) : null}
+        </div>
+      </div>
+
+      <div className="mt-1.5 grid grid-cols-4 gap-x-3 gap-y-1.5 border-y border-line/70 px-4 py-1.5 sm:grid-cols-7">
+        {stats.map((item) => (
+          <QuoteStat key={item.label} label={item.label} value={item.value} hint={item.hint} />
+        ))}
+      </div>
+
+      <div className="px-2 pb-2 pt-2">
+        {quote.unavailable ? (
+          <div className="mb-2 flex items-center gap-1.5 rounded-control bg-cautionSoft/60 px-2.5 py-1.5 text-nano text-ink">
+            <Info className="h-3.5 w-3.5 shrink-0 text-caution" aria-hidden />
+            实时报价不可用，下方为后端历史收盘 K 线（真实历史数据，不代表当前可成交价）。
+          </div>
+        ) : null}
+        {loading ? (
+          <div className="flex h-[200px] items-center justify-center text-label text-muted">
+            正在拉取历史 K 线…
+          </div>
+        ) : error ? (
+          <div className="flex h-[200px] flex-col items-center justify-center gap-2 text-center">
+            <p className="text-label text-muted">历史行情不可用：{error}</p>
+            <button
+              type="button"
+              onClick={() => void refetch()}
+              className="pressable inline-flex items-center gap-1 rounded-control border border-line px-2.5 py-1 text-micro font-medium text-accentStrong hover:bg-panelAlt focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
+            >
+              重试
+              <ArrowRight className="h-3 w-3" aria-hidden />
+            </button>
+          </div>
+        ) : bars.length === 0 ? (
+          <div className="flex h-[200px] items-center justify-center text-label text-muted">
+            该标的暂无可用历史 K 线
+          </div>
+        ) : (
+          <Chart
+            bars={bars}
+            symbol={symbol}
+            currency={currency}
+            intervalLabel={INTERVAL_LABEL[activeTab.interval] || "日线"}
+            height={height}
+          />
+        )}
+      </div>
+    </section>
+  );
+}

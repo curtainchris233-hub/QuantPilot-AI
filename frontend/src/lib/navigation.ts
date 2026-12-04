@@ -6,17 +6,14 @@
  * internal version numbers or engineering codenames.
  */
 
-export type NavStageId = "discover" | "analyze" | "execute" | "system";
-
 export type NavIconKey =
   | "home"
   | "screener"
   | "trend"
   | "quant"
-  | "research"
   | "strategy"
   | "signals"
-  | "shadow"
+  | "trading"
   | "settings";
 
 export interface PrimaryNavItem {
@@ -24,115 +21,83 @@ export interface PrimaryNavItem {
   readonly label: string;
   readonly shortLabel: string;
   readonly desc: string;
-  readonly stageId: NavStageId;
-  readonly stageLabel: string;
   readonly iconKey: NavIconKey;
   /** Optional extra path prefixes highlighted under this nav item (e.g. /research under 投研分析). */
   readonly matchPrefixes?: readonly string[];
 }
 
-export interface NavStageGroup {
-  readonly id: NavStageId;
-  readonly label: string;
-  readonly items: readonly PrimaryNavItem[];
-}
-
-/** 7-item primary investor workflow navigation across 3 clear stages. */
-export const NAV_GROUPS: readonly NavStageGroup[] = [
+/**
+ * Flat eight-item investor navigation (approved design contract §1):
+ * no group captions, workflow order fixed, `/settings` is the eighth item.
+ */
+export const PRIMARY_NAV_ITEMS: readonly PrimaryNavItem[] = [
   {
-    id: "discover",
-    label: "看盘发现",
-    items: [
-      {
-        href: "/",
-        label: "投资工作台",
-        shortLabel: "工作台",
-        desc: "总览 · 影子盘 · 重点提醒",
-        stageId: "discover",
-        stageLabel: "看盘发现",
-        iconKey: "home",
-      },
-      {
-        href: "/screener",
-        label: "选股雷达",
-        shortLabel: "选股",
-        desc: "跨市场筛选 · 热点与形态",
-        stageId: "discover",
-        stageLabel: "看盘发现",
-        iconKey: "screener",
-      },
-    ],
+    href: "/",
+    label: "投资工作台",
+    shortLabel: "工作台",
+    desc: "市场概览 · 要闻预警 · 自选与风险",
+    iconKey: "home",
   },
   {
-    id: "analyze",
-    label: "深度分析",
-    items: [
-      {
-        href: "/trend",
-        label: "K 线趋势",
-        shortLabel: "K 线",
-        desc: "走势结构 · 指标 · 历史复盘",
-        stageId: "analyze",
-        stageLabel: "深度分析",
-        iconKey: "trend",
-      },
-      {
-        href: "/predictions",
-        label: "投研分析",
-        shortLabel: "投研",
-        desc: "量化体检 · AI 研报 · 概率情景",
-        stageId: "analyze",
-        stageLabel: "深度分析",
-        iconKey: "quant",
-        matchPrefixes: ["/predictions", "/research"],
-      },
-    ],
+    href: "/screener",
+    label: "选股雷达",
+    shortLabel: "选股",
+    desc: "跨市场筛选 · 热点与形态",
+    iconKey: "screener",
   },
   {
-    id: "execute",
-    label: "策略执行",
-    items: [
-      {
-        href: "/strategy",
-        label: "策略中心",
-        shortLabel: "策略",
-        desc: "写策略 · 回测 · 成本检验",
-        stageId: "execute",
-        stageLabel: "策略执行",
-        iconKey: "strategy",
-      },
-      {
-        href: "/signals",
-        label: "信号中心",
-        shortLabel: "信号",
-        desc: "买卖机会 · 早晚报 · 胜率账本",
-        stageId: "execute",
-        stageLabel: "策略执行",
-        iconKey: "signals",
-      },
-      {
-        href: "/trading",
-        label: "自动影子盘",
-        shortLabel: "影子盘",
-        desc: "模拟跟单 · 组合风控 · 实盘锁",
-        stageId: "execute",
-        stageLabel: "策略执行",
-        iconKey: "shadow",
-      },
-    ],
+    href: "/trend",
+    label: "K线趋势",
+    shortLabel: "K线",
+    desc: "走势结构 · 指标 · 历史复盘",
+    iconKey: "trend",
+  },
+  {
+    href: "/predictions",
+    label: "投研分析",
+    shortLabel: "投研",
+    desc: "量化体检 · AI 研报 · 概率情景",
+    iconKey: "quant",
+    matchPrefixes: ["/predictions", "/research"],
+  },
+  {
+    href: "/strategy",
+    label: "策略中心",
+    shortLabel: "策略",
+    desc: "写策略 · 回测 · 成本检验",
+    iconKey: "strategy",
+  },
+  {
+    href: "/signals",
+    label: "信号中心",
+    shortLabel: "信号",
+    desc: "买卖机会 · 早晚报 · 胜率账本",
+    iconKey: "signals",
+  },
+  {
+    href: "/trading",
+    label: "模拟交易",
+    shortLabel: "模拟",
+    desc: "模拟跟单 · 组合风控 · 实盘锁",
+    iconKey: "trading",
+  },
+  {
+    href: "/settings",
+    label: "系统设置",
+    shortLabel: "设置",
+    desc: "外观配色 · 邮件提醒 · 状态诊断",
+    iconKey: "settings",
   },
 ] as const;
 
-/** Utility footer navigation item rendered cleanly beside System Status. */
-export const SETTINGS_NAV_ITEM: PrimaryNavItem = {
-  href: "/settings",
-  label: "系统设置",
-  shortLabel: "设置",
-  desc: "外观配色 · 邮件提醒 · 状态诊断",
-  stageId: "system",
-  stageLabel: "系统",
-  iconKey: "settings",
-};
+/** The workflow items only (everything except 系统设置). */
+export const WORKSPACE_NAV_ITEMS: readonly PrimaryNavItem[] = PRIMARY_NAV_ITEMS.filter(
+  (item) => item.href !== "/settings",
+);
+
+/** 系统设置 item — kept as a named export for existing importers. */
+export const SETTINGS_NAV_ITEM: PrimaryNavItem =
+  PRIMARY_NAV_ITEMS.find((item) => item.href === "/settings") || PRIMARY_NAV_ITEMS[PRIMARY_NAV_ITEMS.length - 1];
 
 /** Unified top-level switcher shared by /predictions and /research under「投研分析」. */
 export interface ResearchHubTab {
@@ -167,8 +132,6 @@ export const RESEARCH_HUB_TABS: readonly ResearchHubTab[] = [
   },
 ] as const;
 
-export const PRIMARY_NAV_ITEMS: readonly PrimaryNavItem[] = NAV_GROUPS.flatMap((g) => g.items);
-
 export function isNavHrefActive(pathname: string, href: string): boolean {
   if (href === "/") return pathname === "/";
   return pathname === href || pathname.startsWith(`${href}/`);
@@ -184,53 +147,47 @@ export function isNavItemActive(pathname: string, item: Pick<PrimaryNavItem, "hr
 export function resolvePageContext(pathname: string): {
   title: string;
   desc: string;
-  stageLabel?: string;
 } {
   if (isNavHrefActive(pathname, "/research")) {
     return {
       title: "投研分析 · AI 研报",
       desc: "核心结论 · 风险提示 · 可追溯证据来源",
-      stageLabel: "深度分析",
     };
   }
   if (isNavHrefActive(pathname, "/predictions")) {
     return {
       title: "投研分析 · 量化体检",
       desc: "五维体检 · 历史胜率 · 走势情景",
-      stageLabel: "深度分析",
     };
   }
   if (isNavHrefActive(pathname, SETTINGS_NAV_ITEM.href)) {
     return {
       title: SETTINGS_NAV_ITEM.label,
       desc: SETTINGS_NAV_ITEM.desc,
-      stageLabel: SETTINGS_NAV_ITEM.stageLabel,
     };
   }
   const nav = PRIMARY_NAV_ITEMS.find((t) => isNavItemActive(pathname, t));
   if (nav) {
-    return { title: nav.label, desc: nav.desc, stageLabel: nav.stageLabel };
+    return { title: nav.label, desc: nav.desc };
   }
   if (pathname.startsWith("/stock/")) {
     const sym = decodeURIComponent(pathname.replace("/stock/", "").split("/")[0] || "");
     return {
       title: sym ? `个股详情 · ${sym.toUpperCase()}` : "个股详情",
       desc: "综合评分 · K 线 · 资金流与交易计划",
-      stageLabel: "深度分析",
     };
   }
   if (pathname.startsWith("/login")) {
     return {
       title: "账户与权限管理",
       desc: "切换公开研究模式与管理员权限",
-      stageLabel: "系统",
     };
   }
   if (pathname.startsWith("/privacy")) {
-    return { title: "隐私说明", desc: "数据范围 · 本地偏好与账户隔离", stageLabel: "说明" };
+    return { title: "隐私说明", desc: "数据范围 · 本地偏好与账户隔离" };
   }
   if (pathname.startsWith("/terms")) {
-    return { title: "使用条款与风险声明", desc: "研究边界 · 模拟验证与风险提示", stageLabel: "说明" };
+    return { title: "使用条款与风险声明", desc: "研究边界 · 模拟验证与风险提示" };
   }
   return { title: "QuantPilot AI", desc: "多市场投研、回测与自动影子盘工作台" };
 }
@@ -244,7 +201,7 @@ export interface GlossaryEntry {
 /** Plain-Chinese investor glossary accessible from the top bar without cluttering screens. */
 export const INVESTOR_GLOSSARY: readonly GlossaryEntry[] = [
   {
-    term: "自动影子盘（零真金模拟）",
+    term: "模拟交易（零真金影子盘）",
     summary:
       "系统使用虚拟资金，每天按已收盘行情和真实市场手续费、涨跌停、A 股次日卖出等规则自动模拟下单与记账，用来检验策略在真实未来行情里到底能不能赚钱。",
     boundary: "全程不动用真实资金；表现不达标或回撤超线的策略会自动暂停开新仓。",

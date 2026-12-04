@@ -23,6 +23,18 @@ python3 scripts/security_scan.py
 backend/.venv/bin/python scripts/check_openapi_sync.py
 (cd backend && .venv/bin/python -m pytest -v)
 (cd frontend && npx tsc --noEmit && npm test && npm run build)
+(cd frontend && npm run test:design)
+(cd frontend && npm run test:visual)
 ```
 
 网页改动的浏览器检查入口为 `frontend/e2e/`，GitHub 自动检查配置在 `.github/workflows/ci.yml`。
+布局合同与视觉回归基线的运行方式、失败信息读法和基线更新批准条件见 [自动化校验说明](docs/design/approved/自动化校验说明.md)。
+
+## 已批准设计基准（全站改版）
+
+- 视觉与布局的唯一基准是 `docs/design/approved/`：`reference/` 九张原图、`布局合同.md`、`pages.json`。开始某页改动前先读该页原图与合同条目，不得只凭描述再设计。
+- UI 改动必须保留既有功能、真实数据、权限、路由与关键操作；禁止演示数据、空壳控件与无效按钮。
+- 布局变化前先核对 `pages.json` 的必需区域（required_regions）与同类页面，复用统一布局与公共组件；未经批准不得改变整体视觉方向或核心页面结构。
+- 每页完成前须实际运行并在 1536×864、1366×768、1024×768、390×844 视口截图，与对应原图并排核对，覆盖深浅主题；把经批准的实际实现截图作为视觉回归基线，原图永不替换。
+- 逐页验收记录写入 `docs/design/approved/实施记录.md`；未通过项不得标记完成。
+- 布局与视觉回归检查纳入合并前检查（见 `frontend/e2e/`），不得为让错误通过而随手更新基线。

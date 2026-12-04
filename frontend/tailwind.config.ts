@@ -54,6 +54,17 @@ const config: Config = {
         upSoft: withAlpha("--qp-up-soft-rgb"),
         down: withAlpha("--qp-down-rgb"),
         downSoft: withAlpha("--qp-down-soft-rgb"),
+        // 涨跌语义文字色阶（落在 upSoft/downSoft 浅底上时用它，底色与语义不变）
+        upInk: withAlpha("--qp-up-ink-rgb"),
+        downInk: withAlpha("--qp-down-ink-rgb"),
+        // 落在实心语义底 / 品牌蓝底上的前景色（浅色=白，深色=深夜蓝墨色）
+        onSolid: withAlpha("--qp-on-solid-rgb"),
+        onAccent: withAlpha("--qp-on-accent-rgb"),
+        // 图表图例文字色阶（与线条同色相、满足 AA 对比度）
+        chartAmber: withAlpha("--qp-chart-amber-rgb"),
+        chartBlue: withAlpha("--qp-chart-blue-rgb"),
+        chartViolet: withAlpha("--qp-chart-violet-rgb"),
+        chartGreen: withAlpha("--qp-chart-green-rgb"),
         // Legacy aliases harmonized to CSS variables
         background: withAlpha("--qp-canvas-rgb"),
         surface: withAlpha("--qp-panel-rgb", "0.78"),
@@ -101,9 +112,9 @@ const config: Config = {
         metric: ["30px", { lineHeight: "36px" }],
       },
       borderRadius: {
-        card: "18px",
-        subcard: "13px",
-        control: "11px",
+        card: "12px",
+        subcard: "10px",
+        control: "8px",
         pill: "9999px",
       },
       boxShadow: {

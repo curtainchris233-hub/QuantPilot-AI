@@ -99,7 +99,7 @@ export function CompanyIntelligencePanel({ symbol }: { symbol: string }) {
                       href={lk.url}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="pressable inline-flex items-center gap-1 rounded-pill border border-accent/35 bg-accentSoft/40 px-2.5 py-1 text-nano font-medium text-accentStrong hover:bg-accent hover:text-white"
+                      className="pressable inline-flex items-center gap-1 rounded-pill border border-accent/35 bg-accentSoft/40 px-2.5 py-1 text-nano font-medium text-accentStrong hover:bg-accent hover:text-onAccent"
                     >
                       <span>{lk.label_zh}</span>
                       <ExternalLink className="h-3 w-3" aria-hidden />

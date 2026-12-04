@@ -1,6 +1,7 @@
 "use client";
 
 import type { ReactNode } from "react";
+import clsx from "clsx";
 import {
   FlaskConical,
   Layers,
@@ -50,6 +51,8 @@ interface StrategyExecutionFormProps {
   singleLoading: boolean;
   wfLoading: boolean;
   batchLoading: boolean;
+  /** 窄列（25% 参数配置列）模式：内部网格改为单列，避免在 ~300px 里挤成 4 列。 */
+  narrow?: boolean;
 }
 
 export function StrategyExecutionForm({
@@ -78,6 +81,7 @@ export function StrategyExecutionForm({
   singleLoading,
   wfLoading,
   batchLoading,
+  narrow = false,
 }: StrategyExecutionFormProps) {
   const { toast } = useToast();
 
@@ -88,12 +92,14 @@ export function StrategyExecutionForm({
           title={
             <span className="flex items-center gap-1.5 text-body">
               <Layers className="h-3.5 w-3.5 text-accent" aria-hidden />
-              策略与执行参数（自动按标的所属市场校验策略适用性）
+              {narrow ? "策略与执行参数" : "策略与执行参数（自动按标的所属市场校验策略适用性）"}
             </span>
           }
           description={
             <span className="text-micro text-muted">
-              按 Enter 即可直接运行；美/港/A 股按 252 日、加密货币（如 BTC-USDT）按 365 日年化。
+              {narrow
+                ? "按 Enter 直接运行；美/港/A 股 252 日年化，加密 365 日年化。"
+                : "按 Enter 即可直接运行；美/港/A 股按 252 日、加密货币（如 BTC-USDT）按 365 日年化。"}
             </span>
           }
           aside={
@@ -151,9 +157,14 @@ export function StrategyExecutionForm({
           />
         ) : null}
 
-        <div className="grid gap-2.5 border-t border-line px-3 py-2.5 sm:grid-cols-2 lg:grid-cols-4">
+        <div
+          className={clsx(
+            "grid gap-2.5 border-t border-line px-3 py-2.5",
+            narrow ? "grid-cols-1" : "sm:grid-cols-2 lg:grid-cols-4",
+          )}
+        >
           {tab === "batch" ? (
-            <div className="sm:col-span-2">
+            <div className={narrow ? undefined : "sm:col-span-2"}>
               <div className="flex items-center justify-between gap-2">
                 <span className="text-label font-medium text-inkSoft">批量标的池（逗号分隔）</span>
                 <div className="flex items-center gap-1.5">
@@ -321,9 +332,14 @@ export function StrategyExecutionForm({
           </button>
 
           <Collapsible open={showAdvanced}>
-            <div className="mt-2.5 grid gap-2.5 border-t border-line/60 pt-2.5 sm:grid-cols-2 lg:grid-cols-4">
+            <div
+              className={clsx(
+                "mt-2.5 grid gap-2.5 border-t border-line/60 pt-2.5",
+                narrow ? "grid-cols-1" : "sm:grid-cols-2 lg:grid-cols-4",
+              )}
+            >
               <Field label="手续费 / 滑点%" hint="每笔 / %">
-                <div className="grid grid-cols-2 gap-1">
+                <div className={narrow ? "grid grid-cols-1 gap-1" : "grid grid-cols-2 gap-1"}>
                   <input
                     className={INPUT_CLS}
                     inputMode="decimal"
@@ -341,7 +357,7 @@ export function StrategyExecutionForm({
                 </div>
               </Field>
               <Field label="硬止损 / T2 止盈%" hint="留空关闭">
-                <div className="grid grid-cols-2 gap-1">
+                <div className={narrow ? "grid grid-cols-1 gap-1" : "grid grid-cols-2 gap-1"}>
                   <input
                     className={INPUT_CLS}
                     inputMode="decimal"
@@ -359,7 +375,7 @@ export function StrategyExecutionForm({
                 </div>
               </Field>
               <Field label="追踪止损% / T1分批%" hint="先平50%保本">
-                <div className="grid grid-cols-2 gap-1">
+                <div className={narrow ? "grid grid-cols-1 gap-1" : "grid grid-cols-2 gap-1"}>
                   <input
                     className={INPUT_CLS}
                     inputMode="decimal"

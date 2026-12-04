@@ -104,7 +104,7 @@ const VARIANTS: Record<string, string> = {
   ghost:
     "pressable bg-transparent text-inkSoft hover:bg-accent/8 hover:text-ink border border-transparent",
   danger:
-    "pressable bg-negative text-white hover:bg-[#AE243A] border border-white/25 shadow-[0_4px_14px_rgba(199,50,73,0.26)] hover:-translate-y-[1px]",
+    "pressable bg-negative text-onSolid hover:bg-[#AE243A] border border-white/25 shadow-[0_4px_14px_rgba(199,50,73,0.26)] hover:-translate-y-[1px]",
 };
 
 export function Button({
@@ -209,6 +209,7 @@ export function SegmentedTabs<T extends string>({
   ariaLabel,
   size = "sm",
   variant = "pill",
+  underlineSurface = false,
   className,
   panelIdPrefix,
 }: {
@@ -218,6 +219,8 @@ export function SegmentedTabs<T extends string>({
   ariaLabel: string;
   size?: "xs" | "sm" | "md";
   variant?: "pill" | "frosted" | "underline";
+  /** underline 变体选中页签是否带浅色底（设计原图 04 策略中心）。 */
+  underlineSurface?: boolean;
   className?: string;
   panelIdPrefix?: string;
 }) {
@@ -229,6 +232,7 @@ export function SegmentedTabs<T extends string>({
       ariaLabel={ariaLabel}
       size={size}
       variant={variant}
+      underlineSurface={underlineSurface}
       className={className}
       panelIdPrefix={panelIdPrefix}
     />
@@ -732,7 +736,7 @@ export function EmptyBlock({
   return (
     <div className="animate-qp-fade-up px-4 py-6 text-center">
       <div className="text-body font-medium text-inkSoft">{title}</div>
-      {description ? <div className="mx-auto mt-1 max-w-md text-label text-muted">{description}</div> : null}
+      {description ? <div className="mx-auto mt-1 max-w-md text-label text-inkSoft">{description}</div> : null}
       {action ? <div className="mt-3 flex justify-center">{action}</div> : null}
     </div>
   );
@@ -807,7 +811,16 @@ export function PageHead({
 
 /* -------------------------------- tables ------------------------------ */
 
-export function TableWrap({ children, minWidth = "min-w-[640px]" }: { children: ReactNode; minWidth?: string }) {
+export function TableWrap({
+  children,
+  minWidth = "min-w-[640px]",
+  tableClassName,
+}: {
+  children: ReactNode;
+  minWidth?: string;
+  /** 追加到 <table> 的样式（例如 table-fixed 固定列宽，避免关键列被挤出可视区）。 */
+  tableClassName?: string;
+}) {
   return (
     <div
       tabIndex={0}
@@ -815,7 +828,9 @@ export function TableWrap({ children, minWidth = "min-w-[640px]" }: { children: 
       aria-label="数据表格"
       className="w-full max-w-full overflow-x-auto focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus/40"
     >
-      <table className={clsx("w-full border-collapse text-body", minWidth)}>{children}</table>
+      <table className={clsx("w-full border-collapse text-body", minWidth, tableClassName)}>
+        {children}
+      </table>
     </div>
   );
 }

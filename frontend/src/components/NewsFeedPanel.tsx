@@ -414,7 +414,7 @@ function NewsFeedPanelImpl({
                       type="button"
                       onClick={() => void runAnalyze(item, false)}
                       title="基于实时行情与影子盘敞口生成多空影响分析"
-                      className="pressable inline-flex items-center gap-1 rounded-pill bg-accentSoft/80 px-2 py-0.5 text-nano font-medium text-accentStrong hover:bg-accent hover:text-white"
+                      className="pressable inline-flex items-center gap-1 rounded-pill bg-accentSoft/80 px-2 py-0.5 text-nano font-medium text-accentStrong hover:bg-accent hover:text-onAccent"
                     >
                       <Sparkles className="h-2.5 w-2.5" aria-hidden />
                       分析
@@ -530,7 +530,7 @@ function NewsFeedPanelImpl({
                               </Link>
                               <Link
                                 href={`/predictions?view=report&symbol=${encodeURIComponent(sym)}`}
-                                className="border-l border-line px-1.5 py-0.5 text-muted hover:bg-accentSoft hover:text-accent"
+                                className="inline-flex min-h-[24px] min-w-[24px] items-center justify-center border-l border-line px-1.5 py-0.5 text-muted hover:bg-accentSoft hover:text-accent"
                                 title={`查看 ${sym} AI 研报`}
                               >
                                 <BookOpenText className="h-2.5 w-2.5" aria-hidden />

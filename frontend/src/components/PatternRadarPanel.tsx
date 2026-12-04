@@ -206,7 +206,7 @@ export function PatternRadarPanel({ watchlistGroups, defaultUniverseRef }: Props
               onClick={() => setMatchMode("OR")}
               className={clsx(
                 "rounded-pill px-2.5 py-0.5 font-medium transition-colors",
-                matchMode === "OR" ? "bg-accent text-white" : "text-muted hover:text-ink",
+                matchMode === "OR" ? "bg-accent text-onAccent" : "text-muted hover:text-ink",
               )}
             >
               满足任一形态 (OR)
@@ -216,7 +216,7 @@ export function PatternRadarPanel({ watchlistGroups, defaultUniverseRef }: Props
               onClick={() => setMatchMode("AND")}
               className={clsx(
                 "rounded-pill px-2.5 py-0.5 font-medium transition-colors",
-                matchMode === "AND" ? "bg-accent text-white" : "text-muted hover:text-ink",
+                matchMode === "AND" ? "bg-accent text-onAccent" : "text-muted hover:text-ink",
               )}
             >
               同时满足全部 (AND)
@@ -269,8 +269,8 @@ export function PatternRadarPanel({ watchlistGroups, defaultUniverseRef }: Props
                           "pressable rounded-pill border px-2 py-0.5 text-nano font-medium transition-colors",
                           active
                             ? p.bias === "BEAR"
-                              ? "border-negative bg-negative text-white"
-                              : "border-accent bg-accent text-white"
+                              ? "border-negative bg-negative text-onSolid"
+                              : "border-accent bg-accent text-onAccent"
                             : "border-line bg-panelSolid text-inkSoft hover:border-accent/50",
                         )}
                       >

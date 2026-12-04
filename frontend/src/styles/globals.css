@@ -7,29 +7,31 @@
   --font-inter: "Inter", -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto;
 
   /* Tailwind RGB channel variables (Glacier Light default) */
-  --qp-canvas-rgb: 234 243 252;
-  --qp-canvas-deep-rgb: 220 235 250;
-  --qp-ice-glow-rgb: 208 242 241;
+  --qp-canvas-rgb: 243 246 252;
+  --qp-canvas-deep-rgb: 235 241 250;
+  --qp-ice-glow-rgb: 236 242 252;
   --qp-panel-rgb: 255 255 255;
-  --qp-panel-rgb-alpha: 0.78;
+  --qp-panel-rgb-alpha: 1;
   --qp-panel-solid-rgb: 255 255 255;
   --qp-panel-dense-rgb: 255 255 255;
   --qp-panel-dense-rgb-alpha: 0.90;
-  --qp-panel-alt-rgb: 240 247 254;
-  --qp-panel-alt-rgb-alpha: 0.78;
-  --qp-line-rgb: 98 132 169;
-  --qp-line-rgb-alpha: 0.16;
-  --qp-line-strong-rgb: 98 132 169;
-  --qp-line-strong-rgb-alpha: 0.30;
+  --qp-panel-alt-rgb: 248 250 253;
+  --qp-panel-alt-rgb-alpha: 1;
+  --qp-line-rgb: 229 234 242;
+  --qp-line-rgb-alpha: 1;
+  --qp-line-strong-rgb: 203 213 225;
+  --qp-line-strong-rgb-alpha: 1;
 
-  --qp-ink-rgb: 17 36 64;
-  --qp-ink-soft-rgb: 38 62 94;
-  --qp-muted-rgb: 62 86 116;
-  --qp-muted-soft-rgb: 78 104 134;
+  --qp-ink-rgb: 17 24 39;
+  --qp-ink-soft-rgb: 51 65 85;
+  /* 次级文字：必须同时压过白色面板与浅色语义底（#EBF3FC / #DFF5EA / #FDECEF / #FEF3E2 等），
+     原值 #64748B 在浅色语义底上只有 4.2–4.4:1，达不到 AA 4.5:1，故整体加深到 #556377（最低 5.3:1）。 */
+  --qp-muted-rgb: 85 99 119;
+  --qp-muted-soft-rgb: 90 107 130;
 
-  --qp-accent-rgb: 22 94 196;
-  --qp-accent-strong-rgb: 17 78 168;
-  --qp-accent-soft-rgb: 226 241 254;
+  --qp-accent-rgb: 49 92 245;
+  --qp-accent-strong-rgb: 37 74 214;
+  --qp-accent-soft-rgb: 234 240 255;
   --qp-accent-cyan-rgb: 14 128 120;
   --qp-accent-cyan-soft-rgb: 214 245 243;
 
@@ -45,38 +47,50 @@
   --qp-up-soft-rgb: 253 236 239;
   --qp-down-rgb: 15 118 71;
   --qp-down-soft-rgb: 223 245 234;
+  /* 语义「文字」色阶：只给落在 upSoft/downSoft 浅底上的涨跌文字用（底色不变、语义不变）。
+     原语义色 #CF304A-on-#FDECEF 只有 4.4:1，故文字改用更深一档。 */
+  --qp-up-ink-rgb: 192 42 66;
+  --qp-down-ink-rgb: 15 118 71;
+  /* 落在实心语义底（bg-up / bg-down / bg-accent 等强底色）上的前景色 */
+  --qp-on-solid-rgb: 255 255 255;
+  --qp-on-accent-rgb: 255 255 255;
+  /* 图表图例文字色阶（与画布上的线条色同色相，但满足 4.5:1） */
+  --qp-chart-amber-rgb: 180 83 9;
+  --qp-chart-blue-rgb: 36 73 216;
+  --qp-chart-violet-rgb: 109 40 217;
+  --qp-chart-green-rgb: 15 118 71;
 
-  --qp-nav-base-rgb: 239 246 254;
-  --qp-nav-hover: rgba(22, 94, 196, 0.09);
-  --qp-focus-rgb: 22 94 196;
+  --qp-nav-base-rgb: 255 255 255;
+  --qp-nav-hover: rgba(49, 92, 245, 0.08);
+  --qp-focus-rgb: 49 92 245;
 
-  --qp-shadow-card: 0 4px 18px rgba(50, 96, 150, 0.08), 0 1px 2px rgba(17, 36, 64, 0.035);
-  --qp-shadow-subcard: 0 2px 10px rgba(50, 96, 150, 0.05), inset 0 1px 0 rgba(255, 255, 255, 0.86);
-  --qp-shadow-raised: 0 14px 36px rgba(36, 92, 158, 0.14), 0 2px 6px rgba(17, 36, 64, 0.05);
+  --qp-shadow-card: 0 1px 3px rgba(16, 24, 40, 0.04), 0 1px 2px rgba(16, 24, 40, 0.03);
+  --qp-shadow-subcard: 0 1px 2px rgba(16, 24, 40, 0.03);
+  --qp-shadow-raised: 0 8px 24px rgba(16, 24, 40, 0.10), 0 2px 6px rgba(16, 24, 40, 0.05);
 
-  --glacier-bg-base: #eaf3fc;
-  --glacier-bg-mid: #eef6fd;
-  --glacier-bg-top: #f6fafe;
+  --glacier-bg-base: #f3f6fc;
+  --glacier-bg-mid: #f5f8fd;
+  --glacier-bg-top: #f8fafd;
   --glacier-glow-cyan: rgba(208, 242, 241, 0.52);
   --glacier-glow-blue: rgba(188, 220, 252, 0.42);
   --glacier-glow-teal: rgba(196, 236, 248, 0.32);
-  --glacier-body-grad: linear-gradient(155deg, #e2eefb 0%, #eef6fd 50%, #f6fafe 100%);
+  --glacier-body-grad: linear-gradient(180deg, #f3f6fc 0%, #f6f8fd 100%);
 
-  --glacier-surface: rgba(255, 255, 255, 0.84);
-  --glacier-surface-dense: rgba(255, 255, 255, 0.94);
-  --glacier-surface-subtle: rgba(242, 248, 254, 0.86);
+  --glacier-surface: #ffffff;
+  --glacier-surface-dense: #ffffff;
+  --glacier-surface-subtle: #f8fafd;
   --glacier-surface-solid: #ffffff;
-  --glacier-subcard-bg: rgba(255, 255, 255, 0.88);
-  --glacier-subcard-rim: rgba(208, 224, 242, 0.72);
-  --glacier-rim: rgba(214, 229, 245, 0.78);
-  --glacier-divider: rgba(98, 132, 169, 0.16);
-  --glacier-shadow: 0 4px 18px rgba(50, 96, 150, 0.08), 0 1px 2px rgba(17, 36, 64, 0.03);
-  --glacier-sheen: inset 0 1px 0 rgba(255, 255, 255, 0.9);
+  --glacier-subcard-bg: #ffffff;
+  --glacier-subcard-rim: #e5eaf2;
+  --glacier-rim: #e5eaf2;
+  --glacier-divider: #eef1f6;
+  --glacier-shadow: 0 1px 3px rgba(16, 24, 40, 0.04);
+  --glacier-sheen: inset 0 0 0 0 transparent;
   --glacier-blur: blur(18px) saturate(114%);
 
-  --brand-blue: #165ec4;
-  --brand-blue-start: #1b6fd8;
-  --brand-blue-end: #1454b0;
+  --brand-blue: #315cf5;
+  --brand-blue-start: #4169f7;
+  --brand-blue-end: #2449d8;
   --brand-cyan: #26c9bf;
   --brand-cyan-deep: #0e8078;
 
@@ -145,6 +159,16 @@ html[data-theme="dark"] {
   --qp-up-soft-rgb: 64 22 34;
   --qp-down-rgb: 44 212 136;
   --qp-down-soft-rgb: 14 54 40;
+  /* 深色主题：浅底换成了深底，文字色阶直接用亮色语义色。 */
+  --qp-up-ink-rgb: 244 92 112;
+  --qp-down-ink-rgb: 44 212 136;
+  /* 深色主题的实心语义底/品牌蓝本身是亮色，白色前景只有 2.9–3.2:1，前景改用深夜蓝墨色（≥5.4:1）。 */
+  --qp-on-solid-rgb: 8 17 30;
+  --qp-on-accent-rgb: 8 17 32;
+  --qp-chart-amber-rgb: 251 191 36;
+  --qp-chart-blue-rgb: 125 176 255;
+  --qp-chart-violet-rgb: 196 167 255;
+  --qp-chart-green-rgb: 52 211 153;
 
   --qp-nav-base-rgb: 11 22 38;
   --qp-nav-hover: rgba(56, 155, 255, 0.14);
@@ -185,6 +209,8 @@ html[data-market-colors="us"]:not(.dark):not([data-theme="dark"]) {
   --qp-up-soft-rgb: 223 245 234;
   --qp-down-rgb: 199 50 73;
   --qp-down-soft-rgb: 253 236 239;
+  --qp-up-ink-rgb: 15 118 71;
+  --qp-down-ink-rgb: 192 42 66;
 }
 
 html.dark[data-market-colors="us"],
@@ -193,6 +219,8 @@ html[data-theme="dark"][data-market-colors="us"] {
   --qp-up-soft-rgb: 14 54 40;
   --qp-down-rgb: 246 102 120;
   --qp-down-soft-rgb: 64 22 34;
+  --qp-up-ink-rgb: 44 212 136;
+  --qp-down-ink-rgb: 246 102 120;
 }
 
 /* High-clarity toggle mode (reduced translucency for dense financial tables) */
@@ -429,7 +457,7 @@ html[data-theme="dark"] select optgroup {
   .glacier-card {
     background: var(--glacier-surface);
     border: 1px solid var(--glacier-rim);
-    border-radius: 18px;
+    border-radius: 12px;
     box-shadow: var(--glacier-shadow), var(--glacier-sheen);
     backdrop-filter: var(--glacier-blur);
     -webkit-backdrop-filter: var(--glacier-blur);
@@ -441,7 +469,7 @@ html[data-theme="dark"] select optgroup {
   .glass-card-dense {
     background: var(--glacier-surface-dense);
     border: 1px solid var(--glacier-rim);
-    border-radius: 18px;
+    border-radius: 12px;
     box-shadow: var(--glacier-shadow), var(--glacier-sheen);
     backdrop-filter: blur(16px) saturate(112%);
     -webkit-backdrop-filter: blur(16px) saturate(112%);
@@ -453,7 +481,7 @@ html[data-theme="dark"] select optgroup {
   .glass-subcard {
     background: var(--glacier-subcard-bg);
     border: 1px solid var(--glacier-subcard-rim);
-    border-radius: 13px;
+    border-radius: 10px;
     box-shadow: var(--qp-shadow-subcard);
     transition:
       transform var(--dur-instant) var(--ease-snappy),
@@ -461,44 +489,36 @@ html[data-theme="dark"] select optgroup {
       background-color var(--dur-fast) var(--ease-snappy);
   }
 
-  .glass-sidebar {
-    background: linear-gradient(
-      180deg,
-      rgba(244, 249, 255, 0.90) 0%,
-      rgba(235, 245, 254, 0.86) 65%,
-      rgba(224, 240, 253, 0.88) 100%
-    );
-    border-right: 1px solid rgba(208, 224, 242, 0.78);
-    box-shadow: 4px 0 24px rgba(50, 96, 150, 0.05);
-    backdrop-filter: blur(20px) saturate(116%);
-    -webkit-backdrop-filter: blur(20px) saturate(116%);
+  .glass-sidebar,
+  .qp-sidebar {
+    background: var(--glacier-surface);
+    border-right: 1px solid var(--glacier-rim);
+    box-shadow: none;
   }
 
   html.dark .glass-sidebar,
-  html[data-theme="dark"] .glass-sidebar {
-    background: linear-gradient(
-      180deg,
-      rgba(11, 22, 38, 0.94) 0%,
-      rgba(9, 19, 34, 0.92) 65%,
-      rgba(8, 16, 30, 0.96) 100%
-    );
-    border-right: 1px solid rgba(112, 160, 214, 0.16);
-    box-shadow: 4px 0 28px rgba(0, 0, 0, 0.45);
+  html[data-theme="dark"] .glass-sidebar,
+  html.dark .qp-sidebar,
+  html[data-theme="dark"] .qp-sidebar {
+    background: var(--glacier-surface);
+    border-right: 1px solid var(--glacier-rim);
+    box-shadow: none;
   }
 
-  .glass-topbar {
-    background: rgba(244, 250, 255, 0.84);
-    border-bottom: 1px solid rgba(208, 224, 242, 0.76);
-    box-shadow: 0 4px 16px rgba(50, 96, 150, 0.045);
-    backdrop-filter: blur(18px) saturate(116%);
-    -webkit-backdrop-filter: blur(18px) saturate(116%);
+  .glass-topbar,
+  .qp-topbar {
+    background: var(--glacier-surface);
+    border-bottom: 1px solid var(--glacier-rim);
+    box-shadow: none;
   }
 
   html.dark .glass-topbar,
-  html[data-theme="dark"] .glass-topbar {
-    background: rgba(10, 20, 35, 0.88);
-    border-bottom: 1px solid rgba(112, 160, 214, 0.16);
-    box-shadow: 0 4px 20px rgba(0, 0, 0, 0.38);
+  html[data-theme="dark"] .glass-topbar,
+  html.dark .qp-topbar,
+  html[data-theme="dark"] .qp-topbar {
+    background: var(--glacier-surface);
+    border-bottom: 1px solid var(--glacier-rim);
+    box-shadow: none;
   }
 
   .qp-hero-wash {

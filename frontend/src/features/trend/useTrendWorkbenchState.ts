@@ -7,10 +7,15 @@ import type { Time } from "lightweight-charts";
 import {
   ApiError,
   addWatchlistItem,
+  fetchBars,
+  fetchBatchQuotes,
   fetchBrokerAccounts,
   fetchEngineFormalSignals,
   fetchEngineLibrary,
   fetchEngineSources,
+  fetchMarketNews,
+  fetchQuote,
+  fetchScore,
   fetchTrendAlerts,
   fetchTrendAnalysis,
   fetchWatchlistTrendSummary,
@@ -19,14 +24,20 @@ import {
   removeWatchlistItem,
   scanWatchlistTrends,
   submitOrderIntent,
+  type Bar,
   type BrokerAccountItem,
   type ChanlunPreset,
+  type ChanlunSignal,
+  type MarketNewsResponse,
+  type Quote,
+  type ScoreResult,
   type TrendAlertItem,
   type TrendAlertsResponse,
   type TrendAnalysisResponse,
   type WatchlistTrendSummary,
 } from "@/lib/api";
 import {
+  POPULAR_SYMBOLS,
   getLastSymbol,
   inferCurrencyFromSymbol,
   isValidNavigableSymbol,
@@ -39,7 +50,36 @@ import { evaluateReplayOrderLock } from "@/lib/syncConflict";
 import { useViewer } from "@/lib/viewer";
 import type { ChanlunLayerToggles } from "@/components/ChanlunChart";
 import { useToast } from "@/components/motion";
-import { INTERVAL_OPTIONS, type LeftTab } from "./trendHelpers";
+import {
+  INTERVAL_OPTIONS,
+  computeForwardPerformance,
+  computeKeyLevels,
+  computeMomentumSnapshot,
+  type LeftTab,
+} from "./trendHelpers";
+
+/** 底部三页签：交易信号 / 指标详情 / 历史复盘（与设计稿一致）。 */
+export type TrendBottomTab = "signals" | "indicator" | "replay";
+
+/** 自选股列表行（价格与涨跌幅来自真实批量行情，走势线来自真实日线收盘）。 */
+export type WatchRow = {
+  symbol: string;
+  name: string;
+  market?: string | null;
+  price: number | null;
+  changePct: number | null;
+  spark: (number | null)[];
+  qualityStatus?: string | null;
+};
+
+function normalizeIntervalKey(value?: string | null): string {
+  const s = (value || "").trim().toLowerCase();
+  if (s === "1h") return "60m";
+  if (s === "240m") return "4h";
+  if (s === "day") return "1d";
+  if (s === "week") return "1wk";
+  return s;
+}
 
 export function useTrendWorkbenchState() {
   const router = useRouter();
@@ -57,10 +97,6 @@ export function useTrendWorkbenchState() {
   const [symbol, setSymbol] = useState<string>(() =>
     rawQuerySym ? normalizeSymbolInput(rawQuerySym) : "NVDA",
   );
-  const [searchInput, setSearchInput] = useState<string>(() =>
-    rawQuerySym ? normalizeSymbolInput(rawQuerySym) : "NVDA",
-  );
-  const [searchErr, setSearchErr] = useState<string | null>(null);
 
   const [interval, setIntervalState] = useState<string>("1d");
   const [linkedMtf, setLinkedMtf] = useState<boolean>(false);
@@ -74,14 +110,16 @@ export function useTrendWorkbenchState() {
   const [playing, setPlaying] = useState<boolean>(false);
   const [revealOutcome, setRevealOutcome] = useState<boolean>(false);
 
+  // 主图默认只画设计稿要求的要素（K 线 + 均线 + 买卖点 + 入场/风控带）；
+  // 分型/笔/中枢/预判线/线段都保留，一键在「画线」面板打开。
   const [layers, setLayers] = useState<ChanlunLayerToggles>({
     fractals: false,
-    strokes: true,
+    strokes: false,
     segments: false,
-    zhongshu: true,
+    zhongshu: false,
     signals: true,
     pending: false,
-    planZones: true,
+    planZones: false,
   });
 
   const [analysis, setAnalysis] = useState<TrendAnalysisResponse | null>(null);
@@ -99,6 +137,15 @@ export function useTrendWorkbenchState() {
   const [alertsLoading, setAlertsLoading] = useState<boolean>(false);
   const [watchPending, setWatchPending] = useState<boolean>(false);
 
+  // 界面层（抽屉 / 浮层面板）
+  const [bottomTab, setBottomTab] = useState<TrendBottomTab>("signals");
+  const [indicatorPanelOpen, setIndicatorPanelOpen] = useState<boolean>(false);
+  const [drawPanelOpen, setDrawPanelOpen] = useState<boolean>(false);
+  const [planDrawerOpen, setPlanDrawerOpen] = useState<boolean>(false);
+  const [alertsDrawerOpen, setAlertsDrawerOpen] = useState<boolean>(false);
+  const [scorecardDrawerOpen, setScorecardDrawerOpen] = useState<boolean>(false);
+  const [analysisDrawerOpen, setAnalysisDrawerOpen] = useState<boolean>(false);
+
   const [brokerAccounts, setBrokerAccounts] = useState<BrokerAccountItem[]>([]);
   const [sendPanelOpen, setSendPanelOpen] = useState<boolean>(false);
   const [sendAccountId, setSendAccountId] = useState<string>("");
@@ -113,12 +160,28 @@ export function useTrendWorkbenchState() {
   const reqSeqRef = useRef(0);
   const abortRef = useRef<AbortController | null>(null);
 
-  const matchedAnalysis = useMemo(() => guardSymbolIdentity(symbol, analysis), [analysis, symbol]);
-  const isReplayActive = Boolean(matchedAnalysis?.replay.is_replay && cutoffIndex !== null);
+  /**
+   * 单源一致性守卫：只有「当前标的 + 当前周期」都匹配的分析结果才允许上屏。
+   * 旧请求即使晚到（abort 失败 / 已 resolved）也会被 reqSeq + 本守卫双重挡掉，
+   * 因此不会出现「切了周期还看到上一周期数据」或「旧标的覆盖新标的」。
+   */
+  const matchedAnalysis = useMemo(() => {
+    const guarded = guardSymbolIdentity(symbol, analysis);
+    if (!guarded) return null;
+    const responseInterval = normalizeIntervalKey(
+      guarded.requested_interval || guarded.effective_interval,
+    );
+    if (responseInterval && responseInterval !== normalizeIntervalKey(interval)) return null;
+    return guarded;
+  }, [analysis, symbol, interval]);
+
+  const isReplayActive = Boolean(
+    matchedAnalysis?.replay.is_replay && cutoffIndex !== null,
+  );
 
   const companionSpec = useMemo(() => {
     if (interval === "1d") return { id: "4h", label: "4小时", period: "180d" };
-    if (interval === "4h" || interval === "240m") return { id: "60m", label: "60分钟", period: "60d" };
+    if (interval === "4h" || interval === "240m") return { id: "60m", label: "1小时", period: "60d" };
     return { id: "1d", label: "日线", period: "1y" };
   }, [interval]);
 
@@ -154,7 +217,6 @@ export function useTrendWorkbenchState() {
       setAnalysis(null);
       setLoading(true);
       setSymbol(resolved);
-      setSearchInput(resolved);
       setCutoffIndex(null);
       setSliderDraft(null);
       setPlaying(false);
@@ -431,7 +493,7 @@ export function useTrendWorkbenchState() {
   }, [viewerReady, loadRadarAndAlerts]);
 
   const [selectedIndicatorRef, setSelectedIndicatorRef] = useState<string>("");
-  const [showLedgerSignals, setShowLedgerSignals] = useState<boolean>(true);
+  const [showLedgerSignals, setShowLedgerSignals] = useState<boolean>(false);
 
   const indicatorLibQuery = useQuery({
     queryKey: ["engine", "library", "indicator"],
@@ -515,6 +577,224 @@ export function useTrendWorkbenchState() {
       }),
   });
 
+  /* ------------------------------------------------------------------ */
+  /* 表头与右栏的真实数据源（全部按当前标的查询，切换标的即换 key）        */
+  /* ------------------------------------------------------------------ */
+
+  const quoteQuery = useQuery({
+    queryKey: ["trend", "quote", symbol],
+    queryFn: ({ signal }) => fetchQuote(symbol, false, { signal }),
+    enabled: Boolean(symbol),
+    staleTime: 30_000,
+    refetchInterval: 60_000,
+    retry: 0,
+  });
+
+  const scoreQuery = useQuery({
+    queryKey: ["trend", "score", symbol],
+    queryFn: ({ signal }) => fetchScore(symbol, { signal }),
+    enabled: Boolean(symbol),
+    staleTime: 300_000,
+    retry: 0,
+  });
+
+  const newsQuery = useQuery({
+    queryKey: ["trend", "news", symbol],
+    queryFn: ({ signal }) => fetchMarketNews({ symbol, limit: 3, signal }),
+    enabled: Boolean(symbol),
+    staleTime: 180_000,
+    retry: 0,
+  });
+
+  const watchSymbols = useMemo(() => {
+    if (canAccessPrivate && radar?.items?.length) {
+      return radar.items.slice(0, 30).map((item) => item.symbol);
+    }
+    return POPULAR_SYMBOLS.slice(0, 12).map((item) => item.symbol);
+  }, [canAccessPrivate, radar]);
+
+  const watchQuotesQuery = useQuery({
+    queryKey: ["trend", "watch-quotes", watchSymbols.join(",")],
+    queryFn: ({ signal }) => fetchBatchQuotes(watchSymbols, { signal }),
+    enabled: watchSymbols.length > 0,
+    staleTime: 30_000,
+    refetchInterval: 60_000,
+    retry: 0,
+  });
+
+  const sparkSymbols = useMemo(() => watchSymbols.slice(0, 10), [watchSymbols]);
+  const watchSparkQuery = useQuery({
+    queryKey: ["trend", "watch-sparks", sparkSymbols.join(",")],
+    queryFn: async ({ signal }) => {
+      const entries = await Promise.all(
+        sparkSymbols.map(async (sym) => {
+          try {
+            const bars: Bar[] = await fetchBars(sym, "1mo", "1d", { signal });
+            const closes = (bars || [])
+              .map((b) => (typeof b.close === "number" && Number.isFinite(b.close) ? b.close : null))
+              .filter((v): v is number => v !== null);
+            return [sym, closes] as const;
+          } catch (err) {
+            if (signal?.aborted) throw err;
+            return [sym, [] as number[]] as const;
+          }
+        }),
+      );
+      return Object.fromEntries(entries) as Record<string, number[]>;
+    },
+    enabled: sparkSymbols.length > 0,
+    staleTime: 300_000,
+    retry: 0,
+  });
+
+  /* ------------------------------------------------------------------ */
+  /* 派生指标：全部基于 matchedAnalysis 的真实 K 线，同一标的同一周期       */
+  /* ------------------------------------------------------------------ */
+
+  const bars = useMemo(() => matchedAnalysis?.chanlun.bars || [], [matchedAnalysis]);
+  const replaySafe = matchedAnalysis?.replay ?? null;
+  const planSafe = matchedAnalysis?.plan ?? null;
+  const momentum = useMemo(() => computeMomentumSnapshot(bars), [bars]);
+  const keyLevels = useMemo(
+    () => computeKeyLevels(bars, momentum.ma.latest),
+    [bars, momentum.ma.latest],
+  );
+
+  const ccy = inferCurrencyFromSymbol(
+    matchedAnalysis?.canonical_symbol || symbol,
+    matchedAnalysis?.currency,
+  );
+
+  const headerQuote = useMemo<{
+    price: number | null;
+    change: number | null;
+    changePct: number | null;
+    open: number | null;
+    high: number | null;
+    low: number | null;
+    prevClose: number | null;
+    volume: number | null;
+    source: string | null;
+    asOf: string | null;
+    fromQuote: boolean;
+  }>(() => {
+    const lastBar = bars.length > 0 ? bars[bars.length - 1] : null;
+    const prevBar = bars.length > 1 ? bars[bars.length - 2] : null;
+    if (isReplayActive) {
+      // 回放截点视角：绝不用实时行情，避免泄露截点之后的信息
+      return {
+        price: matchedAnalysis?.replay.cutoff_close ?? lastBar?.close ?? null,
+        change:
+          lastBar && prevBar && Number.isFinite(lastBar.close) && Number.isFinite(prevBar.close)
+            ? lastBar.close - prevBar.close
+            : null,
+        changePct: matchedAnalysis?.replay.cutoff_change_pct ?? null,
+        open: lastBar?.open ?? null,
+        high: lastBar?.high ?? null,
+        low: lastBar?.low ?? null,
+        prevClose: prevBar?.close ?? null,
+        volume: lastBar?.volume ?? null,
+        source: "历史回放截点",
+        asOf: matchedAnalysis?.replay.cutoff_label ?? null,
+        fromQuote: false,
+      };
+    }
+    const quote: Quote | undefined = quoteQuery.data;
+    if (
+      quote &&
+      typeof quote.price === "number" &&
+      Number.isFinite(quote.price) &&
+      quote.symbol?.toUpperCase() === (matchedAnalysis?.canonical_symbol || symbol).toUpperCase()
+    ) {
+      return {
+        price: quote.price,
+        change: quote.change ?? null,
+        changePct: quote.change_percent ?? null,
+        open: quote.open ?? null,
+        high: quote.high ?? null,
+        low: quote.low ?? null,
+        prevClose: quote.previous_close ?? null,
+        volume: quote.volume ?? null,
+        source: quote.source ?? null,
+        asOf: quote.updated_at ?? null,
+        fromQuote: true,
+      };
+    }
+    return {
+      price: lastBar?.close ?? null,
+      change:
+        lastBar && prevBar && Number.isFinite(lastBar.close) && Number.isFinite(prevBar.close)
+          ? lastBar.close - prevBar.close
+          : null,
+      changePct: matchedAnalysis?.replay.cutoff_change_pct ?? null,
+      open: lastBar?.open ?? null,
+      high: lastBar?.high ?? null,
+      low: lastBar?.low ?? null,
+      prevClose: prevBar?.close ?? null,
+      volume: lastBar?.volume ?? null,
+      source: matchedAnalysis?.data_quality.source ?? null,
+      asOf: matchedAnalysis?.data_quality.fetched_at ?? null,
+      fromQuote: false,
+    };
+  }, [bars, isReplayActive, matchedAnalysis, quoteQuery.data, symbol]);
+
+  const signalRows = useMemo(() => {
+    if (!matchedAnalysis) return [];
+    return [...matchedAnalysis.chanlun.signals]
+      .reverse()
+      .filter((sig) => !isReplayActive || sig.bar_idx < bars.length)
+      .map((sig: ChanlunSignal) => ({
+        signal: sig,
+        forward: computeForwardPerformance(bars, sig.bar_idx, sig.price, 10),
+      }));
+  }, [matchedAnalysis, bars, isReplayActive]);
+
+  const riskScore = useMemo(() => {
+    const s: ScoreResult | undefined = scoreQuery.data;
+    if (!s || s.symbol?.toUpperCase() !== (matchedAnalysis?.canonical_symbol || symbol).toUpperCase()) {
+      return null;
+    }
+    return typeof s.risk_score === "number" && Number.isFinite(s.risk_score) ? s.risk_score : null;
+  }, [scoreQuery.data, matchedAnalysis, symbol]);
+
+  const watchRows = useMemo<WatchRow[]>(() => {
+    const quotes = Array.isArray(watchQuotesQuery.data) ? watchQuotesQuery.data : [];
+    const quoteBySymbol = new Map<string, Quote>();
+    for (const q of quotes) {
+      if (q?.symbol) quoteBySymbol.set(q.symbol.toUpperCase(), q);
+    }
+    const sparks =
+      watchSparkQuery.data && typeof watchSparkQuery.data === "object" ? watchSparkQuery.data : {};
+    const base =
+      canAccessPrivate && radar?.items?.length
+        ? radar.items.map((item) => ({
+            symbol: item.symbol,
+            name: item.name,
+            market: item.market,
+            fallbackPrice: item.last_close ?? null,
+          }))
+        : POPULAR_SYMBOLS.slice(0, 12).map((item) => ({
+            symbol: item.symbol,
+            name: item.name,
+            market: item.market,
+            fallbackPrice: null as number | null,
+          }));
+    return base.map((row) => {
+      const q = quoteBySymbol.get(row.symbol.toUpperCase());
+      return {
+        symbol: row.symbol,
+        name: row.name,
+        market: row.market,
+        price: typeof q?.price === "number" ? q.price : row.fallbackPrice,
+        changePct: typeof q?.change_percent === "number" ? q.change_percent : null,
+        spark: sparks[row.symbol] || [],
+        qualityStatus: q?.quality_status ?? null,
+      };
+    });
+  }, [canAccessPrivate, radar, watchQuotesQuery.data, watchSparkQuery.data]);
+
+  const nextLoginUrlValue = nextLoginUrl;
+
   const totalBars = matchedAnalysis?.replay.total_bars ?? 0;
   useEffect(() => {
     if (!playing || cutoffIndex === null || totalBars <= 10) return;
@@ -553,25 +833,11 @@ export function useTrendWorkbenchState() {
       setSendFeedback(null);
       setLiveConfirmOpen(false);
       setSymbol(clean);
-      setSearchInput(clean);
       rememberSymbol(clean);
       router.replace(`/trend?symbol=${encodeURIComponent(clean)}`, { scroll: false });
     },
     [router],
   );
-
-  const handleSearchSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    const check = isValidNavigableSymbol(searchInput);
-    if (!check.valid) {
-      setSearchErr(
-        check.reason || "请输入有效的股票或加密资产代码（如 NVDA / 0700.HK / 600519.SH / BTC-USDT）",
-      );
-      return;
-    }
-    setSearchErr(null);
-    selectSymbol(check.normalized);
-  };
 
   const handleIntervalChange = (nextIv: string) => {
     setPlaying(false);
@@ -601,6 +867,7 @@ export function useTrendWorkbenchState() {
       setRevealOutcome(false);
       setSliderDraft(clamped);
       setCutoffIndex(clamped);
+      setBottomTab("replay");
     },
     [matchedAnalysis],
   );
@@ -712,7 +979,7 @@ export function useTrendWorkbenchState() {
 
   const handleScanWatchlist = async () => {
     if (!canAccessPrivate) {
-      router.push(nextLoginUrl);
+      router.push(nextLoginUrlValue);
       return;
     }
     setScanning(true);
@@ -728,6 +995,7 @@ export function useTrendWorkbenchState() {
           description: "已自动切换至「新变化」时间线。",
         });
         setLeftTab("alerts");
+        setAlertsDrawerOpen(true);
       } else {
         toast({
           tone: "info",
@@ -757,6 +1025,7 @@ export function useTrendWorkbenchState() {
 
   const handleAlertClick = async (item: TrendAlertItem) => {
     selectSymbol(item.symbol);
+    setAlertsDrawerOpen(false);
     if (!item.is_read && canAccessPrivate) {
       try {
         const res = await markTrendAlertsRead({ alert_id: item.id });
@@ -782,7 +1051,7 @@ export function useTrendWorkbenchState() {
 
   const handleToggleWatch = async () => {
     if (!canAccessPrivate) {
-      router.push(nextLoginUrl);
+      router.push(nextLoginUrlValue);
       return;
     }
     const target = matchedAnalysis?.canonical_symbol || symbol;
@@ -825,7 +1094,6 @@ export function useTrendWorkbenchState() {
   };
 
   const unreadCount = alertsData?.unread_count ?? radar?.unread_alerts_count ?? 0;
-  const ccy = inferCurrencyFromSymbol(matchedAnalysis?.canonical_symbol || symbol, matchedAnalysis?.currency);
   const confirmedStrokeCount = useMemo(
     () => (matchedAnalysis ? matchedAnalysis.chanlun.strokes.filter((s) => s.confirmed).length : 0),
     [matchedAnalysis],
@@ -835,14 +1103,19 @@ export function useTrendWorkbenchState() {
     [matchedAnalysis],
   );
 
+  const news: MarketNewsResponse | null = useMemo(() => {
+    const data = newsQuery.data;
+    if (!data) return null;
+    if (data.symbol && data.symbol.toUpperCase() !== (matchedAnalysis?.canonical_symbol || symbol).toUpperCase()) {
+      return null;
+    }
+    return data;
+  }, [newsQuery.data, matchedAnalysis, symbol]);
+
   return {
     canAccessPrivate,
     canMutateLocalResearch,
     symbol,
-    searchInput,
-    setSearchInput,
-    searchErr,
-    setSearchErr,
     interval,
     linkedMtf,
     setLinkedMtf,
@@ -891,7 +1164,7 @@ export function useTrendWorkbenchState() {
     matchedLinkedAnalysis,
     selectedSendAccount,
     hasTradableAccount,
-    nextLoginUrl,
+    nextLoginUrl: nextLoginUrlValue,
     selectedIndicatorRef,
     setSelectedIndicatorRef,
     showLedgerSignals,
@@ -900,15 +1173,46 @@ export function useTrendWorkbenchState() {
     customIndicatorsQuery,
     indicatorOverlayQuery,
     symbolLedgerSignalsQuery,
+    quoteQuery,
+    scoreQuery,
+    newsQuery,
+    watchQuotesQuery,
+    watchSparkQuery,
     inWatchlist,
     unreadCount,
     ccy,
     confirmedStrokeCount,
     reversedSignals,
+    // 新增派生数据（同一标的、同一周期的真实计算）
+    bars,
+    replaySafe,
+    planSafe,
+    momentum,
+    keyLevels,
+    headerQuote,
+    signalRows,
+    riskScore,
+    watchRows,
+    news,
+    // 界面状态
+    bottomTab,
+    setBottomTab,
+    indicatorPanelOpen,
+    setIndicatorPanelOpen,
+    drawPanelOpen,
+    setDrawPanelOpen,
+    planDrawerOpen,
+    setPlanDrawerOpen,
+    alertsDrawerOpen,
+    setAlertsDrawerOpen,
+    scorecardDrawerOpen,
+    setScorecardDrawerOpen,
+    analysisDrawerOpen,
+    setAnalysisDrawerOpen,
+    // 动作
     loadAnalysis,
     loadRadarAndAlerts,
     selectSymbol,
-    handleSearchSubmit,
     handleIntervalChange,
     toggleLayer,
     enterReplay,

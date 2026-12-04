@@ -121,7 +121,10 @@ export function CandlestickChart({
 
   const cleanBars = useMemo(() => {
     const byDate = new Map<string, Bar>();
-    for (const b of bars || []) {
+    // Guard against degraded API envelopes (e.g. {} instead of []) so a bad bars
+    // response can never white-screen a page — an empty chart is rendered instead.
+    const safeBars: Bar[] = Array.isArray(bars) ? bars : [];
+    for (const b of safeBars) {
       if (
         !b ||
         typeof b.date !== "string" ||

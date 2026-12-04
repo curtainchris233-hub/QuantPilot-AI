@@ -62,10 +62,10 @@ const DEFAULT_PREFERENCES: PreferencesContextValue = {
   privacyMasked: false,
   setPrivacyMasked: () => {},
   togglePrivacy: () => {},
-  marketColorScheme: "cn",
+  marketColorScheme: "us",
   setMarketColorScheme: () => {},
   toggleMarketColorScheme: () => {},
-  marketColors: resolveMarketColorPalette("light", "cn"),
+  marketColors: resolveMarketColorPalette("light", "us"),
 };
 
 const PreferencesContext = createContext<PreferencesContextValue>(DEFAULT_PREFERENCES);
@@ -102,7 +102,7 @@ export function PreferencesProvider({ children }: { children: ReactNode }) {
   const [theme, setThemeState] = useState<ThemeMode>("light");
   const [clarity, setClarityState] = useState<ClarityMode>("glass");
   const [privacyMasked, setPrivacyState] = useState<boolean>(false);
-  const [marketColorScheme, setMarketColorSchemeState] = useState<MarketColorScheme>("cn");
+  const [marketColorScheme, setMarketColorSchemeState] = useState<MarketColorScheme>("us");
 
   // Hydrate persisted preferences on mount without SSR mismatch
   useEffect(() => {
@@ -123,7 +123,8 @@ export function PreferencesProvider({ children }: { children: ReactNode }) {
       applyDomPrivacy(initialMasked);
 
       const savedMarketColors = window.localStorage.getItem(MARKET_COLORS_KEY);
-      const initialMarketColors: MarketColorScheme = savedMarketColors === "us" ? "us" : "cn";
+      const initialMarketColors: MarketColorScheme =
+        savedMarketColors === "cn" ? "cn" : savedMarketColors === "us" ? "us" : "us";
       setMarketColorSchemeState(initialMarketColors);
       applyDomMarketColors(initialMarketColors);
     } catch {

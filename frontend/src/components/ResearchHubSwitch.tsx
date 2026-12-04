@@ -2,14 +2,7 @@
 
 import Link from "next/link";
 import clsx from "clsx";
-import { BookOpenText, Compass, Sparkles } from "lucide-react";
 import { RESEARCH_HUB_TABS, type ResearchHubTab } from "@/lib/navigation";
-
-const TAB_ICONS: Record<ResearchHubTab["id"], typeof Compass> = {
-  quant: Compass,
-  research: BookOpenText,
-  ml_5y: Sparkles,
-};
 
 function buildHref(tab: ResearchHubTab, symbol?: string): string {
   const clean = (symbol || "").trim().toUpperCase();
@@ -21,6 +14,9 @@ function buildHref(tab: ResearchHubTab, symbol?: string): string {
 /**
  * Unified top-level hub switcher for「投研分析」(/predictions & /research),
  * preserving the active symbol seamlessly when moving between Quant, AI Brief, and 5Y Probability views.
+ *
+ * 视觉按已批准参考图（03-research.png）：纯文字下划线页签，当前项为品牌蓝文字 + 2px 下划线，
+ * 不使用胶囊/图标底；切换语义、文案、URL 与 data-testid 保持原样。
  */
 export function ResearchHubSwitch({
   active,
@@ -32,26 +28,24 @@ export function ResearchHubSwitch({
   /** Optional in-page handler when staying on /predictions (switching quant <-> research <-> ml_5y without full nav). */
   onSelectLocalTab?: (id: ResearchHubTab["id"]) => void;
 }) {
+  const tabClass = (isCurrent: boolean) =>
+    clsx(
+      "pressable relative inline-flex min-h-[32px] items-center whitespace-nowrap pb-2 pt-1 text-[15px] font-medium leading-6 transition-colors duration-fast",
+      "after:absolute after:inset-x-0 after:-bottom-px after:h-[2px] after:rounded-full after:transition-colors",
+      isCurrent
+        ? "text-accentStrong after:bg-accent"
+        : "text-inkSoft after:bg-transparent hover:text-ink hover:after:bg-lineStrong",
+    );
+
   return (
-    <div
-      className="flex flex-wrap items-center justify-between gap-2"
-      data-testid="research-hub-switcher"
-    >
+    <div className="flex flex-wrap items-center gap-2" data-testid="research-hub-switcher">
       <nav
         aria-label="投研分析视角切换"
-        className="inline-flex flex-wrap items-center gap-1 rounded-[14px] border border-line bg-panelAlt/90 p-1 shadow-subcard backdrop-blur-sm"
+        className="flex flex-wrap items-center gap-x-7 border-b border-transparent"
       >
         {RESEARCH_HUB_TABS.map((tab) => {
           const isCurrent = tab.id === active;
-          const Icon = TAB_ICONS[tab.id];
           const canHandleLocally = onSelectLocalTab != null;
-
-          const className = clsx(
-            "pressable inline-flex min-h-[44px] sm:min-h-[38px] items-center gap-1.5 rounded-[10px] px-3 py-1.5 text-micro font-medium transition-colors duration-fast",
-            isCurrent
-              ? "bg-gradient-to-r from-[#1B6FD8] to-[#1454B0] text-white shadow-cta"
-              : "text-inkSoft hover:bg-panelSolid/80 hover:text-ink",
-          );
 
           if (canHandleLocally) {
             return (
@@ -61,10 +55,10 @@ export function ResearchHubSwitch({
                 aria-current={isCurrent ? "page" : undefined}
                 onClick={() => onSelectLocalTab(tab.id)}
                 title={tab.desc}
-                className={className}
+                data-design-tab={tab.id}
+                className={tabClass(isCurrent)}
               >
-                <Icon className="h-3.5 w-3.5 shrink-0" aria-hidden />
-                <span>{tab.label}</span>
+                {tab.label}
               </button>
             );
           }
@@ -75,19 +69,14 @@ export function ResearchHubSwitch({
               href={buildHref(tab, symbol)}
               aria-current={isCurrent ? "page" : undefined}
               title={tab.desc}
-              className={className}
+              data-design-tab={tab.id}
+              className={tabClass(isCurrent)}
             >
-              <Icon className="h-3.5 w-3.5 shrink-0" aria-hidden />
-              <span>{tab.label}</span>
+              {tab.label}
             </Link>
           );
         })}
       </nav>
-      {symbol ? (
-        <span className="text-nano text-muted">
-          当前标的：<strong className="num text-ink">{symbol.toUpperCase()}</strong>（三视角联动）
-        </span>
-      ) : null}
     </div>
   );
 }

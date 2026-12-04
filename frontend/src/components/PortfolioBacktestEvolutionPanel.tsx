@@ -2,31 +2,16 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import dynamic from "next/dynamic";
+import { useRouter } from "next/navigation";
 import clsx from "clsx";
 import {
   Archive,
   Award,
   CheckCircle2,
-  Cpu,
-  Layers,
-  Play,
   RefreshCw,
   ShieldCheck,
-  Sparkles,
-  StopCircle,
   TrendingUp,
 } from "lucide-react";
-import {
-  Area,
-  AreaChart,
-  CartesianGrid,
-  Line,
-  LineChart,
-  ResponsiveContainer,
-  Tooltip,
-  XAxis,
-  YAxis,
-} from "recharts";
 import {
   ApiError,
   cancelLocalJob,
@@ -36,6 +21,7 @@ import {
   fetchEngineUniverses,
   fetchEngineVersions,
   fetchLocalJob,
+  fetchLocalJobs,
   freezeEngineStrategyVersion,
   runEnginePortfolioBacktest,
   runEngineStrategyEvolution,
@@ -56,7 +42,6 @@ import {
   Card,
   CardHeader,
   EmptyBlock,
-  ErrorBlock,
   Notice,
   Pill,
   TableWrap,
@@ -65,9 +50,22 @@ import {
   type PillTone,
   fmtNumber,
 } from "@/components/ui";
-import { Collapsible, MotionBar, useToast } from "@/components/motion";
-import { usePreferences } from "@/lib/preferences";
+import { Collapsible, useToast } from "@/components/motion";
 import { useViewer } from "@/lib/viewer";
+import { PortfolioBacktestConfigPanel } from "@/features/strategy/PortfolioBacktestConfigPanel";
+import {
+  BacktestResultHeader,
+  DrawdownCard,
+  EquityCurveCard,
+  KeyMetricsStrip,
+  SecondaryMetricsStrip,
+  TradesAndValidationCard,
+  resolveBacktestTaskState,
+} from "@/features/strategy/StrategyBacktestPanels";
+import {
+  StrategyValidationFlow,
+  type ValidationStep,
+} from "@/features/strategy/StrategyValidationFlow";
 
 const OrthogonalStrategyMatrixPanel = dynamic(
   () =>
@@ -76,6 +74,49 @@ const OrthogonalStrategyMatrixPanel = dynamic(
     ),
   { ssr: false },
 );
+
+const PENDING_JOB_KEY = "qp.strategy.pendingJob";
+
+type PendingJob = { id: string; type: string; ts: number };
+
+/** 读取「在途后台任务」记录；损坏或过期（>24h）就当没有。 */
+function readPendingJob(): PendingJob | null {
+  try {
+    const raw = window.localStorage.getItem(PENDING_JOB_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as PendingJob;
+    if (!parsed?.id || typeof parsed.id !== "string") return null;
+    if (Date.now() - (parsed.ts || 0) > 24 * 60 * 60 * 1000) {
+      window.localStorage.removeItem(PENDING_JOB_KEY);
+      return null;
+    }
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+function rememberPendingJob(id: string, type: string): void {
+  try {
+    window.localStorage.setItem(PENDING_JOB_KEY, JSON.stringify({ id, type, ts: Date.now() }));
+  } catch {
+    /* 存储被禁用时不影响任务本身 */
+  }
+}
+
+function clearPendingJob(id?: string): void {
+  try {
+    const raw = window.localStorage.getItem(PENDING_JOB_KEY);
+    if (!raw) return;
+    if (id) {
+      const parsed = JSON.parse(raw) as PendingJob;
+      if (parsed?.id && parsed.id !== id) return;
+    }
+    window.localStorage.removeItem(PENDING_JOB_KEY);
+  } catch {
+    /* ignore */
+  }
+}
 
 export type PortfolioDraftPrefill = {
   sourceMode: "template" | "user_source" | "inline";
@@ -169,7 +210,7 @@ export function PortfolioBacktestEvolutionPanel({
   onPrefillConsumed?: () => void;
 }) {
   const { toast } = useToast();
-  const { isDark } = usePreferences();
+  const router = useRouter();
   const { canMutate } = useViewer();
 
   // Catalogs
@@ -203,6 +244,8 @@ export function PortfolioBacktestEvolutionPanel({
   const [runningEvolution, setRunningEvolution] = useState(false);
   const [activeJob, setActiveJob] = useState<LocalJobRecord | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  // 最近一次触发的动作：用于把「失败」归到回测还是样本外验证，避免状态含糊
+  const [lastAction, setLastAction] = useState<"backtest" | "evolution" | null>(null);
 
   // Results
   const [btResult, setBtResult] = useState<EnginePortfolioBacktestResponse | null>(null);
@@ -214,6 +257,8 @@ export function PortfolioBacktestEvolutionPanel({
 
   // Detail sub-toggles
   const [showTrades, setShowTrades] = useState(false);
+  // 版本库是真实数据，可能几十条；默认收起前 6 条，避免把页面拉成几屏长
+  const [showAllVersions, setShowAllVersions] = useState(false);
   const [showRebalances, setShowRebalances] = useState(false);
 
   const pollTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
@@ -399,8 +444,32 @@ export function PortfolioBacktestEvolutionPanel({
     ],
   );
 
+  const applyJobResult = useCallback(
+    (rec: LocalJobRecord) => {
+      if (!rec.result) return;
+      if (rec.job_type === "strategy_evolution") {
+        const parsed = rec.result as unknown as EngineEvolutionRunResponse;
+        setEvoResult(parsed);
+        if (parsed.champion_backtest) setBtResult(parsed.champion_backtest);
+        toast({
+          tone: parsed.verdict === "PASS" ? "success" : "info",
+          title: `进化完成：${verdictMeta(parsed.verdict).label}`,
+        });
+      } else {
+        setBtResult(rec.result as unknown as EnginePortfolioBacktestResponse);
+        setEvoResult(null);
+        toast({ tone: "success", title: "多标组合回测已完成" });
+      }
+    },
+    [toast],
+  );
+  const applyJobResultRef = useRef(applyJobResult);
+  useEffect(() => {
+    applyJobResultRef.current = applyJobResult;
+  }, [applyJobResult]);
+
   const pollJobUntilDone = useCallback(
-    (jobId: string, onSucceeded: (rec: LocalJobRecord) => void) => {
+    (jobId: string, onSucceeded?: (rec: LocalJobRecord) => void) => {
       stopPolling();
       const pollOnce = async () => {
         try {
@@ -410,11 +479,13 @@ export function PortfolioBacktestEvolutionPanel({
             stopPolling();
             setRunningBacktest(false);
             setRunningEvolution(false);
-            onSucceeded(rec);
+            clearPendingJob(rec.job_id);
+            (onSucceeded || applyJobResultRef.current)(rec);
           } else if (rec.status === "FAILED" || rec.status === "CANCELLED") {
             stopPolling();
             setRunningBacktest(false);
             setRunningEvolution(false);
+            clearPendingJob(rec.job_id);
             if (rec.status === "FAILED") {
               setErrorMsg(rec.error_message || "后台计算失败，请检查参数后重试。");
             } else {
@@ -436,9 +507,95 @@ export function PortfolioBacktestEvolutionPanel({
     [stopPolling, toast],
   );
 
+
+  // 后台任务可离开：提交时把手上的任务号写进本地记录，回到本页后按任务号接回进度/结果，
+  // 不靠「猜最近一条任务」，也不会把别人的结果当成当前配置的结果。
+  useEffect(() => {
+    const raw = readPendingJob();
+    if (!raw) return;
+    let cancelled = false;
+    fetchLocalJob(raw.id)
+      .then((job) => {
+        if (cancelled) return;
+        setActiveJob(job);
+        if (job.job_type === "strategy_evolution") {
+          setLastAction("evolution");
+          setRunningEvolution(true);
+        } else {
+          setLastAction("backtest");
+          setRunningBacktest(true);
+        }
+        if (job.status === "SUCCEEDED") {
+          setRunningBacktest(false);
+          setRunningEvolution(false);
+          applyJobResultRef.current(job);
+          clearPendingJob(job.job_id);
+          toast({
+            tone: "success",
+            title: "离开页面期间的后台任务已完成",
+            description: "结果已自动填入下方，未重复提交任务。",
+          });
+          return;
+        }
+        if (job.status === "FAILED") {
+          setRunningBacktest(false);
+          setRunningEvolution(false);
+          setErrorMsg(job.error_message || "后台计算失败，请检查参数后重试。");
+          clearPendingJob(job.job_id);
+          return;
+        }
+        if (job.status === "CANCELLED") {
+          setRunningBacktest(false);
+          setRunningEvolution(false);
+          clearPendingJob(job.job_id);
+          return;
+        }
+        toast({
+          tone: "info",
+          title: "已接回后台任务进度",
+          description: "任务在后台执行，离开页面不会中断；完成后这里会自动填入结果。",
+        });
+        pollJobUntilDone(job.job_id);
+      })
+      .catch(() => {
+        clearPendingJob(raw.id);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [pollJobUntilDone, toast]);
+
+  const handleResetConfig = useCallback(() => {
+    const firstTemplate = templates.find((t) => t.kind === "dsl_cross_section") || templates[0];
+    if (firstTemplate) {
+      setStrategyChoice(`tpl:${firstTemplate.id}`);
+      setUniverseRef(firstTemplate.default_universe || "pool:US_BROAD");
+      setBenchmarkSymbol(firstTemplate.benchmark_symbol || "QQQ");
+    } else {
+      setStrategyChoice("tpl:09_dsl_semiconductor_momentum_quality");
+      setUniverseRef("pool:US_BROAD");
+      setBenchmarkSymbol("QQQ");
+    }
+    setCustomInline(null);
+    setPeriod("2y");
+    setInitialCapital(100000);
+    setRebalance("weekly");
+    setTopN(6);
+    setWeightScheme("inverse_vol");
+    setStopLossPct(0);
+    setRealisticCosts(true);
+    setMaxSymbols(25);
+    setCustomSymbolsText("");
+    setSearchMethod("adaptive_refine");
+    setMaxTrials(12);
+    setErrorMsg(null);
+    toast({ tone: "info", title: "已恢复默认回测参数" });
+  }, [templates, toast]);
+
   const handleRunPortfolioBacktest = async (forceAsync = false) => {
     if (!activeStrategyInfo) return;
     setErrorMsg(null);
+    setLastAction("backtest");
     setRunningBacktest(true);
 
     const shouldUseAsync = canMutate && (forceAsync || maxSymbols > 35 || universeRef === "watchlist:all");
@@ -451,15 +608,10 @@ export function PortfolioBacktestEvolutionPanel({
         toast({
           tone: "info",
           title: "已提交多标组合回测异步任务",
-          description: `任务号 ${sub.job_id.slice(0, 12)}，正在后台拉取行情并撮合...`,
+          description: `任务号 ${sub.job_id.slice(0, 12)}，正在后台拉取行情并撮合，可离开本页。`,
         });
-        pollJobUntilDone(sub.job_id, (rec) => {
-          if (rec.result) {
-            setBtResult(rec.result as unknown as EnginePortfolioBacktestResponse);
-            setEvoResult(null);
-            toast({ tone: "success", title: "多标组合回测已完成" });
-          }
-        });
+        rememberPendingJob(sub.job_id, "portfolio_backtest");
+        pollJobUntilDone(sub.job_id);
       } else {
         const res = await runEnginePortfolioBacktest(buildPayload({ max_symbols: Math.min(maxSymbols, 35) }));
         setBtResult(res);
@@ -479,6 +631,7 @@ export function PortfolioBacktestEvolutionPanel({
   const handleRunEvolution = async () => {
     if (!activeStrategyInfo) return;
     setErrorMsg(null);
+    setLastAction("evolution");
     setRunningEvolution(true);
 
     const evoPayload = buildPayload({
@@ -496,21 +649,10 @@ export function PortfolioBacktestEvolutionPanel({
         toast({
           tone: "info",
           title: "已启动三段式防过拟合参数进化",
-          description: `样本内寻优 → 滚动样本外验真 → 盲测保留区终审（预算 ${maxTrials} 组）`,
+          description: `样本内寻优 → 滚动样本外验真 → 盲测保留区终审（预算 ${maxTrials} 组），可离开本页。`,
         });
-        pollJobUntilDone(sub.job_id, (rec) => {
-          if (rec.result) {
-            const parsed = rec.result as unknown as EngineEvolutionRunResponse;
-            setEvoResult(parsed);
-            if (parsed.champion_backtest) {
-              setBtResult(parsed.champion_backtest);
-            }
-            toast({
-              tone: parsed.verdict === "PASS" ? "success" : "info",
-              title: `进化完成：${verdictMeta(parsed.verdict).label}`,
-            });
-          }
-        });
+        rememberPendingJob(sub.job_id, "strategy_evolution");
+        pollJobUntilDone(sub.job_id);
       } else {
         const res = await runEngineStrategyEvolution({
           ...evoPayload,
@@ -539,6 +681,7 @@ export function PortfolioBacktestEvolutionPanel({
       setRunningBacktest(false);
       setRunningEvolution(false);
       setActiveJob((prev) => (prev ? { ...prev, status: "CANCELLED" } : null));
+      clearPendingJob(activeJob.job_id);
       toast({ tone: "info", title: "已请求取消后台任务，不会写入残缺数据" });
     } catch (err) {
       toast({
@@ -672,337 +815,190 @@ export function PortfolioBacktestEvolutionPanel({
     },
     [toast],
   );
+  const taskState = resolveBacktestTaskState({
+    btResult,
+    running: runningBacktest,
+    errorMsg,
+  });
+  const resolvedRange = btResult ? { start: btResult.start_date, end: btResult.end_date } : null;
+  // 第 4 步「模拟交易」只认「当前这条策略」在模拟盘的部署，不能拿历史其它版本冒充已完成
+  const currentStrategyName = btResult?.name_zh ?? activeStrategyInfo?.nameZh ?? null;
+  const currentCodeHash = btResult?.code_hash ?? null;
+  const paperVersions = versions.filter(
+    (v) =>
+      ["PAPER", "LIVE"].includes(String(v.lifecycle_status).toUpperCase()) &&
+      ((currentCodeHash !== null && v.code_hash === currentCodeHash) ||
+        (currentStrategyName !== null && v.name_zh === currentStrategyName)),
+  );
 
-  const tickColor = isDark ? "#92AECC" : "#445E7D";
-  const gridColor = isDark ? "rgba(112,160,214,0.18)" : "rgba(98,132,169,0.18)";
-  const isBusy = runningBacktest || runningEvolution;
+  const scrollToWorkbench = () => {
+    const node = document.getElementById("qp-strategy-backtest-workbench");
+    node?.scrollIntoView({ behavior: "smooth", block: "start" });
+  };
+
+  const jobProgress = activeJob
+    ? `${Math.min(100, Math.round(((activeJob.progress_done || 0) / Math.max(1, activeJob.progress_total || 1)) * 100))}%`
+    : undefined;
+
+  const steps: ValidationStep[] = [
+    {
+      key: "rules",
+      label: "创建规则",
+      status: activeStrategyInfo ? "done" : "pending",
+      detail: activeStrategyInfo ? activeStrategyInfo.nameZh : "先在左侧选择策略模板或从策略工坊带入",
+      onSelect: scrollToWorkbench,
+    },
+    {
+      key: "backtest",
+      label: "历史回测",
+      status: runningBacktest
+        ? "running"
+        : lastAction === "backtest" && errorMsg
+          ? "failed"
+          : btResult
+            ? "done"
+            : "pending",
+      detail: runningBacktest
+        ? `执行中${jobProgress ? ` ${jobProgress}` : ""} · 可离开页面`
+        : btResult
+          ? `${btResult.start_date} 至 ${btResult.end_date} · ${btResult.trading_days} 个交易日`
+          : "配置参数后运行回测",
+      onSelect: scrollToWorkbench,
+    },
+    {
+      key: "oos",
+      label: "样本外验证",
+      status: runningEvolution
+        ? "running"
+        : lastAction === "evolution" && errorMsg
+          ? "failed"
+          : evoResult
+            ? "done"
+            : "pending",
+      detail: runningEvolution
+        ? "样本内寻优 → 滚动样本外 → 盲测终审"
+        : evoResult
+          ? `防过拟合终审：${verdictMeta(evoResult.verdict).label}`
+          : "尚未运行，可点击左侧「防过拟合参数进化」",
+      onSelect: () => {
+        if (!evoResult && !runningEvolution) void handleRunEvolution();
+        else scrollToWorkbench();
+      },
+    },
+    {
+      key: "paper",
+      label: "模拟交易",
+      status: paperVersions.length > 0 ? "done" : "pending",
+      detail:
+        paperVersions.length > 0
+          ? `当前策略已有 ${paperVersions.length} 个版本投入模拟盘（虚拟盘，不碰真钱）`
+          : currentStrategyName
+            ? "当前策略尚未部署模拟盘，可先固化版本再去自动影子盘"
+            : "验证通过后可固化为版本并投入自动影子盘（不碰真钱）",
+      onSelect: () => router.push("/trading"),
+    },
+  ];
 
   return (
-    <div className="space-y-4">
-      <OrthogonalStrategyMatrixPanel onLoadTemplate={handleLoadOrthogonalTemplate} />
+    <div className="min-w-0 space-y-3">
+      <StrategyValidationFlow steps={steps} />
 
-      {/* 1. Configuration Card */}
-      <Card>
-        <CardHeader
-          title={
-            <span className="flex items-center gap-1.5 text-body">
-              <Layers className="h-4 w-4 text-accent" aria-hidden />
-              统一多标的组合回测 & 防过拟合参数进化
-            </span>
-          }
-          description="直接在自选主题分组或公共股票池上跑真实调仓回测（含 A 股 T+1/涨跌停/印花税、港股整手、美股滑点），并经「样本内 → 样本外 → 盲测保留区」三段检验后固化不可变版本。"
+      <div
+        id="qp-strategy-backtest-workbench"
+        className="grid min-w-0 items-start gap-3 xl:grid-cols-[minmax(272px,25%)_minmax(0,1fr)] xl:[&>*:first-child]:self-stretch"
+      >
+        <PortfolioBacktestConfigPanel
+          templates={templates}
+          sources={sources}
+          groups={groups}
+          strategyChoice={strategyChoice}
+          setStrategyChoice={setStrategyChoice}
+          inlineDraft={customInline}
+          universeRef={universeRef}
+          setUniverseRef={setUniverseRef}
+          benchmarkSymbol={benchmarkSymbol}
+          setBenchmarkSymbol={setBenchmarkSymbol}
+          period={period}
+          setPeriod={setPeriod}
+          initialCapital={initialCapital}
+          setInitialCapital={setInitialCapital}
+          rebalance={rebalance}
+          setRebalance={setRebalance}
+          topN={topN}
+          setTopN={setTopN}
+          weightScheme={weightScheme}
+          setWeightScheme={setWeightScheme}
+          stopLossPct={stopLossPct}
+          setStopLossPct={setStopLossPct}
+          maxSymbols={maxSymbols}
+          setMaxSymbols={setMaxSymbols}
+          customSymbolsText={customSymbolsText}
+          setCustomSymbolsText={setCustomSymbolsText}
+          realisticCosts={realisticCosts}
+          setRealisticCosts={setRealisticCosts}
+          searchMethod={searchMethod}
+          setSearchMethod={setSearchMethod}
+          maxTrials={maxTrials}
+          setMaxTrials={setMaxTrials}
+          runningBacktest={runningBacktest}
+          runningEvolution={runningEvolution}
+          activeJob={activeJob}
+          canMutate={canMutate}
+          strategyNameZh={activeStrategyInfo?.nameZh ?? null}
+          resolvedRange={resolvedRange}
+          onRunBacktest={() => void handleRunPortfolioBacktest(false)}
+          onRunEvolution={() => void handleRunEvolution()}
+          onCancelJob={() => void handleCancelActiveJob()}
+          onReset={handleResetConfig}
         />
 
-        <div className="grid grid-cols-1 gap-3 md:grid-cols-2 lg:grid-cols-4">
-          {/* Strategy Selector */}
-          <label className="block space-y-1">
-            <span className="text-micro font-medium text-muted">选择策略（模板 / 自定义 / 版本快照）</span>
-            <select
-              value={strategyChoice}
-              onChange={(e) => {
-                const val = e.target.value;
-                setStrategyChoice(val);
-                if (val.startsWith("tpl:")) {
-                  const found = templates.find((t) => t.id === val.slice(4));
-                  if (found?.default_universe) setUniverseRef(found.default_universe);
-                  if (found?.benchmark_symbol) setBenchmarkSymbol(found.benchmark_symbol);
-                } else if (val.startsWith("src:")) {
-                  const found = sources.find((s) => s.id === Number(val.slice(4)));
-                  if (found?.universe_ref) setUniverseRef(found.universe_ref);
-                  if (found?.benchmark_symbol) setBenchmarkSymbol(found.benchmark_symbol);
-                }
+        <div className="min-w-0 space-y-2.5">
+          <section data-design-region="回测结果" aria-label="回测结果" className="min-w-0 py-0.5">
+            <BacktestResultHeader
+              state={taskState}
+              result={btResult}
+              errorMsg={errorMsg}
+              job={activeJob}
+              runningEvolution={runningEvolution}
+            />
+            <div className="mt-2.5">
+              <KeyMetricsStrip result={btResult} />
+            </div>
+            <div className="mt-2">
+              <SecondaryMetricsStrip result={btResult} />
+            </div>
+            {!btResult ? (
+              <p className="mt-1 text-[10px] leading-[15px] text-muted">
+                {taskState === "running"
+                  ? "后台任务完成后自动填入指标与曲线；离开本页不会中断任务，回来仍能看到进度。"
+                  : taskState === "failed"
+                    ? "本次回测失败，结果区保持「不可用」，不会用 0 或示例曲线顶替。修正参数后可重新运行。"
+                    : "尚未运行回测。左侧参数已就绪，点「运行回测」即可得到真实历史模拟结果；样例数字一律不预填。"}
+              </p>
+            ) : null}
+          </section>
+
+          <EquityCurveCard result={btResult} evolution={evoResult} running={runningBacktest} />
+
+          <div className="grid min-w-0 gap-2.5 xl:grid-cols-[minmax(0,42%)_minmax(0,1fr)]">
+            <DrawdownCard result={btResult} running={runningBacktest} />
+            <TradesAndValidationCard
+              result={btResult}
+              evolution={evoResult}
+              running={runningBacktest}
+              runningEvolution={runningEvolution}
+              onRunEvolution={() => void handleRunEvolution()}
+              onOpenAllTrades={() => {
+                setShowTrades(true);
+                document.getElementById("qp-strategy-backtest-details")?.scrollIntoView({ behavior: "smooth", block: "start" });
               }}
-              className="w-full rounded-lg border border-border bg-surface/80 px-2.5 py-2 text-body text-ink focus:border-accent focus:outline-none"
-            >
-              {customInline ? (
-                <option value="inline:draft">📌 当前带入：{customInline.nameZh}</option>
-              ) : null}
-              <optgroup label="精选跨市场轮动模板">
-                {templates
-                  .filter((t) => t.kind === "dsl_cross_section")
-                  .map((t) => (
-                    <option key={t.id} value={`tpl:${t.id}`}>
-                      [轮动] {t.name_zh}
-                    </option>
-                  ))}
-              </optgroup>
-              <optgroup label="精选经典择时模板">
-                {templates
-                  .filter((t) => t.kind !== "dsl_cross_section")
-                  .map((t) => (
-                    <option key={t.id} value={`tpl:${t.id}`}>
-                      [择时] {t.name_zh}
-                    </option>
-                  ))}
-              </optgroup>
-              {sources.length > 0 ? (
-                <optgroup label="我保存的自定义策略">
-                  {sources.map((s) => (
-                    <option key={s.id} value={`src:${s.id}`}>
-                      [自建] {s.name_zh}
-                    </option>
-                  ))}
-                </optgroup>
-              ) : null}
-            </select>
-          </label>
-
-          {/* Universe Selector */}
-          <label className="block space-y-1">
-            <span className="text-micro font-medium text-muted">
-              标的池（{groups.length > 0 ? `${groups.length} 个主题分组 / ` : ""}市场池）
-            </span>
-            <select
-              value={universeRef}
-              onChange={(e) => setUniverseRef(e.target.value)}
-              className="w-full rounded-lg border border-border bg-surface/80 px-2.5 py-2 text-body text-ink focus:border-accent focus:outline-none"
-            >
-              {groups.length > 0 ? (
-                <optgroup label={`自选主题分组（当前 ${groups.length} 组）`}>
-                  {groups.map((g) => (
-                    <option key={g.id} value={g.id}>
-                      {g.label_zh} ({g.count} 只)
-                    </option>
-                  ))}
-                </optgroup>
-              ) : null}
-              <optgroup label="跨市场公共核心池">
-                <option value="pool:US">美股核心池</option>
-                <option value="pool:US_BROAD">美股跨行业均衡池</option>
-                <option value="pool:US_ETF">美股股债金 ETF 池</option>
-                <option value="pool:CN">A 股核心池</option>
-                <option value="pool:HK">港股核心池</option>
-                <option value="pool:CRYPTO">加密现货核心池</option>
-                <option value="watchlist:all">全部 721 只自选（自动走后台异步）</option>
-              </optgroup>
-            </select>
-          </label>
-
-          {/* Period & Benchmark */}
-          <div className="grid grid-cols-2 gap-2">
-            <label className="block space-y-1">
-              <span className="text-micro font-medium text-muted">历史区间</span>
-              <select
-                value={period}
-                onChange={(e) => setPeriod(e.target.value)}
-                className="w-full rounded-lg border border-border bg-surface/80 px-2.5 py-2 text-body text-ink focus:border-accent focus:outline-none"
-              >
-                <option value="1y">近 1 年</option>
-                <option value="2y">近 2 年（推荐）</option>
-                <option value="3y">近 3 年</option>
-              </select>
-            </label>
-            <label className="block space-y-1">
-              <span className="text-micro font-medium text-muted">对照基准</span>
-              <input
-                type="text"
-                value={benchmarkSymbol}
-                onChange={(e) => setBenchmarkSymbol(e.target.value)}
-                placeholder="QQQ / SPY"
-                className="w-full rounded-lg border border-border bg-surface/80 px-2.5 py-2 text-body text-ink focus:border-accent focus:outline-none"
-              />
-            </label>
-          </div>
-
-          {/* Rebalance & Top-N */}
-          <div className="grid grid-cols-2 gap-2">
-            <label className="block space-y-1">
-              <span className="text-micro font-medium text-muted">调仓周期</span>
-              <select
-                value={rebalance}
-                onChange={(e) => setRebalance(e.target.value)}
-                className="w-full rounded-lg border border-border bg-surface/80 px-2.5 py-2 text-body text-ink focus:border-accent focus:outline-none"
-              >
-                <option value="weekly">每周调仓</option>
-                <option value="monthly">每月调仓</option>
-                <option value="daily">每日调仓</option>
-              </select>
-            </label>
-            <label className="block space-y-1">
-              <span className="text-micro font-medium text-muted">持股上限 (Top-N)</span>
-              <input
-                type="number"
-                min={1}
-                max={30}
-                value={topN}
-                onChange={(e) => setTopN(Math.max(1, Math.min(30, Number(e.target.value) || 6)))}
-                className="w-full rounded-lg border border-border bg-surface/80 px-2.5 py-2 text-body text-ink focus:border-accent focus:outline-none"
-              />
-            </label>
-          </div>
-
-          {/* Weighting & Stop Loss */}
-          <div className="grid grid-cols-2 gap-2">
-            <label className="block space-y-1">
-              <span className="text-micro font-medium text-muted">仓位配权方式</span>
-              <select
-                value={weightScheme}
-                onChange={(e) => setWeightScheme(e.target.value)}
-                className="w-full rounded-lg border border-border bg-surface/80 px-2.5 py-2 text-body text-ink focus:border-accent focus:outline-none"
-              >
-                <option value="inverse_vol">低波动加权</option>
-                <option value="equal">等权平均</option>
-                <option value="score_weighted">按打分加权</option>
-              </select>
-            </label>
-            <label className="block space-y-1">
-              <span className="text-micro font-medium text-muted">单票止损 (%)</span>
-              <input
-                type="number"
-                min={0}
-                max={40}
-                step={1}
-                value={stopLossPct}
-                onChange={(e) => setStopLossPct(Math.max(0, Math.min(40, Number(e.target.value) || 0)))}
-                placeholder="0 = 关闭"
-                className="w-full rounded-lg border border-border bg-surface/80 px-2.5 py-2 text-body text-ink focus:border-accent focus:outline-none"
-              />
-            </label>
-          </div>
-
-          {/* Capital & Max symbols */}
-          <div className="grid grid-cols-2 gap-2">
-            <label className="block space-y-1">
-              <span className="text-micro font-medium text-muted">初始资金</span>
-              <input
-                type="number"
-                min={10000}
-                step={10000}
-                value={initialCapital}
-                onChange={(e) => setInitialCapital(Math.max(10000, Number(e.target.value) || 100000))}
-                className="w-full rounded-lg border border-border bg-surface/80 px-2.5 py-2 text-body text-ink focus:border-accent focus:outline-none"
-              />
-            </label>
-            <label className="block space-y-1">
-              <span className="text-micro font-medium text-muted">标的数上限</span>
-              <input
-                type="number"
-                min={2}
-                max={120}
-                value={maxSymbols}
-                onChange={(e) => setMaxSymbols(Math.max(2, Math.min(120, Number(e.target.value) || 25)))}
-                className="w-full rounded-lg border border-border bg-surface/80 px-2.5 py-2 text-body text-ink focus:border-accent focus:outline-none"
-              />
-            </label>
-          </div>
-
-          {/* Evolution settings */}
-          <div className="grid grid-cols-2 gap-2">
-            <label className="block space-y-1">
-              <span className="text-micro font-medium text-muted">进化搜索算法</span>
-              <select
-                value={searchMethod}
-                onChange={(e) => setSearchMethod(e.target.value as "adaptive_refine" | "grid" | "random")}
-                className="w-full rounded-lg border border-border bg-surface/80 px-2.5 py-2 text-body text-ink focus:border-accent focus:outline-none"
-              >
-                <option value="adaptive_refine">智能高原加密</option>
-                <option value="grid">网格遍历</option>
-                <option value="random">随机探索</option>
-              </select>
-            </label>
-            <label className="block space-y-1">
-              <span className="text-micro font-medium text-muted">参数尝试组数</span>
-              <select
-                value={maxTrials}
-                onChange={(e) => setMaxTrials(Number(e.target.value) || 12)}
-                className="w-full rounded-lg border border-border bg-surface/80 px-2.5 py-2 text-body text-ink focus:border-accent focus:outline-none"
-              >
-                <option value={8}>8 组（快速）</option>
-                <option value={12}>12 组（标准）</option>
-                <option value={20}>20 组（深度）</option>
-                <option value={32}>32 组（全面）</option>
-              </select>
-            </label>
-          </div>
-
-          {/* Optional Custom Symbols */}
-          <label className="block space-y-1">
-            <span className="text-micro font-medium text-muted">自定义股票（留空则用上方分组）</span>
-            <input
-              type="text"
-              value={customSymbolsText}
-              onChange={(e) => setCustomSymbolsText(e.target.value)}
-              placeholder="例如 NVDA, AAPL, MSFT, AVGO"
-              className="w-full rounded-lg border border-border bg-surface/80 px-2.5 py-2 text-body text-ink focus:border-accent focus:outline-none"
             />
-          </label>
-        </div>
-
-        <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-border/60 pt-3">
-          <label className="inline-flex items-center gap-2 text-micro text-muted">
-            <input
-              type="checkbox"
-              checked={realisticCosts}
-              onChange={(e) => setRealisticCosts(e.target.checked)}
-              className="rounded border-border text-accent focus:ring-accent"
-            />
-            启用真实四市场交易成本与微结构约束（A 股 T+1 / 涨跌停 / 印花税、港股整手、美股滑点与冲击成本）
-          </label>
-
-          <div className="flex flex-wrap items-center gap-2">
-            <Button
-              variant="primary"
-              size="sm"
-              loading={runningBacktest}
-              disabled={isBusy || !activeStrategyInfo}
-              icon={<Play className="h-3.5 w-3.5" aria-hidden />}
-              onClick={() => void handleRunPortfolioBacktest(false)}
-            >
-              运行多标组合回测
-            </Button>
-            <Button
-              variant="secondary"
-              size="sm"
-              loading={runningEvolution}
-              disabled={isBusy || !activeStrategyInfo}
-              icon={<Sparkles className="h-3.5 w-3.5" aria-hidden />}
-              onClick={() => void handleRunEvolution()}
-            >
-              防过拟合参数进化（三段盲测）
-            </Button>
           </div>
         </div>
-      </Card>
+      </div>
 
-      {/* 2. Live Async Progress Banner */}
-      {activeJob && (activeJob.status === "QUEUED" || activeJob.status === "RUNNING") ? (
-        <Card>
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-2">
-              <Cpu className="h-4 w-4 animate-pulse text-accent" aria-hidden />
-              <span className="text-body font-medium text-ink">
-                {activeJob.job_type === "strategy_evolution"
-                  ? "正在后台执行三段式防过拟合参数进化"
-                  : "正在后台执行多标组合回测"}
-              </span>
-              <Pill tone="accent">{stageLabelZh(activeJob.stage)}</Pill>
-            </div>
-            <div className="flex items-center gap-2">
-              <span className="num text-micro text-muted">
-                进度 {activeJob.progress_done} / {Math.max(1, activeJob.progress_total)}
-              </span>
-              <Button
-                variant="ghost"
-                size="sm"
-                icon={<StopCircle className="h-3.5 w-3.5 text-negative" aria-hidden />}
-                onClick={() => void handleCancelActiveJob()}
-              >
-                取消任务
-              </Button>
-            </div>
-          </div>
-          <div className="mt-2.5">
-            <MotionBar
-              percent={
-                (Math.max(0, activeJob.progress_done) / Math.max(1, activeJob.progress_total)) * 100
-              }
-            />
-          </div>
-        </Card>
-      ) : null}
-
-      {errorMsg ? <ErrorBlock message={errorMsg} /> : null}
-
+      <div id="qp-strategy-backtest-details" className="min-w-0 space-y-3">
+        <OrthogonalStrategyMatrixPanel onLoadTemplate={handleLoadOrthogonalTemplate} />
       {/* 3. Three-Stage Evolution Leaderboard */}
       {evoResult ? (
         <Card>
@@ -1191,17 +1187,17 @@ export function PortfolioBacktestEvolutionPanel({
         </Card>
       ) : null}
 
-      {/* 4. Portfolio Backtest Full Report */}
+      {/* 回测明细、透明披露与全量成交（保持既有能力，放在首屏之下） */}
       {btResult ? (
         <Card>
           <CardHeader
             title={
               <span className="flex items-center gap-2 text-body">
                 <TrendingUp className="h-4 w-4 text-accent" aria-hidden />
-                {btResult.name_zh} · 多标的组合回测体检
+                回测明细、透明披露与全量成交
               </span>
             }
-            description={`${btResult.universe_label_zh || btResult.universe_ref} · 覆盖 ${btResult.symbols_evaluated} 只标的（${btResult.markets.join("/") || "多市场"}）· ${btResult.start_date} ~ ${btResult.end_date}（${btResult.trading_days} 个交易日）`}
+            description={`${btResult.name_zh} · ${btResult.universe_label_zh || btResult.universe_ref} · ${btResult.start_date} ~ ${btResult.end_date}（${btResult.trading_days} 个交易日）· 历史回测，非实盘业绩`}
             aside={
               <div className="flex items-center gap-1.5">
                 <Badge tone="neutral">{btResult.rebalance}</Badge>
@@ -1211,218 +1207,10 @@ export function PortfolioBacktestEvolutionPanel({
             }
           />
 
-          {/* Plain-Chinese Executive Summary */}
           <Notice tone="info" title="一句话大白话体检结论">
             {btResult.plain_summary_zh}
           </Notice>
 
-          {btResult.cost_stress_2x ? (
-            <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border/70 bg-surface/60 px-3 py-2 text-micro">
-              <span className="text-inkSoft">{btResult.cost_stress_2x.summary_plain_zh}</span>
-              <Pill tone={btResult.cost_stress_2x.survives_2x_cost ? "positive" : "caution"}>
-                {btResult.cost_stress_2x.survives_2x_cost
-                  ? `2x摩擦净收益 ${btResult.cost_stress_2x.net_return_2x_pct >= 0 ? "+" : ""}${btResult.cost_stress_2x.net_return_2x_pct}%`
-                  : `2x摩擦转弱 (${btResult.cost_stress_2x.net_return_2x_pct}%)`}
-              </Pill>
-            </div>
-          ) : null}
-
-          {/* 6 KPI Tiles */}
-          <div className="mt-3 grid grid-cols-2 gap-2.5 sm:grid-cols-3 lg:grid-cols-6">
-            <div className="rounded-xl border border-border/70 bg-surface/60 p-3">
-              <div className="text-micro text-muted">扣费净收益</div>
-              <div
-                className={clsx(
-                  "num mt-1 text-lg font-semibold",
-                  btResult.metrics.total_return_pct >= 0 ? "text-positive" : "text-negative",
-                )}
-              >
-                {btResult.metrics.total_return_pct >= 0 ? "+" : ""}
-                {btResult.metrics.total_return_pct}%
-              </div>
-              <div className="num text-micro text-muted">
-                毛收益 {btResult.metrics.gross_return_pct >= 0 ? "+" : ""}
-                {btResult.metrics.gross_return_pct}% · 成本 -{btResult.metrics.cost_drag_pct}%
-              </div>
-            </div>
-
-            <div className="rounded-xl border border-border/70 bg-surface/60 p-3">
-              <div className="text-micro text-muted">跑赢基准 ({btResult.metrics.benchmark_symbol})</div>
-              <div
-                className={clsx(
-                  "num mt-1 text-lg font-semibold",
-                  btResult.metrics.excess_return_pct >= 0 ? "text-positive" : "text-negative",
-                )}
-              >
-                {btResult.metrics.excess_return_pct >= 0 ? "+" : ""}
-                {btResult.metrics.excess_return_pct}%
-              </div>
-              <div className="num text-micro text-muted">
-                基准 {btResult.metrics.benchmark_return_pct >= 0 ? "+" : ""}
-                {btResult.metrics.benchmark_return_pct}%
-              </div>
-            </div>
-
-            <div className="rounded-xl border border-border/70 bg-surface/60 p-3">
-              <div className="text-micro text-muted">最大回撤</div>
-              <div className="num mt-1 text-lg font-semibold text-negative">
-                -{btResult.metrics.max_drawdown_pct}%
-              </div>
-              <div className="num text-micro text-muted">
-                最长水下 {btResult.metrics.max_drawdown_duration_days} 交易日
-              </div>
-            </div>
-
-            <div className="rounded-xl border border-border/70 bg-surface/60 p-3">
-              <div className="text-micro text-muted">夏普 / 卡玛比率</div>
-              <div className="num mt-1 text-lg font-semibold text-ink">
-                {btResult.metrics.sharpe_ratio.toFixed(2)} / {btResult.metrics.calmar_ratio.toFixed(2)}
-              </div>
-              <div className="num text-micro text-muted">
-                年化波动 {btResult.metrics.annual_volatility_pct}%
-              </div>
-            </div>
-
-            <div className="rounded-xl border border-border/70 bg-surface/60 p-3">
-              <div className="text-micro text-muted">已平仓胜率 / 盈亏比</div>
-              <div className="num mt-1 text-lg font-semibold text-ink">
-                {btResult.metrics.win_rate_pct}% / {btResult.metrics.profit_factor.toFixed(2)}
-              </div>
-              <div className="num text-micro text-muted">
-                总成交 {btResult.metrics.trade_count} 笔
-              </div>
-            </div>
-
-            <div className="rounded-xl border border-border/70 bg-surface/60 p-3">
-              <div className="text-micro text-muted">平均持股 / 年化换手</div>
-              <div className="num mt-1 text-lg font-semibold text-ink">
-                {btResult.metrics.avg_holdings.toFixed(1)} 只
-              </div>
-              <div className="num text-micro text-muted">
-                换手 {btResult.metrics.annual_turnover_pct}% · 调仓 {btResult.metrics.rebalance_count} 次
-              </div>
-            </div>
-          </div>
-
-          {/* Equity & Benchmark Chart + Drawdown */}
-          {btResult.equity_curve.length > 1 ? (
-            <div className="mt-4 space-y-2">
-              <div className="flex flex-wrap items-center gap-3 px-1 text-micro text-muted">
-                <span className="flex items-center gap-1.5">
-                  <span className="inline-block h-0.5 w-4 bg-accent" aria-hidden />
-                  组合净值（扣费后）
-                </span>
-                <span className="flex items-center gap-1.5">
-                  <span className="inline-block h-0.5 w-4 bg-mutedSoft" aria-hidden />
-                  对照基准（{btResult.metrics.benchmark_symbol}）
-                </span>
-                <span className="num ml-auto">
-                  初始 {fmtNumber(btResult.metrics.initial_capital, 0)} → 期末{" "}
-                  {fmtNumber(btResult.metrics.final_equity, 0)}
-                </span>
-              </div>
-
-              <div className="h-[260px] w-full">
-                <ResponsiveContainer width="100%" height="100%">
-                  <LineChart
-                    data={btResult.equity_curve}
-                    margin={{ top: 8, right: 16, left: 4, bottom: 4 }}
-                  >
-                    <CartesianGrid strokeDasharray="3 3" stroke={gridColor} />
-                    <XAxis
-                      dataKey="date"
-                      tick={{ fontSize: 11, fill: tickColor }}
-                      tickLine={false}
-                      axisLine={{ stroke: gridColor }}
-                      minTickGap={36}
-                    />
-                    <YAxis
-                      orientation="right"
-                      domain={["auto", "auto"]}
-                      tickFormatter={compactMoney}
-                      tick={{ fontSize: 11, fill: tickColor }}
-                      tickLine={false}
-                      axisLine={false}
-                      width={56}
-                    />
-                    <Tooltip
-                      formatter={(value: unknown, name: unknown) => [
-                        typeof value === "number" ? fmtNumber(value, 2) : "—",
-                        name === "equity"
-                          ? "组合净值"
-                          : `基准 (${btResult.metrics.benchmark_symbol})`,
-                      ]}
-                      labelFormatter={(label) => `日期 ${label}`}
-                      contentStyle={{
-                        backgroundColor: isDark ? "#0D1A2B" : "#FFFFFF",
-                        borderColor: gridColor,
-                        borderRadius: "10px",
-                      }}
-                    />
-                    <Line
-                      type="monotone"
-                      dataKey="equity"
-                      stroke="#2563EB"
-                      strokeWidth={2}
-                      dot={false}
-                    />
-                    <Line
-                      type="monotone"
-                      dataKey="benchmark"
-                      stroke={isDark ? "#64748B" : "#94A3B8"}
-                      strokeWidth={1.5}
-                      strokeDasharray="4 4"
-                      dot={false}
-                    />
-                  </LineChart>
-                </ResponsiveContainer>
-              </div>
-
-              <div className="h-[100px] w-full">
-                <ResponsiveContainer width="100%" height="100%">
-                  <AreaChart
-                    data={btResult.equity_curve.map((p) => ({
-                      date: p.date,
-                      dd: -Math.abs(p.drawdown_pct),
-                    }))}
-                    margin={{ top: 2, right: 16, left: 4, bottom: 2 }}
-                  >
-                    <CartesianGrid strokeDasharray="3 3" stroke={gridColor} />
-                    <XAxis dataKey="date" hide />
-                    <YAxis
-                      orientation="right"
-                      tickFormatter={(v) => `${v}%`}
-                      tick={{ fontSize: 10, fill: tickColor }}
-                      tickLine={false}
-                      axisLine={false}
-                      width={56}
-                    />
-                    <Tooltip
-                      formatter={(v: unknown) => [
-                        typeof v === "number" ? `${v.toFixed(2)}%` : "—",
-                        "动态回撤",
-                      ]}
-                      labelFormatter={(label) => `日期 ${label}`}
-                      contentStyle={{
-                        backgroundColor: isDark ? "#0D1A2B" : "#FFFFFF",
-                        borderColor: gridColor,
-                        borderRadius: "10px",
-                      }}
-                    />
-                    <Area
-                      type="monotone"
-                      dataKey="dd"
-                      stroke="#EF4444"
-                      fill="rgba(239,68,68,0.18)"
-                      strokeWidth={1.5}
-                    />
-                  </AreaChart>
-                </ResponsiveContainer>
-              </div>
-            </div>
-          ) : null}
-
-          {/* Freeze Immutable Version Bar */}
           <div className="mt-4 flex flex-wrap items-center gap-2 rounded-xl border border-accent/25 bg-accent/5 p-3">
             <ShieldCheck className="h-4 w-4 shrink-0 text-accent" aria-hidden />
             <div className="min-w-[200px] flex-1">
@@ -1448,7 +1236,6 @@ export function PortfolioBacktestEvolutionPanel({
             </Button>
           </div>
 
-          {/* Monthly Returns Strip & Symbol Contributions */}
           <div className="mt-4 grid grid-cols-1 gap-4 lg:grid-cols-2">
             <div>
               <div className="mb-2 text-micro font-semibold text-ink">月度收益分布</div>
@@ -1460,12 +1247,12 @@ export function PortfolioBacktestEvolutionPanel({
                       className={clsx(
                         "rounded-lg border px-2 py-1.5 text-center",
                         m.return_pct >= 3
-                          ? "border-positive/30 bg-positive/15 text-positive"
+                          ? "border-up/30 bg-upSoft/70 text-up"
                           : m.return_pct > 0
-                            ? "border-positive/20 bg-positive/5 text-positive"
+                            ? "border-up/20 bg-upSoft/40 text-up"
                             : m.return_pct <= -3
-                              ? "border-negative/30 bg-negative/15 text-negative"
-                              : "border-negative/20 bg-negative/5 text-negative",
+                              ? "border-down/30 bg-downSoft/70 text-down"
+                              : "border-down/20 bg-downSoft/40 text-down",
                       )}
                     >
                       <div className="text-nano text-muted">{m.ym}</div>
@@ -1501,7 +1288,7 @@ export function PortfolioBacktestEvolutionPanel({
                         <Td
                           className={clsx(
                             "num text-right font-medium",
-                            s.total_pnl >= 0 ? "text-positive" : "text-negative",
+                            s.total_pnl >= 0 ? "text-up" : "text-down",
                           )}
                         >
                           {s.total_pnl >= 0 ? "+" : ""}
@@ -1521,7 +1308,6 @@ export function PortfolioBacktestEvolutionPanel({
             </div>
           </div>
 
-          {/* Disclosures & Execution Microstructure Diagnostics */}
           <div className="mt-4 rounded-xl border border-border/60 bg-surface/50 p-3 text-micro text-muted">
             <div className="mb-1.5 font-medium text-ink">
               透明披露与真实市场撮合诊断（费用合计 {fmtNumber(btResult.metrics.total_fees, 2)} · 滑点{" "}
@@ -1538,13 +1324,8 @@ export function PortfolioBacktestEvolutionPanel({
             </ul>
           </div>
 
-          {/* Collapsible Rebalance & Trade Logs */}
           <div className="mt-3 flex flex-wrap gap-2">
-            <Button
-              variant="ghost"
-              size="sm"
-              onClick={() => setShowRebalances((v) => !v)}
-            >
+            <Button variant="ghost" size="sm" onClick={() => setShowRebalances((v) => !v)}>
               {showRebalances ? "收起历次调仓快照" : `展开历次调仓快照 (${btResult.rebalance_history.length})`}
             </Button>
             <Button variant="ghost" size="sm" onClick={() => setShowTrades((v) => !v)}>
@@ -1569,8 +1350,8 @@ export function PortfolioBacktestEvolutionPanel({
                   {btResult.rebalance_history.slice(-25).reverse().map((r, i) => (
                     <tr key={`${r.date}-${i}`}>
                       <Td className="num">{r.date}</Td>
-                      <Td className="text-micro text-positive">{r.buys.join(", ") || "—"}</Td>
-                      <Td className="text-micro text-negative">{r.sells.join(", ") || "—"}</Td>
+                      <Td className="text-micro text-up">{r.buys.join(", ") || "—"}</Td>
+                      <Td className="text-micro text-down">{r.sells.join(", ") || "—"}</Td>
                       <Td className="num text-right">{r.holdings_count}</Td>
                       <Td className="num text-right">{r.turnover_pct}%</Td>
                       <Td className="num text-right">{r.cash_weight_pct}%</Td>
@@ -1591,21 +1372,27 @@ export function PortfolioBacktestEvolutionPanel({
                     <Th>方向</Th>
                     <Th className="text-right">数量</Th>
                     <Th className="text-right">成交均价</Th>
+                    <Th className="text-right">成交金额</Th>
                     <Th className="text-right">费用</Th>
                     <Th className="text-right">已实现盈亏</Th>
                     <Th>原因</Th>
                   </tr>
                 </thead>
                 <tbody>
-                  {btResult.trades.slice(-50).reverse().map((t, i) => (
+                  {btResult.trades.slice(-80).reverse().map((t, i) => (
                     <tr key={`${t.date}-${t.symbol}-${i}`}>
                       <Td className="num">{t.date}</Td>
                       <Td className="font-medium">{t.symbol}</Td>
                       <Td>
-                        <Pill tone={t.side === "BUY" ? "positive" : "negative"}>{t.side}</Pill>
+                        <Pill tone={t.side === "BUY" ? "positive" : "negative"}>
+                          {t.side === "BUY" ? "买入" : "卖出"}
+                        </Pill>
                       </Td>
                       <Td className="num text-right">{fmtNumber(t.qty, 2)}</Td>
                       <Td className="num text-right">{fmtNumber(t.price, 3)}</Td>
+                      <Td className="num text-right">
+                        {fmtNumber(t.notional ?? t.qty * t.price, 2)}
+                      </Td>
                       <Td className="num text-right">{fmtNumber(t.fee, 2)}</Td>
                       <Td
                         className={clsx(
@@ -1613,8 +1400,8 @@ export function PortfolioBacktestEvolutionPanel({
                           t.realized_pnl == null
                             ? "text-muted"
                             : t.realized_pnl >= 0
-                              ? "text-positive"
-                              : "text-negative",
+                              ? "text-up"
+                              : "text-down",
                         )}
                       >
                         {t.realized_pnl == null
@@ -1630,27 +1417,33 @@ export function PortfolioBacktestEvolutionPanel({
           </Collapsible>
         </Card>
       ) : null}
-
       {/* 5. Immutable Frozen Strategy Versions Registry */}
       <Card>
         <CardHeader
           title={
             <span className="flex items-center gap-1.5 text-body">
               <ShieldCheck className="h-4 w-4 text-accent" aria-hidden />
-              已固化策略版本库（不可变快照）
+              已固化策略版本库（不可变快照 · {versions.length} 个版本）
             </span>
           }
           description="封存通过检验的源码、参数与 IS/OOS/盲测体检单。修改原策略不会影响已固化版本，后续可直接接入纯信号虚拟账户与模拟盘。"
           aside={
-            <Button
-              variant="ghost"
-              size="sm"
-              loading={versionsLoading}
-              icon={<RefreshCw className="h-3.5 w-3.5" aria-hidden />}
-              onClick={loadVersions}
-            >
-              刷新
-            </Button>
+            <div className="flex items-center gap-1.5">
+              {versions.length > 6 ? (
+                <Button variant="ghost" size="sm" onClick={() => setShowAllVersions((v) => !v)}>
+                  {showAllVersions ? "收起其余版本" : `展开全部 ${versions.length} 个版本`}
+                </Button>
+              ) : null}
+              <Button
+                variant="ghost"
+                size="sm"
+                loading={versionsLoading}
+                icon={<RefreshCw className="h-3.5 w-3.5" aria-hidden />}
+                onClick={loadVersions}
+              >
+                刷新
+              </Button>
+            </div>
           }
         />
 
@@ -1672,7 +1465,7 @@ export function PortfolioBacktestEvolutionPanel({
               </tr>
             </thead>
             <tbody>
-              {versions.map((ver) => (
+              {(showAllVersions ? versions : versions.slice(0, 6)).map((ver) => (
                 <tr key={ver.id}>
                   <Td>
                     <div className="font-medium text-ink">
@@ -1768,6 +1561,7 @@ export function PortfolioBacktestEvolutionPanel({
           </TableWrap>
         )}
       </Card>
+      </div>
     </div>
   );
 }

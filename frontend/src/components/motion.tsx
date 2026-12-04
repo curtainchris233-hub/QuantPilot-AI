@@ -176,7 +176,7 @@ function ToastCard({
               <Link
                 href={item.action.href}
                 onClick={() => onDismiss(item.id)}
-                className="inline-flex items-center gap-1 rounded-pill bg-accentSoft px-2.5 py-1 text-micro font-semibold text-accentStrong transition-colors duration-instant hover:bg-accent hover:text-white"
+                className="inline-flex items-center gap-1 rounded-pill bg-accentSoft px-2.5 py-1 text-micro font-semibold text-accentStrong transition-colors duration-instant hover:bg-accent hover:text-onAccent"
               >
                 {item.action.label}
               </Link>
@@ -187,7 +187,7 @@ function ToastCard({
                   item.action?.onClick?.();
                   onDismiss(item.id);
                 }}
-                className="pressable inline-flex items-center gap-1 rounded-pill bg-accentSoft px-2.5 py-1 text-micro font-semibold text-accentStrong hover:bg-accent hover:text-white"
+                className="pressable inline-flex items-center gap-1 rounded-pill bg-accentSoft px-2.5 py-1 text-micro font-semibold text-accentStrong hover:bg-accent hover:text-onAccent"
               >
                 {item.action.label}
               </button>
@@ -332,9 +332,9 @@ export function ConfirmDialog({
   const isVisible = state === "open";
   const confirmCls =
     snap.tone === "danger"
-      ? "bg-negative text-white hover:bg-[#AE243A] border border-white/25 shadow-[0_5px_16px_rgba(199,50,73,0.28)]"
+      ? "bg-negative text-onSolid hover:bg-[#AE243A] border border-white/25 shadow-[0_5px_16px_rgba(199,50,73,0.28)]"
       : snap.tone === "warn"
-        ? "bg-caution text-white hover:bg-[#8B4D0A] border border-white/25 shadow-[0_5px_16px_rgba(161,91,14,0.26)]"
+        ? "bg-caution text-onSolid hover:bg-[#8B4D0A] border border-white/25 shadow-[0_5px_16px_rgba(161,91,14,0.26)]"
         : "btn-glacier-primary";
 
   return createPortal(
@@ -556,6 +556,7 @@ export function MotionTabs<T extends string>({
   onChange,
   size = "sm",
   variant = "pill",
+  underlineSurface = false,
   className,
   ariaLabel,
   panelIdPrefix,
@@ -565,6 +566,8 @@ export function MotionTabs<T extends string>({
   onChange: (next: T) => void;
   size?: "xs" | "sm" | "md";
   variant?: "pill" | "frosted" | "underline";
+  /** underline 变体的选中页签是否带浅色底（设计原图 04 策略中心的页签样式），默认只显示下划线。 */
+  underlineSurface?: boolean;
   className?: string;
   ariaLabel?: string;
   panelIdPrefix?: string;
@@ -692,7 +695,11 @@ export function MotionTabs<T extends string>({
               onClick={() => onChange(it.id)}
               className={clsx(
                 "pressable relative z-10 inline-flex min-h-[44px] sm:min-h-[40px] shrink-0 items-center gap-1.5 whitespace-nowrap px-3 py-2.5 text-body font-medium",
-                active ? "text-accentStrong" : "text-muted hover:text-ink",
+                active
+                  ? underlineSurface
+                    ? "rounded-t-control bg-accentSoft/55 text-accentStrong"
+                    : "text-accentStrong"
+                  : "text-muted hover:text-ink",
               )}
             >
               {it.icon}
@@ -702,7 +709,7 @@ export function MotionTabs<T extends string>({
                   className={clsx(
                     "num rounded-pill px-1.5 py-0.5 text-nano font-semibold leading-none",
                     it.badgeTone === "danger"
-                      ? "bg-negative text-white"
+                      ? "bg-negative text-onSolid"
                       : active
                         ? "bg-accentSoft text-accentStrong"
                         : "bg-panelAlt text-muted",
@@ -768,7 +775,7 @@ export function MotionTabs<T extends string>({
                 ? variant === "frosted"
                   ? "text-accentStrong"
                   : "text-white"
-                : "text-muted hover:text-ink",
+                : "text-inkSoft hover:text-ink",
             )}
           >
             {it.icon}
@@ -778,9 +785,9 @@ export function MotionTabs<T extends string>({
                 className={clsx(
                   "num rounded-pill px-1.5 py-0.5 text-nano font-semibold leading-none",
                   it.badgeTone === "danger"
-                    ? "bg-negative text-white"
+                    ? "bg-negative text-onSolid"
                     : active && variant === "pill"
-                      ? "bg-white/25 text-white"
+                      ? "bg-panelSolid text-accentStrong"
                       : "bg-panelSolid text-inkSoft",
                 )}
               >

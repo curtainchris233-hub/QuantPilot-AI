@@ -59,7 +59,7 @@ function tileStyle(
   const v = item.change_percent;
   if (v >= 1.2) {
     return {
-      background: "linear-gradient(135deg, #17A06A 0%, #128457 100%)",
+      background: "linear-gradient(135deg, #0C6E47 0%, #0A5C3A 100%)",
       borderColor: "rgba(255, 255, 255, 0.35)",
       text: "text-white",
       sub: "text-white/85",
@@ -82,7 +82,7 @@ function tileStyle(
   }
   if (v <= -1.5) {
     return {
-      background: "linear-gradient(135deg, #E25E73 0%, #C93E54 100%)",
+      background: "linear-gradient(135deg, #A82F45 0%, #8E2238 100%)",
       borderColor: "rgba(255, 255, 255, 0.35)",
       text: "text-white",
       sub: "text-white/85",
