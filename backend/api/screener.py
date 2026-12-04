@@ -249,40 +249,77 @@ def _nonzero_or_none(val: Any) -> Optional[float]:
         return None
 
 
+#: 单次扫描的标的数量上限。默认整池扫描；只有调用方显式 max_symbols 才截取。
+MAX_SCAN_SYMBOLS = 1000
+
+
 def _resolve_target_universe(filters: Dict[str, Any]) -> tuple[List[str], str, str]:
     """Return ``(symbols, pool_id, pool_label_zh)``."""
     custom_raw = filters.get("custom_symbols") or filters.get("symbols")
     if isinstance(custom_raw, list) and custom_raw:
+        # QP-005：曾经固定只取前 40 个（custom_raw[:40]），第 41 个起被静默丢弃。
+        # 现在按调用方给出的范围处理：未给 max_symbols 就处理全部，给了就明确截取并在标题里写清。
         cleaned: List[str] = []
-        for raw_s in custom_raw[:40]:
+        skipped: List[str] = []
+        seen: set[str] = set()
+        for raw_s in custom_raw:
             s_str = str(raw_s or "").strip()
             if not s_str:
                 continue
             try:
-                ident = resolve_symbol_identity(s_str)
-                if ident["canonical"] not in cleaned:
-                    cleaned.append(ident["canonical"])
+                canonical = resolve_symbol_identity(s_str)["canonical"]
             except InvalidSymbolError:
+                skipped.append(s_str)
                 continue
+            if canonical not in seen:
+                seen.add(canonical)
+                cleaned.append(canonical)
         if not cleaned:
             raise HTTPException(
                 status_code=400,
-                detail={"code": "EMPTY_CUSTOM_UNIVERSE", "message": "自定义标的池未包含任何合法标的代码。"},
+                detail={
+                    "code": "EMPTY_CUSTOM_UNIVERSE",
+                    "message": "自定义标的池未包含任何合法标的代码。",
+                    "skipped_examples": skipped[:5],
+                },
             )
-        return cleaned, "CUSTOM", f"自定义标的池（{len(cleaned)} 只）"
+        explicit_max = filters.get("max_symbols")
+        scoped = cleaned
+        label = f"自定义标的池（{len(cleaned)} 只）"
+        if explicit_max:
+            try:
+                limit = max(1, min(int(explicit_max), MAX_SCAN_SYMBOLS))
+            except (TypeError, ValueError):
+                limit = len(cleaned)
+            if limit < len(cleaned):
+                scoped = cleaned[:limit]
+                label = f"自定义标的池（按 max_symbols 扫描前 {len(scoped)} / 共 {len(cleaned)} 只）"
+        if skipped:
+            label = f"{label}，{len(skipped)} 个代码无法识别已跳过"
+        return scoped, "CUSTOM", label
 
     watchlist_ref = str(filters.get("watchlist_group") or filters.get("universe_ref") or "").strip()
     if watchlist_ref:
         from engine.universe_resolver import resolve_universe
 
         try:
-            max_syms = max(5, min(int(filters.get("max_symbols") or 40), 60))
-            syms, norm_ref, label_zh, _ = resolve_universe(
+            # QP-005：原先把扫描范围硬压在 [5, 60]，选了「全部自选」也只会扫 60 个且不说明。
+            # 现在默认按完整池解析，只有调用方显式给 max_symbols 才截取，并在标题里写明比例。
+            explicit_max = filters.get("max_symbols")
+            try:
+                requested = int(explicit_max) if explicit_max else MAX_SCAN_SYMBOLS
+            except (TypeError, ValueError):
+                requested = MAX_SCAN_SYMBOLS
+            max_syms = max(5, min(requested, MAX_SCAN_SYMBOLS))
+            full_syms, norm_ref, label_zh, _ = resolve_universe(
                 universe_ref=watchlist_ref,
-                max_symbols=max_syms,
+                max_symbols=MAX_SCAN_SYMBOLS,
             )
-            if syms:
-                return syms, norm_ref, label_zh
+            if full_syms:
+                if max_syms < len(full_syms):
+                    label_zh = f"{label_zh}（按 max_symbols 扫描前 {max_syms} / 共 {len(full_syms)} 只）"
+                    return full_syms[:max_syms], norm_ref, label_zh
+                return full_syms, norm_ref, label_zh
         except ValueError as exc:
             raise HTTPException(
                 status_code=400,
