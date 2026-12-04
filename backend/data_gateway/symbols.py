@@ -289,3 +289,224 @@ def resolve_bar_instrument_meta(
         "exchange_timezone": ident["timezone"],
     }
 
+
+
+# ---------------------------------------------------------------------------
+# QP-003 标的身份与支持状态分类
+# ---------------------------------------------------------------------------
+
+#: 已知的境外交易所后缀。历史上这些代码会被当作美股解析（例如 VOD.L -> US），
+#: 属于「静默错误归入 US」，会去请求根本不存在的美股行情，必须显式拒绝。
+_FOREIGN_SUFFIX_VENUES: Dict[str, Dict[str, str]] = {
+    ".L": {"market_code": "UK", "venue": "LSE", "currency": "GBP", "timezone": "Europe/London", "label_zh": "英国"},
+    ".DE": {"market_code": "DE", "venue": "XETRA", "currency": "EUR", "timezone": "Europe/Berlin", "label_zh": "德国"},
+    ".F": {"market_code": "DE", "venue": "FSE", "currency": "EUR", "timezone": "Europe/Berlin", "label_zh": "德国"},
+    ".PA": {"market_code": "FR", "venue": "EPA", "currency": "EUR", "timezone": "Europe/Paris", "label_zh": "法国"},
+    ".AS": {"market_code": "NL", "venue": "AMS", "currency": "EUR", "timezone": "Europe/Amsterdam", "label_zh": "荷兰"},
+    ".SW": {"market_code": "CH", "venue": "SIX", "currency": "CHF", "timezone": "Europe/Zurich", "label_zh": "瑞士"},
+    ".TO": {"market_code": "CA", "venue": "TSX", "currency": "CAD", "timezone": "America/Toronto", "label_zh": "加拿大"},
+    ".AX": {"market_code": "AU", "venue": "ASX", "currency": "AUD", "timezone": "Australia/Sydney", "label_zh": "澳大利亚"},
+    ".SI": {"market_code": "SG", "venue": "SGX", "currency": "SGD", "timezone": "Asia/Singapore", "label_zh": "新加坡"},
+    ".NS": {"market_code": "IN", "venue": "NSE", "currency": "INR", "timezone": "Asia/Kolkata", "label_zh": "印度"},
+    ".BO": {"market_code": "IN", "venue": "BSE_IN", "currency": "INR", "timezone": "Asia/Kolkata", "label_zh": "印度"},
+}
+
+#: 原表用「市场标签后缀」表示上市地（.UK/.AU/.DE/.JP/.NA/.HAS），与交易所后缀不同，
+#: 必须同样显式归类，否则会被当作美股代码。
+_MARKET_LABEL_VENUES: Dict[str, Dict[str, str]] = {
+    ".UK": {"market_code": "UK", "venue": "LSE", "currency": "GBP", "timezone": "Europe/London", "label_zh": "英国"},
+    ".AU": {"market_code": "AU", "venue": "ASX", "currency": "AUD", "timezone": "Australia/Sydney", "label_zh": "澳大利亚"},
+    ".JP": {"market_code": "JP", "venue": "TSE", "currency": "JPY", "timezone": "Asia/Tokyo", "label_zh": "日本"},
+}
+
+_SOURCE_MARKET_LABELS: Dict[str, str] = {
+    "UK": "英国", "DE": "德国", "AU": "澳大利亚", "JP": "日本", "FR": "法国",
+    "NL": "荷兰", "CH": "瑞士", "CA": "加拿大", "SG": "新加坡", "IN": "印度",
+}
+
+#: 待核验后缀：原表出现但无法确认上市地与代码规则，不能猜测。
+_UNRESOLVED_SUFFIXES = {".NA": "原始后缀 NA 无法确认上市地与代码规则"}
+
+_OCC_OPTION_RE = re.compile(r"^[A-Z]{1,6}\d{6}[CP]\d{5,8}$")
+_JAPAN_NUMERIC_RE = re.compile(r"^\d{4}\.T$")
+_INDEX_LABEL_RE = re.compile(r"^\.[A-Z]{1,6}(\.US)?$")
+
+SUPPORT_SUPPORTED = "supported"
+SUPPORT_NEEDS_MARKET = "needs_market_support"
+SUPPORT_NEEDS_OPTION = "needs_option_support"
+SUPPORT_UNRESOLVED = "unresolved"
+SUPPORT_INVALID = "invalid"
+
+
+def classify_instrument(raw_symbol: str, source_market: Optional[str] = None) -> Dict[str, str]:
+    """Classify one symbol into identity + instrument type + support status.
+
+    This is the single gate used by import, search and quote routing: a symbol that
+    reports ``support_status != "supported"`` must never be turned into a quote
+    request.  Unlike :func:`resolve_symbol_identity` it never raises and it never
+    silently labels a foreign or non-equity instrument as a US equity.
+
+    Returned keys: ``input``, ``canonical``, ``identity_key``, ``market_code``,
+    ``venue``, ``currency``, ``timezone``, ``instrument_type``,
+    ``support_status``, ``reason_zh``.
+    """
+    text = str(raw_symbol or "").strip()
+    bare = text.upper()
+    if source_market:
+        bare = bare.upper()
+
+    def _result(**over: str) -> Dict[str, str]:
+        base = {
+            "input": text,
+            "canonical": bare,
+            "identity_key": "",
+            "market_code": "UNKNOWN",
+            "venue": "UNKNOWN",
+            "currency": "",
+            "timezone": "",
+            "instrument_type": "unknown",
+            "support_status": SUPPORT_UNRESOLVED,
+            "reason_zh": "",
+        }
+        base.update(over)
+        if not base["identity_key"]:
+            base["identity_key"] = f"{base['market_code']}:{base['canonical']}"
+        return base
+
+    if not text:
+        return _result(instrument_type="unknown", support_status=SUPPORT_INVALID, reason_zh="代码为空")
+    if has_disallowed_control_or_whitespace(text):
+        return _result(support_status=SUPPORT_INVALID, reason_zh="含控制字符或非常规空白")
+
+    # 1) 期权合约：OCC 风格代码，长度超过普通股票上限，必须单独识别。
+    body = bare[:-3] if bare.endswith(".US") else bare
+    if _OCC_OPTION_RE.match(body):
+        return _result(
+            instrument_type="option",
+            support_status=SUPPORT_NEEDS_OPTION,
+            market_code="US",
+            venue="OPRA",
+            currency="USD",
+            timezone="America/New_York",
+            reason_zh="期权合约代码，需要期权行情权限后才能启用",
+        )
+
+    # 1b) 指数引用（原表形如 .VIX.US）：只能作为行情参考，不得当作可买股票。
+    if _INDEX_LABEL_RE.match(bare):
+        return _result(
+            instrument_type="index",
+            support_status=SUPPORT_SUPPORTED,
+            market_code="US",
+            venue="INDEX",
+            currency="USD",
+            timezone="America/New_York",
+            reason_zh="指数引用，仅用于行情参考，不可作为股票买入",
+        )
+
+    # 2) 源市场声明优先：原表已标明上市地时，不靠代码猜测。
+    src = (source_market or "").strip().upper()
+    if src in ("HAS",) or bare.endswith(".HAS"):
+        pair = body[:-4] if body.endswith(".HAS") else body
+        if len(pair) > 3 and pair.isalpha():
+            base, quote = pair[:-3], pair[-3:]
+            return _result(
+                canonical=f"{base}-{quote}",
+                instrument_type="crypto",
+                support_status=SUPPORT_SUPPORTED,
+                market_code="CRYPTO",
+                venue="OKX",
+                currency=quote,
+                timezone="UTC",
+                reason_zh="",
+            )
+        return _result(
+            instrument_type="unknown",
+            support_status=SUPPORT_UNRESOLVED,
+            reason_zh="原表标记为加密，但代码不是可识别的币对",
+        )
+    if src in ("NA",):
+        return _result(
+            instrument_type="unknown",
+            support_status=SUPPORT_UNRESOLVED,
+            reason_zh="原表标记为待识别（NA），无法确认上市地与代码规则",
+        )
+    if src in _SOURCE_MARKET_LABELS:
+        label = _SOURCE_MARKET_LABELS[src]
+        return _result(
+            instrument_type="equity",
+            support_status=SUPPORT_NEEDS_MARKET,
+            market_code=src,
+            venue="",
+            currency="",
+            timezone="",
+            reason_zh=f"{label}上市标的，当前仅接入美股/港股/A股/加密行情",
+        )
+
+    # 3) 市场标签后缀（.UK/.AU/.JP）：显式归类，绝不落到 US。
+    for suffix, meta in _MARKET_LABEL_VENUES.items():
+        if bare.endswith(suffix) and len(bare) > len(suffix):
+            return _result(
+                instrument_type="equity",
+                support_status=SUPPORT_NEEDS_MARKET,
+                **{k: meta[k] for k in ("market_code", "venue", "currency", "timezone")},
+                reason_zh=f"{meta['label_zh']}上市标的，当前仅接入美股/港股/A股/加密行情",
+            )
+
+    # 4) 境外交易所后缀：显式归类，绝不落到 US。
+    for suffix, meta in _FOREIGN_SUFFIX_VENUES.items():
+        if bare.endswith(suffix) and len(bare) > len(suffix):
+            return _result(
+                instrument_type="equity",
+                support_status=SUPPORT_NEEDS_MARKET,
+                **{k: meta[k] for k in ("market_code", "venue", "currency", "timezone")},
+                reason_zh=f"{meta['label_zh']}上市标的，当前仅接入美股/港股/A股/加密行情",
+            )
+
+    for suffix, reason in _UNRESOLVED_SUFFIXES.items():
+        if bare.endswith(suffix) and len(bare) > len(suffix):
+            return _result(
+                instrument_type="unknown",
+                support_status=SUPPORT_UNRESOLVED,
+                reason_zh=reason,
+            )
+
+    # 3) 日本：只有「4 位数字 + .T」才是东证代码，避免误伤美股点号后缀。
+    if _JAPAN_NUMERIC_RE.match(bare):
+        return _result(
+            instrument_type="equity",
+            support_status=SUPPORT_NEEDS_MARKET,
+            market_code="JP",
+            venue="TSE",
+            currency="JPY",
+            timezone="Asia/Tokyo",
+            reason_zh="日本上市标的，当前仅接入美股/港股/A股/加密行情",
+        )
+
+    # 4) 其余交给既有规范化逻辑；成功即视为已接入市场。
+    try:
+        ident = resolve_symbol_identity(text)
+    except InvalidSymbolError as exc:
+        return _result(support_status=SUPPORT_INVALID, reason_zh=str(exc)[:120])
+
+    canonical = ident["canonical"]
+    market = ident["market"]
+    if canonical.startswith("^"):
+        instrument_type = "index"
+    elif "=" in canonical:
+        instrument_type = "futures"
+    elif market == "crypto":
+        instrument_type = "crypto"
+    elif market == "us_equity":
+        instrument_type = "equity"
+    else:
+        instrument_type = "equity"
+    return _result(
+        canonical=canonical,
+        instrument_type=instrument_type,
+        support_status=SUPPORT_SUPPORTED,
+        market_code=_MARKET_INTERNAL_TO_CODE.get(market, "US"),
+        venue=default_exchange_for(ident),
+        currency=ident["currency"],
+        timezone=ident["timezone"],
+        reason_zh="",
+    )
