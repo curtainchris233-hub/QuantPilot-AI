@@ -13,6 +13,12 @@ const PRIMARY_ROUTES = [
   "/settings",
 ];
 
+function collectPageErrors(page: Page): string[] {
+  const errors: string[] = [];
+  page.on("pageerror", (error) => errors.push(`${new URL(page.url()).pathname}: ${error.message}`));
+  return errors;
+}
+
 async function installDeterministicApiMocks(page: Page) {
   await page.route("**/api/**", async (route) => {
     const url = new URL(route.request().url());
@@ -2411,8 +2417,7 @@ test.describe("QuantPilot AI v4.5.0 Web Workstation Smoke & 390px Responsive Sui
   test("runs V5.5 Autonomous Shadow Autopilot & Resend alerts in non-admin cloud deploy mode without crashes or login lockouts", async ({
     page,
   }) => {
-    const pageErrors: string[] = [];
-    page.on("pageerror", (err) => pageErrors.push(err.message));
+    const pageErrors = collectPageErrors(page);
 
     // Override session + health + reachability to simulate Vercel production cloud deploy WITHOUT admin login
     await page.route("**/api/qp/session", (route) =>
@@ -2535,8 +2540,7 @@ test.describe("QuantPilot AI v4.5.0 Web Workstation Smoke & 390px Responsive Sui
   test("renders V6.1 /predictions 5-dim Quant Analysis local sandbox launch and nested ModelCard ML tab with zero React Error #31", async ({
     page,
   }) => {
-    const pageErrors: string[] = [];
-    page.on("pageerror", (err) => pageErrors.push(err.message));
+    const pageErrors = collectPageErrors(page);
 
     // Simulate cloud non-admin deploy mode (no admin login) across session + health
     const publicSession = JSON.stringify({
@@ -2607,8 +2611,7 @@ test.describe("QuantPilot AI v4.5.0 Web Workstation Smoke & 390px Responsive Sui
   test("delivers V7.0 UX + Admin Security Boundaries: CNY/USD toggle, Local Watchlist, Public Brief/Monitor, and Admin-Only Encrypted Email Vault", async ({
     page,
   }) => {
-    const pageErrors: string[] = [];
-    page.on("pageerror", (err) => pageErrors.push(err.message));
+    const pageErrors = collectPageErrors(page);
 
     let viewerIsAdmin = false;
     const buildSessionBody = () =>
@@ -2774,8 +2777,7 @@ test.describe("QuantPilot AI v4.5.0 Web Workstation Smoke & 390px Responsive Sui
     page,
     isMobile,
   }) => {
-    const pageErrors: string[] = [];
-    page.on("pageerror", (err) => pageErrors.push(err.message));
+    const pageErrors = collectPageErrors(page);
 
     await page.goto("/predictions?symbol=NVDA", { waitUntil: "domcontentloaded" });
 
@@ -2828,11 +2830,10 @@ test.describe("QuantPilot AI v4.5.0 Web Workstation Smoke & 390px Responsive Sui
     page,
     isMobile,
   }) => {
-    const pageErrors: string[] = [];
+    const pageErrors = collectPageErrors(page);
     const consoleErrors: string[] = [];
     const forbiddenResponses: string[] = [];
 
-    page.on("pageerror", (err) => pageErrors.push(err.message));
     page.on("console", (msg) => {
       if (msg.type() === "error") consoleErrors.push(msg.text());
     });
@@ -2930,8 +2931,7 @@ test.describe("QuantPilot AI v4.5.0 Web Workstation Smoke & 390px Responsive Sui
   test("renders V7.2 orthogonal strategy matrix and shadow parity governance panels cleanly", async ({
     page,
   }) => {
-    const pageErrors: string[] = [];
-    page.on("pageerror", (err) => pageErrors.push(err.message));
+    const pageErrors = collectPageErrors(page);
 
     // 1. /strategy?tab=portfolio — 5-pillar orthogonal strategy matrix + heatmap + 1-click load
     await page.goto("/strategy?tab=portfolio", { waitUntil: "load" });
@@ -2972,9 +2972,59 @@ test.describe("QuantPilot AI v4.5.0 Web Workstation Smoke & 390px Responsive Sui
     expect(pageErrors).toEqual([]);
   });
 
+  test("hydrates the home page after the top bar has already cached index quotes", async ({ page }) => {
+    const pageErrors = collectPageErrors(page);
+    const homeScript = Promise.withResolvers<void>();
+    const otherHomeData = Promise.withResolvers<void>();
+    let homeScriptHeld = false;
+    let indexRequests = 0;
+
+    await page.route(/\/_next\/static\/chunks\/app\/page(?:-[^/]+)?\.js$/, async (route) => {
+      homeScriptHeld = true;
+      await homeScript.promise;
+      await route.continue();
+    });
+    // Keep session and workbench data from updating the page before the index cache test.
+    await page.route(/\/api\/(?:qp\/session|auth\/me|settings\/health|workbench\/pulse)(?:\?.*)?$/, async (route) => {
+      await otherHomeData.promise;
+      await route.fallback();
+    });
+    await page.route(
+      (url) => url.pathname.endsWith("/api/market/quotes") && url.searchParams.get("symbols")?.startsWith("^IXIC,") === true,
+      (route) => {
+        indexRequests += 1;
+        return route.fulfill({
+          json: [{
+            symbol: "^IXIC",
+            price: 13579.24,
+            change_percent: 0.51,
+            quality_status: "DELAYED",
+            updated_at: "2026-11-28T12:00:00Z",
+          }],
+        });
+      },
+    );
+
+    try {
+      await page.goto("/", { waitUntil: "commit" });
+      // The top bar's DOM retains this quote on both viewports, even when hidden by CSS.
+      await expect(page.locator('[data-design-shell="topbar"]').getByText("13,579.24", { exact: true })).toBeAttached();
+      expect(homeScriptHeld).toBe(true);
+      await expect(page.getByText("数据更新时间未知", { exact: true })).toBeVisible();
+
+      homeScript.resolve();
+      await expect(page.getByText(/^数据更新 \d/)).toBeVisible();
+      await expect(page.getByRole("region", { name: "市场概览" }).getByText("13,579.24", { exact: true })).toBeVisible();
+      expect(indexRequests).toBe(1);
+      expect(pageErrors).toEqual([]);
+    } finally {
+      homeScript.resolve();
+      otherHomeData.resolve();
+    }
+  });
+
   test("visits all 9 primary routes without uncaught page errors", async ({ page }) => {
-    const pageErrors: string[] = [];
-    page.on("pageerror", (err) => pageErrors.push(err.message));
+    const pageErrors = collectPageErrors(page);
 
     for (const routePath of PRIMARY_ROUTES) {
       await page.goto(routePath, { waitUntil: "load" });
@@ -3009,6 +3059,12 @@ test.describe("QuantPilot AI v4.5.0 Web Workstation Smoke & 390px Responsive Sui
     for (const routePath of auditRoutes) {
       await page.goto(routePath, { waitUntil: "domcontentloaded" });
       await expect(page.locator("h1").first()).toBeVisible();
+      // 入场动画（例如淡入）会让元素在采样瞬间处于半透明，
+      // axe 会把「底色与文字混合后的颜色」当成真实颜色，从而误报对比度不足。
+      // 这里只关掉动画与过渡，让元素停在最终状态；不去改 opacity 等真实样式。
+      await page.addStyleTag({
+        content: "*,*::before,*::after{animation:none !important;transition:none !important}",
+      });
       await page.waitForTimeout(300);
       const results = await new AxeBuilder({ page })
         .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"])

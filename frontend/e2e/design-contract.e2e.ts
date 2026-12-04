@@ -56,12 +56,7 @@ async function openPage(
   return response;
 }
 
-/**
- * 打开页面；若出现致命错误，清空证据后重载一次再判定。
- * 原因：本地 dev 服务器在热更新瞬间会返回失效 chunk、且数据回放存在竞态，偶发一次性异常；
- * 真正稳定的缺陷在重载后仍会复现。CI 用生产构建，通常不会触发这条重试。
- * 重试前命中的错误会写进报告 annotation，不会被悄悄吞掉。
- */
+/** 本地开发服务器热更新使脚本失效时可重载一次，保留原始错误。CI 直接检查首次加载。 */
 async function openPageWithTransientRetry(
   page: Page,
   route: string,
@@ -73,16 +68,15 @@ async function openPageWithTransientRetry(
   firstAttemptFatal: string[];
 }> {
   let response = await openPage(page, route, options);
-  const failedAttempts: string[] = [];
-  // 最多重载 2 次：dev 服务器偶发一次性异常；持续复现的缺陷在重载后仍会失败。
-  for (let attempt = 0; attempt < 2 && health.fatal.length > 0; attempt += 1) {
-    failedAttempts.push(...health.fatal);
+  const firstAttemptFatal = [...health.fatal];
+  const retried = !process.env.CI && isAllTransientFatal(firstAttemptFatal);
+  if (retried) {
     health.reset();
     response = await page.reload({ waitUntil: "domcontentloaded", timeout: 45_000 });
     await page.waitForLoadState("networkidle", { timeout: 6_000 }).catch(() => undefined);
     await page.waitForTimeout(500);
   }
-  return { retried: failedAttempts.length > 0, response, firstAttemptFatal: failedAttempts };
+  return { retried, response, firstAttemptFatal };
 }
 
 test.describe("① 路由可访问、无整页横向溢出、无致命控制台错误（1536×864）", () => {
@@ -98,7 +92,7 @@ test.describe("① 路由可访问、无整页横向溢出、无致命控制台�
       if (retried) {
         test.info().annotations.push({
           type: "首屏一次性异常（已重载复核）",
-          description: `${isAllTransientFatal(firstAttemptFatal) ? "开发服务器热更新 chunk 失效" : "首屏竞态异常"}：${firstAttemptFatal
+          description: `开发服务器热更新脚本失效：${firstAttemptFatal
             .map((item) => item.replace(/\s+/g, " ").slice(0, 160))
             .join(" | ")}`,
         });
@@ -133,7 +127,7 @@ test.describe("① 路由可访问、无整页横向溢出、无致命控制台�
       if (health.benign.length > 0) {
         test.info().annotations.push({
           type: "已知无害控制台噪音",
-          description: `${health.benign.length} 条（hydration mismatch 等，不判失败）`,
+          description: `${health.benign.length} 条记录，见页面健康检查分类。`,
         });
       }
     });
@@ -147,48 +141,20 @@ test.describe("② 必需区域可见 + 首屏区域互不重叠（数据驱动�
       const markerCount = await countRegionMarkers(page);
       const resolutions = await resolveRequiredRegions(page, pageContract.required_regions);
 
-      const missing = resolutions.filter((item) => item.source === "missing").map((item) => item.region);
-      const byText = resolutions
-        .filter((item) => item.source === "text-exact" || item.source === "text-contains")
-        .map((item) => item.region);
-      const byMarker = resolutions.filter((item) => item.source === "marker").map((item) => item.region);
-
-      const gapChecklist = [
+      const missing = resolutions.filter((item) => item.source !== "marker").map((item) => item.region);
+      attachGapChecklist(test.info(), `${pageContract.id} ${pageContract.name}`, [
         `data-design-region 区域标记（当前本页共 ${markerCount} 处）`,
         ...resolutions.map((item) => `${item.region}：${item.source}`),
-      ];
-      attachGapChecklist(test.info(), `${pageContract.id} ${pageContract.name}`, gapChecklist);
+      ]);
 
-      // 过渡期：整页还没有任何区域标记时，不写成必失败，只把缺口清单挂到报告上。
-      if (markerCount === 0) {
-        test.skip(
-          true,
-          `本页尚无 data-design-region 标记，暂以文字兜底：` +
-            `命中 ${byMarker.length + byText.length}/${pageContract.required_regions.length}（${byText.join("、") || "无"}）；` +
-            `待补标记：${pageContract.required_regions.join("、")}。`,
-        );
-      }
-
-      // 一旦本页出现区域标记，就转为严格校验：每个必需区域都必须有标记或可见文本。
       expect(
         missing,
-        `页面 ${pageContract.route_entry} 缺少必需区域的可见结构：${missing.join("、")}。` +
+        `页面 ${pageContract.route_entry} 缺少可见的必需区域标记：${missing.join("、")}。` +
           `修复方式：${missing.map(fixHintForRegion).join(" ")}` +
           `（合同来源：docs/design/approved/pages.json 的 required_regions）`,
       ).toEqual([]);
 
-      // 首屏区域不得互相重叠：只对带标记的区域做几何判定，文字兜底命中点位置不代表区域边界。
-      const markerRegions = resolutions.filter((item) => item.source === "marker");
-      if (markerRegions.length < 2) {
-        test.info().annotations.push({
-          type: "重叠校验跳过",
-          description: `带标记的区域只有 ${markerRegions.length} 个，不足以判定重叠；待补标记：${pageContract.required_regions
-            .filter((region) => !byMarker.includes(region))
-            .join("、")}`,
-        });
-        return;
-      }
-      const overlaps = findRegionOverlaps(markerRegions);
+      const overlaps = findRegionOverlaps(resolutions);
       expect(
         overlaps,
         `页面 ${pageContract.route_entry} 首屏区域互相遮挡：${describeOverlap(overlaps)}。` +
@@ -215,14 +181,10 @@ test.describe("③ 桌面骨架尺寸（data-design-shell 标记，合同 56–6
           `侧栏未标 data-design-shell="sidebar"（实测 aside 宽 ${metrics.sidebar.fallbackWidth ?? "?"}px）`,
         );
       }
-      if (gapChecklist.length > 0) {
-        attachGapChecklist(test.info(), `${viewport.id} 骨架标记`, gapChecklist);
-        test.skip(
-          true,
-          `骨架标记缺失，尺寸无法按合同硬判：${gapChecklist.join("；")}。` +
-            `补标记位置：顶栏 header 根节点、侧栏 aside 根节点（见 docs/design/approved/自动化校验说明.md）。`,
-        );
-      }
+      expect(
+        gapChecklist,
+        `骨架标记缺失：${gapChecklist.join("；")}。请核对顶栏 header 和侧栏 aside 的 data-design-shell。`,
+      ).toEqual([]);
 
       expect(
         metrics.topbar.height,
@@ -505,9 +467,11 @@ test.describe("⑥ 自检：检测器被抓到违规时必须报错（防止「�
     expect(withBadge.orderMismatch).toBe(false);
   });
 
-  test("控制台分类：异常必须致命，hydration 提示必须无害", () => {
+  test("控制台分类：页面渲染失败与属性提示分别识别", () => {
     expect(classifyConsoleError("TypeError: router.push is not a function")).toBe("fatal");
     expect(classifyConsoleError("Uncaught (in promise) Error: boom")).toBe("fatal");
+    expect(classifyConsoleError("Hydration failed because the server rendered text didn't match the client.")).toBe("fatal");
+    expect(classifyConsoleError("Minified React error #418")).toBe("fatal");
     expect(
       classifyConsoleError(
         "A tree hydrated but some attributes of the server rendered HTML didn't match the client properties.",

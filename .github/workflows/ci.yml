@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       update_visual_baselines:
-        description: "重新生成视觉回归基线（仅在有批准理由时勾选；会产出新的基线文件）"
+        description: "生成供审核的 Linux 截图候选文件（仅在有批准理由时勾选，不发布）"
         type: boolean
         default: false
 
@@ -67,7 +67,8 @@ jobs:
 
   frontend:
     name: Frontend Typecheck, Lint, Unit Tests, Build & Playwright E2E (Node 22)
-    runs-on: ubuntu-latest
+    # 基线生成和比对使用同一 Ubuntu 版本及锁定的 Playwright/Chromium 版本。
+    runs-on: ubuntu-26.04
     defaults:
       run:
         working-directory: frontend
@@ -102,35 +103,41 @@ jobs:
         run: npx playwright install chromium --with-deps
 
       - name: Run Playwright Web E2E smoke & 390px mobile tests
-        run: npx playwright test --project=desktop-1366x768 --project=mobile-390x844
+        run: npx playwright test --project=desktop-1366x768 --project=mobile-390x844 --forbid-only --fail-on-flaky-tests
 
-      # 设计布局合同：数据驱动自 docs/design/approved/pages.json，失败即阻断合并。
+      # 布局合同通过后才比对基线或生成候选截图。
       - name: "Design layout contract (routes / regions / shell / nav / viewports per pages.json)"
-        run: npm run test:design
+        run: npm run test:design -- --forbid-only --fail-on-flaky-tests
 
-      # 视觉回归：CI 一律不允许写基线（--update-snapshots=none），只做比对。
-      # 像素基线按平台分开存放（字体/抗锯齿跨平台不同），没有 Linux 基线时明确提示而不是静默通过。
+      # 常规检查只比对已提交的 Linux 基线。缺失的基线由 Playwright 报错。
       - name: Visual regression compare (baselines are never updated here)
         if: ${{ github.event_name != 'workflow_dispatch' || inputs.update_visual_baselines != true }}
-        run: |
-          if ls e2e/__screenshots__/*-linux.png >/dev/null 2>&1; then
-            npm run test:visual
-          else
-            echo "::notice::仓库里没有 Linux 像素基线（frontend/e2e/__screenshots__/*-linux.png），本步跳过比对。像素基线按平台分开存放，不能拿 macOS 截图顶替；需要时用 workflow_dispatch 勾选 update_visual_baselines 生成。"
-          fi
+        run: npm run test:visual -- --forbid-only --fail-on-flaky-tests
 
-      # 仅在显式 workflow_dispatch 且勾选 update_visual_baselines 时更新基线（须有批准理由）。
-      - name: Visual regression baseline update (explicit dispatch only)
+      # 显式生成的候选截图由负责人审核后才可提交为基线。
+      - name: Generate Linux visual baseline candidates (explicit dispatch only)
         if: ${{ github.event_name == 'workflow_dispatch' && inputs.update_visual_baselines == true }}
-        run: npm run test:design:update
+        run: npm run test:design:update -- --forbid-only --fail-on-flaky-tests
 
-      - name: Upload regenerated visual baselines
+      - name: Upload Linux visual baseline candidates
         if: ${{ github.event_name == 'workflow_dispatch' && inputs.update_visual_baselines == true }}
         uses: actions/upload-artifact@v4
         with:
-          name: visual-baselines
-          path: frontend/e2e/__screenshots__
+          name: visual-baselines-linux-candidates
+          path: frontend/e2e/__screenshots__/*-linux.png
           if-no-files-found: error
+          retention-days: 14
+
+      - name: Upload Playwright failure evidence
+        if: ${{ failure() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-failure-evidence
+          path: |
+            frontend/playwright-report/
+            frontend/test-results/
+          if-no-files-found: ignore
+          retention-days: 7
 
   deploy:
     name: Deploy production to Vercel
@@ -138,7 +145,8 @@ jobs:
     if: >-
       github.repository == 'curtainchris233-hub/QuantPilot-AI' &&
       github.ref == 'refs/heads/main' &&
-      (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+      (github.event_name == 'push' ||
+      (github.event_name == 'workflow_dispatch' && inputs.update_visual_baselines != true))
     runs-on: ubuntu-latest
     timeout-minutes: 25
     permissions:

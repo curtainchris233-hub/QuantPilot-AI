@@ -7,7 +7,7 @@
  * 约定（与 docs/design/approved/自动化校验说明.md 一致）：
  * - 区域标记：页面区域根节点加 `data-design-region="<中文区域名>"`（pages.json 原文）。
  * - 骨架标记：顶栏 `data-design-shell="topbar"`、侧栏 `data-design-shell="sidebar"`。
- * - 标记缺失时测试不硬判失败，而是跳过并列出「待补标记清单」；一旦某页出现标记，该页转为严格校验。
+ * - 必需区域和公共骨架都要有对应标记；可见文字仅用于报告缺失位置。
  */
 import fs from "node:fs";
 import path from "node:path";
@@ -216,7 +216,6 @@ export async function primeDeterministicPrefs(
 
 const BENIGN_CONSOLE_PATTERNS: RegExp[] = [
   /hydrated but some attributes/i,
-  /hydration/i,
   /download the react devtools/i,
   /failed to load resource/i,
   /net::err_/i,
@@ -236,6 +235,7 @@ const FATAL_CONSOLE_PATTERNS: RegExp[] = [
   /cannot read propert/i,
   /cannot destructure/i,
   /minified react error/i,
+  /hydration failed|error while hydrating|text content does not match server-rendered/i,
   /maximum update depth/i,
   /objects are not valid as a react child/i,
   /referenceerror/i,
@@ -244,8 +244,8 @@ const FATAL_CONSOLE_PATTERNS: RegExp[] = [
 
 /** 控制台错误的分类：致命 / 已知无害 / 信息。纯函数，便于自检。 */
 export function classifyConsoleError(text: string): "fatal" | "benign" | "info" {
-  if (BENIGN_CONSOLE_PATTERNS.some((re) => re.test(text))) return "benign";
   if (FATAL_CONSOLE_PATTERNS.some((re) => re.test(text))) return "fatal";
+  if (BENIGN_CONSOLE_PATTERNS.some((re) => re.test(text))) return "benign";
   return "info";
 }
 

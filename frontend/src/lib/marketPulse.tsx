@@ -7,6 +7,7 @@ import {
   useEffect,
   useMemo,
   useState,
+  useSyncExternalStore,
   type ReactNode,
 } from "react";
 import {
@@ -98,26 +99,18 @@ export function useSwitchableMarket(): [MarketTab, (next: MarketTab) => void] {
  */
 export function useMarketSessions() {
   const { sessions } = useMarketTab();
-  const [tick, setTick] = useState(0);
-  // 倒计时与「当地时间」依赖浏览器时钟与时区：服务端渲染时区不同会产生水合不一致
-  // （React #418）。水合完成前只渲染与时间无关的时段状态，挂载后再补上实时倒计时。
-  const [hydrated, setHydrated] = useState(false);
+  const [now, setNow] = useState<Date | null>(null);
   useEffect(() => {
-    setHydrated(true);
-    const id = window.setInterval(() => setTick((t) => t + 1), 30_000);
+    const tick = () => setNow(new Date());
+    tick();
+    const id = window.setInterval(tick, 30_000);
     return () => window.clearInterval(id);
   }, []);
-  const clocks = useMemo<MarketSessionClock[]>(() => {
-    void tick;
-    const merged = mergeBackendAndClientSessionClocks(sessions || [], new Date());
-    if (hydrated) return merged;
-    return merged.map((clk) => ({ ...clk, localTime: "—", countdownText: "" }));
-  }, [sessions, tick, hydrated]);
-  return {
-    clocks,
-    hydrated,
-    backendAuthoritative: Boolean(sessions && sessions.length > 0),
-  };
+  const clocks = useMemo<MarketSessionClock[]>(
+    () => now ? mergeBackendAndClientSessionClocks(sessions, now) : [],
+    [sessions, now],
+  );
+  return { clocks };
 }
 
 /* ------------------------------------------------------- market index data */
@@ -126,6 +119,8 @@ export interface IndexQuoteRow {
   quote: Quote | null;
   failed: boolean;
 }
+
+const subscribeToRenderSnapshot = () => () => {};
 
 /**
  * Real quotes for the six index cards of the selected market.
@@ -141,15 +136,19 @@ export function useMarketIndexQuotes(market: MarketTab) {
     isEmpty: (d) => !Array.isArray(d) || d.length === 0,
   });
 
+  // The top bar can fill this cache while the home page is still hydrating.
+  // Each consumer starts with the server's pending view, then reads the live cache.
+  const showQuotes = useSyncExternalStore(subscribeToRenderSnapshot, () => true, () => false);
+  const quotes = showQuotes ? res.data : undefined;
   const bySymbol = useMemo(() => {
     const map = new Map<string, Quote>();
-    const list = Array.isArray(res.data) ? res.data : [];
+    const list = Array.isArray(quotes) ? quotes : [];
     for (const q of list) {
       const key = (q.symbol || "").trim().toUpperCase();
       if (key) map.set(key, q);
     }
     return map;
-  }, [res.data]);
+  }, [quotes]);
 
   const rows = useMemo(() => {
     return specs.map((spec) => {
@@ -164,8 +163,8 @@ export function useMarketIndexQuotes(market: MarketTab) {
 
   return {
     rows,
-    loading: res.loading,
-    error: res.errorMessage,
+    loading: !showQuotes || res.loading,
+    error: showQuotes ? res.errorMessage : null,
     refetch: res.refetch,
     asOf: rows.find((r) => r.quote?.updated_at)?.quote?.updated_at || null,
   };

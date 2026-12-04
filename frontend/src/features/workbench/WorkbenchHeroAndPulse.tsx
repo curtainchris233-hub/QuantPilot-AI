@@ -68,12 +68,8 @@ export function WorkbenchHeroAndPulse({ wb }: { wb: WorkbenchState }) {
                 tone={clk.tone}
                 title={`${clk.label} 当地时间 ${clk.localTime} · ${clk.countdownText}`}
               >
-                <span suppressHydrationWarning>
-                  {clk.label} {clk.phaseLabel}
-                </span>
-                <span className="num" suppressHydrationWarning>
-                  · {clk.countdownText}
-                </span>
+                {clk.label} {clk.phaseLabel}
+                <span className="num">· {clk.countdownText}</span>
               </Pill>
             ))}
           </div>

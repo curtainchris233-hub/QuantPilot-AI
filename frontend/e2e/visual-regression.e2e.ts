@@ -31,27 +31,6 @@ const THEMES: ThemeName[] = ["light", "dark"];
 const THEME_LABEL: Record<ThemeName, string> = { light: "浅色", dark: "深色" };
 const VIEWPORT = { width: 1536, height: 864 };
 
-/**
- * 像素基线白名单：**只对实现已稳定、且布局已验收的页面做像素比对**。
- *
- * 页面还在重构时截到的图是半成品，属于无效基线，绝不能进仓库把错误固化成「标准」。
- * 放开顺序由负责人决定：把页面的 `<id>-<slug>` 加进来，再跑一次
- * `npm run test:design:update` 生成该页基线，然后 `npm run test:visual` 复核。
- *
- * 布局合同校验（design-contract.e2e.ts）不受此白名单影响，始终跑全部九页。
- */
-const DESIGN_BASELINE_READY: string[] = [
-  "00-home",
-  "01-screener",
-  "02-trend",
-  "03-predictions",
-  "04-strategy",
-  "05-signals",
-  "06-trading",
-  "07-stock-nvda",
-  "08-settings",
-];
-
 /** 页面 id + 路由的可读标识，例如 00-home / 07-stock-nvda。 */
 function baselineKey(pageContract: PageContract): string {
   const route = pageContract.route_entry.split("?")[0].replace(/\/+$/, "");
@@ -90,22 +69,14 @@ test.describe("视觉回归基线（真实实现 × 确定性数据）", () => {
     console.log(
       "[视觉回归] 基线只能来自已批准的真实实现截图；docs/design/approved/reference/ 的设计概念图永不作为像素基线。",
     );
-    console.log(`[视觉回归] 像素基线白名单：${DESIGN_BASELINE_READY.join("、")}`);
+    if (isLiveApiMode()) {
+      throw new Error("视觉回归需要固定测试数据。请取消 DESIGN_CONTRACT_LIVE_API 后重试。");
+    }
   });
 
   for (const theme of THEMES) {
     for (const pageContract of PAGES) {
-      const key = baselineKey(pageContract);
       test(`${pageContract.id} ${pageContract.name} · ${THEME_LABEL[theme]}主题`, async ({ page }, testInfo) => {
-        test.skip(
-          isLiveApiMode(),
-          "视觉回归固定走确定性数据层：真实行情会让像素基线每天都不一样。真实数据截图请人工核对，不入基线。",
-        );
-        test.skip(
-          !DESIGN_BASELINE_READY.includes(key),
-          `「${pageContract.name}」（${key}）还没纳入像素基线白名单：该页仍在重构，基线会在实现稳定并通过布局验收后由负责人加入 DESIGN_BASELINE_READY，再生成。`,
-        );
-
         await page.setViewportSize(VIEWPORT);
         await primeDeterministicPrefs(page, { theme });
         await installDeterministicApi(page);
@@ -130,8 +101,8 @@ test.describe("视觉回归基线（真实实现 × 确定性数据）", () => {
   }
 });
 
-test.describe("基线自检：文件必须真实存在且尺寸正确（防止用概念图顶替）", () => {
-  test("白名单内的基线齐全、尺寸正确；白名单外不得留半成品基线", async ({}, testInfo) => {
+test.describe("基线文件检查", () => {
+  test("合同页面的两套基线齐全且尺寸正确", async ({}, testInfo) => {
     const updateMode = testInfo.config.updateSnapshots;
     test.skip(
       updateMode !== "none",
@@ -145,54 +116,27 @@ test.describe("基线自检：文件必须真实存在且尺寸正确（防止�
     ).toBe(true);
 
     const problems: string[] = [];
-    const pendingPages: string[] = [];
 
     for (const pageContract of PAGES) {
-      const key = baselineKey(pageContract);
-      const ready = DESIGN_BASELINE_READY.includes(key);
-      if (!ready) pendingPages.push(`${pageContract.id} ${pageContract.name}（${key}）`);
-
       for (const theme of THEMES) {
         const name = platformSnapshotName(pageContract, theme);
         const filePath = path.join(screenshotsDir, name);
-        const exists = fs.existsSync(filePath);
-
-        // 白名单内：基线必须存在且尺寸正确。
-        if (ready) {
-          if (!exists) {
-            problems.push(`缺少基线 ${name}`);
-            continue;
-          }
-          const size = readPngSize(filePath);
-          if (size.width !== VIEWPORT.width || size.height !== VIEWPORT.height) {
-            problems.push(
-              `${name} 尺寸 ${size.width}×${size.height}，应为 ${VIEWPORT.width}×${VIEWPORT.height}（基线必须是本视口的真实截图）`,
-            );
-          }
+        if (!fs.existsSync(filePath)) {
+          problems.push(`缺少基线 ${name}`);
           continue;
         }
 
-        // 白名单外：不允许留半成品基线，避免把重构中间态固化成「标准」。
-        if (exists) {
-          problems.push(
-            `${name} 存在，但「${pageContract.name}」不在像素基线白名单里：请删除该文件，或先把它加入 DESIGN_BASELINE_READY 再重新生成。`,
-          );
+        const size = readPngSize(filePath);
+        if (size.width !== VIEWPORT.width || size.height !== VIEWPORT.height) {
+          problems.push(`${name} 尺寸 ${size.width}×${size.height}，应为 ${VIEWPORT.width}×${VIEWPORT.height}`);
         }
       }
-    }
-
-    if (pendingPages.length > 0) {
-      testInfo.annotations.push({
-        type: "待页面重构完成后纳入基线",
-        description: pendingPages.join("、"),
-      });
     }
 
     expect(
       problems,
       `本平台（${process.platform}）的视觉基线不合法：\n${problems.join("\n")}\n` +
-        `修复方式：先让页面通过布局合同校验（npm run test:design），再用 npm run test:design:update 重新生成；` +
-        `不在白名单的页面不要提交基线文件。`,
+        "请核对此次布局检查和逐页审查记录，提交经批准的候选截图。",
     ).toEqual([]);
   });
 });

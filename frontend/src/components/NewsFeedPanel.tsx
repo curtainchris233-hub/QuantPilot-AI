@@ -57,18 +57,9 @@ const MARKET_LABEL: Record<string, string> = {
   macro: "宏观",
 };
 
-/**
- * 相对时间（「刚刚 / N 分钟前」）。
- *
- * `hydrated` 为 false 时（服务端渲染与客户端首帧）返回绝对时间：
- * 相对时间依赖「当前时刻」，而服务端渲染与浏览器水合之间总有间隔，
- * 同一段文字在两端必然可能不同，会触发 React 水合错误 #418。
- * 水合完成后才切换成相对时间，语义不变、视觉不跳。
- */
-function relativeTime(iso: string, hydrated: boolean): string {
+function relativeTime(iso: string): string {
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return "";
-  if (!hydrated) return formatDateTime(iso);
   const diffMin = Math.floor((Date.now() - d.getTime()) / 60000);
   if (diffMin < 1) return "刚刚";
   if (diffMin < 60) return `${diffMin} 分钟前`;
@@ -92,9 +83,6 @@ function NewsFeedPanelImpl({
 }) {
   const { isVisitor } = useViewer();
   const [scope, setScope] = useState<ScopeKey>("all");
-  // 相对时间必须等水合完成后再显示，否则服务端与客户端的「当前时刻」不同会导致文本不一致
-  const [hydrated, setHydrated] = useState(false);
-  useEffect(() => setHydrated(true), []);
   const [filterText, setFilterText] = useState("");
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -420,7 +408,7 @@ function NewsFeedPanelImpl({
                   </div>
                   <div className="flex shrink-0 flex-col items-end gap-1">
                     <span className="num text-nano text-muted" title={formatDateTime(item.published_at)}>
-                      {relativeTime(item.published_at, hydrated)}
+                      {relativeTime(item.published_at)}
                     </span>
                     <button
                       type="button"
@@ -493,7 +481,7 @@ function NewsFeedPanelImpl({
                         <span className="truncate font-medium text-inkSoft">{item.source}</span>
                         <span>·</span>
                         <span className="num" title={formatDateTime(item.published_at)}>
-                          {relativeTime(item.published_at, hydrated)}
+                          {relativeTime(item.published_at)}
                         </span>
                         {item.in_portfolio ? <Pill tone="accent">持仓相关</Pill> : null}
                         {!item.in_portfolio && item.in_watchlist ? (
