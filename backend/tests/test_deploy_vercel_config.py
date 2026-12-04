@@ -70,6 +70,8 @@ def test_deploy_vercel_script_checks_new_public_routes_and_verifies_rollback():
     script_text = (REPO_ROOT / "scripts" / "deploy_vercel.sh").read_text(encoding="utf-8")
     assert "api/search?q=NVDA&limit=20" in script_text
     assert "api/securities/coverage?include_items=false" in script_text
+    assert "api/backtest/run" in script_text
+    assert "synthetic_results" in script_text
     assert "verify_rollback()" in script_text
     assert "Rollback verified: aliases restored and production health checks passed." in script_text
 

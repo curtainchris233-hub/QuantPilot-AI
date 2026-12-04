@@ -4,6 +4,9 @@ from __future__ import annotations
 
 import json
 import math
+import os
+import subprocess
+import tempfile
 import time
 from datetime import datetime, timedelta
 from typing import Any, Dict, List
@@ -84,6 +87,38 @@ def test_qp011_runtime_health_is_real_child_process_probe():
     assert body["dependencies"]["pandas"]["available"] is True
     assert body["probe_exit_code"] == 0
     assert "/Users/" not in json.dumps(body)
+
+
+def test_qp011_runtime_probe_preserves_app_local_package_paths(
+    monkeypatch: pytest.MonkeyPatch, tmp_path
+):
+    from backtest import runtime_health
+
+    package_dir = tmp_path / "app_packages"
+    package_dir.mkdir()
+    (package_dir / "qp_runtime_probe_marker.py").write_text("VALUE = 'visible'\n", encoding="utf-8")
+    monkeypatch.setattr(
+        runtime_health.sys,
+        "path",
+        [str(package_dir), *runtime_health.sys.path],
+    )
+
+    env = runtime_health._clean_env()
+    assert str(package_dir) in (env.get("PYTHONPATH") or "").split(os.pathsep)
+    proc = subprocess.run(
+        [
+            *runtime_health._PROBE_ARGS,
+            "import qp_runtime_probe_marker as m; print(m.VALUE)",
+        ],
+        cwd=tempfile.gettempdir(),
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=8,
+        check=False,
+    )
+    assert proc.returncode == 0, proc.stderr
+    assert proc.stdout.strip() == "visible"
 
 
 def test_qp011_single_backtest_has_real_costs_identity_and_fail_fast(monkeypatch):

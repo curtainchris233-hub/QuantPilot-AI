@@ -244,7 +244,7 @@ previous_web=$(read_deployment "$web_host" "$web_project")
 check_release_commit
 
 verify_live() {
-    local health="" strategies="" home_html="" home_headers="" risk_html="" robots_txt="" sitemap_xml="" autopilot_status="" daily_brief="" research_nvda="" search_nvda="" coverage="" cron_status="" run_status="" engine="" web=""
+    local health="" strategies="" home_html="" home_headers="" risk_html="" robots_txt="" sitemap_xml="" autopilot_status="" daily_brief="" research_nvda="" search_nvda="" coverage="" backtest_result="" cron_status="" run_status="" engine="" web=""
     for attempt in 1 2 3 4 5; do
         cron_status=""
         run_status=""
@@ -267,6 +267,7 @@ verify_live() {
             research_nvda=$(curl -fsS --max-time 50 "https://$web_host/api/research/NVDA") &&
             search_nvda=$(curl -fsS --max-time 35 "https://$web_host/api/search?q=NVDA&limit=20") &&
             coverage=$(curl -fsS --max-time 60 "https://$web_host/api/securities/coverage?include_items=false") &&
+            backtest_result=$(curl -fsS --max-time 150 -X POST "https://$web_host/api/backtest/run" -H 'content-type: application/json' --data '{"symbol":"NVDA","strategy_id":"ma_trend_cross","period":"1y","initial_capital":100000,"commission":7.5,"slippage_pct":0.0009}') &&
             cron_status=$(curl -sS --max-time 20 -o /dev/null -w '%{http_code}' "https://$web_host/api/cron/autopilot") &&
             run_status=$(curl -sS --max-time 20 -o /dev/null -w '%{http_code}' -X POST "https://$web_host/api/engine/autopilot/run") &&
             python3 -c 'import json, sys; assert json.load(sys.stdin)["status"] == "HEALTHY"' <<< "$health" &&
@@ -281,9 +282,10 @@ verify_live() {
             python3 -c 'import json, sys; data = json.load(sys.stdin); assert isinstance(data, dict) and data.get("symbol")' <<< "$research_nvda" &&
             python3 -c 'import json, sys; data = json.load(sys.stdin); items = data.get("items"); assert isinstance(items, list) and any(item.get("symbol") == "NVDA" for item in items)' <<< "$search_nvda" &&
             python3 -c 'import json, sys; data = json.load(sys.stdin); assert set(data.get("levels") or {}) == {"A", "B", "C", "D"}; assert int(data.get("catalog_count") or 0) > 0; assert data.get("items_included") is False; assert data.get("quote_requests_issued") == 0' <<< "$coverage" &&
+            python3 -c 'import json, sys; data = json.load(sys.stdin); assert data.get("success") is True; assert str(data.get("result_id") or "").startswith("bt_"); assert data.get("data_as_of"); assert data.get("data_contract", {}).get("historical_only") is True; assert data.get("data_contract", {}).get("synthetic_results") is False' <<< "$backtest_result" &&
             [[ "$cron_status" == "401" || "$cron_status" == "403" || "$cron_status" == "503" ]] &&
             [[ "$run_status" == "401" || "$run_status" == "403" ]]; then
-            echo "Live production checks passed (healthz, strategies, nonce-CSP/no-wildcard-CORS, SSR h1, /signals?tab=risk, robots/sitemap, autopilot/brief, research/NVDA, search/NVDA, 724 coverage, cron=$cron_status, anon-run=$run_status)."
+            echo "Live production checks passed (healthz, strategies, nonce-CSP/no-wildcard-CORS, SSR h1, /signals?tab=risk, robots/sitemap, autopilot/brief, research/NVDA, search/NVDA, 724 coverage, real backtest, cron=$cron_status, anon-run=$run_status)."
             return 0
         fi
         echo "Attempt $attempt: live production check incomplete (cron=${cron_status:-n/a}, anon-run=${run_status:-n/a}); retrying in 6s..." >&2

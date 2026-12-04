@@ -23,6 +23,8 @@ from typing import Any, Dict, Optional
 PROBE_TIMEOUT_SEC = 8.0
 PROBE_CACHE_TTL_SEC = 30.0
 
+_PROBE_ARGS = (sys.executable, "-P", "-B", "-c")
+
 _PROBE_CODE = r"""
 import json
 import platform
@@ -69,14 +71,27 @@ class BacktestRuntimeError(RuntimeError):
 
 
 def _clean_env() -> Dict[str, str]:
-    """Return a minimal environment without credentials or application secrets."""
+    """Return a credential-free environment that preserves interpreter package paths."""
     out: Dict[str, str] = {
         "PYTHONIOENCODING": "utf-8",
         "PYTHONDONTWRITEBYTECODE": "1",
+        "PYTHONNOUSERSITE": "1",
         "OMP_NUM_THREADS": "1",
         "OPENBLAS_NUM_THREADS": "1",
         "MKL_NUM_THREADS": "1",
     }
+    package_paths = []
+    seen = set()
+    for entry in sys.path:
+        if not entry:
+            continue
+        absolute = os.path.abspath(entry)
+        if absolute in seen or not os.path.isdir(absolute):
+            continue
+        seen.add(absolute)
+        package_paths.append(absolute)
+    if package_paths:
+        out["PYTHONPATH"] = os.pathsep.join(package_paths)
     for key in ("PATH", "HOME", "TMPDIR", "SYSTEMROOT", "LANG", "LC_ALL"):
         if key in os.environ:
             out[key] = os.environ[key]
@@ -96,7 +111,7 @@ def _probe_uncached() -> Dict[str, Any]:
     }
     try:
         proc = subprocess.run(
-            [sys.executable, "-I", "-c", _PROBE_CODE],
+            [*_PROBE_ARGS, _PROBE_CODE],
             cwd=tempfile.gettempdir(),
             env=_clean_env(),
             capture_output=True,
