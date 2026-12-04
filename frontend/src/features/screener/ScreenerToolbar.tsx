@@ -86,6 +86,7 @@ export function ScreenerToolbar({ data }: { data: ScreenerData }) {
     search,
     setSearch,
     handleSortFieldChange,
+    patchThresholds,
     resetFilters,
     advancedOpen,
     setAdvancedOpen,
@@ -189,6 +190,39 @@ export function ScreenerToolbar({ data }: { data: ScreenerData }) {
           className="h-9 w-full rounded-control border border-line bg-panelSolid pl-8 pr-2.5 text-label text-ink placeholder:text-mutedSoft focus:border-accent focus:outline-none focus-visible:ring-2 focus-visible:ring-focus/30"
         />
       </label>
+
+      <button
+        type="button"
+        role="switch"
+        aria-checked={form.complete_analysis_only}
+        aria-label="仅完整分析"
+        title="只显示适用财务输入与风险输入均无缺失的标的"
+        onClick={() =>
+          patchThresholds({ complete_analysis_only: !form.complete_analysis_only })
+        }
+        className={clsx(
+          "pressable inline-flex h-9 items-center gap-2 rounded-control border px-3 text-label font-medium transition-colors duration-fast focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus",
+          form.complete_analysis_only
+            ? "border-accent bg-accentSoft text-accentStrong"
+            : "border-line bg-panelSolid text-inkSoft hover:border-accent/45",
+        )}
+      >
+        <span
+          aria-hidden
+          className={clsx(
+            "relative inline-flex h-4 w-7 shrink-0 items-center rounded-pill transition-colors",
+            form.complete_analysis_only ? "bg-accent" : "bg-lineStrong",
+          )}
+        >
+          <span
+            className={clsx(
+              "absolute h-3 w-3 rounded-full bg-white shadow-sm transition-transform",
+              form.complete_analysis_only ? "translate-x-3.5" : "translate-x-0.5",
+            )}
+          />
+        </span>
+        仅完整分析
+      </button>
 
       <label className="flex items-center gap-1.5 text-label font-medium text-inkSoft">
         <span className="whitespace-nowrap">排序：</span>

@@ -23,6 +23,9 @@ import math
 from typing import Any, Dict, List, Optional
 
 from scoring.financial_semantics import (
+    CORPORATE_FINANCIAL_INPUT_KEYS,
+    CORPORATE_FINANCIAL_INPUT_LABELS_ZH,
+    NON_CORPORATE_ASSET_CLASSES,
     PE_APPLICABLE,
     PE_MISSING,
     pe_semantics,
@@ -124,6 +127,7 @@ class InvestmentScorer:
         measured_inputs: Dict[str, Any] = {}
         unavailable_inputs: List[str] = []
         not_applicable_inputs: List[str] = []
+        not_applicable_input_keys: List[str] = []
         assumptions: List[str] = []
         factor_status: Dict[str, str] = {}
 
@@ -215,6 +219,7 @@ class InvestmentScorer:
             _rec("pe_ttm", None, "滚动市盈率")
         elif pe_meta["pe_ttm_status"] != PE_MISSING:
             not_applicable_inputs.append(f"pe_ttm（{pe_meta['pe_ttm_label_zh']}）")
+            not_applicable_input_keys.append("pe_ttm")
         _rec("peg_ratio", peg if peg is not None and peg > 0 else None, "PEG 估值比率")
         if comparable_pe is not None:
             pe_sub = _linear_map(comparable_pe, 55.0, 12.0, 22.0, 92.0)
@@ -268,12 +273,17 @@ class InvestmentScorer:
         if mkt_cap is not None and mkt_cap > 0:
             measured_inputs["market_cap"] = mkt_cap
 
-        is_crypto = str(f.get("asset_class") or f.get("market") or q.get("market") or "").lower() == "crypto" or (
-            "-" in str(symbol or "") and str(symbol or "").upper().endswith(("-USDT", "-USDC", "-USD", "-BTC"))
+        asset_class = str(f.get("asset_class") or f.get("market") or q.get("market") or "").lower()
+        is_crypto = asset_class == "crypto" or (
+            "-" in str(symbol or "")
+            and str(symbol or "").upper().endswith(("-USDT", "-USDC", "-USD", "-BTC"))
         )
-        if is_crypto:
+        is_non_corporate = is_crypto or asset_class in NON_CORPORATE_ASSET_CLASSES
+        if is_non_corporate:
             na_factors = {k: "not_applicable" for k in cls.DEFAULT_WEIGHTS}
             na_sub = {k: NEUTRAL_SCORE for k in cls.DEFAULT_WEIGHTS}
+            na_keys = list(CORPORATE_FINANCIAL_INPUT_KEYS)
+            asset_label = "加密现货" if is_crypto else "ETF、指数或基金"
             return {
                 "score": NEUTRAL_SCORE,
                 "breakdown": na_sub,
@@ -282,23 +292,40 @@ class InvestmentScorer:
                     "method": METHOD,
                     "base_score": NEUTRAL_SCORE,
                     "uzi_modifier": 0.0,
-                    "formula": "NOT_APPLICABLE_CRYPTO (corporate accounting metrics N/A)",
+                    "formula": (
+                        "NOT_APPLICABLE_CRYPTO (corporate accounting metrics N/A)"
+                        if is_crypto
+                        else "NOT_APPLICABLE_ASSET (corporate accounting metrics N/A)"
+                    ),
                     "components": na_sub,
                     "factor_status": na_factors,
                     "weights": {k: 0.0 for k in na_sub},
+                    "asset_class": asset_class or ("crypto" if is_crypto else "unknown"),
                     **pe_meta,
-                    "fundamentals_source": "crypto_spot_profile",
+                    "fundamentals_source": "crypto_spot_profile" if is_crypto else "non_corporate_asset_profile",
                 },
                 "provenance": {
                     "method": METHOD,
-                    "status": "NOT_APPLICABLE_CRYPTO",
+                    "status": "NOT_APPLICABLE_CRYPTO" if is_crypto else "NOT_APPLICABLE_ASSET",
                     "measured_inputs": measured_inputs,
                     "measured_factor_count": 0,
                     "factor_status": na_factors,
                     "heuristic_components": [],
                     "unavailable_inputs": [],
-                    "assumptions": ["加密现货资产无公司财报估值指标（PE/PB/ROE/营收/现金流均标为 N/A）"],
-                    "limitations": "加密现货不适用股票财报估值模型（PE/PB/ROE），请结合交易时机、波动回撤风险及链上/现货流动性综合判断。",
+                    "unavailable_input_keys": [],
+                    "not_applicable_inputs": [
+                        f"{key}（{CORPORATE_FINANCIAL_INPUT_LABELS_ZH[key]}，不适用）" for key in na_keys
+                    ],
+                    "not_applicable_input_keys": na_keys,
+                    "assumptions": [
+                        f"{asset_label}资产没有可比的上市公司财报指标（PE/PB/ROE/营收/现金流均标为 N/A）"
+                    ],
+                    "limitations": (
+                        "加密现货不适用股票财报估值模型（PE/PB/ROE），请结合交易时机、波动回撤风险及链上/现货流动性综合判断。"
+                        if is_crypto
+                        else "该资产不是单一经营公司，本次不套用公司财报估值模型；请结合跟踪标的构成、价格趋势与风险指标判断。"
+                    ),
+                    **pe_meta,
                 },
             }
 
@@ -372,7 +399,12 @@ class InvestmentScorer:
                 "factor_status": factor_status,
                 "heuristic_components": [],
                 "unavailable_inputs": unavailable_inputs,
+                "unavailable_input_keys": [
+                    key for key in CORPORATE_FINANCIAL_INPUT_KEYS
+                    if measured_inputs.get(key) is None and key not in not_applicable_input_keys
+                ],
                 "not_applicable_inputs": not_applicable_inputs,
+                "not_applicable_input_keys": not_applicable_input_keys,
                 "assumptions": assumptions,
                 "limitations": limitations,
                 **pe_meta,

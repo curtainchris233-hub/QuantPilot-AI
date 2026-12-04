@@ -28,6 +28,7 @@ import {
   averageOf,
   buildFilters,
   evaluateClientFilters,
+  normalizeThresholds,
   poolKind,
   poolsOfGroup,
   sortItems,
@@ -238,7 +239,15 @@ export function useScreenerData() {
       const raw = window.localStorage.getItem(SAVED_PRESETS_KEY);
       if (!raw) return;
       const parsed = JSON.parse(raw);
-      if (Array.isArray(parsed)) setSavedPresets(parsed.slice(0, 8));
+      if (Array.isArray(parsed)) {
+        setSavedPresets(
+          parsed.slice(0, 8).map((entry: Partial<SavedPreset>) => ({
+            id: String(entry.id || `p_${Math.random().toString(36).slice(2)}`),
+            name: String(entry.name || "未命名筛选"),
+            thresholds: normalizeThresholds(entry.thresholds),
+          })),
+        );
+      }
     } catch {
       /* ignore */
     }
@@ -266,6 +275,7 @@ export function useScreenerData() {
           min_composite_score: formRef.current.min_composite_score,
           max_pe: formRef.current.max_pe,
           max_pb: formRef.current.max_pb,
+          complete_analysis_only: formRef.current.complete_analysis_only,
           sort_by: formRef.current.sort_by,
           sort_desc: formRef.current.sort_desc,
         },
@@ -290,8 +300,9 @@ export function useScreenerData() {
 
   const applyPreset = useCallback(
     (thresholds: ThresholdState) => {
-      setForm((prev) => ({ ...prev, ...thresholds }));
-      setApplied((prev) => ({ ...prev, ...thresholds }));
+      const normalized = normalizeThresholds(thresholds);
+      setForm((prev) => ({ ...prev, ...normalized }));
+      setApplied((prev) => ({ ...prev, ...normalized }));
     },
     [],
   );
@@ -411,7 +422,14 @@ export function useScreenerData() {
 
   useEffect(() => {
     setPage(1);
-  }, [tab, search, applied.sort_by, applied.sort_desc, applied.pool]);
+  }, [
+    tab,
+    search,
+    applied.sort_by,
+    applied.sort_desc,
+    applied.pool,
+    applied.complete_analysis_only,
+  ]);
 
   /* ----------------------------------------------------------- selection */
 
@@ -472,6 +490,7 @@ export function useScreenerData() {
     if (applied.max_risk_score) parts.push(`风险 ≤ ${applied.max_risk_score}`);
     if (applied.max_pe) parts.push(`PE ≤ ${applied.max_pe}`);
     if (applied.max_pb) parts.push(`PB ≤ ${applied.max_pb}`);
+    if (applied.complete_analysis_only) parts.push("仅完整分析");
     return parts.length ? parts.join(" · ") : "无门槛（全量横截面）";
   }, [applied]);
 

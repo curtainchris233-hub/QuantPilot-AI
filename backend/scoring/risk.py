@@ -22,7 +22,12 @@ from typing import Any, Dict, List, Optional, Sequence
 import numpy as np
 
 from scoring.indicators import compute_technical_indicators
-from scoring.financial_semantics import PE_APPLICABLE, PE_MISSING, pe_semantics
+from scoring.financial_semantics import (
+    NON_CORPORATE_ASSET_CLASSES,
+    PE_APPLICABLE,
+    PE_MISSING,
+    pe_semantics,
+)
 
 METHOD = "measured_v2"
 
@@ -130,11 +135,22 @@ class RiskScorer:
         else:
             val_risk = 25.0
 
+        asset_class = str(f.get("asset_class") or f.get("market") or q.get("market") or "").lower()
+        is_crypto = asset_class == "crypto" or (
+            "-" in str(symbol or "")
+            and str(symbol or "").upper().endswith(("-USDT", "-USDC", "-USD", "-BTC"))
+        )
+        is_non_corporate = is_crypto or asset_class in NON_CORPORATE_ASSET_CLASSES
+
         # 4. Event Risk — real `next_earnings_days` proximity when available (SC-3)
         raw_earns = (
-            next_earnings_days
-            if next_earnings_days is not None
-            else f.get("next_earnings_days")
+            None
+            if is_non_corporate
+            else (
+                next_earnings_days
+                if next_earnings_days is not None
+                else f.get("next_earnings_days")
+            )
         )
         earns_days: Optional[int] = None
         if raw_earns is not None and not isinstance(raw_earns, bool):
@@ -172,10 +188,6 @@ class RiskScorer:
         # Optional measured beta (surfaced in provenance without distorting VIX sensitivity)
         beta_val = _finite(f.get("beta"))
 
-        is_crypto = str(f.get("asset_class") or f.get("market") or q.get("market") or "").lower() == "crypto" or (
-            "-" in str(symbol or "") and str(symbol or "").upper().endswith(("-USDT", "-USDC", "-USD", "-BTC"))
-        )
-
         sub_scores: Dict[str, float] = {
             "volatility": vol_risk,
             "max_drawdown": dd_risk,
@@ -185,7 +197,7 @@ class RiskScorer:
         }
 
         eff_weights = dict(weights)
-        if is_crypto:
+        if is_non_corporate:
             eff_weights["valuation_risk"] = 0.0
             eff_weights["event_risk"] = 0.0
         elif pe_meta["pe_ttm_status"] != PE_APPLICABLE:
@@ -197,32 +209,47 @@ class RiskScorer:
         final_risk = sum(sub_scores[k] * eff_weights[k] for k in sub_scores) / total_weight
 
         unavailable: List[str] = []
+        unavailable_input_keys: List[str] = []
+        not_applicable_inputs: List[str] = []
         heuristic_components: List[str] = []
         assumptions: List[str] = []
 
         if not vol_available:
             unavailable.append("波动率（历史数据不足 20 根）")
+            unavailable_input_keys.append("volatility")
             heuristic_components.append("volatility")
         if not dd_available:
             unavailable.append("最大回撤（历史数据不足 20 根）")
+            unavailable_input_keys.append("max_drawdown")
             heuristic_components.append("max_drawdown")
-        if is_crypto:
-            assumptions.append("加密现货不适用股票 PE 估值与季报事件风险（权重已自动归零并重分配至波动率与最大回撤）")
+        if is_non_corporate:
+            not_applicable_inputs.extend(["valuation_risk", "event_risk"])
+            assumptions.append(
+                (
+                    "加密现货不适用股票 PE 估值与季报事件风险（权重已自动归零并重分配至波动率、最大回撤与 VIX）"
+                    if is_crypto
+                    else "ETF、指数或基金没有单一经营公司的 PE 与季报事件，相关风险权重已自动归零并重分配"
+                )
+            )
         else:
             if pe_meta["pe_ttm_status"] == PE_MISSING:
                 unavailable.append("PE 估值风险（PE 缺失，按中性 50 分处理）")
+                unavailable_input_keys.append("valuation_risk")
                 heuristic_components.append("valuation_risk")
                 assumptions.append("PE 缺失，估值风险按中性 50 分处理")
             elif pe_meta["pe_ttm_status"] != PE_APPLICABLE:
+                not_applicable_inputs.append("valuation_risk")
                 assumptions.append(
                     f"PE {pe_meta['pe_ttm_label_zh']}，不作为可比估值倍数；估值风险权重归零并重分配"
                 )
             if earns_days is None:
                 unavailable.append("财报事件风险（未获取到未来财报日期，按中性 50 分处理）")
+                unavailable_input_keys.append("event_risk")
                 heuristic_components.append("event_risk")
                 assumptions.append("未来财报日期缺失，事件风险按中性 50 分处理")
         if not vix_available:
             unavailable.append("系统性风险（VIX 报价缺失，按中性 50 分处理）")
+            unavailable_input_keys.append("systemic_risk")
             heuristic_components.append("systemic_risk")
             assumptions.append("VIX 报价缺失，系统性风险按中性 50 分处理")
 
@@ -251,14 +278,25 @@ class RiskScorer:
             **pe_meta,
         }
 
-        prov_status = ("NOT_APPLICABLE_CRYPTO" if not unavailable else "PARTIAL") if is_crypto else ("OK" if not unavailable else "PARTIAL")
+        if not unavailable:
+            prov_status = (
+                "NOT_APPLICABLE_CRYPTO"
+                if is_crypto
+                else ("NOT_APPLICABLE_ASSET" if is_non_corporate else "OK")
+            )
+        else:
+            prov_status = "PARTIAL"
         limitations = (
             "加密现货风险评分基于真实历史年化波动率、最大回撤与跨市场 VIX 计算（PE 与季报日期不适用）。"
             if is_crypto and not unavailable
             else (
-                "风险评分基于真实历史波动率、最大回撤、PE、财报临近天数与 VIX 计算；不含个股突发监管或黑天鹅事件。"
-                if not unavailable
-                else "部分风险输入缺失（见 unavailable_inputs），缺失分项已按中性 50 分处理。"
+                "ETF、指数或基金风险评分基于真实历史波动率、最大回撤与跨市场 VIX 计算（公司 PE 与季报日期不适用）。"
+                if is_non_corporate and not unavailable
+                else (
+                    "风险评分基于真实历史波动率、最大回撤、PE、财报临近天数与 VIX 计算；不含个股突发监管或黑天鹅事件。"
+                    if not unavailable
+                    else "部分风险输入缺失（见 unavailable_inputs），缺失分项已按中性 50 分处理。"
+                )
             )
         )
 
@@ -274,6 +312,9 @@ class RiskScorer:
                 "pe_ratio_raw": None if is_crypto else pe_raw,
                 "heuristic_components": heuristic_components,
                 "unavailable_inputs": unavailable,
+                "unavailable_input_keys": unavailable_input_keys,
+                "not_applicable_inputs": not_applicable_inputs,
+                "not_applicable_input_keys": not_applicable_inputs,
                 "assumptions": assumptions,
                 "limitations": limitations,
                 **pe_meta,

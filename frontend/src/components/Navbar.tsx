@@ -870,10 +870,11 @@ export function NavBar({
           <Link
             href="/"
             title="QuantPilot AI 投资工作台"
+            aria-label="QuantPilot AI 投资工作台"
             className="pressable flex shrink-0 items-center gap-2"
           >
             <QuantPilotLogo className="h-7 w-7" />
-            <span className="whitespace-nowrap text-[17px] font-bold tracking-tight text-ink">
+            <span className="hidden whitespace-nowrap text-[17px] font-bold tracking-tight text-ink lg:inline">
               QuantPilot AI
             </span>
           </Link>

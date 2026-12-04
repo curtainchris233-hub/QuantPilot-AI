@@ -15548,6 +15548,39 @@
       "ScreenerItemSchema": {
         "additionalProperties": true,
         "properties": {
+          "analysis_status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Analysis Status"
+          },
+          "analysis_status_reason_zh": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Analysis Status Reason Zh"
+          },
+          "asset_class": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Asset Class"
+          },
           "change_percent": {
             "anyOf": [
               {
@@ -15584,6 +15617,17 @@
               }
             ],
             "title": "Financial Coverage Pct"
+          },
+          "financial_coverage_status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Financial Coverage Status"
           },
           "financial_inputs_expected": {
             "anyOf": [
@@ -15633,6 +15677,22 @@
             "title": "Investment Score",
             "type": "number"
           },
+          "investment_unavailable_input_labels_zh": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Investment Unavailable Input Labels Zh",
+            "type": "array"
+          },
+          "investment_unavailable_inputs": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Investment Unavailable Inputs",
+            "type": "array"
+          },
           "market": {
             "anyOf": [
               {
@@ -15674,6 +15734,33 @@
             ],
             "title": "Name"
           },
+          "next_earnings_days": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Earnings Days"
+          },
+          "not_applicable_input_labels_zh": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Not Applicable Input Labels Zh",
+            "type": "array"
+          },
+          "not_applicable_inputs": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Not Applicable Inputs",
+            "type": "array"
+          },
           "pb_ratio": {
             "anyOf": [
               {
@@ -15695,6 +15782,28 @@
               }
             ],
             "title": "Pe Ratio"
+          },
+          "pe_ttm_label_zh": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pe Ttm Label Zh"
+          },
+          "pe_ttm_status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pe Ttm Status"
           },
           "price": {
             "anyOf": [
@@ -15718,9 +15827,41 @@
             ],
             "title": "Quality Status"
           },
+          "risk_not_applicable_input_labels_zh": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Risk Not Applicable Input Labels Zh",
+            "type": "array"
+          },
+          "risk_not_applicable_inputs": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Risk Not Applicable Inputs",
+            "type": "array"
+          },
           "risk_score": {
             "title": "Risk Score",
             "type": "number"
+          },
+          "risk_unavailable_input_labels_zh": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Risk Unavailable Input Labels Zh",
+            "type": "array"
+          },
+          "risk_unavailable_inputs": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Risk Unavailable Inputs",
+            "type": "array"
           },
           "summary_note": {
             "anyOf": [
@@ -15901,6 +16042,28 @@
               }
             ],
             "title": "Financial Complete Count"
+          },
+          "financial_na_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Financial Na Count"
+          },
+          "financial_partial_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Financial Partial Count"
           },
           "items": {
             "default": [],

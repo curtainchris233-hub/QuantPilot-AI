@@ -35,6 +35,7 @@ export const EXCLUDED_LABEL: Record<string, string> = {
   pe: "市盈率超出上限或缺失",
   pb: "市净率超出上限或缺失",
   no_price: "缺少有效价格数据",
+  incomplete_data: "分析输入不完整",
 };
 
 /**
@@ -132,6 +133,7 @@ export type ThresholdState = {
   min_composite_score: string;
   max_pe: string;
   max_pb: string;
+  complete_analysis_only: boolean;
   sort_by: string;
   sort_desc: boolean;
 };
@@ -158,6 +160,7 @@ export const DEFAULT_THRESHOLDS: ThresholdState = {
   min_composite_score: "",
   max_pe: "",
   max_pb: "",
+  complete_analysis_only: false,
   sort_by: "composite_score",
   sort_desc: true,
 };
@@ -166,6 +169,16 @@ export const DEFAULT_FORM: FormState = {
   pool: "US",
   ...DEFAULT_THRESHOLDS,
 };
+
+export function normalizeThresholds(
+  raw: Partial<ThresholdState> | null | undefined,
+): ThresholdState {
+  return {
+    ...DEFAULT_THRESHOLDS,
+    ...(raw || {}),
+    complete_analysis_only: Boolean(raw?.complete_analysis_only),
+  };
+}
 
 export const PRESETS: { id: string; label: string; desc: string; thresholds: ThresholdState }[] = [
   {
@@ -179,6 +192,7 @@ export const PRESETS: { id: string; label: string; desc: string; thresholds: Thr
       min_composite_score: "",
       max_pe: "",
       max_pb: "",
+      complete_analysis_only: false,
       sort_by: "composite_score",
       sort_desc: true,
     },
@@ -194,6 +208,7 @@ export const PRESETS: { id: string; label: string; desc: string; thresholds: Thr
       min_composite_score: "55",
       max_pe: "35",
       max_pb: "",
+      complete_analysis_only: false,
       sort_by: "investment_score",
       sort_desc: true,
     },
@@ -209,6 +224,7 @@ export const PRESETS: { id: string; label: string; desc: string; thresholds: Thr
       min_composite_score: "55",
       max_pe: "",
       max_pb: "",
+      complete_analysis_only: false,
       sort_by: "timing_score",
       sort_desc: true,
     },
@@ -224,8 +240,25 @@ export const PRESETS: { id: string; label: string; desc: string; thresholds: Thr
       min_composite_score: "",
       max_pe: "",
       max_pb: "",
+      complete_analysis_only: false,
       sort_by: "risk_score",
       sort_desc: false,
+    },
+  },
+  {
+    id: "complete",
+    label: "仅看完整分析",
+    desc: "只保留适用财务输入与风险输入均无缺失的标的",
+    thresholds: {
+      min_investment_score: "",
+      min_timing_score: "",
+      max_risk_score: "",
+      min_composite_score: "",
+      max_pe: "",
+      max_pb: "",
+      complete_analysis_only: true,
+      sort_by: "composite_score",
+      sort_desc: true,
     },
   },
 ];
@@ -266,6 +299,7 @@ export function buildFilters(form: FormState): ScreenerFilters {
     min_composite_score: num(form.min_composite_score),
     max_pe: num(form.max_pe),
     max_pb: num(form.max_pb),
+    complete_analysis_only: form.complete_analysis_only,
     sort_by: form.sort_by,
     sort_desc: form.sort_desc,
   });
@@ -337,6 +371,10 @@ export function evaluateClientFilters(
   for (const item of allItems) {
     if (!item.price || item.price <= 0 || item.score_status === "UNAVAILABLE") {
       excluded.no_price = (excluded.no_price || 0) + 1;
+      continue;
+    }
+    if (f.complete_analysis_only && item.analysis_status !== "COMPLETE") {
+      excluded.incomplete_data = (excluded.incomplete_data || 0) + 1;
       continue;
     }
     const reasons: string[] = [];
@@ -435,6 +473,84 @@ export function statusLabelZh(raw?: string | null): string {
     UNAVAILABLE: "不可用",
   };
   return map[raw] || "未标注";
+}
+
+export function analysisStatusLabelZh(item: ScreenerItem): string {
+  if (item.analysis_status === "COMPLETE") return "完整分析";
+  if (item.analysis_status === "PARTIAL") return "部分分析";
+  if (item.inputs_complete === true) return "完整分析";
+  return "分析状态未标注";
+}
+
+export type FinancialCoverageDisplay = {
+  summary: string;
+  detail: string;
+  tone: "positive" | "caution" | "neutral";
+};
+
+export function financialCoverageDisplay(item: ScreenerItem): FinancialCoverageDisplay {
+  const expected = item.financial_inputs_expected;
+  const measured = item.financial_inputs_measured;
+  const pct = item.financial_coverage_pct;
+  const naCount = item.not_applicable_inputs?.length ?? 0;
+
+  if (item.financial_coverage_status === "NOT_APPLICABLE" || expected === 0) {
+    return {
+      summary: "财务输入 N/A",
+      detail:
+        naCount > 0
+          ? `${naCount} 项公司财报输入因资产类型不适用`
+          : "该资产没有适用的公司财报输入",
+      tone: "neutral",
+    };
+  }
+
+  if (
+    typeof expected === "number" &&
+    typeof measured === "number" &&
+    typeof pct === "number" &&
+    Number.isFinite(pct)
+  ) {
+    const complete = measured === expected;
+    return {
+      summary: `财务 ${measured}/${expected} · ${pct.toFixed(1)}%`,
+      detail: complete
+        ? "适用财务输入已齐全"
+        : `适用财务输入缺 ${Math.max(0, expected - measured)} 项`,
+      tone: complete ? "positive" : "caution",
+    };
+  }
+
+  return {
+    summary: "财务覆盖不可用",
+    detail: "后端未返回可核实的适用财务分母",
+    tone: "neutral",
+  };
+}
+
+export function peTtmStatusLabelZh(item: ScreenerItem): string {
+  if (item.pe_ttm_label_zh) return item.pe_ttm_label_zh;
+  const map: Record<string, string> = {
+    applicable: "适用",
+    missing: "数据缺失",
+    not_applicable_loss: "不适用（亏损）",
+    not_applicable_zero_profit: "不适用（利润为零）",
+    not_applicable_asset: "不适用（非公司资产）",
+    not_applicable_inconsistent: "不适用（利润与估值矛盾）",
+  };
+  return map[item.pe_ttm_status || ""] || "状态未标注";
+}
+
+export function nextEarningsLabelZh(item: ScreenerItem): string {
+  if (item.asset_class && ["etf", "fund", "index", "crypto"].includes(item.asset_class)) {
+    return "不适用（非单一经营公司）";
+  }
+  if (typeof item.next_earnings_days === "number" && Number.isFinite(item.next_earnings_days)) {
+    return item.next_earnings_days === 0
+      ? "预计今天发布财报"
+      : `未来 ${item.next_earnings_days} 天内有财报`;
+  }
+  return "未来财报日期不可用";
 }
 
 /** 风险分档（后端风险评分越高越危险），仅作为文字提示与配色依据。 */

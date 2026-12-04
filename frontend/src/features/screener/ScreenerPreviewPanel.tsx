@@ -10,7 +10,14 @@ import type { MarketCode } from "@/lib/marketSession";
 import { Button, Pill, fmtMoney, fmtNumber, fmtPct } from "@/components/ui";
 import { InfoTip, MotionTabs } from "@/components/motion";
 import { ScoreBadge, ScoreText } from "./ScreenerComponents";
-import { riskLevel, statusLabelZh } from "./screenerHelpers";
+import {
+  analysisStatusLabelZh,
+  financialCoverageDisplay,
+  nextEarningsLabelZh,
+  peTtmStatusLabelZh,
+  riskLevel,
+  statusLabelZh,
+} from "./screenerHelpers";
 import type { ScreenerData } from "./useScreenerData";
 
 type ChartRange = "day" | "week" | "month";
@@ -248,6 +255,8 @@ export function ScreenerPreviewPanel({ data, className }: { data: ScreenerData; 
   const changePercent = quote?.change_percent ?? item.change_percent;
   const change = quote?.change ?? null;
   const unavailable = item.score_status === "UNAVAILABLE";
+  const analysisComplete = item.analysis_status === "COMPLETE";
+  const financialCoverage = financialCoverageDisplay(item);
   const code = sessionCodeOf(item);
   const clock = clocks.find((c) => c.code === code);
   const risk = riskLevel(unavailable ? null : item.risk_score);
@@ -271,6 +280,9 @@ export function ScreenerPreviewPanel({ data, className }: { data: ScreenerData; 
             <span className="max-w-[9rem] truncate text-micro text-muted">{item.name || "名称不可用"}</span>
             <Pill tone={item.price_quality === "REALTIME" ? "positive" : "neutral"}>
               {qualityLabel(item.price_quality)}
+            </Pill>
+            <Pill tone={analysisComplete ? "positive" : "caution"}>
+              {analysisStatusLabelZh(item)}
             </Pill>
           </div>
           <div className="mt-1 flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
@@ -381,6 +393,56 @@ export function ScreenerPreviewPanel({ data, className }: { data: ScreenerData; 
             hint="风险评分越高，代表波动、回撤与事件风险越大"
           />
         </div>
+      </div>
+
+      <div className="border-t border-line px-4 py-2">
+        <h3 className="flex items-center gap-1 text-label font-semibold text-ink">
+          <Sparkles className="h-3.5 w-3.5 text-accent" aria-hidden />
+          分析完整度
+        </h3>
+        <dl className="mt-1 grid grid-cols-[5.5rem_minmax(0,1fr)] gap-x-2 gap-y-0.5 text-micro leading-relaxed">
+          <dt className="text-muted">总体结论</dt>
+          <dd className={analysisComplete ? "text-positive" : "text-caution"}>
+            {analysisStatusLabelZh(item)} · {item.analysis_status_reason_zh || "后端未返回具体原因"}
+          </dd>
+          <dt className="text-muted">财务覆盖</dt>
+          <dd className="text-inkSoft">
+            {financialCoverage.summary} · {financialCoverage.detail}
+          </dd>
+          <dt className="text-muted">财务缺失</dt>
+          <dd className="text-inkSoft">
+            {item.investment_unavailable_input_labels_zh?.length
+              ? item.investment_unavailable_input_labels_zh.join("、")
+              : "无"}
+          </dd>
+          <dt className="text-muted">财务不适用</dt>
+          <dd className="text-inkSoft">
+            {item.not_applicable_input_labels_zh?.length
+              ? item.not_applicable_input_labels_zh.join("、")
+              : "无"}
+          </dd>
+          <dt className="text-muted">风险缺失</dt>
+          <dd className="text-inkSoft">
+            {item.risk_unavailable_input_labels_zh?.length
+              ? item.risk_unavailable_input_labels_zh.join("、")
+              : "无"}
+          </dd>
+          {item.risk_not_applicable_input_labels_zh?.length ? (
+            <>
+              <dt className="text-muted">风险不适用</dt>
+              <dd className="text-inkSoft">
+                {item.risk_not_applicable_input_labels_zh.join("、")}
+              </dd>
+            </>
+          ) : null}
+          <dt className="text-muted">PE 状态</dt>
+          <dd className="text-inkSoft">{peTtmStatusLabelZh(item)}</dd>
+          <dt className="text-muted">未来财报</dt>
+          <dd className="text-inkSoft">{nextEarningsLabelZh(item)}</dd>
+        </dl>
+        <p className="mt-1 text-nano leading-relaxed text-muted">
+          财务覆盖率只按适用输入计算；资产类型不适用或亏损造成的非适用项不计入缺失，也不会被算作 100% 完整。
+        </p>
       </div>
 
       <div className="border-t border-line px-4 py-2">
