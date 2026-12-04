@@ -105,7 +105,7 @@ jobs:
         run: npx playwright test --project=desktop-1366x768 --project=mobile-390x844
 
       # 设计布局合同：数据驱动自 docs/design/approved/pages.json，失败即阻断合并。
-      - name: Design layout contract (pages.json: routes / regions / shell / nav / viewports)
+      - name: "Design layout contract (routes / regions / shell / nav / viewports per pages.json)"
         run: npm run test:design
 
       # 视觉回归：CI 一律不允许写基线（--update-snapshots=none），只做比对。
