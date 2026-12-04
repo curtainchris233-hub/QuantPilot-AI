@@ -34,6 +34,7 @@ def check_strategy_sell_ownership(
     *,
     account_id: int,
     strategy_id: Optional[str],
+    strategy_version_id: Optional[int],
     symbol: str,
     sell_qty: float,
 ) -> Optional[Dict[str, Any]]:
@@ -44,6 +45,7 @@ def check_strategy_sell_ownership(
     a human operator can always reduce account exposure.
     """
     strat_key = str(strategy_id or "").strip()
+    version_key = int(strategy_version_id or 0)
     if not strat_key or strat_key.lower() == "manual":
         return None
 
@@ -65,18 +67,27 @@ def check_strategy_sell_ownership(
     if not rows:
         return None
 
-    own_row = next((r for r in rows if r.strategy_id == strat_key), None)
+    own_row = next(
+        (
+            r
+            for r in rows
+            if r.strategy_id == strat_key
+            and int(r.strategy_version_id or 0) == version_key
+        ),
+        None,
+    )
     own_qty = max(0.0, float(own_row.quantity or 0.0)) if own_row is not None else 0.0
     manual_qty = sum(max(0.0, float(r.quantity or 0.0)) for r in rows if r.strategy_id == "manual")
     other_strat_qty = sum(
         max(0.0, float(r.quantity or 0.0))
         for r in rows
-        if r.strategy_id not in (strat_key, "manual")
+        if r.strategy_id != "manual" and (own_row is None or r.id != own_row.id)
     )
 
     if req_qty > own_qty + 1e-6:
+        identity = f"{strat_key}@v{version_key}" if version_key else f"{strat_key}@unversioned"
         summary = (
-            f"分策略持仓归属硬拦截：策略「{strat_key}」在 {sym_upper} 仅持有归属可卖份额 {own_qty:g}，但请求卖出 {req_qty:g}；"
+            f"分策略持仓归属硬拦截：策略实例「{identity}」在 {sym_upper} 仅持有归属可卖份额 {own_qty:g}，但请求卖出 {req_qty:g}；"
             f"账户内其余份额（手动底仓 {manual_qty:g} / 其他策略 {other_strat_qty:g}）受隔离保护，严禁误平。"
         )
         return {
@@ -84,6 +95,7 @@ def check_strategy_sell_ownership(
             "code": "STRATEGY_POSITION_OWNERSHIP_EXCEEDED",
             "summary": summary[:300],
             "strategy_id": strat_key,
+            "strategy_version_id": version_key or None,
             "symbol": sym_upper,
             "requested_sell_qty": round(req_qty, 6),
             "strategy_owned_qty": round(own_qty, 6),
@@ -174,13 +186,19 @@ def build_deviation_and_ownership_audit(
         pq = db.query(StrategyPosition).filter(StrategyPosition.quantity > 1e-9)
         if account_id is not None:
             pq = pq.filter(StrategyPosition.account_id == int(account_id))
-        pos_rows = pq.order_by(StrategyPosition.account_id.asc(), StrategyPosition.symbol.asc(), StrategyPosition.strategy_id.asc()).all()
+        pos_rows = pq.order_by(
+            StrategyPosition.account_id.asc(),
+            StrategyPosition.symbol.asc(),
+            StrategyPosition.strategy_id.asc(),
+            StrategyPosition.strategy_version_id.asc(),
+        ).all()
 
         ownership_rows = [
             {
                 "account_id": r.account_id,
                 "symbol": r.symbol,
                 "strategy_id": r.strategy_id,
+                "strategy_version_id": int(r.strategy_version_id or 0) or None,
                 "is_manual_protected": r.strategy_id == "manual",
                 "quantity": round(float(r.quantity), 6),
                 "avg_entry_price": round(float(r.avg_entry_price or 0.0), 4),

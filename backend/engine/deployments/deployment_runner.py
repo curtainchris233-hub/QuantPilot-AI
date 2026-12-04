@@ -32,8 +32,9 @@ import json
 import logging
 import math
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
+from zoneinfo import ZoneInfo
 
 import pandas as pd
 from sqlalchemy.exc import IntegrityError
@@ -85,6 +86,33 @@ VALID_DEPLOYMENT_MODES = frozenset({"RESEARCH_OBSERVE", "FORMAL_NOTIFY", "VIRTUA
 VALID_DEPLOYMENT_STATUSES = frozenset({"RUNNING", "PAUSED", "DATA_BLOCKED", "STOPPED"})
 VALID_GUARDIAN_STATES = frozenset({"HEALTHY", "WATCH", "PAUSED_BY_GUARDIAN", "RETIRED"})
 WEIGHT_CHANGE_THRESHOLD_PCT = 2.0
+
+_SIGNAL_MARKET_TIMEZONE: Dict[str, ZoneInfo] = {
+    "US": ZoneInfo("America/New_York"),
+    "HK": ZoneInfo("Asia/Hong_Kong"),
+    "CN": ZoneInfo("Asia/Shanghai"),
+    "CRYPTO": ZoneInfo("UTC"),
+}
+
+
+def _signal_market_date(market: str, as_of: Optional[datetime]) -> date:
+    """Convert the audit instant to the market-local civil date used by daily bars."""
+    instant = as_of or datetime.now(timezone.utc)
+    if instant.tzinfo is None:
+        instant = instant.replace(tzinfo=timezone.utc)
+    tz = _SIGNAL_MARKET_TIMEZONE.get(str(market or "US").strip().upper(), ZoneInfo("America/New_York"))
+    return instant.astimezone(tz).date()
+
+
+def _signal_is_usable(row: EngineFormalSignal, local_today: date) -> bool:
+    """A signal is usable only while its stated market-local validity date is still open."""
+    if str(row.opportunity_status or "").upper() not in ("NEW", "ACTIVE"):
+        return False
+    try:
+        valid_until = date.fromisoformat(str(row.valid_until_date or "")[:10])
+    except (TypeError, ValueError):
+        return False
+    return valid_until >= local_today
 
 
 def _utcnow_naive() -> datetime:
@@ -1597,29 +1625,33 @@ def list_formal_signals_ledger(
     before_or_on_date: Optional[str] = None,
     deployment_id: Optional[int] = None,
     limit: int = 80,
+    as_of: Optional[datetime] = None,
 ) -> Dict[str, Any]:
     """Query the single authoritative V5.3 Strategy Signal Ledger with posterior outcome stats."""
     database.ensure_engine_tables()
     db = database.SessionLocal()
     try:
-        q = db.query(EngineFormalSignal)
+        base_q = db.query(EngineFormalSignal)
         if classification and classification.upper() != "ALL":
-            q = q.filter(EngineFormalSignal.classification == classification.strip().upper())
+            base_q = base_q.filter(EngineFormalSignal.classification == classification.strip().upper())
+        if market and market.upper() != "ALL":
+            base_q = base_q.filter(EngineFormalSignal.market == market.strip().upper())
+        if symbol and symbol.strip():
+            base_q = base_q.filter(EngineFormalSignal.symbol == symbol.strip().upper())
+        if before_or_on_date and before_or_on_date.strip():
+            base_q = base_q.filter(EngineFormalSignal.bar_date <= before_or_on_date.strip()[:10])
+        if deployment_id is not None:
+            base_q = base_q.filter(EngineFormalSignal.deployment_id == int(deployment_id))
+
+        q = base_q
         if opportunity_status and opportunity_status.upper() != "ALL":
             if opportunity_status.upper() == "ACTIVE_OR_NEW":
                 q = q.filter(EngineFormalSignal.opportunity_status.in_(("NEW", "ACTIVE")))
             else:
                 q = q.filter(EngineFormalSignal.opportunity_status == opportunity_status.strip().upper())
-        if market and market.upper() != "ALL":
-            q = q.filter(EngineFormalSignal.market == market.strip().upper())
-        if symbol and symbol.strip():
-            q = q.filter(EngineFormalSignal.symbol == symbol.strip().upper())
-        if before_or_on_date and before_or_on_date.strip():
-            q = q.filter(EngineFormalSignal.bar_date <= before_or_on_date.strip()[:10])
-        if deployment_id is not None:
-            q = q.filter(EngineFormalSignal.deployment_id == int(deployment_id))
 
         rows = q.order_by(EngineFormalSignal.bar_date.desc(), EngineFormalSignal.id.desc()).limit(limit).all()
+        scope_rows = base_q.order_by(EngineFormalSignal.id.asc()).all()
 
         ver_ids = list({r.version_id for r in rows})
         dep_ids = list({r.deployment_id for r in rows})
@@ -1634,23 +1666,46 @@ def list_formal_signals_ledger(
             else {}
         )
 
-        # Aggregate counts across ledger
-        total_formal_active = (
-            db.query(EngineFormalSignal)
-            .filter(
-                EngineFormalSignal.classification == "FORMAL",
-                EngineFormalSignal.opportunity_status.in_(("NEW", "ACTIVE")),
-            )
-            .count()
-        )
-        total_research_active = (
-            db.query(EngineFormalSignal)
-            .filter(
-                EngineFormalSignal.classification == "RESEARCH_OBSERVE",
-                EngineFormalSignal.opportunity_status.in_(("NEW", "ACTIVE")),
-            )
-            .count()
-        )
+        # Aggregate lifecycle counts over the same classification/market/symbol scope as
+        # the list. Opportunity-status filtering is intentionally excluded so tab badges stay
+        # stable and can be compared with the unfiltered lifecycle ledger.
+        lifecycle_counts = {"NEW": 0, "ACTIVE": 0, "EXPIRED": 0, "SUPERSEDED": 0, "REVOKED": 0}
+        formal_active = 0
+        research_active = 0
+        new_today = 0
+        usable_now = 0
+        stale_active = 0
+        for row in scope_rows:
+            local_today = _signal_market_date(row.market, as_of)
+            status = str(row.opportunity_status or "").upper()
+            if status in lifecycle_counts:
+                lifecycle_counts[status] += 1
+            bar_date = str(row.bar_date or "")[:10]
+            try:
+                valid_until = date.fromisoformat(str(row.valid_until_date or "")[:10])
+            except (TypeError, ValueError):
+                valid_until = None
+            usable = _signal_is_usable(row, local_today)
+            if usable:
+                usable_now += 1
+                if bar_date == local_today.isoformat():
+                    new_today += 1
+                if row.classification == "FORMAL":
+                    formal_active += 1
+                elif row.classification == "RESEARCH_OBSERVE":
+                    research_active += 1
+            elif status in ("NEW", "ACTIVE") and (valid_until is None or valid_until < local_today):
+                stale_active += 1
+
+        lifecycle_counts["EXPIRED"] += stale_active
+        expiry_counts = {
+            "ACTIVE_OR_NEW": formal_active + research_active,
+            "NEW": lifecycle_counts["NEW"],
+            "ACTIVE": lifecycle_counts["ACTIVE"],
+            "EXPIRED": lifecycle_counts["EXPIRED"],
+            "SUPERSEDED": lifecycle_counts["SUPERSEDED"],
+            "REVOKED": lifecycle_counts["REVOKED"],
+        }
 
         # Posterior 5D / 20D empirical win-rate on evaluated rows
         eval_5d = [float(r.ret_5d_pct) for r in rows if r.ret_5d_pct is not None]
@@ -1661,8 +1716,17 @@ def list_formal_signals_ledger(
         items = [serialize_formal_signal(r, vers.get(r.version_id), deps.get(r.deployment_id)) for r in rows]
         return {
             "count": len(items),
-            "formal_active_count": int(total_formal_active),
-            "research_active_count": int(total_research_active),
+            "scope_total_count": len(scope_rows),
+            "formal_active_count": int(formal_active),
+            "research_active_count": int(research_active),
+            "today_new_count": int(new_today),
+            "valid_now_count": int(usable_now),
+            "expired_count": int(expiry_counts["EXPIRED"]),
+            "lifecycle_counts": expiry_counts,
+            "status_counts": lifecycle_counts,
+            "stale_active_reclassified_expired": int(stale_active),
+            "as_of": (as_of or datetime.now(timezone.utc)).astimezone(timezone.utc).isoformat(),
+            "timezone_policy_zh": "按每条信号所属市场的交易日历日期判断今日新增与有效期；加密按 UTC 24×7。",
             "posterior_stats": {
                 "evaluated_5d_count": len(eval_5d),
                 "win_rate_5d_pct": win_5d,

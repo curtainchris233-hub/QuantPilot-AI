@@ -1,0 +1,81 @@
+"""Shared financial-value semantics used by scoring and public API responses.
+
+Negative or zero earnings do not produce a comparable price-to-earnings
+multiple.  Treating such a value as an ordinary PE makes loss-making companies
+look extremely expensive and can silently change rankings and risk scores.
+"""
+
+from __future__ import annotations
+
+import math
+from typing import Any, Optional, Tuple
+
+PE_APPLICABLE = "applicable"
+PE_MISSING = "missing"
+PE_NOT_APPLICABLE_LOSS = "not_applicable_loss"
+PE_NOT_APPLICABLE_ZERO_PROFIT = "not_applicable_zero_profit"
+PE_NOT_APPLICABLE_ASSET = "not_applicable_asset"
+PE_NOT_APPLICABLE_INCONSISTENT = "not_applicable_inconsistent"
+
+PE_STATUS_LABELS_ZH = {
+    PE_APPLICABLE: "适用",
+    PE_MISSING: "数据缺失",
+    PE_NOT_APPLICABLE_LOSS: "不适用（亏损）",
+    PE_NOT_APPLICABLE_ZERO_PROFIT: "不适用（利润为零）",
+    PE_NOT_APPLICABLE_ASSET: "不适用（非公司资产）",
+    PE_NOT_APPLICABLE_INCONSISTENT: "不适用（利润与估值矛盾）",
+}
+
+
+def _finite(value: Any) -> Optional[float]:
+    if value is None or isinstance(value, bool):
+        return None
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return None
+    return number if math.isfinite(number) else None
+
+
+def classify_pe(
+    pe_ttm: Any,
+    net_income: Any = None,
+    asset_class: Any = None,
+) -> Tuple[str, Optional[float]]:
+    """Return ``(status, positive_pe_or_none)`` for a PE value.
+
+    The returned PE is never negative or zero.  Callers must retain the raw
+    provider value separately when auditing is required.
+    """
+
+    if str(asset_class or "").strip().lower() in {"crypto", "index", "etf", "fund"}:
+        return PE_NOT_APPLICABLE_ASSET, None
+
+    pe = _finite(pe_ttm)
+    income = _finite(net_income)
+
+    if income is not None and income < 0.0:
+        return PE_NOT_APPLICABLE_LOSS, None
+    if income is not None and income == 0.0:
+        return PE_NOT_APPLICABLE_ZERO_PROFIT, None
+    if pe is not None and pe < 0.0:
+        return PE_NOT_APPLICABLE_LOSS, None
+    if pe is not None and pe == 0.0:
+        return PE_NOT_APPLICABLE_ZERO_PROFIT, None
+    if pe is None:
+        return PE_MISSING, None
+    if income is not None and income > 0.0 and pe <= 0.0:
+        return PE_NOT_APPLICABLE_INCONSISTENT, None
+    return PE_APPLICABLE, pe
+
+
+def pe_semantics(pe_ttm: Any, net_income: Any = None, asset_class: Any = None) -> dict:
+    """JSON-safe metadata shared by score provenance and UI payloads."""
+
+    status, comparable = classify_pe(pe_ttm, net_income=net_income, asset_class=asset_class)
+    return {
+        "pe_ttm_status": status,
+        "pe_ttm_label_zh": PE_STATUS_LABELS_ZH[status],
+        "pe_ttm_applicable": status == PE_APPLICABLE,
+        "pe_ttm_comparable": round(comparable, 4) if comparable is not None else None,
+    }

@@ -22,6 +22,7 @@ from typing import Any, Dict, List, Optional, Sequence
 import numpy as np
 
 from scoring.indicators import compute_technical_indicators
+from scoring.financial_semantics import PE_APPLICABLE, PE_MISSING, pe_semantics
 
 METHOD = "measured_v2"
 
@@ -109,16 +110,22 @@ class RiskScorer:
         pe_raw = _finite(f.get("pe_ttm"))
         if pe_raw is None and not block_live_valuation:
             pe_raw = _finite(q.get("pe_ratio"))
+        pe_meta = pe_semantics(
+            pe_raw,
+            net_income=f.get("net_income"),
+            asset_class=f.get("asset_class") or f.get("market") or q.get("market"),
+        )
+        pe_comparable = pe_meta["pe_ttm_comparable"]
 
-        if pe_raw is None:
+        if pe_meta["pe_ttm_status"] == PE_MISSING:
             val_risk = cls.NEUTRAL_RISK
-        elif pe_raw <= 0.0:
+        elif pe_comparable is None:
+            val_risk = cls.NEUTRAL_RISK
+        elif pe_comparable > 60.0:
             val_risk = 85.0
-        elif pe_raw > 60.0:
-            val_risk = 85.0
-        elif pe_raw > 35.0:
+        elif pe_comparable > 35.0:
             val_risk = 65.0
-        elif pe_raw > 20.0:
+        elif pe_comparable > 20.0:
             val_risk = 45.0
         else:
             val_risk = 25.0
@@ -181,6 +188,8 @@ class RiskScorer:
         if is_crypto:
             eff_weights["valuation_risk"] = 0.0
             eff_weights["event_risk"] = 0.0
+        elif pe_meta["pe_ttm_status"] != PE_APPLICABLE:
+            eff_weights["valuation_risk"] = 0.0
 
         total_weight = sum(eff_weights[k] for k in sub_scores)
         if total_weight <= 0:
@@ -200,10 +209,14 @@ class RiskScorer:
         if is_crypto:
             assumptions.append("加密现货不适用股票 PE 估值与季报事件风险（权重已自动归零并重分配至波动率与最大回撤）")
         else:
-            if pe_raw is None:
+            if pe_meta["pe_ttm_status"] == PE_MISSING:
                 unavailable.append("PE 估值风险（PE 缺失，按中性 50 分处理）")
                 heuristic_components.append("valuation_risk")
                 assumptions.append("PE 缺失，估值风险按中性 50 分处理")
+            elif pe_meta["pe_ttm_status"] != PE_APPLICABLE:
+                assumptions.append(
+                    f"PE {pe_meta['pe_ttm_label_zh']}，不作为可比估值倍数；估值风险权重归零并重分配"
+                )
             if earns_days is None:
                 unavailable.append("财报事件风险（未获取到未来财报日期，按中性 50 分处理）")
                 heuristic_components.append("event_risk")
@@ -215,7 +228,8 @@ class RiskScorer:
 
         measured_inputs: Dict[str, Any] = {
             "bars_count": bars_count,
-            "pe_ratio": None if is_crypto else pe_raw,
+            "pe_ratio": None if is_crypto else pe_comparable,
+            "pe_ratio_raw": None if is_crypto else pe_raw,
             "vix": vix_used,
             "next_earnings_days": None if is_crypto else earns_days,
         }
@@ -227,12 +241,14 @@ class RiskScorer:
             "method": METHOD,
             "annualized_volatility": round(ann_vol * 100.0, 2) if vol_available else None,
             "max_drawdown_observed": round(max_dd * 100.0, 2) if dd_available else None,
-            "pe_ratio": None if is_crypto else pe_raw,
+            "pe_ratio": None if is_crypto else pe_comparable,
+            "pe_ratio_raw": None if is_crypto else pe_raw,
             "next_earnings_days": None if is_crypto else earns_days,
             "vix_benchmark": vix_used,
             "beta": round(beta_val, 3) if beta_val is not None else None,
             "components": sub_scores,
             "weights": {k: eff_weights[k] for k in sub_scores},
+            **pe_meta,
         }
 
         prov_status = ("NOT_APPLICABLE_CRYPTO" if not unavailable else "PARTIAL") if is_crypto else ("OK" if not unavailable else "PARTIAL")
@@ -254,9 +270,12 @@ class RiskScorer:
                 "method": METHOD,
                 "status": prov_status,
                 "measured_inputs": measured_inputs,
+                "pe_ratio": None if is_crypto else pe_comparable,
+                "pe_ratio_raw": None if is_crypto else pe_raw,
                 "heuristic_components": heuristic_components,
                 "unavailable_inputs": unavailable,
                 "assumptions": assumptions,
                 "limitations": limitations,
+                **pe_meta,
             },
         }

@@ -164,7 +164,7 @@ export function DesktopSidebar({
             data-testid="sidebar-admin-card"
             title={
               isAdmin
-                ? `管理员已登录${userEmail ? `（${maskEmailShort(userEmail)}）` : ""}`
+                ? `管理员已登录${userEmail ? `（${maskEmailShort(userEmail)}）` : ""}。管理员角色不等于实盘许可。`
                 : "本地研究模式"
             }
             className={clsx(
@@ -185,6 +185,7 @@ export function DesktopSidebar({
           type="button"
           onClick={onToggleHealthPopover}
           aria-expanded={healthPopoverOpen}
+          aria-label={`系统状态：${healthStatusLabelZh}`}
           title="查看各子系统运行状态与最近检查时间"
           className={clsx(
             "pressable flex items-center rounded-subcard border border-line bg-panelSolid text-left",
@@ -202,7 +203,9 @@ export function DesktopSidebar({
                     ? "bg-accent"
                     : healthStatus === "offline"
                       ? "bg-negative"
-                      : "animate-pulse bg-mutedSoft",
+                      : healthStatus === "checking"
+                        ? "animate-pulse bg-mutedSoft"
+                        : "bg-lineStrong",
             )}
             aria-hidden
           />

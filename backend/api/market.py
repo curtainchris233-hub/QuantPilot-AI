@@ -5,6 +5,7 @@ from fastapi.responses import StreamingResponse
 
 from config import settings
 from data_gateway.gateway import gateway
+from data_gateway.faults import describe_provider_health
 from data_gateway.quality import QualityStatus
 from data_gateway.symbols import (
     InvalidSymbolError,
@@ -213,6 +214,19 @@ def get_fundamentals(
                 "fallback_chain_tried": prov.get("fallback_chain_tried", []),
             },
         )
+    from scoring.financial_semantics import pe_semantics
+
+    snapshot = dict(snapshot)
+    snapshot.update(
+        pe_semantics(
+            snapshot.get("pe_ttm"),
+            net_income=snapshot.get("net_income"),
+            asset_class=snapshot.get("asset_class") or snapshot.get("market"),
+        )
+    )
+    if not snapshot.get("pe_ttm_applicable"):
+        snapshot["pe_ttm_raw"] = snapshot.get("pe_ttm_raw", snapshot.get("pe_ttm"))
+        snapshot["pe_ttm"] = None
     return snapshot
 
 
@@ -233,17 +247,26 @@ def get_data_health():
             .order_by(DataSourceHealth.source_name.asc())
             .all()
         )
-        return [
-            {
-                "source": r.source_name,
-                "status": r.status,
-                "latency_ms": r.latency_ms,
-                "error_count": r.error_count,
-                "last_sync": r.last_sync_at.isoformat() if r.last_sync_at else None,
-                "details": r.details,
-            }
-            for r in records
-        ]
+        live_providers = (gateway.resilience.snapshot() or {}).get("providers") or {}
+        out = []
+        for r in records:
+            last_sync = r.last_sync_at.isoformat() if r.last_sync_at else None
+            base = describe_provider_health(
+                source=r.source_name,
+                status=r.status,
+                details=r.details,
+                error_count=r.error_count,
+                last_sync=last_sync,
+                live_state=(
+                    live_providers.get(r.source_name)
+                    if isinstance(live_providers, dict)
+                    else None
+                ),
+            )
+            base["latency_ms"] = r.latency_ms
+            base["last_sync"] = last_sync
+            out.append(base)
+        return out
     finally:
         db.close()
 

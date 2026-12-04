@@ -66,6 +66,14 @@ def test_deploy_vercel_script_matches_frontend_root_layout():
     assert "vercel.json |" not in script_text
 
 
+def test_deploy_vercel_script_checks_new_public_routes_and_verifies_rollback():
+    script_text = (REPO_ROOT / "scripts" / "deploy_vercel.sh").read_text(encoding="utf-8")
+    assert "api/search?q=NVDA&limit=20" in script_text
+    assert "api/securities/coverage?include_items=false" in script_text
+    assert "verify_rollback()" in script_text
+    assert "Rollback verified: aliases restored and production health checks passed." in script_text
+
+
 def test_frontend_vercel_crons_are_hobby_plan_daily_compliant():
     fe_vercel = REPO_ROOT / "frontend" / "vercel.json"
     data = json.loads(fe_vercel.read_text(encoding="utf-8"))

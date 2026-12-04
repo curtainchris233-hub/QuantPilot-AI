@@ -33,6 +33,12 @@ class ScreenerItemSchema(FlexibleSchema):
     valuation_applicable: Optional[bool] = None
     quality_status: Optional[str] = None
     summary_note: Optional[str] = None
+    inputs_complete: Optional[bool] = None
+    formal_rank_eligible: Optional[bool] = None
+    financial_inputs_measured: Optional[int] = None
+    financial_inputs_expected: Optional[int] = None
+    financial_coverage_pct: Optional[float] = None
+    missing_financial_inputs: List[str] = []
 
 
 class ScreenerNearMissSchema(FlexibleSchema):
@@ -51,6 +57,10 @@ class ScreenerScanResponse(FlexibleSchema):
     failed_count: int
     partial_fundamentals_count: Optional[int] = None
     degraded_inputs_count: Optional[int] = None
+    complete_analysis_count: Optional[int] = None
+    partial_analysis_count: Optional[int] = None
+    financial_complete_count: Optional[int] = None
+    analysis_coverage: Dict[str, Any] = {}
     matches_count: int
     excluded: Dict[str, int] = {}
     score_formula: Dict[str, Any] = {}

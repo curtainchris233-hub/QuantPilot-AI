@@ -8,6 +8,9 @@ from security.local_auth import QuantPilotHttpError, enforce_local_research_acce
 # Routes not listed here require an administrator, including new routes.
 PUBLIC_READ_ROUTES = {
     "/api/workbench/pulse",
+    "/api/search",
+    "/api/securities/search",
+    "/api/securities/coverage",
     "/api/intelligence/news",
     "/api/intelligence/data-catalog",
     "/api/intelligence/themes",
@@ -50,6 +53,7 @@ PUBLIC_READ_ROUTES = {
     "/api/signals/weekly-digest",
     "/api/trading/portfolio/diagnostics",
     "/api/backtest/strategies",
+    "/api/backtest/runtime-health",
     "/api/strategy-lab/factors",
     "/api/strategy-lab/families",
     "/api/strategy-lab/rd/sandbox-spec",

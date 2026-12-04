@@ -67,11 +67,16 @@ import {
 } from "@/components/ui";
 import { ChevronToggle, Collapsible, useToast } from "@/components/motion";
 import {
-  labelHealthStatus,
   readSavedBaseCurrency,
   saveBaseCurrency,
   type DisplayCurrency,
 } from "@/lib/format";
+import { liveRestrictionLabelZh } from "@/lib/accessCapabilities";
+import {
+  classifyHealthStatus,
+  isHealthyProbeStatus,
+  normalizeProbeStatus,
+} from "@/lib/healthPresentation";
 import { usePreferences } from "@/lib/preferences";
 import { useViewer } from "@/lib/viewer";
 
@@ -89,8 +94,38 @@ type DataSource = {
   status: string;
   latency_ms: number | null;
   error_count: number;
+  error_count_is_cumulative?: boolean | null;
+  cumulative_error_count_note_zh?: string | null;
   last_sync: string | null;
+  last_success: string | null;
+  last_failure: string | null;
+  last_success_age_seconds?: number | null;
+  last_failure_age_seconds?: number | null;
+  current_state?: string | null;
+  is_current_failure?: boolean | null;
+  fault_class?: string | null;
+  fault_label_zh?: string | null;
+  retryable?: boolean | null;
+  cooldown_remaining_s?: number | null;
+  message_zh?: string | null;
+  details?: string | null;
 };
+
+function faultCellText(d: DataSource): string {
+  if (d.is_current_failure !== true) return "无";
+  const label = d.fault_label_zh || "未知故障";
+  if (d.retryable === true) return `${label} · 可重试`;
+  if (d.retryable === false) return `${label} · 需处理`;
+  return label;
+}
+
+function ageText(seconds?: number | null): string | null {
+  if (seconds == null || !Number.isFinite(seconds)) return null;
+  if (seconds < 60) return `${Math.max(0, Math.round(seconds))} 秒前`;
+  if (seconds < 3600) return `${Math.round(seconds / 60)} 分钟前`;
+  if (seconds < 86400) return `${Math.round(seconds / 3600)} 小时前`;
+  return `${Math.round(seconds / 86400)} 天前`;
+}
 
 const WEIGHT_LABEL: Record<string, string> = {
   investment_weight: "投资价值权重",
@@ -131,28 +166,18 @@ const RAIL_SERVICE_ROWS: { key: SubsystemV2Key; label: string }[] = [
   { key: "notification_channels", label: "信号推送服务" },
 ];
 
-/** 子系统状态 → 状态栏短标签与语义色；未知状态如实显示「未知」，不假装正常。 */
 function shortSubsystemStatus(raw?: string | null): {
   statusText: string;
   tone: "positive" | "caution" | "negative" | "neutral";
 } {
-  const status = (raw || "").trim().toLowerCase();
-  if (!status) return { statusText: "未知", tone: "neutral" };
-  if (["healthy", "ok", "reachable", "ready"].includes(status)) {
-    return { statusText: "正常", tone: "positive" };
-  }
-  if (["degraded", "warn", "warning", "cooldown"].includes(status)) {
-    return { statusText: "降级", tone: "caution" };
-  }
-  if (status === "stale") return { statusText: "数据过期", tone: "caution" };
-  if (["unconfigured", "not_configured", "disabled", "standby"].includes(status)) {
-    return { statusText: "未配置", tone: "neutral" };
-  }
-  if (status === "idle") return { statusText: "待调度", tone: "neutral" };
-  if (["offline", "error", "failed", "down"].includes(status)) {
-    return { statusText: "异常", tone: "negative" };
-  }
-  return { statusText: labelHealthStatus(raw || ""), tone: "neutral" };
+  const presentation = classifyHealthStatus(raw);
+  return {
+    statusText: presentation.labelZh,
+    tone:
+      presentation.tone === "accent" || presentation.tone === "neutral"
+        ? "neutral"
+        : presentation.tone,
+  };
 }
 
 export default function SettingsPage() {
@@ -164,8 +189,15 @@ export default function SettingsPage() {
     runtimeMode,
     gatewayAuthEnabled,
     canAccessPrivate,
-    canMutateLocalResearch,
+    canManageCloud,
+    canManagePaperAccount,
+    liveChannelEnabled,
     canExecuteLive,
+    canPlaceRealOrders,
+    requiresSecondConfirmation,
+    liveRestrictionReason,
+    canMutateLocalResearch,
+    sessionError,
     refreshHealth,
   } = useViewer();
   const {
@@ -259,12 +291,15 @@ export default function SettingsPage() {
         const probe = await fetchReachability();
         setReachability({ state: "ready", data: probe });
         if (notify) {
-          const isHealthyProbe = probe.status === "REACHABLE" || probe.status === "OK";
+          const probeStatus = normalizeProbeStatus(probe.status);
+          const isHealthyProbe = isHealthyProbeStatus(probe.status);
           toast({
             tone: isHealthyProbe ? "success" : "warn",
             title: isHealthyProbe
               ? `三段式连通诊断通过（总耗时 ${Math.round(probe.total_latency_ms)} ms）`
-              : `连通诊断发现部分子阶段降级（${probe.status}）`,
+              : probeStatus
+                ? `连通诊断未完全通过（${probeStatus}）`
+                : "连通诊断返回状态未知",
           });
         }
       } catch (e) {
@@ -309,10 +344,12 @@ export default function SettingsPage() {
         fetchDataStatus(),
         fetchProviderCatalog(),
       ]);
+      const failedLabels: string[] = [];
 
       if (hRes.status === "fulfilled") {
         setHealth({ state: "ready", data: hRes.value });
       } else {
+        failedLabels.push("系统健康");
         const err = hRes.reason as ApiError;
         setHealth({ state: "error", error: err?.message || "健康检查失败", code: err?.code });
       }
@@ -320,6 +357,7 @@ export default function SettingsPage() {
       if (rRes.status === "fulfilled") {
         setReachability({ state: "ready", data: rRes.value });
       } else {
+        failedLabels.push("连通探针");
         const err = rRes.reason as ApiError;
         setReachability({
           state: "error",
@@ -331,6 +369,7 @@ export default function SettingsPage() {
       if (dRes.status === "fulfilled") {
         setDataStatus({ state: "ready", data: dRes.value as DataSource[] });
       } else {
+        failedLabels.push("数据源状态");
         const err = dRes.reason as ApiError;
         setDataStatus({ state: "error", error: err?.message || "读取数据源失败", code: err?.code });
       }
@@ -338,6 +377,7 @@ export default function SettingsPage() {
       if (catRes.status === "fulfilled") {
         setCatalog({ state: "ready", data: catRes.value });
       } else {
+        failedLabels.push("数据源目录");
         const err = catRes.reason as ApiError;
         setCatalog({
           state: "error",
@@ -351,6 +391,7 @@ export default function SettingsPage() {
         if (aRes.status === "fulfilled") {
           setAdapters({ state: "ready", data: aRes.value.adapters || {} });
         } else {
+          failedLabels.push("扩展模块状态");
           const err = aRes.reason as ApiError;
           setAdapters({ state: "error", error: err?.message || "读取集成失败", code: err?.code });
         }
@@ -369,6 +410,7 @@ export default function SettingsPage() {
             thresholds: mapToStrings(cRes.value.config.decision_thresholds),
           });
         } else {
+          failedLabels.push("系统配置");
           const err = cRes.reason as ApiError;
           setConfig({ state: "error", error: err?.message || "读取配置失败", code: err?.code });
         }
@@ -377,7 +419,16 @@ export default function SettingsPage() {
       if (silent) {
         setRefreshing(false);
         void refreshHealth();
-        toast({ tone: "success", title: "系统健康与配置状态已刷新", durationMs: 2400 });
+        if (failedLabels.length > 0) {
+          toast({
+            tone: "warn",
+            title: "刷新完成，但部分状态读取失败",
+            description: `${failedLabels.join("、")}未更新，不能把未返回的项目当作正常。`,
+            durationMs: 4200,
+          });
+        } else {
+          toast({ tone: "success", title: "系统健康与配置状态已刷新", durationMs: 2400 });
+        }
       }
     },
     [refreshHealth, toast],
@@ -388,7 +439,8 @@ export default function SettingsPage() {
     void loadAll(false, canAccessPrivate);
   }, [ready, canAccessPrivate, loadAll]);
 
-  const roleTone: "positive" | "accent" = canAccessPrivate ? "positive" : "accent";
+  const roleTone: "accent" | "neutral" =
+    role === "admin" || role === "local_owner" ? "accent" : "neutral";
 
   /**
    * 「保存设置」：把外观草稿逐项交给既有的偏好机制落盘
@@ -538,6 +590,14 @@ export default function SettingsPage() {
   });
   const servicesState: "loading" | "ready" | "error" =
     health.state === "loading" ? "loading" : health.state === "error" ? "error" : "ready";
+  const reachabilityStatus =
+    reachability.state === "ready"
+      ? normalizeProbeStatus(reachability.data.status)
+      : "";
+  const reachabilityHealthy =
+    reachability.state === "ready" && isHealthyProbeStatus(reachability.data.status);
+  const reachabilityDegraded = reachabilityStatus.startsWith("DEGRADED");
+  const reachabilityOffline = reachabilityStatus === "OFFLINE" || reachabilityStatus === "DOWN";
 
   return (
     <div className={`min-w-0 space-y-3 ${DENSE_TABLE}`}>
@@ -816,9 +876,21 @@ export default function SettingsPage() {
             <span className="glacier-accent-bar" aria-hidden />
             <h2 className="text-body font-semibold text-ink">账户与权限（当前身份 · 访问级别 · 管理员入口）</h2>
             <Pill tone={canAccessPrivate ? "positive" : "caution"}>
-              {canAccessPrivate ? "管理员已授权" : "访客浏览 · 只读公开数据"}
+              {role === "admin"
+                ? "管理员角色 · 配置权限"
+                : role === "local_owner"
+                  ? "本地研究身份"
+                  : "访客浏览 · 只读公开数据"}
             </Pill>
           </div>
+
+          {sessionError ? (
+            <Notice tone="danger" title="会话与权限未能确认">
+              <span className="text-micro">
+                {sessionError}。权限已按最低级别处理，角色、模拟管理和实盘能力均不能视为已授权。
+              </span>
+            </Notice>
+          ) : null}
 
           <Card>
             <CardHeader
@@ -835,6 +907,47 @@ export default function SettingsPage() {
               <Row label="访问级别" value={accessTierLabel} />
               <Row label="运行模式" value={runtimeLabel} />
               <Row
+                label="云端管理"
+                pill={{
+                  tone: canManageCloud ? "positive" : "neutral",
+                  text: canManageCloud ? "允许" : "未授权或未确认",
+                }}
+              />
+              <Row
+                label="模拟盘管理"
+                pill={{
+                  tone: canManagePaperAccount ? "positive" : "neutral",
+                  text: canManagePaperAccount ? "允许" : "未授权",
+                }}
+              />
+              <Row
+                label="实盘通道"
+                pill={{
+                  tone: liveChannelEnabled ? "caution" : "neutral",
+                  text: liveChannelEnabled ? "后端报告可用 · 前端锁定" : "固定关闭",
+                }}
+                detail={liveRestrictionLabelZh(liveRestrictionReason)}
+              />
+              <Row
+                label="真实下单许可"
+                pill={{
+                  tone: "neutral",
+                  text: canPlaceRealOrders ? "已授权" : "不提供 · 前端硬锁",
+                }}
+                detail={
+                  canExecuteLive
+                    ? "后端能力探测报告可用，但当前前端不暴露任何真实下单入口。"
+                    : "即使登录管理员角色，也不会自动获得实盘许可。"
+                }
+              />
+              <Row
+                label="本地研究配置"
+                pill={{
+                  tone: canMutateLocalResearch ? "positive" : "neutral",
+                  text: canMutateLocalResearch ? "允许" : "未授权",
+                }}
+              />
+              <Row
                 label="登录网关"
                 pill={{
                   tone: gatewayAuthEnabled ? "positive" : "neutral",
@@ -842,17 +955,10 @@ export default function SettingsPage() {
                 }}
               />
               <Row
-                label="修改本地研究配置"
+                label="二次确认要求"
                 pill={{
-                  tone: canMutateLocalResearch ? "positive" : "neutral",
-                  text: canMutateLocalResearch ? "允许" : "未授权",
-                }}
-              />
-              <Row
-                label="实盘下单权限"
-                pill={{
-                  tone: canExecuteLive ? "caution" : "neutral",
-                  text: canExecuteLive ? "已授权（需二次确认）" : "默认关闭",
+                  tone: requiresSecondConfirmation ? "positive" : "caution",
+                  text: requiresSecondConfirmation ? "必须确认" : "后端未要求",
                 }}
               />
             </dl>
@@ -872,8 +978,10 @@ export default function SettingsPage() {
                     导出脱敏诊断包
                   </Button>
                 ) : null}
-                {canAccessPrivate ? (
-                  <Pill tone="positive">已登录管理员</Pill>
+                {role === "admin" ? (
+                  <Pill tone="accent">管理员角色</Pill>
+                ) : role === "local_owner" ? (
+                  <Pill tone="accent">本地研究身份</Pill>
                 ) : (
                   <Button
                     variant="primary"
@@ -899,8 +1007,9 @@ export default function SettingsPage() {
             />
             <ul className="space-y-1.5 px-4 pb-4 text-micro leading-relaxed text-inkSoft">
               <li>访客：可读公开行情、研报、选股与回测结果；可修改本机外观偏好（仅存本机浏览器）。</li>
-              <li>管理员：可改评分权重与阈值、邮件与模型密钥、共享模拟盘与风控参数；变更写入审计日志。</li>
-              <li>实盘下单：默认关闭，需单独授权并二次确认；本页不提供任何打开实盘的快捷开关。</li>
+              <li>管理员角色：可改评分权重与阈值、邮件与模型密钥、共享模拟盘与风控参数；变更写入审计日志。</li>
+              <li>模拟盘管理：与真实下单许可分开判断，管理员角色本身不授予实盘能力。</li>
+              <li>实盘通道与真实下单：当前前端固定关闭且不提供任何下单入口；后端能力不足或无法核验时一律按关闭处理。</li>
               <li>密钥安全：接口只返回「是否已配置 / 掩码」，明文密钥不回显、不写入日志与响应。</li>
             </ul>
           </Card>
@@ -935,14 +1044,22 @@ export default function SettingsPage() {
                   {reachability.state === "ready" ? (
                     <Pill
                       tone={
-                        reachability.data.status === "OK" || reachability.data.status === "REACHABLE"
+                        reachabilityHealthy
                           ? "positive"
-                          : "caution"
+                          : reachabilityDegraded
+                            ? "caution"
+                            : reachabilityOffline
+                              ? "negative"
+                              : "neutral"
                       }
                     >
-                      {reachability.data.status === "OK" || reachability.data.status === "REACHABLE"
+                      {reachabilityHealthy
                         ? "全链路通畅"
-                        : "部分子阶段降级"}
+                        : reachabilityDegraded
+                          ? "部分子阶段降级"
+                          : reachabilityOffline
+                            ? "连接离线"
+                            : "连通状态未知"}
                     </Pill>
                   ) : reachability.state === "error" ? (
                     <Pill tone="negative">连接异常</Pill>
@@ -976,25 +1093,51 @@ export default function SettingsPage() {
                 <div className="rounded-subcard border border-line bg-panelSolid p-3">
                   <div className="flex items-center justify-between text-micro">
                     <span className="font-semibold text-ink">阶段 1 · API 量化进程</span>
-                    <Pill tone={reachability.data.stages?.api_process?.ok !== false ? "positive" : "negative"}>
-                      {reachability.data.stages?.api_process?.ok !== false ? "在线" : "离线"}
+                    <Pill
+                      tone={
+                        reachability.data.stages?.api_process?.ok === true
+                          ? "positive"
+                          : reachability.data.stages?.api_process?.ok === false
+                            ? "negative"
+                            : "neutral"
+                      }
+                    >
+                      {reachability.data.stages?.api_process?.ok === true
+                        ? "在线"
+                        : reachability.data.stages?.api_process?.ok === false
+                          ? "离线"
+                          : "状态未知"}
                     </Pill>
                   </div>
                   <div className="num mt-1 text-nano text-muted">
-                    版本 v{reachability.data.version} · 角色{" "}
+                    版本 v{reachability.data.version || "未知"} · 角色{" "}
                     {reachability.data.viewer_role === "admin"
                       ? "管理员"
                       : reachability.data.viewer_role === "local_owner"
                         ? "本地研究所有者"
-                        : "公开只读"}
+                        : reachability.data.viewer_role === "public"
+                          ? "公开只读"
+                          : "角色未知"}
                   </div>
                 </div>
 
                 <div className="rounded-subcard border border-line bg-panelSolid p-3">
                   <div className="flex items-center justify-between text-micro">
                     <span className="font-semibold text-ink">阶段 2 · 数据库存储层</span>
-                    <Pill tone={reachability.data.stages?.database?.ok ? "positive" : "negative"}>
-                      {reachability.data.stages?.database?.ok ? "读写正常" : "连接异常"}
+                    <Pill
+                      tone={
+                        reachability.data.stages?.database?.ok === true
+                          ? "positive"
+                          : reachability.data.stages?.database?.ok === false
+                            ? "negative"
+                            : "neutral"
+                      }
+                    >
+                      {reachability.data.stages?.database?.ok === true
+                        ? "读写正常"
+                        : reachability.data.stages?.database?.ok === false
+                          ? "连接异常"
+                          : "状态未知"}
                     </Pill>
                   </div>
                   <div className="num mt-1 text-nano text-muted">
@@ -1008,8 +1151,20 @@ export default function SettingsPage() {
                 <div className="rounded-subcard border border-line bg-panelSolid p-3">
                   <div className="flex items-center justify-between text-micro">
                     <span className="font-semibold text-ink">阶段 3 · 行情缓存与总往返</span>
-                    <Pill tone={reachability.data.stages?.cache?.ok !== false ? "positive" : "caution"}>
-                      {reachability.data.stages?.cache?.ok !== false ? "缓存就绪" : "降级直连"}
+                    <Pill
+                      tone={
+                        reachability.data.stages?.cache?.ok === true
+                          ? "positive"
+                          : reachability.data.stages?.cache?.ok === false
+                            ? "caution"
+                            : "neutral"
+                      }
+                    >
+                      {reachability.data.stages?.cache?.ok === true
+                        ? "缓存就绪"
+                        : reachability.data.stages?.cache?.ok === false
+                          ? "降级直连"
+                          : "状态未知"}
                     </Pill>
                   </div>
                   <div className="num mt-1 text-nano text-muted">
@@ -1031,12 +1186,12 @@ export default function SettingsPage() {
                 <span className="flex flex-wrap items-center gap-2 text-body">
                   <Activity className="h-4 w-4 text-accent" aria-hidden />
                   <span>系统各项功能运行状态</span>
-                  <Pill tone={runtimeMode === "local_research" ? "accent" : "positive"}>
-                    {runtimeMode === "local_research" ? "本地研究模式" : "云端托管模式"}
+                  <Pill tone="accent">
+                    {runtimeLabel}
                   </Pill>
                 </span>
               }
-              description="一眼看清登录权限、本地计算、免费行情、云端连接、后台扫描、晨报提醒、通知推送、模拟交易和数据库是否正常运行。"
+              description="逐项显示登录权限、本地计算、行情、云端连接、后台扫描、提醒、模拟交易和数据库的明确状态；缺失、过期或异常不会显示为正常。"
               aside={
                 <Button
                   size="sm"
@@ -1062,16 +1217,21 @@ export default function SettingsPage() {
               <div className="grid grid-cols-1 gap-2 border-t border-line p-4 sm:grid-cols-2 lg:grid-cols-3">
                 {SUBSYSTEM_V2_LIST.map((meta) => {
                   const sub = health.data.subsystems_v2?.[meta.key];
-                  const rawStatus = (sub?.status || (meta.key === "database" ? (health.data.database_connected ? "OK" : "OFFLINE") : "UNKNOWN")).toUpperCase();
+                  const rawStatus = (
+                    sub?.status ||
+                    (meta.key === "database" && typeof health.data.database_connected === "boolean"
+                      ? health.data.database_connected
+                        ? "OK"
+                        : "OFFLINE"
+                      : "UNKNOWN")
+                  ).toUpperCase();
+                  const presentation = classifyHealthStatus(rawStatus);
                   const tone =
-                    rawStatus === "OK" || rawStatus === "HEALTHY" || rawStatus === "REACHABLE"
-                      ? "positive"
-                      : rawStatus === "DEGRADED" || rawStatus === "WARN" || rawStatus === "COOLDOWN"
-                        ? "caution"
-                        : rawStatus === "DISABLED" || rawStatus === "STANDBY" || rawStatus === "UNKNOWN"
-                          ? "neutral"
-                          : "negative";
-                  const labelText = sub?.label_zh || labelHealthStatus(rawStatus);
+                    presentation.tone === "accent" ? "neutral" : presentation.tone;
+                  const labelText =
+                    presentation.kind === "ok" && sub?.label_zh
+                      ? sub.label_zh
+                      : presentation.labelZh;
                   return (
                     <div
                       key={meta.key}
@@ -1127,43 +1287,54 @@ export default function SettingsPage() {
                   <Row
                     label="数据库"
                     pill={
-                      health.data.database_connected
-                        ? { tone: "positive", text: "已连接" }
-                        : { tone: "negative", text: "未连接" }
+                      typeof health.data.database_connected === "boolean"
+                        ? health.data.database_connected
+                          ? { tone: "positive", text: "已连接" }
+                          : { tone: "negative", text: "未连接" }
+                        : { tone: "neutral", text: "状态未知" }
                     }
                     detail={
-                      health.data.database_connected
+                      health.data.database_connected === true
                         ? undefined
-                        : health.data.database_error || "连接异常"
+                        : health.data.database_connected === false
+                          ? health.data.database_error || "连接异常"
+                          : "后端未返回数据库连接结果"
                     }
                   />
                   <Row label="缓存" value={health.data.cache_type} />
                   {health.data.subsystems?.market_data ? (
                     <Row
                       label="行情网关"
-                      pill={{
-                        tone:
-                          health.data.subsystems.market_data.status === "OK"
-                            ? "positive"
-                            : "caution",
-                        text:
-                          health.data.subsystems.market_data.label_zh ||
-                          labelHealthStatus(health.data.subsystems.market_data.status),
-                      }}
+                      pill={(() => {
+                        const p = classifyHealthStatus(
+                          health.data.subsystems.market_data.status,
+                        );
+                        return {
+                          tone: p.tone === "accent" ? "neutral" : p.tone,
+                          text:
+                            p.kind === "ok" && health.data.subsystems.market_data.label_zh
+                              ? health.data.subsystems.market_data.label_zh
+                              : p.labelZh,
+                        };
+                      })()}
                     />
                   ) : null}
                   {health.data.subsystems?.scheduler_worker ? (
                     <Row
                       label="调度心跳"
-                      pill={{
-                        tone:
-                          health.data.subsystems.scheduler_worker.status === "OK"
-                            ? "positive"
-                            : "neutral",
-                        text:
-                          health.data.subsystems.scheduler_worker.label_zh ||
-                          labelHealthStatus(health.data.subsystems.scheduler_worker.status),
-                      }}
+                      pill={(() => {
+                        const p = classifyHealthStatus(
+                          health.data.subsystems.scheduler_worker.status,
+                        );
+                        return {
+                          tone: p.tone === "accent" ? "neutral" : p.tone,
+                          text:
+                            p.kind === "ok" &&
+                            health.data.subsystems.scheduler_worker.label_zh
+                              ? health.data.subsystems.scheduler_worker.label_zh
+                              : p.labelZh,
+                        };
+                      })()}
                     />
                   ) : null}
                   <Row label="检查时间" value={formatDateTime(health.data.checked_at) || "—"} num />
@@ -1181,7 +1352,7 @@ export default function SettingsPage() {
                 }
                 description={
                   <span className="text-micro text-muted">
-                    由后端记录的真实行情请求延迟与错误统计；无记录代表本进程启动后尚未触发该源。
+                    由后端记录的真实行情请求延迟与错误统计；错误次数为累计值，不代表当前错误率。当前故障以最近一次请求结果判定。
                   </span>
                 }
               />
@@ -1207,8 +1378,9 @@ export default function SettingsPage() {
                         <Th>数据源</Th>
                         <Th>状态</Th>
                         <Th align="right">延迟</Th>
-                        <Th align="right">错误次数</Th>
-                        <Th align="right">最近同步</Th>
+                        <Th>当前故障</Th>
+                        <Th align="right">累计错误</Th>
+                        <Th align="right">最近成功</Th>
                       </tr>
                     </thead>
                     <tbody>
@@ -1217,29 +1389,46 @@ export default function SettingsPage() {
                           key={d.source}
                           className="transition-colors duration-fast hover:bg-accent/[0.04]"
                         >
-                          <Td className="num font-medium text-ink">{d.source}</Td>
+                          <Td className="num font-medium text-ink">
+                            <div>{d.source}</div>
+                            {d.message_zh ? (
+                              <div className="mt-0.5 max-w-[16rem] truncate text-nano font-normal text-muted" title={d.message_zh}>
+                                {d.message_zh}
+                              </div>
+                            ) : null}
+                          </Td>
                           <Td>
                             <Pill
-                              tone={
-                                d.status === "OK" || d.status === "HEALTHY"
-                                  ? "positive"
-                                  : d.status === "DEGRADED"
-                                    ? "caution"
-                                    : "neutral"
-                              }
+                              tone={(() => {
+                                const p = classifyHealthStatus(d.status);
+                                return p.tone === "accent" ? "neutral" : p.tone;
+                              })()}
                               title={`状态：${d.status}`}
                             >
-                              {labelHealthStatus(d.status)}
+                              {classifyHealthStatus(d.status).labelZh}
                             </Pill>
                           </Td>
                           <Td align="right" className="num text-inkSoft">
                             {d.latency_ms == null ? "—" : `${d.latency_ms} ms`}
                           </Td>
+                          <Td className="text-nano text-inkSoft">
+                            <span title={d.details || d.message_zh || undefined}>{faultCellText(d)}</span>
+                            {d.cooldown_remaining_s != null ? (
+                              <span className="num ml-1 text-muted">
+                                · 冷却 {Math.max(0, Math.round(d.cooldown_remaining_s))} 秒
+                              </span>
+                            ) : null}
+                          </Td>
                           <Td align="right" className="num text-inkSoft">
                             {d.error_count}
                           </Td>
                           <Td align="right" className="num text-muted">
-                            {formatDateTime(d.last_sync) || "—"}
+                            {formatDateTime(d.last_success) || "—"}
+                            {ageText(d.last_success_age_seconds) ? (
+                              <div className="text-nano text-muted">
+                                {ageText(d.last_success_age_seconds)}
+                              </div>
+                            ) : null}
                           </Td>
                         </tr>
                       ))}
@@ -1297,7 +1486,7 @@ export default function SettingsPage() {
                     p.runtime_status === "HEALTHY"
                       ? "positive"
                       : p.runtime_status === "READY"
-                        ? "accent"
+                        ? "neutral"
                         : p.runtime_status === "COOLDOWN" || p.runtime_status === "DEGRADED"
                           ? "caution"
                           : "neutral";
@@ -1310,7 +1499,11 @@ export default function SettingsPage() {
                           ? `冷却中 ${p.cooldown_remaining_s}s`
                           : p.runtime_status === "DEGRADED"
                             ? "降级重试"
-                            : "可选未配置";
+                            : ["UNCONFIGURED", "NOT_CONFIGURED", "OPTIONAL_UNCONFIGURED"].includes(
+                                  p.runtime_status,
+                                )
+                              ? "可选未配置"
+                              : "状态未知";
                   return (
                     <div
                       key={p.id}
@@ -1433,7 +1626,7 @@ export default function SettingsPage() {
           onRefresh={() => void loadAll(true, canAccessPrivate)}
           roleLabel={roleLabel}
           roleTone={roleTone}
-          isAdmin={canAccessPrivate}
+          isAdmin={role === "admin"}
           accessTierLabel={accessTierLabel}
           runtimeLabel={runtimeLabel}
         />
@@ -1459,8 +1652,8 @@ function Row({
 }) {
   return (
     <div className="flex items-baseline justify-between gap-3 border-b border-line/60 py-1 last:border-0">
-      <dt className="text-micro text-muted">{label}</dt>
-      <dd className="flex min-w-0 items-baseline gap-1.5 text-right">
+      <dt className="shrink-0 text-micro text-muted">{label}</dt>
+      <dd className="flex min-w-0 flex-wrap items-baseline justify-end gap-1.5 text-right">
         {pill ? (
           <>
             <Pill tone={pill.tone}>{pill.text}</Pill>

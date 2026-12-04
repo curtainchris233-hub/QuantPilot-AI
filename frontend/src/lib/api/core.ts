@@ -663,6 +663,7 @@ export type SystemHealth = {
     viewer_role: "admin" | "local_owner" | "public" | string;
     access_tier: "LOCAL_RESEARCH" | "LOCAL_DEV" | "ADMIN" | "PUBLIC_READ_ONLY" | string;
     can_execute_live?: boolean;
+    capabilities?: Record<string, unknown>;
   };
   subsystems?: {
     market_data?: SubsystemHealthItem;

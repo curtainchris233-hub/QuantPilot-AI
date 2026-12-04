@@ -1,6 +1,7 @@
 /** QuantPilot AI API client — engine domain module (split from lib/api.ts). */
 
 import {
+  ApiError,
   Portfolio,
   Strategy,
   request,
@@ -921,8 +922,17 @@ export type EngineFormalSignalItem = {
 
 export type EngineFormalSignalsListResponse = {
   count: number;
+  scope_total_count?: number;
   formal_active_count: number;
   research_active_count: number;
+  today_new_count?: number;
+  valid_now_count?: number;
+  expired_count?: number;
+  lifecycle_counts?: Record<string, number>;
+  status_counts?: Record<string, number>;
+  stale_active_reclassified_expired?: number;
+  as_of?: string | null;
+  timezone_policy_zh?: string | null;
   posterior_stats: {
     evaluated_5d_count?: number;
     win_rate_5d_pct?: number | null;
@@ -1527,6 +1537,13 @@ export type EngineAutopilotTestEmailResponse = {
 export function fetchShadowAutopilotStatus(): Promise<EngineAutopilotStatusResponse> {
   return request<EngineAutopilotStatusResponse>("/api/engine/autopilot/status", {
     timeoutMs: 20_000,
+  }).then((data) => {
+    if (!data || typeof data !== "object") {
+      throw new ApiError("模拟交易总览状态返回空响应，无法确认当前状态。", {
+        code: "EMPTY_RESPONSE",
+      });
+    }
+    return data;
   });
 }
 
@@ -1667,7 +1684,18 @@ export type ShadowArenaConsensusPick = {
   symbol: string;
   market: string;
   strategies_count: number;
+  strategy_instance_count?: number;
+  deduplicated_instance_count?: number;
   strategy_names_zh: string[];
+  contributions?: Array<{
+    deployment_id: number;
+    strategy_name_zh: string;
+    strategy_family_id: string;
+    strategy_family_zh: string;
+    actions: string[];
+    avg_weight_pct: number;
+    deduplicated_into_family: boolean;
+  }>;
   conviction_score: number;
   avg_target_weight_pct: number;
   latest_price: number;
@@ -1696,6 +1724,25 @@ export type EngineShadowArenaResponse = {
   arena_headline_zh: string;
   leaderboard: ShadowArenaLeaderboardItem[];
   consensus_picks: ShadowArenaConsensusPick[];
+  defensive_cash_parking_signals?: Array<{
+    symbol: string;
+    market: string;
+    family_count: number;
+    instance_count: number;
+    avg_target_weight_pct: number;
+    latest_price: number;
+    actions: string[];
+    status_label_zh: string;
+    contributions: Array<{
+      deployment_id: number;
+      strategy_name_zh: string;
+      strategy_family_id: string;
+      strategy_family_zh: string;
+      actions: string[];
+      avg_weight_pct: number;
+      deduplicated_into_family: boolean;
+    }>;
+  }>;
   allocation_plan: ShadowArenaAllocationItem[];
 };
 

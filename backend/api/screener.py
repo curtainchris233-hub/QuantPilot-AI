@@ -438,6 +438,7 @@ def scan_stocks(filters: Optional[Dict[str, Any]] = Body(default={})):
     max_pe = float(filters.get("max_pe", 999.0) if filters.get("max_pe") is not None else 999.0)
     sort_by = str(filters.get("sort_by") or "composite_score")
     sort_desc = bool(filters.get("sort_desc", True))
+    complete_analysis_only = bool(filters.get("complete_analysis_only", False))
     if sort_by not in SORTABLE_FIELDS:
         sort_by = "composite_score"
 
@@ -503,6 +504,29 @@ def scan_stocks(filters: Optional[Dict[str, Any]] = Body(default={})):
         score_method = inv_prov.get("method") or "measured_v2"
         score_status = (scores.get("data_quality") or {}).get("score_status") or "OK"
         inputs_complete = bool((scores.get("data_quality") or {}).get("inputs_complete", score_status == "OK"))
+        financial_inputs = [
+            "gross_margin",
+            "operating_margin",
+            "roe",
+            "revenue_growth_yoy",
+            "earnings_growth_yoy",
+            "debt_to_equity",
+            "current_ratio",
+            "pe_ttm",
+            "peg_ratio",
+            "fcf_to_revenue",
+        ]
+        measured_financial = (inv_prov.get("measured_inputs") or {})
+        measured_financial_count = sum(
+            1 for key in financial_inputs if measured_financial.get(key) is not None
+        )
+        financial_coverage_pct = round(
+            measured_financial_count / len(financial_inputs) * 100.0,
+            1,
+        )
+        missing_financial = [
+            key for key in financial_inputs if measured_financial.get(key) is None
+        ]
 
         inv_s = float(scores["investment_score"])
         tim_s = float(scores["timing_score"])
@@ -530,6 +554,11 @@ def scan_stocks(filters: Optional[Dict[str, Any]] = Body(default={})):
                 "composite_score": comp_s,
                 "score_status": score_status,
                 "inputs_complete": inputs_complete,
+                "formal_rank_eligible": inputs_complete,
+                "financial_inputs_measured": measured_financial_count,
+                "financial_inputs_expected": len(financial_inputs),
+                "financial_coverage_pct": financial_coverage_pct,
+                "missing_financial_inputs": missing_financial,
                 "score_method": score_method,
                 "fundamentals_status": inv_prov.get("status"),
                 "risk_inputs_status": rsk_prov.get("status"),
@@ -548,6 +577,7 @@ def scan_stocks(filters: Optional[Dict[str, Any]] = Body(default={})):
         "composite": 0,
         "pe": 0,
         "no_price": 0,
+        "incomplete_data": 0,
     }
 
     use_threads = (
@@ -591,6 +621,10 @@ def scan_stocks(filters: Optional[Dict[str, Any]] = Body(default={})):
 
         row = out["item"]
         all_items.append(row)
+
+        if complete_analysis_only and not row.get("inputs_complete"):
+            excluded["incomplete_data"] += 1
+            continue
 
         # Evaluate ALL failed thresholds to support accurate Near-Miss ranking (P1-03)
         miss_reasons: List[str] = []
@@ -644,7 +678,21 @@ def scan_stocks(filters: Optional[Dict[str, Any]] = Body(default={})):
         # Always keep None values at the bottom regardless of ascending/descending order!
         with_val = [r for r in rows if r.get(sort_by) is not None]
         without_val = [r for r in rows if r.get(sort_by) is None]
-        with_val.sort(key=lambda x: float(x.get(sort_by) or 0.0), reverse=sort_desc)
+        # Incomplete inputs can never outrank a complete analysis in the formal list.
+        if sort_desc:
+            with_val.sort(
+                key=lambda x: (
+                    0 if x.get("formal_rank_eligible", False) else 1,
+                    -float(x.get(sort_by) or 0.0),
+                )
+            )
+        else:
+            with_val.sort(
+                key=lambda x: (
+                    0 if x.get("formal_rank_eligible", False) else 1,
+                    float(x.get(sort_by) or 0.0),
+                )
+            )
         rows[:] = with_val + without_val
 
     _sort_rows(results)
@@ -659,6 +707,10 @@ def scan_stocks(filters: Optional[Dict[str, Any]] = Body(default={})):
         1 for r in all_items if r.get("fundamentals_status") not in (None, "OK", "NOT_APPLICABLE_CRYPTO")
     )
     degraded_inputs_count = sum(1 for r in all_items if not r.get("inputs_complete", True))
+    complete_analysis_count = len(all_items) - degraded_inputs_count
+    financial_complete_count = sum(
+        1 for r in all_items if r.get("financial_inputs_measured") == r.get("financial_inputs_expected")
+    )
     coverage_status = (
         "PARTIAL_SCAN_ERRORS"
         if failed_count > 0
@@ -691,6 +743,17 @@ def scan_stocks(filters: Optional[Dict[str, Any]] = Body(default={})):
         "failed_count": failed_count,
         "partial_fundamentals_count": partial_fund_count,
         "degraded_inputs_count": degraded_inputs_count,
+        "complete_analysis_count": complete_analysis_count,
+        "partial_analysis_count": degraded_inputs_count,
+        "financial_complete_count": financial_complete_count,
+        "analysis_coverage": {
+            "total_evaluated": len(all_items),
+            "complete_count": complete_analysis_count,
+            "partial_count": degraded_inputs_count,
+            "financial_complete_count": financial_complete_count,
+            "financial_inputs_expected": 10,
+            "definition_zh": "每只标的展示财报核心输入已获取数量；仅完整输入可进入正式排名，缺失项按中性分处理并在明细中披露。",
+        },
         "matches_count": len(results),
         "excluded": excluded,
         "score_formula": {
@@ -707,6 +770,7 @@ def scan_stocks(filters: Optional[Dict[str, Any]] = Body(default={})):
             "max_risk_score": max_risk,
             "min_composite_score": min_comp,
             "max_pe": max_pe,
+            "complete_analysis_only": complete_analysis_only,
             "sort_by": sort_by,
             "sort_desc": sort_desc,
         },

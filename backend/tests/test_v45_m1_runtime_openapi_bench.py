@@ -772,9 +772,20 @@ def test_e02_a39_openapi_typed_coverage_extra_keys_numpy_and_sync_gate(monkeypat
     )
     assert sync_proc.returncode == 0, sync_proc.stderr
 
-    # Verify frontend settings REACHABLE fix and BFF Contract 1 wiring
+    # Verify frontend settings uses the shared, fail-closed probe-status semantics
     settings_tsx = (REPO_ROOT / "frontend" / "src" / "app" / "settings" / "page.tsx").read_text(encoding="utf-8")
-    assert 'probe.status === "REACHABLE" || probe.status === "OK"' in settings_tsx
+    health_presentation_ts = (
+        REPO_ROOT / "frontend" / "src" / "lib" / "healthPresentation.ts"
+    ).read_text(encoding="utf-8")
+    assert "normalizeProbeStatus(probe.status)" in settings_tsx
+    assert "isHealthyProbeStatus(probe.status)" in settings_tsx
+    assert "normalizeProbeStatus(reachability.data.status)" in settings_tsx
+    assert "isHealthyProbeStatus(reachability.data.status)" in settings_tsx
+    assert 'probe.status === "REACHABLE" || probe.status === "OK"' not in settings_tsx
+    assert "export function normalizeProbeStatus(raw?: unknown): string" in health_presentation_ts
+    assert 'return typeof raw === "string" ? raw.trim().toUpperCase() : "";' in health_presentation_ts
+    assert "export function isHealthyProbeStatus(raw?: unknown): boolean" in health_presentation_ts
+    assert 'return status === "REACHABLE" || status === "OK";' in health_presentation_ts
     assert "local_owner" in settings_tsx
 
     bff_route = (REPO_ROOT / "frontend" / "src" / "app" / "api" / "qp" / "[...path]" / "route.ts").read_text(encoding="utf-8")
@@ -1321,6 +1332,7 @@ def test_a04_bff_route_ts_origin_token_floor_and_cloud_fallback(tmp_path: Path):
         src_route.read_text(encoding="utf-8")
         .replace('from "@/lib/auth"', 'from "./lib/auth"')
         .replace('from "@/lib/redis"', 'from "./lib/redis"')
+        .replace('from "@/lib/accessCapabilities"', 'from "./lib/accessCapabilities"')
     )
     (harness_dir / "route.ts").write_text(route_code, encoding="utf-8")
     (harness_dir / "lib" / "auth.ts").write_text(
@@ -1332,6 +1344,10 @@ def test_a04_bff_route_ts_origin_token_floor_and_cloud_fallback(tmp_path: Path):
     (harness_dir / "lib" / "redis.ts").write_text(
         "export async function checkRateLimit(_k: string, _o: unknown) { return { success: true, limit: 60, remaining: 59, reset: 0, backend: 'memory-fallback' as const }; }\n"
         "export async function checkDailyBudget(_k: string, _l = 20, _o?: { failClosed?: boolean }) { return { allowed: true, used: 1, limit: _l, remaining: Math.max(0, _l - 1), backend: 'memory-fallback' as const }; }\n",
+        encoding="utf-8",
+    )
+    (harness_dir / "lib" / "accessCapabilities.ts").write_text(
+        (REPO_ROOT / "frontend" / "src" / "lib" / "accessCapabilities.ts").read_text(encoding="utf-8"),
         encoding="utf-8",
     )
     (harness_dir / "tsconfig.json").write_text(
@@ -1350,6 +1366,7 @@ def test_a04_bff_route_ts_origin_token_floor_and_cloud_fallback(tmp_path: Path):
                     str(harness_dir / "route.ts"),
                     str(harness_dir / "lib" / "auth.ts"),
                     str(harness_dir / "lib" / "redis.ts"),
+                        str(harness_dir / "lib" / "accessCapabilities.ts"),
                 ],
             }
         ),

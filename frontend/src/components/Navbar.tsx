@@ -18,7 +18,6 @@ import {
   Menu,
   Moon,
   RefreshCw,
-  Search,
   Settings2,
   ShieldCheck,
   Sun,
@@ -28,6 +27,7 @@ import {
 } from "lucide-react";
 import { authClient } from "@/lib/auth-client";
 import {
+  ApiError,
   fetchExecutionOrders,
   fetchRiskPolicy,
   fetchTrendAlerts,
@@ -37,7 +37,6 @@ import {
   type TrendAlertItem,
 } from "@/lib/api";
 import {
-  POPULAR_SYMBOLS,
   RECENT_SYMBOLS_KEY,
   contextualSymbolHref,
   contextualSymbolModuleLabel,
@@ -51,6 +50,14 @@ import { MARKET_SWITCH_ITEMS, marketCodeForTab, marketLabel } from "@/lib/market
 import { usePresence } from "@/lib/motion";
 import { usePreferences } from "@/lib/preferences";
 import { useViewer } from "@/lib/viewer";
+import { useGlobalSymbolSearch } from "@/hooks/useGlobalSymbolSearch";
+import {
+  clampSearchIndex,
+  chooseSearchSubmission,
+  nextSearchIndex,
+  type GlobalSearchResult,
+} from "@/lib/globalSearch";
+import { liveRestrictionLabelZh } from "@/lib/accessCapabilities";
 import { AsyncJobsDrawer } from "@/components/AsyncJobsDrawer";
 import { SyncConflictModal } from "@/components/SyncConflictModal";
 import { IconSwap, useToast } from "@/components/motion";
@@ -84,12 +91,26 @@ export function rememberSymbol(symbol: string) {
   rememberSymbolGlobal(symbol);
 }
 
-function modeBadgeMeta(policy: RiskPolicyData | null): { label: string; dot: string } {
-  if (!policy) return { label: "模拟交易", dot: "bg-accent" };
+function modeBadgeMeta(
+  policy: RiskPolicyData | null,
+  error?: string | null,
+): { label: string; dot: string } {
+  if (!policy) {
+    return error
+      ? { label: "风控状态未知 · 实盘关闭", dot: "bg-caution" }
+      : { label: "风控状态未加载 · 实盘关闭", dot: "bg-lineStrong" };
+  }
   if (policy.kill_switch_active) return { label: "急停锁定", dot: "bg-negative" };
-  if (policy.execution_mode === "LIVE_AUTO") return { label: "全自动实盘", dot: "bg-positive" };
-  if (policy.execution_mode === "SEMI_AUTO") return { label: "人工确认执行", dot: "bg-caution" };
-  return { label: "模拟交易", dot: "bg-accent" };
+  if (policy.execution_mode === "LIVE_AUTO") {
+    return { label: "后端请求全自动 · 前端实盘关闭", dot: "bg-caution" };
+  }
+  if (policy.execution_mode === "SEMI_AUTO") {
+    return { label: "半自动设置 · 前端实盘关闭", dot: "bg-caution" };
+  }
+  if (policy.execution_mode === "READ_ONLY_PAPER") {
+    return { label: "模拟盘 · 实盘固定关闭", dot: "bg-accent" };
+  }
+  return { label: "风控模式未识别 · 实盘关闭", dot: "bg-caution" };
 }
 
 export function NavBar({
@@ -110,7 +131,13 @@ export function NavBar({
     accessTier,
     runtimeMode,
     canAccessPrivate,
+    canManageCloud,
     canMutateLocalResearch,
+    canManagePaperAccount,
+    liveChannelEnabled,
+    canExecuteLive,
+    canPlaceRealOrders,
+    liveRestrictionReason,
     isOffline,
     isVisitor,
     user,
@@ -119,6 +146,7 @@ export function NavBar({
     healthStatusLabelZh,
     healthImpactNoteZh,
     lastHealthCheckedAt,
+    sessionError,
     refreshHealth,
   } = useViewer();
   const isAdmin = role === "admin";
@@ -175,6 +203,8 @@ export function NavBar({
   const [recentAlerts, setRecentAlerts] = useState<TrendAlertItem[]>([]);
   const [pendingOrders, setPendingOrders] = useState<number>(0);
   const [policy, setPolicy] = useState<RiskPolicyData | null>(null);
+  const [privateDataError, setPrivateDataError] = useState<string | null>(null);
+  const [policyError, setPolicyError] = useState<string | null>(null);
   const [markingAll, setMarkingAll] = useState(false);
   const [probingHealth, setProbingHealth] = useState(false);
 
@@ -214,27 +244,46 @@ export function NavBar({
       setRecentAlerts([]);
       setPendingOrders(0);
       setPolicy(null);
+      setPrivateDataError(null);
+      setPolicyError(null);
       return;
     }
     let cancelled = false;
-    fetchTrendAlerts(true, 6)
-      .then((res) => {
-        if (!cancelled) {
-          setTrendUnread(res.unread_count || 0);
-          setRecentAlerts(res.items || []);
-        }
-      })
-      .catch(() => {});
-    fetchExecutionOrders({ status: "PENDING_CONFIRM", limit: 1 })
-      .then((res) => {
-        if (!cancelled) setPendingOrders(res.pending_confirm_count || 0);
-      })
-      .catch(() => {});
-    fetchRiskPolicy()
-      .then((res) => {
-        if (!cancelled) setPolicy(res);
-      })
-      .catch(() => {});
+    void Promise.allSettled([
+      fetchTrendAlerts(true, 6),
+      fetchExecutionOrders({ status: "PENDING_CONFIRM", limit: 1 }),
+      fetchRiskPolicy(),
+    ]).then(([alertsResult, ordersResult, policyResult]) => {
+      if (cancelled) return;
+      const failed: string[] = [];
+      if (alertsResult.status === "fulfilled") {
+        setTrendUnread(alertsResult.value.unread_count ?? 0);
+        setRecentAlerts(alertsResult.value.items ?? []);
+      } else {
+        setTrendUnread(0);
+        setRecentAlerts([]);
+        failed.push("走势提醒");
+      }
+      if (ordersResult.status === "fulfilled") {
+        setPendingOrders(ordersResult.value.pending_confirm_count ?? 0);
+      } else {
+        setPendingOrders(0);
+        failed.push("待确认委托");
+      }
+      if (policyResult.status === "fulfilled") {
+        setPolicy(policyResult.value);
+        setPolicyError(null);
+      } else {
+        setPolicy(null);
+        setPolicyError(
+          (policyResult.reason as ApiError)?.message || "风控策略读取失败",
+        );
+        failed.push("风控策略");
+      }
+      setPrivateDataError(
+        failed.length > 0 ? `${failed.join("、")}读取失败，相关数量未知。` : null,
+      );
+    });
     return () => {
       cancelled = true;
     };
@@ -349,26 +398,19 @@ export function NavBar({
     return () => document.removeEventListener("keydown", onKey);
   }, [drawerOpen]);
 
-  // Smart symbol suggestions matching ticker, Chinese/English names, and numeric A/HK codes
+  // Search results come from the backend symbol index. The explicitly-labelled
+  // local shortcuts below the search box never impersonate a backend result.
   const normalizedQuery = useMemo(() => normalizeSymbolInput(query), [query]);
   const queryValidation = useMemo(() => isValidNavigableSymbol(query), [query]);
   const [hasKeyboardSelection, setHasKeyboardSelection] = useState(false);
-  const matchedSymbols = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    if (!q) return POPULAR_SYMBOLS.slice(0, 6);
-    return POPULAR_SYMBOLS.filter(
-      (p) =>
-        p.symbol.toLowerCase().includes(q) ||
-        p.name.toLowerCase().includes(q) ||
-        p.aliases.some((a) => a.includes(q)),
-    ).slice(0, 6);
-  }, [query]);
+  const remoteSearch = useGlobalSymbolSearch(query);
+  const matchedSymbols = remoteSearch.items;
 
   useEffect(() => {
     setActiveSearchIdx(0);
     setHasKeyboardSelection(false);
     if (!query.trim()) setSearchError(null);
-  }, [query]);
+  }, [query, matchedSymbols]);
 
   const navigateSymbol = useCallback(
     (raw: string, dest: "contextual" | "stock" | "trend" | "research" | "predictions" = "stock") => {
@@ -414,6 +456,22 @@ export function NavBar({
     router.push(loginHref);
   }, [router, loginHref]);
 
+  const activateSearchResult = useCallback(
+    (match: GlobalSearchResult) => {
+      if (!match.selectable) {
+        setSearchError(
+          `${match.symbol} 当前为「${match.supportLabel}」${
+            match.reasonZh ? `：${match.reasonZh}` : "，暂不能直接打开。"
+          }`,
+        );
+        setSearchFocused(true);
+        return;
+      }
+      navigateSymbol(match.canonicalSymbol || match.symbol, "contextual");
+    },
+    [navigateSymbol],
+  );
+
   const submitSearch = useCallback(
     (e: React.FormEvent) => {
       e.preventDefault();
@@ -425,17 +483,19 @@ export function NavBar({
         return;
       }
       if (hasKeyboardSelection && matchedSymbols[activeSearchIdx]) {
-        navigateSymbol(matchedSymbols[activeSearchIdx].symbol, "contextual");
+        activateSearchResult(matchedSymbols[activeSearchIdx]);
         return;
       }
-      const exactMatch = POPULAR_SYMBOLS.find(
-        (p) =>
-          p.symbol.toLowerCase() === qLow ||
-          p.name.toLowerCase() === qLow ||
-          p.aliases.some((a) => a.toLowerCase() === qLow),
-      );
-      if (exactMatch) {
-        navigateSymbol(exactMatch.symbol, "contextual");
+      const choice = chooseSearchSubmission(raw, matchedSymbols);
+      if (choice.kind === "result") {
+        activateSearchResult(choice.match);
+        return;
+      }
+      if (choice.kind === "disambiguate") {
+        setSearchError(
+          `找到 ${choice.count} 个可能匹配的标的，请用 ↑↓ 选择后再按 Enter。`,
+        );
+        setSearchFocused(true);
         return;
       }
       const check = isValidNavigableSymbol(raw);
@@ -446,7 +506,15 @@ export function NavBar({
       }
       navigateSymbol(check.normalized, "contextual");
     },
-    [query, hasKeyboardSelection, matchedSymbols, activeSearchIdx, navigateSymbol, navigateAdminLogin],
+    [
+      query,
+      hasKeyboardSelection,
+      matchedSymbols,
+      activeSearchIdx,
+      activateSearchResult,
+      navigateSymbol,
+      navigateAdminLogin,
+    ],
   );
 
   const handleSignOut = useCallback(async () => {
@@ -476,8 +544,12 @@ export function NavBar({
       setTrendUnread(0);
       setRecentAlerts([]);
       toast({ tone: "success", title: "已将所有结构提醒标为已读", durationMs: 2500 });
-    } catch {
-      toast({ tone: "danger", title: "标记已读失败", description: "请稍后重试。" });
+    } catch (e) {
+      toast({
+        tone: "danger",
+        title: "标记已读失败",
+        description: (e as ApiError)?.message || "请稍后重试。",
+      });
     } finally {
       setMarkingAll(false);
     }
@@ -490,7 +562,13 @@ export function NavBar({
         setTrendUnread(r.unread_count);
         setRecentAlerts((prev) => prev.filter((x) => x.id !== al.id));
       })
-      .catch(() => {});
+      .catch((e) => {
+        toast({
+          tone: "danger",
+          title: "提醒状态更新失败",
+          description: (e as ApiError)?.message || "提醒内容仍保留，请稍后重试。",
+        });
+      });
   };
 
   const handleManualHealthProbe = async () => {
@@ -504,7 +582,7 @@ export function NavBar({
   };
 
   const totalNotif = trendUnread + pendingOrders;
-  const modeMeta = modeBadgeMeta(policy);
+  const modeMeta = modeBadgeMeta(policy, policyError);
   const recentModuleLabel = useMemo(() => contextualSymbolModuleLabel(pathname), [pathname]);
 
   const currentSession = useMemo(
@@ -521,6 +599,39 @@ export function NavBar({
         Icon: WifiOff,
       };
     }
+    if (healthStatus === "stale") {
+      return {
+        labelZh: "状态快照已过期",
+        toneClass: "border-caution/40 bg-cautionSoft/85 text-caution",
+        dotClass: "bg-caution",
+        Icon: RefreshCw,
+      };
+    }
+    if (healthStatus === "degraded") {
+      return {
+        labelZh: "部分服务降级或受限",
+        toneClass: "border-caution/40 bg-cautionSoft/85 text-caution",
+        dotClass: "bg-caution",
+        Icon: RefreshCw,
+      };
+    }
+    if (healthStatus === "unknown" || healthStatus === "checking") {
+      return {
+        labelZh:
+          healthStatus === "checking" ? "正在核验服务状态" : "服务状态未知",
+        toneClass: "border-lineStrong bg-panelAlt text-inkSoft",
+        dotClass: "bg-lineStrong",
+        Icon: RefreshCw,
+      };
+    }
+    if (healthStatus === "restricted") {
+      return {
+        labelZh: "公开只读 · 诊断受限",
+        toneClass: "border-accent/35 bg-accentSoft/85 text-accentStrong",
+        dotClass: "bg-accent",
+        Icon: ShieldCheck,
+      };
+    }
     if (runtimeMode === "local_research") {
       return {
         labelZh: "本地研究",
@@ -530,12 +641,15 @@ export function NavBar({
       };
     }
     return {
-      labelZh: "云端已连接",
+      labelZh:
+        runtimeMode === "cloud"
+          ? "云端后端状态已明确确认"
+          : "开发环境后端状态已明确确认",
       toneClass: "border-positive/35 bg-positiveSoft/85 text-positive",
       dotClass: "bg-positive",
       Icon: Cloud,
     };
-  }, [isOffline, runtimeMode]);
+  }, [isOffline, runtimeMode, healthStatus]);
 
   const subsystemRows = useMemo(() => {
     const subV2 = health?.subsystems_v2;
@@ -549,55 +663,62 @@ export function NavBar({
           : runtimeMode === "local_research"
             ? "本地研究模式（真实券商已隔离）"
             : "已授权账户模式",
-        fallbackStatus: legacy?.auth_role?.status || (isVisitor ? "PUBLIC_READ_ONLY" : "OK"),
+        fallbackStatus: legacy?.auth_role?.status || accessTier,
       },
       {
         key: "local_engine",
         name: "本地分析引擎",
         fallbackDesc: "历史行情读取、回测与后台任务处理",
-        fallbackStatus: health ? "OK" : "STANDBY",
+        fallbackStatus: "UNKNOWN",
       },
       {
         key: "data_feeds",
         name: "多市场行情源",
         fallbackDesc: legacy?.market_data?.label_zh || "美股、港股、A 股与加密行情获取",
-        fallbackStatus: legacy?.market_data?.status || (health ? "OK" : "UNKNOWN"),
+        fallbackStatus: legacy?.market_data?.status || "UNKNOWN",
       },
       {
         key: "cloud_api",
         name: "云端同步服务",
         fallbackDesc: "自选清单、偏好与策略草稿同步",
-        fallbackStatus: isOffline ? "OFFLINE" : health ? "OK" : "STANDBY",
+        fallbackStatus: isOffline ? "OFFLINE" : "UNKNOWN",
       },
       {
         key: "background_scan",
         name: "后台巡检任务",
         fallbackDesc: legacy?.scheduler_worker?.label_zh || "定时扫描跨市场异动与策略信号",
-        fallbackStatus: legacy?.scheduler_worker?.status || "STANDBY",
+        fallbackStatus: legacy?.scheduler_worker?.status || "UNKNOWN",
       },
       {
         key: "daily_report_scheduler",
         name: "每日早报定时",
         fallbackDesc: "每天 08:00 自动生成跨市场行动早报",
-        fallbackStatus: runtimeMode === "local_research" ? "DISABLED_LOCAL" : "STANDBY",
+        fallbackStatus: runtimeMode === "local_research" ? "DISABLED_LOCAL" : "UNKNOWN",
       },
       {
         key: "notification_channels",
         name: "邮件提醒通道",
         fallbackDesc: legacy?.email_push?.label_zh || "交易机会提醒与早报邮件发送",
-        fallbackStatus: legacy?.email_push?.status || "UNCONFIGURED",
+        fallbackStatus: legacy?.email_push?.status || "UNKNOWN",
       },
       {
         key: "broker_execution",
         name: "风控与实盘安全锁",
-        fallbackDesc: legacy?.broker_trading?.label_zh || "真实资金默认关闭，服务端风控守护",
-        fallbackStatus: legacy?.broker_trading?.status || "READY",
+        fallbackDesc:
+          legacy?.broker_trading?.label_zh ||
+          "真实资金通道固定关闭，前端不提供真实下单入口",
+        fallbackStatus: legacy?.broker_trading?.status || "UNKNOWN",
       },
       {
         key: "database",
         name: "数据存储服务",
         fallbackDesc: health?.database_connected ? "策略账本与历史记录正常落盘" : "等待数据库连接",
-        fallbackStatus: health?.database_connected ? "OK" : health ? "DEGRADED" : "UNKNOWN",
+        fallbackStatus:
+          typeof health?.database_connected === "boolean"
+            ? health.database_connected
+              ? "OK"
+              : "DEGRADED"
+            : "UNKNOWN",
       },
     ];
     return labels.map((item) => {
@@ -609,7 +730,7 @@ export function NavBar({
         desc: entry?.label_zh || entry?.message || entry?.detail || item.fallbackDesc,
       };
     });
-  }, [health, isVisitor, runtimeMode, isOffline]);
+  }, [accessTier, health, isVisitor, runtimeMode, isOffline]);
 
   const renderNotifPopover = (alignClass = "right-0 top-11") => (
     <NotificationPopover
@@ -623,6 +744,7 @@ export function NavBar({
       pendingOrders={pendingOrders}
       recentAlerts={recentAlerts}
       markingAll={markingAll}
+      dataError={privateDataError}
       loginHref={loginHref}
       onMarkAllRead={handleMarkAllRead}
       onClickAlert={handleClickAlert}
@@ -778,6 +900,12 @@ export function NavBar({
               queryValid={queryValidation.valid}
               searchFocused={searchFocused}
               searchError={searchError}
+              remoteSearchError={remoteSearch.error}
+              searchLoading={remoteSearch.loading}
+              searchDebouncing={remoteSearch.debouncing}
+              searchPartial={remoteSearch.partial}
+              searchTotal={remoteSearch.total}
+              searchWarnings={remoteSearch.warnings}
               presenceMounted={searchPresence.mounted}
               presenceState={searchPresence.state}
               matchedSymbols={matchedSymbols}
@@ -797,17 +925,26 @@ export function NavBar({
               }}
               onSubmit={submitSearch}
               onArrowMove={(delta) => {
+                if (matchedSymbols.length === 0) return;
                 setHasKeyboardSelection(true);
-                setActiveSearchIdx((i) => (i + delta + matchedSymbols.length) % matchedSymbols.length);
+                setActiveSearchIdx((i) =>
+                  nextSearchIndex(i, delta, matchedSymbols.length),
+                );
               }}
               onEscape={() => {
                 setSearchFocused(false);
                 setHasKeyboardSelection(false);
                 setSearchError(null);
               }}
-              onHoverIdx={setActiveSearchIdx}
+              onHoverIdx={(idx) => {
+                setHasKeyboardSelection(true);
+                setActiveSearchIdx(clampSearchIndex(idx, matchedSymbols.length));
+              }}
               onNavigate={navigateSymbol}
+              onActivateResult={activateSearchResult}
+              onUnsupportedResult={activateSearchResult}
               onNavigateAdminLogin={navigateAdminLogin}
+              onRetrySearch={remoteSearch.retry}
               onTogglePin={togglePinSymbol}
             />
 
@@ -815,7 +952,11 @@ export function NavBar({
               <button
                 type="button"
                 onClick={() => setNotifOpen((o) => !o)}
-                aria-label="查看提醒与待确认"
+                aria-label={
+                  canAccessPrivate && privateDataError
+                    ? "查看提醒与待确认，部分数据读取失败"
+                    : "查看提醒与待确认"
+                }
                 aria-expanded={notifOpen}
                 className="pressable relative flex h-8 w-8 items-center justify-center rounded-control text-inkSoft hover:bg-panelAlt hover:text-ink"
               >
@@ -823,6 +964,11 @@ export function NavBar({
                 {totalNotif > 0 ? (
                   <span
                     className="animate-qp-badge-pop absolute right-1 top-1 h-2 w-2 rounded-full bg-negative ring-2 ring-panelSolid"
+                    aria-hidden
+                  />
+                ) : canAccessPrivate && privateDataError ? (
+                  <span
+                    className="absolute right-1 top-1 h-2 w-2 rounded-full bg-caution ring-2 ring-panelSolid"
                     aria-hidden
                   />
                 ) : null}
@@ -854,7 +1000,7 @@ export function NavBar({
                 <div
                   role="menu"
                   aria-label="账户菜单"
-                  className="absolute right-0 top-10 z-50 w-60 rounded-card border border-line bg-panelSolid p-1.5 shadow-raised"
+                  className="absolute right-0 top-10 z-50 max-h-[calc(100vh-72px)] w-60 overflow-y-auto rounded-card border border-line bg-panelSolid p-1.5 shadow-raised"
                 >
                   <div className="border-b border-line px-2.5 py-2">
                     <div className="flex items-center gap-1.5 text-micro font-semibold text-ink">
@@ -864,6 +1010,45 @@ export function NavBar({
                     <div className="num mt-0.5 truncate text-nano text-muted">
                       {user?.email || runtimeBanner.labelZh}
                     </div>
+                    {sessionError ? (
+                      <div
+                        role="alert"
+                        className="mt-1 rounded-control border border-negative/30 bg-negativeSoft/80 px-1.5 py-1 text-nano leading-relaxed text-negative"
+                      >
+                        {sessionError}
+                      </div>
+                    ) : null}
+                    <dl className="mt-1.5 space-y-0.5 text-nano">
+                      <div className="flex items-center justify-between gap-2">
+                        <dt className="text-muted">云端管理</dt>
+                        <dd className={canManageCloud ? "text-positive" : "text-muted"}>
+                          {canManageCloud ? "允许" : "未授权或未确认"}
+                        </dd>
+                      </div>
+                      <div className="flex items-center justify-between gap-2">
+                        <dt className="text-muted">模拟盘管理</dt>
+                        <dd className={canManagePaperAccount ? "text-positive" : "text-muted"}>
+                          {canManagePaperAccount ? "允许" : "未授权或未确认"}
+                        </dd>
+                      </div>
+                      <div className="flex items-center justify-between gap-2">
+                        <dt className="text-muted">实盘通道</dt>
+                        <dd className={liveChannelEnabled ? "text-caution" : "text-muted"}>
+                          {liveChannelEnabled ? "后端报告已配置 · 前端锁定" : "固定关闭或未确认"}
+                        </dd>
+                      </div>
+                      <div className="flex items-center justify-between gap-2">
+                        <dt className="text-muted">真实下单</dt>
+                        <dd className="text-muted">
+                          {canPlaceRealOrders ? "已授权" : "不提供 · 前端硬锁"}
+                        </dd>
+                      </div>
+                    </dl>
+                    <p className="mt-1 text-nano leading-relaxed text-muted">
+                      {canExecuteLive
+                        ? "后端报告实盘执行能力已明确满足；本前端仍不提供真实下单入口。"
+                        : `管理员角色不等于实盘许可。${liveRestrictionLabelZh(liveRestrictionReason)}`}
+                    </p>
                   </div>
 
                   <Link
@@ -1053,13 +1238,19 @@ export function NavBar({
             <button
               type="button"
               onClick={() => setNotifOpen((o) => !o)}
-              aria-label="查看提醒与待确认"
+              aria-label={
+                canAccessPrivate && privateDataError
+                  ? "查看提醒与待确认，部分数据读取失败"
+                  : "查看提醒与待确认"
+              }
               aria-expanded={notifOpen}
               className="pressable relative flex h-10 w-10 items-center justify-center rounded-control text-inkSoft hover:bg-panelAlt"
             >
               <Bell className="h-4 w-4" aria-hidden />
               {totalNotif > 0 ? (
                 <span className="animate-qp-badge-pop absolute right-2 top-2 h-2 w-2 rounded-full bg-negative ring-2 ring-panelSolid" />
+              ) : canAccessPrivate && privateDataError ? (
+                <span className="absolute right-2 top-2 h-2 w-2 rounded-full bg-caution ring-2 ring-panelSolid" />
               ) : null}
             </button>
             {renderNotifPopover("right-0 top-11")}
@@ -1076,48 +1267,65 @@ export function NavBar({
         </div>
 
         <div className="flex items-center gap-2 border-t border-line px-2 py-1.5">
-          <form onSubmit={submitSearch} className="flex min-w-0 flex-1" role="search">
-            <label htmlFor="symbol-search-mobile" className="sr-only">
-              搜索股票代码或名称
-            </label>
-            <div
-              className={clsx(
-                "flex h-9 w-full items-center gap-1.5 rounded-pill border bg-panelAlt px-2.5",
-                searchError ? "border-negative/60" : "border-line focus-within:border-accent/55",
-              )}
-            >
-              <Search className="h-3.5 w-3.5 shrink-0 text-muted" aria-hidden />
-              <input
-                id="symbol-search-mobile"
-                ref={mobileSearchRef}
-                value={query}
-                onChange={(e) => {
-                  setQuery(e.target.value);
-                  if (searchError) setSearchError(null);
-                }}
-                placeholder="搜代码/名称（如 AAPL、00700）"
-                autoComplete="off"
-                spellCheck={false}
-                className="w-full min-w-0 bg-transparent text-label text-ink placeholder:text-mutedSoft focus:outline-none"
-              />
-              {query ? (
-                <button
-                  type="button"
-                  aria-label="清空搜索"
-                  onClick={() => {
-                    setQuery("");
-                    setSearchError(null);
-                  }}
-                  className="shrink-0 text-muted hover:text-ink"
-                >
-                  <X className="h-3 w-3" aria-hidden />
-                </button>
-              ) : null}
-            </div>
-            <button type="submit" className="sr-only">
-              搜索
-            </button>
-          </form>
+          <div className="min-w-0 flex-1">
+            <GlobalSymbolSearch
+              compact
+              inputId="glacier-global-search-mobile"
+              listboxId="glacier-global-search-mobile-listbox"
+              topSearchRef={mobileSearchRef}
+              query={query}
+              normalizedQuery={normalizedQuery}
+              queryValid={queryValidation.valid}
+              searchFocused={searchFocused}
+              searchError={searchError}
+              remoteSearchError={remoteSearch.error}
+              searchLoading={remoteSearch.loading}
+              searchDebouncing={remoteSearch.debouncing}
+              searchPartial={remoteSearch.partial}
+              searchTotal={remoteSearch.total}
+              searchWarnings={remoteSearch.warnings}
+              presenceMounted={searchPresence.mounted}
+              presenceState={searchPresence.state}
+              matchedSymbols={matchedSymbols}
+              activeSearchIdx={activeSearchIdx}
+              pinnedSymbols={pinnedSymbols}
+              recent={recent}
+              recentModuleLabel={recentModuleLabel}
+              onFocusChange={setSearchFocused}
+              onQueryChange={(value) => {
+                setQuery(value);
+                if (searchError) setSearchError(null);
+              }}
+              onClear={() => {
+                setQuery("");
+                setSearchError(null);
+                mobileSearchRef.current?.focus();
+              }}
+              onSubmit={submitSearch}
+              onArrowMove={(delta) => {
+                if (matchedSymbols.length === 0) return;
+                setHasKeyboardSelection(true);
+                setActiveSearchIdx((index) =>
+                  nextSearchIndex(index, delta, matchedSymbols.length),
+                );
+              }}
+              onEscape={() => {
+                setSearchFocused(false);
+                setHasKeyboardSelection(false);
+                setSearchError(null);
+              }}
+              onHoverIdx={(idx) => {
+                setHasKeyboardSelection(true);
+                setActiveSearchIdx(clampSearchIndex(idx, matchedSymbols.length));
+              }}
+              onNavigate={navigateSymbol}
+              onActivateResult={activateSearchResult}
+              onUnsupportedResult={activateSearchResult}
+              onNavigateAdminLogin={navigateAdminLogin}
+              onRetrySearch={remoteSearch.retry}
+              onTogglePin={togglePinSymbol}
+            />
+          </div>
           <>{marketStatus}</>
         </div>
 

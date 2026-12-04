@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { expect, test } from "@playwright/test";
 import {
+  freezeDeterministicClock,
   installDeterministicApi,
   isLiveApiMode,
   loadPagesContract,
@@ -79,6 +80,7 @@ test.describe("视觉回归基线（真实实现 × 确定性数据）", () => {
       test(`${pageContract.id} ${pageContract.name} · ${THEME_LABEL[theme]}主题`, async ({ page }, testInfo) => {
         await page.setViewportSize(VIEWPORT);
         await primeDeterministicPrefs(page, { theme });
+        await freezeDeterministicClock(page);
         await installDeterministicApi(page);
         await page.goto(pageContract.route_entry, { waitUntil: "domcontentloaded", timeout: 45_000 });
         await waitForVisualStable(page);

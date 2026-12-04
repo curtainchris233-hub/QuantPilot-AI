@@ -138,6 +138,10 @@ def test_sec02_sec03_cloud_public_writes_emails_and_overrides_blocked(monkeypatc
 
 
 def test_sec04_ssrf_guard_llm_key_theft_and_fernet_storage(monkeypatch):
+    monkeypatch.setattr(
+        "security.url_guard._resolve_host_ips",
+        lambda host, port: iter(["1.1.1.1"]),
+    )
     blocked_urls = [
         "http://127.0.0.1:8000/secret",
         "http://localhost:5000/admin",

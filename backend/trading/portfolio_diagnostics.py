@@ -34,6 +34,15 @@ from services.fx_rates import (
     infer_native_currency,
     normalize_currency_code,
 )
+from services.risk_contract import (
+    STATUS_AVAILABLE,
+    STATUS_NOT_APPLICABLE,
+    TAIL_RISK_MIN_RETURNS,
+    build_risk_contract,
+    metric_contract,
+    sample_status,
+    tail_risk_metric_contracts,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -588,6 +597,79 @@ def _evaluate_hedge_candidates(
     return out
 
 
+def _portfolio_risk_contract(
+    *,
+    display_currency: str,
+    fx_quality: str,
+    rates_per_usd: Dict[str, float],
+    rets_df: Optional[pd.DataFrame],
+    var_95_1d_pct: Optional[float],
+    cvar_95_1d_pct: Optional[float],
+    beta_source: str,
+) -> Dict[str, Any]:
+    sample_count = int(len(rets_df)) if rets_df is not None else 0
+    tail_contracts = tail_risk_metric_contracts(sample_count=sample_count)
+    if sample_count == 0:
+        volatility_status = "NO_SAMPLE"
+    elif sample_count < 2:
+        volatility_status = "INSUFFICIENT_SAMPLE"
+    else:
+        volatility_status = STATUS_AVAILABLE
+    return build_risk_contract(
+        scope="PORTFOLIO_DIAGNOSTICS",
+        scope_label_zh="组合风险（当前持仓/观察篮子的对齐收盘收益，非模拟账本）",
+        interval_label="1D",
+        start_date=str(rets_df.index[0]) if rets_df is not None and len(rets_df) else None,
+        end_date=str(rets_df.index[-1]) if rets_df is not None and len(rets_df) else None,
+        valuation_observations=(sample_count + 1) if sample_count else 0,
+        return_samples=sample_count,
+        periods_per_year=252,
+        currency={
+            "basis": "USD_VALUATION_ANCHOR",
+            "display_currency": display_currency,
+            "fx_conversion_applied": True,
+            "fx_quality": fx_quality,
+            "rates_per_usd": rates_per_usd,
+            "notes_zh": "持仓先按美元估值锚折算，再投影到展示币种；汇率快照只来自服务端。",
+        },
+        costs={
+            "included_in_returns": False,
+            "commission_paid": None,
+            "slippage_paid": None,
+            "total_fees_paid": None,
+            "cost_drag_pct": None,
+            "method": "市场收盘收益诊断，不含佣金、滑点、税费或调仓摩擦",
+        },
+        benchmark={
+            "symbol": "SPY",
+            "source": beta_source,
+            "return_comparison_available": False,
+        },
+        metrics={
+            "max_drawdown_pct": metric_contract(
+                status=STATUS_NOT_APPLICABLE,
+                method="组合诊断接口不持有组合日频净值曲线，故不计算最大回撤",
+                sample_count=sample_count,
+                value_field="max_drawdown_pct",
+                details={"use_instead": "模拟组合风险或策略回测的最大回撤"},
+            ),
+            "annualized_volatility_pct": metric_contract(
+                status=volatility_status,
+                method="对齐日简单收益的 Ledoit-Wolf 协方差年化（252 个交易日）",
+                sample_count=sample_count,
+                value_field="annualized_vol_pct",
+                minimum_samples=2,
+            ),
+            **tail_contracts,
+        },
+        notes_zh=[
+            "区间从当前可对齐样本的首个收益日开始，截止最后一个共同收盘日。",
+            "年化周期固定 252；VaR/CVaR 使用 1 日历史尾部，正数表示亏损。",
+            "少于 60 个收益样本时，尾部风险保持 null 并标记为历史不足。",
+        ],
+    )
+
+
 def compute_portfolio_diagnostics(
     *,
     base_currency: str = "CNY",
@@ -636,6 +718,15 @@ def compute_portfolio_diagnostics(
 
     rets_df, align_mode = _build_aligned_returns(symbols, bars_by_symbol)
     if rets_df is None or len(rets_df.columns) < 2:
+        risk_contract = _portfolio_risk_contract(
+            display_currency=disp_ccy,
+            fx_quality=fx_snap["fx_quality"],
+            rates_per_usd=rates_per_usd,
+            rets_df=None,
+            var_95_1d_pct=None,
+            cvar_95_1d_pct=None,
+            beta_source="NOT_AVAILABLE",
+        )
         return {
             "available": False,
             "reason": "历史收盘 K 线不足（至少需 2 只标具备 20 个共同交易日），暂无法构建稳健相关性矩阵。",
@@ -645,6 +736,7 @@ def compute_portfolio_diagnostics(
             "fx_quality": fx_snap["fx_quality"],
             "fx_rates_per_usd": rates_per_usd,
             "as_of": datetime.now(timezone.utc).isoformat(),
+            "risk_contract": risk_contract,
         }
 
     active_symbols = list(rets_df.columns)
@@ -675,7 +767,15 @@ def compute_portfolio_diagnostics(
     port_daily_series = pd.Series(port_daily_arr, index=rets_df.index)
     q05 = float(np.percentile(port_daily_arr, 5))
     tail_05 = port_daily_arr[port_daily_arr <= q05]
-    cvar_95_1d_pct = round(max(0.0, -float(np.mean(tail_05)) * 100.0), 2) if len(tail_05) > 0 else 0.0
+    tail_status = sample_status(len(port_daily_arr), TAIL_RISK_MIN_RETURNS)
+    if tail_status == STATUS_AVAILABLE:
+        var_95_1d_pct: Optional[float] = round(max(0.0, -q05 * 100.0), 2)
+        cvar_95_1d_pct: Optional[float] = (
+            round(max(0.0, -float(np.mean(tail_05)) * 100.0), 2) if len(tail_05) > 0 else var_95_1d_pct
+        )
+    else:
+        var_95_1d_pct = None
+        cvar_95_1d_pct = None
 
     hhi = float(np.sum(weights**2))
     effective_bets = round(1.0 / max(hhi, 1e-9), 2)
@@ -707,11 +807,13 @@ def compute_portfolio_diagnostics(
     avg_pairwise_corr = round(float(np.mean(all_off_diag)), 3) if all_off_diag else 0.0
 
     # Multi-FX Equity Totals
-    multi_fx_totals: Dict[str, Dict[str, float]] = {}
+    multi_fx_totals: Dict[str, Dict[str, Any]] = {}
     for c_code in SUPPORTED_DISPLAY_CURRENCIES:
         eq_c = round(total_equity_usd * cross_rate("USD", c_code, rates_per_usd), 2)
         hold_c = round(holdings_usd * cross_rate("USD", c_code, rates_per_usd), 2)
-        cvar_amt_c = round(hold_c * (cvar_95_1d_pct / 100.0), 2)
+        cvar_amt_c = (
+            round(hold_c * (cvar_95_1d_pct / 100.0), 2) if cvar_95_1d_pct is not None else None
+        )
         multi_fx_totals[c_code] = {
             "total_equity": eq_c,
             "holdings_value": hold_c,
@@ -790,6 +892,16 @@ def compute_portfolio_diagnostics(
         regime_verdict = "BALANCED"
         regime_label_zh = f"跨资产分散度良好（分散化降波收益 {div_benefit_pct:.1f}% · 有效押注 {effective_bets:.2f}）"
 
+    risk_contract = _portfolio_risk_contract(
+        display_currency=disp_ccy,
+        fx_quality=fx_snap["fx_quality"],
+        rates_per_usd=rates_per_usd,
+        rets_df=rets_df,
+        var_95_1d_pct=var_95_1d_pct,
+        cvar_95_1d_pct=cvar_95_1d_pct,
+        beta_source=beta_source,
+    )
+
     return {
         "available": True,
         "as_of": datetime.now(timezone.utc).isoformat(),
@@ -801,6 +913,7 @@ def compute_portfolio_diagnostics(
         "display_currency": disp_ccy,
         "fx_quality": fx_snap["fx_quality"],
         "fx_rates_per_usd": rates_per_usd,
+        "risk_contract": risk_contract,
         "multi_fx_totals": multi_fx_totals,
         "summary": {
             "symbols_count": n_sym,
@@ -810,7 +923,11 @@ def compute_portfolio_diagnostics(
             "beta_source": beta_source,
             "annualized_vol_pct": port_vol_ann_pct,
             "diversification_benefit_pct": div_benefit_pct,
+            "var_95_1d_pct": var_95_1d_pct,
             "cvar_95_1d_pct": cvar_95_1d_pct,
+            "tail_risk_status": tail_status,
+            "sample_count": int(len(rets_df)),
+            "annualization_periods": 252,
             "avg_pairwise_corr": avg_pairwise_corr,
             "ledoit_wolf_shrinkage": shrinkage,
             "verdict": regime_verdict,

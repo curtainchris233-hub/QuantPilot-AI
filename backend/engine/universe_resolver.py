@@ -97,7 +97,16 @@ def resolve_universe(
     if ref_low in ("watchlist:all", "watchlist", "all_watchlist"):
         raw = [str(it.get("canonical_symbol") or it.get("symbol") or "") for it in wl_items]
         syms = _canonicalize_unique(raw, limit=max_symbols)
-        return syms, "watchlist:all", f"全部自选池（取前 {len(syms)} / 共 {len(wl_items)} 只）", name_map
+        source_identity_count = sum(1 for it in wl_items if it.get("source_rank") is not None)
+        additional_count = max(0, len(wl_items) - source_identity_count)
+        if len(syms) < len(raw) or len(raw) > max_symbols:
+            label = f"全部自选池（显式限制前 {len(syms)} / 共 {len(raw)} 只）"
+        else:
+            label = (
+                f"全部自选池（全量 {len(syms)} 只；"
+                f"源身份 {source_identity_count} 只 + 本地额外 {additional_count} 只）"
+            )
+        return syms, "watchlist:all", label, name_map
 
     # 2. Specific Watchlist Group by ID or name (`group:12` or `group:02｜半导体与存储`)
     if ref_low.startswith("group:"):

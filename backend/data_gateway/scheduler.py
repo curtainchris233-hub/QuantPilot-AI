@@ -118,6 +118,55 @@ def shadow_autopilot_job():
         logger.warning(f"Error in shadow autopilot job: {e}")
 
 
+def universe_scan_job(*, now=None):
+    """Run one durable full-watchlist scan per scheduled slot.
+
+    The stable slot key makes a scheduler retry idempotent while still allowing
+    the next scheduled period to pick up newly added watchlist symbols.
+    ``now`` is a testability seam; production callers keep the default clock.
+    """
+    from datetime import datetime, timezone
+
+    started_at = now or datetime.now(timezone.utc)
+    if started_at.tzinfo is None:
+        started_at = started_at.replace(tzinfo=timezone.utc)
+    else:
+        started_at = started_at.astimezone(timezone.utc)
+    slot_key = f"universe-scan:{started_at.strftime('%Y%m%dT%H')}"
+    try:
+        from worker import run_universe_scan
+
+        result = run_universe_scan(
+            scope_type="all_watchlist",
+            scope_key="all",
+            idempotency_key=slot_key,
+        )
+        logger.info(
+            "Scheduled universe scan finished: skipped=%s run_id=%s status=%s processed=%s",
+            result.get("skipped", False),
+            result.get("run_id"),
+            result.get("status"),
+            result.get("processed_count", 0),
+        )
+        return result
+    except Exception as exc:
+        logger.warning("Error in scheduled universe scan: %s", exc)
+        try:
+            from services.realtime_monitor import record_job_run
+
+            record_job_run(
+                "universe_scan",
+                status="FAILED",
+                started_at=started_at,
+                scanned_count=0,
+                errors_count=1,
+                error_detail=f"{type(exc).__name__}: {exc}",
+            )
+        except Exception:
+            pass
+        return {"mode": "universe-scan", "skipped": False, "status": "FAILED", "error": str(exc)}
+
+
 def start_scheduler():
     if not scheduler.running:
         scheduler.add_job(
@@ -141,8 +190,20 @@ def start_scheduler():
             id="daily_report_due_check",
             replace_existing=True,
         )
+        if bool(getattr(settings, "UNIVERSE_SCAN_ENABLED", True)):
+            scheduler.add_job(
+                universe_scan_job,
+                "interval",
+                minutes=max(30, int(getattr(settings, "UNIVERSE_SCAN_INTERVAL_MINUTES", 240) or 240)),
+                id="universe_scan_cycle",
+                replace_existing=True,
+                max_instances=1,
+                coalesce=True,
+            )
         scheduler.start()
-        logger.info("Market data, shadow autopilot & daily report background scheduler started.")
+        logger.info(
+            "Market data, shadow autopilot, daily report & universe scan background scheduler started."
+        )
 
 def stop_scheduler():
     if scheduler.running:

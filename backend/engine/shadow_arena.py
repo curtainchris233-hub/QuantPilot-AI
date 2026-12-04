@@ -28,7 +28,7 @@ import pandas as pd
 
 import database
 from config import settings
-from engine.autopilot import ensure_default_shadow_fleet, load_shadow_fleet_benchmarks
+from engine.autopilot import DEFAULT_SHADOW_FLEET, ensure_default_shadow_fleet, load_shadow_fleet_benchmarks
 from engine.deployments.deployment_runner import serialize_deployment
 from engine.portfolio_validator import compute_pairwise_return_correlation, extract_daily_return_series
 from models.engine_models import (
@@ -65,6 +65,24 @@ MARKET_GROUP_LABELS_ZH: Dict[str, str] = {
     "HK": "港股",
     "CN": "A 股",
 }
+
+DEFENSIVE_CASH_PARKING_SYMBOLS = frozenset(
+    {"SGOV", "SHY", "BIL", "USFR", "TFLO", "511010.SH", "511880.SH"}
+)
+
+
+def _strategy_family_identity(ver: Optional[EngineStrategyVersion], deployment_id: int) -> tuple[str, str]:
+    """Return a stable family id plus display label without merging independently coded logic."""
+    template_id = str(getattr(ver, "template_id", "") or "").strip()
+    for spec in DEFAULT_SHADOW_FLEET:
+        if str(spec.get("template_id") or "").strip() == template_id:
+            family = str(spec.get("strategy_family") or "").strip()
+            if family:
+                return f"family:{family}", str(spec.get("strategy_family_zh") or family)
+    code_hash = str(getattr(ver, "code_hash", "") or "").strip()
+    if code_hash:
+        return f"logic:{code_hash}", str(getattr(ver, "name_zh", "") or template_id or "独立策略逻辑")
+    return f"deployment:{deployment_id}", str(getattr(ver, "name_zh", "") or f"策略实例 {deployment_id}")
 
 ARENA_GOVERNANCE_GUARDRAILS: Dict[str, Any] = {
     "scope": "VIRTUAL_PAPER_ONLY",
@@ -137,8 +155,13 @@ def _score_deployment(
 
     meta = TIER_META[tier]
     base = serialize_deployment(dep, ver)
+    family_id, family_zh = _strategy_family_identity(ver, int(dep.id))
     return {
         **base,
+        "strategy_instance_id": int(dep.id),
+        "strategy_family_id": family_id,
+        "strategy_family_zh": family_zh,
+        "logic_fingerprint": str(getattr(ver, "code_hash", "") or ""),
         "fitness_score": fitness,
         "arena_tier": tier,
         "arena_tier_label_zh": meta["label_zh"],
@@ -262,6 +285,61 @@ def build_shadow_arena_report(*, ensure_fleet: bool = True) -> Dict[str, Any]:
         dep_map = {r["id"]: r for r in leaderboard}
         consensus_bucket: Dict[str, Dict[str, Any]] = {}
 
+        def _touch_consensus(
+            entry: Dict[str, Any],
+            dep_info: Dict[str, Any],
+            action: str,
+            *,
+            weight_pct: Optional[float] = None,
+        ) -> None:
+            family_id = str(dep_info.get("strategy_family_id") or f"deployment:{dep_info['id']}")
+            family_zh = str(dep_info.get("strategy_family_zh") or dep_info.get("name_zh") or family_id)
+            entry["families"][family_id] = family_zh
+            entry["family_fitness"][family_id] = max(
+                float(entry["family_fitness"].get(family_id, 0.0)),
+                float(dep_info.get("fitness_score") or 0.0),
+            )
+            entry["family_instances"].setdefault(family_id, set()).add(int(dep_info["id"]))
+            entry["actions"].add(action)
+
+            instance_id = int(dep_info["id"])
+            contribution = entry["contributions"].setdefault(
+                instance_id,
+                {
+                    "deployment_id": instance_id,
+                    "strategy_name_zh": dep_info["name_zh"],
+                    "strategy_family_id": family_id,
+                    "strategy_family_zh": family_zh,
+                    "actions": set(),
+                    "weights": [],
+                },
+            )
+            contribution["actions"].add(action)
+            if weight_pct is not None and float(weight_pct) > 0:
+                contribution["weights"].append(float(weight_pct))
+                entry["weights"].append(float(weight_pct))
+
+        def _new_consensus_bucket(
+            *,
+            market: str,
+            latest_price: float,
+            invalidation_price: Optional[float],
+        ) -> Dict[str, Any]:
+            return {
+                "market": market,
+                "latest_price": float(latest_price or 0.0),
+                "invalidation_price": invalidation_price,
+                "strategies": {},
+                "families": {},
+                "family_fitness": {},
+                "family_instances": {},
+                "contributions": {},
+                "actions": set(),
+                "weights": [],
+                "unrealized_pnls": [],
+                "reasons": [],
+            }
+
         for p in positions:
             dep_info = dep_map.get(p.deployment_id)
             if not dep_info or dep_info["arena_tier"] == "ELIMINATION_CANDIDATE":
@@ -269,28 +347,18 @@ def build_shadow_arena_report(*, ensure_fleet: bool = True) -> Dict[str, Any]:
             sym = p.symbol.upper()
             entry = consensus_bucket.setdefault(
                 sym,
-                {
-                    "symbol": sym,
-                    "market": p.market,
-                    "latest_price": float(p.last_price or p.avg_entry_price or 0.0),
-                    "invalidation_price": None,
-                    "strategies": {},
-                    "actions": set(),
-                    "weights": [],
-                    "fitness_sum": 0.0,
-                    "unrealized_pnls": [],
-                    "reasons": [],
-                },
+                _new_consensus_bucket(
+                    market=p.market,
+                    latest_price=float(p.last_price or p.avg_entry_price or 0.0),
+                    invalidation_price=None,
+                ),
             )
             if p.last_price and p.last_price > 0:
                 entry["latest_price"] = float(p.last_price)
-            if dep_info["id"] not in entry["strategies"]:
-                entry["strategies"][dep_info["id"]] = dep_info["name_zh"]
-                entry["fitness_sum"] += float(dep_info["fitness_score"])
-            entry["actions"].add("HOLDING")
             eq = max(1.0, float(dep_info["current_equity"] or dep_info["initial_capital"]))
             actual_w = (float(p.market_value) / eq) * 100.0
-            entry["weights"].append(actual_w)
+            entry["strategies"][dep_info["id"]] = dep_info["name_zh"]
+            _touch_consensus(entry, dep_info, "HOLDING", weight_pct=actual_w)
             entry["unrealized_pnls"].append(float(p.unrealized_pnl or 0.0))
 
         for s in signals:
@@ -302,18 +370,11 @@ def build_shadow_arena_report(*, ensure_fleet: bool = True) -> Dict[str, Any]:
             sym = s.symbol.upper()
             entry = consensus_bucket.setdefault(
                 sym,
-                {
-                    "symbol": sym,
-                    "market": s.market,
-                    "latest_price": float(s.reference_price or 0.0),
-                    "invalidation_price": s.invalidation_price,
-                    "strategies": {},
-                    "actions": set(),
-                    "weights": [],
-                    "fitness_sum": 0.0,
-                    "unrealized_pnls": [],
-                    "reasons": [],
-                },
+                _new_consensus_bucket(
+                    market=s.market,
+                    latest_price=float(s.reference_price or 0.0),
+                    invalidation_price=s.invalidation_price,
+                ),
             )
             if s.reference_price and s.reference_price > 0 and entry["latest_price"] <= 0:
                 entry["latest_price"] = float(s.reference_price)
@@ -321,29 +382,69 @@ def build_shadow_arena_report(*, ensure_fleet: bool = True) -> Dict[str, Any]:
                 entry["invalidation_price"] is None or float(s.invalidation_price) > float(entry["invalidation_price"])
             ):
                 entry["invalidation_price"] = float(s.invalidation_price)
-            if dep_info["id"] not in entry["strategies"]:
-                entry["strategies"][dep_info["id"]] = dep_info["name_zh"]
-                entry["fitness_sum"] += float(dep_info["fitness_score"])
-            entry["actions"].add(s.action)
-            if s.target_weight_pct > 0:
-                entry["weights"].append(float(s.target_weight_pct))
+            entry["strategies"][dep_info["id"]] = dep_info["name_zh"]
+            _touch_consensus(
+                entry,
+                dep_info,
+                s.action,
+                weight_pct=float(s.target_weight_pct or 0.0),
+            )
             if s.reason_zh and len(entry["reasons"]) < 2:
                 entry["reasons"].append(s.reason_zh)
 
         consensus_picks: List[Dict[str, Any]] = []
+        defensive_cash_parking: List[Dict[str, Any]] = []
         for sym, b in consensus_bucket.items():
-            strat_names = list(b["strategies"].values())
-            strat_cnt = len(strat_names)
+            family_names = list(b["families"].values())
+            family_count = len(b["families"])
+            instance_count = len(b["contributions"])
+            contributions = []
+            for item in b["contributions"].values():
+                contributions.append(
+                    {
+                        **{k: v for k, v in item.items() if k not in {"actions", "weights"}},
+                        "actions": sorted(item["actions"]),
+                        "avg_weight_pct": round(sum(item["weights"]) / len(item["weights"]), 1)
+                        if item["weights"]
+                        else 0.0,
+                        "deduplicated_into_family": len(b["family_instances"].get(item["strategy_family_id"], set())) > 1,
+                    }
+                )
+            contributions.sort(key=lambda x: (x["strategy_family_id"], x["deployment_id"]))
             avg_w = round(sum(b["weights"]) / len(b["weights"]), 1) if b["weights"] else 0.0
-            conviction = round(min(99.0, b["fitness_sum"] * (1.0 + 0.25 * max(0, strat_cnt - 1)) / max(1, strat_cnt) + 8.0 * max(0, strat_cnt - 1)), 1)
+            family_fitness_sum = sum(float(v) for v in b["family_fitness"].values())
+            conviction = round(
+                min(
+                    99.0,
+                    family_fitness_sum * (1.0 + 0.25 * max(0, family_count - 1)) / max(1, family_count)
+                    + 8.0 * max(0, family_count - 1),
+                ),
+                1,
+            )
             acts = sorted(b["actions"])
+            if sym in DEFENSIVE_CASH_PARKING_SYMBOLS:
+                defensive_cash_parking.append(
+                    {
+                        "symbol": sym,
+                        "market": b["market"],
+                        "family_count": family_count,
+                        "instance_count": instance_count,
+                        "avg_target_weight_pct": avg_w,
+                        "latest_price": round(float(b["latest_price"]), 4),
+                        "actions": acts,
+                        "status_label_zh": "防御性现金停泊，不计入主动多头共振",
+                        "contributions": contributions,
+                    }
+                )
+                continue
             status_zh = (
                 "多策略共振看多"
-                if strat_cnt >= 2
-                else ("新买入机会" if ("ENTRY" in acts or "INCREASE" in acts) else "影子盘实盘持仓跟踪")
+                if family_count >= 2
+                else ("单家族买入观察" if ("ENTRY" in acts or "INCREASE" in acts) else "单家族持仓跟踪")
             )
             plain_note = (
-                f"同时被 {strat_cnt} 套健康影子盘选中（{' + '.join(strat_names[:3])}），"
+                f"来自 {family_count} 个独立策略家族、{instance_count} 个健康影子实例"
+                f"（{instance_count - family_count} 个同家族实例已去重；{' + '.join(family_names[:3])}），"
                 f"平均仓位 {avg_w:.1f}%。"
                 + (f"主要依据：{b['reasons'][0]}" if b["reasons"] else "满足趋势与风控过滤条件。")
             )
@@ -351,8 +452,11 @@ def build_shadow_arena_report(*, ensure_fleet: bool = True) -> Dict[str, Any]:
                 {
                     "symbol": sym,
                     "market": b["market"],
-                    "strategies_count": strat_cnt,
-                    "strategy_names_zh": strat_names,
+                    "strategies_count": family_count,
+                    "strategy_instance_count": instance_count,
+                    "deduplicated_instance_count": max(0, instance_count - family_count),
+                    "strategy_names_zh": family_names,
+                    "contributions": contributions,
                     "conviction_score": conviction,
                     "avg_target_weight_pct": avg_w,
                     "latest_price": round(float(b["latest_price"]), 4),
@@ -390,6 +494,7 @@ def build_shadow_arena_report(*, ensure_fleet: bool = True) -> Dict[str, Any]:
             "arena_headline_zh": headline,
             "leaderboard": leaderboard,
             "consensus_picks": consensus_picks[:12],
+            "defensive_cash_parking_signals": defensive_cash_parking[:12],
             "allocation_plan": allocation_plan,
         }
     finally:

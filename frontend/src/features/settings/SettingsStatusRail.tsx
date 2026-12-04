@@ -81,14 +81,16 @@ export function SettingsStatusRail({
           ? "positive"
           : "neutral";
   const badgeText = !ready
-    ? "检测中"
+    ? servicesState === "loading"
+      ? "检测中"
+      : "状态未知"
     : badgeTone === "negative"
       ? "服务异常"
       : badgeTone === "caution"
         ? "部分降级"
         : badgeTone === "positive"
           ? "全部正常"
-          : "部分未配置";
+        : "部分状态未知";
 
   return (
     <aside className="min-w-0 space-y-3" aria-label="系统与账户状态">
@@ -184,7 +186,7 @@ export function SettingsStatusRail({
               管理员登录
             </span>
             {isAdmin ? (
-              <Pill tone="positive">已授权</Pill>
+              <Pill tone="positive">登录已授权</Pill>
             ) : (
               <Button size="sm" variant="secondary" href="/login?next=%2Fsettings">
                 立即登录
@@ -207,6 +209,7 @@ export function SettingsStatusRail({
         <ul className="space-y-1.5 px-4 py-2 text-micro leading-relaxed text-inkSoft">
           {[
             "管理员仅用于系统配置与权限管理，日常看盘无需登录。",
+            "管理员角色不等于实盘许可；真实下单入口在当前前端固定不提供。",
             "请在可信的设备与网络环境下登录管理员账号。",
             "访客浏览仅支持查看公开数据与个人外观偏好。",
             "如发现异常访问，请及时联系管理员并检查密钥配置。",

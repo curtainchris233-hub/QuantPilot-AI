@@ -1,6 +1,11 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getServerSession, isAdminSession } from "@/lib/auth";
 import { checkDailyBudget, checkRateLimit } from "@/lib/redis";
+import {
+  closedAccessCapabilities,
+  resolveAccessCapabilities,
+  type NormalizedAccessCapabilities,
+} from "@/lib/accessCapabilities";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
@@ -26,9 +31,17 @@ const ALLOWED_PREFIXES = new Set([
   "jobs",
   "sync",
   "engine",
+  "search",
+  "securities",
 ]);
 
 type ServerRuntimeMode = "local_research" | "cloud" | "development";
+
+type CapabilityProbeResult = {
+  ok: boolean;
+  capabilities: unknown;
+  missing: boolean;
+};
 
 const MIN_LOCAL_SESSION_TOKEN_LENGTH = 32;
 const LOOPBACK_ORIGIN_RE = /^http:\/\/(127\.0\.0\.1|localhost)(?::([1-9]\d{0,4}))?$/;
@@ -89,6 +102,65 @@ function getClientIp(req: NextRequest): string {
   return "127.0.0.1";
 }
 
+function backendBaseUrl(): string {
+  return (
+    process.env.BACKEND_URL ||
+    process.env.INTERNAL_API_BASE_URL ||
+    "http://127.0.0.1:8000"
+  ).replace(/\/+$/, "");
+}
+
+async function probeBackendCapabilities(headers: Headers): Promise<CapabilityProbeResult> {
+  try {
+    const probe = await fetch(`${backendBaseUrl()}/api/settings/reachability`, {
+      headers,
+      cache: "no-store",
+      signal: AbortSignal.timeout(3_000),
+    });
+    if (!probe.ok) {
+      return { ok: false, capabilities: null, missing: false };
+    }
+    const data = (await probe.json()) as { capabilities?: unknown };
+    return {
+      ok: true,
+      capabilities: data.capabilities,
+      missing: !data.capabilities || typeof data.capabilities !== "object",
+    };
+  } catch {
+    return { ok: false, capabilities: null, missing: false };
+  }
+}
+
+function accessFields(
+  raw: unknown,
+  opts: {
+    role: "admin" | "local_owner" | "public";
+    authenticated: boolean;
+    probeMissing?: boolean;
+    probeFailed?: boolean;
+  },
+): NormalizedAccessCapabilities {
+  const record =
+    raw && typeof raw === "object" && !Array.isArray(raw)
+      ? { ...(raw as Record<string, unknown>) }
+      : {};
+  const resolved = resolveAccessCapabilities(record, {
+    role: opts.role,
+    authenticated: opts.authenticated,
+  });
+  if (resolved.canExecuteLive) return resolved;
+  if (opts.probeMissing) {
+    return { ...resolved, liveRestrictionReason: "CAPABILITIES_MISSING" };
+  }
+  if (opts.probeFailed) {
+    return {
+      ...resolved,
+      liveRestrictionReason: "BACKEND_CAPABILITIES_UNVERIFIED",
+    };
+  }
+  return resolved;
+}
+
 async function proxyRequest(
   req: NextRequest,
   context: { params: Promise<{ path: string[] }> },
@@ -128,6 +200,27 @@ async function proxyRequest(
 
   if (rootSegment === "session" && path.length === 1 && req.method.toUpperCase() === "GET") {
     if (runtimeMode === "local_research") {
+      const probeHeaders = new Headers({ "X-QuantPilot-User-Role": "local_owner" });
+      if (hasValidLocalToken) {
+        probeHeaders.set("X-QuantPilot-Local-Token", localSessionToken);
+      }
+      const probe = await probeBackendCapabilities(probeHeaders);
+      const backendCapabilities = accessFields(probe.capabilities, {
+        role: "local_owner",
+        authenticated: hasValidLocalToken,
+        probeMissing: probe.ok && probe.missing,
+        probeFailed: !probe.ok,
+      });
+      // Local research is a hard isolation boundary. Management capabilities may
+      // be reported by the backend, but a live channel can never be opened here.
+      const localCapabilities: NormalizedAccessCapabilities = {
+        ...backendCapabilities,
+        liveChannelEnabled: false,
+        canExecuteLive: false,
+        canSubmitLiveOrder: false,
+        liveRestrictionReason:
+          backendCapabilities.liveRestrictionReason || "LOCAL_RESEARCH_LIVE_ISOLATED",
+      };
       return NextResponse.json(
         {
           authenticated: hasValidLocalToken,
@@ -138,7 +231,13 @@ async function proxyRequest(
           can_access_private: hasValidLocalToken,
           can_mutate: hasValidLocalToken,
           can_mutate_local_research: hasValidLocalToken,
-          can_execute_live: false,
+          can_manage_cloud: localCapabilities.canManageCloud,
+          can_manage_paper_account: localCapabilities.canManagePaperAccount,
+          live_channel_enabled: localCapabilities.liveChannelEnabled,
+          can_execute_live: localCapabilities.canExecuteLive,
+          can_submit_live_order: localCapabilities.canSubmitLiveOrder,
+          requires_second_confirmation: localCapabilities.requiresSecondConfirmation,
+          live_restriction_reason: localCapabilities.liveRestrictionReason,
           user: null,
         },
         { headers: { "cache-control": "no-store" } },
@@ -148,6 +247,20 @@ async function proxyRequest(
     const session = serviceSecret ? await getServerSession(req.headers) : null;
     const admin = isAdminSession(session);
     if (serviceSecret) {
+      const probeHeaders = new Headers({
+        "X-QuantPilot-User-Role": admin ? "admin" : "public",
+        "X-QuantPilot-Service-Secret": serviceSecret,
+      });
+      if (hasValidLocalToken) {
+        probeHeaders.set("X-QuantPilot-Local-Token", localSessionToken);
+      }
+      const probe = await probeBackendCapabilities(probeHeaders);
+      const sessionCapabilities = accessFields(probe.capabilities, {
+        role: admin ? "admin" : "public",
+        authenticated: admin,
+        probeMissing: probe.ok && probe.missing,
+        probeFailed: !probe.ok,
+      });
       return NextResponse.json(
         {
           authenticated: admin,
@@ -158,7 +271,13 @@ async function proxyRequest(
           can_access_private: admin,
           can_mutate: admin,
           can_mutate_local_research: admin,
-          can_execute_live: admin,
+          can_manage_cloud: sessionCapabilities.canManageCloud,
+          can_manage_paper_account: sessionCapabilities.canManagePaperAccount,
+          live_channel_enabled: sessionCapabilities.liveChannelEnabled,
+          can_execute_live: sessionCapabilities.canExecuteLive,
+          can_submit_live_order: sessionCapabilities.canSubmitLiveOrder,
+          requires_second_confirmation: sessionCapabilities.requiresSecondConfirmation,
+          live_restriction_reason: sessionCapabilities.liveRestrictionReason,
           user: session?.user
             ? {
                 name: session.user.name,
@@ -173,10 +292,8 @@ async function proxyRequest(
 
     // Local dev mode without frontend INTERNAL_SERVICE_SECRET: verify if backend enforces gateway or local auth
     const backendBase = (
-      process.env.BACKEND_URL ||
-      process.env.INTERNAL_API_BASE_URL ||
-      "http://127.0.0.1:8000"
-    ).replace(/\/+$/, "");
+      backendBaseUrl()
+    );
     try {
       const probeHeaders = new Headers();
       if (hasValidLocalToken) {
@@ -193,8 +310,22 @@ async function proxyRequest(
           viewer_role?: string;
           runtime_mode?: string;
           access_tier?: string;
+          capabilities?: unknown;
         };
         if (data.runtime_mode === "local_research" || data.viewer_role === "local_owner") {
+          const backendCapabilities = accessFields(data.capabilities, {
+            role: "local_owner",
+            authenticated: true,
+            probeMissing: !data.capabilities,
+          });
+          const localCapabilities: NormalizedAccessCapabilities = {
+            ...backendCapabilities,
+            liveChannelEnabled: false,
+            canExecuteLive: false,
+            canSubmitLiveOrder: false,
+            liveRestrictionReason:
+              backendCapabilities.liveRestrictionReason || "LOCAL_RESEARCH_LIVE_ISOLATED",
+          };
           return NextResponse.json(
             {
               authenticated: true,
@@ -205,7 +336,13 @@ async function proxyRequest(
               can_access_private: true,
               can_mutate: true,
               can_mutate_local_research: true,
-              can_execute_live: false,
+              can_manage_cloud: localCapabilities.canManageCloud,
+              can_manage_paper_account: localCapabilities.canManagePaperAccount,
+              live_channel_enabled: localCapabilities.liveChannelEnabled,
+              can_execute_live: localCapabilities.canExecuteLive,
+              can_submit_live_order: localCapabilities.canSubmitLiveOrder,
+              requires_second_confirmation: localCapabilities.requiresSecondConfirmation,
+              live_restriction_reason: localCapabilities.liveRestrictionReason,
               user: null,
             },
             { headers: { "cache-control": "no-store" } },
@@ -213,17 +350,29 @@ async function proxyRequest(
         }
         const backendAuth = Boolean(data.gateway_auth_enabled);
         const canPriv = !backendAuth || data.viewer_role === "admin";
+        const role = canPriv ? (backendAuth ? "admin" : "local_owner") : "public";
+        const sessionCapabilities = accessFields(data.capabilities, {
+          role,
+          authenticated: canPriv,
+          probeMissing: !data.capabilities,
+        });
         return NextResponse.json(
           {
             authenticated: canPriv,
             gateway_auth_enabled: backendAuth,
-            role: canPriv ? (backendAuth ? "admin" : "local_owner") : "public",
+            role,
             access_tier: !backendAuth ? "LOCAL_DEV" : canPriv ? "ADMIN" : "PUBLIC_READ_ONLY",
             runtime_mode: data.runtime_mode || (backendAuth ? "cloud" : "development"),
             can_access_private: canPriv,
             can_mutate: canPriv,
             can_mutate_local_research: canPriv,
-            can_execute_live: canPriv && (!backendAuth || data.viewer_role === "admin"),
+            can_manage_cloud: sessionCapabilities.canManageCloud,
+            can_manage_paper_account: sessionCapabilities.canManagePaperAccount,
+            live_channel_enabled: sessionCapabilities.liveChannelEnabled,
+            can_execute_live: sessionCapabilities.canExecuteLive,
+            can_submit_live_order: sessionCapabilities.canSubmitLiveOrder,
+            requires_second_confirmation: sessionCapabilities.requiresSecondConfirmation,
+            live_restriction_reason: sessionCapabilities.liveRestrictionReason,
             user: null,
           },
           { headers: { "cache-control": "no-store" } },
@@ -244,11 +393,18 @@ async function proxyRequest(
           can_mutate: false,
           can_mutate_local_research: false,
           can_execute_live: false,
+          can_manage_cloud: false,
+          can_manage_paper_account: false,
+          live_channel_enabled: false,
+          can_submit_live_order: false,
+          requires_second_confirmation: true,
+          live_restriction_reason: "BACKEND_CAPABILITIES_UNVERIFIED",
           user: null,
         },
         { headers: { "cache-control": "no-store" } },
       );
     }
+    const fallback = closedAccessCapabilities("BACKEND_CAPABILITIES_UNVERIFIED");
     return NextResponse.json(
       {
         authenticated: true,
@@ -259,7 +415,13 @@ async function proxyRequest(
         can_access_private: true,
         can_mutate: true,
         can_mutate_local_research: true,
-        can_execute_live: true,
+        can_manage_cloud: fallback.canManageCloud,
+        can_manage_paper_account: fallback.canManagePaperAccount,
+        live_channel_enabled: fallback.liveChannelEnabled,
+        can_execute_live: fallback.canExecuteLive,
+        can_submit_live_order: fallback.canSubmitLiveOrder,
+        requires_second_confirmation: fallback.requiresSecondConfirmation,
+        live_restriction_reason: fallback.liveRestrictionReason,
         user: null,
       },
       { headers: { "cache-control": "no-store" } },
@@ -364,11 +526,7 @@ async function proxyRequest(
     }
   }
 
-  const backendBase = (
-    process.env.BACKEND_URL ||
-    process.env.INTERNAL_API_BASE_URL ||
-    "http://127.0.0.1:8000"
-  ).replace(/\/+$/, "");
+  const backendBase = backendBaseUrl();
   const targetUrl = `${backendBase}/api/${pathStr}${req.nextUrl.search}`;
 
   const forwardHeaders = new Headers();

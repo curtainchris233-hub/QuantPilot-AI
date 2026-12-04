@@ -289,6 +289,10 @@ def test_dual_mode_bearish_plan_and_ashare_60m_honest_fallback(monkeypatch):
 
 
 def test_delta_only_watchlist_alerts_and_webhook_secret_masking(monkeypatch):
+    monkeypatch.setattr(
+        "security.url_guard._resolve_host_ips",
+        lambda host, port: iter(["1.1.1.1"]),
+    )
     replace_watchlist(["NVDA"])
 
     # Configure Feishu webhook and verify URL token masking (INV-07)

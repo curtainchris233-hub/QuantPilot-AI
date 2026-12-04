@@ -1,0 +1,1033 @@
+{
+  "generated_at": "2026-12-04T19:53:24.683Z",
+  "base_url": "http://127.0.0.1:3000",
+  "backend": "http://127.0.0.1:8001",
+  "count": 64,
+  "results": [
+    {
+      "page": "00-home",
+      "route": "/",
+      "viewport": "1536x864",
+      "theme": "light",
+      "file": "00-home__light__1536x864.png",
+      "sha256": "688f8923e848948ffb009c33b1220b00755796f8c171e83c9d4c4265bab07fb5",
+      "errors": [],
+      "metrics": {
+        "title": "QuantPilot AI · 跨市场可追溯投研与量化策略验证工作台",
+        "h1": "我的投资工作台",
+        "scrollWidth": 1536,
+        "innerWidth": 1536,
+        "busy": 0
+      }
+    },
+    {
+      "page": "00-home",
+      "route": "/",
+      "viewport": "1536x864",
+      "theme": "dark",
+      "file": "00-home__dark__1536x864.png",
+      "sha256": "80867c3245bd888d6f8a6cafe0a99481305956c5568e0e1a385a4c9cf48467d4",
+      "errors": [],
+      "metrics": {
+        "title": "QuantPilot AI · 跨市场可追溯投研与量化策略验证工作台",
+        "h1": "我的投资工作台",
+        "scrollWidth": 1536,
+        "innerWidth": 1536,
+        "busy": 0
+      }
+    },
+    {
+      "page": "00-home",
+      "route": "/",
+      "viewport": "1366x768",
+      "theme": "light",
+      "file": "00-home__light__1366x768.png",
+      "sha256": "8871f3a334c26b007fc33d4841ed2defcf96d7536bf60f5d131d26cf502812ce",
+      "errors": [],
+      "metrics": {
+        "title": "QuantPilot AI · 跨市场可追溯投研与量化策略验证工作台",
+        "h1": "我的投资工作台",
+        "scrollWidth": 1366,
+        "innerWidth": 1366,
+        "busy": 0
+      }
+    },
+    {
+      "page": "00-home",
+      "route": "/",
+      "viewport": "1366x768",
+      "theme": "dark",
+      "file": "00-home__dark__1366x768.png",
+      "sha256": "e580e4312324d53e8288f21b4a6adcaa81ef45c2f82676cec8ea0ebfc220fe5e",
+      "errors": [],
+      "metrics": {
+        "title": "QuantPilot AI · 跨市场可追溯投研与量化策略验证工作台",
+        "h1": "我的投资工作台",
+        "scrollWidth": 1366,
+        "innerWidth": 1366,
+        "busy": 0
+      }
+    },
+    {
+      "page": "00-home",
+      "route": "/",
+      "viewport": "1024x768",
+      "theme": "light",
+      "file": "00-home__light__1024x768.png",
+      "sha256": "f784a3911a9d5f28e67802ec99c7bb27d519113fb6bf0502f816b957eea21cd9",
+      "errors": [],
+      "metrics": {
+        "title": "QuantPilot AI · 跨市场可追溯投研与量化策略验证工作台",
+        "h1": "我的投资工作台",
+        "scrollWidth": 1024,
+        "innerWidth": 1024,
+        "busy": 0
+      }
+    },
+    {
+      "page": "00-home",
+      "route": "/",
+      "viewport": "1024x768",
+      "theme": "dark",
+      "file": "00-home__dark__1024x768.png",
+      "sha256": "e8d5cd23c5f0269da00850c8d8950222e6882a60cbe5a93aad69d37ac39d87fc",
+      "errors": [],
+      "metrics": {
+        "title": "QuantPilot AI · 跨市场可追溯投研与量化策略验证工作台",
+        "h1": "我的投资工作台",
+        "scrollWidth": 1024,
+        "innerWidth": 1024,
+        "busy": 0
+      }
+    },
+    {
+      "page": "00-home",
+      "route": "/",
+      "viewport": "390x844",
+      "theme": "light",
+      "file": "00-home__light__390x844.png",
+      "sha256": "ef4cfe2b7dad8c6bfec5b9316db44dd989935e971fc48c530c48b8dda1d6658b",
+      "errors": [],
+      "metrics": {
+        "title": "QuantPilot AI · 跨市场可追溯投研与量化策略验证工作台",
+        "h1": "我的投资工作台",
+        "scrollWidth": 390,
+        "innerWidth": 390,
+        "busy": 0
+      }
+    },
+    {
+      "page": "00-home",
+      "route": "/",
+      "viewport": "390x844",
+      "theme": "dark",
+      "file": "00-home__dark__390x844.png",
+      "sha256": "279eb522c52c44be668d8fa333776a7a9133f3c4a196bbbc10d55111498c36ae",
+      "errors": [],
+      "metrics": {
+        "title": "QuantPilot AI · 跨市场可追溯投研与量化策略验证工作台",
+        "h1": "我的投资工作台",
+        "scrollWidth": 390,
+        "innerWidth": 390,
+        "busy": 0
+      }
+    },
+    {
+      "page": "01-screener",
+      "route": "/screener",
+      "viewport": "1536x864",
+      "theme": "light",
+      "file": "01-screener__light__1536x864.png",
+      "sha256": "5ed3cda6f7a2100ea28e48138129b9e8d94f7654aeb297aebec49639760ea075",
+      "errors": [],
+      "metrics": {
+        "title": "选股雷达 · 跨市场多因子与主题池扫描 · QuantPilot AI",
+        "h1": "选股雷达",
+        "scrollWidth": 1536,
+        "innerWidth": 1536,
+        "busy": 0
+      }
+    },
+    {
+      "page": "01-screener",
+      "route": "/screener",
+      "viewport": "1536x864",
+      "theme": "dark",
+      "file": "01-screener__dark__1536x864.png",
+      "sha256": "72909c80b16c21bb7b448d2a9f093a6a082f2d5afd3e5ef07074a623aaadfd6a",
+      "errors": [],
+      "metrics": {
+        "title": "选股雷达 · 跨市场多因子与主题池扫描 · QuantPilot AI",
+        "h1": "选股雷达",
+        "scrollWidth": 1536,
+        "innerWidth": 1536,
+        "busy": 0
+      }
+    },
+    {
+      "page": "01-screener",
+      "route": "/screener",
+      "viewport": "1366x768",
+      "theme": "light",
+      "file": "01-screener__light__1366x768.png",
+      "sha256": "393a64493a9aa7de55dbdc95926cc6759c34a804c7d9a60bfaa82184dabf1812",
+      "errors": [],
+      "metrics": {
+        "title": "选股雷达 · 跨市场多因子与主题池扫描 · QuantPilot AI",
+        "h1": "选股雷达",
+        "scrollWidth": 1366,
+        "innerWidth": 1366,
+        "busy": 0
+      }
+    },
+    {
+      "page": "01-screener",
+      "route": "/screener",
+      "viewport": "1366x768",
+      "theme": "dark",
+      "file": "01-screener__dark__1366x768.png",
+      "sha256": "02398daf8ab3ce5b3463813c653210872e15f00c4fed835138af08b6393c9e79",
+      "errors": [],
+      "metrics": {
+        "title": "选股雷达 · 跨市场多因子与主题池扫描 · QuantPilot AI",
+        "h1": "选股雷达",
+        "scrollWidth": 1366,
+        "innerWidth": 1366,
+        "busy": 0
+      }
+    },
+    {
+      "page": "01-screener",
+      "route": "/screener",
+      "viewport": "1024x768",
+      "theme": "light",
+      "file": "01-screener__light__1024x768.png",
+      "sha256": "20127a3fa8d256da83dd3b3f7a220dff0b2002cc35091ce9cad1a1d1b02440e6",
+      "errors": [],
+      "metrics": {
+        "title": "选股雷达 · 跨市场多因子与主题池扫描 · QuantPilot AI",
+        "h1": "选股雷达",
+        "scrollWidth": 1024,
+        "innerWidth": 1024,
+        "busy": 0
+      }
+    },
+    {
+      "page": "01-screener",
+      "route": "/screener",
+      "viewport": "1024x768",
+      "theme": "dark",
+      "file": "01-screener__dark__1024x768.png",
+      "sha256": "9dceb2df9ec6fc4682bb90d826d3880d653f6e9fe0c56925dd9e108d0b4bb6c4",
+      "errors": [],
+      "metrics": {
+        "title": "选股雷达 · 跨市场多因子与主题池扫描 · QuantPilot AI",
+        "h1": "选股雷达",
+        "scrollWidth": 1024,
+        "innerWidth": 1024,
+        "busy": 0
+      }
+    },
+    {
+      "page": "01-screener",
+      "route": "/screener",
+      "viewport": "390x844",
+      "theme": "light",
+      "file": "01-screener__light__390x844.png",
+      "sha256": "a5628b8e21126d7785eb8db25f9673737eac4f30944fc0cf2359538f83117032",
+      "errors": [],
+      "metrics": {
+        "title": "选股雷达 · 跨市场多因子与主题池扫描 · QuantPilot AI",
+        "h1": "选股雷达",
+        "scrollWidth": 390,
+        "innerWidth": 390,
+        "busy": 0
+      }
+    },
+    {
+      "page": "01-screener",
+      "route": "/screener",
+      "viewport": "390x844",
+      "theme": "dark",
+      "file": "01-screener__dark__390x844.png",
+      "sha256": "3bc0017670dbddd74b0be2e12bbaf8924a6f44a2afa1e26d8ceb4f6daecee0da",
+      "errors": [],
+      "metrics": {
+        "title": "选股雷达 · 跨市场多因子与主题池扫描 · QuantPilot AI",
+        "h1": "选股雷达",
+        "scrollWidth": 390,
+        "innerWidth": 390,
+        "busy": 0
+      }
+    },
+    {
+      "page": "02-trend",
+      "route": "/trend",
+      "viewport": "1536x864",
+      "theme": "light",
+      "file": "02-trend__light__1536x864.png",
+      "sha256": "8d55469f761a7560557b64b0d0f513aa949cd66a3085f22aebf728a03ce7224c",
+      "errors": [],
+      "metrics": {
+        "title": "K 线趋势 · 缠论结构与历史回放工作台 · QuantPilot AI",
+        "h1": "K线趋势",
+        "scrollWidth": 1536,
+        "innerWidth": 1536,
+        "busy": 0
+      }
+    },
+    {
+      "page": "02-trend",
+      "route": "/trend",
+      "viewport": "1536x864",
+      "theme": "dark",
+      "file": "02-trend__dark__1536x864.png",
+      "sha256": "9123486bffdb7151c92bc2bcc37d566d72f52cec73405317328756f329d65548",
+      "errors": [],
+      "metrics": {
+        "title": "K 线趋势 · 缠论结构与历史回放工作台 · QuantPilot AI",
+        "h1": "K线趋势",
+        "scrollWidth": 1536,
+        "innerWidth": 1536,
+        "busy": 0
+      }
+    },
+    {
+      "page": "02-trend",
+      "route": "/trend",
+      "viewport": "1366x768",
+      "theme": "light",
+      "file": "02-trend__light__1366x768.png",
+      "sha256": "6162ba44c519b591b6bc2d09c965e8c99874396424b8cfa8420977c881bcd88d",
+      "errors": [],
+      "metrics": {
+        "title": "K 线趋势 · 缠论结构与历史回放工作台 · QuantPilot AI",
+        "h1": "K线趋势",
+        "scrollWidth": 1366,
+        "innerWidth": 1366,
+        "busy": 0
+      }
+    },
+    {
+      "page": "02-trend",
+      "route": "/trend",
+      "viewport": "1366x768",
+      "theme": "dark",
+      "file": "02-trend__dark__1366x768.png",
+      "sha256": "4baea0b12ea72755c9fa49255888aa6a73fd6f8d1210e1a0ff8321a57cb571c3",
+      "errors": [],
+      "metrics": {
+        "title": "K 线趋势 · 缠论结构与历史回放工作台 · QuantPilot AI",
+        "h1": "K线趋势",
+        "scrollWidth": 1366,
+        "innerWidth": 1366,
+        "busy": 0
+      }
+    },
+    {
+      "page": "02-trend",
+      "route": "/trend",
+      "viewport": "1024x768",
+      "theme": "light",
+      "file": "02-trend__light__1024x768.png",
+      "sha256": "8e631086d4eb742aa87a45f84b9761ae92df92c6a230868b1644d34dfa2bf88c",
+      "errors": [],
+      "metrics": {
+        "title": "K 线趋势 · 缠论结构与历史回放工作台 · QuantPilot AI",
+        "h1": "K线趋势",
+        "scrollWidth": 1024,
+        "innerWidth": 1024,
+        "busy": 0
+      }
+    },
+    {
+      "page": "02-trend",
+      "route": "/trend",
+      "viewport": "1024x768",
+      "theme": "dark",
+      "file": "02-trend__dark__1024x768.png",
+      "sha256": "f9300400f9c4a18a3a44c2bc6c9c180f18937142cd6190c395e33f3f12813a37",
+      "errors": [],
+      "metrics": {
+        "title": "K 线趋势 · 缠论结构与历史回放工作台 · QuantPilot AI",
+        "h1": "K线趋势",
+        "scrollWidth": 1024,
+        "innerWidth": 1024,
+        "busy": 0
+      }
+    },
+    {
+      "page": "02-trend",
+      "route": "/trend",
+      "viewport": "390x844",
+      "theme": "light",
+      "file": "02-trend__light__390x844.png",
+      "sha256": "f6635fb51fe53c825ce88632da0d87ea3bb3dc04727d6d7cf5ecf9cbb8f2d668",
+      "errors": [],
+      "metrics": {
+        "title": "K 线趋势 · 缠论结构与历史回放工作台 · QuantPilot AI",
+        "h1": "K线趋势",
+        "scrollWidth": 390,
+        "innerWidth": 390,
+        "busy": 0
+      }
+    },
+    {
+      "page": "02-trend",
+      "route": "/trend",
+      "viewport": "390x844",
+      "theme": "dark",
+      "file": "02-trend__dark__390x844.png",
+      "sha256": "0d14b548c6f097f1fef135398471a48dcb13826198bb00787e7aaa640e93fbf0",
+      "errors": [],
+      "metrics": {
+        "title": "K 线趋势 · 缠论结构与历史回放工作台 · QuantPilot AI",
+        "h1": "K线趋势",
+        "scrollWidth": 390,
+        "innerWidth": 390,
+        "busy": 0
+      }
+    },
+    {
+      "page": "03-research",
+      "route": "/research",
+      "viewport": "1536x864",
+      "theme": "light",
+      "file": "03-research__light__1536x864.png",
+      "sha256": "81134ac65d6e1fefa1ae133c82d6a7a58218d3fa354a527931aa27d90eb880e6",
+      "errors": [],
+      "metrics": {
+        "title": "投研分析 · 五维量化体检、AI 研报与走势情景 · QuantPilot AI",
+        "h1": "投研分析",
+        "scrollWidth": 1536,
+        "innerWidth": 1536,
+        "busy": 0
+      }
+    },
+    {
+      "page": "03-research",
+      "route": "/research",
+      "viewport": "1536x864",
+      "theme": "dark",
+      "file": "03-research__dark__1536x864.png",
+      "sha256": "ad64224fedabd0b917e11a9b81e9c4c1e1001ebc0605362c95a05a7b0c5bc697",
+      "errors": [],
+      "metrics": {
+        "title": "投研分析 · 五维量化体检、AI 研报与走势情景 · QuantPilot AI",
+        "h1": "投研分析",
+        "scrollWidth": 1536,
+        "innerWidth": 1536,
+        "busy": 0
+      }
+    },
+    {
+      "page": "03-research",
+      "route": "/research",
+      "viewport": "1366x768",
+      "theme": "light",
+      "file": "03-research__light__1366x768.png",
+      "sha256": "3eb2088240b59c002df4c54719090ad81b0ea9e77e431c6f5b7570b55c3c74c2",
+      "errors": [],
+      "metrics": {
+        "title": "投研分析 · 五维量化体检、AI 研报与走势情景 · QuantPilot AI",
+        "h1": "投研分析",
+        "scrollWidth": 1366,
+        "innerWidth": 1366,
+        "busy": 0
+      }
+    },
+    {
+      "page": "03-research",
+      "route": "/research",
+      "viewport": "1366x768",
+      "theme": "dark",
+      "file": "03-research__dark__1366x768.png",
+      "sha256": "14a7df016d8be7879e7817d802b1df42b4f8f112323ff241d6f1056799805a05",
+      "errors": [],
+      "metrics": {
+        "title": "投研分析 · 五维量化体检、AI 研报与走势情景 · QuantPilot AI",
+        "h1": "投研分析",
+        "scrollWidth": 1366,
+        "innerWidth": 1366,
+        "busy": 0
+      }
+    },
+    {
+      "page": "03-research",
+      "route": "/research",
+      "viewport": "1024x768",
+      "theme": "light",
+      "file": "03-research__light__1024x768.png",
+      "sha256": "47708796489ad7e4a4e807208116d2a84c2d7c5bcc0db6ef81b73a1a7a1014ea",
+      "errors": [],
+      "metrics": {
+        "title": "投研分析 · 五维量化体检、AI 研报与走势情景 · QuantPilot AI",
+        "h1": "投研分析",
+        "scrollWidth": 1024,
+        "innerWidth": 1024,
+        "busy": 0
+      }
+    },
+    {
+      "page": "03-research",
+      "route": "/research",
+      "viewport": "1024x768",
+      "theme": "dark",
+      "file": "03-research__dark__1024x768.png",
+      "sha256": "e8667f104670771f74f59638ca9756b7876ea90165afb4816a80e176f2ee75c1",
+      "errors": [],
+      "metrics": {
+        "title": "投研分析 · 五维量化体检、AI 研报与走势情景 · QuantPilot AI",
+        "h1": "投研分析",
+        "scrollWidth": 1024,
+        "innerWidth": 1024,
+        "busy": 0
+      }
+    },
+    {
+      "page": "03-research",
+      "route": "/research",
+      "viewport": "390x844",
+      "theme": "light",
+      "file": "03-research__light__390x844.png",
+      "sha256": "154ef7d5c715780699fbb8337a0a72a102182b5aa9a4a06b828722d373dcafde",
+      "errors": [],
+      "metrics": {
+        "title": "投研分析 · 五维量化体检、AI 研报与走势情景 · QuantPilot AI",
+        "h1": "投研分析",
+        "scrollWidth": 390,
+        "innerWidth": 390,
+        "busy": 0
+      }
+    },
+    {
+      "page": "03-research",
+      "route": "/research",
+      "viewport": "390x844",
+      "theme": "dark",
+      "file": "03-research__dark__390x844.png",
+      "sha256": "fb5acb7395dc462d77aa649759578d9c85ec91e8c731dbd9c494b99cc2415e5f",
+      "errors": [],
+      "metrics": {
+        "title": "投研分析 · 五维量化体检、AI 研报与走势情景 · QuantPilot AI",
+        "h1": "投研分析",
+        "scrollWidth": 390,
+        "innerWidth": 390,
+        "busy": 0
+      }
+    },
+    {
+      "page": "04-strategy",
+      "route": "/strategy",
+      "viewport": "1536x864",
+      "theme": "light",
+      "file": "04-strategy__light__1536x864.png",
+      "sha256": "f74e5541acb126a8fff1a1bfbf5e3d218f72291a4fd06a6f80dfddd5b946b57c",
+      "errors": [],
+      "metrics": {
+        "title": "策略中心 · 四步检验、因子与组合回测 · QuantPilot AI",
+        "h1": "策略中心",
+        "scrollWidth": 1536,
+        "innerWidth": 1536,
+        "busy": 0
+      }
+    },
+    {
+      "page": "04-strategy",
+      "route": "/strategy",
+      "viewport": "1536x864",
+      "theme": "dark",
+      "file": "04-strategy__dark__1536x864.png",
+      "sha256": "f9deb70d6239071c48e59239186f917297f21ec84bc6d351ff2fa5970ce76bca",
+      "errors": [],
+      "metrics": {
+        "title": "策略中心 · 四步检验、因子与组合回测 · QuantPilot AI",
+        "h1": "策略中心",
+        "scrollWidth": 1536,
+        "innerWidth": 1536,
+        "busy": 0
+      }
+    },
+    {
+      "page": "04-strategy",
+      "route": "/strategy",
+      "viewport": "1366x768",
+      "theme": "light",
+      "file": "04-strategy__light__1366x768.png",
+      "sha256": "5774806577b5ba2de82d5a1566a0ee078a837952faa81a8abffacb076972ce4a",
+      "errors": [],
+      "metrics": {
+        "title": "策略中心 · 四步检验、因子与组合回测 · QuantPilot AI",
+        "h1": "策略中心",
+        "scrollWidth": 1366,
+        "innerWidth": 1366,
+        "busy": 0
+      }
+    },
+    {
+      "page": "04-strategy",
+      "route": "/strategy",
+      "viewport": "1366x768",
+      "theme": "dark",
+      "file": "04-strategy__dark__1366x768.png",
+      "sha256": "c976faf2573ac1da0c65f7dc4f466fe9d2f0f63d8c0dbb93b66239f6ed7db499",
+      "errors": [],
+      "metrics": {
+        "title": "策略中心 · 四步检验、因子与组合回测 · QuantPilot AI",
+        "h1": "策略中心",
+        "scrollWidth": 1366,
+        "innerWidth": 1366,
+        "busy": 0
+      }
+    },
+    {
+      "page": "04-strategy",
+      "route": "/strategy",
+      "viewport": "1024x768",
+      "theme": "light",
+      "file": "04-strategy__light__1024x768.png",
+      "sha256": "3a70f93b93cf7e0505549da0aa193ce4da6f50f7f85b428508a712a3b28a3e65",
+      "errors": [],
+      "metrics": {
+        "title": "策略中心 · 四步检验、因子与组合回测 · QuantPilot AI",
+        "h1": "策略中心",
+        "scrollWidth": 1024,
+        "innerWidth": 1024,
+        "busy": 0
+      }
+    },
+    {
+      "page": "04-strategy",
+      "route": "/strategy",
+      "viewport": "1024x768",
+      "theme": "dark",
+      "file": "04-strategy__dark__1024x768.png",
+      "sha256": "6948756dce0b93c5028bf8ad2f77de8b10cd8afc5c7c57b38769505dbe80ae1e",
+      "errors": [],
+      "metrics": {
+        "title": "策略中心 · 四步检验、因子与组合回测 · QuantPilot AI",
+        "h1": "策略中心",
+        "scrollWidth": 1024,
+        "innerWidth": 1024,
+        "busy": 0
+      }
+    },
+    {
+      "page": "04-strategy",
+      "route": "/strategy",
+      "viewport": "390x844",
+      "theme": "light",
+      "file": "04-strategy__light__390x844.png",
+      "sha256": "9c11cb4bdf2095d2001ccbdf3e39e1f7463fea503b19799e306762c8c41329e2",
+      "errors": [],
+      "metrics": {
+        "title": "策略中心 · 四步检验、因子与组合回测 · QuantPilot AI",
+        "h1": "策略中心",
+        "scrollWidth": 390,
+        "innerWidth": 390,
+        "busy": 0
+      }
+    },
+    {
+      "page": "04-strategy",
+      "route": "/strategy",
+      "viewport": "390x844",
+      "theme": "dark",
+      "file": "04-strategy__dark__390x844.png",
+      "sha256": "400557c9613a0c2a8e9ebac6a2dcbf4e2cbb1748f8da721e6aa6c37a11e8027f",
+      "errors": [],
+      "metrics": {
+        "title": "策略中心 · 四步检验、因子与组合回测 · QuantPilot AI",
+        "h1": "策略中心",
+        "scrollWidth": 390,
+        "innerWidth": 390,
+        "busy": 0
+      }
+    },
+    {
+      "page": "05-signals",
+      "route": "/signals",
+      "viewport": "1536x864",
+      "theme": "light",
+      "file": "05-signals__light__1536x864.png",
+      "sha256": "95420157bef428f7a89220eea09fb39173c39c0adf5ca0b1aaf326db96dc9a5a",
+      "errors": [],
+      "metrics": {
+        "title": "信号中心 · 今日买卖机会、实战早晚报与胜率账本 · QuantPilot AI",
+        "h1": "信号中心",
+        "scrollWidth": 1536,
+        "innerWidth": 1536,
+        "busy": 0
+      }
+    },
+    {
+      "page": "05-signals",
+      "route": "/signals",
+      "viewport": "1536x864",
+      "theme": "dark",
+      "file": "05-signals__dark__1536x864.png",
+      "sha256": "2c79e4c49cf6b3941f9ade8b3bf4adc418f636589dfa740366b298cb1b755f59",
+      "errors": [],
+      "metrics": {
+        "title": "信号中心 · 今日买卖机会、实战早晚报与胜率账本 · QuantPilot AI",
+        "h1": "信号中心",
+        "scrollWidth": 1536,
+        "innerWidth": 1536,
+        "busy": 0
+      }
+    },
+    {
+      "page": "05-signals",
+      "route": "/signals",
+      "viewport": "1366x768",
+      "theme": "light",
+      "file": "05-signals__light__1366x768.png",
+      "sha256": "c9af55f3ea112b271cdf5958df56c7a911b4269c734682160af4bb785f28ea26",
+      "errors": [],
+      "metrics": {
+        "title": "信号中心 · 今日买卖机会、实战早晚报与胜率账本 · QuantPilot AI",
+        "h1": "信号中心",
+        "scrollWidth": 1366,
+        "innerWidth": 1366,
+        "busy": 0
+      }
+    },
+    {
+      "page": "05-signals",
+      "route": "/signals",
+      "viewport": "1366x768",
+      "theme": "dark",
+      "file": "05-signals__dark__1366x768.png",
+      "sha256": "0bb07456260ca1875273f3b223f753fe4c67a594d82902118c748566d67e7989",
+      "errors": [],
+      "metrics": {
+        "title": "信号中心 · 今日买卖机会、实战早晚报与胜率账本 · QuantPilot AI",
+        "h1": "信号中心",
+        "scrollWidth": 1366,
+        "innerWidth": 1366,
+        "busy": 0
+      }
+    },
+    {
+      "page": "05-signals",
+      "route": "/signals",
+      "viewport": "1024x768",
+      "theme": "light",
+      "file": "05-signals__light__1024x768.png",
+      "sha256": "3d863d4657a112fe25d767bcb7e5ea667f50ae9b64b1c8b90294c2b570db2d11",
+      "errors": [],
+      "metrics": {
+        "title": "信号中心 · 今日买卖机会、实战早晚报与胜率账本 · QuantPilot AI",
+        "h1": "信号中心",
+        "scrollWidth": 1024,
+        "innerWidth": 1024,
+        "busy": 0
+      }
+    },
+    {
+      "page": "05-signals",
+      "route": "/signals",
+      "viewport": "1024x768",
+      "theme": "dark",
+      "file": "05-signals__dark__1024x768.png",
+      "sha256": "b103d17f908b23d7b393b2e518d7bf6e16e2b541ab0de941afa08009b728d178",
+      "errors": [],
+      "metrics": {
+        "title": "信号中心 · 今日买卖机会、实战早晚报与胜率账本 · QuantPilot AI",
+        "h1": "信号中心",
+        "scrollWidth": 1024,
+        "innerWidth": 1024,
+        "busy": 0
+      }
+    },
+    {
+      "page": "05-signals",
+      "route": "/signals",
+      "viewport": "390x844",
+      "theme": "light",
+      "file": "05-signals__light__390x844.png",
+      "sha256": "47c448663a84ceb288260c519d5fa4f4f65a652a594a01d6b4000da8840a6dad",
+      "errors": [],
+      "metrics": {
+        "title": "信号中心 · 今日买卖机会、实战早晚报与胜率账本 · QuantPilot AI",
+        "h1": "信号中心",
+        "scrollWidth": 390,
+        "innerWidth": 390,
+        "busy": 0
+      }
+    },
+    {
+      "page": "05-signals",
+      "route": "/signals",
+      "viewport": "390x844",
+      "theme": "dark",
+      "file": "05-signals__dark__390x844.png",
+      "sha256": "e1f28d7051131e7eada7c5af7e550abf22df96ea5d2c8e40b17a7a3a8228961a",
+      "errors": [],
+      "metrics": {
+        "title": "信号中心 · 今日买卖机会、实战早晚报与胜率账本 · QuantPilot AI",
+        "h1": "信号中心",
+        "scrollWidth": 390,
+        "innerWidth": 390,
+        "busy": 0
+      }
+    },
+    {
+      "page": "06-trading",
+      "route": "/trading",
+      "viewport": "1536x864",
+      "theme": "light",
+      "file": "06-trading__light__1536x864.png",
+      "sha256": "cc63dc3ee9b0f64126977e50373679a299b85adf9abec2c56b2cb9a4ab9ca19e",
+      "errors": [],
+      "metrics": {
+        "title": "自动影子盘 · 多策略虚拟跟单与风控中心 · QuantPilot AI",
+        "h1": "模拟交易",
+        "scrollWidth": 1536,
+        "innerWidth": 1536,
+        "busy": 0
+      }
+    },
+    {
+      "page": "06-trading",
+      "route": "/trading",
+      "viewport": "1536x864",
+      "theme": "dark",
+      "file": "06-trading__dark__1536x864.png",
+      "sha256": "35ef96a14c27827163d2b2ef310d110f28e505c294aaddde792799aa71fcb8b3",
+      "errors": [],
+      "metrics": {
+        "title": "自动影子盘 · 多策略虚拟跟单与风控中心 · QuantPilot AI",
+        "h1": "模拟交易",
+        "scrollWidth": 1536,
+        "innerWidth": 1536,
+        "busy": 0
+      }
+    },
+    {
+      "page": "06-trading",
+      "route": "/trading",
+      "viewport": "1366x768",
+      "theme": "light",
+      "file": "06-trading__light__1366x768.png",
+      "sha256": "e407ffbf572f25e6b6dead84f41eed0848c4da7ac8237d5cb6b80a869fc8f799",
+      "errors": [],
+      "metrics": {
+        "title": "自动影子盘 · 多策略虚拟跟单与风控中心 · QuantPilot AI",
+        "h1": "模拟交易",
+        "scrollWidth": 1366,
+        "innerWidth": 1366,
+        "busy": 0
+      }
+    },
+    {
+      "page": "06-trading",
+      "route": "/trading",
+      "viewport": "1366x768",
+      "theme": "dark",
+      "file": "06-trading__dark__1366x768.png",
+      "sha256": "f5fb775059b8f97bc05531d6eaa92751c5287d2bcbd6b14f3d5db48cbd0572cd",
+      "errors": [],
+      "metrics": {
+        "title": "自动影子盘 · 多策略虚拟跟单与风控中心 · QuantPilot AI",
+        "h1": "模拟交易",
+        "scrollWidth": 1366,
+        "innerWidth": 1366,
+        "busy": 0
+      }
+    },
+    {
+      "page": "06-trading",
+      "route": "/trading",
+      "viewport": "1024x768",
+      "theme": "light",
+      "file": "06-trading__light__1024x768.png",
+      "sha256": "c67da6dc8f19c1b9c41f6376473e01abbae4457cc3451fbb5dc7b22ec224213a",
+      "errors": [],
+      "metrics": {
+        "title": "自动影子盘 · 多策略虚拟跟单与风控中心 · QuantPilot AI",
+        "h1": "模拟交易",
+        "scrollWidth": 1024,
+        "innerWidth": 1024,
+        "busy": 0
+      }
+    },
+    {
+      "page": "06-trading",
+      "route": "/trading",
+      "viewport": "1024x768",
+      "theme": "dark",
+      "file": "06-trading__dark__1024x768.png",
+      "sha256": "fc4e17e05d5c821b62d0ed4d80121368f798bb3fa3c50dc0af7322d87a5f2a46",
+      "errors": [],
+      "metrics": {
+        "title": "自动影子盘 · 多策略虚拟跟单与风控中心 · QuantPilot AI",
+        "h1": "模拟交易",
+        "scrollWidth": 1024,
+        "innerWidth": 1024,
+        "busy": 0
+      }
+    },
+    {
+      "page": "06-trading",
+      "route": "/trading",
+      "viewport": "390x844",
+      "theme": "light",
+      "file": "06-trading__light__390x844.png",
+      "sha256": "44a8ae09a8960f0e3d524188581006a2a9cb08941f40504e28c46806bd22856c",
+      "errors": [],
+      "metrics": {
+        "title": "自动影子盘 · 多策略虚拟跟单与风控中心 · QuantPilot AI",
+        "h1": "模拟交易",
+        "scrollWidth": 390,
+        "innerWidth": 390,
+        "busy": 0
+      }
+    },
+    {
+      "page": "06-trading",
+      "route": "/trading",
+      "viewport": "390x844",
+      "theme": "dark",
+      "file": "06-trading__dark__390x844.png",
+      "sha256": "9980cf7c1bc46f5831286d374d5b30e0de9f1c8df6ebe423faa695742b43edc2",
+      "errors": [],
+      "metrics": {
+        "title": "自动影子盘 · 多策略虚拟跟单与风控中心 · QuantPilot AI",
+        "h1": "模拟交易",
+        "scrollWidth": 390,
+        "innerWidth": 390,
+        "busy": 0
+      }
+    },
+    {
+      "page": "07-settings",
+      "route": "/settings",
+      "viewport": "1536x864",
+      "theme": "light",
+      "file": "07-settings__light__1536x864.png",
+      "sha256": "136d09e1dc6c1eec19a918926e53121200c4bf09c1f42a894132ffcf4b463c69",
+      "errors": [],
+      "metrics": {
+        "title": "系统设置 · 外观偏好、邮件提醒与系统体检 · QuantPilot AI",
+        "h1": "系统设置",
+        "scrollWidth": 1536,
+        "innerWidth": 1536,
+        "busy": 0
+      }
+    },
+    {
+      "page": "07-settings",
+      "route": "/settings",
+      "viewport": "1536x864",
+      "theme": "dark",
+      "file": "07-settings__dark__1536x864.png",
+      "sha256": "a88364c840e9d956b2c0cfa47324053e4746dcdabbbd8fee29aea5b5b44034d6",
+      "errors": [],
+      "metrics": {
+        "title": "系统设置 · 外观偏好、邮件提醒与系统体检 · QuantPilot AI",
+        "h1": "系统设置",
+        "scrollWidth": 1536,
+        "innerWidth": 1536,
+        "busy": 0
+      }
+    },
+    {
+      "page": "07-settings",
+      "route": "/settings",
+      "viewport": "1366x768",
+      "theme": "light",
+      "file": "07-settings__light__1366x768.png",
+      "sha256": "7fa806d831594ba9b1ccf337ad69cc1cee5725c85b36f6f0f7858d4e4560c6e3",
+      "errors": [],
+      "metrics": {
+        "title": "系统设置 · 外观偏好、邮件提醒与系统体检 · QuantPilot AI",
+        "h1": "系统设置",
+        "scrollWidth": 1366,
+        "innerWidth": 1366,
+        "busy": 0
+      }
+    },
+    {
+      "page": "07-settings",
+      "route": "/settings",
+      "viewport": "1366x768",
+      "theme": "dark",
+      "file": "07-settings__dark__1366x768.png",
+      "sha256": "5081da9fdff371b0120a0a58d14b30f5bdc769595938dac3b86a49dd0d797ec0",
+      "errors": [],
+      "metrics": {
+        "title": "系统设置 · 外观偏好、邮件提醒与系统体检 · QuantPilot AI",
+        "h1": "系统设置",
+        "scrollWidth": 1366,
+        "innerWidth": 1366,
+        "busy": 0
+      }
+    },
+    {
+      "page": "07-settings",
+      "route": "/settings",
+      "viewport": "1024x768",
+      "theme": "light",
+      "file": "07-settings__light__1024x768.png",
+      "sha256": "3f002a006e5c9f282eb7e430248ce58b340f5cf67cae0f56053b35f8962aee5a",
+      "errors": [],
+      "metrics": {
+        "title": "系统设置 · 外观偏好、邮件提醒与系统体检 · QuantPilot AI",
+        "h1": "系统设置",
+        "scrollWidth": 1024,
+        "innerWidth": 1024,
+        "busy": 0
+      }
+    },
+    {
+      "page": "07-settings",
+      "route": "/settings",
+      "viewport": "1024x768",
+      "theme": "dark",
+      "file": "07-settings__dark__1024x768.png",
+      "sha256": "69cfbb67e9ab4a601b426ed7d8bb49b18e2572ada58ba5bc268cd034b792a456",
+      "errors": [],
+      "metrics": {
+        "title": "系统设置 · 外观偏好、邮件提醒与系统体检 · QuantPilot AI",
+        "h1": "系统设置",
+        "scrollWidth": 1024,
+        "innerWidth": 1024,
+        "busy": 0
+      }
+    },
+    {
+      "page": "07-settings",
+      "route": "/settings",
+      "viewport": "390x844",
+      "theme": "light",
+      "file": "07-settings__light__390x844.png",
+      "sha256": "0cbe743cbb7b230c4742766d05e638f91b99210353dd8eed5c970604befef2fb",
+      "errors": [],
+      "metrics": {
+        "title": "系统设置 · 外观偏好、邮件提醒与系统体检 · QuantPilot AI",
+        "h1": "系统设置",
+        "scrollWidth": 390,
+        "innerWidth": 390,
+        "busy": 0
+      }
+    },
+    {
+      "page": "07-settings",
+      "route": "/settings",
+      "viewport": "390x844",
+      "theme": "dark",
+      "file": "07-settings__dark__390x844.png",
+      "sha256": "9a397780c1aab884f6625c8174a66de5591d93aa746622eb0d9da4c81906ff9b",
+      "errors": [],
+      "metrics": {
+        "title": "系统设置 · 外观偏好、邮件提醒与系统体检 · QuantPilot AI",
+        "h1": "系统设置",
+        "scrollWidth": 390,
+        "innerWidth": 390,
+        "busy": 0
+      }
+    }
+  ],
+  "regenerated_busy_entry_at": "2026-12-04T19:55:18.818Z"
+}

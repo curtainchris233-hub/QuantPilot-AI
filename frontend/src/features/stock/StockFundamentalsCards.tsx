@@ -12,6 +12,7 @@
 import clsx from "clsx";
 import { BarChart3, Info } from "lucide-react";
 import { Card, CardHeader, EmptyBlock, LoadingBlock, Pill, fmtCompact } from "@/components/ui";
+import { formatPe } from "@/lib/financialSemantics";
 import type { StockFundamentals } from "./useStockDetail";
 import {
   currencyUnitZh,
@@ -241,8 +242,19 @@ export function StockFinanceSnapshotCard({ fundamentals }: { fundamentals: Stock
       title: "规模与估值",
       fields: [
         { label: "总市值", value: money(fundamentals, (d) => d.market_cap), hint: "后端 market_cap" },
-        { label: "市盈率（TTM）", value: multiple(fundamentals, (d) => d.pe_ttm), hint: "后端 pe_ttm" },
-        { label: "前瞻市盈率", value: multiple(fundamentals, (d) => d.forward_pe), hint: "后端 forward_pe" },
+        {
+          label: "市盈率（TTM）",
+          value: formatPe(fundamentals?.pe_ttm, fundamentals?.net_income, fundamentals?.asset_class),
+          hint: "亏损或零利润时 PE 不适用",
+        },
+        {
+          label: "前瞻市盈率",
+          value:
+            fundamentals?.forward_pe != null && fundamentals.forward_pe > 0
+              ? multiple(fundamentals, (d) => d.forward_pe)
+              : "数据暂缺",
+          hint: "后端 forward_pe（仅正数可比）",
+        },
         { label: "市净率", value: multiple(fundamentals, (d) => d.pb), hint: "后端 pb" },
         { label: "市销率（TTM）", value: multiple(fundamentals, (d) => d.ps_ttm), hint: "后端 ps_ttm" },
         { label: "EV / EBITDA", value: multiple(fundamentals, (d) => d.ev_ebitda), hint: "后端 ev_ebitda" },

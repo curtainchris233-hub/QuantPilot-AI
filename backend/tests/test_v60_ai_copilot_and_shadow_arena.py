@@ -347,12 +347,13 @@ def test_v60_shadow_arena_scoring_consensus_allocation_and_auto_prune():
                 db.refresh(d)
                 created_dep_ids.append(d.id)
 
-            # Both healthy leaders hold NVDA -> should rank #1 consensus pick with strategies_count >= 2
+            # Both healthy leaders share one strategy family -> family count stays 1, instance count stays 2.
+            # Use a test-only symbol so earlier test modules cannot add unrelated votes.
             db.add_all(
                 [
                     EngineVirtualPosition(
                         deployment_id=champ_a.id,
-                        symbol="NVDA",
+                        symbol="V60UNI",
                         market="US",
                         quantity=200.0,
                         avg_entry_price=120.0,
@@ -362,7 +363,7 @@ def test_v60_shadow_arena_scoring_consensus_allocation_and_auto_prune():
                     ),
                     EngineVirtualPosition(
                         deployment_id=champ_b.id,
-                        symbol="NVDA",
+                        symbol="V60UNI",
                         market="US",
                         quantity=180.0,
                         avg_entry_price=125.0,
@@ -401,10 +402,13 @@ def test_v60_shadow_arena_scoring_consensus_allocation_and_auto_prune():
         total_alloc = sum(item["recommended_allocation_pct"] for item in arena["allocation_plan"])
         assert 99.0 <= total_alloc <= 101.0
 
-        # Consensus picks include NVDA (>=2 healthy strategies) and exclude BADX (elimination laggard)
+        # Consensus picks include V60UNI (two instances, one family) and exclude the laggard.
         picks_by_sym = {p["symbol"]: p for p in arena["consensus_picks"]}
-        assert "NVDA" in picks_by_sym
-        assert picks_by_sym["NVDA"]["strategies_count"] >= 2
+        assert "V60UNI" in picks_by_sym
+        assert picks_by_sym["V60UNI"]["strategies_count"] == 1
+        assert picks_by_sym["V60UNI"]["strategy_instance_count"] == 2
+        assert picks_by_sym["V60UNI"]["deduplicated_instance_count"] == 1
+        assert len(picks_by_sym["V60UNI"]["contributions"]) == 2
         assert "BADX" not in picks_by_sym
 
         # Auto-prune pauses the breached laggard while keeping champions RUNNING

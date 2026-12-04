@@ -43,6 +43,7 @@ import {
   labelMetricKey,
   normalizeSymbolInput,
 } from "@/lib/format";
+import { formatPe } from "@/lib/financialSemantics";
 import { guardSymbolIdentity, queryKeys } from "@/lib/queryClient";
 import { useViewer } from "@/lib/viewer";
 import { rememberSymbolGlobal as rememberSymbol } from "@/lib/format";
@@ -439,12 +440,7 @@ function ResearchWorkbenchInner({ onSelectHubTab, symbol, onSymbolChange }: AiRe
       { label: "FCF / 营收", value: fmtPctRatio(fundamentals.fcf_to_revenue) },
       {
         label: "市盈率 PE (TTM)",
-        value:
-          fundamentals.pe_ttm != null && fundamentals.pe_ttm > 0
-            ? fmtOptNum(fundamentals.pe_ttm, 2, "x")
-            : fundamentals.pe_ttm != null && fundamentals.pe_ttm < 0
-              ? `亏损 (${fundamentals.pe_ttm.toFixed(1)}x)`
-              : "数据暂缺",
+        value: formatPe(fundamentals.pe_ttm, fundamentals.net_income, fundamentals.asset_class),
       },
       {
         label: "远期 PE",

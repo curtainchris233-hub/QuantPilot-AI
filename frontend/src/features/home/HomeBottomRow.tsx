@@ -354,16 +354,29 @@ export function RiskOverviewCard({
   const used = ((score ?? 0) / 100) * circumference * arc;
 
   const rows = [
-    { label: "组合波动率", value: annualizedVolPct === null ? "不可用" : `${annualizedVolPct.toFixed(1)}%` },
+    {
+      label: "持仓诊断波动率",
+      value: annualizedVolPct === null ? "历史不足" : `${annualizedVolPct.toFixed(1)}%`,
+      title: "当前持仓/观察篮子的对齐收盘收益年化，252 个交易日；不是模拟账本净值口径",
+    },
     {
       label: "组合最大回撤",
-      value: portfolioMaxDrawdownPct === null ? "不可用" : `-${Math.abs(portfolioMaxDrawdownPct).toFixed(2)}%`,
+      value:
+        portfolioMaxDrawdownPct === null
+          ? "历史不足"
+          : `-${Math.abs(portfolioMaxDrawdownPct).toFixed(2)}%`,
+      title: "模拟账本合并净值，以各账本初始资金为峰；与模拟交易页同口径",
     },
     {
       label: "单策略最深回撤",
-      value: worstDrawdownPct === null ? "不可用" : `-${Math.abs(worstDrawdownPct).toFixed(2)}%`,
+      value: worstDrawdownPct === null ? "历史不足" : `-${Math.abs(worstDrawdownPct).toFixed(2)}%`,
+      title: "各模拟策略最大回撤字段的真实最大值，不是组合回撤",
     },
-    { label: "CVaR (95%)", value: cvar95Pct === null ? "不可用" : `${cvar95Pct.toFixed(2)}%` },
+    {
+      label: "持仓诊断 CVaR (95%)",
+      value: cvar95Pct === null ? "历史不足" : `${cvar95Pct.toFixed(2)}%`,
+      title: "当前持仓/观察篮子的单日历史尾部均值；至少 60 个收益样本才展示",
+    },
   ];
 
   return (
@@ -428,7 +441,11 @@ export function RiskOverviewCard({
           <div className="min-w-0 flex-1">
             <ul className="space-y-1.5">
               {rows.map((r) => (
-                <li key={r.label} className="flex items-baseline justify-between gap-2 border-b border-line/60 pb-1 last:border-0">
+                <li
+                  key={r.label}
+                  className="flex items-baseline justify-between gap-2 border-b border-line/60 pb-1 last:border-0"
+                  title={r.title}
+                >
                   <span className="truncate text-nano text-muted">{r.label}</span>
                   <span className="num shrink-0 text-micro font-semibold text-ink">{r.value}</span>
                 </li>

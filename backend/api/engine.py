@@ -74,6 +74,7 @@ from engine.portfolio_runner import (
     execute_portfolio_backtest_request,
     resolve_strategy_input,
 )
+from backtest.runtime_health import BacktestRuntimeError
 from engine.portfolio_validator import validate_orthogonal_strategy_matrix
 from engine.risk_overlay import overlay_extra_symbols, parse_risk_overlay_config
 from engine.ai_strategy_copilot import (
@@ -961,6 +962,11 @@ def run_engine_portfolio_backtest(payload: Dict[str, Any] = Body(default={})):
     """Run a fast synchronous multi-symbol portfolio backtest (capped at 35 symbols; larger pools use /api/jobs)."""
     try:
         return execute_portfolio_backtest_request(payload, max_symbols_cap=35)
+    except BacktestRuntimeError as exc:
+        raise HTTPException(
+            status_code=503,
+            detail={"code": exc.code, "message": str(exc), "runtime": exc.health},
+        ) from exc
     except (DslSyntaxError, SandboxValidationError, ValueError) as exc:
         raise HTTPException(
             status_code=400,
@@ -977,6 +983,11 @@ def run_engine_strategy_evolution(payload: Dict[str, Any] = Body(default={})):
     """Run a bounded synchronous IS/OOS/Holdout evolution (up to 16 trials); larger runs should use POST /api/jobs."""
     try:
         return execute_evolution_request(payload, max_symbols_cap=35, max_trials_cap=16)
+    except BacktestRuntimeError as exc:
+        raise HTTPException(
+            status_code=503,
+            detail={"code": exc.code, "message": str(exc), "runtime": exc.health},
+        ) from exc
     except (DslSyntaxError, SandboxValidationError, ValueError) as exc:
         raise HTTPException(
             status_code=400,
@@ -1285,8 +1296,21 @@ def get_engine_formal_signals(
     before_or_on_date: Optional[str] = Query(None, description="Causal replay cutoff YYYY-MM-DD"),
     deployment_id: Optional[int] = Query(None),
     limit: int = Query(80, ge=1, le=200),
+    as_of: Optional[str] = Query(
+        None,
+        description="Optional ISO-8601 audit instant for deterministic lifecycle counts; defaults to current UTC.",
+    ),
 ):
     """Read the authoritative V5.3 Strategy Signal Ledger (strictly separated from 3D-score market observations)."""
+    parsed_as_of: Optional[datetime] = None
+    if as_of:
+        try:
+            parsed_as_of = datetime.fromisoformat(as_of.strip().replace("Z", "+00:00"))
+        except ValueError as exc:
+            raise HTTPException(
+                status_code=400,
+                detail={"code": "INVALID_AS_OF", "message": "as_of 必须是 ISO-8601 日期时间。"},
+            ) from exc
     return list_formal_signals_ledger(
         classification=classification,
         opportunity_status=opportunity_status,
@@ -1295,6 +1319,7 @@ def get_engine_formal_signals(
         before_or_on_date=before_or_on_date,
         deployment_id=deployment_id,
         limit=limit,
+        as_of=parsed_as_of,
     )
 
 

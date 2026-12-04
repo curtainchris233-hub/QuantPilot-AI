@@ -244,7 +244,7 @@ previous_web=$(read_deployment "$web_host" "$web_project")
 check_release_commit
 
 verify_live() {
-    local health="" strategies="" home_html="" home_headers="" risk_html="" robots_txt="" sitemap_xml="" autopilot_status="" daily_brief="" research_nvda="" cron_status="" run_status="" engine="" web=""
+    local health="" strategies="" home_html="" home_headers="" risk_html="" robots_txt="" sitemap_xml="" autopilot_status="" daily_brief="" research_nvda="" search_nvda="" coverage="" cron_status="" run_status="" engine="" web=""
     for attempt in 1 2 3 4 5; do
         cron_status=""
         run_status=""
@@ -265,6 +265,8 @@ verify_live() {
             autopilot_status=$(curl -fsS --max-time 35 "https://$web_host/api/engine/autopilot/status") &&
             daily_brief=$(curl -fsS --max-time 35 "https://$web_host/api/engine/autopilot/daily-brief") &&
             research_nvda=$(curl -fsS --max-time 50 "https://$web_host/api/research/NVDA") &&
+            search_nvda=$(curl -fsS --max-time 35 "https://$web_host/api/search?q=NVDA&limit=20") &&
+            coverage=$(curl -fsS --max-time 60 "https://$web_host/api/securities/coverage?include_items=false") &&
             cron_status=$(curl -sS --max-time 20 -o /dev/null -w '%{http_code}' "https://$web_host/api/cron/autopilot") &&
             run_status=$(curl -sS --max-time 20 -o /dev/null -w '%{http_code}' -X POST "https://$web_host/api/engine/autopilot/run") &&
             python3 -c 'import json, sys; assert json.load(sys.stdin)["status"] == "HEALTHY"' <<< "$health" &&
@@ -277,12 +279,33 @@ verify_live() {
             python3 -c 'import json, sys; data = json.load(sys.stdin); assert isinstance(data, dict)' <<< "$autopilot_status" &&
             python3 -c 'import json, sys; data = json.load(sys.stdin); assert isinstance(data, dict)' <<< "$daily_brief" &&
             python3 -c 'import json, sys; data = json.load(sys.stdin); assert isinstance(data, dict) and data.get("symbol")' <<< "$research_nvda" &&
+            python3 -c 'import json, sys; data = json.load(sys.stdin); items = data.get("items"); assert isinstance(items, list) and any(item.get("symbol") == "NVDA" for item in items)' <<< "$search_nvda" &&
+            python3 -c 'import json, sys; data = json.load(sys.stdin); assert set(data.get("levels") or {}) == {"A", "B", "C", "D"}; assert int(data.get("catalog_count") or 0) > 0; assert data.get("items_included") is False; assert data.get("quote_requests_issued") == 0' <<< "$coverage" &&
             [[ "$cron_status" == "401" || "$cron_status" == "403" || "$cron_status" == "503" ]] &&
             [[ "$run_status" == "401" || "$run_status" == "403" ]]; then
-            echo "Live production checks passed (healthz, strategies, nonce-CSP/no-wildcard-CORS, SSR h1, /signals?tab=risk, robots/sitemap, autopilot/brief, research/NVDA, cron=$cron_status, anon-run=$run_status)."
+            echo "Live production checks passed (healthz, strategies, nonce-CSP/no-wildcard-CORS, SSR h1, /signals?tab=risk, robots/sitemap, autopilot/brief, research/NVDA, search/NVDA, 724 coverage, cron=$cron_status, anon-run=$run_status)."
             return 0
         fi
         echo "Attempt $attempt: live production check incomplete (cron=${cron_status:-n/a}, anon-run=${run_status:-n/a}); retrying in 6s..." >&2
+        sleep 6
+    done
+    return 1
+}
+
+verify_rollback() {
+    local engine="" web="" health="" home_html=""
+    for attempt in 1 2 3 4 5; do
+        engine=$(read_deployment "$engine_host" "$engine_project") || engine=""
+        web=$(read_deployment "$web_host" "$web_project") || web=""
+        if [[ "$engine" == "$previous_engine" && "$web" == "$previous_web" ]] &&
+            health=$(curl -fsS --max-time 35 "https://$engine_host/healthz") &&
+            home_html=$(curl -fsS --max-time 35 "https://$web_host/") &&
+            python3 -c 'import json, sys; assert json.load(sys.stdin)["status"] == "HEALTHY"' <<< "$health" &&
+            python3 -c 'import sys; html = sys.stdin.read(); assert "QuantPilot AI" in html and "<h1" in html' <<< "$home_html"; then
+            echo "Rollback verified: aliases restored and production health checks passed."
+            return 0
+        fi
+        echo "Rollback attempt $attempt: aliases or health checks not restored yet (engine=${engine:-n/a} web=${web:-n/a}); retrying in 6s..." >&2
         sleep 6
     done
     return 1
@@ -296,5 +319,6 @@ else
     echo '::error::Production verification failed. Restoring the previous deployments.'
     vercel promote "$previous_web" --scope "$team_id" --yes || echo '::error::Could not restore the previous website.'
     vercel promote "$previous_engine" --scope "$team_id" --yes || echo '::error::Could not restore the previous API.'
+    verify_rollback || echo '::error::Rollback promotion completed, but restored aliases/health could not be verified.'
     exit 1
 fi

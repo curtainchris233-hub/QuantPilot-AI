@@ -543,6 +543,23 @@
             ],
             "title": "Completed At"
           },
+          "data_as_of": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Data As Of"
+          },
+          "data_contract": {
+            "additionalProperties": true,
+            "default": {},
+            "title": "Data Contract",
+            "type": "object"
+          },
           "equity_curve": {
             "default": [],
             "items": {
@@ -563,6 +580,11 @@
               }
             ],
             "title": "Execution Rules"
+          },
+          "execution_stage": {
+            "default": "HISTORICAL_BACKTEST",
+            "title": "Execution Stage",
+            "type": "string"
           },
           "experiment_trial": {
             "anyOf": [
@@ -621,6 +643,16 @@
             ],
             "title": "Research Verdict"
           },
+          "result_id": {
+            "title": "Result Id",
+            "type": "string"
+          },
+          "runtime": {
+            "additionalProperties": true,
+            "default": {},
+            "title": "Runtime",
+            "type": "object"
+          },
           "strategy": {
             "additionalProperties": true,
             "default": {},
@@ -639,12 +671,111 @@
             },
             "title": "Trades",
             "type": "array"
+          },
+          "workflow": {
+            "additionalProperties": true,
+            "default": {},
+            "title": "Workflow",
+            "type": "object"
           }
         },
         "required": [
-          "success"
+          "success",
+          "result_id"
         ],
         "title": "BacktestRunResponse",
+        "type": "object"
+      },
+      "BacktestRuntimeHealthResponse": {
+        "additionalProperties": true,
+        "properties": {
+          "cache_ttl_sec": {
+            "default": 30,
+            "title": "Cache Ttl Sec",
+            "type": "integer"
+          },
+          "checked_at_utc": {
+            "title": "Checked At Utc",
+            "type": "string"
+          },
+          "dependencies": {
+            "additionalProperties": true,
+            "default": {},
+            "title": "Dependencies",
+            "type": "object"
+          },
+          "error_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error Code"
+          },
+          "implementation": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Implementation"
+          },
+          "message_zh": {
+            "title": "Message Zh",
+            "type": "string"
+          },
+          "missing_dependencies": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Missing Dependencies",
+            "type": "array"
+          },
+          "probe_exit_code": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Probe Exit Code"
+          },
+          "python_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Python Version"
+          },
+          "ready": {
+            "title": "Ready",
+            "type": "boolean"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status",
+          "ready",
+          "checked_at_utc",
+          "message_zh"
+        ],
+        "title": "BacktestRuntimeHealthResponse",
         "type": "object"
       },
       "BarIdentity": {
@@ -1456,6 +1587,180 @@
         "title": "CompanyEventsResponse",
         "type": "object"
       },
+      "CoverageLevelSummary": {
+        "additionalProperties": true,
+        "properties": {
+          "coverage_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Coverage Pct"
+          },
+          "definition_zh": {
+            "title": "Definition Zh",
+            "type": "string"
+          },
+          "denominator": {
+            "title": "Denominator",
+            "type": "integer"
+          },
+          "eligible_coverage_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Eligible Coverage Pct"
+          },
+          "eligible_denominator": {
+            "title": "Eligible Denominator",
+            "type": "integer"
+          },
+          "eligible_numerator": {
+            "title": "Eligible Numerator",
+            "type": "integer"
+          },
+          "exclusion_counts": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "default": {},
+            "title": "Exclusion Counts",
+            "type": "object"
+          },
+          "label_zh": {
+            "title": "Label Zh",
+            "type": "string"
+          },
+          "level": {
+            "title": "Level",
+            "type": "string"
+          },
+          "numerator": {
+            "title": "Numerator",
+            "type": "integer"
+          },
+          "source_coverage_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Coverage Pct"
+          },
+          "source_denominator": {
+            "default": 0,
+            "title": "Source Denominator",
+            "type": "integer"
+          },
+          "source_eligible_coverage_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Eligible Coverage Pct"
+          },
+          "source_eligible_denominator": {
+            "default": 0,
+            "title": "Source Eligible Denominator",
+            "type": "integer"
+          },
+          "source_eligible_numerator": {
+            "default": 0,
+            "title": "Source Eligible Numerator",
+            "type": "integer"
+          },
+          "source_exclusion_counts": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "default": {},
+            "title": "Source Exclusion Counts",
+            "type": "object"
+          },
+          "source_numerator": {
+            "default": 0,
+            "title": "Source Numerator",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "level",
+          "label_zh",
+          "definition_zh",
+          "numerator",
+          "denominator",
+          "eligible_numerator",
+          "eligible_denominator"
+        ],
+        "title": "CoverageLevelSummary",
+        "type": "object"
+      },
+      "CoverageMarketSection": {
+        "additionalProperties": true,
+        "properties": {
+          "additional_catalog_count": {
+            "default": 0,
+            "title": "Additional Catalog Count",
+            "type": "integer"
+          },
+          "catalog_count": {
+            "title": "Catalog Count",
+            "type": "integer"
+          },
+          "levels": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/CoverageLevelSummary"
+            },
+            "title": "Levels",
+            "type": "object"
+          },
+          "market_code": {
+            "title": "Market Code",
+            "type": "string"
+          },
+          "market_label_zh": {
+            "title": "Market Label Zh",
+            "type": "string"
+          },
+          "source_identity_count": {
+            "default": 0,
+            "title": "Source Identity Count",
+            "type": "integer"
+          },
+          "source_market_counts": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "default": {},
+            "title": "Source Market Counts",
+            "type": "object"
+          }
+        },
+        "required": [
+          "market_code",
+          "market_label_zh",
+          "catalog_count",
+          "levels"
+        ],
+        "title": "CoverageMarketSection",
+        "type": "object"
+      },
       "DailyBriefResponse": {
         "additionalProperties": true,
         "properties": {
@@ -2122,6 +2427,39 @@
       "DataSourceHealthItem": {
         "additionalProperties": true,
         "properties": {
+          "cooldown_remaining_s": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cooldown Remaining S"
+          },
+          "cumulative_error_count_note_zh": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cumulative Error Count Note Zh"
+          },
+          "current_state": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Current State"
+          },
           "details": {
             "anyOf": [
               {
@@ -2137,6 +2475,94 @@
             "default": 0,
             "title": "Error Count",
             "type": "integer"
+          },
+          "error_count_is_cumulative": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error Count Is Cumulative"
+          },
+          "fault_class": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fault Class"
+          },
+          "fault_label_zh": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fault Label Zh"
+          },
+          "is_current_failure": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Is Current Failure"
+          },
+          "last_failure": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Failure"
+          },
+          "last_failure_age_seconds": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Failure Age Seconds"
+          },
+          "last_success": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Success"
+          },
+          "last_success_age_seconds": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Success Age Seconds"
           },
           "last_sync": {
             "anyOf": [
@@ -2159,6 +2585,28 @@
               }
             ],
             "title": "Latency Ms"
+          },
+          "message_zh": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Message Zh"
+          },
+          "retryable": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Retryable"
           },
           "source": {
             "title": "Source",
@@ -4094,6 +4542,28 @@
             ],
             "title": "Cost Stress 2X"
           },
+          "data_as_of": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Data As Of"
+          },
+          "data_contract": {
+            "additionalProperties": true,
+            "default": {},
+            "title": "Data Contract",
+            "type": "object"
+          },
+          "execution_stage": {
+            "default": "OUT_OF_SAMPLE_VALIDATION",
+            "title": "Execution Stage",
+            "type": "string"
+          },
           "kind": {
             "title": "Kind",
             "type": "string"
@@ -4110,6 +4580,16 @@
           "name_zh": {
             "title": "Name Zh",
             "type": "string"
+          },
+          "result_id": {
+            "title": "Result Id",
+            "type": "string"
+          },
+          "runtime": {
+            "additionalProperties": true,
+            "default": {},
+            "title": "Runtime",
+            "type": "object"
           },
           "search_method": {
             "title": "Search Method",
@@ -4163,9 +4643,16 @@
             "default": {},
             "title": "Windows",
             "type": "object"
+          },
+          "workflow": {
+            "additionalProperties": true,
+            "default": {},
+            "title": "Workflow",
+            "type": "object"
           }
         },
         "required": [
+          "result_id",
           "name_zh",
           "kind",
           "code_hash",
@@ -4640,8 +5127,24 @@
       "EngineFormalSignalsListResponse": {
         "additionalProperties": true,
         "properties": {
+          "as_of": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "As Of"
+          },
           "count": {
             "title": "Count",
+            "type": "integer"
+          },
+          "expired_count": {
+            "default": 0,
+            "title": "Expired Count",
             "type": "integer"
           },
           "formal_active_count": {
@@ -4657,6 +5160,14 @@
             "title": "Items",
             "type": "array"
           },
+          "lifecycle_counts": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "default": {},
+            "title": "Lifecycle Counts",
+            "type": "object"
+          },
           "posterior_stats": {
             "additionalProperties": true,
             "default": {},
@@ -4666,6 +5177,45 @@
           "research_active_count": {
             "default": 0,
             "title": "Research Active Count",
+            "type": "integer"
+          },
+          "scope_total_count": {
+            "default": 0,
+            "title": "Scope Total Count",
+            "type": "integer"
+          },
+          "stale_active_reclassified_expired": {
+            "default": 0,
+            "title": "Stale Active Reclassified Expired",
+            "type": "integer"
+          },
+          "status_counts": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "default": {},
+            "title": "Status Counts",
+            "type": "object"
+          },
+          "timezone_policy_zh": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Timezone Policy Zh"
+          },
+          "today_new_count": {
+            "default": 0,
+            "title": "Today New Count",
+            "type": "integer"
+          },
+          "valid_now_count": {
+            "default": 0,
+            "title": "Valid Now Count",
             "type": "integer"
           }
         },
@@ -5062,6 +5612,23 @@
             "title": "Current Holdings",
             "type": "array"
           },
+          "data_as_of": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Data As Of"
+          },
+          "data_contract": {
+            "additionalProperties": true,
+            "default": {},
+            "title": "Data Contract",
+            "type": "object"
+          },
           "disclosures_zh": {
             "default": [],
             "items": {
@@ -5088,6 +5655,11 @@
             "default": {},
             "title": "Execution Diagnostics",
             "type": "object"
+          },
+          "execution_stage": {
+            "default": "HISTORICAL_BACKTEST",
+            "title": "Execution Stage",
+            "type": "string"
           },
           "kind": {
             "title": "Kind",
@@ -5147,6 +5719,16 @@
             },
             "title": "Rebalance History",
             "type": "array"
+          },
+          "result_id": {
+            "title": "Result Id",
+            "type": "string"
+          },
+          "runtime": {
+            "additionalProperties": true,
+            "default": {},
+            "title": "Runtime",
+            "type": "object"
           },
           "start_date": {
             "title": "Start Date",
@@ -5216,9 +5798,16 @@
           "weight_scheme": {
             "title": "Weight Scheme",
             "type": "string"
+          },
+          "workflow": {
+            "additionalProperties": true,
+            "default": {},
+            "title": "Workflow",
+            "type": "object"
           }
         },
         "required": [
+          "result_id",
           "name_zh",
           "kind",
           "code_hash",
@@ -8280,6 +8869,61 @@
               }
             ],
             "title": "Pe Ttm"
+          },
+          "pe_ttm_applicable": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pe Ttm Applicable"
+          },
+          "pe_ttm_comparable": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pe Ttm Comparable"
+          },
+          "pe_ttm_label_zh": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pe Ttm Label Zh"
+          },
+          "pe_ttm_raw": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pe Ttm Raw"
+          },
+          "pe_ttm_status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pe Ttm Status"
           },
           "peg_ratio": {
             "anyOf": [
@@ -14930,6 +15574,61 @@
             ],
             "title": "Currency"
           },
+          "financial_coverage_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Financial Coverage Pct"
+          },
+          "financial_inputs_expected": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Financial Inputs Expected"
+          },
+          "financial_inputs_measured": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Financial Inputs Measured"
+          },
+          "formal_rank_eligible": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Formal Rank Eligible"
+          },
+          "inputs_complete": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Inputs Complete"
+          },
           "investment_score": {
             "title": "Investment Score",
             "type": "number"
@@ -14955,6 +15654,14 @@
               }
             ],
             "title": "Market Cap"
+          },
+          "missing_financial_inputs": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Missing Financial Inputs",
+            "type": "array"
           },
           "name": {
             "anyOf": [
@@ -15117,9 +15824,26 @@
             "title": "All Items",
             "type": "array"
           },
+          "analysis_coverage": {
+            "additionalProperties": true,
+            "default": {},
+            "title": "Analysis Coverage",
+            "type": "object"
+          },
           "as_of": {
             "title": "As Of",
             "type": "string"
+          },
+          "complete_analysis_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Complete Analysis Count"
           },
           "coverage_status": {
             "title": "Coverage Status",
@@ -15167,6 +15891,17 @@
             "title": "Filters Applied",
             "type": "object"
           },
+          "financial_complete_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Financial Complete Count"
+          },
           "items": {
             "default": [],
             "items": {
@@ -15186,6 +15921,17 @@
             },
             "title": "Near Misses",
             "type": "array"
+          },
+          "partial_analysis_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Partial Analysis Count"
           },
           "partial_fundamentals_count": {
             "anyOf": [
@@ -15447,6 +16193,604 @@
           "items"
         ],
         "title": "SectorHeatmapResponse",
+        "type": "object"
+      },
+      "SecurityCoverageResponse": {
+        "additionalProperties": true,
+        "properties": {
+          "additional_catalog_count": {
+            "default": 0,
+            "title": "Additional Catalog Count",
+            "type": "integer"
+          },
+          "as_of": {
+            "title": "As Of",
+            "type": "string"
+          },
+          "bar_requests_issued": {
+            "title": "Bar Requests Issued",
+            "type": "integer"
+          },
+          "by_market": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/CoverageMarketSection"
+            },
+            "title": "By Market",
+            "type": "object"
+          },
+          "catalog_count": {
+            "title": "Catalog Count",
+            "type": "integer"
+          },
+          "catalog_persisted": {
+            "title": "Catalog Persisted",
+            "type": "boolean"
+          },
+          "catalog_source": {
+            "title": "Catalog Source",
+            "type": "string"
+          },
+          "catalog_updated_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Catalog Updated At"
+          },
+          "definitions_zh": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "default": {},
+            "title": "Definitions Zh",
+            "type": "object"
+          },
+          "duration_ms": {
+            "title": "Duration Ms",
+            "type": "number"
+          },
+          "item_count": {
+            "title": "Item Count",
+            "type": "integer"
+          },
+          "items": {
+            "default": [],
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "items_included": {
+            "title": "Items Included",
+            "type": "boolean"
+          },
+          "items_returned": {
+            "title": "Items Returned",
+            "type": "integer"
+          },
+          "levels": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/CoverageLevelSummary"
+            },
+            "title": "Levels",
+            "type": "object"
+          },
+          "limit": {
+            "title": "Limit",
+            "type": "integer"
+          },
+          "market_filter": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Market Filter"
+          },
+          "quote_requests_issued": {
+            "title": "Quote Requests Issued",
+            "type": "integer"
+          },
+          "scope": {
+            "title": "Scope",
+            "type": "string"
+          },
+          "source_errors": {
+            "default": [],
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Source Errors",
+            "type": "array"
+          },
+          "source_identity_count": {
+            "default": 0,
+            "title": "Source Identity Count",
+            "type": "integer"
+          },
+          "source_status": {
+            "default": [],
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Source Status",
+            "type": "array"
+          }
+        },
+        "required": [
+          "as_of",
+          "scope",
+          "catalog_source",
+          "catalog_persisted",
+          "catalog_count",
+          "levels",
+          "by_market",
+          "quote_requests_issued",
+          "bar_requests_issued",
+          "items_included",
+          "item_count",
+          "items_returned",
+          "limit",
+          "duration_ms"
+        ],
+        "title": "SecurityCoverageResponse",
+        "type": "object"
+      },
+      "SecuritySearchItem": {
+        "additionalProperties": true,
+        "properties": {
+          "analysis_route_eligible": {
+            "title": "Analysis Route Eligible",
+            "type": "boolean"
+          },
+          "analysis_route_reason_zh": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Analysis Route Reason Zh"
+          },
+          "canonical_symbol": {
+            "title": "Canonical Symbol",
+            "type": "string"
+          },
+          "catalog_origins": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Catalog Origins",
+            "type": "array"
+          },
+          "catalog_source": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Catalog Source"
+          },
+          "coverage_note_zh": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Coverage Note Zh"
+          },
+          "currency": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Currency"
+          },
+          "directory_groups": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Directory Groups",
+            "type": "array"
+          },
+          "directory_included": {
+            "title": "Directory Included",
+            "type": "boolean"
+          },
+          "display_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Display Name"
+          },
+          "exchange": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Exchange"
+          },
+          "identity_key": {
+            "title": "Identity Key",
+            "type": "string"
+          },
+          "instrument_type": {
+            "title": "Instrument Type",
+            "type": "string"
+          },
+          "internal_market": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Internal Market"
+          },
+          "market": {
+            "title": "Market",
+            "type": "string"
+          },
+          "market_code": {
+            "title": "Market Code",
+            "type": "string"
+          },
+          "market_label_zh": {
+            "title": "Market Label Zh",
+            "type": "string"
+          },
+          "matched_fields": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Matched Fields",
+            "type": "array"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "names": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Names",
+            "type": "array"
+          },
+          "quote_route_eligible": {
+            "title": "Quote Route Eligible",
+            "type": "boolean"
+          },
+          "quote_route_reason_zh": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Quote Route Reason Zh"
+          },
+          "reason_zh": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason Zh"
+          },
+          "relevance": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Relevance"
+          },
+          "simulation_route_eligible": {
+            "title": "Simulation Route Eligible",
+            "type": "boolean"
+          },
+          "simulation_route_reason_zh": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Simulation Route Reason Zh"
+          },
+          "source_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Code"
+          },
+          "source_codes": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Source Codes",
+            "type": "array"
+          },
+          "source_market": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Market"
+          },
+          "source_markets": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Source Markets",
+            "type": "array"
+          },
+          "support_reason_zh": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Support Reason Zh"
+          },
+          "support_status": {
+            "title": "Support Status",
+            "type": "string"
+          },
+          "supported": {
+            "title": "Supported",
+            "type": "boolean"
+          },
+          "symbol": {
+            "title": "Symbol",
+            "type": "string"
+          },
+          "timezone": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Timezone"
+          },
+          "venue": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Venue"
+          }
+        },
+        "required": [
+          "symbol",
+          "identity_key",
+          "canonical_symbol",
+          "name",
+          "market_code",
+          "market",
+          "market_label_zh",
+          "instrument_type",
+          "support_status",
+          "supported",
+          "directory_included",
+          "quote_route_eligible",
+          "analysis_route_eligible",
+          "simulation_route_eligible"
+        ],
+        "title": "SecuritySearchItem",
+        "type": "object"
+      },
+      "SecuritySearchResponse": {
+        "additionalProperties": true,
+        "properties": {
+          "as_of": {
+            "title": "As Of",
+            "type": "string"
+          },
+          "bar_requests_issued": {
+            "title": "Bar Requests Issued",
+            "type": "integer"
+          },
+          "catalog_available": {
+            "title": "Catalog Available",
+            "type": "boolean"
+          },
+          "catalog_count": {
+            "title": "Catalog Count",
+            "type": "integer"
+          },
+          "catalog_error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Catalog Error"
+          },
+          "catalog_persisted": {
+            "title": "Catalog Persisted",
+            "type": "boolean"
+          },
+          "catalog_source": {
+            "title": "Catalog Source",
+            "type": "string"
+          },
+          "catalog_updated_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Catalog Updated At"
+          },
+          "count": {
+            "title": "Count",
+            "type": "integer"
+          },
+          "coverage_evaluated": {
+            "title": "Coverage Evaluated",
+            "type": "boolean"
+          },
+          "duration_ms": {
+            "title": "Duration Ms",
+            "type": "number"
+          },
+          "include_unsupported": {
+            "title": "Include Unsupported",
+            "type": "boolean"
+          },
+          "items": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/SecuritySearchItem"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "limit": {
+            "title": "Limit",
+            "type": "integer"
+          },
+          "market_filter": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Market Filter"
+          },
+          "normalized_query": {
+            "title": "Normalized Query",
+            "type": "string"
+          },
+          "query": {
+            "title": "Query",
+            "type": "string"
+          },
+          "quote_requests_issued": {
+            "title": "Quote Requests Issued",
+            "type": "integer"
+          },
+          "scope": {
+            "title": "Scope",
+            "type": "string"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          },
+          "total_matches": {
+            "title": "Total Matches",
+            "type": "integer"
+          },
+          "warnings": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Warnings",
+            "type": "array"
+          }
+        },
+        "required": [
+          "query",
+          "normalized_query",
+          "scope",
+          "catalog_source",
+          "catalog_persisted",
+          "catalog_count",
+          "catalog_available",
+          "count",
+          "total",
+          "total_matches",
+          "limit",
+          "include_unsupported",
+          "coverage_evaluated",
+          "quote_requests_issued",
+          "bar_requests_issued",
+          "as_of",
+          "duration_ms"
+        ],
+        "title": "SecuritySearchResponse",
         "type": "object"
       },
       "SettingItemSchema": {
@@ -19058,6 +20402,648 @@
         "title": "UnifiedNotifyDispatchResponse",
         "type": "object"
       },
+      "UniverseScanCreateRequest": {
+        "properties": {
+          "batch_size": {
+            "default": 40,
+            "maximum": 100.0,
+            "minimum": 1.0,
+            "title": "Batch Size",
+            "type": "integer"
+          },
+          "explicit_limit": {
+            "anyOf": [
+              {
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Explicit Limit"
+          },
+          "idempotency_key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Idempotency Key"
+          },
+          "max_workers": {
+            "default": 4,
+            "maximum": 8.0,
+            "minimum": 1.0,
+            "title": "Max Workers",
+            "type": "integer"
+          },
+          "scope_key": {
+            "default": "all",
+            "title": "Scope Key",
+            "type": "string"
+          },
+          "scope_type": {
+            "default": "all_watchlist",
+            "title": "Scope Type",
+            "type": "string"
+          },
+          "start": {
+            "default": true,
+            "title": "Start",
+            "type": "boolean"
+          }
+        },
+        "title": "UniverseScanCreateRequest",
+        "type": "object"
+      },
+      "UniverseScanItemResponse": {
+        "additionalProperties": true,
+        "properties": {
+          "attempts": {
+            "default": 0,
+            "title": "Attempts",
+            "type": "integer"
+          },
+          "canonical_symbol": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Canonical Symbol"
+          },
+          "currency": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Currency"
+          },
+          "detail": {
+            "additionalProperties": true,
+            "default": {},
+            "title": "Detail",
+            "type": "object"
+          },
+          "display_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Display Name"
+          },
+          "error_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error Code"
+          },
+          "error_detail": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error Detail"
+          },
+          "group_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Group Name"
+          },
+          "history_bar_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "History Bar Count"
+          },
+          "history_expected_bars": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "History Expected Bars"
+          },
+          "history_source": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "History Source"
+          },
+          "history_status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "History Status"
+          },
+          "history_sufficient": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "History Sufficient"
+          },
+          "identity_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Identity Reason"
+          },
+          "identity_status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Identity Status"
+          },
+          "instrument_type": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Instrument Type"
+          },
+          "latency_ms": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Latency Ms"
+          },
+          "market": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Market"
+          },
+          "pinned": {
+            "default": false,
+            "title": "Pinned",
+            "type": "boolean"
+          },
+          "position": {
+            "title": "Position",
+            "type": "integer"
+          },
+          "quote_quality": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Quote Quality"
+          },
+          "quote_source": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Quote Source"
+          },
+          "quote_status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Quote Status"
+          },
+          "quote_time": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Quote Time"
+          },
+          "simulation_eligible": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Simulation Eligible"
+          },
+          "source_market": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Market"
+          },
+          "source_symbol": {
+            "title": "Source Symbol",
+            "type": "string"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "timezone": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Timezone"
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated At"
+          },
+          "venue": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Venue"
+          }
+        },
+        "required": [
+          "position",
+          "source_symbol",
+          "status"
+        ],
+        "title": "UniverseScanItemResponse",
+        "type": "object"
+      },
+      "UniverseScanRunListResponse": {
+        "additionalProperties": true,
+        "properties": {
+          "items": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/UniverseScanRunResponse"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "total": {
+            "default": 0,
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "title": "UniverseScanRunListResponse",
+        "type": "object"
+      },
+      "UniverseScanRunResponse": {
+        "additionalProperties": true,
+        "properties": {
+          "batch_size": {
+            "title": "Batch Size",
+            "type": "integer"
+          },
+          "cancel_requested_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cancel Requested At"
+          },
+          "created_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created At"
+          },
+          "definition": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Definition"
+          },
+          "explicit_limit": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Explicit Limit"
+          },
+          "failed_count": {
+            "title": "Failed Count",
+            "type": "integer"
+          },
+          "finished_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finished At"
+          },
+          "heartbeat_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Heartbeat At"
+          },
+          "idempotency_key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Idempotency Key"
+          },
+          "items": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/UniverseScanItemResponse"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "items_total": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Items Total"
+          },
+          "last_error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Error"
+          },
+          "max_workers": {
+            "title": "Max Workers",
+            "type": "integer"
+          },
+          "partial_count": {
+            "title": "Partial Count",
+            "type": "integer"
+          },
+          "pending_count": {
+            "title": "Pending Count",
+            "type": "integer"
+          },
+          "permission_missing_count": {
+            "title": "Permission Missing Count",
+            "type": "integer"
+          },
+          "processed_count": {
+            "title": "Processed Count",
+            "type": "integer"
+          },
+          "reused": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reused"
+          },
+          "run_id": {
+            "title": "Run Id",
+            "type": "string"
+          },
+          "scope_key": {
+            "title": "Scope Key",
+            "type": "string"
+          },
+          "scope_type": {
+            "title": "Scope Type",
+            "type": "string"
+          },
+          "source_digest": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Digest"
+          },
+          "stage": {
+            "title": "Stage",
+            "type": "string"
+          },
+          "started_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Started At"
+          },
+          "status": {
+            "enum": [
+              "QUEUED",
+              "RUNNING",
+              "SUCCEEDED",
+              "PARTIAL",
+              "FAILED",
+              "CANCELLED"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "success_count": {
+            "title": "Success Count",
+            "type": "integer"
+          },
+          "summary": {
+            "additionalProperties": true,
+            "default": {},
+            "title": "Summary",
+            "type": "object"
+          },
+          "total_count": {
+            "title": "Total Count",
+            "type": "integer"
+          },
+          "truncated": {
+            "default": false,
+            "title": "Truncated",
+            "type": "boolean"
+          },
+          "unresolved_count": {
+            "title": "Unresolved Count",
+            "type": "integer"
+          },
+          "unsupported_count": {
+            "title": "Unsupported Count",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "run_id",
+          "scope_type",
+          "scope_key",
+          "status",
+          "stage",
+          "total_count",
+          "processed_count",
+          "success_count",
+          "partial_count",
+          "failed_count",
+          "unsupported_count",
+          "permission_missing_count",
+          "unresolved_count",
+          "pending_count",
+          "batch_size",
+          "max_workers"
+        ],
+        "title": "UniverseScanRunResponse",
+        "type": "object"
+      },
       "ValidationError": {
         "properties": {
           "ctx": {
@@ -21001,6 +22987,50 @@
         ]
       }
     },
+    "/api/backtest/runtime-health": {
+      "get": {
+        "description": "Report whether the isolated Python environment can execute real backtests.",
+        "operationId": "backtest_runtime_health_api_backtest_runtime_health_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "force",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Force",
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BacktestRuntimeHealthResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Backtest Runtime Health",
+        "tags": [
+          "Strategy & Backtest"
+        ]
+      }
+    },
     "/api/backtest/strategies": {
       "get": {
         "description": "List all registered backtest strategies and full institutional specifications.",
@@ -22546,6 +24576,24 @@
               "minimum": 1,
               "title": "Limit",
               "type": "integer"
+            }
+          },
+          {
+            "description": "Optional ISO-8601 audit instant for deterministic lifecycle counts; defaults to current UTC.",
+            "in": "query",
+            "name": "as_of",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Optional ISO-8601 audit instant for deterministic lifecycle counts; defaults to current UTC.",
+              "title": "As Of"
             }
           }
         ],
@@ -24736,6 +26784,249 @@
           }
         },
         "summary": "Submit Local Research Job",
+        "tags": [
+          "Local Research Jobs"
+        ]
+      }
+    },
+    "/api/jobs/universe-scans": {
+      "get": {
+        "operationId": "list_universe_scans_api_jobs_universe_scans_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 20,
+              "maximum": 100,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UniverseScanRunListResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Universe Scans",
+        "tags": [
+          "Local Research Jobs"
+        ]
+      },
+      "post": {
+        "description": "Create a durable full-watchlist/group scan and optionally start it.",
+        "operationId": "create_universe_scan_api_jobs_universe_scans_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UniverseScanCreateRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UniverseScanRunResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Create Universe Scan",
+        "tags": [
+          "Local Research Jobs"
+        ]
+      }
+    },
+    "/api/jobs/universe-scans/{run_id}": {
+      "get": {
+        "operationId": "get_universe_scan_api_jobs_universe_scans__run_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "title": "Run Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "include_items",
+            "required": false,
+            "schema": {
+              "default": true,
+              "title": "Include Items",
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "query",
+            "name": "item_limit",
+            "required": false,
+            "schema": {
+              "default": 200,
+              "maximum": 1000,
+              "minimum": 1,
+              "title": "Item Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "item_offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "minimum": 0,
+              "title": "Item Offset",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UniverseScanRunResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Universe Scan",
+        "tags": [
+          "Local Research Jobs"
+        ]
+      }
+    },
+    "/api/jobs/universe-scans/{run_id}/cancel": {
+      "post": {
+        "operationId": "cancel_universe_scan_api_jobs_universe_scans__run_id__cancel_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "title": "Run Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UniverseScanRunResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Cancel Universe Scan",
+        "tags": [
+          "Local Research Jobs"
+        ]
+      }
+    },
+    "/api/jobs/universe-scans/{run_id}/retry": {
+      "post": {
+        "operationId": "retry_universe_scan_api_jobs_universe_scans__run_id__retry_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "title": "Run Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UniverseScanRunResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Retry Universe Scan",
         "tags": [
           "Local Research Jobs"
         ]
@@ -27618,6 +29909,260 @@
         "summary": "Get Universe",
         "tags": [
           "Stock Screener"
+        ]
+      }
+    },
+    "/api/search": {
+      "get": {
+        "description": "Search the complete public or owner directory without requesting quotes or bars.",
+        "operationId": "search_securities_api_search_get",
+        "parameters": [
+          {
+            "description": "代码、原始代码、名称、交易所或分组",
+            "in": "query",
+            "name": "q",
+            "required": true,
+            "schema": {
+              "description": "代码、原始代码、名称、交易所或分组",
+              "maxLength": 80,
+              "minLength": 1,
+              "title": "Q",
+              "type": "string"
+            }
+          },
+          {
+            "description": "可选市场代码，如 US/HK/CN/CRYPTO",
+            "in": "query",
+            "name": "market",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "可选市场代码，如 US/HK/CN/CRYPTO",
+              "title": "Market"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 20,
+              "maximum": 100,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "是否返回待支持、待识别和期权等非准入品种",
+            "in": "query",
+            "name": "include_unsupported",
+            "required": false,
+            "schema": {
+              "default": true,
+              "description": "是否返回待支持、待识别和期权等非准入品种",
+              "title": "Include Unsupported",
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SecuritySearchResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Search Securities",
+        "tags": [
+          "Securities Directory"
+        ]
+      }
+    },
+    "/api/securities/coverage": {
+      "get": {
+        "description": "Return A/B/C/D coverage with real local-data evidence and exclusion reasons.",
+        "operationId": "securities_coverage_api_securities_coverage_get",
+        "parameters": [
+          {
+            "description": "可选市场代码，如 US/HK/CN/CRYPTO",
+            "in": "query",
+            "name": "market",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "可选市场代码，如 US/HK/CN/CRYPTO",
+              "title": "Market"
+            }
+          },
+          {
+            "description": "是否返回逐标的覆盖与排除原因",
+            "in": "query",
+            "name": "include_items",
+            "required": false,
+            "schema": {
+              "default": true,
+              "description": "是否返回逐标的覆盖与排除原因",
+              "title": "Include Items",
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 1000,
+              "maximum": 1000,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SecurityCoverageResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Securities Coverage",
+        "tags": [
+          "Securities Directory"
+        ]
+      }
+    },
+    "/api/securities/search": {
+      "get": {
+        "description": "Search the complete public or owner directory without requesting quotes or bars.",
+        "operationId": "search_securities_api_securities_search_get",
+        "parameters": [
+          {
+            "description": "代码、原始代码、名称、交易所或分组",
+            "in": "query",
+            "name": "q",
+            "required": true,
+            "schema": {
+              "description": "代码、原始代码、名称、交易所或分组",
+              "maxLength": 80,
+              "minLength": 1,
+              "title": "Q",
+              "type": "string"
+            }
+          },
+          {
+            "description": "可选市场代码，如 US/HK/CN/CRYPTO",
+            "in": "query",
+            "name": "market",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "可选市场代码，如 US/HK/CN/CRYPTO",
+              "title": "Market"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 20,
+              "maximum": 100,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "是否返回待支持、待识别和期权等非准入品种",
+            "in": "query",
+            "name": "include_unsupported",
+            "required": false,
+            "schema": {
+              "default": true,
+              "description": "是否返回待支持、待识别和期权等非准入品种",
+              "title": "Include Unsupported",
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SecuritySearchResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Search Securities",
+        "tags": [
+          "Securities Directory"
         ]
       }
     },

@@ -708,6 +708,23 @@ def _serialize_snapshot(snap: AccountSnapshot) -> Dict[str, Any]:
     }
 
 
+def _safe_account_failure(account: BrokerAccount, exc: Exception) -> Dict[str, Any]:
+    """Return a client-safe account failure without leaking encrypted credentials."""
+    secrets: List[str] = []
+    if account.credentials_encrypted:
+        try:
+            secrets = list(vault.decrypt_dict(account.credentials_encrypted).values())
+        except Exception:
+            secrets = []
+    message = sanitize_broker_error(str(exc) or type(exc).__name__, secrets) or type(exc).__name__
+    return {
+        "account_id": int(account.id),
+        "broker": account.broker,
+        "code": str(getattr(exc, "code", "") or type(exc).__name__)[:64],
+        "message": message,
+    }
+
+
 def _serialize_policy(policy: RiskPolicy) -> Dict[str, Any]:
     return {
         "execution_mode": policy.execution_mode,
@@ -788,7 +805,7 @@ def _estimate_20d_adv(symbol: str) -> Optional[float]:
 
 
 def _apply_order_fill_delta_to_strategy_position(db, order_row: ExecutionOrder) -> float:
-    """Atomically attribute incremental filled_qty delta to StrategyPosition(account_id, strategy_id, symbol)."""
+    """Attribute a fill delta to (account, strategy, immutable version, symbol)."""
     total_filled = max(0.0, float(order_row.filled_qty or 0.0))
     already_acc = max(0.0, float(getattr(order_row, "accounted_filled_qty", 0.0) or 0.0))
     # Out-of-order fill regression guard: never move accounted or cumulative filled backwards!
@@ -797,18 +814,24 @@ def _apply_order_fill_delta_to_strategy_position(db, order_row: ExecutionOrder) 
 
     delta_qty = total_filled - already_acc
     strat_key = (order_row.strategy_id or "").strip() or "manual"
+    version_key = int(getattr(order_row, "strategy_version_id", 0) or 0)
     fill_px = float(order_row.filled_avg_price or order_row.limit_price or order_row.reference_price or 0.0)
 
     pos = (
         db.query(StrategyPosition)
-        .filter_by(account_id=order_row.account_id, strategy_id=strat_key, symbol=order_row.symbol.upper())
+        .filter_by(
+            account_id=order_row.account_id,
+            strategy_id=strat_key,
+            strategy_version_id=version_key,
+            symbol=order_row.symbol.upper(),
+        )
         .first()
     )
     if pos is None:
         pos = StrategyPosition(
             account_id=order_row.account_id,
             strategy_id=strat_key,
-            strategy_version_id=getattr(order_row, "strategy_version_id", None),
+            strategy_version_id=version_key,
             symbol=order_row.symbol.upper(),
             currency=order_row.currency or "USD",
             quantity=0.0,
@@ -845,13 +868,18 @@ def list_strategy_positions(account_id: Optional[int] = None) -> Dict[str, Any]:
         q = db.query(StrategyPosition)
         if account_id is not None:
             q = q.filter(StrategyPosition.account_id == int(account_id))
-        rows = q.order_by(StrategyPosition.account_id.asc(), StrategyPosition.strategy_id.asc(), StrategyPosition.symbol.asc()).all()
+        rows = q.order_by(
+            StrategyPosition.account_id.asc(),
+            StrategyPosition.strategy_id.asc(),
+            StrategyPosition.strategy_version_id.asc(),
+            StrategyPosition.symbol.asc(),
+        ).all()
         items = [
             {
                 "id": r.id,
                 "account_id": r.account_id,
                 "strategy_id": r.strategy_id,
-                "strategy_version_id": r.strategy_version_id,
+                "strategy_version_id": int(r.strategy_version_id or 0) or None,
                 "symbol": r.symbol,
                 "currency": r.currency,
                 "quantity": round(float(r.quantity or 0.0), 6),
@@ -966,18 +994,44 @@ def list_broker_accounts() -> Dict[str, Any]:
         _ensure_defaults(db)
         accounts = db.query(BrokerAccount).order_by(BrokerAccount.is_default.desc(), BrokerAccount.id.asc()).all()
         items = []
+        errors: List[Dict[str, Any]] = []
+        available_count = 0
         for acct in accounts:
-            snap = (
-                db.query(AccountSnapshot)
-                .filter_by(account_id=acct.id)
-                .order_by(AccountSnapshot.synced_at.desc(), AccountSnapshot.id.desc())
-                .first()
-            )
-            if snap is None and acct.broker == "local_paper":
-                adapter = _build_adapter(acct)
-                snap = _persist_snapshot(db, acct, adapter.fetch_balances(), adapter.fetch_positions())
-            items.append(_serialize_account(acct, snap))
-        return {"count": len(items), "accounts": items, "catalog": BROKER_CATALOG}
+            try:
+                snap = (
+                    db.query(AccountSnapshot)
+                    .filter_by(account_id=acct.id)
+                    .order_by(AccountSnapshot.synced_at.desc(), AccountSnapshot.id.desc())
+                    .first()
+                )
+                if snap is None and acct.broker == "local_paper":
+                    adapter = _build_adapter(acct)
+                    snap = _persist_snapshot(db, acct, adapter.fetch_balances(), adapter.fetch_positions())
+            except Exception as exc:
+                db.rollback()
+                failure = _safe_account_failure(acct, exc)
+                errors.append(failure)
+                card = _serialize_account(acct, None)
+                card["data_status"] = "UNAVAILABLE"
+                card["status"] = "ERROR"
+                card["error"] = failure
+                items.append(card)
+                continue
+
+            available_count += 1
+            card = _serialize_account(acct, snap)
+            card["data_status"] = "AVAILABLE" if snap is not None else "UNAVAILABLE"
+            card["error"] = None
+            items.append(card)
+        return {
+            "count": len(items),
+            "available_count": available_count,
+            "unavailable_count": len(items) - available_count,
+            "partial": bool(errors),
+            "errors": errors,
+            "accounts": items,
+            "catalog": BROKER_CATALOG,
+        }
     finally:
         db.close()
 
@@ -1162,21 +1216,52 @@ def get_aggregated_portfolio() -> Dict[str, Any]:
         totals_by_currency: Dict[str, Dict[str, float]] = {}
         all_positions: List[Dict[str, Any]] = []
         account_cards: List[Dict[str, Any]] = []
+        account_errors: List[Dict[str, Any]] = []
+        available_accounts_count = 0
 
         for acct in accounts:
-            snap = (
-                db.query(AccountSnapshot)
-                .filter_by(account_id=acct.id)
-                .order_by(AccountSnapshot.synced_at.desc(), AccountSnapshot.id.desc())
-                .first()
-            )
-            if snap is None and acct.broker == "local_paper":
-                adapter = _build_adapter(acct)
-                snap = _persist_snapshot(db, acct, adapter.fetch_balances(), adapter.fetch_positions())
-            account_cards.append(_serialize_account(acct, snap))
+            try:
+                snap = (
+                    db.query(AccountSnapshot)
+                    .filter_by(account_id=acct.id)
+                    .order_by(AccountSnapshot.synced_at.desc(), AccountSnapshot.id.desc())
+                    .first()
+                )
+                if snap is None and acct.broker == "local_paper":
+                    adapter = _build_adapter(acct)
+                    snap = _persist_snapshot(db, acct, adapter.fetch_balances(), adapter.fetch_positions())
+            except Exception as exc:
+                try:
+                    db.rollback()
+                except Exception:
+                    pass
+                failure = _safe_account_failure(acct, exc)
+                account_errors.append(failure)
+                card = _serialize_account(acct, None)
+                card["data_status"] = "UNAVAILABLE"
+                card["status"] = "ERROR"
+                card["error"] = failure
+                account_cards.append(card)
+                continue
+
+            card = _serialize_account(acct, snap)
+            card["data_status"] = "AVAILABLE" if snap is not None else "UNAVAILABLE"
+            card["error"] = None
 
             if snap is None:
+                failure = {
+                    "account_id": int(acct.id),
+                    "broker": acct.broker,
+                    "code": "NO_SNAPSHOT",
+                    "message": "账户尚无已同步快照，未计入组合汇总。",
+                }
+                card["error"] = failure
+                account_errors.append(failure)
+                account_cards.append(card)
                 continue
+
+            available_accounts_count += 1
+            account_cards.append(card)
             ccy = snap.base_currency or "USD"
             bucket = totals_by_currency.setdefault(
                 ccy,
@@ -1204,6 +1289,10 @@ def get_aggregated_portfolio() -> Dict[str, Any]:
         return {
             "as_of": datetime.now(timezone.utc).isoformat(),
             "accounts_count": len(account_cards),
+            "available_accounts_count": available_accounts_count,
+            "unavailable_accounts_count": len(account_cards) - available_accounts_count,
+            "partial": bool(account_errors),
+            "errors": account_errors,
             "totals_by_currency": totals_by_currency,
             "positions": all_positions,
             "accounts": account_cards,
@@ -1580,6 +1669,10 @@ def submit_order_intent(payload: Dict[str, Any]) -> Dict[str, Any]:
                 ref_price = float(q["price"])
         except Exception:
             pass
+    if limit_price is not None and limit_price <= 0:
+        raise ValueError("限价必须大于 0；当前价格不可用，未创建或发送任何委托。")
+    if ref_price <= 0:
+        raise ValueError("缺少有效参考价，当前价格不可用；未创建或发送任何委托。")
 
     sl_raw = payload.get("stop_loss_price")
     stop_loss = float(sl_raw) if sl_raw not in (None, "") else None
@@ -1887,6 +1980,7 @@ def submit_order_intent(payload: Dict[str, Any]) -> Dict[str, Any]:
                 db,
                 account_id=acct.id,
                 strategy_id=strategy_id,
+                strategy_version_id=strategy_version_id,
                 symbol=canonical,
                 sell_qty=float(quantity),
             )
@@ -2241,8 +2335,9 @@ def _execute_order_row(
                     "order": _serialize_order(order_row),
                     "risk_evaluation": risk_dict,
                 }
+            error_code = str(getattr(exc, "code", "") or type(exc).__name__)[:64]
             order_row.status = "FAILED"
-            order_row.reject_reason = safe_err[:300]
+            order_row.reject_reason = f"{error_code}: {safe_err}"[:300]
             db.commit()
             db.refresh(order_row)
             metrics_registry.increment(
@@ -2251,6 +2346,12 @@ def _execute_order_row(
                 1.0,
                 labels={"broker": acct.broker, "environment": acct.environment, "status": "failed"},
             )
+            return {
+                "duplicate": False,
+                "order": _serialize_order(order_row),
+                "risk_evaluation": risk_dict,
+                "execution_error": {"code": error_code, "message": safe_err},
+            }
 
     return {
         "duplicate": False,

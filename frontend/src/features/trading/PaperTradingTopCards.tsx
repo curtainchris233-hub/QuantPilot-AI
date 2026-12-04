@@ -511,7 +511,7 @@ const RISK_TONE: Record<RiskMetric["tone"], string> = {
 
 export function RiskMetricsCard({ aggregate, loading }: { aggregate: FleetAggregate | null; loading: boolean }) {
   const metrics = aggregate?.riskMetrics ?? [];
-  const sampleDays = Math.max((aggregate?.curve.length ?? 1) - 1, 0);
+  const sampleDays = aggregate?.riskContract.returnSamples ?? 0;
 
   return (
     <section
@@ -545,8 +545,11 @@ export function RiskMetricsCard({ aggregate, loading }: { aggregate: FleetAggreg
         </div>
       )}
 
-      <div className="mt-1 truncate text-[12px] leading-[16px] text-muted" title="波动率/VaR 为净值序列样本口径；回撤由真实合并净值（初始资金起算）计算">
-        样本 {sampleDays > 0 ? `${sampleDays} 个交易日` : "净值序列"} · 回撤按初始资金起算
+      <div
+        className="mt-1 truncate text-[12px] leading-[16px] text-muted"
+        title="模拟账本口径：日简单收益按 252 年化；VaR 至少需 60 个样本；回撤按各账本初始资金起算；虚拟手续费与成交滑点已进入账本，但未单独归因费用和汇率损益。"
+      >
+        样本 {sampleDays > 0 ? `${sampleDays} 个日收益` : "历史不足"} · 回撤按初始资金起算
       </div>
     </section>
   );

@@ -101,15 +101,9 @@ def filter_events_as_of(
     as_of_utc: str,
 ) -> List[Dict[str, Any]]:
     """Strictly filter Point-in-Time events where `available_at_utc <= as_of_utc` (`A54`)."""
-    cutoff = _parse_iso_utc(as_of_utc)
-    visible: List[Dict[str, Any]] = []
-    for ev in events:
-        avail_raw = ev.get("available_at_utc") or ev.get("published_at_utc")
-        if not avail_raw:
-            continue
-        if _parse_iso_utc(str(avail_raw)) <= cutoff:
-            visible.append(dict(ev))
-    return visible
+    from data_gateway.as_of_contract import known_records_as_of
+
+    return known_records_as_of(events, as_of_utc)
 
 
 def compute_same_slot_rvol(

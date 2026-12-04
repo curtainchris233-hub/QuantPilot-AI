@@ -16,6 +16,15 @@ client = TestClient(app)
 
 
 @pytest.fixture(autouse=True)
+def _deterministic_public_dns(monkeypatch):
+    """Avoid treating workstation DNS proxy AAAA records as application SSRF failures."""
+    monkeypatch.setattr(
+        "security.url_guard._resolve_host_ips",
+        lambda host, port: iter(["1.1.1.1"]),
+    )
+
+
+@pytest.fixture(autouse=True)
 def _isolate_llm_settings(monkeypatch):
     ensure_intelligence_tables()
     for env_k in ("LLM_API_KEY", "DEEPSEEK_API_KEY", "OPENAI_API_KEY", "ANTHROPIC_API_KEY", "LLM_BASE_URL", "LLM_MODEL"):

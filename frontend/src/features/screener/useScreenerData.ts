@@ -59,6 +59,7 @@ export function useScreenerData() {
   const [result, setResult] = useState<LoadState>({ state: "idle" });
   const [busy, setBusy] = useState(false);
   const [watchSet, setWatchSet] = useState<Set<string>>(new Set());
+  const [watchlistError, setWatchlistError] = useState<string | null>(null);
   const [watchBusySym, setWatchBusySym] = useState<string | null>(null);
   const [savedPresets, setSavedPresets] = useState<SavedPreset[]>([]);
   const [search, setSearch] = useState("");
@@ -119,6 +120,14 @@ export function useScreenerData() {
     try {
       const data = await fetchScreener(buildFilters(next), { signal: controller.signal });
       if (controller.signal.aborted) return;
+      if (!data || typeof data !== "object") {
+        setResult({
+          state: "error",
+          error: "股票池扫描返回空响应，无法确认筛选结果。",
+          code: "EMPTY_RESPONSE",
+        });
+        return;
+      }
       setResult({ state: "ready", data });
     } catch (e) {
       if (controller.signal.aborted) return;
@@ -149,6 +158,7 @@ export function useScreenerData() {
   useEffect(() => {
     if (!viewerReady || !canAccessPrivate) {
       setWatchSet(new Set());
+      setWatchlistError(null);
       return;
     }
     let alive = true;
@@ -156,8 +166,15 @@ export function useScreenerData() {
       .then((res) => {
         if (!alive) return;
         setWatchSet(new Set((res.items || []).map((i) => i.canonical_symbol.toUpperCase())));
+        setWatchlistError(null);
       })
-      .catch(() => undefined);
+      .catch((error) => {
+        if (!alive) return;
+        setWatchSet(new Set());
+        setWatchlistError(
+          (error as ApiError)?.message || "个人自选读取失败；自选观察状态未知，不能视为空池。",
+        );
+      });
     return () => {
       alive = false;
     };
@@ -521,6 +538,7 @@ export function useScreenerData() {
     selectedItem,
     // watchlist
     watchSet,
+    watchlistError,
     watchBusySym,
     toggleWatch,
     canAccessPrivate,

@@ -22,6 +22,12 @@ from __future__ import annotations
 import math
 from typing import Any, Dict, List, Optional
 
+from scoring.financial_semantics import (
+    PE_APPLICABLE,
+    PE_MISSING,
+    pe_semantics,
+)
+
 METHOD = "measured_v2"
 NEUTRAL_SCORE = 50.0
 
@@ -94,11 +100,18 @@ class InvestmentScorer:
         roe = _finite(f.get("roe"))
         rev_g = _finite(f.get("revenue_growth_yoy"))
         earn_g = _finite(f.get("earnings_growth_yoy"))
+        net_income = _finite(f.get("net_income"))
         dte = _finite(f.get("debt_to_equity"))
         cr = _finite(f.get("current_ratio"))
         pe_ttm = _finite(f.get("pe_ttm"))
         if pe_ttm is None and not block_live_valuation:
             pe_ttm = _finite(q.get("pe_ratio"))
+        pe_meta = pe_semantics(
+            pe_ttm,
+            net_income=net_income,
+            asset_class=f.get("asset_class") or f.get("market") or q.get("market"),
+        )
+        comparable_pe = pe_meta["pe_ttm_comparable"]
         peg = _finite(f.get("peg_ratio"))
         fcf_rev = _finite(f.get("fcf_to_revenue"))
         pb = _finite(f.get("pb"))
@@ -110,6 +123,7 @@ class InvestmentScorer:
 
         measured_inputs: Dict[str, Any] = {}
         unavailable_inputs: List[str] = []
+        not_applicable_inputs: List[str] = []
         assumptions: List[str] = []
         factor_status: Dict[str, str] = {}
 
@@ -195,18 +209,29 @@ class InvestmentScorer:
             assumptions.append("资产负债比与流动比率均缺失，财务健康度按中性 50 分处理")
 
         # 5. Valuation: PE(TTM) & PEG
-        _rec("pe_ttm", pe_ttm, "滚动市盈率")
-        _rec("peg_ratio", peg, "PEG 估值比率")
-        if pe_ttm is not None:
-            pe_sub = _linear_map(pe_ttm, 55.0, 12.0, 22.0, 92.0) if pe_ttm > 0 else 20.0
+        if pe_meta["pe_ttm_status"] == PE_APPLICABLE:
+            _rec("pe_ttm", comparable_pe, "滚动市盈率")
+        elif pe_meta["pe_ttm_status"] == PE_MISSING:
+            _rec("pe_ttm", None, "滚动市盈率")
+        elif pe_meta["pe_ttm_status"] != PE_MISSING:
+            not_applicable_inputs.append(f"pe_ttm（{pe_meta['pe_ttm_label_zh']}）")
+        _rec("peg_ratio", peg if peg is not None and peg > 0 else None, "PEG 估值比率")
+        if comparable_pe is not None:
+            pe_sub = _linear_map(comparable_pe, 55.0, 12.0, 22.0, 92.0)
         else:
             pe_sub = None
-        if peg is not None:
-            peg_sub = _linear_map(peg, 3.0, 0.8, 25.0, 95.0) if peg > 0 else 20.0
+        if peg is not None and peg > 0:
+            peg_sub = _linear_map(peg, 3.0, 0.8, 25.0, 95.0)
         else:
             peg_sub = None
 
-        if pe_sub is not None and peg_sub is not None:
+        if pe_meta["pe_ttm_status"] not in (PE_APPLICABLE, PE_MISSING):
+            valuation_score = NEUTRAL_SCORE
+            factor_status["valuation"] = "not_applicable"
+            assumptions.append(
+                f"市盈率{pe_meta['pe_ttm_label_zh']}，不参与估值比较；估值维度权重归零并从总分重分配"
+            )
+        elif pe_sub is not None and peg_sub is not None:
             valuation_score = _clamp(0.60 * pe_sub + 0.40 * peg_sub)
             factor_status["valuation"] = "measured"
         elif pe_sub is not None:
@@ -220,7 +245,11 @@ class InvestmentScorer:
         else:
             valuation_score = NEUTRAL_SCORE
             factor_status["valuation"] = "unavailable"
-            assumptions.append("PE(TTM) 与 PEG 均缺失，估值合理性按中性 50 分处理")
+            assumptions.append(
+                "PE(TTM) 缺失且 PEG 不可用，估值合理性按中性 50 分处理"
+                if pe_meta["pe_ttm_status"] != PE_MISSING
+                else "PE(TTM) 与 PEG 均缺失，估值合理性按中性 50 分处理"
+            )
 
         # 6. Cash Flow Quality: FCF / Revenue
         _rec("fcf_to_revenue", fcf_rev, "自由现金流/营收")
@@ -257,6 +286,7 @@ class InvestmentScorer:
                     "components": na_sub,
                     "factor_status": na_factors,
                     "weights": {k: 0.0 for k in na_sub},
+                    **pe_meta,
                     "fundamentals_source": "crypto_spot_profile",
                 },
                 "provenance": {
@@ -281,10 +311,21 @@ class InvestmentScorer:
             "cash_flow": cash_flow_score,
         }
 
-        total_weight = sum(weights[k] for k in sub_scores)
+        total_weight = sum(
+            weights[k]
+            for k in sub_scores
+            if factor_status.get(k) != "not_applicable"
+        )
         if total_weight <= 0:
             total_weight = 1.0
-        base_score = sum(sub_scores[k] * weights[k] for k in sub_scores) / total_weight
+        base_score = (
+            sum(
+                sub_scores[k] * weights[k]
+                for k in sub_scores
+                if factor_status.get(k) != "not_applicable"
+            )
+            / total_weight
+        )
 
         clamped_mod = max(-5.0, min(5.0, float(uzi_modifier or 0.0)))
         final_score = max(0.0, min(100.0, base_score + clamped_mod))
@@ -311,7 +352,11 @@ class InvestmentScorer:
             "formula": "Clamp(Sum(sub_score * weight) / Total_Weight + uzi_modifier, 0, 100)",
             "components": sub_scores,
             "factor_status": factor_status,
-            "weights": {k: weights[k] for k in sub_scores},
+            "weights": {
+                k: (0.0 if factor_status.get(k) == "not_applicable" else weights[k])
+                for k in sub_scores
+            },
+            **pe_meta,
             "fundamentals_source": (f.get("provenance") or {}).get("source") if isinstance(f.get("provenance"), dict) else None,
         }
 
@@ -327,7 +372,9 @@ class InvestmentScorer:
                 "factor_status": factor_status,
                 "heuristic_components": [],
                 "unavailable_inputs": unavailable_inputs,
+                "not_applicable_inputs": not_applicable_inputs,
                 "assumptions": assumptions,
                 "limitations": limitations,
+                **pe_meta,
             },
         }

@@ -5,6 +5,7 @@ import type {
   ScoreResult,
   SymbolPredictionResponse,
 } from "@/lib/api";
+import { classifyPe } from "@/lib/financialSemantics";
 
 /* ----------------------------------------------------------------------------
  * 03 投研分析 · 纯函数派生口径
@@ -101,8 +102,14 @@ export type SnapshotRow = { label: string; value: number | null; kind: "ratio" |
 
 /** 估值概览（TTM）：只放后端确实返回的字段，缺失即 null。 */
 export function deriveValuationRows(fundamentals: FundamentalSnapshot | null): SnapshotRow[] {
+  const pe = classifyPe(fundamentals?.pe_ttm, fundamentals?.net_income, fundamentals?.asset_class);
   return [
-    { label: "市盈率 (P/E)", value: num(fundamentals?.pe_ttm), kind: "times" },
+    {
+      label: "市盈率 (P/E)",
+      value: pe.comparable,
+      kind: "times",
+      unitNote: pe.applicable ? undefined : pe.label,
+    },
     { label: "市销率 (P/S)", value: num(fundamentals?.ps_ttm), kind: "times" },
     { label: "企业价值 / EBITDA", value: num(fundamentals?.ev_ebitda), kind: "times" },
   ];

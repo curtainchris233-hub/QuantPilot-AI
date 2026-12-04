@@ -616,6 +616,8 @@ def deliver_daily_report(
         )
     date_str = brief["date"]
     brief_id = brief.get("id")
+    if brief_id in (None, "") or not str(brief.get("markdown") or "").strip():
+        raise ValueError("DAILY_REPORT_NOT_AVAILABLE")
 
     target_channels = [
         str(c).strip().lower()
@@ -1082,13 +1084,32 @@ def daily_report_due_job(now_utc: Optional[datetime] = None) -> Dict[str, Any]:
             from services.realtime_monitor import record_job_run
 
             failed_d = int(res.get("failed_count", 0))
+            unconfigured_d = int(res.get("unconfigured_count", 0))
+            deduped_d = int(res.get("deduped_count", 0))
+            if res.get("brief_id") in (None, ""):
+                job_status = "FAILED"
+                job_error = "DAILY_REPORT_NOT_GENERATED"
+                job_errors = 1
+            elif failed_d > 0:
+                job_status = "FAILED"
+                job_error = "DAILY_REPORT_DELIVERY_FAILED"
+                job_errors = failed_d
+            elif unconfigured_d > 0 or (res.get("sent_count", 0) == 0 and deduped_d == 0):
+                job_status = "DEGRADED"
+                job_error = "DAILY_REPORT_DELIVERY_INCOMPLETE"
+                job_errors = max(1, unconfigured_d)
+            else:
+                job_status = "OK"
+                job_error = None
+                job_errors = 0
             record_job_run(
                 "daily_report",
-                status="FAILED" if failed_d > 0 else "OK",
+                status=job_status,
                 started_at=started_at,
                 notifications_sent=int(res.get("sent_count", 0)),
-                errors_count=failed_d,
+                errors_count=job_errors,
                 summary={"date": date_str, "trigger": "scheduler"},
+                error_detail=job_error,
             )
         except Exception:
             pass

@@ -236,6 +236,12 @@ class EngineDeleteResponse(FlexibleSchema):
 
 
 class EnginePortfolioBacktestResponse(FlexibleSchema):
+    result_id: str
+    execution_stage: str = "HISTORICAL_BACKTEST"
+    data_as_of: Optional[str] = None
+    runtime: Dict[str, Any] = {}
+    data_contract: Dict[str, Any] = {}
+    workflow: Dict[str, Any] = {}
     name_zh: str
     kind: str
     code_hash: str
@@ -267,6 +273,12 @@ class EnginePortfolioBacktestResponse(FlexibleSchema):
 
 
 class EngineEvolutionRunResponse(FlexibleSchema):
+    result_id: str
+    execution_stage: str = "OUT_OF_SAMPLE_VALIDATION"
+    data_as_of: Optional[str] = None
+    runtime: Dict[str, Any] = {}
+    data_contract: Dict[str, Any] = {}
+    workflow: Dict[str, Any] = {}
     name_zh: str
     kind: str
     code_hash: str
@@ -400,8 +412,17 @@ class EngineFormalSignalItemResponse(FlexibleSchema):
 
 class EngineFormalSignalsListResponse(FlexibleSchema):
     count: int
+    scope_total_count: int = 0
     formal_active_count: int = 0
     research_active_count: int = 0
+    today_new_count: int = 0
+    valid_now_count: int = 0
+    expired_count: int = 0
+    lifecycle_counts: Dict[str, int] = {}
+    status_counts: Dict[str, int] = {}
+    stale_active_reclassified_expired: int = 0
+    as_of: Optional[str] = None
+    timezone_policy_zh: Optional[str] = None
     posterior_stats: Dict[str, Any] = {}
     items: List[EngineFormalSignalItemResponse] = []
 

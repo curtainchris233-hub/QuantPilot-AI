@@ -1,0 +1,47 @@
+
+Running 40 tests using 1 worker
+
+(node:5536) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+
+[1/40] [desktop-1366x768] › e2e/qp026-failure-matrix.e2e.ts:144:7 › QP-026 八页故障矩阵 › home · 401
+[2/40] [desktop-1366x768] › e2e/qp026-failure-matrix.e2e.ts:144:7 › QP-026 八页故障矩阵 › home · 403
+[3/40] [desktop-1366x768] › e2e/qp026-failure-matrix.e2e.ts:144:7 › QP-026 八页故障矩阵 › home · 500
+[4/40] [desktop-1366x768] › e2e/qp026-failure-matrix.e2e.ts:144:7 › QP-026 八页故障矩阵 › home · timeout
+[5/40] [desktop-1366x768] › e2e/qp026-failure-matrix.e2e.ts:144:7 › QP-026 八页故障矩阵 › home · empty
+[6/40] [desktop-1366x768] › e2e/qp026-failure-matrix.e2e.ts:144:7 › QP-026 八页故障矩阵 › screener · 401
+[7/40] [desktop-1366x768] › e2e/qp026-failure-matrix.e2e.ts:144:7 › QP-026 八页故障矩阵 › screener · 403
+[8/40] [desktop-1366x768] › e2e/qp026-failure-matrix.e2e.ts:144:7 › QP-026 八页故障矩阵 › screener · 500
+[9/40] [desktop-1366x768] › e2e/qp026-failure-matrix.e2e.ts:144:7 › QP-026 八页故障矩阵 › screener · timeout
+[10/40] [desktop-1366x768] › e2e/qp026-failure-matrix.e2e.ts:144:7 › QP-026 八页故障矩阵 › screener · empty
+[11/40] [desktop-1366x768] › e2e/qp026-failure-matrix.e2e.ts:144:7 › QP-026 八页故障矩阵 › trend · 401
+[12/40] [desktop-1366x768] › e2e/qp026-failure-matrix.e2e.ts:144:7 › QP-026 八页故障矩阵 › trend · 403
+[13/40] [desktop-1366x768] › e2e/qp026-failure-matrix.e2e.ts:144:7 › QP-026 八页故障矩阵 › trend · 500
+[14/40] [desktop-1366x768] › e2e/qp026-failure-matrix.e2e.ts:144:7 › QP-026 八页故障矩阵 › trend · timeout
+[15/40] [desktop-1366x768] › e2e/qp026-failure-matrix.e2e.ts:144:7 › QP-026 八页故障矩阵 › trend · empty
+[16/40] [desktop-1366x768] › e2e/qp026-failure-matrix.e2e.ts:144:7 › QP-026 八页故障矩阵 › predictions · 401
+[17/40] [desktop-1366x768] › e2e/qp026-failure-matrix.e2e.ts:144:7 › QP-026 八页故障矩阵 › predictions · 403
+[18/40] [desktop-1366x768] › e2e/qp026-failure-matrix.e2e.ts:144:7 › QP-026 八页故障矩阵 › predictions · 500
+[19/40] [desktop-1366x768] › e2e/qp026-failure-matrix.e2e.ts:144:7 › QP-026 八页故障矩阵 › predictions · timeout
+[20/40] [desktop-1366x768] › e2e/qp026-failure-matrix.e2e.ts:144:7 › QP-026 八页故障矩阵 › predictions · empty
+[21/40] [desktop-1366x768] › e2e/qp026-failure-matrix.e2e.ts:144:7 › QP-026 八页故障矩阵 › strategy · 401
+[22/40] [desktop-1366x768] › e2e/qp026-failure-matrix.e2e.ts:144:7 › QP-026 八页故障矩阵 › strategy · 403
+[23/40] [desktop-1366x768] › e2e/qp026-failure-matrix.e2e.ts:144:7 › QP-026 八页故障矩阵 › strategy · 500
+[24/40] [desktop-1366x768] › e2e/qp026-failure-matrix.e2e.ts:144:7 › QP-026 八页故障矩阵 › strategy · timeout
+[25/40] [desktop-1366x768] › e2e/qp026-failure-matrix.e2e.ts:144:7 › QP-026 八页故障矩阵 › strategy · empty
+[26/40] [desktop-1366x768] › e2e/qp026-failure-matrix.e2e.ts:144:7 › QP-026 八页故障矩阵 › signals · 401
+[27/40] [desktop-1366x768] › e2e/qp026-failure-matrix.e2e.ts:144:7 › QP-026 八页故障矩阵 › signals · 403
+[28/40] [desktop-1366x768] › e2e/qp026-failure-matrix.e2e.ts:144:7 › QP-026 八页故障矩阵 › signals · 500
+[29/40] [desktop-1366x768] › e2e/qp026-failure-matrix.e2e.ts:144:7 › QP-026 八页故障矩阵 › signals · timeout
+[30/40] [desktop-1366x768] › e2e/qp026-failure-matrix.e2e.ts:144:7 › QP-026 八页故障矩阵 › signals · empty
+[31/40] [desktop-1366x768] › e2e/qp026-failure-matrix.e2e.ts:144:7 › QP-026 八页故障矩阵 › trading · 401
+[32/40] [desktop-1366x768] › e2e/qp026-failure-matrix.e2e.ts:144:7 › QP-026 八页故障矩阵 › trading · 403
+[33/40] [desktop-1366x768] › e2e/qp026-failure-matrix.e2e.ts:144:7 › QP-026 八页故障矩阵 › trading · 500
+[34/40] [desktop-1366x768] › e2e/qp026-failure-matrix.e2e.ts:144:7 › QP-026 八页故障矩阵 › trading · timeout
+[35/40] [desktop-1366x768] › e2e/qp026-failure-matrix.e2e.ts:144:7 › QP-026 八页故障矩阵 › trading · empty
+[36/40] [desktop-1366x768] › e2e/qp026-failure-matrix.e2e.ts:144:7 › QP-026 八页故障矩阵 › settings · 401
+[37/40] [desktop-1366x768] › e2e/qp026-failure-matrix.e2e.ts:144:7 › QP-026 八页故障矩阵 › settings · 403
+[38/40] [desktop-1366x768] › e2e/qp026-failure-matrix.e2e.ts:144:7 › QP-026 八页故障矩阵 › settings · 500
+[39/40] [desktop-1366x768] › e2e/qp026-failure-matrix.e2e.ts:144:7 › QP-026 八页故障矩阵 › settings · timeout
+[40/40] [desktop-1366x768] › e2e/qp026-failure-matrix.e2e.ts:144:7 › QP-026 八页故障矩阵 › settings · empty
+  40 passed (24.7s)

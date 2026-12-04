@@ -17,6 +17,7 @@ export function NotificationPopover({
   pendingOrders,
   recentAlerts,
   markingAll,
+  dataError,
   loginHref,
   onMarkAllRead,
   onClickAlert,
@@ -32,6 +33,7 @@ export function NotificationPopover({
   pendingOrders: number;
   recentAlerts: TrendAlertItem[];
   markingAll: boolean;
+  dataError?: string | null;
   loginHref: string;
   onMarkAllRead: () => void;
   onClickAlert: (alert: TrendAlertItem) => void;
@@ -55,7 +57,11 @@ export function NotificationPopover({
       <div className="flex items-center justify-between border-b border-line px-3.5 py-2.5">
         <span className="text-label font-semibold text-ink">
           提醒与待确认
-          {totalNotif > 0 ? (
+          {dataError ? (
+            <span className="ml-1.5 rounded-pill bg-cautionSoft px-1.5 py-0.5 text-nano font-semibold text-caution">
+              部分未知
+            </span>
+          ) : totalNotif > 0 ? (
             <span className="num ml-1.5 rounded-pill bg-accentSoft px-1.5 py-0.5 text-nano font-semibold text-accentStrong">
               {totalNotif}
             </span>
@@ -73,11 +79,20 @@ export function NotificationPopover({
           </button>
         ) : (
           <span className="text-nano text-muted">
-            {isVisitor ? "自动影子盘开放中" : "已全部查看"}
+            {isVisitor ? "自动影子盘开放中" : dataError ? "部分数据不可用" : "已全部查看"}
           </span>
         )}
       </div>
       <div className="max-h-72 space-y-1.5 overflow-y-auto p-2.5">
+        {canAccessPrivate && dataError ? (
+          <div
+            role="alert"
+            className="rounded-subcard border border-caution/35 bg-cautionSoft/80 px-3 py-2 text-micro text-inkSoft"
+          >
+            <div className="font-semibold text-caution">提醒或待确认数量未能完整核验</div>
+            <p className="mt-0.5">{dataError}</p>
+          </div>
+        ) : null}
         {isVisitor ? (
           <div className="rounded-subcard border border-line bg-panelAlt/80 p-3 text-micro leading-relaxed text-inkSoft">
             <div className="font-semibold text-ink">模拟交易（影子盘）买卖机会已免登录开放</div>
@@ -133,7 +148,7 @@ export function NotificationPopover({
                   <p className="mt-0.5 line-clamp-2 text-micro text-muted">{al.title}</p>
                 </Link>
               ))
-            ) : pendingOrders === 0 ? (
+            ) : pendingOrders === 0 && !dataError ? (
               <div className="py-5 text-center text-label text-muted">暂无新的走势提醒或待审委托</div>
             ) : null}
           </>

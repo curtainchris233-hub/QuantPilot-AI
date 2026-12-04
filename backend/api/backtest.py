@@ -1,3 +1,7 @@
+import hashlib
+import json
+import uuid
+
 from fastapi import APIRouter, HTTPException, Body, Request
 from typing import Dict, Any, List, Optional
 from datetime import datetime, timezone
@@ -8,6 +12,7 @@ from data_gateway.gateway import gateway
 from data_gateway.symbols import InvalidSymbolError, resolve_symbol_identity
 from config import settings
 from schemas.backtest import (
+    BacktestRuntimeHealthResponse,
     BacktestRunResponse,
     BatchValidateResponse,
     CashParkingResponse,
@@ -16,10 +21,36 @@ from schemas.backtest import (
     StrategySpecItem,
     WalkForwardResponse,
 )
+from backtest.runtime_health import (
+    BacktestRuntimeError,
+    ensure_backtest_runtime,
+    probe_backtest_runtime,
+)
 
 router = APIRouter(prefix="/api/backtest", tags=["Strategy & Backtest"])
 
 MAX_PERIOD = "5y"
+
+
+def _backtest_workflow(result_id: str, data_as_of: Optional[str], *, next_stage: str = "OUT_OF_SAMPLE_VALIDATION") -> Dict[str, Any]:
+    return {
+        "result_id": result_id,
+        "completed_stage": "HISTORICAL_BACKTEST",
+        "next_stage": next_stage,
+        "next_stage_allowed": True,
+        "basis": "本次真实回测已产出非空净值与可复算数据；下一阶段仍需独立任务通过后才能继续。",
+        "data_as_of": data_as_of,
+    }
+
+
+@router.get(
+    "/runtime-health",
+    response_model=BacktestRuntimeHealthResponse,
+    response_model_exclude_unset=True,
+)
+def backtest_runtime_health(force: bool = False):
+    """Report whether the isolated Python environment can execute real backtests."""
+    return probe_backtest_runtime(force=force)
 
 
 @router.get(
@@ -179,6 +210,18 @@ def run_backtest(request: Request, payload: Dict[str, Any] = Body(...)):
             status_code=400,
             detail={"code": "INVALID_CAPITAL", "message": "初始资金必须大于 0。"},
         )
+
+    try:
+        runtime_health = ensure_backtest_runtime()
+    except BacktestRuntimeError as exc:
+        raise HTTPException(
+            status_code=503,
+            detail={
+                "code": exc.code,
+                "message": str(exc),
+                "runtime": exc.health,
+            },
+        ) from exc
 
     request_snapshot = {
         "symbol": symbol,
@@ -340,6 +383,26 @@ def run_backtest(request: Request, payload: Dict[str, Any] = Body(...)):
     result["benchmark_error"] = benchmark_error
     result["research_verdict"] = build_backtest_research_verdict(m, period=period)
     result["completed_at"] = datetime.now(timezone.utc).isoformat()
+    result_id = f"bt_{uuid.uuid4().hex[:16]}"
+    data_as_of = str(bars[-1].get("date") or bars[-1].get("label") or "")[:19] or None
+    canonical_request = json.dumps(request_snapshot, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+    result["result_id"] = result_id
+    result["execution_stage"] = "HISTORICAL_BACKTEST"
+    result["data_as_of"] = data_as_of
+    result["runtime"] = {
+        key: runtime_health.get(key)
+        for key in ("status", "checked_at_utc", "python_version", "dependencies")
+    }
+    result["data_contract"] = {
+        "input_sha256": hashlib.sha256(canonical_request.encode("utf-8")).hexdigest(),
+        "data_as_of": data_as_of,
+        "execution_rule": "NEXT_OPEN" if not closed_bars_only else "CLOSED_BARS_ONLY_NEXT_OPEN",
+        "bar_count": len(bars),
+        "historical_only": True,
+        "synthetic_results": False,
+        "costs_applied": True,
+    }
+    result["workflow"] = _backtest_workflow(result_id, data_as_of)
     return result
 
 

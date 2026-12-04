@@ -25,6 +25,7 @@ from data_gateway.symbols import resolve_symbol_identity
 from database import SessionLocal
 from models.score import ScoreRecord
 from runtime_config import get_runtime_config
+from scoring.financial_semantics import pe_semantics
 from scoring.indicators import compute_technical_indicators
 from scoring.investment import InvestmentScorer
 from scoring.risk import RiskScorer
@@ -193,12 +194,18 @@ class ScoreFusionEngine:
         pe_for_digestion = fund_dict.get("pe_ttm")
         if pe_for_digestion is None and not block_live_valuation:
             pe_for_digestion = quote.get("pe_ratio")
+        pe_meta = pe_semantics(
+            pe_for_digestion,
+            net_income=fund_dict.get("net_income"),
+            asset_class=fund_dict.get("asset_class") or fund_dict.get("market") or quote.get("market"),
+        )
+        comparable_pe = pe_meta["pe_ttm_comparable"]
         growth_for_digestion = fund_dict.get("earnings_growth_yoy")
         if growth_for_digestion is None:
             growth_for_digestion = fund_dict.get("revenue_growth_yoy")
 
         digestion = vibe_research_adapter.calculate_valuation_digestion(
-            pe_ttm=pe_for_digestion,
+            pe_ttm=comparable_pe,
             growth_rate=growth_for_digestion,
             anchor_pe=25.0,
         )
@@ -266,7 +273,9 @@ class ScoreFusionEngine:
             "sector": fund_dict.get("sector"),
             "industry": fund_dict.get("industry"),
             "market_cap": fund_dict.get("market_cap") if (fund_dict.get("market_cap") is not None or block_live_valuation) else quote.get("market_cap"),
-            "pe_ttm": pe_for_digestion,
+            "pe_ttm": comparable_pe if pe_meta["pe_ttm_applicable"] else None,
+            "pe_ttm_raw": pe_for_digestion,
+            **pe_meta,
             "forward_pe": fund_dict.get("forward_pe"),
             "pb": fund_dict.get("pb") if (fund_dict.get("pb") is not None or block_live_valuation) else quote.get("pb_ratio"),
             "peg_ratio": fund_dict.get("peg_ratio"),
@@ -280,6 +289,7 @@ class ScoreFusionEngine:
             "fcf_to_revenue": fund_dict.get("fcf_to_revenue"),
             "beta": fund_dict.get("beta"),
             "next_earnings_days": fund_dict.get("next_earnings_days"),
+            "net_income": fund_dict.get("net_income"),
             "source": fund_prov.get("source"),
             "quality_status": fund_prov.get("quality_status"),
             "disclosed_at_utc": fund_dict.get("disclosed_at_utc") or fund_prov.get("disclosed_at_utc"),

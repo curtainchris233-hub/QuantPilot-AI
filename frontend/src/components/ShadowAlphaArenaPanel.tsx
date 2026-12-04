@@ -185,6 +185,9 @@ function ShadowAlphaArenaPanelImpl({
   if (!arena) return null;
 
   const consensusPicks = Array.isArray(arena.consensus_picks) ? arena.consensus_picks : [];
+  const defensiveCashParking = Array.isArray(arena.defensive_cash_parking_signals)
+    ? arena.defensive_cash_parking_signals
+    : [];
   const leaderboard = Array.isArray(arena.leaderboard) ? arena.leaderboard : [];
   const championsCount = Number(arena.champions_count ?? 0);
   const watchCount = Number(arena.watch_count ?? 0);
@@ -244,7 +247,7 @@ function ShadowAlphaArenaPanelImpl({
             <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-1.5 text-label font-semibold text-ink">
                 <Flame className="h-4 w-4 text-positive" aria-hidden />
-                <span>多策略共振焦点标的（多套健康模拟盘同时看多/持有）</span>
+                <span>独立策略家族共振焦点（同家族重复实例只计一次）</span>
                 <Badge tone="neutral">{consensusPicks.length} 只</Badge>
               </div>
               {canMutate ? (
@@ -322,10 +325,47 @@ function ShadowAlphaArenaPanelImpl({
                     <p className="mt-2 line-clamp-2 text-nano leading-relaxed text-inkSoft">
                       {pick.plain_summary_zh}
                     </p>
+                    {pick.contributions && pick.contributions.length > 0 ? (
+                      <details className="mt-2 rounded-control border border-line/80 bg-panelAlt/35 px-2 py-1.5 text-nano text-inkSoft">
+                        <summary className="cursor-pointer font-medium text-ink">
+                          共振贡献明细（{pick.strategies_count} 个家族 /{" "}
+                          {pick.strategy_instance_count ?? pick.contributions.length} 个实例）
+                        </summary>
+                        <ul className="mt-1.5 space-y-1">
+                          {pick.contributions.map((item) => (
+                            <li key={`${pick.symbol}-${item.deployment_id}`}>
+                              <span className="font-medium text-ink">{item.strategy_name_zh}</span>
+                              <span className="text-muted">
+                                {" "}· {item.strategy_family_zh} · {item.actions.join("/")} · 均仓{" "}
+                                {Number(item.avg_weight_pct ?? 0).toFixed(1)}%
+                                {item.deduplicated_into_family ? " · 同家族已去重" : ""}
+                              </span>
+                            </li>
+                          ))}
+                        </ul>
+                      </details>
+                    ) : null}
                   </div>
                 ))}
               </div>
             )}
+
+            {defensiveCashParking.length > 0 ? (
+              <div className="mt-3 rounded-control border border-line bg-panelAlt/35 px-3 py-2">
+                <div className="flex items-center gap-1.5 text-micro font-semibold text-ink">
+                  <ShieldAlert className="h-3.5 w-3.5 text-accent" aria-hidden />
+                  <span>防御性现金停泊（不计入主动多头共振）</span>
+                </div>
+                <div className="mt-1 flex flex-wrap gap-1.5">
+                  {defensiveCashParking.map((item) => (
+                    <Badge key={item.symbol} tone="neutral">
+                      {item.symbol} · {item.family_count} 个家族 / {item.instance_count} 个实例 · 均仓{" "}
+                      {Number(item.avg_target_weight_pct ?? 0).toFixed(1)}%
+                    </Badge>
+                  ))}
+                </div>
+              </div>
+            ) : null}
           </div>
 
           {/* Section 2: Fitness Leaderboard & Dynamic Virtual Capital Allocation */}

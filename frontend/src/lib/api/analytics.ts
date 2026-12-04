@@ -1608,7 +1608,7 @@ export type PortfolioDiagnosticsResponse = {
     {
       total_equity: number;
       holdings_value: number;
-      cvar_95_1d_amount: number;
+      cvar_95_1d_amount: number | null;
     }
   >;
   summary?: {
@@ -1619,11 +1619,30 @@ export type PortfolioDiagnosticsResponse = {
     beta_source: string;
     annualized_vol_pct: number;
     diversification_benefit_pct: number;
-    cvar_95_1d_pct: number;
+    var_95_1d_pct?: number | null;
+    cvar_95_1d_pct: number | null;
+    tail_risk_status?: "AVAILABLE" | "INSUFFICIENT_SAMPLE" | "NO_SAMPLE" | string;
+    sample_count?: number;
+    annualization_periods?: number;
     avg_pairwise_corr: number;
     ledoit_wolf_shrinkage: number;
     verdict: "CROWDED_CLUSTER" | "CONCENTRATED" | "BALANCED" | string;
     verdict_label_zh: string;
+  };
+  risk_contract?: {
+    contract_version: string;
+    scope: string;
+    scope_label_zh: string;
+    interval_label: string;
+    sample: {
+      status: string;
+      status_label_zh: string;
+      start_date: string | null;
+      end_date: string | null;
+      valuation_observations: number;
+      return_observations: number;
+    };
+    metrics: Record<string, Record<string, unknown>>;
   };
   symbols?: string[];
   correlation_grid?: number[][];

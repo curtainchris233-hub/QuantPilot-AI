@@ -204,6 +204,14 @@ export default function PortfolioRiskRadarPanel() {
   }, [data, activeCcy]);
 
   const summary = data?.summary;
+  const cvar95 =
+    summary && typeof summary.cvar_95_1d_pct === "number" && Number.isFinite(summary.cvar_95_1d_pct)
+      ? summary.cvar_95_1d_pct
+      : null;
+  const var95 =
+    summary && typeof summary.var_95_1d_pct === "number" && Number.isFinite(summary.var_95_1d_pct)
+      ? summary.var_95_1d_pct
+      : cvar95;
   const vMeta = verdictMeta(summary?.verdict);
   const symbols = data?.symbols || [];
   const grid = data?.correlation_grid || [];
@@ -377,12 +385,18 @@ export default function PortfolioRiskRadarPanel() {
               </div>
               <div className="p-3.5">
                 <Metric
-                  label={`单日 95% CVaR (${activeCcy})`}
-                  value={`-${summary.cvar_95_1d_pct.toFixed(2)}%`}
+                  label={`单日 95% VaR / CVaR (${activeCcy})`}
+                  value={
+                    cvar95 === null
+                      ? "历史不足"
+                      : `-${var95!.toFixed(2)}% / -${cvar95.toFixed(2)}%`
+                  }
                   sub={
-                    activeTotals
+                    activeTotals && activeTotals.cvar_95_1d_amount !== null
                       ? `约 ${fmtPrivateMoney(-activeTotals.cvar_95_1d_amount, 0, activeCcy, privacyMasked)}`
-                      : "—"
+                      : summary.tail_risk_status === "INSUFFICIENT_SAMPLE"
+                        ? `仅 ${summary.sample_count ?? data.aligned_days ?? 0} 个收益样本，至少需 60 个`
+                        : "—"
                   }
                 />
               </div>

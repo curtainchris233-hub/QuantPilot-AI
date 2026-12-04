@@ -35,7 +35,7 @@ export function useHomeAlerts() {
     queryKey: ["home", "trend-alerts"],
     queryFn: () => fetchTrendAlerts(true, 6),
     freshness: "standard",
-    isEmpty: (d) => !d.items || d.items.length === 0,
+    isEmpty: (d) => !Array.isArray(d?.items) || d.items.length === 0,
   });
 }
 
@@ -45,7 +45,7 @@ export function useHomeNews(market: MarketTab) {
     queryKey: ["home", "news", market],
     queryFn: ({ signal }) => fetchMarketNews({ scope: NEWS_SCOPE[market], limit: 12, signal }),
     freshness: "standard",
-    isEmpty: (d) => !d.items || d.items.length === 0,
+    isEmpty: (d) => !Array.isArray(d?.items) || d.items.length === 0,
   });
 }
 
@@ -79,7 +79,7 @@ export function useHomeSectors() {
     queryKey: ["home", "sectors", "1d"],
     queryFn: ({ signal }) => fetchSectorHeatmap("1d", false, { signal }),
     freshness: "standard",
-    isEmpty: (d) => !d.items || d.items.length === 0,
+    isEmpty: (d) => !Array.isArray(d?.items) || d.items.length === 0,
   });
 }
 

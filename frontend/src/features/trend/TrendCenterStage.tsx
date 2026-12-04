@@ -402,6 +402,13 @@ export function TrendCenterStage({ tw }: { tw: TrendWorkbenchState }) {
                   </optgroup>
                 ) : null}
               </select>
+              {indicatorLibQuery.isLoading ? (
+                <Badge tone="neutral">读取指标目录中…</Badge>
+              ) : indicatorLibQuery.isError ? (
+                <Badge tone="negative">指标目录读取失败</Badge>
+              ) : indicatorOptions.length === 0 ? (
+                <Badge tone="caution">暂无可用内置指标</Badge>
+              ) : null}
               {selectedIndicatorRef ? (
                 <button
                   type="button"
@@ -421,6 +428,25 @@ export function TrendCenterStage({ tw }: { tw: TrendWorkbenchState }) {
               ) : null}
               <InfoTip text="叠加指标来自引擎指标库（/api/engine/*），点位为历史回溯预览；圆点为指标预览信号，与已入账策略信号严格分色。" />
             </div>
+            {indicatorOverlayQuery.isError ? (
+              <div
+                role="alert"
+                className="flex flex-wrap items-center justify-between gap-2 rounded-control border border-negative/30 bg-negativeSoft/70 px-2 py-1 text-nano text-inkSoft"
+              >
+                <span>
+                  指标叠加失败：
+                  {(indicatorOverlayQuery.error as Error)?.message || "后端未返回可用结果"}。
+                  主图不会保留旧指标曲线。
+                </span>
+                <button
+                  type="button"
+                  onClick={() => void indicatorOverlayQuery.refetch()}
+                  className="pressable rounded-pill border border-negative/30 bg-panelSolid px-2 py-0.5 font-medium text-negative hover:bg-panelAlt"
+                >
+                  重试计算
+                </button>
+              </div>
+            ) : null}
             <div className="flex flex-wrap items-center gap-1.5 text-nano">
               {canAccessPrivate ? (
                 <>

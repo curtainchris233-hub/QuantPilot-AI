@@ -122,6 +122,8 @@ class Settings(BaseSettings):
     # Scheduler & BFF Service Auth (disable in-process scheduler when running standalone worker)
     ENABLE_SCHEDULER: bool = True
     INTERNAL_SERVICE_SECRET: str = ""
+    UNIVERSE_SCAN_ENABLED: bool = True
+    UNIVERSE_SCAN_INTERVAL_MINUTES: int = 240
 
     # Free-Tier Cloud Integrations (Optional — local fallbacks used when unset)
     UPSTASH_REDIS_REST_URL: str = ""

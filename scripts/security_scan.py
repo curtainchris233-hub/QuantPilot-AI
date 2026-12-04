@@ -7,6 +7,10 @@ Scans all git-tracked files (`git ls-files`) for:
   2. Real Discord / PushPlus webhook URLs containing non-placeholder IDs/tokens.
   3. Hardcoded personal local OS paths (personal drive letters and user home directories).
 
+It also runs the AST-based data-egress boundary check so production modules
+cannot add a new direct third-party network call outside reviewed provider
+modules.  Tests and offline fixtures are excluded from that egress check.
+
 Placeholder patterns (e.g., `your_`, `example`, `placeholder`, `<...>`) are
 ignored to avoid false positives in templates and unit test fixtures.
 Exits 0 on a clean pass and non-zero with exact `file:line` details on hits.
@@ -196,6 +200,24 @@ def scan_file(path: Path, repo_root: Path) -> Iterable[Tuple[str, int, str, str]
                 yield (rel, line_no, rule.name, mask_match(hit))
 
 
+def run_data_egress_check() -> int:
+    """Run the AST data-egress gate without allowing it to be skipped silently."""
+    script = REPO_ROOT / "scripts" / "check_data_egress.py"
+    proc = subprocess.run(
+        [sys.executable, str(script)],
+        cwd=REPO_ROOT,
+        capture_output=True,
+        check=False,
+    )
+    stdout = proc.stdout.decode("utf-8", errors="replace").strip()
+    stderr = proc.stderr.decode("utf-8", errors="replace").strip()
+    if stdout:
+        print(stdout)
+    if stderr:
+        print(stderr, file=sys.stderr)
+    return int(proc.returncode)
+
+
 def main() -> int:
     try:
         files = get_tracked_files(REPO_ROOT)
@@ -214,6 +236,10 @@ def main() -> int:
         return 1
 
     print(f"Security scan passed: checked {len(files)} tracked file(s), 0 issues found.")
+    egress_status = run_data_egress_check()
+    if egress_status != 0:
+        print("Security scan FAILED: data-egress boundary check did not pass.", file=sys.stderr)
+        return egress_status if egress_status > 0 else 1
     return 0
 
 
