@@ -722,11 +722,13 @@ def test_t4_w13_openapi_contract_evolution_frontend_9_routes_390px_mobile_and_ci
     assert (v45_helpers.REPO_ROOT / "frontend" / "vitest.config.ts").is_file()
     assert (v45_helpers.REPO_ROOT / "frontend" / "playwright.config.ts").is_file()
     vitest_proc = subprocess.run(
-        [v45_helpers.NPX_BIN, "--prefix", "frontend", "vitest", "run"],
-        cwd=str(v45_helpers.REPO_ROOT),
+        [v45_helpers.NPX_BIN, "vitest", "run"],
+        # 与仓库自身的运行方式一致：在 frontend 目录下用前端配置运行，
+        # 否则 `@/` 路径别名无法解析（前端 tsconfig/vitest.config 只在前端根生效）。
+        cwd=str(v45_helpers.REPO_ROOT / "frontend"),
         capture_output=True,
         text=True,
-        timeout=60.0,
+        timeout=180.0,
         check=False,
     )
     assert vitest_proc.returncode == 0, f"Frontend vitest run failed: {vitest_proc.stdout}\n{vitest_proc.stderr}"

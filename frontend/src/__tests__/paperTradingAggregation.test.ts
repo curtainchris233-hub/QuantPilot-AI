@@ -3,7 +3,7 @@ import type {
   EngineAutopilotStatusResponse,
   EngineDeploymentItem,
   EngineShadowMonitorFeedResponse,
-} from "@/lib/api";
+} from "../lib/api";
 import {
   buildFleet,
   buildFleetAggregate,
@@ -15,7 +15,7 @@ import {
   resolveLiveLock,
   strategyTypeLabel,
   type FleetAccountState,
-} from "@/features/trading/paperTradingHelpers";
+} from "../features/trading/paperTradingHelpers";
 
 /**
  * 06 模拟交易 · 数据聚合契约测试

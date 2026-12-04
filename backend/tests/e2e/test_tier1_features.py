@@ -1543,7 +1543,13 @@ def test_t1_f17_05_frontend_honesty_labels_eod_and_measured_v2(e2e_helpers):
         "TrustPanel must explicitly count/render EOD"
     )
 
-    # stock/[symbol]/page.tsx must reference measured_v2 in executable TS code (not a comment)
-    assert re.search(r"""['"]measured_v2['"]""", stock_code), (
-        "stock/[symbol]/page.tsx must handle measured_v2 component labels in executable TS code"
+    # 个股详情已按批准设计拆分为 features/stock/*，页面只做组装；
+    # 能力要求不变：measured_v2 标签必须在「页面及其 feature 模块」的可执行 TS 代码里被处理。
+    stock_feature_dir = e2e_helpers.REPO_ROOT / "frontend" / "src" / "features" / "stock"
+    stock_feature_code = "\n".join(
+        _strip_ts_comments(path.read_text(encoding="utf-8"))
+        for path in sorted(stock_feature_dir.glob("*.ts*"))
+    ) if stock_feature_dir.is_dir() else ""
+    assert re.search(r"""['"]measured_v2['"]""", stock_code + "\n" + stock_feature_code), (
+        "stock/[symbol]/page.tsx（或其 features/stock 模块）必须处理 measured_v2 组件标签"
     )

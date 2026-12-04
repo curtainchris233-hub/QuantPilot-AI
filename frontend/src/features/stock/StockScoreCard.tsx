@@ -9,6 +9,7 @@
  */
 
 import { useState } from "react";
+import { METRIC_KEYS } from "@/lib/metricKeys";
 import clsx from "clsx";
 import { ChevronDown, Info } from "lucide-react";
 import { Pill, fmtNumber } from "@/components/ui";
@@ -41,7 +42,7 @@ export function scoreEvidence(
   if (dimension === "investment") {
     const gm = num(inputs, "gross_margin");
     const roe = num(inputs, "roe");
-    const rg = num(inputs, "revenue_growth_yoy");
+    const rg = num(inputs, METRIC_KEYS.revenueGrowthYoy);
     const pe = num(inputs, "pe_ttm");
     if (gm !== null) parts.push(`毛利率 ${(gm * 100).toFixed(1)}%`);
     if (roe !== null) parts.push(`ROE ${(roe * 100).toFixed(1)}%`);

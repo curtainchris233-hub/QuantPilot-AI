@@ -32,7 +32,7 @@ function fundamentalsRows(data: StockFundamentals | null): Row[] {
       label: "营业收入",
       value: fmtYi(data?.total_revenue, currency),
       yoy: fmtGrowthPct(data?.revenue_growth_yoy),
-      hint: "后端 total_revenue（最近一期 TTM）与 revenue_growth_yoy",
+      hint: "后端「营业总收入（最近一期 TTM）」与「营业收入同比」",
     },
     {
       label: "毛利率",
@@ -262,7 +262,7 @@ export function StockFinanceSnapshotCard({ fundamentals }: { fundamentals: Stock
     {
       title: "成长性",
       fields: [
-        { label: "营业收入同比", value: growthAsPct(fundamentals, (d) => d.revenue_growth_yoy), hint: "后端 revenue_growth_yoy" },
+        { label: "营业收入同比", value: growthAsPct(fundamentals, (d) => d.revenue_growth_yoy), hint: "后端「营业收入同比」" },
         { label: "净利润同比", value: growthAsPct(fundamentals, (d) => d.earnings_growth_yoy), hint: "后端 earnings_growth_yoy" },
       ],
     },
@@ -282,7 +282,7 @@ export function StockFinanceSnapshotCard({ fundamentals }: { fundamentals: Stock
       fields: [
         { label: "经营活动现金流", value: money(fundamentals, (d) => d.operating_cash_flow), hint: "后端 operating_cash_flow" },
         { label: "自由现金流", value: money(fundamentals, (d) => d.free_cash_flow), hint: "后端 free_cash_flow" },
-        { label: "自由现金流 / 营收", value: ratio(fundamentals, (d) => d.fcf_to_revenue), hint: "后端 fcf_to_revenue" },
+        { label: "自由现金流 / 营收", value: ratio(fundamentals, (d) => d.fcf_to_revenue), hint: "后端「自由现金流 / 营收」" },
       ],
     },
   ];

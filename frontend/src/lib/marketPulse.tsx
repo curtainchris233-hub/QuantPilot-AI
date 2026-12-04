@@ -99,15 +99,25 @@ export function useSwitchableMarket(): [MarketTab, (next: MarketTab) => void] {
 export function useMarketSessions() {
   const { sessions } = useMarketTab();
   const [tick, setTick] = useState(0);
+  // 倒计时与「当地时间」依赖浏览器时钟与时区：服务端渲染时区不同会产生水合不一致
+  // （React #418）。水合完成前只渲染与时间无关的时段状态，挂载后再补上实时倒计时。
+  const [hydrated, setHydrated] = useState(false);
   useEffect(() => {
+    setHydrated(true);
     const id = window.setInterval(() => setTick((t) => t + 1), 30_000);
     return () => window.clearInterval(id);
   }, []);
   const clocks = useMemo<MarketSessionClock[]>(() => {
     void tick;
-    return mergeBackendAndClientSessionClocks(sessions || [], new Date());
-  }, [sessions, tick]);
-  return { clocks, backendAuthoritative: Boolean(sessions && sessions.length > 0) };
+    const merged = mergeBackendAndClientSessionClocks(sessions || [], new Date());
+    if (hydrated) return merged;
+    return merged.map((clk) => ({ ...clk, localTime: "—", countdownText: "" }));
+  }, [sessions, tick, hydrated]);
+  return {
+    clocks,
+    hydrated,
+    backendAuthoritative: Boolean(sessions && sessions.length > 0),
+  };
 }
 
 /* ------------------------------------------------------- market index data */
