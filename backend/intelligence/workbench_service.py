@@ -16,6 +16,8 @@ import hashlib
 import json
 import logging
 import math
+import threading
+import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, time as dt_time, timezone
 from pathlib import Path
@@ -24,7 +26,11 @@ from zoneinfo import ZoneInfo
 
 from data_gateway.gateway import gateway
 from data_gateway.quality import QualityStatus
-from data_gateway.symbols import InvalidSymbolError, resolve_symbol_identity
+from data_gateway.symbols import (
+    InvalidSymbolError,
+    has_disallowed_control_or_whitespace,
+    resolve_symbol_identity,
+)
 from database import SessionLocal, ensure_intelligence_tables, ensure_market_tables
 from models.market import FundamentalSnapshotRecord
 from models.setting import AppSetting
@@ -81,6 +87,14 @@ def _load_default_watchlist_catalog() -> Tuple[List[Dict[str, Any]], List[Dict[s
 
 DEFAULT_STARTER_WATCHLIST, DEFAULT_STARTER_GROUPS = _load_default_watchlist_catalog()
 
+# Built-in catalog group ids (defaults, not user-authored). A source import rebuilds these
+# memberships exactly instead of union-merging stale built-in members into the imported groups.
+BUILTIN_DEFAULT_GROUP_IDS = frozenset(
+    str(group.get("id") or "").strip()
+    for group in DEFAULT_STARTER_GROUPS
+    if isinstance(group, dict) and str(group.get("id") or "").strip()
+)
+
 _DEFAULT_NAME_BY_SYMBOL: Dict[str, str] = {
     str(it.get("symbol") or "").upper(): str(it.get("name") or "").strip()
     for it in DEFAULT_STARTER_WATCHLIST
@@ -124,6 +138,179 @@ def _default_group_for_market(market: str) -> str:
     return "美股"
 
 
+# Provenance fields carried alongside watchlist entries (source identity & historical data).
+# They never replace user-authored fields (note / group / pinned / added_at / name).
+_WATCHLIST_PROVENANCE_FIELDS: Tuple[str, ...] = (
+    "source_code",
+    "source_market",
+    "instrument_type",
+    "mapping_status",
+    "source_rank",
+    "followed_price_original_currency",
+    "followed_at_beijing",
+    "followed_price_is_historical",
+    "quote_eligible",
+    "source_groups",
+    "system_groups",
+    "import_status",
+    "import_run_id",
+    "imported_at",
+)
+
+_PENDING_IMPORT_STATUSES = frozenset({"UNRESOLVED", "INVALID"})
+
+# Source-market codes used by the imported watchlist export -> (internal market, currency).
+_SOURCE_MARKET_PROFILES: Dict[str, Tuple[str, str]] = {
+    "US": ("us_equity", "USD"),
+    "HK": ("hk_equity", "HKD"),
+    "SH": ("a_share", "CNY"),
+    "SZ": ("a_share", "CNY"),
+    "HAS": ("crypto", "USD"),
+    "AU": ("australia_equity", "AUD"),
+    "DE": ("germany_equity", "EUR"),
+    "UK": ("uk_equity", "GBP"),
+    "JP": ("japan_equity", "JPY"),
+    "NA": ("unlisted_reference", ""),
+}
+
+_MAPPING_STATUS_PENDING_REASON: Dict[str, str] = {
+    "needs_option_support": "待处理：期权合约暂不支持，已保留原始代码与历史关注价",
+    "needs_market_support": "待处理：暂不支持该市场，已保留原始代码与历史关注价",
+    "needs_identity_resolution": "待处理：无法确认真实标的身份，已保留平台原始记录",
+    "pending_provider_validation": "待处理：行情源尚未完成代码映射，已保留原始记录",
+}
+
+_SOURCE_MARKET_LABEL_ZH: Dict[str, str] = {
+    "US": "美股",
+    "HK": "港股",
+    "SH": "沪市",
+    "SZ": "深市",
+    "HAS": "数字资产",
+    "AU": "澳股",
+    "DE": "德股",
+    "UK": "英股",
+    "JP": "日股",
+    "NA": "未上市/场外",
+}
+
+
+def _clean_provenance_value(value: Any) -> Any:
+    """Return a JSON-safe, bounded provenance value (lists reduced to short string lists)."""
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, (int, str)):
+        return value[:160] if isinstance(value, str) else value
+    if isinstance(value, float):
+        return value if math.isfinite(value) else None
+    if isinstance(value, (list, tuple)):
+        out: List[str] = []
+        for item in value[:12]:
+            text = str(item).strip()[:80]
+            if text:
+                out.append(text)
+        return out
+    return None
+
+
+def _copy_provenance_fields(target: Dict[str, Any], raw: Dict[str, Any]) -> Dict[str, Any]:
+    for key in _WATCHLIST_PROVENANCE_FIELDS:
+        if key in raw and raw[key] is not None:
+            cleaned = _clean_provenance_value(raw[key])
+            if cleaned is not None:
+                target[key] = cleaned
+    return target
+
+
+def _looks_like_pending_entry(raw: Dict[str, Any]) -> bool:
+    """True only for entries explicitly persisted by the bulk importer as awaiting resolution."""
+    if not isinstance(raw, dict):
+        return False
+    if raw.get("pending") is True:
+        return True
+    return str(raw.get("import_status") or "").strip().upper() in _PENDING_IMPORT_STATUSES
+
+
+def _pending_reason_zh(
+    *,
+    mapping_status: str = "",
+    instrument_type: str = "",
+    source_market: str = "",
+    resolve_error: Optional[BaseException] = None,
+    provided_reason: str = "",
+) -> str:
+    reason = str(provided_reason or "").strip()
+    if reason:
+        return reason[:160]
+    mapping = str(mapping_status or "").strip().lower()
+    if mapping in _MAPPING_STATUS_PENDING_REASON:
+        return _MAPPING_STATUS_PENDING_REASON[mapping]
+    if str(instrument_type or "").strip().lower() == "option_contract":
+        return _MAPPING_STATUS_PENDING_REASON["needs_option_support"]
+    market_label = _SOURCE_MARKET_LABEL_ZH.get(str(source_market or "").strip().upper())
+    if market_label and str(source_market or "").strip().upper() not in {"US", "HK", "SH", "SZ", "HAS"}:
+        return f"待处理：暂不支持{market_label}市场的代码格式，已保留原始记录"
+    detail = str(resolve_error or "").strip().splitlines()[0][:80] if resolve_error else ""
+    return f"待处理：无法规范化代码{('（' + detail + '）') if detail else ''}，已保留原始记录"
+
+
+def _normalize_pending_watchlist_entry(raw: Dict[str, Any], now_iso: Optional[str] = None) -> Dict[str, Any]:
+    """Preserve an un-normalizable source item as a visible `待处理` watchlist entry.
+
+    Raises ``InvalidSymbolError`` when there is no usable raw source identity at all, so callers
+    can keep their existing drop-corrupt-row behaviour for arbitrary payloads.
+    """
+    if not isinstance(raw, dict):
+        raise InvalidSymbolError("Pending watchlist entry must be an object.")
+    code = ""
+    for key in ("symbol", "source_code", "canonical_symbol"):
+        candidate = raw.get(key)
+        if isinstance(candidate, str) and candidate.strip():
+            code = candidate.strip()
+            break
+    if not code:
+        raise InvalidSymbolError("Pending watchlist entry is missing a source code.")
+    if has_disallowed_control_or_whitespace(code):
+        raise InvalidSymbolError(f"Invalid control or whitespace characters in pending code: {code!r}")
+    if len(code) > 64:
+        raise InvalidSymbolError(f"Pending source code too long (max 64 chars): {code!r}")
+
+    source_market = str(raw.get("source_market") or "").strip().upper()
+    market, currency = _SOURCE_MARKET_PROFILES.get(
+        source_market,
+        (f"{source_market.lower()}_market" if source_market else "unresolved", ""),
+    )
+    source_groups = _clean_provenance_value(raw.get("source_groups") or raw.get("custom_groups")) or []
+    if not isinstance(source_groups, list):
+        source_groups = []
+    group = str(raw.get("group") or "").strip()
+    if not group:
+        group = str(source_groups[0]).strip() if source_groups else "待处理（未识别）"
+    reason = _pending_reason_zh(
+        mapping_status=str(raw.get("mapping_status") or ""),
+        instrument_type=str(raw.get("instrument_type") or ""),
+        source_market=source_market,
+        provided_reason=str(raw.get("pending_reason") or raw.get("note") or ""),
+    )
+    added_at = str(raw.get("added_at") or "").strip() or (now_iso or datetime.now(timezone.utc).isoformat())
+    entry: Dict[str, Any] = {
+        "symbol": code,
+        "canonical_symbol": code,
+        "name": str(raw.get("name") or "").strip()[:80] or code,
+        "market": market,
+        "currency": currency,
+        "market_timezone": "",
+        "group": group[:48],
+        "note": reason[:120],
+        "pinned": bool(raw.get("pinned", False)),
+        "added_at": added_at,
+        "pending": True,
+        "import_status": str(raw.get("import_status") or "UNRESOLVED").strip().upper() or "UNRESOLVED",
+        "pending_reason": reason[:160],
+    }
+    _copy_provenance_fields(entry, raw)
+    return entry
+
+
 def _normalize_watchlist_entry(raw: Dict[str, Any], now_iso: Optional[str] = None) -> Dict[str, Any]:
     sym_raw = str(raw.get("symbol") or raw.get("canonical_symbol") or "").strip()
     ident = resolve_symbol_identity(sym_raw)
@@ -133,7 +320,7 @@ def _normalize_watchlist_entry(raw: Dict[str, Any], now_iso: Optional[str] = Non
     note = str(raw.get("note") or "").strip()[:120]
     pinned = bool(raw.get("pinned", False))
     added_at = str(raw.get("added_at") or "").strip() or (now_iso or datetime.now(timezone.utc).isoformat())
-    return {
+    entry = {
         "symbol": canon,
         "canonical_symbol": canon,
         "name": name or canon,
@@ -145,6 +332,7 @@ def _normalize_watchlist_entry(raw: Dict[str, Any], now_iso: Optional[str] = Non
         "pinned": pinned,
         "added_at": added_at,
     }
+    return _copy_provenance_fields(entry, raw)
 
 
 _DEFAULT_SEED_TEMPLATE: Optional[List[Dict[str, Any]]] = None
@@ -161,39 +349,51 @@ def _seed_default_items() -> List[Dict[str, Any]]:
     return [{**item, "added_at": now_iso} for item in _DEFAULT_SEED_TEMPLATE]
 
 
+def _load_watchlist_state(db: Any) -> Tuple[List[Dict[str, Any]], bool, Optional[str]]:
+    """Read + normalize the persisted watchlist on an existing session (no writes, no seeding commit).
+
+    Explicitly imported `待处理` entries are preserved instead of being dropped like arbitrary
+    corrupt rows, so unresolved symbols are never silently lost on read.
+    """
+    row = db.query(AppSetting).filter_by(key=WATCHLIST_ROW_KEY).first()
+    if row and row.value_json:
+        parsed = json.loads(row.value_json)
+        if isinstance(parsed, dict) and isinstance(parsed.get("items"), list):
+            items: List[Dict[str, Any]] = []
+            seen = set()
+            for raw in parsed["items"]:
+                if not isinstance(raw, dict):
+                    continue
+                if _looks_like_pending_entry(raw):
+                    # Explicit `待处理` entries stay pending even if the raw code happens to be
+                    # syntactically valid for a different market (e.g. `FANG.AU` -> US rule).
+                    try:
+                        entry = _normalize_pending_watchlist_entry(raw)
+                    except InvalidSymbolError:
+                        continue
+                else:
+                    try:
+                        entry = _normalize_watchlist_entry(raw)
+                    except InvalidSymbolError:
+                        continue
+                if entry["canonical_symbol"] not in seen:
+                    seen.add(entry["canonical_symbol"])
+                    items.append(entry)
+            return items, True, parsed.get("updated_at")
+    return _seed_default_items(), False, None
+
+
 def get_watchlist() -> Dict[str, Any]:
     """Load persisted personal multi-market watchlist (seeding defaults on first read)."""
     ensure_intelligence_tables()
     db = SessionLocal()
     try:
-        row = db.query(AppSetting).filter_by(key=WATCHLIST_ROW_KEY).first()
-        if row and row.value_json:
-            parsed = json.loads(row.value_json)
-            if isinstance(parsed, dict) and isinstance(parsed.get("items"), list):
-                items: List[Dict[str, Any]] = []
-                seen = set()
-                for raw in parsed["items"]:
-                    if not isinstance(raw, dict):
-                        continue
-                    try:
-                        entry = _normalize_watchlist_entry(raw)
-                    except InvalidSymbolError:
-                        continue
-                    if entry["canonical_symbol"] not in seen:
-                        seen.add(entry["canonical_symbol"])
-                        items.append(entry)
-                return {
-                    "items": items,
-                    "count": len(items),
-                    "persisted": True,
-                    "updated_at": parsed.get("updated_at"),
-                }
-        items = _seed_default_items()
+        items, persisted, updated_at = _load_watchlist_state(db)
         return {
             "items": items,
             "count": len(items),
-            "persisted": False,
-            "updated_at": None,
+            "persisted": persisted,
+            "updated_at": updated_at,
         }
     except Exception as exc:
         logger.warning("Failed to load personal_watchlist: %s", exc)
@@ -291,12 +491,31 @@ def add_watchlist_item(
 
 
 def remove_watchlist_item(symbol: str) -> Tuple[Dict[str, Any], bool]:
-    """Remove a symbol (accepts raw or canonical form) from the personal watchlist."""
-    ident = resolve_symbol_identity(symbol)
-    canonical = ident["canonical"]
+    """Remove a symbol (accepts raw or canonical form, including imported `待处理` raw codes)."""
+    raw = str(symbol or "").strip()
+    try:
+        canonical = resolve_symbol_identity(raw)["canonical"]
+        pending_target: Optional[str] = None
+    except InvalidSymbolError:
+        if not raw:
+            raise
+        canonical = ""
+        pending_target = raw.upper()
     current = get_watchlist()["items"]
-    remaining = [it for it in current if it["canonical_symbol"] != canonical]
+    if pending_target is not None:
+        remaining = [
+            it
+            for it in current
+            if not (it.get("pending") and str(it.get("canonical_symbol") or "").upper() == pending_target)
+        ]
+    else:
+        remaining = [it for it in current if it["canonical_symbol"] != canonical]
     removed = len(remaining) != len(current)
+    if removed is False and pending_target is not None and not any(
+        it.get("pending") and str(it.get("canonical_symbol") or "").upper() == pending_target for it in current
+    ):
+        # Unknown non-resolvable ticker: preserve the original validation error contract.
+        resolve_symbol_identity(raw)
     saved = _persist_watchlist(remaining)
     return saved, removed
 
@@ -327,18 +546,27 @@ def _normalize_group_record(raw: Dict[str, Any], now_iso: Optional[str] = None) 
     if not gid or not name:
         return None
     desc = str(raw.get("description") or "").strip()[:120]
+    pending_hint = {
+        str(s).strip().upper()
+        for s in (raw.get("pending_symbols") or [])
+        if isinstance(s, str) and str(s).strip()
+    }
     clean_syms: List[str] = []
     seen = set()
     for s in (raw.get("symbols") or []):
+        text = str(s).strip()
         try:
-            canon = resolve_symbol_identity(str(s))["canonical"]
-            if canon not in seen:
-                seen.add(canon)
-                clean_syms.append(canon)
+            canon = resolve_symbol_identity(text)["canonical"]
         except InvalidSymbolError:
-            continue
+            # Preserve explicitly imported 待处理 members; drop other corrupt entries as before.
+            if text.upper() not in pending_hint:
+                continue
+            canon = text.upper()
+        if canon not in seen:
+            seen.add(canon)
+            clean_syms.append(canon)
     capped = clean_syms[:MAX_GROUP_SYMBOLS]
-    return {
+    record: Dict[str, Any] = {
         "id": gid,
         "name": name,
         "description": desc,
@@ -346,31 +574,56 @@ def _normalize_group_record(raw: Dict[str, Any], now_iso: Optional[str] = None) 
         "count": len(capped),
         "updated_at": str(raw.get("updated_at") or now_iso or datetime.now(timezone.utc).isoformat()),
     }
+    source_group_id = str(raw.get("source_group_id") or "").strip()
+    if source_group_id:
+        record["source_group_id"] = source_group_id[:32]
+    source_expected = raw.get("source_expected_count")
+    if isinstance(source_expected, int) and not isinstance(source_expected, bool):
+        record["source_expected_count"] = source_expected
+    pending_symbols = [s for s in capped if s.upper() in pending_hint]
+    if pending_symbols:
+        record["pending_symbols"] = pending_symbols
+    return record
+
+
+def _load_groups_state(db: Any) -> Tuple[List[Dict[str, Any]], bool, Optional[str]]:
+    """Read + normalize persisted custom groups on an existing session (no writes)."""
+    row = db.query(AppSetting).filter_by(key=WATCHLIST_GROUPS_ROW_KEY).first()
+    if row and row.value_json:
+        parsed = json.loads(row.value_json)
+        if isinstance(parsed, dict) and isinstance(parsed.get("groups"), list):
+            groups: List[Dict[str, Any]] = []
+            for g in parsed["groups"]:
+                if isinstance(g, dict):
+                    norm = _normalize_group_record(g)
+                    if norm:
+                        groups.append(norm)
+            return groups, True, parsed.get("updated_at")
+    now_iso = datetime.now(timezone.utc).isoformat()
+    seeded = [
+        g
+        for g in (_normalize_group_record(raw, now_iso=now_iso) for raw in DEFAULT_STARTER_GROUPS)
+        if g
+    ]
+    return seeded, False, None
 
 
 def _load_custom_groups_raw() -> Tuple[List[Dict[str, Any]], bool, Optional[str]]:
     ensure_intelligence_tables()
     db = SessionLocal()
     try:
-        row = db.query(AppSetting).filter_by(key=WATCHLIST_GROUPS_ROW_KEY).first()
-        if row and row.value_json:
-            parsed = json.loads(row.value_json)
-            if isinstance(parsed, dict) and isinstance(parsed.get("groups"), list):
-                groups: List[Dict[str, Any]] = []
-                for g in parsed["groups"]:
-                    if isinstance(g, dict):
-                        norm = _normalize_group_record(g)
-                        if norm:
-                            groups.append(norm)
-                return groups, True, parsed.get("updated_at")
+        return _load_groups_state(db)
     except Exception as exc:
         logger.warning("Failed to load personal_watchlist_groups: %s", exc)
+        now_iso = datetime.now(timezone.utc).isoformat()
+        seeded = [
+            g
+            for g in (_normalize_group_record(raw, now_iso=now_iso) for raw in DEFAULT_STARTER_GROUPS)
+            if g
+        ]
+        return seeded, False, None
     finally:
         db.close()
-
-    now_iso = datetime.now(timezone.utc).isoformat()
-    seeded = [g for g in (_normalize_group_record(raw, now_iso=now_iso) for raw in DEFAULT_STARTER_GROUPS) if g]
-    return seeded, False, None
 
 
 def _persist_custom_groups(groups: List[Dict[str, Any]]) -> Dict[str, Any]:
@@ -493,7 +746,15 @@ def add_symbol_to_group(group_id: str, symbol: str) -> Tuple[Dict[str, Any], Dic
 
 def remove_symbol_from_group(group_id: str, symbol: str) -> Tuple[Dict[str, Any], Dict[str, Any], bool]:
     gid = str(group_id or "").strip()
-    canonical = resolve_symbol_identity(symbol)["canonical"]
+    raw = str(symbol or "").strip()
+    try:
+        canonical: Optional[str] = resolve_symbol_identity(raw)["canonical"]
+        pending_target: Optional[str] = None
+    except InvalidSymbolError:
+        if not raw:
+            raise
+        canonical = None
+        pending_target = raw.upper()
     groups, _, _ = _load_custom_groups_raw()
     target: Optional[Dict[str, Any]] = None
     for g in groups:
@@ -504,7 +765,18 @@ def remove_symbol_from_group(group_id: str, symbol: str) -> Tuple[Dict[str, Any]
         raise KeyError(f"未找到分组 {gid!r}")
 
     before = len(target["symbols"])
-    target["symbols"] = [s for s in target["symbols"] if s != canonical]
+    if canonical is not None:
+        target["symbols"] = [s for s in target["symbols"] if s != canonical]
+    else:
+        target["symbols"] = [s for s in target["symbols"] if str(s).upper() != pending_target]
+        if target.get("pending_symbols"):
+            kept_pending = [
+                s for s in target["pending_symbols"] if str(s).upper() != pending_target
+            ]
+            if kept_pending:
+                target["pending_symbols"] = kept_pending
+            else:
+                target.pop("pending_symbols", None)
     target["count"] = len(target["symbols"])
     removed = len(target["symbols"]) != before
     if removed:
@@ -577,6 +849,1233 @@ def merge_default_watchlist_catalog() -> Dict[str, Any]:
         "watchlist": saved_wl,
         "groups": saved_groups,
     }
+
+
+# ------------------------------------------------------------------
+# Bulk Watchlist Import (QP-001 / QP-002): dry-run preview + atomic idempotent apply
+# ------------------------------------------------------------------
+WATCHLIST_IMPORT_RUNS_INDEX_KEY = "wl_import_runs"
+WATCHLIST_IMPORT_RUN_KEY_PREFIX = "wl_import_run:"
+MAX_WATCHLIST_IMPORT_RUNS = 20
+DEFAULT_WATCHLIST_IMPORT_BATCH_SIZE = 100
+MIN_WATCHLIST_IMPORT_BATCH_SIZE = 1
+MAX_WATCHLIST_IMPORT_BATCH_SIZE = 500
+
+# Markets / asset types the runtime can quote today. Everything else is retained as `待处理`.
+_SUPPORTED_SOURCE_MARKETS = frozenset({"US", "HK", "SH", "SZ", "HAS"})
+_UNSUPPORTED_INSTRUMENT_TYPES = frozenset({"option_contract", "unclassified_reference"})
+_UNSUPPORTED_MAPPING_STATUSES = frozenset(
+    {"needs_option_support", "needs_market_support", "needs_identity_resolution"}
+)
+
+IMPORT_STATUS_NEW = "NEW"
+IMPORT_STATUS_EXISTS = "EXISTS"
+IMPORT_STATUS_UNRESOLVED = "UNRESOLVED"
+IMPORT_STATUS_PENDING_QUOTE = "PENDING_QUOTE_PERMISSION"
+IMPORT_STATUS_INVALID = "INVALID"
+IMPORT_STATUS_DUPLICATE = "DUPLICATE"
+
+_WATCHLIST_IMPORT_LOCK = threading.Lock()
+
+
+class WatchlistImportError(ValueError):
+    """Raised when an import source fails validation or cannot be applied without data loss."""
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        code: str = "INVALID_WATCHLIST_IMPORT",
+        details: Optional[Dict[str, Any]] = None,
+    ) -> None:
+        super().__init__(message)
+        self.code = code
+        self.details = details or {}
+
+
+def _new_import_counts() -> Dict[str, int]:
+    return {
+        "total": 0,
+        "new": 0,
+        "exists": 0,
+        "unresolved": 0,
+        "pending_quote_permission": 0,
+        "invalid": 0,
+        "duplicate": 0,
+    }
+
+
+def _bump_import_counts(counts: Dict[str, int], status: str) -> None:
+    counts["total"] += 1
+    if status == IMPORT_STATUS_NEW:
+        counts["new"] += 1
+    elif status == IMPORT_STATUS_EXISTS:
+        counts["exists"] += 1
+    elif status == IMPORT_STATUS_UNRESOLVED:
+        counts["unresolved"] += 1
+    elif status == IMPORT_STATUS_PENDING_QUOTE:
+        counts["pending_quote_permission"] += 1
+    elif status == IMPORT_STATUS_INVALID:
+        counts["invalid"] += 1
+    elif status == IMPORT_STATUS_DUPLICATE:
+        counts["duplicate"] += 1
+
+
+def _clamp_import_batch_size(raw: Any) -> int:
+    try:
+        size = int(raw)
+    except (TypeError, ValueError):
+        size = DEFAULT_WATCHLIST_IMPORT_BATCH_SIZE
+    return max(MIN_WATCHLIST_IMPORT_BATCH_SIZE, min(MAX_WATCHLIST_IMPORT_BATCH_SIZE, size))
+
+
+def _clean_import_text(value: Any, limit: int) -> str:
+    if value is None or isinstance(value, bool):
+        return ""
+    return str(value).strip()[:limit]
+
+
+def _clean_import_names(value: Any) -> List[str]:
+    if not isinstance(value, (list, tuple)):
+        return []
+    out: List[str] = []
+    seen = set()
+    for item in value:
+        text = _clean_import_text(item, 48)
+        if text and text not in seen:
+            seen.add(text)
+            out.append(text)
+    return out
+
+
+def _as_import_float(value: Any) -> Optional[float]:
+    if value is None or isinstance(value, bool):
+        return None
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return None
+    return number if math.isfinite(number) else None
+
+
+def _as_import_int(value: Any, default: int) -> int:
+    if isinstance(value, bool):
+        return default
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return default
+
+
+def _canonical_sha256(obj: Any) -> str:
+    serialized = json.dumps(obj, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(serialized.encode("utf-8")).hexdigest()
+
+
+def _resolve_import_hashes(payload: Dict[str, Any], raw_bytes: Optional[bytes]) -> Dict[str, Any]:
+    metadata = payload.get("metadata") if isinstance(payload.get("metadata"), dict) else {}
+    declared = metadata.get("source_sha256")
+    return {
+        "source_sha256": (
+            hashlib.sha256(raw_bytes).hexdigest()
+            if raw_bytes
+            else _canonical_sha256({"items": payload.get("items"), "groups": payload.get("groups")})
+        ),
+        "source_content_sha256": _canonical_sha256(
+            {"items": payload.get("items"), "groups": payload.get("groups")}
+        ),
+        "declared_source_sha256": (
+            str(declared).strip().lower() if isinstance(declared, str) and declared.strip() else None
+        ),
+        "hash_mode": "raw_document_bytes" if raw_bytes else "canonical_json",
+    }
+
+
+def _source_identity_key(source_market: Any, source_code: Any, instrument_type: Any) -> str:
+    return "|".join(
+        (
+            _clean_import_text(source_market, 16).upper(),
+            _clean_import_text(source_code, 80).upper(),
+            _clean_import_text(instrument_type, 48).lower(),
+        )
+    )
+
+
+def _watchlist_identity_indexes(
+    items: List[Dict[str, Any]],
+) -> Tuple[Dict[str, Dict[str, Any]], Dict[str, Dict[str, Any]]]:
+    by_source: Dict[str, Dict[str, Any]] = {}
+    by_canonical: Dict[str, Dict[str, Any]] = {}
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        canonical = _clean_import_text(item.get("canonical_symbol") or item.get("symbol"), 80).upper()
+        if canonical:
+            by_canonical.setdefault(canonical, item)
+        source_code = item.get("source_code")
+        if source_code:
+            by_source.setdefault(
+                _source_identity_key(
+                    item.get("source_market"), item.get("source_code"), item.get("instrument_type")
+                ),
+                item,
+            )
+    return by_source, by_canonical
+
+
+def _validate_import_source(payload: Any) -> Tuple[Dict[str, Any], List[Any], List[Any]]:
+    if not isinstance(payload, dict):
+        raise WatchlistImportError("导入文件必须是 JSON 对象。", code="INVALID_IMPORT_SOURCE")
+    raw_items = payload.get("items")
+    if not isinstance(raw_items, list) or not raw_items:
+        raise WatchlistImportError("导入文件缺少 items 列表或列表为空。", code="INVALID_IMPORT_SOURCE")
+    raw_groups = payload.get("groups")
+    if raw_groups is None:
+        raw_groups = []
+    if not isinstance(raw_groups, list):
+        raise WatchlistImportError("导入文件的 groups 必须是列表。", code="INVALID_IMPORT_SOURCE")
+    metadata = payload.get("metadata") if isinstance(payload.get("metadata"), dict) else {}
+    declared_total = metadata.get("unique_source_items")
+    if isinstance(declared_total, int) and not isinstance(declared_total, bool):
+        if declared_total > 0 and declared_total != len(raw_items):
+            raise WatchlistImportError(
+                f"导入文件自述 {declared_total} 条源身份，实际 items 为 {len(raw_items)} 条，已拒绝以避免导入不完整。",
+                code="IMPORT_SOURCE_COUNT_MISMATCH",
+                details={"declared": declared_total, "actual": len(raw_items)},
+            )
+    return metadata, raw_items, raw_groups
+
+
+def _build_import_group_plan(
+    *,
+    raw_groups: List[Any],
+    current_groups: List[Dict[str, Any]],
+    code_to_record: Dict[str, Dict[str, Any]],
+    derived_all_count: int,
+    batch_size: int,
+    now_iso: str,
+) -> Dict[str, Any]:
+    merged_groups: List[Dict[str, Any]] = [dict(g) for g in current_groups]
+    merged_groups = [
+        {**g, "symbols": list(g.get("symbols") or []), **({"pending_symbols": list(g.get("pending_symbols") or [])} if g.get("pending_symbols") else {})}
+        for g in merged_groups
+    ]
+    existing_by_source_gid: Dict[str, Dict[str, Any]] = {
+        str(g.get("source_group_id")).strip(): g
+        for g in merged_groups
+        if str(g.get("source_group_id") or "").strip()
+    }
+    existing_by_name: Dict[str, Dict[str, Any]] = {
+        str(g.get("name") or "").strip().lower(): g for g in merged_groups
+    }
+    existing_ids = {str(g.get("id") or "") for g in merged_groups}
+
+    group_plans: List[Dict[str, Any]] = []
+    system_group_reconciliation: List[Dict[str, Any]] = []
+    issues: List[Dict[str, Any]] = []
+    created = 0
+    merged_count = 0
+    rebuilt_count = 0
+    unchanged = 0
+    added_memberships = 0
+    custom_members_tracked = 0
+    system_members_tracked = 0
+    source_membership_records = 0
+
+    for group_index, raw_group in enumerate(raw_groups):
+        if not isinstance(raw_group, dict):
+            issues.append(
+                {
+                    "scope": "groups",
+                    "kind": "invalid_group_row",
+                    "group_index": group_index,
+                    "reason_zh": "分组条目不是 JSON 对象，已跳过但记录在此。",
+                }
+            )
+            continue
+        group_type = _clean_import_text(raw_group.get("type"), 16).lower() or "custom"
+        group_name = _clean_import_text(raw_group.get("name"), 32)
+        source_group_id = _clean_import_text(raw_group.get("source_group_id"), 32)
+        raw_members = raw_group.get("members") if isinstance(raw_group.get("members"), list) else []
+        source_membership_records += len(raw_members)
+        expected_count = _as_import_int(raw_group.get("expected_count"), len(raw_members))
+
+        member_symbols: List[str] = []
+        member_pending: List[str] = []
+        member_seen = set()
+        member_records = 0
+        member_issues: List[Dict[str, Any]] = []
+        for member_index, member in enumerate(raw_members):
+            if not isinstance(member, dict):
+                member_issues.append(
+                    {
+                        "kind": "invalid_member_row",
+                        "member_index": member_index,
+                        "reason_zh": "分组成员行不是 JSON 对象，已记录未计入。",
+                    }
+                )
+                continue
+            member_code = _clean_import_text(member.get("source_code"), 80)
+            if not member_code:
+                member_issues.append(
+                    {
+                        "kind": "missing_member_source_code",
+                        "member_index": member_index,
+                        "reason_zh": "分组成员缺少 source_code，已记录未计入。",
+                    }
+                )
+                continue
+            record = code_to_record.get(member_code.upper())
+            if record is None:
+                member_issues.append(
+                    {
+                        "kind": "dangling_member",
+                        "source_code": member_code,
+                        "member_index": member_index,
+                        "reason_zh": f"分组成员 {member_code} 在 items 中不存在，已记录未计入。",
+                    }
+                )
+                continue
+            member_records += 1
+            symbol = str(record.get("symbol") or "").strip()
+            if not symbol:
+                continue
+            key = symbol.upper()
+            if key in member_seen:
+                continue
+            member_seen.add(key)
+            member_symbols.append(symbol)
+            if record.get("pending"):
+                member_pending.append(symbol)
+        if member_issues:
+            issues.extend(
+                {**issue, "group_name": group_name, "source_group_id": source_group_id}
+                for issue in member_issues
+            )
+
+        if group_type != "custom":
+            system_members_tracked += member_records
+            system_group_reconciliation.append(
+                {
+                    "source_group_id": source_group_id,
+                    "name": group_name,
+                    "type": "system",
+                    "expected_count": expected_count,
+                    "member_records": member_records,
+                    "unique_members": len(member_symbols),
+                    "matches_expected": expected_count == member_records,
+                    "runtime_effect": "reconciliation_only",
+                }
+            )
+            continue
+
+        custom_members_tracked += member_records
+        matched: Optional[Dict[str, Any]] = None
+        if source_group_id and source_group_id in existing_by_source_gid:
+            matched = existing_by_source_gid[source_group_id]
+        elif group_name and group_name.lower() in existing_by_name:
+            matched = existing_by_name[group_name.lower()]
+
+        if matched is not None:
+            existing_symbols = [str(s).strip() for s in (matched.get("symbols") or []) if str(s).strip()]
+            existing_pending = {
+                str(s).strip().upper() for s in (matched.get("pending_symbols") or []) if str(s).strip()
+            }
+            existing_symbol_keys = {s.upper() for s in existing_symbols}
+            new_members = [s for s in member_symbols if s.upper() not in existing_symbol_keys]
+            # A built-in catalog group (never user-authored, no source_group_id yet) is rebuilt
+            # exactly from the source so imported membership is neither inflated nor shortened.
+            rebuild_exact = not str(matched.get("source_group_id") or "").strip() and str(
+                matched.get("id") or ""
+            ).strip() in BUILTIN_DEFAULT_GROUP_IDS
+            if rebuild_exact:
+                combined_symbols = list(member_symbols)
+                combined_pending = sorted({s.upper() for s in member_pending})
+                changed = combined_symbols != existing_symbols
+                action = "REBUILT" if changed else "UNCHANGED"
+                dropped_members = [
+                    s for s in existing_symbols if s.upper() not in {m.upper() for m in member_symbols}
+                ]
+                preserved_members: List[str] = []
+            else:
+                combined_symbols = [*existing_symbols, *new_members]
+                combined_pending = sorted(existing_pending | {s.upper() for s in member_pending})
+                changed = bool(new_members)
+                action = "MERGED" if changed else "UNCHANGED"
+                dropped_members = []
+                preserved_members = [
+                    s for s in existing_symbols if s.upper() not in {m.upper() for m in member_symbols}
+                ]
+            if len(combined_symbols) > MAX_GROUP_SYMBOLS:
+                raise WatchlistImportError(
+                    f"分组「{group_name}」合并后达到 {len(combined_symbols)} 只，超过单组上限 {MAX_GROUP_SYMBOLS}；已中止导入以免截断。",
+                    code="IMPORT_GROUP_SYMBOL_LIMIT",
+                    details={"group": group_name, "count": len(combined_symbols)},
+                )
+            updated_group = dict(matched)
+            updated_group["symbols"] = combined_symbols
+            updated_group["count"] = len(combined_symbols)
+            if combined_pending:
+                updated_group["pending_symbols"] = [
+                    s for s in combined_symbols if s.upper() in set(combined_pending)
+                ]
+            elif "pending_symbols" in updated_group:
+                updated_group.pop("pending_symbols", None)
+            if source_group_id:
+                updated_group["source_group_id"] = source_group_id
+            updated_group["source_expected_count"] = expected_count
+            if changed:
+                updated_group["updated_at"] = now_iso
+                added_memberships += len(combined_symbols) if rebuild_exact else len(new_members)
+            group_plans.append(
+                {
+                    "id": updated_group.get("id"),
+                    "name": updated_group.get("name") or group_name,
+                    "source_group_id": source_group_id,
+                    "action": action,
+                    "rebuild_exact": rebuild_exact,
+                    "source_expected_count": expected_count,
+                    "source_member_records": member_records,
+                    "result_count": len(combined_symbols),
+                    "added_members": combined_symbols if rebuild_exact else new_members,
+                    "preserved_existing_members": preserved_members,
+                    "dropped_builtin_members": dropped_members,
+                    "symbols": combined_symbols,
+                }
+            )
+            replaced = False
+            for idx, group in enumerate(merged_groups):
+                if group.get("id") == matched.get("id"):
+                    merged_groups[idx] = updated_group
+                    replaced = True
+                    break
+            if not replaced:
+                merged_groups.append(updated_group)
+            updated_source_gid = str(updated_group.get("source_group_id") or "").strip()
+            if updated_source_gid:
+                existing_by_source_gid[updated_source_gid] = updated_group
+            updated_name = str(updated_group.get("name") or "").strip()
+            if updated_name:
+                existing_by_name[updated_name.lower()] = updated_group
+            if changed:
+                if rebuild_exact:
+                    rebuilt_count += 1
+                else:
+                    merged_count += 1
+            else:
+                unchanged += 1
+            continue
+
+        if not group_name:
+            issues.append(
+                {
+                    "scope": "groups",
+                    "kind": "missing_group_name",
+                    "source_group_id": source_group_id,
+                    "reason_zh": "自定义分组缺少名称，已记录但未创建。",
+                }
+            )
+            continue
+        if len(merged_groups) >= MAX_WATCHLIST_GROUPS:
+            raise WatchlistImportError(
+                f"自定义分组数量将达到上限 {MAX_WATCHLIST_GROUPS}，已中止导入以免丢组。",
+                code="IMPORT_GROUP_LIMIT",
+                details={"existing_groups": len(merged_groups), "incoming_group": group_name},
+            )
+        new_group_id = ""
+        if source_group_id:
+            candidate_id = f"lb-{source_group_id}"
+            if candidate_id not in existing_ids:
+                new_group_id = candidate_id
+        if not new_group_id:
+            new_group_id = _slugify_group_id(group_name, existing_ids)
+        existing_ids.add(new_group_id)
+        new_group: Dict[str, Any] = {
+            "id": new_group_id,
+            "name": group_name,
+            "description": f"从个人自选源清单导入的主题分组（源文件记录 {expected_count} 只）",
+            "symbols": member_symbols,
+            "count": len(member_symbols),
+            "updated_at": now_iso,
+            "source_group_id": source_group_id,
+            "source_expected_count": expected_count,
+        }
+        if member_pending:
+            new_group["pending_symbols"] = member_pending
+        merged_groups.append(new_group)
+        if source_group_id:
+            existing_by_source_gid[source_group_id] = new_group
+        existing_by_name[group_name.lower()] = new_group
+        created += 1
+        added_memberships += len(member_symbols)
+        group_plans.append(
+            {
+                "id": new_group_id,
+                "name": group_name,
+                "source_group_id": source_group_id,
+                "action": "CREATED",
+                "source_expected_count": expected_count,
+                "source_member_records": member_records,
+                "result_count": len(member_symbols),
+                "added_members": member_symbols,
+                "preserved_existing_members": [],
+                "symbols": member_symbols,
+            }
+        )
+
+    if len(merged_groups) > MAX_WATCHLIST_GROUPS:
+        raise WatchlistImportError(
+            f"自定义分组数量 {len(merged_groups)} 超过上限 {MAX_WATCHLIST_GROUPS}，已中止导入。",
+            code="IMPORT_GROUP_LIMIT",
+        )
+
+    summary = {
+        "custom_groups_total": len(group_plans),
+        "custom_groups_created": created,
+        "custom_groups_merged": merged_count,
+        "custom_groups_rebuilt": rebuilt_count,
+        "custom_groups_unchanged": unchanged,
+        "custom_groups_preserved": len(merged_groups) - len(group_plans),
+        "custom_members_tracked": custom_members_tracked,
+        "custom_memberships_added": added_memberships,
+        "system_groups_total": len(system_group_reconciliation),
+        "system_members_tracked": system_members_tracked,
+        "membership_records_tracked": custom_members_tracked + system_members_tracked,
+        "source_membership_records": source_membership_records,
+        "derived_all_members": derived_all_count,
+        "merged_group_count": len(merged_groups),
+        "group_plans": group_plans,
+        "system_groups": system_group_reconciliation,
+        "issues": issues,
+        "batch_size": batch_size,
+    }
+    return {"summary": summary, "merged_groups": merged_groups}
+
+
+def _build_import_plan(
+    payload: Dict[str, Any],
+    current_items: List[Dict[str, Any]],
+    current_groups: List[Dict[str, Any]],
+    *,
+    batch_size: int,
+    raw_bytes: Optional[bytes] = None,
+    now_iso: Optional[str] = None,
+) -> Dict[str, Any]:
+    metadata, raw_items, raw_groups = _validate_import_source(payload)
+    now = now_iso or datetime.now(timezone.utc).isoformat()
+    hashes = _resolve_import_hashes(payload, raw_bytes)
+    by_source, by_canonical = _watchlist_identity_indexes(current_items)
+    before_items_json = json.dumps(current_items, ensure_ascii=False, sort_keys=True)
+    before_groups_json = json.dumps(current_groups, ensure_ascii=False, sort_keys=True)
+
+    counts = _new_import_counts()
+    item_records: List[Dict[str, Any]] = []
+    new_entries: List[Tuple[int, int, Dict[str, Any]]] = []
+    seen_source_ranks: Dict[str, int] = {}
+    item_records_by_code: Dict[str, Dict[str, Any]] = {}
+    warnings: List[str] = []
+    issues: List[Dict[str, Any]] = []
+    existing_mutated = False
+
+    for ordinal, raw in enumerate(raw_items):
+        if not isinstance(raw, dict):
+            record = {
+                "ordinal": ordinal,
+                "source_rank": ordinal + 1,
+                "source_code": "",
+                "source_market": "",
+                "instrument_type": "",
+                "mapping_status": "",
+                "canonical": None,
+                "name": "",
+                "status": IMPORT_STATUS_INVALID,
+                "reason_zh": "条目不是 JSON 对象，无法建立身份；已记录在导入日志中。",
+                "quote_eligible": False,
+            }
+            _bump_import_counts(counts, IMPORT_STATUS_INVALID)
+            item_records.append(record)
+            issues.append({"scope": "items", "kind": "invalid_row", "ordinal": ordinal, "reason_zh": record["reason_zh"]})
+            continue
+
+        source_rank = _as_import_int(raw.get("source_rank"), ordinal + 1)
+        source_code = _clean_import_text(raw.get("source_code"), 80)
+        source_market = _clean_import_text(raw.get("source_market"), 16).upper()
+        instrument_type = _clean_import_text(
+            raw.get("instrument_type_hint") or raw.get("instrument_type"), 48
+        )
+        mapping_status = _clean_import_text(raw.get("mapping_status"), 64)
+        source_name = _clean_import_text(raw.get("source_name"), 80)
+        canonical_candidate = _clean_import_text(raw.get("canonical_candidate"), 80)
+        pinned = bool(raw.get("pinned", False))
+        custom_groups = _clean_import_names(raw.get("custom_groups"))
+        system_groups = _clean_import_names(raw.get("system_groups"))
+        coverage = raw.get("coverage_exact_candidate")
+        coverage = coverage if isinstance(coverage, dict) else {}
+        quote_covered = coverage.get("quotes") if isinstance(coverage.get("quotes"), bool) else None
+        followed_price = _as_import_float(raw.get("followed_price_original_currency"))
+        followed_at = _clean_import_text(raw.get("followed_at_beijing"), 48)
+
+        record: Dict[str, Any] = {
+            "ordinal": ordinal,
+            "source_rank": source_rank,
+            "source_code": source_code,
+            "source_market": source_market,
+            "instrument_type": instrument_type,
+            "mapping_status": mapping_status,
+            "canonical": None,
+            "name": source_name,
+            "pinned": pinned,
+            "custom_groups": custom_groups,
+            "system_groups": system_groups,
+            "followed_price_original_currency": followed_price,
+            "followed_at_beijing": followed_at,
+            "quote_eligible": bool(quote_covered) if quote_covered is not None else None,
+        }
+
+        if not source_code:
+            record["status"] = IMPORT_STATUS_INVALID
+            record["reason_zh"] = "缺少源代码（source_code），无法建立身份；已记录在导入日志中。"
+            _bump_import_counts(counts, IMPORT_STATUS_INVALID)
+            item_records.append(record)
+            issues.append(
+                {
+                    "scope": "items",
+                    "kind": "missing_source_code",
+                    "source_rank": source_rank,
+                    "reason_zh": record["reason_zh"],
+                }
+            )
+            continue
+
+        source_key = _source_identity_key(source_market, source_code, instrument_type)
+        if source_key in seen_source_ranks:
+            record["status"] = IMPORT_STATUS_DUPLICATE
+            record["reason_zh"] = (
+                f"源文件内重复的源身份 {source_code}（首次出现在第 {seen_source_ranks[source_key]} 条），"
+                "本次未重复建条目；已记录在导入日志中。"
+            )
+            _bump_import_counts(counts, IMPORT_STATUS_DUPLICATE)
+            item_records.append(record)
+            issues.append(
+                {
+                    "scope": "items",
+                    "kind": "duplicate_source_identity",
+                    "source_code": source_code,
+                    "source_rank": source_rank,
+                    "first_seen_rank": seen_source_ranks[source_key],
+                    "reason_zh": record["reason_zh"],
+                }
+            )
+            continue
+        seen_source_ranks[source_key] = source_rank
+
+        asset_supported = (
+            source_market in _SUPPORTED_SOURCE_MARKETS
+            and instrument_type not in _UNSUPPORTED_INSTRUMENT_TYPES
+            and mapping_status not in _UNSUPPORTED_MAPPING_STATUSES
+        )
+        canonical: Optional[str] = None
+        resolve_error: Optional[BaseException] = None
+        if asset_supported:
+            for candidate_text in (canonical_candidate, source_code):
+                if not candidate_text:
+                    continue
+                try:
+                    canonical = resolve_symbol_identity(candidate_text)["canonical"]
+                    break
+                except InvalidSymbolError as exc:
+                    resolve_error = exc
+                    continue
+        record["canonical"] = canonical
+        record["asset_supported"] = asset_supported
+
+        existing = by_source.get(source_key)
+        if existing is None and canonical:
+            existing = by_canonical.get(canonical.upper())
+
+        if existing is not None:
+            record["status"] = IMPORT_STATUS_EXISTS
+            record["reason_zh"] = "身份已存在，未新增条目；仅补充分组与来源标签，用户手写字段保持不变。"
+            record["existing_symbol"] = _clean_import_text(
+                existing.get("canonical_symbol") or existing.get("symbol"), 80
+            )
+            _bump_import_counts(counts, IMPORT_STATUS_EXISTS)
+            item_records.append(record)
+            item_records_by_code.setdefault(source_code.upper(), record)
+            # Attach provenance to the user's existing entry without touching manual fields.
+            for field, value in (
+                ("source_code", source_code),
+                ("source_market", source_market),
+                ("instrument_type", instrument_type),
+                ("mapping_status", mapping_status),
+                ("source_rank", source_rank),
+                ("followed_price_original_currency", followed_price),
+                ("followed_at_beijing", followed_at),
+                ("followed_price_is_historical", True if followed_price is not None else None),
+                ("quote_eligible", record["quote_eligible"]),
+                ("source_groups", custom_groups),
+                ("system_groups", system_groups),
+            ):
+                if value in (None, "", []):
+                    continue
+                if field not in existing:
+                    existing[field] = value
+                    existing_mutated = True
+            # Restore the user's pinned flags from the source export (QP-002: keep the 9 pins).
+            # Never clear a pin the user set locally, and never touch note / group / name / added_at.
+            if pinned and existing.get("pinned") is not True:
+                existing["pinned"] = True
+                existing_mutated = True
+            record["symbol"] = _clean_import_text(
+                existing.get("canonical_symbol") or existing.get("symbol"), 80
+            )
+            continue
+
+        if canonical is None:
+            record["status"] = IMPORT_STATUS_UNRESOLVED
+            record["reason_zh"] = _pending_reason_zh(
+                mapping_status=mapping_status,
+                instrument_type=instrument_type,
+                source_market=source_market,
+                resolve_error=resolve_error,
+            )
+            _bump_import_counts(counts, IMPORT_STATUS_UNRESOLVED)
+            record["symbol"] = source_code
+            record["pending"] = True
+            entry = _normalize_pending_watchlist_entry(
+                {
+                    "source_code": source_code,
+                    "source_market": source_market,
+                    "source_name": source_name,
+                    "instrument_type": instrument_type,
+                    "mapping_status": mapping_status,
+                    "source_rank": source_rank,
+                    "source_groups": custom_groups,
+                    "system_groups": system_groups,
+                    "followed_price_original_currency": followed_price,
+                    "followed_at_beijing": followed_at,
+                    "followed_price_is_historical": True,
+                    "quote_eligible": False,
+                    "pinned": pinned,
+                    "group": custom_groups[0] if custom_groups else "",
+                    "pending_reason": record["reason_zh"],
+                },
+                now_iso=now,
+            )
+            entry["import_status"] = IMPORT_STATUS_UNRESOLVED
+            entry["pending_reason"] = record["reason_zh"]
+            new_entries.append((0 if pinned else 1, source_rank, entry))
+            by_source[source_key] = entry
+            item_records.append(record)
+            item_records_by_code.setdefault(source_code.upper(), record)
+            continue
+
+        canonical_upper = canonical.upper()
+        if quote_covered is False:
+            record["status"] = IMPORT_STATUS_PENDING_QUOTE
+            record["reason_zh"] = (
+                f"可识别为 {canonical}，但源文件记录当前行情未覆盖（待行情权限）；"
+                "仍会加入自选，行情可用前显示待补，不会伪造价格。"
+            )
+            _bump_import_counts(counts, IMPORT_STATUS_PENDING_QUOTE)
+        else:
+            record["status"] = IMPORT_STATUS_NEW
+            record["reason_zh"] = f"可识别为 {canonical}，将加入自选。"
+            _bump_import_counts(counts, IMPORT_STATUS_NEW)
+        entry = _normalize_watchlist_entry(
+            {
+                "symbol": canonical,
+                "name": source_name,
+                "group": custom_groups[0] if custom_groups else "",
+                "pinned": pinned,
+                "added_at": now,
+            },
+            now_iso=now,
+        )
+        entry["source_code"] = source_code
+        entry["source_market"] = source_market
+        entry["instrument_type"] = instrument_type
+        entry["mapping_status"] = mapping_status
+        entry["source_rank"] = source_rank
+        entry["followed_price_original_currency"] = followed_price
+        entry["followed_at_beijing"] = followed_at
+        entry["followed_price_is_historical"] = True
+        entry["quote_eligible"] = record["quote_eligible"] if record["quote_eligible"] is not None else True
+        entry["source_groups"] = custom_groups
+        entry["system_groups"] = system_groups
+        entry["import_status"] = record["status"]
+        entry["imported_at"] = now
+        new_entries.append((0 if pinned else 1, source_rank, entry))
+        by_source[source_key] = entry
+        by_canonical[canonical_upper] = entry
+        record["symbol"] = canonical
+        item_records.append(record)
+        item_records_by_code.setdefault(source_code.upper(), record)
+
+    new_entries.sort(key=lambda item: (item[0], item[1]))
+    new_entry_list = [entry for _, _, entry in new_entries]
+    merged_items = [*current_items, *new_entry_list]
+    if len(merged_items) > MAX_WATCHLIST_ITEMS:
+        raise WatchlistImportError(
+            f"导入后自选数量将达到 {len(merged_items)} 只，超过上限 {MAX_WATCHLIST_ITEMS}；"
+            "已中止导入以免截断条目。",
+            code="IMPORT_WATCHLIST_LIMIT",
+            details={"resulting_count": len(merged_items), "max_items": MAX_WATCHLIST_ITEMS},
+        )
+
+    groups_plan = _build_import_group_plan(
+        raw_groups=raw_groups,
+        current_groups=current_groups,
+        code_to_record=item_records_by_code,
+        derived_all_count=counts["total"] - counts["invalid"] - counts["duplicate"],
+        batch_size=batch_size,
+        now_iso=now,
+    )
+    merged_groups = groups_plan["merged_groups"]
+    groups_summary = groups_plan["summary"]
+
+    declared_membership = metadata.get("group_membership_records")
+    if isinstance(declared_membership, int) and not isinstance(declared_membership, bool):
+        if declared_membership != groups_summary["source_membership_records"]:
+            warnings.append(
+                f"源文件自述分组关系 {declared_membership} 条，实际解析 {groups_summary['source_membership_records']} 条。"
+            )
+    declared_groups = metadata.get("custom_groups")
+    if isinstance(declared_groups, int) and not isinstance(declared_groups, bool):
+        if declared_groups != groups_summary["custom_groups_total"]:
+            warnings.append(
+                f"源文件自述自定义分组 {declared_groups} 个，实际解析 {groups_summary['custom_groups_total']} 个。"
+            )
+    declared_system_groups = metadata.get("system_groups")
+    if isinstance(declared_system_groups, int) and not isinstance(declared_system_groups, bool):
+        if declared_system_groups != groups_summary["system_groups_total"]:
+            warnings.append(
+                f"源文件自述系统分组 {declared_system_groups} 个，实际解析 {groups_summary['system_groups_total']} 个。"
+            )
+    declared_pinned = metadata.get("pinned")
+    pinned_records = [r for r in item_records if r.get("pinned") and r.get("status") not in (IMPORT_STATUS_INVALID, IMPORT_STATUS_DUPLICATE)]
+    if isinstance(declared_pinned, int) and not isinstance(declared_pinned, bool):
+        if declared_pinned != len(pinned_records):
+            warnings.append(
+                f"源文件自述置顶 {declared_pinned} 个，实际解析 {len(pinned_records)} 个。"
+            )
+
+    pinned_order: List[str] = []
+    for record in sorted(pinned_records, key=lambda r: r.get("source_rank", 0)):
+        symbol = _clean_import_text(record.get("symbol") or record.get("existing_symbol") or record.get("canonical"), 80)
+        if symbol:
+            pinned_order.append(symbol)
+
+    batches: List[Dict[str, Any]] = []
+    for offset in range(0, len(item_records), batch_size):
+        chunk = item_records[offset : offset + batch_size]
+        batch_counts = _new_import_counts()
+        for record in chunk:
+            _bump_import_counts(batch_counts, str(record.get("status") or IMPORT_STATUS_INVALID))
+        batches.append(
+            {
+                "index": len(batches) + 1,
+                "offset": offset,
+                "count": len(chunk),
+                "counts": batch_counts,
+            }
+        )
+
+    watchlist_changed = bool(new_entry_list) or existing_mutated
+    groups_changed = json.dumps(merged_groups, ensure_ascii=False, sort_keys=True) != before_groups_json
+    watchlist_result = {
+        "current_count": len(current_items),
+        "resulting_count": len(merged_items),
+        "added": len(new_entry_list),
+        "existing_matched": counts["exists"],
+        "net_added": len(new_entry_list),
+        "pinned_count": len(pinned_order),
+        "pinned_order": pinned_order,
+        "pending_entries": sum(1 for entry in new_entry_list if entry.get("pending")),
+    }
+    limits = {
+        "max_watchlist_items": MAX_WATCHLIST_ITEMS,
+        "max_watchlist_groups": MAX_WATCHLIST_GROUPS,
+        "max_group_symbols": MAX_GROUP_SYMBOLS,
+        "watchlist_remaining": MAX_WATCHLIST_ITEMS - len(merged_items),
+        "groups_remaining": MAX_WATCHLIST_GROUPS - len(merged_groups),
+    }
+    if counts["invalid"] or counts["duplicate"]:
+        warnings.append(
+            f"有 {counts['invalid']} 条无效行、{counts['duplicate']} 条源内重复行，已逐条写入导入日志并给出原因。"
+        )
+
+    source_metadata = {
+        key: metadata.get(key)
+        for key in (
+            "source_filename",
+            "export_date_beijing",
+            "audit_date_beijing",
+            "unique_source_items",
+            "custom_groups",
+            "system_groups",
+            "group_membership_records",
+            "pinned",
+        )
+        if key in metadata
+    }
+    source_filename = _clean_import_text(metadata.get("source_filename"), 120)
+
+    return {
+        **hashes,
+        "source_filename": source_filename,
+        "source_metadata": source_metadata,
+        "batch_size": batch_size,
+        "batches": batches,
+        "counts": counts,
+        "will_add": len(new_entry_list),
+        "items": item_records,
+        "watchlist": watchlist_result,
+        "groups": groups_summary,
+        "limits": limits,
+        "warnings": warnings,
+        "issues": [*issues, *groups_summary.get("issues", [])],
+        "merged_items": merged_items,
+        "merged_groups": merged_groups,
+        "watchlist_changed": watchlist_changed,
+        "groups_changed": groups_changed,
+        "pinned_order": pinned_order,
+        "preview_before_items_json": before_items_json,
+        "preview_before_groups_json": before_groups_json,
+    }
+
+
+def _setting_row(db: Any, key: str) -> Optional[AppSetting]:
+    return db.query(AppSetting).filter_by(key=key).first()
+
+
+def _upsert_setting_row(db: Any, key: str, value: Dict[str, Any]) -> None:
+    row = _setting_row(db, key)
+    serialized = json.dumps(value, ensure_ascii=False)
+    if row is None:
+        db.add(AppSetting(key=key, value_json=serialized))
+    else:
+        row.value_json = serialized
+
+
+def _read_import_runs_index(db: Any) -> Dict[str, Any]:
+    row = _setting_row(db, WATCHLIST_IMPORT_RUNS_INDEX_KEY)
+    if row and row.value_json:
+        try:
+            parsed = json.loads(row.value_json)
+        except Exception:
+            parsed = None
+        if isinstance(parsed, dict) and isinstance(parsed.get("runs"), list):
+            return parsed
+    return {"version": 1, "runs": [], "updated_at": None}
+
+
+def _prune_import_run_rows(db: Any, keep_run_ids: set[str]) -> None:
+    prefix = WATCHLIST_IMPORT_RUN_KEY_PREFIX
+    rows = db.query(AppSetting).filter(AppSetting.key.like(f"{prefix}%")).all()
+    for row in rows:
+        run_id = str(row.key)[len(prefix):]
+        if run_id not in keep_run_ids:
+            db.delete(row)
+
+
+def _new_import_run_id(source_sha256: str) -> str:
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%f")
+    return f"{stamp}-{(source_sha256 or '')[:8]}"
+
+
+def _import_run_summary(
+    *,
+    run_id: str,
+    status: str,
+    plan: Dict[str, Any],
+    started_at: datetime,
+    finished_at: datetime,
+    actor: str,
+) -> Dict[str, Any]:
+    duration_ms = round((finished_at - started_at).total_seconds() * 1000.0, 1)
+    return {
+        "run_id": run_id,
+        "status": status,
+        "applied": status == "APPLIED",
+        "actor": actor,
+        "started_at": started_at.isoformat(),
+        "finished_at": finished_at.isoformat(),
+        "duration_ms": duration_ms,
+        "source_sha256": plan["source_sha256"],
+        "source_content_sha256": plan["source_content_sha256"],
+        "declared_source_sha256": plan["declared_source_sha256"],
+        "hash_mode": plan["hash_mode"],
+        "source_filename": plan["source_filename"],
+        "source_metadata": plan["source_metadata"],
+        "batch_size": plan["batch_size"],
+        "batch_count": len(plan["batches"]),
+        "batches": plan["batches"],
+        "counts": plan["counts"],
+        "will_add": plan["will_add"],
+        "watchlist": plan["watchlist"],
+        "groups": {
+            key: value
+            for key, value in plan["groups"].items()
+            if key not in ("group_plans", "system_groups", "issues")
+        },
+        "warnings": plan["warnings"],
+    }
+
+
+def _record_failed_import_run(
+    *,
+    payload: Any,
+    raw_bytes: Optional[bytes],
+    started_at: datetime,
+    batch_size: int,
+    error_code: str,
+    error_message: str,
+    actor: str,
+) -> Optional[str]:
+    """Best-effort standalone FAILED audit row (written outside the rolled-back data transaction)."""
+    try:
+        safe_payload = payload if isinstance(payload, dict) else {}
+        touched_items = safe_payload.get("items") if isinstance(safe_payload.get("items"), list) else []
+        hashes = _resolve_import_hashes(safe_payload, raw_bytes)
+        finished_at = datetime.now(timezone.utc)
+        run_id = _new_import_run_id(hashes["source_sha256"])
+        metadata = safe_payload.get("metadata") if isinstance(safe_payload.get("metadata"), dict) else {}
+        counts = _new_import_counts()
+        counts["total"] = len(touched_items)
+        record = {
+            "run_id": run_id,
+            "status": "FAILED",
+            "applied": False,
+            "actor": actor,
+            **hashes,
+            "source_filename": _clean_import_text(metadata.get("source_filename"), 120),
+            "started_at": started_at.isoformat(),
+            "finished_at": finished_at.isoformat(),
+            "duration_ms": round((finished_at - started_at).total_seconds() * 1000.0, 1),
+            "batch_size": batch_size,
+            "batch_count": 0,
+            "batches": [],
+            "counts": counts,
+            "will_add": 0,
+            "error": {"code": error_code, "message": error_message[:500]},
+            "watchlist": {},
+            "groups": {},
+            "warnings": [],
+            "items": [],
+        }
+        ensure_intelligence_tables()
+        db = SessionLocal()
+        try:
+            _upsert_setting_row(db, f"{WATCHLIST_IMPORT_RUN_KEY_PREFIX}{run_id}", record)
+            index = _read_import_runs_index(db)
+            summary = {
+                key: value
+                for key, value in record.items()
+                if key not in ("items", "watchlist", "groups", "source_metadata")
+            }
+            index["runs"] = [summary, *[r for r in index["runs"] if r.get("run_id") != run_id]][
+                :MAX_WATCHLIST_IMPORT_RUNS
+            ]
+            index["updated_at"] = finished_at.isoformat()
+            _prune_import_run_rows(db, {str(r.get("run_id")) for r in index["runs"]})
+            _upsert_setting_row(db, WATCHLIST_IMPORT_RUNS_INDEX_KEY, index)
+            db.commit()
+        finally:
+            db.close()
+        return run_id
+    except Exception as exc:  # pragma: no cover - failure audit must never mask the original error
+        logger.warning("Failed to persist FAILED watchlist import run record: %s", exc)
+        return None
+
+
+def preview_watchlist_import(
+    payload: Dict[str, Any],
+    *,
+    raw_bytes: Optional[bytes] = None,
+    batch_size: Any = DEFAULT_WATCHLIST_IMPORT_BATCH_SIZE,
+) -> Dict[str, Any]:
+    """Dry-run an import source document: per-item status + counts, strictly read-only."""
+    _validate_import_source(payload)
+    clean_batch_size = _clamp_import_batch_size(batch_size)
+    ensure_intelligence_tables()
+    db = SessionLocal()
+    try:
+        current_items, _, _ = _load_watchlist_state(db)
+        current_groups, _, _ = _load_groups_state(db)
+    finally:
+        db.close()
+    plan = _build_import_plan(
+        payload,
+        current_items,
+        current_groups,
+        batch_size=clean_batch_size,
+        raw_bytes=raw_bytes,
+    )
+    return {
+        "status": "PREVIEW",
+        "dry_run": True,
+        "persisted": False,
+        "generated_at": datetime.now(timezone.utc).isoformat(),
+        "source_filename": plan["source_filename"],
+        "source_sha256": plan["source_sha256"],
+        "source_content_sha256": plan["source_content_sha256"],
+        "declared_source_sha256": plan["declared_source_sha256"],
+        "hash_mode": plan["hash_mode"],
+        "source_metadata": plan["source_metadata"],
+        "batch_size": plan["batch_size"],
+        "batch_count": len(plan["batches"]),
+        "batches": plan["batches"],
+        "counts": plan["counts"],
+        "will_add": plan["will_add"],
+        "items": plan["items"],
+        "watchlist": plan["watchlist"],
+        "groups": plan["groups"],
+        "limits": plan["limits"],
+        "warnings": plan["warnings"],
+        "issues": plan["issues"],
+    }
+
+
+def import_watchlist_from_payload(
+    payload: Dict[str, Any],
+    *,
+    raw_bytes: Optional[bytes] = None,
+    batch_size: Any = DEFAULT_WATCHLIST_IMPORT_BATCH_SIZE,
+    actor: str = "admin",
+) -> Dict[str, Any]:
+    """Atomically merge an imported watchlist source into the personal watchlist & groups.
+
+    - Idempotent: identities already present are left untouched, so a second run adds 0 entries.
+    - Atomic: watchlist row, groups row and the APPLIED run record commit in one transaction.
+    - Never overwrites note / group / name / added_at; only restores the source's ``pinned``
+      flags and never clears a pin the user set locally.
+    - Never calls ``replace_watchlist`` and never touches holdings, orders or outbound messaging.
+    """
+    _validate_import_source(payload)
+    clean_batch_size = _clamp_import_batch_size(batch_size)
+    started_at = datetime.now(timezone.utc)
+    with _WATCHLIST_IMPORT_LOCK:
+        ensure_intelligence_tables()
+        db = SessionLocal()
+        try:
+            current_items, _, _ = _load_watchlist_state(db)
+            current_groups, _, _ = _load_groups_state(db)
+            plan = _build_import_plan(
+                payload,
+                current_items,
+                current_groups,
+                batch_size=clean_batch_size,
+                raw_bytes=raw_bytes,
+            )
+            finished_at = datetime.now(timezone.utc)
+            run_id = _new_import_run_id(plan["source_sha256"])
+            data_changed = bool(plan["watchlist_changed"] or plan["groups_changed"])
+            status = "APPLIED" if data_changed else "NOOP"
+            summary = _import_run_summary(
+                run_id=run_id,
+                status=status,
+                plan=plan,
+                started_at=started_at,
+                finished_at=finished_at,
+                actor=actor,
+            )
+            run_record = {
+                **summary,
+                "items": plan["items"],
+                "group_plans": plan["groups"].get("group_plans", []),
+                "system_groups": plan["groups"].get("system_groups", []),
+                "issues": plan["issues"],
+            }
+            now_iso = finished_at.isoformat()
+            if plan["watchlist_changed"]:
+                _upsert_setting_row(
+                    db, WATCHLIST_ROW_KEY, {"items": plan["merged_items"], "updated_at": now_iso}
+                )
+            if plan["groups_changed"]:
+                _upsert_setting_row(
+                    db, WATCHLIST_GROUPS_ROW_KEY, {"groups": plan["merged_groups"], "updated_at": now_iso}
+                )
+            _upsert_setting_row(db, f"{WATCHLIST_IMPORT_RUN_KEY_PREFIX}{run_id}", run_record)
+            index = _read_import_runs_index(db)
+            index["runs"] = [
+                summary,
+                *[r for r in index["runs"] if r.get("run_id") != run_id],
+            ][:MAX_WATCHLIST_IMPORT_RUNS]
+            index["updated_at"] = now_iso
+            _prune_import_run_rows(db, {str(r.get("run_id")) for r in index["runs"]})
+            _upsert_setting_row(db, WATCHLIST_IMPORT_RUNS_INDEX_KEY, index)
+            db.commit()
+        except Exception as exc:
+            db.rollback()
+            error_code = getattr(exc, "code", None) or "IMPORT_TRANSACTION_FAILED"
+            error_message = str(exc) or type(exc).__name__
+            _record_failed_import_run(
+                payload=payload,
+                raw_bytes=raw_bytes,
+                started_at=started_at,
+                batch_size=clean_batch_size,
+                error_code=str(error_code),
+                error_message=error_message,
+                actor=actor,
+            )
+            if isinstance(exc, WatchlistImportError):
+                raise
+            if isinstance(exc, ValueError):
+                raise
+            raise WatchlistImportError(
+                f"导入失败，事务已回滚，自选与分组保持原样：{error_message}",
+                code="IMPORT_TRANSACTION_FAILED",
+            ) from exc
+        finally:
+            db.close()
+
+    gateway.cache.invalidate_prefix("workbench_pulse:")
+    return {
+        **summary,
+        "persisted": True,
+        "record_key": f"{WATCHLIST_IMPORT_RUN_KEY_PREFIX}{run_id}",
+        "runs_index_key": WATCHLIST_IMPORT_RUNS_INDEX_KEY,
+        "data_changed": data_changed,
+    }
+
+
+def list_watchlist_import_runs(limit: int = MAX_WATCHLIST_IMPORT_RUNS) -> Dict[str, Any]:
+    try:
+        clean_limit = max(1, min(int(limit), MAX_WATCHLIST_IMPORT_RUNS))
+    except (TypeError, ValueError):
+        clean_limit = MAX_WATCHLIST_IMPORT_RUNS
+    ensure_intelligence_tables()
+    db = SessionLocal()
+    try:
+        index = _read_import_runs_index(db)
+    finally:
+        db.close()
+    runs = list(index.get("runs") or [])[:clean_limit]
+    return {
+        "runs": runs,
+        "count": len(runs),
+        "limit": clean_limit,
+        "total_recorded": len(index.get("runs") or []),
+        "max_recorded": MAX_WATCHLIST_IMPORT_RUNS,
+        "updated_at": index.get("updated_at"),
+    }
+
+
+def get_watchlist_import_run(run_id: str) -> Dict[str, Any]:
+    clean = str(run_id or "").strip()
+    if not clean or len(clean) > 48 or any(ch not in "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz-_.:" for ch in clean):
+        raise KeyError(run_id)
+    ensure_intelligence_tables()
+    db = SessionLocal()
+    try:
+        row = _setting_row(db, f"{WATCHLIST_IMPORT_RUN_KEY_PREFIX}{clean}")
+        if row is None or not row.value_json:
+            raise KeyError(run_id)
+        record = json.loads(row.value_json)
+    finally:
+        db.close()
+    return {"run_id": clean, "record": record, "persisted": True}
 
 
 def get_market_sessions(
@@ -689,10 +2188,14 @@ def get_workbench_pulse(refresh: bool = False, *, public_only: bool = False) -> 
         if public_only else get_watchlist()
     )
     wl_items = wl_data["items"]
-    wl_symbols = [it["canonical_symbol"] for it in wl_items]
+    # Imported but unresolvable `待处理` entries are shown without quote lookups (no fabricated prices).
+    active_items = [it for it in wl_items if not it.get("pending")]
+    pending_items = [it for it in wl_items if it.get("pending")]
+    wl_symbols = [it["canonical_symbol"] for it in active_items]
+    wl_all_symbols = [it["canonical_symbol"] for it in wl_items]
     scope = "public" if public_only else "owner"
-    wl_digest = hashlib.sha1(",".join(wl_symbols).encode("utf-8")).hexdigest()[:16]
-    cache_key = f"workbench_pulse:{scope}:{len(wl_symbols)}:{wl_digest}"
+    wl_digest = hashlib.sha1(",".join(wl_all_symbols).encode("utf-8")).hexdigest()[:16]
+    cache_key = f"workbench_pulse:{scope}:{len(wl_all_symbols)}:{wl_digest}"
 
     if not refresh:
         cached = gateway.cache.get(cache_key)
@@ -764,17 +2267,17 @@ def get_workbench_pulse(refresh: bool = False, *, public_only: bool = False) -> 
     # Priority order: active holdings -> pinned items -> top watchlist items (capped at MAX_PULSE_LIVE_QUOTES)
     priority_live_syms: List[str] = []
     priority_seen = set()
-    for it in wl_items:
+    for it in active_items:
         sym = it["canonical_symbol"]
         if sym in holdings and sym not in priority_seen:
             priority_seen.add(sym)
             priority_live_syms.append(sym)
-    for it in wl_items:
+    for it in active_items:
         sym = it["canonical_symbol"]
         if it.get("pinned") and sym not in priority_seen and len(priority_live_syms) < MAX_PULSE_LIVE_QUOTES:
             priority_seen.add(sym)
             priority_live_syms.append(sym)
-    for it in wl_items:
+    for it in active_items:
         sym = it["canonical_symbol"]
         if sym not in priority_seen and len(priority_live_syms) < MAX_PULSE_LIVE_QUOTES:
             priority_seen.add(sym)
@@ -809,6 +2312,25 @@ def get_workbench_pulse(refresh: bool = False, *, public_only: bool = False) -> 
     movers: List[Dict[str, Any]] = []
     for item in wl_items:
         sym = item["canonical_symbol"]
+        if item.get("pending"):
+            watchlist_quotes.append(
+                {
+                    **item,
+                    "price": None,
+                    "change": None,
+                    "change_percent": None,
+                    "volume": None,
+                    "pe_ratio": None,
+                    "market_cap": None,
+                    "quality_status": QualityStatus.UNAVAILABLE,
+                    "quote_deferred": True,
+                    "source": "pending_resolution",
+                    "updated_at": None,
+                    "in_portfolio": False,
+                    "holding_quantity": 0.0,
+                }
+            )
+            continue
         q = live_quotes_map.get(sym)
         quote_deferred = False
         if q is None:
@@ -919,6 +2441,7 @@ def get_workbench_pulse(refresh: bool = False, *, public_only: bool = False) -> 
         "watchlist": {
             "items": watchlist_quotes,
             "count": len(watchlist_quotes),
+            "pending_count": len(pending_items),
             "persisted": wl_data["persisted"],
             "updated_at": wl_data["updated_at"],
         },

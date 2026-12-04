@@ -19424,6 +19424,444 @@
         "title": "WatchlistGroupsResponse",
         "type": "object"
       },
+      "WatchlistImportPreviewResponse": {
+        "additionalProperties": true,
+        "properties": {
+          "batch_count": {
+            "title": "Batch Count",
+            "type": "integer"
+          },
+          "batch_size": {
+            "title": "Batch Size",
+            "type": "integer"
+          },
+          "batches": {
+            "default": [],
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Batches",
+            "type": "array"
+          },
+          "counts": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "default": {},
+            "title": "Counts",
+            "type": "object"
+          },
+          "declared_source_sha256": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Declared Source Sha256"
+          },
+          "dry_run": {
+            "title": "Dry Run",
+            "type": "boolean"
+          },
+          "generated_at": {
+            "title": "Generated At",
+            "type": "string"
+          },
+          "groups": {
+            "additionalProperties": true,
+            "default": {},
+            "title": "Groups",
+            "type": "object"
+          },
+          "hash_mode": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Hash Mode"
+          },
+          "issues": {
+            "default": [],
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Issues",
+            "type": "array"
+          },
+          "items": {
+            "default": [],
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "limits": {
+            "additionalProperties": true,
+            "default": {},
+            "title": "Limits",
+            "type": "object"
+          },
+          "persisted": {
+            "title": "Persisted",
+            "type": "boolean"
+          },
+          "source_content_sha256": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Content Sha256"
+          },
+          "source_filename": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Filename"
+          },
+          "source_metadata": {
+            "additionalProperties": true,
+            "default": {},
+            "title": "Source Metadata",
+            "type": "object"
+          },
+          "source_sha256": {
+            "title": "Source Sha256",
+            "type": "string"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "warnings": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Warnings",
+            "type": "array"
+          },
+          "watchlist": {
+            "additionalProperties": true,
+            "default": {},
+            "title": "Watchlist",
+            "type": "object"
+          },
+          "will_add": {
+            "title": "Will Add",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "status",
+          "dry_run",
+          "persisted",
+          "generated_at",
+          "source_sha256",
+          "batch_size",
+          "batch_count",
+          "will_add"
+        ],
+        "title": "WatchlistImportPreviewResponse",
+        "type": "object"
+      },
+      "WatchlistImportRunDetailResponse": {
+        "additionalProperties": true,
+        "properties": {
+          "persisted": {
+            "title": "Persisted",
+            "type": "boolean"
+          },
+          "record": {
+            "additionalProperties": true,
+            "title": "Record",
+            "type": "object"
+          },
+          "run_id": {
+            "title": "Run Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "run_id",
+          "record",
+          "persisted"
+        ],
+        "title": "WatchlistImportRunDetailResponse",
+        "type": "object"
+      },
+      "WatchlistImportRunResponse": {
+        "additionalProperties": true,
+        "properties": {
+          "actor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Actor"
+          },
+          "applied": {
+            "title": "Applied",
+            "type": "boolean"
+          },
+          "batch_count": {
+            "title": "Batch Count",
+            "type": "integer"
+          },
+          "batch_size": {
+            "title": "Batch Size",
+            "type": "integer"
+          },
+          "batches": {
+            "default": [],
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Batches",
+            "type": "array"
+          },
+          "counts": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "default": {},
+            "title": "Counts",
+            "type": "object"
+          },
+          "data_changed": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Data Changed"
+          },
+          "declared_source_sha256": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Declared Source Sha256"
+          },
+          "duration_ms": {
+            "title": "Duration Ms",
+            "type": "number"
+          },
+          "finished_at": {
+            "title": "Finished At",
+            "type": "string"
+          },
+          "groups": {
+            "additionalProperties": true,
+            "default": {},
+            "title": "Groups",
+            "type": "object"
+          },
+          "hash_mode": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Hash Mode"
+          },
+          "issues": {
+            "default": [],
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Issues",
+            "type": "array"
+          },
+          "persisted": {
+            "title": "Persisted",
+            "type": "boolean"
+          },
+          "record_key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Record Key"
+          },
+          "run_id": {
+            "title": "Run Id",
+            "type": "string"
+          },
+          "runs_index_key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Runs Index Key"
+          },
+          "source_content_sha256": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Content Sha256"
+          },
+          "source_filename": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Filename"
+          },
+          "source_metadata": {
+            "additionalProperties": true,
+            "default": {},
+            "title": "Source Metadata",
+            "type": "object"
+          },
+          "source_sha256": {
+            "title": "Source Sha256",
+            "type": "string"
+          },
+          "started_at": {
+            "title": "Started At",
+            "type": "string"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "warnings": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Warnings",
+            "type": "array"
+          },
+          "watchlist": {
+            "additionalProperties": true,
+            "default": {},
+            "title": "Watchlist",
+            "type": "object"
+          },
+          "will_add": {
+            "title": "Will Add",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "status",
+          "run_id",
+          "applied",
+          "persisted",
+          "started_at",
+          "finished_at",
+          "duration_ms",
+          "source_sha256",
+          "batch_size",
+          "batch_count",
+          "will_add"
+        ],
+        "title": "WatchlistImportRunResponse",
+        "type": "object"
+      },
+      "WatchlistImportRunsResponse": {
+        "additionalProperties": true,
+        "properties": {
+          "count": {
+            "title": "Count",
+            "type": "integer"
+          },
+          "limit": {
+            "title": "Limit",
+            "type": "integer"
+          },
+          "max_recorded": {
+            "title": "Max Recorded",
+            "type": "integer"
+          },
+          "runs": {
+            "default": [],
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Runs",
+            "type": "array"
+          },
+          "total_recorded": {
+            "title": "Total Recorded",
+            "type": "integer"
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated At"
+          }
+        },
+        "required": [
+          "count",
+          "limit",
+          "total_recorded",
+          "max_recorded"
+        ],
+        "title": "WatchlistImportRunsResponse",
+        "type": "object"
+      },
       "WatchlistItemMutationResponse": {
         "additionalProperties": true,
         "properties": {
@@ -32926,6 +33364,66 @@
         ]
       }
     },
+    "/api/workbench/watchlist/import": {
+      "post": {
+        "description": "Atomically merge a personal watchlist source document; idempotent and audited.",
+        "operationId": "workbench_import_watchlist_source_api_workbench_watchlist_import_post",
+        "parameters": [
+          {
+            "description": "Batch size used for per-batch import audit counts",
+            "in": "query",
+            "name": "batch_size",
+            "required": false,
+            "schema": {
+              "default": 100,
+              "description": "Batch size used for per-batch import audit counts",
+              "maximum": 500,
+              "minimum": 1,
+              "title": "Batch Size",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": true,
+                "title": "Payload",
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WatchlistImportRunResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Workbench Import Watchlist Source",
+        "tags": [
+          "Workbench & Market Intelligence"
+        ]
+      }
+    },
     "/api/workbench/watchlist/import-catalog": {
       "post": {
         "description": "Merge the full built-in 708-stock / 19-group multi-market catalog into the personal watchlist.",
@@ -32943,6 +33441,155 @@
           }
         },
         "summary": "Workbench Import Watchlist Catalog",
+        "tags": [
+          "Workbench & Market Intelligence"
+        ]
+      }
+    },
+    "/api/workbench/watchlist/import/preview": {
+      "post": {
+        "description": "Dry-run a personal watchlist source document (no writes): per-item status + reason + counts.",
+        "operationId": "workbench_preview_watchlist_import_api_workbench_watchlist_import_preview_post",
+        "parameters": [
+          {
+            "description": "Dry-run batch size used for the per-batch audit summary",
+            "in": "query",
+            "name": "batch_size",
+            "required": false,
+            "schema": {
+              "default": 100,
+              "description": "Dry-run batch size used for the per-batch audit summary",
+              "maximum": 500,
+              "minimum": 1,
+              "title": "Batch Size",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": true,
+                "title": "Payload",
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WatchlistImportPreviewResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Workbench Preview Watchlist Import",
+        "tags": [
+          "Workbench & Market Intelligence"
+        ]
+      }
+    },
+    "/api/workbench/watchlist/import/runs": {
+      "get": {
+        "description": "List stored watchlist import run summaries (source sha256, batches, counts, timing).",
+        "operationId": "workbench_list_watchlist_import_runs_api_workbench_watchlist_import_runs_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 20,
+              "maximum": 20,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WatchlistImportRunsResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Workbench List Watchlist Import Runs",
+        "tags": [
+          "Workbench & Market Intelligence"
+        ]
+      }
+    },
+    "/api/workbench/watchlist/import/runs/{run_id}": {
+      "get": {
+        "description": "Return one stored watchlist import run, including per-item statuses.",
+        "operationId": "workbench_get_watchlist_import_run_api_workbench_watchlist_import_runs__run_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "title": "Run Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WatchlistImportRunDetailResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Workbench Get Watchlist Import Run",
         "tags": [
           "Workbench & Market Intelligence"
         ]

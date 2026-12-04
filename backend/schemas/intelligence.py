@@ -58,6 +58,74 @@ class WatchlistCatalogImportResponse(FlexibleSchema):
     groups: WatchlistGroupsResponse
 
 
+class WatchlistImportPreviewResponse(FlexibleSchema):
+    status: str
+    dry_run: bool
+    persisted: bool
+    generated_at: str
+    source_filename: Optional[str] = None
+    source_sha256: str
+    source_content_sha256: Optional[str] = None
+    declared_source_sha256: Optional[str] = None
+    hash_mode: Optional[str] = None
+    source_metadata: Dict[str, Any] = {}
+    batch_size: int
+    batch_count: int
+    batches: List[Dict[str, Any]] = []
+    counts: Dict[str, int] = {}
+    will_add: int
+    items: List[Dict[str, Any]] = []
+    watchlist: Dict[str, Any] = {}
+    groups: Dict[str, Any] = {}
+    limits: Dict[str, Any] = {}
+    warnings: List[str] = []
+    issues: List[Dict[str, Any]] = []
+
+
+class WatchlistImportRunResponse(FlexibleSchema):
+    status: str
+    run_id: str
+    applied: bool
+    persisted: bool
+    data_changed: Optional[bool] = None
+    actor: Optional[str] = None
+    started_at: str
+    finished_at: str
+    duration_ms: float
+    source_sha256: str
+    source_content_sha256: Optional[str] = None
+    declared_source_sha256: Optional[str] = None
+    hash_mode: Optional[str] = None
+    source_filename: Optional[str] = None
+    source_metadata: Dict[str, Any] = {}
+    batch_size: int
+    batch_count: int
+    batches: List[Dict[str, Any]] = []
+    counts: Dict[str, int] = {}
+    will_add: int
+    watchlist: Dict[str, Any] = {}
+    groups: Dict[str, Any] = {}
+    warnings: List[str] = []
+    issues: List[Dict[str, Any]] = []
+    record_key: Optional[str] = None
+    runs_index_key: Optional[str] = None
+
+
+class WatchlistImportRunsResponse(FlexibleSchema):
+    runs: List[Dict[str, Any]] = []
+    count: int
+    limit: int
+    total_recorded: int
+    max_recorded: int
+    updated_at: Optional[str] = None
+
+
+class WatchlistImportRunDetailResponse(FlexibleSchema):
+    run_id: str
+    record: Dict[str, Any]
+    persisted: bool
+
+
 class MarketNewsResponse(FlexibleSchema):
     as_of: str
     scope: str

@@ -2955,6 +2955,74 @@ export interface components {
       updated_at?: string | null;
       [key: string]: unknown;
     };
+    WatchlistImportPreviewResponse: {
+      batch_count: number;
+      batch_size: number;
+      batches?: Array<Record<string, unknown>>;
+      counts?: Record<string, number>;
+      declared_source_sha256?: string | null;
+      dry_run: boolean;
+      generated_at: string;
+      groups?: Record<string, unknown>;
+      hash_mode?: string | null;
+      issues?: Array<Record<string, unknown>>;
+      items?: Array<Record<string, unknown>>;
+      limits?: Record<string, unknown>;
+      persisted: boolean;
+      source_content_sha256?: string | null;
+      source_filename?: string | null;
+      source_metadata?: Record<string, unknown>;
+      source_sha256: string;
+      status: string;
+      warnings?: Array<string>;
+      watchlist?: Record<string, unknown>;
+      will_add: number;
+      [key: string]: unknown;
+    };
+    WatchlistImportRunDetailResponse: {
+      persisted: boolean;
+      record: Record<string, unknown>;
+      run_id: string;
+      [key: string]: unknown;
+    };
+    WatchlistImportRunResponse: {
+      actor?: string | null;
+      applied: boolean;
+      batch_count: number;
+      batch_size: number;
+      batches?: Array<Record<string, unknown>>;
+      counts?: Record<string, number>;
+      data_changed?: boolean | null;
+      declared_source_sha256?: string | null;
+      duration_ms: number;
+      finished_at: string;
+      groups?: Record<string, unknown>;
+      hash_mode?: string | null;
+      issues?: Array<Record<string, unknown>>;
+      persisted: boolean;
+      record_key?: string | null;
+      run_id: string;
+      runs_index_key?: string | null;
+      source_content_sha256?: string | null;
+      source_filename?: string | null;
+      source_metadata?: Record<string, unknown>;
+      source_sha256: string;
+      started_at: string;
+      status: string;
+      warnings?: Array<string>;
+      watchlist?: Record<string, unknown>;
+      will_add: number;
+      [key: string]: unknown;
+    };
+    WatchlistImportRunsResponse: {
+      count: number;
+      limit: number;
+      max_recorded: number;
+      runs?: Array<Record<string, unknown>>;
+      total_recorded: number;
+      updated_at?: string | null;
+      [key: string]: unknown;
+    };
     WatchlistItemMutationResponse: {
       item: Record<string, unknown>;
       status: string;
@@ -3303,6 +3371,10 @@ export type WalkForwardResponse = components["schemas"]["WalkForwardResponse"];
 export type WatchlistCatalogImportResponse = components["schemas"]["WatchlistCatalogImportResponse"];
 export type WatchlistGroupMutationResponse = components["schemas"]["WatchlistGroupMutationResponse"];
 export type WatchlistGroupsResponse = components["schemas"]["WatchlistGroupsResponse"];
+export type WatchlistImportPreviewResponse = components["schemas"]["WatchlistImportPreviewResponse"];
+export type WatchlistImportRunDetailResponse = components["schemas"]["WatchlistImportRunDetailResponse"];
+export type WatchlistImportRunResponse = components["schemas"]["WatchlistImportRunResponse"];
+export type WatchlistImportRunsResponse = components["schemas"]["WatchlistImportRunsResponse"];
 export type WatchlistItemMutationResponse = components["schemas"]["WatchlistItemMutationResponse"];
 export type WatchlistRemoveItemResponse = components["schemas"]["WatchlistRemoveItemResponse"];
 export type WatchlistResponse = components["schemas"]["WatchlistResponse"];
@@ -9086,6 +9158,28 @@ export interface operations {
       };
     };
   };
+  workbench_get_watchlist_import_run_api_workbench_watchlist_import_runs__run_id__get: {
+    parameters: {
+      path: {
+        run_id: string;
+      };
+      query?: never;
+      header?: never;
+    };
+    requestBody?: never;
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["WatchlistImportRunDetailResponse"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
   workbench_import_watchlist_catalog_api_workbench_watchlist_import_catalog_post: {
     parameters: {
       path?: never;
@@ -9101,6 +9195,32 @@ export interface operations {
       };
     };
   };
+  workbench_import_watchlist_source_api_workbench_watchlist_import_post: {
+    parameters: {
+      path?: never;
+      query?: {
+        batch_size?: number;
+      };
+      header?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": Record<string, unknown>;
+      };
+    };
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["WatchlistImportRunResponse"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
   workbench_list_watchlist_groups_api_workbench_watchlist_groups_get: {
     parameters: {
       path?: never;
@@ -9112,6 +9232,54 @@ export interface operations {
       "200": {
         content: {
           "application/json": components["schemas"]["WatchlistGroupsResponse"];
+        };
+      };
+    };
+  };
+  workbench_list_watchlist_import_runs_api_workbench_watchlist_import_runs_get: {
+    parameters: {
+      path?: never;
+      query?: {
+        limit?: number;
+      };
+      header?: never;
+    };
+    requestBody?: never;
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["WatchlistImportRunsResponse"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  workbench_preview_watchlist_import_api_workbench_watchlist_import_preview_post: {
+    parameters: {
+      path?: never;
+      query?: {
+        batch_size?: number;
+      };
+      header?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": Record<string, unknown>;
+      };
+    };
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["WatchlistImportPreviewResponse"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
         };
       };
     };
@@ -9921,8 +10089,20 @@ export interface paths {
   "/api/workbench/watchlist/groups/{group_id}/items/{symbol}": {
     delete: operations["workbench_remove_symbol_from_group_api_workbench_watchlist_groups__group_id__items__symbol__delete"];
   };
+  "/api/workbench/watchlist/import": {
+    post: operations["workbench_import_watchlist_source_api_workbench_watchlist_import_post"];
+  };
   "/api/workbench/watchlist/import-catalog": {
     post: operations["workbench_import_watchlist_catalog_api_workbench_watchlist_import_catalog_post"];
+  };
+  "/api/workbench/watchlist/import/preview": {
+    post: operations["workbench_preview_watchlist_import_api_workbench_watchlist_import_preview_post"];
+  };
+  "/api/workbench/watchlist/import/runs": {
+    get: operations["workbench_list_watchlist_import_runs_api_workbench_watchlist_import_runs_get"];
+  };
+  "/api/workbench/watchlist/import/runs/{run_id}": {
+    get: operations["workbench_get_watchlist_import_run_api_workbench_watchlist_import_runs__run_id__get"];
   };
   "/api/workbench/watchlist/items": {
     post: operations["workbench_add_watchlist_item_api_workbench_watchlist_items_post"];

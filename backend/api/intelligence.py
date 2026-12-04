@@ -16,14 +16,23 @@ from intelligence.sector_rotation import get_theme_rotation
 from intelligence.short_otc import get_short_otc_intelligence
 from intelligence.themes import THEME_VERSION, compute_theme_overlap_warnings, list_versioned_themes
 from intelligence.workbench_service import (
+    DEFAULT_WATCHLIST_IMPORT_BATCH_SIZE,
+    MAX_WATCHLIST_IMPORT_BATCH_SIZE,
+    MAX_WATCHLIST_IMPORT_RUNS,
+    MIN_WATCHLIST_IMPORT_BATCH_SIZE,
+    WatchlistImportError,
     add_symbol_to_group,
     add_watchlist_item,
     create_watchlist_group,
     delete_watchlist_group,
     get_watchlist,
+    get_watchlist_import_run,
     get_workbench_pulse,
+    import_watchlist_from_payload,
     list_watchlist_groups,
+    list_watchlist_import_runs,
     merge_default_watchlist_catalog,
+    preview_watchlist_import,
     remove_symbol_from_group,
     remove_watchlist_item,
     replace_watchlist,
@@ -42,6 +51,10 @@ from schemas.intelligence import (
     WatchlistCatalogImportResponse,
     WatchlistGroupMutationResponse,
     WatchlistGroupsResponse,
+    WatchlistImportPreviewResponse,
+    WatchlistImportRunDetailResponse,
+    WatchlistImportRunResponse,
+    WatchlistImportRunsResponse,
     WatchlistItemMutationResponse,
     WatchlistRemoveItemResponse,
     WatchlistResponse,
@@ -57,6 +70,22 @@ def _invalid_symbol_http(exc: InvalidSymbolError) -> HTTPException:
         status_code=400,
         detail={"code": "INVALID_SYMBOL", "message": str(exc)},
     )
+
+
+def _import_error_http(exc: WatchlistImportError) -> HTTPException:
+    return HTTPException(
+        status_code=400,
+        detail={"code": exc.code, "message": str(exc), **exc.details},
+    )
+
+
+async def _raw_request_body(request: Request) -> Optional[bytes]:
+    """Return the exact request bytes (for an honest source SHA-256), or None when unavailable."""
+    try:
+        body = await request.body()
+    except Exception:
+        return None
+    return body or None
 
 
 @router.get(
@@ -158,6 +187,80 @@ def workbench_remove_watchlist_item(symbol: str):
 def workbench_import_watchlist_catalog():
     """Merge the full built-in 708-stock / 19-group multi-market catalog into the personal watchlist."""
     return merge_default_watchlist_catalog()
+
+
+@router.post(
+    "/api/workbench/watchlist/import/preview",
+    response_model=WatchlistImportPreviewResponse,
+    response_model_exclude_unset=True,
+)
+async def workbench_preview_watchlist_import(
+    request: Request,
+    payload: Dict[str, Any] = Body(...),
+    batch_size: int = Query(
+        DEFAULT_WATCHLIST_IMPORT_BATCH_SIZE,
+        ge=MIN_WATCHLIST_IMPORT_BATCH_SIZE,
+        le=MAX_WATCHLIST_IMPORT_BATCH_SIZE,
+        description="Dry-run batch size used for the per-batch audit summary",
+    ),
+):
+    """Dry-run a personal watchlist source document (no writes): per-item status + reason + counts."""
+    raw = await _raw_request_body(request)
+    try:
+        return preview_watchlist_import(payload, raw_bytes=raw, batch_size=batch_size)
+    except WatchlistImportError as exc:
+        raise _import_error_http(exc)
+
+
+@router.post(
+    "/api/workbench/watchlist/import",
+    response_model=WatchlistImportRunResponse,
+    response_model_exclude_unset=True,
+)
+async def workbench_import_watchlist_source(
+    request: Request,
+    payload: Dict[str, Any] = Body(...),
+    batch_size: int = Query(
+        DEFAULT_WATCHLIST_IMPORT_BATCH_SIZE,
+        ge=MIN_WATCHLIST_IMPORT_BATCH_SIZE,
+        le=MAX_WATCHLIST_IMPORT_BATCH_SIZE,
+        description="Batch size used for per-batch import audit counts",
+    ),
+):
+    """Atomically merge a personal watchlist source document; idempotent and audited."""
+    raw = await _raw_request_body(request)
+    try:
+        return import_watchlist_from_payload(payload, raw_bytes=raw, batch_size=batch_size)
+    except WatchlistImportError as exc:
+        raise _import_error_http(exc)
+
+
+@router.get(
+    "/api/workbench/watchlist/import/runs",
+    response_model=WatchlistImportRunsResponse,
+    response_model_exclude_unset=True,
+)
+def workbench_list_watchlist_import_runs(
+    limit: int = Query(MAX_WATCHLIST_IMPORT_RUNS, ge=1, le=MAX_WATCHLIST_IMPORT_RUNS),
+):
+    """List stored watchlist import run summaries (source sha256, batches, counts, timing)."""
+    return list_watchlist_import_runs(limit=limit)
+
+
+@router.get(
+    "/api/workbench/watchlist/import/runs/{run_id}",
+    response_model=WatchlistImportRunDetailResponse,
+    response_model_exclude_unset=True,
+)
+def workbench_get_watchlist_import_run(run_id: str):
+    """Return one stored watchlist import run, including per-item statuses."""
+    try:
+        return get_watchlist_import_run(run_id)
+    except KeyError:
+        raise HTTPException(
+            status_code=404,
+            detail={"code": "IMPORT_RUN_NOT_FOUND", "message": "未找到该导入运行记录。"},
+        )
 
 
 @router.get(
