@@ -127,6 +127,11 @@ class FundamentalsResponse(FlexibleSchema):
     industry: Optional[str] = None
     market_cap: Optional[float] = None
     pe_ttm: Optional[float] = None
+    pe_ttm_raw: Optional[float] = None
+    pe_ttm_status: Optional[str] = None
+    pe_ttm_label_zh: Optional[str] = None
+    pe_ttm_applicable: Optional[bool] = None
+    pe_ttm_comparable: Optional[float] = None
     forward_pe: Optional[float] = None
     pb: Optional[float] = None
     ps_ttm: Optional[float] = None
@@ -165,7 +170,20 @@ class DataSourceHealthItem(FlexibleSchema):
     status: str
     latency_ms: Optional[float] = None
     error_count: int = 0
+    error_count_is_cumulative: Optional[bool] = None
+    cumulative_error_count_note_zh: Optional[str] = None
     last_sync: Optional[str] = None
+    last_success: Optional[str] = None
+    last_failure: Optional[str] = None
+    last_success_age_seconds: Optional[float] = None
+    last_failure_age_seconds: Optional[float] = None
+    current_state: Optional[str] = None
+    is_current_failure: Optional[bool] = None
+    fault_class: Optional[str] = None
+    fault_label_zh: Optional[str] = None
+    retryable: Optional[bool] = None
+    cooldown_remaining_s: Optional[float] = None
+    message_zh: Optional[str] = None
     details: Optional[str] = None
 
 

@@ -26,6 +26,8 @@ export type FleetScope = "all" | "traded";
 
 /** 含真实折算率的部署视图。 */
 export type FleetDeployment = EngineDeploymentItem & {
+  /** Stable runtime identity derived from backend deployment + immutable version IDs. */
+  instanceLabel: string;
   /** 账本原币（USD/HKD/CNY…）。 */
   currency: string;
   /** 1 单位原币折合 USD；无法从后端字段推出时为 null（不猜汇率）。 */
@@ -93,6 +95,10 @@ export type TradeRow = {
 export type StrategyRow = {
   id: number;
   name: string;
+  deploymentId: number;
+  versionId: number;
+  versionTag: string;
+  instanceLabel: string;
   typeLabel: string;
   classification: string;
   returnPct: number;
@@ -101,7 +107,7 @@ export type StrategyRow = {
   status: string;
   statusLabel: string;
   allocationPct: number;
-  maxDrawdownPct: number;
+  maxDrawdownPct: number | null;
   trades: number;
   evaluations: number;
   hasCurve: boolean;
@@ -126,6 +132,24 @@ export type RiskMetric = {
   tone: "up" | "down" | "neutral" | "caution";
   hint?: string;
 };
+
+export type SimulatedRiskContract = {
+  scope: "SIMULATED_PORTFOLIO_LEDGER";
+  interval: "1D";
+  returnSamples: number;
+  startDate: string | null;
+  endDate: string | null;
+  annualizationPeriods: 252;
+  maxDrawdownMethod: "PEAK_TO_TROUGH_ON_MERGED_NET_EQUITY";
+  maxDrawdownInitialCapitalIncluded: boolean;
+  tailRiskStatus: "AVAILABLE" | "INSUFFICIENT_SAMPLE" | "NO_SAMPLE";
+  tailRiskMinimumSamples: number;
+  feesIncluded: true;
+  fxConversionApplied: boolean;
+};
+
+export const RISK_VOL_MIN_SAMPLES = 20;
+export const RISK_TAIL_MIN_SAMPLES = 60;
 
 export type FleetAggregate = {
   displayCurrency: "CNY" | "USD";
@@ -158,6 +182,7 @@ export type FleetAggregate = {
   worstStrategyDrawdownPct: number | null;
   annualizedVolPct: number | null;
   var95Pct: number | null;
+  riskContract: SimulatedRiskContract;
   topHoldings: HoldingRow[];
   top3ConcentrationPct: number | null;
   /** 真实成交流水总数（后端统计，不是当前样本行数）。 */
@@ -309,7 +334,10 @@ export function buildFleet(
   status: EngineAutopilotStatusResponse | null | undefined,
 ): { deployments: FleetDeployment[]; cnyRate: number | null } {
   if (!status) return { deployments: [], cnyRate: null };
-  const deployments = (status.deployments || []).map((dep) => toFleetDeployment(dep));
+  const uniqueDeployments = Array.from(
+    new Map((status.deployments || []).map((dep) => [dep.id, dep])).values(),
+  );
+  const deployments = uniqueDeployments.map((dep) => toFleetDeployment(dep));
   let cnyRate: number | null = null;
   if (typeof status.usd_cny_rate === "number" && status.usd_cny_rate > 0) {
     cnyRate = status.usd_cny_rate;
@@ -321,6 +349,12 @@ export function buildFleet(
     cnyRate = status.total_equity_cny / status.total_equity;
   }
   return { deployments, cnyRate };
+}
+
+export function strategyInstanceLabel(
+  deployment: Pick<EngineDeploymentItem, "id" | "version_id">,
+): string {
+  return `实例 D${deployment.id} · 版本 V${deployment.version_id}`;
 }
 
 function toFleetDeployment(dep: EngineDeploymentItem): FleetDeployment {
@@ -335,6 +369,7 @@ function toFleetDeployment(dep: EngineDeploymentItem): FleetDeployment {
   const initial = Number.isFinite(dep.initial_capital) ? dep.initial_capital : null;
   return {
     ...dep,
+    instanceLabel: strategyInstanceLabel(dep),
     currency,
     toUsd,
     equityUsd: toUsd !== null && equity !== null ? equity * toUsd : null,
@@ -410,7 +445,8 @@ function percentile(values: number[], q: number): number | null {
   return sorted[base] + rest * (next - sorted[base]);
 }
 
-function maxDrawdownFromInitial(equity: number[], initial: number | null): number | null {
+/** 组合最大回撤：返回负数百分比；有效初始资金会作为首个峰值。 */
+export function maxDrawdownFromInitial(equity: number[], initial: number | null): number | null {
   if (equity.length === 0) return null;
   let peak = initial !== null && Number.isFinite(initial) && initial > 0 ? initial : equity[0];
   let worst = 0;
@@ -639,6 +675,10 @@ export function buildFleetAggregate(input: {
       return {
         id: dep.id,
         name: dep.name_zh,
+        deploymentId: dep.id,
+        versionId: dep.version_id,
+        versionTag: dep.version_tag,
+        instanceLabel: dep.instanceLabel,
         typeLabel: strategyTypeLabel(dep.universe_ref, dep.classification),
         classification: dep.classification,
         returnPct: Number(dep.total_return_pct) || 0,
@@ -647,7 +687,12 @@ export function buildFleetAggregate(input: {
         status: dep.status,
         statusLabel: statusLabelZh(dep.status),
         allocationPct,
-        maxDrawdownPct: Number(dep.max_drawdown_pct) || 0,
+        maxDrawdownPct:
+          dep.hasLedger &&
+          typeof dep.max_drawdown_pct === "number" &&
+          Number.isFinite(dep.max_drawdown_pct)
+            ? dep.max_drawdown_pct
+            : null,
         trades: Number(dep.total_virtual_trades) || 0,
         evaluations: Number(dep.total_evaluations) || 0,
         hasCurve: curve.length >= 2,
@@ -696,14 +741,41 @@ export function buildFleetAggregate(input: {
   }
   const dailyStd = stdev(returns);
   const annualizedVolPct =
-    dailyStd !== null && returns.length >= 5 ? dailyStd * Math.sqrt(252) * 100 : null;
-  const var95 = returns.length >= 5 ? percentile(returns, 0.05) : null;
+    dailyStd !== null && returns.length >= RISK_VOL_MIN_SAMPLES ? dailyStd * Math.sqrt(252) * 100 : null;
+  const tailRiskAvailable = returns.length >= RISK_TAIL_MIN_SAMPLES;
+  const var95 = tailRiskAvailable ? percentile(returns, 0.05) : null;
   const var95Pct = var95 !== null ? var95 * 100 : null;
+  const maxDrawdownInitialCapitalIncluded =
+    initialUsd !== null && Number.isFinite(initialUsd) && initialUsd > 0;
   const maxDrawdownPct = maxDrawdownFromInitial(equitySeries, initialUsd);
-  const worstStrategyDrawdownPct = deployments.reduce(
-    (worst, dep) => Math.max(worst, Number(dep.max_drawdown_pct) || 0),
-    0,
+  const drawdownComparableDeployments = deployments.filter(
+    (dep) => dep.toUsd !== null && (dep.hasLedger || (accounts[dep.id]?.curve.length ?? 0) >= 2),
   );
+  const strategyDrawdowns = drawdownComparableDeployments
+    .map((dep) => dep.max_drawdown_pct)
+    .filter((value): value is number => typeof value === "number" && Number.isFinite(value));
+  const worstStrategyDrawdownPct =
+    strategyDrawdowns.length > 0 ? Math.max(...strategyDrawdowns) : null;
+  const tailRiskStatus: SimulatedRiskContract["tailRiskStatus"] =
+    returns.length === 0
+      ? "NO_SAMPLE"
+      : tailRiskAvailable
+        ? "AVAILABLE"
+        : "INSUFFICIENT_SAMPLE";
+  const riskContract: SimulatedRiskContract = {
+    scope: "SIMULATED_PORTFOLIO_LEDGER",
+    interval: "1D",
+    returnSamples: returns.length,
+    startDate: curve.length > 0 ? curve[0].date : null,
+    endDate: curve.length > 0 ? curve[curve.length - 1].date : null,
+    annualizationPeriods: 252,
+    maxDrawdownMethod: "PEAK_TO_TROUGH_ON_MERGED_NET_EQUITY",
+    maxDrawdownInitialCapitalIncluded,
+    tailRiskStatus,
+    tailRiskMinimumSamples: RISK_TAIL_MIN_SAMPLES,
+    feesIncluded: true,
+    fxConversionApplied: cnyRate !== null,
+  };
   const guardianAlerts = Number(status?.guardian_alert_count) || 0;
   const rejectedOrders = Number(status?.rejected_orders_count) || 0;
   const runningCount = Number(status?.running_count) || 0;
@@ -724,30 +796,51 @@ export function buildFleetAggregate(input: {
     {
       key: "max_dd",
       label: "组合最大回撤",
-      value: maxDrawdownPct === null ? "不可用" : pct(maxDrawdownPct, 2, false),
-      tone: "down",
+      value: maxDrawdownPct === null ? "历史不足" : pct(maxDrawdownPct, 2, false),
+      tone: maxDrawdownPct === null ? "neutral" : "down",
       hint: "以初始资金为峰值起点",
     },
     {
       key: "worst_dd",
       label: "单策略最深回撤",
-      value: pct(worstStrategyDrawdownPct ? -worstStrategyDrawdownPct : 0, 2, false),
-      tone: "down",
-      hint: "后端逐策略统计",
+      value:
+        worstStrategyDrawdownPct === null
+          ? "历史不足"
+          : pct(-Math.abs(worstStrategyDrawdownPct), 2, false),
+      tone: worstStrategyDrawdownPct === null ? "neutral" : "down",
+      hint: "取各模拟策略最大回撤字段的真实最大值；全部缺失时显示历史不足",
     },
     {
       key: "vol",
       label: "年化波动率",
-      value: annualizedVolPct === null ? "不可用" : `${annualizedVolPct.toFixed(2)}%`,
+      value:
+        annualizedVolPct === null
+          ? returns.length < RISK_VOL_MIN_SAMPLES
+            ? "历史不足"
+            : "不可用"
+          : `${annualizedVolPct.toFixed(2)}%`,
       tone: "neutral",
-      hint: `${returns.length} 个交易日样本年化`,
+      hint:
+        returns.length < RISK_VOL_MIN_SAMPLES
+          ? `历史不足：${returns.length} 个收益样本，至少需 ${RISK_VOL_MIN_SAMPLES} 个`
+          : `${returns.length} 个日收益样本 × √252`,
     },
     {
       key: "var",
       label: "VaR（95%）",
-      value: var95Pct === null ? "不可用" : pct(var95Pct, 2, false),
-      tone: "down",
-      hint: "样本历史分位（单日）",
+      value:
+        var95Pct === null
+          ? tailRiskStatus === "NO_SAMPLE"
+            ? "无样本"
+            : "历史不足"
+          : pct(var95Pct, 2, false),
+      tone: var95Pct === null ? "neutral" : "down",
+      hint:
+        tailRiskStatus === "NO_SAMPLE"
+          ? "无收益样本，不能判定低风险"
+          : tailRiskAvailable
+            ? `历史 5% 分位（单日），${returns.length} 个样本`
+            : `历史不足：${returns.length}/${RISK_TAIL_MIN_SAMPLES} 个日收益样本`,
     },
     {
       key: "guardian",
@@ -802,6 +895,7 @@ export function buildFleetAggregate(input: {
     worstStrategyDrawdownPct,
     annualizedVolPct,
     var95Pct,
+    riskContract,
     topHoldings,
     top3ConcentrationPct,
     totalFilledTrades,

@@ -93,17 +93,37 @@ export interface components {
       benchmark_error?: string | null;
       benchmark_mode?: string | null;
       completed_at?: string | null;
+      data_as_of?: string | null;
+      data_contract?: Record<string, unknown>;
       equity_curve?: Array<Record<string, unknown>>;
       execution_rules?: Record<string, unknown> | null;
+      execution_stage?: string;
       experiment_trial?: Record<string, unknown> | null;
       gate?: Record<string, unknown> | null;
       metrics?: Record<string, unknown>;
       period?: unknown;
       request?: Record<string, unknown> | null;
       research_verdict?: Record<string, unknown> | null;
+      result_id: string;
+      runtime?: Record<string, unknown>;
       strategy?: Record<string, unknown>;
       success: boolean;
       trades?: Array<Record<string, unknown>>;
+      workflow?: Record<string, unknown>;
+      [key: string]: unknown;
+    };
+    BacktestRuntimeHealthResponse: {
+      cache_ttl_sec?: number;
+      checked_at_utc: string;
+      dependencies?: Record<string, unknown>;
+      error_code?: string | null;
+      implementation?: string | null;
+      message_zh: string;
+      missing_dependencies?: Array<string>;
+      probe_exit_code?: number | null;
+      python_version?: string | null;
+      ready: boolean;
+      status: string;
       [key: string]: unknown;
     };
     BarIdentity: {
@@ -231,6 +251,36 @@ export interface components {
       themes?: Array<Record<string, unknown>>;
       [key: string]: unknown;
     };
+    CoverageLevelSummary: {
+      coverage_pct?: number | null;
+      definition_zh: string;
+      denominator: number;
+      eligible_coverage_pct?: number | null;
+      eligible_denominator: number;
+      eligible_numerator: number;
+      exclusion_counts?: Record<string, number>;
+      label_zh: string;
+      level: string;
+      numerator: number;
+      source_coverage_pct?: number | null;
+      source_denominator?: number;
+      source_eligible_coverage_pct?: number | null;
+      source_eligible_denominator?: number;
+      source_eligible_numerator?: number;
+      source_exclusion_counts?: Record<string, number>;
+      source_numerator?: number;
+      [key: string]: unknown;
+    };
+    CoverageMarketSection: {
+      additional_catalog_count?: number;
+      catalog_count: number;
+      levels: Record<string, components["schemas"]["CoverageLevelSummary"]>;
+      market_code: string;
+      market_label_zh: string;
+      source_identity_count?: number;
+      source_market_counts?: Record<string, number>;
+      [key: string]: unknown;
+    };
     DailyBriefResponse: {
       calendar_mode?: string | null;
       data_note?: string | null;
@@ -331,10 +381,23 @@ export interface components {
       [key: string]: unknown;
     };
     DataSourceHealthItem: {
+      cooldown_remaining_s?: number | null;
+      cumulative_error_count_note_zh?: string | null;
+      current_state?: string | null;
       details?: string | null;
       error_count?: number;
+      error_count_is_cumulative?: boolean | null;
+      fault_class?: string | null;
+      fault_label_zh?: string | null;
+      is_current_failure?: boolean | null;
+      last_failure?: string | null;
+      last_failure_age_seconds?: number | null;
+      last_success?: string | null;
+      last_success_age_seconds?: number | null;
       last_sync?: string | null;
       latency_ms?: number | null;
+      message_zh?: string | null;
+      retryable?: boolean | null;
       source: string;
       status: string;
       [key: string]: unknown;
@@ -664,9 +727,14 @@ export interface components {
       champion_backtest?: Record<string, unknown>;
       code_hash: string;
       cost_stress_2x?: Record<string, unknown> | null;
+      data_as_of?: string | null;
+      data_contract?: Record<string, unknown>;
+      execution_stage?: string;
       kind: string;
       leaderboard?: Array<Record<string, unknown>>;
       name_zh: string;
+      result_id: string;
+      runtime?: Record<string, unknown>;
       search_method: string;
       symbols_evaluated: number;
       trial_governance?: Record<string, unknown> | null;
@@ -676,6 +744,7 @@ export interface components {
       verdict: string;
       verdict_summary_zh: string;
       windows?: Record<string, unknown>;
+      workflow?: Record<string, unknown>;
       [key: string]: unknown;
     };
     EngineFactorCatalogResponse: {
@@ -753,11 +822,20 @@ export interface components {
       [key: string]: unknown;
     };
     EngineFormalSignalsListResponse: {
+      as_of?: string | null;
       count: number;
+      expired_count?: number;
       formal_active_count?: number;
       items?: Array<components["schemas"]["EngineFormalSignalItemResponse"]>;
+      lifecycle_counts?: Record<string, number>;
       posterior_stats?: Record<string, unknown>;
       research_active_count?: number;
+      scope_total_count?: number;
+      stale_active_reclassified_expired?: number;
+      status_counts?: Record<string, number>;
+      timezone_policy_zh?: string | null;
+      today_new_count?: number;
+      valid_now_count?: number;
       [key: string]: unknown;
     };
     EngineIndicatorPreviewResponse: {
@@ -826,10 +904,13 @@ export interface components {
       code_hash: string;
       cost_stress_2x?: Record<string, unknown> | null;
       current_holdings?: Array<Record<string, unknown>>;
+      data_as_of?: string | null;
+      data_contract?: Record<string, unknown>;
       disclosures_zh?: Array<string>;
       end_date: string;
       equity_curve?: Array<Record<string, unknown>>;
       execution_diagnostics?: Record<string, unknown>;
+      execution_stage?: string;
       kind: string;
       markets?: Array<string>;
       metrics?: Record<string, unknown>;
@@ -840,6 +921,8 @@ export interface components {
       realistic_costs?: boolean;
       rebalance: string;
       rebalance_history?: Array<Record<string, unknown>>;
+      result_id: string;
+      runtime?: Record<string, unknown>;
       start_date: string;
       symbol_contributions?: Array<Record<string, unknown>>;
       symbols_evaluated: number;
@@ -851,6 +934,7 @@ export interface components {
       universe_label_zh?: string | null;
       universe_ref: string;
       weight_scheme: string;
+      workflow?: Record<string, unknown>;
       [key: string]: unknown;
     };
     EngineQuantAnalysisRadarResponse: {
@@ -1322,6 +1406,11 @@ export interface components {
       operating_margin?: number | null;
       pb?: number | null;
       pe_ttm?: number | null;
+      pe_ttm_applicable?: boolean | null;
+      pe_ttm_comparable?: number | null;
+      pe_ttm_label_zh?: string | null;
+      pe_ttm_raw?: number | null;
+      pe_ttm_status?: string | null;
       peg_ratio?: number | null;
       pit_filtered?: boolean | null;
       pit_status?: string | null;
@@ -2261,9 +2350,15 @@ export interface components {
       change_percent?: number | null;
       composite_score: number;
       currency?: string | null;
+      financial_coverage_pct?: number | null;
+      financial_inputs_expected?: number | null;
+      financial_inputs_measured?: number | null;
+      formal_rank_eligible?: boolean | null;
+      inputs_complete?: boolean | null;
       investment_score: number;
       market?: string | null;
       market_cap?: number | null;
+      missing_financial_inputs?: Array<string>;
       name?: string | null;
       pb_ratio?: number | null;
       pe_ratio?: number | null;
@@ -2285,7 +2380,9 @@ export interface components {
     };
     ScreenerScanResponse: {
       all_items?: Array<components["schemas"]["ScreenerItemSchema"]>;
+      analysis_coverage?: Record<string, unknown>;
       as_of: string;
+      complete_analysis_count?: number | null;
       coverage_status: string;
       degraded_inputs_count?: number | null;
       errors?: Array<Record<string, unknown>>;
@@ -2293,9 +2390,11 @@ export interface components {
       excluded?: Record<string, number>;
       failed_count: number;
       filters_applied?: Record<string, unknown>;
+      financial_complete_count?: number | null;
       items?: Array<components["schemas"]["ScreenerItemSchema"]>;
       matches_count: number;
       near_misses?: Array<components["schemas"]["ScreenerNearMissSchema"]>;
+      partial_analysis_count?: number | null;
       partial_fundamentals_count?: number | null;
       pool?: Record<string, unknown>;
       score_formula?: Record<string, unknown>;
@@ -2332,6 +2431,95 @@ export interface components {
       basis: string;
       items: Array<components["schemas"]["SectorHeatmapItem"]>;
       period: string;
+      [key: string]: unknown;
+    };
+    SecurityCoverageResponse: {
+      additional_catalog_count?: number;
+      as_of: string;
+      bar_requests_issued: number;
+      by_market: Record<string, components["schemas"]["CoverageMarketSection"]>;
+      catalog_count: number;
+      catalog_persisted: boolean;
+      catalog_source: string;
+      catalog_updated_at?: string | null;
+      definitions_zh?: Record<string, string>;
+      duration_ms: number;
+      item_count: number;
+      items?: Array<Record<string, unknown>>;
+      items_included: boolean;
+      items_returned: number;
+      levels: Record<string, components["schemas"]["CoverageLevelSummary"]>;
+      limit: number;
+      market_filter?: string | null;
+      quote_requests_issued: number;
+      scope: string;
+      source_errors?: Array<Record<string, unknown>>;
+      source_identity_count?: number;
+      source_status?: Array<Record<string, unknown>>;
+      [key: string]: unknown;
+    };
+    SecuritySearchItem: {
+      analysis_route_eligible: boolean;
+      analysis_route_reason_zh?: string | null;
+      canonical_symbol: string;
+      catalog_origins?: Array<string>;
+      catalog_source?: string | null;
+      coverage_note_zh?: string | null;
+      currency?: string | null;
+      directory_groups?: Array<string>;
+      directory_included: boolean;
+      display_name?: string | null;
+      exchange?: string | null;
+      identity_key: string;
+      instrument_type: string;
+      internal_market?: string | null;
+      market: string;
+      market_code: string;
+      market_label_zh: string;
+      matched_fields?: Array<string>;
+      name: string;
+      names?: Array<string>;
+      quote_route_eligible: boolean;
+      quote_route_reason_zh?: string | null;
+      reason_zh?: string | null;
+      relevance?: number | null;
+      simulation_route_eligible: boolean;
+      simulation_route_reason_zh?: string | null;
+      source_code?: string | null;
+      source_codes?: Array<string>;
+      source_market?: string | null;
+      source_markets?: Array<string>;
+      support_reason_zh?: string | null;
+      support_status: string;
+      supported: boolean;
+      symbol: string;
+      timezone?: string | null;
+      venue?: string | null;
+      [key: string]: unknown;
+    };
+    SecuritySearchResponse: {
+      as_of: string;
+      bar_requests_issued: number;
+      catalog_available: boolean;
+      catalog_count: number;
+      catalog_error?: string | null;
+      catalog_persisted: boolean;
+      catalog_source: string;
+      catalog_updated_at?: string | null;
+      count: number;
+      coverage_evaluated: boolean;
+      duration_ms: number;
+      include_unsupported: boolean;
+      items?: Array<components["schemas"]["SecuritySearchItem"]>;
+      limit: number;
+      market_filter?: string | null;
+      normalized_query: string;
+      query: string;
+      quote_requests_issued: number;
+      scope: string;
+      total: number;
+      total_matches: number;
+      warnings?: Array<string>;
       [key: string]: unknown;
     };
     SettingItemSchema: {
@@ -2892,6 +3080,88 @@ export interface components {
       unconfigured_count?: number;
       [key: string]: unknown;
     };
+    UniverseScanCreateRequest: {
+      batch_size?: number;
+      explicit_limit?: number | null;
+      idempotency_key?: string | null;
+      max_workers?: number;
+      scope_key?: string;
+      scope_type?: string;
+      start?: boolean;
+    };
+    UniverseScanItemResponse: {
+      attempts?: number;
+      canonical_symbol?: string | null;
+      currency?: string | null;
+      detail?: Record<string, unknown>;
+      display_name?: string | null;
+      error_code?: string | null;
+      error_detail?: string | null;
+      group_name?: string | null;
+      history_bar_count?: number | null;
+      history_expected_bars?: number | null;
+      history_source?: string | null;
+      history_status?: string | null;
+      history_sufficient?: boolean | null;
+      identity_reason?: string | null;
+      identity_status?: string | null;
+      instrument_type?: string | null;
+      latency_ms?: number | null;
+      market?: string | null;
+      pinned?: boolean;
+      position: number;
+      quote_quality?: string | null;
+      quote_source?: string | null;
+      quote_status?: string | null;
+      quote_time?: string | null;
+      simulation_eligible?: boolean | null;
+      source_market?: string | null;
+      source_symbol: string;
+      status: string;
+      timezone?: string | null;
+      updated_at?: string | null;
+      venue?: string | null;
+      [key: string]: unknown;
+    };
+    UniverseScanRunListResponse: {
+      items?: Array<components["schemas"]["UniverseScanRunResponse"]>;
+      total?: number;
+      [key: string]: unknown;
+    };
+    UniverseScanRunResponse: {
+      batch_size: number;
+      cancel_requested_at?: string | null;
+      created_at?: string | null;
+      definition?: Record<string, unknown> | null;
+      explicit_limit?: number | null;
+      failed_count: number;
+      finished_at?: string | null;
+      heartbeat_at?: string | null;
+      idempotency_key?: string | null;
+      items?: Array<components["schemas"]["UniverseScanItemResponse"]>;
+      items_total?: number | null;
+      last_error?: string | null;
+      max_workers: number;
+      partial_count: number;
+      pending_count: number;
+      permission_missing_count: number;
+      processed_count: number;
+      reused?: boolean | null;
+      run_id: string;
+      scope_key: string;
+      scope_type: string;
+      source_digest?: string | null;
+      stage: string;
+      started_at?: string | null;
+      status: "QUEUED" | "RUNNING" | "SUCCEEDED" | "PARTIAL" | "FAILED" | "CANCELLED";
+      success_count: number;
+      summary?: Record<string, unknown>;
+      total_count: number;
+      truncated?: boolean;
+      unresolved_count: number;
+      unsupported_count: number;
+      [key: string]: unknown;
+    };
     ValidationError: {
       ctx?: Record<string, unknown>;
       input?: unknown;
@@ -3137,6 +3407,7 @@ export type AppConfigEnvelopeResponse = components["schemas"]["AppConfigEnvelope
 export type AppConfigUpdateResponse = components["schemas"]["AppConfigUpdateResponse"];
 export type ArchiveDeleteResponse = components["schemas"]["ArchiveDeleteResponse"];
 export type BacktestRunResponse = components["schemas"]["BacktestRunResponse"];
+export type BacktestRuntimeHealthResponse = components["schemas"]["BacktestRuntimeHealthResponse"];
 export type BarIdentity = components["schemas"]["BarIdentity"];
 export type BarItem = components["schemas"]["BarItem"];
 export type BatchRunSummaryResponse = components["schemas"]["BatchRunSummaryResponse"];
@@ -3148,6 +3419,8 @@ export type BrokerAccountTestResponse = components["schemas"]["BrokerAccountTest
 export type BrokerAccountsListResponse = components["schemas"]["BrokerAccountsListResponse"];
 export type CashParkingResponse = components["schemas"]["CashParkingResponse"];
 export type CompanyEventsResponse = components["schemas"]["CompanyEventsResponse"];
+export type CoverageLevelSummary = components["schemas"]["CoverageLevelSummary"];
+export type CoverageMarketSection = components["schemas"]["CoverageMarketSection"];
 export type DailyBriefResponse = components["schemas"]["DailyBriefResponse"];
 export type DailyReportDeliveriesResponse = components["schemas"]["DailyReportDeliveriesResponse"];
 export type DailyReportDetailResponse = components["schemas"]["DailyReportDetailResponse"];
@@ -3311,6 +3584,9 @@ export type ScreenerScanResponse = components["schemas"]["ScreenerScanResponse"]
 export type ScreenerUniverseResponse = components["schemas"]["ScreenerUniverseResponse"];
 export type SectorHeatmapItem = components["schemas"]["SectorHeatmapItem"];
 export type SectorHeatmapResponse = components["schemas"]["SectorHeatmapResponse"];
+export type SecurityCoverageResponse = components["schemas"]["SecurityCoverageResponse"];
+export type SecuritySearchItem = components["schemas"]["SecuritySearchItem"];
+export type SecuritySearchResponse = components["schemas"]["SecuritySearchResponse"];
 export type SettingItemSchema = components["schemas"]["SettingItemSchema"];
 export type SettingMutationResponse = components["schemas"]["SettingMutationResponse"];
 export type SettingsListResponse = components["schemas"]["SettingsListResponse"];
@@ -3364,6 +3640,10 @@ export type TrendAlertsMarkReadResponse = components["schemas"]["TrendAlertsMark
 export type TrendAnalysisResponse = components["schemas"]["TrendAnalysisResponse"];
 export type UnifiedDeliveriesListResponse = components["schemas"]["UnifiedDeliveriesListResponse"];
 export type UnifiedNotifyDispatchResponse = components["schemas"]["UnifiedNotifyDispatchResponse"];
+export type UniverseScanCreateRequest = components["schemas"]["UniverseScanCreateRequest"];
+export type UniverseScanItemResponse = components["schemas"]["UniverseScanItemResponse"];
+export type UniverseScanRunListResponse = components["schemas"]["UniverseScanRunListResponse"];
+export type UniverseScanRunResponse = components["schemas"]["UniverseScanRunResponse"];
 export type ValidationError = components["schemas"]["ValidationError"];
 export type ValidationReportResponse = components["schemas"]["ValidationReportResponse"];
 export type ValidationReportsListResponse = components["schemas"]["ValidationReportsListResponse"];
@@ -5621,6 +5901,28 @@ export interface operations {
       };
     };
   };
+  backtest_runtime_health_api_backtest_runtime_health_get: {
+    parameters: {
+      path?: never;
+      query?: {
+        force?: boolean;
+      };
+      header?: never;
+    };
+    requestBody?: never;
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["BacktestRuntimeHealthResponse"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
   cancel_local_research_job_api_jobs__job_id__cancel_post: {
     parameters: {
       path: {
@@ -5634,6 +5936,28 @@ export interface operations {
       "200": {
         content: {
           "application/json": components["schemas"]["JobCancelResponse"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  cancel_universe_scan_api_jobs_universe_scans__run_id__cancel_post: {
+    parameters: {
+      path: {
+        run_id: string;
+      };
+      query?: never;
+      header?: never;
+    };
+    requestBody?: never;
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["UniverseScanRunResponse"];
         };
       };
       "422": {
@@ -5706,6 +6030,30 @@ export interface operations {
       "200": {
         content: {
           "application/json": components["schemas"]["EngineSourceItem"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  create_universe_scan_api_jobs_universe_scans_post: {
+    parameters: {
+      path?: never;
+      query?: never;
+      header?: never;
+    };
+    requestBody?: {
+      content: {
+        "application/json": components["schemas"]["UniverseScanCreateRequest"];
+      };
+    };
+    responses: {
+      "202": {
+        content: {
+          "application/json": components["schemas"]["UniverseScanRunResponse"];
         };
       };
       "422": {
@@ -6286,6 +6634,7 @@ export interface operations {
     parameters: {
       path?: never;
       query?: {
+        as_of?: string | null;
         before_or_on_date?: string | null;
         classification?: string | null;
         deployment_id?: number | null;
@@ -7284,6 +7633,32 @@ export interface operations {
       };
     };
   };
+  get_universe_scan_api_jobs_universe_scans__run_id__get: {
+    parameters: {
+      path: {
+        run_id: string;
+      };
+      query?: {
+        include_items?: boolean;
+        item_limit?: number;
+        item_offset?: number;
+      };
+      header?: never;
+    };
+    requestBody?: never;
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["UniverseScanRunResponse"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
   get_us_macro_calendar_api_market_macro_calendar_get: {
     parameters: {
       path?: never;
@@ -7721,6 +8096,28 @@ export interface operations {
       "200": {
         content: {
           "application/json": Array<components["schemas"]["StrategySpecItem"]>;
+        };
+      };
+    };
+  };
+  list_universe_scans_api_jobs_universe_scans_get: {
+    parameters: {
+      path?: never;
+      query?: {
+        limit?: number;
+      };
+      header?: never;
+    };
+    requestBody?: never;
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["UniverseScanRunListResponse"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
         };
       };
     };
@@ -8381,6 +8778,28 @@ export interface operations {
       };
     };
   };
+  retry_universe_scan_api_jobs_universe_scans__run_id__retry_post: {
+    parameters: {
+      path: {
+        run_id: string;
+      };
+      query?: never;
+      header?: never;
+    };
+    requestBody?: never;
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["UniverseScanRunResponse"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
   root__get: {
     parameters: {
       path?: never;
@@ -8531,6 +8950,80 @@ export interface operations {
       "200": {
         content: {
           "application/json": components["schemas"]["ScreenerScanResponse"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  search_securities_api_search_get: {
+    parameters: {
+      path?: never;
+      query: {
+        include_unsupported?: boolean;
+        limit?: number;
+        market?: string | null;
+        q: string;
+      };
+      header?: never;
+    };
+    requestBody?: never;
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["SecuritySearchResponse"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  search_securities_api_securities_search_get: {
+    parameters: {
+      path?: never;
+      query: {
+        include_unsupported?: boolean;
+        limit?: number;
+        market?: string | null;
+        q: string;
+      };
+      header?: never;
+    };
+    requestBody?: never;
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["SecuritySearchResponse"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  securities_coverage_api_securities_coverage_get: {
+    parameters: {
+      path?: never;
+      query?: {
+        include_items?: boolean;
+        limit?: number;
+        market?: string | null;
+      };
+      header?: never;
+    };
+    requestBody?: never;
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["SecurityCoverageResponse"];
         };
       };
       "422": {
@@ -9407,6 +9900,9 @@ export interface paths {
   "/api/backtest/run": {
     post: operations["run_backtest_api_backtest_run_post"];
   };
+  "/api/backtest/runtime-health": {
+    get: operations["backtest_runtime_health_api_backtest_runtime_health_get"];
+  };
   "/api/backtest/strategies": {
     get: operations["list_strategies_api_backtest_strategies_get"];
   };
@@ -9623,6 +10119,19 @@ export interface paths {
     get: operations["list_local_research_jobs_api_jobs_get"];
     post: operations["submit_local_research_job_api_jobs_post"];
   };
+  "/api/jobs/universe-scans": {
+    get: operations["list_universe_scans_api_jobs_universe_scans_get"];
+    post: operations["create_universe_scan_api_jobs_universe_scans_post"];
+  };
+  "/api/jobs/universe-scans/{run_id}": {
+    get: operations["get_universe_scan_api_jobs_universe_scans__run_id__get"];
+  };
+  "/api/jobs/universe-scans/{run_id}/cancel": {
+    post: operations["cancel_universe_scan_api_jobs_universe_scans__run_id__cancel_post"];
+  };
+  "/api/jobs/universe-scans/{run_id}/retry": {
+    post: operations["retry_universe_scan_api_jobs_universe_scans__run_id__retry_post"];
+  };
   "/api/jobs/{job_id}": {
     get: operations["get_local_research_job_api_jobs__job_id__get"];
   };
@@ -9763,6 +10272,15 @@ export interface paths {
   };
   "/api/screener/universe": {
     get: operations["get_universe_api_screener_universe_get"];
+  };
+  "/api/search": {
+    get: operations["search_securities_api_search_get"];
+  };
+  "/api/securities/coverage": {
+    get: operations["securities_coverage_api_securities_coverage_get"];
+  };
+  "/api/securities/search": {
+    get: operations["search_securities_api_securities_search_get"];
   };
   "/api/settings": {
     get: operations["list_scoped_settings_api_settings_get"];

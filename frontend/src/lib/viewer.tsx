@@ -11,22 +11,22 @@ import {
   type ReactNode,
 } from "react";
 import { ApiError, fetchHealth, type SystemHealth } from "@/lib/api";
+import {
+  resolveAccessCapabilities,
+  type AccessRole,
+  type AccessTier,
+  type NormalizedAccessCapabilities,
+} from "@/lib/accessCapabilities";
+import {
+  deriveHealthStatus,
+  type UnifiedHealthState,
+} from "@/lib/healthStatus";
 
-export type ViewerRole = "admin" | "local_owner" | "public";
-export type AccessTier =
-  | "CHECKING"
-  | "LOCAL_RESEARCH"
-  | "LOCAL_DEV"
-  | "ADMIN"
-  | "PUBLIC_READ_ONLY";
+export { deriveHealthStatus } from "@/lib/healthStatus";
+export type { UnifiedHealthState } from "@/lib/healthStatus";
+
+export type ViewerRole = AccessRole;
 export type RuntimeMode = "local_research" | "cloud" | "development";
-export type UnifiedHealthState =
-  | "checking"
-  | "ok"
-  | "degraded"
-  | "stale"
-  | "restricted"
-  | "offline";
 
 export type ViewerUser = {
   name?: string | null;
@@ -41,9 +41,19 @@ export type ViewerContextValue = {
   runtimeMode: RuntimeMode;
   gatewayAuthEnabled: boolean;
   canAccessPrivate: boolean;
+  /** Role-separated management capabilities. */
+  canManageCloud: boolean;
+  canManagePaperAccount: boolean;
+  liveChannelEnabled: boolean;
+  /** Backend-confirmed live capability, kept separate from the UI's hard lock. */
+  canExecuteLive: boolean;
+  /** This frontend never exposes a real-order action. */
+  canPlaceRealOrders: false;
+  requiresSecondConfirmation: boolean;
+  liveRestrictionReason: string;
+  /** Legacy aliases retained for older panels. */
   canMutate: boolean;
   canMutateLocalResearch: boolean;
-  canExecuteLive: boolean;
   isOffline: boolean;
   isVisitor: boolean;
   user: ViewerUser;
@@ -53,6 +63,7 @@ export type ViewerContextValue = {
   healthImpactNoteZh: string;
   lastHealthCheckedAt: string | null;
   healthError: string | null;
+  sessionError: string | null;
   refreshViewer: () => Promise<void>;
   refreshHealth: () => Promise<void>;
 };
@@ -64,9 +75,15 @@ const DEFAULT_VIEWER: ViewerContextValue = {
   runtimeMode: "development",
   gatewayAuthEnabled: true,
   canAccessPrivate: false,
+  canManageCloud: false,
+  canManagePaperAccount: false,
+  liveChannelEnabled: false,
+  canExecuteLive: false,
+  canPlaceRealOrders: false,
+  requiresSecondConfirmation: true,
+  liveRestrictionReason: "LIVE_CAPABILITY_UNVERIFIED",
   canMutate: false,
   canMutateLocalResearch: false,
-  canExecuteLive: false,
   isOffline: false,
   isVisitor: false,
   user: null,
@@ -76,6 +93,7 @@ const DEFAULT_VIEWER: ViewerContextValue = {
   healthImpactNoteZh: "正在核对后端与数据源连接。",
   lastHealthCheckedAt: null,
   healthError: null,
+  sessionError: null,
   refreshViewer: async () => {},
   refreshHealth: async () => {},
 };
@@ -89,86 +107,6 @@ function normalizeRuntimeMode(raw?: string | null): RuntimeMode {
   return "development";
 }
 
-function deriveHealthStatus(
-  health: SystemHealth | null,
-  consecutiveFailures: number,
-  restrictedError: boolean,
-  lastOkMs: number | null,
-  navigatorOffline: boolean,
-): { state: UnifiedHealthState; label: string; impact: string } {
-  if (navigatorOffline) {
-    return {
-      state: "offline",
-      label: "离线快照模式",
-      impact: "当前网络已断开，已切换为本地缓存快照只读/研究视图，实时行情更新与云端同步暂不可用。",
-    };
-  }
-  if (restrictedError) {
-    return {
-      state: "restricted",
-      label: "公开只读 · 诊断受限",
-      impact: "公共行情、研报、选股与回测正常可用；内部运行诊断仅向管理员开放。",
-    };
-  }
-  if (!health) {
-    if (consecutiveFailures > 0) {
-      return {
-        state: "offline",
-        label: "后端服务不可达",
-        impact: "实时行情、研报与回测请求暂时无法连接量化引擎，请点击排查或稍后重试。",
-      };
-    }
-    return {
-      state: "checking",
-      label: "正在检测服务状态…",
-      impact: "正在核对数据库、行情源与后台任务连接。",
-    };
-  }
-
-  if (consecutiveFailures >= 2) {
-    return {
-      state: "offline",
-      label: "后端连接中断",
-      impact: "连续多次探针失败，当前保留上次快照，实时操作暂不可用。",
-    };
-  }
-
-  if (consecutiveFailures === 1 || (lastOkMs !== null && Date.now() - lastOkMs > 180_000)) {
-    return {
-      state: "stale",
-      label: "状态快照待刷新",
-      impact: "最近一次探针超时或快照已超过 3 分钟，已保留上次有效健康记录以防误报抖动。",
-    };
-  }
-
-  const subV2 = health.subsystems_v2;
-  const mktStatus = String(
-    subV2?.data_feeds?.status || health.subsystems?.market_data?.status || "",
-  ).toUpperCase();
-  const schedStatus = String(
-    subV2?.background_scan?.status || health.subsystems?.scheduler_worker?.status || "",
-  ).toUpperCase();
-  const anySubDegraded = mktStatus === "DEGRADED" || schedStatus === "DEGRADED";
-
-  if (!health.database_connected || health.status !== "HEALTHY" || anySubDegraded) {
-    return {
-      state: "degraded",
-      label: "部分子系统降级",
-      impact: !health.database_connected
-        ? "数据库连接异常，历史缓存与私有记录受影响。"
-        : mktStatus === "DEGRADED"
-          ? "部分上游行情源处于冷却降级，系统已自动切换备用源或缓存快照。"
-          : "后台定时调度心跳延迟，前台公开研究与回测仍可正常使用。",
-    };
-  }
-
-  return {
-    state: "ok",
-    label: "系统运行正常",
-    impact: "行情网关、数据库与风控服务在线。",
-  };
-}
-
 export function ViewerCapabilitiesProvider({ children }: { children: ReactNode }) {
   const [ready, setReady] = useState(false);
   const [role, setRole] = useState<ViewerRole>("public");
@@ -178,9 +116,12 @@ export function ViewerCapabilitiesProvider({ children }: { children: ReactNode }
   const [canAccessPrivate, setCanAccessPrivate] = useState(false);
   const [canMutate, setCanMutate] = useState(false);
   const [canMutateLocalResearch, setCanMutateLocalResearch] = useState(false);
-  const [canExecuteLive, setCanExecuteLive] = useState(false);
+  const [accessCapabilities, setAccessCapabilities] = useState<NormalizedAccessCapabilities>(
+    () => resolveAccessCapabilities(null),
+  );
   const [navigatorOffline, setNavigatorOffline] = useState(false);
   const [user, setUser] = useState<ViewerUser>(null);
+  const [sessionError, setSessionError] = useState<string | null>(null);
 
   const [health, setHealth] = useState<SystemHealth | null>(null);
   const [consecutiveFailures, setConsecutiveFailures] = useState(0);
@@ -204,52 +145,98 @@ export function ViewerCapabilitiesProvider({ children }: { children: ReactNode }
   const refreshViewer = useCallback(async () => {
     try {
       const res = await fetch("/api/qp/session", { cache: "no-store" });
-      if (res.ok) {
-        const data = (await res.json()) as {
-          gateway_auth_enabled?: boolean;
-          role?: ViewerRole;
-          runtime_mode?: string;
-          can_access_private?: boolean;
-          can_mutate?: boolean;
-          can_mutate_local_research?: boolean;
-          can_execute_live?: boolean;
-          access_tier?: AccessTier;
-          user?: ViewerUser;
-        };
-        const authOn = Boolean(data.gateway_auth_enabled);
-        const mode = normalizeRuntimeMode(data.runtime_mode);
-        const isLocalResearch = mode === "local_research" || data.role === "local_owner";
-        const priv = Boolean(data.can_access_private);
-        const mut = Boolean(data.can_mutate);
-        setGatewayAuthEnabled(authOn);
-        setRuntimeMode(mode);
-        setCanAccessPrivate(priv);
-        setCanMutate(mut);
-        setCanMutateLocalResearch(
-          data.can_mutate_local_research !== undefined ? Boolean(data.can_mutate_local_research) : mut,
-        );
-        setCanExecuteLive(
-          isLocalResearch
-            ? false
-            : data.can_execute_live !== undefined
-              ? Boolean(data.can_execute_live)
-              : priv && (data.role === "admin" || !authOn),
-        );
-        setRole(data.role || (priv ? (authOn ? "admin" : "local_owner") : "public"));
-        setAccessTier(
-          data.access_tier ||
-            (isLocalResearch
-              ? "LOCAL_RESEARCH"
-              : !authOn
-                ? "LOCAL_DEV"
-                : priv
-                  ? "ADMIN"
-                  : "PUBLIC_READ_ONLY"),
-        );
-        setUser(data.user || null);
+      if (!res.ok) {
+        let detail = "";
+        try {
+          const body = (await res.json()) as { detail?: unknown; message?: unknown };
+          const candidate =
+            typeof body.detail === "string"
+              ? body.detail
+              : typeof body.message === "string"
+                ? body.message
+                : "";
+          detail = candidate ? `：${candidate}` : "";
+        } catch {
+          detail = "";
+        }
+        setSessionError(`会话与权限读取失败（HTTP ${res.status}）${detail}`);
+        setRole("public");
+        setAccessTier("PUBLIC_READ_ONLY");
+        setCanAccessPrivate(false);
+        setCanMutate(false);
+        setCanMutateLocalResearch(false);
+        setAccessCapabilities(resolveAccessCapabilities(null));
+        setUser(null);
+        return;
       }
-    } catch {
-      /* keep safe public fallback until health resolves */
+
+      const data = (await res.json()) as {
+        gateway_auth_enabled?: boolean;
+        role?: ViewerRole;
+        runtime_mode?: string;
+        can_access_private?: boolean;
+        can_mutate?: boolean;
+        can_mutate_local_research?: boolean;
+        can_manage_cloud?: boolean;
+        can_manage_paper_account?: boolean;
+        live_channel_enabled?: boolean;
+        can_execute_live?: boolean;
+        can_submit_live_order?: boolean;
+        requires_second_confirmation?: boolean;
+        live_restriction_reason?: string | null;
+        access_tier?: AccessTier;
+        user?: ViewerUser;
+      };
+      const authOn = Boolean(data.gateway_auth_enabled);
+      const mode = normalizeRuntimeMode(data.runtime_mode);
+      const priv = Boolean(data.can_access_private);
+      const nextRole: ViewerRole =
+        data.role === "admin" || data.role === "local_owner" || data.role === "public"
+          ? data.role
+          : "public";
+      const capabilities = resolveAccessCapabilities(data, {
+        role: nextRole,
+        authenticated: priv,
+      });
+      const mut =
+        data.can_mutate !== undefined
+          ? Boolean(data.can_mutate)
+          : capabilities.canManagePaperAccount;
+
+      setGatewayAuthEnabled(authOn);
+      setRuntimeMode(mode);
+      setCanAccessPrivate(priv);
+      setCanMutate(mut);
+      setCanMutateLocalResearch(
+        data.can_mutate_local_research !== undefined
+          ? Boolean(data.can_mutate_local_research)
+          : mut,
+      );
+      setAccessCapabilities(capabilities);
+      setRole(nextRole);
+      setAccessTier(
+        data.access_tier ||
+          (mode === "local_research"
+            ? "LOCAL_RESEARCH"
+            : !authOn
+              ? "LOCAL_DEV"
+              : priv
+                ? "ADMIN"
+                : "PUBLIC_READ_ONLY"),
+      );
+      setUser(data.user || null);
+      setSessionError(null);
+    } catch (err) {
+      const message =
+        err instanceof Error ? err.message : "无法连接会话状态接口，权限按最低级别处理。";
+      setSessionError(`会话与权限读取失败：${message}`);
+      setRole("public");
+      setAccessTier("PUBLIC_READ_ONLY");
+      setCanAccessPrivate(false);
+      setCanMutate(false);
+      setCanMutateLocalResearch(false);
+      setAccessCapabilities(resolveAccessCapabilities(null));
+      setUser(null);
     } finally {
       setReady(true);
     }
@@ -268,46 +255,6 @@ export function ViewerCapabilitiesProvider({ children }: { children: ReactNode }
 
       if (data.runtime_mode) {
         setRuntimeMode(normalizeRuntimeMode(data.runtime_mode));
-      }
-
-      if (data.auth_context) {
-        const authOn = Boolean(data.auth_context.gateway_auth_enabled);
-        const isLocalOwner =
-          data.auth_context.viewer_role === "local_owner" ||
-          data.runtime_mode === "local_research" ||
-          data.auth_context.access_tier === "LOCAL_RESEARCH";
-        const priv = isLocalOwner || !authOn || data.auth_context.viewer_role === "admin";
-        setGatewayAuthEnabled(authOn);
-        setCanAccessPrivate(priv);
-        setCanMutate(priv);
-        setCanMutateLocalResearch(priv);
-        setCanExecuteLive(
-          isLocalOwner
-            ? false
-            : data.auth_context.can_execute_live !== undefined
-              ? Boolean(data.auth_context.can_execute_live)
-              : priv && (data.auth_context.viewer_role === "admin" || !authOn),
-        );
-        setRole(
-          isLocalOwner
-            ? "local_owner"
-            : priv
-              ? authOn
-                ? "admin"
-                : "local_owner"
-              : "public",
-        );
-        setAccessTier(
-          (data.auth_context.access_tier as AccessTier) ||
-            (isLocalOwner
-              ? "LOCAL_RESEARCH"
-              : !authOn
-                ? "LOCAL_DEV"
-                : priv
-                  ? "ADMIN"
-                  : "PUBLIC_READ_ONLY"),
-        );
-        setReady(true);
       }
     } catch (err) {
       const apiErr = err as ApiError;
@@ -361,9 +308,15 @@ export function ViewerCapabilitiesProvider({ children }: { children: ReactNode }
       runtimeMode,
       gatewayAuthEnabled,
       canAccessPrivate,
+      canManageCloud: accessCapabilities.canManageCloud,
+      canManagePaperAccount: accessCapabilities.canManagePaperAccount,
+      liveChannelEnabled: accessCapabilities.liveChannelEnabled,
+      canExecuteLive: accessCapabilities.canExecuteLive,
+      canPlaceRealOrders: false,
+      requiresSecondConfirmation: accessCapabilities.requiresSecondConfirmation,
+      liveRestrictionReason: accessCapabilities.liveRestrictionReason,
       canMutate,
       canMutateLocalResearch,
-      canExecuteLive,
       isOffline: navigatorOffline || derivedHealth.state === "offline",
       isVisitor: ready && !canAccessPrivate,
       user,
@@ -373,6 +326,7 @@ export function ViewerCapabilitiesProvider({ children }: { children: ReactNode }
       healthImpactNoteZh: derivedHealth.impact,
       lastHealthCheckedAt,
       healthError,
+      sessionError,
       refreshViewer,
       refreshHealth,
     }),
@@ -383,15 +337,16 @@ export function ViewerCapabilitiesProvider({ children }: { children: ReactNode }
       runtimeMode,
       gatewayAuthEnabled,
       canAccessPrivate,
+      accessCapabilities,
       canMutate,
       canMutateLocalResearch,
-      canExecuteLive,
       navigatorOffline,
       user,
       health,
       derivedHealth,
       lastHealthCheckedAt,
       healthError,
+      sessionError,
       refreshViewer,
       refreshHealth,
     ],

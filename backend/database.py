@@ -493,6 +493,164 @@ def _migrate_columns(
         raise
 
 
+_STRATEGY_POSITION_VERSION_UNIQUE = "uq_strategy_position_acct_strat_version_sym"
+_STRATEGY_POSITION_LEGACY_UNIQUE = "uq_strategy_position_acct_strat_sym"
+
+
+def _has_strategy_position_version_uniqueness(target_engine: Any) -> bool:
+    inspector = inspect(target_engine)
+    if "strategy_positions" not in set(inspector.get_table_names()):
+        return True
+    expected = ("account_id", "strategy_id", "strategy_version_id", "symbol")
+    for constraint in inspector.get_unique_constraints("strategy_positions"):
+        if tuple(constraint.get("column_names") or ()) == expected:
+            return True
+    for index in inspector.get_indexes("strategy_positions"):
+        if index.get("unique") and tuple(index.get("column_names") or ()) == expected:
+            return True
+    return False
+
+
+def _migrate_strategy_position_version_identity(target_engine: Any) -> None:
+    """Make strategy attribution unique by immutable strategy version.
+
+    Legacy rows used NULL for unversioned/manual attribution. SQL unique constraints treat
+    NULLs as distinct on both SQLite and PostgreSQL, so the migration normalizes those values
+    to the explicit sentinel 0 before replacing the old three-column uniqueness contract.
+    """
+    eng = target_engine
+    if _has_strategy_position_version_uniqueness(eng):
+        return
+
+    duplicate_sql = (
+        "SELECT account_id, strategy_id, COALESCE(strategy_version_id, 0) AS version_key, symbol, COUNT(*) "
+        "FROM strategy_positions "
+        "GROUP BY account_id, strategy_id, COALESCE(strategy_version_id, 0), symbol "
+        "HAVING COUNT(*) > 1"
+    )
+    dialect = str(getattr(eng.dialect, "name", "") or "").lower()
+    with eng.connect() as conn:
+        duplicates = conn.execute(text(duplicate_sql)).fetchall()
+    if duplicates:
+        raise RuntimeError(
+            "Cannot migrate strategy_positions: duplicate rows exist for the new "
+            "(account, strategy, version, symbol) identity; operator review is required"
+        )
+
+    if dialect == "postgresql":
+        with eng.begin() as conn:
+            conn.execute(text("LOCK TABLE strategy_positions IN ACCESS EXCLUSIVE MODE"))
+            conn.execute(
+                text(
+                    "UPDATE strategy_positions SET strategy_version_id = 0 "
+                    "WHERE strategy_version_id IS NULL"
+                )
+            )
+            conn.execute(
+                text(
+                    "ALTER TABLE strategy_positions "
+                    "ALTER COLUMN strategy_version_id SET DEFAULT 0"
+                )
+            )
+            conn.execute(
+                text(
+                    "ALTER TABLE strategy_positions "
+                    "ALTER COLUMN strategy_version_id SET NOT NULL"
+                )
+            )
+            conn.execute(
+                text(
+                    f"ALTER TABLE strategy_positions "
+                    f"DROP CONSTRAINT IF EXISTS {_STRATEGY_POSITION_LEGACY_UNIQUE}"
+                )
+            )
+            conn.execute(
+                text(
+                    f"ALTER TABLE strategy_positions "
+                    f"DROP CONSTRAINT IF EXISTS {_STRATEGY_POSITION_VERSION_UNIQUE}"
+                )
+            )
+            conn.execute(text(f"DROP INDEX IF EXISTS {_STRATEGY_POSITION_LEGACY_UNIQUE}"))
+            conn.execute(text(f"DROP INDEX IF EXISTS {_STRATEGY_POSITION_VERSION_UNIQUE}"))
+            conn.execute(
+                text(
+                    f"ALTER TABLE strategy_positions ADD CONSTRAINT {_STRATEGY_POSITION_VERSION_UNIQUE} "
+                    "UNIQUE (account_id, strategy_id, strategy_version_id, symbol)"
+                )
+            )
+        logger.info("Migrated strategy_positions to version-aware uniqueness (PostgreSQL)")
+        return
+
+    if dialect != "sqlite":
+        raise RuntimeError(f"Unsupported strategy_positions migration dialect: {dialect}")
+
+    with eng.begin() as conn:
+        conn.execute(
+            text(
+                """
+                CREATE TABLE strategy_positions_qp023_v2 (
+                    id INTEGER NOT NULL,
+                    account_id INTEGER NOT NULL,
+                    strategy_id VARCHAR(64) NOT NULL,
+                    strategy_version_id INTEGER DEFAULT 0 NOT NULL,
+                    symbol VARCHAR(32) NOT NULL,
+                    currency VARCHAR(16) NOT NULL,
+                    quantity FLOAT NOT NULL,
+                    avg_entry_price FLOAT NOT NULL,
+                    realized_pnl FLOAT NOT NULL,
+                    updated_at DATETIME NOT NULL,
+                    PRIMARY KEY (id),
+                    CONSTRAINT uq_strategy_position_acct_strat_version_sym
+                        UNIQUE (account_id, strategy_id, strategy_version_id, symbol)
+                )
+                """
+            )
+        )
+        conn.execute(
+            text(
+                """
+                INSERT INTO strategy_positions_qp023_v2 (
+                    id, account_id, strategy_id, strategy_version_id, symbol,
+                    currency, quantity, avg_entry_price, realized_pnl, updated_at
+                )
+                SELECT
+                    id, account_id, strategy_id, COALESCE(strategy_version_id, 0), symbol,
+                    currency, quantity, avg_entry_price, realized_pnl, updated_at
+                FROM strategy_positions
+                """
+            )
+        )
+        conn.execute(text("DROP TABLE strategy_positions"))
+        conn.execute(text("ALTER TABLE strategy_positions_qp023_v2 RENAME TO strategy_positions"))
+        conn.execute(
+            text(
+                "CREATE INDEX ix_strategy_positions_account_id "
+                "ON strategy_positions (account_id)"
+            )
+        )
+        conn.execute(
+            text(
+                "CREATE INDEX ix_strategy_positions_strategy_id "
+                "ON strategy_positions (strategy_id)"
+            )
+        )
+        conn.execute(
+            text(
+                "CREATE INDEX ix_strategy_positions_symbol "
+                "ON strategy_positions (symbol)"
+            )
+        )
+    logger.info("Migrated strategy_positions to version-aware uniqueness (SQLite)")
+
+
+def ensure_strategy_position_version_identity(target_engine: Any = None) -> None:
+    """Idempotently enforce version-aware StrategyPosition attribution with SQLite backup."""
+    eng = target_engine or engine
+    if _has_strategy_position_version_uniqueness(eng):
+        return
+    run_sqlite_migration_with_backup(eng, _migrate_strategy_position_version_identity)
+
+
 _schema_lock = threading.Lock()
 _settings_tables_ready_engine_id: Optional[int] = None
 _market_tables_ready_engine_id: Optional[int] = None
@@ -734,6 +892,7 @@ def ensure_trading_tables(target_engine=None) -> None:
             ],
         )
         _migrate_columns(eng)
+        ensure_strategy_position_version_identity(eng)
         if target_engine is None:
             _trading_tables_ready_engine_id = id(eng)
 
@@ -1084,6 +1243,7 @@ def init_db():
             Base.metadata.create_all(bind=engine, tables=missing_tables)
             existing_tables.update(t.name for t in missing_tables)
         _migrate_columns(engine, existing_tables=existing_tables)
+        ensure_strategy_position_version_identity(engine)
         _ensure_engine_partial_unique_indexes(engine)
         _settings_tables_ready_engine_id = id(engine)
         _market_tables_ready_engine_id = id(engine)

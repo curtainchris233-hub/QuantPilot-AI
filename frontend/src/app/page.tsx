@@ -269,7 +269,10 @@ export default function GlacierWorkbenchPage() {
     return {
       drawdownBudgetPct,
       portfolioMaxDrawdownPct: portfolioMax,
-      worstDrawdownPct: autopilot.data?.worst_drawdown_pct ?? null,
+      worstDrawdownPct:
+        (autopilot.data?.deployments?.length ?? 0) > 0
+          ? autopilot.data?.worst_drawdown_pct ?? null
+          : null,
       annualizedVolPct: diagSummary?.annualized_vol_pct ?? null,
       cvar95Pct: diagSummary?.cvar_95_1d_pct ?? null,
       nav: wb.portfolio.state === "ready" ? wb.portfolio.data.total_nav : null,

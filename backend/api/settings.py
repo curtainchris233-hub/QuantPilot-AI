@@ -49,6 +49,7 @@ from schemas.settings import (
 )
 from security.local_auth import QuantPilotHttpError
 from security.service_auth import gateway_auth_enabled
+from services.access_policy import resolve_access_capabilities
 
 logger = logging.getLogger(__name__)
 
@@ -228,23 +229,27 @@ def get_adapters_status():
 def _resolve_viewer_auth_summary(request: Request, is_private: bool) -> Dict[str, Any]:
     runtime_mode = get_effective_runtime_mode()
     if runtime_mode == "local_research":
-        return {
+        summary = {
             "runtime_mode": "local_research",
             "gateway_auth_enabled": False,
             "local_auth_enabled": True,
             "viewer_role": "local_owner",
             "access_tier": "LOCAL_RESEARCH",
         }
+        summary["capabilities"] = resolve_access_capabilities(summary)
+        return summary
     auth_on = gateway_auth_enabled()
     viewer_role = "admin" if is_private else "public"
     access_tier = "LOCAL_DEV" if not auth_on else ("ADMIN" if is_private else "PUBLIC_READ_ONLY")
-    return {
+    summary = {
         "runtime_mode": runtime_mode,
         "gateway_auth_enabled": auth_on,
         "local_auth_enabled": False,
         "viewer_role": viewer_role,
         "access_tier": access_tier,
     }
+    summary["capabilities"] = resolve_access_capabilities(summary)
+    return summary
 
 
 def _build_public_safe_subsystems(
@@ -288,10 +293,22 @@ def _build_public_safe_subsystems(
         except Exception:
             pass
 
-    mkt_status = "DOWN" if not db_ok else ("DEGRADED" if degraded_sources > 0 and healthy_sources == 0 else "HEALTHY")
+    mkt_status = (
+        "DOWN"
+        if not db_ok
+        else ("DEGRADED" if degraded_sources > 0 or cooldown_cnt > 0 else "HEALTHY")
+    )
     market_sub = {
         "status": mkt_status,
-        "label_zh": "行情与数据网关正常" if mkt_status == "HEALTHY" else ("部分上游源冷却降级" if mkt_status == "DEGRADED" else "数据库不可达"),
+        "label_zh": (
+            "行情与数据网关正常"
+            if mkt_status == "HEALTHY"
+            else (
+                f"部分行情源降级（正常 {healthy_sources}，降级 {degraded_sources}，冷却 {cooldown_cnt}）"
+                if mkt_status == "DEGRADED"
+                else "数据库不可达"
+            )
+        ),
         "healthy_sources": healthy_sources,
         "degraded_sources": degraded_sources,
         "cooldown_providers": cooldown_cnt,
@@ -432,6 +449,7 @@ def _build_public_safe_subsystems(
         ),
         "gateway_auth_enabled": auth_on,
         "viewer_role": viewer_role,
+        "capabilities": auth_summary.get("capabilities") or resolve_access_capabilities(auth_summary),
     }
 
     return {
@@ -465,6 +483,7 @@ def _build_subsystems_v2(
     runtime_mode = str(auth_summary.get("runtime_mode") or get_effective_runtime_mode())
     access_tier = str(auth_summary.get("access_tier") or "LOCAL_DEV")
     viewer_role = str(auth_summary.get("viewer_role") or "public")
+    access_capabilities = auth_summary.get("capabilities") or resolve_access_capabilities(auth_summary)
 
     # 1. auth — permission restriction is NEVER reported as offline
     if access_tier == "PUBLIC_READ_ONLY":
@@ -483,6 +502,7 @@ def _build_subsystems_v2(
                 "access_tier": access_tier,
                 "gateway_auth_enabled": bool(auth_summary.get("gateway_auth_enabled")),
                 "can_mutate": False,
+                "capabilities": access_capabilities,
             },
         }
     elif access_tier == "LOCAL_RESEARCH":
@@ -501,6 +521,7 @@ def _build_subsystems_v2(
                 "access_tier": "LOCAL_RESEARCH",
                 "local_auth_enabled": True,
                 "cloud_admin_isolated": True,
+                "capabilities": access_capabilities,
             },
         }
     else:
@@ -518,6 +539,7 @@ def _build_subsystems_v2(
                 "viewer_role": viewer_role,
                 "access_tier": access_tier,
                 "gateway_auth_enabled": bool(auth_summary.get("gateway_auth_enabled")),
+                "capabilities": access_capabilities,
             },
         }
 
@@ -567,9 +589,9 @@ def _build_subsystems_v2(
         df_label = "数据库不可达，行情缓存离线"
         df_next = "请恢复数据库连接后重试行情拉取。"
         df_blocks = True
-    elif cooldown_cnt > 0 or (degraded_src > 0 and healthy_src == 0):
+    elif cooldown_cnt > 0 or degraded_src > 0:
         df_status = "degraded"
-        df_fresh = "stale" if healthy_src == 0 else "fresh"
+        df_fresh = "stale" if healthy_src == 0 else "partial"
         df_label = f"部分行情源冷却降级（冷却 {cooldown_cnt}，异常 {degraded_src}）"
         df_next = "已自动切换备用行情源或回退本地缓存；待冷却期满后自动恢复。"
         df_blocks = False
@@ -590,7 +612,11 @@ def _build_subsystems_v2(
         "last_success_at": latest_sync,
         "freshness_seconds": None,
         "data_freshness": df_fresh,
-        "error": "UPSTREAM_COOLDOWN" if cooldown_cnt > 0 else (str(db_error) if not db_ok else None),
+        "error": (
+            "UPSTREAM_PARTIAL_DEGRADATION"
+            if degraded_src > 0
+            else ("UPSTREAM_COOLDOWN" if cooldown_cnt > 0 else (str(db_error) if not db_ok else None))
+        ),
         "next_action_zh": df_next,
         "blocks_operations": df_blocks,
         "details": {
@@ -882,7 +908,11 @@ def _build_subsystems_v2(
             "error": None,
             "next_action_zh": "桌面端仅用于研究分析，所有模拟/实盘委托均在云端统一风控执行。",
             "blocks_operations": True,
-            "details": {"execution_mode": "LOCAL_RESEARCH_ONLY", "kill_switch_active": False},
+            "details": {
+                "execution_mode": "LOCAL_RESEARCH_ONLY",
+                "kill_switch_active": False,
+                "capabilities": access_capabilities,
+            },
         }
     elif not db_ok:
         brk_entry = {
@@ -895,7 +925,11 @@ def _build_subsystems_v2(
             "error": str(db_error or "DB_UNAVAILABLE"),
             "next_action_zh": "数据库恢复前拒绝一切新委托。",
             "blocks_operations": True,
-            "details": {"execution_mode": exec_mode, "kill_switch_active": kill_active},
+            "details": {
+                "execution_mode": exec_mode,
+                "kill_switch_active": kill_active,
+                "capabilities": access_capabilities,
+            },
         }
     elif kill_active:
         brk_entry = {
@@ -913,6 +947,7 @@ def _build_subsystems_v2(
                 "kill_switch_active": True,
                 "unknown_outcome_orders": unknown_cnt,
                 "cancel_pending_orders": cancel_pending_cnt,
+                "capabilities": access_capabilities,
             },
         }
     elif unknown_cnt > 0:
@@ -931,6 +966,7 @@ def _build_subsystems_v2(
                 "kill_switch_active": False,
                 "unknown_outcome_orders": unknown_cnt,
                 "cancel_pending_orders": cancel_pending_cnt,
+                "capabilities": access_capabilities,
             },
         }
     else:
@@ -949,6 +985,7 @@ def _build_subsystems_v2(
                 "kill_switch_active": False,
                 "unknown_outcome_orders": 0,
                 "cancel_pending_orders": cancel_pending_cnt,
+                "capabilities": access_capabilities,
             },
         }
 
@@ -1198,11 +1235,11 @@ def get_reachability_probe(request: Request):
         },
         "total_latency_ms": total_ms,
         "capabilities": {
+            **auth_summary["capabilities"],
             "public_research": True,
             "public_screener": True,
             "public_backtest": True,
             "sse_quote_stream": True,
-            "can_execute_live": auth_summary["viewer_role"] == "admin",
             "cache_backend": cache_stats.get("backend_mode", "memory_lru"),
         },
         "checked_at": now_iso,

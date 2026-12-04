@@ -326,7 +326,7 @@ export function SettingsAppearanceZone({
       {/* 涨跌配色 */}
       <Row
         title="涨跌配色"
-        description="行情与 K 线的涨跌颜色规则；系统状态灯始终绿正常/红异常"
+        description="只改变行情与 K 线的涨跌颜色，不改变系统状态语义；正常、降级、过期、异常和未知各有独立状态。"
       >
         <div
           data-testid="market-color-scheme-card"

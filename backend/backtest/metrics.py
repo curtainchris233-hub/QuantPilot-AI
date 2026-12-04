@@ -8,6 +8,16 @@ import pandas as pd
 import quantstats.stats as qs_stats
 from scipy import stats as sp_stats
 
+from services.risk_contract import (
+    STATUS_AVAILABLE,
+    STATUS_NOT_COMPUTABLE,
+    TAIL_RISK_MIN_RETURNS,
+    build_risk_contract,
+    metric_contract,
+    sample_status,
+    tail_risk_metric_contracts,
+)
+
 
 def _finite_or_none(val: Any, digits: int = 2) -> Optional[float]:
     if val is None or isinstance(val, bool):
@@ -254,7 +264,7 @@ class BacktestMetricsCalculator:
       * Multi-timeframe `periods_per_year` support (`252`, `365`, `60m`, `1wk`, `1mo`).
     """
 
-    MIN_RETURNS_FOR_TAIL_RISK = 60
+    MIN_RETURNS_FOR_TAIL_RISK = TAIL_RISK_MIN_RETURNS
 
     @classmethod
     def calculate(
@@ -269,9 +279,19 @@ class BacktestMetricsCalculator:
         periods_per_year: int = 252,
         n_trials: int = 1,
         trials_sharpe_std: Optional[float] = None,
+        interval_label: Optional[str] = None,
+        valuation_currency: Optional[str] = None,
     ) -> Dict[str, Any]:
         if not equity_series or len(equity_series) < 2:
-            return cls._empty_metrics(initial_capital, benchmark_source, benchmark_symbol)
+            return cls._empty_metrics(
+                initial_capital,
+                benchmark_source,
+                benchmark_symbol,
+                periods_per_year=periods_per_year,
+                risk_free_rate=risk_free_rate,
+                interval_label=interval_label,
+                valuation_currency=valuation_currency,
+            )
 
         per_year = max(12, int(periods_per_year or 252))
         equities = np.array([float(e["equity"]) for e in equity_series], dtype=float)
@@ -290,12 +310,19 @@ class BacktestMetricsCalculator:
             else -100.0
         )
 
-        peaks = np.maximum.accumulate(equities)
-        drawdowns = (peaks - equities) / np.maximum(peaks, 1e-9)
-        trough_idx = int(np.argmax(drawdowns))
-        max_dd_pct = float(drawdowns[trough_idx]) * 100.0
-        peak_val = float(peaks[trough_idx])
-        peak_idx = int(np.argmax(equities[: trough_idx + 1])) if trough_idx >= 0 else 0
+        # The committed initial capital is a real peak even though it is not a
+        # dated equity observation.  Omitting it underestimates drawdown when
+        # the first marked valuation is already below cost.
+        valuation_points = np.concatenate((np.array([float(initial_capital)], dtype=float), equities))
+        peaks = np.maximum.accumulate(valuation_points)
+        drawdowns = (peaks - valuation_points) / np.maximum(peaks, 1e-9)
+        trough_aug_idx = int(np.argmax(drawdowns))
+        trough_idx = max(0, trough_aug_idx - 1)
+        max_dd_pct = float(drawdowns[trough_aug_idx]) * 100.0
+        peak_aug_idx = int(np.argmax(valuation_points[: trough_aug_idx + 1]))
+        peak_val = float(valuation_points[peak_aug_idx])
+        peak_date = dates[peak_aug_idx - 1] if peak_aug_idx > 0 else None
+        peak_kind = "INITIAL_CAPITAL" if peak_aug_idx == 0 else "EQUITY_POINT"
         recovered_date: Optional[str] = None
         if max_dd_pct > 1e-6:
             for k in range(trough_idx + 1, len(equities)):
@@ -304,13 +331,17 @@ class BacktestMetricsCalculator:
                     break
         drawdown_detail = {
             "depth_pct": round(max_dd_pct, 2),
-            "peak_date": dates[peak_idx] if dates else None,
+            "peak_date": peak_date,
+            "peak_kind": peak_kind,
             "trough_date": dates[trough_idx] if dates else None,
             "recovered_date": recovered_date,
             "recovered": recovered_date is not None or max_dd_pct <= 1e-6,
+            "method": "PEAK_TO_TROUGH_ON_NET_EQUITY_CURVE",
+            "initial_capital_included": True,
+            "sign_convention": "POSITIVE_MEANS_LOSS",
         }
         underwater_series = [
-            {"date": dates[idx], "drawdown_pct": round(-float(drawdowns[idx]) * 100.0, 2)}
+            {"date": dates[idx], "drawdown_pct": round(-float(drawdowns[idx + 1]) * 100.0, 2)}
             for idx in range(len(equities))
         ]
 
@@ -326,7 +357,9 @@ class BacktestMetricsCalculator:
 
         ddof = 1 if num_days > 1 else 0
         daily_std = float(np.std(daily_returns, ddof=ddof))
-        annual_vol_pct = daily_std * np.sqrt(per_year) * 100.0
+        annual_vol_pct: Optional[float] = (
+            daily_std * np.sqrt(per_year) * 100.0 if num_days >= 2 else None
+        )
 
         daily_rf = (1.0 + risk_free_rate) ** (1.0 / float(per_year)) - 1.0
         excess_returns = daily_returns - daily_rf
@@ -499,6 +532,76 @@ class BacktestMetricsCalculator:
             risk_free_rate=risk_free_rate,
         )
 
+        tail_contracts = tail_risk_metric_contracts(sample_count=num_days)
+        mdd_status = sample_status(len(equities), 1)
+        vol_status = (
+            sample_status(num_days, 2) if annual_vol_pct is not None else STATUS_NOT_COMPUTABLE
+        )
+        sharpe_status = STATUS_AVAILABLE if sharpe is not None else STATUS_NOT_COMPUTABLE
+        risk_contract = build_risk_contract(
+            scope="STRATEGY_BACKTEST",
+            scope_label_zh="策略历史回测（扣费后净值，单一账户计价币种）",
+            interval_label=interval_label,
+            start_date=dates[0] if dates else None,
+            end_date=dates[-1] if dates else None,
+            valuation_observations=len(equities),
+            return_samples=num_days,
+            periods_per_year=per_year,
+            currency={
+                "basis": "ACCOUNT_BASE_CURRENCY",
+                "code": valuation_currency,
+                "fx_conversion_applied": False,
+                "notes_zh": "回测指标只读取输入净值原币；若输入前已折算，调用方必须记录折算汇率与时间。",
+            },
+            costs={
+                "included_in_returns": True,
+                "commission_paid": round(total_commission, 2),
+                "slippage_paid": round(total_slippage, 2),
+                "total_fees_paid": round(total_cost, 2),
+                "cost_drag_pct": cost_drag_pct,
+                "method": "逐腿手续费与滑点求和；净值视为扣费后口径",
+            },
+            benchmark={
+                "symbol": benchmark_symbol,
+                "source": benchmark_source,
+                "return_comparison_available": benchmark_return_pct is not None,
+            },
+            metrics={
+                "max_drawdown_pct": metric_contract(
+                    status=mdd_status,
+                    method="扣费后净值峰值至谷值最大跌幅，初始资金计入初始峰",
+                    sample_count=len(equities),
+                    value_field="max_drawdown_pct",
+                    minimum_samples=1,
+                    details={
+                        "initial_capital_included": True,
+                        "sign_convention": "POSITIVE_MEANS_LOSS",
+                    },
+                ),
+                "annualized_volatility_pct": metric_contract(
+                    status=vol_status,
+                    method="相邻净值简单收益样本标准差（ddof=1）× √periods_per_year",
+                    sample_count=num_days,
+                    value_field="annualized_volatility_pct",
+                    minimum_samples=2,
+                ),
+                "sharpe_ratio": metric_contract(
+                    status=sharpe_status,
+                    method="超额简单收益均值 / 样本标准差 × √periods_per_year",
+                    sample_count=num_days,
+                    value_field="sharpe_ratio",
+                    minimum_samples=2,
+                    details={"risk_free_rate": round(risk_free_rate, 4)},
+                ),
+                **tail_contracts,
+            },
+            notes_zh=[
+                "最大回撤、波动率、夏普与尾部风险均基于同一净值序列和区间。",
+                "费用与滑点按逐腿记录汇总；年化收益按收益样本数与 periods_per_year 折算。",
+                "VaR/CVaR 在收益样本少于 60 时返回 null，并标记为历史不足。",
+            ],
+        )
+
         return {
             "initial_capital": initial_capital,
             "final_equity": round(final_equity, 2),
@@ -506,7 +609,7 @@ class BacktestMetricsCalculator:
             "annualized_return_pct": round(cagr_pct, 2),
             "max_drawdown_pct": round(max_dd_pct, 2),
             "drawdown_detail": drawdown_detail,
-            "annualized_volatility_pct": round(annual_vol_pct, 2),
+            "annualized_volatility_pct": round(annual_vol_pct, 2) if annual_vol_pct is not None else None,
             "var_95_1d_pct": var_95_1d_pct,
             "cvar_95_1d_pct": cvar_95_1d_pct,
             "sharpe_ratio": round(sharpe, 2) if sharpe is not None else None,
@@ -550,6 +653,7 @@ class BacktestMetricsCalculator:
             "regime_splits": regime_splits,
             "monthly_returns_matrix": monthly_returns_matrix,
             "underwater_series": underwater_series,
+            "risk_contract": risk_contract,
             "metric_notes": {
                 "sharpe_ratio": f"无风险利率 {risk_free_rate*100:.2f}%，按 {per_year} 周期样本标准差（ddof=1）年化",
                 "probabilistic_sharpe_pct": "考虑偏度/峰度后的概率夏普比（PSR）",
@@ -562,16 +666,80 @@ class BacktestMetricsCalculator:
 
     @classmethod
     def _empty_metrics(
-        cls, initial_capital: float, benchmark_source: str = "NONE", benchmark_symbol=None
+        cls,
+        initial_capital: float,
+        benchmark_source: str = "NONE",
+        benchmark_symbol=None,
+        *,
+        periods_per_year: int = 252,
+        risk_free_rate: float = 0.04,
+        interval_label: Optional[str] = None,
+        valuation_currency: Optional[str] = None,
     ) -> Dict[str, Any]:
+        per_year = max(12, int(periods_per_year or 252))
+        tail_contracts = tail_risk_metric_contracts(sample_count=0)
+        risk_contract = build_risk_contract(
+            scope="STRATEGY_BACKTEST",
+            scope_label_zh="策略历史回测（无净值样本）",
+            interval_label=interval_label,
+            start_date=None,
+            end_date=None,
+            valuation_observations=0,
+            return_samples=0,
+            periods_per_year=per_year,
+            currency={
+                "basis": "ACCOUNT_BASE_CURRENCY",
+                "code": valuation_currency,
+                "fx_conversion_applied": False,
+            },
+            costs={
+                "included_in_returns": True,
+                "commission_paid": 0.0,
+                "slippage_paid": 0.0,
+                "total_fees_paid": 0.0,
+                "cost_drag_pct": None,
+            },
+            benchmark={
+                "symbol": benchmark_symbol,
+                "source": benchmark_source,
+                "return_comparison_available": False,
+            },
+            metrics={
+                "max_drawdown_pct": metric_contract(
+                    status="NO_SAMPLE",
+                    method="扣费后净值峰值至谷值最大跌幅，初始资金计入初始峰",
+                    sample_count=0,
+                    value_field="max_drawdown_pct",
+                ),
+                "annualized_volatility_pct": metric_contract(
+                    status="NO_SAMPLE",
+                    method="相邻净值简单收益样本标准差（ddof=1）× √periods_per_year",
+                    sample_count=0,
+                    value_field="annualized_volatility_pct",
+                    minimum_samples=2,
+                ),
+                "sharpe_ratio": metric_contract(
+                    status="NO_SAMPLE",
+                    method="超额简单收益均值 / 样本标准差 × √periods_per_year",
+                    sample_count=0,
+                    value_field="sharpe_ratio",
+                    minimum_samples=2,
+                    details={"risk_free_rate": round(risk_free_rate, 4)},
+                ),
+                **tail_contracts,
+            },
+            notes_zh=[
+                "没有净值样本，所有风险指标返回 null；不得解释为 0 回撤或低风险。",
+            ],
+        )
         return {
             "initial_capital": initial_capital,
-            "final_equity": initial_capital,
-            "total_return_pct": 0.0,
-            "annualized_return_pct": 0.0,
-            "max_drawdown_pct": 0.0,
+            "final_equity": None,
+            "total_return_pct": None,
+            "annualized_return_pct": None,
+            "max_drawdown_pct": None,
             "drawdown_detail": None,
-            "annualized_volatility_pct": 0.0,
+            "annualized_volatility_pct": None,
             "var_95_1d_pct": None,
             "cvar_95_1d_pct": None,
             "sharpe_ratio": None,
@@ -596,14 +764,14 @@ class BacktestMetricsCalculator:
             "winning_trades": 0,
             "losing_trades": 0,
             "avg_holding_days": None,
-            "annual_turnover_pct": 0.0,
+            "annual_turnover_pct": None,
             "total_commission_paid": 0.0,
             "total_slippage_paid": 0.0,
             "total_fees_paid": 0.0,
-            "cost_drag_pct": 0.0,
-            "gross_return_pct": 0.0,
-            "risk_free_rate_used": 0.04,
-            "periods_per_year": 252,
+            "cost_drag_pct": None,
+            "gross_return_pct": None,
+            "risk_free_rate_used": round(risk_free_rate, 4),
+            "periods_per_year": per_year,
             "benchmark_symbol": benchmark_symbol,
             "benchmark_source": benchmark_source,
             "benchmark_curve_used": False,
@@ -615,4 +783,8 @@ class BacktestMetricsCalculator:
             "regime_splits": {},
             "monthly_returns_matrix": [],
             "underwater_series": [],
+            "risk_contract": risk_contract,
+            "metric_notes": {
+                "sample": "无净值样本：风险指标为 null，不代表 0 回撤或低风险。",
+            },
         }

@@ -42,7 +42,10 @@ export default function ScreenerPage() {
         <ScreenerPreviewPanel data={data} className="hidden min-w-0 md:flex" />
       </div>
 
-      <PatternRadarPanel watchlistGroups={data.watchlistGroups} />
+      <PatternRadarPanel
+        watchlistGroups={data.watchlistGroups}
+        watchlistTotal={data.universe?.watchlist_total ?? null}
+      />
       <ThemeRotationCard />
       <AnomalyRadarCard limit={8} />
 

@@ -23,6 +23,12 @@ class StrategySpecItem(FlexibleSchema):
 
 class BacktestRunResponse(FlexibleSchema):
     success: bool
+    result_id: str
+    execution_stage: str = "HISTORICAL_BACKTEST"
+    data_as_of: Optional[str] = None
+    runtime: Dict[str, Any] = {}
+    data_contract: Dict[str, Any] = {}
+    workflow: Dict[str, Any] = {}
     gate: Optional[Dict[str, Any]] = None
     strategy: Dict[str, Any] = {}
     execution_rules: Optional[Dict[str, Any]] = None
@@ -37,6 +43,20 @@ class BacktestRunResponse(FlexibleSchema):
     experiment_trial: Optional[Dict[str, Any]] = None
     request: Optional[Dict[str, Any]] = None
     completed_at: Optional[str] = None
+
+
+class BacktestRuntimeHealthResponse(FlexibleSchema):
+    status: str
+    ready: bool
+    checked_at_utc: str
+    cache_ttl_sec: int = 30
+    dependencies: Dict[str, Any] = {}
+    missing_dependencies: List[str] = []
+    python_version: Optional[str] = None
+    implementation: Optional[str] = None
+    probe_exit_code: Optional[int] = None
+    error_code: Optional[str] = None
+    message_zh: str
 
 
 class WalkForwardResponse(FlexibleSchema):

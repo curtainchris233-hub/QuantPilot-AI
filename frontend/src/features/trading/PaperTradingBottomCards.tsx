@@ -16,6 +16,7 @@ import {
   priceNative,
   qty,
   signedMoney,
+  strategyInstanceLabel,
   type FleetAggregate,
   type HoldingRow,
 } from "./paperTradingHelpers";
@@ -337,7 +338,12 @@ const TIER_TONE: Record<string, "positive" | "accent" | "caution" | "negative" |
 };
 
 function RankPanel({ arena, loading }: { arena: EngineShadowArenaResponse | null; loading: boolean }) {
-  const rows = useMemo(() => (arena?.leaderboard ?? []).slice(0, 10), [arena]);
+  const rows = useMemo(() => {
+    const unique = Array.from(
+      new Map((arena?.leaderboard ?? []).map((row) => [row.id, row])).values(),
+    );
+    return unique.sort((a, b) => a.rank - b.rank);
+  }, [arena]);
   if (rows.length === 0) {
     return (
       <EmptyBlock
@@ -373,7 +379,13 @@ function RankPanel({ arena, loading }: { arena: EngineShadowArenaResponse | null
                 <span className="block max-w-[300px] truncate text-micro font-medium text-ink" title={row.name_zh}>
                   {row.name_zh}
                 </span>
-                <span className="block truncate text-nano text-muted">{row.version_tag}</span>
+                <span
+                  className="num block truncate text-nano text-muted"
+                  title={`${strategyInstanceLabel(row)} · 版本标签 ${row.version_tag}`}
+                  data-strategy-instance={strategyInstanceLabel(row)}
+                >
+                  {strategyInstanceLabel(row)}
+                </span>
               </Td>
               <Td align="right">
                 <span className="num text-micro font-semibold text-accentStrong">{row.fitness_score.toFixed(1)}</span>
@@ -408,7 +420,7 @@ function RankPanel({ arena, loading }: { arena: EngineShadowArenaResponse | null
       </TableWrap>
       <div className="mt-1.5 flex flex-wrap items-center justify-between gap-1.5 text-nano text-muted">
         <span>
-          共 {arena?.total_strategies ?? rows.length} 套策略 · 展示前 {rows.length} 名 · 评分与分层来自后端竞技场
+          共 {arena?.total_strategies ?? rows.length} 套策略 · 展示 {rows.length} 个唯一实例 · 评分与分层来自后端竞技场
           {arena ? ` · 领跑 ${arena.champions_count} · 偏弱预警 ${arena.watch_count}` : ""}
         </span>
         <span>胜率字段样本不足时不展示百分比</span>
@@ -445,24 +457,34 @@ function PortfolioRiskPanel({
   const stats: { label: string; value: string; hint: string }[] = [
     {
       label: "组合最大回撤",
-      value: aggregate.maxDrawdownPct === null ? "不可用" : pct(aggregate.maxDrawdownPct, 2, false),
-      hint: "以初始资金为峰值起点",
+      value: aggregate.maxDrawdownPct === null ? "历史不足" : pct(aggregate.maxDrawdownPct, 2, false),
+      hint: aggregate.riskContract.maxDrawdownInitialCapitalIncluded
+        ? "合并模拟净值，以各账本初始资金为初始峰"
+        : "合并模拟净值；缺少完整初始资金时以首日净值为峰",
     },
     {
       label: "单策略最深回撤",
       value:
-        aggregate.worstStrategyDrawdownPct === null ? "不可用" : pct(-Math.abs(aggregate.worstStrategyDrawdownPct), 2, false),
+        aggregate.worstStrategyDrawdownPct === null
+          ? "历史不足"
+          : pct(-Math.abs(aggregate.worstStrategyDrawdownPct), 2, false),
       hint: "后端逐策略字段最大值",
     },
     {
       label: "年化波动率",
-      value: aggregate.annualizedVolPct === null ? "不可用" : `${aggregate.annualizedVolPct.toFixed(2)}%`,
-      hint: `${aggregate.curve.length} 个交易日样本`,
+      value:
+        aggregate.annualizedVolPct === null
+          ? "历史不足"
+          : `${aggregate.annualizedVolPct.toFixed(2)}%`,
+      hint: `${aggregate.riskContract.returnSamples} 个日收益样本 × √252`,
     },
     {
       label: "VaR（95%，1日）",
-      value: aggregate.var95Pct === null ? "不可用" : pct(aggregate.var95Pct, 2, false),
-      hint: "样本历史分位",
+      value: aggregate.var95Pct === null ? "历史不足" : pct(aggregate.var95Pct, 2, false),
+      hint:
+        aggregate.riskContract.tailRiskStatus === "INSUFFICIENT_SAMPLE"
+          ? `${aggregate.riskContract.returnSamples}/${aggregate.riskContract.tailRiskMinimumSamples} 个收益样本，暂不下结论`
+          : "历史 5% 分位（单日，正数亏损方向）",
     },
     {
       label: "前 3 大持仓集中度",

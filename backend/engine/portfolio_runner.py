@@ -9,10 +9,13 @@ from __future__ import annotations
 
 import json
 import logging
+import uuid
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from datetime import datetime, timezone
 from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple
 
 import database
+from backtest.runtime_health import ensure_backtest_runtime
 from data_gateway.gateway import gateway
 from engine.dsl_compiler import compile_strategy_dsl
 from engine.evolution import run_strategy_evolution
@@ -22,6 +25,107 @@ from library.catalog import get_library_item
 from models.engine_models import EngineStrategySource, EngineStrategyVersion
 
 logger = logging.getLogger(__name__)
+
+
+def _utc_now_iso() -> str:
+    return datetime.now(timezone.utc).isoformat()
+
+
+def _runtime_evidence(health: Mapping[str, Any]) -> Dict[str, Any]:
+    return {
+        key: health.get(key)
+        for key in ("status", "checked_at_utc", "python_version", "dependencies")
+    }
+
+
+def _attach_portfolio_identity(
+    res: Dict[str, Any],
+    *,
+    runtime_health: Mapping[str, Any],
+    data_as_of: Optional[str],
+    dataset_fingerprint: str,
+) -> Dict[str, Any]:
+    result_id = f"pbt_{uuid.uuid4().hex[:16]}"
+    res["result_id"] = result_id
+    res["execution_stage"] = "HISTORICAL_BACKTEST"
+    res["data_as_of"] = data_as_of
+    res["runtime"] = _runtime_evidence(runtime_health)
+    res["data_contract"] = {
+        "input_sha256": dataset_fingerprint,
+        "data_as_of": data_as_of,
+        "execution_rule": "NEXT_OPEN",
+        "historical_only": True,
+        "synthetic_results": False,
+        "costs_applied": bool(res.get("realistic_costs", True)),
+        "symbols_evaluated": int(res.get("symbols_evaluated") or 0),
+        "symbols_skipped": int(res.get("symbols_skipped") or 0),
+    }
+    res["workflow"] = {
+        "result_id": result_id,
+        "completed_stage": "HISTORICAL_BACKTEST",
+        "next_stage": "OUT_OF_SAMPLE_VALIDATION",
+        "next_stage_allowed": bool((res.get("equity_curve") or []) and (res.get("trades") or [])),
+        "reason_zh": (
+            "历史回测已产生真实净值与成交，可继续执行独立样本外验证。"
+            if res.get("trades")
+            else "本次回测没有成交样本，不能把下一步伪装成已通过；可调整策略或延长区间后重跑。"
+        ),
+        "completed_at": _utc_now_iso(),
+    }
+    return res
+
+
+def _attach_evolution_identity(
+    res: Dict[str, Any],
+    *,
+    runtime_health: Mapping[str, Any],
+    data_as_of: Optional[str],
+    dataset_fingerprint: str,
+) -> Dict[str, Any]:
+    result_id = f"evo_{uuid.uuid4().hex[:16]}"
+    verdict = str(res.get("verdict") or "REJECT").upper()
+    windows = res.get("windows") if isinstance(res.get("windows"), Mapping) else {}
+    is_win = windows.get("in_sample") if isinstance(windows, Mapping) else None
+    oos_win = windows.get("out_of_sample") if isinstance(windows, Mapping) else None
+    windows_valid = bool(
+        isinstance(is_win, Mapping)
+        and isinstance(oos_win, Mapping)
+        and is_win.get("end")
+        and oos_win.get("start")
+        and str(is_win["end"]) < str(oos_win["start"])
+    )
+    has_holdout = bool((res.get("champion") or {}).get("holdout_metrics"))
+    allowed = verdict != "REJECT" and windows_valid and has_holdout
+    if verdict == "REJECT":
+        reason = "样本外验证结论为不通过，禁止进入模拟运行。"
+    elif not windows_valid:
+        reason = "训练区间与样本外区间没有形成有效的先后隔离，禁止进入模拟运行。"
+    elif not has_holdout:
+        reason = "盲测保留区缺少真实结果，禁止进入模拟运行。"
+    else:
+        reason = "样本内外窗口已隔离且盲测结果已产出，可进入独立模拟运行任务。"
+    res["result_id"] = result_id
+    res["execution_stage"] = "OUT_OF_SAMPLE_VALIDATION"
+    res["data_as_of"] = data_as_of
+    res["runtime"] = _runtime_evidence(runtime_health)
+    res["data_contract"] = {
+        "input_sha256": dataset_fingerprint,
+        "data_as_of": data_as_of,
+        "execution_rule": "NEXT_OPEN",
+        "historical_only": True,
+        "synthetic_results": False,
+        "windows_non_overlapping": windows_valid,
+        "blind_holdout_available": has_holdout,
+    }
+    res["workflow"] = {
+        "result_id": result_id,
+        "completed_stage": "OUT_OF_SAMPLE_VALIDATION",
+        "next_stage": "SIMULATION",
+        "next_stage_allowed": allowed,
+        "reason_zh": reason,
+        "completed_at": _utc_now_iso(),
+    }
+    return res
 
 
 def _parse_json(raw: Optional[str], fallback: Any) -> Any:
@@ -240,6 +344,7 @@ def execute_portfolio_backtest_request(
     cancel_check: Optional[Callable[[], bool]] = None,
 ) -> Dict[str, Any]:
     """Resolve inputs, fetch data, and execute a multi-symbol portfolio backtest with 2x cost stress comparison."""
+    runtime_health = ensure_backtest_runtime()
     from engine.factors.analyzer import compute_dataset_fingerprint, record_research_trial
     from engine.risk_overlay import overlay_extra_symbols, parse_risk_overlay_config
 
@@ -392,6 +497,13 @@ def execute_portfolio_backtest_request(
         },
     )
     res["trial_uid"] = trial_rec.get("experiment_uid")
+    data_as_of = str(prepared.all_dates[-1]) if prepared.all_dates else None
+    _attach_portfolio_identity(
+        res,
+        runtime_health=runtime_health,
+        data_as_of=data_as_of,
+        dataset_fingerprint=ds_fp,
+    )
     if progress_cb is not None:
         progress_cb(3, 3, "COMPLETED")
     return res
@@ -406,6 +518,7 @@ def execute_evolution_request(
     cancel_check: Optional[Callable[[], bool]] = None,
 ) -> Dict[str, Any]:
     """Resolve inputs, fetch data, and run three-stage IS/OOS/Blind Holdout parameter evolution."""
+    runtime_health = ensure_backtest_runtime()
     strat = resolve_strategy_input(payload)
     prepared, universe_label = _resolve_and_prepare_data(
         payload,
@@ -437,4 +550,21 @@ def execute_evolution_request(
         cancel_check=cancel_check,
     )
     res["universe_label_zh"] = universe_label
+    try:
+        from engine.factors.analyzer import compute_dataset_fingerprint
+
+        dataset_fp = compute_dataset_fingerprint(
+            strat["universe_ref"],
+            sorted(prepared.ohlcv_by_symbol.keys()),
+            prepared.all_dates,
+        )
+    except Exception:
+        dataset_fp = str(res.get("code_hash") or "")
+    data_as_of = str(prepared.all_dates[-1]) if prepared.all_dates else None
+    _attach_evolution_identity(
+        res,
+        runtime_health=runtime_health,
+        data_as_of=data_as_of,
+        dataset_fingerprint=dataset_fp,
+    )
     return res

@@ -127,11 +127,15 @@ class ProviderResilienceController:
         rate_limit_cooldown_seconds: float = DEFAULT_RATE_LIMIT_COOLDOWN_SECONDS,
         failure_threshold: int = DEFAULT_FAILURE_THRESHOLD,
         default_max_concurrency: int = 4,
+        global_max_concurrency: int = 4,
     ) -> None:
         self._cooldown_seconds = float(cooldown_seconds)
         self._rate_limit_cooldown_seconds = float(rate_limit_cooldown_seconds)
         self._failure_threshold = max(1, int(failure_threshold))
         self._default_max_concurrency = max(1, int(default_max_concurrency))
+        self._global_max_concurrency = max(1, int(global_max_concurrency))
+        self._global_semaphore = threading.BoundedSemaphore(self._global_max_concurrency)
+        self._global_in_use = 0
 
         self._lock = threading.Lock()
         self._inflight: Dict[str, _InFlightCall] = {}
@@ -233,19 +237,37 @@ class ProviderResilienceController:
 
     @contextmanager
     def acquire_slot(self, provider: str, timeout: float = 10.0) -> Iterator[None]:
+        """Acquire both the process-wide request slot and the provider slot.
+
+        The process-wide cap is what prevents two background scans and two
+        interactive requests from multiplying their concurrency when they use
+        different providers.  The provider cap remains the tighter limit for
+        chatty upstreams.  Both semaphores are always released in reverse order.
+        """
+        acquired_global = self._global_semaphore.acquire(timeout=max(0.0, float(timeout)))
+        if not acquired_global:
+            raise TimeoutError("Global upstream request queue saturated")
+        with self._lock:
+            self._global_in_use += 1
         with self._lock:
             sem = self._semaphores.get(provider)
             if sem is None:
                 limit = self._provider_limits.get(provider, self._default_max_concurrency)
                 sem = threading.BoundedSemaphore(limit)
                 self._semaphores[provider] = sem
-        acquired = sem.acquire(timeout=timeout)
+        acquired = sem.acquire(timeout=max(0.0, float(timeout)))
         if not acquired:
+            with self._lock:
+                self._global_in_use = max(0, self._global_in_use - 1)
+            self._global_semaphore.release()
             raise TimeoutError(f"Provider {provider} concurrency queue saturated")
         try:
             yield
         finally:
             sem.release()
+            with self._lock:
+                self._global_in_use = max(0, self._global_in_use - 1)
+            self._global_semaphore.release()
 
     def run_coalesced(self, key: str, fn: Callable[[], T]) -> Tuple[T, bool]:
         """Deduplicate identical in-flight calls across threads.
@@ -328,6 +350,8 @@ class ProviderResilienceController:
                 "cooldown_skips": self._cooldown_skips,
                 "swr_refreshes": self._swr_refreshes,
                 "inflight_keys": len(self._inflight),
+                "global_max_concurrency": self._global_max_concurrency,
+                "global_in_use": self._global_in_use,
                 "failure_threshold": self._failure_threshold,
                 "cooldown_seconds": self._cooldown_seconds,
                 "providers": providers_out,

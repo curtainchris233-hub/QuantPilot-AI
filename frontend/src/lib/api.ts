@@ -9,6 +9,7 @@ import {
   ActiveSignals,
   AdapterStatus,
   AiInterpretation,
+  ApiError,
   AppConfig,
   BacktestRequest,
   BacktestResult,
@@ -45,6 +46,7 @@ export * from "./api/trading";
 export * from "./api/analytics";
 export * from "./api/intelligence";
 export * from "./api/engine";
+export * from "./api/search";
 
 /* ------------------------------------------------------------------ routes */
 
@@ -372,6 +374,11 @@ export type FundamentalSnapshot = {
   industry: string | null;
   market_cap: number | null;
   pe_ttm: number | null;
+  pe_ttm_raw?: number | null;
+  pe_ttm_status?: string | null;
+  pe_ttm_label_zh?: string | null;
+  pe_ttm_applicable?: boolean | null;
+  pe_ttm_comparable?: number | null;
   forward_pe: number | null;
   pb: number | null;
   ps_ttm: number | null;
@@ -390,6 +397,7 @@ export type FundamentalSnapshot = {
   dividend_yield: number | null;
   beta: number | null;
   next_earnings_days: number | null;
+  net_income?: number | null;
   provenance: Record<string, unknown>;
 };
 
@@ -403,6 +411,13 @@ export function fetchResearch(
   return request<ResearchBrief>(`/api/research/${sym}${qs}`, {
     timeoutMs: 60_000,
     signal: opts?.signal,
+  }).then((data) => {
+    if (!data || typeof data !== "object" || typeof data.canonical_symbol !== "string") {
+      throw new ApiError("研报接口返回空响应或缺少标的信息，无法确认研报可用。", {
+        code: "EMPTY_RESPONSE",
+      });
+    }
+    return data;
   });
 }
 

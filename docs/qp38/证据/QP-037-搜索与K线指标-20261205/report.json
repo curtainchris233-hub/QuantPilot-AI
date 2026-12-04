@@ -1,0 +1,51 @@
+{
+  "generatedAt": "2026-12-04T19:25:22.349Z",
+  "baseUrl": "http://127.0.0.1:3200",
+  "backendUrl": "http://127.0.0.1:8001",
+  "search": {
+    "query": "NVDA",
+    "rows": [
+      "NVDANVIDIA美股·股票·USD支持",
+      "NVDLNVDA 2X Long ETF美股·股票·USD支持"
+    ],
+    "activeDescendant": "glacier-global-search-listbox-option-0",
+    "url": "http://127.0.0.1:3200/stock/NVDL",
+    "searchResponses": [
+      {
+        "status": 200,
+        "path": "/api/search?q=NVDA&limit=20"
+      }
+    ],
+    "placeholderVisible": true
+  },
+  "indicator": {
+    "legendOn": "指标图例 · 多指标共振信号锻造台主图 · EMA快线主图 · EMA慢线主图 · 超级趋势线预览信号 60 个",
+    "seriesOn": "3",
+    "signalsOn": "60",
+    "legendVisibleOff": false,
+    "seriesOff": "0",
+    "signalsOff": "0",
+    "canvasVisible": true,
+    "pixelChanged": true
+  },
+  "pageErrors": [],
+  "consoleErrors": [],
+  "apiFailures": [],
+  "dom": {
+    "h1": "K线趋势",
+    "busyCount": 0,
+    "overflowPx": 0
+  },
+  "indicator-overlay-off-1366x768.png": {
+    "bytes": 25976,
+    "sha256": "610afc91d0019283f97de7e3ddd11ff22fda9c6b3e6283861748fc4eca9ec7f7"
+  },
+  "indicator-overlay-on-1366x768.png": {
+    "bytes": 67657,
+    "sha256": "4319419ec8a6ffba154b0667e08a8bc559e55033e8afd1f06085f95cb3bc8e8e"
+  },
+  "search-real-backend-1366x768.png": {
+    "bytes": 316901,
+    "sha256": "a8df42c72118d229bda48c455c67b4e7729e99367e84e4e5ea653149f3988cc8"
+  }
+}

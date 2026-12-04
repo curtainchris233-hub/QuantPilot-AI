@@ -212,6 +212,54 @@ export async function primeDeterministicPrefs(
   }, theme);
 }
 
+/**
+ * Freeze `Date` for screenshot runs so exchange-session badges and relative
+ * timestamps do not change between a weekday, a weekend, or a CI run.
+ * Timers are left untouched.
+ */
+export async function freezeDeterministicClock(
+  page: Page,
+  isoNow = "2026-12-04T04:45:00.000Z",
+): Promise<void> {
+  const fixed = Date.parse(isoNow);
+  if (!Number.isFinite(fixed)) throw new Error(`Invalid deterministic clock: ${isoNow}`);
+  await page.addInitScript((fixedNow: number) => {
+    const NativeDate = Date;
+    class FixedDate extends NativeDate {
+      constructor();
+      constructor(value: number | string | Date);
+      constructor(
+        year: number,
+        monthIndex: number,
+        date?: number,
+        hours?: number,
+        minutes?: number,
+        seconds?: number,
+        ms?: number,
+      );
+      constructor(...args: unknown[]) {
+        if (args.length === 0) super(fixedNow);
+        else if (args.length === 1) super(args[0] as number | string | Date);
+        else
+          super(
+            args[0] as number,
+            args[1] as number,
+            args[2] as number | undefined,
+            args[3] as number | undefined,
+            args[4] as number | undefined,
+            args[5] as number | undefined,
+            args[6] as number | undefined,
+          );
+      }
+      static now(): number {
+        return fixedNow;
+      }
+    }
+    Object.setPrototypeOf(FixedDate, NativeDate);
+    window.Date = FixedDate as DateConstructor;
+  }, fixed);
+}
+
 /* ============================ 页面健康度 ============================ */
 
 const BENIGN_CONSOLE_PATTERNS: RegExp[] = [

@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-from typing import Optional
-from fastapi import APIRouter, Query, status
+from typing import Any, Dict, Optional
+from fastapi import APIRouter, Body, Query, status
 
 from jobs.runner import local_job_manager
 from schemas.jobs import (
@@ -12,6 +12,9 @@ from schemas.jobs import (
     JobListResponse,
     JobRecordResponse,
     JobSubmittedResponse,
+    UniverseScanCreateRequest,
+    UniverseScanRunListResponse,
+    UniverseScanRunResponse,
 )
 
 router = APIRouter(prefix="/api/jobs", tags=["Local Research Jobs"])
@@ -44,6 +47,94 @@ def list_local_research_jobs(
 ):
     """List local research jobs ordered newest-first."""
     return local_job_manager.list_jobs(status=status_filter, job_type=job_type, limit=limit)
+
+
+@router.post(
+    "/universe-scans",
+    status_code=status.HTTP_202_ACCEPTED,
+    response_model=UniverseScanRunResponse,
+    response_model_exclude_unset=True,
+)
+def create_universe_scan(payload: UniverseScanCreateRequest = Body(default_factory=UniverseScanCreateRequest)):
+    """Create a durable full-watchlist/group scan and optionally start it."""
+    from services.universe_scan import create_scan_run, start_scan
+
+    run = create_scan_run(
+        scope_type=payload.scope_type,
+        scope_key=payload.scope_key,
+        idempotency_key=payload.idempotency_key,
+        explicit_limit=payload.explicit_limit,
+        batch_size=payload.batch_size,
+        max_workers=payload.max_workers,
+    )
+    if payload.start and not run.get("reused"):
+        run = start_scan(run["run_id"])
+    return run
+
+
+@router.get("/universe-scans", response_model=UniverseScanRunListResponse, response_model_exclude_unset=True)
+def list_universe_scans(limit: int = Query(default=20, ge=1, le=100)):
+    from services.universe_scan import list_scan_runs
+
+    return list_scan_runs(limit=limit)
+
+
+@router.get("/universe-scans/{run_id}", response_model=UniverseScanRunResponse, response_model_exclude_unset=True)
+def get_universe_scan(
+    run_id: str,
+    include_items: bool = Query(default=True),
+    item_limit: int = Query(default=200, ge=1, le=1000),
+    item_offset: int = Query(default=0, ge=0),
+):
+    from services.universe_scan import get_scan_run
+
+    try:
+        return get_scan_run(
+            run_id,
+            include_items=include_items,
+            item_limit=item_limit,
+            item_offset=item_offset,
+        )
+    except LookupError as exc:
+        from fastapi import HTTPException
+
+        raise HTTPException(status_code=404, detail={"code": "SCAN_RUN_NOT_FOUND", "message": str(exc)}) from exc
+
+
+@router.post(
+    "/universe-scans/{run_id}/cancel",
+    response_model=UniverseScanRunResponse,
+    response_model_exclude_unset=True,
+)
+def cancel_universe_scan(run_id: str):
+    from services.universe_scan import cancel_scan
+
+    try:
+        return cancel_scan(run_id)
+    except LookupError as exc:
+        from fastapi import HTTPException
+
+        raise HTTPException(status_code=404, detail={"code": "SCAN_RUN_NOT_FOUND", "message": str(exc)}) from exc
+
+
+@router.post(
+    "/universe-scans/{run_id}/retry",
+    response_model=UniverseScanRunResponse,
+    response_model_exclude_unset=True,
+)
+def retry_universe_scan(run_id: str):
+    from services.universe_scan import retry_scan_failures
+
+    try:
+        return retry_scan_failures(run_id)
+    except LookupError as exc:
+        from fastapi import HTTPException
+
+        raise HTTPException(status_code=404, detail={"code": "SCAN_RUN_NOT_FOUND", "message": str(exc)}) from exc
+    except ValueError as exc:
+        from fastapi import HTTPException
+
+        raise HTTPException(status_code=409, detail={"code": "SCAN_RETRY_UNAVAILABLE", "message": str(exc)}) from exc
 
 
 @router.get(

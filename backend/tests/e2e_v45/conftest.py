@@ -1291,7 +1291,10 @@ class V45ProviderHarness:
             return profile.intraday_4h_bars
         if profile.intraday_1h_bars is None:
             profile.intraday_1h_bars = generate_intraday_bars(
-                profile.bars, tz_name=profile.timezone, interval="60m", max_bars=420
+                # Four 4h bars can require up to four times as many 60m inputs.
+                # Keep enough genuine hourly sessions for strict local
+                # aggregation without falling back to synthetic native 4h data.
+                profile.bars, tz_name=profile.timezone, interval="60m", max_bars=1200
             )
         return profile.intraday_1h_bars
 

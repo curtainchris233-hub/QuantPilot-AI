@@ -12,6 +12,7 @@
 import clsx from "clsx";
 import { CalendarClock, ShieldAlert } from "lucide-react";
 import { Pill } from "@/components/ui";
+import { classifyPe } from "@/lib/financialSemantics";
 import type { ScoreResult, SymbolGuardsResponse } from "@/lib/api";
 import type { StockFundamentals } from "./useStockDetail";
 
@@ -114,11 +115,21 @@ export function buildRiskBullets({
 
   const pe = num(inv, "pe_ttm");
   const peg = num(inv, "peg_ratio");
-  if (pe !== null) {
+  const peSemantics = classifyPe(pe, fundamentals?.net_income, fundamentals?.asset_class);
+  if (peSemantics.applicable && peSemantics.comparable !== null) {
     bullets.push({
-      tone: pe >= 40 ? "caution" : "neutral",
-      text: `估值风险：市盈率(TTM) ${pe.toFixed(1)} 倍${peg !== null ? `，PEG ${peg.toFixed(2)}` : ""}，估值回落会放大回撤。`,
+      tone: peSemantics.comparable >= 40 ? "caution" : "neutral",
+      text: `估值风险：市盈率(TTM) ${peSemantics.comparable.toFixed(1)} 倍${peg !== null ? `，PEG ${peg.toFixed(2)}` : ""}，估值回落会放大回撤。`,
       source: "后端评分 investment 实测输入",
+    });
+  } else if (
+    peSemantics.status === "not_applicable_loss" ||
+    peSemantics.status === "not_applicable_zero_profit"
+  ) {
+    bullets.push({
+      tone: "caution",
+      text: `${peSemantics.label}，市盈率不能用于估值高低比较；估值风险权重已按不适用处理。`,
+      source: "后端评分 financial_semantics",
     });
   }
 

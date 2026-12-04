@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import clsx from "clsx";
 import { BellPlus, FlaskConical, Search, Sparkles } from "lucide-react";
@@ -29,13 +29,24 @@ import {
   Td,
   Th,
   fmtNumber,
+  LoadingBlock,
 } from "@/components/ui";
 import { useToast } from "@/components/motion";
 import { useViewer } from "@/lib/viewer";
+import {
+  PATTERN_BACKTEST_MAX_SYMBOLS,
+  PATTERN_SELECTION_LIMIT,
+  PATTERN_SCAN_MAX_SYMBOLS,
+  analyzePatternScanCoverage,
+  patternSelectionSummary,
+  resolvePatternUniverseScope,
+  togglePatternSelection,
+} from "@/features/screener/patternRadarHelpers";
 
 type Props = {
   watchlistGroups: ScreenerPoolSpec[];
   defaultUniverseRef?: string;
+  watchlistTotal?: number | null;
 };
 
 const QUICK_COMBOS: { label: string; keys: string[]; mode: "AND" | "OR"; desc: string }[] = [
@@ -45,10 +56,17 @@ const QUICK_COMBOS: { label: string; keys: string[]; mode: "AND" | "OR"; desc: s
   { label: "高位风险预警", keys: ["high_vol_stalling", "shooting_star", "supertrend_flip_bear"], mode: "OR", desc: "高位放量滞涨 / 流星线 / 超级趋势翻空" },
 ];
 
-export function PatternRadarPanel({ watchlistGroups, defaultUniverseRef }: Props) {
+export function PatternRadarPanel({
+  watchlistGroups,
+  defaultUniverseRef,
+  watchlistTotal = null,
+}: Props) {
   const { toast } = useToast();
   const { canMutate } = useViewer();
   const [catalog, setCatalog] = useState<EnginePatternCatalogResponse | null>(null);
+  const [catalogLoading, setCatalogLoading] = useState(true);
+  const [catalogError, setCatalogError] = useState<string | null>(null);
+  const [catalogReloadNonce, setCatalogReloadNonce] = useState(0);
   const [selectedKeys, setSelectedKeys] = useState<string[]>([
     "vol_contraction_squeeze",
     "breakout_20d_high",
@@ -60,17 +78,28 @@ export function PatternRadarPanel({ watchlistGroups, defaultUniverseRef }: Props
   );
   const [scanning, setScanning] = useState(false);
   const [scanResult, setScanResult] = useState<EnginePatternScanResponse | null>(null);
+  const [scanScopeTotal, setScanScopeTotal] = useState<number | null>(null);
   const [scanError, setScanError] = useState<string | null>(null);
 
   const [btLoading, setBtLoading] = useState(false);
   const [btResult, setBtResult] = useState<EngineSignalBacktestResponse | null>(null);
+  const [btError, setBtError] = useState<string | null>(null);
   const [subscribing, setSubscribing] = useState(false);
 
   useEffect(() => {
+    setCatalogLoading(true);
+    setCatalogError(null);
     fetchEnginePatterns()
-      .then(setCatalog)
-      .catch(() => {});
-  }, []);
+      .then((data) => {
+        setCatalog(data);
+        setCatalogError(null);
+      })
+      .catch((e) => {
+        setCatalog(null);
+        setCatalogError((e as ApiError)?.message || "形态目录读取失败");
+      })
+      .finally(() => setCatalogLoading(false));
+  }, [catalogReloadNonce]);
 
   useEffect(() => {
     if (!universeRef && watchlistGroups.length > 0) {
@@ -78,10 +107,37 @@ export function PatternRadarPanel({ watchlistGroups, defaultUniverseRef }: Props
     }
   }, [universeRef, watchlistGroups]);
 
-  const toggleKey = (k: string) => {
-    setSelectedKeys((prev) =>
-      prev.includes(k) ? prev.filter((x) => x !== k) : [...prev, k].slice(0, 8),
+  const patternTotal = useMemo(() => {
+    if (!catalog) return null;
+    const counted = catalog.groups.reduce(
+      (total, group) => total + group.patterns.length,
+      0,
     );
+    return Math.max(0, catalog.total_patterns || counted);
+  }, [catalog]);
+
+  const scope = useMemo(
+    () =>
+      resolvePatternUniverseScope({
+        universeRef,
+        watchlistGroups,
+        watchlistTotal,
+        scanLimit: PATTERN_SCAN_MAX_SYMBOLS,
+      }),
+    [universeRef, watchlistGroups, watchlistTotal],
+  );
+
+  const toggleKey = (key: string) => {
+    const next = togglePatternSelection(selectedKeys, key);
+    if (next.limitReached) {
+      toast({
+        tone: "warn",
+        title: `最多选择 ${PATTERN_SELECTION_LIMIT} 个形态`,
+        description: `已选 ${selectedKeys.length} 个；请先取消一个已选形态。`,
+      });
+      return;
+    }
+    setSelectedKeys(next.keys);
   };
 
   const handleScan = async () => {
@@ -91,12 +147,14 @@ export function PatternRadarPanel({ watchlistGroups, defaultUniverseRef }: Props
     }
     setScanning(true);
     setScanError(null);
+    setScanResult(null);
+    setScanScopeTotal(scope.knownTotal);
     try {
       const res = await scanEnginePatterns({
         universe_ref: universeRef,
         pattern_keys: selectedKeys,
         match_mode: matchMode,
-        max_symbols: 40,
+        max_symbols: PATTERN_SCAN_MAX_SYMBOLS,
       });
       setScanResult(res);
     } catch (e) {
@@ -107,8 +165,13 @@ export function PatternRadarPanel({ watchlistGroups, defaultUniverseRef }: Props
   };
 
   const handleBacktestCombo = async () => {
-    if (selectedKeys.length === 0) return;
+    if (selectedKeys.length === 0) {
+      toast({ tone: "danger", title: "请至少勾选 1 个 K 线或结构形态" });
+      return;
+    }
     setBtLoading(true);
+    setBtError(null);
+    setBtResult(null);
     try {
       const res = await backtestEngineSignal({
         pattern_keys: selectedKeys,
@@ -116,15 +179,26 @@ export function PatternRadarPanel({ watchlistGroups, defaultUniverseRef }: Props
         universe_ref: universeRef,
         primary_horizon: 10,
         period: "2y",
-        max_symbols: 15,
+        max_symbols: PATTERN_BACKTEST_MAX_SYMBOLS,
       });
       setBtResult(res);
     } catch (e) {
-      toast({ tone: "danger", title: (e as ApiError).message || "形态历史胜率检验失败" });
+      const message = (e as ApiError)?.message || "形态历史胜率检验失败";
+      setBtError(message);
+      toast({ tone: "danger", title: message });
     } finally {
       setBtLoading(false);
     }
   };
+
+  const scanCoverage = useMemo(
+    () => (scanResult ? analyzePatternScanCoverage(scanResult, scanScopeTotal) : null),
+    [scanResult, scanScopeTotal],
+  );
+
+  const retryCatalog = useCallback(() => {
+    setCatalogReloadNonce((value) => value + 1);
+  }, []);
 
   const handleSubscribe = async () => {
     if (!canMutate) {
@@ -153,12 +227,20 @@ export function PatternRadarPanel({ watchlistGroups, defaultUniverseRef }: Props
     <Card>
       <CardHeader
         title={
-          <span className="flex items-center gap-1.5 text-body">
-            <Sparkles className="h-4 w-4 text-accent" aria-hidden />
-            36 种 K 线与量价结构形态雷达（当前 {watchlistGroups.length} 个主题分组可用）
+          <span className="flex flex-wrap items-center gap-1.5 text-body">
+            <Sparkles className="h-4 w-4 shrink-0 text-accent" aria-hidden />
+            <span>
+              K 线与量价结构形态雷达（
+              {catalogLoading
+                ? "目录加载中"
+                : patternTotal === null
+                  ? "形态总数未知"
+                  : `共 ${patternTotal} 个形态`}
+              ）
+            </span>
           </span>
         }
-        description="按单根 K 线、多根组合、趋势突破、量价动能自由勾选形态；选出规则后可直接检验近 2 年真实胜率，或一键订阅每日收盘提醒。"
+        description={`按单根 K 线、多根组合、趋势突破、量价动能自由勾选形态；当前 ${watchlistGroups.length} 个自选主题分组可用。扫描与回测均有明确的单次标的数量上限，不会把部分范围写成全量结果。`}
         aside={
           <div className="flex flex-wrap items-center gap-1.5">
             <Button size="sm" variant="secondary" loading={btLoading} onClick={handleBacktestCombo} icon={<FlaskConical className="h-3.5 w-3.5" />}>
@@ -190,7 +272,9 @@ export function PatternRadarPanel({ watchlistGroups, defaultUniverseRef }: Props
                   {g.label_zh} ({g.count ?? g.symbols.length} 只)
                 </option>
               ))}
-              <option value="watchlist:all">全部自选池（按前 40 只）</option>
+              <option value="watchlist:all">
+                全部自选池（共 {watchlistTotal ?? "未返回"} 只；单次最多 {PATTERN_SCAN_MAX_SYMBOLS} 只）
+              </option>
             </optgroup>
             <optgroup label="经典市场池">
               <option value="pool:US">美股核心池</option>
@@ -203,6 +287,7 @@ export function PatternRadarPanel({ watchlistGroups, defaultUniverseRef }: Props
           <div className="flex items-center gap-1 rounded-pill border border-lineStrong bg-panelAlt p-0.5 text-micro">
             <button
               type="button"
+              aria-pressed={matchMode === "OR"}
               onClick={() => setMatchMode("OR")}
               className={clsx(
                 "rounded-pill px-2.5 py-0.5 font-medium transition-colors",
@@ -213,6 +298,7 @@ export function PatternRadarPanel({ watchlistGroups, defaultUniverseRef }: Props
             </button>
             <button
               type="button"
+              aria-pressed={matchMode === "AND"}
               onClick={() => setMatchMode("AND")}
               className={clsx(
                 "rounded-pill px-2.5 py-0.5 font-medium transition-colors",
@@ -223,9 +309,17 @@ export function PatternRadarPanel({ watchlistGroups, defaultUniverseRef }: Props
             </button>
           </div>
 
-          <span className="text-micro text-muted">
-            已勾选 <strong className="num text-ink">{selectedKeys.length}</strong> / 8 个形态
+          <span className="text-micro text-muted" aria-live="polite">
+            {patternSelectionSummary(selectedKeys.length, patternTotal)}
           </span>
+        </div>
+
+        <div className="flex flex-wrap gap-x-3 gap-y-1 rounded-control border border-line bg-panelAlt/45 px-2.5 py-1.5 text-nano text-muted">
+          <span className="min-w-0 break-words">
+            当前范围：<strong className="text-inkSoft">{scope.rangeText}</strong>
+          </span>
+          <span className="min-w-0 break-words">{scope.scanLimitText}</span>
+          <span>胜率回测单次最多 {PATTERN_BACKTEST_MAX_SYMBOLS} 只；超出范围不会被当作全量结果。</span>
         </div>
 
         {/* Quick Preset Combos */}
@@ -236,6 +330,11 @@ export function PatternRadarPanel({ watchlistGroups, defaultUniverseRef }: Props
               key={combo.label}
               type="button"
               title={combo.desc}
+              aria-pressed={
+                matchMode === combo.mode &&
+                selectedKeys.length === combo.keys.length &&
+                combo.keys.every((key) => selectedKeys.includes(key))
+              }
               onClick={() => {
                 setSelectedKeys(combo.keys);
                 setMatchMode(combo.mode);
@@ -248,7 +347,15 @@ export function PatternRadarPanel({ watchlistGroups, defaultUniverseRef }: Props
         </div>
 
         {/* 4 Pattern Groups */}
-        {catalog ? (
+        {catalogLoading ? (
+          <LoadingBlock label="正在读取完整形态目录…" rows={3} />
+        ) : catalogError ? (
+          <ErrorBlock
+            title="形态目录加载失败"
+            message={`${catalogError}。此时不显示预置形态或默认正常状态。`}
+            onRetry={retryCatalog}
+          />
+        ) : catalog && catalog.groups.length > 0 ? (
           <div className="grid grid-cols-1 gap-2.5 lg:grid-cols-2">
             {catalog.groups.map((grp) => (
               <div key={grp.id} className="rounded-control border border-line bg-panelAlt/50 p-2.5">
@@ -265,6 +372,7 @@ export function PatternRadarPanel({ watchlistGroups, defaultUniverseRef }: Props
                         type="button"
                         title={p.desc_zh}
                         onClick={() => toggleKey(p.key)}
+                        aria-pressed={active}
                         className={clsx(
                           "pressable rounded-pill border px-2 py-0.5 text-nano font-medium transition-colors",
                           active
@@ -282,16 +390,29 @@ export function PatternRadarPanel({ watchlistGroups, defaultUniverseRef }: Props
               </div>
             ))}
           </div>
-        ) : null}
+        ) : (
+          <EmptyBlock
+            title="形态目录为空"
+            description="后端明确返回了空目录；当前没有可勾选形态，也不会显示占位规则。"
+            action={
+              <Button size="sm" variant="secondary" onClick={retryCatalog}>
+                重新读取目录
+              </Button>
+            }
+          />
+        )}
 
         {/* Backtest Verdict Banner if run */}
         {btResult ? (
           <Notice
             tone={btResult.grade === "STRONG_EDGE" ? "success" : btResult.grade === "NO_EDGE" ? "warn" : "info"}
-            title={`近 2 年形态胜率体检（${btResult.universe_label_zh} · ${btResult.total_events} 次历史触发）`}
+            title={`近 2 年形态胜率体检（${btResult.universe_label_zh} · 请求 ${btResult.symbols_requested} 只 / 实际评估 ${btResult.symbols_evaluated} 只 · ${btResult.total_events} 次历史触发）`}
           >
             <div className="space-y-1.5">
               <p>{btResult.verdict_plain_zh}</p>
+              <p className="text-nano text-muted">
+                胜率回测按单次最多 {PATTERN_BACKTEST_MAX_SYMBOLS} 只执行；实际评估数量少于范围总数时，结论只代表已评估范围。
+              </p>
               <div className="flex flex-wrap gap-2 text-micro">
                 {(["1d", "5d", "10d", "20d"] as const).map((h) => {
                   const st = btResult.horizons[h];
@@ -315,25 +436,59 @@ export function PatternRadarPanel({ watchlistGroups, defaultUniverseRef }: Props
           </Notice>
         ) : null}
 
+        {btError ? (
+          <ErrorBlock
+            title="形态历史胜率检验失败"
+            message={`${btError}。旧结果已清空，不会用上一次回测冒充本次结果。`}
+            onRetry={handleBacktestCombo}
+          />
+        ) : null}
+
         {scanError ? <ErrorBlock title="形态扫描失败" message={scanError} onRetry={handleScan} /> : null}
 
-        {scanResult ? (
+        {scanResult && scanCoverage ? (
           scanResult.items.length === 0 ? (
-            <EmptyBlock
-              title={`本次扫描 ${scanResult.universe_label_zh}（${scanResult.symbols_scanned} 只），最新收盘无标的命中`}
-              description="可以切到「满足任一形态 (OR)」或放宽勾选组合后再扫描。"
-            />
+            <div className="space-y-2">
+              <div className="flex flex-wrap items-center gap-2 text-micro text-muted">
+                <Badge tone={scanCoverage.tone}>{scanCoverage.labelZh}</Badge>
+                <span>{scanCoverage.summaryText}</span>
+              </div>
+              <EmptyBlock
+                title={`本次扫描 ${scanResult.universe_label_zh}，已读取 ${scanCoverage.scannedCount} 只，最新收盘未返回命中`}
+                description={
+                  scanCoverage.partial
+                    ? "本次只覆盖部分范围，不能据此判断整个范围都没有命中。可改用 OR 模式、缩小范围或提高单次评估数量。"
+                    : "已返回范围内没有标的命中；可以切到「满足任一形态 (OR)」或放宽勾选组合后再扫描。"
+                }
+              />
+            </div>
           ) : (
             <div className="space-y-2">
-              <div className="flex flex-wrap items-center justify-between text-micro text-muted">
-                <span>
-                  扫描范围：<strong className="text-ink">{scanResult.universe_label_zh}</strong>（共{" "}
-                  <span className="num">{scanResult.symbols_scanned}</span> 只） · 今日命中{" "}
-                  <strong className="num text-accentStrong">{scanResult.matched_count}</strong> 只
+              <div className="flex flex-wrap items-center justify-between gap-2 text-micro text-muted">
+                <span className="inline-flex min-w-0 flex-wrap items-center gap-1.5">
+                  <Badge tone={scanCoverage.tone}>{scanCoverage.labelZh}</Badge>
+                  <span className="break-words">
+                    扫描范围：<strong className="text-ink">{scanResult.universe_label_zh}</strong> ·{" "}
+                    {scanCoverage.summaryText}
+                  </span>
                 </span>
                 <span>按命中形态数与量比排序 · 仅作技术面观察参考</span>
               </div>
-              <TableWrap>
+              {scanCoverage.reasons.length > 0 ? (
+                <div
+                  className={clsx(
+                    "rounded-control border px-2.5 py-1.5 text-nano",
+                    scanCoverage.partial
+                      ? "border-caution/35 bg-cautionSoft/65 text-caution"
+                      : "border-line bg-panelAlt/60 text-muted",
+                  )}
+                >
+                  {scanCoverage.reasons.map((reason) => (
+                    <div key={reason}>{reason}</div>
+                  ))}
+                </div>
+              ) : null}
+              <TableWrap minWidth="min-w-[820px]">
                 <thead>
                   <tr>
                     <Th>标的</Th>

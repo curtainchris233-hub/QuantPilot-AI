@@ -520,6 +520,7 @@ export function useTrendWorkbenchState() {
       activeIvKey,
       activeCutoffKey,
       selectedIndicatorRef,
+      selectedIndicatorRef.startsWith("src:") ? customIndicatorsQuery.dataUpdatedAt : 0,
     ],
     enabled: Boolean(
       selectedIndicatorRef && matchedAnalysis && matchedAnalysis.chanlun.bars.length >= 25,
@@ -538,7 +539,9 @@ export function useTrendWorkbenchState() {
       if (selectedIndicatorRef.startsWith("src:")) {
         const srcId = Number(selectedIndicatorRef.slice(4));
         const found = (customIndicatorsQuery.data?.items || []).find((it) => it.id === srcId);
-        if (!found) return null;
+        if (!found) {
+          throw new Error("自定义指标不存在，或指标库尚未加载完成。");
+        }
         return previewEngineIndicator({
           symbol: matchedAnalysis.canonical_symbol,
           interval: matchedAnalysis.effective_interval,

@@ -266,6 +266,8 @@ export function ChanlunChart({
     () => (matchedIndicator?.plots || []).filter((p) => p.overlay === false),
     [matchedIndicator],
   );
+  const indicatorPlotCount = matchedIndicator?.plots.length ?? 0;
+  const indicatorSignalCount = matchedIndicator?.signals.length ?? 0;
 
   useEffect(() => {
     // 默认副图是成交量（设计稿口径）；只有叠加了带副图曲线的指标时才自动切到副图指标，
@@ -1498,6 +1500,9 @@ export function ChanlunChart({
   return (
     <div
       ref={mainWrapRef}
+      data-testid="chanlun-chart"
+      data-indicator-series-count={indicatorPlotCount}
+      data-indicator-signal-count={indicatorSignalCount}
       onMouseLeave={() => {
         setHover(null);
         setHoverIdx(null);
@@ -1520,6 +1525,37 @@ export function ChanlunChart({
             {replayCutoffLabel ? `（截点 ${replayCutoffLabel}）` : ""}
           </span>
           <Pill tone="caution">REPLAY ORDER LOCK</Pill>
+        </div>
+      ) : null}
+
+      {matchedIndicator ? (
+        <div
+          data-testid="chanlun-indicator-legend"
+          role="status"
+          aria-live="polite"
+          className="mb-1 flex flex-wrap items-center gap-x-2 gap-y-1 rounded-control border border-accent/25 bg-accentSoft/35 px-2 py-1 text-nano text-inkSoft"
+        >
+          <span className="font-semibold text-accentStrong">
+            指标图例 · {matchedIndicator.name_zh}
+          </span>
+          {matchedIndicator.plots.map((plot) => (
+            <span
+              key={`${plot.name}-${plot.overlay === false ? "sub" : "main"}`}
+              className="inline-flex items-center gap-1"
+            >
+              <span
+                className="inline-block h-2 w-2 rounded-full"
+                style={{ backgroundColor: plot.color || "#06b6d4" }}
+                aria-hidden
+              />
+              <span>
+                {plot.overlay === false ? "副图" : "主图"} · {plot.name}
+              </span>
+            </span>
+          ))}
+          <span className={indicatorSignalCount > 0 ? "text-caution" : "text-muted"}>
+            预览信号 {indicatorSignalCount} 个
+          </span>
         </div>
       ) : null}
 
@@ -1580,7 +1616,10 @@ export function ChanlunChart({
       ) : null}
 
       {/* Main Candlestick + Coordinate-Synced ChanlunZhongshu/Plan Overlay */}
-      <div className="relative w-full overflow-hidden rounded-t-control border border-line">
+      <div
+        data-testid="chanlun-main-plot"
+        className="relative w-full overflow-hidden rounded-t-control border border-line"
+      >
         <div ref={mainContainerRef} className="w-full" style={{ height: effectiveHeight }} />
         <canvas
           ref={overlayCanvasRef}

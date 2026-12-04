@@ -2,7 +2,16 @@
 
 import dynamic from "next/dynamic";
 import { useState } from "react";
-import { Coins, Eye, Grid3X3, Lock, Wallet } from "lucide-react";
+import {
+  Ban,
+  Coins,
+  Eye,
+  Grid3X3,
+  Lock,
+  ShieldCheck,
+  UserRound,
+  Wallet,
+} from "lucide-react";
 import { ShadowAutopilotCockpit } from "@/components/ShadowAutopilotCockpit";
 import { ShadowAlphaArenaPanel } from "@/components/ShadowAlphaArenaPanel";
 const FormalSignalsAndVirtualAccountPanel = dynamic(
@@ -18,15 +27,16 @@ import {
   Button,
   Card,
   CardHeader,
+  EmptyBlock,
   LoadingBlock,
+  Notice,
   PageHead,
   Pill,
   SegmentedTabs,
-  TableWrap,
-  Td,
-  Th,
   type PillTone,
 } from "@/components/ui";
+import { useViewer } from "@/lib/viewer";
+import { liveRestrictionLabelZh } from "@/lib/accessCapabilities";
 
 export type VisitorTradingTab = "shadow_autopilot" | "portfolio_risk" | "onchain" | "safety_arch";
 
@@ -57,6 +67,24 @@ export const TRADING_MODE_META: Record<
 export function TradingVisitorHub({ initialTab }: { initialTab: VisitorTradingTab }) {
   const [vTab, setVTab] = useState<VisitorTradingTab>(initialTab);
   const [refreshTick, setRefreshTick] = useState(0);
+  const {
+    role,
+    canManagePaperAccount,
+    liveChannelEnabled,
+    canExecuteLive,
+    canPlaceRealOrders,
+    requiresSecondConfirmation,
+    liveRestrictionReason,
+    sessionError,
+  } = useViewer();
+  const roleLabel =
+    role === "admin" ? "管理员" : role === "local_owner" ? "本地研究所有者" : "公开访客";
+  const isPublicVisitor = role === "public";
+  const accessBannerTitle = isPublicVisitor
+    ? "当前为公开浏览模式"
+    : role === "admin"
+      ? "当前为管理员配置身份"
+      : "当前为本地研究身份";
 
   return (
     <div className="space-y-3.5">
@@ -67,13 +95,19 @@ export function TradingVisitorHub({ initialTab }: { initialTab: VisitorTradingTa
       >
         <div className="flex min-w-0 items-center gap-2.5 text-ink">
           <Lock className="h-4 w-4 shrink-0 text-accentStrong" aria-hidden />
-          <span>
-            <strong>当前为公开浏览模式</strong> · 共享模拟盘持仓与风控压测可免费浏览；邮件配置、共享模拟盘管理与券商风控需管理员登录。
+          <span className="min-w-0 break-words leading-relaxed">
+            <strong>{accessBannerTitle}</strong> · 共享模拟盘持仓与风控压测可免费浏览；管理员登录也不等于实盘许可，本前端始终不提供真实下单入口。
           </span>
         </div>
-        <Button variant="primary" size="sm" href="/login?next=/trading" className="shrink-0">
-          管理员登录
-        </Button>
+        {isPublicVisitor ? (
+          <Button variant="primary" size="sm" href="/login?next=/trading" className="shrink-0">
+            管理员登录
+          </Button>
+        ) : (
+          <Button variant="secondary" size="sm" href="/settings" className="shrink-0">
+            查看账户与权限
+          </Button>
+        )}
       </div>
 
       <PageHead
@@ -147,17 +181,22 @@ export function TradingVisitorHub({ initialTab }: { initialTab: VisitorTradingTa
                 title={
                   <span className="flex flex-wrap items-center gap-2">
                     <span>三档渐进资金安全架构与单策略实盘准入规范</span>
-                    <Badge tone="caution">架构说明与演示样例 · 无下单入口</Badge>
+                    <Badge tone="neutral">架构说明 · 无真实下单入口</Badge>
                   </span>
                 }
-                description="真实下单默认关闭；严禁未经历史独立考核、虚拟影子盘观察与人工独立授权的策略直接触碰真实资金。"
+                description="真实下单默认关闭且本前端不提供入口；严禁未经历史独立考核、虚拟影子盘观察与人工独立授权的策略直接触碰真实资金。"
               />
-              <div className="grid gap-3 border-t border-line p-4 lg:grid-cols-3">
+              <div
+                role="list"
+                aria-label="三档资金安全模式"
+                className="grid gap-3 border-t border-line p-4 lg:grid-cols-3"
+              >
                 {(["READ_ONLY_PAPER", "SEMI_AUTO", "LIVE_AUTO"] as const).map((m) => {
                   const meta = TRADING_MODE_META[m];
                   return (
                     <div
                       key={m}
+                      role="listitem"
                       className="flex flex-col justify-between rounded-subcard border border-line bg-panelSolid p-3.5"
                     >
                       <div>
@@ -192,51 +231,87 @@ export function TradingVisitorHub({ initialTab }: { initialTab: VisitorTradingTa
               <CardHeader
                 title={
                   <span className="flex flex-wrap items-center gap-2">
-                    <span>委托风控审计链只读示意</span>
-                    <Badge tone="caution">演示数据 · 非真实委托记录</Badge>
+                    <ShieldCheck className="h-4 w-4 shrink-0 text-accent" aria-hidden />
+                    <span>当前权限与真实执行边界</span>
+                    <Badge tone="neutral">无演示委托 · 无真实下单入口</Badge>
                   </span>
                 }
-                description="展示管理员视角下每一笔委托经过硬风控、黑天鹅复核与订单状态机的留痕格式。"
+                description="角色只说明身份，不证明模拟盘管理、实盘通道或真实下单许可。以下状态来自当前会话与后端能力；未明确返回时按未授权或未知显示。"
               />
-              <TableWrap>
-                <thead>
-                  <tr>
-                    <Th>演示场景</Th>
-                    <Th>标的 / 方向</Th>
-                    <Th>环境</Th>
-                    <Th>委托状态</Th>
-                    <Th>风控闸门审计结论（示例）</Th>
-                  </tr>
-                </thead>
-                <tbody>
-                  <tr>
-                    <Td className="text-micro text-muted">样例 1 · 半自动待复核</Td>
-                    <Td className="num font-semibold text-ink">NVDA · 买入</Td>
-                    <Td>
-                      <Pill tone="accent">模拟盘</Pill>
-                    </Td>
-                    <Td>
-                      <Pill tone="caution">待人工确认</Pill>
-                    </Td>
-                    <Td className="text-micro text-inkSoft">
-                      通过单笔风险 ≤ 1.5% 与 20 日流动性校验，等待人工复核批准
-                    </Td>
-                  </tr>
-                  <tr>
-                    <Td className="text-micro text-muted">样例 2 · 无止损硬拦截</Td>
-                    <Td className="num font-semibold text-ink">BTC-USDT · 买入</Td>
-                    <Td>
-                      <Pill tone="caution">测试网</Pill>
-                    </Td>
-                    <Td>
-                      <Pill tone="negative">风控拦截</Pill>
-                    </Td>
-                    <Td className="text-micro text-negative">
-                      开仓缺少有效止损防守价（强制止损保护已开启），已在本地网关拒绝
-                    </Td>
-                  </tr>
-                </tbody>
-              </TableWrap>
+              {sessionError ? (
+                <div className="border-t border-line p-3">
+                  <Notice tone="danger" title="会话与权限未能确认">
+                    <span className="text-micro">
+                      {sessionError}。权限已按最低级别处理，不能把当前页面视为已授权。
+                    </span>
+                  </Notice>
+                </div>
+              ) : null}
+              <dl className="grid gap-x-6 gap-y-2 border-t border-line px-4 py-3 text-micro sm:grid-cols-2 lg:grid-cols-3">
+                <div className="min-w-0">
+                  <dt className="text-muted">当前角色</dt>
+                  <dd className="mt-0.5 inline-flex items-center gap-1.5 font-semibold text-ink">
+                    <UserRound className="h-3.5 w-3.5 shrink-0 text-muted" aria-hidden />
+                    {roleLabel}
+                  </dd>
+                </div>
+                <div className="min-w-0">
+                  <dt className="text-muted">模拟盘管理</dt>
+                  <dd className={canManagePaperAccount ? "mt-0.5 font-semibold text-positive" : "mt-0.5 font-semibold text-muted"}>
+                    {canManagePaperAccount ? "已明确允许" : "未授权或未确认"}
+                  </dd>
+                </div>
+                <div className="min-w-0">
+                  <dt className="text-muted">实盘通道（后端）</dt>
+                  <dd className={liveChannelEnabled ? "mt-0.5 font-semibold text-caution" : "mt-0.5 font-semibold text-muted"}>
+                    {liveChannelEnabled ? "后端报告已配置，本前端仍锁定" : "关闭或未确认"}
+                  </dd>
+                </div>
+                <div className="min-w-0">
+                  <dt className="text-muted">后端实盘执行能力</dt>
+                  <dd className={canExecuteLive ? "mt-0.5 font-semibold text-caution" : "mt-0.5 font-semibold text-muted"}>
+                    {canExecuteLive ? "后端报告满足全部条件" : "未满足或无法核验"}
+                  </dd>
+                </div>
+                <div className="min-w-0">
+                  <dt className="text-muted">真实下单入口</dt>
+                  <dd className="mt-0.5 inline-flex items-center gap-1.5 font-semibold text-muted">
+                    <Ban className="h-3.5 w-3.5 shrink-0" aria-hidden />
+                    {canPlaceRealOrders ? "已提供" : "本前端固定不提供"}
+                  </dd>
+                </div>
+                <div className="min-w-0">
+                  <dt className="text-muted">二次确认</dt>
+                  <dd className="mt-0.5 font-semibold text-inkSoft">
+                    {requiresSecondConfirmation ? "要求二次确认" : "后端未要求"}
+                  </dd>
+                </div>
+                <div className="min-w-0 sm:col-span-2 lg:col-span-3">
+                  <dt className="text-muted">限制原因</dt>
+                  <dd className="mt-0.5 break-words text-inkSoft">
+                    {canExecuteLive
+                      ? "后端能力已明确满足；本前端仍不提供真实下单入口。"
+                      : liveRestrictionLabelZh(liveRestrictionReason)}
+                  </dd>
+                </div>
+              </dl>
+              <EmptyBlock
+                title="本页不展示演示委托或模拟样例"
+                description={
+                  canManagePaperAccount
+                    ? "模拟盘管理权限已明确；真实委托记录需从后端实际接口读取并显示加载、失败或空状态。当前说明页不预填任何订单。"
+                     : "当前身份未确认模拟盘管理权限，因此没有可展示的私有委托列表。管理员角色不等于实盘许可，管理员登录本身也不会自动获得真实下单能力。"
+                }
+                action={
+                  <Button
+                    href={isPublicVisitor ? "/login?next=/trading" : "/settings"}
+                    variant="secondary"
+                    size="sm"
+                  >
+                    {isPublicVisitor ? "登录查看账户与权限" : "查看账户与权限"}
+                  </Button>
+                }
+              />
             </Card>
           </div>
         ) : null}

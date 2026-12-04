@@ -1,0 +1,8 @@
+
+Running 1 test using 1 worker
+
+(node:3753) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+  ✓  1 [desktop-1366x768] › e2e/qp023-trading-instances.e2e.ts:9:3 › QP-023 real local strategy instance identity › shows all 16 same-name instances once with stable deployment/version identity (827ms)
+
+  1 passed (1.2s)

@@ -2360,7 +2360,7 @@ test.describe("QuantPilot AI v4.5.0 Web Workstation Smoke & 390px Responsive Sui
 
   test("renders V5.4 4-step strategy workflow, K-line Indicator V2 & ledger signal overlay, and consolidated trading tabs", async ({
     page,
-  }) => {
+  }, testInfo) => {
     // 1. /strategy: 回测视图顶端「创建规则 → 历史回测 → 样本外验证 → 模拟交易」验证流程 + 左配置右结果
     //    设计基准：docs/design/approved/reference/04-strategy.png（旧的四张大卡片说明已被批准设计替换）
     await page.goto("/strategy?tab=walk_forward", { waitUntil: "domcontentloaded" });
@@ -2383,6 +2383,26 @@ test.describe("QuantPilot AI v4.5.0 Web Workstation Smoke & 390px Responsive Sui
     }).toPass({ timeout: 20_000 });
     await indSelect.selectOption("tpl:01_signal_forge_multi_confluence");
     await expect(page.getByText(/已叠：多指标共振信号锻造台/)).toBeVisible();
+    const chart = page.getByTestId("chanlun-chart");
+    await expect(chart).toHaveAttribute("data-indicator-series-count", "1");
+    await expect(chart).toHaveAttribute("data-indicator-signal-count", "1");
+    const indicatorLegend = page.getByTestId("chanlun-indicator-legend");
+    await expect(indicatorLegend).toContainText("指标图例 · 多指标共振信号锻造台");
+    await expect(indicatorLegend).toContainText("主图 · EMA快线");
+    await expect(indicatorLegend).toContainText("预览信号 1 个");
+    const mainPlot = page.getByTestId("chanlun-main-plot");
+    await expect(mainPlot.locator("canvas").first()).toBeVisible();
+    await page.waitForTimeout(150);
+    const withIndicatorPixels = await mainPlot.screenshot();
+    await mainPlot.screenshot({ path: testInfo.outputPath("indicator-overlay-on.png") });
+    await page.getByRole("button", { name: "清除指标", exact: true }).click();
+    await expect(indicatorLegend).toBeHidden();
+    await expect(chart).toHaveAttribute("data-indicator-series-count", "0");
+    await expect(chart).toHaveAttribute("data-indicator-signal-count", "0");
+    await page.waitForTimeout(150);
+    const clearedPixels = await mainPlot.screenshot();
+    await mainPlot.screenshot({ path: testInfo.outputPath("indicator-overlay-off.png") });
+    expect(Buffer.compare(withIndicatorPixels, clearedPixels)).not.toBe(0);
     await expect(page.getByRole("button", { name: /策略账本信号/ })).toBeVisible();
 
     // 3. /trading: consolidated 5 primary tabs + virtual account & manual ownership bridge + ?tab=onchain deep link
@@ -2392,6 +2412,94 @@ test.describe("QuantPilot AI v4.5.0 Web Workstation Smoke & 390px Responsive Sui
 
     await page.goto("/trading?tab=onchain", { waitUntil: "domcontentloaded" });
     await expect(page.getByRole("button", { name: "链上现货六维风控" })).toBeVisible();
+  });
+
+  test("global search loads backend results, retries failures, shows support status and requires keyboard disambiguation", async ({
+    page,
+    isMobile,
+  }) => {
+    test.skip(isMobile, "桌面端顶栏搜索框在 390px 下收进移动菜单，本用例只验证桌面交互。");
+    let searchCalls = 0;
+    let failFirstSearch = true;
+    await page.route("**/api/search?*", async (route) => {
+      searchCalls += 1;
+      if (failFirstSearch) {
+        failFirstSearch = false;
+        return route.fulfill({
+          status: 503,
+          contentType: "application/json",
+          body: JSON.stringify({ detail: "搜索目录暂不可用", code: "SEARCH_BACKEND_DOWN" }),
+        });
+      }
+      return route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          items: [
+            {
+              symbol: "NVDA",
+              canonical_symbol: "NVDA",
+              name: "NVIDIA",
+              market: "US",
+              instrument_type: "EQUITY",
+              support_status: "supported",
+            },
+            {
+              symbol: "VOD.L",
+              canonical_symbol: "VOD.L",
+              name: "Vodafone",
+              market: "UK",
+              instrument_type: "EQUITY",
+              support_status: "needs_market_support",
+              support_reason_zh: "英国市场行情尚未接入",
+            },
+          ],
+          total: 3,
+          partial: true,
+          warnings: ["搜索目录只覆盖已接入市场"],
+        }),
+      });
+    });
+
+    await page.goto("/", { waitUntil: "domcontentloaded" });
+    const skipOnboarding = page.getByRole("button", { name: /跳过/ });
+    if (await skipOnboarding.isVisible().catch(() => false)) {
+      await skipOnboarding.click();
+    }
+
+    const search = page.getByRole("combobox", { name: "搜索股票代码、名称、市场与管理命令" });
+    await search.fill("NV");
+    await expect(page.getByText("搜索服务不可用").filter({ visible: true }).first()).toBeVisible();
+    expect(searchCalls).toBe(1);
+
+    await page.getByRole("button", { name: "重试搜索" }).filter({ visible: true }).first().click();
+    const options = page.getByRole("option");
+    await expect(options.filter({ hasText: "NVDA" })).toBeVisible();
+    await expect(options.filter({ hasText: "VOD.L" })).toBeVisible();
+    await expect(page.getByText("显示 2 / 共 3 · 部分").filter({ visible: true }).first()).toBeVisible();
+    await expect(page.getByText("搜索目录只覆盖已接入市场").filter({ visible: true }).first()).toBeVisible();
+
+    await search.focus();
+    await search.press("ArrowDown");
+    await search.press("Enter");
+    await expect(
+      page.getByText(/VOD\.L 当前为「待支持市场」/).filter({ visible: true }).first(),
+    ).toBeVisible();
+    await expect(page).not.toHaveURL(/\/stock\/VOD\.L/);
+
+    await search.fill("");
+    await search.fill("NV");
+    await expect(options.filter({ hasText: "NVDA" })).toBeVisible();
+    await search.focus();
+    await search.press("Enter");
+    await expect(
+      page.getByText(/找到 2 个可能匹配的标的/).filter({ visible: true }).first(),
+    ).toBeVisible();
+    await expect(page).not.toHaveURL(/\/stock\/NVDA/);
+    await search.press("ArrowDown");
+    await search.press("ArrowUp");
+    await search.press("Enter");
+    await expect(page).toHaveURL(/\/stock\/NVDA$/);
   });
 
   test("verifies zero horizontal overflow at 390px mobile viewport across core workstation routes", async ({

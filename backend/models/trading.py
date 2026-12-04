@@ -124,21 +124,29 @@ class ExecutionOrder(Base):
 
 
 class StrategyPosition(Base):
-    """Per-(account_id, strategy_id, symbol) position attribution ledger (`v4.4.0` Milestone M4).
+    """Per-(account_id, strategy_id, strategy_version_id, symbol) attribution ledger.
 
     Prevents multiple strategies or manual orders sharing the same broker account from
     contaminating each other's holding size or cross-liquidating sibling positions.
+    Version 0 is the explicit representation of an unversioned/manual order; using a
+    non-null key keeps the uniqueness contract portable across SQLite and PostgreSQL.
     """
 
     __tablename__ = "strategy_positions"
     __table_args__ = (
-        UniqueConstraint("account_id", "strategy_id", "symbol", name="uq_strategy_position_acct_strat_sym"),
+        UniqueConstraint(
+            "account_id",
+            "strategy_id",
+            "strategy_version_id",
+            "symbol",
+            name="uq_strategy_position_acct_strat_version_sym",
+        ),
     )
 
     id = Column(Integer, primary_key=True, autoincrement=True)
     account_id = Column(Integer, index=True, nullable=False)
     strategy_id = Column(String(64), index=True, nullable=False)
-    strategy_version_id = Column(Integer, nullable=True)
+    strategy_version_id = Column(Integer, default=0, server_default="0", nullable=False)
     symbol = Column(String(32), index=True, nullable=False)
     currency = Column(String(16), default="USD", nullable=False)
     quantity = Column(Float, default=0.0, nullable=False)

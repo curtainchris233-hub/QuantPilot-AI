@@ -145,9 +145,16 @@ function StrategyRowView({ row }: { row: StrategyRow }) {
         <div className="min-w-0">
           <span
             className="block truncate text-[12.5px] font-semibold leading-[17px] text-ink"
-            title={`${row.name}${row.rank !== null ? ` · 竞技场 #${row.rank}` : ""} · 评估 ${row.evaluations} 次 · 成交 ${row.trades} 笔`}
+            title={`${row.name} · ${row.instanceLabel}${row.rank !== null ? ` · 竞技场 #${row.rank}` : ""} · 评估 ${row.evaluations} 次 · 成交 ${row.trades} 笔`}
           >
             {row.name}
+          </span>
+          <span
+            className="num block truncate text-nano leading-[15px] text-muted"
+            title={`${row.instanceLabel} · 版本标签 ${row.versionTag}`}
+            data-strategy-instance={row.instanceLabel}
+          >
+            {row.instanceLabel}
           </span>
         </div>
       </td>
@@ -215,7 +222,11 @@ function StrategyRowView({ row }: { row: StrategyRow }) {
         <span className="num text-micro font-medium text-inkSoft">{row.allocationPct.toFixed(2)}%</span>
       </td>
       <td className="py-[3px] pl-1 text-right">
-        <span className="num text-micro text-down">{pct(-Math.abs(row.maxDrawdownPct), 2, false)}</span>
+        <span className="num text-micro text-down">
+          {row.maxDrawdownPct === null
+            ? "历史不足"
+            : pct(-Math.abs(row.maxDrawdownPct), 2, false)}
+        </span>
       </td>
     </tr>
   );

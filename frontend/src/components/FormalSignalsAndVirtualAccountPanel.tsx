@@ -378,6 +378,36 @@ export function FormalSignalsAndVirtualAccountPanel() {
             }
           />
 
+          <div
+            className="mb-3 flex flex-wrap items-center gap-x-4 gap-y-2 rounded-xl border border-border/60 bg-surface/60 px-3.5 py-2 text-micro text-muted"
+            title={signalsRes?.timezone_policy_zh || "按信号所属市场本地交易日判断"}
+          >
+            <span>
+              今日新增
+              <strong className="num ml-1 text-ink">{signalsRes?.today_new_count ?? 0}</strong>
+            </span>
+            <span>
+              当前有效
+              <strong className="num ml-1 text-ink">{signalsRes?.valid_now_count ?? 0}</strong>
+            </span>
+            <span>
+              已过期
+              <strong className="num ml-1 text-ink">{signalsRes?.expired_count ?? 0}</strong>
+            </span>
+            <span>
+              当前范围
+              <strong className="num ml-1 text-ink">{signalsRes?.scope_total_count ?? signalsRes?.count ?? 0}</strong>
+            </span>
+            {signalsRes?.as_of ? (
+              <span className="ml-auto">
+                计数时点
+                <time className="num ml-1 text-ink" dateTime={signalsRes.as_of}>
+                  {new Date(signalsRes.as_of).toLocaleString("zh-CN", { hour12: false })}
+                </time>
+              </span>
+            ) : null}
+          </div>
+
           {signalsRes?.posterior_stats &&
           (signalsRes.posterior_stats.evaluated_5d_count || signalsRes.posterior_stats.evaluated_20d_count) ? (
             <div className="mb-3 flex flex-wrap gap-4 rounded-xl border border-border/60 bg-surface/60 px-3.5 py-2 text-micro text-muted">

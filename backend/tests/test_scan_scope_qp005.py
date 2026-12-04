@@ -95,3 +95,42 @@ def test_watchlist_pool_explicit_max_is_disclosed(monkeypatch):
     )
     assert len(symbols) == 60
     assert "前 60" in label and "180" in label, label
+
+
+def test_watchlist_full_label_separates_source_identities_from_local_extras(monkeypatch):
+    monkeypatch.setattr(
+        "intelligence.workbench_service.get_watchlist",
+        lambda: {
+            "items": [
+                {"canonical_symbol": "NVDA", "symbol": "NVDA", "source_rank": 1},
+                {"canonical_symbol": "AAPL", "symbol": "AAPL", "source_rank": 2},
+                {"canonical_symbol": "MSFT", "symbol": "MSFT"},
+            ]
+        },
+    )
+    from engine.universe_resolver import resolve_universe
+
+    symbols, ref, label, _ = resolve_universe(universe_ref="watchlist:all", max_symbols=1000)
+    assert ref == "watchlist:all"
+    assert symbols == ["NVDA", "AAPL", "MSFT"]
+    assert "全量 3 只" in label
+    assert "源身份 2 只" in label
+    assert "本地额外 1 只" in label
+    assert "取前" not in label
+
+
+def test_watchlist_explicit_limit_label_says_explicit(monkeypatch):
+    monkeypatch.setattr(
+        "intelligence.workbench_service.get_watchlist",
+        lambda: {
+            "items": [
+                {"canonical_symbol": "NVDA", "symbol": "NVDA", "source_rank": 1},
+                {"canonical_symbol": "AAPL", "symbol": "AAPL", "source_rank": 2},
+            ]
+        },
+    )
+    from engine.universe_resolver import resolve_universe
+
+    symbols, _, label, _ = resolve_universe(universe_ref="watchlist:all", max_symbols=1)
+    assert symbols == ["NVDA"]
+    assert "显式限制前 1 / 共 2 只" in label

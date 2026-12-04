@@ -131,6 +131,7 @@ export function ScreenerResultsPanel({ data, className }: { data: ScreenerData; 
     pageSize,
     setPageSize,
     watchSet,
+    watchlistError,
     watchBusySym,
     toggleWatch,
     canAccessPrivate,
@@ -251,6 +252,16 @@ export function ScreenerResultsPanel({ data, className }: { data: ScreenerData; 
           共 <span className="num font-semibold text-inkSoft">{tabItems.length}</span> 只
         </span>
       </div>
+
+      {watchlistError ? (
+        <div className="px-4 pt-2">
+          <Notice tone="warn" title="个人自选状态读取失败">
+            <span className="text-micro">
+              {watchlistError}「自选观察」的数量和星标目前不可作为真实结果；筛选行情本身不受影响。
+            </span>
+          </Notice>
+        </div>
+      ) : null}
 
       {result.state === "idle" || result.state === "loading" ? (
         <LoadingBlock label={`正在扫描${activePoolLabel}的行情与三维评分…`} rows={6} />

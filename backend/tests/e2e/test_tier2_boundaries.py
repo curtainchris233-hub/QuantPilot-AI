@@ -1049,8 +1049,36 @@ def test_t2_f11_04_negative_earnings_pe_growth_penalized_cleanly(client, provide
     assert res.status_code == 200
     data = res.json()
     bd = data["breakdown"]["investment"]
-    assert bd["valuation"] < 35.0
+    prov = data["provenance"]["investment"]
+    trace = data["calculation_trace"]["investment_trace"]
+
+    assert prov["pe_ttm_status"] == "not_applicable_loss"
+    assert prov["pe_ttm_applicable"] is False
+    assert prov["pe_ttm_comparable"] is None
+    assert "pe_ttm" not in prov["measured_inputs"]
+    assert any("pe_ttm" in item for item in prov["not_applicable_inputs"])
+    assert prov["factor_status"]["valuation"] == "not_applicable"
+    assert trace["factor_status"]["valuation"] == "not_applicable"
+    assert bd["valuation"] == 50.0
+    assert trace["components"]["valuation"] == 50.0
+    assert trace["weights"]["valuation"] == 0.0
+
+    active_factors = [
+        key for key, status in trace["factor_status"].items() if status != "not_applicable"
+    ]
+    expected_base = sum(
+        trace["components"][key] * trace["weights"][key] for key in active_factors
+    ) / sum(trace["weights"][key] for key in active_factors)
+    assert trace["base_score"] == pytest.approx(expected_base, abs=0.01)
+    assert data["investment_score"] == pytest.approx(
+        max(0.0, min(100.0, trace["base_score"] + trace["uzi_modifier"])),
+        abs=0.1,
+    )
+
     assert bd["growth"] < 35.0
+    assert trace["factor_status"]["growth"] == "measured"
+    assert prov["measured_inputs"]["revenue_growth_yoy"] == pytest.approx(-0.20)
+    assert prov["measured_inputs"]["earnings_growth_yoy"] == pytest.approx(-0.30)
     assert 0.0 <= data["investment_score"] <= 100.0
 
 

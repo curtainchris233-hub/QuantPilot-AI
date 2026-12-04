@@ -42,6 +42,7 @@ from api import (
     jobs_router,
     sync_router,
     engine_router,
+    securities_router,
 )
 
 # Configure logging
@@ -198,6 +199,7 @@ app.include_router(strategy_lab_router)
 app.include_router(jobs_router)
 app.include_router(sync_router)
 app.include_router(engine_router)
+app.include_router(securities_router)
 
 
 @app.get("/healthz", include_in_schema=False)
@@ -222,6 +224,9 @@ def root():
             "/api/workbench/pulse",
             "/api/workbench/watchlist",
             "/api/workbench/watchlist/groups",
+            "/api/search",
+            "/api/securities/search",
+            "/api/securities/coverage",
             "/api/alerts",
             "/api/intelligence/news",
             "/api/intelligence/analyze-event",

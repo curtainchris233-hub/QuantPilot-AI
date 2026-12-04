@@ -20,6 +20,12 @@ from data_gateway.cache import (
     TTL_QUOTE,
     build_composite_market_cache_key,
 )
+from data_gateway.bar_validation import (
+    BarSeriesValidationError,
+    aggregate_60m_bars_to_4h_result,
+    validate_bar_series,
+)
+from data_gateway.contracts import normalize_data_time
 from data_gateway.providers import (
     BarFetchResult,
     MARKET_BAR_PROVIDERS,
@@ -96,6 +102,104 @@ logger = logging.getLogger(__name__)
 
 UPSERT_CHUNK_SIZE = 200
 HISTORY_START_GRACE_DAYS = 10
+
+
+def _contract_status_for_quality(quality_status: Any) -> str:
+    quality = str(quality_status or "").strip().upper()
+    if quality == QualityStatus.UNAVAILABLE:
+        return "UNAVAILABLE"
+    if quality == "STALE":
+        return "STALE"
+    if quality == "DELAYED":
+        return "DELAYED"
+    if quality in ("INVALID", "INVALID_PAYLOAD"):
+        return "INVALID_PAYLOAD"
+    return "OK"
+
+
+def _data_time_from_bars(bars: List[Dict[str, Any]]) -> Any:
+    if not bars:
+        return None
+    last = bars[-1]
+    for key in ("time", "datetime", "date", "label"):
+        value = last.get(key)
+        if value is not None and value != "":
+            return value
+    return None
+
+
+def _attach_quote_contract(
+    quote: Dict[str, Any],
+    *,
+    market: str,
+    currency: str,
+    data_time: Any = None,
+    status: Optional[str] = None,
+) -> Dict[str, Any]:
+    out = dict(quote)
+    out["market"] = out.get("market") or market
+    out["currency"] = out.get("currency") or currency
+    if "source" not in out:
+        out["source"] = "none"
+    if "fetched_at" not in out:
+        out["fetched_at"] = out.get("updated_at") or datetime.now(timezone.utc).isoformat()
+    out["data_time"] = normalize_data_time(
+        out.get("data_time") or data_time or out.get("updated_at")
+    )
+    if "status" not in out:
+        out["status"] = status or _contract_status_for_quality(out.get("quality_status"))
+    return out
+
+
+def _attach_provenance_contract(
+    provenance: Dict[str, Any],
+    *,
+    bars: List[Dict[str, Any]],
+    market: str,
+    currency: str,
+    data_time: Any = None,
+    status: Optional[str] = None,
+) -> Dict[str, Any]:
+    out = dict(provenance)
+    out["market"] = out.get("market") or market
+    out["currency"] = out.get("currency") or currency
+    out.setdefault("source", "none")
+    out.setdefault("fetched_at", datetime.now(timezone.utc).isoformat())
+    out["data_time"] = normalize_data_time(
+        data_time
+        if data_time is not None
+        else (_data_time_from_bars(bars) or out.get("data_time"))
+    )
+    if status is None:
+        if not bars:
+            status = "UNAVAILABLE"
+        else:
+            status = _contract_status_for_quality(out.get("quality_status"))
+    out["status"] = status
+    return out
+
+
+def _strict_gateway_bars(
+    bars: List[Dict[str, Any]],
+    *,
+    interval: str,
+    ident: Dict[str, str],
+    require_closed: bool,
+) -> tuple[List[Dict[str, Any]], Dict[str, Any], str]:
+    validation = validate_bar_series(
+        bars,
+        interval=interval,
+        market=ident.get("market"),
+        timezone_name=ident.get("timezone") or "UTC",
+        require_closed=require_closed,
+    )
+    if not validation.valid_bars:
+        status = "EMPTY" if validation.total_bars == 0 else "INVALID_PAYLOAD"
+    elif validation.rejections:
+        status = "PARTIAL"
+    else:
+        status = "OK"
+    return validation.valid_bars, validation.metadata(), status
 
 PERIOD_SPECS: Dict[str, Dict[str, Any]] = {
     "5d": {"days": 7, "months": 0, "years": 0, "yahoo_range": "5d", "tencent_count": 10},
@@ -868,7 +972,9 @@ class MarketDataGateway:
         *,
         prefer_raw: bool = False,
     ) -> Tuple[Optional[BarFetchResult], List[str]]:
-        providers = MARKET_BAR_PROVIDERS.get(ident["market"], MARKET_BAR_PROVIDERS["us_equity"])
+        providers = MARKET_BAR_PROVIDERS.get(ident["market"])
+        if providers is None:
+            return None, [f"unsupported_market:{ident['market']}"]
         skipped = skip_providers or set()
         tried: List[str] = []
         deferred_cooldown: List[str] = []
@@ -953,7 +1059,7 @@ class MarketDataGateway:
         prev_close = float(prev["close"])
         change = price - prev_close
         change_pct = (change / prev_close * 100.0) if prev_close > 0 else 0.0
-        return {
+        return _attach_quote_contract({
             "symbol": ident["input"],
             "canonical_symbol": ident["canonical"],
             "name": ident["canonical"],
@@ -981,7 +1087,7 @@ class MarketDataGateway:
             "fallback_chain_tried": list(tried),
             "cache_hit": cache_hit,
             "latency_ms": round(latency_ms, 2),
-        }
+        }, market=ident["market"], currency=ident["currency"], data_time=_data_time_from_bars(bars))
 
     def get_quote(self, symbol: str, force_refresh: bool = False) -> Dict[str, Any]:
         ident = resolve_symbol_identity(symbol)
@@ -996,7 +1102,11 @@ class MarketDataGateway:
                 out["canonical_symbol"] = canonical
                 out["cache_hit"] = True
                 out["latency_ms"] = 0.0
-                return out
+                return _attach_quote_contract(
+                    out,
+                    market=ident["market"],
+                    currency=ident["currency"],
+                )
 
         def _compute_quote() -> Dict[str, Any]:
             return self._fetch_quote_uncached(ident, cache_key, force_refresh=force_refresh)
@@ -1019,9 +1129,10 @@ class MarketDataGateway:
         tried: List[str] = []
         failed_live: Set[str] = set()
         deferred_cooldown: List[str] = []
-        quote_providers = MARKET_QUOTE_PROVIDERS.get(
-            ident["market"], MARKET_QUOTE_PROVIDERS["us_equity"]
-        )
+        quote_providers = MARKET_QUOTE_PROVIDERS.get(ident["market"])
+        if quote_providers is None:
+            quote_providers = []
+            tried.append(f"unsupported_market:{ident['market']}")
 
         def _try_quote(prov_name: str) -> Optional[Dict[str, Any]]:
             tried.append(prov_name)
@@ -1094,6 +1205,13 @@ class MarketDataGateway:
                     "cache_hit": False,
                     "latency_ms": round(total_ms, 2),
                 }
+                quote_data = _attach_quote_contract(
+                    quote_data,
+                    market=ident["market"],
+                    currency=ident["currency"],
+                    data_time=raw_quote.get("data_time") or raw_quote.get("timestamp"),
+                    status="OK",
+                )
                 self._save_quote_to_db(quote_data)
                 self.cache.set(cache_key, quote_data, ttl_seconds=TTL_QUOTE)
                 return dict(quote_data)
@@ -1163,7 +1281,13 @@ class MarketDataGateway:
             db_quote["fallback_chain_tried"] = tried
             db_quote["cache_hit"] = True
             db_quote["latency_ms"] = round(total_ms, 2)
-            return db_quote
+            return _attach_quote_contract(
+                db_quote,
+                market=ident["market"],
+                currency=ident["currency"],
+                data_time=db_quote.get("updated_at"),
+                status="STALE",
+            )
 
         db_bars, db_meta = self._load_bars_from_db(canonical)
         if db_bars:
@@ -1182,7 +1306,7 @@ class MarketDataGateway:
 
         # Tier 4: Explicit UNAVAILABLE (INV-01 — never fabricated, never cached, never persisted to DB)
         total_ms = (time.perf_counter() - total_t0) * 1000.0
-        return {
+        return _attach_quote_contract({
             "symbol": ident["input"],
             "canonical_symbol": canonical,
             "name": canonical,
@@ -1211,7 +1335,7 @@ class MarketDataGateway:
             "cache_hit": False,
             "latency_ms": round(total_ms, 2),
             "error": f"Real quote unavailable for {ident['input']}",
-        }
+        }, market=ident["market"], currency=ident["currency"], status="UNAVAILABLE")
 
     # ------------------------------------------------------------------
     # Historical OHLCV Bars (F5, MD-1, MD-2, H3, H9, MD-10)
@@ -1284,11 +1408,22 @@ class MarketDataGateway:
             ):
                 prov = dict(cached["provenance"])
                 prov["cache_hit"] = True
-                return list(cached["bars"]), prov
+                return list(cached["bars"]), _attach_provenance_contract(
+                    prov,
+                    bars=list(cached["bars"]),
+                    market=ident["market"],
+                    currency=ident["currency"],
+                )
 
         now_utc = datetime.now(timezone.utc)
         today_local = now_utc.astimezone(ZoneInfo(ident["timezone"])).date()
-        existing_bars, db_meta = self._load_bars_from_db(canonical)
+        existing_bars_raw, db_meta = self._load_bars_from_db(canonical)
+        existing_bars, existing_validation, existing_status = _strict_gateway_bars(
+            existing_bars_raw,
+            interval="1d",
+            ident=ident,
+            require_closed=False,
+        )
         plan = _plan_bar_sync(
             existing_bars,
             db_meta,
@@ -1326,7 +1461,13 @@ class MarketDataGateway:
                     {"bars": resampled, "provenance": provenance},
                     ttl_seconds=TTL_KLINE,
                 )
-                return resampled, provenance
+                return resampled, _attach_provenance_contract(
+                    provenance,
+                    bars=resampled,
+                    market=ident["market"],
+                    currency=ident["currency"],
+                    status=existing_status if existing_validation["rejected_count"] else "OK",
+                )
 
         # Live provider chain fetch
         bar_result, tried = self._fetch_live_bars_chain(
@@ -1335,6 +1476,24 @@ class MarketDataGateway:
             tencent_count=plan["tencent_count"],
             force_refresh=force_refresh,
         )
+
+        live_status = "OK"
+        if bar_result is not None and bar_result.bars:
+            valid_live_bars, live_validation, live_status = _strict_gateway_bars(
+                bar_result.bars,
+                interval="1d",
+                ident=ident,
+                require_closed=False,
+            )
+            if not valid_live_bars:
+                tried = _merge_unique(tried, ["strict_bar_validation"])
+                bar_result = None
+            else:
+                bar_result.bars = valid_live_bars
+                bar_result.meta = {
+                    **(bar_result.meta or {}),
+                    "bar_validation": live_validation,
+                }
 
         if bar_result is not None and bar_result.bars:
             db_mode = plan["db_mode"]
@@ -1456,7 +1615,13 @@ class MarketDataGateway:
                     {"bars": resampled, "provenance": provenance},
                     ttl_seconds=TTL_KLINE,
                 )
-                return resampled, provenance
+                return resampled, _attach_provenance_contract(
+                    provenance,
+                    bars=resampled,
+                    market=ident["market"],
+                    currency=ident["currency"],
+                    status=live_status,
+                )
 
         # All live providers failed -> DB cache fallback (STALE)
         if existing_bars:
@@ -1490,7 +1655,13 @@ class MarketDataGateway:
                 "adjustment_mode": adj_mode,
                 "split_guard": split_meta,
             }
-            return resampled, provenance
+            return resampled, _attach_provenance_contract(
+                provenance,
+                bars=resampled,
+                market=ident["market"],
+                currency=ident["currency"],
+                status=existing_status if existing_validation["rejected_count"] else "STALE",
+            )
 
         # Secondary offline fallback: warm LocalMarketStore Parquet snapshot (excluding USER_IMPORTED!)
         try:
@@ -1514,8 +1685,16 @@ class MarketDataGateway:
                     }
                     for b in snap_fallback["bars"]
                 ]
+                pq_valid, _pq_validation, pq_status = _strict_gateway_bars(
+                    pq_daily,
+                    interval="1d",
+                    ident=ident,
+                    require_closed=False,
+                )
+                if not pq_valid:
+                    raise ValueError("Parquet bars failed strict validation")
                 sliced_pq = _slice_bars_to_period(
-                    pq_daily, norm_period, today_local, allow_stale_anchor=True
+                    pq_valid, norm_period, today_local, allow_stale_anchor=True
                 )
                 resampled_pq = _resample_bars(sliced_pq, norm_interval)
                 tried = _merge_unique(tried, ["local_parquet_store"])
@@ -1532,7 +1711,13 @@ class MarketDataGateway:
                     "currency": ident["currency"],
                     "adjustment_mode": snap_fallback.get("adjustment") or "raw",
                 }
-                return resampled_pq, provenance
+                return resampled_pq, _attach_provenance_contract(
+                    provenance,
+                    bars=resampled_pq,
+                    market=ident["market"],
+                    currency=ident["currency"],
+                    status=pq_status,
+                )
         except Exception:
             pass
 
@@ -1549,7 +1734,13 @@ class MarketDataGateway:
             "currency": ident["currency"],
             "adjustment_mode": None,
         }
-        return [], provenance
+        return [], _attach_provenance_contract(
+            provenance,
+            bars=[],
+            market=ident["market"],
+            currency=ident["currency"],
+            status="UNAVAILABLE",
+        )
 
     def get_historical_bars(
         self,
@@ -1655,24 +1846,107 @@ class MarketDataGateway:
             if not force_refresh:
                 cached = self.cache.get(cache_key)
                 if isinstance(cached, dict) and isinstance(cached.get("bars"), list):
-                    prov = dict(cached.get("provenance") or {})
-                    prov["cache_hit"] = True
-                    return list(cached["bars"]), prov
+                    cache_bars, cache_validation, cache_status = _strict_gateway_bars(
+                        list(cached["bars"]),
+                        interval=target_iv,
+                        ident=ident,
+                        require_closed=True,
+                    )
+                    if cache_bars:
+                        prov = dict(cached.get("provenance") or {})
+                        prov["cache_hit"] = True
+                        prov["bar_validation"] = cache_validation
+                        return cache_bars, _attach_provenance_contract(
+                            prov,
+                            bars=cache_bars,
+                            market=ident["market"],
+                            currency=ident["currency"],
+                            status=cache_status,
+                        )
 
             tried: List[str] = []
             intraday_candidates: List[Tuple[str, Any]] = []
+
+            def _from_60m_if_needed(result: BarFetchResult) -> BarFetchResult:
+                if target_iv != "4h":
+                    return result
+                aggregation = aggregate_60m_bars_to_4h_result(
+                    result.bars,
+                    ident["timezone"],
+                    market=ident["market"],
+                    require_closed=True,
+                )
+                if not aggregation.bars:
+                    from data_gateway.bar_validation import UnsupportedAggregationError
+
+                    raise UnsupportedAggregationError(
+                        aggregation.error_code or "UNSUPPORTED_4H_AGGREGATION",
+                        aggregation.error_message or "60m source bars cannot form complete 4h bars",
+                        aggregation,
+                    )
+                return BarFetchResult(
+                    bars=aggregation.bars,
+                    source=result.source,
+                    adjustment_mode=result.adjustment_mode,
+                    meta={
+                        **(result.meta or {}),
+                        "aggregation": aggregation.metadata(),
+                        "aggregated_from": "60m",
+                    },
+                )
+
+            def _crypto_interval() -> str:
+                return "60m" if target_iv == "4h" else target_iv
+
+            provider_interval = "60m" if target_iv == "4h" else target_iv
             if ident["market"] == "crypto":
                 intraday_candidates.extend(
                     [
-                        ("okx_public", lambda: self._fetch_okx_public_bars(ident, interval=target_iv, limit=300)),
-                        ("binance_public", lambda: self._fetch_binance_public_bars(ident, interval=target_iv, limit=500)),
+                        (
+                            "okx_public",
+                            lambda: _from_60m_if_needed(
+                                self._fetch_okx_public_bars(
+                                    ident,
+                                    interval=_crypto_interval(),
+                                    limit=300,
+                                )
+                            ),
+                        ),
+                        (
+                            "binance_public",
+                            lambda: _from_60m_if_needed(
+                                self._fetch_binance_public_bars(
+                                    ident,
+                                    interval=_crypto_interval(),
+                                    limit=500,
+                                )
+                            ),
+                        ),
                     ]
                 )
             if ident.get("yahoo"):
                 intraday_candidates.extend(
                     [
-                        ("yahoo_v8", lambda: self._fetch_yahoo_v8_intraday_bars(ident, range_str=range_str, interval=target_iv)),
-                        ("yfinance", lambda: self._fetch_yfinance_intraday_bars(ident, period=range_str, interval=target_iv)),
+                        (
+                            "yahoo_v8",
+                            lambda: _from_60m_if_needed(
+                                self._fetch_yahoo_v8_intraday_bars(
+                                    ident,
+                                    range_str=range_str,
+                                    interval=provider_interval,
+                                )
+                            ),
+                        ),
+                        (
+                            "yfinance",
+                            lambda: _from_60m_if_needed(
+                                self._fetch_yfinance_intraday_bars(
+                                    ident,
+                                    period=range_str,
+                                    interval=provider_interval,
+                                )
+                            ),
+                        ),
                     ]
                 )
             if supports_polygon(ident):
@@ -1680,11 +1954,13 @@ class MarketDataGateway:
                 intraday_candidates.append(
                     (
                         "polygon",
-                        lambda: self._fetch_polygon_bars(
-                            ident,
-                            days_back=days_map.get(range_str, 31),
-                            interval=target_iv,
-                            adjusted=True,
+                        lambda: _from_60m_if_needed(
+                            self._fetch_polygon_bars(
+                                ident,
+                                days_back=days_map.get(range_str, 31),
+                                interval="60m" if target_iv == "4h" else target_iv,
+                                adjusted=True,
+                            )
                         ),
                     )
                 )
@@ -1696,6 +1972,27 @@ class MarketDataGateway:
                     res = fn()
                     elapsed_ms = (time.perf_counter() - t0) * 1000.0
                     if res.bars:
+                        strict_bars, validation_meta, validation_status = _strict_gateway_bars(
+                            res.bars,
+                            interval=target_iv,
+                            ident=ident,
+                            require_closed=True,
+                        )
+                        if not strict_bars:
+                            raise BarSeriesValidationError(
+                                validate_bar_series(
+                                    res.bars,
+                                    interval=target_iv,
+                                    market=ident["market"],
+                                    timezone_name=ident["timezone"],
+                                    require_closed=True,
+                                )
+                            )
+                        res.bars = strict_bars
+                        res.meta = {
+                            **(res.meta or {}),
+                            "bar_validation": validation_meta,
+                        }
                         self._record_health(prov_name, elapsed_ms, True)
                         fetched_iso = datetime.now(timezone.utc).isoformat()
                         qual = (
@@ -1730,7 +2027,17 @@ class MarketDataGateway:
                             "timezone": ident["timezone"],
                             "currency": ident["currency"],
                             "interval": target_iv,
+                            "bar_validation": validation_meta,
                         }
+                        if res.meta.get("aggregation"):
+                            prov["aggregation"] = res.meta["aggregation"]
+                        prov = _attach_provenance_contract(
+                            prov,
+                            bars=res.bars,
+                            market=ident["market"],
+                            currency=ident["currency"],
+                            status=validation_status,
+                        )
                         self.cache.set(cache_key, {"bars": res.bars, "provenance": prov}, ttl_seconds=180)
                         return res.bars, prov
                 except Exception as exc:
@@ -1772,8 +2079,16 @@ class MarketDataGateway:
                                 "is_closed": c_flag,
                             }
                         )
+                    restored, cache_validation, cache_status = _strict_gateway_bars(
+                        restored,
+                        interval=target_iv,
+                        ident=ident,
+                        require_closed=True,
+                    )
+                    if not restored:
+                        raise ValueError("Persisted intraday snapshot failed strict validation")
                     tried = _merge_unique(tried, ["local_parquet_store"])
-                    return restored, {
+                    prov = {
                         "source": snap_intra.get("source_id") or "local_parquet_store",
                         "quality_status": QualityStatus.STALE,
                         "fetched_at": snap_intra.get("fetched_at_utc") or datetime.now(timezone.utc).isoformat(),
@@ -1784,7 +2099,15 @@ class MarketDataGateway:
                         "timezone": ident["timezone"],
                         "currency": ident["currency"],
                         "interval": target_iv,
+                        "bar_validation": cache_validation,
                     }
+                    return restored, _attach_provenance_contract(
+                        prov,
+                        bars=restored,
+                        market=ident["market"],
+                        currency=ident["currency"],
+                        status=cache_status,
+                    )
             except Exception:
                 pass
 
@@ -1794,7 +2117,11 @@ class MarketDataGateway:
                 if ident["market"] == "a_share"
                 else f"当前上游 {label_zh} K 线暂不可用"
             )
-            return [], {
+            unavailable_status = "UNSUPPORTED" if target_iv == "4h" else "UNAVAILABLE"
+            unavailable_error = (
+                "UNSUPPORTED_4H_AGGREGATION" if target_iv == "4h" else "UPSTREAM_DATA_UNAVAILABLE"
+            )
+            prov = {
                 "source": "none",
                 "quality_status": QualityStatus.UNAVAILABLE,
                 "fetched_at": datetime.now(timezone.utc).isoformat(),
@@ -1806,7 +2133,15 @@ class MarketDataGateway:
                 "currency": ident["currency"],
                 "interval": target_iv,
                 "unavailable_reason": reason,
+                "error_code": unavailable_error,
             }
+            return [], _attach_provenance_contract(
+                prov,
+                bars=[],
+                market=ident["market"],
+                currency=ident["currency"],
+                status=unavailable_status,
+            )
 
         norm_iv = _normalize_interval(interval)
         default_period = "5y" if norm_iv == "1mo" else ("3y" if norm_iv == "1wk" else "1y")
@@ -1832,7 +2167,12 @@ class MarketDataGateway:
         ]
         prov_out = dict(prov)
         prov_out["interval"] = norm_iv
-        return normalized, prov_out
+        return normalized, _attach_provenance_contract(
+            prov_out,
+            bars=normalized,
+            market=ident["market"],
+            currency=ident["currency"],
+        )
 
     def get_or_fetch_market_snapshot(
         self,
@@ -1910,6 +2250,7 @@ class MarketDataGateway:
 
         if norm_iv in ("1h", "4h"):
             target_iv = "4h" if norm_iv == "4h" else "60m"
+            provider_iv = "60m" if target_iv == "4h" else target_iv
             use_range = (period or "3mo").strip().lower()
             if use_range not in ("5d", "1mo", "3mo", "6mo"):
                 use_range = "3mo"
@@ -1917,15 +2258,15 @@ class MarketDataGateway:
             if ident["market"] == "crypto":
                 intraday_chain.extend(
                     [
-                        ("okx_public", lambda: self._fetch_okx_public_bars(ident, interval=target_iv, limit=300)),
-                        ("binance_public", lambda: self._fetch_binance_public_bars(ident, interval=target_iv, limit=500)),
+                        ("okx_public", lambda: self._fetch_okx_public_bars(ident, interval=provider_iv, limit=300)),
+                        ("binance_public", lambda: self._fetch_binance_public_bars(ident, interval=provider_iv, limit=500)),
                     ]
                 )
             if ident.get("yahoo"):
                 intraday_chain.extend(
                     [
-                        ("yahoo_v8", lambda: self._fetch_yahoo_v8_intraday_bars(ident, range_str=use_range, interval=target_iv)),
-                        ("yfinance", lambda: self._fetch_yfinance_intraday_bars(ident, period=use_range, interval=target_iv)),
+                        ("yahoo_v8", lambda: self._fetch_yahoo_v8_intraday_bars(ident, range_str=use_range, interval=provider_iv)),
+                        ("yfinance", lambda: self._fetch_yfinance_intraday_bars(ident, period=use_range, interval=provider_iv)),
                     ]
                 )
             for pname, fn in intraday_chain:
@@ -1936,8 +2277,39 @@ class MarketDataGateway:
                     res = fn()
                     elapsed_ms = (time.perf_counter() - t0) * 1000.0
                     if res and res.bars:
+                        if target_iv == "4h":
+                            aggregation = aggregate_60m_bars_to_4h_result(
+                                res.bars,
+                                ident["timezone"],
+                                market=ident["market"],
+                                require_closed=True,
+                            )
+                            if not aggregation.bars:
+                                from data_gateway.bar_validation import UnsupportedAggregationError
+
+                                raise UnsupportedAggregationError(
+                                    aggregation.error_code or "UNSUPPORTED_4H_AGGREGATION",
+                                    aggregation.error_message
+                                    or "60m source bars cannot form complete 4h bars",
+                                    aggregation,
+                                )
+                            fetched_bars = list(aggregation.bars)
+                        else:
+                            strict_validation = validate_bar_series(
+                                res.bars,
+                                interval="60m",
+                                market=ident["market"],
+                                timezone_name=ident["timezone"],
+                                require_closed=True,
+                            )
+                            if not strict_validation.valid_bars:
+                                raise BarSeriesValidationError(strict_validation)
+                            fetched_bars = strict_validation.valid_bars
+                            res.meta = {
+                                **(res.meta or {}),
+                                "bar_validation": strict_validation.metadata(),
+                            }
                         self._record_health(pname, elapsed_ms, True)
-                        fetched_bars = list(res.bars)
                         eff_source = res.source
                         eff_quality = (
                             QualityStatus.REALTIME

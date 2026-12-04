@@ -9,10 +9,12 @@ import {
   buildFleetAggregate,
   buildRiskAlerts,
   deploymentsInScope,
+  maxDrawdownFromInitial,
   money,
   pct,
   priceNative,
   resolveLiveLock,
+  strategyInstanceLabel,
   strategyTypeLabel,
   type FleetAccountState,
 } from "../features/trading/paperTradingHelpers";
@@ -120,6 +122,30 @@ function account(
 }
 
 describe("buildFleet：只从后端字段推折算率", () => {
+  it("16 个同名部署按唯一部署 ID 保留，并显示稳定实例与版本身份", () => {
+    const items = Array.from({ length: 16 }, (_, index) =>
+      deployment({
+        id: 1001 + index,
+        version_id: 501 + index,
+        version_tag: "same-tag",
+        name_zh: "同名策略",
+        initial_capital: 10_000 + index,
+      }),
+    );
+    const { deployments } = buildFleet(status([...items, items[0]]));
+
+    expect(deployments).toHaveLength(16);
+    expect(new Set(deployments.map((item) => item.id)).size).toBe(16);
+    expect(new Set(deployments.map((item) => item.instanceLabel)).size).toBe(16);
+    expect(deployments.every((item) => item.name_zh === "同名策略")).toBe(true);
+    expect(deployments[0].instanceLabel).toBe("实例 D1001 · 版本 V501");
+    expect(deployments[15].instanceLabel).toBe("实例 D1016 · 版本 V516");
+  });
+
+  it("实例身份只取后端部署和版本 ID，不取名称或列表顺序", () => {
+    expect(strategyInstanceLabel({ id: 88, version_id: 17 })).toBe("实例 D88 · 版本 V17");
+  });
+
   it("用 equity_usd / current_equity 推出非美元账本折算率", () => {
     const { deployments, cnyRate } = buildFleet(
       status([
@@ -272,6 +298,67 @@ describe("buildFleetAggregate：真实合并净值", () => {
     expect(one.dayPnlDisplay).toBeNull();
   });
 
+  it("已知合并净值序列以初始资金为初始峰，最大回撤与首页后端同口径", () => {
+    // 100,000 -> 95,000 -> 92,000 -> 100,000 = 8%
+    expect(maxDrawdownFromInitial([95_000, 92_000, 100_000], 100_000)).toBeCloseTo(-8, 8);
+    expect(maxDrawdownFromInitial([90_000, 95_000, 85_000], 100_000)).toBeCloseTo(-15, 8);
+    expect(maxDrawdownFromInitial([], 100_000)).toBeNull();
+  });
+
+  it("单策略回撤全缺失时返回 null，不伪造 0% 回撤", () => {
+    const missing = deployment({ id: 7, max_drawdown_pct: undefined as unknown as number });
+    const result = buildFleetAggregate({
+      deployments: buildFleet(status([missing])).deployments,
+      accounts: { 7: account(7, [point("2026-01-01", 100_000), point("2026-01-02", 99_000)]) },
+      cnyRate: 7.2,
+      status: status([missing]),
+      arena: null,
+      scope: "all",
+      failedLedgerIds: [],
+    });
+    expect(result.worstStrategyDrawdownPct).toBeNull();
+    expect(result.strategies[0].maxDrawdownPct).toBeNull();
+    expect(result.riskMetrics.find((metric) => metric.key === "worst_dd")?.value).toBe("历史不足");
+  });
+
+  it("无净值、无交易的无样本策略即使后端字段为 0，也不当作 0% 回撤", () => {
+    const emptyDep = deployment({ id: 10, max_drawdown_pct: 0, total_evaluations: 0, total_virtual_trades: 0 });
+    const result = buildFleetAggregate({
+      deployments: buildFleet(status([emptyDep])).deployments,
+      accounts: { 10: account(10, []) },
+      cnyRate: 7.2,
+      status: status([emptyDep]),
+      arena: null,
+      scope: "all",
+      failedLedgerIds: [],
+    });
+    expect(result.worstStrategyDrawdownPct).toBeNull();
+    expect(result.strategies[0].maxDrawdownPct).toBeNull();
+    expect(result.riskContract.returnSamples).toBe(0);
+    expect(result.riskContract.tailRiskStatus).toBe("NO_SAMPLE");
+    expect(result.riskMetrics.find((metric) => metric.key === "worst_dd")?.value).toBe("历史不足");
+  });
+
+  it("VaR 不足 60 个收益样本时明确历史不足，不把样本短缺当作低风险", () => {
+    const dep = deployment({ id: 8, max_drawdown_pct: 2 });
+    const curve = Array.from({ length: 30 }, (_, idx) =>
+      point(`2026-02-${String(idx + 1).padStart(2, "0")}`, 100_000 + idx * 100),
+    );
+    const result = buildFleetAggregate({
+      deployments: buildFleet(status([dep])).deployments,
+      accounts: { 8: account(8, curve) },
+      cnyRate: 7.2,
+      status: status([dep]),
+      arena: null,
+      scope: "all",
+      failedLedgerIds: [],
+    });
+    expect(result.riskContract.returnSamples).toBe(29);
+    expect(result.riskContract.tailRiskStatus).toBe("INSUFFICIENT_SAMPLE");
+    expect(result.var95Pct).toBeNull();
+    expect(result.riskMetrics.find((metric) => metric.key === "var")?.value).toBe("历史不足");
+  });
+
   it("traded 范围只统计已有评估/交易的账本", () => {
     const deployments = buildFleet(
       status([
@@ -281,6 +368,37 @@ describe("buildFleetAggregate：真实合并净值", () => {
     ).deployments;
     expect(deploymentsInScope(deployments, "all")).toHaveLength(2);
     expect(deploymentsInScope(deployments, "traded").map((d) => d.id)).toEqual([1]);
+  });
+
+  it("同名实例聚合保留 16 个唯一策略行且身份标签不重复", () => {
+    const items = Array.from({ length: 16 }, (_, index) =>
+      deployment({
+        id: 2001 + index,
+        version_id: 801 + index,
+        name_zh: "同名策略",
+        total_evaluations: 1,
+      }),
+    );
+    const result = buildFleetAggregate({
+      deployments: buildFleet(status(items)).deployments,
+      accounts: Object.fromEntries(
+        items.map((item, index) => [
+          item.id,
+          account(item.id, [point("2026-02-01", 100_000 + index)]),
+        ]),
+      ),
+      cnyRate: 7.2,
+      status: status(items),
+      arena: null,
+      scope: "all",
+      failedLedgerIds: [],
+    });
+
+    expect(result.totalCount).toBe(16);
+    expect(result.strategies).toHaveLength(16);
+    expect(new Set(result.strategies.map((row) => row.id)).size).toBe(16);
+    expect(new Set(result.strategies.map((row) => row.instanceLabel)).size).toBe(16);
+    expect(result.strategies.every((row) => row.name === "同名策略")).toBe(true);
   });
 });
 

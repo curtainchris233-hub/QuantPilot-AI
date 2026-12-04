@@ -37,7 +37,6 @@ export type StockFundamentals = FundamentalSnapshot & {
   name?: string | null;
   market?: string | null;
   market_timezone?: string | null;
-  net_income?: number | null;
   operating_cash_flow?: number | null;
   total_assets?: number | null;
   total_liabilities?: number | null;

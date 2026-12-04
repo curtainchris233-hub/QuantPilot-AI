@@ -46,6 +46,54 @@ logging.basicConfig(
 logger = logging.getLogger("QuantPilotWorker")
 
 
+def _evaluate_daily_report_job(
+    brief: Dict[str, Any],
+    delivery: Optional[Dict[str, Any]],
+    *,
+    include_alerts: bool,
+) -> tuple[str, str, int]:
+    """Derive job status from a persisted report and its delivery ledger, not function return alone."""
+    report_id = brief.get("id")
+    markdown = str(brief.get("markdown") or "").strip()
+    if report_id in (None, "") or not markdown:
+        return "FAILED", "DAILY_REPORT_NOT_GENERATED", 1
+    if not include_alerts:
+        return "OK", None, 0
+    delivery = delivery or {}
+    failed = int(delivery.get("failed_count") or 0)
+    unconfigured = int(delivery.get("unconfigured_count") or 0)
+    sent = int(delivery.get("sent_count") or 0)
+    deduped = int(delivery.get("deduped_count") or 0)
+    skipped_reason = str(delivery.get("skipped_reason") or "")
+    if failed > 0:
+        return "FAILED", "DAILY_REPORT_DELIVERY_FAILED", failed
+    if unconfigured > 0 or skipped_reason or (sent == 0 and deduped == 0):
+        return "DEGRADED", "DAILY_REPORT_DELIVERY_INCOMPLETE", max(1, unconfigured)
+    return "OK", None, 0
+
+
+def _evaluate_weekly_digest_job(
+    digest: Dict[str, Any],
+    push_res: Optional[Dict[str, Any]],
+    *,
+    include_alerts: bool,
+) -> tuple[str, str, int]:
+    if not str(digest.get("markdown") or "").strip() or not str(digest.get("period_key") or "").strip():
+        return "FAILED", "WEEKLY_DIGEST_NOT_GENERATED", 1
+    if not include_alerts:
+        return "OK", None, 0
+    dispatch = (push_res or {}).get("dispatch") or {}
+    failed = int(dispatch.get("failed_count") or 0)
+    sent = int(dispatch.get("sent_count") or 0)
+    deduped = int(dispatch.get("deduped_count") or 0)
+    skipped = int(dispatch.get("skipped_count") or 0)
+    if failed > 0:
+        return "FAILED", "WEEKLY_DIGEST_DELIVERY_FAILED", failed
+    if skipped > 0 or (sent == 0 and deduped == 0):
+        return "DEGRADED", "WEEKLY_DIGEST_DELIVERY_UNCONFIGURED", max(1, skipped)
+    return "OK", None, 0
+
+
 def _prepare_worker_db() -> None:
     """Initialize DB tables, durable BackgroundJobRun lease schema, and recover any expired runs."""
     init_db()
@@ -290,16 +338,21 @@ def run_brief(
         try:
             from services.realtime_monitor import record_job_run
 
-            failed_d = int((delivery_summary or {}).get("failed_count", 0))
+            job_status, job_error, job_errors = _evaluate_daily_report_job(
+                brief,
+                delivery_summary,
+                include_alerts=include_alerts,
+            )
             record_job_run(
                 "daily_report",
-                status="FAILED" if failed_d > 0 else "OK",
+                status=job_status,
                 started_at=started_at,
                 scanned_count=len(symbols),
                 events_created=int(brief.get("l1_count", 0)) + int(brief.get("l2_count", 0)),
                 notifications_sent=int((delivery_summary or {}).get("sent_count", 0)),
-                errors_count=failed_d,
+                errors_count=job_errors,
                 summary={"date": date_str, "trigger": "worker_brief"},
+                error_detail=job_error,
             )
         except Exception:
             pass
@@ -416,10 +469,16 @@ def run_daily_report(
                     }
 
             try:
-                failed_d = int((delivery or {}).get("failed_count", 0))
                 eval_cnt = int((brief.get("report") or {}).get("counts", {}).get("evaluated", 0))
                 fail_cnt = int((brief.get("report") or {}).get("counts", {}).get("failed", 0))
-                job_st = "FAILED" if failed_d > 0 else ("DEGRADED" if (eval_cnt == 0 and fail_cnt > 0) else "OK")
+                job_st, job_error, delivery_errors = _evaluate_daily_report_job(
+                    brief,
+                    delivery,
+                    include_alerts=include_alerts,
+                )
+                if job_st == "OK" and eval_cnt == 0 and fail_cnt > 0:
+                    job_st = "DEGRADED"
+                    job_error = "DAILY_REPORT_HAS_NO_EVALUATED_SYMBOLS"
                 record_job_run(
                     "daily_report",
                     status=job_st,
@@ -427,8 +486,9 @@ def run_daily_report(
                     scanned_count=eval_cnt + fail_cnt,
                     events_created=int(brief.get("l1_count", 0)) + int(brief.get("l2_count", 0)),
                     notifications_sent=int((delivery or {}).get("sent_count", 0)),
-                    errors_count=failed_d + fail_cnt,
+                    errors_count=delivery_errors + fail_cnt,
                     summary={"date": date_str, "evaluated": eval_cnt, "failed_quotes": fail_cnt},
+                    error_detail=job_error,
                     business_key=bkey,
                     lease_owner=lease["owner_id"],
                 )
@@ -589,11 +649,19 @@ def run_weekly_digest(
         try:
             from services.realtime_monitor import record_job_run
 
+            job_status, job_error, job_errors = _evaluate_weekly_digest_job(
+                digest,
+                push_res,
+                include_alerts=include_alerts,
+            )
+
             record_job_run(
                 "weekly_digest",
-                status="OK",
+                status=job_status,
                 started_at=started_at,
                 summary={"period_key": period_key},
+                errors_count=job_errors,
+                error_detail=job_error,
             )
         except Exception:
             pass
@@ -606,6 +674,92 @@ def run_weekly_digest(
             "week_end": digest["week_end"],
             "r2": r2_meta,
             "push": push_res,
+        }
+
+
+def run_universe_scan(
+    *,
+    scope_type: str = "all_watchlist",
+    scope_key: str = "all",
+    idempotency_key: Optional[str] = None,
+    explicit_limit: Optional[int] = None,
+    force_lease: bool = False,
+) -> Dict[str, Any]:
+    """Execute one durable full-universe scan in a persistent worker process."""
+    from services.universe_scan import create_scan_run, run_scan
+
+    _prepare_worker_db()
+    with worker_lease_guard("worker:universe-scan", ttl_seconds=1800, force=force_lease) as lease:
+        if not lease["acquired"]:
+            return {
+                "mode": "universe-scan",
+                "skipped": True,
+                "reason": "LEASE_HELD",
+                "holder": lease.get("holder"),
+            }
+        started_at = datetime.now(timezone.utc)
+        run = create_scan_run(
+            scope_type=scope_type,
+            scope_key=scope_key,
+            idempotency_key=idempotency_key,
+            explicit_limit=explicit_limit,
+        )
+        if run.get("reused") and str(run.get("status") or "").upper() in {
+            "SUCCEEDED",
+            "PARTIAL",
+            "FAILED",
+            "CANCELLED",
+        }:
+            return {
+                "mode": "universe-scan",
+                "skipped": True,
+                "reason": "IDEMPOTENT_REPLAY",
+                **run,
+            }
+        result = run_scan(run["run_id"])
+        status = str(result.get("status") or "FAILED")
+        job_status = "OK" if status == "SUCCEEDED" else ("DEGRADED" if status == "PARTIAL" else "FAILED")
+        scan_summary = result.get("summary") or {}
+        try:
+            record_job_run(
+                "universe_scan",
+                status=job_status,
+                started_at=started_at,
+                scanned_count=int(result.get("processed_count") or 0),
+                errors_count=int(result.get("failed_count") or 0)
+                + int(result.get("permission_missing_count") or 0)
+                + int(result.get("unresolved_count") or 0)
+                + int(result.get("unsupported_count") or 0),
+                summary={
+                    "run_id": result.get("run_id"),
+                    "idempotency_key": result.get("idempotency_key"),
+                    "reused": bool(run.get("reused")),
+                    "source_digest": result.get("source_digest"),
+                    "success_count": result.get("success_count", 0),
+                    "partial_count": result.get("partial_count", 0),
+                    "failed_count": result.get("failed_count", 0),
+                    "permission_missing_count": result.get("permission_missing_count", 0),
+                    "unresolved_count": result.get("unresolved_count", 0),
+                    "unsupported_count": result.get("unsupported_count", 0),
+                    "pending_count": result.get("pending_count", 0),
+                    "queue_backlog_at_completion": scan_summary.get(
+                        "queue_backlog_at_completion"
+                    ),
+                    "duration_ms": scan_summary.get("duration_ms"),
+                    "coverage": scan_summary.get("coverage"),
+                    "market_stats": scan_summary.get("market_stats"),
+                },
+                error_detail=result.get("last_error"),
+                lease_owner=lease["owner_id"],
+            )
+        except Exception:
+            pass
+        return {
+            "mode": "universe-scan",
+            "skipped": False,
+            "reused": bool(run.get("reused")),
+            "lease_owner": lease["owner_id"],
+            **result,
         }
 
 
@@ -852,11 +1006,12 @@ def main(argv: Optional[List[str]] = None) -> int:
             "weekly-digest",
             "train-ml",
             "rd-discover",
+            "universe-scan",
             "daemon",
             "monitor",
         ],
         required=True,
-        help="Worker execution mode: sync, autopilot, brief, daily-report, weekly-digest, train-ml, rd-discover, daemon, or monitor",
+        help="Worker execution mode: sync, autopilot, brief, daily-report, weekly-digest, train-ml, rd-discover, universe-scan, daemon, or monitor",
     )
     parser.add_argument(
         "--once",
@@ -883,6 +1038,10 @@ def main(argv: Optional[List[str]] = None) -> int:
         action="store_true",
         help="Force takeover of an active worker lease (operator recovery only)",
     )
+    parser.add_argument("--scope-type", default="all_watchlist", help="Universe scan scope type")
+    parser.add_argument("--scope-key", default="all", help="Group name when --scope-type=group")
+    parser.add_argument("--idempotency-key", default=None, help="Stable key for one scheduled scan slot")
+    parser.add_argument("--explicit-limit", type=int, default=None, help="Explicit visible scan cap; omitted means no cap")
     args = parser.parse_args(argv)
 
     if args.mode == "sync":
@@ -990,6 +1149,25 @@ def main(argv: Optional[List[str]] = None) -> int:
             include_alerts=not args.no_alerts,
         )
         logger.info("Monitor exited: skipped=%s", res.get("skipped", False))
+        return 0
+
+    if args.mode == "universe-scan":
+        res = run_universe_scan(
+            scope_type=args.scope_type,
+            scope_key=args.scope_key,
+            idempotency_key=args.idempotency_key,
+            explicit_limit=args.explicit_limit,
+            force_lease=args.force_lease,
+        )
+        logger.info(
+            "Universe scan completed: skipped=%s run_id=%s status=%s processed=%s success=%s failed=%s",
+            res.get("skipped", False),
+            res.get("run_id"),
+            res.get("status"),
+            res.get("processed_count", 0),
+            res.get("success_count", 0),
+            res.get("failed_count", 0),
+        )
         return 0
 
     run_daemon(force_lease=args.force_lease)

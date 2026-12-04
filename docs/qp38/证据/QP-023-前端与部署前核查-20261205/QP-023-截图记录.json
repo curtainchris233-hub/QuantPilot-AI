@@ -1,0 +1,40 @@
+{
+  "captured_at": "2026-12-04T19:14:24.533Z",
+  "captured_at_asia_shanghai": "2026/12/5 03:14:24",
+  "base_url": "http://127.0.0.1:3100",
+  "viewport": {
+    "width": 1536,
+    "height": 864
+  },
+  "fleet_count": 16,
+  "deployments": 16,
+  "unique_deployment_ids": 16,
+  "unique_version_ids": 16,
+  "unique_names": [
+    "同名策略"
+  ],
+  "rendered_instance_labels": 16,
+  "unique_rendered_labels": 16,
+  "labels": [
+    "实例 D1 · 版本 V1",
+    "实例 D10 · 版本 V10",
+    "实例 D11 · 版本 V11",
+    "实例 D12 · 版本 V12",
+    "实例 D13 · 版本 V13",
+    "实例 D14 · 版本 V14",
+    "实例 D15 · 版本 V15",
+    "实例 D16 · 版本 V16",
+    "实例 D2 · 版本 V2",
+    "实例 D3 · 版本 V3",
+    "实例 D4 · 版本 V4",
+    "实例 D5 · 版本 V5",
+    "实例 D6 · 版本 V6",
+    "实例 D7 · 版本 V7",
+    "实例 D8 · 版本 V8",
+    "实例 D9 · 版本 V9"
+  ],
+  "screenshots": [
+    "../docs/qp38/证据/QP-023-前端与部署前核查-20261205/QP-023-策略排行-16实例-1536x864.png",
+    "../docs/qp38/证据/QP-023-前端与部署前核查-20261205/QP-023-策略排行-16实例-完整卡片.png"
+  ]
+}

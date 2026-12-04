@@ -831,7 +831,15 @@ def run_bot_once(
                 .filter_by(account_id=acct.id, symbol=canonical)
                 .all()
             )
-            own_strat_row = next((r for r in any_strat_rows if r.strategy_id == bot.strategy_id), None)
+            own_strat_row = next(
+                (
+                    r
+                    for r in any_strat_rows
+                    if r.strategy_id == bot.strategy_id
+                    and int(r.strategy_version_id or 0) == int(bot.strategy_version_id or 0)
+                ),
+                None,
+            )
             if any_strat_rows:
                 existing_qty = min(acct_existing_qty, max(0.0, float(own_strat_row.quantity if own_strat_row else 0.0)))
             else:

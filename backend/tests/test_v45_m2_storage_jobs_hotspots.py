@@ -9,6 +9,7 @@ import io
 from pathlib import Path
 import time
 from typing import Any, Dict, List
+from zoneinfo import ZoneInfo
 
 from fastapi.testclient import TestClient
 import numpy as np
@@ -52,11 +53,9 @@ def _make_weekday_bars(
     ]
 
 
-def _make_intraday_bars(count: int = 80, *, span_sec: int = 3600, base_price: float = 140.0) -> List[Dict[str, Any]]:
-    base_ts = int(datetime(2026, 11, 2, 14, 30, tzinfo=timezone.utc).timestamp())
+def _make_hourly_bars(timestamps: List[int], *, base_price: float = 140.0) -> List[Dict[str, Any]]:
     out: List[Dict[str, Any]] = []
-    for i in range(count):
-        ts = base_ts + i * span_sec
+    for i, ts in enumerate(timestamps):
         c = round(base_price + i * 0.35 + ((-1) ** i) * 0.4, 6)
         o = round(c - 0.25, 6)
         h = round(max(o, c) + 0.8, 6)
@@ -77,6 +76,28 @@ def _make_intraday_bars(count: int = 80, *, span_sec: int = 3600, base_price: fl
             }
         )
     return out
+
+
+def _make_us_session_60m_bars(*, days: int = 24, base_price: float = 140.0) -> List[Dict[str, Any]]:
+    tz = ZoneInfo("America/New_York")
+    weekdays: List[date] = []
+    cursor = date(2026, 10, 30)
+    while len(weekdays) < days:
+        if cursor.weekday() < 5:
+            weekdays.append(cursor)
+        cursor -= timedelta(days=1)
+    timestamps = [
+        int(datetime(day.year, day.month, day.day, hour, 30, tzinfo=tz).timestamp())
+        for day in reversed(weekdays)
+        for hour in range(9, 16)
+    ]
+    return _make_hourly_bars(timestamps, base_price=base_price)
+
+
+def _make_crypto_60m_bars(*, days: int = 8, base_price: float = 98000.0) -> List[Dict[str, Any]]:
+    start = datetime(2026, 10, 20, 0, 0, tzinfo=timezone.utc)
+    timestamps = [int((start + timedelta(hours=i)).timestamp()) for i in range(days * 24)]
+    return _make_hourly_bars(timestamps, base_price=base_price)
 
 
 def _bars_to_csv_bytes(bars: List[Dict[str, Any]], extra_cols: List[str] | None = None) -> bytes:
@@ -122,7 +143,10 @@ def isolated_local_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     bars_store["BTC-USDT"][-1]["close"] = 98765.432109
     bars_store["BTC-USDT"][-1]["high"] = max(bars_store["BTC-USDT"][-1]["high"], 98900.123456)
 
-    intra_60m = _make_intraday_bars(90, span_sec=3600, base_price=140.0)
+    intra_60m = {
+        "us_equity": _make_us_session_60m_bars(base_price=140.0),
+        "crypto": _make_crypto_60m_bars(base_price=98000.0),
+    }
 
     def _fake_yahoo_daily(ident, range_str="2y", interval="1d", *, prefer_raw=False):
         sym = ident["canonical"]
@@ -140,25 +164,17 @@ def isolated_local_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
         )
 
     def _fake_intraday(ident, range_str="3mo", interval="60m", **_kw):
-        from data_gateway.providers import aggregate_60m_bars_to_4h
-
-        raw = [dict(b) for b in intra_60m]
-        if str(interval).lower() in ("4h", "240m"):
-            raw = aggregate_60m_bars_to_4h(raw, ident["timezone"])
+        raw = [dict(b) for b in intra_60m[ident["market"]]]
         return BarFetchResult(bars=raw, source="yahoo_v8", adjustment_mode="unadjusted")
 
     def _fake_okx_bars(ident, interval="1d", limit=300):
-        from data_gateway.providers import aggregate_60m_bars_to_4h
-
         iv = str(interval).lower()
-        if iv in ("4h", "240m"):
+        if iv in ("4h", "240m", "60m", "1h"):
             return BarFetchResult(
-                bars=aggregate_60m_bars_to_4h([dict(b) for b in intra_60m], "UTC"),
+                bars=[dict(b) for b in intra_60m["crypto"]],
                 source="okx_public",
                 adjustment_mode="unadjusted",
             )
-        if iv in ("60m", "1h"):
-            return BarFetchResult(bars=[dict(b) for b in intra_60m], source="okx_public", adjustment_mode="unadjusted")
         return BarFetchResult(bars=[dict(b) for b in bars_store["BTC-USDT"]], source="okx_public", adjustment_mode="unadjusted")
 
     monkeypatch.setattr(gateway, "_fetch_yahoo_v8_bars", _fake_yahoo_daily)

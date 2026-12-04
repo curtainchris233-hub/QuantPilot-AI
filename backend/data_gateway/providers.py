@@ -1,5 +1,6 @@
 import csv
 import io
+import logging
 import math
 from dataclasses import dataclass, field
 from datetime import date, datetime, timezone
@@ -10,6 +11,11 @@ import requests
 import yfinance as yf
 
 from data_gateway.quality import QualityStatus, assess_bar_series_quality, assess_data_quality
+from data_gateway.bar_validation import (
+    BarSeriesValidationError,
+    aggregate_60m_bars_to_4h_result,
+    validate_bar_series,
+)
 from data_gateway.symbols import (
     crypto_binance_symbol,
     crypto_okx_inst_id,
@@ -24,6 +30,8 @@ HTTP_HEADERS: Dict[str, str] = {
     ),
     "Accept": "application/json,text/plain,*/*",
 }
+
+logger = logging.getLogger(__name__)
 
 MARKET_BAR_PROVIDERS: Dict[str, List[str]] = {
     "us_equity": ["yahoo_v8", "yfinance", "cboe_cdn", "nasdaq_api", "polygon", "alpha_vantage", "tencent", "stooq"],
@@ -58,6 +66,27 @@ class BarFetchResult:
     source: str
     adjustment_mode: str  # "adjusted" | "qfq" | "unadjusted"
     meta: Dict[str, Any] = field(default_factory=dict)
+
+
+def _strict_provider_bars(
+    bars: List[Dict[str, Any]],
+    *,
+    ident: Dict[str, str],
+    interval: str,
+    require_closed: bool,
+) -> tuple[List[Dict[str, Any]], Dict[str, Any]]:
+    """Filter provider bars through the strict validator and keep audit evidence."""
+    validation = validate_bar_series(
+        bars,
+        interval=interval,
+        market=ident.get("market"),
+        timezone_name=ident.get("timezone") or "UTC",
+        require_closed=require_closed,
+    )
+    meta = {"bar_validation": validation.metadata()}
+    if not validation.valid_bars:
+        raise BarSeriesValidationError(validation)
+    return validation.valid_bars, meta
 
 
 def safe_float(val: Any) -> Optional[float]:
@@ -112,27 +141,28 @@ def sanitize_ohlcv_bar(
         return None
     if h < l:
         return None
-
-    h_clean = max(h, o, c)
-    l_clean = min(l, o, c)
+    if h < max(o, c) or l > min(o, c):
+        return None
 
     o_r = round(o, price_decimals)
-    h_r = round(h_clean, price_decimals)
-    l_r = round(l_clean, price_decimals)
+    h_r = round(h, price_decimals)
+    l_r = round(l, price_decimals)
     c_r = round(c, price_decimals)
     if o_r <= 0 or h_r <= 0 or l_r <= 0 or c_r <= 0:
+        return None
+    if h_r < max(o_r, c_r) or l_r > min(o_r, c_r):
         return None
 
     v = safe_float(volume_val)
     mult = safe_float(volume_multiplier)
     if v is None or v < 0 or mult is None or mult < 0:
-        v_clean = 0.0
-    else:
-        v_scaled = v * mult
-        v_clean = v_scaled if (math.isfinite(v_scaled) and v_scaled >= 0.0) else 0.0
-    v_r = round(v_clean, volume_decimals)
+        return None
+    v_scaled = v * mult
+    if not math.isfinite(v_scaled) or v_scaled < 0:
+        return None
+    v_r = round(v_scaled, volume_decimals)
     if not math.isfinite(v_r) or v_r < 0.0:
-        v_r = 0.0
+        return None
 
     return {
         "date": d_clean,
@@ -279,7 +309,7 @@ def _parse_yahoo_v8_bars_from_result(
                     use_adjusted = True
 
     adjustment_mode = "adjusted" if use_adjusted else "unadjusted"
-    by_date: Dict[str, Dict[str, Any]] = {}
+    bars_raw: List[Dict[str, Any]] = []
     for d_str, o, h, l, c, v, adj_c in candidates:
         if use_adjusted:
             if adj_c is not None and adj_c > 0:
@@ -292,10 +322,9 @@ def _parse_yahoo_v8_bars_from_result(
 
         bar = sanitize_ohlcv_bar(d_str, o_s, h_s, l_s, c_s, v)
         if bar is not None:
-            by_date[bar["date"]] = bar
+            bars_raw.append(bar)
 
-    bars = [by_date[d] for d in sorted(by_date.keys())]
-    return bars, adjustment_mode
+    return bars_raw, adjustment_mode
 
 
 def fetch_yahoo_v8_bars(
@@ -331,15 +360,23 @@ def fetch_yahoo_v8_bars(
     bars, adjustment_mode = _parse_yahoo_v8_bars_from_result(
         result_obj, ident["timezone"], prefer_raw=prefer_raw
     )
-    if not bars:
-        raise RuntimeError("Yahoo v8 returned zero valid OHLCV bars")
+    bars, validation_meta = _strict_provider_bars(
+        bars,
+        ident=ident,
+        interval="1d",
+        require_closed=False,
+    )
 
     meta = result_obj.get("meta")
+    if isinstance(meta, dict):
+        meta = {**meta, **validation_meta}
+    else:
+        meta = validation_meta
     return BarFetchResult(
         bars=bars,
         source="yahoo_v8",
         adjustment_mode=adjustment_mode,
-        meta=meta if isinstance(meta, dict) else {},
+        meta=meta,
     )
 
 
@@ -354,7 +391,7 @@ def fetch_yfinance_bars(
     if hist is None or hist.empty:
         raise RuntimeError(f"yfinance returned empty history for {ident['yahoo']}")
 
-    by_date: Dict[str, Dict[str, Any]] = {}
+    bars_raw: List[Dict[str, Any]] = []
     for idx, row in hist.iterrows():
         d_str = _index_to_market_date(idx, ident["timezone"])
         bar = sanitize_ohlcv_bar(
@@ -366,16 +403,20 @@ def fetch_yfinance_bars(
             row.get("Volume"),
         )
         if bar is not None:
-            by_date[bar["date"]] = bar
+            bars_raw.append(bar)
 
-    bars = [by_date[d] for d in sorted(by_date.keys())]
-    if not bars:
-        raise RuntimeError(f"yfinance produced zero valid bars for {ident['yahoo']}")
+    bars, validation_meta = _strict_provider_bars(
+        bars_raw,
+        ident=ident,
+        interval="1d",
+        require_closed=False,
+    )
 
     return BarFetchResult(
         bars=bars,
         source="yfinance",
         adjustment_mode="unadjusted" if prefer_raw else "adjusted",
+        meta=validation_meta,
     )
 
 
@@ -425,7 +466,7 @@ def fetch_tencent_bars(
             last_err = f"empty kline rows ({code})"
             continue
 
-        by_date: Dict[str, Dict[str, Any]] = {}
+        bars_raw: List[Dict[str, Any]] = []
         for r in raw_rows:
             if not isinstance(r, (list, tuple)) or len(r) < 6:
                 continue
@@ -440,11 +481,25 @@ def fetch_tencent_bars(
                 volume_multiplier=vol_mult,
             )
             if bar is not None:
-                by_date[bar["date"]] = bar
+                bars_raw.append(bar)
 
-        bars = [by_date[d] for d in sorted(by_date.keys())]
-        if bars:
-            return BarFetchResult(bars=bars, source="tencent", adjustment_mode=adj_mode)
+        if bars_raw:
+            try:
+                bars, validation_meta = _strict_provider_bars(
+                    bars_raw,
+                    ident=ident,
+                    interval="1d",
+                    require_closed=False,
+                )
+            except BarSeriesValidationError as exc:
+                last_err = f"no valid bars after strict validation ({code}): {exc}"
+                continue
+            return BarFetchResult(
+                bars=bars,
+                source="tencent",
+                adjustment_mode=adj_mode,
+                meta=validation_meta,
+            )
         last_err = f"zero valid bars ({code})"
 
     raise RuntimeError(f"Tencent K-line failed for {ident['canonical']}: {last_err}")
@@ -469,7 +524,7 @@ def fetch_stooq_bars(ident: Dict[str, str], timeout: float = 8.0) -> BarFetchRes
         raise RuntimeError(f"Stooq returned no data for {stooq_sym}")
 
     reader = csv.DictReader(io.StringIO(text))
-    by_date: Dict[str, Dict[str, Any]] = {}
+    bars_raw: List[Dict[str, Any]] = []
     for row in reader:
         bar = sanitize_ohlcv_bar(
             (row.get("Date") or "")[:10],
@@ -480,13 +535,21 @@ def fetch_stooq_bars(ident: Dict[str, str], timeout: float = 8.0) -> BarFetchRes
             row.get("Volume"),
         )
         if bar is not None:
-            by_date[bar["date"]] = bar
+            bars_raw.append(bar)
 
-    bars = [by_date[d] for d in sorted(by_date.keys())]
-    if not bars:
-        raise RuntimeError(f"Stooq produced zero valid bars for {stooq_sym}")
+    bars, validation_meta = _strict_provider_bars(
+        bars_raw,
+        ident=ident,
+        interval="1d",
+        require_closed=False,
+    )
 
-    return BarFetchResult(bars=bars[-1500:], source="stooq", adjustment_mode="adjusted")
+    return BarFetchResult(
+        bars=bars[-1500:],
+        source="stooq",
+        adjustment_mode="adjusted",
+        meta=validation_meta,
+    )
 
 
 def fetch_yahoo_v8_quote(ident: Dict[str, str], timeout: float = 8.0) -> Dict[str, Any]:
@@ -652,7 +715,7 @@ def fetch_yfinance_quote(ident: Dict[str, str]) -> Dict[str, Any]:
     if price is None or price <= 0:
         hist = ticker.history(period="2d", auto_adjust=True)
         if hist is not None and not hist.empty:
-            by_date: Dict[str, Dict[str, Any]] = {}
+            history_raw: List[Dict[str, Any]] = []
             for idx, row in hist.iterrows():
                 b = sanitize_ohlcv_bar(
                     _index_to_market_date(idx, ident["timezone"]),
@@ -663,8 +726,17 @@ def fetch_yfinance_quote(ident: Dict[str, str]) -> Dict[str, Any]:
                     row.get("Volume"),
                 )
                 if b is not None:
-                    by_date[b["date"]] = b
-            history_bars = [by_date[d] for d in sorted(by_date.keys())]
+                    history_raw.append(b)
+            history_validation = validate_bar_series(
+                history_raw,
+                interval="1d",
+                market=ident.get("market"),
+                timezone_name=ident.get("timezone") or "UTC",
+                require_closed=False,
+            )
+            if history_validation.rejections:
+                raise BarSeriesValidationError(history_validation)
+            history_bars = history_validation.valid_bars
             if history_bars:
                 derived_from_history = True
                 last_b = history_bars[-1]
@@ -964,16 +1036,24 @@ def sanitize_intraday_bar(
         return None
     if o <= 0 or h <= 0 or l <= 0 or c <= 0 or h < l:
         return None
+    if h < max(o, c) or l > min(o, c):
+        return None
 
     o_r = round(o, price_decimals)
-    h_r = round(max(h, o, c), price_decimals)
-    l_r = round(min(l, o, c), price_decimals)
+    h_r = round(h, price_decimals)
+    l_r = round(l, price_decimals)
     c_r = round(c, price_decimals)
     if o_r <= 0 or h_r <= 0 or l_r <= 0 or c_r <= 0:
         return None
+    if h_r < max(o_r, c_r) or l_r > min(o_r, c_r):
+        return None
 
     v = safe_float(volume_val)
-    v_r = round(v, volume_decimals) if (v is not None and v >= 0 and math.isfinite(v)) else 0.0
+    if v is None or v < 0 or not math.isfinite(v):
+        return None
+    v_r = round(v, volume_decimals)
+    if not math.isfinite(v_r) or v_r < 0:
+        return None
 
     return {
         "time": ts_int,
@@ -990,50 +1070,28 @@ def sanitize_intraday_bar(
 def aggregate_60m_bars_to_4h(
     bars_60m: List[Dict[str, Any]],
     tz_name: str,
+    *,
+    market: Optional[str] = None,
+    now_utc: Optional[datetime] = None,
+    require_closed: bool = True,
 ) -> List[Dict[str, Any]]:
-    """Causally aggregate ascending 60m bars into session-bounded 4h bars without cross-day leakage."""
-    if not bars_60m:
-        return []
-    now_sec = int(datetime.now(timezone.utc).timestamp())
-    is_utc_24h = tz_name == "UTC"
-    buckets: Dict[Any, List[Dict[str, Any]]] = {}
-    session_counts: Dict[str, int] = {}
+    """Strict compatibility wrapper around the shared session-aware aggregator."""
+    result = aggregate_60m_bars_to_4h_result(
+        bars_60m,
+        tz_name,
+        market=market,
+        now_utc=now_utc,
+        require_closed=require_closed,
+    )
+    if not result.bars:
+        from data_gateway.bar_validation import UnsupportedAggregationError
 
-    for b in sorted(bars_60m, key=lambda item: int(item["time"])):
-        ts_sec = int(b["time"])
-        if is_utc_24h:
-            b_start = (ts_sec // 14400) * 14400
-            bucket_key: Any = b_start
-        else:
-            day_str = str(b.get("label") or b.get("date") or "")[:10]
-            idx_in_day = session_counts.get(day_str, 0)
-            session_counts[day_str] = idx_in_day + 1
-            bucket_key = (day_str, idx_in_day // 4)
-        buckets.setdefault(bucket_key, []).append(b)
-
-    out: List[Dict[str, Any]] = []
-    for grp in buckets.values():
-        first = grp[0]
-        last = grp[-1]
-        all_closed = all(
-            bool(x.get("closed") if "closed" in x else x.get("is_closed", True))
-            for x in grp
-        ) and ((int(last["time"]) + 3600) <= now_sec)
-        agg_bar = sanitize_intraday_bar(
-            first["time"],
-            tz_name,
-            first["open"],
-            max(float(x["high"]) for x in grp),
-            min(float(x["low"]) for x in grp),
-            last["close"],
-            sum(float(x.get("volume", 0.0) or 0.0) for x in grp),
+        raise UnsupportedAggregationError(
+            result.error_code or "UNSUPPORTED_4H_AGGREGATION",
+            result.error_message or "Unable to aggregate 60m bars into 4h bars",
+            result,
         )
-        if agg_bar is not None:
-            agg_bar["closed"] = bool(all_closed)
-            agg_bar["is_closed"] = bool(all_closed)
-            out.append(agg_bar)
-    out.sort(key=lambda item: int(item["time"]))
-    return out
+    return result.bars
 
 
 def _parse_yahoo_v8_intraday_payload(
@@ -1064,7 +1122,7 @@ def _parse_yahoo_v8_intraday_payload(
     is_closed_arr = q_obj.get("is_closed") if isinstance(q_obj.get("is_closed"), list) else None
     now_sec = int(datetime.now(timezone.utc).timestamp())
 
-    by_ts: Dict[int, Dict[str, Any]] = {}
+    bars: List[Dict[str, Any]] = []
     for i, ts in enumerate(timestamps):
         bar = sanitize_intraday_bar(
             ts,
@@ -1084,9 +1142,9 @@ def _parse_yahoo_v8_intraday_payload(
                 c_flag = (int(bar["time"]) + span_sec) <= now_sec
             bar["closed"] = c_flag
             bar["is_closed"] = c_flag
-            by_ts[bar["time"]] = bar
+            bars.append(bar)
 
-    bars = [by_ts[k] for k in sorted(by_ts.keys())]
+    bars.sort(key=lambda item: int(item["time"]))
     if not bars:
         raise RuntimeError("Yahoo v8 intraday produced zero valid bars")
     meta = result_obj.get("meta")
@@ -1111,56 +1169,64 @@ def fetch_yahoo_v8_intraday_bars(
     interval: str = "60m",
     timeout: float = 8.0,
 ) -> BarFetchResult:
-    """Fetch minute/hourly intraday OHLCV bars (1m/5m/15m/30m/60m/4h) from Yahoo v8."""
+    """Fetch true 60m bars and aggregate four-hour bars locally when requested."""
     url = f"https://query1.finance.yahoo.com/v8/finance/chart/{ident['yahoo']}"
     iv_low = str(interval).strip().lower()
     want_4h = iv_low in ("4h", "240m")
-    span_sec = _INTRADAY_SPAN_SECONDS.get(iv_low, 3600)
+    upstream_interval = "60m" if want_4h else interval
+    span_sec = 3600 if want_4h else _INTRADAY_SPAN_SECONDS.get(iv_low, 3600)
 
     resp = requests.get(
         url,
-        params={"interval": interval, "range": range_str, "includePrePost": "false"},
+        params={"interval": upstream_interval, "range": range_str, "includePrePost": "false"},
         headers=HTTP_HEADERS,
         timeout=timeout,
     )
-    if resp.status_code == 200:
-        try:
-            bars, meta = _parse_yahoo_v8_intraday_payload(resp.json(), ident["timezone"], span_sec)
-            if want_4h and len(bars) >= 4:
-                diffs = [bars[i + 1]["time"] - bars[i]["time"] for i in range(min(8, len(bars) - 1))]
-                if diffs and min(diffs) <= 3700:
-                    bars = aggregate_60m_bars_to_4h(bars, ident["timezone"])
-            return BarFetchResult(
-                bars=bars,
-                source="yahoo_v8",
-                adjustment_mode="unadjusted",
-                meta=meta,
-            )
-        except Exception:
-            if not want_4h:
-                raise
-
-    if not want_4h:
+    if resp.status_code != 200:
         raise RuntimeError(f"Yahoo v8 intraday HTTP {resp.status_code}")
-
-    # Causal fallback: fetch 60m and aggregate strictly within sessions into 4h bars
-    resp_60 = requests.get(
-        url,
-        params={"interval": "60m", "range": range_str, "includePrePost": "false"},
-        headers=HTTP_HEADERS,
-        timeout=timeout,
+    bars, meta = _parse_yahoo_v8_intraday_payload(
+        resp.json(),
+        ident["timezone"],
+        span_sec,
     )
-    if resp_60.status_code != 200:
-        raise RuntimeError(f"Yahoo v8 intraday 60m fallback HTTP {resp_60.status_code}")
-    bars_60, meta_60 = _parse_yahoo_v8_intraday_payload(resp_60.json(), ident["timezone"], 3600)
-    bars_4h = aggregate_60m_bars_to_4h(bars_60, ident["timezone"])
-    if not bars_4h:
-        raise RuntimeError("Yahoo v8 60m->4h aggregation produced zero bars")
+    bars, validation_meta = _strict_provider_bars(
+        bars,
+        ident=ident,
+        interval="60m" if want_4h else iv_low,
+        require_closed=True,
+    )
+    meta = {**meta, **validation_meta}
+    if not want_4h:
+        return BarFetchResult(
+            bars=bars,
+            source="yahoo_v8",
+            adjustment_mode="unadjusted",
+            meta=meta,
+        )
+
+    aggregation = aggregate_60m_bars_to_4h_result(
+        bars,
+        ident["timezone"],
+        market=ident["market"],
+        require_closed=True,
+    )
+    if not aggregation.bars:
+        from data_gateway.bar_validation import UnsupportedAggregationError
+
+        raise UnsupportedAggregationError(
+            aggregation.error_code or "UNSUPPORTED_4H_AGGREGATION",
+            aggregation.error_message or "Yahoo 60m bars cannot form complete 4h bars",
+            aggregation,
+        )
     return BarFetchResult(
-        bars=bars_4h,
+        bars=aggregation.bars,
         source="yahoo_v8",
         adjustment_mode="unadjusted",
-        meta=meta_60,
+        meta={
+            **meta,
+            "aggregation": aggregation.metadata(),
+            "aggregated_from": "60m",
+        },
     )
 
 
@@ -1169,28 +1235,22 @@ def fetch_yfinance_intraday_bars(
     period: str = "3mo",
     interval: str = "60m",
 ) -> BarFetchResult:
-    """Fallback minute/hourly intraday OHLCV fetcher via yfinance (1m/5m/15m/30m/60m/4h)."""
+    """Fetch 60m bars via yfinance and aggregate genuine four-hour bars locally."""
     ticker = yf.Ticker(ident["yahoo"])
     iv_low = str(interval).strip().lower()
     want_4h = iv_low in ("4h", "240m")
     span_sec = _INTRADAY_SPAN_SECONDS.get(iv_low, 3600)
-    used_fallback_60m = False
-
-    try:
-        hist = ticker.history(period=period, interval=interval, auto_adjust=True)
-    except Exception:
-        hist = None
-
-    if (hist is None or hist.empty) and want_4h:
-        hist = ticker.history(period=period, interval="60m", auto_adjust=True)
-        used_fallback_60m = True
+    upstream_interval = "60m" if want_4h else interval
+    if want_4h:
         span_sec = 3600
+
+    hist = ticker.history(period=period, interval=upstream_interval, auto_adjust=True)
 
     if hist is None or hist.empty:
         raise RuntimeError(f"yfinance intraday returned empty history for {ident['yahoo']}")
 
     now_sec = int(datetime.now(timezone.utc).timestamp())
-    by_ts: Dict[int, Dict[str, Any]] = {}
+    raw_bars: List[Dict[str, Any]] = []
     for idx, row in hist.iterrows():
         if getattr(idx, "tzinfo", None) is not None:
             ts_val = int(idx.timestamp())
@@ -1215,15 +1275,45 @@ def fetch_yfinance_intraday_bars(
                 c_flag = (bar["time"] + span_sec) <= now_sec
             bar["closed"] = c_flag
             bar["is_closed"] = c_flag
-            by_ts[bar["time"]] = bar
+            raw_bars.append(bar)
 
-    bars = [by_ts[k] for k in sorted(by_ts.keys())]
-    if want_4h and (used_fallback_60m or (len(bars) >= 4 and (bars[1]["time"] - bars[0]["time"]) <= 3700)):
-        bars = aggregate_60m_bars_to_4h(bars, ident["timezone"])
-    if not bars:
-        raise RuntimeError(f"yfinance intraday produced zero valid bars for {ident['yahoo']}")
+    bars, validation_meta = _strict_provider_bars(
+        raw_bars,
+        ident=ident,
+        interval="60m" if want_4h else iv_low,
+        require_closed=True,
+    )
+    if not want_4h:
+        return BarFetchResult(
+            bars=bars,
+            source="yfinance",
+            adjustment_mode="adjusted",
+            meta=validation_meta,
+        )
+    aggregation = aggregate_60m_bars_to_4h_result(
+        bars,
+        ident["timezone"],
+        market=ident["market"],
+        require_closed=True,
+    )
+    if not aggregation.bars:
+        from data_gateway.bar_validation import UnsupportedAggregationError
 
-    return BarFetchResult(bars=bars, source="yfinance", adjustment_mode="adjusted")
+        raise UnsupportedAggregationError(
+            aggregation.error_code or "UNSUPPORTED_4H_AGGREGATION",
+            aggregation.error_message or "yfinance 60m bars cannot form complete 4h bars",
+            aggregation,
+        )
+    return BarFetchResult(
+        bars=aggregation.bars,
+        source="yfinance",
+        adjustment_mode="adjusted",
+        meta={
+            **validation_meta,
+            "aggregation": aggregation.metadata(),
+            "aggregated_from": "60m",
+        },
+    )
 
 
 # ------------------------------------------------------------------
@@ -1346,9 +1436,11 @@ def fetch_okx_public_bars(
     limit: int = 300,
     timeout: float = 8.0,
 ) -> BarFetchResult:
-    """Fetch crypto spot OHLCV candles from OKX public REST API (supports 1d, 4h, 60m, 30m, 15m, 5m, 1m)."""
+    """Fetch OKX candles, aggregating 4h strictly from genuine 60m bars."""
     inst_id = crypto_okx_inst_id(ident["canonical"])
     iv_low = str(interval or "1d").strip().lower()
+    want_4h = iv_low in ("4h", "240m")
+    fetch_iv = "60m" if want_4h else iv_low
     okx_intra = {
         "1m": ("1m", 60),
         "5m": ("5m", 300),
@@ -1356,18 +1448,19 @@ def fetch_okx_public_bars(
         "30m": ("30m", 1800),
         "60m": ("1H", 3600),
         "1h": ("1H", 3600),
-        "4h": ("4H", 14400),
-        "240m": ("4H", 14400),
     }
-    if iv_low in okx_intra:
-        bar_param, bar_span_sec = okx_intra[iv_low]
+    if fetch_iv in okx_intra:
+        bar_param, bar_span_sec = okx_intra[fetch_iv]
         is_intraday = True
     else:
         bar_param = "1Dutc"
         is_intraday = False
         bar_span_sec = 86400
 
-    req_limit = max(30, min(int(limit), 300))
+    requested_limit = max(4, int(limit))
+    if want_4h:
+        requested_limit *= 4
+    req_limit = max(30, min(requested_limit, 300))
     resp = requests.get(
         "https://www.okx.com/api/v5/market/candles",
         params={"instId": inst_id, "bar": bar_param, "limit": str(req_limit)},
@@ -1382,7 +1475,7 @@ def fetch_okx_public_bars(
         raise RuntimeError(f"OKX public candles empty for {inst_id}")
 
     now_sec = int(datetime.now(timezone.utc).timestamp())
-    by_key: Dict[Any, Dict[str, Any]] = {}
+    raw_bars: List[Dict[str, Any]] = []
     for item in rows:
         if not isinstance(item, list) or len(item) < 6:
             continue
@@ -1396,19 +1489,52 @@ def fetch_okx_public_bars(
             if bar is not None:
                 bar["is_closed"] = bool(is_closed)
                 bar["closed"] = bool(is_closed)
-                by_key[bar["time"]] = bar
+                raw_bars.append(bar)
         else:
             d_str = datetime.fromtimestamp(ts_sec, tz=timezone.utc).strftime("%Y-%m-%d")
             bar = sanitize_ohlcv_bar(d_str, item[1], item[2], item[3], item[4], item[5], min_price=1e-9)
             if bar is not None:
                 bar["is_closed"] = bool(is_closed)
                 bar["closed"] = bool(is_closed)
-                by_key[bar["date"]] = bar
+                raw_bars.append(bar)
 
-    bars = [by_key[k] for k in sorted(by_key.keys())]
-    if not bars:
-        raise RuntimeError(f"OKX public candles produced zero valid bars for {inst_id}")
-    return BarFetchResult(bars=bars, source="okx_public", adjustment_mode="unadjusted")
+    bars, validation_meta = _strict_provider_bars(
+        raw_bars,
+        ident=ident,
+        interval="60m" if want_4h else ("1d" if not is_intraday else fetch_iv),
+        require_closed=False,
+    )
+    if not want_4h:
+        return BarFetchResult(
+            bars=bars,
+            source="okx_public",
+            adjustment_mode="unadjusted",
+            meta=validation_meta,
+        )
+    aggregation = aggregate_60m_bars_to_4h_result(
+        bars,
+        "UTC",
+        market="crypto",
+        require_closed=True,
+    )
+    if not aggregation.bars:
+        from data_gateway.bar_validation import UnsupportedAggregationError
+
+        raise UnsupportedAggregationError(
+            aggregation.error_code or "UNSUPPORTED_4H_AGGREGATION",
+            aggregation.error_message or "OKX 60m bars cannot form complete 4h bars",
+            aggregation,
+        )
+    return BarFetchResult(
+        bars=aggregation.bars,
+        source="okx_public",
+        adjustment_mode="unadjusted",
+        meta={
+            **validation_meta,
+            "aggregation": aggregation.metadata(),
+            "aggregated_from": "60m",
+        },
+    )
 
 
 def fetch_binance_public_bars(
@@ -1417,9 +1543,11 @@ def fetch_binance_public_bars(
     limit: int = 365,
     timeout: float = 8.0,
 ) -> BarFetchResult:
-    """Fetch crypto spot OHLCV klines from Binance public REST API (supports 1d, 4h, 60m, 30m, 15m, 5m, 1m)."""
+    """Fetch Binance klines, aggregating 4h strictly from genuine 60m bars."""
     pair = crypto_binance_symbol(ident["canonical"])
     iv_low = str(interval or "1d").strip().lower()
+    want_4h = iv_low in ("4h", "240m")
+    fetch_iv = "60m" if want_4h else iv_low
     bin_intra = {
         "1m": ("1m", 60_000.0),
         "5m": ("5m", 300_000.0),
@@ -1427,18 +1555,19 @@ def fetch_binance_public_bars(
         "30m": ("30m", 1_800_000.0),
         "60m": ("1h", 3_600_000.0),
         "1h": ("1h", 3_600_000.0),
-        "4h": ("4h", 14_400_000.0),
-        "240m": ("4h", 14_400_000.0),
     }
-    if iv_low in bin_intra:
-        iv_param, bar_span_ms = bin_intra[iv_low]
+    if fetch_iv in bin_intra:
+        iv_param, bar_span_ms = bin_intra[fetch_iv]
         is_intraday = True
     else:
         iv_param = "1d"
         is_intraday = False
         bar_span_ms = 86_400_000.0
 
-    req_limit = max(30, min(int(limit), 1000))
+    requested_limit = max(4, int(limit))
+    if want_4h:
+        requested_limit *= 4
+    req_limit = max(30, min(requested_limit, 1000))
     resp = requests.get(
         "https://api.binance.com/api/v3/klines",
         params={"symbol": pair, "interval": iv_param, "limit": str(req_limit)},
@@ -1452,7 +1581,7 @@ def fetch_binance_public_bars(
         raise RuntimeError(f"Binance public klines empty for {pair}")
 
     now_ms = datetime.now(timezone.utc).timestamp() * 1000.0
-    by_key: Dict[Any, Dict[str, Any]] = {}
+    raw_bars: List[Dict[str, Any]] = []
     for item in rows:
         if not isinstance(item, list) or len(item) < 6:
             continue
@@ -1467,17 +1596,50 @@ def fetch_binance_public_bars(
             if bar is not None:
                 bar["is_closed"] = bool(is_closed)
                 bar["closed"] = bool(is_closed)
-                by_key[bar["time"]] = bar
+                raw_bars.append(bar)
         else:
             d_str = datetime.fromtimestamp(ts_sec, tz=timezone.utc).strftime("%Y-%m-%d")
             bar = sanitize_ohlcv_bar(d_str, item[1], item[2], item[3], item[4], item[5], min_price=1e-9)
             if bar is not None:
                 bar["is_closed"] = bool(is_closed)
                 bar["closed"] = bool(is_closed)
-                by_key[bar["date"]] = bar
+                raw_bars.append(bar)
 
-    bars = [by_key[k] for k in sorted(by_key.keys())]
-    if not bars:
-        raise RuntimeError(f"Binance public klines produced zero valid bars for {pair}")
-    return BarFetchResult(bars=bars, source="binance_public", adjustment_mode="unadjusted")
+    bars, validation_meta = _strict_provider_bars(
+        raw_bars,
+        ident=ident,
+        interval="60m" if want_4h else ("1d" if not is_intraday else fetch_iv),
+        require_closed=False,
+    )
+    if not want_4h:
+        return BarFetchResult(
+            bars=bars,
+            source="binance_public",
+            adjustment_mode="unadjusted",
+            meta=validation_meta,
+        )
+    aggregation = aggregate_60m_bars_to_4h_result(
+        bars,
+        "UTC",
+        market="crypto",
+        require_closed=True,
+    )
+    if not aggregation.bars:
+        from data_gateway.bar_validation import UnsupportedAggregationError
+
+        raise UnsupportedAggregationError(
+            aggregation.error_code or "UNSUPPORTED_4H_AGGREGATION",
+            aggregation.error_message or "Binance 60m bars cannot form complete 4h bars",
+            aggregation,
+        )
+    return BarFetchResult(
+        bars=aggregation.bars,
+        source="binance_public",
+        adjustment_mode="unadjusted",
+        meta={
+            **validation_meta,
+            "aggregation": aggregation.metadata(),
+            "aggregated_from": "60m",
+        },
+    )
 

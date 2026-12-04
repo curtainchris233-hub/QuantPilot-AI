@@ -701,7 +701,7 @@ def test_stooq_ohlc_validation_md5(monkeypatch):
             "2026-11-21,100.0,105.0,0.0,104.0,10000",      # low <= 0 -> drop
             "2026-11-22,NaN,105.0,99.0,104.0,10000",       # NaN -> drop
             "2026-02-30,100.0,105.0,99.0,104.0,10000",     # impossible date -> drop
-            "2026-11-23,102.0,101.0,100.0,103.0,-50",      # wick drift + negative vol -> clamp
+            "2026-11-23,102.0,101.0,100.0,103.0,-50",      # impossible high + negative vol -> reject
         ]
     )
     monkeypatch.setattr(
@@ -712,10 +712,10 @@ def test_stooq_ohlc_validation_md5(monkeypatch):
     res = providers_mod.fetch_stooq_bars(resolve_symbol_identity("NVDA"))
     assert res.source == "stooq"
     assert res.adjustment_mode == "adjusted"
-    assert [b["date"] for b in res.bars] == ["2026-11-18", "2026-11-23"]
-    assert res.bars[1]["high"] == 103.0
-    assert res.bars[1]["low"] == 100.0
-    assert res.bars[1]["volume"] == 0.0
+    assert [b["date"] for b in res.bars] == ["2026-11-18"]
+    assert res.bars[0]["high"] == 105.0
+    assert res.bars[0]["low"] == 99.0
+    assert res.bars[0]["volume"] == 10000.0
 
 
 def test_quote_contract_h1_h2_stale_and_unavailable_inv01(monkeypatch):
@@ -1652,7 +1652,8 @@ def test_quote_timestamp_and_yfinance_history_honesty_c1_bug3(monkeypatch):
     old_q = providers_mod.fetch_yfinance_quote(ident)
     assert old_q["quality_status"] == QualityStatus.STALE
 
-    # 2) yfinance history fallback with duplicate & out-of-order dates deduplicates (last wins) & sorts
+    # 2) yfinance history fallback with duplicate & out-of-order dates is rejected,
+    #    never silently "last wins".
     today_ny = datetime.now(ZoneInfo("America/New_York"))
     d1 = today_ny - timedelta(days=1)
     d0 = today_ny - timedelta(days=2)
@@ -1674,12 +1675,9 @@ def test_quote_timestamp_and_yfinance_history_honesty_c1_bug3(monkeypatch):
             )
 
     monkeypatch.setattr(providers_mod.yf, "Ticker", lambda s: _DupTicker())
-    dup_q = providers_mod.fetch_yfinance_quote(ident)
-    assert dup_q["price"] == 114.0
-    assert dup_q["previous_close"] == 100.0
-    assert dup_q["change"] == 14.0
-    assert dup_q["change_percent"] == 14.0
-    assert dup_q["quality_status"] == QualityStatus.EOD
+    with pytest.raises(providers_mod.BarSeriesValidationError) as dup_exc:
+        providers_mod.fetch_yfinance_quote(ident)
+    assert "DUPLICATE_TIMESTAMP" in " ".join(dup_exc.value.result.rejection_codes)
 
     # 3) Yahoo v8 quote with missing/invalid regularMarketTime -> DELAYED (never fabricated REALTIME!)
     for bad_rmt in (None, 0, "GARBAGE_TS"):
@@ -1803,11 +1801,10 @@ def test_sanitize_ohlcv_rounding_overflow_and_yahoo_v8_bad_timestamps_c1_bug6(mo
     # 1) Tiny positive prices that round to 0.0 must be rejected
     assert providers_mod.sanitize_ohlcv_bar("2026-05-01", 1e-5, 2e-5, 1e-5, 1e-5, 100) is None
 
-    # 2) Volume multiplication overflow (1e307 * 100 -> inf) must clamp to finite 0.0
+    # 2) Volume multiplication overflow (1e307 * 100 -> inf) must be rejected,
+    #    never silently converted to a fabricated zero-volume bar.
     bar_inf = providers_mod.sanitize_ohlcv_bar("2026-03-10", 100, 105, 95, 102, 1e307, volume_multiplier=100.0)
-    assert bar_inf is not None
-    assert math.isfinite(bar_inf["volume"])
-    assert bar_inf["volume"] == 0.0
+    assert bar_inf is None
 
     # 3) Yahoo v8: bool timestamp rejected & invalid timestamp with adjclose=None does NOT poison valid_adj_count
     ts1 = int(datetime(2026, 3, 9, 14, 30, tzinfo=timezone.utc).timestamp())
