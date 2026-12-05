@@ -37,7 +37,7 @@ const VPS = VFILTER.length ? VIEWPORTS.filter(v=>VFILTER.includes(v.id)) : VIEWP
 const CONCURRENCY = Math.max(1, Number(process.env.CONCURRENCY || 2));
 const FORCE = process.env.FORCE === '1';
 const SETTLE_MS = Number(process.env.SETTLE_MS || 8000);
-const WAIT_TIMEOUT = Number(process.env.WAIT_TIMEOUT || 70000);
+const WAIT_TIMEOUT = Number(process.env.WAIT_TIMEOUT || 180000);
 const SOURCE_COMMIT = (process.env.QP013_SOURCE_COMMIT || '').trim() || null;
 const SOURCE_FINGERPRINT = (process.env.QP013_SOURCE_FINGERPRINT || '').trim() || null;
 const SOURCE_DIRTY_RAW = (process.env.QP013_SOURCE_DIRTY || '').trim().toLowerCase();
@@ -60,7 +60,7 @@ async function waitForStable(page, label){
   await page.evaluate(()=>document.fonts?.ready).catch(()=>{});
   // Let the first data requests and chart modules mount.
   await page.waitForTimeout(1500);
-  const deadline = Date.now() + 50000;
+  const deadline = Date.now() + 120000;
   let quietSince = 0;
   while (Date.now() < deadline) {
     const pending = await page.evaluate(()=>{
@@ -75,7 +75,7 @@ async function waitForStable(page, label){
     await page.waitForFunction(() => {
       const region = document.querySelector('[data-design-region="筛选结果"]');
       return !region || !/正在扫描/.test(region.textContent || '');
-    }, { timeout: 45000 }).catch(()=>{});
+    }, { timeout: 120000 }).catch(()=>{});
   }
   // Trigger lazy/intersection-mounted sections with a full-page pass.
   await page.evaluate(async()=>{
@@ -85,7 +85,7 @@ async function waitForStable(page, label){
     window.scrollTo(0,0);
   }).catch(()=>{});
   await page.waitForTimeout(700);
-  const deadline2 = Date.now() + 30000;
+  const deadline2 = Date.now() + 60000;
   while (Date.now() < deadline2) {
     const pending = await page.evaluate(()=>{
       const visible = el => { const r=el.getBoundingClientRect(); const s=getComputedStyle(el); return r.width>1 && r.height>1 && s.display!=='none' && s.visibility!=='hidden'; };

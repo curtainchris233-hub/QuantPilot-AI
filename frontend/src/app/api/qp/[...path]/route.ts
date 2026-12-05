@@ -588,7 +588,7 @@ async function proxyRequest(
       body: body && body.byteLength > 0 ? body : undefined,
       cache: "no-store",
       redirect: "error",
-      signal: AbortSignal.timeout(isSseRoute ? 36_000 : isLongRoute ? 90_000 : 45_000),
+      signal: AbortSignal.timeout(isSseRoute ? 36_000 : isLongRoute ? 180_000 : 45_000),
     });
 
     const respContentType = upstream.headers.get("content-type") || "";

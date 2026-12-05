@@ -257,7 +257,7 @@ export function fetchScreener(
   return request<ScreenerResult>("/api/screener/scan", {
     method: "POST",
     body: JSON.stringify(filters),
-    timeoutMs: 60_000,
+    timeoutMs: 180_000,
     signal: opts?.signal,
   });
 }

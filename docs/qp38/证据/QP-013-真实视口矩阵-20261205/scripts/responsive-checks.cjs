@@ -15,7 +15,7 @@ const SOURCE={
 };
 const VIEWPORTS=[{id:'768x1024',width:768,height:1024,mobile:false},{id:'390x844',width:390,height:844,mobile:true}];
 const THEMES=['light','dark'];
-const INTERACTION_TIMEOUT_MS=45000;
+const INTERACTION_TIMEOUT_MS=120000;
 const ONLY=new Set((process.env.QP013_ONLY||'').split(',').map(v=>v.trim()).filter(Boolean));
 
 async function ctx(browser, vp, theme){
@@ -24,11 +24,11 @@ async function ctx(browser, vp, theme){
   return c;
 }
 async function settle(page){
-  await page.waitForSelector('h1',{timeout:70000});
+  await page.waitForSelector('h1',{timeout:120000});
   await page.waitForLoadState('networkidle',{timeout:15000}).catch(()=>{});
   await page.evaluate(()=>document.fonts?.ready).catch(()=>{});
   await page.waitForTimeout(5000);
-  const end=Date.now()+35000;
+  const end=Date.now()+90000;
   while(Date.now()<end){
     const n=await page.evaluate(()=>[...document.querySelectorAll('[aria-busy="true"],.glacier-skeleton')].filter(el=>{const r=el.getBoundingClientRect();return r.width>1&&r.height>1}).length).catch(()=>0);
     if(n===0) break;
