@@ -1,0 +1,10 @@
+============================= test session starts ==============================
+platform darwin -- Python 3.12.13, pytest-9.2.0, pluggy-1.7.0
+rootdir: <QP_REPO_ROOT>/backend
+configfile: pyproject.toml
+plugins: platformdirs-4.14.9, anyio-4.16.0, hypothesis-6.170.25
+collected 55 items / 42 deselected / 13 selected
+
+backend/tests/test_qp034_market_data_quality.py .............            [100%]
+
+====================== 13 passed, 42 deselected in 1.96s =======================
