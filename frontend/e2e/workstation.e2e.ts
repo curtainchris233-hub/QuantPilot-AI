@@ -105,26 +105,51 @@ async function installDeterministicApiMocks(page: Page) {
         contentType: "application/json",
         body: JSON.stringify({
           as_of: "2026-11-28T12:00:00Z",
-          summary_zh: "当前共有 8 类免费/本地数据源可直接正常使用；另有 3 类高价付费专业数据未接入。",
-          honesty_pledge_zh: "所有行情与公告都写明来源和更新时间，绝不编造虚假数据。",
+          view_scope: "public",
+          private_sources_included: false,
+          summary_zh:
+            "当前公开展示已授权 0 类；仅研究环境受限使用 1 类；未接入付费源 1 类。接口可连通、无需密钥或最近调用成功，均不代表已获得公开展示授权。",
+          honesty_pledge_zh:
+            "透明承诺：把接口是否连通、账号或密钥是否配置、是否允许生产请求和是否允许公开展示分开说明。",
           tiers: [],
-          counts: { total: 11, free_active: 8, optional_configured: 0, unlicensed_paid: 3 },
+          access_scopes: [],
+          counts: {
+            total: 2,
+            display_authorized: 0,
+            research_only: 1,
+            prohibited: 0,
+            not_registered: 0,
+            optional_configured: 0,
+            local_private: 0,
+            unlicensed_paid: 1,
+          },
           sources: [
             {
               source_id: "sec_edgar",
-              name_zh: "美国证监会官方公告与财报库（SEC EDGAR）",
+              name_zh: "美国证监会公开披露适配器（SEC EDGAR）",
               tier: "S0",
-              tier_label_zh: "官方权威公开源",
-              entitlement: "FREE_PUBLIC",
+              tier_label_zh: "官方披露入口（展示授权仍需核验）",
+              entitlement: "PUBLIC_SOURCE",
               configured: true,
-              available: true,
+              available: false,
+              authorization_status: "NOT_VERIFIED",
+              authorization_label_zh: "授权未核验",
+              authorization_note_zh:
+                "SEC 官方条款允许脚本访问，但本系统尚未完成署名、联系信息与生产落库的单独授权核验。",
+              access_scope: "RESEARCH_ONLY",
+              access_scope_label_zh: "仅研究环境受限使用",
+              public_display_allowed: false,
+              research_network_allowed: true,
+              production_network_allowed: false,
+              fallback_allowed: false,
               markets: ["US"],
               market_labels_zh: ["美股"],
-              delay_label_zh: "官方披露后同步（无需付费）",
-              capabilities_zh: ["年报/季报"],
-              plain_summary_zh: "免费直连美国证监会官方数据库。",
-              limitations_zh: "仅覆盖美股。",
-              formal_signal_eligible: true,
+              delay_label_zh: "数据使用与展示授权未核验",
+              capabilities_zh: ["10-K / 10-Q 披露字段", "8-K 披露字段", "Form 4 交易字段"],
+              plain_summary_zh:
+                "已配置 SEC 官方披露适配器，但公开展示授权尚未核验；当前只能按研究环境策略受限使用。",
+              limitations_zh: "授权未核验；不得进入生产公共页面或正式信号；公开页只保留官方入口链接。",
+              formal_signal_eligible: false,
             },
             {
               source_id: "opra_live_options_flow",
@@ -134,6 +159,15 @@ async function installDeterministicApiMocks(page: Page) {
               entitlement: "UNAVAILABLE",
               configured: false,
               available: false,
+              authorization_status: "UNAVAILABLE",
+              authorization_label_zh: "未接入",
+              authorization_note_zh: "未订阅或未接入该付费专业源；系统不会生成替代数据。",
+              access_scope: "UNLICENSED",
+              access_scope_label_zh: "未接入付费源",
+              public_display_allowed: false,
+              research_network_allowed: false,
+              production_network_allowed: false,
+              fallback_allowed: false,
               markets: ["US"],
               market_labels_zh: ["美股期权"],
               delay_label_zh: "当前未接入",
@@ -143,6 +177,14 @@ async function installDeterministicApiMocks(page: Page) {
               formal_signal_eligible: false,
             },
           ],
+          live_provider_health: {
+            scope: "anonymous_summary",
+            detail_visibility: "aggregate_only",
+            provider_count: 0,
+            observed_provider_count: 0,
+            connectivity_status_counts: {},
+            note_zh: "匿名视图只展示接口调用的聚合计数，不暴露提供方标识或逐项状态。",
+          },
         }),
       });
     }
@@ -2073,7 +2115,7 @@ async function installDeterministicApiMocks(page: Page) {
               version_verdict: "PASS",
               mode: "VIRTUAL_PAPER",
               classification: "FORMAL",
-              universe_ref: "group:00｜核心投资池",
+              universe_ref: "watchlist:all",
               benchmark_symbol: "QQQ",
               timeframe: "1d",
               initial_capital: 100000,
@@ -2192,7 +2234,7 @@ test.describe("QuantPilot AI v4.5.0 Web Workstation Smoke & 390px Responsive Sui
     await page.goto("/settings", { waitUntil: "load" });
     // 08 系统设置按「设置分类」切换参数表单：先看数据与行情，再看系统状态
     await page.getByRole("tab", { name: "数据与行情" }).click();
-    await expect(page.getByText("数据来源说明（免费可用 vs 未接入付费数据）")).toBeVisible();
+    await expect(page.getByText("数据来源授权透明清单（公开展示 vs 研究受限）")).toBeVisible();
     await page.getByRole("tab", { name: "系统状态" }).click();
     await expect(page.getByText("系统各项功能运行状态")).toBeVisible();
     await expect(page.getByText("本地量化引擎")).toBeVisible();
@@ -2218,7 +2260,7 @@ test.describe("QuantPilot AI v4.5.0 Web Workstation Smoke & 390px Responsive Sui
         market: "us_equity",
         currency: "USD",
         market_timezone: "America/New_York",
-        group: "00｜核心投资池",
+        group: "核心示例池",
         note: "",
         added_at: "2026-11-28T12:00:00Z",
         price: 142.5,
@@ -2241,7 +2283,7 @@ test.describe("QuantPilot AI v4.5.0 Web Workstation Smoke & 390px Responsive Sui
         market: "us_equity",
         currency: "USD",
         market_timezone: "America/New_York",
-        group: "02｜半导体与存储",
+        group: "核心示例池",
         note: "",
         added_at: "2026-11-28T12:00:00Z",
         price: null,
@@ -2264,7 +2306,7 @@ test.describe("QuantPilot AI v4.5.0 Web Workstation Smoke & 390px Responsive Sui
         market: "us_equity",
         currency: "USD",
         market_timezone: "America/New_York",
-        group: "07｜太空军工与机器人",
+        group: "全球科技示例",
         note: "",
         added_at: "2026-11-28T12:00:00Z",
         price: null,
@@ -2283,7 +2325,7 @@ test.describe("QuantPilot AI v4.5.0 Web Workstation Smoke & 390px Responsive Sui
     ];
     const sampleGroups = Array.from({ length: 8 }, (_, idx) => ({
       id: `grp-${idx + 1}`,
-      name: idx === 0 ? "00｜核心投资池" : idx === 6 ? "07｜太空军工与机器人" : `0${idx}｜主题分组`,
+          name: idx === 0 ? "核心示例池" : idx === 6 ? "全球科技示例" : `示例分组 ${idx + 1}`,
       symbols: idx === 6 ? ["RKLB"] : ["NVDA", "SYM1"],
       count: idx === 6 ? 1 : 2,
       created_at: "2026-11-28T12:00:00Z",
@@ -2468,9 +2510,10 @@ test.describe("QuantPilot AI v4.5.0 Web Workstation Smoke & 390px Responsive Sui
     }
 
     const search = page.getByRole("combobox", { name: "搜索股票代码、名称、市场与管理命令" });
+    await expect(search).toHaveAttribute("data-search-hydrated", "true");
     await search.fill("NV");
+    await expect.poll(() => searchCalls).toBe(1);
     await expect(page.getByText("搜索服务不可用").filter({ visible: true }).first()).toBeVisible();
-    expect(searchCalls).toBe(1);
 
     await page.getByRole("button", { name: "重试搜索" }).filter({ visible: true }).first().click();
     const options = page.getByRole("option");
@@ -3139,6 +3182,222 @@ test.describe("QuantPilot AI v4.5.0 Web Workstation Smoke & 390px Responsive Sui
       await expect(page.locator("h1").first()).toBeVisible();
     }
     expect(pageErrors).toEqual([]);
+  });
+
+  test("loads authoritative exchange calendar on stock deep links and after refresh", async ({
+    page,
+  }) => {
+    let pulseRequests = 0;
+    await page.route("**/api/workbench/pulse*", (route) => {
+      pulseRequests += 1;
+      const sessions =
+        pulseRequests === 1
+          ? [
+              {
+                market: "us_equity",
+                market_code: "US",
+                label: "美股",
+                timezone: "America/New_York",
+                local_time: "09:30",
+                status: "CLOSED",
+                status_label: "法定节假日休市",
+                countdown_label: "距下轮开盘 3天",
+                is_open: false,
+                is_holiday: true,
+              },
+            ]
+          : [
+              {
+                market: "us_equity",
+                market_code: "US",
+                label: "美股",
+                timezone: "America/New_York",
+                local_time: "13:05",
+                status: "CLOSED",
+                status_label: "提前收盘已休市（13:00）",
+                countdown_label: "距下轮开盘 2天 18h",
+                is_open: false,
+                is_early_close: true,
+                regular_close_local: "13:00",
+              },
+            ];
+      return route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({ all_sessions: sessions }),
+      });
+    });
+
+    await page.goto("/stock/NVDA", { waitUntil: "domcontentloaded" });
+    const marketStatus = page.locator("[data-market-status]").filter({ visible: true }).first();
+    await expect(marketStatus).toContainText("美股");
+    await expect(marketStatus).toContainText("法定节假日休市");
+    await expect(marketStatus).not.toContainText("日历同步中");
+
+    await page.reload({ waitUntil: "domcontentloaded" });
+    await expect(marketStatus).toContainText("提前收盘已休市（13:00）");
+    expect(pulseRequests).toBeGreaterThanOrEqual(2);
+  });
+
+  test("keeps home insight, AI view and sector sources scoped to the selected market", async ({
+    page,
+    isMobile,
+  }) => {
+    test.skip(isMobile, "Desktop coverage for the four-market content switch");
+
+    const marketRequests: string[] = [];
+    page.on("request", (request) => {
+      const url = new URL(request.url());
+      if (
+        url.pathname.startsWith("/api/market/regime") ||
+        url.pathname.startsWith("/api/market/temperature") ||
+        url.pathname.startsWith("/api/intelligence/rotation") ||
+        url.pathname.startsWith("/api/market/sectors")
+      ) {
+        marketRequests.push(`${url.pathname}${url.search}`);
+      }
+    });
+
+    await page.route("**/api/market/regime*", (route) =>
+      route.fulfill({
+        json: {
+          updated_at: "2026-12-05T01:30:00Z",
+          vix_regime: {
+            available: true,
+            badge_zh: "波动率偏低",
+            summary_zh: "美股 VIX 期限结构处于平静区间。",
+            tone: "positive",
+          },
+          cross_market_liquidity: {
+            available: true,
+            badge_zh: "流动性平稳",
+            summary_zh: "信用与美元压力未触发警报。",
+            stress_level: "normal",
+          },
+        },
+      }),
+    );
+    await page.route("**/api/market/temperature*", (route) =>
+      route.fulfill({
+        json: {
+          updated_at: "2026-12-05T01:31:00Z",
+          dimensions: [
+            {
+              key: "intraday_bubble_score",
+              title_zh: "盘中过热",
+              score: 52,
+              status_zh: "短线情绪中性",
+            },
+            {
+              key: "macro_bottom_score",
+              title_zh: "中期底部",
+              score: 41,
+              status_zh: "尚未形成右侧确认",
+            },
+          ],
+        },
+      }),
+    );
+    await page.route("**/api/intelligence/rotation*", (route) =>
+      route.fulfill({
+        json: {
+          as_of: "2026-12-05T01:32:00Z",
+          horizon_label_zh: "近 5 日",
+          plain_takeaway_zh: "美股主题轮动由科技领先。",
+          themes: [],
+        },
+      }),
+    );
+    await page.route("**/api/market/sectors*", (route) =>
+      route.fulfill({
+        json: {
+          period: "1d",
+          basis: "SPDR",
+          as_of: "2026-12-05T01:33:00Z",
+          items: [
+            {
+              symbol: "XLK",
+              name: "科技",
+              en_name: "Technology",
+              price: 220,
+              change_percent: 1.2,
+              quality_status: "DELAYED",
+              source: "mock",
+              as_of: "2026-12-05T01:33:00Z",
+              available: true,
+            },
+          ],
+        },
+      }),
+    );
+    await page.route("**/api/intelligence/news*", (route) => {
+      const scope = new URL(route.request().url()).searchParams.get("scope") || "all";
+      return route.fulfill({
+        json: {
+          as_of: "2026-12-05T01:34:00Z",
+          scope,
+          quality_status: "DELAYED",
+          sources_used: ["mock"],
+          source_errors: [],
+          cache_hit: false,
+          count: 9,
+          sentiment_summary: {
+            bullish_count: 5,
+            bearish_count: 2,
+            neutral_count: 2,
+            alignment: "BULLISH",
+            alignment_label_zh: "偏多",
+            avg_relevance: 3,
+            scoring_method: "mock",
+          },
+          items: [],
+        },
+      });
+    });
+
+    await page.goto("/", { waitUntil: "domcontentloaded" });
+    const newsCard = page.getByRole("region", { name: "今日要闻与智能预警" });
+    const sectorCard = page.getByRole("region", { name: "行业表现" });
+    await newsCard.getByRole("tab", { name: "市场解读" }).click();
+    await expect(newsCard.getByText(/美股 VIX ·/)).toBeVisible();
+    await expect(sectorCard).toContainText("科技");
+    const usRequestCount = marketRequests.length;
+    expect(usRequestCount).toBeGreaterThan(0);
+
+    for (const { id, label, readCopy, aiCopy } of [
+      {
+        id: "hk",
+        label: "港股",
+        readCopy: "港股暂无独立的 VIX、市场温度与流动性解读数据",
+        aiCopy: "港股资讯情绪：偏多",
+      },
+      {
+        id: "cn",
+        label: "A股",
+        readCopy: "A 股暂无独立的 VIX、市场温度与流动性解读数据",
+        aiCopy: "A股资讯情绪：偏多",
+      },
+      {
+        id: "crypto",
+        label: "加密",
+        readCopy: "加密市场暂无可核验的市场解读数据",
+        aiCopy: "加密市场暂无按市场范围授权的资讯情绪数据",
+      },
+    ] as const) {
+      await page
+        .locator(`[data-market-switch="${id}"]`)
+        .filter({ visible: true })
+        .first()
+        .click();
+      await expect(sectorCard).toContainText(`行业表现（${label}）`);
+      await expect(sectorCard).toContainText("当前不套用美股 SPDR 行业口径");
+      await newsCard.getByRole("tab", { name: "市场解读" }).click();
+      await expect(newsCard.getByText(readCopy)).toBeVisible();
+      await newsCard.getByRole("tab", { name: "AI 观点" }).click();
+      await expect(newsCard.getByText(aiCopy)).toBeVisible();
+    }
+
+    expect(marketRequests.slice(usRequestCount)).toEqual([]);
   });
 
   test("enforces per-request nonce CSP without unsafe-inline in script-src and passes WCAG 2.2 AA axe-core audit with 0 critical/serious violations", async ({

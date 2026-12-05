@@ -230,11 +230,23 @@ def analyze_market_event(
         or hashlib.sha256(f"{final_source}|{final_title}".encode("utf-8")).hexdigest()[:16]
     )
 
-    llm_cfg = resolve_llm_config()
-    llm_configured = bool(llm_cfg.get("configured"))
+    if public_only:
+        llm_cfg = {"configured": False, "provider": None, "model": None}
+        llm_configured = False
+    else:
+        llm_cfg = resolve_llm_config()
+        llm_configured = bool(llm_cfg.get("configured"))
     mode_tag = "llm" if llm_configured else "det"
     scope_tag = "pub" if public_only else "priv"
-    cache_key = f"{resolved_news_id}:{mode_tag}:{','.join(canonical_symbols[:3])}:{scope_tag}"
+    # Hash a versioned key that includes the authorization scope. This prevents an
+    # administrator's cached LLM answer (or any legacy pre-gate entry) from ever
+    # being served to an anonymous caller.
+    cache_key = hashlib.sha256(
+        (
+            f"v2|scope={scope_tag}|mode={mode_tag}|news={resolved_news_id}|"
+            f"symbols={','.join(canonical_symbols[:3])}"
+        ).encode("utf-8")
+    ).hexdigest()
 
     if not force_refresh:
         db = SessionLocal()
@@ -251,24 +263,13 @@ def analyze_market_event(
             db.close()
 
     if public_only:
-        from intelligence.workbench_service import DEFAULT_STARTER_WATCHLIST
+        from intelligence.workbench_service import get_public_watchlist
 
-        wl_set = {str(it.get("symbol") or "").upper() for it in DEFAULT_STARTER_WATCHLIST}
+        wl_set = {
+            str(it.get("canonical_symbol") or it.get("symbol") or "").upper()
+            for it in get_public_watchlist()["items"]
+        }
         holdings: Dict[str, Dict[str, Any]] = {}
-        try:
-            from models.engine_models import EngineVirtualPosition
-
-            db = SessionLocal()
-            try:
-                v_rows = db.query(EngineVirtualPosition).filter(EngineVirtualPosition.quantity > 1e-9).all()
-                for vr in v_rows:
-                    sym_u = str(vr.symbol or "").upper()
-                    prev_q = float((holdings.get(sym_u) or {}).get("quantity") or 0.0)
-                    holdings[sym_u] = {"quantity": round(prev_q + float(vr.quantity or 0.0), 4)}
-            finally:
-                db.close()
-        except Exception:
-            holdings = {}
     else:
         wl_set = {it["canonical_symbol"] for it in get_watchlist()["items"]}
         holdings = _load_holding_map()
@@ -406,7 +407,12 @@ def analyze_market_event(
         "evidence_refs": [e["id"] for e in evidences],
     }
 
-    ai_interp, llm_status, llm_error = _invoke_llm_event_synthesis(llm_cfg, event_fact, evidences)
+    if public_only:
+        ai_interp = None
+        llm_status = "authentication_required"
+        llm_error = "匿名访问仅返回确定性事件分析；LLM 解读需管理员或本机研究身份。"
+    else:
+        ai_interp, llm_status, llm_error = _invoke_llm_event_synthesis(llm_cfg, event_fact, evidences)
     generation_mode = "llm_synthesized" if ai_interp is not None else "deterministic_event_brief"
 
     payload: Dict[str, Any] = {
@@ -428,7 +434,7 @@ def analyze_market_event(
     }
 
     # Cache only when there was no transient LLM error so retries work after fixing LLM config
-    if llm_status in ("not_configured", "ok"):
+    if llm_status in ("not_configured", "ok", "authentication_required"):
         db = SessionLocal()
         try:
             serialized = json.dumps(payload, ensure_ascii=False)

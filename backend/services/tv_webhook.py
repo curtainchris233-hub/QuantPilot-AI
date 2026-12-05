@@ -387,6 +387,64 @@ def _serialize_event(row: TradingViewWebhookEvent) -> Dict[str, Any]:
     }
 
 
+def _redact_public_event(event: Dict[str, Any]) -> Dict[str, Any]:
+    """Return the public event shape without account-derived or free-form private fields."""
+    public = dict(event)
+    public["execution_order_id"] = None
+    public["ledger_entry_id"] = None
+    public["blocking_reasons"] = []
+    public["note"] = None
+
+    risk = event.get("risk_guard")
+    if isinstance(risk, dict):
+        public["risk_guard"] = {
+            "allowed": risk.get("allowed"),
+            "verdict": risk.get("verdict"),
+            "size_multiplier": risk.get("size_multiplier"),
+        }
+
+    veto = event.get("veto")
+    if isinstance(veto, dict):
+        public["veto"] = {
+            "decision": veto.get("decision"),
+            "verdict": veto.get("verdict"),
+        }
+
+    laws = event.get("laws")
+    if isinstance(laws, dict):
+        public["laws"] = {
+            "verdict": laws.get("verdict"),
+            "size_factor": laws.get("size_factor"),
+            "ev_r": laws.get("ev_r"),
+            "calibrated_p_win": laws.get("calibrated_p_win"),
+        }
+
+    trade_plan = event.get("trade_plan")
+    if isinstance(trade_plan, dict):
+        public_trade_plan_keys = {
+            "symbol",
+            "side",
+            "horizon",
+            "status",
+            "method",
+            "entry_price",
+            "stop_loss",
+            "target_1",
+            "target_2",
+            "risk_reward_ratio",
+            "risk_budget_pct",
+            "expiry_date",
+            "price_as_of",
+            "price_source",
+            "price_quality",
+            "missing_fields",
+        }
+        public["trade_plan"] = {
+            key: value for key, value in trade_plan.items() if key in public_trade_plan_keys
+        }
+    return public
+
+
 def list_webhook_events(limit: int = 25, *, redact_private: bool = False) -> Dict[str, Any]:
     """Return bridge status and recent audited TradingView webhook events."""
     ensure_tv_webhook_tables()
@@ -406,16 +464,21 @@ def list_webhook_events(limit: int = 25, *, redact_private: bool = False) -> Dic
 
         items = [_serialize_event(r) for r in rows]
         if redact_private:
-            for it in items:
-                it["execution_order_id"] = None
-                if isinstance(it.get("trade_plan"), dict):
-                    tp = dict(it["trade_plan"])
-                    tp.pop("account_equity", None)
-                    tp.pop("cash_available", None)
-                    it["trade_plan"] = tp
+            items = [_redact_public_event(it) for it in items]
 
+        bridge = get_webhook_bridge_status()
+        if redact_private:
+            bridge = {
+                "configured": bool(bridge.get("configured")),
+                "secret_source": "redacted",
+                "secret_masked": "",
+                "endpoint_path": bridge.get("endpoint_path"),
+                "direct_backend_path": bridge.get("direct_backend_path"),
+                "human_confirm_enforced": bool(bridge.get("human_confirm_enforced")),
+                "updated_at": None,
+            }
         return {
-            "bridge": get_webhook_bridge_status(),
+            "bridge": bridge,
             "summary": {
                 "total": total,
                 "go_count": go_cnt,
@@ -588,7 +651,7 @@ def ingest_tradingview_webhook(
         risk_budget_pct=float(policy_dict.get("max_risk_per_trade_pct") or 1.5),
         price_as_of=quote.get("updated_at") or now_utc.isoformat(),
         price_source=quote.get("source") or "tradingview_webhook",
-        price_quality=quote.get("quality_status") or "LIVE",
+        price_quality=quote.get("quality_status") or "UNKNOWN",
     )
 
     # Apply valid caller bracket overrides (`stop_loss`, `target_1`, `target_2`)

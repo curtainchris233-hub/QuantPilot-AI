@@ -149,9 +149,18 @@ def mask_match(text: str) -> str:
 
 
 def get_tracked_files(repo_root: Path) -> List[Path]:
-    """List git-tracked files using NUL separation for full UTF-8 filename safety."""
+    """List tracked and untracked non-ignored files with NUL-safe UTF-8 paths."""
     proc = subprocess.run(
-        ["git", "-c", "core.quotePath=false", "ls-files", "-z"],
+        [
+            "git",
+            "-c",
+            "core.quotePath=false",
+            "ls-files",
+            "-z",
+            "--cached",
+            "--others",
+            "--exclude-standard",
+        ],
         cwd=repo_root,
         capture_output=True,
         check=False,
@@ -235,7 +244,10 @@ def main() -> int:
             print(f"{rel}:{line_no}: [{rule_name}] {preview}", file=sys.stderr)
         return 1
 
-    print(f"Security scan passed: checked {len(files)} tracked file(s), 0 issues found.")
+    print(
+        f"Security scan passed: checked {len(files)} tracked/untracked file(s), "
+        "0 issues found."
+    )
     egress_status = run_data_egress_check()
     if egress_status != 0:
         print("Security scan FAILED: data-egress boundary check did not pass.", file=sys.stderr)

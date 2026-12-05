@@ -1,6 +1,6 @@
 "use client";
 
-import { Suspense, useCallback, useEffect, useState } from "react";
+import { Suspense, useCallback, useEffect, useRef, useState } from "react";
 import dynamic from "next/dynamic";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Rocket, Sparkles } from "lucide-react";
@@ -51,6 +51,7 @@ function PredictionsWorkbenchInner() {
     }
     return getLastSymbol("NVDA");
   });
+  const pendingSymbolRef = useRef<string | null>(null);
 
   const syncUrlParams = useCallback(
     (next: { symbol?: string; tab?: WorkbenchTab }) => {
@@ -119,6 +120,12 @@ function PredictionsWorkbenchInner() {
     if (!querySym) return;
     const check = isValidNavigableSymbol(querySym);
     if (!check.valid) return;
+    if (pendingSymbolRef.current) {
+      if (check.normalized === pendingSymbolRef.current) {
+        pendingSymbolRef.current = null;
+      }
+      return;
+    }
     if (check.normalized !== selectedSymbol) {
       setSelectedSymbol(check.normalized);
     }
@@ -128,6 +135,7 @@ function PredictionsWorkbenchInner() {
     (sym: string) => {
       const check = isValidNavigableSymbol(sym);
       if (!check.valid) return;
+      pendingSymbolRef.current = check.normalized;
       setSelectedSymbol(check.normalized);
       rememberSymbolGlobal(check.normalized);
       syncUrlParams({ symbol: check.normalized });

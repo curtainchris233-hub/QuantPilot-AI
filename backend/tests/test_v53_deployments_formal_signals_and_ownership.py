@@ -55,7 +55,7 @@ def _make_bars(
 SAMPLE_ROTATION_DSL = json.dumps(
     {
         "name_zh": "V53测试周频轮动",
-        "universe": "group:02｜半导体与存储",
+        "universe": "watchlist:all",
         "rebalance": "weekly",
         "top_n": 2,
         "weight_scheme": "equal",

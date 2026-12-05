@@ -99,6 +99,7 @@ export interface components {
       execution_rules?: Record<string, unknown> | null;
       execution_stage?: string;
       experiment_trial?: Record<string, unknown> | null;
+      factor_availability?: Array<components["schemas"]["FactorAvailabilityItem"]>;
       gate?: Record<string, unknown> | null;
       metrics?: Record<string, unknown>;
       period?: unknown;
@@ -245,7 +246,9 @@ export interface components {
       market: string;
       official_links?: Array<Record<string, unknown>>;
       plain_summary_zh: string;
+      public_display_allowed?: boolean | null;
       quality_status: string;
+      source_authorization_status?: string | null;
       source_tier: string;
       symbol: string;
       themes?: Array<Record<string, unknown>>;
@@ -371,13 +374,16 @@ export interface components {
       [key: string]: unknown;
     };
     DataSourceCatalogResponse: {
+      access_scopes?: Array<Record<string, unknown>>;
       as_of: string;
       counts?: Record<string, unknown>;
       honesty_pledge_zh: string;
       live_provider_health?: Record<string, unknown>;
+      private_sources_included?: boolean | null;
       sources?: Array<Record<string, unknown>>;
       summary_zh: string;
       tiers?: Array<Record<string, unknown>>;
+      view_scope?: string | null;
       [key: string]: unknown;
     };
     DataSourceHealthItem: {
@@ -666,6 +672,7 @@ export interface components {
       version_id: number;
       version_tag: string;
       version_verdict?: string | null;
+      visibility?: string;
       [key: string]: unknown;
     };
     EngineDeploymentListResponse: {
@@ -730,6 +737,7 @@ export interface components {
       data_as_of?: string | null;
       data_contract?: Record<string, unknown>;
       execution_stage?: string;
+      factor_availability?: Array<components["schemas"]["FactorAvailabilityItem"]>;
       kind: string;
       leaderboard?: Array<Record<string, unknown>>;
       name_zh: string;
@@ -760,6 +768,7 @@ export interface components {
       disclosures_zh?: Array<string>;
       end_date: string;
       experiment_uid?: string | null;
+      factor_availability?: Array<components["schemas"]["FactorAvailabilityItem"]>;
       factors?: Array<Record<string, unknown>>;
       lifecycle_state: string;
       markets?: Array<string>;
@@ -855,6 +864,8 @@ export interface components {
       [key: string]: unknown;
     };
     EngineLibraryItemResponse: {
+      applicability_note_zh?: string | null;
+      applicable_markets?: Array<string>;
       category: string;
       format: string;
       id: string;
@@ -863,6 +874,7 @@ export interface components {
       params?: Array<Record<string, unknown>>;
       source_code: string;
       summary_plain_zh: string;
+      supported_intervals?: Array<string>;
       [key: string]: unknown;
     };
     EngineLibraryResponse: {
@@ -911,6 +923,7 @@ export interface components {
       equity_curve?: Array<Record<string, unknown>>;
       execution_diagnostics?: Record<string, unknown>;
       execution_stage?: string;
+      factor_availability?: Array<components["schemas"]["FactorAvailabilityItem"]>;
       kind: string;
       markets?: Array<string>;
       metrics?: Record<string, unknown>;
@@ -979,6 +992,7 @@ export interface components {
       observation_plan?: Record<string, unknown> | null;
       reason_zh?: string | null;
       regime_label_zh?: string | null;
+      signal_backtest_context?: Record<string, unknown> | null;
       signals_backtest?: Array<Record<string, unknown>>;
       strategy_blueprint?: Record<string, unknown> | null;
       symbol: string;
@@ -1173,6 +1187,7 @@ export interface components {
       template_id?: string | null;
       universe_ref: string;
       updated_at?: string | null;
+      visibility?: string;
       [key: string]: unknown;
     };
     EngineSourceListResponse: {
@@ -1203,6 +1218,7 @@ export interface components {
       verdict: string;
       verdict_summary_zh?: string | null;
       version_tag: string;
+      visibility?: string;
       [key: string]: unknown;
     };
     EngineStrategyVersionListResponse: {
@@ -1327,6 +1343,19 @@ export interface components {
       items?: Array<Record<string, unknown>>;
       total_records: number;
       total_trials_searched: number;
+      [key: string]: unknown;
+    };
+    FactorAvailabilityItem: {
+      available: boolean;
+      coverage_pct?: number | null;
+      data_as_of?: string | null;
+      factor_id: string;
+      name_zh: string;
+      observations?: number;
+      reason_zh: string;
+      sample_end?: string | null;
+      sample_start?: string | null;
+      used_in_result?: boolean;
       [key: string]: unknown;
     };
     FactorCatalogListResponse: {
@@ -1564,12 +1593,16 @@ export interface components {
     };
     MarketNewsResponse: {
       as_of: string;
+      authorization_notice_zh?: string | null;
+      authorization_status?: string | null;
       cache_hit: boolean;
       count: number;
       items?: Array<Record<string, unknown>>;
+      public_display_allowed?: boolean | null;
       quality_status: string;
       scope: string;
       sentiment_summary?: Record<string, unknown>;
+      source_authorization?: Record<string, unknown>;
       source_errors?: Array<string | Record<string, unknown>>;
       sources_used?: Array<string>;
       symbol?: string | null;
@@ -2007,6 +2040,8 @@ export interface components {
     };
     ProviderCatalogResponse: {
       as_of?: string | null;
+      authorization_counts?: Record<string, number>;
+      authorization_notice_zh?: string | null;
       fallback_chains?: Record<string, Array<string>>;
       providers?: Array<Record<string, unknown>>;
       resilience?: Record<string, unknown>;
@@ -2879,21 +2914,27 @@ export interface components {
       auth_context?: Record<string, unknown>;
       cache_stats?: Record<string, unknown>;
       cache_type: string;
+      cached_observed_at?: string | null;
       checked_at: string;
-      database_connected: boolean;
+      database_connected?: boolean | null;
       database_error?: string | null;
       database_url_masked: string;
       environment: string;
+      health_source?: string | null;
       persistence_backend: string;
       probe_latency_ms: number;
+      probe_mode?: string | null;
       redis_configured: boolean;
       redis_connected?: boolean | null;
       redis_error?: string | null;
       resilience?: Record<string, unknown>;
       runtime_mode?: string | null;
+      served_at?: string | null;
+      snapshot_age_seconds?: number | null;
       status: string;
       subsystems?: Record<string, unknown>;
       subsystems_v2?: components["schemas"]["SubsystemsV2MatrixSchema"] | null;
+      verification_state?: string | null;
       version: string;
       [key: string]: unknown;
     };
@@ -3208,8 +3249,11 @@ export interface components {
     };
     WalkForwardResponse: {
       completed_at: string;
+      factor_availability?: Array<components["schemas"]["FactorAvailabilityItem"]>;
       folds?: Array<Record<string, unknown>>;
       period: string;
+      request?: Record<string, unknown>;
+      result_id: string;
       strategy_id: string;
       success: boolean;
       summary?: Record<string, unknown>;
@@ -3221,6 +3265,8 @@ export interface components {
     WatchlistCatalogImportResponse: {
       added_groups: number;
       added_symbols: number;
+      catalog_groups?: number | null;
+      catalog_size?: number | null;
       groups: components["schemas"]["WatchlistGroupsResponse"];
       status: string;
       watchlist: components["schemas"]["WatchlistResponse"];
@@ -3401,12 +3447,18 @@ export interface components {
       [key: string]: unknown;
     };
     WorkbenchPulseResponse: {
+      all_sessions?: Array<Record<string, unknown>> | null;
       as_of?: string | null;
+      cache_hit?: boolean | null;
+      crypto_pulse?: Array<Record<string, unknown>> | null;
       earnings_radar?: Array<Record<string, unknown>> | Record<string, unknown> | null;
       macro?: Record<string, unknown> | null;
+      market_regime?: string | null;
       markets?: unknown;
       movers?: Array<Record<string, unknown>> | Record<string, unknown> | null;
       sessions?: Array<Record<string, unknown>> | Record<string, unknown> | null;
+      vix_available?: boolean | null;
+      vix_level?: number | null;
       watchlist?: Array<Record<string, unknown>> | Record<string, unknown> | null;
       [key: string]: unknown;
     };
@@ -3512,6 +3564,7 @@ export type ExperimentSubmissionListResponse = components["schemas"]["Experiment
 export type ExperimentSubmitRequest = components["schemas"]["ExperimentSubmitRequest"];
 export type ExperimentSubmitResponse = components["schemas"]["ExperimentSubmitResponse"];
 export type ExperimentTrialsListResponse = components["schemas"]["ExperimentTrialsListResponse"];
+export type FactorAvailabilityItem = components["schemas"]["FactorAvailabilityItem"];
 export type FactorCatalogListResponse = components["schemas"]["FactorCatalogListResponse"];
 export type FactorEvaluationResponse = components["schemas"]["FactorEvaluationResponse"];
 export type FamilyArenaRunResponse = components["schemas"]["FamilyArenaRunResponse"];
@@ -6442,6 +6495,28 @@ export interface operations {
       };
     };
   };
+  get_backtest_result_api_backtest_results__result_id__get: {
+    parameters: {
+      path: {
+        result_id: string;
+      };
+      query?: never;
+      header?: never;
+    };
+    requestBody?: never;
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["BacktestRunResponse"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
   get_bars_api_market_bars__symbol__get: {
     parameters: {
       path: {
@@ -7689,6 +7764,28 @@ export interface operations {
       "200": {
         content: {
           "application/json": components["schemas"]["MacroCalendarResponse"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  get_walk_forward_result_api_backtest_walk_forward_results__result_id__get: {
+    parameters: {
+      path: {
+        result_id: string;
+      };
+      query?: never;
+      header?: never;
+    };
+    requestBody?: never;
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["WalkForwardResponse"];
         };
       };
       "422": {
@@ -9914,6 +10011,9 @@ export interface paths {
   "/api/backtest/param-heatmap": {
     post: operations["api_param_heatmap_api_backtest_param_heatmap_post"];
   };
+  "/api/backtest/results/{result_id}": {
+    get: operations["get_backtest_result_api_backtest_results__result_id__get"];
+  };
   "/api/backtest/run": {
     post: operations["run_backtest_api_backtest_run_post"];
   };
@@ -9925,6 +10025,9 @@ export interface paths {
   };
   "/api/backtest/walk-forward": {
     post: operations["api_walk_forward_api_backtest_walk_forward_post"];
+  };
+  "/api/backtest/walk-forward/results/{result_id}": {
+    get: operations["get_walk_forward_result_api_backtest_walk_forward_results__result_id__get"];
   };
   "/api/engine/autopilot/arena": {
     get: operations["get_engine_shadow_arena_api_engine_autopilot_arena_get"];

@@ -56,7 +56,7 @@ class SystemHealthResponse(FlexibleSchema):
     version: str
     environment: str
     runtime_mode: Optional[str] = None
-    database_connected: bool
+    database_connected: Optional[bool] = None
     database_error: Optional[str] = None
     database_url_masked: str
     persistence_backend: str
@@ -72,6 +72,12 @@ class SystemHealthResponse(FlexibleSchema):
     probe_latency_ms: float
     status: str
     checked_at: str
+    probe_mode: Optional[str] = None
+    verification_state: Optional[str] = None
+    health_source: Optional[str] = None
+    snapshot_age_seconds: Optional[float] = None
+    served_at: Optional[str] = None
+    cached_observed_at: Optional[str] = None
 
 
 class DiagnosticsExportResponse(FlexibleSchema):

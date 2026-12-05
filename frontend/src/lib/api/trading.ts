@@ -4,6 +4,7 @@ import {
   QualityStatus,
   request,
 } from "./core";
+import type { FactorAvailabilityItem } from "./core";
 import type { TradeLawsEvaluationResponse } from "./analytics";
 
 /* ------------------------------------------- AI Trading & Broker Hub API */
@@ -387,6 +388,7 @@ export type WalkForwardFold = {
 
 export type WalkForwardResponse = {
   success: boolean;
+  result_id: string;
   symbol: string;
   strategy_id: string;
   period?: string;
@@ -399,8 +401,31 @@ export type WalkForwardResponse = {
     | string;
   verdict_label: string;
   folds: WalkForwardFold[];
+  request: {
+    symbol: string;
+    strategy_id: string;
+    period: string;
+    interval: string;
+    params: Record<string, unknown>;
+    n_splits: number;
+    initial_capital: number;
+    commission: number;
+    slippage_pct: number;
+    stop_loss_pct: number | null;
+    take_profit_pct: number | null;
+    cooldown_bars: number;
+    trailing_stop_pct: number | null;
+    partial_tp_pct: number | null;
+    partial_tp_ratio: number;
+    closed_bars_only: boolean;
+    data_as_of: string | null;
+    bar_count: number;
+    engine_version: string;
+  };
   summary: {
     folds_count: number;
+    requested_splits: number;
+    actual_folds: number;
     positive_oos_folds: number;
     avg_is_return_pct: number;
     avg_oos_return_pct: number;
@@ -409,6 +434,8 @@ export type WalkForwardResponse = {
     total_oos_trades: number;
     oos_retention_ratio: number | null;
   } | null;
+  factor_availability?: FactorAvailabilityItem[];
+  completed_at?: string;
 };
 
 export type BatchLeaderboardRow = {
@@ -569,6 +596,11 @@ export function runWalkForwardValidation(payload: {
     body: JSON.stringify(payload),
     timeoutMs: 90_000,
   });
+}
+
+export function fetchWalkForwardResult(resultId: string): Promise<WalkForwardResponse> {
+  const id = encodeURIComponent(resultId.trim());
+  return request(`/api/backtest/walk-forward/results/${id}`);
 }
 
 export function runBatchStrategyScan(payload: {

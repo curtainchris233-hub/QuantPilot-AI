@@ -28,8 +28,13 @@ import pandas as pd
 
 import database
 from config import settings
+from data_gateway.pit_release_gate import assert_pit_release_allowed
 from engine.autopilot import DEFAULT_SHADOW_FLEET, ensure_default_shadow_fleet, load_shadow_fleet_benchmarks
-from engine.deployments.deployment_runner import serialize_deployment
+from engine.deployments.deployment_runner import (
+    build_public_deployment_query,
+    public_deployment_ids_query,
+    serialize_deployment,
+)
 from engine.portfolio_validator import compute_pairwise_return_correlation, extract_daily_return_series
 from models.engine_models import (
     EngineArenaAuditEvent,
@@ -173,7 +178,11 @@ def _score_deployment(
     }
 
 
-def build_shadow_arena_report(*, ensure_fleet: bool = True) -> Dict[str, Any]:
+def build_shadow_arena_report(
+    *,
+    ensure_fleet: bool = True,
+    public_only: bool = False,
+) -> Dict[str, Any]:
     """Compute the live Shadow Alpha Arena leaderboard, Consensus Alpha Picks, and Capital Allocation plan."""
     if ensure_fleet:
         try:
@@ -184,12 +193,15 @@ def build_shadow_arena_report(*, ensure_fleet: bool = True) -> Dict[str, Any]:
     database.ensure_engine_tables()
     db = database.SessionLocal()
     try:
-        deps = (
-            db.query(EngineDeployment)
-            .filter(EngineDeployment.is_archived == False)  # noqa: E712
-            .order_by(EngineDeployment.id.asc())
-            .all()
-        )
+        if public_only:
+            dep_q = build_public_deployment_query(db).filter(
+                EngineDeployment.is_archived == False  # noqa: E712
+            )
+        else:
+            dep_q = db.query(EngineDeployment).filter(
+                EngineDeployment.is_archived == False  # noqa: E712
+            )
+        deps = dep_q.order_by(EngineDeployment.id.asc()).all()
         ver_ids = list({d.version_id for d in deps})
         vers = (
             {v.id: v for v in db.query(EngineStrategyVersion).filter(EngineStrategyVersion.id.in_(ver_ids)).all()}
@@ -791,6 +803,7 @@ def list_arena_audit_events(
     *,
     limit: int = 50,
     event_type: Optional[str] = None,
+    public_only: bool = False,
 ) -> Dict[str, Any]:
     """Return chronological persisted Shadow Arena governance audit log + active institutional guardrails."""
     database.ensure_engine_tables()
@@ -800,6 +813,11 @@ def list_arena_audit_events(
         q = db.query(EngineArenaAuditEvent)
         if event_type:
             q = q.filter(EngineArenaAuditEvent.event_type == str(event_type).strip().upper())
+        if public_only:
+            public_dep_ids = public_deployment_ids_query(db).filter(
+                EngineDeployment.is_archived.is_(False),
+            )
+            q = q.filter(EngineArenaAuditEvent.deployment_id.in_(public_dep_ids))
         rows = q.order_by(EngineArenaAuditEvent.id.desc()).limit(eff_limit).all()
         items = [serialize_arena_audit_event(r) for r in rows]
         counts = {
@@ -1276,6 +1294,7 @@ def run_arena_governance_cycle(
                     f"无人值守守护已自动晋级填补影子虚拟盘空位（在跑 {active_vp_count + 1}/{eff_cap}）。"
                 )
                 if not dry_run:
+                    assert_pit_release_allowed()
                     existing_paused = (
                         db.query(EngineDeployment)
                         .filter(

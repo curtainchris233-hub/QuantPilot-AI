@@ -152,7 +152,12 @@ export function NavBar({
   const isAdmin = role === "admin";
 
   const [market, setMarket] = useSwitchableMarket();
-  const { clocks: sessionClocks } = useMarketSessions();
+  const {
+    clocks: sessionClocks,
+    state: marketSessionState,
+    error: marketSessionError,
+    lastSuccessAt: marketSessionLastSuccessAt,
+  } = useMarketSessions();
   const { rows: indexRows } = useMarketIndexQuotes(market);
 
   const [drawerOpen, setDrawerOpen] = useState(false);
@@ -589,6 +594,12 @@ export function NavBar({
     () => sessionClocks.find((c) => marketCodeForTab(market) === c.code) || null,
     [sessionClocks, market],
   );
+  const marketSessionUnavailableLabel =
+    marketSessionState === "error"
+      ? "日历不可用"
+      : marketSessionState === "ready"
+        ? "日历缺该市场"
+        : "日历同步中";
 
   const runtimeBanner = useMemo(() => {
     if (isOffline) {
@@ -790,8 +801,16 @@ export function NavBar({
       data-market-status
       title={
         currentSession
-          ? `${marketLabel(market)}：${currentSession.phaseLabel}${currentSession.countdownText ? ` · ${currentSession.countdownText}` : ""}（交易时段按交易所时区实时计算）`
-          : `${marketLabel(market)}：交易时段计算中`
+          ? `${marketLabel(market)}：${currentSession.phaseLabel}${currentSession.countdownText ? ` · ${currentSession.countdownText}` : ""}（交易时段按交易所时区实时计算）${
+              marketSessionState === "stale"
+                ? ` · 日历刷新失败，当前为上次成功同步${marketSessionLastSuccessAt ? `（${new Date(marketSessionLastSuccessAt).toLocaleString("zh-CN", { hour12: false })}）` : ""}，可能已过期`
+                : ""
+            }`
+          : marketSessionState === "error"
+            ? `${marketLabel(market)}：交易所日历不可用${marketSessionError ? ` · ${marketSessionError}` : ""}`
+            : marketSessionState === "ready"
+              ? `${marketLabel(market)}：交易所日历未返回该市场`
+              : `${marketLabel(market)}：正在同步交易所日历`
       }
       className="flex shrink-0 items-center gap-1.5"
     >
@@ -809,7 +828,10 @@ export function NavBar({
         )}
       >
         {marketLabel(market)}
-        <span className="ml-1">{currentSession?.phaseLabel || "计算中"}</span>
+        <span className="ml-1">{currentSession?.phaseLabel || marketSessionUnavailableLabel}</span>
+        {marketSessionState === "stale" ? (
+          <span className="ml-1 text-caution">· 可能过期</span>
+        ) : null}
       </span>
     </div>
   );

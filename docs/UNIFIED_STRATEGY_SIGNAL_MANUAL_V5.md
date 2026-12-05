@@ -7,14 +7,14 @@
 
 ## 一、现状诊断：为什么必须重构统一策略与信号引擎？
 
-截至 `v4.6.0`，QuantPilot AI 已经拥有稳定的多市场底座（四市场行情网关、708 只长桥主题自选与 19 个分组、A/H/美/加密真实交易成本撮合模型、5 大券商适配器、硬风控与桌面端打包）。但在**交易策略与交易信号**层面，存在 6 个割裂孤岛：
+截至 `v4.6.0`，QuantPilot AI 已经拥有稳定的多市场底座（四市场行情网关、可授权导入的个人自选与主题分组、A/H/美/加密真实交易成本撮合模型、5 大券商适配器、硬风控与桌面端打包）。但在**交易策略与交易信号**层面，存在 6 个割裂孤岛：
 
-1. **硬编码单标的策略类**（`backend/backtest/strategies.py`）：`BaseStrategy.generate_signals(df)` 仅接受单只股票并返回 `-1/0/+1`，无法做「在 708 只自选或 19 个主题分组中筛选 Top-N 定期调仓」的截面组合策略，也无法让用户在界面编写、克隆或演进策略。
+1. **硬编码单标的策略类**（`backend/backtest/strategies.py`）：`BaseStrategy.generate_signals(df)` 仅接受单只股票并返回 `-1/0/+1`，无法做「在完整自选或主题分组中筛选 Top-N 定期调仓」的截面组合策略，也无法让用户在界面编写、克隆或演进策略。
 2. **极窄的公式表达式沙箱**（`backend/strategy_lab/ast_sandbox.py`）：仅限单条 420 字符量价公式，无截面算子（`rank`/`zscore`/`quantile`）、无布尔过滤、无持仓状态管理。
-3. **信号中心脱离真实策略**（`backend/api/signals.py` + `decision/matrix.py`）：仅对十几只默认股票做启发式打分阈值映射，未接通 708 只自选池，也没有信号级历史胜率验真与参数寻优闭环。
+3. **信号中心脱离真实策略**（`backend/api/signals.py` + `decision/matrix.py`）：仅对十几只默认股票做启发式打分阈值映射，未接通完整自选池，也没有信号级历史胜率验真与参数寻优闭环。
 4. **盯盘硬上限与缺少指标订阅**（`backend/services/realtime_monitor.py`）：写死 `MAX_MONITOR_SYMBOLS = 28`，不支持按主题分组订阅任意图表指标或 K 线形态信号。
 5. **单标的影子盘与无持仓归属隔离**（`shadow_engine.py` + `bot_runner.py`）：影子盘只能盯单只股票；自动交易缺乏手动底仓与分策略持仓归属权隔离，也缺少实盘成交价 vs 回测信号价的滑点偏差审计。
-6. **写死 21 只股票的选股器**（`backend/api/screener.py`）：未接入 708 只自选与 19 个长桥分组，也缺乏标准化 K 线/结构形态扫描与「选股条件一键变策略/变每日订阅」闭环。
+6. **写死 21 只股票的选股器**（`backend/api/screener.py`）：未接入完整自选与授权主题分组，也缺乏标准化 K 线/结构形态扫描与「选股条件一键变策略/变每日订阅」闭环。
 
 ---
 
@@ -38,7 +38,7 @@ flowchart TD
     subgraph Kernel["二、统一编译与信号内核 (backend/engine/)"]
         K1["StrategyManifest & ParamSpec 解析器"]
         K2["统一信号中枢（一处定义、三处消费）\n(36种K线/结构形态 + 6大实战信号 + 指标订阅)"]
-        K3["全市场标的池解析器 (universe_resolver)\n(708只长桥自选 · 19个主题分组 · 四市场核心池)"]
+        K3["全市场标的池解析器 (universe_resolver)\n(公开示例目录 / 已授权个人自选 · 动态主题分组 · 四市场核心池)"]
     end
 
     subgraph Consumers["三、四大统一消费与执行引擎"]
@@ -87,7 +87,7 @@ flowchart TD
 ```json
 {
   "name_zh": "半导体动量回调性价比轮动",
-  "universe": "group:02｜半导体与存储",
+  "universe": "watchlist:all",
   "rebalance": "weekly",
   "top_n": 8,
   "weight_scheme": "inverse_vol",
@@ -143,7 +143,7 @@ flowchart TD
 
 | 里程碑 | 核心交付模块 | 关键文件 / 接口 | 当前状态 |
 | :--- | :--- | :--- | :--- |
-| **V5.0 内核与信号中枢（Phase 1–2）** | 统一策略与指标内核、精选模板库、36 种 K 线形态矩阵、6 大实战信号 19 分组扫描/胜率回测/Walk-Forward 寻优与纯信号订阅 | `backend/engine/{contracts,param_parser,dsl_compiler,sandbox_runner,universe_resolver}.py`、`backend/engine/signals/*` | ✅ 已合入 `main`（PR #45） |
+| **V5.0 内核与信号中枢（Phase 1–2）** | 统一策略与指标内核、精选模板库、36 种 K 线形态矩阵、6 大实战信号在公开示例或授权个人分组中的扫描/胜率回测/Walk-Forward 寻优与纯信号订阅 | `backend/engine/{contracts,param_parser,dsl_compiler,sandbox_runner,universe_resolver}.py`、`backend/engine/signals/*` | ✅ 已合入 `main`（PR #45） |
 | **V5.1 组合回测与盲测进化（Phase 3）** | 多标的周期调仓组合回测引擎、异步三段式防过拟合参数进化（`IS/OOS/Blind Holdout`）、不可变策略版本固化（`EngineStrategyVersion`） | `backend/engine/{portfolio_backtester,evolution,portfolio_runner}.py`、`PortfolioBacktestEvolutionPanel.tsx` | ✅ 已合入 `main`（PR #46） |
 | **V5.3 首个日常实用里程碑（Phase 4）** | 权威正式信号账本（三类分账 + 水位幂等去重 + 五段大白话机会卡）+ 独立多标虚拟账户 + 策略健康守护自动暂停 + 手动底仓/分策略归属硬隔离 + 滑点 `bps` 审计 + 08:00 晨报分账接入 | `backend/engine/deployments/{deployment_runner,ownership_and_audit}.py`、`FormalSignalsAndVirtualAccountPanel.tsx`、`daily_report.py`、`execution_service.py` | ✅ 已合入 `main`（PR #47） |
 | **V5.2 因子研究台与验证加固** | 20 个透明跨市场量价/风控/流动性/PIT 基本面因子库（每日覆盖率、Spearman Rank IC/ICIR、多窗口衰减、五分位次日开盘扣费净值、冗余相关性矩阵、一键合成 DSL 草案）+ 组合/进化 2 倍交易成本压力对比 + 全量试验防污染台账（`EngineResearchTrial`）+ C01–C18 硬契约自动回归集 | `backend/engine/factors/{catalog,analyzer}.py`、`FactorResearchLabPanel.tsx`、`test_v52_factor_lab_and_c01_c18_contracts.py` | ✅ 已合入 `main`（PR #48） |

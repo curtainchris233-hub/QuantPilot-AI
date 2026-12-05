@@ -13,11 +13,16 @@ from fastapi.testclient import TestClient
 
 import database
 from config import settings
-from engine.autonomous_hub import BRIEF_CACHE_KEY, BRIEF_SENT_DATE_KEY
+from engine.autonomous_hub import (
+    BRIEF_CACHE_KEY,
+    BRIEF_PUBLIC_CACHE_KEY,
+    BRIEF_SENT_DATE_KEY,
+)
 from engine.autopilot import DEFAULT_SHADOW_FLEET, ensure_default_shadow_fleet, get_shadow_autopilot_status
 from engine.deployments.deployment_runner import create_deployment, step_deployment
 from engine.dsl_compiler import compile_strategy_dsl
 from engine.email_vault import EMAIL_VAULT_SETTING_KEY
+from engine.opportunity_mailer import _TEST_EMAIL_AUDIT_KEY
 from engine.param_parser import compute_code_hash
 from main import app
 from models.engine_models import (
@@ -37,7 +42,13 @@ from intelligence.workbench_service import add_watchlist_item, remove_watchlist_
 def _clean_v70_vault_and_brief_settings():
     """Keep shared SQLite clean before and after every test so V5.5/V6.x tests stay isolated."""
     database.init_db()
-    keys = (EMAIL_VAULT_SETTING_KEY, BRIEF_CACHE_KEY, BRIEF_SENT_DATE_KEY)
+    keys = (
+        EMAIL_VAULT_SETTING_KEY,
+        BRIEF_CACHE_KEY,
+        BRIEF_PUBLIC_CACHE_KEY,
+        BRIEF_SENT_DATE_KEY,
+        _TEST_EMAIL_AUDIT_KEY,
+    )
     db = database.SessionLocal()
     try:
         db.query(AppSetting).filter(AppSetting.key.in_(keys)).delete(synchronize_session=False)
@@ -348,14 +359,27 @@ def test_v70_resend_fernet_vault_env_priority_masking_and_anti_tamper(monkeypatc
         )
     assert r_upd.status_code == 200, r_upd.text
     assert r_upd.json()["recipients_masked"] == ["ne***n@example.com"]
-    assert r_upd.json()["test_email_result"]["ok"] is True
+    assert r_upd.json()["test_email_result"]["ok"] is True, r_upd.json()["test_email_result"]
 
-    # 4. Env var RESEND_API_KEY strictly overrides DB vault as #1 priority (read-only status stays public)
+    # 4. Env var RESEND_API_KEY strictly overrides DB vault as #1 priority.
+    # Anonymous callers get aggregate readiness only; recipient identity and config provenance stay admin-only.
     monkeypatch.setattr(settings, "RESEND_API_KEY", "re_env_priority_placeholder")
-    r_status = client.get("/api/engine/autopilot/email-vault", headers=pub_hdr)
-    assert r_status.status_code == 200
-    assert r_status.json()["key_source"] == "ENV"
-    assert r_status.json()["env_key_locked"] is True
+    r_status_public = client.get("/api/engine/autopilot/email-vault", headers=pub_hdr)
+    assert r_status_public.status_code == 200
+    public_status = r_status_public.json()
+    assert public_status["configured"] is True
+    assert public_status["key_source"] == "REDACTED"
+    assert public_status["recipients_masked"] == []
+    assert public_status["recipient_count"] == 0
+    assert public_status["custom_sender_configured"] is False
+    assert public_status["updated_at"] is None
+    assert "example.com" not in r_status_public.text
+
+    r_status_admin = client.get("/api/engine/autopilot/email-vault", headers=admin_hdr)
+    assert r_status_admin.status_code == 200
+    assert r_status_admin.json()["key_source"] == "ENV"
+    assert r_status_admin.json()["env_key_locked"] is True
+    assert r_status_admin.json()["recipients_masked"] == ["ne***n@example.com"]
 
 
 def test_v70_zero_lockwalls_public_brief_monitor_cron_and_isolated_event_analyze(monkeypatch):

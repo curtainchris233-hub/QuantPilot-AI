@@ -376,7 +376,11 @@ def _resolve_basket(
     per_item_usd = total_equity_usd / float(max(len(preview_syms), 1))
     return {
         "source_mode": "WATCHLIST_PREVIEW",
-        "source_note_zh": "当前账户持仓少于 2 只标的，已自动按自选观察池等权篮子预演组合相关性与极端情景压力。",
+        "source_note_zh": (
+            "当前为匿名公开示例篮子，已按固定演示标的等权预演组合相关性与极端情景压力。"
+            if public_only
+            else "当前账户持仓少于 2 只标的，已自动按自选观察池等权篮子预演组合相关性与极端情景压力。"
+        ),
         "items": [{**p, "value_usd": per_item_usd} for p in preview_syms],
         "cash_by_ccy": {},
         "total_equity_usd": total_equity_usd,

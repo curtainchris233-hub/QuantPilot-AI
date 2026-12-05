@@ -24,6 +24,12 @@ export interface AlertRow {
   href: string;
 }
 
+export interface InsightTabState {
+  loading: boolean;
+  error: string | null;
+  empty: string;
+}
+
 /** Maps real alert types to the three design categories — no invented alerts. */
 export function buildAlertRows(
   alerts: TrendAlertItem[] | undefined,
@@ -93,8 +99,11 @@ export function NewsAlertsCard({
   news,
   newsLoading,
   newsError,
+  marketLabel,
   marketRows,
   aiRows,
+  marketReadState,
+  aiViewState,
   alerts,
   alertsLoading,
   alertRows,
@@ -105,14 +114,20 @@ export function NewsAlertsCard({
   news: MarketNewsResponse | undefined;
   newsLoading: boolean;
   newsError: string | null;
+  marketLabel: string;
   marketRows: InsightRow[];
   aiRows: InsightRow[];
+  marketReadState: InsightTabState;
+  aiViewState: InsightTabState;
   alerts: TrendAlertItem[] | undefined;
   alertsLoading: boolean;
   alertRows: AlertRow[];
   alertsHref?: string;
 }) {
   const list = tab === "news" ? news?.items?.slice(0, 3) || [] : tab === "read" ? marketRows.slice(0, 3) : aiRows.slice(0, 3);
+  const insightState = tab === "read" ? marketReadState : aiViewState;
+  const insightLabel = tab === "read" ? "市场解读" : "AI 观点";
+  const panelId = "home-news-insight-panel";
 
   return (
     <section
@@ -132,8 +147,32 @@ export function NewsAlertsCard({
               key={t.id}
               type="button"
               role="tab"
+              id={`home-news-tab-${t.id}`}
+              aria-controls={panelId}
               aria-selected={active}
+              tabIndex={active ? 0 : -1}
               onClick={() => onTabChange(t.id)}
+              onKeyDown={(event) => {
+                const index = TABS.findIndex((item) => item.id === t.id);
+                let nextIndex = index;
+                if (event.key === "ArrowRight" || event.key === "ArrowDown") {
+                  nextIndex = (index + 1) % TABS.length;
+                } else if (event.key === "ArrowLeft" || event.key === "ArrowUp") {
+                  nextIndex = (index - 1 + TABS.length) % TABS.length;
+                } else if (event.key === "Home") {
+                  nextIndex = 0;
+                } else if (event.key === "End") {
+                  nextIndex = TABS.length - 1;
+                } else {
+                  return;
+                }
+                event.preventDefault();
+                const nextTab = TABS[nextIndex];
+                onTabChange(nextTab.id);
+                requestAnimationFrame(() =>
+                  document.getElementById(`home-news-tab-${nextTab.id}`)?.focus(),
+                );
+              }}
               className={clsx(
                 "pressable -mb-[9px] border-b-2 pb-2 text-label font-semibold transition-colors",
                 active
@@ -147,7 +186,12 @@ export function NewsAlertsCard({
         })}
       </div>
 
-      <ul className="mt-3 space-y-3.5">
+      <ul
+        id={panelId}
+        role="tabpanel"
+        aria-labelledby={`home-news-tab-${tab}`}
+        className="mt-3 space-y-3.5"
+      >
         {tab === "news" ? (
           newsLoading ? (
             <li className="space-y-2">
@@ -161,7 +205,7 @@ export function NewsAlertsCard({
             </li>
           ) : list.length === 0 ? (
             <li className="rounded-subcard border border-line bg-panelAlt px-3 py-2 text-nano text-muted">
-              当前市场暂无可展示且可追溯来源的要闻。
+              当前{marketLabel}市场暂无可展示且可追溯来源的要闻。
             </li>
           ) : (
             (list as MarketNewsResponse["items"]).map((item) => (
@@ -193,6 +237,20 @@ export function NewsAlertsCard({
               </li>
             ))
           )
+        ) : insightState.loading ? (
+          <li className="space-y-2">
+            {[0, 1, 2].map((i) => (
+              <div key={i} className="glacier-skeleton h-[38px] w-full rounded-subcard" />
+            ))}
+          </li>
+        ) : insightState.error && list.length === 0 ? (
+          <li className="rounded-subcard border border-line bg-panelAlt px-3 py-2 text-nano text-muted">
+            {marketLabel}{insightLabel}暂不可用：{insightState.error}
+          </li>
+        ) : list.length === 0 ? (
+          <li className="rounded-subcard border border-line bg-panelAlt px-3 py-2 text-nano text-muted">
+            {insightState.empty}
+          </li>
         ) : (
           (list as InsightRow[]).map((row) => (
             <li key={row.key} className="flex items-start gap-2">
@@ -209,11 +267,6 @@ export function NewsAlertsCard({
             </li>
           ))
         )}
-        {tab !== "news" && list.length === 0 ? (
-          <li className="rounded-subcard border border-line bg-panelAlt px-3 py-2 text-nano text-muted">
-            当前暂无该分类的真实解读数据。
-          </li>
-        ) : null}
       </ul>
 
       <div className="mt-4 border-t border-line pt-3">

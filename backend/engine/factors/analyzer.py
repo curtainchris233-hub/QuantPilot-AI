@@ -31,7 +31,11 @@ from engine.dsl_compiler import compile_strategy_dsl
 from engine.factors.catalog import FACTOR_META_BY_ID
 from engine.portfolio_backtester import PreparedPortfolioData, prepare_portfolio_data
 from engine.universe_resolver import resolve_universe
-from models.engine_models import EngineFactorExperiment, EngineResearchTrial
+from models.engine_models import (
+    EngineFactorExperiment,
+    EngineResearchTrial,
+    STRATEGY_VISIBILITY_PUBLIC,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -53,16 +57,195 @@ def _safe_round(val: Optional[float], digits: int = 4) -> Optional[float]:
     return round(float(val), digits)
 
 
+class FingerprintDateAxis(list):
+    """List-compatible date axis carrying the exact prepared bars into internal fingerprint callers."""
+
+    def __init__(self, dates: Sequence[str], context: Mapping[str, Any]):
+        super().__init__(dates)
+        self.fingerprint_context = dict(context)
+
+
+def _fingerprint_number(value: Any) -> Optional[str]:
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return None
+    if not math.isfinite(number):
+        return None
+    return number.hex()
+
+
+def _fingerprint_bar_rows(series: Any) -> List[Dict[str, Any]]:
+    raw_rows: List[Tuple[str, Any]] = []
+    if isinstance(series, pd.DataFrame):
+        for idx, row in series.iterrows():
+            raw_rows.append((str(idx), row))
+    elif isinstance(series, Sequence) and not isinstance(series, (str, bytes, bytearray)):
+        for index, row in enumerate(series):
+            if isinstance(row, Mapping):
+                raw_rows.append((str(index), row))
+
+    rows: List[Dict[str, Any]] = []
+    for fallback_date, raw in raw_rows:
+        getter = raw.get if isinstance(raw, Mapping) or hasattr(raw, "get") else None
+        if getter is None:
+            continue
+        date_value = None
+        for key in ("date", "bar_date", "label", "time", "datetime"):
+            candidate = getter(key)
+            if candidate is not None and str(candidate).strip():
+                date_value = str(candidate).strip()[:32]
+                break
+        date_value = date_value or fallback_date[:32]
+        rows.append(
+            {
+                "date": date_value,
+                "open": _fingerprint_number(getter("open")),
+                "high": _fingerprint_number(getter("high")),
+                "low": _fingerprint_number(getter("low")),
+                "close": _fingerprint_number(getter("close")),
+                "volume": _fingerprint_number(getter("volume")),
+                "source": str(
+                    getter("source") or getter("source_id") or getter("data_source") or ""
+                )[:80],
+                "adjustment": str(
+                    getter("adjustment")
+                    or getter("adjustment_mode")
+                    or getter("adj_type")
+                    or ""
+                )[:40],
+                "interval": str(
+                    getter("interval") or getter("timeframe") or getter("period") or ""
+                )[:24],
+                "volume_unit": str(
+                    getter("volume_unit")
+                    or getter("volume_unit_source")
+                    or getter("volume_units")
+                    or ""
+                )[:80],
+            }
+        )
+    rows.sort(key=lambda item: (item["date"], json.dumps(item, sort_keys=True, ensure_ascii=False)))
+    return rows
+
+
+def _canonical_metadata_map(
+    metadata: Optional[Mapping[str, Mapping[str, Any]]],
+    symbols: Sequence[str],
+) -> Dict[str, Dict[str, str]]:
+    allowed = {
+        "source",
+        "source_id",
+        "adjustment",
+        "adjustment_mode",
+        "interval",
+        "timeframe",
+        "volume_unit",
+        "volume_unit_source",
+    }
+    out: Dict[str, Dict[str, str]] = {}
+    for sym in sorted({str(s).strip().upper() for s in symbols if str(s).strip()}):
+        raw = (metadata or {}).get(sym) or (metadata or {}).get(sym.lower()) or {}
+        out[sym] = {
+            key: str(raw.get(key) or "")
+            for key in sorted(allowed)
+            if isinstance(raw, Mapping)
+        }
+    return out
+
+
 def compute_dataset_fingerprint(
     universe_ref: str,
     symbols: Sequence[str],
     all_dates: Sequence[str],
+    *,
+    bars_by_symbol: Optional[Mapping[str, Any]] = None,
+    benchmark_symbol: Optional[str] = None,
+    benchmark_bars: Any = None,
+    market_metadata: Optional[Mapping[str, Mapping[str, Any]]] = None,
+    benchmark_metadata: Optional[Mapping[str, Any]] = None,
+    timeframe: str = "1d",
 ) -> str:
-    """Compute a deterministic SHA-256 fingerprint of `(universe_ref, sorted(symbols), start, end, count)`."""
-    first_d = all_dates[0] if all_dates else ""
-    last_d = all_dates[-1] if all_dates else ""
-    payload = f"{universe_ref}|{'/'.join(sorted(symbols))}|{first_d}..{last_d}|n={len(all_dates)}"
-    return hashlib.sha256(payload.encode("utf-8")).hexdigest()[:32]
+    """Hash normalized OHLCV values plus source/adjustment/timeframe/volume-unit provenance."""
+    context = getattr(all_dates, "fingerprint_context", None)
+    if isinstance(context, Mapping):
+        bars_by_symbol = bars_by_symbol if bars_by_symbol is not None else context.get("bars_by_symbol")
+        benchmark_symbol = benchmark_symbol or context.get("benchmark_symbol")
+        benchmark_bars = benchmark_bars if benchmark_bars is not None else context.get("benchmark_bars")
+        market_metadata = market_metadata if market_metadata is not None else context.get("market_metadata")
+        benchmark_metadata = (
+            benchmark_metadata
+            if benchmark_metadata is not None
+            else context.get("benchmark_metadata")
+        )
+        timeframe = str(context.get("timeframe") or timeframe)
+    if not isinstance(bars_by_symbol, Mapping) or not bars_by_symbol:
+        raise ValueError("数据集指纹必须包含规范化后的调用方或网关 K 线，不能只哈希日期范围。")
+
+    symbols_sorted = sorted({str(s).strip().upper() for s in symbols if str(s).strip()})
+    if not symbols_sorted or not all_dates:
+        raise ValueError("数据集指纹必须包含有效标的与交易日，不能只哈希空范围。")
+    bars_payload: Dict[str, List[Dict[str, Any]]] = {}
+    for sym in symbols_sorted:
+        series = bars_by_symbol.get(sym)
+        if series is None:
+            series = bars_by_symbol.get(sym.lower())
+        rows = _fingerprint_bar_rows(series)
+        if not rows:
+            raise ValueError(f"数据集指纹缺少标的 {sym} 的规范化 K 线。")
+        bars_payload[sym] = rows
+
+    hash_state = hashlib.sha256()
+    header = {
+        "schema_version": 2,
+        "universe_ref": str(universe_ref or ""),
+        "timeframe": str(timeframe or "1d").strip().lower() or "1d",
+        "symbols": symbols_sorted,
+        "date_bounds": [
+            str(all_dates[0]) if all_dates else "",
+            str(all_dates[-1]) if all_dates else "",
+        ],
+        "date_count": len(all_dates),
+        "market_metadata": _canonical_metadata_map(market_metadata, symbols_sorted),
+    }
+    hash_state.update(
+        json.dumps(header, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    )
+    hash_state.update(b"\x00")
+    for sym in symbols_sorted:
+        hash_state.update(sym.encode("utf-8"))
+        hash_state.update(b"\x00")
+        for row in bars_payload[sym]:
+            hash_state.update(
+                json.dumps(row, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
+            )
+            hash_state.update(b"\x00")
+
+    bench_sym = str(benchmark_symbol or "").strip().upper()
+    if bench_sym and benchmark_bars is not None:
+        benchmark_header = {
+            "symbol": bench_sym,
+            "metadata": _canonical_metadata_map(
+                {bench_sym: benchmark_metadata or {}} if benchmark_metadata else None,
+                [bench_sym],
+            ).get(bench_sym, {}),
+        }
+        hash_state.update(b"benchmark\x00")
+        hash_state.update(
+            json.dumps(
+                benchmark_header,
+                ensure_ascii=False,
+                sort_keys=True,
+                separators=(",", ":"),
+            ).encode("utf-8")
+        )
+        hash_state.update(b"\x00")
+        for row in _fingerprint_bar_rows(benchmark_bars):
+            hash_state.update(
+                json.dumps(row, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
+            )
+            hash_state.update(b"\x00")
+    return hash_state.hexdigest()
 
 
 def check_holdout_pollution(
@@ -179,6 +362,7 @@ def list_research_trials(
     universe_ref: Optional[str] = None,
     run_kind: Optional[str] = None,
     limit: int = 80,
+    public_only: bool = False,
 ) -> Dict[str, Any]:
     """List append-only research trials including failed, cancelled, and polluted runs."""
     database.ensure_engine_tables()
@@ -189,6 +373,8 @@ def list_research_trials(
             q = q.filter(EngineResearchTrial.universe_ref == universe_ref.strip())
         if run_kind:
             q = q.filter(EngineResearchTrial.run_kind == run_kind.strip().upper())
+        if public_only:
+            q = q.filter(EngineResearchTrial.visibility == STRATEGY_VISIBILITY_PUBLIC)
         rows = (
             q.order_by(EngineResearchTrial.created_at.desc(), EngineResearchTrial.id.desc())
             .limit(max(1, min(int(limit), 200)))
@@ -568,8 +754,8 @@ def evaluate_factors_cross_section(
     prepared: PreparedPortfolioData,
     *,
     factor_ids: Sequence[str],
-    universe_ref: str = "group:00｜核心投资池",
-    universe_label_zh: str = "核心投资池",
+    universe_ref: str = "watchlist:all",
+    universe_label_zh: str = "全部自选池",
     primary_horizon: int = 5,
     horizons: Sequence[int] = DEFAULT_DECAY_HORIZONS,
     quantiles: int = 5,
@@ -601,6 +787,56 @@ def evaluate_factors_cross_section(
     )
     n_syms = len(symbols)
     eff_min_cs = max(3, min(int(min_cross_section or 4), n_syms))
+    data_as_of = eval_dates[-1] if eval_dates else None
+
+    def _factor_availability(
+        fid: str,
+        finite_per_day: np.ndarray,
+        *,
+        qualified_days: int,
+        pit_required: bool,
+    ) -> Dict[str, Any]:
+        valid_dates = [d for d, count in zip(eval_dates, finite_per_day.tolist()) if count > 0]
+        available = bool(valid_dates)
+        used = bool(qualified_days > 0)
+        coverage_pct = (
+            round(float(np.mean(finite_per_day / max(1, n_syms))) * 100.0, 1)
+            if available and len(eval_dates)
+            else None
+        )
+        if pit_required and not available:
+            reason = (
+                "未提供带真实披露日（filing_date）的历史基本面序列；该因子未计算，"
+                "未用今日静态快照或 0 回填过去。"
+            )
+        elif not available:
+            reason = (
+                f"在数据截止 {data_as_of or '未知'} 的真实样本中该因子全部为空值；"
+                "可能是所需字段缺失或预热期不足，系统未以 0 填充。"
+            )
+        elif not used:
+            reason = (
+                f"因子有零散真实值（{len(valid_dates)} 个日期），但没有一个截面达到最少 "
+                f"{eff_min_cs} 只标的；不能据此给出成功结论。"
+            )
+        else:
+            reason = (
+                f"使用截至 {data_as_of or '未知'} 的真实历史计算；有效样本窗口 "
+                f"{valid_dates[0]} 至 {valid_dates[-1]}，{qualified_days}/{len(eval_dates)} 个截面达到最少 "
+                f"{eff_min_cs} 只标的。"
+            )
+        return {
+            "factor_id": fid,
+            "name_zh": FACTOR_META_BY_ID[fid]["name_zh"],
+            "available": available,
+            "used_in_result": used,
+            "reason_zh": reason,
+            "data_as_of": data_as_of,
+            "sample_start": valid_dates[0] if valid_dates else None,
+            "sample_end": valid_dates[-1] if valid_dates else None,
+            "observations": len(valid_dates),
+            "coverage_pct": coverage_pct,
+        }
 
     # Full-range open/close DataFrames for accurate NEXT_OPEN quantile simulation
     open_full = pd.DataFrame(index=prepared.all_dates, columns=symbols, dtype=np.float64)
@@ -621,6 +857,7 @@ def evaluate_factors_cross_section(
     avg_cost_bps = float(np.mean(one_way_bps_list)) if one_way_bps_list else 12.0
 
     factor_reports: List[Dict[str, Any]] = []
+    factor_availability: List[Dict[str, Any]] = []
     for fid in valid_fids:
         meta = FACTOR_META_BY_ID[fid]
         direction = int(meta["direction"])
@@ -632,6 +869,14 @@ def evaluate_factors_cross_section(
         qualified_days = int((finite_per_day >= eff_min_cs).sum())
 
         if meta["requires_pit_fundamentals"] and qualified_days == 0:
+            factor_availability.append(
+                _factor_availability(
+                    fid,
+                    finite_per_day,
+                    qualified_days=qualified_days,
+                    pit_required=True,
+                )
+            )
             factor_reports.append(
                 {
                     "factor_id": fid,
@@ -665,6 +910,14 @@ def evaluate_factors_cross_section(
                 }
             )
             continue
+        factor_availability.append(
+            _factor_availability(
+                fid,
+                finite_per_day,
+                qualified_days=qualified_days,
+                pit_required=bool(meta["requires_pit_fundamentals"]),
+            )
+        )
 
         # Multi-horizon Spearman Rank IC & Decay
         decay_rows: List[Dict[str, Any]] = []
@@ -919,6 +1172,10 @@ def evaluate_factors_cross_section(
 
     supported_cnt = sum(1 for r in factor_reports if r["lifecycle_state"] == "RESEARCH_SUPPORTED")
     watch_cnt = sum(1 for r in factor_reports if r["lifecycle_state"] == "WATCH")
+    unavailable_cnt = sum(1 for r in factor_availability if not r["available"])
+    insufficient_cnt = sum(
+        1 for r in factor_availability if r["available"] and not r["used_in_result"]
+    )
     overall_state = (
         "RESEARCH_SUPPORTED"
         if supported_cnt > 0
@@ -928,6 +1185,8 @@ def evaluate_factors_cross_section(
     summary_plain_zh = (
         f"已在「{universe_label_zh}」（{n_syms} 只有效标的，区间 {eval_dates[0]} 至 {eval_dates[-1]}）完成 {len(factor_reports)} 个因子的无未来函数截面检验："
         f"{supported_cnt} 个通过单因子与双倍成本检验、{watch_cnt} 个弱信号待观察"
+        + (f"、{unavailable_cnt} 个因子不可得" if unavailable_cnt else "")
+        + (f"、{insufficient_cnt} 个因子样本不足" if insufficient_cnt else "")
         + (f"，并发现 {len(redundant_pairs)} 对高相关冗余因子。" if redundant_pairs else "。")
     )
 
@@ -952,6 +1211,7 @@ def evaluate_factors_cross_section(
         "lifecycle_state": overall_state,
         "summary_plain_zh": summary_plain_zh,
         "disclosures_zh": disclosures_zh,
+        "factor_availability": factor_availability,
         "factors": factor_reports,
         "correlation_matrix": corr_matrix,
         "redundant_pairs": redundant_pairs,
@@ -963,11 +1223,18 @@ def execute_factor_study_request(
     payload: Mapping[str, Any],
     *,
     max_symbols_cap: int = 45,
+    public_only: bool = False,
     progress_cb: Optional[Callable[[int, int, str], None]] = None,
     cancel_check: Optional[Callable[[], bool]] = None,
 ) -> Dict[str, Any]:
     """Resolve universe/bars, run cross-sectional factor study, log trial, and optionally save study."""
-    from engine.portfolio_runner import _fetch_bars_parallel
+    from engine.portfolio_runner import (
+        _caller_supplied_market_data,
+        _fetch_bars_parallel,
+        _reject_public_market_data_override,
+    )
+
+    _reject_public_market_data_override(payload, public_only=public_only)
 
     raw_fids = payload.get("factor_ids") or ["ret_20d", "volatility_20d", "cmf_20"]
     if isinstance(raw_fids, str):
@@ -976,7 +1243,7 @@ def execute_factor_study_request(
     if not factor_ids:
         raise ValueError("请至少选择 1 个有效因子（如 ret_20d、volatility_20d、cmf_20）。")
 
-    universe_ref_in = str(payload.get("universe_ref") or payload.get("universe") or "group:00｜核心投资池").strip()
+    universe_ref_in = str(payload.get("universe_ref") or payload.get("universe") or "watchlist:all").strip()
     period = str(payload.get("period") or "2y").strip().lower()
     if period not in ("6mo", "1y", "2y", "3y", "5y"):
         period = "2y"
@@ -986,6 +1253,7 @@ def execute_factor_study_request(
         custom_syms = [s.strip() for s in custom_syms.replace(";", ",").split(",") if s.strip()]
 
     bars_override = payload.get("bars_by_symbol")
+    caller_supplied_market_data = _caller_supplied_market_data(payload)
     if isinstance(bars_override, Mapping) and bars_override:
         bars_map = {str(k).strip().upper(): list(v) for k, v in bars_override.items() if v}
         norm_ref = universe_ref_in
@@ -995,6 +1263,7 @@ def execute_factor_study_request(
             universe_ref=universe_ref_in,
             custom_symbols=custom_syms if isinstance(custom_syms, list) else None,
             max_symbols=max_syms,
+            public_only=public_only,
         )
         if not syms:
             raise ValueError(f"标的池「{label_zh}」为空，无法运行因子检验。")
@@ -1006,6 +1275,30 @@ def execute_factor_study_request(
 
     if not bars_map:
         raise ValueError("未能获取到足够的历史日线数据，请检查行情连接或切换其他分组。")
+    market_metadata: Dict[str, Dict[str, str]] = {}
+    for sym, bars in bars_map.items():
+        first = bars[0] if bars and isinstance(bars[0], Mapping) else {}
+        market_metadata[str(sym).strip().upper()] = {
+            "source": str(
+                first.get("source")
+                or first.get("source_id")
+                or first.get("data_source")
+                or ("caller_supplied" if caller_supplied_market_data else "unknown")
+            ),
+            "adjustment": str(
+                first.get("adjustment")
+                or first.get("adjustment_mode")
+                or first.get("adj_type")
+                or "unknown"
+            ),
+            "interval": str(first.get("interval") or first.get("timeframe") or "1d"),
+            "volume_unit": str(
+                first.get("volume_unit")
+                or first.get("volume_unit_source")
+                or first.get("volume_units")
+                or "unknown"
+            ),
+        }
 
     prepared = prepare_portfolio_data(
         bars_map,
@@ -1030,29 +1323,65 @@ def execute_factor_study_request(
         else None,
     )
 
-    ds_fp = compute_dataset_fingerprint(norm_ref, sorted(prepared.ohlcv_by_symbol.keys()), prepared.all_dates)
+    ds_fp = compute_dataset_fingerprint(
+        norm_ref,
+        sorted(prepared.ohlcv_by_symbol.keys()),
+        prepared.all_dates,
+        bars_by_symbol=prepared.ohlcv_by_symbol,
+        benchmark_symbol=str(prepared.benchmark_symbol or ""),
+        benchmark_bars=prepared.benchmark_df if not prepared.benchmark_df.empty else None,
+        market_metadata=market_metadata,
+        benchmark_metadata=market_metadata.get(str(prepared.benchmark_symbol or "").upper()),
+        timeframe="1d",
+    )
+    report["execution_stage"] = (
+        "SIMULATED_FACTOR_STUDY" if caller_supplied_market_data else "HISTORICAL_FACTOR_STUDY"
+    )
+    report["data_contract"] = {
+        "input_sha256": ds_fp,
+        "data_as_of": report.get("end_date"),
+        "execution_rule": "NEXT_OPEN",
+        "historical_only": not caller_supplied_market_data,
+        "synthetic_results": caller_supplied_market_data,
+        "data_origin": "CALLER_SUPPLIED" if caller_supplied_market_data else "MARKET_DATA_GATEWAY",
+        "simulation_only": caller_supplied_market_data,
+        "timeframe": "1d",
+    }
+    if caller_supplied_market_data:
+        report["summary_plain_zh"] = (
+            "本次基于调用方自供 K 线，仅作模拟因子推演，不代表真实历史研究结论。"
+            + str(report.get("summary_plain_zh") or "")
+        )
+        report["disclosures_zh"] = [
+            "调用方自供行情仅用于模拟研究，结果不得作为真实历史回测、样本外验证或实盘依据。",
+            *list(report.get("disclosures_zh") or []),
+        ]
     study_name = str(payload.get("name_zh") or "").strip() or f"{label_zh} · {len(factor_ids)}因子检验"
-    trial_rec = record_research_trial(
-        run_kind="FACTOR_STUDY",
-        name_zh=study_name,
-        kind="factor_lab",
-        universe_ref=norm_ref,
-        dataset_fingerprint=ds_fp,
-        trials_count=len(factor_ids),
-        status="SUCCEEDED",
-        verdict=report["lifecycle_state"],
-        summary_zh=report["summary_plain_zh"],
-        metrics={
-            "factors": [
-                {
-                    "factor_id": f["factor_id"],
-                    "mean_ic_aligned": f["mean_ic_aligned"],
-                    "ic_ir": f["ic_ir"],
-                    "lifecycle_state": f["lifecycle_state"],
-                }
-                for f in report["factors"]
-            ]
-        },
+    trial_rec = (
+        {"experiment_uid": None}
+        if public_only or caller_supplied_market_data
+        else record_research_trial(
+            run_kind="FACTOR_STUDY",
+            name_zh=study_name,
+            kind="factor_lab",
+            universe_ref=norm_ref,
+            dataset_fingerprint=ds_fp,
+            trials_count=len(factor_ids),
+            status="SUCCEEDED",
+            verdict=report["lifecycle_state"],
+            summary_zh=report["summary_plain_zh"],
+            metrics={
+                "factors": [
+                    {
+                        "factor_id": f["factor_id"],
+                        "mean_ic_aligned": f["mean_ic_aligned"],
+                        "ic_ir": f["ic_ir"],
+                        "lifecycle_state": f["lifecycle_state"],
+                    }
+                    for f in report["factors"]
+                ]
+            },
+        )
     )
     report["trial_uid"] = trial_rec.get("experiment_uid")
 
@@ -1100,14 +1429,23 @@ def _save_factor_experiment_row(name_zh: str, report: Mapping[str, Any]) -> Dict
         db.close()
 
 
-def list_saved_factor_studies(limit: int = 30) -> Dict[str, Any]:
+def list_saved_factor_studies(
+    limit: int = 30,
+    *,
+    public_only: bool = False,
+) -> Dict[str, Any]:
     database.ensure_engine_tables()
     db = database.SessionLocal()
     try:
+        q = db.query(EngineFactorExperiment).filter(
+            EngineFactorExperiment.is_archived == False  # noqa: E712
+        )
+        if public_only:
+            q = q.filter(
+                EngineFactorExperiment.visibility == STRATEGY_VISIBILITY_PUBLIC
+            )
         rows = (
-            db.query(EngineFactorExperiment)
-            .filter(EngineFactorExperiment.is_archived == False)  # noqa: E712
-            .order_by(EngineFactorExperiment.created_at.desc(), EngineFactorExperiment.id.desc())
+            q.order_by(EngineFactorExperiment.created_at.desc(), EngineFactorExperiment.id.desc())
             .limit(max(1, min(int(limit), 100)))
             .all()
         )

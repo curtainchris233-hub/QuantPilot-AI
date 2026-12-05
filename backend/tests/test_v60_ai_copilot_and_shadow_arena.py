@@ -457,7 +457,7 @@ def test_v60_arena_digest_email_resend_and_not_configured(monkeypatch):
 
     assert res_ok["ok"] is True
     assert res_ok["provider"] == "resend"
-    assert res_ok["status"] == "SENT"
+    assert res_ok["status"] == "PROVIDER_ACCEPTED"
     assert res_ok["message_id"] == "re_v60_digest_001"
     assert "onboarding@resend.dev" in str(captured.get("from", ""))
     assert "影子盘精选速报" in str(captured.get("subject", ""))

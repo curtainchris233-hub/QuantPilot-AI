@@ -138,6 +138,8 @@ def test_walk_forward_and_ledoit_wolf_risk_parity():
     )
     assert wf["success"] is True
     assert wf["summary"]["folds_count"] >= 2
+    assert wf["summary"]["requested_splits"] == 3
+    assert wf["summary"]["actual_folds"] == wf["summary"]["folds_count"]
     assert wf["verdict"] in ("EXPECTANCY_PASS", "OVERFIT_WARN", "NEGATIVE_EXPECTANCY", "INSUFFICIENT_TRADES")
 
     alloc = compute_ledoit_wolf_allocations({"LOWVOL": bars_low_vol, "HIGHVOL": bars_high_vol})

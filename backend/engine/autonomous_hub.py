@@ -47,11 +47,13 @@ from sentinel.email_providers import (
     resolve_alert_recipients,
     send_email,
 )
+from sentinel.delivery_status import normalize_delivery_status
 
 logger = logging.getLogger(__name__)
 
 BJT = ZoneInfo("Asia/Shanghai")
 BRIEF_CACHE_KEY = "cloud.shadow_daily_brief_cache_v70"
+BRIEF_PUBLIC_CACHE_KEY = f"{BRIEF_CACHE_KEY}:public"
 BRIEF_SENT_DATE_KEY = "cloud.shadow_daily_brief_sent_date_v70"
 
 
@@ -61,6 +63,11 @@ def _utc_naive() -> datetime:
 
 def _now_bjt() -> datetime:
     return datetime.now(timezone.utc).astimezone(BJT)
+
+
+def _brief_cache_key(public_only: bool) -> str:
+    """Keep anonymous/public briefs physically separate from owner-only cached reports."""
+    return BRIEF_PUBLIC_CACHE_KEY if public_only else BRIEF_CACHE_KEY
 
 
 def _record_job_run(
@@ -116,19 +123,21 @@ def build_public_shadow_daily_brief(
     force_email: bool = False,
     override_to: Any = None,
     bars_by_symbol_override: Optional[Mapping[str, Sequence[Mapping[str, Any]]]] = None,
+    public_only: bool = False,
 ) -> Dict[str, Any]:
     """Build (or serve fresh cached) plain-Chinese Shadow Morning/Evening Action Brief."""
     t0 = time.perf_counter()
     now_bjt = _now_bjt()
     date_bjt = now_bjt.strftime("%Y-%m-%d")
     time_bjt = now_bjt.strftime("%Y-%m-%d %H:%M BJT")
+    cache_key = _brief_cache_key(public_only)
 
     # 1. Check 15-minute DB cache unless force_refresh or send_email_now or synthetic override
     if not force_refresh and not send_email_now and bars_by_symbol_override is None:
         try:
             db = database.SessionLocal()
             try:
-                c_row = db.query(AppSetting).filter_by(key=BRIEF_CACHE_KEY).first()
+                c_row = db.query(AppSetting).filter_by(key=cache_key).first()
                 if c_row and c_row.value_json:
                     cached = json.loads(c_row.value_json)
                     gen_iso = cached.get("generated_at")
@@ -143,8 +152,8 @@ def build_public_shadow_daily_brief(
             pass
 
     # 2. Gather live Shadow Fleet + Arena Consensus + Cross-Market Top 3 Quant Radar
-    fleet = get_shadow_autopilot_status(ensure_fleet=False)
-    arena = build_shadow_arena_report(ensure_fleet=False)
+    fleet = get_shadow_autopilot_status(ensure_fleet=False, public_only=public_only)
+    arena = build_shadow_arena_report(ensure_fleet=False, public_only=public_only)
     consensus = arena.get("consensus_picks") or []
 
     radar_res = scan_quant_analysis_radar(
@@ -152,6 +161,7 @@ def build_public_shadow_daily_brief(
         max_symbols=8,
         period="1y",
         bars_by_symbol_override=bars_by_symbol_override,
+        public_only=public_only,
     )
     radar_items = radar_res.get("items") or []
     strong_picks = [
@@ -221,7 +231,10 @@ def build_public_shadow_daily_brief(
         md_lines.append("- **今日无 ≥62 分的强势买点**：大盘或个股处于震荡分歧期，今天不勉强出手。")
     md_lines.append("")
 
-    recent_arena_audits = list_arena_audit_events(limit=5).get("items") or []
+    recent_arena_audits = list_arena_audit_events(
+        limit=5,
+        public_only=public_only,
+    ).get("items") or []
     md_lines.append("## 四、近期风控止损与移动止盈提醒")
     if risk_exits:
         for r in risk_exits:
@@ -346,7 +359,7 @@ def build_public_shadow_daily_brief(
                     "ok": True,
                     "status": "ALREADY_SENT_TODAY",
                     "recipients_masked": [mask_email(r) for r in recips],
-                    "message_plain_zh": f"今日（{date_bjt}）实战早报邮件已发送过，幂等锁已自动防重。",
+                    "message_plain_zh": f"今日（{date_bjt}）实战早报邮件已获服务商受理，幂等锁已自动防重。",
                 }
             else:
                 idem_seed = f"qp-morning-brief:{date_bjt}:{','.join(recips)}:{'force' if force_email else 'sched'}"
@@ -384,7 +397,7 @@ def build_public_shadow_daily_brief(
                     "recipients_masked": [mask_email(r) for r in recips],
                     "error": send_res.error,
                     "message_plain_zh": (
-                        f"实战早报已通过 {send_res.provider} 发往 {', '.join(mask_email(r) for r in recips)}！"
+                        f"实战早报已获 {send_res.provider} 受理，目标 {', '.join(mask_email(r) for r in recips)}。"
                         if send_res.ok
                         else f"早报邮件发送未成功（{send_res.status}）：{send_res.error or '请检查 Resend 配置'}"
                     ),
@@ -419,10 +432,10 @@ def build_public_shadow_daily_brief(
         try:
             db = database.SessionLocal()
             try:
-                c_row = db.query(AppSetting).filter_by(key=BRIEF_CACHE_KEY).first()
+                c_row = db.query(AppSetting).filter_by(key=cache_key).first()
                 raw_json = json.dumps(payload, ensure_ascii=False)
                 if c_row is None:
-                    db.add(AppSetting(key=BRIEF_CACHE_KEY, value_json=raw_json))
+                    db.add(AppSetting(key=cache_key, value_json=raw_json))
                 else:
                     c_row.value_json = raw_json
                 db.commit()
@@ -432,15 +445,31 @@ def build_public_shadow_daily_brief(
             pass
 
     elapsed_ms = (time.perf_counter() - t0) * 1000.0
+    delivery_stage = str(email_delivery.get("status") or "").upper()
+    delivery_failed = bool(send_email_now and not email_delivery.get("ok"))
+    job_status = "DEGRADED" if delivery_failed else "OK"
+    job_error = None
+    if delivery_failed:
+        job_error = (
+            f"NOTIFICATION_{delivery_stage}"
+            if delivery_stage in {"FAILED", "TIMEOUT", "NOT_CONFIGURED"}
+            else "NOTIFICATION_DELIVERY_NOT_COMPLETED"
+        )
     _record_job_run(
         job_name="daily_report",
         business_key=f"shadow_daily_brief:{date_bjt}",
-        status="OK",
+        status=job_status,
         duration_ms=elapsed_ms,
         scanned_count=len(radar_items),
         events_created=len(strong_picks) + len(consensus),
         notifications_sent=1 if email_delivery.get("ok") and email_delivery.get("attempted") else 0,
-        summary={"stance": stance, "date_bjt": date_bjt},
+        errors_count=1 if delivery_failed else 0,
+        summary={
+            "stance": stance,
+            "date_bjt": date_bjt,
+            "email_delivery_status": delivery_stage or "NOT_REQUESTED",
+        },
+        error_detail=job_error,
     )
     return payload
 
@@ -449,9 +478,10 @@ def build_public_shadow_monitor_feed(
     *,
     level: Optional[str] = None,
     include_market_anomalies: bool = True,
+    public_only: bool = False,
 ) -> Dict[str, Any]:
     """Build a zero-lockwall live monitor feed combining Shadow L1/L2 signals & Market L3 anomalies."""
-    fleet = get_shadow_autopilot_status(ensure_fleet=False)
+    fleet = get_shadow_autopilot_status(ensure_fleet=False, public_only=public_only)
     sigs = fleet.get("recent_signals") or []
 
     items: List[Dict[str, Any]] = []
@@ -487,7 +517,9 @@ def build_public_shadow_monitor_feed(
                 "stop_loss": s.get("invalidation_price"),
                 "target_weight_pct": s.get("target_weight_pct"),
                 "reason_zh": s.get("reason_zh") or s.get("why_triggered_zh") or "",
-                "delivery_status": s.get("delivery_status"),
+                "delivery_status": normalize_delivery_status(
+                    s.get("delivery_status")
+                ),
                 "bar_date": s.get("bar_date"),
                 "is_formal_signal": s.get("classification") == "FORMAL",
             }
@@ -529,17 +561,23 @@ def build_public_shadow_monitor_feed(
         filtered = items
 
     email_meta = email_config_public()
+    email_channel: Dict[str, Any] = {
+        "configured": bool(email_meta.get("configured")),
+    }
+    if not public_only:
+        email_channel.update(
+            {
+                "provider": email_meta.get("provider"),
+                "priority_label_zh": email_meta.get("priority_label_zh"),
+                "recipients_masked": email_meta.get("default_recipients_masked") or [],
+            }
+        )
     return {
         "available": True,
         "generated_at": datetime.now(timezone.utc).isoformat(),
         "active_counts": counts,
         "total_count": len(filtered),
-        "email_channel": {
-            "configured": bool(email_meta.get("configured")),
-            "provider": email_meta.get("provider"),
-            "priority_label_zh": email_meta.get("priority_label_zh"),
-            "recipients_masked": email_meta.get("default_recipients_masked") or [],
-        },
+        "email_channel": email_channel,
         "headline_plain_zh": (
             f"实时巡检共跟踪到 L1 风控离场 {counts['L1']} 条 · L2 影子调仓机会 {counts['L2']} 条 · L3 量价异动观察 {counts['L3']} 条。"
         ),

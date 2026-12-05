@@ -3,6 +3,7 @@
 Implements Manual v1.1 §5.1–5.2 (D03, E03, F04, F08, F10, F11, A07, A12, A41, EC08, EC13, HZ-04, HZ-05):
   - Keeps ``backend/storage/parquet_lake.py`` (float32 R2 ML panel) 100% untouched (HZ-04).
   - Enforces ``pyarrow.float64()`` on all OHLCV columns (HZ-05) and full 18-field ``BarIdentity`` columns.
+  - Preserves provider raw-volume and unit provenance alongside normalized volume.
   - Dynamically resolves ``<user_data_dir>/market_parquet`` and ``database.SessionLocal()`` per call so
     in-process & subprocess ``QUANTPILOT_USER_DATA_DIR`` (CJK, spaces, >200-char paths) work seamlessly.
   - Single-writer lock + atomic ``.tmp`` write + ``os.fsync`` + ``os.replace`` + SQLite manifest commit,
@@ -53,6 +54,55 @@ class InvalidSnapshotQueryError(ValueError):
     """Raised when snapshot/export query parameters (interval, adjustment, start, end) are malformed."""
 
 
+def _append_row_rejection(
+    rejections: List[Dict[str, Any]],
+    *,
+    row_number: int,
+    code: str,
+    detail: str,
+) -> None:
+    rejections.append(
+        {
+            "row_number": row_number,
+            "code": code,
+            "detail": detail,
+        }
+    )
+
+
+def public_snapshot_source_allowed(
+    source_id: Optional[str],
+    *,
+    market: Optional[str],
+    capability_kind: str = "bars",
+    environment: str = "production",
+) -> bool:
+    """Return True only when a stored provider label is cleared for public production use."""
+    raw_source = str(source_id or "").strip()
+    if not raw_source or raw_source.upper() == "USER_IMPORTED":
+        return False
+
+    from data_gateway.access_policy import AccessOperation
+    from data_gateway.source_guard import stored_source_allowed
+
+    return bool(
+        stored_source_allowed(
+            raw_source,
+            market=market,
+            capability_kind=capability_kind,
+            operation=AccessOperation.PUBLIC_DISPLAY.value,
+            environment=environment,
+        )
+        and stored_source_allowed(
+            raw_source,
+            market=market,
+            capability_kind=capability_kind,
+            operation=AccessOperation.PRODUCTION_NETWORK.value,
+            environment=environment,
+        )
+    )
+
+
 CANONICAL_18_BAR_IDENTITY_COLUMNS: Tuple[str, ...] = (
     "instrument_id",
     "market",
@@ -82,6 +132,11 @@ BAR_PARQUET_ARROW_SCHEMA = pa.schema(
         pa.field("low", pa.float64(), nullable=False),
         pa.field("close", pa.float64(), nullable=False),
         pa.field("volume", pa.float64(), nullable=False),
+        pa.field("raw_volume", pa.float64(), nullable=True),
+        pa.field("volume_unit", pa.string(), nullable=True),
+        pa.field("volume_unit_raw", pa.string(), nullable=True),
+        pa.field("volume_multiplier", pa.float64(), nullable=True),
+        pa.field("volume_semantics", pa.string(), nullable=True),
         pa.field("adj_close", pa.float64(), nullable=True),
         pa.field("instrument_id", pa.string(), nullable=False),
         pa.field("market", pa.string(), nullable=False),
@@ -106,6 +161,18 @@ BAR_PARQUET_ARROW_SCHEMA = pa.schema(
 
 ALL_PARQUET_COLUMN_NAMES: Tuple[str, ...] = tuple(BAR_PARQUET_ARROW_SCHEMA.names)
 _ALLOWED_COLUMN_SET = frozenset(ALL_PARQUET_COLUMN_NAMES)
+_VOLUME_PROVENANCE_COLUMN_NAMES: Tuple[str, ...] = (
+    "raw_volume",
+    "volume_unit",
+    "volume_unit_raw",
+    "volume_multiplier",
+    "volume_semantics",
+)
+_BAR_TIME_CONTRACT_KEYS: Tuple[str, ...] = (
+    "bar_start_utc",
+    "bar_end_utc",
+    "available_at_utc",
+)
 
 _SNAPSHOT_INTERVAL_MAP: Dict[str, str] = {
     "1d": "1d",
@@ -264,6 +331,59 @@ def _parse_any_bar_timestamp(
     return session_d, start_utc, disp
 
 
+def _parse_explicit_utc_timestamp(raw_val: Any) -> Optional[datetime]:
+    """Parse a timezone-aware explicit timestamp; never infer a missing timezone."""
+    if isinstance(raw_val, datetime):
+        parsed = raw_val
+    elif isinstance(raw_val, str) and raw_val.strip():
+        text = raw_val.strip()
+        if text.endswith("Z"):
+            text = text[:-1] + "+00:00"
+        try:
+            parsed = datetime.fromisoformat(text)
+        except ValueError:
+            return None
+    else:
+        return None
+    if parsed.tzinfo is None:
+        return None
+    return parsed.astimezone(timezone.utc)
+
+
+def _explicit_time_contract(
+    bar: Mapping[str, Any],
+) -> Tuple[Optional[Tuple[datetime, datetime, datetime]], bool]:
+    """Return (complete strict contract, any field present)."""
+    presence = [
+        key in bar and bar.get(key) not in (None, "")
+        for key in _BAR_TIME_CONTRACT_KEYS
+    ]
+    if not any(presence):
+        return None, False
+    if not all(presence):
+        return None, True
+    start = _parse_explicit_utc_timestamp(bar.get("bar_start_utc"))
+    end = _parse_explicit_utc_timestamp(bar.get("bar_end_utc"))
+    available = _parse_explicit_utc_timestamp(bar.get("available_at_utc"))
+    if start is None or end is None or available is None:
+        return None, True
+    if end <= start or available < end:
+        return None, True
+    return (start, end, available), True
+
+
+def _max_iso_utc(*values: Any) -> Optional[str]:
+    parsed = [
+        value
+        for value in (
+            _parse_explicit_utc_timestamp(raw)
+            for raw in values
+        )
+        if value is not None
+    ]
+    return _to_rfc3339_utc(max(parsed)) if parsed else None
+
+
 def _compute_daily_end_utc(session_date_str: str, market_code: str, tz_obj: ZoneInfo) -> datetime:
     d_obj = date.fromisoformat(session_date_str)
     if market_code == "CRYPTO" or tz_obj.key == "UTC":
@@ -368,13 +488,18 @@ def compute_bars_snapshot_sha256(bars: Sequence[Mapping[str, Any]]) -> str:
     """Compute deterministic content-addressed SHA-256 over canonical OHLCV + BarIdentity rows."""
     hasher = hashlib.sha256()
     for b in bars:
+        raw_volume = "" if b.get("raw_volume") is None else str(b.get("raw_volume"))
+        volume_multiplier = "" if b.get("volume_multiplier") is None else str(b.get("volume_multiplier"))
         rec = (
             f"{b.get('instrument_id', '')}|{b.get('interval', '')}|"
             f"{b.get('source_id', '')}|{b.get('adjustment', '')}|{b.get('quote_currency', '')}|"
             f"{b.get('session_date', '')}|{b.get('bar_start_utc', '')}|{b.get('bar_end_utc', '')}|"
+            f"{b.get('available_at_utc', '')}|"
             f"{float(b['open']):.10f}|{float(b['high']):.10f}|"
             f"{float(b['low']):.10f}|{float(b['close']):.10f}|"
-            f"{float(b['volume']):.10f}|{1 if b.get('closed', True) else 0}\n"
+            f"{float(b['volume']):.10f}|{raw_volume}|{b.get('volume_unit') or ''}|"
+            f"{b.get('volume_unit_raw') or ''}|{volume_multiplier}|{b.get('volume_semantics') or ''}|"
+            f"{1 if b.get('closed', True) else 0}\n"
         )
         hasher.update(rec.encode("utf-8"))
     return hasher.hexdigest()
@@ -492,6 +617,19 @@ class LocalMarketStore:
             cols["low"].append(float(r["low"]))
             cols["close"].append(float(r["close"]))
             cols["volume"].append(float(r["volume"]))
+            raw_volume = r.get("raw_volume")
+            cols["raw_volume"].append(float(raw_volume) if raw_volume is not None else None)
+            cols["volume_unit"].append(str(r["volume_unit"]) if r.get("volume_unit") is not None else None)
+            cols["volume_unit_raw"].append(
+                str(r["volume_unit_raw"]) if r.get("volume_unit_raw") is not None else None
+            )
+            volume_multiplier = r.get("volume_multiplier")
+            cols["volume_multiplier"].append(
+                float(volume_multiplier) if volume_multiplier is not None else None
+            )
+            cols["volume_semantics"].append(
+                str(r["volume_semantics"]) if r.get("volume_semantics") is not None else None
+            )
             adj_v = r.get("adj_close")
             cols["adj_close"].append(float(adj_v) if adj_v is not None and math.isfinite(float(adj_v)) else None)
             for id_col in CANONICAL_18_BAR_IDENTITY_COLUMNS:
@@ -575,25 +713,61 @@ class LocalMarketStore:
         asset_type = meta["asset_type"]
 
         by_key: Dict[str, Dict[str, Any]] = {}
-        for b in raw_bars:
+        rejections: List[Dict[str, Any]] = []
+        source_row_count = len(raw_bars)
+        future_tolerance = timedelta(minutes=5)
+        for row_number, b in enumerate(raw_bars, start=1):
             if not isinstance(b, Mapping):
+                _append_row_rejection(
+                    rejections,
+                    row_number=row_number,
+                    code="ROW_NOT_OBJECT",
+                    detail=f"expected mapping, received {type(b).__name__}",
+                )
+                continue
+            explicit_contract, has_any_contract = _explicit_time_contract(b)
+            if has_any_contract and explicit_contract is None:
+                _append_row_rejection(
+                    rejections,
+                    row_number=row_number,
+                    code="INCOMPLETE_TIME_CONTRACT",
+                    detail="bar_start_utc, bar_end_utc and available_at_utc must be supplied together",
+                )
+                continue
+            if is_intraday and norm_iv == "4h" and explicit_contract is None:
+                _append_row_rejection(
+                    rejections,
+                    row_number=row_number,
+                    code="MISSING_4H_TIME_CONTRACT",
+                    detail="4h bars require explicit start, end and availability timestamps",
+                )
                 continue
             raw_ts = (
-                b.get("time")
-                if (is_intraday and b.get("time") is not None)
+                b.get("bar_start_utc")
+                if (is_intraday and explicit_contract is not None)
                 else (
-                    b.get("bar_start_utc")
-                    or b.get("timestamp")
-                    or b.get("datetime")
-                    or b.get("date")
-                    or b.get("session_date")
+                    b.get("time")
+                    if (is_intraday and b.get("time") is not None)
+                    else (
+                        b.get("bar_start_utc")
+                        or b.get("timestamp")
+                        or b.get("datetime")
+                        or b.get("date")
+                        or b.get("session_date")
+                    )
                 )
             )
             try:
                 session_d, start_utc, disp_date = _parse_any_bar_timestamp(
                     raw_ts, tz_obj=tz_obj, is_intraday=is_intraday
                 )
-            except Exception:
+            except Exception as exc:
+                _append_row_rejection(
+                    rejections,
+                    row_number=row_number,
+                    code="INVALID_TIMESTAMP",
+                    detail=f"{raw_ts!r}: {exc}",
+                )
                 continue
 
             try:
@@ -603,18 +777,87 @@ class LocalMarketStore:
                 c = float(b["close"])
                 v_raw = b.get("volume", 0.0)
                 v = 0.0 if v_raw is None else float(v_raw)
-            except (KeyError, TypeError, ValueError):
+            except (KeyError, TypeError, ValueError) as exc:
+                _append_row_rejection(
+                    rejections,
+                    row_number=row_number,
+                    code="INVALID_OHLCV_NUMBER",
+                    detail=str(exc),
+                )
                 continue
 
             if not (math.isfinite(o) and math.isfinite(h) and math.isfinite(l) and math.isfinite(c)):
+                _append_row_rejection(
+                    rejections,
+                    row_number=row_number,
+                    code="NON_FINITE_OHLC",
+                    detail=f"open={o}, high={h}, low={l}, close={c}",
+                )
                 continue
             if o <= 0.0 or h <= 0.0 or l <= 0.0 or c <= 0.0 or h < l:
+                _append_row_rejection(
+                    rejections,
+                    row_number=row_number,
+                    code="INVALID_PRICE_RANGE",
+                    detail=f"open={o}, high={h}, low={l}, close={c}",
+                )
                 continue
             if not math.isfinite(v) or v < 0.0:
-                v = 0.0
-
-            h_clean = max(h, o, c)
-            l_clean = min(l, o, c)
+                _append_row_rejection(
+                    rejections,
+                    row_number=row_number,
+                    code="INVALID_VOLUME",
+                    detail=f"volume={v}",
+                )
+                continue
+            if h < max(o, c) or l > min(o, c):
+                _append_row_rejection(
+                    rejections,
+                    row_number=row_number,
+                    code="INVALID_CANDLE_BOUNDS",
+                    detail=f"open={o}, high={h}, low={l}, close={c}",
+                )
+                continue
+            raw_volume_val: Optional[float] = None
+            if b.get("raw_volume") is not None:
+                try:
+                    raw_volume_val = float(b["raw_volume"])
+                except (TypeError, ValueError, OverflowError) as exc:
+                    _append_row_rejection(
+                        rejections,
+                        row_number=row_number,
+                        code="INVALID_RAW_VOLUME",
+                        detail=str(exc),
+                    )
+                    continue
+                if not math.isfinite(raw_volume_val) or raw_volume_val < 0.0:
+                    _append_row_rejection(
+                        rejections,
+                        row_number=row_number,
+                        code="INVALID_RAW_VOLUME",
+                        detail=f"raw_volume={raw_volume_val}",
+                    )
+                    continue
+            volume_multiplier_val: Optional[float] = None
+            if b.get("volume_multiplier") is not None:
+                try:
+                    volume_multiplier_val = float(b["volume_multiplier"])
+                except (TypeError, ValueError, OverflowError) as exc:
+                    _append_row_rejection(
+                        rejections,
+                        row_number=row_number,
+                        code="INVALID_VOLUME_MULTIPLIER",
+                        detail=str(exc),
+                    )
+                    continue
+                if not math.isfinite(volume_multiplier_val) or volume_multiplier_val <= 0.0:
+                    _append_row_rejection(
+                        rejections,
+                        row_number=row_number,
+                        code="INVALID_VOLUME_MULTIPLIER",
+                        detail=f"volume_multiplier={volume_multiplier_val}",
+                    )
+                    continue
             adj_raw = b.get("adj_close")
             adj_val: Optional[float] = None
             if adj_raw is not None:
@@ -622,19 +865,58 @@ class LocalMarketStore:
                     af = float(adj_raw)
                     if math.isfinite(af) and af > 0.0:
                         adj_val = af
+                    else:
+                        _append_row_rejection(
+                            rejections,
+                            row_number=row_number,
+                            code="INVALID_ADJ_CLOSE",
+                            detail=f"adj_close={adj_raw!r}",
+                        )
+                        continue
                 except (TypeError, ValueError):
                     adj_val = None
-
-            if b.get("bar_start_utc"):
-                try:
-                    _, parsed_s, _ = _parse_any_bar_timestamp(
-                        b["bar_start_utc"], tz_obj=tz_obj, is_intraday=is_intraday
+                    _append_row_rejection(
+                        rejections,
+                        row_number=row_number,
+                        code="INVALID_ADJ_CLOSE",
+                        detail=f"adj_close={adj_raw!r}",
                     )
-                    start_utc = parsed_s
-                except Exception:
-                    pass
+                    continue
 
-            if is_intraday:
+            if explicit_contract is not None:
+                contract_start, contract_end, contract_available = explicit_contract
+                try:
+                    time_dt = b.get("time")
+                    if time_dt is not None and not isinstance(time_dt, bool):
+                        time_value = float(time_dt)
+                        time_seconds = int(time_value // 1000) if time_value > 1e11 else int(time_value)
+                        if datetime.fromtimestamp(time_seconds, tz=timezone.utc) != contract_start:
+                            continue
+                except (TypeError, ValueError, OverflowError, OSError) as exc:
+                    _append_row_rejection(
+                        rejections,
+                        row_number=row_number,
+                        code="INVALID_TIME_CONTRACT",
+                        detail=str(exc),
+                    )
+                    continue
+                start_utc = contract_start
+            else:
+                contract_end = None
+                contract_available = None
+
+            if start_utc > now_utc + future_tolerance:
+                _append_row_rejection(
+                    rejections,
+                    row_number=row_number,
+                    code="FUTURE_BAR",
+                    detail=f"bar starts at {start_utc.isoformat()} after current time {now_utc.isoformat()}",
+                )
+                continue
+
+            if is_intraday and explicit_contract is not None:
+                end_utc = contract_end
+            elif is_intraday:
                 end_utc = start_utc + timedelta(seconds=span_sec)
                 if mkt_code != "CRYPTO":
                     sess_close = _compute_daily_end_utc(session_d, mkt_code, tz_obj)
@@ -644,8 +926,12 @@ class LocalMarketStore:
                 end_utc = _compute_daily_end_utc(session_d, mkt_code, tz_obj)
 
             bar_start_s = _to_rfc3339_utc(start_utc)
-            bar_end_s = str(b.get("bar_end_utc") or _to_rfc3339_utc(end_utc))
-            avail_s = str(b.get("available_at_utc") or bar_end_s)
+            bar_end_s = _to_rfc3339_utc(end_utc)
+            avail_s = (
+                _to_rfc3339_utc(contract_available)
+                if contract_available is not None
+                else bar_end_s
+            )
             row_fetched_s = str(b.get("fetched_at_utc") or eff_fetched)
 
             if "closed" in b and b["closed"] is not None:
@@ -656,13 +942,30 @@ class LocalMarketStore:
                 closed_flag = bool(now_utc >= end_utc)
 
             dedupe_key = bar_start_s if is_intraday else session_d
+            if dedupe_key in by_key:
+                _append_row_rejection(
+                    rejections,
+                    row_number=row_number,
+                    code="DUPLICATE_TIMESTAMP",
+                    detail=f"duplicate timestamp {bar_start_s if is_intraday else session_d}",
+                )
+                continue
             by_key[dedupe_key] = {
                 "date": disp_date,
                 "open": o,
-                "high": h_clean,
-                "low": l_clean,
+                "high": h,
+                "low": l,
                 "close": c,
                 "volume": v,
+                "raw_volume": raw_volume_val,
+                "volume_unit": str(b.get("volume_unit")) if b.get("volume_unit") not in (None, "") else None,
+                "volume_unit_raw": (
+                    str(b.get("volume_unit_raw")) if b.get("volume_unit_raw") not in (None, "") else None
+                ),
+                "volume_multiplier": volume_multiplier_val,
+                "volume_semantics": (
+                    str(b.get("volume_semantics")) if b.get("volume_semantics") not in (None, "") else None
+                ),
                 "adj_close": adj_val,
                 "instrument_id": inst_id,
                 "market": mkt_code,
@@ -692,6 +995,15 @@ class LocalMarketStore:
             "interval": norm_iv,
             "adjustment": norm_adj,
             "source_id": source_id,
+            "validation_status": (
+                "REJECTED"
+                if not enriched and rejections
+                else ("PARTIAL" if rejections else "OK")
+            ),
+            "source_row_count": source_row_count,
+            "accepted_row_count": len(enriched),
+            "rejected_row_count": len(rejections),
+            "rejections": rejections[:50],
         }
         return meta_out, enriched
 
@@ -737,6 +1049,13 @@ class LocalMarketStore:
         else:
             proj_cols = list(ALL_PARQUET_COLUMN_NAMES)
 
+        available_columns: set[str] = set()
+        for parquet_file in clean_files:
+            available_columns.update(pq.ParquetFile(parquet_file).schema_arrow.names)
+        proj_cols = [column for column in proj_cols if column in available_columns]
+        if not proj_cols:
+            return []
+
         col_sql = ", ".join(proj_cols)
         clauses: List[str] = ["1=1"]
         params: List[Any] = [clean_files]
@@ -758,11 +1077,11 @@ class LocalMarketStore:
                 params.append(end_filter)
 
         if cutoff_ts:
-            clauses.append("bar_end_utc <= ?")
+            clauses.append("available_at_utc <= ?")
             params.append(cutoff_ts)
 
         sql = (
-            f"SELECT {col_sql} FROM read_parquet(?) "
+            f"SELECT {col_sql} FROM read_parquet(?, union_by_name = true) "
             f"WHERE {' AND '.join(clauses)} "
             f"ORDER BY bar_start_utc ASC, session_date ASC"
         )
@@ -774,8 +1093,9 @@ class LocalMarketStore:
             out: List[Dict[str, Any]] = []
             for tup in raw_rows:
                 rec = dict(zip(col_names, tup))
-                if rec.get("adj_close") is None:
-                    rec.pop("adj_close", None)
+                for optional_col in ("adj_close", *_VOLUME_PROVENANCE_COLUMN_NAMES):
+                    if rec.get(optional_col) is None:
+                        rec.pop(optional_col, None)
                 out.append(rec)
             return out
         finally:
@@ -812,8 +1132,21 @@ class LocalMarketStore:
             exchange_timezone_override=exchange_timezone_override,
             quote_currency_override=quote_currency_override,
         )
+        validation_meta = {
+            "validation_status": meta.get("validation_status"),
+            "source_row_count": meta.get("source_row_count"),
+            "accepted_row_count": meta.get("accepted_row_count"),
+            "rejected_row_count": meta.get("rejected_row_count"),
+            "rejections": meta.get("rejections") or [],
+        }
         if not incoming_rows:
-            raise InvalidDatasetSchemaError(f"Zero valid OHLCV bars to commit for {symbol}")
+            raise InvalidDatasetSchemaError(
+                f"Zero valid OHLCV bars to commit for {symbol}",
+                errors=[
+                    f"Row {item['row_number']}: {item['code']}: {item['detail']}"
+                    for item in validation_meta["rejections"]
+                ],
+            )
 
         inst_id = meta["instrument_id"]
         norm_iv = meta["interval"]
@@ -873,19 +1206,18 @@ class LocalMarketStore:
                                     historical_revision_detected = True
                                     break
 
-                        if not historical_revision_detected:
-                            merged_map = dict(prev_map)
-                            for inc in incoming_rows:
-                                k = str(inc[key_field])
-                                old = merged_map.get(k)
-                                if old is not None and bool(old.get("closed", True)):
-                                    # Preserve original fetched_at_utc on unchanged closed historical bars
-                                    inc_copy = dict(inc)
-                                    inc_copy["fetched_at_utc"] = str(old.get("fetched_at_utc") or eff_fetched)
-                                    merged_map[k] = inc_copy
-                                else:
-                                    merged_map[k] = dict(inc)
-                            final_rows = [merged_map[k] for k in sorted(merged_map.keys())]
+                        merged_map = dict(prev_map)
+                        for inc in incoming_rows:
+                            k = str(inc[key_field])
+                            old = merged_map.get(k)
+                            if old is not None and bool(old.get("closed", True)) and not historical_revision_detected:
+                                # Preserve original fetched_at_utc on unchanged closed historical bars
+                                inc_copy = dict(inc)
+                                inc_copy["fetched_at_utc"] = str(old.get("fetched_at_utc") or eff_fetched)
+                                merged_map[k] = inc_copy
+                            else:
+                                merged_map[k] = dict(inc)
+                        final_rows = [merged_map[k] for k in sorted(merged_map.keys())]
 
                 snap_sha = compute_bars_snapshot_sha256(final_rows)
 
@@ -893,7 +1225,10 @@ class LocalMarketStore:
                 if latest_manifest is not None and latest_manifest.snapshot_sha256 == snap_sha:
                     rel_files = json.loads(latest_manifest.partition_files_json or "[]")
                     if rel_files and all((root / rf).is_file() for rf in rel_files):
-                        return self._manifest_to_meta_dict(latest_manifest)
+                        return {
+                            **self._manifest_to_meta_dict(latest_manifest),
+                            **validation_meta,
+                        }
 
                 dataset_version = f"v{next_ver_num}-{snap_sha[:12]}"
                 for r in final_rows:
@@ -973,8 +1308,12 @@ class LocalMarketStore:
                     snapshot_sha256=snap_sha,
                     row_count=len(final_rows),
                     bar_start_utc=final_rows[0]["bar_start_utc"],
-                    bar_end_utc=final_rows[-1]["bar_end_utc"],
-                    available_at_utc=final_rows[-1]["available_at_utc"],
+                    bar_end_utc=_max_iso_utc(
+                        *(row.get("bar_end_utc") for row in final_rows)
+                    ),
+                    available_at_utc=_max_iso_utc(
+                        *(row.get("available_at_utc") for row in final_rows)
+                    ),
                     fetched_at_utc=eff_fetched,
                     quality=quality,
                     allow_formal_signals=formal_ok,
@@ -985,7 +1324,10 @@ class LocalMarketStore:
                 db.add(manifest_rec)
                 db.commit()
                 db.refresh(manifest_rec)
-                return self._manifest_to_meta_dict(manifest_rec)
+                return {
+                    **self._manifest_to_meta_dict(manifest_rec),
+                    **validation_meta,
+                }
             except Exception:
                 db.rollback()
                 raise
@@ -1045,6 +1387,8 @@ class LocalMarketStore:
                     f"BAR_IDENTITY_MISMATCH: requested quote_currency={req_ccy!r} != {meta['quote_currency']!r}"
                 )
 
+        if not include_user_imported and source_id and source_id.strip() == "USER_IMPORTED":
+            return None
         root = self.resolve_parquet_root()
         db = self._open_session()
         try:
@@ -1102,6 +1446,7 @@ class LocalMarketStore:
         cutoff_ts: Optional[str] = None,
         columns: Optional[Sequence[str]] = None,
         include_user_imported: bool = False,
+        public_only: bool = False,
     ) -> Optional[Dict[str, Any]]:
         """Query committed snapshot via direct parameterized DuckDB column + range pushdown."""
         start_clean = validate_iso_date_or_timestamp(start, param_name="start")
@@ -1116,9 +1461,15 @@ class LocalMarketStore:
             dataset_version=dataset_version,
             snapshot_id=snapshot_id,
             quote_currency=quote_currency,
-            include_user_imported=include_user_imported or (source_id == "USER_IMPORTED"),
+            include_user_imported=include_user_imported,
         )
         if m_dict is None:
+            return None
+        if public_only and not public_snapshot_source_allowed(
+            m_dict.get("source_id"),
+            market=m_dict.get("market"),
+            capability_kind="bars",
+        ):
             return None
 
         if start_clean and end_clean and start_clean[:10] > end_clean[:10]:
@@ -1184,8 +1535,16 @@ class LocalMarketStore:
             "snapshot_sha256": m_dict["snapshot_sha256"],
             "row_count": len(bars),
             "bar_start_utc": bars[0]["bar_start_utc"] if bars else None,
-            "bar_end_utc": bars[-1]["bar_end_utc"] if bars else None,
-            "available_at_utc": bars[-1]["available_at_utc"] if bars else m_dict["available_at_utc"],
+            "bar_end_utc": (
+                _max_iso_utc(*(bar.get("bar_end_utc") for bar in bars))
+                if bars
+                else None
+            ),
+            "available_at_utc": (
+                _max_iso_utc(*(bar.get("available_at_utc") for bar in bars))
+                if bars
+                else m_dict["available_at_utc"]
+            ),
             "fetched_at_utc": m_dict["fetched_at_utc"],
             "quality": m_dict["quality"],
             "allow_formal_signals": m_dict["allow_formal_signals"],
@@ -1292,6 +1651,8 @@ class LocalMarketStore:
         errors: List[str] = []
         seen_ts_keys: set[str] = set()
         validated_rows: List[Dict[str, Any]] = []
+        now_utc = datetime.now(timezone.utc)
+        future_tolerance = timedelta(minutes=5)
 
         for idx, row in enumerate(raw_rows):
             row_no = idx + 1
@@ -1302,6 +1663,15 @@ class LocalMarketStore:
                 )
             except Exception:
                 errors.append(f"Row {row_no}: invalid timestamp {raw_ts!r}")
+                if len(errors) >= 20:
+                    break
+                continue
+
+            if start_utc > now_utc + future_tolerance:
+                errors.append(
+                    f"Row {row_no}: future bar starts at {start_utc.isoformat()} "
+                    f"after current time {now_utc.isoformat()}"
+                )
                 if len(errors) >= 20:
                     break
                 continue
@@ -1378,6 +1748,29 @@ class LocalMarketStore:
                 "adjustment": norm_adj,
                 "quote_currency": eff_ccy,
             }
+            if is_intraday:
+                span_seconds = 3600 if norm_iv == "1h" else 14400
+                end_utc = start_utc + timedelta(seconds=span_seconds)
+                if meta["market_code"] != "CRYPTO":
+                    session_close = _compute_daily_end_utc(
+                        session_d,
+                        meta["market_code"],
+                        tz_obj,
+                    )
+                    if start_utc < session_close < end_utc:
+                        end_utc = session_close
+            else:
+                end_utc = _compute_daily_end_utc(
+                    session_d,
+                    meta["market_code"],
+                    tz_obj,
+                )
+            clean_item["bar_end_utc"] = _to_rfc3339_utc(end_utc)
+            clean_item["available_at_utc"] = _to_rfc3339_utc(end_utc)
+            for provenance_col in _VOLUME_PROVENANCE_COLUMN_NAMES:
+                raw_value = row.get(provenance_col)
+                if raw_value is not None and str(raw_value).strip() != "":
+                    clean_item[provenance_col] = raw_value
             if closed_val is not None:
                 clean_item["closed"] = closed_val
             validated_rows.append(clean_item)
@@ -1464,6 +1857,7 @@ class LocalMarketStore:
                 "low",
                 "close",
                 "volume",
+                *_VOLUME_PROVENANCE_COLUMN_NAMES,
                 *CANONICAL_18_BAR_IDENTITY_COLUMNS,
             ]
             writer = csv.writer(buf, lineterminator="\n")
@@ -1477,6 +1871,10 @@ class LocalMarketStore:
                         repr(float(r["low"])),
                         repr(float(r["close"])),
                         repr(float(r["volume"])),
+                        *[
+                            "" if r.get(column) is None else r.get(column)
+                            for column in _VOLUME_PROVENANCE_COLUMN_NAMES
+                        ],
                         *[r.get(c, "") for c in CANONICAL_18_BAR_IDENTITY_COLUMNS],
                     ]
                 )
@@ -1490,6 +1888,19 @@ class LocalMarketStore:
             cols["low"].append(float(r["low"]))
             cols["close"].append(float(r["close"]))
             cols["volume"].append(float(r["volume"]))
+            raw_volume = r.get("raw_volume")
+            cols["raw_volume"].append(float(raw_volume) if raw_volume is not None else None)
+            cols["volume_unit"].append(str(r["volume_unit"]) if r.get("volume_unit") is not None else None)
+            cols["volume_unit_raw"].append(
+                str(r["volume_unit_raw"]) if r.get("volume_unit_raw") is not None else None
+            )
+            volume_multiplier = r.get("volume_multiplier")
+            cols["volume_multiplier"].append(
+                float(volume_multiplier) if volume_multiplier is not None else None
+            )
+            cols["volume_semantics"].append(
+                str(r["volume_semantics"]) if r.get("volume_semantics") is not None else None
+            )
             adj_v = r.get("adj_close")
             cols["adj_close"].append(float(adj_v) if adj_v is not None and math.isfinite(float(adj_v)) else None)
             for id_col in CANONICAL_18_BAR_IDENTITY_COLUMNS:

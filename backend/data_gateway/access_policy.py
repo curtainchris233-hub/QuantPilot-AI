@@ -267,6 +267,34 @@ GLOBAL_STOCK_DATA_POLICY = UpstreamSourcePolicy(
             notes_zh="上游明确标注 Yahoo 条款禁止未经许可的自动抓取，因此连研究网络请求也默认关闭。",
         ),
         CapabilityPolicy(
+            name="us_hk_tencent_bars",
+            functions=("us_stock_kline_tencent", "hk_stock_kline_tencent"),
+            markets=("US", "HK"),
+            data_sources=("Tencent",),
+            data_authorization=AuthorizationStatus.NOT_VERIFIED,
+            production_network_allowed=False,
+            research_network_allowed=True,
+            public_display_allowed=False,
+            fallback_allowed=False,
+            rate_limits=(
+                RateLimitPolicy(
+                    scope="provider",
+                    requests=1,
+                    window_seconds=1.0,
+                    burst=1,
+                    evidence_url=(
+                        "https://github.com/simonlin1212/global-stock-data/blob/"
+                        f"{_GLOBAL_COMMIT}/SKILL.md#数据源合规分级"
+                    ),
+                ),
+            ),
+            evidence_urls=(
+                "https://github.com/simonlin1212/global-stock-data/blob/"
+                f"{_GLOBAL_COMMIT}/README_zh.md#数据源合规分级",
+            ),
+            notes_zh="腾讯公开 K 线接口的生产抓取与再分发授权尚未核验，仅保留研究环境能力。",
+        ),
+        CapabilityPolicy(
             name="sec_edgar",
             functions=("sec_filings", "sec_xbrl_facts", "insider_trades", "holdings_13f"),
             markets=("US",),
@@ -458,10 +486,97 @@ A_STOCK_DATA_POLICY = UpstreamSourcePolicy(
     ),
 )
 
+LEGACY_PUBLIC_FEEDS_POLICY = UpstreamSourcePolicy(
+    source_id="legacy_public_feeds",
+    display_name_zh="既有公共行情适配器（等待数据授权核验）",
+    repository="",
+    commit="internal-legacy-v1",
+    version="v1",
+    code_license="N/A",
+    code_license_scope="none",
+    license_url="",
+    license_verified_at=_REVIEWED_AT,
+    reviewed_at=_REVIEWED_AT,
+    capabilities=(
+        CapabilityPolicy(
+            name="market_bars",
+            functions=("legacy_market_bars",),
+            markets=("US", "HK", "CN", "CRYPTO"),
+            data_sources=("Existing public market adapters",),
+            data_authorization=AuthorizationStatus.NOT_VERIFIED,
+            production_network_allowed=False,
+            research_network_allowed=True,
+            public_display_allowed=False,
+            fallback_allowed=False,
+            rate_limits=(),
+            evidence_urls=(),
+            notes_zh="既有公共行情适配器未取得生产抓取、落库或再分发授权，仅保留研究环境能力。",
+        ),
+        CapabilityPolicy(
+            name="market_quotes",
+            functions=("legacy_market_quotes",),
+            markets=("US", "HK", "CN", "CRYPTO"),
+            data_sources=("Existing public quote adapters",),
+            data_authorization=AuthorizationStatus.NOT_VERIFIED,
+            production_network_allowed=False,
+            research_network_allowed=True,
+            public_display_allowed=False,
+            fallback_allowed=False,
+            rate_limits=(),
+            evidence_urls=(),
+            notes_zh="既有公共报价适配器未取得生产使用授权，默认不进入正式信号或公共展示。",
+        ),
+        CapabilityPolicy(
+            name="fundamentals",
+            functions=("legacy_fundamentals",),
+            markets=("US", "HK", "CN"),
+            data_sources=("Existing public fundamentals adapters",),
+            data_authorization=AuthorizationStatus.NOT_VERIFIED,
+            production_network_allowed=False,
+            research_network_allowed=True,
+            public_display_allowed=False,
+            fallback_allowed=False,
+            rate_limits=(),
+            evidence_urls=(),
+            notes_zh="既有财务数据适配器仍需逐源核验授权与再分发范围。",
+        ),
+        CapabilityPolicy(
+            name="economic_calendar",
+            functions=("forexfactory_calendar",),
+            markets=("MACRO",),
+            data_sources=("ForexFactory public weekly calendar",),
+            data_authorization=AuthorizationStatus.NOT_VERIFIED,
+            production_network_allowed=False,
+            research_network_allowed=True,
+            public_display_allowed=False,
+            fallback_allowed=False,
+            rate_limits=(),
+            evidence_urls=(),
+            notes_zh="宏观日历网页接口未登记数据使用与再分发证据，只允许策略明确许可的研究环境。",
+        ),
+        CapabilityPolicy(
+            name="news_headlines",
+            functions=("google_news_rss",),
+            markets=("US", "HK", "CN", "MACRO"),
+            data_sources=("Google News RSS",),
+            data_authorization=AuthorizationStatus.NOT_VERIFIED,
+            production_network_allowed=False,
+            research_network_allowed=True,
+            public_display_allowed=False,
+            fallback_allowed=False,
+            rate_limits=(),
+            evidence_urls=(),
+            notes_zh="公共新闻 RSS 未完成逐源条款和再分发核验，不得进入生产抓取、公共展示或自动兜底。",
+        ),
+    ),
+    notes_zh="该登记只用于统一阻断既有公共适配器，不构成任何数据使用授权。",
+)
+
 
 UPSTREAM_SOURCE_POLICIES: Dict[str, UpstreamSourcePolicy] = {
     GLOBAL_STOCK_DATA_POLICY.source_id: GLOBAL_STOCK_DATA_POLICY,
     A_STOCK_DATA_POLICY.source_id: A_STOCK_DATA_POLICY,
+    LEGACY_PUBLIC_FEEDS_POLICY.source_id: LEGACY_PUBLIC_FEEDS_POLICY,
 }
 
 

@@ -18,6 +18,8 @@ from engine.param_parser import compute_code_hash, parse_param_headers
 LIBRARY_ROOT = Path(__file__).resolve().parent
 STRATEGIES_DIR = LIBRARY_ROOT / "strategies"
 INDICATORS_DIR = LIBRARY_ROOT / "indicators"
+INDICATOR_APPLICABLE_MARKETS = ["US", "HK", "CN", "CRYPTO"]
+INDICATOR_SUPPORTED_INTERVALS = ["1d", "4h", "60m"]
 
 
 def _extract_python_doc_and_meta(code: str, fallback_name: str) -> Dict[str, Any]:
@@ -132,6 +134,12 @@ def list_library_items(kind: str = "all") -> Dict[str, Any]:
                     "category": meta["category"],
                     "suitable_market": meta["suitable_market"],
                     "risk_note_zh": meta["risk_note_zh"],
+                    "applicable_markets": INDICATOR_APPLICABLE_MARKETS,
+                    "supported_intervals": INDICATOR_SUPPORTED_INTERVALS,
+                    "applicability_note_zh": (
+                        "指标计算合同支持美股、港股、A 股、加密的日线、4 小时与 1 小时；"
+                        "实际入口还会根据当前标的的原生 K 线周期禁用回退场景。"
+                    ),
                     "params": [p.to_dict() for p in params],
                     "source_code": code,
                 }

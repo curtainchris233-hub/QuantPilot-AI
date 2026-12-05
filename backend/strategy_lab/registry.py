@@ -11,6 +11,7 @@ from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional, Sequence
 
 from backtest.strategies import BaseStrategy, get_available_strategies
+from data_gateway.pit_release_gate import assert_pit_release_allowed
 from data_gateway.symbols import resolve_symbol_identity
 from database import SessionLocal, ensure_bot_tables, ensure_monitor_tables, ensure_shadow_tables, ensure_strategy_tables
 from models.bot import TradingBot
@@ -644,6 +645,7 @@ def approve_strategy_version_for_live(
     reviewer = str(approved_by or "").strip()
     if len(reviewer) < 2:
         raise ValueError("实盘准入人工签署必须提供审核人标识（approved_by）。")
+    assert_pit_release_allowed()
 
     db = SessionLocal()
     try:

@@ -253,6 +253,8 @@ class ProviderCatalogResponse(FlexibleSchema):
     providers: List[Dict[str, Any]] = []
     fallback_chains: Dict[str, List[str]] = {}
     resilience: Dict[str, Any] = {}
+    authorization_notice_zh: Optional[str] = None
+    authorization_counts: Dict[str, int] = {}
     as_of: Optional[str] = None
 
 

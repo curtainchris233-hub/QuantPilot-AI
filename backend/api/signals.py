@@ -13,6 +13,7 @@ from data_gateway.gateway import gateway
 from config import settings
 from database import SessionLocal, ensure_default_account
 from models.trade import SimulatedOrder, PortfolioHolding, SimulatedAccount
+from sentinel.delivery_status import normalize_delivery_status
 from schemas.signals import (
     ActiveSignalsResponse,
     DailyBriefResponse,
@@ -195,7 +196,10 @@ def get_daily_brief(force_regenerate: bool = False):
                             "kind": d.kind,
                             "channel": d.channel,
                             "provider": d.provider,
-                            "status": d.status,
+                            "status": normalize_delivery_status(
+                                d.status,
+                                provider_message_id=d.provider_message_id,
+                            ),
                             "attempts": d.attempts,
                             "provider_message_id": d.provider_message_id,
                             "error_detail": d.error_detail,
@@ -850,7 +854,7 @@ def api_list_webhook_events(request: Request, limit: int = Query(default=25, ge=
     """Return masked TradingView bridge status and recent 3-Gate audited webhook events."""
     from services.tv_webhook import list_webhook_events
 
-    can_private = bool(getattr(request.state, "can_access_private_data", True))
+    can_private = bool(getattr(request.state, "can_access_private_data", False))
     return list_webhook_events(limit=limit, redact_private=not can_private)
 
 
@@ -922,7 +926,7 @@ def api_get_weekly_digest(
     """Return cached or freshly generated 5-section weekly executive attribution digest."""
     from decision.weekly_digest import WeeklyDigestGenerator
 
-    can_private = bool(getattr(request.state, "can_access_private_data", True))
+    can_private = bool(getattr(request.state, "can_access_private_data", False))
     if force_regenerate and not can_private:
         raise HTTPException(
             status_code=403,

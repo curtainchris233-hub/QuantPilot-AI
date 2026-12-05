@@ -105,7 +105,7 @@ def get_orderflow_ml_ablation(
     refresh: bool = Query(False, description="Force recompute 24F vs 28F purged OOS orderflow ablation"),
 ) -> Dict[str, Any]:
     """Return Purged OOS Ablation scorecard comparing 24-feature baseline vs 28-feature orderflow LightGBM."""
-    if refresh and not bool(getattr(request.state, "can_access_private_data", True)):
+    if refresh and not bool(getattr(request.state, "can_access_private_data", False)):
         raise HTTPException(
             status_code=403,
             detail={

@@ -98,14 +98,26 @@ def _synthetic_bars(n: int = 45, spike_last_day: bool = False) -> list[dict]:
 # A49-A50 & A70: Data Source Registry & Unlicensed Paid Honesty
 # ---------------------------------------------------------------------------
 def test_a49_a50_source_registry_tiers_and_unlicensed_honesty():
-    report = build_data_source_catalog_report(gateway_health={"yahoo": {"status": "HEALTHY"}})
-    assert report["counts"]["free_active"] >= 5
+    report = build_data_source_catalog_report(
+        gateway_health={"yahoo": {"status": "HEALTHY"}},
+        include_private=True,
+    )
+    assert report["counts"]["display_authorized"] == 0
+    assert report["counts"]["prohibited"] >= 1
     assert report["counts"]["unlicensed_paid"] >= 3
 
     by_id = {s["source_id"]: s for s in report["sources"]}
     assert by_id["sec_edgar"]["tier"] == "S0"
-    assert by_id["sec_edgar"]["available"] is True
+    assert by_id["sec_edgar"]["authorization_status"] == "NOT_VERIFIED"
+    assert by_id["sec_edgar"]["public_display_allowed"] is False
+    assert by_id["sec_edgar"]["available"] is False
+    assert by_id["sec_edgar"]["formal_signal_eligible"] is False
+    assert by_id["yahoo_finance"]["authorization_status"] == "PROHIBITED"
+    assert by_id["yahoo_finance"]["public_display_allowed"] is False
+    assert by_id["tencent_cn_hk"]["authorization_status"] == "NOT_VERIFIED"
+    assert by_id["tencent_cn_hk"]["public_display_allowed"] is False
     assert by_id["USER_IMPORTED"]["tier"] == "S3"
+    assert by_id["USER_IMPORTED"]["access_scope"] == "LOCAL_PRIVATE"
     assert by_id["USER_IMPORTED"]["formal_signal_eligible"] is False
 
     # Paid feeds MUST honestly degrade as UNAVAILABLE with zero fabrication
@@ -310,8 +322,10 @@ def test_a60_a62_official_links_and_zero_fabricated_consensus():
 
     # Mock network so test runs instantaneously offline
     with patch("intelligence.company_events._get_sec_cik_map", side_effect=RuntimeError("offline")):
-        res = get_company_events_intelligence("NVDA")
+        res = get_company_events_intelligence("NVDA", public_only=False)
     assert res["analyst_consensus"]["status"] == "UNAVAILABLE"
+    assert res["public_display_allowed"] is False
+    assert res["source_authorization_status"] == "NOT_VERIFIED"
     assert res["analyst_consensus"]["target_price_mean"] is None
     assert res["analyst_consensus"]["consensus_eps"] is None
     assert "不会编造" in res["analyst_consensus"]["plain_note_zh"]
@@ -471,7 +485,8 @@ def test_v46_intelligence_http_routes_contract():
 
     r_cat = client.get("/api/intelligence/data-catalog")
     assert r_cat.status_code == 200
-    assert r_cat.json()["counts"]["free_active"] >= 5
+    assert r_cat.json()["counts"]["display_authorized"] == 0
+    assert r_cat.json()["counts"]["prohibited"] >= 1
 
     r_themes = client.get("/api/intelligence/themes?symbols=NVDA,AVGO,MSFT")
     assert r_themes.status_code == 200
@@ -502,7 +517,7 @@ def test_v46_intelligence_http_routes_contract():
         assert len(body["items"]) == 2
 
 
-def test_longbridge_708_watchlist_catalog_and_deferred_pulse_speed():
+def test_public_sample_watchlist_catalog_and_deferred_pulse_speed():
     from intelligence.workbench_service import (
         DEFAULT_STARTER_GROUPS,
         DEFAULT_STARTER_WATCHLIST,
@@ -510,12 +525,13 @@ def test_longbridge_708_watchlist_catalog_and_deferred_pulse_speed():
         get_workbench_pulse,
     )
 
-    assert len(DEFAULT_STARTER_WATCHLIST) >= 700
-    assert len(DEFAULT_STARTER_GROUPS) == 19
+    assert 20 <= len(DEFAULT_STARTER_WATCHLIST) <= 64
+    assert len(DEFAULT_STARTER_GROUPS) >= 6
     syms = {it["symbol"] for it in DEFAULT_STARTER_WATCHLIST}
-    # Verify core US/HK/CN/Crypto + Longbridge key stocks are present
-    for expected in ("TSM", "GOOGL", "RKLB", "NBIS", "NVDA", "SNDK", "LITE", "CRDO", "VRT", "ASTS", "0700.HK", "600519.SH", "BTC-USDT"):
+    # Public sample covers US/HK/CN/Crypto without embedding a personal watchlist.
+    for expected in ("AAPL", "MSFT", "NVDA", "SPY", "QQQ", "GLD", "TLT", "0700.HK", "600519.SH", "BTC-USDT", "ETH-USDT"):
         assert expected in syms, f"Missing expected watchlist symbol {expected}"
+    assert all("公开示例" in str(group.get("description") or "") for group in DEFAULT_STARTER_GROUPS)
 
     # Verify get_workbench_pulse caps live quote calls at MAX_PULSE_LIVE_QUOTES + benchmarks (fast!)
     calls = []
@@ -539,13 +555,37 @@ def test_longbridge_708_watchlist_catalog_and_deferred_pulse_speed():
         pulse = get_workbench_pulse(refresh=True, public_only=True)
 
     wl_items = pulse["watchlist"]["items"]
-    assert len(wl_items) >= 700
-    # Must NOT fetch 708 live quotes serially; bounded to benchmarks (~12) + MAX_PULSE_LIVE_QUOTES (36)
+    assert len(wl_items) == len(DEFAULT_STARTER_WATCHLIST)
+    # Live quote loading is bounded; the rest are explicitly deferred.
     assert len(calls) <= MAX_PULSE_LIVE_QUOTES + 16
     live_count = sum(1 for it in wl_items if not it.get("quote_deferred"))
     deferred_count = sum(1 for it in wl_items if it.get("quote_deferred"))
-    assert live_count == MAX_PULSE_LIVE_QUOTES
-    assert deferred_count >= 650
-    # Deferred items retain real company names from the Longbridge catalog
+    assert live_count == min(len(wl_items), MAX_PULSE_LIVE_QUOTES)
+    assert deferred_count == max(0, len(wl_items) - MAX_PULSE_LIVE_QUOTES)
+    # Every item retains its public display name.
     assert all(it.get("name") for it in wl_items)
+
+
+def test_private_catalog_can_be_mounted_outside_the_repository(monkeypatch, tmp_path):
+    import json
+
+    from intelligence import workbench_service
+
+    private_catalog = {
+        "version": "private-test",
+        "items": [
+            {"symbol": "AAPL", "name": "Apple", "group": "私有测试组", "pinned": True},
+            {"symbol": "0700.HK", "name": "腾讯控股", "group": "私有测试组", "pinned": False},
+        ],
+        "groups": [
+            {"id": "private-test", "name": "私有测试组", "symbols": ["AAPL", "0700.HK"]}
+        ],
+    }
+    path = tmp_path / "private-catalog.json"
+    path.write_text(json.dumps(private_catalog, ensure_ascii=False), encoding="utf-8")
+    monkeypatch.setenv("QP_PRIVATE_WATCHLIST_CATALOG", str(path))
+
+    items, groups = workbench_service._load_default_watchlist_catalog()
+    assert [item["symbol"] for item in items] == ["AAPL", "0700.HK"]
+    assert [group["name"] for group in groups] == ["私有测试组"]
 

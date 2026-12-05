@@ -140,6 +140,7 @@ def run_walk_forward_validation(
     cooldown_bars: int = 0,
     trailing_stop_pct: Optional[float] = None,
     partial_tp_pct: Optional[float] = None,
+    partial_tp_ratio: float = 0.5,
     n_splits: int = 3,
     embargo_bars: int = 2,
 ) -> Dict[str, Any]:
@@ -157,8 +158,9 @@ def run_walk_forward_validation(
             "summary": None,
         }
 
+    requested_splits = max(2, min(int(n_splits), 4))
     embargo = max(0, min(int(embargo_bars), 10))
-    splits = max(2, min(int(n_splits), 4))
+    splits = requested_splits
     # Rolling expanding-IS -> purged forward-OOS splits:
     base_end = max(55, int(total * 0.45))
     rem = total - base_end
@@ -198,6 +200,7 @@ def run_walk_forward_validation(
             cooldown_bars=cooldown_bars,
             trailing_stop_pct=trailing_stop_pct,
             partial_tp_pct=partial_tp_pct,
+            partial_tp_ratio=partial_tp_ratio,
         )
         oos_res = BacktestEngine.run_backtest(
             symbol=symbol,
@@ -213,6 +216,7 @@ def run_walk_forward_validation(
             cooldown_bars=cooldown_bars,
             trailing_stop_pct=trailing_stop_pct,
             partial_tp_pct=partial_tp_pct,
+            partial_tp_ratio=partial_tp_ratio,
         )
         if not is_res["success"] or not oos_res["success"]:
             continue
@@ -283,6 +287,8 @@ def run_walk_forward_validation(
         "folds": folds,
         "summary": {
             "folds_count": len(folds),
+            "requested_splits": requested_splits,
+            "actual_folds": len(folds),
             "positive_oos_folds": positive_oos_folds,
             "embargo_bars": embargo,
             "avg_is_return_pct": round(avg_is_ret, 2),

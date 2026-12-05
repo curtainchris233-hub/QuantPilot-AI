@@ -29,7 +29,7 @@
 - **后端**：`backend/intelligence/company_events.py`、`backend/intelligence/industry_kpi.py`、`GET /api/intelligence/company-events/{symbol}`、`GET /api/intelligence/industry-kpis`
 - **界面**：研报页 `/research` 上线三标签 `CompanyIntelligencePanel.tsx`
 - **解决什么痛点**：
-  - 美股免费直连美国证监会 SEC EDGAR 官方公告原文，A 股与港股一键直达巨潮资讯网 / 港交所披露易官方页。
+  - 美股、A 股与港股均提供官方公告入口；SEC EDGAR 等远程内容的使用与公开展示授权未核验时，只在获准的管理员/本机研究视图展示，匿名页仅保留官方外链。
   - **高管增减持防误读**：严格拆清「高管自掏腰包在公开市场买入（代码 `P`）」与「公司发股权激励（`A`）、期权行权（`M`）、归属代扣税（`F`）及提前排期 `10b5-1` 计划」，不再把发股票奖励误读成高管主动抄底。
   - **行业景气指标**：内置四大云厂商 AI 资本开支、HBM/DRAM 存储周期、AI 数据中心电力需求三项可查证公开指标，带出处链接与大白话解读。
   - **分析师一致预期诚实处理**：未购买商业一致预期授权前，明确标为「暂未接入，绝不编造目标价」。
@@ -41,7 +41,7 @@
   - 彻底讲清美股三个常被混淆的概念：**半月公布一次的「做空总仓位」** vs **含做市商对冲、绝不等于加空的「当日卖空成交占比」** vs **官方延迟 2–4 周公布、绝非实时暗池的「场外交易周报（ATS）」**。
 
 ### 5. 透明数据源清单 + 隔离情报候选因子 + 三分钟大白话早报（`I01–I02, I16–I17`）
-- **数据源透明度（`/settings`）**：`backend/data_gateway/source_registry.py` + `DataSourceCatalogCard.tsx`，把免费已接通的 8 类数据源与暂未接入的 3 类高价付费源（OPRA 实时期权流、SIP 逐笔大单/实时暗池、华尔街一致预期）分开列清。
+- **数据源透明度（`/settings`）**：`backend/data_gateway/source_registry.py` + `DataSourceCatalogCard.tsx`，把公开展示授权、研究受限、明确禁止、仅官方外链、仅本机与未接入付费源分开列清；接口连通、免密钥或历史调用成功不写成数据授权。
 - **隔离情报候选因子（`GET /api/intelligence/candidate-factors`）**：在 `backend/strategy_lab/factors.py` 注册 3 个严格因果市场情报候选因子（`intel_rvol_shock`、`intel_abn_move_z`、`intel_gap_hold_momentum`），独立于原有 12 个核心因子与 `measured_v2` 正式评分权重，全部通过前缀截断 0 泄漏检验。
 - **每日三分钟大白话早报**：`backend/decision/daily_report.py` 新增 6 段「正常人三分钟速读清单」（今日结论 / 行业主线 / 自选异动 / 观察 vs 已验真策略 / 风险与大事 / 数据覆盖透明度）。
 
@@ -49,12 +49,11 @@
 - 顶部搜索框新增持久化「我的常用」标的星标收藏与一键移除（`Navbar.tsx`）。
 - 全面清理设置页、后台任务中心、导入导出卡片、云端同步弹窗、趋势判断复盘本与新手引导里的冷冰冰工程黑话（例如去掉 `subsystems_v2`、`HTTP 409 SYNC_VERSION_CONFLICT`、`BarIdentity`、`allow_formal_signals=false`、`有界并发/协作取消` 等外露给普通用户的开发术语）。
 
-### 7. 内置 708 只长桥多市场自选与 19 个主题分组 + 云端公开情报打通（`PR #42–#43`）
+### 7. 内置多市场自选与主题分组 + 云端公开情报打通（`PR #42–#43`，历史）
 - **云端公开访问打通（`PR #42`）**：云端部署下未登录访客可直接浏览主题轮动、放量异动观察、官方公告、行业景气、做空/场外说明与数据源透明清单等只读市场情报，私有账户与写操作继续严格隔离。
-- **内置 708 只多市场自选库与 19 个完整分组（`PR #43`）**：
-  - `backend/intelligence/default_watchlist_catalog.json` 内置 **708 只**有效标的（681 美股/ETF + 15 A 股 + 11 港股 + 1 加密现货 `BTC-USDT`）与 **19 个**长桥主题分组（`00｜核心投资池`、`00B｜近期交易机会`、`01｜科技巨头与核心关注` … `17｜宏观商品债券与私募`），诚实剔除 17 个不支持的期权合约、内部指数与未上市/非覆盖市场代码，并打入桌面端侧车（`quantpilot_local.spec`）。
-  - 首屏并行刷新前 36 只核心/持仓/置顶实时报价，其余标的毫秒级透传公司名称并在切分组或搜索时按需批量拉价（`GET /api/market/quotes` 并行加速），首页支持 19 分组折叠展开、实时筛选与 40 条分页。
-  - 新增 `POST /api/workbench/watchlist/import-catalog`，支持老数据库一键无损合并补齐全部 708 只标的与 19 个分组。
+- **内置多市场自选库与分组（`PR #43`）**：历史版本曾内置一份 708 条的个人长桥自选目录与 19 个主题分组；该个人目录已从公开仓库移除，个人分组名不再公开。当前仓库只保留不含个人代码、分组名或关注价的公开示例目录。
+  - 授权个人清单通过 `POST /api/workbench/watchlist/import-catalog` 或管理员导入流程进入私有数据库；服务端也可用 `QP_PRIVATE_WATCHLIST_CATALOG` 指向仓库外的私有 JSON。
+  - 首屏仍只并行刷新有限数量的核心/持仓/置顶报价，其余标的按需批量拉价；公开示例目录用于新用户演示与自动化测试，不冒充用户的 724 条真实清单。
 
 ---
 

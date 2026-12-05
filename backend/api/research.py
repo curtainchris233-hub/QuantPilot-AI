@@ -1,5 +1,5 @@
 from typing import Optional
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, HTTPException, Query, Request
 
 from data_gateway.symbols import InvalidSymbolError
 from research.service import ResearchDataUnavailableError, generate_research_brief
@@ -14,6 +14,7 @@ router = APIRouter(prefix="/api/research", tags=["AI Research"])
     response_model_exclude_unset=True,
 )
 def get_research_brief(
+    request: Request,
     symbol: str,
     refresh: bool = False,
     as_of_utc: Optional[str] = Query(
@@ -29,10 +30,16 @@ def get_research_brief(
     - Returns HTTP 400 on malformed ticker symbols.
     - Returns HTTP 422 when real quote data is unavailable.
     """
+    allow_llm = bool(getattr(request.state, "can_access_private_data", False))
     try:
         if as_of_utc is not None:
-            return generate_research_brief(symbol, force_refresh=refresh, as_of_utc=as_of_utc)
-        return generate_research_brief(symbol, force_refresh=refresh)
+            return generate_research_brief(
+                symbol,
+                force_refresh=refresh,
+                as_of_utc=as_of_utc,
+                allow_llm=allow_llm,
+            )
+        return generate_research_brief(symbol, force_refresh=refresh, allow_llm=allow_llm)
     except InvalidSymbolError as exc:
         raise HTTPException(
             status_code=400,

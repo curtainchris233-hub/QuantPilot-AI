@@ -1,13 +1,33 @@
 import logging
+import time
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
+
 import httpx
 from config import settings
 from database import SessionLocal
 from decision.matrix import DecisionMatrixEngine
 from scoring.fusion import ScoreFusionEngine
-from sentinel.email_providers import parse_recipients, resolve_alert_recipients, resolve_resend_from
-from sentinel.ledger import AlertLedgerService, build_dedupe_key, sanitize_error_message
+from sentinel.delivery_status import (
+    DELIVERED,
+    FAILED,
+    NOT_CONFIGURED,
+    PROVIDER_ACCEPTED,
+    is_accepted_delivery,
+)
+from sentinel.email_providers import (
+    parse_recipients,
+    resolve_alert_recipients,
+    resolve_resend_from,
+    sanitize_provider_error,
+)
+from sentinel.ledger import AlertLedgerService, build_dedupe_key
+from sentinel.provider_responses import (
+    ProviderAcceptance,
+    validate_discord,
+    validate_pushplus,
+    validate_resend,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -36,8 +56,25 @@ class AlertDispatcher:
             "discord": bool((settings.DISCORD_WEBHOOK_URL or "").strip()),
         }
 
-    def _send_resend(self, title: str, body: str) -> None:
+    @staticmethod
+    def _result(
+        provider: str,
+        acceptance: ProviderAcceptance,
+        latency_ms: float,
+    ) -> Dict[str, Any]:
+        return {
+            "ok": acceptance.ok,
+            "status": acceptance.status,
+            "provider": provider,
+            "message_id": acceptance.message_id,
+            "error": sanitize_provider_error(acceptance.error) if acceptance.error else None,
+            "latency_ms": latency_ms,
+            "delivery_stage": PROVIDER_ACCEPTED if acceptance.ok else FAILED,
+        }
+
+    def _send_resend(self, title: str, body: str) -> Dict[str, Any]:
         recipients = resolve_alert_recipients()
+        t0 = time.perf_counter()
         resp = httpx.post(
             "https://api.resend.com/emails",
             headers={
@@ -52,17 +89,11 @@ class AlertDispatcher:
             },
             timeout=self.timeout,
         )
-        if resp.status_code >= 400:
-            detail = ""
-            try:
-                body_json = resp.json()
-                if isinstance(body_json, dict) and body_json.get("message"):
-                    detail = f": {body_json['message']}"
-            except Exception:
-                pass
-            raise RuntimeError(f"Resend HTTP {resp.status_code}{detail}")
+        latency = round((time.perf_counter() - t0) * 1000.0, 1)
+        return self._result("resend", validate_resend(resp), latency)
 
-    def _send_pushplus(self, title: str, body: str) -> None:
+    def _send_pushplus(self, title: str, body: str) -> Dict[str, Any]:
+        t0 = time.perf_counter()
         resp = httpx.post(
             "https://www.pushplus.plus/send",
             json={
@@ -73,31 +104,28 @@ class AlertDispatcher:
             },
             timeout=self.timeout,
         )
-        if resp.status_code >= 400:
-            raise RuntimeError(f"PushPlus HTTP {resp.status_code}")
-        data = resp.json()
-        if isinstance(data, dict) and data.get("code") not in (200, "200", None):
-            raise RuntimeError(f"PushPlus code {data.get('code')}")
+        latency = round((time.perf_counter() - t0) * 1000.0, 1)
+        return self._result("pushplus", validate_pushplus(resp), latency)
 
-    def _send_discord(self, title: str, body: str) -> None:
+    def _send_discord(self, title: str, body: str) -> Dict[str, Any]:
         content = f"**{title}**\n{body}"[:1900]
+        t0 = time.perf_counter()
         resp = httpx.post(
             settings.DISCORD_WEBHOOK_URL.strip(),
             json={"content": content},
             timeout=self.timeout,
         )
-        if resp.status_code >= 400:
-            raise RuntimeError(f"Discord HTTP {resp.status_code}")
+        latency = round((time.perf_counter() - t0) * 1000.0, 1)
+        return self._result("discord", validate_discord(resp), latency)
 
-    def _send_channel(self, channel: str, title: str, body: str) -> None:
+    def _send_channel(self, channel: str, title: str, body: str) -> Dict[str, Any]:
         if channel == "resend":
-            self._send_resend(title, body)
-        elif channel == "pushplus":
-            self._send_pushplus(title, body)
-        elif channel == "discord":
-            self._send_discord(title, body)
-        else:
-            raise ValueError(f"Unsupported alert channel: {channel}")
+            return self._send_resend(title, body)
+        if channel == "pushplus":
+            return self._send_pushplus(title, body)
+        if channel == "discord":
+            return self._send_discord(title, body)
+        raise ValueError(f"Unsupported alert channel: {channel}")
 
     def dispatch_alert(
         self,
@@ -129,7 +157,8 @@ class AlertDispatcher:
                         {
                             "channel": ch,
                             "dedupe_key": dedupe_key,
-                            "status": "SKIPPED_UNCONFIGURED",
+                            "status": NOT_CONFIGURED,
+                            "message_id": None,
                             "deduped": False,
                         }
                     )
@@ -158,11 +187,29 @@ class AlertDispatcher:
                         continue
 
                 try:
-                    self._send_channel(ch, title, body)
+                    send_result = self._send_channel(ch, title, body)
+                except Exception as exc:
+                    safe_err = sanitize_provider_error(
+                        f"{type(exc).__name__}" if isinstance(exc, httpx.HTTPError) else str(exc)
+                    )
+                    send_result = {
+                        "ok": False,
+                        "status": FAILED,
+                        "provider": ch,
+                        "message_id": None,
+                        "error": safe_err,
+                        "latency_ms": None,
+                        "delivery_stage": FAILED,
+                    }
+
+                if send_result.get("ok") and is_accepted_delivery(
+                    send_result.get("status"),
+                    provider_message_id=send_result.get("message_id"),
+                ):
                     if record is not None:
-                        AlertLedgerService.mark_sent(db, record)
+                        AlertLedgerService.mark_provider_accepted(db, record)
                     logger.info(
-                        "Alert dispatched channel=%s symbol=%s type=%s",
+                        "Alert provider accepted channel=%s symbol=%s type=%s",
                         ch,
                         sym_norm,
                         type_norm,
@@ -171,43 +218,69 @@ class AlertDispatcher:
                         {
                             "channel": ch,
                             "dedupe_key": dedupe_key,
-                            "status": "SENT",
+                            "status": send_result["status"],
+                            "provider": send_result.get("provider") or ch,
+                            "message_id": send_result.get("message_id"),
+                            "delivery_stage": send_result.get("delivery_stage"),
+                            "latency_ms": send_result.get("latency_ms"),
                             "deduped": False,
                         }
                     )
-                except Exception as e:
-                    # Only log exception type/sanitized summary — never URLs or secrets
-                    safe_err = sanitize_error_message(
-                        f"{type(e).__name__}" if isinstance(e, httpx.HTTPError) else str(e)
-                    )
-                    if record is not None:
-                        AlertLedgerService.mark_failed(db, record, safe_err)
-                    logger.warning(
-                        "Alert dispatch failed channel=%s symbol=%s err=%s",
-                        ch,
-                        sym_norm,
-                        safe_err,
-                    )
-                    results.append(
-                        {
-                            "channel": ch,
-                            "dedupe_key": dedupe_key,
-                            "status": "FAILED",
-                            "error": safe_err,
-                            "deduped": False,
-                        }
-                    )
+                    continue
+
+                safe_err = sanitize_provider_error(
+                    send_result.get("error") or "供应商响应未确认受理"
+                )
+                if record is not None:
+                    AlertLedgerService.mark_failed(db, record, safe_err)
+                logger.warning(
+                    "Alert dispatch failed channel=%s symbol=%s err=%s",
+                    ch,
+                    sym_norm,
+                    safe_err,
+                )
+                results.append(
+                    {
+                        "channel": ch,
+                        "dedupe_key": dedupe_key,
+                        "status": FAILED,
+                        "provider": send_result.get("provider") or ch,
+                        "message_id": None,
+                        "error": safe_err,
+                        "latency_ms": send_result.get("latency_ms"),
+                        "deduped": False,
+                    }
+                )
         finally:
             db.close()
 
+        accepted_count = sum(
+            1
+            for row in results
+            if is_accepted_delivery(
+                row.get("status"),
+                provider_message_id=row.get("message_id"),
+            )
+        )
+        provider_accepted_count = sum(
+            1 for row in results if row.get("status") == PROVIDER_ACCEPTED
+        )
+        delivered_count = sum(1 for row in results if row.get("status") == DELIVERED)
+        unconfigured_count = sum(
+            1 for row in results if row.get("status") == NOT_CONFIGURED
+        )
         return {
             "market_date": date_str,
             "symbol": sym_norm,
             "alert_type": type_norm,
             "results": results,
-            "sent_count": sum(1 for r in results if r["status"] == "SENT"),
+            # Kept for callers that used sent_count as "provider accepted".
+            "sent_count": accepted_count,
+            "provider_accepted_count": provider_accepted_count,
+            "delivered_count": delivered_count,
             "deduped_count": sum(1 for r in results if r["status"] == "DEDUPED"),
-            "skipped_count": sum(1 for r in results if r["status"] == "SKIPPED_UNCONFIGURED"),
+            "skipped_count": unconfigured_count,
+            "unconfigured_count": unconfigured_count,
             "failed_count": sum(1 for r in results if r["status"] == "FAILED"),
         }
 

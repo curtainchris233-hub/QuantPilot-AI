@@ -50,4 +50,23 @@ describe("fetchHealth rejects non-usable success payloads", () => {
       database_connected: true,
     });
   });
+
+  it("accepts an explicitly unverified database state without turning it into a failure", async () => {
+    const snapshot = {
+      app_name: "QuantPilot AI",
+      version: "test",
+      environment: "test",
+      status: "UNKNOWN",
+      checked_at: "2026-12-05T00:00:00Z",
+      database_connected: null,
+      cache_type: "unverified",
+      subsystems_v2: { database: { status: "UNKNOWN" } },
+    };
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(jsonResponse(JSON.stringify(snapshot))));
+
+    await expect(fetchHealth()).resolves.toMatchObject({
+      status: "UNKNOWN",
+      database_connected: null,
+    });
+  });
 });

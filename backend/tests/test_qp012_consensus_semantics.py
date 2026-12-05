@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import date, timedelta
+from uuid import uuid4
 
 import database
 from engine.shadow_arena import build_shadow_arena_report
@@ -98,24 +99,25 @@ def test_qp012_same_family_deduplicated_and_independent_logic_visible():
     database.ensure_engine_tables()
     ver_ids: list[int] = []
     dep_ids: list[int] = []
+    run_id = uuid4().hex[:12]
     db = database.SessionLocal()
     try:
         family_a = _version(
-            template_id="autopilot_us_core_trend_v1",
+            template_id=f"qp012_family_a_{run_id}",
             name="同家族共享版本",
-            code_hash="qp012-family-a-v1",
+            code_hash=f"qp012-family-a-{run_id}",
             tag="v1",
         )
         logic_b = _version(
-            template_id="qp012_independent_logic_b",
+            template_id=f"qp012_independent_logic_b_{run_id}",
             name="同名但独立逻辑",
-            code_hash="qp012-logic-b",
+            code_hash=f"qp012-logic-b-{run_id}",
             tag="v1",
         )
         logic_c = _version(
-            template_id="qp012_independent_logic_c",
+            template_id=f"qp012_independent_logic_c_{run_id}",
             name="同名但独立逻辑",
-            code_hash="qp012-logic-c",
+            code_hash=f"qp012-logic-c-{run_id}",
             tag="v1",
         )
         db.add_all([family_a, logic_b, logic_c])
@@ -171,8 +173,14 @@ def test_qp012_same_family_deduplicated_and_independent_logic_visible():
 
         defensive = {row["symbol"]: row for row in arena["defensive_cash_parking_signals"]}
         assert "SGOV" not in picks
-        assert defensive["SGOV"]["family_count"] == 1
         assert defensive["SGOV"]["status_label_zh"] == "防御性现金停泊，不计入主动多头共振"
+        our_sgov = [
+            row
+            for row in defensive["SGOV"]["contributions"]
+            if row["deployment_id"] == dep_ids[0]
+        ]
+        assert len(our_sgov) == 1
+        assert our_sgov[0]["strategy_family_id"] == same_family["contributions"][0]["strategy_family_id"]
 
         # Repeating the report must not multiply contribution rows or family votes.
         again = build_shadow_arena_report(ensure_fleet=False)

@@ -14,6 +14,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from engine.evolution import run_strategy_evolution
+from engine.factors.analyzer import FingerprintDateAxis
 from engine.indicators_builtin import extract_causal_feature_panel, extract_snapshot_features
 from engine.portfolio_backtester import prepare_portfolio_data, run_portfolio_backtest
 from jobs.runner import LocalJobManager
@@ -72,7 +73,7 @@ def _sample_universe_bars(n: int = 180) -> Dict[str, List[Dict[str, Any]]]:
 SAMPLE_DSL = json.dumps(
     {
         "name_zh": "测试动量低波轮动",
-        "universe": "group:02｜半导体与存储",
+        "universe": "watchlist:all",
         "rebalance": "weekly",
         "top_n": 3,
         "weight_scheme": "inverse_vol",
@@ -258,6 +259,15 @@ def test_strategy_evolution_three_stage_blind_holdout_isolation():
     bars_map = _sample_universe_bars(n=180)
     bench = _make_synthetic_bars(n=180, start_price=400.0, drift=0.0008, amp=0.007)
     prep = prepare_portfolio_data(bars_map, benchmark_symbol="QQQ", benchmark_bars=bench)
+    prep.all_dates = FingerprintDateAxis(
+        prep.all_dates,
+        {
+            "bars_by_symbol": prep.ohlcv_by_symbol,
+            "benchmark_symbol": prep.benchmark_symbol,
+            "benchmark_bars": prep.benchmark_df,
+            "timeframe": "1d",
+        },
+    )
 
     evo = run_strategy_evolution(
         kind="dsl_cross_section",
@@ -401,7 +411,7 @@ def test_http_endpoints_and_immutable_strategy_version_snapshot():
         json={
             "name_zh": "Phase3不可变测试策略",
             "kind": "dsl_cross_section",
-            "universe_ref": "group:02｜半导体与存储",
+        "universe_ref": "watchlist:all",
             "source_code": SAMPLE_DSL,
         },
     )

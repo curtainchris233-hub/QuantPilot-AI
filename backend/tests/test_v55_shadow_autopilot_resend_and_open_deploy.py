@@ -177,7 +177,7 @@ def test_shadow_autopilot_cycle_virtual_fills_resend_alert_and_replay_idempotenc
     assert first_run["total_new_signals"] > 0
     assert first_run["total_filled_orders"] > 0
     assert first_run["email_delivery"]["ok"] is True
-    assert first_run["email_delivery"]["status"] == "SENT"
+    assert first_run["email_delivery"]["status"] == "PROVIDER_ACCEPTED"
     assert first_run["email_delivery"]["provider"] == "resend"
     assert mock_post.call_count == 1
 
@@ -233,10 +233,15 @@ def test_cloud_public_deploy_shadow_modules_open_while_live_trading_locked(monke
         "/api/engine/versions",
         "/api/engine/factors/studies",
         "/api/engine/research/trials",
-        "/api/trading/shadow/sessions",
     ):
         resp = client.get(open_path, headers=public_hdr)
         assert resp.status_code == 200, f"{open_path} expected 200, got {resp.status_code}: {resp.text}"
+    for private_path in (
+        "/api/trading/shadow/sessions",
+        "/api/trading/shadow/sessions/1",
+    ):
+        resp = client.get(private_path, headers=public_hdr)
+        assert resp.status_code == 403, f"{private_path} expected 403, got {resp.status_code}: {resp.text}"
 
     # Test-email endpoint requires admin role in cloud mode (SEC-02); admin without key reports NOT_CONFIGURED
     r_test_mail_pub = client.post(
@@ -276,7 +281,7 @@ def test_worker_cli_autopilot_mode():
             "total_new_signals": 2,
             "total_filled_orders": 1,
             "errors": [],
-            "email_delivery": {"ok": True, "status": "SENT"},
+            "email_delivery": {"ok": True, "status": "PROVIDER_ACCEPTED"},
         },
     ):
         assert worker.main(["--mode", "autopilot", "--force-lease"]) == 0

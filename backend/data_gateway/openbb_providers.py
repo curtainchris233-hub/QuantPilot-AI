@@ -1,6 +1,6 @@
-"""Authoritative Institutional & Free Financial Data Providers (OpenBB-inspired).
+"""Market-data provider adapters with explicit authorization separation.
 
-Zero-API-key institutional endpoints researched from OpenBB Platform:
+Transport endpoints researched from the OpenBB ecosystem:
 1. `cboe_cdn`: CBOE Global Markets public delayed-quote & historical-chart CDN
    (supports US equities, ETFs, and core volatility/market indices `_VIX`, `_SPX`, `_NDX`).
 2. `nasdaq_api`: Nasdaq Official Public Quote, Historical, Summary & Earnings Calendar API.
@@ -10,6 +10,11 @@ Zero-API-key institutional endpoints researched from OpenBB Platform:
    spread) & NY Fed Markets API `SOFR` overnight benchmark rate; also backs up `^TNX` (`US10Y`).
 5. `finnhub`: Optional free-tier API key pool (comma-separated `FINNHUB_API_KEYS` with HTTP 429
    key rotation); cleanly skipped when unconfigured.
+
+Zero-key access, a configured API key or a successful HTTP response is **not**
+a data-use or public-display grant.  The catalog descriptions below describe the
+adapter only; per-capability authorization is attached by the gateway from
+``data_gateway.access_policy``.
 
 All parsers follow QuantPilot AI's strict data-honesty guarantees:
 - Zero fabricated fallback values.
@@ -1032,7 +1037,7 @@ def fetch_finnhub_quote(ident: Dict[str, str], timeout: float = 5.0) -> Dict[str
 # Provider Catalog (for /api/market/providers/catalog & /settings UI)
 # ---------------------------------------------------------------------------
 def get_provider_catalog() -> List[Dict[str, Any]]:
-    """Return structured catalog of all integrated data providers (zero-key & optional-key)."""
+    """Return transport metadata; authorization is attached separately by the gateway."""
     fh_stats = get_finnhub_pool().stats()
     fred_configured = bool((os.environ.get("FRED_API_KEY") or settings.FRED_API_KEY or "").strip())
     return [
@@ -1042,9 +1047,9 @@ def get_provider_catalog() -> List[Dict[str, Any]]:
             "tier": "ZERO_KEY",
             "configured": True,
             "markets": ["美股", "港股", "A股", "加密"],
-            "capabilities": ["实时/延迟行情", "复权历史 K 线", "60m 分钟线"],
+            "capabilities": ["报价字段", "复权历史 K 线字段", "60m 分钟线字段"],
             "origin": "QuantPilot Core",
-            "description": "主力跨市场复权行情与 K 线源，支持原子化前复权校验。",
+            "description": "Yahoo Chart v8 适配器。当前策略状态为禁止自动抓取与公开展示；历史连通记录不代表授权。",
         },
         {
             "id": "cboe_cdn",
@@ -1052,9 +1057,9 @@ def get_provider_catalog() -> List[Dict[str, Any]]:
             "tier": "ZERO_KEY",
             "configured": True,
             "markets": ["美股", "波动率指数"],
-            "capabilities": ["延迟行情", "历史日线", "VIX/SPX/NDX 权威指数"],
+            "capabilities": ["延迟行情字段", "历史日线字段", "VIX/SPX/NDX 指数字段"],
             "origin": "OpenBB Institutional",
-            "description": "芝加哥期权交易所官方公开 CDN，零 Key 覆盖美股与 VIX/SPX 权威指数兜底。",
+            "description": "CBOE 公共 CDN 适配器。数据使用与再分发授权尚未核验，只能在策略允许的研究范围内受限使用。",
         },
         {
             "id": "nasdaq_api",
@@ -1062,9 +1067,9 @@ def get_provider_catalog() -> List[Dict[str, Any]]:
             "tier": "ZERO_KEY",
             "configured": True,
             "markets": ["美股"],
-            "capabilities": ["官方报价", "历史日线", "公司概况/估值", "财报日历"],
+            "capabilities": ["报价字段", "历史日线字段", "公司概况/估值字段", "财报日历字段"],
             "origin": "OpenBB Institutional",
-            "description": "纳斯达克交易所官方公开接口，提供美股报价、行业分类、远期 PE 与财报日程。",
+            "description": "Nasdaq 公共接口适配器。接口可访问不等于已获准公开展示或生产使用。",
         },
         {
             "id": "sec_edgar",
@@ -1072,9 +1077,9 @@ def get_provider_catalog() -> List[Dict[str, Any]]:
             "tier": "ZERO_KEY",
             "configured": True,
             "markets": ["美股"],
-            "capabilities": ["10-K 审计财报", "毛利率/ROE/FCF", "资产负债表"],
+            "capabilities": ["10-K 审计财报字段", "毛利率/ROE/FCF 字段", "资产负债表字段"],
             "origin": "OpenBB Institutional",
-            "description": "美国证监会官方 XBRL 财报库，自动补齐美股基本面核心财务指标（合规 User-Agent）。",
+            "description": "SEC EDGAR XBRL 适配器。当前授权状态为未核验，不将财报数据描述为已授权或可公开展示。",
         },
         {
             "id": "federal_reserve",
@@ -1084,7 +1089,7 @@ def get_provider_catalog() -> List[Dict[str, Any]]:
             "markets": ["宏观利率"],
             "capabilities": ["美债收益率曲线 (3M-30Y)", "10Y-2Y 利差", "SOFR 隔夜利率", "^TNX 兜底"],
             "origin": "OpenBB Institutional",
-            "description": "美联储官方 H.15 美债期限结构与纽约联储 SOFR 基准利率，零 Key 直连。",
+            "description": "美联储 H.15 与纽约联储 SOFR 适配器。公开接口仍需逐项核验数据使用与展示授权。",
         },
         {
             "id": "tencent_rt",
@@ -1092,9 +1097,9 @@ def get_provider_catalog() -> List[Dict[str, Any]]:
             "tier": "ZERO_KEY",
             "configured": True,
             "markets": ["A股", "港股", "美股"],
-            "capabilities": ["A/H 实时报价", "前复权日线", "PE/PB/市值补全"],
+            "capabilities": ["A/H 报价字段", "前复权日线字段", "PE/PB/市值字段"],
             "origin": "QuantPilot Core",
-            "description": "A 股主力实时源与港美股备用链路，内置 GBK 安全解码与手/股换算。",
+            "description": "腾讯公开行情适配器。当前授权状态为未核验，不宣称实时可用或可公开展示。",
         },
         {
             "id": "okx_public",
@@ -1102,9 +1107,9 @@ def get_provider_catalog() -> List[Dict[str, Any]]:
             "tier": "ZERO_KEY",
             "configured": True,
             "markets": ["加密"],
-            "capabilities": ["24/7 实时报价", "日线/小时线 K 线"],
+            "capabilities": ["公开报价字段", "日线/小时线 K 线字段"],
             "origin": "QuantPilot Core",
-            "description": "加密货币现货双交易所公开行情与多周期 K 线链路。",
+            "description": "OKX / Binance 公开现货适配器。免密钥访问不等于生产使用或公开展示授权。",
         },
         {
             "id": "stooq",
@@ -1114,7 +1119,7 @@ def get_provider_catalog() -> List[Dict[str, Any]]:
             "markets": ["美股"],
             "capabilities": ["复权日线归档"],
             "origin": "QuantPilot Core",
-            "description": "美股长周期历史日线冷备数据源。",
+            "description": "Stooq 历史 CSV 适配器。授权尚未核验，历史文件存在不代表可公开展示。",
         },
         {
             "id": "yahoo_options_regime",
@@ -1124,7 +1129,7 @@ def get_provider_catalog() -> List[Dict[str, Any]]:
             "markets": ["美股", "宏观波动率"],
             "capabilities": ["VIX/VIX3M 期限比", "HYG/IEF · DXY · USD/JPY", "美股期权主力墙 & Expected Move"],
             "origin": "QuantPilot Radar Suite",
-            "description": "零 Key 监控恐慌期限结构倒挂/出清、跨市场流动性三因子与美股周五主周期期权资金墙。",
+            "description": "VIX 期限结构与期权链组合指标适配器。该组合尚未登记完整数据授权，不宣称可用或实时。",
         },
         {
             "id": "forexfactory_calendar",
@@ -1134,20 +1139,21 @@ def get_provider_catalog() -> List[Dict[str, Any]]:
             "markets": ["宏观事件"],
             "capabilities": ["CPI / PPI / PCE / NFP / FOMC", "发布前 15 分钟防插针黑窗"],
             "origin": "QuantPilot Radar Suite",
-            "description": "免 Key 拉取本周美国三星/五星级重磅数据日历，联动交易 Veto 自动避开公布前后剧烈插针窗口。",
+            "description": "ForexFactory 宏观日历适配器。未登记逐能力授权，不宣称数据已获准公开展示。",
         },
         {
             "id": "finnhub",
-            "name": "Finnhub Free Key Pool",
+            "name": "Finnhub Key Pool",
             "tier": "OPTIONAL_KEY",
             "configured": bool(fh_stats["configured"]),
             "markets": ["美股"],
             "capabilities": ["低延迟报价", "多 Key 429 自动轮换"],
             "origin": "OpenStock Pattern",
             "description": (
-                f"已配置 {fh_stats['total_keys']} 个 Key（可用 {fh_stats['active_keys']} 个，429 轮换 {fh_stats['rotations']} 次）。"
+                f"已检测到 {fh_stats['total_keys']} 个 Key 凭据（当前 {fh_stats['active_keys']} 个可尝试，429 轮换 {fh_stats['rotations']} 次）；"
+                "这只表示凭据已配置，授权仍以独立登记为准。"
                 if fh_stats["configured"]
-                else "可选增强源：在 .env 配置 FINNHUB_API_KEYS（逗号分隔）即可启用多 Key 轮换。"
+                else "可选来源：配置 FINNHUB_API_KEYS 只完成凭据设置，不代表已获数据使用或公开展示授权。"
             ),
         },
         {
@@ -1159,9 +1165,9 @@ def get_provider_catalog() -> List[Dict[str, Any]]:
             "capabilities": ["扩展宏观序列 (CPI/失业率)"],
             "origin": "OpenBB Institutional",
             "description": (
-                "已检测到 FRED_API_KEY，可用于扩展宏观经济时间序列。"
+                "已检测到 FRED_API_KEY，只表示可尝试访问，不代表已获数据使用或公开展示授权。"
                 if fred_configured
-                else "零 Key 已通过 FRED 公开 CSV 提供美国 CPI/失业率/非农就业；配置 FRED_API_KEY 可切换官方 JSON 接口。"
+                else "配置 FRED_API_KEY 只完成接口配置，不代表已获得数据使用或公开展示授权。"
             ),
         },
         {
@@ -1173,9 +1179,9 @@ def get_provider_catalog() -> List[Dict[str, Any]]:
             "capabilities": ["美股日线/分钟线 OHLCV", "复权报价与备用链路"],
             "origin": "V2.0 Modular Data Center",
             "description": (
-                "已检测到 POLYGON_API_KEY，已挂载至美股行情与分钟级 K 线备用链路。"
+                "已检测到 POLYGON_API_KEY，只表示可尝试访问；授权未核验前不进入公共展示或正式信号。"
                 if bool((os.environ.get("POLYGON_API_KEY") or settings.POLYGON_API_KEY or "").strip())
-                else "可选商业源：在 .env 配置 POLYGON_API_KEY 即可自动接入美股聚合报价与分钟级行情。"
+                else "可选商业来源：配置 POLYGON_API_KEY 只完成凭据设置，不代表已获数据使用或公开展示授权。"
             ),
         },
         {
@@ -1187,9 +1193,9 @@ def get_provider_catalog() -> List[Dict[str, Any]]:
             "capabilities": ["美股报价", "TTM 估值与 ROIC 财务比率补全"],
             "origin": "V2.0 Modular Data Center",
             "description": (
-                "已检测到 FMP_API_KEY，已挂载至美股报价与财报比率补全链路。"
+                "已检测到 FMP_API_KEY，只表示可尝试访问；授权未核验前不进入公共展示或正式信号。"
                 if bool((os.environ.get("FMP_API_KEY") or settings.FMP_API_KEY or "").strip())
-                else "可选商业源：在 .env 配置 FMP_API_KEY 可增强美股财务比率与估值覆盖。"
+                else "可选商业来源：配置 FMP_API_KEY 只完成凭据设置，不代表已获数据使用或公开展示授权。"
             ),
         },
         {
@@ -1201,9 +1207,9 @@ def get_provider_catalog() -> List[Dict[str, Any]]:
             "capabilities": ["美股复权日线", "公司基本面概览"],
             "origin": "V2.0 Modular Data Center",
             "description": (
-                "已检测到 ALPHA_VANTAGE_API_KEY，已挂载至美股日线与基本面备用链路。"
+                "已检测到 ALPHA_VANTAGE_API_KEY，只表示可尝试访问；授权未核验前不进入公共展示或正式信号。"
                 if bool((os.environ.get("ALPHA_VANTAGE_API_KEY") or settings.ALPHA_VANTAGE_API_KEY or "").strip())
-                else "可选商业源：在 .env 配置 ALPHA_VANTAGE_API_KEY 即可自动启用美股日线备用源。"
+                else "可选商业来源：配置 ALPHA_VANTAGE_API_KEY 只完成凭据设置，不代表已获数据使用或公开展示授权。"
             ),
         },
     ]

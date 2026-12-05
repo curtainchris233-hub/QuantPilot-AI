@@ -200,6 +200,9 @@ def test_webhook_auth_idempotency_3_gates_and_zero_auto_execution(monkeypatch):
         "target_1": round(last_px + 15.0, 2),
         "target_2": round(last_px + 24.0, 2),
         "p_win": 0.64,
+        "note": "private desk note",
+        "thesis": "private thesis text",
+        "invalidation": "private invalidation text",
         "bar_time": 1764201600000,
     }
     r_ok = client.post("/api/signals/webhook/tradingview", json=valid_payload)
@@ -214,6 +217,8 @@ def test_webhook_auth_idempotency_3_gates_and_zero_auto_execution(monkeypatch):
     assert ev["verdict"] in ("GO", "GO_SMALLER")
     assert ev["status"] == "PENDING_CONFIRM"
     assert ev["ledger_entry_id"] is not None
+    assert ev["trade_plan"]["max_risk_dollars"] is not None
+    assert ev["note"] == "private desk note"
 
     # Verify strict zero auto-fill in both SimulatedOrder & ExecutionOrder
     db = SessionLocal()
@@ -281,11 +286,47 @@ def test_webhook_auth_idempotency_3_gates_and_zero_auto_execution(monkeypatch):
 
     r_pub_events = client.get("/api/signals/webhook/events", headers=pub_headers)
     assert r_pub_events.status_code == 200
-    # Private account_equity must be redacted for public visitors
-    for item in r_pub_events.json()["items"]:
+    public_payload = r_pub_events.json()
+    assert public_payload["bridge"]["secret_masked"] == ""
+    assert public_payload["bridge"]["updated_at"] is None
+    assert public_payload["bridge"]["secret_source"] == "redacted"
+    sensitive_keys = {
+        "account_equity",
+        "cash_available",
+        "max_risk_dollars",
+        "suggested_shares",
+        "quantized_quantity",
+        "estimated_allocation",
+        "position_cap_dollars",
+    }
+
+    def _all_keys(value):
+        if isinstance(value, dict):
+            found = set(value)
+            for child in value.values():
+                found.update(_all_keys(child))
+            return found
+        if isinstance(value, list):
+            found = set()
+            for child in value:
+                found.update(_all_keys(child))
+            return found
+        return set()
+
+    for item in public_payload["items"]:
         assert item["execution_order_id"] is None
+        assert item["ledger_entry_id"] is None
+        assert item["blocking_reasons"] == []
+        assert item["note"] is None
+        assert not (_all_keys(item) & sensitive_keys)
+        assert "summary" not in (item.get("risk_guard") or {})
         if item.get("trade_plan"):
-            assert "account_equity" not in item["trade_plan"]
+            assert item["trade_plan"]["symbol"] == item["symbol"]
+            assert "thesis" not in item["trade_plan"]
+            assert "invalidation_condition" not in item["trade_plan"]
+    assert "private desk note" not in r_pub_events.text
+    assert "private thesis text" not in r_pub_events.text
+    assert "private invalidation text" not in r_pub_events.text
 
     # External TradingView POST forwarded by BFF (public role + HMAC webhook_secret) succeeds
     r_ext_via_bff = client.post(

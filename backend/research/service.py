@@ -226,6 +226,7 @@ def generate_research_brief(
     raw_symbol: str,
     force_refresh: bool = False,
     as_of_utc: Optional[str] = None,
+    allow_llm: bool = False,
 ) -> Dict[str, Any]:
     """Build a single-pass evidence-grounded 10-dimension research brief."""
     from data_gateway.pit_fundamentals import apply_fundamentals_pit_guard, validate_as_of_utc
@@ -615,13 +616,22 @@ def generate_research_brief(
     risk_lock = evaluate_llm_risk_lock(vix_regime=vix_regime_snap, crash_halt=crash_halt)
 
     # 6. Optional Server-Side LLM Synthesis (strictly isolated into `ai_interpretation`)
-    llm_cfg = resolve_llm_config()
-    ai_interpretation, llm_status, llm_error = _call_llm_synthesis(
-        llm_cfg=llm_cfg,
-        canonical=canonical,
-        evidences=evidences,
-        risk_lock_reasons=risk_lock["reasons"] if risk_lock["active"] else None,
-    )
+    # LLM access is a privileged capability. Unauthenticated/public callers receive
+    # the deterministic evidence brief and never trigger credential resolution or
+    # an external model request, even when `refresh=true`.
+    if allow_llm:
+        llm_cfg = resolve_llm_config()
+        ai_interpretation, llm_status, llm_error = _call_llm_synthesis(
+            llm_cfg=llm_cfg,
+            canonical=canonical,
+            evidences=evidences,
+            risk_lock_reasons=risk_lock["reasons"] if risk_lock["active"] else None,
+        )
+    else:
+        llm_cfg = {"configured": False, "provider": None, "model": None}
+        ai_interpretation = None
+        llm_status = "authentication_required"
+        llm_error = "匿名访问仅返回确定性证据简报；LLM 解读需管理员或本机研究身份。"
     if ai_interpretation is not None and isinstance(ai_interpretation.get("content"), str):
         safe_content, override_applied = apply_post_risk_safety_net(
             ai_interpretation["content"],

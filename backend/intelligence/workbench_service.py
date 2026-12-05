@@ -16,6 +16,7 @@ import hashlib
 import json
 import logging
 import math
+import os
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -45,14 +46,14 @@ MAX_GROUP_SYMBOLS = 200
 MAX_PULSE_LIVE_QUOTES = 36
 
 _FALLBACK_STARTER_WATCHLIST: List[Dict[str, Any]] = [
-    {"symbol": "NVDA", "name": "NVIDIA", "group": "00｜核心投资池", "pinned": False},
-    {"symbol": "AAPL", "name": "Apple", "group": "01｜科技巨头与核心关注", "pinned": False},
-    {"symbol": "MSFT", "name": "Microsoft", "group": "00｜核心投资池", "pinned": False},
-    {"symbol": "0700.HK", "name": "腾讯控股", "group": "13｜港股中概与全球个股", "pinned": False},
-    {"symbol": "9988.HK", "name": "阿里巴巴-W", "group": "13｜港股中概与全球个股", "pinned": False},
-    {"symbol": "600519.SH", "name": "贵州茅台", "group": "13｜港股中概与全球个股", "pinned": False},
-    {"symbol": "SPY", "name": "SPDR S&P 500 ETF", "group": "14｜宽基与核心ETF", "pinned": False},
-    {"symbol": "QQQ", "name": "Invesco QQQ Trust", "group": "14｜宽基与核心ETF", "pinned": True},
+    {"symbol": "NVDA", "name": "NVIDIA", "group": "核心示例池", "pinned": False},
+    {"symbol": "AAPL", "name": "Apple", "group": "核心示例池", "pinned": False},
+    {"symbol": "MSFT", "name": "Microsoft", "group": "核心示例池", "pinned": False},
+    {"symbol": "0700.HK", "name": "腾讯控股", "group": "港股示例", "pinned": False},
+    {"symbol": "9988.HK", "name": "阿里巴巴-W", "group": "港股示例", "pinned": False},
+    {"symbol": "600519.SH", "name": "贵州茅台", "group": "A 股示例", "pinned": False},
+    {"symbol": "SPY", "name": "SPDR S&P 500 ETF", "group": "宽基 ETF 示例", "pinned": False},
+    {"symbol": "QQQ", "name": "Invesco QQQ Trust", "group": "宽基 ETF 示例", "pinned": True},
 ]
 
 _FALLBACK_STARTER_GROUPS: List[Dict[str, Any]] = [
@@ -71,21 +72,54 @@ _FALLBACK_STARTER_GROUPS: List[Dict[str, Any]] = [
 ]
 
 
-def _load_default_watchlist_catalog() -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]]]:
-    catalog_path = Path(__file__).resolve().with_name("default_watchlist_catalog.json")
+def _read_watchlist_catalog(
+    catalog_path: Path,
+    *,
+    fallback_items: List[Dict[str, Any]],
+    fallback_groups: List[Dict[str, Any]],
+) -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]]]:
+    """Read one catalog file and return defensive copies of its validated records."""
     try:
         if catalog_path.is_file():
             raw = json.loads(catalog_path.read_text(encoding="utf-8"))
             items = raw.get("items")
             groups = raw.get("groups")
             if isinstance(items, list) and items and isinstance(groups, list) and groups:
-                return items, groups
+                return [dict(item) for item in items], [dict(group) for group in groups]
     except Exception as exc:
-        logger.warning("Failed to load default_watchlist_catalog.json, using fallback: %s", exc)
-    return list(_FALLBACK_STARTER_WATCHLIST), list(_FALLBACK_STARTER_GROUPS)
+        logger.warning("Failed to load watchlist catalog %s, using fallback: %s", catalog_path.name, exc)
+    return [dict(item) for item in fallback_items], [dict(group) for group in fallback_groups]
+
+
+def _load_public_watchlist_catalog() -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]]]:
+    """Load the repository's fixed public sample, independent of owner runtime configuration."""
+    return _read_watchlist_catalog(
+        Path(__file__).resolve().with_name("default_watchlist_catalog.json"),
+        fallback_items=_FALLBACK_STARTER_WATCHLIST,
+        fallback_groups=_FALLBACK_STARTER_GROUPS,
+    )
+
+
+def _load_default_watchlist_catalog() -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]]]:
+    """Load the owner's runtime catalog, optionally mounted outside the public repository.
+
+    The repository intentionally ships only a small public sample. Personal
+    watchlists are imported through the admin import flow. A deployment may mount
+    an authorized private catalog outside the repository and set
+    ``QP_PRIVATE_WATCHLIST_CATALOG`` to its absolute path.
+    """
+    configured = str(os.environ.get("QP_PRIVATE_WATCHLIST_CATALOG") or "").strip()
+    if configured:
+        return _read_watchlist_catalog(
+            Path(configured).expanduser(),
+            fallback_items=_FALLBACK_STARTER_WATCHLIST,
+            fallback_groups=_FALLBACK_STARTER_GROUPS,
+        )
+    return _load_public_watchlist_catalog()
 
 
 DEFAULT_STARTER_WATCHLIST, DEFAULT_STARTER_GROUPS = _load_default_watchlist_catalog()
+PUBLIC_SAMPLE_WATCHLIST, PUBLIC_SAMPLE_GROUPS = _load_public_watchlist_catalog()
 
 # Built-in catalog group ids (defaults, not user-authored). A source import rebuilds these
 # memberships exactly instead of union-merging stale built-in members into the imported groups.
@@ -349,6 +383,18 @@ def _seed_default_items() -> List[Dict[str, Any]]:
     return [{**item, "added_at": now_iso} for item in _DEFAULT_SEED_TEMPLATE]
 
 
+def _public_seed_items() -> List[Dict[str, Any]]:
+    """Return the fixed public sample with stable required watchlist fields."""
+    now_iso = datetime.now(timezone.utc).isoformat()
+    return [
+        {**entry, "added_at": now_iso}
+        for entry in (
+            _normalize_watchlist_entry(raw)
+            for raw in PUBLIC_SAMPLE_WATCHLIST
+        )
+    ]
+
+
 def _load_watchlist_state(db: Any) -> Tuple[List[Dict[str, Any]], bool, Optional[str]]:
     """Read + normalize the persisted watchlist on an existing session (no writes, no seeding commit).
 
@@ -406,6 +452,17 @@ def get_watchlist() -> Dict[str, Any]:
         }
     finally:
         db.close()
+
+
+def get_public_watchlist() -> Dict[str, Any]:
+    """Return the fixed public sample without reading any persisted personal data."""
+    items = _public_seed_items()
+    return {
+        "items": items,
+        "count": len(items),
+        "persisted": False,
+        "updated_at": None,
+    }
 
 
 def _persist_watchlist(items: List[Dict[str, Any]]) -> Dict[str, Any]:
@@ -663,6 +720,25 @@ def list_watchlist_groups() -> Dict[str, Any]:
     }
 
 
+def list_public_watchlist_groups() -> Dict[str, Any]:
+    """Return the fixed public sample groups without touching persisted user groups."""
+    now_iso = datetime.now(timezone.utc).isoformat()
+    groups = [
+        group
+        for group in (
+            _normalize_group_record(raw, now_iso=now_iso)
+            for raw in PUBLIC_SAMPLE_GROUPS
+        )
+        if group
+    ]
+    return {
+        "groups": groups,
+        "count": len(groups),
+        "persisted": False,
+        "updated_at": None,
+    }
+
+
 def create_watchlist_group(
     *,
     name: str,
@@ -786,7 +862,7 @@ def remove_symbol_from_group(group_id: str, symbol: str) -> Tuple[Dict[str, Any]
 
 
 def merge_default_watchlist_catalog() -> Dict[str, Any]:
-    """Merge the full 708-stock / 19-group starter catalog into the persisted watchlist & groups.
+    """Merge the built-in public sample catalog into the persisted watchlist & groups.
 
     Preserves all existing user items and custom groups while adding any missing catalog
     symbols and thematic groups cleanly without duplicates.
@@ -844,6 +920,8 @@ def merge_default_watchlist_catalog() -> Dict[str, Any]:
     saved_groups = _persist_custom_groups(updated_groups)
     return {
         "status": "MERGED",
+        "catalog_size": len(DEFAULT_STARTER_WATCHLIST),
+        "catalog_groups": len(DEFAULT_STARTER_GROUPS),
         "added_symbols": added_symbols,
         "added_groups": added_groups,
         "watchlist": saved_wl,
@@ -2184,7 +2262,7 @@ def _load_earnings_radar(target_symbols: List[str], holdings: Dict[str, Dict[str
 def get_workbench_pulse(refresh: bool = False, *, public_only: bool = False) -> Dict[str, Any]:
     """Aggregate cross-market benchmarks, sessions, watchlist quotes, movers, and earnings radar."""
     wl_data = (
-        {"items": _seed_default_items(), "persisted": False, "updated_at": None}
+        {"items": _public_seed_items(), "persisted": False, "updated_at": None}
         if public_only else get_watchlist()
     )
     wl_items = wl_data["items"]

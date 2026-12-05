@@ -352,6 +352,7 @@ def run_strategy_evolution(
     holdout_top_k: int = 3,
     progress_cb: Optional[Callable[[int, int, str], None]] = None,
     cancel_check: Optional[Callable[[], bool]] = None,
+    public_only: bool = False,
 ) -> Dict[str, Any]:
     """Run three-stage IS -> OOS -> Blind Holdout parameter evolution over `prepared` data."""
     kind_norm = str(kind or "dsl_cross_section").strip().lower()
@@ -660,7 +661,29 @@ def run_strategy_evolution(
         done_steps = est_total_steps
         _emit_progress("COMPLETED")
     except InterruptedError:
-        record_research_trial(
+        if not public_only:
+            record_research_trial(
+                run_kind="EVOLUTION_SEARCH",
+                name_zh=name_zh,
+                kind=kind_norm,
+                code_hash=code_hash,
+                universe_ref=universe_ref,
+                dataset_fingerprint=ds_fp,
+                holdout_window_key=pollution_info["holdout_window_key"],
+                holdout_unsealed=holdout_entered,
+                trials_count=max(1, len(eval_records)),
+                cost_multiplier=cost_multiplier,
+                status="CANCELLED",
+                verdict=None,
+                holdout_polluted=pollution_info["holdout_polluted"],
+                summary_zh="用户或系统取消了参数进化任务（按规范不生成可晋级报告，已记入全量试验台账）。",
+            )
+        raise
+
+    trial_row = (
+        {"experiment_uid": None}
+        if public_only
+        else record_research_trial(
             run_kind="EVOLUTION_SEARCH",
             name_zh=name_zh,
             kind=kind_norm,
@@ -668,36 +691,19 @@ def run_strategy_evolution(
             universe_ref=universe_ref,
             dataset_fingerprint=ds_fp,
             holdout_window_key=pollution_info["holdout_window_key"],
-            holdout_unsealed=holdout_entered,
-            trials_count=max(1, len(eval_records)),
+            holdout_unsealed=True,
+            trials_count=len(eval_records),
             cost_multiplier=cost_multiplier,
-            status="CANCELLED",
-            verdict=None,
+            status="SUCCEEDED",
+            verdict=champion["verdict"],
             holdout_polluted=pollution_info["holdout_polluted"],
-            summary_zh="用户或系统取消了参数进化任务（按规范不生成可晋级报告，已记入全量试验台账）。",
+            summary_zh=champion["verdict_summary_zh"],
+            metrics={
+                "oos_return_pct": champion["oos_metrics"]["total_return_pct"],
+                "holdout_return_pct": champion["holdout_metrics"]["total_return_pct"] if champion["holdout_metrics"] else None,
+                "net_return_2x_pct": cost_stress_2x["net_return_2x_pct"],
+            },
         )
-        raise
-
-    trial_row = record_research_trial(
-        run_kind="EVOLUTION_SEARCH",
-        name_zh=name_zh,
-        kind=kind_norm,
-        code_hash=code_hash,
-        universe_ref=universe_ref,
-        dataset_fingerprint=ds_fp,
-        holdout_window_key=pollution_info["holdout_window_key"],
-        holdout_unsealed=True,
-        trials_count=len(eval_records),
-        cost_multiplier=cost_multiplier,
-        status="SUCCEEDED",
-        verdict=champion["verdict"],
-        holdout_polluted=pollution_info["holdout_polluted"],
-        summary_zh=champion["verdict_summary_zh"],
-        metrics={
-            "oos_return_pct": champion["oos_metrics"]["total_return_pct"],
-            "holdout_return_pct": champion["holdout_metrics"]["total_return_pct"] if champion["holdout_metrics"] else None,
-            "net_return_2x_pct": cost_stress_2x["net_return_2x_pct"],
-        },
     )
 
     leaderboard = [
@@ -740,6 +746,7 @@ def run_strategy_evolution(
         "cost_stress_2x": cost_stress_2x,
         "trial_governance": {
             "experiment_uid": trial_row.get("experiment_uid"),
+            "ledger_recorded": not public_only,
             "dataset_fingerprint": ds_fp,
             "prior_holdout_unseals": pollution_info["prior_holdout_unseals"],
             "cumulative_trials_on_dataset": pollution_info["cumulative_trials_on_universe"] + len(eval_records),

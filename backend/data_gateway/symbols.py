@@ -239,6 +239,141 @@ _MARKET_OVERRIDE_MAP: Dict[str, str] = {
     "CEX_CRYPTO": "CRYPTO",
 }
 
+# Explicit ETF/ETP identities already named by the repository's public catalog
+# and model universes. This is intentionally not a ticker-shape heuristic: an
+# arbitrary US ticker remains an equity unless a reviewed product identity is
+# present in this catalog. Values retain the source(s) used to audit each entry.
+ETF_INSTRUMENT_CATALOG: Dict[str, tuple[str, ...]] = {
+    "SPY": (
+        "intelligence/default_watchlist_catalog.json:public-etf",
+        "api/screener.py:US_ETF_UNIVERSE",
+        "decision/daily_report.py:MARKET_BENCHMARKS.US",
+    ),
+    "QQQ": (
+        "intelligence/default_watchlist_catalog.json:public-etf",
+        "api/screener.py:US_ETF_UNIVERSE",
+        "decision/daily_report.py:MARKET_BENCHMARKS.US",
+    ),
+    "DIA": (
+        "intelligence/default_watchlist_catalog.json:public-etf",
+        "decision/daily_report.py:MARKET_BENCHMARKS.US",
+    ),
+    "IWM": (
+        "intelligence/default_watchlist_catalog.json:public-etf",
+        "api/screener.py:US_ETF_UNIVERSE",
+    ),
+    "GLD": (
+        "intelligence/default_watchlist_catalog.json:public-etf",
+        "api/screener.py:US_ETF_UNIVERSE",
+        "services/market_temperature.py:NON_PURE_US_EQUITY_EXACT",
+    ),
+    "TLT": (
+        "intelligence/default_watchlist_catalog.json:public-etf",
+        "api/screener.py:US_ETF_UNIVERSE",
+        "services/market_temperature.py:NON_PURE_US_EQUITY_EXACT",
+        "engine/builtin_portfolio_adapters.py:DEFENSIVE_ETF_SYMBOLS",
+    ),
+    "VOO": ("api/screener.py:US_ETF_UNIVERSE",),
+    "IVV": ("trading/risk_guard.py:MIRROR_ETF_GROUPS",),
+    "SMH": ("api/screener.py:US_ETF_UNIVERSE",),
+    "VFH": ("api/screener.py:US_ETF_UNIVERSE",),
+    "SGOV": (
+        "api/screener.py:US_ETF_UNIVERSE",
+        "engine/builtin_portfolio_adapters.py:DEFENSIVE_ETF_SYMBOLS",
+    ),
+    "SHY": (
+        "api/screener.py:US_ETF_UNIVERSE",
+        "services/market_temperature.py:NON_PURE_US_EQUITY_EXACT",
+        "engine/builtin_portfolio_adapters.py:DEFENSIVE_ETF_SYMBOLS",
+    ),
+    "BIL": ("engine/builtin_portfolio_adapters.py:DEFENSIVE_ETF_SYMBOLS",),
+    "XLK": ("decision/daily_report.py:US_SECTOR_ETFS", "intelligence/themes.py:STANDARD_US_SECTORS"),
+    "XLC": ("decision/daily_report.py:US_SECTOR_ETFS", "intelligence/themes.py:STANDARD_US_SECTORS"),
+    "XLI": ("decision/daily_report.py:US_SECTOR_ETFS", "intelligence/themes.py:STANDARD_US_SECTORS"),
+    "XLP": ("decision/daily_report.py:US_SECTOR_ETFS", "intelligence/themes.py:STANDARD_US_SECTORS"),
+    "XLU": ("decision/daily_report.py:US_SECTOR_ETFS", "intelligence/themes.py:STANDARD_US_SECTORS"),
+    "XLRE": ("decision/daily_report.py:US_SECTOR_ETFS", "intelligence/themes.py:STANDARD_US_SECTORS"),
+    "XLV": ("decision/daily_report.py:US_SECTOR_ETFS", "intelligence/themes.py:STANDARD_US_SECTORS"),
+    "XLF": ("decision/daily_report.py:US_SECTOR_ETFS", "intelligence/themes.py:STANDARD_US_SECTORS"),
+    "XLE": ("decision/daily_report.py:US_SECTOR_ETFS", "intelligence/themes.py:STANDARD_US_SECTORS"),
+    "XLB": ("decision/daily_report.py:US_SECTOR_ETFS", "intelligence/themes.py:STANDARD_US_SECTORS"),
+    "XLY": ("decision/daily_report.py:US_SECTOR_ETFS", "intelligence/themes.py:STANDARD_US_SECTORS"),
+    "SOXX": ("trading/risk_guard.py:MIRROR_ETF_GROUPS",),
+    "IAU": ("services/market_temperature.py:NON_PURE_US_EQUITY_EXACT",),
+    "SLV": (
+        "services/market_temperature.py:NON_PURE_US_EQUITY_EXACT",
+        "engine/builtin_portfolio_adapters.py:DEFENSIVE_ETF_SYMBOLS",
+    ),
+    "USO": ("services/market_temperature.py:NON_PURE_US_EQUITY_EXACT",),
+    "UNG": ("services/market_temperature.py:NON_PURE_US_EQUITY_EXACT",),
+    "DBC": ("services/market_temperature.py:NON_PURE_US_EQUITY_EXACT",),
+    "IEF": ("services/market_temperature.py:NON_PURE_US_EQUITY_EXACT",),
+    "AGG": ("services/market_temperature.py:NON_PURE_US_EQUITY_EXACT",),
+    "BND": ("services/market_temperature.py:NON_PURE_US_EQUITY_EXACT",),
+    "HYG": ("services/market_temperature.py:NON_PURE_US_EQUITY_EXACT",),
+    "LQD": ("services/market_temperature.py:NON_PURE_US_EQUITY_EXACT",),
+    "UUP": ("services/market_temperature.py:NON_PURE_US_EQUITY_EXACT",),
+    "FXY": ("services/market_temperature.py:NON_PURE_US_EQUITY_EXACT",),
+    "SQQQ": ("services/market_temperature.py:NON_PURE_US_EQUITY_EXACT",),
+    "TQQQ": ("services/market_temperature.py:NON_PURE_US_EQUITY_EXACT",),
+    "SOXS": ("services/market_temperature.py:NON_PURE_US_EQUITY_EXACT",),
+    "SOXL": ("services/market_temperature.py:NON_PURE_US_EQUITY_EXACT",),
+    "SPXU": ("services/market_temperature.py:NON_PURE_US_EQUITY_EXACT",),
+    "UPRO": ("services/market_temperature.py:NON_PURE_US_EQUITY_EXACT",),
+    "SDOW": ("services/market_temperature.py:NON_PURE_US_EQUITY_EXACT",),
+    "SH": ("services/market_temperature.py:NON_PURE_US_EQUITY_EXACT",),
+    "PSQ": ("services/market_temperature.py:NON_PURE_US_EQUITY_EXACT",),
+    "QID": ("services/market_temperature.py:NON_PURE_US_EQUITY_EXACT",),
+    "QLD": ("trading/risk_guard.py:MIRROR_ETF_GROUPS",),
+    "SDS": ("services/market_temperature.py:NON_PURE_US_EQUITY_EXACT",),
+    "SSO": ("trading/risk_guard.py:MIRROR_ETF_GROUPS",),
+    "SVXY": ("services/market_temperature.py:NON_PURE_US_EQUITY_EXACT",),
+    "TNA": ("trading/risk_guard.py:MIRROR_ETF_GROUPS",),
+    "TZA": ("trading/risk_guard.py:MIRROR_ETF_GROUPS",),
+    "UVIX": ("services/market_temperature.py:NON_PURE_US_EQUITY_EXACT",),
+    "UVXY": ("services/market_temperature.py:NON_PURE_US_EQUITY_EXACT",),
+    "VIXY": ("services/market_temperature.py:NON_PURE_US_EQUITY_EXACT",),
+    "VXX": ("services/market_temperature.py:NON_PURE_US_EQUITY_EXACT",),
+    "IBIT": ("services/market_temperature.py:NON_PURE_US_EQUITY_EXACT",),
+    "FBTC": ("services/market_temperature.py:NON_PURE_US_EQUITY_EXACT",),
+    "GBTC": ("services/market_temperature.py:NON_PURE_US_EQUITY_EXACT",),
+    "BITO": ("services/market_temperature.py:NON_PURE_US_EQUITY_EXACT",),
+    "ETHA": ("services/market_temperature.py:NON_PURE_US_EQUITY_EXACT",),
+    "NVDL": ("trading/risk_guard.py:MIRROR_ETF_GROUPS",),
+    "NVDS": ("trading/risk_guard.py:MIRROR_ETF_GROUPS",),
+    "NVDX": ("trading/risk_guard.py:MIRROR_ETF_GROUPS",),
+    "TSLL": ("trading/risk_guard.py:MIRROR_ETF_GROUPS",),
+    "TSLQ": ("trading/risk_guard.py:MIRROR_ETF_GROUPS",),
+    "QQQM": ("trading/risk_guard.py:MIRROR_ETF_GROUPS",),
+    "510300.SH": ("decision/daily_report.py:CN_SECTOR_ETFS",),
+    "512480.SH": ("decision/daily_report.py:CN_SECTOR_ETFS",),
+    "515030.SH": ("decision/daily_report.py:CN_SECTOR_ETFS",),
+    "512880.SH": ("decision/daily_report.py:CN_SECTOR_ETFS",),
+    "512010.SH": ("decision/daily_report.py:CN_SECTOR_ETFS",),
+    "511010.SH": ("engine/builtin_portfolio_adapters.py:DEFENSIVE_ETF_SYMBOLS",),
+    "511880.SH": ("engine/builtin_portfolio_adapters.py:DEFENSIVE_ETF_SYMBOLS",),
+    "2800.HK": (
+        "intelligence/default_watchlist_catalog.json:public-hk",
+        "decision/daily_report.py:MARKET_BENCHMARKS.HK",
+        "trading/risk_guard.py:MIRROR_ETF_GROUPS",
+    ),
+    "3033.HK": (
+        "decision/daily_report.py:MARKET_BENCHMARKS.HK",
+        "trading/risk_guard.py:MIRROR_ETF_GROUPS",
+    ),
+    "7200.HK": ("trading/risk_guard.py:MIRROR_ETF_GROUPS",),
+    "7226.HK": ("trading/risk_guard.py:MIRROR_ETF_GROUPS",),
+    "7500.HK": ("trading/risk_guard.py:MIRROR_ETF_GROUPS",),
+    "7552.HK": ("trading/risk_guard.py:MIRROR_ETF_GROUPS",),
+}
+
+KNOWN_ETF_SYMBOLS = frozenset(ETF_INSTRUMENT_CATALOG)
+
+
+def is_known_etf(canonical_symbol: str) -> bool:
+    """Return True only for a reviewed ETF identity in the explicit catalog."""
+    return str(canonical_symbol or "").strip().upper() in KNOWN_ETF_SYMBOLS
+
 
 def resolve_bar_instrument_meta(
     raw_symbol: str,
@@ -277,6 +412,8 @@ def resolve_bar_instrument_meta(
         asset_type = "equity"
     else:
         venue, asset_type = "NMS", "equity"
+    if is_known_etf(canonical):
+        asset_type = "etf"
 
     instrument_id = f"{mkt_code}:{venue}:{canonical}"
     return {
@@ -334,6 +471,7 @@ _INDEX_LABEL_RE = re.compile(r"^\.[A-Z]{1,6}(\.US)?$")
 SUPPORT_SUPPORTED = "supported"
 SUPPORT_NEEDS_MARKET = "needs_market_support"
 SUPPORT_NEEDS_OPTION = "needs_option_support"
+SUPPORT_UNSUPPORTED = "unsupported"
 SUPPORT_UNRESOLVED = "unresolved"
 SUPPORT_INVALID = "invalid"
 
@@ -493,7 +631,18 @@ def classify_instrument(raw_symbol: str, source_market: Optional[str] = None) ->
     if canonical.startswith("^"):
         instrument_type = "index"
     elif "=" in canonical:
-        instrument_type = "futures"
+        return _result(
+            canonical=canonical,
+            instrument_type="futures",
+            support_status=SUPPORT_UNSUPPORTED,
+            market_code=_MARKET_INTERNAL_TO_CODE.get(market, "US"),
+            venue=default_exchange_for(ident),
+            currency=ident["currency"],
+            timezone=ident["timezone"],
+            reason_zh="期货合约仅用于内部市场参考，不开放普通行情或 K 线接口",
+        )
+    elif is_known_etf(canonical):
+        instrument_type = "etf"
     elif market == "crypto":
         instrument_type = "crypto"
     elif market == "us_equity":

@@ -201,7 +201,10 @@ export function ResearchSymbolBar({
 
   return (
     <div
-      className="glass-card flex flex-wrap items-center gap-x-4 gap-y-2 px-3 py-2"
+      className={clsx(
+        "glass-card relative flex flex-wrap items-center gap-x-4 gap-y-2 px-3 py-2",
+        open ? "z-30" : "z-10",
+      )}
       data-testid="research-symbol-bar"
       data-variant={variant}
     >

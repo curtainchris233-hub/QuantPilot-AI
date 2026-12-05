@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any, Dict, List, Optional
 
-from schemas.common import FlexibleSchema
+from schemas.common import FactorAvailabilityItem, FlexibleSchema
 
 
 class EngineLibraryResponse(FlexibleSchema):
@@ -26,12 +26,16 @@ class EngineLibraryItemResponse(FlexibleSchema):
     name_zh: str
     summary_plain_zh: str
     category: str
+    applicable_markets: List[str] = []
+    supported_intervals: List[str] = []
+    applicability_note_zh: Optional[str] = None
     params: List[Dict[str, Any]] = []
     source_code: str
 
 
 class EngineSourceItem(FlexibleSchema):
     id: int
+    visibility: str = "PRIVATE"
     name_zh: str
     kind: str
     category: str
@@ -269,6 +273,7 @@ class EnginePortfolioBacktestResponse(FlexibleSchema):
     trades: List[Dict[str, Any]] = []
     current_holdings: List[Dict[str, Any]] = []
     cost_stress_2x: Optional[Dict[str, Any]] = None
+    factor_availability: List[FactorAvailabilityItem] = []
     trial_uid: Optional[str] = None
 
 
@@ -291,6 +296,7 @@ class EngineEvolutionRunResponse(FlexibleSchema):
     verdict: str
     verdict_summary_zh: str
     cost_stress_2x: Optional[Dict[str, Any]] = None
+    factor_availability: List[FactorAvailabilityItem] = []
     trial_governance: Optional[Dict[str, Any]] = None
     champion: Dict[str, Any] = {}
     baseline: Dict[str, Any] = {}
@@ -300,6 +306,7 @@ class EngineEvolutionRunResponse(FlexibleSchema):
 
 class EngineStrategyVersionItem(FlexibleSchema):
     id: int
+    visibility: str = "PRIVATE"
     source_id: Optional[int] = None
     template_id: Optional[str] = None
     version_tag: str
@@ -330,6 +337,7 @@ class EngineStrategyVersionListResponse(FlexibleSchema):
 
 class EngineDeploymentItemResponse(FlexibleSchema):
     id: int
+    visibility: str = "PRIVATE"
     name_zh: str
     version_id: int
     version_tag: str
@@ -479,6 +487,7 @@ class EngineFactorEvaluateResponse(FlexibleSchema):
     lifecycle_state: str
     summary_plain_zh: str
     disclosures_zh: List[str] = []
+    factor_availability: List[FactorAvailabilityItem] = []
     factors: List[Dict[str, Any]] = []
     correlation_matrix: List[Dict[str, Any]] = []
     redundant_pairs: List[Dict[str, Any]] = []
@@ -653,6 +662,7 @@ class EngineQuantSymbolAnalysisResponse(FlexibleSchema):
     reason_zh: Optional[str] = None
     as_of_date: Optional[str] = None
     bars_count: int = 0
+    signal_backtest_context: Optional[Dict[str, Any]] = None
     last_close: Optional[float] = None
     composite_score: Optional[float] = None
     regime_label_zh: Optional[str] = None

@@ -25,6 +25,8 @@ import {
 export { deriveHealthStatus } from "@/lib/healthStatus";
 export type { UnifiedHealthState } from "@/lib/healthStatus";
 
+export const HEALTH_CHANGED_EVENT = "qp:health-changed";
+
 export type ViewerRole = AccessRole;
 export type RuntimeMode = "local_research" | "cloud" | "development";
 
@@ -252,6 +254,11 @@ export function ViewerCapabilitiesProvider({ children }: { children: ReactNode }
       const checkedIso = data.checked_at || new Date().toISOString();
       setLastHealthCheckedAt(checkedIso);
       lastOkMsRef.current = Date.now();
+      if (typeof window !== "undefined") {
+        window.dispatchEvent(
+          new CustomEvent<SystemHealth>(HEALTH_CHANGED_EVENT, { detail: data }),
+        );
+      }
 
       if (data.runtime_mode) {
         setRuntimeMode(normalizeRuntimeMode(data.runtime_mode));

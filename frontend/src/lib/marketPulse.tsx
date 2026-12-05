@@ -10,6 +10,7 @@ import {
   useSyncExternalStore,
   type ReactNode,
 } from "react";
+import { useQuery } from "@tanstack/react-query";
 import {
   fetchBars,
   fetchBatchQuotes,
@@ -23,6 +24,11 @@ import {
   mergeBackendAndClientSessionClocks,
   type MarketSessionClock,
 } from "@/lib/marketSession";
+import {
+  MARKET_SESSION_QUERY_KEY,
+  MARKET_SESSION_REFRESH_MS,
+  fetchAuthoritativeMarketSessions,
+} from "@/lib/marketSessionBootstrap";
 import {
   MARKET_INDEX_SPECS,
   MARKET_LIMIT_RULES,
@@ -38,12 +44,50 @@ import {
 type MarketContextValue = {
   marketTab: OverviewMarketTab;
   setMarketTab: (next: OverviewMarketTab) => void;
-  /** Authoritative exchange calendar sessions reported by the backend, when a page has loaded them. */
+  /** Authoritative exchange calendar sessions reported by the backend. */
   sessions: MarketSession[] | null;
   setSessions: (next: MarketSession[] | null) => void;
+  sessionState: MarketSessionSyncState;
+  sessionError: string | null;
+  sessionLastSuccessAt: string | null;
 };
 
+type MarketSessionSyncState = "loading" | "ready" | "stale" | "error";
+
 const MarketContext = createContext<MarketContextValue | null>(null);
+
+function MarketSessionBootstrap({
+  onSessions,
+  onError,
+}: {
+  onSessions: (next: MarketSession[]) => void;
+  onError: (message: string) => void;
+}) {
+  const [mounted, setMounted] = useState(false);
+  useEffect(() => setMounted(true), []);
+
+  const query = useQuery({
+    queryKey: MARKET_SESSION_QUERY_KEY,
+    queryFn: ({ signal }) => fetchAuthoritativeMarketSessions({ signal }),
+    enabled: mounted,
+    staleTime: MARKET_SESSION_REFRESH_MS / 2,
+    refetchInterval: MARKET_SESSION_REFRESH_MS,
+    refetchOnWindowFocus: "always",
+    retry: 1,
+  });
+
+  useEffect(() => {
+    if (query.data) onSessions(query.data);
+  }, [query.data, onSessions]);
+
+  useEffect(() => {
+    if (query.error) {
+      onError(query.error instanceof Error ? query.error.message : "交易所日历加载失败。");
+    }
+  }, [query.error, onError]);
+
+  return null;
+}
 
 /**
  * Holds the single market selection shared by the global top bar and every
@@ -58,21 +102,63 @@ export function MarketTabProvider({
   initial?: OverviewMarketTab;
 }) {
   const [marketTab, setMarketTabState] = useState<OverviewMarketTab>(initial);
-  const [sessions, setSessionsState] = useState<MarketSession[] | null>(null);
+  const [sessionFeed, setSessionFeed] = useState<{
+    sessions: MarketSession[] | null;
+    error: string | null;
+    lastSuccessAt: string | null;
+  }>({ sessions: null, error: null, lastSuccessAt: null });
   const setMarketTab = useCallback((next: OverviewMarketTab) => setMarketTabState(next), []);
-  const setSessions = useCallback((next: MarketSession[] | null) => setSessionsState(next), []);
+  const setSessions = useCallback((next: MarketSession[] | null) => {
+    if (!Array.isArray(next) || next.length === 0) return;
+    setSessionFeed({
+      sessions: next,
+      error: null,
+      lastSuccessAt: new Date().toISOString(),
+    });
+  }, []);
+  const setSessionError = useCallback((message: string) => {
+    setSessionFeed((prev) => ({ ...prev, error: message }));
+  }, []);
+  const sessionState: MarketSessionSyncState = sessionFeed.sessions
+    ? sessionFeed.error
+      ? "stale"
+      : "ready"
+    : sessionFeed.error
+      ? "error"
+      : "loading";
   const value = useMemo(
-    () => ({ marketTab, setMarketTab, sessions, setSessions }),
-    [marketTab, setMarketTab, sessions, setSessions],
+    () => ({
+      marketTab,
+      setMarketTab,
+      sessions: sessionFeed.sessions,
+      setSessions,
+      sessionState,
+      sessionError: sessionFeed.error,
+      sessionLastSuccessAt: sessionFeed.lastSuccessAt,
+    }),
+    [marketTab, setMarketTab, sessionFeed, setSessions, sessionState],
   );
-  return <MarketContext.Provider value={value}>{children}</MarketContext.Provider>;
+  return (
+    <MarketContext.Provider value={value}>
+      <MarketSessionBootstrap onSessions={setSessions} onError={setSessionError} />
+      {children}
+    </MarketContext.Provider>
+  );
 }
 
 export function useMarketTab(): MarketContextValue {
   const ctx = useContext(MarketContext);
   if (!ctx) {
     // Defensive fallback keeps isolated renders (tests/storybook) working without a provider.
-    return { marketTab: "us", setMarketTab: () => {}, sessions: null, setSessions: () => {} };
+    return {
+      marketTab: "us",
+      setMarketTab: () => {},
+      sessions: null,
+      setSessions: () => {},
+      sessionState: "error",
+      sessionError: "交易所日历 provider 未挂载。",
+      sessionLastSuccessAt: null,
+    };
   }
   return ctx;
 }
@@ -93,24 +179,21 @@ export function useSwitchableMarket(): [MarketTab, (next: MarketTab) => void] {
 /* -------------------------------------------------- trading session clocks */
 
 /**
- * Live session clocks for the four markets. Uses backend `exchange_calendars`
- * sessions when a page has loaded them (authoritative holidays/early closes),
- * otherwise derives them from exchange time zones — never from demo data.
+ * Live session clocks for the four markets. The app shell loads backend
+ * `exchange_calendars` sessions for every route, including direct deep links.
  */
 export function useMarketSessions() {
-  const { sessions } = useMarketTab();
-  const [now, setNow] = useState<Date | null>(null);
-  useEffect(() => {
-    const tick = () => setNow(new Date());
-    tick();
-    const id = window.setInterval(tick, 30_000);
-    return () => window.clearInterval(id);
-  }, []);
+  const { sessions, sessionState, sessionError, sessionLastSuccessAt } = useMarketTab();
   const clocks = useMemo<MarketSessionClock[]>(
-    () => now ? mergeBackendAndClientSessionClocks(sessions, now) : [],
-    [sessions, now],
+    () => mergeBackendAndClientSessionClocks(sessions),
+    [sessions],
   );
-  return { clocks };
+  return {
+    clocks,
+    state: sessionState,
+    error: sessionError,
+    lastSuccessAt: sessionLastSuccessAt,
+  };
 }
 
 /* ------------------------------------------------------- market index data */

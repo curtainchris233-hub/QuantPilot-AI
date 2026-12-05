@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import clsx from "clsx";
 import { CheckCircle2, Code2, CopyPlus, Layers, Play, Sparkles, Trash2 } from "lucide-react";
@@ -56,8 +56,12 @@ export function UnifiedStrategyStudioPanel({
 
   // Library & My Sources
   const [library, setLibrary] = useState<EngineLibraryResponse | null>(null);
+  const [libraryLoading, setLibraryLoading] = useState(true);
+  const [libraryError, setLibraryError] = useState<string | null>(null);
   const [sources, setSources] = useState<EngineSourceItem[]>([]);
+  const [sourcesError, setSourcesError] = useState<string | null>(null);
   const [groups, setGroups] = useState<EngineUniverseGroup[]>([]);
+  const [groupsError, setGroupsError] = useState<string | null>(null);
   const [selectedItem, setSelectedItem] = useState<EngineLibraryItem | null>(null);
   const [paramValues, setParamValues] = useState<Record<string, number | boolean | string>>({});
   const [previewSymbol, setPreviewSymbol] = useState(defaultSymbol);
@@ -65,7 +69,7 @@ export function UnifiedStrategyStudioPanel({
   const [previewLoading, setPreviewLoading] = useState(false);
 
   // DSL Lab state
-  const [dslUniverse, setDslUniverse] = useState("group:02｜半导体与存储");
+  const [dslUniverse, setDslUniverse] = useState("watchlist:all");
   const [dslFilter, setDslFilter] = useState("close > sma_50 and rsi_14 < 72 and volume_ratio_5_20 >= 0.75");
   const [dslOrderBy, setDslOrderBy] = useState("0.55 * rank(ret_20d) + 0.25 * rank(cmf_20) - 0.20 * rank(volatility_20d)");
   const [dslTopN, setDslTopN] = useState(8);
@@ -83,14 +87,31 @@ export function UnifiedStrategyStudioPanel({
   const [compileErr, setCompileErr] = useState<string | null>(null);
   const [savingSource, setSavingSource] = useState(false);
 
-  const loadSources = () => {
-    if (!canMutate) return;
+  const loadSources = useCallback(() => {
+    if (!canMutate) {
+      setSources([]);
+      setSourcesError(null);
+      return;
+    }
+    setSources([]);
+    setSourcesError(null);
     fetchEngineSources()
       .then((res) => setSources(res.items || []))
-      .catch(() => {});
-  };
+      .catch((error) => {
+        setSources([]);
+        setSourcesError(
+          error instanceof ApiError ? error.message : "个人策略源码读取失败",
+        );
+      });
+  }, [canMutate]);
 
-  useEffect(() => {
+  const loadLibrary = useCallback(() => {
+    setLibraryLoading(true);
+    setLibraryError(null);
+    setLibrary(null);
+    setSelectedItem(null);
+    setParamValues({});
+    setEditorCode("");
     fetchEngineLibrary("all")
       .then((res) => {
         setLibrary(res);
@@ -105,7 +126,20 @@ export function UnifiedStrategyStudioPanel({
           setParamValues(initParams);
         }
       })
-      .catch(() => {});
+      .catch((error) => {
+        setLibrary(null);
+        setSelectedItem(null);
+        setLibraryError(
+          error instanceof ApiError ? error.message : "策略与指标模板读取失败",
+        );
+      })
+      .finally(() => setLibraryLoading(false));
+  }, []);
+
+  const loadUniverses = useCallback(() => {
+    setGroups([]);
+    setGroupsError(null);
+    setDslUniverse("");
     fetchEngineUniverses()
       .then((u) => {
         setGroups(u.watchlist_groups || []);
@@ -114,13 +148,34 @@ export function UnifiedStrategyStudioPanel({
           setDslUniverse(semi.id);
         }
       })
-      .catch(() => {});
+      .catch((error) => {
+        setGroups([]);
+        setGroupsError(
+          error instanceof ApiError ? error.message : "选股股票池读取失败",
+        );
+      });
   }, []);
 
   useEffect(() => {
+    loadLibrary();
+    loadUniverses();
+  }, [loadLibrary, loadUniverses]);
+
+  useEffect(() => {
     loadSources();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [canMutate]);
+  }, [loadSources]);
+
+  useEffect(() => {
+    setIndicatorPreview(null);
+  }, [selectedItem, previewSymbol, paramValues]);
+
+  useEffect(() => {
+    setDslResult(null);
+  }, [dslUniverse, dslFilter, dslOrderBy, dslTopN, dslWeight]);
+
+  useEffect(() => {
+    setCompileRes(null);
+  }, [editorKind, editorCode]);
 
   const selectTemplate = (item: EngineLibraryItem) => {
     setSelectedItem(item);
@@ -153,6 +208,7 @@ export function UnifiedStrategyStudioPanel({
 
   const handlePreviewIndicator = async (item: EngineLibraryItem) => {
     setPreviewLoading(true);
+    setIndicatorPreview(null);
     try {
       const res = await previewEngineIndicator({
         symbol: previewSymbol.trim().toUpperCase() || "NVDA",
@@ -163,6 +219,7 @@ export function UnifiedStrategyStudioPanel({
       });
       setIndicatorPreview(res);
     } catch (e) {
+      setIndicatorPreview(null);
       toast({ tone: "danger", title: (e as ApiError).message || "指标试跑失败" });
     } finally {
       setPreviewLoading(false);
@@ -170,8 +227,14 @@ export function UnifiedStrategyStudioPanel({
   };
 
   const handleRunDsl = async () => {
+    if (!dslUniverse || groups.length === 0) {
+      setDslResult(null);
+      setDslError("后端尚未返回可用的真实股票池，不能运行 DSL 选股。");
+      return;
+    }
     setDslLoading(true);
     setDslError(null);
+    setDslResult(null);
     try {
       const res = await evaluateEngineDsl({
         name_zh: "自选分组 DSL 选股轮动",
@@ -185,6 +248,7 @@ export function UnifiedStrategyStudioPanel({
       });
       setDslResult(res);
     } catch (e) {
+      setDslResult(null);
       setDslError((e as ApiError).message || "DSL 试跑失败");
     } finally {
       setDslLoading(false);
@@ -194,6 +258,7 @@ export function UnifiedStrategyStudioPanel({
   const handleCompileSandbox = async () => {
     setCompiling(true);
     setCompileErr(null);
+    setCompileRes(null);
     try {
       const res = await compileEngineSource({
         kind: editorKind,
@@ -236,6 +301,15 @@ export function UnifiedStrategyStudioPanel({
     }
   };
 
+  const strategyCount = library ? library.strategies.length : null;
+  const indicatorCount = library ? library.indicators.length : null;
+  const totalTemplateCount =
+    strategyCount == null || indicatorCount == null ? null : strategyCount + indicatorCount;
+  const pythonStrategyCount =
+    library?.strategies.filter((item) => item.kind !== "dsl_cross_section").length ?? null;
+  const dslStrategyCount =
+    library?.strategies.filter((item) => item.kind === "dsl_cross_section").length ?? null;
+
   return (
     <div className="space-y-3">
       <Notice tone="info" title="策略模板与自定义规则工坊">
@@ -251,7 +325,10 @@ export function UnifiedStrategyStudioPanel({
         items={[
           {
             id: "library",
-            label: `内置策略与指标模板 (${(library?.strategies_count ?? 12) + (library?.indicators_count ?? 8)})`,
+            label:
+              totalTemplateCount == null
+                ? `内置策略与指标模板（${libraryLoading ? "数量加载中" : "数量未返回"}）`
+                : `内置策略与指标模板 (${totalTemplateCount})`,
             icon: <Sparkles className="h-3.5 w-3.5" aria-hidden />,
           },
           {
@@ -267,13 +344,56 @@ export function UnifiedStrategyStudioPanel({
         ]}
       />
 
+      {libraryError ? (
+        <Notice tone="warn" title="策略模板未返回">
+          <div className="flex flex-wrap items-center justify-between gap-2 text-micro">
+            <span>{libraryError}。页面不补静态模板数量或示例策略。</span>
+            <Button size="sm" variant="secondary" onClick={loadLibrary}>
+              重新读取
+            </Button>
+          </div>
+        </Notice>
+      ) : null}
+      {groupsError ? (
+        <Notice tone="warn" title="选股股票池未返回">
+          <div className="flex flex-wrap items-center justify-between gap-2 text-micro">
+            <span>{groupsError}。DSL 试跑已保持锁定，不能假定默认股票池可用。</span>
+            <Button size="sm" variant="secondary" onClick={loadUniverses}>
+              重新读取
+            </Button>
+          </div>
+        </Notice>
+      ) : null}
+      {sourcesError ? (
+        <Notice tone="warn" title="个人策略源码未返回">
+          {sourcesError}。旧列表已清空，避免继续显示过期源码状态。
+        </Notice>
+      ) : null}
+
       {mode === "library" ? (
         <div className="grid grid-cols-1 gap-3 lg:grid-cols-12">
           {/* Left: Curated Cards */}
           <div className="space-y-3 lg:col-span-5">
             <Card>
-              <CardHeader title="实战策略模板（12 套）" description="8 套 Python 择时/突破 + 4 套长桥分组 DSL 轮动组合" />
+              <CardHeader
+                title={
+                  strategyCount == null
+                    ? "实战策略模板（数量未返回）"
+                    : `实战策略模板（${strategyCount} 套）`
+                }
+                description={
+                  pythonStrategyCount == null || dslStrategyCount == null
+                    ? "数量来自后端真实模板库；未返回时不补静态预设"
+                    : `${pythonStrategyCount} 套 Python 策略 + ${dslStrategyCount} 套分组 DSL 轮动组合`
+                }
+              />
               <div className="divide-y divide-line max-h-[380px] overflow-y-auto">
+                {library && library.strategies.length === 0 ? (
+                  <EmptyBlock
+                    title="后端未返回策略模板"
+                    description="页面不会用静态数量或示例模板补齐。请检查统一策略库接口后重试。"
+                  />
+                ) : null}
                 {(library?.strategies || []).map((item) => (
                   <button
                     key={item.id}
@@ -297,8 +417,21 @@ export function UnifiedStrategyStudioPanel({
             </Card>
 
             <Card>
-              <CardHeader title="图表信号指标库（8 套）" description="支持实时试跑信号点位与独立订阅提醒" />
+              <CardHeader
+                title={
+                  indicatorCount == null
+                    ? "图表信号指标库（数量未返回）"
+                    : `图表信号指标库（${indicatorCount} 套）`
+                }
+                description="支持实时试跑信号点位与独立订阅提醒；数量来自后端真实指标目录"
+              />
               <div className="divide-y divide-line max-h-[320px] overflow-y-auto">
+                {library && library.indicators.length === 0 ? (
+                  <EmptyBlock
+                    title="后端未返回指标模板"
+                    description="页面不会用静态数量或示例指标补齐。请检查统一指标库接口后重试。"
+                  />
+                ) : null}
                 {(library?.indicators || []).map((item) => (
                   <button
                     key={item.id}
@@ -552,7 +685,7 @@ export function UnifiedStrategyStudioPanel({
         <Card>
           <CardHeader
             title="声明式截面选股与轮动 DSL 试跑台（零 eval 安全编译）"
-            description="支持 rank(x) 百分位、zscore(x)、quantile(x, n) 与量价/财务字段，直接对 19 个长桥主题分组排出今日 Top-N 组合与目标权重。"
+            description="支持 rank(x) 百分位、zscore(x)、quantile(x, n) 与量价/财务字段，直接对自选池或分组排出今日 Top-N 组合与目标权重。"
             aside={
               <div className="flex flex-wrap gap-1.5">
                 {onSendToPortfolio ? (
@@ -609,7 +742,19 @@ export function UnifiedStrategyStudioPanel({
                 >
                   保存为我的策略
                 </Button>
-                <Button size="sm" variant="primary" loading={dslLoading} onClick={handleRunDsl} icon={<Play className="h-3.5 w-3.5" />}>
+                <Button
+                  size="sm"
+                  variant="primary"
+                  loading={dslLoading}
+                  onClick={handleRunDsl}
+                  disabled={!dslUniverse || groups.length === 0}
+                  title={
+                    dslUniverse && groups.length > 0
+                      ? "使用后端返回的真实股票池运行"
+                      : "真实股票池尚未返回，不能运行"
+                  }
+                  icon={<Play className="h-3.5 w-3.5" />}
+                >
                   立即按最新收盘选股
                 </Button>
               </div>

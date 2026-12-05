@@ -2,8 +2,9 @@
  * 录制/补齐确定性 API 夹具：frontend/e2e/fixtures/design-api.fixtures.json
  *
  * 为什么需要它：布局合同与像素基线必须在「数据不变」的前提下跑，否则真实行情会让基线天天漂。
- * 做法：用真实运行中的页面把每个 /api/** 请求录下来，裁剪（数组最多 6 项、长文本截断）并脱敏
- * （邮箱、密钥字段），之后测试用 page.route 回放这份数据。
+ * 做法：用真实运行中的页面把每个 /api/** 请求录下来，裁剪（数组最多 6 项、长文本截断），
+ * 随后由 fixture-privacy.mjs 将所有行情、新闻、账户金额和上游来源替换为显式 SAMPLE/FIXTURE
+ * 合成值；测试只回放脱敏后的数据，公开仓库不保存原始响应。
  *
  * 用法（在 frontend/ 目录，先确保真实后端 + 前端页面可访问）：
  *   node e2e/support/record-api-fixtures.mjs
@@ -18,6 +19,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { chromium } from "@playwright/test";
+import { sanitizeFixturePayload } from "./fixture-privacy.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(HERE, "../../..");
@@ -66,12 +68,12 @@ function trim(value) {
 }
 
 function write(endpoints) {
-  const payload = {
+  const payload = sanitizeFixturePayload({
     __comment__:
-      "确定性测试数据（真实本地后端响应录制并裁剪：数组最多 6 项、长文本截断、邮箱与密钥字段脱敏）。仅用于布局合同与像素基线，不代表生产数据；真实行情数值在视觉回归中被隐藏，占位尺寸保留。重新录制：node e2e/support/record-api-fixtures.mjs",
+      "确定性合成测试数据（录制后立即由脱敏脚本替换全部行情、新闻、账户与来源字段）。仅用于布局合同与像素基线，不代表生产数据；不得回填真实行情或成交。",
     generated_from: "local backend + next dev via playwright route.fetch",
     endpoints,
-  };
+  });
   fs.writeFileSync(FIXTURES_PATH, `${JSON.stringify(payload)}\n`);
 }
 

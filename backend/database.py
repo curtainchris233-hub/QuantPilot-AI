@@ -342,8 +342,26 @@ _ADDED_COLUMNS = {
         "trace_id": ("VARCHAR(64)", "VARCHAR(64)"),
     },
     "engine_deployments": {
+        "owner_id": ("VARCHAR(128) DEFAULT 'owner'", "VARCHAR(128) DEFAULT 'owner'"),
+        "visibility": ("VARCHAR(16) NOT NULL DEFAULT 'PRIVATE'", "VARCHAR(16) NOT NULL DEFAULT 'PRIVATE'"),
         "consecutive_elim_days": ("INTEGER DEFAULT 0", "INTEGER DEFAULT 0"),
         "last_elim_check_date": ("VARCHAR(16)", "VARCHAR(16)"),
+    },
+    "engine_strategy_sources": {
+        "owner_id": ("VARCHAR(128) DEFAULT 'owner'", "VARCHAR(128) DEFAULT 'owner'"),
+        "visibility": ("VARCHAR(16) NOT NULL DEFAULT 'PRIVATE'", "VARCHAR(16) NOT NULL DEFAULT 'PRIVATE'"),
+    },
+    "engine_strategy_versions": {
+        "owner_id": ("VARCHAR(128) DEFAULT 'owner'", "VARCHAR(128) DEFAULT 'owner'"),
+        "visibility": ("VARCHAR(16) NOT NULL DEFAULT 'PRIVATE'", "VARCHAR(16) NOT NULL DEFAULT 'PRIVATE'"),
+    },
+    "engine_research_trials": {
+        "owner_id": ("VARCHAR(128) DEFAULT 'owner'", "VARCHAR(128) DEFAULT 'owner'"),
+        "visibility": ("VARCHAR(16) NOT NULL DEFAULT 'PRIVATE'", "VARCHAR(16) NOT NULL DEFAULT 'PRIVATE'"),
+    },
+    "engine_factor_experiments": {
+        "owner_id": ("VARCHAR(128) DEFAULT 'owner'", "VARCHAR(128) DEFAULT 'owner'"),
+        "visibility": ("VARCHAR(16) NOT NULL DEFAULT 'PRIVATE'", "VARCHAR(16) NOT NULL DEFAULT 'PRIVATE'"),
     },
 }
 
@@ -664,6 +682,7 @@ _monitor_tables_ready_engine_id: Optional[int] = None
 _strategy_tables_ready_engine_id: Optional[int] = None
 _onchain_tables_ready_engine_id: Optional[int] = None
 _local_job_tables_ready_engine_id: Optional[int] = None
+_backtest_result_tables_ready_engine_id: Optional[int] = None
 _engine_tables_ready_engine_id: Optional[int] = None
 
 
@@ -671,7 +690,8 @@ def _reset_ready_engine_flags() -> None:
     global _settings_tables_ready_engine_id, _market_tables_ready_engine_id, _intelligence_tables_ready_engine_id
     global _trend_tables_ready_engine_id, _trading_tables_ready_engine_id, _shadow_tables_ready_engine_id
     global _bot_tables_ready_engine_id, _alert_tables_ready_engine_id, _monitor_tables_ready_engine_id
-    global _strategy_tables_ready_engine_id, _onchain_tables_ready_engine_id, _local_job_tables_ready_engine_id, _engine_tables_ready_engine_id
+    global _strategy_tables_ready_engine_id, _onchain_tables_ready_engine_id, _local_job_tables_ready_engine_id
+    global _backtest_result_tables_ready_engine_id, _engine_tables_ready_engine_id
     _settings_tables_ready_engine_id = None
     _market_tables_ready_engine_id = None
     _intelligence_tables_ready_engine_id = None
@@ -684,6 +704,7 @@ def _reset_ready_engine_flags() -> None:
     _strategy_tables_ready_engine_id = None
     _onchain_tables_ready_engine_id = None
     _local_job_tables_ready_engine_id = None
+    _backtest_result_tables_ready_engine_id = None
     _engine_tables_ready_engine_id = None
     try:
         import sys
@@ -1060,6 +1081,25 @@ def ensure_local_job_tables(target_engine=None) -> None:
             _local_job_tables_ready_engine_id = id(eng)
 
 
+def ensure_backtest_result_tables(target_engine=None) -> None:
+    """Idempotently create owner-scoped refresh-safe backtest result artifacts."""
+    global _backtest_result_tables_ready_engine_id
+    eng = target_engine or engine
+    if target_engine is None and _backtest_result_tables_ready_engine_id == id(eng):
+        return
+    with _schema_lock:
+        if target_engine is None and _backtest_result_tables_ready_engine_id == id(eng):
+            return
+        from models.backtest_results import BacktestResultArtifact
+
+        Base.metadata.create_all(
+            bind=eng,
+            tables=[BacktestResultArtifact.__table__],
+        )
+        if target_engine is None:
+            _backtest_result_tables_ready_engine_id = id(eng)
+
+
 def ensure_engine_tables(target_engine=None) -> None:
     """Idempotently create QuantPilot v5.0 Unified Strategy & Signal Engine tables."""
     global _engine_tables_ready_engine_id
@@ -1104,19 +1144,47 @@ def ensure_engine_tables(target_engine=None) -> None:
             ],
         )
         _migrate_columns(eng)
+        _ensure_engine_visibility_indexes(eng)
         _ensure_engine_partial_unique_indexes(eng)
         if target_engine is None:
             _engine_tables_ready_engine_id = id(eng)
 
 
+def _ensure_engine_visibility_indexes(eng: Any) -> None:
+    """Ensure visibility indexes exist without inferring publication from names or universes."""
+    try:
+        with eng.begin() as conn:
+            for table in (
+                "engine_strategy_sources",
+                "engine_strategy_versions",
+                "engine_deployments",
+                "engine_research_trials",
+                "engine_factor_experiments",
+            ):
+                conn.execute(
+                    text(
+                        f"CREATE INDEX IF NOT EXISTS ix_{table}_visibility "
+                        f"ON {table} (visibility)"
+                    )
+                )
+                conn.execute(
+                    text(
+                        f"CREATE INDEX IF NOT EXISTS ix_{table}_owner_id "
+                        f"ON {table} (owner_id)"
+                    )
+                )
+    except Exception as exc:  # pragma: no cover - best-effort idempotent migration
+        logger.warning("Engine visibility backfill skipped: %s", exc)
+
+
 def _ensure_engine_partial_unique_indexes(eng: Any) -> None:
-    """Create partial unique indexes preventing duplicate unarchived autopilot versions & deployments (DATA-01)."""
+    """Create system-only partial unique indexes without mutating caller-owned strategies."""
     dialect_name = str(getattr(eng.dialect, "name", "") or "").lower()
     false_lit = "FALSE" if dialect_name == "postgresql" else "0"
     true_lit = "TRUE" if dialect_name == "postgresql" else "1"
     target_indexes = {
-        "uq_engine_strategy_versions_active_autopilot_tpl",
-        "uq_engine_deployments_active_ver_mode_name",
+        "uq_engine_strategy_versions_active_system_seed_tpl",
+        "uq_engine_deployments_active_system_public",
     }
     try:
         # Fast-path: 1 lightweight read; skip all DDL/UPDATE writes when indexes already exist.
@@ -1127,8 +1195,8 @@ def _ensure_engine_partial_unique_indexes(eng: Any) -> None:
                         "SELECT indexname FROM pg_indexes "
                         "WHERE schemaname = current_schema() "
                         "  AND indexname IN ("
-                        "    'uq_engine_strategy_versions_active_autopilot_tpl',"
-                        "    'uq_engine_deployments_active_ver_mode_name'"
+                        "    'uq_engine_strategy_versions_active_system_seed_tpl',"
+                        "    'uq_engine_deployments_active_system_public'"
                         "  )"
                     )
                 ).fetchall()
@@ -1137,8 +1205,8 @@ def _ensure_engine_partial_unique_indexes(eng: Any) -> None:
                     text(
                         "SELECT name FROM sqlite_master WHERE type = 'index' "
                         "  AND name IN ("
-                        "    'uq_engine_strategy_versions_active_autopilot_tpl',"
-                        "    'uq_engine_deployments_active_ver_mode_name'"
+                        "    'uq_engine_strategy_versions_active_system_seed_tpl',"
+                        "    'uq_engine_deployments_active_system_public'"
                         "  )"
                     )
                 ).fetchall()
@@ -1147,23 +1215,35 @@ def _ensure_engine_partial_unique_indexes(eng: Any) -> None:
                 return
 
         with eng.begin() as conn:
-            # Drop legacy overly-broad index names if present from earlier dev snapshots.
+            # Remove legacy broad indexes. They constrained caller-owned rows and were paired
+            # with an unsafe startup cleanup that could archive user strategy versions.
             conn.execute(text("DROP INDEX IF EXISTS uq_engine_strategy_versions_active_tpl"))
             conn.execute(text("DROP INDEX IF EXISTS uq_engine_deployments_active_ver_mode"))
+            conn.execute(text("DROP INDEX IF EXISTS uq_engine_strategy_versions_active_autopilot_tpl"))
+            conn.execute(text("DROP INDEX IF EXISTS uq_engine_deployments_active_ver_mode_name"))
 
-            # First archive any pre-existing duplicate active autopilot template versions/deployments
-            # so CREATE UNIQUE INDEX succeeds on legacy dirty databases.
+            # Deduplicate only rows that this subsystem owns. Caller-owned rows are never
+            # adopted, archived, or otherwise mutated during startup migrations.
             conn.execute(
                 text(
                     f"""
                     UPDATE engine_strategy_versions
                     SET is_archived = {true_lit}
                     WHERE is_archived = {false_lit}
-                      AND template_id LIKE 'autopilot_%'
+                      AND owner_id = 'system'
+                      AND (
+                        template_id LIKE 'autopilot_%'
+                        OR template_id LIKE 'system_seed_autopilot_%'
+                      )
                       AND id NOT IN (
                         SELECT MIN(id)
                         FROM engine_strategy_versions
-                        WHERE is_archived = {false_lit} AND template_id LIKE 'autopilot_%'
+                        WHERE is_archived = {false_lit}
+                          AND owner_id = 'system'
+                          AND (
+                            template_id LIKE 'autopilot_%'
+                            OR template_id LIKE 'system_seed_autopilot_%'
+                          )
                         GROUP BY template_id
                       )
                     """
@@ -1176,10 +1256,14 @@ def _ensure_engine_partial_unique_indexes(eng: Any) -> None:
                     SET is_archived = {true_lit},
                         status = 'STOPPED'
                     WHERE is_archived = {false_lit}
+                      AND owner_id = 'system'
+                      AND visibility = 'PUBLIC'
                       AND id NOT IN (
                         SELECT MIN(id)
                         FROM engine_deployments
                         WHERE is_archived = {false_lit}
+                          AND owner_id = 'system'
+                          AND visibility = 'PUBLIC'
                         GROUP BY version_id, mode, name_zh
                       )
                     """
@@ -1188,18 +1272,25 @@ def _ensure_engine_partial_unique_indexes(eng: Any) -> None:
             conn.execute(
                 text(
                     f"""
-                    CREATE UNIQUE INDEX IF NOT EXISTS uq_engine_strategy_versions_active_autopilot_tpl
-                    ON engine_strategy_versions (template_id)
-                    WHERE is_archived = {false_lit} AND template_id LIKE 'autopilot_%'
+                    CREATE UNIQUE INDEX IF NOT EXISTS uq_engine_strategy_versions_active_system_seed_tpl
+                    ON engine_strategy_versions (owner_id, template_id)
+                    WHERE is_archived = {false_lit}
+                      AND owner_id = 'system'
+                      AND (
+                        template_id LIKE 'autopilot_%'
+                        OR template_id LIKE 'system_seed_autopilot_%'
+                      )
                     """
                 )
             )
             conn.execute(
                 text(
                     f"""
-                    CREATE UNIQUE INDEX IF NOT EXISTS uq_engine_deployments_active_ver_mode_name
-                    ON engine_deployments (version_id, mode, name_zh)
+                    CREATE UNIQUE INDEX IF NOT EXISTS uq_engine_deployments_active_system_public
+                    ON engine_deployments (owner_id, version_id, mode, name_zh)
                     WHERE is_archived = {false_lit}
+                      AND owner_id = 'system'
+                      AND visibility = 'PUBLIC'
                     """
                 )
             )
@@ -1208,8 +1299,8 @@ def _ensure_engine_partial_unique_indexes(eng: Any) -> None:
 
 
 def init_db():
-    global _settings_tables_ready_engine_id, _market_tables_ready_engine_id, _intelligence_tables_ready_engine_id, _trend_tables_ready_engine_id, _trading_tables_ready_engine_id, _shadow_tables_ready_engine_id, _bot_tables_ready_engine_id, _alert_tables_ready_engine_id, _monitor_tables_ready_engine_id, _strategy_tables_ready_engine_id, _onchain_tables_ready_engine_id, _local_job_tables_ready_engine_id, _engine_tables_ready_engine_id
-    from models import market, market_manifest, local_job, sync, direction_scorecard, score, setting, signal, signal_ledger, trade, intelligence, trend, trading, shadow, bot, alerts, alert, monitor, strategy_registry, onchain, engine_models  # noqa: F401
+    global _settings_tables_ready_engine_id, _market_tables_ready_engine_id, _intelligence_tables_ready_engine_id, _trend_tables_ready_engine_id, _trading_tables_ready_engine_id, _shadow_tables_ready_engine_id, _bot_tables_ready_engine_id, _alert_tables_ready_engine_id, _monitor_tables_ready_engine_id, _strategy_tables_ready_engine_id, _onchain_tables_ready_engine_id, _local_job_tables_ready_engine_id, _backtest_result_tables_ready_engine_id, _engine_tables_ready_engine_id
+    from models import market, market_manifest, local_job, sync, direction_scorecard, score, setting, signal, signal_ledger, trade, intelligence, trend, trading, shadow, bot, alerts, alert, monitor, strategy_registry, onchain, backtest_results, engine_models  # noqa: F401
     from sentinel import lease_lock  # noqa: F401
     from services import tv_webhook  # noqa: F401
 
@@ -1257,6 +1348,7 @@ def init_db():
         _strategy_tables_ready_engine_id = id(engine)
         _onchain_tables_ready_engine_id = id(engine)
         _local_job_tables_ready_engine_id = id(engine)
+        _backtest_result_tables_ready_engine_id = id(engine)
         _engine_tables_ready_engine_id = id(engine)
     try:
         from storage.local_market_store import cleanup_orphan_parquet_temps

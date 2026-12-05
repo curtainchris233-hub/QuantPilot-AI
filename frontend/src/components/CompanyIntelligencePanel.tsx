@@ -67,7 +67,7 @@ export function CompanyIntelligencePanel({ symbol }: { symbol: string }) {
             <Pill tone="neutral">{symbol.toUpperCase()}</Pill>
           </span>
         }
-        description="把官方财报公告、高管真金白银买卖与股权激励、行业大趋势，以及做空/场外周报的真实口径用大白话讲清楚。"
+        description="官方页面入口始终可用；公告内容与具体数值只在授权允许的视图展示。这里会把“能看链接”和“获准展示数据”分开说清楚。"
         aside={
           <SegmentedTabs
             value={tab}
@@ -107,6 +107,14 @@ export function CompanyIntelligencePanel({ symbol }: { symbol: string }) {
                   ))}
                 </div>
               </div>
+
+              {eventsData.public_display_allowed === false ? (
+                <Notice tone="warn" title="授权状态：未核验或不可公开展示">
+                  {eventsData.filings.length === 0
+                    ? "当前只提供官方入口，不在系统内展示或转载公告列表；接口连通不等于获得公开展示授权。"
+                    : "当前读数位于管理员 / 本机研究视图；来源仍标记为授权未核验，不得当作已授权或可公开再分发的数据。"}
+                </Notice>
+              ) : null}
 
               {eventsData.themes.length > 0 ? (
                 <div className="flex flex-wrap items-center gap-1.5">

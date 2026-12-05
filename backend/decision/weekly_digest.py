@@ -683,24 +683,69 @@ class WeeklyDigestGenerator:
 
         out_views = views
         out_md = row.full_markdown
+        out_journal = {k: v for k, v in j_info.items() if k != "fx_views"}
+        out_channels = dispatcher.configured_channels()
+        out_signals = summary.get("signals") or {}
+        out_shadow = summary.get("shadow") or {}
         if redact_private:
-            import re as _re
-
-            out_md = _re.sub(r"(¥|HK\$|\$)[\d,]+\.\d{2}", r"\1••••••", out_md or "")
-            out_views = {
-                ccy: {
-                    **v,
-                    "total_nav": None,
-                    "cash": None,
-                    "holdings_value": None,
-                    "starting_cash": None,
-                    "top_positions": [],
-                }
-                for ccy, v in views.items()
-            }
+            private_portfolio_fields = (
+                "total_nav",
+                "cash",
+                "holdings_value",
+                "starting_cash",
+                "return_pct",
+                "unrealized_total_pnl",
+                "asset_alpha_pnl",
+                "fx_translation_pnl",
+            )
+            out_views = {}
+            for ccy, view in views.items():
+                safe_view = {key: None for key in private_portfolio_fields}
+                safe_view.update(
+                    {
+                        "currency": view.get("currency") or ccy,
+                        "holdings_count": None,
+                        "top_positions": [],
+                    }
+                )
+                out_views[ccy] = safe_view
             active_pf = dict(out_views.get(display_currency) or {})
+            active_j_fx = {
+                "realized_7d_pnl": None,
+                "cumulative_realized_pnl": None,
+                "cumulative_alpha_pnl": None,
+                "cumulative_fx_pnl": None,
+            }
+            out_journal = {
+                "closed_roundtrips_total": None,
+                "closed_roundtrips_7d": None,
+                "win_rate_pct": None,
+                "profit_factor": None,
+                "avg_slippage_bps": None,
+                "veto_blocked_count": None,
+                "risk_rejected_count": None,
+                "best_trade": None,
+                "worst_trade": None,
+            }
+            out_shadow = {
+                **{
+                    key: (out_shadow or {}).get(key)
+                    for key in (
+                        "total_sessions",
+                        "running_count",
+                        "killed_count",
+                        "graduation_ready_count",
+                    )
+                },
+                "top_survivors": [],
+                "recent_obituaries": [],
+            }
+            out_md = (
+                "公开脱敏版仅提供市场风险前瞻与聚合状态。"
+                "账户净值、持仓、成交、盈亏、滑点与影子盘明细仅对已授权管理员可见。"
+            )
+            out_channels = {}
 
-        configured_ch = dispatcher.configured_channels()
         return {
             "status": status,
             "period_key": row.period_key,
@@ -712,12 +757,12 @@ class WeeklyDigestGenerator:
             "active_realized": active_j_fx,
             "multi_fx_views": out_views,
             "journal_fx_views": j_fx_views if not redact_private else {},
-            "journal": {k: v for k, v in j_info.items() if k != "fx_views"},
-            "signals": summary.get("signals") or {},
-            "shadow": summary.get("shadow") or {},
+            "journal": out_journal,
+            "signals": out_signals,
+            "shadow": out_shadow,
             "forward_risk": summary.get("forward_risk") or {},
             "markdown": out_md,
-            "channels_configured": configured_ch,
+            "channels_configured": out_channels,
             "generated_at": (
                 (row.updated_at or row.created_at).replace(tzinfo=timezone.utc).isoformat()
                 if (row.updated_at or row.created_at)

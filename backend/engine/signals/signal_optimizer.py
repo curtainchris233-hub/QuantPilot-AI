@@ -89,8 +89,12 @@ def optimize_signal_on_bars_map(
     max_combinations: int = 36,
     cooldown_bars: int = 5,
     auto_apply: bool = False,
+    write_authorized: bool = False,
 ) -> Dict[str, Any]:
     """Run Walk-Forward IS/OOS parameter grid search for a built-in signal."""
+    if auto_apply and not write_authorized:
+        raise PermissionError("信号参数写回仅限管理员或可信服务身份。")
+
     spec = get_signal_spec(signal_id)
     current_cfg = get_effective_signal_config(signal_id)
     base_params = dict(current_cfg["params"])

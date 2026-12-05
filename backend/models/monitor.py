@@ -97,7 +97,7 @@ class NotificationDelivery(Base):
     channel = Column(String(24), index=True, nullable=False)  # email | pushplus | telegram | bark | discord | webhook
     provider = Column(String(24), nullable=True)  # resend | smtp | pushplus | telegram | bark | discord | feishu | dingtalk | generic_json
     target_masked = Column(String(255), nullable=True)
-    status = Column(String(24), index=True, default="PENDING", nullable=False)  # PENDING | SENT | FAILED | NOT_CONFIGURED
+    status = Column(String(24), index=True, default="PENDING", nullable=False)  # PENDING | PROVIDER_ACCEPTED | DELIVERED | FAILED | NOT_CONFIGURED | legacy SENT
     attempts = Column(Integer, default=0, nullable=False)
     provider_message_id = Column(String(128), nullable=True)
     error_detail = Column(String(500), nullable=True)

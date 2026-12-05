@@ -62,11 +62,22 @@ export async function sendAlertEmail(input: SendAlertEmailInput): Promise<SendAl
     };
   }
 
+  const id = data?.id?.trim();
+  if (!id) {
+    return {
+      ok: false,
+      configured: true,
+      dryRun: false,
+      id: null,
+      message: "Resend 响应缺少真实 message id，无法确认已受理。",
+    };
+  }
+
   return {
     ok: true,
     configured: true,
     dryRun: false,
-    id: data?.id ?? null,
-    message: "邮件已发送",
+    id,
+    message: "服务商已受理，尚未确认送达。",
   };
 }

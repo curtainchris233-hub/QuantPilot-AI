@@ -8,9 +8,9 @@ Design guarantees:
   automatically using `QuantPilot AI <onboarding@resend.dev>` when `ALERT_EMAIL_FROM` is blank.
 - Uses deterministic `Idempotency-Key` headers (`qp-opp-<sha256>`) and checks persisted
   `EngineFormalSignal.delivery_status` so replay runs NEVER double-email.
-- Honest delivery accounting: only writes `delivery_status = "SENT"` after provider acceptance
-  (`result.ok == True` with a real message id). Unconfigured keys stay `NOT_CONFIGURED`;
-  network/4xx errors are persisted as `FAILED` with sanitized error text.
+- Honest delivery accounting: provider acceptance is persisted as `PROVIDER_ACCEPTED`;
+  only a real delivery receipt may become `DELIVERED`. Unconfigured keys stay
+  `NOT_CONFIGURED`; network/4xx/malformed responses are persisted as `FAILED`.
 - Zero real-money execution claims: clearly discloses that orders run inside the isolated
   automatic shadow virtual-paper accounts (`VIRTUAL_PAPER`).
 """
@@ -27,6 +27,12 @@ from zoneinfo import ZoneInfo
 import database
 from config import settings
 from models.engine_models import EngineDeployment, EngineFormalSignal, EngineStrategyVersion
+from sentinel.delivery_status import (
+    FAILED,
+    NOT_CONFIGURED,
+    is_accepted_delivery,
+    normalize_delivery_status,
+)
 from sentinel.email_providers import (
     OutgoingEmail,
     email_config_public,
@@ -262,7 +268,8 @@ def dispatch_opportunity_alert_emails(
 ) -> Dict[str, Any]:
     """Dispatch a deduplicated Resend-first trade opportunity alert email for given formal signal IDs.
 
-    Updates `EngineFormalSignal.delivery_status` strictly honestly (`SENT` / `FAILED` / `NOT_CONFIGURED`).
+    Updates `EngineFormalSignal.delivery_status` honestly
+    (`PROVIDER_ACCEPTED` / `DELIVERED` / `FAILED` / `NOT_CONFIGURED`).
     """
     unique_ids = list(dict.fromkeys(int(i) for i in signal_ids if i is not None))
     if not unique_ids:
@@ -284,7 +291,11 @@ def dispatch_opportunity_alert_emails(
             .order_by(EngineFormalSignal.bar_date.desc(), EngineFormalSignal.id.desc())
             .all()
         )
-        pending_rows = [r for r in rows if force_resend or str(r.delivery_status or "").upper() != "SENT"]
+        pending_rows = [
+            row
+            for row in rows
+            if force_resend or not is_accepted_delivery(row.delivery_status)
+        ]
         if not pending_rows:
             return {
                 "attempted": False,
@@ -292,14 +303,14 @@ def dispatch_opportunity_alert_emails(
                 "signals_count": len(rows),
                 "provider": email_config_public().get("provider"),
                 "recipients_masked": email_config_public().get("default_recipients_masked") or [],
-                "message_plain_zh": f"这 {len(rows)} 条交易机会此前已通过邮件推送，已自动去重跳过。",
+                "message_plain_zh": f"这 {len(rows)} 条交易机会此前已获邮件服务商受理，已自动去重跳过。",
             }
 
         recipients = resolve_alert_recipients(override_recipients)
         email_meta = email_config_public()
         if not email_meta.get("configured") or not recipients:
             for r in pending_rows:
-                r.delivery_status = "NOT_CONFIGURED"
+                r.delivery_status = NOT_CONFIGURED
             db.commit()
             reason = (
                 "未配置收件人邮箱（请设置 ALERT_EMAIL_TO 或 DAILY_REPORT_RECIPIENTS）"
@@ -355,7 +366,19 @@ def dispatch_opportunity_alert_emails(
             )
         )
 
-        new_status = "SENT" if res.ok else ("NOT_CONFIGURED" if res.status == "NOT_CONFIGURED" else "FAILED")
+        send_status = normalize_delivery_status(
+            res.status,
+            provider_message_id=res.message_id,
+        )
+        if res.ok and is_accepted_delivery(
+            send_status,
+            provider_message_id=res.message_id,
+        ):
+            new_status = send_status
+        elif res.status == NOT_CONFIGURED:
+            new_status = NOT_CONFIGURED
+        else:
+            new_status = FAILED
         for r in pending_rows:
             r.delivery_status = new_status
         db.commit()
@@ -366,13 +389,13 @@ def dispatch_opportunity_alert_emails(
             "status": new_status,
             "delivery_stage": res.delivery_stage,
             "provider": res.provider,
-            "message_id": res.message_id,
+            "message_id": res.message_id if res.ok else None,
             "signals_count": len(pending_rows),
             "recipients_masked": [mask_email(a) for a in recipients],
             "subject": subject,
             "error": res.error,
             "message_plain_zh": (
-                f"已通过 {res.provider or 'email'} 成功发送 {len(pending_rows)} 条交易机会提醒邮件！"
+                f"已通过 {res.provider or 'email'} 提交 {len(pending_rows)} 条交易机会提醒，服务商已受理。"
                 if res.ok
                 else f"交易机会邮件未发出（{new_status}）：{res.error or '请检查 Resend API-Key 与收件人配置'}"
             ),
@@ -557,7 +580,7 @@ def send_test_opportunity_email(
         "subject": subject,
         "error": res.error,
         "message_plain_zh": (
-            f"测试交易机会邮件已提交发送（{res.provider}），请检查已绑定收件箱。"
+            f"测试交易机会邮件已提交（{res.provider}），服务商已受理。"
             if res.ok
             else f"测试邮件发送失败：{res.error or '请检查邮件发送密钥与收件邮箱权限'}"
         ),

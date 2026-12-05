@@ -598,6 +598,14 @@
             ],
             "title": "Experiment Trial"
           },
+          "factor_availability": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/FactorAvailabilityItem"
+            },
+            "title": "Factor Availability",
+            "type": "array"
+          },
           "gate": {
             "anyOf": [
               {
@@ -1553,9 +1561,31 @@
             "title": "Plain Summary Zh",
             "type": "string"
           },
+          "public_display_allowed": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Public Display Allowed"
+          },
           "quality_status": {
             "title": "Quality Status",
             "type": "string"
+          },
+          "source_authorization_status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Authorization Status"
           },
           "source_tier": {
             "title": "Source Tier",
@@ -2373,6 +2403,15 @@
       "DataSourceCatalogResponse": {
         "additionalProperties": true,
         "properties": {
+          "access_scopes": {
+            "default": [],
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Access Scopes",
+            "type": "array"
+          },
           "as_of": {
             "title": "As Of",
             "type": "string"
@@ -2392,6 +2431,17 @@
             "default": {},
             "title": "Live Provider Health",
             "type": "object"
+          },
+          "private_sources_included": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Private Sources Included"
           },
           "sources": {
             "default": [],
@@ -2414,6 +2464,17 @@
             },
             "title": "Tiers",
             "type": "array"
+          },
+          "view_scope": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "View Scope"
           }
         },
         "required": [
@@ -4197,6 +4258,11 @@
               }
             ],
             "title": "Version Verdict"
+          },
+          "visibility": {
+            "default": "PRIVATE",
+            "title": "Visibility",
+            "type": "string"
           }
         },
         "required": [
@@ -4564,6 +4630,14 @@
             "title": "Execution Stage",
             "type": "string"
           },
+          "factor_availability": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/FactorAvailabilityItem"
+            },
+            "title": "Factor Availability",
+            "type": "array"
+          },
           "kind": {
             "title": "Kind",
             "type": "string"
@@ -4742,6 +4816,14 @@
               }
             ],
             "title": "Experiment Uid"
+          },
+          "factor_availability": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/FactorAvailabilityItem"
+            },
+            "title": "Factor Availability",
+            "type": "array"
           },
           "factors": {
             "default": [],
@@ -5323,6 +5405,25 @@
       "EngineLibraryItemResponse": {
         "additionalProperties": true,
         "properties": {
+          "applicability_note_zh": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Applicability Note Zh"
+          },
+          "applicable_markets": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Applicable Markets",
+            "type": "array"
+          },
           "category": {
             "title": "Category",
             "type": "string"
@@ -5359,6 +5460,14 @@
           "summary_plain_zh": {
             "title": "Summary Plain Zh",
             "type": "string"
+          },
+          "supported_intervals": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Supported Intervals",
+            "type": "array"
           }
         },
         "required": [
@@ -5660,6 +5769,14 @@
             "default": "HISTORICAL_BACKTEST",
             "title": "Execution Stage",
             "type": "string"
+          },
+          "factor_availability": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/FactorAvailabilityItem"
+            },
+            "title": "Factor Availability",
+            "type": "array"
           },
           "kind": {
             "title": "Kind",
@@ -6104,6 +6221,18 @@
               }
             ],
             "title": "Regime Label Zh"
+          },
+          "signal_backtest_context": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Signal Backtest Context"
           },
           "signals_backtest": {
             "default": [],
@@ -7188,6 +7317,11 @@
               }
             ],
             "title": "Updated At"
+          },
+          "visibility": {
+            "default": "PRIVATE",
+            "title": "Visibility",
+            "type": "string"
           }
         },
         "required": [
@@ -7392,6 +7526,11 @@
           },
           "version_tag": {
             "title": "Version Tag",
+            "type": "string"
+          },
+          "visibility": {
+            "default": "PRIVATE",
+            "title": "Visibility",
             "type": "string"
           }
         },
@@ -8167,6 +8306,90 @@
           "total_trials_searched"
         ],
         "title": "ExperimentTrialsListResponse",
+        "type": "object"
+      },
+      "FactorAvailabilityItem": {
+        "additionalProperties": true,
+        "description": "Truthful per-factor availability contract shared by factor and backtest reports.",
+        "properties": {
+          "available": {
+            "title": "Available",
+            "type": "boolean"
+          },
+          "coverage_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Coverage Pct"
+          },
+          "data_as_of": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Data As Of"
+          },
+          "factor_id": {
+            "title": "Factor Id",
+            "type": "string"
+          },
+          "name_zh": {
+            "title": "Name Zh",
+            "type": "string"
+          },
+          "observations": {
+            "default": 0,
+            "title": "Observations",
+            "type": "integer"
+          },
+          "reason_zh": {
+            "title": "Reason Zh",
+            "type": "string"
+          },
+          "sample_end": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sample End"
+          },
+          "sample_start": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sample Start"
+          },
+          "used_in_result": {
+            "default": false,
+            "title": "Used In Result",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "factor_id",
+          "name_zh",
+          "available",
+          "reason_zh"
+        ],
+        "title": "FactorAvailabilityItem",
         "type": "object"
       },
       "FactorCatalogListResponse": {
@@ -9964,6 +10187,28 @@
             "title": "As Of",
             "type": "string"
           },
+          "authorization_notice_zh": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Authorization Notice Zh"
+          },
+          "authorization_status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Authorization Status"
+          },
           "cache_hit": {
             "title": "Cache Hit",
             "type": "boolean"
@@ -9981,6 +10226,17 @@
             "title": "Items",
             "type": "array"
           },
+          "public_display_allowed": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Public Display Allowed"
+          },
           "quality_status": {
             "title": "Quality Status",
             "type": "string"
@@ -9993,6 +10249,12 @@
             "additionalProperties": true,
             "default": {},
             "title": "Sentiment Summary",
+            "type": "object"
+          },
+          "source_authorization": {
+            "additionalProperties": true,
+            "default": {},
+            "title": "Source Authorization",
             "type": "object"
           },
           "source_errors": {
@@ -13017,6 +13279,25 @@
               }
             ],
             "title": "As Of"
+          },
+          "authorization_counts": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "default": {},
+            "title": "Authorization Counts",
+            "type": "object"
+          },
+          "authorization_notice_zh": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Authorization Notice Zh"
           },
           "fallback_chains": {
             "additionalProperties": {
@@ -19134,13 +19415,31 @@
             "title": "Cache Type",
             "type": "string"
           },
+          "cached_observed_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cached Observed At"
+          },
           "checked_at": {
             "title": "Checked At",
             "type": "string"
           },
           "database_connected": {
-            "title": "Database Connected",
-            "type": "boolean"
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Database Connected"
           },
           "database_error": {
             "anyOf": [
@@ -19161,6 +19460,17 @@
             "title": "Environment",
             "type": "string"
           },
+          "health_source": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Health Source"
+          },
           "persistence_backend": {
             "title": "Persistence Backend",
             "type": "string"
@@ -19168,6 +19478,17 @@
           "probe_latency_ms": {
             "title": "Probe Latency Ms",
             "type": "number"
+          },
+          "probe_mode": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Probe Mode"
           },
           "redis_configured": {
             "title": "Redis Configured",
@@ -19212,6 +19533,28 @@
             ],
             "title": "Runtime Mode"
           },
+          "served_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Served At"
+          },
+          "snapshot_age_seconds": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Snapshot Age Seconds"
+          },
           "status": {
             "title": "Status",
             "type": "string"
@@ -19232,6 +19575,17 @@
               }
             ]
           },
+          "verification_state": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Verification State"
+          },
           "version": {
             "title": "Version",
             "type": "string"
@@ -19241,7 +19595,6 @@
           "app_name",
           "version",
           "environment",
-          "database_connected",
           "database_url_masked",
           "persistence_backend",
           "cache_type",
@@ -21382,6 +21735,14 @@
             "title": "Completed At",
             "type": "string"
           },
+          "factor_availability": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/FactorAvailabilityItem"
+            },
+            "title": "Factor Availability",
+            "type": "array"
+          },
           "folds": {
             "default": [],
             "items": {
@@ -21393,6 +21754,16 @@
           },
           "period": {
             "title": "Period",
+            "type": "string"
+          },
+          "request": {
+            "additionalProperties": true,
+            "default": {},
+            "title": "Request",
+            "type": "object"
+          },
+          "result_id": {
+            "title": "Result Id",
             "type": "string"
           },
           "strategy_id": {
@@ -21431,6 +21802,7 @@
         },
         "required": [
           "success",
+          "result_id",
           "symbol",
           "strategy_id",
           "verdict",
@@ -21450,6 +21822,28 @@
           "added_symbols": {
             "title": "Added Symbols",
             "type": "integer"
+          },
+          "catalog_groups": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Catalog Groups"
+          },
+          "catalog_size": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Catalog Size"
           },
           "groups": {
             "$ref": "#/components/schemas/WatchlistGroupsResponse"
@@ -22536,6 +22930,21 @@
       "WorkbenchPulseResponse": {
         "additionalProperties": true,
         "properties": {
+          "all_sessions": {
+            "anyOf": [
+              {
+                "items": {
+                  "additionalProperties": true,
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "All Sessions"
+          },
           "as_of": {
             "anyOf": [
               {
@@ -22546,6 +22955,32 @@
               }
             ],
             "title": "As Of"
+          },
+          "cache_hit": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cache Hit"
+          },
+          "crypto_pulse": {
+            "anyOf": [
+              {
+                "items": {
+                  "additionalProperties": true,
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Crypto Pulse"
           },
           "earnings_radar": {
             "anyOf": [
@@ -22577,6 +23012,17 @@
               }
             ],
             "title": "Macro"
+          },
+          "market_regime": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Market Regime"
           },
           "markets": {
             "title": "Markets"
@@ -22618,6 +23064,28 @@
               }
             ],
             "title": "Sessions"
+          },
+          "vix_available": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Vix Available"
+          },
+          "vix_level": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Vix Level"
           },
           "watchlist": {
             "anyOf": [
@@ -23106,6 +23574,49 @@
         ]
       }
     },
+    "/api/backtest/results/{result_id}": {
+      "get": {
+        "description": "Read the exact persisted backtest result; never rerun a task on refresh.",
+        "operationId": "get_backtest_result_api_backtest_results__result_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "result_id",
+            "required": true,
+            "schema": {
+              "title": "Result Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BacktestRunResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Backtest Result",
+        "tags": [
+          "Strategy & Backtest"
+        ]
+      }
+    },
     "/api/backtest/run": {
       "post": {
         "description": "Executes a backtest with gate check, realistic market rules (`NEXT_OPEN` + taxes/lots/limits),\nand institutional metrics (Sharpe, DSR, Regime Split, Sortino, Calmar, 95% VaR, CVaR).",
@@ -23259,6 +23770,49 @@
           }
         },
         "summary": "Api Walk Forward",
+        "tags": [
+          "Strategy & Backtest"
+        ]
+      }
+    },
+    "/api/backtest/walk-forward/results/{result_id}": {
+      "get": {
+        "description": "Read the exact persisted walk-forward result without recomputing folds.",
+        "operationId": "get_walk_forward_result_api_backtest_walk_forward_results__result_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "result_id",
+            "required": true,
+            "schema": {
+              "title": "Result Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WalkForwardResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Walk Forward Result",
         "tags": [
           "Strategy & Backtest"
         ]
@@ -23464,7 +24018,7 @@
     },
     "/api/engine/autopilot/email-vault": {
       "get": {
-        "description": "Return strictly non-secret Resend API-Key & recipient configuration status (Env-first, Fernet DB fallback).",
+        "description": "Return delivery readiness without exposing administrator identity to guests.",
         "operationId": "get_autopilot_email_vault_status_api_engine_autopilot_email_vault_get",
         "responses": {
           "200": {
@@ -26059,7 +26613,7 @@
     },
     "/api/engine/universes": {
       "get": {
-        "description": "Return Watchlist summary and all 19+ Longbridge thematic groups for unified target selection.",
+        "description": "Return only the caller's authorized watchlist and group universe.",
         "operationId": "get_engine_universes_api_engine_universes_get",
         "responses": {
           "200": {
@@ -26432,7 +26986,7 @@
     },
     "/api/intelligence/company-events/{symbol}": {
       "get": {
-        "description": "Official SEC EDGAR filings, Form 4 reading rules, A/H disclosure links, and honest consensus status.",
+        "description": "Official-link-first company events; remote filing content is owner/research gated.",
         "operationId": "intelligence_company_events_api_intelligence_company_events__symbol__get",
         "parameters": [
           {
@@ -26487,7 +27041,7 @@
     },
     "/api/intelligence/data-catalog": {
       "get": {
-        "description": "Plain-language transparency catalog of free public, optional user-key, and unlicensed paid data sources.",
+        "description": "Return an authorization-first catalog; private imports are owner-only.",
         "operationId": "intelligence_data_catalog_api_intelligence_data_catalog_get",
         "responses": {
           "200": {
@@ -26735,7 +27289,7 @@
     },
     "/api/intelligence/short-otc/{symbol}": {
       "get": {
-        "description": "Lag-aware FINRA Short Interest vs Daily Short Sale Volume vs Weekly ATS honesty report.",
+        "description": "Lag-aware FINRA reference; anonymous calls never trigger provider reads.",
         "operationId": "intelligence_short_otc_api_intelligence_short_otc__symbol__get",
         "parameters": [
           {
@@ -27860,7 +28414,7 @@
     },
     "/api/market/macro": {
       "get": {
-        "description": "Authoritative Federal Reserve H.15 US Treasury Yield Curve (3M-30Y, 10Y-2Y spread)\nand NY Fed SOFR overnight rate (zero API key, OpenBB institutional sources).",
+        "description": "Authoritative Federal Reserve H.15 US Treasury Yield Curve (3M-30Y, 10Y-2Y spread)\nand NY Fed SOFR field definitions, subject to the registered data-access policy.",
         "operationId": "get_macro_rates_api_market_macro_get",
         "parameters": [
           {
@@ -28029,7 +28583,7 @@
     },
     "/api/market/providers/catalog": {
       "get": {
-        "description": "Full catalog of integrated zero-key & optional-key market data providers\n(OpenBB institutional + OpenStock resilience telemetry + live cooldown status).",
+        "description": "Provider transport catalog with policy-backed authorization plus last-observed\nconnectivity telemetry. Connectivity does not imply data-use or display rights.",
         "operationId": "get_market_providers_catalog_api_market_providers_catalog_get",
         "responses": {
           "200": {
@@ -36134,7 +36688,7 @@
     },
     "/api/workbench/watchlist/import-catalog": {
       "post": {
-        "description": "Merge the full built-in 708-stock / 19-group multi-market catalog into the personal watchlist.",
+        "description": "Merge the built-in public sample catalog into the persisted watchlist.",
         "operationId": "workbench_import_watchlist_catalog_api_workbench_watchlist_import_catalog_post",
         "responses": {
           "200": {

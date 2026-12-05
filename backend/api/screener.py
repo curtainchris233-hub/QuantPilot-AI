@@ -5,11 +5,15 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 
-from fastapi import APIRouter, Body, HTTPException
+from fastapi import APIRouter, Body, HTTPException, Request
 
 from config import settings
 from data_gateway.gateway import gateway
-from data_gateway.symbols import InvalidSymbolError, resolve_symbol_identity
+from data_gateway.symbols import (
+    KNOWN_ETF_SYMBOLS as VERIFIED_ETF_SYMBOLS,
+    InvalidSymbolError,
+    resolve_symbol_identity,
+)
 from runtime_config import get_runtime_config
 from scoring.financial_semantics import (
     CORPORATE_FINANCIAL_INPUT_KEYS,
@@ -33,7 +37,7 @@ SCREENER_UNIVERSE: List[str] = [
     "CRM", "INTC", "MU", "SMCI", "UBER", "PANW", "COIN",
 ]
 
-# Expanded 57-stock US cross-sector universe merging Longbridge 00｜核心投资池 + non-tech blue chips
+# Expanded 57-stock US cross-sector universe merging public mega-caps + non-tech blue chips
 US_BROAD_UNIVERSE: List[str] = list(
     dict.fromkeys(
         SCREENER_UNIVERSE
@@ -56,7 +60,7 @@ US_ETF_UNIVERSE: List[str] = [
 # These assets are ETFs by product identity (not by a guessed ticker shape).
 # The US_ETF pool contributes its complete catalog; the CN/HK broad pools also
 # contain these explicitly known exchange-traded funds.
-KNOWN_ETF_SYMBOLS = set(US_ETF_UNIVERSE) | {"510300.SH", "2800.HK", "3033.HK"}
+KNOWN_ETF_SYMBOLS = set(VERIFIED_ETF_SYMBOLS)
 
 # Candidate US universe (105 high-liquidity S&P 500 & NASDAQ 100 cross-sector stocks for V2.0 Phase 1)
 US_CANDIDATE_UNIVERSE: List[str] = list(
@@ -87,7 +91,7 @@ MARKET_POOLS: Dict[str, Dict[str, Any]] = {
         "label_zh": "美股跨行业均衡池",
         "market": "us_equity",
         "symbols": US_BROAD_UNIVERSE,
-        "description_zh": "融合长桥核心投资池、算力基建与医疗/金融/消费/工业能源蓝筹（57 只）",
+        "description_zh": "跨科技、医疗、金融、消费与工业能源的公开示例均衡池（57 只）",
     },
     "US_CANDIDATE": {
         "id": "US_CANDIDATE",
@@ -188,7 +192,7 @@ MARKET_CAPABILITY_MATRIX: List[Dict[str, Any]] = [
         "backtest": True,
         "shadow_paper": True,
         "valuation_applicable": True,
-        "notes_zh": "支持 Yahoo/Nasdaq/SEC EDGAR 财报与期权墙；遵循美东夏令时及提前收盘日历。",
+        "notes_zh": "具备 Yahoo/Nasdaq/SEC EDGAR 适配路径，但数据使用与公开展示须以授权状态为准；交易时段遵循美东夏令时及提前收盘日历。",
     },
     {
         "market": "CN",
@@ -268,7 +272,11 @@ def _nonzero_or_none(val: Any) -> Optional[float]:
 MAX_SCAN_SYMBOLS = 1000
 
 
-def _resolve_target_universe(filters: Dict[str, Any]) -> tuple[List[str], str, str]:
+def _resolve_target_universe(
+    filters: Dict[str, Any],
+    *,
+    public_only: bool = False,
+) -> tuple[List[str], str, str]:
     """Return ``(symbols, pool_id, pool_label_zh)``."""
     custom_raw = filters.get("custom_symbols") or filters.get("symbols")
     if isinstance(custom_raw, list) and custom_raw:
@@ -329,6 +337,7 @@ def _resolve_target_universe(filters: Dict[str, Any]) -> tuple[List[str], str, s
             full_syms, norm_ref, label_zh, _ = resolve_universe(
                 universe_ref=watchlist_ref,
                 max_symbols=MAX_SCAN_SYMBOLS,
+                public_only=public_only,
             )
             if full_syms:
                 if max_syms < len(full_syms):
@@ -449,14 +458,16 @@ from schemas.screener import ScreenerScanResponse, ScreenerUniverseResponse
     response_model=ScreenerUniverseResponse,
     response_model_exclude_unset=True,
 )
-def get_universe():
+def get_universe(request: Request):
     """Return default universe plus multi-market pools, industry theme pools, Watchlist groups, and capability matrix."""
     wl_total = None
     wl_groups: List[Dict[str, Any]] = []
     try:
         from engine.universe_resolver import list_all_universe_options
 
-        opts = list_all_universe_options()
+        opts = list_all_universe_options(
+            public_only=not getattr(request.state, "can_access_private_data", False)
+        )
         wl_total = opts.get("watchlist_total")
         wl_groups = opts.get("watchlist_groups") or []
     except Exception:
@@ -478,7 +489,10 @@ def get_universe():
     response_model=ScreenerScanResponse,
     response_model_exclude_unset=True,
 )
-def scan_stocks(filters: Optional[Dict[str, Any]] = Body(default={})):
+def scan_stocks(
+    request: Request,
+    filters: Optional[Dict[str, Any]] = Body(default={}),
+):
     """
     Filters the selected market/theme universe by 3D score, PE and sort order.
 
@@ -501,7 +515,10 @@ def scan_stocks(filters: Optional[Dict[str, Any]] = Body(default={})):
     if sort_by not in SORTABLE_FIELDS:
         sort_by = "composite_score"
 
-    target_symbols, pool_id, pool_label = _resolve_target_universe(filters)
+    target_symbols, pool_id, pool_label = _resolve_target_universe(
+        filters,
+        public_only=not getattr(request.state, "can_access_private_data", False),
+    )
 
     # Prefetch shared market overview and regional benchmark bars once outside per-symbol evaluation
     try:

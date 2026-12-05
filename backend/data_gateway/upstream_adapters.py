@@ -27,6 +27,7 @@ from data_gateway.access_policy import (
 )
 from data_gateway.bar_validation import (
     aggregate_60m_bars_to_4h_result,
+    normalize_hourly_bar_timestamp_semantics,
     validate_bar_series,
 )
 from data_gateway.contracts import (
@@ -46,6 +47,7 @@ from data_gateway.contracts import (
     utc_now_iso,
 )
 from data_gateway.symbols import InvalidSymbolError, resolve_symbol_identity
+from data_gateway.volume_units import tencent_volume_unit
 
 
 GLOBAL_SOURCE_ID = "global_stock_data"
@@ -468,11 +470,14 @@ def _find_a_bar_rows(payload: Any) -> List[Any]:
 def parse_a_60m_bars_payload(
     payload: Any,
     *,
+    ident: Optional[Mapping[str, Any]] = None,
     now_utc: Optional[datetime] = None,
 ) -> Dict[str, Any]:
     rows = _find_a_bar_rows(payload)
     if not rows:
         raise EmptyUpstreamPayload("A-stock K-line payload has zero m60 rows")
+    volume_unit = tencent_volume_unit(ident or {})
+    sh_tz = ZoneInfo("Asia/Shanghai")
     raw_bars: List[Dict[str, Any]] = []
     for index, row in enumerate(rows):
         if not isinstance(row, (list, tuple)) or len(row) < 6:
@@ -480,10 +485,12 @@ def parse_a_60m_bars_payload(
             continue
         stamp = str(row[0]).strip()
         try:
-            local_dt = datetime.strptime(stamp[:12], "%Y%m%d%H%M").replace(
-                tzinfo=ZoneInfo("Asia/Shanghai")
-            )
+            local_dt = datetime.strptime(stamp[:12], "%Y%m%d%H%M").replace(tzinfo=sh_tz)
         except ValueError:
+            raw_bars.append({"invalid_row": index})
+            continue
+        normalized_volume = volume_unit.normalize(row[5])
+        if normalized_volume is None:
             raw_bars.append({"invalid_row": index})
             continue
         raw_bars.append(
@@ -495,11 +502,21 @@ def parse_a_60m_bars_payload(
                 "close": row[2],
                 "high": row[3],
                 "low": row[4],
-                "volume": row[5],
+                "volume": normalized_volume,
+                "raw_volume": float(row[5]),
+                "volume_unit": volume_unit.normalized_unit,
+                "volume_unit_raw": volume_unit.raw_unit,
+                "volume_multiplier": volume_unit.multiplier,
+                "volume_semantics": volume_unit.semantics,
                 "closed": True,
                 "is_closed": True,
             }
         )
+    raw_bars = normalize_hourly_bar_timestamp_semantics(
+        raw_bars,
+        sh_tz,
+        "a_share",
+    )
     validation = validate_bar_series(
         raw_bars,
         interval="60m",
@@ -1056,7 +1073,7 @@ class AStockDataAdapter:
                 market="a_share",
                 currency="CNY",
             )
-            parsed = parse_a_60m_bars_payload(payload, now_utc=clock)
+            parsed = parse_a_60m_bars_payload(payload, ident=ident, now_utc=clock)
         except Exception as exc:  # noqa: BLE001
             return _failure_result(
                 exc,
@@ -1067,6 +1084,7 @@ class AStockDataAdapter:
 
         validation = parsed["validation"]
         bars = parsed["bars"]
+        volume_unit = tencent_volume_unit(ident)
         if not bars:
             return build_error_result(
                 source="tencent",
@@ -1129,12 +1147,28 @@ class AStockDataAdapter:
             meta_extra = {
                 "bar_validation": validation.metadata(),
                 "aggregation": aggregation.metadata(),
+                "volume_unit": volume_unit.metadata(
+                    raw_volume=sum(
+                        float(bar.get("raw_volume", bar.get("volume", 0.0)) or 0.0)
+                        for bar in aggregation.bars
+                    ),
+                    normalized_volume=sum(
+                        float(bar.get("volume", 0.0) or 0.0)
+                        for bar in aggregation.bars
+                    ),
+                ),
             }
             data_time = out_bars[-1].get("time") if out_bars else None
         else:
             out_bars = bars
             status = STATUS_PARTIAL if validation.rejections else STATUS_OK
-            meta_extra = {"bar_validation": validation.metadata()}
+            meta_extra = {
+                "bar_validation": validation.metadata(),
+                "volume_unit": volume_unit.metadata(
+                    raw_volume=sum(float(bar.get("raw_volume", 0.0)) for bar in bars),
+                    normalized_volume=sum(float(bar.get("volume", 0.0)) for bar in bars),
+                ),
+            }
             data_time = out_bars[-1].get("time") if out_bars else None
 
         return ok_result(

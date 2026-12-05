@@ -1,9 +1,9 @@
-"""Unified Universe Resolver bridging 708 Longbridge Watchlist stocks & 19 thematic groups.
+"""Unified Universe Resolver bridging the active watchlist and its groups.
 
 Allows Screener, Pattern Radar, Signal Hub, DSL Cross-Section Evaluator, and Strategy
 Backtester to target:
-- `watchlist:all` (all active user Watchlist symbols, seeded with 708 Longbridge multi-market symbols)
-- `group:<group_id>` or `group:<group_name>` (any of the 19 thematic Longbridge groups or user custom groups)
+- `watchlist:all` (all active user Watchlist symbols, or the public sample catalog for new users)
+- `group:<group_id>` or `group:<group_name>` (any watchlist group, including imported groups)
 - `pool:US` / `pool:CN` / `pool:HK` / `pool:CRYPTO` (classic market pools)
 - `theme:<theme_id>` (classic theme pools)
 - Explicit custom symbol lists
@@ -17,6 +17,18 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple
 from data_gateway.symbols import InvalidSymbolError, resolve_symbol_identity
 
 logger = logging.getLogger(__name__)
+
+PUBLIC_UNIVERSE_PREFIXES = ("pool:", "theme:")
+
+
+def is_public_universe_ref(universe_ref: Optional[str]) -> bool:
+    """Return whether a persisted universe reference is owned by the public catalog.
+
+    Watchlists, groups, custom symbol lists, and any unrecognized references are
+    owner-scoped by default and must never be published to anonymous callers.
+    """
+    ref = str(universe_ref or "").strip().lower()
+    return any(ref.startswith(prefix) for prefix in PUBLIC_UNIVERSE_PREFIXES)
 
 
 def _canonicalize_unique(raw_symbols: Sequence[str], *, limit: int = 200) -> List[str]:
@@ -38,13 +50,26 @@ def _canonicalize_unique(raw_symbols: Sequence[str], *, limit: int = 200) -> Lis
     return out
 
 
-def list_all_universe_options() -> Dict[str, Any]:
-    """Return Watchlist summary + all 19+ Watchlist groups for unified dropdown selectors."""
-    from intelligence.workbench_service import get_watchlist, list_watchlist_groups
+def list_all_universe_options(*, public_only: bool = False) -> Dict[str, Any]:
+    """Return the active watchlist summary and groups for unified selectors.
 
-    wl = get_watchlist() or {}
+    Anonymous callers receive only the repository's fixed public sample. They
+    must never cause a read of the persisted personal watchlist or its groups.
+    """
+    if public_only:
+        from intelligence.workbench_service import (
+            get_public_watchlist,
+            list_public_watchlist_groups,
+        )
+
+        wl = get_public_watchlist() or {}
+        groups_payload = list_public_watchlist_groups() or {}
+    else:
+        from intelligence.workbench_service import get_watchlist, list_watchlist_groups
+
+        wl = get_watchlist() or {}
+        groups_payload = list_watchlist_groups() or {}
     items = wl.get("items") or []
-    groups_payload = list_watchlist_groups() or {}
     groups_raw = groups_payload.get("groups") or []
 
     groups_out: List[Dict[str, Any]] = []
@@ -74,11 +99,27 @@ def resolve_universe(
     universe_ref: Optional[str] = None,
     custom_symbols: Optional[Sequence[str]] = None,
     max_symbols: int = 80,
+    public_only: bool = False,
 ) -> Tuple[List[str], str, str, Dict[str, str]]:
     """Resolve universe target into `(symbols, normalized_ref, label_zh, name_map)`."""
-    from intelligence.workbench_service import get_watchlist, list_watchlist_groups
+    if public_only:
+        from intelligence.workbench_service import (
+            get_public_watchlist,
+            list_public_watchlist_groups,
+        )
 
-    wl = get_watchlist() or {}
+        wl = get_public_watchlist() or {}
+
+        def _groups() -> Dict[str, Any]:
+            return list_public_watchlist_groups() or {}
+    else:
+        from intelligence.workbench_service import get_watchlist, list_watchlist_groups
+
+        wl = get_watchlist() or {}
+
+        def _groups() -> Dict[str, Any]:
+            return list_watchlist_groups() or {}
+
     wl_items = wl.get("items") or []
     name_map: Dict[str, str] = {}
     for it in wl_items:
@@ -93,7 +134,7 @@ def resolve_universe(
     ref = str(universe_ref or "").strip()
     ref_low = ref.lower()
 
-    # 1. All Watchlist (708 stocks — capped cleanly by max_symbols when scanning live)
+    # 1. All Watchlist — capped cleanly by max_symbols when scanning live
     if ref_low in ("watchlist:all", "watchlist", "all_watchlist"):
         raw = [str(it.get("canonical_symbol") or it.get("symbol") or "") for it in wl_items]
         syms = _canonicalize_unique(raw, limit=max_symbols)
@@ -108,10 +149,10 @@ def resolve_universe(
             )
         return syms, "watchlist:all", label, name_map
 
-    # 2. Specific Watchlist Group by ID or name (`group:12` or `group:02｜半导体与存储`)
+    # 2. Specific Watchlist Group by ID or name (`group:<id>` or `group:<name>`)
     if ref_low.startswith("group:"):
         target = ref[6:].strip()
-        groups_raw = (list_watchlist_groups() or {}).get("groups") or []
+        groups_raw = _groups().get("groups") or []
         matched = None
         for g in groups_raw:
             if str(g.get("id")) == target or str(g.get("name") or "").strip() == target:
@@ -143,7 +184,7 @@ def resolve_universe(
         return syms, f"theme:{key.lower()}", pool["label_zh"], name_map
 
     # Default to first core Watchlist group if available, otherwise US core pool
-    groups_raw = (list_watchlist_groups() or {}).get("groups") or []
+    groups_raw = _groups().get("groups") or []
     if groups_raw:
         first_g = groups_raw[0]
         syms = _canonicalize_unique(first_g.get("symbols") or [], limit=max_symbols)

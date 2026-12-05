@@ -8,7 +8,8 @@ Guarantees:
 - Outbox row is committed BEFORE any external HTTP/SMTP call (no duplicate push on commit error).
 - Accurate category prefix per event type (fixes legacy hardcoded '趋势异动' mislabel).
 - Measures and persists confirm->handoff and confirm->sent latency (SLA target <= 60s).
-- Never marks unconfigured or failed deliveries as SENT; sanitizes all secrets from errors.
+- Provider acceptance is distinct from delivery; no current path writes legacy ``SENT``.
+- Never marks unconfigured or failed deliveries as accepted; sanitizes all secrets from errors.
 """
 
 from __future__ import annotations
@@ -27,15 +28,30 @@ from sqlalchemy.exc import IntegrityError
 from config import settings
 from database import SessionLocal, ensure_monitor_tables
 from models.monitor import NotificationDelivery, SignalEvent
+from sentinel.delivery_status import (
+    DELIVERED,
+    FAILED,
+    NOT_CONFIGURED,
+    PROVIDER_ACCEPTED,
+    is_accepted_delivery,
+    normalize_delivery_status,
+)
 from sentinel.email_providers import (
     OutgoingEmail,
     classify_delivery_stage,
     default_recipients,
     email_config_public,
     mask_email,
-    resolve_email_provider,
     sanitize_provider_error,
     send_email,
+)
+from sentinel.provider_responses import (
+    ProviderAcceptance,
+    validate_bark,
+    validate_discord,
+    validate_pushplus,
+    validate_saved_webhook,
+    validate_telegram,
 )
 
 logger = logging.getLogger(__name__)
@@ -304,11 +320,42 @@ def format_signal_event_payload(ev: Dict[str, Any]) -> Dict[str, str]:
     return {"text": text_body, "html": html_body}
 
 
+def _provider_send_result(
+    provider: str,
+    acceptance: ProviderAcceptance,
+    latency_ms: float,
+) -> Dict[str, Any]:
+    return {
+        "ok": acceptance.ok,
+        "status": acceptance.status,
+        "provider": provider,
+        "message_id": acceptance.message_id,
+        "error": _sanitize_error(acceptance.error) if acceptance.error else None,
+        "latency_ms": latency_ms,
+        "delivery_stage": PROVIDER_ACCEPTED if acceptance.ok else FAILED,
+    }
+
+
+def _not_configured_result(provider: str, error: str) -> Dict[str, Any]:
+    return {
+        "ok": False,
+        "status": NOT_CONFIGURED,
+        "provider": provider,
+        "message_id": None,
+        "error": error,
+        "latency_ms": None,
+        "delivery_stage": NOT_CONFIGURED,
+    }
+
+
 def _send_telegram(title: str, body: str, timeout: float = 10.0) -> Dict[str, Any]:
     token = (settings.TELEGRAM_BOT_TOKEN or "").strip()
     chat_id = (settings.TELEGRAM_CHAT_ID or "").strip()
     if not token or not chat_id:
-        return {"ok": False, "status": "NOT_CONFIGURED", "provider": "telegram", "error": "未配置 TELEGRAM_BOT_TOKEN / TELEGRAM_CHAT_ID"}
+        return _not_configured_result(
+            "telegram",
+            "未配置 TELEGRAM_BOT_TOKEN / TELEGRAM_CHAT_ID",
+        )
     t0 = time.perf_counter()
     try:
         resp = httpx.post(
@@ -317,20 +364,23 @@ def _send_telegram(title: str, body: str, timeout: float = 10.0) -> Dict[str, An
             timeout=timeout,
         )
         lat = round((time.perf_counter() - t0) * 1000.0, 1)
-        data = resp.json() if resp.headers.get("content-type", "").startswith("application/json") else {}
-        if 200 <= resp.status_code < 300 and data.get("ok"):
-            mid = str(((data.get("result") or {}).get("message_id")) or "")
-            return {"ok": True, "status": "SENT", "provider": "telegram", "message_id": f"tg:{mid}" if mid else "tg:ok", "latency_ms": lat}
-        desc = data.get("description") if isinstance(data, dict) else ""
-        return {"ok": False, "status": "FAILED", "provider": "telegram", "error": _sanitize_error(f"Telegram HTTP {resp.status_code}: {desc}"), "latency_ms": lat}
+        return _provider_send_result("telegram", validate_telegram(resp), lat)
     except Exception as exc:
-        return {"ok": False, "status": "FAILED", "provider": "telegram", "error": _sanitize_error(f"{type(exc).__name__}: {exc}"), "latency_ms": round((time.perf_counter() - t0) * 1000.0, 1)}
+        return {
+            "ok": False,
+            "status": FAILED,
+            "provider": "telegram",
+            "message_id": None,
+            "error": _sanitize_error(f"{type(exc).__name__}: {exc}"),
+            "latency_ms": round((time.perf_counter() - t0) * 1000.0, 1),
+            "delivery_stage": FAILED,
+        }
 
 
 def _send_bark(title: str, body: str, *, level: str = "L2", url: str = "", timeout: float = 10.0) -> Dict[str, Any]:
     key = (settings.BARK_DEVICE_KEY or "").strip()
     if not key:
-        return {"ok": False, "status": "NOT_CONFIGURED", "provider": "bark", "error": "未配置 BARK_DEVICE_KEY"}
+        return _not_configured_result("bark", "未配置 BARK_DEVICE_KEY")
     server = (settings.BARK_SERVER_URL or "https://api.day.app").strip().rstrip("/")
     payload: Dict[str, Any] = {
         "device_key": key,
@@ -345,19 +395,23 @@ def _send_bark(title: str, body: str, *, level: str = "L2", url: str = "", timeo
     try:
         resp = httpx.post(f"{server}/push", json=payload, timeout=timeout)
         lat = round((time.perf_counter() - t0) * 1000.0, 1)
-        data = resp.json() if resp.headers.get("content-type", "").startswith("application/json") else {}
-        if 200 <= resp.status_code < 300 and (not isinstance(data, dict) or data.get("code") in (200, "200", None)):
-            return {"ok": True, "status": "SENT", "provider": "bark", "message_id": f"bark:{int(time.time())}", "latency_ms": lat}
-        msg = data.get("message") if isinstance(data, dict) else ""
-        return {"ok": False, "status": "FAILED", "provider": "bark", "error": _sanitize_error(f"Bark HTTP {resp.status_code}: {msg}"), "latency_ms": lat}
+        return _provider_send_result("bark", validate_bark(resp), lat)
     except Exception as exc:
-        return {"ok": False, "status": "FAILED", "provider": "bark", "error": _sanitize_error(f"{type(exc).__name__}: {exc}"), "latency_ms": round((time.perf_counter() - t0) * 1000.0, 1)}
+        return {
+            "ok": False,
+            "status": FAILED,
+            "provider": "bark",
+            "message_id": None,
+            "error": _sanitize_error(f"{type(exc).__name__}: {exc}"),
+            "latency_ms": round((time.perf_counter() - t0) * 1000.0, 1),
+            "delivery_stage": FAILED,
+        }
 
 
 def _send_pushplus(title: str, body: str, timeout: float = 10.0) -> Dict[str, Any]:
     token = (settings.PUSHPLUS_TOKEN or "").strip()
     if not token:
-        return {"ok": False, "status": "NOT_CONFIGURED", "provider": "pushplus", "error": "未配置 PUSHPLUS_TOKEN"}
+        return _not_configured_result("pushplus", "未配置 PUSHPLUS_TOKEN")
     t0 = time.perf_counter()
     try:
         resp = httpx.post(
@@ -366,28 +420,38 @@ def _send_pushplus(title: str, body: str, timeout: float = 10.0) -> Dict[str, An
             timeout=timeout,
         )
         lat = round((time.perf_counter() - t0) * 1000.0, 1)
-        data = resp.json() if resp.headers.get("content-type", "").startswith("application/json") else {}
-        if 200 <= resp.status_code < 300 and (not isinstance(data, dict) or data.get("code") in (200, "200", None)):
-            mid = str(data.get("data") or "") if isinstance(data, dict) else ""
-            return {"ok": True, "status": "SENT", "provider": "pushplus", "message_id": f"pp:{mid}" if mid else f"pp:{int(time.time())}", "latency_ms": lat}
-        return {"ok": False, "status": "FAILED", "provider": "pushplus", "error": _sanitize_error(f"PushPlus HTTP {resp.status_code} code={data.get('code') if isinstance(data, dict) else ''}"), "latency_ms": lat}
+        return _provider_send_result("pushplus", validate_pushplus(resp), lat)
     except Exception as exc:
-        return {"ok": False, "status": "FAILED", "provider": "pushplus", "error": _sanitize_error(f"{type(exc).__name__}: {exc}"), "latency_ms": round((time.perf_counter() - t0) * 1000.0, 1)}
+        return {
+            "ok": False,
+            "status": FAILED,
+            "provider": "pushplus",
+            "message_id": None,
+            "error": _sanitize_error(f"{type(exc).__name__}: {exc}"),
+            "latency_ms": round((time.perf_counter() - t0) * 1000.0, 1),
+            "delivery_stage": FAILED,
+        }
 
 
 def _send_discord(title: str, body: str, timeout: float = 10.0) -> Dict[str, Any]:
     url = (settings.DISCORD_WEBHOOK_URL or "").strip()
     if not url:
-        return {"ok": False, "status": "NOT_CONFIGURED", "provider": "discord", "error": "未配置 DISCORD_WEBHOOK_URL"}
+        return _not_configured_result("discord", "未配置 DISCORD_WEBHOOK_URL")
     t0 = time.perf_counter()
     try:
         resp = httpx.post(url, json={"content": f"**{title}**\n{body}"[:1900]}, timeout=timeout)
         lat = round((time.perf_counter() - t0) * 1000.0, 1)
-        if 200 <= resp.status_code < 300:
-            return {"ok": True, "status": "SENT", "provider": "discord", "message_id": f"dc:{int(time.time())}", "latency_ms": lat}
-        return {"ok": False, "status": "FAILED", "provider": "discord", "error": _sanitize_error(f"Discord HTTP {resp.status_code}"), "latency_ms": lat}
+        return _provider_send_result("discord", validate_discord(resp), lat)
     except Exception as exc:
-        return {"ok": False, "status": "FAILED", "provider": "discord", "error": _sanitize_error(f"{type(exc).__name__}: {exc}"), "latency_ms": round((time.perf_counter() - t0) * 1000.0, 1)}
+        return {
+            "ok": False,
+            "status": FAILED,
+            "provider": "discord",
+            "message_id": None,
+            "error": _sanitize_error(f"{type(exc).__name__}: {exc}"),
+            "latency_ms": round((time.perf_counter() - t0) * 1000.0, 1),
+            "delivery_stage": FAILED,
+        }
 
 
 def _send_saved_webhook(
@@ -404,7 +468,7 @@ def _send_saved_webhook(
     url = str(saved.get("url") or "").strip()
     provider = str(saved.get("provider") or "feishu").strip().lower()
     if not saved.get("enabled") or not url:
-        return {"ok": False, "status": "NOT_CONFIGURED", "provider": provider, "error": "未启用站内自定义 Webhook"}
+        return _not_configured_result(provider, "未启用站内自定义 Webhook")
     full_text = f"{title}\n{body}"
     if provider == "feishu":
         payload: Dict[str, Any] = {"msg_type": "text", "content": {"text": full_text}}
@@ -428,11 +492,21 @@ def _send_saved_webhook(
     try:
         resp = httpx.post(url, json=payload, timeout=timeout)
         lat = round((time.perf_counter() - t0) * 1000.0, 1)
-        if 200 <= resp.status_code < 300:
-            return {"ok": True, "status": "SENT", "provider": provider, "message_id": f"wh:{provider}:{int(time.time())}", "latency_ms": lat}
-        return {"ok": False, "status": "FAILED", "provider": provider, "error": _sanitize_error(f"Webhook HTTP {resp.status_code}"), "latency_ms": lat}
+        return _provider_send_result(
+            provider,
+            validate_saved_webhook(provider, resp),
+            lat,
+        )
     except Exception as exc:
-        return {"ok": False, "status": "FAILED", "provider": provider, "error": _sanitize_error(f"{type(exc).__name__}: {exc}"), "latency_ms": round((time.perf_counter() - t0) * 1000.0, 1)}
+        return {
+            "ok": False,
+            "status": FAILED,
+            "provider": provider,
+            "message_id": None,
+            "error": _sanitize_error(f"{type(exc).__name__}: {exc}"),
+            "latency_ms": round((time.perf_counter() - t0) * 1000.0, 1),
+            "delivery_stage": FAILED,
+        }
 
 
 def _is_stale_pending(row: NotificationDelivery) -> bool:
@@ -461,7 +535,10 @@ def serialize_notification_delivery(row: NotificationDelivery) -> Dict[str, Any]
         "channel": row.channel,
         "provider": row.provider,
         "target_masked": row.target_masked,
-        "status": row.status,
+        "status": normalize_delivery_status(
+            row.status,
+            provider_message_id=row.provider_message_id,
+        ),
         "delivery_stage": stage_meta["delivery_stage"],
         "delivery_stage_label_zh": stage_meta["delivery_stage_label_zh"],
         "is_stale_pending": stale_p,
@@ -518,7 +595,14 @@ def dispatch_unified_notification(
         meta = ch_status.get(ch) or {}
         configured = bool(meta.get("configured"))
         if not configured and not record_unconfigured:
-            results.append({"channel": ch, "status": "SKIPPED_UNCONFIGURED", "deduped": False, "delivery": None})
+            results.append(
+                {
+                    "channel": ch,
+                    "status": NOT_CONFIGURED,
+                    "deduped": False,
+                    "delivery": None,
+                }
+            )
             continue
 
         dedupe_key = f"{dedupe_base}:{ch}" if dedupe_base else None
@@ -532,7 +616,10 @@ def dispatch_unified_notification(
             if dedupe_key:
                 existing = db.query(NotificationDelivery).filter_by(dedupe_key=dedupe_key).first()
                 if existing is not None:
-                    if existing.status == "SENT" or (existing.status == "PENDING" and not _is_stale_pending(existing)):
+                    if is_accepted_delivery(
+                        existing.status,
+                        provider_message_id=existing.provider_message_id,
+                    ) or (existing.status == "PENDING" and not _is_stale_pending(existing)):
                         results.append(
                             {
                                 "channel": ch,
@@ -560,7 +647,7 @@ def dispatch_unified_notification(
                     channel=ch,
                     provider=meta.get("provider"),
                     target_masked=meta.get("target_masked"),
-                    status="PENDING" if configured else "NOT_CONFIGURED",
+                    status="PENDING" if configured else NOT_CONFIGURED,
                     attempts=0,
                     error_detail=None if configured else f"未配置 {ch} 通道凭据",
                     confirmed_ts=conf_naive,
@@ -588,7 +675,7 @@ def dispatch_unified_notification(
                     results.append(
                         {
                             "channel": ch,
-                            "status": "NOT_CONFIGURED",
+                            "status": NOT_CONFIGURED,
                             "deduped": False,
                             "delivery": serialize_notification_delivery(row),
                         }
@@ -654,16 +741,24 @@ def dispatch_unified_notification(
                 row.provider = send_out.get("provider") or row.provider
                 row.attempts = int(row.attempts or 0) + 1
                 row.latency_ms = send_out.get("latency_ms")
-                if send_out.get("ok"):
-                    row.status = "SENT"
-                    row.provider_message_id = send_out.get("message_id")
+                send_status = normalize_delivery_status(
+                    send_out.get("status"),
+                    provider_message_id=send_out.get("message_id"),
+                )
+                if send_out.get("ok") and is_accepted_delivery(
+                    send_status,
+                    provider_message_id=send_out.get("message_id"),
+                ):
+                    row.status = send_status
+                    row.provider_message_id = send_out.get("message_id") or None
                     row.error_detail = None
                     row.sent_at = sent_now
                     row.confirm_to_sent_ms = c2s_ms
                     if first_sent is None:
                         first_sent = sent_now
                 else:
-                    row.status = send_out.get("status") or "FAILED"
+                    row.status = send_status if send_status in (FAILED, NOT_CONFIGURED) else FAILED
+                    row.provider_message_id = None
                     row.error_detail = send_out.get("error")
                 db.commit()
                 db.refresh(row)
@@ -706,15 +801,28 @@ def dispatch_unified_notification(
         finally:
             db.close()
 
+    provider_accepted_count = sum(
+        1 for row in results if row.get("status") == PROVIDER_ACCEPTED
+    )
+    delivered_count = sum(
+        1 for row in results if row.get("status") == DELIVERED
+    )
     return {
         "event_id": event_id,
         "event_category": cat,
         "level": lvl,
         "symbol": sym,
-        "sent_count": sum(1 for r in results if r["status"] == "SENT"),
+        # Historical compatibility: sent_count means provider-accepted/delivered.
+        "sent_count": provider_accepted_count + delivered_count,
+        "provider_accepted_count": provider_accepted_count,
+        "delivered_count": delivered_count,
         "deduped_count": sum(1 for r in results if r["status"] == "DEDUPED"),
-        "failed_count": sum(1 for r in results if r["status"] == "FAILED"),
-        "unconfigured_count": sum(1 for r in results if r["status"] in ("NOT_CONFIGURED", "SKIPPED_UNCONFIGURED")),
+        "failed_count": sum(1 for r in results if r["status"] == FAILED),
+        "unconfigured_count": sum(
+            1
+            for r in results
+            if r["status"] in (NOT_CONFIGURED, "SKIPPED_UNCONFIGURED")
+        ),
         "results": results,
     }
 

@@ -2,7 +2,7 @@
 
 Supports both:
 1. Declarative Cross-Sectional Strategy DSL (`dsl_cross_section`) over any resolved universe
-   (e.g., 19 Longbridge Watchlist thematic groups, 708-stock watchlist, or custom symbols).
+   (e.g., watchlist groups, the active watchlist, or custom symbols).
 2. Python Strategy API V2 (`strategy_v2`) executed inside the credential-free isolated sandbox,
    aggregating `OrderIntent` signals into a shared multi-symbol portfolio cash pool.
 
@@ -22,7 +22,7 @@ from __future__ import annotations
 import json
 import math
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple
 
 import numpy as np
@@ -39,6 +39,7 @@ from backtest.execution_model import (
     round_buy_quantity,
     round_sell_quantity,
 )
+from data_gateway.bar_validation import validate_bar_series
 from engine.builtin_portfolio_adapters import (
     BuiltinPortfolioEvaluator,
     CompiledBuiltinPortfolio,
@@ -96,16 +97,20 @@ def normalize_symbol_bars_df(bars: Sequence[Mapping[str, Any]]) -> pd.DataFrame:
             continue
         if not (math.isfinite(o) and math.isfinite(h) and math.isfinite(l) and math.isfinite(c)):
             continue
-        if o <= 0 or c <= 0 or h <= 0 or l <= 0:
+        if o <= 0 or c <= 0 or h <= 0 or l <= 0 or h < l:
+            continue
+        if h < max(o, c) or l > min(o, c):
+            continue
+        if not math.isfinite(v) or v < 0:
             continue
         rows.append(
             {
                 "date_key": dk,
                 "open": o,
-                "high": max(h, o, c),
-                "low": min(l, o, c),
+                "high": h,
+                "low": l,
                 "close": c,
-                "volume": max(0.0, v if math.isfinite(v) else 0.0),
+                "volume": v,
             }
         )
     if not rows:
@@ -128,6 +133,7 @@ class PreparedPortfolioData:
     benchmark_df: pd.DataFrame
     markets_present: Tuple[str, ...]
     skipped_symbols: List[str] = field(default_factory=list)
+    skipped_reasons: Dict[str, Dict[str, Any]] = field(default_factory=dict)
 
 
 def prepare_portfolio_data(
@@ -142,6 +148,7 @@ def prepare_portfolio_data(
     panel_map: Dict[str, pd.DataFrame] = {}
     bar_dicts_map: Dict[str, List[Dict[str, Any]]] = {}
     skipped: List[str] = []
+    skipped_reasons: Dict[str, Dict[str, Any]] = {}
     date_union: set[str] = set()
     markets: set[str] = set()
 
@@ -149,9 +156,32 @@ def prepare_portfolio_data(
         sym = str(raw_sym).strip().upper()
         if not sym:
             continue
-        df = normalize_symbol_bars_df(raw_bars)
+        raw_sequence = list(raw_bars or ())
+        validation = validate_bar_series(
+            raw_sequence,
+            interval="1d",
+            timezone_name="UTC",
+            now_utc=datetime.now(timezone.utc),
+            require_closed=False,
+        )
+        if validation.rejections:
+            skipped.append(sym)
+            skipped_reasons[sym] = {
+                "code": "INVALID_BAR_SERIES_REJECTED",
+                "bar_validation": validation.metadata(),
+            }
+            continue
+        df = normalize_symbol_bars_df(validation.valid_bars)
         if len(df) < max(5, int(min_bars_per_symbol)):
             skipped.append(sym)
+            skipped_reasons.setdefault(
+                sym,
+                {
+                    "code": "INSUFFICIENT_BARS",
+                    "bar_count": len(df),
+                    "minimum_required": max(5, int(min_bars_per_symbol)),
+                },
+            )
             continue
         ohlcv_map[sym] = df
         panel_map[sym] = extract_causal_feature_panel(df)
@@ -183,6 +213,7 @@ def prepare_portfolio_data(
         benchmark_df=bench_df,
         markets_present=tuple(sorted(markets)),
         skipped_symbols=sorted(skipped),
+        skipped_reasons=skipped_reasons,
     )
 
 

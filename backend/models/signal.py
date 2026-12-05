@@ -69,7 +69,9 @@ class DailyReportDelivery(Base):
 
     Scheduled sends carry a unique ``dedupe_key`` (``DAILY_REPORT:<date>:<channel>``) so the
     VPS daemon and the GitHub Actions fallback can never double-send. Test sends have no
-    dedupe key. Status is only ``SENT`` after the provider accepted the message.
+    dedupe key. ``PROVIDER_ACCEPTED`` means the provider accepted the message;
+    ``DELIVERED`` requires an actual delivery receipt. Historical ``SENT`` rows
+    remain readable as provider-accepted legacy records.
     """
 
     __tablename__ = "daily_report_deliveries"
@@ -83,7 +85,7 @@ class DailyReportDelivery(Base):
     dedupe_key = Column(String(96), unique=True, index=True, nullable=True)
     recipients_masked = Column(String(255), nullable=True)
     subject = Column(String(255), nullable=True)
-    status = Column(String(24), default="PENDING", nullable=False)  # PENDING | SENT | FAILED | NOT_CONFIGURED
+    status = Column(String(24), default="PENDING", nullable=False)  # PENDING | PROVIDER_ACCEPTED | DELIVERED | FAILED | NOT_CONFIGURED | legacy SENT
     attempts = Column(Integer, default=0, nullable=False)
     provider_message_id = Column(String(128), nullable=True)
     error_detail = Column(String(500), nullable=True)

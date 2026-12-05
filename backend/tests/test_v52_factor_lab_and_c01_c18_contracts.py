@@ -17,6 +17,7 @@ from data_gateway.gateway import gateway
 from engine.dsl_compiler import compile_strategy_dsl
 from engine.evolution import run_strategy_evolution
 from engine.factors import evaluate_factors_cross_section, get_factor_catalog_payload
+from engine.factors.analyzer import FingerprintDateAxis
 from engine.indicators_builtin import extract_causal_feature_panel, extract_snapshot_features
 from engine.portfolio_backtester import prepare_portfolio_data, run_portfolio_backtest
 from engine.sandbox_runner import SandboxValidationError, run_strategy_v2_signals
@@ -351,6 +352,10 @@ def test_v52_factor_lab_spearman_ic_quantiles_2x_cost_redundancy_and_live_univer
     assert r_eval.status_code == 200
     body = r_eval.json()
     assert body["symbols_evaluated"] == 8
+    availability = {item["factor_id"]: item for item in body["factor_availability"]}
+    assert availability["ret_20d"]["available"] is True
+    assert availability["ret_20d"]["used_in_result"] is True
+    assert availability["ret_20d"]["data_as_of"] == body["end_date"]
     rep_20d = next(f for f in body["factors"] if f["factor_id"] == "ret_20d")
     assert rep_20d["mean_ic_aligned"] is not None and rep_20d["mean_ic_aligned"] > 0.30
     assert len(rep_20d["ic_decay"]) == 4
@@ -363,6 +368,11 @@ def test_v52_factor_lab_spearman_ic_quantiles_2x_cost_redundancy_and_live_univer
     assert len(body["redundant_pairs"]) >= 1
     draft = body["suggested_dsl_draft"]
     assert draft is not None and "rank(" in draft["order_by"]
+    assert body["execution_stage"] == "SIMULATED_FACTOR_STUDY"
+    assert body["data_contract"]["historical_only"] is False
+    assert body["data_contract"]["synthetic_results"] is True
+    assert body["data_contract"]["simulation_only"] is True
+    assert body["trial_uid"] is None
 
     # Save & delete factor study
     r_save = client.post(
@@ -444,6 +454,15 @@ def test_c11_c17_c18_trial_ledger_cancelled_runs_holdout_pollution_and_sandbox_i
         rot_uni[sym] = bars_s
 
     prep = prepare_portfolio_data(rot_uni, min_bars_per_symbol=20)
+    prep.all_dates = FingerprintDateAxis(
+        prep.all_dates,
+        {
+            "bars_by_symbol": prep.ohlcv_by_symbol,
+            "benchmark_symbol": prep.benchmark_symbol,
+            "benchmark_bars": prep.benchmark_df,
+            "timeframe": "1d",
+        },
+    )
     dsl_code = json.dumps(
         {
             "name_zh": "C11防污染测试策略",

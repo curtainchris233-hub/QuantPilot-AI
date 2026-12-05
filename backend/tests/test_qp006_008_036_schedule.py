@@ -11,6 +11,7 @@ from datetime import datetime, timezone
 from typing import Any, Dict, List
 
 import pytest
+from sqlalchemy.exc import SQLAlchemyError
 
 import database
 from data_gateway import scheduler as data_scheduler
@@ -23,6 +24,7 @@ from models.universe_scan import UniverseScanItem, UniverseScanRun
 from schemas.jobs import UniverseScanRunResponse
 from schemas.securities import SecurityCoverageResponse
 from services import universe_scan
+from services.market_calendar import assess_quote_freshness
 
 
 def _watchlist_items() -> List[Dict[str, Any]]:
@@ -146,7 +148,7 @@ def offline_gateway(monkeypatch):
             "price": 100.0,
             "quality_status": "EOD",
             "source": "offline_fixture",
-            "as_of": "2026-12-04T20:00:00+00:00",
+            "as_of": "2026-12-04T14:00:30+00:00",
         }
 
     def fake_bars(symbol: str, period: str = "2y", interval: str = "1d", **kwargs):
@@ -174,9 +176,21 @@ def test_two_scheduler_periods_are_idempotent_and_report_market_coverage(
     isolated_database,
     owner_watchlist,
     offline_gateway,
+    monkeypatch,
 ):
+    scan_now = datetime(2026, 12, 4, 14, 1, tzinfo=timezone.utc)
+
+    def fixed_freshness(market, updated_at, **kwargs):
+        return assess_quote_freshness(
+            market,
+            updated_at,
+            now_utc=scan_now,
+            **kwargs,
+        )
+
+    monkeypatch.setattr(universe_scan, "assess_quote_freshness", fixed_freshness)
     first = data_scheduler.universe_scan_job(
-        now=datetime(2026, 12, 4, 14, 1, tzinfo=timezone.utc)
+        now=scan_now
     )
     second = data_scheduler.universe_scan_job(
         now=datetime(2026, 12, 4, 15, 1, tzinfo=timezone.utc)
@@ -201,7 +215,9 @@ def test_two_scheduler_periods_are_idempotent_and_report_market_coverage(
         assert all(row.status == "PARTIAL" for row in runs)
         job_summaries = [json.loads(row.summary_json) for row in job_runs]
         assert all(summary["market_stats"] for summary in job_summaries)
-        assert all(summary["coverage"]["quote_available"] == 4 for summary in job_summaries)
+        assert all(
+            summary["coverage"]["quote_available"] == 4 for summary in job_summaries
+        ), [summary["coverage"] for summary in job_summaries]
         attempts = [
             int(row.attempts or 0)
             for row in db.query(UniverseScanItem).order_by(UniverseScanItem.position.asc()).all()
@@ -248,6 +264,8 @@ def test_coverage_api_contract_keeps_ab_cd_levels_and_market_sections(
     owner_watchlist,
     monkeypatch,
 ):
+    fixed_now = datetime(2026, 12, 4, 20, 0, 30, tzinfo=timezone.utc)
+    monkeypatch.setattr(securities_directory, "_utc_now", lambda: fixed_now)
     quotes = {}
     histories = {}
     for index, item in enumerate(_watchlist_items()):
@@ -405,6 +423,206 @@ def test_single_item_timeout_does_not_hold_completed_items(
     assert elapsed < 1.0
 
 
+def test_per_item_timeout_keeps_later_items_executable(
+    isolated_database,
+    monkeypatch,
+):
+    targets = [
+        universe_scan.ScanTarget(index, f"TEST{index}", f"Test {index}", "US", "fixture", False)
+        for index in range(1, 66)
+    ]
+    monkeypatch.setattr(
+        universe_scan,
+        "resolve_watchlist_targets",
+        lambda **_: (targets, len(targets)),
+    )
+    run = universe_scan.create_scan_run(
+        idempotency_key="pytest:per-item-timeout",
+        batch_size=100,
+        max_workers=4,
+    )
+    release_slow = threading.Event()
+    seen: List[str] = []
+    seen_lock = threading.Lock()
+    active_fetchers = 0
+    peak_active_fetchers = 0
+    slow_symbols = {"TEST2", "TEST3", "TEST4", "TEST5"}
+
+    def fetcher(item):
+        nonlocal active_fetchers, peak_active_fetchers
+        symbol = item["source_symbol"]
+        with seen_lock:
+            seen.append(symbol)
+            active_fetchers += 1
+            peak_active_fetchers = max(peak_active_fetchers, active_fetchers)
+        try:
+            if symbol in slow_symbols:
+                release_slow.wait(timeout=2)
+            return {
+                "status": "SUCCESS",
+                "history_sufficient": True,
+                "simulation_eligible": True,
+            }
+        finally:
+            with seen_lock:
+                active_fetchers -= 1
+
+    started = time.monotonic()
+    release_timer = threading.Timer(0.3, release_slow.set)
+    release_timer.start()
+    try:
+        result = universe_scan.run_scan(
+            run["run_id"],
+            fetcher=fetcher,
+            item_timeout_seconds=0.2,
+        )
+        elapsed = time.monotonic() - started
+    finally:
+        release_slow.set()
+        release_timer.cancel()
+
+    by_position = {item["position"]: item for item in result["items"]}
+    assert {"TEST1", "TEST41", "TEST61", "TEST65"}.issubset(seen)
+    assert by_position[1]["status"] == "SUCCESS"
+    for position in (2, 3, 4, 5):
+        assert by_position[position]["status"] == "FAILED"
+        assert by_position[position]["error_code"] == "ITEM_TIMEOUT"
+    for position in (41, 61, 65):
+        assert by_position[position]["status"] == "SUCCESS"
+    assert peak_active_fetchers <= 4
+    assert result["success_count"] == 61
+    assert result["failed_count"] == 4
+    assert result["processed_count"] == result["total_count"] == 65
+    assert result["summary"]["accounting_balanced"] is True
+    assert elapsed < 1.0
+
+
+def test_permanently_hung_workers_finish_batch_without_physical_deadlock(
+    isolated_database,
+    monkeypatch,
+):
+    targets = [
+        universe_scan.ScanTarget(index, f"HANG{index}", f"Hung {index}", "US", "fixture", False)
+        for index in range(1, 6)
+    ]
+    monkeypatch.setattr(
+        universe_scan,
+        "resolve_watchlist_targets",
+        lambda **_: (targets, len(targets)),
+    )
+    run = universe_scan.create_scan_run(
+        idempotency_key="pytest:permanent-timeout-deadlock",
+        batch_size=10,
+        max_workers=2,
+    )
+    release = threading.Event()
+    started = set()
+    started_lock = threading.Lock()
+
+    def fetcher(item):
+        with started_lock:
+            started.add(item["source_symbol"])
+        release.wait()
+        return {"status": "SUCCESS"}
+
+    began = time.monotonic()
+    try:
+        result = universe_scan.run_scan(
+            run["run_id"],
+            fetcher=fetcher,
+            item_timeout_seconds=0.05,
+        )
+        elapsed = time.monotonic() - began
+    finally:
+        release.set()
+
+    assert elapsed < 1.0
+    assert len(started) == 2
+    assert result["status"] == "FAILED"
+    assert result["total_count"] == 5
+    assert result["processed_count"] == 5
+    assert result["failed_count"] == 5
+    assert result["summary"]["accounting_balanced"] is True
+    assert {
+        item["error_code"] for item in result["items"] if item["status"] == "FAILED"
+    } == {"ITEM_TIMEOUT"}
+
+
+def test_commit_failure_marks_scan_failed_and_keeps_ledger_balanced(
+    isolated_database,
+    monkeypatch,
+):
+    targets = [
+        universe_scan.ScanTarget(index, f"TEST{index}", f"Test {index}", "US", "fixture", False)
+        for index in range(1, 6)
+    ]
+    monkeypatch.setattr(
+        universe_scan,
+        "resolve_watchlist_targets",
+        lambda **_: (targets, len(targets)),
+    )
+    run = universe_scan.create_scan_run(
+        idempotency_key="pytest:persistence-failure",
+        batch_size=2,
+        max_workers=2,
+    )
+    with database.engine.begin() as connection:
+        connection.exec_driver_sql(
+            """
+            CREATE TRIGGER fail_scan_result_persist
+            BEFORE UPDATE OF status ON universe_scan_items
+            WHEN NEW.position = 3 AND NEW.status = 'SUCCESS'
+            BEGIN
+                SELECT RAISE(ABORT, 'simulated SQLite persistence failure');
+            END
+            """
+        )
+
+    def fetcher(_item):
+        return {
+            "status": "SUCCESS",
+            "history_sufficient": True,
+            "simulation_eligible": True,
+        }
+
+    with pytest.raises(SQLAlchemyError, match="simulated SQLite persistence failure"):
+        universe_scan.run_scan(run["run_id"], fetcher=fetcher)
+
+    with database.SessionLocal() as db:
+        stored_run = db.query(UniverseScanRun).filter_by(run_id=run["run_id"]).one()
+        stored_items = (
+            db.query(UniverseScanItem)
+            .filter_by(run_id=run["run_id"])
+            .order_by(UniverseScanItem.position.asc())
+            .all()
+        )
+        summary = json.loads(stored_run.summary_json)
+        assert stored_run.status == "FAILED"
+        assert stored_run.stage == "FAILED"
+        assert stored_run.finished_at is not None
+        assert "RESULT_PERSIST_FAILED" in (stored_run.last_error or "")
+        assert "simulated SQLite persistence failure" in (stored_run.last_error or "")
+        assert stored_run.success_count == 2
+        assert stored_run.failed_count == 3
+        assert stored_run.pending_count == 0
+        assert stored_run.processed_count == 5
+        assert [item.status for item in stored_items] == [
+            "SUCCESS",
+            "SUCCESS",
+            "FAILED",
+            "FAILED",
+            "FAILED",
+        ]
+        assert [item.error_code for item in stored_items[2:]] == [
+            "RESULT_PERSIST_FAILED",
+            "RESULT_PERSIST_FAILED",
+            "RESULT_PERSIST_FAILED",
+        ]
+        assert summary["failure_code"] == "RESULT_PERSIST_FAILED"
+        assert summary["accounting_balanced"] is True
+        assert summary["queue_backlog_at_completion"] == 0
+
+
 def test_same_run_cannot_execute_twice_concurrently(
     isolated_database,
     owner_watchlist,
@@ -515,7 +733,12 @@ def test_quote_failure_does_not_skip_history_fetch(monkeypatch):
     assert result["history_sufficient"] is True
 
     def quote_ok(*args, **kwargs):
-        return {"price": 100.0, "quality_status": "EOD", "source": "offline_fixture"}
+        return {
+            "price": 100.0,
+            "quality_status": "EOD",
+            "source": "offline_fixture",
+            "as_of": datetime.now(timezone.utc).isoformat(),
+        }
 
     def history_empty(*args, **kwargs):
         return [], {"quality_status": "EMPTY", "source": "offline_fixture"}

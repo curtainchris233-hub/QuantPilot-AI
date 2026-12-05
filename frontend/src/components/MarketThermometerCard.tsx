@@ -66,7 +66,12 @@ export function MarketThermometerCard({ refreshSignal = 0 }: { refreshSignal?: n
 
       <div className="min-h-[245px] space-y-2.5 px-4 pb-3.5">
         {loading && !data ? (
-          <div className="space-y-2.5 pt-1" aria-busy="true" aria-label="正在加载期货先导哨与四维温度计">
+          <div
+            className="space-y-2.5 pt-1"
+            role="status"
+            aria-busy="true"
+            aria-label="正在加载期货先导哨与四维温度计"
+          >
             <div className="grid grid-cols-2 gap-2">
               <div className="glacier-skeleton h-14 rounded-subcard" />
               <div className="glacier-skeleton h-14 rounded-subcard" />

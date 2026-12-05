@@ -241,6 +241,11 @@ export function runBacktest(
   });
 }
 
+export function fetchBacktestResult(resultId: string): Promise<BacktestResult> {
+  const id = encodeURIComponent(resultId.trim());
+  return request<BacktestResult>(`/api/backtest/results/${id}`);
+}
+
 export function fetchScreenerUniverse(): Promise<ScreenerUniverseResponse> {
   return request<ScreenerUniverseResponse>("/api/screener/universe");
 }
@@ -268,7 +273,7 @@ function isCompleteHealthPayload(value: unknown): value is SystemHealth {
     typeof payload.status === "string" &&
     payload.status.trim().length > 0 &&
     typeof payload.checked_at === "string" &&
-    typeof payload.database_connected === "boolean" &&
+    (typeof payload.database_connected === "boolean" || payload.database_connected === null) &&
     Boolean(subsystems) &&
     typeof subsystems === "object" &&
     !Array.isArray(subsystems)

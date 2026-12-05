@@ -68,8 +68,11 @@ const ACTION_META: Record<string, { label: string; tone: PillTone }> = {
 };
 
 const DELIVERY_META: Record<string, { label: string; tone: PillTone }> = {
-  SENT: { label: "邮件已发", tone: "positive" },
+  PROVIDER_ACCEPTED: { label: "服务商已受理", tone: "accent" },
+  DELIVERED: { label: "已送达", tone: "positive" },
   FAILED: { label: "发信失败", tone: "negative" },
+  LEGACY_SENT: { label: "投递状态未核验", tone: "neutral" },
+  LEGACY_SENT_UNVERIFIED: { label: "投递状态未核验", tone: "neutral" },
   SKIPPED: { label: "已跳过", tone: "neutral" },
   NOT_CONFIGURED: { label: "待配邮箱", tone: "neutral" },
 };
@@ -335,7 +338,7 @@ function ShadowAutopilotCockpitImpl({
             <div className="mt-1 text-label font-semibold text-ink">
               {email.ready_to_send
                 ? "邮件外发已就绪"
-                : labelDeliveryStageZh(email.delivery_stage || "NOT_CONFIGURED").label}
+                : labelDeliveryStageZh(email.delivery_stage).label}
             </div>
             <div className="mt-0.5 text-nano text-muted">
               发件人：{email.sender_masked || "默认测试发件地址（管理员可自定义域名）"}

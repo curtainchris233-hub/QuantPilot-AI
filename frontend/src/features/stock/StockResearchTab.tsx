@@ -22,7 +22,7 @@ export function StockResearchTab({ detail }: { detail: StockDetail }) {
         <CardHeader
           className="!px-3.5 !pb-2 !pt-3"
           title="研报与资讯"
-          description="与「研报与资讯」页签外的新闻、公告同源：新闻来自公开财经来源，公告优先 SEC EDGAR 等官方入口。"
+          description="新闻与公告均按来源授权状态展示；未核验来源只提供官方入口链接，不把公告内容写成已授权或可直接使用的数据。"
           aside={
             <div className="flex flex-wrap items-center gap-1.5">
               <Link

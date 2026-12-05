@@ -447,8 +447,9 @@ def test_t24_t25_delivery_stage_machine_and_data_outage_report_honesty(monkeypat
     assert classify_delivery_stage("NOT_CONFIGURED")["delivery_stage"] == "NOT_CONFIGURED"
     assert classify_delivery_stage("PENDING", is_stale_pending=False)["delivery_stage"] == "PENDING"
     assert classify_delivery_stage("PENDING", is_stale_pending=True)["delivery_stage"] == "TIMEOUT"
-    assert classify_delivery_stage("SENT", provider_message_id="re_12345")["delivery_stage"] == "PROVIDER_ACCEPTED"
-    assert classify_delivery_stage("SENT", provider_message_id="delivered:re_12345")["delivery_stage"] == "DELIVERED"
+    assert classify_delivery_stage("SENT", provider_message_id="re_12345")["delivery_stage"] == "LEGACY_SENT_UNVERIFIED"
+    assert classify_delivery_stage("SENT", provider_message_id="delivered:re_12345")["delivery_stage"] == "LEGACY_SENT_UNVERIFIED"
+    assert classify_delivery_stage("DELIVERED")["delivery_stage"] == "DELIVERED"
     assert classify_delivery_stage("FAILED", "SMTP 550 Invalid recipient")["delivery_stage"] == "BOUNCED"
     assert classify_delivery_stage("FAILED", "ConnectTimeout while reaching smtp")["delivery_stage"] == "TIMEOUT"
 

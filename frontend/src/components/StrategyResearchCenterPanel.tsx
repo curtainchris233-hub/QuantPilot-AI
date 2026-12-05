@@ -140,19 +140,23 @@ export function StrategyResearchCenterPanel({
   const [overview, setOverview] = useState<StrategyLabOverviewResponse | null>(null);
   const [loadingOverview, setLoadingOverview] = useState(true);
   const [overviewError, setOverviewError] = useState<string | null>(null);
+  const [partialError, setPartialError] = useState<string | null>(null);
   const [requiresLogin, setRequiresLogin] = useState(false);
 
   const [experiments, setExperiments] = useState<StrategyExperimentItem[]>([]);
   const [expTotalTrials, setExpTotalTrials] = useState(0);
   const [expFailedCount, setExpFailedCount] = useState(0);
+  const [experimentsReady, setExperimentsReady] = useState(false);
 
   const [families, setFamilies] = useState<StrategyFamilySpec[]>([]);
+  const [familiesReady, setFamiliesReady] = useState(false);
   const [factorEval, setFactorEval] = useState<CausalFactorEvalResponse | null>(null);
   const [evaluatingFactors, setEvaluatingFactors] = useState(false);
   const [arenaResult, setArenaResult] = useState<ArenaBenchmarkResponse | null>(null);
   const [runningArena, setRunningArena] = useState(false);
 
   const [rdOverview, setRdOverview] = useState<RDAgentOverviewResponse | null>(null);
+  const [rdReady, setRdReady] = useState(false);
   const [runningRD, setRunningRD] = useState(false);
   const [customExpr, setCustomExpr] = useState(
     "safe_div(ts_delta(close, 20), ts_std(ret1, 20) * close + 1e-6) + 0.3 * ts_decay_linear(clv, 5)",
@@ -177,30 +181,77 @@ export function StrategyResearchCenterPanel({
     if (!canAccessPrivate) {
       setRequiresLogin(true);
       setLoadingOverview(false);
+      setOverview(null);
+      setExperiments([]);
+      setFamilies([]);
+      setRdOverview(null);
+      setPartialError(null);
+      setExperimentsReady(false);
+      setFamiliesReady(false);
+      setRdReady(false);
       return;
     }
     setLoadingOverview(true);
     setOverviewError(null);
+    setPartialError(null);
     setRequiresLogin(false);
-    try {
-      const [ov, exps, fams, rdOv] = await Promise.all([
+    setOverview(null);
+    setExperiments([]);
+    setFamilies([]);
+    setRdOverview(null);
+    setExperimentsReady(false);
+    setFamiliesReady(false);
+    setRdReady(false);
+
+    const [overviewResult, experimentsResult, familiesResult, rdResult] =
+      await Promise.allSettled([
         fetchStrategyLabOverview(),
         fetchExperimentTrials(45),
-        fetchStrategyFamilies().catch(() => ({ count: 0, items: [] as StrategyFamilySpec[] })),
-        fetchRDAgentOverview(10, 30).catch(() => null),
+        fetchStrategyFamilies(),
+        fetchRDAgentOverview(10, 30),
       ]);
-      setOverview(ov);
-      setExperiments(exps.items || []);
-      setExpTotalTrials(exps.total_trials_searched || 0);
-      setExpFailedCount(exps.failed_or_eliminated_count || 0);
-      setFamilies(fams.items || []);
-      if (rdOv) setRdOverview(rdOv);
-    } catch (e) {
-      setRequiresLogin(e instanceof ApiError && e.code === "ADMIN_ROLE_REQUIRED");
-      setOverviewError((e as ApiError).message || "加载策略研究中心失败");
-    } finally {
-      setLoadingOverview(false);
+    const errors: string[] = [];
+    const reasons: unknown[] = [];
+
+    if (overviewResult.status === "fulfilled") {
+      setOverview(overviewResult.value);
+    } else {
+      reasons.push(overviewResult.reason);
+      setOverviewError(
+        overviewResult.reason instanceof ApiError
+          ? overviewResult.reason.message
+          : "加载策略排行榜失败",
+      );
+      errors.push("策略排行榜");
     }
+    if (experimentsResult.status === "fulfilled") {
+      setExperiments(experimentsResult.value.items || []);
+      setExpTotalTrials(experimentsResult.value.total_trials_searched || 0);
+      setExpFailedCount(experimentsResult.value.failed_or_eliminated_count || 0);
+      setExperimentsReady(true);
+    } else {
+      reasons.push(experimentsResult.reason);
+      errors.push("研究试验台账");
+    }
+    if (familiesResult.status === "fulfilled") {
+      setFamilies(familiesResult.value.items || []);
+      setFamiliesReady(true);
+    } else {
+      reasons.push(familiesResult.reason);
+      errors.push("策略族目录");
+    }
+    if (rdResult.status === "fulfilled") {
+      setRdOverview(rdResult.value);
+      setRdReady(true);
+    } else {
+      reasons.push(rdResult.reason);
+      errors.push("RD-Agent 概览");
+    }
+    if (reasons.some((reason) => reason instanceof ApiError && reason.code === "ADMIN_ROLE_REQUIRED")) {
+      setRequiresLogin(true);
+    }
+    setPartialError(errors.length > 0 ? `${errors.join("、")}未返回` : null);
+    setLoadingOverview(false);
   }, [viewerReady, canAccessPrivate]);
 
   useEffect(() => {
@@ -670,13 +721,23 @@ export function StrategyResearchCenterPanel({
             },
             {
               id: "factors_arena",
-              label: `因果因子 & 八大策略族 (${families.length || 8})`,
+              label: familiesReady
+                ? `因果因子 & 策略族 (${families.length})`
+                : "因果因子 & 策略族（数量未返回）",
             },
             {
               id: "rd_agent",
-              label: `RD-Agent 自动研发 (${rdOverview?.counts?.total_hypotheses ?? 0})`,
+              label:
+                rdReady && rdOverview
+                  ? `RD-Agent 自动研发 (${rdOverview.counts.total_hypotheses})`
+                  : "RD-Agent 自动研发（数量未返回）",
             },
-            { id: "experiments", label: `不可删改研究试验台账 (${experiments.length})` },
+            {
+              id: "experiments",
+              label: experimentsReady
+                ? `不可删改研究试验台账 (${experiments.length})`
+                : "不可删改研究试验台账（数量未返回）",
+            },
           ]}
         />
 
@@ -706,6 +767,14 @@ export function StrategyResearchCenterPanel({
           </div>
         ) : null}
       </div>
+
+      {partialError ? (
+        <Notice tone="warn" title="部分策略研究数据未返回">
+          <span className="text-micro">
+            {partialError}。对应旧内容已清空；页面不会用静态数量或过期台账补齐。
+          </span>
+        </Notice>
+      ) : null}
 
       {/* ================================================= VIEW 1: LEADERBOARD & TRIAGE */}
       {subView === "leaderboard" ? (

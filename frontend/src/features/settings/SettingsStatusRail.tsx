@@ -3,16 +3,13 @@
 import clsx from "clsx";
 import { AlertTriangle, RefreshCw, ShieldCheck, UserRound } from "lucide-react";
 import { Button, Pill, formatDateTime } from "@/components/ui";
+import {
+  deriveRailBadge,
+  type RailServiceRow,
+  type RailServiceTone,
+} from "@/features/settings/railHealth";
 
-export type RailServiceTone = "positive" | "caution" | "negative" | "neutral";
-
-export type RailServiceRow = {
-  key: string;
-  label: string;
-  statusText: string;
-  tone: RailServiceTone;
-  detail?: string;
-};
+export type { RailServiceRow, RailServiceTone } from "@/features/settings/railHealth";
 
 const DOT_CLASS: Record<RailServiceTone, string> = {
   positive: "bg-positive",
@@ -49,6 +46,7 @@ export function SettingsStatusRail({
   services,
   servicesState,
   servicesError,
+  overallStatus,
   checkedAt,
   refreshing,
   onRefresh,
@@ -61,6 +59,7 @@ export function SettingsStatusRail({
   services: RailServiceRow[];
   servicesState: "loading" | "ready" | "error";
   servicesError?: string;
+  overallStatus?: string | null;
   checkedAt?: string | null;
   refreshing: boolean;
   onRefresh: () => void;
@@ -70,27 +69,7 @@ export function SettingsStatusRail({
   accessTierLabel: string;
   runtimeLabel: string;
 }) {
-  const ready = servicesState === "ready" && services.length > 0;
-  const badgeTone = !ready
-    ? "neutral"
-    : services.some((item) => item.tone === "negative")
-      ? "negative"
-      : services.some((item) => item.tone === "caution")
-        ? "caution"
-        : services.every((item) => item.tone === "positive")
-          ? "positive"
-          : "neutral";
-  const badgeText = !ready
-    ? servicesState === "loading"
-      ? "检测中"
-      : "状态未知"
-    : badgeTone === "negative"
-      ? "服务异常"
-      : badgeTone === "caution"
-        ? "部分降级"
-        : badgeTone === "positive"
-          ? "全部正常"
-        : "部分状态未知";
+  const badge = deriveRailBadge(servicesState, overallStatus, services);
 
   return (
     <aside className="min-w-0 space-y-3" aria-label="系统与账户状态">
@@ -105,7 +84,7 @@ export function SettingsStatusRail({
           {servicesState === "error" ? (
             <Pill tone="negative">检测失败</Pill>
           ) : (
-            <Pill tone={badgeTone}>{badgeText}</Pill>
+            <Pill tone={badge.tone}>{badge.text}</Pill>
           )}
         </div>
 

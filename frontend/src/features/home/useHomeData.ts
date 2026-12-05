@@ -20,14 +20,75 @@ import {
   fetchTrendAlerts,
 } from "@/lib/api";
 import { useResource } from "@/hooks/useResource";
-import type { MarketTab } from "@/lib/markets";
+import { marketLabel, type MarketTab } from "@/lib/markets";
 
-const NEWS_SCOPE: Record<MarketTab, "all" | "us" | "hk" | "cn" | "macro"> = {
-  us: "us",
-  hk: "hk",
-  cn: "cn",
-  crypto: "all",
+export interface HomeMarketScope {
+  market: MarketTab;
+  label: string;
+  newsScope: "all" | "us" | "hk" | "cn" | "macro";
+  hasMarketNews: boolean;
+  hasMarketRead: boolean;
+  hasThemeRotation: boolean;
+  hasSectors: boolean;
+  marketReadEmpty: string;
+  aiViewEmpty: string;
+  sectorsEmpty: string;
+}
+
+export const HOME_MARKET_SCOPES: Record<MarketTab, HomeMarketScope> = {
+  us: {
+    market: "us",
+    label: marketLabel("us"),
+    newsScope: "us",
+    hasMarketNews: true,
+    hasMarketRead: true,
+    hasThemeRotation: true,
+    hasSectors: true,
+    marketReadEmpty: "美股市场解读暂无可用的真实数据。",
+    aiViewEmpty: "美股 AI 观点暂无可用的真实数据。",
+    sectorsEmpty: "美股行业涨跌数据暂不可用。",
+  },
+  hk: {
+    market: "hk",
+    label: marketLabel("hk"),
+    newsScope: "hk",
+    hasMarketNews: true,
+    hasMarketRead: false,
+    hasThemeRotation: false,
+    hasSectors: false,
+    marketReadEmpty: "港股暂无独立的 VIX、市场温度与流动性解读数据；当前不套用美股口径。",
+    aiViewEmpty: "港股暂无可展示的真实资讯情绪数据。",
+    sectorsEmpty: "港股暂无独立的行业分类数据；当前不套用美股 SPDR 行业口径。",
+  },
+  cn: {
+    market: "cn",
+    label: marketLabel("cn"),
+    newsScope: "cn",
+    hasMarketNews: true,
+    hasMarketRead: false,
+    hasThemeRotation: false,
+    hasSectors: false,
+    marketReadEmpty: "A 股暂无独立的 VIX、市场温度与流动性解读数据；当前不套用美股口径。",
+    aiViewEmpty: "A 股暂无可展示的真实资讯情绪数据。",
+    sectorsEmpty: "A 股暂无独立的行业分类数据；当前不套用美股 SPDR 行业口径。",
+  },
+  crypto: {
+    market: "crypto",
+    label: marketLabel("crypto"),
+    newsScope: "all",
+    hasMarketNews: false,
+    hasMarketRead: false,
+    hasThemeRotation: false,
+    hasSectors: false,
+    marketReadEmpty: "加密市场暂无可核验的市场解读数据；当前不套用美股 VIX 与市场温度口径。",
+    aiViewEmpty: "加密市场暂无按市场范围授权的资讯情绪数据；跨市场新闻不会被当作加密观点。",
+    sectorsEmpty: "加密资产没有股票行业分类；当前不套用美股 SPDR 行业口径。",
+  },
 };
+
+export function homeMarketScope(market: MarketTab): HomeMarketScope {
+  return HOME_MARKET_SCOPES[market];
+}
 
 /** Real structural alerts for the 智能预警 block (backend stays the permission authority). */
 export function useHomeAlerts() {
@@ -41,45 +102,54 @@ export function useHomeAlerts() {
 
 /** Real headlines for the 今日要闻 tab. */
 export function useHomeNews(market: MarketTab) {
+  const scope = homeMarketScope(market);
   return useResource<MarketNewsResponse>({
     queryKey: ["home", "news", market],
-    queryFn: ({ signal }) => fetchMarketNews({ scope: NEWS_SCOPE[market], limit: 12, signal }),
+    queryFn: ({ signal }) => fetchMarketNews({ scope: scope.newsScope, limit: 12, signal }),
     freshness: "standard",
     isEmpty: (d) => !Array.isArray(d?.items) || d.items.length === 0,
+    enabled: scope.hasMarketNews,
   });
 }
 
 /** Market regime + temperature — powers the 市场解读 / AI 观点 tabs. */
-export function useHomeMarketInsight() {
+export function useHomeMarketInsight(market: MarketTab) {
+  const scope = homeMarketScope(market);
   const regime = useResource<MarketRegimeResponse>({
-    queryKey: ["home", "market-regime"],
+    queryKey: ["home", "market-regime", market],
     queryFn: () => fetchMarketRegime(false),
     freshness: "standard",
+    enabled: scope.hasMarketRead,
   });
   const temperature = useResource<MarketTemperatureResponse>({
-    queryKey: ["home", "market-temperature"],
+    queryKey: ["home", "market-temperature", market],
     queryFn: () => fetchMarketTemperature(false),
     freshness: "standard",
+    enabled: scope.hasMarketRead,
   });
-  return { regime, temperature };
+  return { regime, temperature, scope };
 }
 
 /** Real theme rotation — powers the AI 观点 tab. */
-export function useHomeRotation() {
+export function useHomeRotation(market: MarketTab) {
+  const scope = homeMarketScope(market);
   return useResource<ThemeRotationResponse>({
-    queryKey: ["home", "theme-rotation"],
+    queryKey: ["home", "theme-rotation", market],
     queryFn: ({ signal }) => fetchThemeRotation({ horizon: "5d" }, { signal }),
     freshness: "slow",
+    enabled: scope.hasThemeRotation,
   });
 }
 
 /** US sector ETF heatmap (the only market with a real sector breakdown feed). */
-export function useHomeSectors() {
+export function useHomeSectors(market: MarketTab) {
+  const scope = homeMarketScope(market);
   return useResource<SectorHeatmapResponse>({
-    queryKey: ["home", "sectors", "1d"],
+    queryKey: ["home", "sectors", market, "1d"],
     queryFn: ({ signal }) => fetchSectorHeatmap("1d", false, { signal }),
     freshness: "standard",
     isEmpty: (d) => !Array.isArray(d?.items) || d.items.length === 0,
+    enabled: scope.hasSectors,
   });
 }
 
@@ -164,16 +234,18 @@ function hhmm(iso?: string | null): string | null {
 
 /** 市场解读 rows composed from real regime + temperature payloads (no invented text). */
 export function buildMarketReadRows(
+  market: MarketTab,
   regime: MarketRegimeResponse | undefined,
   temperature: MarketTemperatureResponse | undefined,
 ): InsightRow[] {
+  if (!homeMarketScope(market).hasMarketRead) return [];
   const rows: InsightRow[] = [];
   if (regime?.vix_regime?.available && regime.vix_regime.badge_zh) {
     rows.push({
       key: "vix",
       time: hhmm(regime.updated_at),
-      title: regime.vix_regime.badge_zh,
-      desc: regime.vix_regime.summary_zh || "波动率状态已更新。",
+      title: `美股 VIX · ${regime.vix_regime.badge_zh}`,
+      desc: `${regime.vix_regime.summary_zh || "波动率状态已更新。"} 来源：美股 VIX 期限结构。`,
       tone:
         regime.vix_regime.tone === "negative"
           ? "negative"
@@ -186,8 +258,8 @@ export function buildMarketReadRows(
     rows.push({
       key: "liquidity",
       time: hhmm(regime.updated_at),
-      title: regime.cross_market_liquidity.badge_zh,
-      desc: regime.cross_market_liquidity.summary_zh || "",
+      title: `跨市场流动性 · ${regime.cross_market_liquidity.badge_zh}`,
+      desc: `${regime.cross_market_liquidity.summary_zh || "流动性状态已更新。"} 来源：美股市场体制接口。`,
       tone: regime.cross_market_liquidity.stress_level === "danger" ? "negative" : "neutral",
     });
   }
@@ -198,8 +270,8 @@ export function buildMarketReadRows(
     rows.push({
       key: "intraday",
       time: hhmm(temperature?.updated_at),
-      title: `${hot.title_zh}：${Math.round(hot.score)} 分`,
-      desc: hot.status_zh,
+      title: `美股温度 · ${hot.title_zh}：${Math.round(hot.score)} 分`,
+      desc: `${hot.status_zh} 来源：纯美股四维温度计。`,
       tone: hot.score >= 70 ? "negative" : hot.score >= 50 ? "caution" : "positive",
     });
   }
@@ -207,8 +279,8 @@ export function buildMarketReadRows(
     rows.push({
       key: "bottom",
       time: hhmm(temperature?.updated_at),
-      title: `${bottom.title_zh}：${Math.round(bottom.score)} 分`,
-      desc: bottom.status_zh,
+      title: `美股温度 · ${bottom.title_zh}：${Math.round(bottom.score)} 分`,
+      desc: `${bottom.status_zh} 来源：纯美股四维温度计。`,
       tone: bottom.score >= 60 ? "positive" : "neutral",
     });
   }
@@ -217,11 +289,13 @@ export function buildMarketReadRows(
 
 /** AI 观点 rows composed from the real rotation engine + news sentiment tally. */
 export function buildAiViewRows(
+  market: MarketTab,
   rotation: ThemeRotationResponse | undefined,
   news: MarketNewsResponse | undefined,
 ): InsightRow[] {
+  const scope = homeMarketScope(market);
   const rows: InsightRow[] = [];
-  if (rotation?.plain_takeaway_zh) {
+  if (scope.hasThemeRotation && rotation?.plain_takeaway_zh) {
     rows.push({
       key: "rotation",
       time: hhmm(rotation.as_of),
@@ -230,7 +304,7 @@ export function buildAiViewRows(
       tone: "neutral",
     });
   }
-  const topThemes = (rotation?.themes || [])
+  const topThemes = (!scope.hasThemeRotation ? [] : rotation?.themes || [])
     .filter((t) => typeof t.equal_weight_return_pct === "number")
     .sort((a, b) => (b.equal_weight_return_pct ?? 0) - (a.equal_weight_return_pct ?? 0))
     .slice(0, 2);
@@ -244,12 +318,16 @@ export function buildAiViewRows(
       tone: pct > 0 ? "positive" : pct < 0 ? "negative" : "neutral",
     });
   }
-  if (news?.sentiment_summary) {
+  if (scope.hasMarketNews && news?.sentiment_summary) {
+    const sentimentPrefix = market === "us" ? "资讯情绪" : `${scope.label}资讯情绪`;
     rows.push({
       key: "sentiment",
       time: hhmm(news.as_of),
-      title: `资讯情绪：${news.sentiment_summary.alignment_label_zh}`,
-      desc: `偏多 ${news.sentiment_summary.bullish_count} 条 · 偏空 ${news.sentiment_summary.bearish_count} 条 · 中性 ${news.sentiment_summary.neutral_count} 条（样本 ${news.count} 条）`,
+      title: `${sentimentPrefix}：${news.sentiment_summary.alignment_label_zh}`,
+      desc:
+        market === "us"
+          ? `偏多 ${news.sentiment_summary.bullish_count} 条 · 偏空 ${news.sentiment_summary.bearish_count} 条 · 中性 ${news.sentiment_summary.neutral_count} 条（样本 ${news.count} 条）`
+          : `来源：${scope.label}授权资讯；偏多 ${news.sentiment_summary.bullish_count} 条 · 偏空 ${news.sentiment_summary.bearish_count} 条 · 中性 ${news.sentiment_summary.neutral_count} 条（样本 ${news.count} 条）`,
       tone:
         news.sentiment_summary.alignment === "BEARISH"
           ? "negative"
@@ -261,16 +339,38 @@ export function buildAiViewRows(
   return rows;
 }
 
-export function useHomeInsightRows() {
-  const { regime, temperature } = useHomeMarketInsight();
-  const rotation = useHomeRotation();
-  const news = useHomeNews("us");
+export function useHomeInsightRows(market: MarketTab) {
+  const { regime, temperature, scope } = useHomeMarketInsight(market);
+  const rotation = useHomeRotation(market);
+  const news = useHomeNews(market);
   return useMemo(
     () => ({
-      marketRows: buildMarketReadRows(regime.data, temperature.data),
-      aiRows: buildAiViewRows(rotation.data, news.data),
+      marketRows: buildMarketReadRows(market, regime.data, temperature.data),
+      aiRows: buildAiViewRows(market, rotation.data, news.data),
+      marketRowsLoading: scope.hasMarketRead && (regime.loading || temperature.loading),
+      marketRowsError: scope.hasMarketRead ? regime.errorMessage || temperature.errorMessage : null,
+      aiRowsLoading: (scope.hasMarketNews && news.loading) || (scope.hasThemeRotation && rotation.loading),
+      aiRowsError:
+        (scope.hasMarketNews ? news.errorMessage : null) ||
+        (scope.hasThemeRotation ? rotation.errorMessage : null),
+      scope,
     }),
-    [regime.data, temperature.data, rotation.data, news.data],
+    [
+      market,
+      scope,
+      regime.data,
+      regime.loading,
+      regime.errorMessage,
+      temperature.data,
+      temperature.loading,
+      temperature.errorMessage,
+      rotation.data,
+      rotation.loading,
+      rotation.errorMessage,
+      news.data,
+      news.loading,
+      news.errorMessage,
+    ],
   );
 }
 

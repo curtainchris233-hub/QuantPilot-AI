@@ -49,7 +49,7 @@ export function UnifiedSignalHubPanel() {
 
   const [catalog, setCatalog] = useState<EngineSignalConfigItem[]>([]);
   const [groups, setGroups] = useState<EngineUniverseGroup[]>([]);
-  const [universeRef, setUniverseRef] = useState("group:00｜核心投资池");
+  const [universeRef, setUniverseRef] = useState("watchlist:all");
   const [selectedSignalId, setSelectedSignalId] = useState("vol_squeeze");
   const [draftParams, setDraftParams] = useState<Record<string, number | boolean | string>>({});
 

@@ -4,6 +4,7 @@ from typing import List, Optional, Tuple
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 from models.alert import AlertLedger
+from sentinel.delivery_status import PROVIDER_ACCEPTED, is_accepted_delivery
 
 _URL_RE = re.compile(r"https?://\S+", re.IGNORECASE)
 _TOKEN_RE = re.compile(r"(Bearer\s+\S+|token=\S+|key=\S+)", re.IGNORECASE)
@@ -63,7 +64,7 @@ class AlertLedgerService:
         dedupe_key = build_dedupe_key(market_date, symbol, alert_type, channel)
         existing = db.query(AlertLedger).filter_by(dedupe_key=dedupe_key).first()
         if existing is not None:
-            if existing.status == "SENT":
+            if is_accepted_delivery(existing.status):
                 return False, existing
             if existing.status == "PENDING" and not _is_stale_pending(existing):
                 return False, existing
@@ -98,8 +99,8 @@ class AlertLedgerService:
             return False, existing
 
     @staticmethod
-    def mark_sent(db: Session, record: AlertLedger) -> None:
-        record.status = "SENT"
+    def mark_provider_accepted(db: Session, record: AlertLedger) -> None:
+        record.status = PROVIDER_ACCEPTED
         record.sent_at = datetime.now(timezone.utc)
         record.error_message = None
         db.commit()

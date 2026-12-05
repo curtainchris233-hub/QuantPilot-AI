@@ -568,7 +568,16 @@ export function QuantAnalysisWorkbenchPanel({
                       <InfoTip text="所有买/卖信号均按触发日收盘确认、次日开盘价进场并扣除双边手续费和滑点测算，杜绝未来函数。" />
                     </span>
                     <span className="num text-nano text-muted">
+                      {analysis.signal_backtest_context?.start &&
+                      analysis.signal_backtest_context?.end
+                        ? `回测区间 ${analysis.signal_backtest_context.start} — ${analysis.signal_backtest_context.end} · `
+                        : ""}
                       有效日线 {analysis.bars_count} 根
+                      {typeof analysis.signal_backtest_context?.round_trip_cost_bps === "number"
+                        ? ` · 成本 双边 ${analysis.signal_backtest_context.round_trip_cost_bps.toFixed(
+                            1,
+                          )} bps（手续费+滑点）`
+                        : ""}
                     </span>
                   </div>
 

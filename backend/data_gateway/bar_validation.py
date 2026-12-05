@@ -27,6 +27,27 @@ INTERVAL_SECONDS: Dict[str, int] = {
 
 _INTRADAY_INTERVALS = frozenset(INTERVAL_SECONDS)
 _EQUITY_MARKETS = frozenset({"us_equity", "hk_equity", "a_share"})
+_VOLUME_METADATA_KEYS = (
+    "volume_unit",
+    "volume_unit_raw",
+    "volume_multiplier",
+    "volume_semantics",
+)
+_VOLUME_UNIT_CONVERSIONS = {
+    ("share", "share"): 1.0,
+    ("lot", "share"): 100.0,
+    ("base_unit", "base_unit"): 1.0,
+}
+_VOLUME_UNIT_SEMANTICS = {
+    ("share", "share"): "traded_shares",
+    ("lot", "share"): "traded_shares",
+    ("base_unit", "base_unit"): "base_asset_quantity",
+}
+_BAR_TIME_CONTRACT_KEYS = (
+    "bar_start_utc",
+    "bar_end_utc",
+    "available_at_utc",
+)
 _MARKET_SESSIONS: Dict[str, Tuple[Tuple[time, time], ...]] = {
     "us_equity": ((time(9, 30), time(16, 0)),),
     "a_share": ((time(9, 30), time(11, 30)), (time(13, 0), time(15, 0))),
@@ -245,6 +266,70 @@ def _rejection(
     )
 
 
+def _explicitly_open(bar: Dict[str, Any]) -> bool:
+    """Return true only when a provider clearly marks a bar as not closed."""
+    return bar.get("closed") is False or bar.get("is_closed") is False
+
+
+def _parse_explicit_utc(raw: Any) -> Optional[datetime]:
+    """Parse an explicit timezone-aware timestamp without assuming a timezone."""
+    if isinstance(raw, datetime):
+        parsed = raw
+    elif isinstance(raw, str):
+        text = raw.strip()
+        if not text:
+            return None
+        if text.endswith("Z"):
+            text = text[:-1] + "+00:00"
+        try:
+            parsed = datetime.fromisoformat(text)
+        except ValueError:
+            return None
+    else:
+        return None
+    if parsed.tzinfo is None:
+        return None
+    return parsed.astimezone(timezone.utc)
+
+
+def _explicit_time_contract(
+    bar: Dict[str, Any],
+) -> Tuple[Optional[Tuple[datetime, datetime, datetime]], Optional[Tuple[str, str]]]:
+    """Return all three explicit UTC bounds or a structured contract rejection.
+
+    Explicit bounds are accepted as an indivisible contract.  The loader never
+    fills one missing field from another or repairs an inconsistent interval.
+    """
+    present = [key in bar and bar.get(key) not in (None, "") for key in _BAR_TIME_CONTRACT_KEYS]
+    if not any(present):
+        return None, None
+    if not all(present):
+        return None, (
+            "BAR_TIME_CONTRACT_INCOMPLETE",
+            "bar_start_utc, bar_end_utc and available_at_utc must be supplied together",
+        )
+
+    start = _parse_explicit_utc(bar.get("bar_start_utc"))
+    end = _parse_explicit_utc(bar.get("bar_end_utc"))
+    available = _parse_explicit_utc(bar.get("available_at_utc"))
+    if start is None or end is None or available is None:
+        return None, (
+            "BAR_TIME_CONTRACT_INVALID",
+            "explicit bar time fields must be timezone-aware ISO timestamps",
+        )
+    if end <= start:
+        return None, (
+            "BAR_END_INVALID",
+            "bar_end_utc must be later than bar_start_utc",
+        )
+    if available < end:
+        return None, (
+            "AVAILABLE_BEFORE_END",
+            "available_at_utc must not precede bar_end_utc",
+        )
+    return (start, end, available), None
+
+
 def validate_bar_series(
     bars: Iterable[Dict[str, Any]],
     *,
@@ -294,25 +379,62 @@ def validate_bar_series(
             continue
 
         utc_dt = local_dt.astimezone(timezone.utc)
+        explicit_contract, contract_error = _explicit_time_contract(raw_bar)
+        if contract_error is not None:
+            result.rejections.append(
+                _rejection(index, contract_error[0], contract_error[1], local_dt)
+            )
+            continue
+        if explicit_contract is not None:
+            start_matches = (
+                explicit_contract[0] == utc_dt
+                if intraday
+                else explicit_contract[0].astimezone(tz).date() == local_dt.date()
+            )
+            if not start_matches:
+                result.rejections.append(
+                    _rejection(
+                        index,
+                        "BAR_START_MISMATCH",
+                        "bar_start_utc must match the bar timestamp",
+                        local_dt,
+                    )
+                )
+                continue
         if utc_dt.timestamp() > now_utc_value.timestamp() + float(max_future_skew_seconds):
             result.rejections.append(
                 _rejection(index, "FUTURE_BAR", "bar starts after the evaluation clock", local_dt)
             )
             continue
         if intraday and span is not None:
-            end_ts = utc_dt.timestamp() + span
-            if end_ts > now_utc_value.timestamp() + float(max_future_skew_seconds):
-                if require_closed:
-                    result.rejections.append(
-                        _rejection(index, "BAR_NOT_CLOSED", "bar end is after the evaluation clock", local_dt)
+            explicit_end = explicit_contract[1] if explicit_contract is not None else None
+            bar_end = explicit_end or (utc_dt + timedelta(seconds=span))
+            if require_closed and bar_end.timestamp() > now_utc_value.timestamp() + float(max_future_skew_seconds):
+                result.rejections.append(
+                    _rejection(index, "BAR_NOT_CLOSED", "bar end is after the evaluation clock", local_dt)
+                )
+                continue
+            if (
+                require_closed
+                and explicit_contract is not None
+                and explicit_contract[2].timestamp()
+                > now_utc_value.timestamp() + float(max_future_skew_seconds)
+            ):
+                result.rejections.append(
+                    _rejection(
+                        index,
+                        "BAR_NOT_AVAILABLE",
+                        "bar is not available at the evaluation clock",
+                        local_dt,
                     )
-                    continue
-            elif require_closed and raw_bar.get("closed") is False:
+                )
+                continue
+            if require_closed and _explicitly_open(raw_bar):
                 result.rejections.append(
                     _rejection(index, "BAR_NOT_CLOSED", "source marked the bar as open", local_dt)
                 )
                 continue
-        if intraday and require_closed and raw_bar.get("closed") is False:
+        elif intraday and require_closed and _explicitly_open(raw_bar):
             result.rejections.append(
                 _rejection(index, "BAR_NOT_CLOSED", "source marked the bar as open", local_dt)
             )
@@ -436,24 +558,43 @@ def _hourly_timestamp_is_end_labeled(
                 open_hits += 1
             if clock == close_time:
                 close_hits += 1
-    return close_hits > open_hits
+    return close_hits > 0 and close_hits >= open_hits
 
 
-def _normalise_end_labeled_hourly_bars(
+def normalize_hourly_bar_timestamp_semantics(
     bars: List[Dict[str, Any]],
     tz: ZoneInfo,
     market: str,
 ) -> List[Dict[str, Any]]:
-    """Return copies whose timestamp means the start of the hourly candle."""
+    """Return copies whose timestamp means the start of the hourly candle.
+
+    End-labelled feeds are made explicit by attaching start, true close and
+    availability bounds.  A bar that already carries any part of the explicit
+    contract is left untouched so malformed contracts are rejected rather than
+    silently repaired.
+    """
+    if any(
+        key in bar and bar.get(key) not in (None, "")
+        for bar in bars
+        for key in _BAR_TIME_CONTRACT_KEYS
+    ):
+        return bars
     if not _hourly_timestamp_is_end_labeled(bars, tz, market):
         return bars
     out: List[Dict[str, Any]] = []
+    previous_local: Optional[datetime] = None
     for bar in bars:
         local_dt, _ = _bar_datetime(bar, "60m", tz)
         if local_dt is None:
             out.append(bar)
             continue
         start_local = local_dt - timedelta(hours=1)
+        if previous_local is not None:
+            gap_seconds = (local_dt - previous_local).total_seconds()
+            if 0 < gap_seconds < 3600:
+                # A 6.5-hour equity session produces a final 30-minute bar.
+                # Its close label is also the start of the last partial slot.
+                start_local = previous_local
         adjusted = dict(bar)
         raw_time = adjusted.get("time")
         if raw_time is not None and not isinstance(raw_time, bool):
@@ -468,8 +609,156 @@ def _normalise_end_labeled_hourly_bars(
                 if isinstance(value, str) and _parse_local_datetime(value, tz)[1]:
                     adjusted[key] = start_local.strftime("%Y-%m-%d %H:%M")
                     break
+        start_utc = start_local.astimezone(timezone.utc)
+        end_utc = local_dt.astimezone(timezone.utc)
+        adjusted["bar_start_utc"] = start_utc.isoformat().replace("+00:00", "Z")
+        adjusted["bar_end_utc"] = end_utc.isoformat().replace("+00:00", "Z")
+        adjusted["available_at_utc"] = end_utc.isoformat().replace("+00:00", "Z")
         out.append(adjusted)
+        previous_local = local_dt
     return out
+
+
+def _normalise_end_labeled_hourly_bars(
+    bars: List[Dict[str, Any]],
+    tz: ZoneInfo,
+    market: str,
+) -> List[Dict[str, Any]]:
+    """Backward-compatible private alias for end-label normalisation."""
+    return normalize_hourly_bar_timestamp_semantics(bars, tz, market)
+
+
+def _volume_metadata_rejection_reason(group: List[Dict[str, Any]]) -> Optional[str]:
+    required_metadata = (
+        "volume_unit",
+        "volume_unit_raw",
+        "volume_multiplier",
+        "volume_semantics",
+    )
+    metadata_presence = {
+        key: [
+            key in bar
+            and bar.get(key) is not None
+            and str(bar.get(key)).strip() != ""
+            for bar in group
+        ]
+        for key in required_metadata
+    }
+    metadata_present = any(
+        any(present) for present in metadata_presence.values()
+    )
+    if group and not metadata_present:
+        return "VOLUME_UNIT_METADATA_MISSING"
+    if any(
+        not present_flags
+        or (any(present_flags) and not all(present_flags))
+        for present_flags in metadata_presence.values()
+    ):
+        return "VOLUME_UNIT_MISMATCH"
+
+    for key in _VOLUME_METADATA_KEYS:
+        present = [
+            key in bar and bar.get(key) is not None and str(bar.get(key)).strip() != ""
+            for bar in group
+        ]
+        if any(present) and not all(present):
+            return "VOLUME_UNIT_MISMATCH"
+        if not all(present):
+            continue
+
+        if key == "volume_multiplier":
+            numeric_values: List[float] = []
+            for bar in group:
+                try:
+                    value = float(bar[key])
+                except (TypeError, ValueError, OverflowError):
+                    return "VOLUME_UNIT_MISMATCH"
+                if not math.isfinite(value) or value <= 0:
+                    return "VOLUME_UNIT_MISMATCH"
+                numeric_values.append(value)
+            if max(numeric_values) - min(numeric_values) > max(1e-12, max(numeric_values) * 1e-9):
+                return "VOLUME_UNIT_MISMATCH"
+        else:
+            text_values = {str(bar[key]).strip().lower() for bar in group}
+            if len(text_values) != 1:
+                return "VOLUME_UNIT_MISMATCH"
+
+    raw_present = ["raw_volume" in bar and bar.get("raw_volume") is not None for bar in group]
+    if any(raw_present) and not all(raw_present):
+        return "VOLUME_UNIT_MISMATCH"
+    if metadata_present and not all(raw_present):
+        return "VOLUME_UNIT_MISMATCH"
+
+    if all(raw_present):
+        raw_values: List[float] = []
+        for bar in group:
+            try:
+                value = float(bar["raw_volume"])
+            except (TypeError, ValueError, OverflowError):
+                return "VOLUME_UNIT_MISMATCH"
+            if not math.isfinite(value) or value < 0:
+                return "VOLUME_UNIT_MISMATCH"
+            raw_values.append(value)
+
+        multiplier: Optional[float] = None
+        if "volume_multiplier" in group[0]:
+            try:
+                multiplier = float(group[0]["volume_multiplier"])
+            except (TypeError, ValueError, OverflowError):
+                return "VOLUME_UNIT_MISMATCH"
+            if not math.isfinite(multiplier) or multiplier <= 0:
+                return "VOLUME_UNIT_MISMATCH"
+
+        ratios: List[float] = []
+        for bar, raw_value in zip(group, raw_values):
+            try:
+                normalized = float(bar.get("volume", 0.0) or 0.0)
+            except (TypeError, ValueError, OverflowError):
+                return "VOLUME_UNIT_MISMATCH"
+            if not math.isfinite(normalized) or normalized < 0:
+                return "VOLUME_UNIT_MISMATCH"
+            if multiplier is not None and not math.isclose(
+                normalized,
+                raw_value * multiplier,
+                rel_tol=1e-9,
+                abs_tol=1e-6,
+            ):
+                return "VOLUME_UNIT_MISMATCH"
+            if raw_value > 0:
+                ratio = normalized / raw_value
+                if not math.isfinite(ratio) or ratio <= 0:
+                    return "VOLUME_UNIT_MISMATCH"
+                ratios.append(ratio)
+        if ratios and max(ratios) - min(ratios) > max(1e-12, max(ratios) * 1e-6):
+            return "VOLUME_UNIT_MISMATCH"
+
+        raw_unit = str(group[0].get("volume_unit_raw") or "").strip().lower()
+        normalized_unit = (
+            str(group[0].get("volume_unit") or "").strip().lower()
+        )
+        semantics = (
+            str(group[0].get("volume_semantics") or "").strip().lower()
+        )
+        expected_multiplier = _VOLUME_UNIT_CONVERSIONS.get(
+            (raw_unit, normalized_unit)
+        )
+        expected_semantics = _VOLUME_UNIT_SEMANTICS.get(
+            (raw_unit, normalized_unit)
+        )
+        if (
+            expected_multiplier is None
+            or multiplier is None
+            or not math.isclose(
+                multiplier,
+                expected_multiplier,
+                rel_tol=0.0,
+                abs_tol=1e-9,
+            )
+            or semantics != expected_semantics
+        ):
+            return "VOLUME_UNIT_MISMATCH"
+
+    return None
 
 
 def _aggregate_group(
@@ -483,17 +772,46 @@ def _aggregate_group(
     last_dt = _bar_datetime(group[-1], "60m", tz)[0]
     if first_dt is None or last_dt is None:
         return None, "INVALID_GROUP_TIMESTAMP"
-    last_end = last_dt.astimezone(timezone.utc) + timedelta(hours=1)
-    explicitly_closed = all(bar.get("closed") is not False for bar in group)
-    is_closed = explicitly_closed and last_end <= now_utc.astimezone(timezone.utc)
-    if require_closed and not is_closed:
-        return None, "BAR_NOT_CLOSED"
+    last_span_minutes = int(
+        group[-1].get("_aggregation_remaining_minutes", 60)
+    )
+    if last_span_minutes <= 0 or last_span_minutes > 60:
+        return None, "INVALID_GROUP_TIMESTAMP"
+    last_contract, _ = _explicit_time_contract(group[-1])
+    last_end = (
+        last_contract[1]
+        if last_contract is not None
+        else last_dt.astimezone(timezone.utc) + timedelta(minutes=last_span_minutes)
+    )
+    explicitly_closed = all(not _explicitly_open(bar) for bar in group)
+    clock = now_utc.astimezone(timezone.utc)
+    available_at = last_end
+    for bar in group:
+        contract, _ = _explicit_time_contract(bar)
+        if contract is not None:
+            available_at = max(available_at, contract[2])
+    is_closed = explicitly_closed and last_end <= clock and available_at <= clock
+    if require_closed:
+        if not explicitly_closed or last_end > clock:
+            return None, "BAR_NOT_CLOSED"
+        if available_at > clock:
+            return None, "BAR_NOT_AVAILABLE"
+
+    volume_rejection = _volume_metadata_rejection_reason(group)
+    if volume_rejection is not None:
+        return None, volume_rejection
 
     open_value = float(group[0]["open"])
     high_value = max(float(bar["high"]) for bar in group)
     low_value = min(float(bar["low"]) for bar in group)
     close_value = float(group[-1]["close"])
     volume_value = sum(float(bar.get("volume", 0.0) or 0.0) for bar in group)
+    has_raw_volume = all("raw_volume" in bar and bar.get("raw_volume") is not None for bar in group)
+    raw_volume_value = (
+        sum(float(bar.get("raw_volume", 0.0) or 0.0) for bar in group)
+        if has_raw_volume
+        else None
+    )
     if (
         not all(math.isfinite(value) for value in (open_value, high_value, low_value, close_value, volume_value))
         or min(open_value, high_value, low_value, close_value) <= 0
@@ -505,7 +823,7 @@ def _aggregate_group(
 
     start_utc = first_dt.astimezone(timezone.utc)
     label = first_dt.strftime("%Y-%m-%d %H:%M")
-    return {
+    aggregate = {
         "time": int(start_utc.timestamp()),
         "label": label,
         "date": label,
@@ -516,9 +834,35 @@ def _aggregate_group(
         "volume": volume_value,
         "closed": bool(is_closed),
         "is_closed": bool(is_closed),
-        "bars_count": 4,
+        "bars_count": len(group),
+        "source_span_minutes": sum(
+            min(
+                60,
+                int(bar.get("_aggregation_remaining_minutes", 60)),
+            )
+            for bar in group
+        ),
+        "partial_source_bars": sum(
+            1
+            for bar in group
+            if int(bar.get("_aggregation_remaining_minutes", 60)) < 60
+        ),
         "aggregation": "60m_to_4h",
-    }, None
+        "bar_start_utc": start_utc.isoformat().replace("+00:00", "Z"),
+        "bar_end_utc": last_end.isoformat().replace("+00:00", "Z"),
+        "available_at_utc": available_at.isoformat().replace("+00:00", "Z"),
+    }
+    if raw_volume_value is not None:
+        aggregate["raw_volume"] = raw_volume_value
+    for key in (
+        "volume_unit",
+        "volume_unit_raw",
+        "volume_multiplier",
+        "volume_semantics",
+    ):
+        if key in group[0]:
+            aggregate[key] = group[0][key]
+    return aggregate, None
 
 
 def aggregate_60m_bars_to_4h_result(
@@ -539,8 +883,14 @@ def aggregate_60m_bars_to_4h_result(
     clock = now_utc or datetime.now(timezone.utc)
     if clock.tzinfo is None:
         clock = clock.replace(tzinfo=timezone.utc)
+    tz = ZoneInfo(str(tz_name or "UTC"))
+    prepared_bars = normalize_hourly_bar_timestamp_semantics(
+        list(bars_60m),
+        tz,
+        str(market),
+    )
     validation = validate_bar_series(
-        bars_60m,
+        prepared_bars,
         interval="60m",
         market=market,
         timezone_name=tz_name,
@@ -551,18 +901,24 @@ def aggregate_60m_bars_to_4h_result(
         rejections=list(validation.rejections),
         input_count=validation.total_bars,
     )
+    if validation.valid_bars and any(
+        rejection.code == "MISSING_BAR_TIME"
+        for rejection in validation.rejections
+    ):
+        result.status = "UNSUPPORTED"
+        result.error_code = "MIXED_DAILY_AND_INTRADAY_BARS"
+        result.error_message = (
+            "Daily/weekly rows were mixed with 60m rows. The mixed series is "
+            "rejected instead of silently emitting partial 4h bars."
+        )
+        return result
     if not validation.valid_bars:
         result.status = "UNSUPPORTED"
         result.error_code = "UNSUPPORTED_4H_AGGREGATION"
         result.error_message = "No valid 60m bars were available; daily bars are never resampled into 4h."
         return result
 
-    tz = ZoneInfo(str(tz_name or "UTC"))
-    aggregation_bars = _normalise_end_labeled_hourly_bars(
-        validation.valid_bars,
-        tz,
-        str(market),
-    )
+    aggregation_bars = validation.valid_bars
     groups: List[List[Dict[str, Any]]] = []
     if market == "crypto":
         by_bucket: Dict[int, List[Dict[str, Any]]] = {}
@@ -595,6 +951,10 @@ def aggregate_60m_bars_to_4h_result(
                 )
     elif market in _EQUITY_MARKETS:
         by_day_and_bucket: Dict[Tuple[str, int], List[Tuple[int, Dict[str, Any]]]] = {}
+        session_minutes = sum(
+            int((close_time.hour * 60 + close_time.minute) - (open_time.hour * 60 + open_time.minute))
+            for open_time, close_time in _MARKET_SESSIONS[str(market)]
+        )
         for bar in aggregation_bars:
             local_dt = _bar_datetime(bar, "60m", tz)[0]
             if local_dt is None:
@@ -617,21 +977,16 @@ def aggregate_60m_bars_to_4h_result(
                     }
                 )
                 continue
-            if remaining < 60:
-                result.skipped.append(
-                    {
-                        "code": "INCOMPLETE_SOURCE_60M_BAR",
-                        "timestamp": local_dt.isoformat(),
-                        "remaining_session_minutes": remaining,
-                    }
-                )
-                continue
             bucket = slot // 240
             key = (local_dt.date().isoformat(), bucket)
-            by_day_and_bucket.setdefault(key, []).append((slot, bar))
+            annotated = dict(bar)
+            annotated["_aggregation_remaining_minutes"] = min(60, remaining)
+            by_day_and_bucket.setdefault(key, []).append((slot, annotated))
 
         for (day_key, bucket), entries in sorted(by_day_and_bucket.items()):
-            expected = {bucket * 240 + (index * 60) for index in range(4)}
+            bucket_start = bucket * 240
+            bucket_end = min(bucket_start + 240, session_minutes)
+            expected = set(range(bucket_start, bucket_end, 60))
             actual = {slot for slot, _ in entries}
             if actual == expected:
                 groups.append([bar for _, bar in sorted(entries, key=lambda item: item[0])])
@@ -699,11 +1054,27 @@ def aggregate_60m_bars_to_4h_result(
     result.bars = output
     if not output:
         result.status = "UNSUPPORTED"
-        result.error_code = "UNSUPPORTED_4H_AGGREGATION"
-        result.error_message = (
-            "Unable to form complete, closed 4h bars from 60m input; "
-            "the gateway will report UNSUPPORTED instead of using daily bars."
-        )
+        volume_codes = {
+            "VOLUME_UNIT_MISMATCH",
+            "VOLUME_UNIT_METADATA_MISSING",
+        }
+        skipped_codes = {str(item.get("code") or "") for item in result.skipped}
+        if skipped_codes and skipped_codes <= volume_codes:
+            result.error_code = (
+                "VOLUME_UNIT_METADATA_MISSING"
+                if "VOLUME_UNIT_METADATA_MISSING" in skipped_codes
+                else "VOLUME_UNIT_MISMATCH"
+            )
+            result.error_message = (
+                "The source 60m bars do not prove one complete, consistent volume "
+                "unit; the gateway refuses to emit a 4h volume bar without that evidence."
+            )
+        else:
+            result.error_code = "UNSUPPORTED_4H_AGGREGATION"
+            result.error_message = (
+                "Unable to form complete, closed 4h bars from 60m input; "
+                "the gateway will report UNSUPPORTED instead of using daily bars."
+            )
     elif validation.rejections or result.skipped:
         result.status = "PARTIAL"
     else:

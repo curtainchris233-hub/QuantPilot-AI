@@ -493,7 +493,7 @@ export default function TradeJournalPanel({
               <div className="mx-3 mb-3 text-nano text-muted">
                 {review.llm_status === "not_configured" ? (
                   <span>
-                    未配置大模型密钥，当前展示 100% 免费确定性统计复盘。{" "}
+                    未配置大模型密钥，当前展示确定性统计复盘。{" "}
                     <Link href="/settings" className="font-medium text-accent hover:underline">
                       前往系统配置解锁 AI 深度教练 →
                     </Link>

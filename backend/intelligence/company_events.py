@@ -25,7 +25,9 @@ from typing import Any, Dict, List, Optional, Sequence
 
 import requests
 
+from data_gateway.access_policy import AccessOperation
 from data_gateway.openbb_providers import _get_sec_cik_map, _sec_headers
+from data_gateway.source_guard import evaluate_provider_access
 from data_gateway.symbols import resolve_symbol_identity
 from intelligence.themes import get_symbol_themes
 
@@ -285,8 +287,14 @@ def _parse_sec_submissions_payload(
     return out
 
 
-def get_company_events_intelligence(symbol: str, *, limit: int = 12, timeout: float = 6.0) -> Dict[str, Any]:
-    """Return official company filings, insider trade rules, theme tags, and honest consensus notice."""
+def get_company_events_intelligence(
+    symbol: str,
+    *,
+    limit: int = 12,
+    timeout: float = 6.0,
+    public_only: bool = True,
+) -> Dict[str, Any]:
+    """Return official links and, only when authorized, owner/research filing data."""
     ident = resolve_symbol_identity(symbol)
     canon = ident["canonical"]
     market = ident["market"]
@@ -298,37 +306,66 @@ def get_company_events_intelligence(symbol: str, *, limit: int = 12, timeout: fl
     cik: Optional[str] = None
     quality_status = "OK"
     source_note_zh = ""
+    source_authorization_status = "NOT_VERIFIED"
+    public_display_allowed = False
 
     if market == "us_equity":
-        try:
-            cik_map = _get_sec_cik_map(timeout=timeout)
-            cik = cik_map.get(canon) or cik_map.get(canon.replace("-", "."))
-            if cik:
-                resp = requests.get(
-                    f"https://data.sec.gov/submissions/CIK{cik}.json",
-                    headers=_sec_headers(),
-                    timeout=timeout,
-                )
-                if resp.status_code == 200:
-                    payload = resp.json()
-                    filings = _parse_sec_submissions_payload(canon, cik, payload, limit=limit)
-                    source_note_zh = f"已直连美国证监会 SEC EDGAR 官方公告库（CIK {cik}），每条公告均附官方原文链接。"
+        display_decision = evaluate_provider_access(
+            "sec_edgar",
+            market="US",
+            capability_kind="fundamentals",
+            operation=AccessOperation.PUBLIC_DISPLAY.value,
+            environment="production",
+        )
+        source_authorization_status = str(display_decision.data_authorization or "NOT_VERIFIED")
+        public_display_allowed = bool(display_decision.allowed)
+        owner_decision = evaluate_provider_access(
+            "sec_edgar",
+            market="US",
+            capability_kind="fundamentals",
+        )
+        if public_only or not owner_decision.allowed:
+            quality_status = "LINK_ONLY"
+            source_note_zh = (
+                "SEC EDGAR 的逐能力数据使用与公开展示授权尚未核验。"
+                "当前只提供美国证监会官方入口，不在系统内展示或转载公告列表。"
+            )
+        else:
+            try:
+                cik_map = _get_sec_cik_map(timeout=timeout)
+                cik = cik_map.get(canon) or cik_map.get(canon.replace("-", "."))
+                if cik:
+                    resp = requests.get(
+                        f"https://data.sec.gov/submissions/CIK{cik}.json",
+                        headers=_sec_headers(),
+                        timeout=timeout,
+                    )
+                    if resp.status_code == 200:
+                        payload = resp.json()
+                        filings = _parse_sec_submissions_payload(canon, cik, payload, limit=limit)
+                        source_note_zh = (
+                            f"已在获准的研究上下文中读取 SEC EDGAR 公告索引（CIK {cik}）；"
+                            "该读取记录不代表获得公开展示或生产再分发授权。"
+                        )
+                    else:
+                        quality_status = "DEGRADED"
+                        source_note_zh = (
+                            f"SEC EDGAR 暂时返回 HTTP {resp.status_code}；"
+                            "请直接点击下方官方入口查看最新公告。"
+                        )
                 else:
-                    quality_status = "DEGRADED"
-                    source_note_zh = f"SEC EDGAR 暂时返回 HTTP {resp.status_code}，你可以直接点击下方官方链接查看最新公告。"
-            else:
-                quality_status = "PARTIAL"
-                source_note_zh = "暂未在 SEC 索引中找到该代码的 CIK 编号（可能是 ETF 或非 SEC 申报主体）。"
-        except Exception as exc:
-            logger.debug("SEC submissions fetch failed for %s: %s", canon, type(exc).__name__)
-            quality_status = "DEGRADED"
-            source_note_zh = "当前网络暂未拉回 SEC EDGAR 公告列表，可直接点开下方官方入口查证原文。"
+                    quality_status = "PARTIAL"
+                    source_note_zh = "暂未在 SEC 索引中找到该代码的 CIK 编号（可能是 ETF 或非 SEC 申报主体）。"
+            except Exception as exc:
+                logger.debug("SEC submissions fetch failed for %s: %s", canon, type(exc).__name__)
+                quality_status = "DEGRADED"
+                source_note_zh = "当前未读取到 SEC EDGAR 公告列表，请直接点击下方官方入口查证原文。"
     elif market == "a_share":
         quality_status = "LINK_ONLY"
-        source_note_zh = "A 股法定披露以巨潮资讯网为准，下方提供直达该公司官方公告页的快捷入口。"
+        source_note_zh = "A 股法定披露以巨潮资讯网为准；系统只提供官方入口，不复制、缓存或公开展示公告内容。"
     elif market == "hk_equity":
         quality_status = "LINK_ONLY"
-        source_note_zh = "港股法定披露以港交所披露易（HKEXnews）为准，下方提供直达官方公告页的快捷入口。"
+        source_note_zh = "港股法定披露以港交所披露易（HKEXnews）为准；系统只提供官方入口，不复制、缓存或公开展示公告内容。"
     else:
         quality_status = "NOT_APPLICABLE"
         source_note_zh = "加密现货资产不属于传统上市公司，没有 SEC/交易所财报与高管增减持披露。"
@@ -342,6 +379,8 @@ def get_company_events_intelligence(symbol: str, *, limit: int = 12, timeout: fl
         "cik": cik,
         "quality_status": quality_status,
         "source_tier": "S0" if market in ("us_equity", "a_share", "hk_equity") else "S2",
+        "source_authorization_status": source_authorization_status,
+        "public_display_allowed": public_display_allowed,
         "plain_summary_zh": source_note_zh,
         "themes": themes,
         "official_links": official_links,

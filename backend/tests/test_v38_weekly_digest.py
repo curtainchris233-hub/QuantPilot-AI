@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 import pytest
 from fastapi.testclient import TestClient
@@ -15,6 +15,7 @@ from main import app
 from models.alert import AlertLedger
 from models.signal import WeeklyDigest
 from models.trade import PortfolioHolding
+from models.trading import ExecutionOrder
 from sentinel.dispatcher import dispatcher
 from sentinel.lease_lock import acquire_worker_lease, release_worker_lease
 from worker import main as worker_main, run_weekly_digest
@@ -122,7 +123,20 @@ def test_weekly_digest_5_sections_zero_residual_fx_and_iso_cache():
 def test_weekly_digest_push_idempotency_worker_lease_and_rbac(monkeypatch):
     sent_calls = []
     monkeypatch.setattr(settings, "DISCORD_WEBHOOK_URL", "https://discord.example.invalid/webhook/test")
-    monkeypatch.setattr(dispatcher, "_send_discord", lambda title, body: sent_calls.append((title, len(body))))
+
+    def fake_discord(title, body):
+        sent_calls.append((title, len(body)))
+        return {
+            "ok": True,
+            "status": "PROVIDER_ACCEPTED",
+            "provider": "discord",
+            "message_id": None,
+            "error": None,
+            "latency_ms": 1.0,
+            "delivery_stage": "PROVIDER_ACCEPTED",
+        }
+
+    monkeypatch.setattr(dispatcher, "_send_discord", fake_discord)
 
     client = TestClient(app)
 
@@ -170,7 +184,8 @@ def test_weekly_digest_push_idempotency_worker_lease_and_rbac(monkeypatch):
     assert r_pub.status_code == 200
     pub_body = r_pub.json()
     assert pub_body["active_portfolio"]["total_nav"] is None
-    assert "¥••••••" in pub_body["markdown"]
+    assert "公开脱敏版" in pub_body["markdown"]
+    assert "¥" not in pub_body["markdown"]
 
     assert (
         client.get("/api/signals/weekly-digest?force_regenerate=true", headers=pub_headers).status_code == 403
@@ -179,3 +194,156 @@ def test_weekly_digest_push_idempotency_worker_lease_and_rbac(monkeypatch):
     assert (
         client.get("/api/signals/weekly-digest?force_regenerate=true", headers=adm_headers).status_code == 200
     )
+
+
+def test_weekly_digest_public_response_redacts_private_structures(monkeypatch):
+    """Anonymous readers must not receive account, trade, or derivable monetary structures."""
+    now = datetime.now(timezone.utc).replace(tzinfo=None)
+
+    db = SessionLocal()
+    try:
+        db.query(PortfolioHolding).filter(PortfolioHolding.symbol == "MSFT").delete()
+        db.add(
+            PortfolioHolding(
+                symbol="MSFT",
+                currency="USD",
+                quantity=50,
+                avg_cost=200.0,
+                current_price=260.0,
+                market_value=13_000.0,
+                unrealized_pnl=3_000.0,
+                pnl_percent=30.0,
+                entry_fx_json='{"CNY":7.10,"HKD":7.78,"USD":1.0,"USDT":1.0}',
+            )
+        )
+        db.query(ExecutionOrder).filter(ExecutionOrder.symbol == "MSFT").delete()
+        db.add_all(
+            [
+                ExecutionOrder(
+                    client_order_id="QP-PRIVACY-BUY",
+                    account_id=987654,
+                    broker="local_paper",
+                    environment="PAPER",
+                    strategy_id="private_alpha",
+                    source="MANUAL",
+                    symbol="MSFT",
+                    market="us_equity",
+                    side="BUY",
+                    order_type="LIMIT",
+                    quantity=10,
+                    limit_price=100.0,
+                    reference_price=100.0,
+                    stop_loss_price=95.0,
+                    take_profit_price=120.0,
+                    filled_qty=10,
+                    accounted_filled_qty=10,
+                    filled_avg_price=100.0,
+                    fee=1.0,
+                    currency="USD",
+                    status="FILLED",
+                    created_at=now - timedelta(days=2),
+                ),
+                ExecutionOrder(
+                    client_order_id="QP-PRIVACY-SELL",
+                    account_id=987654,
+                    broker="local_paper",
+                    environment="PAPER",
+                    strategy_id="private_alpha",
+                    source="MANUAL",
+                    symbol="MSFT",
+                    market="us_equity",
+                    side="SELL",
+                    order_type="LIMIT",
+                    quantity=10,
+                    limit_price=130.0,
+                    reference_price=130.0,
+                    filled_qty=10,
+                    accounted_filled_qty=10,
+                    filled_avg_price=130.0,
+                    fee=1.0,
+                    currency="USD",
+                    status="FILLED",
+                    close_reason="MANUAL_CLOSE",
+                    created_at=now - timedelta(days=1),
+                ),
+            ]
+        )
+        db.commit()
+    finally:
+        db.close()
+
+    monkeypatch.setattr(settings, "INTERNAL_SERVICE_SECRET", "{{SECRET_weekly_private_probe}}")
+    client = TestClient(app)
+    admin = client.get(
+        "/api/signals/weekly-digest?base_currency=CNY",
+        headers={
+            "X-QuantPilot-Service-Secret": "{{SECRET_weekly_private_probe}}",
+            "X-QuantPilot-User-Role": "admin",
+        },
+    )
+    assert admin.status_code == 200
+    admin_body = admin.json()
+    assert admin_body["journal"]["best_trade"]["symbol"] == "MSFT"
+    assert admin_body["journal"]["best_trade"]["realized_pnl_cny"] > 0
+    assert admin_body["active_portfolio"]["total_nav"] is not None
+
+    public = client.get(
+        "/api/signals/weekly-digest?base_currency=CNY",
+        headers={
+            "X-QuantPilot-Service-Secret": "{{SECRET_weekly_private_probe}}",
+            "X-QuantPilot-User-Role": "public",
+        },
+    )
+    assert public.status_code == 200
+    body = public.json()
+    private_portfolio_keys = {
+        "total_nav",
+        "cash",
+        "holdings_value",
+        "starting_cash",
+        "return_pct",
+        "unrealized_total_pnl",
+        "asset_alpha_pnl",
+        "fx_translation_pnl",
+        "holdings_count",
+    }
+    for view in body["multi_fx_views"].values():
+        assert all(view.get(key) is None for key in private_portfolio_keys)
+        assert view["top_positions"] == []
+    assert body["active_portfolio"]["total_nav"] is None
+    assert all(value is None for value in body["active_realized"].values())
+    assert body["journal_fx_views"] == {}
+    assert body["journal"]["best_trade"] is None
+    assert body["journal"]["worst_trade"] is None
+    for key in (
+        "closed_roundtrips_total",
+        "closed_roundtrips_7d",
+        "win_rate_pct",
+        "profit_factor",
+        "avg_slippage_bps",
+        "veto_blocked_count",
+        "risk_rejected_count",
+    ):
+        assert body["journal"][key] is None
+    assert body["shadow"]["top_survivors"] == []
+    assert body["shadow"]["recent_obituaries"] == []
+    assert body["channels_configured"] == {}
+    assert body["markdown"].startswith("公开脱敏版")
+    private_projection = {
+        "active_portfolio": body["active_portfolio"],
+        "active_realized": body["active_realized"],
+        "multi_fx_views": body["multi_fx_views"],
+        "journal": body["journal"],
+        "shadow": body["shadow"],
+        "markdown": body["markdown"],
+    }
+    assert "MSFT" not in str(private_projection)
+    assert "private_alpha" not in str(private_projection)
+
+    db = SessionLocal()
+    try:
+        db.query(PortfolioHolding).filter(PortfolioHolding.symbol == "MSFT").delete()
+        db.query(ExecutionOrder).filter(ExecutionOrder.symbol == "MSFT").delete()
+        db.commit()
+    finally:
+        db.close()

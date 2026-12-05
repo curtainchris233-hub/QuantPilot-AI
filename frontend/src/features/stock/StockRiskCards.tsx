@@ -33,7 +33,7 @@ export function StockEarningsCard({ fundamentals }: { fundamentals: StockFundame
     <section className="glass-card min-w-0">
       <div className="flex flex-wrap items-center justify-between gap-2 px-3.5 pt-3">
         <h2 className="text-lead font-semibold tracking-tight text-ink">下一次财报</h2>
-        <Pill tone={available ? "accent" : "neutral"} title={available ? "后端给出的是距今天数，日期为推算值" : "免费数据源不含财报日历"}>
+        <Pill tone={available ? "accent" : "neutral"} title={available ? "后端给出的是距今天数，日期为推算值" : "后端未提供已核验的财报日历数据"}>
           {available ? "预计" : "日期不可用"}
         </Pill>
       </div>

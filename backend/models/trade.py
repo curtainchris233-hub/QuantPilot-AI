@@ -32,7 +32,7 @@ class SimulatedOrder(Base):
     quantity = Column(Float, nullable=False)
     price = Column(Float, nullable=False)
     filled_price = Column(Float, nullable=True)
-    status = Column(String(32), default="FILLED")  # PENDING, FILLED, REJECTED, CANCELLED
+    status = Column(String(32), default="PENDING")  # PENDING, FILLED, REJECTED, CANCELLED
     commission = Column(Float, default=0.0)
     slippage = Column(Float, default=0.0)
     notional = Column(Float, default=0.0)

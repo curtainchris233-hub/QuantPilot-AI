@@ -84,6 +84,11 @@ export function ResearchScenarioCard({
   const { isDark } = usePreferences();
   const status = resolveScenarioStatus(prediction, predictionLoading, predictionError);
   const band = useMemo<ScenarioBand | null>(() => deriveScenarioBand(prediction), [prediction]);
+  const modelCard = prediction?.model_card ?? null;
+  const trainWindow =
+    modelCard && typeof modelCard.train_window === "object" ? modelCard.train_window : null;
+  const oosWindow =
+    modelCard && typeof modelCard.oos_window === "object" ? modelCard.oos_window : null;
   const ccy = inferCurrencyFromSymbol(symbol, prediction?.prediction?.market === "US" ? "USD" : null);
 
   const history = useMemo(() => {
@@ -365,6 +370,27 @@ export function ResearchScenarioCard({
         {prediction?.model_version ? <span className="num"> · 模型 {prediction.model_version}</span> : null}
         {prediction?.data_cutoff_date ? <span className="num"> · 样本截止 {prediction.data_cutoff_date}</span> : null}
       </p>
+      {modelCard ? (
+        <p className="mt-0.5 line-clamp-2 text-[11px] leading-4 text-muted">
+          <span>
+            回测区间与成本口径：策略信号按次日开盘进场，双边 10 bps（手续费+滑点）。
+          </span>
+          {trainWindow?.start_date && trainWindow?.end_date ? (
+            <span className="num">
+              {" "}
+              · 训练区间 {trainWindow.start_date} — {trainWindow.end_date}
+              （{trainWindow.sample_count ?? 0} 样本）
+            </span>
+          ) : null}
+          {oosWindow?.start_date && oosWindow?.end_date ? (
+            <span className="num">
+              {" "}
+              · 样本外区间 {oosWindow.start_date} — {oosWindow.end_date}
+              （{oosWindow.sample_count ?? 0} 样本）
+            </span>
+          ) : null}
+        </p>
+      ) : null}
     </section>
   );
 }

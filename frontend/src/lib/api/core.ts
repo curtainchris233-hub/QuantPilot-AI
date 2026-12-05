@@ -362,7 +362,7 @@ export type BacktestMetrics = {
   final_equity: number;
   total_return_pct: number;
   annualized_return_pct: number;
-  max_drawdown_pct: number;
+  max_drawdown_pct: number | null;
   drawdown_detail?: {
     depth_pct: number;
     peak_date: string | null;
@@ -459,8 +459,32 @@ export type BacktestResearchVerdict = {
   requires_12_stage_for_formal: boolean;
 };
 
+export type FactorAvailabilityItem = {
+  factor_id: string;
+  name_zh: string;
+  available: boolean;
+  used_in_result: boolean;
+  reason_zh: string;
+  data_as_of: string | null;
+  sample_start: string | null;
+  sample_end: string | null;
+  observations: number;
+  coverage_pct: number | null;
+};
+
 export type BacktestResult = {
   success: boolean;
+  result_id?: string;
+  data_as_of?: string | null;
+  execution_stage?: string;
+  workflow?: {
+    result_id: string;
+    completed_stage: string;
+    next_stage: string;
+    next_stage_allowed: boolean;
+    basis: string;
+    data_as_of: string | null;
+  };
   gate?: Record<string, unknown>;
   research_verdict?: BacktestResearchVerdict;
   strategy: {
@@ -478,6 +502,7 @@ export type BacktestResult = {
     label: string;
   };
   benchmark_error?: string | null;
+  factor_availability?: FactorAvailabilityItem[];
   period: {
     start: string | null;
     end: string | null;
@@ -489,10 +514,16 @@ export type BacktestResult = {
     params: Record<string, unknown>;
     initial_capital: number;
     period: string;
+    interval?: string;
     commission: number;
     slippage_pct: number;
     stop_loss_pct: number | null;
     take_profit_pct: number | null;
+    cooldown_bars?: number;
+    trailing_stop_pct?: number | null;
+    partial_tp_pct?: number | null;
+    partial_tp_ratio?: number;
+    closed_bars_only?: boolean;
     requested_at: string;
   };
   completed_at?: string;
@@ -696,7 +727,7 @@ export type SystemHealth = {
   version: string;
   environment: string;
   runtime_mode?: "local_research" | "cloud" | "development" | string;
-  database_connected: boolean;
+  database_connected: boolean | null;
   database_error?: string | null;
   database_url_masked?: string;
   persistence_backend?: "postgresql" | "sqlite_local" | string;

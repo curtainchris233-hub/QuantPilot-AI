@@ -19,6 +19,7 @@ from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
 import requests
 
+from data_gateway.source_guard import provider_source_allowed
 from data_gateway.providers import HTTP_HEADERS
 
 logger = logging.getLogger(__name__)
@@ -73,9 +74,16 @@ def match_standard_split_factor(observed_factor: float) -> Optional[float]:
 
 
 def fetch_latest_yahoo_split_factor(yahoo_symbol: str, timeout: float = 4.0) -> Optional[float]:
-    """Fetch the most recent corporate split ratio via Yahoo v8 chart `events=splits` (zero-key)."""
+    """Fetch the most recent split ratio via Yahoo only when the registered policy allows."""
     if _SPLIT_LOOKUP_OVERRIDE is not None:
         return _SPLIT_LOOKUP_OVERRIDE(yahoo_symbol)
+    if not provider_source_allowed(
+        "yahoo_v8",
+        market="US",
+        capability_kind="bars",
+    ):
+        logger.warning("Yahoo split lookup blocked by source authorization policy for %s", yahoo_symbol)
+        return None
     try:
         url = f"https://query1.finance.yahoo.com/v8/finance/chart/{yahoo_symbol}"
         resp = requests.get(

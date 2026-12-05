@@ -161,7 +161,7 @@ def api_portfolio_diagnostics(
 ):
     from trading.portfolio_diagnostics import compute_portfolio_diagnostics
 
-    public_only = not bool(getattr(request.state, "can_access_private_data", True))
+    public_only = not bool(getattr(request.state, "can_access_private_data", False))
     return compute_portfolio_diagnostics(
         base_currency=base_currency,
         public_only=public_only,
@@ -349,6 +349,8 @@ def api_step_shadow_session(session_id: int, force_refresh: bool = Query(default
         return step_shadow_session(session_id, force_refresh=force_refresh)
     except LookupError as exc:
         raise HTTPException(status_code=404, detail={"code": "NOT_FOUND", "message": str(exc)}) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail={"code": "SHADOW_STEP_DENIED", "message": str(exc)}) from exc
 
 
 @router.post(
@@ -358,7 +360,10 @@ def api_step_shadow_session(session_id: int, force_refresh: bool = Query(default
 )
 def api_step_all_shadow_sessions(force_refresh: bool = Query(default=False)):
     from trading.shadow_engine import step_all_running_shadow_sessions
-    return step_all_running_shadow_sessions(force_refresh=force_refresh)
+    try:
+        return step_all_running_shadow_sessions(force_refresh=force_refresh)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail={"code": "SHADOW_STEP_DENIED", "message": str(exc)}) from exc
 
 
 @router.patch(

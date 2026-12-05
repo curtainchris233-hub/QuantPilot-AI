@@ -1,7 +1,7 @@
 """Macro Market Regime, Cross-Market Liquidity, Defensive Flight & Single-Stock Crash Halt Engine.
 
 100% original MIT implementation designed for QuantPilot-AI:
-- Zero-key VIX term-structure state machine (^VIX / ^VIX3M / ^VXN / ^VVIX) with strict causal
+- Policy-gated VIX term-structure state machine (^VIX / ^VIX3M / ^VXN / ^VVIX) with strict causal
   forward-fill alignment (never backfills) and 4 states:
     BACKWARDATION_BRAKE | WASHOUT_BOTTOM_WINDOW | ELEVATED_CAUTION | CALM_CONTANGO (+ UNAVAILABLE)
 - Cross-market liquidity 3-factor pressure monitor (HYG/IEF credit ratio, DXY/UUP dollar index,
@@ -27,7 +27,9 @@ from zoneinfo import ZoneInfo
 
 import requests
 
+from data_gateway.access_policy import SourceAccessDenied
 from data_gateway.providers import HTTP_HEADERS
+from data_gateway.source_guard import evaluate_provider_access, provider_authorization_summary
 
 logger = logging.getLogger(__name__)
 
@@ -52,6 +54,8 @@ NEGATIVE_CACHE_TTL_SECONDS = 30.0
 # Optional test injection seams (None in production)
 _SERIES_FETCHER_OVERRIDE: Optional[Callable[[Sequence[str]], Dict[str, List[Tuple[str, float]]]]] = None
 _QUOTE_CHG_FETCHER_OVERRIDE: Optional[Callable[[Sequence[str]], Dict[str, Optional[float]]]] = None
+_YAHOO_PROVIDER = "yahoo_v8"
+_CBOE_PROVIDER = "cboe_cdn"
 
 _AGGRESSIVE_BUY_PATTERNS: Tuple[str, ...] = (
     "重仓抄底",
@@ -118,6 +122,82 @@ def clear_regime_cache() -> None:
         _REGIME_CACHE.clear()
 
 
+def _access_decision(provider: str):
+    return evaluate_provider_access(
+        provider,
+        market="US",
+        capability_kind="bars",
+    )
+
+
+def _series_access_context() -> Dict[str, Any]:
+    yahoo = _access_decision(_YAHOO_PROVIDER)
+    cboe = _access_decision(_CBOE_PROVIDER)
+    signature = "|".join(
+        f"{provider}:{int(decision.allowed)}:{decision.data_authorization or 'NA'}"
+        for provider, decision in (
+            (_YAHOO_PROVIDER, yahoo),
+            (_CBOE_PROVIDER, cboe),
+        )
+    )
+    return {
+        _YAHOO_PROVIDER: yahoo,
+        _CBOE_PROVIDER: cboe,
+        "signature": signature,
+    }
+
+
+def _authorization_metadata(
+    decisions: Dict[str, Any],
+    providers: Sequence[str],
+) -> Dict[str, Any]:
+    rows: Dict[str, Dict[str, Any]] = {}
+    statuses: List[str] = []
+    allowed_any = False
+    for provider in providers:
+        decision = decisions[provider]
+        summary = provider_authorization_summary(provider)
+        status = str(decision.data_authorization or summary["authorization_status"])
+        statuses.append(status)
+        allowed_any = allowed_any or bool(decision.allowed)
+        rows[provider] = {
+            "authorization_status": status,
+            "authorization_label_zh": summary["authorization_label_zh"],
+            "authorization_note_zh": summary["authorization_note_zh"],
+            "public_display_allowed": False,
+            "request_allowed": bool(decision.allowed),
+        }
+    if "PROHIBITED" in statuses:
+        overall_status = "PROHIBITED"
+    elif "UNREGISTERED" in statuses:
+        overall_status = "UNREGISTERED"
+    elif statuses and all(status == "NOT_VERIFIED" for status in statuses):
+        overall_status = "NOT_VERIFIED"
+    else:
+        overall_status = statuses[0] if statuses else "UNREGISTERED"
+    return {
+        "authorization_status": overall_status,
+        "public_display_allowed": False,
+        "research_request_allowed": allowed_any,
+        "source_authorization": rows,
+    }
+
+
+def _attach_authorization(
+    payload: Dict[str, Any],
+    context: Dict[str, Any],
+    providers: Sequence[str],
+) -> Dict[str, Any]:
+    out = dict(payload)
+    out.update(
+        _authorization_metadata(
+            {provider: context[provider] for provider in providers},
+            providers,
+        )
+    )
+    return out
+
+
 def _cache_get(key: str) -> Optional[Dict[str, Any]]:
     now = time.monotonic()
     with _REGIME_CACHE_LOCK:
@@ -134,7 +214,12 @@ def _cache_set(key: str, payload: Dict[str, Any], ttl: float = DEFAULT_CACHE_TTL
 
 def peek_cached_vix_regime(session_code: Optional[str] = None) -> Optional[Dict[str, Any]]:
     """Return fresh cached VIX regime snapshot without triggering any network I/O."""
-    return _cache_get(f"vix_regime:{session_code or 'auto'}")
+    context = _series_access_context()
+    if not context[_YAHOO_PROVIDER].allowed and not context[_CBOE_PROVIDER].allowed:
+        return None
+    return _cache_get(
+        f"vix_regime:{session_code or 'auto'}:{context['signature']}"
+    )
 
 
 def _safe_float(val: Any) -> Optional[float]:
@@ -182,7 +267,10 @@ def _us_market_session_code(now_utc: Optional[datetime] = None) -> str:
 
 
 def _fetch_yahoo_chart_closes(symbol: str, range_str: str = "1mo", timeout: float = 5.0) -> List[Tuple[str, float]]:
-    """Fetch (YYYY-MM-DD, close) daily series from Yahoo v8 chart JSON (zero-key)."""
+    """Fetch daily closes from Yahoo only when the registered policy allows a request."""
+    decision = _access_decision(_YAHOO_PROVIDER)
+    if not decision.allowed:
+        raise SourceAccessDenied(decision)
     url = f"https://query1.finance.yahoo.com/v8/finance/chart/{symbol}"
     resp = requests.get(
         url,
@@ -222,6 +310,9 @@ def _fetch_yahoo_chart_closes(symbol: str, range_str: str = "1mo", timeout: floa
 
 def _fetch_cboe_vix_fallback(timeout: float = 5.0) -> List[Tuple[str, float]]:
     """Fallback for ^VIX via CBOE official public CDN (_VIX)."""
+    decision = _access_decision(_CBOE_PROVIDER)
+    if not decision.allowed:
+        raise SourceAccessDenied(decision)
     from data_gateway.openbb_providers import fetch_cboe_bars
 
     res = fetch_cboe_bars({"canonical": "^VIX", "yahoo": "^VIX", "market": "us_equity"}, timeout=timeout)
@@ -240,24 +331,27 @@ def _fetch_series_batch(symbols: Sequence[str], range_str: str = "1mo", timeout:
         return _SERIES_FETCHER_OVERRIDE(symbols)
 
     out: Dict[str, List[Tuple[str, float]]] = {}
+    yahoo_allowed = _access_decision(_YAHOO_PROVIDER).allowed
+    cboe_allowed = _access_decision(_CBOE_PROVIDER).allowed
 
     def _one(sym: str) -> Tuple[str, List[Tuple[str, float]]]:
-        try:
-            pts = _fetch_yahoo_chart_closes(sym, range_str=range_str, timeout=timeout)
-            if pts:
-                return sym, pts
-        except Exception as exc:
-            logger.debug("Yahoo v8 series fetch failed for %s: %s", sym, exc)
+        if yahoo_allowed:
+            try:
+                pts = _fetch_yahoo_chart_closes(sym, range_str=range_str, timeout=timeout)
+                if pts:
+                    return sym, pts
+            except Exception as exc:
+                logger.debug("Yahoo v8 series fetch failed for %s: %s", sym, exc)
 
-        # Symbol-specific zero-key fallbacks
-        if sym == "^VIX":
+        # Symbol-specific policy-gated fallbacks
+        if sym == "^VIX" and cboe_allowed:
             try:
                 pts = _fetch_cboe_vix_fallback(timeout=timeout)
                 if pts:
                     return sym, pts
             except Exception as exc:
                 logger.debug("CBOE _VIX fallback failed: %s", exc)
-        elif sym == "DX-Y.NYB":
+        elif sym == "DX-Y.NYB" and yahoo_allowed:
             try:
                 pts = _fetch_yahoo_chart_closes("UUP", range_str=range_str, timeout=timeout)
                 if pts:
@@ -533,7 +627,15 @@ def compute_vix_regime_from_series(
 
 def get_vix_regime_snapshot(force_refresh: bool = False, session_code: Optional[str] = None) -> Dict[str, Any]:
     """Fetch & compute VIX term-structure regime with 180s TTL caching."""
-    cache_key = f"vix_regime:{session_code or 'auto'}"
+    context = _series_access_context()
+    providers = (_YAHOO_PROVIDER, _CBOE_PROVIDER)
+    if not context[_YAHOO_PROVIDER].allowed and not context[_CBOE_PROVIDER].allowed:
+        snap = compute_vix_regime_from_series(session_code=session_code)
+        snap["cache_hit"] = False
+        snap["reason_zh"] = "VIX 期限结构来源未获生产或公共授权，本次不读取上游，也不返回旧缓存。"
+        return _attach_authorization(snap, context, providers)
+
+    cache_key = f"vix_regime:{session_code or 'auto'}:{context['signature']}"
     if not force_refresh:
         cached = _cache_get(cache_key)
         if cached is not None:
@@ -549,6 +651,7 @@ def get_vix_regime_snapshot(force_refresh: bool = False, session_code: Optional[
         session_code=session_code,
     )
     snap["cache_hit"] = False
+    snap = _attach_authorization(snap, context, providers)
     _cache_set(
         cache_key,
         snap,
@@ -658,7 +761,15 @@ def compute_cross_market_liquidity_from_series(
 
 def get_cross_market_liquidity(force_refresh: bool = False) -> Dict[str, Any]:
     """Fetch & compute 3-factor cross-market liquidity stress with 180s TTL caching."""
-    cache_key = "cross_market_liquidity"
+    context = _series_access_context()
+    providers = (_YAHOO_PROVIDER,)
+    if not context[_YAHOO_PROVIDER].allowed:
+        snap = compute_cross_market_liquidity_from_series()
+        snap["cache_hit"] = False
+        snap["reason_zh"] = "跨市场流动性来源未获生产或公共授权，本次不读取上游，也不返回旧缓存。"
+        return _attach_authorization(snap, context, providers)
+
+    cache_key = f"cross_market_liquidity:{context['signature']}"
     if not force_refresh:
         cached = _cache_get(cache_key)
         if cached is not None:
@@ -673,6 +784,7 @@ def get_cross_market_liquidity(force_refresh: bool = False) -> Dict[str, Any]:
         usdjpy_series=raw.get("JPY=X"),
     )
     snap["cache_hit"] = False
+    snap = _attach_authorization(snap, context, providers)
     _cache_set(
         cache_key,
         snap,
@@ -771,7 +883,14 @@ def _fetch_pct_changes(symbols: Sequence[str], timeout: float = 4.0) -> Dict[str
 
 def get_defensive_flight(force_refresh: bool = False, session_code: Optional[str] = None) -> Dict[str, Any]:
     sess = (session_code or _us_market_session_code()).strip().upper()
-    cache_key = f"defensive_flight:{sess}"
+    context = _series_access_context()
+    providers = (_YAHOO_PROVIDER,)
+    if not context[_YAHOO_PROVIDER].allowed:
+        res = compute_defensive_flight_from_changes({}, session_code=sess)
+        res["reason_zh"] = "防御/进攻行情来源未获生产或公共授权，本次不读取上游，也不返回旧缓存。"
+        return _attach_authorization(res, context, providers)
+
+    cache_key = f"defensive_flight:{sess}:{context['signature']}"
     if not force_refresh:
         cached = _cache_get(cache_key)
         if cached is not None:
@@ -780,6 +899,7 @@ def get_defensive_flight(force_refresh: bool = False, session_code: Optional[str
     basket = OVERNIGHT_FUTURES_BASKET if sess != "REGULAR" else (DEFENSIVE_SPOT_BASKET + OFFENSIVE_SPOT_BASKET)
     changes = _fetch_pct_changes(basket, timeout=4.0)
     res = compute_defensive_flight_from_changes(changes, session_code=sess)
+    res = _attach_authorization(res, context, providers)
     _cache_set(
         cache_key,
         res,

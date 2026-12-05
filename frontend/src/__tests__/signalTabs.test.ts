@@ -15,8 +15,10 @@ import {
   formatWinRateText,
   labelClassificationZh,
   labelDeliveryStatusZh,
+  hasDeliveryReceipt,
   labelExecutionStatusZh,
   labelOpportunityStatusZh,
+  labelOpportunityStatusShortZh,
   matchesSignalScope,
   resolvePrimarySignalTab,
   resolveSignalDirection,
@@ -139,8 +141,21 @@ describe("信号中心 · 正式信号与研究观察绝不混淆", () => {
 });
 
 describe("信号中心 · 通知状态与统计口径真实性", () => {
-  it("邮件状态只映射后端真实回执，未知不会显示成已发送", () => {
-    expect(labelDeliveryStatusZh("SENT")).toMatchObject({ label: "邮件已发送", configured: true });
+  it("邮件状态只映射后端真实回执，未知不会显示成成功", () => {
+    expect(labelDeliveryStatusZh("SENT")).toMatchObject({
+      label: "邮件投递状态未返回/未验证",
+      configured: false,
+    });
+    expect(labelDeliveryStatusZh("PROVIDER_ACCEPTED")).toMatchObject({
+      label: "服务商已受理",
+      tone: "accent",
+      configured: true,
+    });
+    expect(labelDeliveryStatusZh("DELIVERED")).toMatchObject({
+      label: "已送达",
+      tone: "positive",
+      configured: true,
+    });
     expect(labelDeliveryStatusZh("FAILED")).toMatchObject({
       label: "邮件发送失败",
       configured: true,
@@ -150,8 +165,18 @@ describe("信号中心 · 通知状态与统计口径真实性", () => {
       configured: false,
     });
     expect(labelDeliveryStatusZh(null).configured).toBe(false);
-    expect(labelDeliveryStatusZh(undefined).label).toBe("邮件未发送");
-    expect(labelDeliveryStatusZh("SOME_NEW_STATE").label).toBe("邮件未发送");
+    expect(labelDeliveryStatusZh(undefined).label).toBe("邮件投递状态未返回/未验证");
+    expect(labelDeliveryStatusZh("SOME_NEW_STATE").label).toBe("邮件投递状态未返回/未验证");
+    expect(labelDeliveryStatusZh("LEGACY_SENT_UNVERIFIED")).toMatchObject({
+      label: "邮件投递状态未返回/未验证",
+      configured: false,
+    });
+    expect(hasDeliveryReceipt("PROVIDER_ACCEPTED", "om_real_receipt")).toBe(true);
+    expect(hasDeliveryReceipt("DELIVERED", "om_real_receipt")).toBe(true);
+    expect(hasDeliveryReceipt("FAILED", "om_real_receipt")).toBe(false);
+    expect(hasDeliveryReceipt("LEGACY_SENT_UNVERIFIED", "om_real_receipt")).toBe(false);
+    expect(hasDeliveryReceipt("PROVIDER_ACCEPTED", null)).toBe(true);
+    expect(hasDeliveryReceipt("FAILED", null)).toBe(false);
   });
 
   it("执行状态覆盖守护拦截与未请求执行，不冒充已成交", () => {
@@ -245,6 +270,57 @@ describe("信号中心 · 通知状态与统计口径真实性", () => {
     expect(capped!.riskActive).toBeNull();
     expect(capped!.formalActive).toBe(42);
     expect(deriveOverviewStats(undefined)).toBeNull();
+  });
+
+  it("过期信号不再显示为有效期内，统计与列表使用同一服务端生效状态", () => {
+    const rows = [
+      {
+        signal_uid: "formal-active",
+        classification: "FORMAL",
+        action: "ENTRY",
+        opportunity_status: "ACTIVE",
+        execution_status: "VIRTUAL_PENDING",
+      },
+      {
+        signal_uid: "formal-new",
+        classification: "FORMAL",
+        action: "ENTRY",
+        opportunity_status: "NEW",
+        execution_status: "VIRTUAL_PENDING",
+      },
+      {
+        signal_uid: "formal-stale",
+        classification: "FORMAL",
+        action: "ENTRY",
+        opportunity_status: "EXPIRED",
+        execution_status: "NOT_REQUESTED",
+      },
+      {
+        signal_uid: "research-new",
+        classification: "RESEARCH_OBSERVE",
+        action: "ENTRY",
+        opportunity_status: "NEW",
+        execution_status: "NOT_REQUESTED",
+      },
+    ];
+    const stats = deriveOverviewStats({
+      items: rows,
+      formal_active_count: 2,
+      research_active_count: 1,
+    });
+
+    expect(stats).toMatchObject({
+      formalActive: 2,
+      researchActive: 1,
+      formalNew: 1,
+      researchNew: 1,
+    });
+    expect(rows.map((row) => labelOpportunityStatusShortZh(row.opportunity_status).label)).toEqual([
+      "有效期内",
+      "新触发",
+      "已过期",
+      "新触发",
+    ]);
   });
 
   it("方向筛选与来源策略下拉都基于真实字段，未知字段不造选项", () => {

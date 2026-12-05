@@ -1,6 +1,7 @@
 "use client";
 
 import clsx from "clsx";
+import { useEffect } from "react";
 import {
   BarChart3,
   ChevronDown,
@@ -92,6 +93,25 @@ function StatCell({
   );
 }
 
+function normalizeIndicatorMarket(market?: string | null): string {
+  const value = String(market || "").trim().toUpperCase();
+  if (value.startsWith("HK")) return "HK";
+  if (value.startsWith("CN") || value.startsWith("A_SHARE") || value.startsWith("SH") || value.startsWith("SZ")) {
+    return "CN";
+  }
+  if (value.startsWith("CRYPTO")) return "CRYPTO";
+  return "US";
+}
+
+function normalizeIndicatorInterval(value?: string | null): string {
+  const clean = String(value || "").trim().toLowerCase();
+  return clean === "240m" || clean === "h4" ? "4h" : clean;
+}
+
+function intervalLabel(value: string): string {
+  return INTERVAL_OPTIONS.find((option) => option.id === value)?.label || value;
+}
+
 /** 中栏：主图（K 线 + 成交量，面积最大）+ 下方交易信号/指标详情/历史复盘。 */
 export function TrendCenterStage({ tw }: { tw: TrendWorkbenchState }) {
   const {
@@ -151,6 +171,44 @@ export function TrendCenterStage({ tw }: { tw: TrendWorkbenchState }) {
   const quality = matchedAnalysis?.data_quality;
   const indicatorOptions = indicatorLibQuery.data?.indicators || [];
   const customIndicators = customIndicatorsQuery.data?.items || [];
+  const requestedInterval = normalizeIndicatorInterval(
+    matchedAnalysis?.requested_interval || interval,
+  );
+  const effectiveInterval = normalizeIndicatorInterval(
+    matchedAnalysis?.effective_interval || requestedInterval,
+  );
+  const indicatorMarket = normalizeIndicatorMarket(matchedAnalysis?.market);
+  const intervalFallback =
+    Boolean(matchedAnalysis) && requestedInterval !== effectiveInterval;
+  const indicatorCapabilities = indicatorOptions.map((indicator) => {
+    const markets = Array.isArray(indicator.applicable_markets)
+      ? indicator.applicable_markets.map((item) => String(item).toUpperCase())
+      : [];
+    const intervals = Array.isArray(indicator.supported_intervals)
+      ? indicator.supported_intervals.map(normalizeIndicatorInterval)
+      : [];
+    let reason = "";
+    if (!matchedAnalysis) {
+      reason = "等待该标的真实 K 线分析完成后才能叠加指标。";
+    } else if (markets.length === 0 || !markets.includes(indicatorMarket)) {
+      reason = `该指标未声明支持${indicatorMarket}市场，已按不适用禁用。`;
+    } else if (intervals.length === 0 || !intervals.includes(requestedInterval)) {
+      reason = `该指标未声明支持${intervalLabel(requestedInterval)}周期。`;
+    } else if (intervalFallback) {
+      reason = `当前${indicatorMarket}标的没有原生${intervalLabel(requestedInterval)} K 线，后端只能回退到${intervalLabel(effectiveInterval)}；按不适用禁用，不能用回退周期冒充${intervalLabel(requestedInterval)}。`;
+    }
+    return { indicator, applicable: !reason, reason };
+  });
+  const selectedBuiltinIndicator = selectedIndicatorRef.startsWith("tpl:")
+    ? indicatorCapabilities.find(
+        ({ indicator }) => `tpl:${indicator.id}` === selectedIndicatorRef,
+      )
+    : null;
+  useEffect(() => {
+    if (selectedBuiltinIndicator && !selectedBuiltinIndicator.applicable) {
+      setSelectedIndicatorRef("");
+    }
+  }, [selectedBuiltinIndicator, setSelectedIndicatorRef]);
 
   const priceText =
     typeof headerQuote.price === "number"
@@ -386,9 +444,15 @@ export function TrendCenterStage({ tw }: { tw: TrendWorkbenchState }) {
               >
                 <option value="">不叠加额外指标（仅走势结构 + 均线 + MACD）</option>
                 <optgroup label="内置常用指标">
-                  {indicatorOptions.map((ind) => (
-                    <option key={ind.id} value={`tpl:${ind.id}`}>
-                      {ind.name_zh}
+                  {indicatorCapabilities.map(({ indicator, applicable, reason }) => (
+                    <option
+                      key={indicator.id}
+                      value={`tpl:${indicator.id}`}
+                      disabled={!applicable}
+                      title={reason || indicator.applicability_note_zh || undefined}
+                    >
+                      {indicator.name_zh}
+                      {applicable ? "" : `（当前不适用：${reason}）`}
                     </option>
                   ))}
                 </optgroup>

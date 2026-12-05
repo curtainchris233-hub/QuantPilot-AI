@@ -77,7 +77,6 @@ PUBLIC_READ_ROUTES = {
     "/api/engine/deployments/{deployment_id}/virtual-account",
     "/api/engine/deployments/deviation-audit",
     "/api/engine/formal-signals",
-    "/api/engine/subscriptions",
     "/api/engine/autopilot/status",
     "/api/engine/autopilot/arena",
     "/api/engine/autopilot/email-vault",
@@ -88,8 +87,6 @@ PUBLIC_READ_ROUTES = {
     "/api/engine/copilot/presets",
     "/api/engine/quant-analysis/radar",
     "/api/engine/quant-analysis/{symbol}",
-    "/api/trading/shadow/sessions",
-    "/api/trading/shadow/sessions/{session_id}",
 }
 PUBLIC_COMPUTE_ROUTES = {
     "/api/intelligence/analyze-event",
@@ -110,7 +107,6 @@ PUBLIC_COMPUTE_ROUTES = {
     "/api/engine/patterns/scan",
     "/api/engine/signals/scan",
     "/api/engine/signals/backtest",
-    "/api/engine/signals/optimize",
     "/api/engine/backtest/portfolio",
     "/api/engine/portfolio/validate-matrix",
     "/api/engine/evolution/run",

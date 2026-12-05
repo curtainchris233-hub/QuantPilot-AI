@@ -121,7 +121,7 @@ def test_formal_signals_symbol_filter_and_replay_cutoff_isolation():
     dsl_code = json.dumps(
         {
             "name_zh": "V54图表信号叠加测试策略",
-            "universe": "group:02｜半导体与存储",
+        "universe": "watchlist:all",
             "rebalance": "weekly",
             "top_n": 1,
             "weight_scheme": "equal",

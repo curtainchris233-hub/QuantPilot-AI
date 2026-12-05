@@ -155,7 +155,7 @@ function SignalCenterContent() {
   const [directionFilter, setDirectionFilter] = useState<SignalDirectionFilter>("ALL");
   const [statusFilter, setStatusFilter] = useState<SignalStatusFilter>("ACTIVE_OR_NEW");
   const [deploymentFilter, setDeploymentFilter] = useState<number | null>(null);
-  const [pageSize, setPageSize] = useState<number>(10);
+  const [pageSize, setPageSize] = useState<number>(20);
   const [pageState, setPageState] = useState<number>(1);
   const [selectedUid, setSelectedUid] = useState<string | null>(null);
   const [detailInterval, setDetailInterval] = useState<SignalDetailInterval>("1d");

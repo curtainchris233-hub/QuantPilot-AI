@@ -153,10 +153,10 @@ def _cleanup_version_and_deployments(ver_id: int) -> None:
 def test_v71_watchlist_catalog_and_pools_expanded():
     from intelligence.workbench_service import DEFAULT_STARTER_GROUPS, DEFAULT_STARTER_WATCHLIST
 
-    assert len(DEFAULT_STARTER_WATCHLIST) >= 720
-    assert len(DEFAULT_STARTER_GROUPS) == 19
+    assert 20 <= len(DEFAULT_STARTER_WATCHLIST) <= 64
+    assert len(DEFAULT_STARTER_GROUPS) >= 6
     wl_syms = {it["symbol"] for it in DEFAULT_STARTER_WATCHLIST}
-    for req in ("TSM", "RKLB", "VRT", "GEV", "CEG", "SGOV", "SHY", "GLD", "TLT", "XLF", "JNJ", "MA", "BTC-USDT", "ETH-USDT", "SOL-USDT", "LINK-USDT", "SUI-USDT"):
+    for req in ("AAPL", "MSFT", "NVDA", "SPY", "QQQ", "GLD", "TLT", "0700.HK", "600519.SH", "BTC-USDT", "ETH-USDT"):
         assert req in wl_syms, f"Expected {req} in default watchlist catalog"
 
     assert len(MARKET_POOLS["US"]["symbols"]) == 21

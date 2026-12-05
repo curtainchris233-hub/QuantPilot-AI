@@ -12,6 +12,7 @@ import {
 import { readSavedBaseCurrency, saveBaseCurrency, type DisplayCurrency } from "@/lib/format";
 import { usePreferences } from "@/lib/preferences";
 import { useViewer } from "@/lib/viewer";
+import { describeWeeklyDigestPush } from "@/features/signals/weeklyDigestDeliveryCopy";
 import { BriefMarkdown } from "@/components/BriefMarkdown";
 import { InfoTip, useToast } from "@/components/motion";
 import {
@@ -136,25 +137,7 @@ export function WeeklyDigestCard() {
     try {
       const res = await pushWeeklyDigest({ base_currency: currency, dedupe: true });
       const d = res.dispatch;
-      if (d.sent_count > 0) {
-        toast({
-          tone: "success",
-          title: `周报 ${res.period_key} 已推送（成功 ${d.sent_count} 个通道）`,
-          description: `去重跳过 ${d.deduped_count} 个 · 未配置跳过 ${d.skipped_count} 个`,
-        });
-      } else if (d.deduped_count > 0) {
-        toast({
-          tone: "info",
-          title: `本周周报 ${res.period_key} 已推送过（幂等拦截 ${d.deduped_count} 个通道）`,
-          description: "AlertLedger 保证同一自然周不重复打扰。",
-        });
-      } else {
-        toast({
-          tone: "warn",
-          title: "尚未配置外部通知通道（Resend / PushPlus / Discord）",
-          description: "可在系统配置或环境变量中填入任一通道密钥，或直接点击左侧「复制 Markdown」分享。",
-        });
-      }
+      toast(describeWeeklyDigestPush(res.period_key, d));
     } catch (err) {
       const e = err as ApiError;
       toast({ tone: "danger", title: "推送周报失败", description: e.message });
@@ -164,6 +147,8 @@ export function WeeklyDigestCard() {
   };
 
   const navRedacted = activePf != null && activePf.total_nav == null && !canAccessPrivate;
+  const journalAmountRedacted =
+    !canAccessPrivate && (activeJournalFx?.realized_7d_pnl == null || data?.journal.closed_roundtrips_7d == null);
 
   return (
     <Card>
@@ -290,7 +275,7 @@ export function WeeklyDigestCard() {
                   "登录后查看持仓金额明细"
                 ) : (
                   <>
-                    持仓 {activePf.holdings_count} 只 · 现金{" "}
+                    持仓 {activePf.holdings_count ?? "—"} 只 · 现金{" "}
                     {fmtPrivateMoney(activePf.cash, 0, currency, privacyMasked)}
                   </>
                 )}
@@ -325,20 +310,28 @@ export function WeeklyDigestCard() {
             <div className="rounded-subcard border border-line/70 bg-panelAlt/55 px-3.5 py-2.5">
               <div className="text-nano text-muted">近 7 日先买先卖配对成交与滑点</div>
               <div className="mt-1 text-body font-bold text-ink">
-                {fmtPrivateMoney(
-                  activeJournalFx?.realized_7d_pnl ?? 0,
-                  2,
-                  currency,
-                  privacyMasked,
-                  true,
-                )}
+                {journalAmountRedacted
+                  ? "私有成交已脱敏"
+                  : fmtPrivateMoney(
+                      activeJournalFx?.realized_7d_pnl ?? 0,
+                      2,
+                      currency,
+                      privacyMasked,
+                      true,
+                    )}
               </div>
               <div className="mt-0.5 text-nano text-muted">
-                闭环 {data.journal.closed_roundtrips_7d} 笔 · 胜率{" "}
-                {data.journal.win_rate_pct != null ? `${data.journal.win_rate_pct.toFixed(1)}%` : "—"} · 滑点{" "}
-                {data.journal.avg_slippage_bps != null
-                  ? `${data.journal.avg_slippage_bps >= 0 ? "+" : ""}${data.journal.avg_slippage_bps.toFixed(1)}bps`
-                  : "—"}
+                {journalAmountRedacted ? (
+                  "成交笔数、盈亏与滑点仅对已授权管理员可见"
+                ) : (
+                  <>
+                    闭环 {data.journal.closed_roundtrips_7d} 笔 · 胜率{" "}
+                    {data.journal.win_rate_pct != null ? `${data.journal.win_rate_pct.toFixed(1)}%` : "—"} · 滑点{" "}
+                    {data.journal.avg_slippage_bps != null
+                      ? `${data.journal.avg_slippage_bps >= 0 ? "+" : ""}${data.journal.avg_slippage_bps.toFixed(1)}bps`
+                      : "—"}
+                  </>
+                )}
               </div>
             </div>
 

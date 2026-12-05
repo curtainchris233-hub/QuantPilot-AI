@@ -84,6 +84,9 @@ describe("health presentation never treats readiness or roles as healthy", () =>
     expect(
       deriveHealthStatus(missingDatabase, 0, false, null, false),
     ).toMatchObject({ state: "unknown" });
+    expect(
+      deriveHealthStatus(health({ database_connected: null }), 0, false, null, false),
+    ).toMatchObject({ state: "unknown" });
 
     expect(
       deriveHealthStatus(health({ database_connected: false }), 0, false, null, false),

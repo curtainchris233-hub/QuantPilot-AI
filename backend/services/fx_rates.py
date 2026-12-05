@@ -1,7 +1,7 @@
 """Cross-Market Multi-Currency FX Snapshot & Zero-Residual Attribution Service (`v3.7` PR-B).
 
 Supports `CNY` (default display currency per user preference), `USD`, `HKD`, and `USDT` (`USDC`):
-- Fetches zero-key FX pairs (`CNY=X` for `USD/CNY`, `HKD=X` for `USD/HKD`, `USDT-USD`) via
+- Fetches policy-gated FX pairs (`CNY=X` for `USD/CNY`, `HKD=X` for `USD/HKD`, `USDT-USD`) via
   `DataGateway` with 600s TTL cache.
 - When upstream FX quotes are offline/unavailable, falls back to conservative reference anchor
   rates and explicitly stamps `fx_quality = "STATIC_FALLBACK"` (never silent).

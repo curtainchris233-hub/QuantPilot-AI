@@ -5,15 +5,19 @@ import { useRouter, useSearchParams } from "next/navigation";
 import {
   ApiError,
   createShadowSession,
+  fetchBacktestResult,
   fetchStrategies,
+  fetchShadowSessions,
   fetchWatchlist,
   fetchWatchlistGroups,
+  fetchWalkForwardResult,
   runBacktest,
   runBatchStrategyScan,
   runWalkForwardValidation,
   submitLocalJob,
   type BacktestResult,
   type BatchValidateResponse,
+  type ShadowSessionItem,
   type Strategy,
   type WalkForwardResponse,
   type WatchlistGroup,
@@ -35,10 +39,21 @@ import {
   isStrategyApplicableToMarket,
   num,
   parseLabTab,
+  walkForwardUnlocksPaper,
   type LabTab,
   type LoadState,
   type StrategyForm,
 } from "./strategyHelpers";
+import {
+  clearStrategyTaskSnapshot,
+  draftMatchesQuery,
+  readStrategyTaskDraft,
+  writeStrategyTaskSnapshot,
+} from "./strategyTaskSnapshot";
+import {
+  backtestMatchesStrategyForm,
+  walkForwardMatchesStrategyForm,
+} from "./strategyTaskIdentity";
 
 export function useStrategyLabState() {
   const router = useRouter();
@@ -68,8 +83,13 @@ export function useStrategyLabState() {
   const [batchState, setBatchState] = useState<LoadState<BatchValidateResponse>>({ state: "idle" });
   const [fillingWatchlist, setFillingWatchlist] = useState(false);
   const [watchGroups, setWatchGroups] = useState<WatchlistGroup[]>([]);
+  const [shadowSessions, setShadowSessions] = useState<ShadowSessionItem[]>([]);
+  const [referenceError, setReferenceError] = useState<string | null>(null);
   const [deployingShadow, setDeployingShadow] = useState(false);
   const autoRanRef = useRef(false);
+  const snapshotHydratedRef = useRef(false);
+  const walkForwardSplitsUsedRef = useRef("3");
+  const [taskSnapshotReady, setTaskSnapshotReady] = useState(false);
 
   const [jobsDrawerOpen, setJobsDrawerOpen] = useState(false);
   const [syncModalOpen, setSyncModalOpen] = useState(false);
@@ -103,6 +123,119 @@ export function useStrategyLabState() {
     setForm((prev) => (prev.symbol === resolved ? prev : { ...prev, symbol: resolved }));
   }, [querySym]);
 
+  useEffect(() => {
+    if (snapshotHydratedRef.current) return;
+    snapshotHydratedRef.current = true;
+    if (typeof window === "undefined") {
+      setTaskSnapshotReady(true);
+      return;
+    }
+    const draft = readStrategyTaskDraft(window.sessionStorage);
+    if (!draft || !draftMatchesQuery(draft, querySym)) {
+      setTaskSnapshotReady(true);
+      return;
+    }
+
+    autoRanRef.current = true;
+    setForm(draft.form);
+    setWfSplits(draft.wfSplits);
+    walkForwardSplitsUsedRef.current = draft.wfSplits;
+    setResult({ state: "loading" });
+    let active = true;
+    void (async () => {
+      try {
+        const storedResult = await fetchBacktestResult(draft.backtestResultId);
+        if (!active) return;
+        if (!backtestMatchesStrategyForm(draft.form, storedResult)) {
+          throw new ApiError("服务端返回的任务结果与刷新前配置不一致，已停止恢复。", {
+            code: "RESULT_IDENTITY_MISMATCH",
+          });
+        }
+        setResult({ state: "ready", data: storedResult });
+
+        if (!draft.walkForwardResultId) return;
+        try {
+          const storedWf = await fetchWalkForwardResult(draft.walkForwardResultId);
+          if (!active) return;
+          if (
+            !walkForwardMatchesStrategyForm(
+              draft.form,
+              storedResult,
+              storedWf,
+              draft.wfSplits,
+            )
+          ) {
+            throw new ApiError("服务端返回的样本外结果与刷新前任务不一致，已停止恢复。", {
+              code: "WALK_FORWARD_IDENTITY_MISMATCH",
+            });
+          }
+          setWfState({ state: "ready", data: storedWf });
+        } catch (error) {
+          if (!active) return;
+          const apiError = error as ApiError;
+          setWfState({
+            state: "error",
+            error: apiError.message || "样本外结果恢复失败。",
+            code: apiError.code,
+          });
+        }
+      } catch (error) {
+        if (!active) return;
+        const apiError = error as ApiError;
+        setResult({
+          state: "error",
+          error: apiError.message || "原任务结果恢复失败，请重新运行。",
+          code: apiError.code,
+        });
+        clearStrategyTaskSnapshot(window.sessionStorage);
+      }
+    })();
+    setTaskSnapshotReady(true);
+    return () => {
+      active = false;
+    };
+  }, [querySym]);
+
+  useEffect(() => {
+    if (!taskSnapshotReady || typeof window === "undefined") return;
+    const readyResult = result.state === "ready" ? result.data : null;
+    const readyWf = wfState.state === "ready" ? wfState.data : null;
+    if (!readyResult && !readyWf) return;
+    if (readyResult && !backtestMatchesStrategyForm(form, readyResult)) return;
+    const wfMatches =
+      readyWf !== null &&
+      walkForwardMatchesStrategyForm(form, readyResult, readyWf, wfSplits) &&
+      walkForwardSplitsUsedRef.current === wfSplits;
+    writeStrategyTaskSnapshot(window.sessionStorage, {
+      form,
+      wfSplits,
+      result: readyResult,
+      wfResult: wfMatches ? readyWf : null,
+    });
+  }, [form, result, taskSnapshotReady, wfSplits, wfState]);
+
+  useEffect(() => {
+    if (!taskSnapshotReady || result.state !== "ready") return;
+    if (backtestMatchesStrategyForm(form, result.data)) return;
+    setResult({ state: "idle" });
+    setWfState({ state: "idle" });
+    setFilledDefaults([]);
+    if (typeof window !== "undefined") clearStrategyTaskSnapshot(window.sessionStorage);
+  }, [form, result, taskSnapshotReady]);
+
+  useEffect(() => {
+    if (!taskSnapshotReady || wfState.state !== "ready") return;
+    const readyResult = result.state === "ready" ? result.data : null;
+    if (
+      walkForwardSplitsUsedRef.current === wfSplits &&
+      walkForwardMatchesStrategyForm(form, readyResult, wfState.data, wfSplits)
+    ) {
+      return;
+    }
+    setWfState({ state: "idle" });
+    if (typeof window !== "undefined") clearStrategyTaskSnapshot(window.sessionStorage);
+  }, [form, result, taskSnapshotReady, wfSplits, wfState]);
+
   const loadStrategies = useCallback(async () => {
     setStrategies({ state: "loading" });
     try {
@@ -124,11 +257,42 @@ export function useStrategyLabState() {
   useEffect(() => {
     if (!viewerReady || !canAccessPrivate) {
       setWatchGroups([]);
+      setShadowSessions([]);
+      setReferenceError(null);
       return;
     }
-    fetchWatchlistGroups()
-      .then((res) => setWatchGroups(res.groups || []))
-      .catch(() => {});
+    setWatchGroups([]);
+    setShadowSessions([]);
+    setReferenceError(null);
+    let active = true;
+    void Promise.allSettled([fetchWatchlistGroups(), fetchShadowSessions()]).then(
+      ([watchResult, shadowResult]) => {
+        if (!active) return;
+        const errors: string[] = [];
+        if (watchResult.status === "fulfilled") {
+          setWatchGroups(watchResult.value.groups || []);
+        } else {
+          errors.push(
+            watchResult.reason instanceof ApiError
+              ? `自选分组：${watchResult.reason.message}`
+              : "自选分组读取失败",
+          );
+        }
+        if (shadowResult.status === "fulfilled") {
+          setShadowSessions(shadowResult.value.sessions || []);
+        } else {
+          errors.push(
+            shadowResult.reason instanceof ApiError
+              ? `影子盘：${shadowResult.reason.message}`
+              : "影子盘记录读取失败",
+          );
+        }
+        setReferenceError(errors.length > 0 ? errors.join("；") : null);
+      },
+    );
+    return () => {
+      active = false;
+    };
   }, [viewerReady, canAccessPrivate]);
 
   const currentMarket = useMemo(() => inferMarketCode(form.symbol), [form.symbol]);
@@ -195,6 +359,9 @@ export function useStrategyLabState() {
       rememberSymbolGlobal(cleanSym);
       const ccy = inferCurrencyFromSymbol(cleanSym);
       setResult({ state: "loading" });
+      setWfState({ state: "idle" });
+      setFilledDefaults([]);
+      if (typeof window !== "undefined") clearStrategyTaskSnapshot(window.sessionStorage);
       const cap = num(activeForm.initial_capital);
       const comm = num(activeForm.commission);
       setFilledDefaults([
@@ -219,7 +386,13 @@ export function useStrategyLabState() {
   );
 
   useEffect(() => {
-    if (tab === "single" && strategies.state === "ready" && !autoRanRef.current) {
+    if (
+      (tab === "single" || tab === "walk_forward") &&
+      strategies.state === "ready" &&
+      taskSnapshotReady &&
+      !autoRanRef.current &&
+      result.state === "idle"
+    ) {
       autoRanRef.current = true;
       const sym = querySym ? normalizeSymbolInput(querySym) : getLastSymbol(DEFAULT_FORM.symbol);
       const symMarket = inferMarketCode(sym);
@@ -230,14 +403,31 @@ export function useStrategyLabState() {
           : strategies.data.find((s) => isStrategyApplicableToMarket(s, symMarket))?.id || form.strategy_id;
       runSingle({ ...form, symbol: sym, strategy_id: chosenId });
     }
-  }, [tab, strategies, form, querySym, runSingle]);
+  }, [tab, strategies, form, querySym, result.state, runSingle, taskSnapshotReady]);
 
   const runWalkForward = async () => {
     const cleanSym = normalizeSymbolInput(form.symbol);
     if (!cleanSym) return;
     if (cleanSym !== form.symbol) patch({ symbol: cleanSym });
+    if (
+      result.state !== "ready" ||
+      !backtestMatchesStrategyForm(form, result.data)
+    ) {
+      setWfState({
+        state: "error",
+        code: "BACKTEST_REQUIRED",
+        error: "请先完成同一标的、同一策略、同一区间与同一执行参数的历史回测，样本外验证未解锁。",
+      });
+      toast({
+        tone: "danger",
+        title: "样本外验证尚未解锁",
+        description: "先完成同一任务的历史回测，失败或参数已变更的结果不能进入下一步。",
+      });
+      return;
+    }
     rememberSymbolGlobal(cleanSym);
     setWfState({ state: "loading" });
+    walkForwardSplitsUsedRef.current = wfSplits;
     try {
       const data = await runWalkForwardValidation({
         symbol: cleanSym,
@@ -321,12 +511,31 @@ export function useStrategyLabState() {
     }
     const sym = normalizeSymbolInput(targetSymbol || form.symbol);
     if (!sym) return;
+    const backtestPermitsSandbox =
+      result.state === "ready" &&
+      backtestMatchesStrategyForm(form, result.data) &&
+      normalizeSymbolInput(result.data.request.symbol) === sym &&
+      result.data.research_verdict?.can_send_to_shadow_sandbox === true;
+    const walkForwardPermitsSandbox =
+      wfState.state === "ready" &&
+      walkForwardUnlocksPaper(form, result, wfState, wfSplits) &&
+      normalizeSymbolInput(wfState.data.symbol) === sym;
+    if (!backtestPermitsSandbox && !walkForwardPermitsSandbox) {
+      toast({
+        tone: "danger",
+        title: "研究裁决尚未允许进入模拟沙盒",
+        description:
+          "只有同一标的、策略、周期和全部执行参数的当前回测裁决允许，或同一任务的样本外验证明确通过后，才能创建影子盘。",
+      });
+      return;
+    }
     setDeployingShadow(true);
     const exec = commonExecPayload();
     try {
       const res = await createShadowSession({
         symbol: sym,
         strategy_id: form.strategy_id,
+        track: "SANDBOX_EXPLORATORY",
         interval: "1d",
         initial_capital: exec.initial_capital,
         stop_loss_pct: exec.stop_loss_pct ?? 0.06,
@@ -337,6 +546,10 @@ export function useStrategyLabState() {
         closed_bars_only: exec.closed_bars_only,
         max_allowed_dd_pct: 12.0,
       });
+      setShadowSessions((prev) => [
+        res.session,
+        ...prev.filter((session) => session.id !== res.session.id),
+      ]);
       toast({
         tone: "success",
         title: `已送入研究探索沙盒影子盘「${res.session.name}」`,
@@ -439,6 +652,8 @@ export function useStrategyLabState() {
     batchState,
     fillingWatchlist,
     watchGroups,
+    shadowSessions,
+    referenceError,
     deployingShadow,
     jobsDrawerOpen,
     setJobsDrawerOpen,
@@ -459,5 +674,6 @@ export function useStrategyLabState() {
     handleFormSubmit,
     deployToShadow,
     handleQueueAsyncJob,
+    taskSnapshotReady,
   };
 }

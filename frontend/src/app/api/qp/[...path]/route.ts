@@ -570,6 +570,7 @@ async function proxyRequest(
       (path[0] === "market" && path[1] === "stream");
     const isLongRoute =
       path[0] === "jobs" ||
+      (path[0] === "screener" && path[1] === "scan") ||
       (path[0] === "reports" && path[1] === "daily" && path[2] === "generate") ||
       (path[0] === "monitor" && path[1] === "scan") ||
       (path[0] === "engine" &&

@@ -11,9 +11,18 @@ export type DataSourceRegistryEntry = {
   name_zh: string;
   tier: "S0" | "S1" | "S2" | "S3" | string;
   tier_label_zh: string;
-  entitlement: "FREE_PUBLIC" | "USER_KEY_OPTIONAL" | "LOCAL_ONLY" | "UNAVAILABLE" | string;
+  entitlement: "PUBLIC_SOURCE" | "USER_KEY_OPTIONAL" | "LOCAL_PRIVATE" | "UNAVAILABLE" | string;
   configured: boolean;
   available: boolean;
+  authorization_status: "VERIFIED_PUBLIC" | "LICENSED" | "USER_AUTHORIZED" | "NOT_VERIFIED" | "PROHIBITED" | "UNREGISTERED" | "LOCAL_PRIVATE" | "UNAVAILABLE" | string;
+  authorization_label_zh: string;
+  authorization_note_zh: string;
+  access_scope: "PUBLIC_DISPLAY" | "RESEARCH_ONLY" | "PROHIBITED" | "EXTERNAL_LINK_ONLY" | "OPTIONAL_UNVERIFIED" | "NOT_REGISTERED" | "LOCAL_PRIVATE" | "UNLICENSED" | string;
+  access_scope_label_zh: string;
+  public_display_allowed: boolean;
+  research_network_allowed: boolean;
+  production_network_allowed: boolean;
+  fallback_allowed: boolean;
   markets: string[];
   market_labels_zh: string[];
   delay_label_zh: string;
@@ -25,13 +34,20 @@ export type DataSourceRegistryEntry = {
 
 export type DataSourceCatalogResponse = {
   as_of: string;
+  view_scope?: "public" | "owner" | string;
+  private_sources_included?: boolean;
   summary_zh: string;
   honesty_pledge_zh: string;
   tiers: Array<{ code: string; label_zh: string; plain_desc_zh: string }>;
+  access_scopes?: Array<{ code: string; label_zh: string; plain_desc_zh: string }>;
   counts: {
     total: number;
-    free_active: number;
+    display_authorized: number;
+    research_only: number;
+    prohibited: number;
+    not_registered: number;
     optional_configured: number;
+    local_private: number;
     unlicensed_paid: number;
   };
   sources: DataSourceRegistryEntry[];
@@ -160,6 +176,8 @@ export type CompanyEventsResponse = {
   cik?: string | null;
   quality_status: string;
   source_tier: string;
+  source_authorization_status?: string;
+  public_display_allowed?: boolean;
   plain_summary_zh: string;
   themes: Array<{
     theme_id: string;

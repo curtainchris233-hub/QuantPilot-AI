@@ -13,7 +13,14 @@ from __future__ import annotations
 from typing import Any, Dict, List, Optional
 
 import database
-from models.engine_models import EngineDeployment, EngineVirtualOrder
+from engine.deployments.deployment_runner import (
+    build_public_deployment_query,
+    public_deployment_ids_query,
+)
+from models.engine_models import (
+    EngineDeployment,
+    EngineVirtualOrder,
+)
 from models.trading import ExecutionOrder, StrategyPosition
 
 
@@ -109,6 +116,7 @@ def build_deviation_and_ownership_audit(
     *,
     account_id: Optional[int] = None,
     deployment_id: Optional[int] = None,
+    public_only: bool = False,
 ) -> Dict[str, Any]:
     """Build unified execution slippage deviation (bps) & position ownership isolation report."""
     database.ensure_engine_tables()
@@ -119,6 +127,11 @@ def build_deviation_and_ownership_audit(
         vq = db.query(EngineVirtualOrder)
         if deployment_id is not None:
             vq = vq.filter(EngineVirtualOrder.deployment_id == int(deployment_id))
+        if public_only:
+            public_dep_ids = public_deployment_ids_query(db).filter(
+                EngineDeployment.is_archived.is_(False),
+            )
+            vq = vq.filter(EngineVirtualOrder.deployment_id.in_(public_dep_ids))
         v_orders = vq.order_by(EngineVirtualOrder.id.desc()).limit(250).all()
 
         v_filled = [o for o in v_orders if o.status == "FILLED" and o.slippage_bps is not None]
@@ -140,7 +153,11 @@ def build_deviation_and_ownership_audit(
         }
 
         # 2. Paper / Broker OMS Execution Slippage by Strategy
-        oq = db.query(ExecutionOrder).filter(ExecutionOrder.status.in_(("FILLED", "PARTIALLY_FILLED")))
+        oq = db.query(ExecutionOrder).filter(
+            ExecutionOrder.status.in_(("FILLED", "PARTIALLY_FILLED"))
+        )
+        if public_only:
+            oq = oq.filter(ExecutionOrder.id == -1)
         if account_id is not None:
             oq = oq.filter(ExecutionOrder.account_id == int(account_id))
         oms_orders = oq.order_by(ExecutionOrder.id.desc()).limit(300).all()
@@ -184,6 +201,8 @@ def build_deviation_and_ownership_audit(
 
         # 3. Per-Strategy vs Manual Position Ownership Breakdown
         pq = db.query(StrategyPosition).filter(StrategyPosition.quantity > 1e-9)
+        if public_only:
+            pq = pq.filter(StrategyPosition.id == -1)
         if account_id is not None:
             pq = pq.filter(StrategyPosition.account_id == int(account_id))
         pos_rows = pq.order_by(
@@ -208,15 +227,16 @@ def build_deviation_and_ownership_audit(
         ]
 
         # 4. Active Guardian Alerts
-        guardian_rows = (
-            db.query(EngineDeployment)
-            .filter(
+        guardian_q = db.query(EngineDeployment).filter(
+            EngineDeployment.is_archived.is_(False),
+            EngineDeployment.guardian_state.in_(("WATCH", "PAUSED_BY_GUARDIAN")),
+        )
+        if public_only:
+            guardian_q = build_public_deployment_query(db).filter(
                 EngineDeployment.is_archived.is_(False),
                 EngineDeployment.guardian_state.in_(("WATCH", "PAUSED_BY_GUARDIAN")),
             )
-            .order_by(EngineDeployment.updated_at.desc())
-            .all()
-        )
+        guardian_rows = guardian_q.order_by(EngineDeployment.updated_at.desc()).all()
         guardian_alerts = [
             {
                 "deployment_id": g.id,

@@ -11,6 +11,7 @@ from database import SessionLocal, init_db
 from decision.daily_report import generate_daily_report
 from models.monitor import NotificationDelivery
 from models.signal import DailyBrief, DailyReportDelivery
+from sentinel.delivery_status import DELIVERED, PROVIDER_ACCEPTED
 from sentinel.notify import dispatch_unified_notification, list_notification_deliveries
 from services.report_delivery import deliver_daily_report
 
@@ -201,14 +202,15 @@ def test_qp009_two_scheduled_days_same_day_rerun_and_twenty_notifications(monkey
             )
             assert [r.date_str for r in reports] == list(REPORT_DATES)
             assert len(deliveries) == 2
-            assert all(d.status == "SENT" for d in deliveries)
-            assert all(d.provider_message_id for d in deliveries)
+            assert all(d.status == PROVIDER_ACCEPTED for d in deliveries)
+            assert all(d.status != DELIVERED for d in deliveries)
+            assert all(d.provider_message_id == "qp009-provider-message" for d in deliveries)
             assert [d.report_date for d in deliveries] == list(REPORT_DATES)
         finally:
             db.close()
 
         # Twenty independently confirmed events enter the committed outbox and genuinely reach
-        # the configured provider. Provider acceptance and sink completion are both persisted.
+        # the configured provider. HTTP 204 proves acceptance, not inbox delivery.
         monkeypatch.setattr(settings, "DISCORD_WEBHOOK_URL", "https://discord.example.invalid/webhook/qp009")
         webhook_ok = MagicMock(status_code=204)
         confirmed = datetime.now(timezone.utc) - timedelta(seconds=1)
@@ -231,8 +233,9 @@ def test_qp009_two_scheduled_days_same_day_rerun_and_twenty_notifications(monkey
         delivered = list_notification_deliveries(limit=50)
         rows = [r for r in delivered["items"] if str(r["symbol"]).startswith("QP09")]
         assert len(rows) == 20
-        assert all(r["status"] == "SENT" for r in rows)
-        assert all(r["provider_message_id"] for r in rows)
+        assert all(r["status"] == PROVIDER_ACCEPTED for r in rows)
+        assert all(r["delivery_stage"] == PROVIDER_ACCEPTED for r in rows)
+        assert all(r["provider_message_id"] is None for r in rows)
         handoff_p95 = _p95([r["confirm_to_handoff_ms"] for r in rows])
         sent_p95 = _p95([r["confirm_to_sent_ms"] for r in rows])
         print(

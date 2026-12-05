@@ -2,7 +2,7 @@
 
 import { useMemo, useState } from "react";
 import clsx from "clsx";
-import { Activity, FileText, Lock, Sparkles, Star, TriangleAlert } from "lucide-react";
+import { Activity, ChevronDown, FileText, Lock, Sparkles, Star, TriangleAlert } from "lucide-react";
 import { fetchBars, fetchQuote, type Bar, type Quote } from "@/lib/api";
 import { useResource } from "@/hooks/useResource";
 import { useMarketSessions } from "@/lib/marketPulse";
@@ -395,55 +395,66 @@ export function ScreenerPreviewPanel({ data, className }: { data: ScreenerData; 
         </div>
       </div>
 
-      <div className="border-t border-line px-4 py-2">
-        <h3 className="flex items-center gap-1 text-label font-semibold text-ink">
-          <Sparkles className="h-3.5 w-3.5 text-accent" aria-hidden />
-          分析完整度
-        </h3>
-        <dl className="mt-1 grid grid-cols-[5.5rem_minmax(0,1fr)] gap-x-2 gap-y-0.5 text-micro leading-relaxed">
-          <dt className="text-muted">总体结论</dt>
-          <dd className={analysisComplete ? "text-positive" : "text-caution"}>
-            {analysisStatusLabelZh(item)} · {item.analysis_status_reason_zh || "后端未返回具体原因"}
-          </dd>
-          <dt className="text-muted">财务覆盖</dt>
-          <dd className="text-inkSoft">
-            {financialCoverage.summary} · {financialCoverage.detail}
-          </dd>
-          <dt className="text-muted">财务缺失</dt>
-          <dd className="text-inkSoft">
-            {item.investment_unavailable_input_labels_zh?.length
-              ? item.investment_unavailable_input_labels_zh.join("、")
-              : "无"}
-          </dd>
-          <dt className="text-muted">财务不适用</dt>
-          <dd className="text-inkSoft">
-            {item.not_applicable_input_labels_zh?.length
-              ? item.not_applicable_input_labels_zh.join("、")
-              : "无"}
-          </dd>
-          <dt className="text-muted">风险缺失</dt>
-          <dd className="text-inkSoft">
-            {item.risk_unavailable_input_labels_zh?.length
-              ? item.risk_unavailable_input_labels_zh.join("、")
-              : "无"}
-          </dd>
-          {item.risk_not_applicable_input_labels_zh?.length ? (
-            <>
-              <dt className="text-muted">风险不适用</dt>
-              <dd className="text-inkSoft">
-                {item.risk_not_applicable_input_labels_zh.join("、")}
-              </dd>
-            </>
-          ) : null}
-          <dt className="text-muted">PE 状态</dt>
-          <dd className="text-inkSoft">{peTtmStatusLabelZh(item)}</dd>
-          <dt className="text-muted">未来财报</dt>
-          <dd className="text-inkSoft">{nextEarningsLabelZh(item)}</dd>
-        </dl>
-        <p className="mt-1 text-nano leading-relaxed text-muted">
-          财务覆盖率只按适用输入计算；资产类型不适用或亏损造成的非适用项不计入缺失，也不会被算作 100% 完整。
-        </p>
-      </div>
+      <details className="group border-t border-line px-4 py-2">
+        <summary className="flex cursor-pointer list-none items-center justify-between gap-2 text-label font-semibold text-ink marker:content-none [&::-webkit-details-marker]:hidden">
+          <span className="flex min-w-0 items-center gap-1">
+            <Sparkles className="h-3.5 w-3.5 shrink-0 text-accent" aria-hidden />
+            <span>分析完整度</span>
+            <span className={clsx("truncate text-nano font-normal", analysisComplete ? "text-positive" : "text-caution")}>
+              {analysisStatusLabelZh(item)} · 财务覆盖 {financialCoverage.summary}
+            </span>
+          </span>
+          <ChevronDown
+            className="h-3.5 w-3.5 shrink-0 text-muted transition-transform duration-fast group-open:rotate-180"
+            aria-hidden
+          />
+        </summary>
+        <div className="mt-2 border-t border-line/70 pt-2">
+          <dl className="grid grid-cols-[5.5rem_minmax(0,1fr)] gap-x-2 gap-y-0.5 text-micro leading-relaxed">
+            <dt className="text-muted">总体结论</dt>
+            <dd className={analysisComplete ? "text-positive" : "text-caution"}>
+              {analysisStatusLabelZh(item)} · {item.analysis_status_reason_zh || "后端未返回具体原因"}
+            </dd>
+            <dt className="text-muted">财务覆盖</dt>
+            <dd className="text-inkSoft">
+              {financialCoverage.summary} · {financialCoverage.detail}
+            </dd>
+            <dt className="text-muted">财务缺失</dt>
+            <dd className="text-inkSoft">
+              {item.investment_unavailable_input_labels_zh?.length
+                ? item.investment_unavailable_input_labels_zh.join("、")
+                : "无"}
+            </dd>
+            <dt className="text-muted">财务不适用</dt>
+            <dd className="text-inkSoft">
+              {item.not_applicable_input_labels_zh?.length
+                ? item.not_applicable_input_labels_zh.join("、")
+                : "无"}
+            </dd>
+            <dt className="text-muted">风险缺失</dt>
+            <dd className="text-inkSoft">
+              {item.risk_unavailable_input_labels_zh?.length
+                ? item.risk_unavailable_input_labels_zh.join("、")
+                : "无"}
+            </dd>
+            {item.risk_not_applicable_input_labels_zh?.length ? (
+              <>
+                <dt className="text-muted">风险不适用</dt>
+                <dd className="text-inkSoft">
+                  {item.risk_not_applicable_input_labels_zh.join("、")}
+                </dd>
+              </>
+            ) : null}
+            <dt className="text-muted">PE 状态</dt>
+            <dd className="text-inkSoft">{peTtmStatusLabelZh(item)}</dd>
+            <dt className="text-muted">未来财报</dt>
+            <dd className="text-inkSoft">{nextEarningsLabelZh(item)}</dd>
+          </dl>
+          <p className="mt-1 text-nano leading-relaxed text-muted">
+            财务覆盖率只按适用输入计算；资产类型不适用或亏损造成的非适用项不计入缺失，也不会被算作 100% 完整。
+          </p>
+        </div>
+      </details>
 
       <div className="border-t border-line px-4 py-2">
         <h3 className="flex items-center gap-1 text-label font-semibold text-ink">

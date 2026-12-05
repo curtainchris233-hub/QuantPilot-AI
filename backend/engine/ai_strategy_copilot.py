@@ -27,6 +27,7 @@ import httpx
 
 import database
 from config import settings
+from data_gateway.pit_release_gate import assert_pit_release_allowed
 from engine.deployments.deployment_runner import create_deployment, step_deployment
 from engine.dsl_compiler import DEFAULT_DSL_FIELDS, DslSyntaxError, compile_strategy_dsl
 from engine.portfolio_runner import execute_portfolio_backtest_request
@@ -497,10 +498,12 @@ def synthesize_strategy_from_prompt(
     prompt: str,
     universe_ref: Optional[str] = None,
     use_llm: bool = True,
+    allow_llm: bool = True,
     verify_now: bool = True,
     period: str = "1y",
     initial_capital: float = 100000.0,
     bars_by_symbol_override: Optional[Mapping[str, Sequence[Mapping[str, Any]]]] = None,
+    public_only: bool = False,
 ) -> Dict[str, Any]:
     """Synthesize an AST-verified Strategy DSL from plain Chinese/English and optionally backtest it live."""
     clean_prompt = str(prompt or "").strip()
@@ -511,11 +514,13 @@ def synthesize_strategy_from_prompt(
     synthesis_mode = "DETERMINISTIC_QUANT_ENGINE"
     final_dsl = dict(baseline["dsl"])
 
-    if use_llm:
+    if use_llm and allow_llm:
         llm_dsl = _try_llm_refine_dsl(clean_prompt, baseline)
         if llm_dsl is not None:
             final_dsl = llm_dsl
             synthesis_mode = "LLM_AST_VERIFIED"
+    elif use_llm and not allow_llm:
+        synthesis_mode = "DETERMINISTIC_QUANT_ENGINE_AUTH_REQUIRED"
 
     # Final mandatory AST verification
     compiled = compile_strategy_dsl(final_dsl)
@@ -550,7 +555,11 @@ def synthesize_strategy_from_prompt(
                 bt_payload["min_bars_per_symbol"] = 20
                 bt_payload["warmup_bars"] = 20
 
-            bt_res = execute_portfolio_backtest_request(bt_payload, max_symbols_cap=25)
+            bt_res = execute_portfolio_backtest_request(
+                bt_payload,
+                max_symbols_cap=25,
+                public_only=public_only,
+            )
             readiness = _evaluate_shadow_readiness(bt_res)
             backtest_summary = {
                 "symbols_evaluated": bt_res.get("symbols_evaluated"),
@@ -616,6 +625,7 @@ def deploy_copilot_draft_to_shadow(
     if verdict not in ("PASS", "WARN", "REJECT"):
         verdict = "WARN"
 
+    assert_pit_release_allowed()
     database.ensure_engine_tables()
     db = database.SessionLocal()
     try:

@@ -1,17 +1,14 @@
-"""Unified Data Source Capability, Entitlement & Honesty Registry (`v4.6.0` · I01–I02).
+"""Unified data-source capability and authorization transparency registry.
 
-Classifies every active and planned market/intelligence data source into four clear tiers:
-- ``S0``: Official public filings, regulators, central banks, and exchange calendars
-  (SEC EDGAR, Federal Reserve H.15, FINRA public files, CNINFO/HKEXnews links).
-- ``S1``: User-authorized broker/exchange credentials (only active when user configures them).
-- ``S2``: Free public research feeds (Yahoo Finance, Tencent quotes, Nasdaq public summary,
-  CBOE CDN, OKX/Binance public spot, Stooq archive).
-- ``S3``: Observation-only / user-imported local files (strictly isolated from formal signals).
+Source availability, transport configuration, authentication and legal data-use
+authorization are separate facts.  A reachable public URL, a configured adapter or
+an API key never grants the right to display, redistribute or use data in production.
 
-Also explicitly declares high-cost licensed feeds (OPRA live options flow, SIP tick orderflow,
-real-time dark pool prints, institutional analyst consensus) as ``UNAVAILABLE`` when not
-subscribed so the UI explains honestly in plain Chinese what is free vs not subscribed,
-and never fabricates missing data.
+The registry therefore attaches policy-backed authorization metadata to every
+user-visible source.  Remote sources that are ``PROHIBITED`` or ``NOT_VERIFIED``
+are never presented as usable, live or authorized.  User-imported local files are
+private and are omitted from anonymous responses unless the caller explicitly has
+owner/admin access.
 """
 
 from __future__ import annotations
@@ -20,27 +17,120 @@ import os
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 
+from data_gateway.access_policy import (
+    AuthorizationStatus,
+    get_upstream_source_policy,
+)
+from data_gateway.source_guard import provider_authorization_summary
+
 SOURCE_TIER_META: Dict[str, Dict[str, str]] = {
     "S0": {
         "code": "S0",
-        "label_zh": "官方权威公开源",
-        "plain_desc_zh": "来自证监会、央行、交易所或监管机构的免费公开披露，最适合用来查财报和公告原文。",
+        "label_zh": "官方披露入口（展示授权仍需核验）",
+        "plain_desc_zh": "来自监管机构或交易所的官方页面。官方公开不等于本系统已获准抓取、缓存或公开展示其数据。",
     },
     "S1": {
         "code": "S1",
-        "label_zh": "你自行授权的券商/接口",
-        "plain_desc_zh": "需要你在设置里填入自己的账号或密钥才会启用，不填也能正常免费研究。",
+        "label_zh": "可选密钥 / 商业接口",
+        "plain_desc_zh": "填写密钥只代表完成接口配置，不代表数据使用、再分发或公开展示授权已经核验。",
     },
     "S2": {
         "code": "S2",
-        "label_zh": "免费公开行情研究源",
-        "plain_desc_zh": "零门槛免费可用的公开行情与新闻接口，可能有轻微延迟，适合日常看盘和研究。",
+        "label_zh": "公开接口研究源（授权待核验）",
+        "plain_desc_zh": "公开网页或接口通常有访问条款；在逐项授权核验前，只能按研究环境的受限策略使用。",
     },
     "S3": {
         "code": "S3",
         "label_zh": "本地上传 / 观察辅助源",
-        "plain_desc_zh": "你自己上传的表格或仅作观察提醒的辅助数据，系统不会拿它直接发正式交易信号。",
+        "plain_desc_zh": "你自己上传的表格仅供本人研究，不会被匿名接口读取，也不会直接生成正式交易信号。",
     },
+}
+
+ACCESS_SCOPE_META: Dict[str, Dict[str, str]] = {
+    "PUBLIC_DISPLAY": {
+        "code": "PUBLIC_DISPLAY",
+        "label_zh": "公开展示已授权",
+        "plain_desc_zh": "只有明确登记的逐能力授权，才允许在生产页面展示。",
+    },
+    "RESEARCH_ONLY": {
+        "code": "RESEARCH_ONLY",
+        "label_zh": "仅研究环境受限使用",
+        "plain_desc_zh": "数据授权尚未核验，只能在研究策略允许的范围内使用，不能公开展示。",
+    },
+    "PROHIBITED": {
+        "code": "PROHIBITED",
+        "label_zh": "明确禁止使用",
+        "plain_desc_zh": "上游条款明确禁止未经许可的自动抓取或使用，系统不得联网请求或展示。",
+    },
+    "EXTERNAL_LINK_ONLY": {
+        "code": "EXTERNAL_LINK_ONLY",
+        "label_zh": "仅提供官方外链",
+        "plain_desc_zh": "系统只提供官方页面入口，不在站内复制、缓存或展示数据。",
+    },
+    "OPTIONAL_UNVERIFIED": {
+        "code": "OPTIONAL_UNVERIFIED",
+        "label_zh": "可选密钥，授权未核验",
+        "plain_desc_zh": "是否配置密钥与是否获准使用数据相互独立。",
+    },
+    "NOT_REGISTERED": {
+        "code": "NOT_REGISTERED",
+        "label_zh": "未登记授权",
+        "plain_desc_zh": "尚未登记逐能力授权，默认拒绝联网请求和公开展示。",
+    },
+    "LOCAL_PRIVATE": {
+        "code": "LOCAL_PRIVATE",
+        "label_zh": "仅管理员 / 本机可见",
+        "plain_desc_zh": "仅本人研究使用；匿名接口不会返回该来源或任何导入元数据。",
+    },
+    "UNLICENSED": {
+        "code": "UNLICENSED",
+        "label_zh": "未接入付费源",
+        "plain_desc_zh": "未订阅或未接入，系统不会生成替代数字。",
+    },
+}
+
+_AUTHORIZATION_LABELS_ZH: Dict[str, str] = {
+    AuthorizationStatus.VERIFIED_PUBLIC.value: "公开展示已授权",
+    AuthorizationStatus.LICENSED.value: "商业授权已登记",
+    AuthorizationStatus.USER_AUTHORIZED.value: "用户授权已登记",
+    AuthorizationStatus.NOT_VERIFIED.value: "授权未核验",
+    AuthorizationStatus.PROHIBITED.value: "禁止使用",
+    "UNREGISTERED": "未登记授权",
+    "LOCAL_PRIVATE": "仅管理员 / 本机可见",
+    "UNAVAILABLE": "未接入",
+}
+
+_DISPLAY_ALLOWED_STATUSES = {
+    AuthorizationStatus.VERIFIED_PUBLIC,
+    AuthorizationStatus.LICENSED,
+    AuthorizationStatus.USER_AUTHORIZED,
+}
+
+_SOURCE_ACCESS_BINDINGS: Dict[str, tuple[tuple[str, str], ...]] = {
+    "sec_edgar": (("global_stock_data", "sec_edgar"),),
+    "federal_reserve_h15": (("global_stock_data", "us_macro"),),
+    "yahoo_finance": (
+        ("global_stock_data", "us_hk_bars"),
+        ("legacy_public_feeds", "market_bars"),
+        ("legacy_public_feeds", "market_quotes"),
+    ),
+    "tencent_cn_hk": (
+        ("a_stock_data", "a_quote"),
+        ("a_stock_data", "a_bars"),
+        ("global_stock_data", "hk_quote"),
+    ),
+    "crypto_spot_public": (
+        ("legacy_public_feeds", "market_bars"),
+        ("legacy_public_feeds", "market_quotes"),
+    ),
+}
+
+_OPTIONAL_SOURCE_IDS = {"user_broker_optional"}
+_EXTERNAL_LINK_SOURCE_IDS = {"cn_hk_official_disclosures"}
+_UNAVAILABLE_SOURCE_IDS = {
+    "opra_live_options_flow",
+    "sip_tick_orderflow",
+    "institutional_analyst_consensus",
 }
 
 
@@ -48,7 +138,214 @@ def _env_present(name: str) -> bool:
     return bool((os.getenv(name) or "").strip())
 
 
-def get_source_registry_entries() -> List[Dict[str, Any]]:
+def _authorization_snapshot(source_id: str) -> Dict[str, Any]:
+    """Resolve one registry entry against the deny-by-default access policy."""
+    if source_id == "USER_IMPORTED":
+        return {
+            "authorization_status": "LOCAL_PRIVATE",
+            "authorization_label_zh": _AUTHORIZATION_LABELS_ZH["LOCAL_PRIVATE"],
+            "authorization_note_zh": (
+                "仅允许当前管理员或本机用户阅读；匿名接口不会返回该来源、"
+                "数据集名称、标的列表、行数或更新时间。"
+            ),
+            "access_scope": "LOCAL_PRIVATE",
+            "access_scope_label_zh": ACCESS_SCOPE_META["LOCAL_PRIVATE"]["label_zh"],
+            "public_display_allowed": False,
+            "research_network_allowed": True,
+            "production_network_allowed": False,
+            "fallback_allowed": False,
+        }
+    if source_id in _UNAVAILABLE_SOURCE_IDS:
+        return {
+            "authorization_status": "UNAVAILABLE",
+            "authorization_label_zh": _AUTHORIZATION_LABELS_ZH["UNAVAILABLE"],
+            "authorization_note_zh": "未订阅或未接入该付费专业源；系统不会生成替代数据。",
+            "access_scope": "UNLICENSED",
+            "access_scope_label_zh": ACCESS_SCOPE_META["UNLICENSED"]["label_zh"],
+            "public_display_allowed": False,
+            "research_network_allowed": False,
+            "production_network_allowed": False,
+            "fallback_allowed": False,
+        }
+    if source_id in _OPTIONAL_SOURCE_IDS:
+        return {
+            "authorization_status": AuthorizationStatus.NOT_VERIFIED.value,
+            "authorization_label_zh": _AUTHORIZATION_LABELS_ZH[AuthorizationStatus.NOT_VERIFIED.value],
+            "authorization_note_zh": (
+                "密钥只证明接口已完成配置，不等同于数据使用或公开展示授权；"
+                "核验前不得作为已授权来源展示。"
+            ),
+            "access_scope": "OPTIONAL_UNVERIFIED",
+            "access_scope_label_zh": ACCESS_SCOPE_META["OPTIONAL_UNVERIFIED"]["label_zh"],
+            "public_display_allowed": False,
+            "research_network_allowed": False,
+            "production_network_allowed": False,
+            "fallback_allowed": False,
+        }
+    if source_id in _EXTERNAL_LINK_SOURCE_IDS:
+        return {
+            "authorization_status": AuthorizationStatus.NOT_VERIFIED.value,
+            "authorization_label_zh": _AUTHORIZATION_LABELS_ZH[AuthorizationStatus.NOT_VERIFIED.value],
+            "authorization_note_zh": (
+                "仅提供官方披露网页入口；系统不搬运、缓存或公开展示其公告内容。"
+            ),
+            "access_scope": "EXTERNAL_LINK_ONLY",
+            "access_scope_label_zh": ACCESS_SCOPE_META["EXTERNAL_LINK_ONLY"]["label_zh"],
+            "public_display_allowed": False,
+            "research_network_allowed": False,
+            "production_network_allowed": False,
+            "fallback_allowed": False,
+        }
+
+    bindings = _SOURCE_ACCESS_BINDINGS.get(source_id, ())
+    capabilities = []
+    for policy_source_id, capability_name in bindings:
+        policy = get_upstream_source_policy(policy_source_id)
+        capability = policy.capability(capability_name) if policy is not None else None
+        if capability is not None:
+            capabilities.append(capability)
+
+    if not capabilities:
+        return {
+            "authorization_status": "UNREGISTERED",
+            "authorization_label_zh": _AUTHORIZATION_LABELS_ZH["UNREGISTERED"],
+            "authorization_note_zh": "该来源尚未登记逐能力授权，默认拒绝生产请求与公开展示。",
+            "access_scope": "NOT_REGISTERED",
+            "access_scope_label_zh": ACCESS_SCOPE_META["NOT_REGISTERED"]["label_zh"],
+            "public_display_allowed": False,
+            "research_network_allowed": False,
+            "production_network_allowed": False,
+            "fallback_allowed": False,
+        }
+
+    statuses = {item.data_authorization for item in capabilities}
+    if AuthorizationStatus.PROHIBITED in statuses:
+        status = AuthorizationStatus.PROHIBITED
+        access_scope = "PROHIBITED"
+        note = "来源中至少有一项被上游条款明确禁止；按最严格状态拒绝联网请求、公开展示和正式信号使用。"
+    elif AuthorizationStatus.NOT_VERIFIED in statuses:
+        status = AuthorizationStatus.NOT_VERIFIED
+        access_scope = "RESEARCH_ONLY"
+        note = "数据使用与再分发授权尚未核验；仅研究环境可按策略受限使用，不得公开展示或作为已授权实时数据。"
+    elif statuses and statuses.issubset(_DISPLAY_ALLOWED_STATUSES):
+        status = sorted(statuses, key=lambda item: item.value)[0]
+        access_scope = "PUBLIC_DISPLAY"
+        note = "该来源的逐能力数据显示授权已登记。"
+    else:
+        status = AuthorizationStatus.NOT_VERIFIED
+        access_scope = "RESEARCH_ONLY"
+        note = "授权状态不完整，按未核验处理，不得公开展示。"
+
+    public_display_allowed = all(
+        item.public_display_allowed
+        and item.data_authorization in _DISPLAY_ALLOWED_STATUSES
+        for item in capabilities
+    )
+    research_network_allowed = all(
+        item.research_network_allowed
+        and item.data_authorization is not AuthorizationStatus.PROHIBITED
+        for item in capabilities
+    )
+    production_network_allowed = all(
+        item.production_network_allowed
+        and item.data_authorization in _DISPLAY_ALLOWED_STATUSES
+        for item in capabilities
+    )
+    fallback_allowed = all(
+        item.fallback_allowed
+        and item.data_authorization in _DISPLAY_ALLOWED_STATUSES
+        for item in capabilities
+    )
+    return {
+        "authorization_status": status.value,
+        "authorization_label_zh": _AUTHORIZATION_LABELS_ZH[status.value],
+        "authorization_note_zh": note,
+        "access_scope": access_scope,
+        "access_scope_label_zh": ACCESS_SCOPE_META[access_scope]["label_zh"],
+        "public_display_allowed": public_display_allowed,
+        "research_network_allowed": research_network_allowed,
+        "production_network_allowed": production_network_allowed,
+        "fallback_allowed": fallback_allowed,
+    }
+
+
+def _normalize_registry_entry(entry: Dict[str, Any]) -> Dict[str, Any]:
+    authorization = _authorization_snapshot(str(entry["source_id"]))
+    normalized = {**entry, **authorization}
+    normalized["available"] = bool(
+        authorization["public_display_allowed"]
+        or authorization["access_scope"] == "LOCAL_PRIVATE"
+    )
+    normalized["formal_signal_eligible"] = bool(
+        authorization["public_display_allowed"]
+        and entry.get("formal_signal_eligible", False)
+    )
+    return normalized
+
+
+def _provider_health_summary(
+    gateway_health: Optional[Dict[str, Any]],
+    *,
+    include_private: bool,
+) -> Dict[str, Any]:
+    providers = gateway_health.get("providers") if isinstance(gateway_health, dict) else None
+    provider_rows = providers if isinstance(providers, list) else []
+    if not include_private:
+        status_counts: Dict[str, int] = {}
+        for provider in provider_rows:
+            if not isinstance(provider, dict):
+                continue
+            status = str(provider.get("runtime_status") or provider.get("status") or "UNKNOWN")
+            status_counts[status] = status_counts.get(status, 0) + 1
+        return {
+            "scope": "anonymous_summary",
+            "detail_visibility": "aggregate_only",
+            "provider_count": len(provider_rows),
+            "observed_provider_count": sum(
+                count
+                for status, count in status_counts.items()
+                if status not in {"NOT_OBSERVED", "OPTIONAL_UNCONFIGURED", "UNCONFIGURED"}
+            ),
+            "connectivity_status_counts": dict(sorted(status_counts.items())),
+            "note_zh": (
+                "匿名视图只展示接口调用的聚合计数，不暴露提供方标识、"
+                "逐项状态、最近同步时间或内部失败原因。"
+            ),
+        }
+
+    sanitized = []
+    for provider in provider_rows:
+        if not isinstance(provider, dict):
+            continue
+        provider_id = str(provider.get("id") or "")
+        policy_authorization = provider_authorization_summary(provider_id)
+        authorization_status = provider.get("authorization_status")
+        if authorization_status is None:
+            authorization_status = policy_authorization["authorization_status"]
+        public_display_allowed = provider.get("public_display_allowed")
+        if public_display_allowed is None:
+            public_display_allowed = policy_authorization["public_display_allowed"]
+        sanitized.append(
+            {
+                "id": provider.get("id"),
+                "connectivity_status": provider.get("runtime_status") or provider.get("status"),
+                "last_attempt_at": provider.get("last_sync"),
+                "authorization_status": authorization_status,
+                "public_display_allowed": bool(public_display_allowed),
+            }
+        )
+    return {
+        "scope": "owner",
+        "detail_visibility": "admin_or_local",
+        "providers": sanitized,
+        "note_zh": (
+            "逐项状态只表示最近一次接口调用记录，不代表数据使用或公开展示授权；"
+            "这里不包含用户导入数据集名称、标的、行数或更新时间。"
+        ),
+    }
+
+
+def get_source_registry_entries(*, include_private: bool = False) -> List[Dict[str, Any]]:
     """Return authoritative static + env-aware data source capability definitions."""
     finnhub_ready = _env_present("FINNHUB_API_KEYS") or _env_present("FINNHUB_API_KEY")
     fred_ready = _env_present("FRED_API_KEY")
@@ -60,54 +357,54 @@ def get_source_registry_entries() -> List[Dict[str, Any]]:
         finnhub_ready or fred_ready or polygon_ready or fmp_ready or av_ready or alpaca_ready
     )
 
-    return [
+    entries = [
         # ---- S0 Official Free Public Sources ----
         {
             "source_id": "sec_edgar",
-            "name_zh": "美国证监会官方公告与财报库（SEC EDGAR）",
+            "name_zh": "美国证监会公开披露适配器（SEC EDGAR）",
             "tier": "S0",
             "tier_label_zh": SOURCE_TIER_META["S0"]["label_zh"],
-            "entitlement": "FREE_PUBLIC",
+            "entitlement": "PUBLIC_SOURCE",
             "configured": True,
-            "available": True,
+            "available": False,
             "markets": ["US"],
             "market_labels_zh": ["美股"],
-            "delay_label_zh": "官方披露后同步（无需付费）",
-            "capabilities_zh": ["年报/季报（10-K / 10-Q）", "重大事项公告（8-K）", "高管增减持记录（Form 4）"],
-            "plain_summary_zh": "免费直连美国证监会官方数据库，查美股财报原文和高管是否真金白银买卖。",
-            "limitations_zh": "仅覆盖在美上市或提交 SEC 报表的公司；不含付费分析师盈利预测。",
-            "formal_signal_eligible": True,
+            "delay_label_zh": "数据使用与展示授权未核验",
+            "capabilities_zh": ["10-K / 10-Q 披露字段", "8-K 披露字段", "Form 4 交易字段"],
+            "plain_summary_zh": "已配置 SEC 官方披露适配器，但公开展示授权尚未核验；当前只能按研究环境策略受限使用，不能当作已授权或实时可用数据。",
+            "limitations_zh": "授权未核验；不得进入生产公共页面或正式信号；公开页只保留官方入口链接。",
+            "formal_signal_eligible": False,
         },
         {
             "source_id": "federal_reserve_h15",
-            "name_zh": "美联储官方利率与宏观经济指标（Fed H.15 / SOFR / FRED）",
+            "name_zh": "美联储公开利率与宏观接口（H.15 / SOFR / FRED）",
             "tier": "S0",
             "tier_label_zh": SOURCE_TIER_META["S0"]["label_zh"],
-            "entitlement": "FREE_PUBLIC",
+            "entitlement": "PUBLIC_SOURCE",
             "configured": True,
-            "available": True,
+            "available": False,
             "markets": ["MACRO"],
             "market_labels_zh": ["宏观利率", "通胀就业"],
-            "delay_label_zh": "官方按工作日/月度公布",
-            "capabilities_zh": ["美债收益率曲线", "10年-2年利差与 SOFR", "美国 CPI 通胀与失业率/非农就业"],
-            "plain_summary_zh": "直接读取美联储 H.15、NY Fed 与 FRED 官方公开数据，实时跟踪利率、通胀与就业周期。",
-            "limitations_zh": "宏观通胀与就业指标按官方月度周期发布，非秒级变动。",
-            "formal_signal_eligible": True,
+            "delay_label_zh": "数据使用与展示授权未核验",
+            "capabilities_zh": ["美债收益率曲线字段", "10年-2年利差与 SOFR 字段", "CPI、失业率与非农字段"],
+            "plain_summary_zh": "已配置美联储与宏观公开接口，但授权核验尚未完成；数据不能被描述为已授权、实时或可直接公开展示。",
+            "limitations_zh": "授权未核验；应按研究策略受限使用，并由管理流程另行确认披露范围。",
+            "formal_signal_eligible": False,
         },
         {
             "source_id": "finra_public_short_ats",
-            "name_zh": "FINRA 官方做空仓位与场外周报口径",
+            "name_zh": "FINRA 做空与场外口径（参考说明）",
             "tier": "S0",
             "tier_label_zh": SOURCE_TIER_META["S0"]["label_zh"],
-            "entitlement": "FREE_PUBLIC",
+            "entitlement": "PUBLIC_SOURCE",
             "configured": True,
-            "available": True,
+            "available": False,
             "markets": ["US"],
             "market_labels_zh": ["美股"],
-            "delay_label_zh": "做空总仓位每半月公布；场外交易周报固定延迟 2–4 周",
-            "capabilities_zh": ["区分做空总仓位与当日卖空占比", "场外周报滞后复盘说明"],
-            "plain_summary_zh": "严格按美国金融业监管局官方定义展示，绝不把延迟周报冒充成“实时暗池大单”。",
-            "limitations_zh": "ATS 场外周报天然延迟 2–4 周，仅适合复盘参考。",
+            "delay_label_zh": "授权未登记：仅保留术语与风险说明",
+            "capabilities_zh": ["区分做空总仓位与当日卖空占比", "解释场外周报的 2–4 周滞后"],
+            "plain_summary_zh": "当前只保留 FINRA 口径说明和官方参考入口，不宣称已接入或可公开展示未经核验的数据。",
+            "limitations_zh": "未登记逐能力数据授权；任何具体数值缺失时保持空值。",
             "formal_signal_eligible": False,
         },
         {
@@ -115,65 +412,65 @@ def get_source_registry_entries() -> List[Dict[str, Any]]:
             "name_zh": "A 股巨潮资讯 / 港股披露易官方入口",
             "tier": "S0",
             "tier_label_zh": SOURCE_TIER_META["S0"]["label_zh"],
-            "entitlement": "FREE_PUBLIC",
+            "entitlement": "PUBLIC_SOURCE",
             "configured": True,
-            "available": True,
+            "available": False,
             "markets": ["CN", "HK"],
             "market_labels_zh": ["A 股", "港股"],
             "delay_label_zh": "直达交易所法定披露页",
             "capabilities_zh": ["直达法定公告原文", "财报与增减持官方检索"],
-            "plain_summary_zh": "为 A 股和港股提供一键直达官方披露网站的链接，方便核对公告原文，不搬运付费版权内容。",
-            "limitations_zh": "需要点开官方链接阅读完整 PDF 公告。",
+            "plain_summary_zh": "为 A 股和港股提供一键直达官方披露网站的链接；这不等同于系统已获准转载、缓存或展示公告内容。",
+            "limitations_zh": "仅官方外链模式，需点开官方页面阅读完整公告。",
             "formal_signal_eligible": False,
         },
         # ---- S2 Free Public Research Feeds ----
         {
             "source_id": "yahoo_finance",
-            "name_zh": "跨市场免费行情与历史 K 线（Yahoo / Nasdaq / CBOE）",
+            "name_zh": "跨市场行情研究适配器（Yahoo / Nasdaq / CBOE）",
             "tier": "S2",
             "tier_label_zh": SOURCE_TIER_META["S2"]["label_zh"],
-            "entitlement": "FREE_PUBLIC",
+            "entitlement": "PUBLIC_SOURCE",
             "configured": True,
-            "available": True,
+            "available": False,
             "markets": ["US", "HK", "CN", "MACRO"],
             "market_labels_zh": ["美股", "港股", "A 股", "全球指数"],
-            "delay_label_zh": "日线复权完整，盘中可能延迟约 15 分钟",
-            "capabilities_zh": ["跨市场日线/周线/月线及分钟线", "板块与主题强弱计算", "财报日期与期权链快照"],
-            "plain_summary_zh": "最省心的免费跨市场数据源，覆盖美股、港股、A 股及主要指数，支持前复权与异常校验。",
-            "limitations_zh": "属于免费公开行情，不保证毫秒级成交价；网络波动时会自动切换备用源。",
-            "formal_signal_eligible": True,
+            "delay_label_zh": "Yahoo 明确禁止：不得请求或展示",
+            "capabilities_zh": ["日线与分钟线字段定义", "板块强弱字段定义", "期权链字段定义"],
+            "plain_summary_zh": "该组适配器包含被上游条款明确禁止的 Yahoo 行情链路；不能把连通、免密钥或历史缓存写成已授权可用。",
+            "limitations_zh": "策略状态为 PROHIBITED：不得发起自动抓取、不得公开展示、不得用于正式信号；同组其他来源也尚未完成授权核验。",
+            "formal_signal_eligible": False,
         },
         {
             "source_id": "tencent_cn_hk",
-            "name_zh": "A 股与港股实时行情（腾讯公开行情）",
+            "name_zh": "A 股与港股公开行情适配器（腾讯）",
             "tier": "S2",
             "tier_label_zh": SOURCE_TIER_META["S2"]["label_zh"],
-            "entitlement": "FREE_PUBLIC",
+            "entitlement": "PUBLIC_SOURCE",
             "configured": True,
-            "available": True,
+            "available": False,
             "markets": ["CN", "HK"],
             "market_labels_zh": ["A 股", "港股"],
-            "delay_label_zh": "盘中准实时（秒级刷新）",
-            "capabilities_zh": ["A/H 盘中报价", "前复权日线", "市盈率/市净率/市值补全"],
-            "plain_summary_zh": "针对 A 股和港股优化的免费行情源，自动换算手数与涨跌停口径。",
-            "limitations_zh": "仅含公开盘口与日线，不含付费 Level-2 逐笔大单。",
-            "formal_signal_eligible": True,
+            "delay_label_zh": "授权未核验：不得公开展示",
+            "capabilities_zh": ["A/H 报价字段", "K 线字段", "估值补全字段"],
+            "plain_summary_zh": "腾讯公开网页接口的数据使用与再分发授权尚未核验，不能描述为已授权、实时或可直接展示。",
+            "limitations_zh": "仅研究环境可按策略受限使用；不得进入生产公共页面、备用展示链或正式信号。",
+            "formal_signal_eligible": False,
         },
         {
             "source_id": "crypto_spot_public",
-            "name_zh": "主流加密现货公开行情（OKX / Binance 公开接口）",
+            "name_zh": "加密现货公开接口适配器（OKX / Binance）",
             "tier": "S2",
             "tier_label_zh": SOURCE_TIER_META["S2"]["label_zh"],
-            "entitlement": "FREE_PUBLIC",
+            "entitlement": "PUBLIC_SOURCE",
             "configured": True,
-            "available": True,
+            "available": False,
             "markets": ["CRYPTO"],
             "market_labels_zh": ["加密现货"],
-            "delay_label_zh": "7×24 小时实时公开报价",
-            "capabilities_zh": ["现货实时价", "日线/4小时/1小时/分钟级 K 线", "现货成交量异动"],
-            "plain_summary_zh": "免密钥读取主流加密现货公开行情，只做现货研究与风控，不支持高杠杆合约实盘。",
-            "limitations_zh": "只读公开行情，不连接任何实盘资金钱包或私钥。",
-            "formal_signal_eligible": True,
+            "delay_label_zh": "授权未核验：不得公开展示",
+            "capabilities_zh": ["现货报价字段", "多周期 K 线字段", "成交量字段"],
+            "plain_summary_zh": "公开接口与免密钥不等于已获准公开展示；该组来源仍处于授权未核验状态。",
+            "limitations_zh": "不得作为已授权或实时数据展示；不连接实盘钱包或私钥。",
+            "formal_signal_eligible": False,
         },
         # ---- S1 Optional User-Authorized Feeds ----
         {
@@ -183,18 +480,18 @@ def get_source_registry_entries() -> List[Dict[str, Any]]:
             "tier_label_zh": SOURCE_TIER_META["S1"]["label_zh"],
             "entitlement": "USER_KEY_OPTIONAL",
             "configured": any_optional_key,
-            "available": any_optional_key,
+            "available": False,
             "markets": ["US", "MACRO"],
             "market_labels_zh": ["美股", "宏观"],
             "delay_label_zh": "取决于你自己填入的接口套餐",
             "capabilities_zh": ["可选机构级美股报价与分钟线", "可选 FMP 财报比率与估值补全", "可选 FRED 官方 API 序列"],
             "plain_summary_zh": (
-                "检测到你已配置部分可选增强密钥，系统会在需要时自动作为备用/增强源接入。"
+                "检测到你已配置部分可选增强密钥，但这只表示接口已配置，不代表数据使用或公开展示授权已核验。"
                 if any_optional_key
-                else "完全可选——不填也能免费使用全部核心看盘、研究和回测功能。"
+                else "这些密钥完全可选；填写密钥仍不能替代数据使用与再展示授权。"
             ),
-            "limitations_zh": "密钥仅保存在你的本地或安全服务端，不会暴露给浏览器。",
-            "formal_signal_eligible": True,
+            "limitations_zh": "密钥仅保存在本地或安全服务端；授权未核验前不得公开展示。",
+            "formal_signal_eligible": False,
         },
         # ---- S3 User Imported Local Files ----
         {
@@ -202,15 +499,15 @@ def get_source_registry_entries() -> List[Dict[str, Any]]:
             "name_zh": "你自己上传的本地行情表格（CSV / Parquet）",
             "tier": "S3",
             "tier_label_zh": SOURCE_TIER_META["S3"]["label_zh"],
-            "entitlement": "LOCAL_ONLY",
+            "entitlement": "LOCAL_PRIVATE",
             "configured": True,
             "available": True,
             "markets": ["US", "CN", "HK", "CRYPTO"],
             "market_labels_zh": ["任意自备数据"],
             "delay_label_zh": "由你上传的文件内容决定",
             "capabilities_zh": ["本地回测与参数研究", "无损导出备份"],
-            "plain_summary_zh": "仅限你自己在本地研究使用，系统会严格隔离，不会拿它混进正式买卖信号。",
-            "limitations_zh": "不能直接晋升为云端正式交易策略，避免不可复现数据误导交易。",
+            "plain_summary_zh": "仅限当前管理员或本机用户阅读；匿名接口不会返回这个来源或任何导入元数据。",
+            "limitations_zh": "不能直接晋升为云端正式交易策略，也不会混入正式买卖信号。",
             "formal_signal_eligible": False,
         },
         # ---- Explicitly Unlicensed Paid Feeds (HONEST UNAVAILABLE) ----
@@ -226,7 +523,7 @@ def get_source_registry_entries() -> List[Dict[str, Any]]:
             "market_labels_zh": ["美股期权"],
             "delay_label_zh": "当前未接入（需商业 OPRA 订阅）",
             "capabilities_zh": ["逐笔期权扫单", "实时隐含波动率曲面"],
-            "plain_summary_zh": "这是需要高额月费的交易所专业期权流数据。目前免费版未接入，因此系统只展示公开期权链快照，绝不编造“实时期权大单”。",
+            "plain_summary_zh": "这是需要高额月费的交易所专业期权流数据。当前未接入该付费源，系统不会用其他快照冒充实时流，也不会编造“实时期权大单”。",
             "limitations_zh": "未订阅付费源时保持诚实关闭状态。",
             "formal_signal_eligible": False,
         },
@@ -263,32 +560,70 @@ def get_source_registry_entries() -> List[Dict[str, Any]]:
             "formal_signal_eligible": False,
         },
     ]
+    normalized = [_normalize_registry_entry(entry) for entry in entries]
+    if not include_private:
+        normalized = [
+            entry for entry in normalized
+            if entry["access_scope"] != "LOCAL_PRIVATE"
+        ]
+    return normalized
 
 
-def build_data_source_catalog_report(gateway_health: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
-    """Assemble the complete user-facing data transparency & entitlement report."""
-    entries = get_source_registry_entries()
-    free_active = [e for e in entries if e["available"] and e["entitlement"] in ("FREE_PUBLIC", "LOCAL_ONLY")]
-    optional_keys = [e for e in entries if e["entitlement"] == "USER_KEY_OPTIONAL"]
-    unlicensed_paid = [e for e in entries if e["entitlement"] == "UNAVAILABLE"]
+def build_data_source_catalog_report(
+    gateway_health: Optional[Dict[str, Any]] = None,
+    *,
+    include_private: bool = False,
+) -> Dict[str, Any]:
+    """Assemble an authorization-first transparency report.
+
+    ``include_private`` may only be true after the request has passed the
+    admin/local-owner gate.  Anonymous callers receive no ``USER_IMPORTED``
+    entry and only aggregate provider-health counts.
+    """
+    entries = get_source_registry_entries(include_private=include_private)
+    display_authorized = [e for e in entries if e["public_display_allowed"]]
+    research_only = [e for e in entries if e["access_scope"] == "RESEARCH_ONLY"]
+    prohibited = [e for e in entries if e["access_scope"] == "PROHIBITED"]
+    not_registered = [
+        e for e in entries
+        if e["access_scope"] in {"NOT_REGISTERED", "EXTERNAL_LINK_ONLY"}
+    ]
+    optional_keys = [e for e in entries if e["access_scope"] == "OPTIONAL_UNVERIFIED"]
+    local_private = [e for e in entries if e["access_scope"] == "LOCAL_PRIVATE"]
+    unlicensed_paid = [e for e in entries if e["access_scope"] == "UNLICENSED"]
 
     return {
         "as_of": datetime.now(timezone.utc).isoformat(),
+        "view_scope": "owner" if include_private else "public",
+        "private_sources_included": bool(local_private),
         "tiers": list(SOURCE_TIER_META.values()),
+        "access_scopes": list(ACCESS_SCOPE_META.values()),
         "summary_zh": (
-            f"当前共有 {len(free_active)} 类免费/本地数据源可直接正常使用；"
-            f"另有 {len(unlicensed_paid)} 类高价付费专业数据未接入，系统已如实标注，绝不编造虚假数据。"
+            f"当前公开展示已授权 {len(display_authorized)} 类；"
+            f"仅研究环境受限使用 {len(research_only)} 类；"
+            f"明确禁止 {len(prohibited)} 类；"
+            f"未登记或仅提供官方外链 {len(not_registered)} 类；"
+            f"未接入付费源 {len(unlicensed_paid)} 类。"
+            "接口可连通、无需密钥或最近调用成功，均不代表已获得公开展示授权。"
         ),
         "honesty_pledge_zh": (
-            "透明承诺：所有行情与公告都写明来源和更新时间；没有付费授权的“实时暗池、逐笔主力大单、分析师目标价”"
-            "一律如实显示暂未接入，绝不用猜测数字冒充真实数据。"
+            "透明承诺：把“接口是否连通”“账号或密钥是否配置”“是否允许生产请求”和"
+            "“是否允许公开展示”分开说明。未核验、被禁止或未接入的数据不会被写成可用、"
+            "已授权或实时数据，也不会用猜测数字补空白。"
         ),
         "counts": {
             "total": len(entries),
-            "free_active": len(free_active),
+            "display_authorized": len(display_authorized),
+            "research_only": len(research_only),
+            "prohibited": len(prohibited),
+            "not_registered": len(not_registered),
             "optional_configured": sum(1 for e in optional_keys if e["configured"]),
+            "local_private": len(local_private),
             "unlicensed_paid": len(unlicensed_paid),
         },
         "sources": entries,
-        "live_provider_health": gateway_health or {},
+        "live_provider_health": _provider_health_summary(
+            gateway_health,
+            include_private=include_private,
+        ),
     }

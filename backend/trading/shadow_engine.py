@@ -16,6 +16,7 @@ import pandas as pd
 
 from backtest.strategies import get_available_strategies
 from data_gateway.gateway import gateway
+from data_gateway.pit_release_gate import assert_pit_release_allowed
 from data_gateway.symbols import resolve_symbol_identity
 from database import SessionLocal, ensure_shadow_tables
 from models.shadow import ShadowSession, ShadowTrade
@@ -182,6 +183,7 @@ def _serialize_session(session: ShadowSession, trades: List[ShadowTrade], includ
 
 
 def create_shadow_session(payload: Dict[str, Any]) -> Dict[str, Any]:
+    assert_pit_release_allowed()
     ensure_shadow_tables()
     raw_sym = str(payload.get("symbol") or "").strip().upper()
     if not raw_sym:
@@ -333,6 +335,8 @@ def step_shadow_session(
                 "reason": f"当前会话状态为 {sess.status}（非 RUNNING），跳过推演。",
                 "session": _serialize_session(sess, trades, include_trades=True),
             }
+
+        assert_pit_release_allowed()
 
         if bars_override is not None:
             raw_bars = list(bars_override)
@@ -590,6 +594,7 @@ def step_shadow_session(
 
 
 def step_all_running_shadow_sessions(force_refresh: bool = False) -> Dict[str, Any]:
+    assert_pit_release_allowed()
     ensure_shadow_tables()
     db = SessionLocal()
     try:
@@ -657,6 +662,8 @@ def update_shadow_session_status(session_id: int, status: str) -> Dict[str, Any]
     st = (status or "").strip().upper()
     if st not in ("RUNNING", "PAUSED", "GRADUATED"):
         raise ValueError("status 仅支持 RUNNING、PAUSED 或 GRADUATED。")
+    if st in ("RUNNING", "GRADUATED"):
+        assert_pit_release_allowed()
     db = SessionLocal()
     try:
         sess = db.query(ShadowSession).filter_by(id=session_id).first()

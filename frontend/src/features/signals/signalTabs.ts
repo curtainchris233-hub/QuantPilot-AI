@@ -1,3 +1,5 @@
+import { resolveDeliveryTruth } from "@/lib/deliveryTruth";
+
 /**
  * 信号中心 · 页签与列表口径的唯一来源（纯函数，便于单测）。
  *
@@ -231,7 +233,7 @@ export function labelOpportunityStatusZh(status?: string | null): {
   return { label: "状态未标注", tone: "neutral" };
 }
 
-/** 通知（邮件）投递状态：只显示后端真实回执，绝不补一个“已发送”。 */
+/** 通知（邮件）投递状态：只显示后端真实回执，绝不补一个虚假成功状态。 */
 /** 列表内的紧凑状态文案（详情面板保留完整措辞）。 */
 export function labelOpportunityStatusShortZh(status?: string | null): {
   label: string;
@@ -251,21 +253,40 @@ export function labelDeliveryStatusZh(status?: string | null): {
   tone: Tone;
   configured: boolean;
 } {
-  const st = String(status || "").trim().toUpperCase();
-  if (st === "SENT" || st === "DELIVERED") {
-    return { label: "邮件已发送", tone: "positive", configured: true };
+  const truth = resolveDeliveryTruth({ statuses: [status] });
+  if (truth.kind === "DELIVERED") {
+    return { label: "已送达", tone: "positive", configured: true };
   }
-  if (st === "FAILED" || st === "BOUNCED" || st === "REJECTED") {
+  if (truth.kind === "PROVIDER_ACCEPTED") {
+    return { label: "服务商已受理", tone: "accent", configured: true };
+  }
+  if (truth.kind === "FAILED") {
     return { label: "邮件发送失败", tone: "negative", configured: true };
   }
-  if (st === "PENDING" || st === "QUEUED") {
+  if (truth.kind === "PENDING") {
     return { label: "邮件等待发送", tone: "accent", configured: true };
   }
-  if (st === "SKIPPED") return { label: "已跳过外发", tone: "neutral", configured: true };
-  if (st === "NOT_CONFIGURED" || st === "UNCONFIGURED" || st === "NOT_SENT") {
+  if (truth.kind === "DEDUPED") {
+    return { label: "已去重", tone: "neutral", configured: true };
+  }
+  if (truth.kind === "SKIPPED") {
+    return { label: "已跳过外发", tone: "neutral", configured: true };
+  }
+  if (truth.kind === "NOT_CONFIGURED") {
     return { label: "邮件未配置", tone: "caution", configured: false };
   }
-  return { label: "邮件未发送", tone: "neutral", configured: false };
+  if (truth.kind === "GENERATED_ONLY") {
+    return { label: "邮件未发送（仅站内）", tone: "neutral", configured: false };
+  }
+  return { label: "邮件投递状态未返回/未验证", tone: "neutral", configured: false };
+}
+
+/** Provider acceptance or delivery evidence; failures always win over a stale id. */
+export function hasDeliveryReceipt(
+  status?: string | null,
+  providerMessageId?: string | null,
+): boolean {
+  return resolveDeliveryTruth({ statuses: [status], providerMessageId }).accepted;
 }
 
 export function labelExecutionStatusZh(status?: string | null): {
@@ -281,6 +302,9 @@ export function labelExecutionStatusZh(status?: string | null): {
   }
   if (st === "VIRTUAL_REJECTED" || st === "REJECTED") {
     return { label: "模拟下单被拒绝", tone: "negative" };
+  }
+  if (st === "VIRTUAL_EXPIRED" || st === "CANCELLED_EXPIRED") {
+    return { label: "信号已过期，未模拟成交", tone: "neutral" };
   }
   if (st === "BLOCKED_BY_GUARDIAN") {
     return { label: "守护已拦截新开仓", tone: "caution" };

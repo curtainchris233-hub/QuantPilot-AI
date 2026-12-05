@@ -41,6 +41,18 @@ CALENDAR_MODE_24X7 = "24x7"
 # closed within this window; otherwise the report must not repackage stale quotes.
 FRESH_SESSION_WINDOW = timedelta(hours=24)
 
+QUOTE_FRESHNESS_FRESH = "FRESH"
+QUOTE_FRESHNESS_STALE = "STALE"
+QUOTE_FRESHNESS_EXPIRED = "EXPIRED"
+
+# Only positively identified, usable quote states may enter coverage or paper
+# simulation. Unknown/error labels must fail closed instead of inheriting
+# freshness from a recent timestamp.
+QUOTE_FRESHNESS_ALLOWED_QUALITY_STATUSES = frozenset(
+    {"REALTIME", "DELAYED", "EOD"}
+)
+QUOTE_FUTURE_TOLERANCE_SECONDS = 300
+
 
 def normalize_market(raw: str) -> str:
     m = str(raw or "").strip().upper()
@@ -276,6 +288,150 @@ def quote_is_current_for_session(quote: Dict[str, Any], session_ctx: Dict[str, A
         return False
     tz = ZoneInfo(MARKET_TZ.get(session_ctx.get("market") or "US", "UTC"))
     return ts.astimezone(tz).date().isoformat() >= last
+
+
+def assess_quote_freshness(
+    market: str,
+    updated_at: Any,
+    *,
+    now_utc: Optional[datetime] = None,
+    quality_status: Optional[str] = None,
+    max_intraday_age_seconds: Optional[int] = None,
+) -> Dict[str, Any]:
+    """Explain whether a quote may be used as a current B/D coverage input.
+
+    During an unclosed equity session the quote must be no older than the
+    existing monitor freshness limit (``MONITOR_MAX_STALE_SECONDS``, 15 minutes
+    by default). After the regular close it must belong to the latest completed
+    session. In every market a quote older than ``FRESH_SESSION_WINDOW`` (24h)
+    is ``EXPIRED`` and cannot be used for B/D coverage or paper simulation.
+    """
+    mkt = normalize_market(market)
+    now = now_utc or datetime.now(timezone.utc)
+    if now.tzinfo is None:
+        now = now.replace(tzinfo=timezone.utc)
+    now = now.astimezone(timezone.utc)
+    session = get_live_market_session(mkt, now_utc=now)
+    phase = str(session.get("status") or "CLOSED").upper()
+    current_session_not_closed = mkt == "CRYPTO" or phase in {
+        "OPEN",
+        "PRE_MARKET",
+        "LUNCH_BREAK",
+    }
+    if max_intraday_age_seconds is None:
+        try:
+            from config import settings
+
+            max_intraday_age_seconds = max(
+                60,
+                int(settings.MONITOR_MAX_STALE_SECONDS or 900),
+            )
+        except Exception:
+            max_intraday_age_seconds = 900
+    max_intraday_age = max(60, int(max_intraday_age_seconds))
+    max_total_age = int(FRESH_SESSION_WINDOW.total_seconds())
+
+    parsed = _parse_ts(updated_at)
+    source_quality = str(quality_status or "").strip().upper()
+    base: Dict[str, Any] = {
+        "market": mkt,
+        "evaluated_at": now.isoformat(),
+        "updated_at": parsed.isoformat() if parsed is not None else None,
+        "last_valid_at": parsed.isoformat() if parsed is not None else None,
+        "age_seconds": None,
+        "fresh": False,
+        "status": QUOTE_FRESHNESS_STALE,
+        "session_status": phase,
+        "session_not_closed": current_session_not_closed,
+        "last_completed_session": session.get("last_completed_session"),
+        "max_age_seconds": max_intraday_age if current_session_not_closed else max_total_age,
+        "reason_zh": "",
+        "calendar_mode": session.get("calendar_mode"),
+        "quality_status": source_quality or "UNKNOWN",
+        "future_seconds": 0.0,
+    }
+    if parsed is None:
+        base["reason_zh"] = "报价缺少可解析的时间戳，无法证明为最新有效报价。"
+        return base
+
+    parsed_utc = parsed.astimezone(timezone.utc)
+    if source_quality not in QUOTE_FRESHNESS_ALLOWED_QUALITY_STATUSES:
+        base["reason_zh"] = (
+            "上游将报价标记为 STALE，不能作为当前有效报价。"
+            if source_quality == "STALE"
+            else f"报价质量状态 {source_quality or 'UNKNOWN'} 不在可接受白名单内。"
+        )
+        return base
+
+    future_seconds = (parsed_utc - now).total_seconds()
+    base["future_seconds"] = round(max(0.0, future_seconds), 1)
+    if future_seconds > QUOTE_FUTURE_TOLERANCE_SECONDS:
+        base["reason_zh"] = (
+            f"报价时间比当前时间超前 {int(future_seconds)} 秒，"
+            f"超过 {QUOTE_FUTURE_TOLERANCE_SECONDS} 秒时钟容差。"
+        )
+        return base
+
+    age_seconds = max(0.0, (now - parsed_utc).total_seconds())
+    base["age_seconds"] = round(age_seconds, 1)
+    base["updated_at"] = parsed_utc.isoformat()
+    base["last_valid_at"] = parsed_utc.isoformat()
+
+    if age_seconds > max_total_age:
+        base["status"] = QUOTE_FRESHNESS_EXPIRED
+        base["max_age_seconds"] = max_total_age
+        base["reason_zh"] = (
+            f"报价已过去 {int(age_seconds)} 秒，超过 {max_total_age // 3600} 小时最大时龄。"
+        )
+        return base
+
+    if current_session_not_closed:
+        if age_seconds <= max_intraday_age:
+            base["status"] = QUOTE_FRESHNESS_FRESH
+            base["fresh"] = True
+            base["reason_zh"] = (
+                f"当前会话未收盘，报价距今 {int(age_seconds)} 秒，"
+                f"处于 {max_intraday_age} 秒盘中新鲜度上限内。"
+            )
+        else:
+            base["reason_zh"] = (
+                f"当前会话未收盘，报价距今 {int(age_seconds)} 秒，"
+                f"超过 {max_intraday_age} 秒盘中新鲜度上限。"
+            )
+        return base
+
+    last_completed = str(session.get("last_completed_session") or "")
+    tz = ZoneInfo(MARKET_TZ[mkt])
+    quote_session_date = parsed_utc.astimezone(tz).date().isoformat()
+    last_close = _parse_ts(session.get("session_close_utc"))
+    if last_close is None and last_completed:
+        try:
+            last_close = session_close_utc(mkt, date.fromisoformat(last_completed))
+        except ValueError:
+            last_close = None
+    latest_session_is_fresh = bool(
+        last_close is not None
+        and (now - last_close.astimezone(timezone.utc)) <= FRESH_SESSION_WINDOW
+    )
+    if (
+        last_completed
+        and quote_session_date >= last_completed
+        and latest_session_is_fresh
+    ):
+        base["status"] = QUOTE_FRESHNESS_FRESH
+        base["fresh"] = True
+        base["max_age_seconds"] = max_total_age
+        base["reason_zh"] = (
+            f"当前会话已收盘，报价属于最近已收盘交易日 {last_completed}。"
+        )
+    else:
+        base["status"] = QUOTE_FRESHNESS_STALE
+        base["max_age_seconds"] = max_total_age
+        base["reason_zh"] = (
+            f"当前会话已收盘，但报价早于最近已收盘交易日 "
+            f"{last_completed or '未知'}，不能计入当前覆盖。"
+        )
+    return base
 
 
 def _parse_ts(raw: Any) -> Optional[datetime]:

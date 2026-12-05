@@ -7,7 +7,6 @@ and its summary so callers can never present a truncated scan as complete.
 
 from __future__ import annotations
 
-from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from dataclasses import dataclass
 from datetime import datetime, timezone
 import hashlib
@@ -19,11 +18,16 @@ from typing import Any, Callable, Dict, Iterable, List, Mapping, Optional
 import uuid
 
 from sqlalchemy import func
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 
 import database
 from database import Base
 from models.universe_scan import UniverseScanItem, UniverseScanRun
+from services.market_calendar import (
+    QUOTE_FRESHNESS_EXPIRED,
+    QUOTE_FRESHNESS_FRESH,
+    assess_quote_freshness,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -38,6 +42,7 @@ TERMINAL_ITEM_STATUSES = frozenset(
 UNAVAILABLE_VALUES = frozenset(
     {"", "UNAVAILABLE", "ERROR", "INVALID", "INVALID_PAYLOAD", "EMPTY", "UNKNOWN", "TIMEOUT", "DENIED", "FORBIDDEN"}
 )
+UNFRESH_QUOTE_VALUES = frozenset({"STALE", "EXPIRED"})
 
 _ACTIVE_LOCK = threading.RLock()
 _ACTIVE_EVENTS: Dict[str, threading.Event] = {}
@@ -54,6 +59,16 @@ class ScanTarget:
     group_name: str
     pinned: bool
     source_rank: Optional[int] = None
+
+
+@dataclass
+class _FetchAttempt:
+    position: int
+    created_at: float
+    started_at: Optional[float] = None
+    finished_at: Optional[float] = None
+    result: Any = None
+    error: Optional[BaseException] = None
 
 
 def ensure_universe_scan_tables(target_engine: Any = None) -> None:
@@ -367,7 +382,12 @@ def _positive_number(value: Any) -> Optional[float]:
 def fetch_market_snapshot(item: UniverseScanItem | Mapping[str, Any]) -> Dict[str, Any]:
     """Fetch one real snapshot/history pair; never synthesize a price on failure."""
     from data_gateway.gateway import gateway
-    from data_gateway.symbols import SUPPORT_SUPPORTED, classify_instrument
+    from data_gateway.symbols import (
+        SUPPORT_NEEDS_OPTION,
+        SUPPORT_SUPPORTED,
+        SUPPORT_UNRESOLVED,
+        classify_instrument,
+    )
 
     if isinstance(item, UniverseScanItem):
         source_symbol = item.source_symbol
@@ -391,10 +411,10 @@ def fetch_market_snapshot(item: UniverseScanItem | Mapping[str, Any]) -> Dict[st
     if identity["support_status"] != SUPPORT_SUPPORTED:
         terminal = (
             "UNRESOLVED"
-            if identity["support_status"] == "unresolved"
+            if identity["support_status"] == SUPPORT_UNRESOLVED
             else (
                 "PERMISSION_MISSING"
-                if identity["support_status"] == "needs_option_support"
+                if identity["support_status"] == SUPPORT_NEEDS_OPTION
                 else "UNSUPPORTED"
             )
         )
@@ -424,9 +444,31 @@ def fetch_market_snapshot(item: UniverseScanItem | Mapping[str, Any]) -> Dict[st
 
     price = _positive_number(quote.get("price"))
     raw_quote_status = str(quote.get("status") or quote.get("quality_status") or "UNKNOWN").upper()
+    quote_time = (
+        quote.get("as_of")
+        or quote.get("quote_time")
+        or quote.get("timestamp")
+        or quote.get("updated_at")
+    )
+    quote_freshness = assess_quote_freshness(
+        identity["market_code"],
+        quote_time,
+        quality_status=quote.get("quality_status") or raw_quote_status,
+    )
+    quote_freshness_status = str(quote_freshness.get("status") or "STALE").upper()
     if price is not None and raw_quote_status not in UNAVAILABLE_VALUES:
-        quote_status = raw_quote_status
+        if quote_freshness.get("fresh"):
+            quote_status = raw_quote_status
+        else:
+            quote_status = quote_freshness_status
+            quote_error_code = (
+                "QUOTE_EXPIRED"
+                if quote_freshness_status == QUOTE_FRESHNESS_EXPIRED
+                else "QUOTE_STALE"
+            )
+            quote_error_detail = str(quote_freshness.get("reason_zh") or "").strip() or None
     elif quote_error_code is None:
+        quote_freshness_status = "UNAVAILABLE"
         quote_error_code = "QUOTE_UNAVAILABLE"
         quote_error_detail = "provider returned no usable positive quote"
 
@@ -456,7 +498,11 @@ def fetch_market_snapshot(item: UniverseScanItem | Mapping[str, Any]) -> Dict[st
         history_error_code, history_error_detail = _safe_error(exc)
         logger.info("History unavailable for %s: %s", canonical, history_error_code)
 
-    quote_available = quote_status not in UNAVAILABLE_VALUES
+    quote_available = (
+        price is not None
+        and quote_freshness_status == QUOTE_FRESHNESS_FRESH
+        and quote_status not in UNAVAILABLE_VALUES
+    )
     history_available = bar_count > 0 and history_status not in UNAVAILABLE_VALUES
     history_sufficient = bar_count >= MIN_ANALYSIS_BARS
     if history_available and not history_sufficient and history_error_code is None:
@@ -466,7 +512,6 @@ def fetch_market_snapshot(item: UniverseScanItem | Mapping[str, Any]) -> Dict[st
         identity["market_code"] in {"US", "HK", "CN", "CRYPTO"}
         and identity["instrument_type"] in {"equity", "etf", "crypto"}
         and quote_available
-        and quote_status != "STALE"
         and history_sufficient
     )
     if quote_available and history_sufficient:
@@ -490,8 +535,14 @@ def fetch_market_snapshot(item: UniverseScanItem | Mapping[str, Any]) -> Dict[st
         "status": status,
         "quote_status": quote_status,
         "quote_source": quote.get("source"),
-        "quote_time": quote.get("as_of") or quote.get("quote_time") or quote.get("timestamp"),
+        "quote_time": quote_time,
         "quote_quality": quote.get("quality_status"),
+        "quote_freshness_status": quote_freshness_status,
+        "quote_freshness_reason_zh": quote_freshness.get("reason_zh"),
+        "quote_last_valid_at": quote_freshness.get("last_valid_at") or quote_time,
+        "quote_age_seconds": quote_freshness.get("age_seconds"),
+        "quote_max_age_seconds": quote_freshness.get("max_age_seconds"),
+        "quote_session_status": quote_freshness.get("session_status"),
         "history_status": history_status,
         "history_source": history_source,
         "history_bar_count": bar_count,
@@ -599,7 +650,10 @@ def _market_stats_for_run(db: Any, run_id: str) -> Dict[str, Dict[str, Any]]:
         if status not in bucket["status_counts"]:
             bucket["status_counts"][status] = 0
         bucket["status_counts"][status] += 1
-        if _status_is_available(row.quote_status):
+        if (
+            _status_is_available(row.quote_status)
+            and str(row.quote_status or "").strip().upper() not in UNFRESH_QUOTE_VALUES
+        ):
             bucket["quote_available"] += 1
         if int(row.history_bar_count or 0) > 0 and _status_is_available(row.history_status):
             bucket["history_available"] += 1
@@ -691,6 +745,84 @@ def _update_run_counts(db: Any, run: UniverseScanRun) -> None:
     run.heartbeat_at = _utc_now()
 
 
+def _failure_detail(exc: BaseException) -> str:
+    _, detail = _safe_error(exc)
+    return f"{type(exc).__name__}: {detail}"[:500]
+
+
+def _mark_scan_failed_after_error(
+    run_id: str,
+    exc: BaseException,
+    *,
+    scan_started_monotonic: float,
+    item_timeout_seconds: float,
+) -> None:
+    failure_code = (
+        "RESULT_PERSIST_FAILED"
+        if isinstance(exc, (SQLAlchemyError, OSError))
+        else "SCAN_INTERNAL_FAILED"
+    )
+    detail = _failure_detail(exc)
+    try:
+        with database.SessionLocal() as db:
+            run = db.query(UniverseScanRun).filter_by(run_id=run_id).first()
+            if run is None:
+                return
+            failed_at = _utc_now()
+            pending_rows = (
+                db.query(UniverseScanItem)
+                .filter_by(run_id=run_id, status="PENDING")
+                .order_by(UniverseScanItem.position.asc())
+                .all()
+            )
+            for row in pending_rows:
+                row.status = "FAILED"
+                row.error_code = failure_code
+                row.error_detail = detail
+                row.detail_json = json.dumps(
+                    {"status": "FAILED", "error_code": failure_code, "error_detail": detail},
+                    ensure_ascii=False,
+                    sort_keys=True,
+                )
+                row.updated_at = failed_at
+            run.status = "FAILED"
+            run.stage = "FAILED"
+            run.finished_at = failed_at
+            run.heartbeat_at = failed_at
+            run.last_error = f"{failure_code}: {detail}"[:500]
+            db.flush()
+            _update_run_counts(db, run)
+            counts = _recompute_counts(db, run_id)
+            terminal_total = (
+                counts["SUCCESS"]
+                + counts["PARTIAL"]
+                + counts["FAILED"]
+                + counts["UNSUPPORTED"]
+                + counts["PERMISSION_MISSING"]
+                + counts["UNRESOLVED"]
+                + counts["CANCELLED"]
+            )
+            run.summary_json = json.dumps(
+                {
+                    "counts": counts,
+                    "target_count": int(run.total_count),
+                    "terminal_total": terminal_total,
+                    "accounting_balanced": terminal_total == int(run.total_count),
+                    "item_timeout_seconds": float(item_timeout_seconds),
+                    "duration_ms": round((time.monotonic() - scan_started_monotonic) * 1000.0, 2),
+                    "queue_backlog_at_completion": counts["PENDING"],
+                    "failure_code": failure_code,
+                    "failure_detail": detail,
+                    "completed_at": _iso(failed_at),
+                },
+                ensure_ascii=False,
+                sort_keys=True,
+            )
+            db.commit()
+    except Exception:
+        logger.exception("Failed to persist terminal FAILED state for universe scan %s", run_id)
+
+
 def _fetch_batch(
     *,
     fetch_one: Callable[[UniverseScanItem | Mapping[str, Any]], Mapping[str, Any]],
@@ -698,43 +830,128 @@ def _fetch_batch(
     positions: List[int],
     max_workers: int,
     item_timeout_seconds: float,
+    physical_slots: threading.BoundedSemaphore,
 ) -> Dict[int, Dict[str, Any]]:
-    """Fetch one batch while preserving fast results when another item stalls."""
+    """Fetch one batch with an independent deadline for every started item.
+
+    A timed-out attempt releases its logical worker slot immediately, so queued
+    items are still executed and are never failed merely because another item
+    in the same batch is slow.
+    """
     results: Dict[int, Dict[str, Any]] = {}
-    pool = ThreadPoolExecutor(max_workers=max_workers, thread_name_prefix="qp-universe-scan")
-    future_map = {
-        pool.submit(fetch_one, snapshot): position
-        for snapshot, position in zip(snapshots, positions)
-    }
-    deadline = time.monotonic() + max(0.001, float(item_timeout_seconds))
-    pending = set(future_map)
-    try:
-        while pending:
-            remaining = deadline - time.monotonic()
-            if remaining <= 0:
+    queued = list(zip(snapshots, positions))
+    if not queued:
+        return results
+    timeout_seconds = max(0.001, float(item_timeout_seconds))
+    worker_limit = max(1, min(int(max_workers), len(queued)))
+    condition = threading.Condition()
+    attempts: Dict[int, _FetchAttempt] = {}
+    next_index = 0
+
+    def run_attempt(attempt: _FetchAttempt, snapshot: Dict[str, Any]) -> None:
+        result = None
+        error = None
+        try:
+            with condition:
+                attempt.started_at = time.monotonic()
+                condition.notify_all()
+            try:
+                result = fetch_one(snapshot)
+            except Exception as exc:
+                error = exc
+        finally:
+            physical_slots.release()
+            finished_at = time.monotonic()
+            with condition:
+                attempt.finished_at = finished_at
+                attempt.result = result
+                attempt.error = error
+                condition.notify_all()
+
+    def start_next_locked() -> bool:
+        nonlocal next_index
+        if next_index >= len(queued):
+            return False
+        if not physical_slots.acquire(blocking=False):
+            return False
+        snapshot, position = queued[next_index]
+        next_index += 1
+        attempt = _FetchAttempt(position=position, created_at=time.monotonic())
+        attempts[position] = attempt
+        threading.Thread(
+            target=run_attempt,
+            args=(attempt, snapshot),
+            name=f"qp-universe-scan-{position}",
+            daemon=True,
+        ).start()
+        return True
+
+    def timeout_result() -> Dict[str, Any]:
+        return {
+            "status": "FAILED",
+            "error_code": "ITEM_TIMEOUT",
+            "error_detail": f"single-item fetch exceeded {timeout_seconds:g}s deadline",
+        }
+
+    with condition:
+        while len(attempts) < worker_limit and start_next_locked():
+            pass
+        while attempts or next_index < len(queued):
+            for position, attempt in list(attempts.items()):
+                if attempt.finished_at is None or attempt.started_at is None:
+                    continue
+                attempts.pop(position, None)
+                if attempt.finished_at - attempt.started_at >= timeout_seconds:
+                    results[position] = timeout_result()
+                elif attempt.error is not None:
+                    results[position] = _normalize_fetch_result(_result_from_exception(attempt.error))
+                else:
+                    results[position] = _normalize_fetch_result(attempt.result)
+
+            now = time.monotonic()
+            for position, attempt in list(attempts.items()):
+                if attempt.started_at is not None and now - attempt.started_at >= timeout_seconds:
+                    attempts.pop(position, None)
+                    results[position] = timeout_result()
+
+            while len(attempts) < worker_limit and start_next_locked():
+                pass
+            if not attempts and next_index < len(queued):
+                # Timed-out worker threads cannot be force-killed. Wait one bounded
+                # grace period for a physical slot, then fail unstarted items instead
+                # of deadlocking the batch forever behind hung provider calls.
+                condition.wait(timeout=timeout_seconds)
+                while len(attempts) < worker_limit and start_next_locked():
+                    pass
+                if not attempts and next_index < len(queued):
+                    while next_index < len(queued):
+                        _, position = queued[next_index]
+                        next_index += 1
+                        results[position] = {
+                            "status": "FAILED",
+                            "error_code": "ITEM_TIMEOUT",
+                            "error_detail": (
+                                "item could not start because every physical fetch slot "
+                                "remained occupied by timed-out requests"
+                            ),
+                        }
+            if not attempts and next_index >= len(queued):
                 break
-            done, pending = wait(pending, timeout=remaining, return_when=FIRST_COMPLETED)
-            for future in done:
-                position = future_map[future]
-                try:
-                    results[position] = _normalize_fetch_result(future.result())
-                except Exception as exc:
-                    results[position] = _normalize_fetch_result(_result_from_exception(exc))
-        for future in pending:
-            position = future_map[future]
-            if future.done():
-                try:
-                    results[position] = _normalize_fetch_result(future.result())
-                except Exception as exc:
-                    results[position] = _normalize_fetch_result(_result_from_exception(exc))
+            started_attempts = [
+                attempt
+                for attempt in attempts.values()
+                if attempt.started_at is not None
+            ]
+            if started_attempts:
+                next_deadline = min(
+                    attempt.started_at + timeout_seconds
+                    for attempt in started_attempts
+                    if attempt.started_at is not None
+                )
+                wait_seconds = max(0.0, next_deadline - time.monotonic())
             else:
-                results[position] = {
-                    "status": "FAILED",
-                    "error_code": "ITEM_TIMEOUT",
-                    "error_detail": f"single-item fetch exceeded {float(item_timeout_seconds):g}s deadline",
-                }
-    finally:
-        pool.shutdown(wait=False, cancel_futures=True)
+                wait_seconds = 0.05
+            condition.wait(timeout=wait_seconds)
     return results
 
 
@@ -745,6 +962,7 @@ def run_scan(
     retry_failed: bool = False,
     item_timeout_seconds: float = DEFAULT_ITEM_TIMEOUT_SECONDS,
 ) -> Dict[str, Any]:
+    scan_started_monotonic = time.monotonic()
     with _ACTIVE_LOCK:
         if run_id in _ACTIVE_RUNS:
             payload = get_scan_run(run_id, include_items=True)
@@ -757,7 +975,16 @@ def run_scan(
             fetcher=fetcher,
             retry_failed=retry_failed,
             item_timeout_seconds=item_timeout_seconds,
+            scan_started_monotonic=scan_started_monotonic,
         )
+    except Exception as exc:
+        _mark_scan_failed_after_error(
+            run_id,
+            exc,
+            scan_started_monotonic=scan_started_monotonic,
+            item_timeout_seconds=item_timeout_seconds,
+        )
+        raise
     finally:
         with _ACTIVE_LOCK:
             _ACTIVE_RUNS.discard(run_id)
@@ -771,10 +998,10 @@ def _run_scan_impl(
     fetcher: Optional[Callable[[UniverseScanItem | Mapping[str, Any]], Mapping[str, Any]]] = None,
     retry_failed: bool = False,
     item_timeout_seconds: float = DEFAULT_ITEM_TIMEOUT_SECONDS,
+    scan_started_monotonic: float,
 ) -> Dict[str, Any]:
     ensure_universe_scan_tables()
     fetch_one = fetcher or fetch_market_snapshot
-    scan_started_monotonic = time.monotonic()
 
     with database.SessionLocal() as db:
         run = db.query(UniverseScanRun).filter_by(run_id=run_id).first()
@@ -800,6 +1027,7 @@ def _run_scan_impl(
 
     with _ACTIVE_LOCK:
         cancel_event = _ACTIVE_EVENTS.setdefault(run_id, threading.Event())
+    physical_slots = threading.BoundedSemaphore(max_workers)
 
     while True:
         if cancel_event.is_set():
@@ -829,6 +1057,7 @@ def _run_scan_impl(
             positions=positions,
             max_workers=max_workers,
             item_timeout_seconds=item_timeout_seconds,
+            physical_slots=physical_slots,
         )
 
         with database.SessionLocal() as db:

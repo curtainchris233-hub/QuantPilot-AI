@@ -355,6 +355,16 @@ def test_federal_reserve_h15_sofr_and_macro_endpoint(monkeypatch, api_client):
     ids = {p["id"] for p in cat["providers"]}
     assert {"cboe_cdn", "nasdaq_api", "sec_edgar", "federal_reserve", "finnhub"}.issubset(ids)
     assert "resilience" in cat
+    assert cat["authorization_notice_zh"]
+    by_id = {p["id"]: p for p in cat["providers"]}
+    assert by_id["yahoo_v8"]["authorization_status"] == "PROHIBITED"
+    assert by_id["yahoo_v8"]["public_display_allowed"] is False
+    assert by_id["sec_edgar"]["authorization_status"] == "NOT_VERIFIED"
+    assert by_id["sec_edgar"]["public_display_allowed"] is False
+    assert by_id["tencent_rt"]["authorization_status"] == "NOT_VERIFIED"
+    assert by_id["tencent_rt"]["public_display_allowed"] is False
+    assert by_id["yahoo_v8"]["runtime_status_semantics"] == "last_observed_connectivity"
+    assert all("公开展示已授权" not in p["description"] for p in cat["providers"])
 
 
 def test_finnhub_key_rotation_on_429(monkeypatch):

@@ -169,7 +169,21 @@ export function TradingVisitorHub({ initialTab }: { initialTab: VisitorTradingTa
               onAfterPrune={() => setRefreshTick((t) => t + 1)}
             />
             <FormalSignalsAndVirtualAccountPanel key={refreshTick} />
-            <ShadowTradingPanel refreshSignal={refreshTick} />
+            {isPublicVisitor ? (
+              <Card>
+                <CardHeader
+                  title="私人影子会话已受保护"
+                  description="策略参数、虚拟持仓与逐笔成交仅管理员可见；公开访客仍可浏览系统影子盘总览与匿名正式信号。"
+                />
+                <div className="border-t border-line p-4">
+                  <Button href="/login?next=/trading" variant="secondary" size="sm">
+                    管理员登录后查看
+                  </Button>
+                </div>
+              </Card>
+            ) : (
+              <ShadowTradingPanel refreshSignal={refreshTick} />
+            )}
           </div>
         ) : null}
         {vTab === "portfolio_risk" ? <PortfolioRiskRadarPanel /> : null}

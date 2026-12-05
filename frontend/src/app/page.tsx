@@ -175,22 +175,27 @@ export default function GlacierWorkbenchPage() {
 
   const news = useHomeNews(market);
   const trendAlerts = useHomeAlerts();
-  const { marketRows, aiRows } = useHomeInsightRows();
-  const sectors = useHomeSectors();
+  const {
+    marketRows,
+    aiRows,
+    marketRowsLoading,
+    marketRowsError,
+    aiRowsLoading,
+    aiRowsError,
+    scope: homeScope,
+  } = useHomeInsightRows(market);
+  const sectors = useHomeSectors(market);
   const autopilot = useHomeAutopilot();
   const diagnostics = useHomeRiskDiagnostics();
 
   const [newsTab, setNewsTab] = useState<NewsTabId>("news");
 
-  // ---- 自选股: active market first, then the rest so nothing disappears
+  // ---- 自选股: the visible card is always scoped to the selected market.
   const watchRows = useMemo(() => {
-    const usable = allWatchItems.filter((it) => it && it.canonical_symbol);
-    const primary = usable.filter((it) => marketOfSymbol(it) === market);
-    const others = usable.filter((it) => marketOfSymbol(it) !== market);
-    const ordered = [...primary, ...others];
     const seen = new Set<string>();
     const out: WatchlistQuote[] = [];
-    for (const it of ordered) {
+    for (const it of allWatchItems) {
+      if (!it?.canonical_symbol || marketOfSymbol(it) !== market) continue;
       const key = it.canonical_symbol.toUpperCase();
       if (seen.has(key)) continue;
       seen.add(key);
@@ -238,14 +243,17 @@ export default function GlacierWorkbenchPage() {
     [trendAlerts.data, pulse],
   );
 
+  const currentPulseCards = useMemo(() => {
+    if (pulse.state !== "ready") return [];
+    if (market === "crypto") return pulse.data.crypto_pulse || [];
+    return pulse.data.markets[market] || [];
+  }, [market, pulse]);
+
   const dataStatus = useMemo(() => {
     if (pulse.state === "loading") return { label: "行情加载中", tone: "neutral" as const };
     if (pulse.state === "error") return { label: "行情暂不可用", tone: "caution" as const };
     const cards = [
-      ...pulse.data.markets.us,
-      ...pulse.data.markets.hk,
-      ...pulse.data.markets.cn,
-      ...(pulse.data.crypto_pulse || []),
+      ...currentPulseCards,
       ...(indexRows.map((r) => r.quote).filter((q): q is NonNullable<typeof q> => Boolean(q)) || []),
     ];
     const quality = new Set(cards.map((c) => c.quality_status).filter(Boolean));
@@ -253,10 +261,16 @@ export default function GlacierWorkbenchPage() {
     if (quality.has("DELAYED")) return { label: "延迟行情", tone: "caution" as const };
     if (quality.has("EOD")) return { label: "收盘快照", tone: "neutral" as const };
     return { label: "行情未标注", tone: "neutral" as const };
-  }, [pulse, indexRows]);
+  }, [currentPulseCards, pulse.state, indexRows]);
 
   const updatedAt =
-    formatUpdateTime(pulse.state === "ready" ? pulse.data.as_of : null) ||
+    formatUpdateTime(
+      currentPulseCards
+        .map((card) => card.updated_at)
+        .filter((value): value is string => Boolean(value))
+        .sort()
+        .at(-1) || null,
+    ) ||
     formatUpdateTime(indexRows.find((r) => r.quote?.updated_at)?.quote?.updated_at) ||
     null;
 
@@ -359,8 +373,19 @@ export default function GlacierWorkbenchPage() {
             news={news.data}
             newsLoading={news.loading}
             newsError={news.errorMessage}
+            marketLabel={marketLabel(market)}
             marketRows={marketRows}
             aiRows={aiRows}
+            marketReadState={{
+              loading: marketRowsLoading,
+              error: marketRowsError,
+              empty: homeScope.marketReadEmpty,
+            }}
+            aiViewState={{
+              loading: aiRowsLoading,
+              error: aiRowsError,
+              empty: homeScope.aiViewEmpty,
+            }}
             alerts={trendAlerts.data?.items}
             alertsLoading={trendAlerts.loading}
             alertRows={alertRows}
@@ -381,6 +406,8 @@ export default function GlacierWorkbenchPage() {
           sectors={sectorsForCard}
           loading={sectors.loading}
           error={sectors.errorMessage}
+          market={market}
+          emptyText={homeScope.sectorsEmpty}
         />
         <StrategyPerformanceCard
           strategies={strategies}
@@ -407,10 +434,14 @@ export default function GlacierWorkbenchPage() {
       <OnboardingGuide />
 
       <div className="grid grid-cols-1 gap-3.5 xl:grid-cols-12 xl:items-start">
-        <WorkbenchLeftColumn wb={wb} />
-        <WorkbenchWatchlistColumn wb={wb} />
-        <WorkbenchRiskColumn wb={wb} />
+        <div className="min-w-0 xl:col-span-8">
+          <WorkbenchLeftColumn wb={wb} />
+        </div>
+        <div className="min-w-0 xl:col-span-4">
+          <WorkbenchWatchlistColumn wb={wb} />
+        </div>
       </div>
+      <WorkbenchRiskColumn wb={wb} />
 
       <ShadowAutopilotCockpit mode="compact" />
 

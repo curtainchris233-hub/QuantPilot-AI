@@ -7,8 +7,8 @@ Focuses strictly on market-moving Tier-1 US macro releases:
 - Non-Farm Payrolls (NFP)
 - FOMC Interest Rate Decision / Fed Policy Statement
 
-Zero-key multi-source fetch (ForexFactory public weekly JSON, strict 3s timeout, 15m TTL cache,
-honest silent degradation when offline/rate-limited).
+Policy-gated ForexFactory fetch (strict 3s timeout, 15m authorization-aware TTL cache,
+honest unavailable state when authorization, network or rate limits fail).
 """
 
 from __future__ import annotations
@@ -22,7 +22,9 @@ from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
 import requests
 
+from data_gateway.access_policy import SourceAccessDenied
 from data_gateway.providers import HTTP_HEADERS
+from data_gateway.source_guard import evaluate_provider_access, provider_authorization_summary
 
 logger = logging.getLogger(__name__)
 
@@ -47,9 +49,40 @@ _HEAVYWEIGHT_PATTERNS: Tuple[Tuple[str, str, re.Pattern[str]], ...] = (
 )
 
 _CAL_LOCK = threading.Lock()
-_CAL_CACHE: Optional[Tuple[float, float, List[Dict[str, Any]], bool]] = None
+_CAL_CACHE: Optional[Tuple[float, float, List[Dict[str, Any]], bool, str]] = None
 _CAL_FETCHER_OVERRIDE: Optional[Callable[[], List[Dict[str, Any]]]] = None
 NEGATIVE_CAL_TTL_SECONDS = 60.0
+_MACRO_PROVIDER = "forexfactory"
+
+
+def _macro_access_decision():
+    return evaluate_provider_access(
+        _MACRO_PROVIDER,
+        market="MACRO",
+        capability_kind="calendar",
+    )
+
+
+def _authorization_unavailable(decision, now_utc: Optional[datetime] = None) -> Dict[str, Any]:
+    summary = provider_authorization_summary(_MACRO_PROVIDER)
+    state = evaluate_macro_blackout([], now_utc=now_utc)
+    state.update(
+        {
+            "available": False,
+            "degraded": True,
+            "cache_hit": False,
+            "source": "unavailable",
+            "policy_source_id": summary["policy_source_id"],
+            "authorization_status": str(
+                decision.data_authorization or summary["authorization_status"]
+            ),
+            "authorization_label_zh": summary["authorization_label_zh"],
+            "authorization_note_zh": summary["authorization_note_zh"],
+            "public_display_allowed": False,
+            "reason_zh": "宏观日历来源未获授权，本次不读取上游，也不返回旧缓存。",
+        }
+    )
+    return state
 
 
 def set_macro_calendar_fetcher(fn: Optional[Callable[[], List[Dict[str, Any]]]]) -> None:
@@ -139,6 +172,9 @@ def parse_forexfactory_events(raw_items: Any) -> List[Dict[str, Any]]:
 
 
 def _fetch_forexfactory_raw(timeout: float = DEFAULT_TIMEOUT_SECONDS) -> List[Dict[str, Any]]:
+    decision = _macro_access_decision()
+    if not decision.allowed:
+        raise SourceAccessDenied(decision)
     resp = requests.get(FOREX_FACTORY_WEEK_URL, headers=HTTP_HEADERS, timeout=timeout)
     if resp.status_code != 200:
         raise RuntimeError(f"ForexFactory HTTP {resp.status_code}")
@@ -218,6 +254,16 @@ def get_macro_calendar_snapshot(
     events: List[Dict[str, Any]] = []
     degraded = False
     cache_hit = False
+    decision = _macro_access_decision()
+    if not decision.allowed:
+        return _authorization_unavailable(decision, now_utc=now_utc)
+    summary = provider_authorization_summary(_MACRO_PROVIDER)
+    authorization_status = str(
+        decision.data_authorization or summary["authorization_status"]
+    )
+    authorization_signature = (
+        f"{int(decision.allowed)}:{decision.code}:{authorization_status}"
+    )
 
     if _CAL_FETCHER_OVERRIDE is not None:
         try:
@@ -233,7 +279,12 @@ def get_macro_calendar_snapshot(
     else:
         now_m = time.monotonic()
         with _CAL_LOCK:
-            if not force_refresh and _CAL_CACHE is not None and (now_m - _CAL_CACHE[0]) < _CAL_CACHE[1]:
+            if (
+                not force_refresh
+                and _CAL_CACHE is not None
+                and _CAL_CACHE[4] == authorization_signature
+                and (now_m - _CAL_CACHE[0]) < _CAL_CACHE[1]
+            ):
                 events = list(_CAL_CACHE[2])
                 degraded = bool(_CAL_CACHE[3])
                 cache_hit = True
@@ -241,18 +292,42 @@ def get_macro_calendar_snapshot(
             try:
                 events = _fetch_forexfactory_raw(timeout=DEFAULT_TIMEOUT_SECONDS)
                 with _CAL_LOCK:
-                    _CAL_CACHE = (time.monotonic(), DEFAULT_CACHE_TTL_SECONDS, list(events), False)
+                    _CAL_CACHE = (
+                        time.monotonic(),
+                        DEFAULT_CACHE_TTL_SECONDS,
+                        list(events),
+                        False,
+                        authorization_signature,
+                    )
             except Exception as exc:
                 logger.debug("Macro calendar fetch degraded: %s", exc)
                 degraded = True
                 with _CAL_LOCK:
-                    prev_events = list(_CAL_CACHE[2]) if _CAL_CACHE is not None else []
+                    prev_events = (
+                        list(_CAL_CACHE[2])
+                        if (
+                            _CAL_CACHE is not None
+                            and _CAL_CACHE[4] == authorization_signature
+                        )
+                        else []
+                    )
                     events = prev_events
-                    _CAL_CACHE = (time.monotonic(), NEGATIVE_CAL_TTL_SECONDS, prev_events, True)
+                    _CAL_CACHE = (
+                        time.monotonic(),
+                        NEGATIVE_CAL_TTL_SECONDS,
+                        prev_events,
+                        True,
+                        authorization_signature,
+                    )
 
     state = evaluate_macro_blackout(events, now_utc=now_utc)
     state["available"] = not degraded
     state["degraded"] = degraded
     state["cache_hit"] = cache_hit
     state["source"] = "forexfactory"
+    state["policy_source_id"] = summary["policy_source_id"]
+    state["authorization_status"] = authorization_status
+    state["authorization_label_zh"] = summary["authorization_label_zh"]
+    state["authorization_note_zh"] = summary["authorization_note_zh"]
+    state["public_display_allowed"] = False
     return state

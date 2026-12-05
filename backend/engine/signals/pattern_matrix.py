@@ -9,7 +9,7 @@ Chinese categories:
 
 All computations are 100% strictly causal (zero look-ahead) and work identically for:
 - Single-symbol full-history boolean masks (Signal Backtesting & Chart Overlay)
-- Multi-symbol latest-bar cross-sectional scanning across the 708-stock / 19-group Watchlist.
+- Multi-symbol latest-bar cross-sectional scanning across the active watchlist and its groups.
 """
 
 from __future__ import annotations

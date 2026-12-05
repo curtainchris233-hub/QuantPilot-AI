@@ -34,6 +34,7 @@ wheels/
 .coverage
 htmlcov/
 .venv/
+backend/.venv
 venv/
 ENV/
 
@@ -55,6 +56,7 @@ redis_data/
 
 # Next.js / Node
 node_modules/
+frontend/node_modules
 .next/
 out/
 npm-debug.log*
@@ -73,6 +75,7 @@ Thumbs.db
 .agents/
 
 # Playwright & Desktop Packaging Artifacts
+.playwright-cli/
 frontend/test-results/
 frontend/playwright-report/
 desktop/dist/

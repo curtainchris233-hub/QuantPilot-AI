@@ -67,7 +67,7 @@ export function StockNewsCard({
         <div className="flex flex-col items-center gap-1 px-3.5 py-4 text-center">
           <Newspaper className="h-4 w-4 text-muted" aria-hidden />
           <p className="text-micro text-muted">暂未取到与 {symbol} 直接相关的公开资讯</p>
-          <p className="text-nano text-muted">不是「没有新闻」，而是当前免费来源没有匹配到该标的。</p>
+          <p className="text-nano text-muted">不是「没有新闻」，而是当前已接入且获准展示的来源没有匹配到该标的。</p>
         </div>
       ) : (
         <ul className="mt-1.5 space-y-1 px-3.5 pb-3">

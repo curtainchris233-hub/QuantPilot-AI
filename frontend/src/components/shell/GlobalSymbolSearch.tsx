@@ -1,5 +1,6 @@
 "use client";
 
+import { useEffect, useState } from "react";
 import type { FormEvent, RefObject } from "react";
 import clsx from "clsx";
 import {
@@ -107,6 +108,7 @@ export function GlobalSymbolSearch({
   onRetrySearch: () => void;
   onTogglePin: (sym: string) => void;
 }) {
+  const [hydrated, setHydrated] = useState(false);
   const trimmed = query.trim();
   const hasQuery = trimmed.length > 0;
   const showAdminShortcut = Boolean(onNavigateAdminLogin && matchesAdminLoginKeyword(query));
@@ -131,8 +133,9 @@ export function GlobalSymbolSearch({
     searchPartial;
   const optionId = (idx: number) => `${listboxId}-option-${idx}`;
   const panelId = `${listboxId}-panel`;
+  const listboxMounted = presenceMounted && hasQuery;
   const activeDescendant =
-    matchedSymbols.length > 0 && searchFocused && !searching
+    listboxMounted && matchedSymbols.length > 0 && searchFocused && !searching
       ? optionId(activeSearchIdx)
       : undefined;
   const statusText = !hasQuery
@@ -151,6 +154,10 @@ export function GlobalSymbolSearch({
     if (match.selectable) onActivateResult(match);
     else onUnsupportedResult(match);
   };
+
+  useEffect(() => {
+    setHydrated(true);
+  }, []);
 
   return (
     <div
@@ -182,7 +189,7 @@ export function GlobalSymbolSearch({
             ref={topSearchRef}
             role="combobox"
             aria-expanded={searchFocused && presenceMounted}
-            aria-controls={listboxId}
+            aria-controls={listboxMounted ? listboxId : panelId}
             aria-autocomplete="list"
             aria-busy={searching}
             aria-activedescendant={activeDescendant}
@@ -212,6 +219,7 @@ export function GlobalSymbolSearch({
             placeholder="搜代码、名称或输入「管理员登录」"
             autoComplete="off"
             spellCheck={false}
+            data-search-hydrated={hydrated ? "true" : "false"}
             className="w-full min-w-0 bg-transparent text-label text-ink placeholder:text-mutedSoft focus:outline-none"
           />
           {query ? (
@@ -235,22 +243,25 @@ export function GlobalSymbolSearch({
         {statusText}
       </div>
 
-      {presenceMounted ? (
-        <div
-          id={panelId}
-          role="dialog"
-          aria-label="全局搜索与快捷入口"
-          className={clsx(
-            "absolute top-11 z-50 origin-top-right rounded-[16px] border border-lineStrong bg-panelSolid/95 p-2.5 shadow-raised backdrop-blur-md",
-            compact
-              ? "left-0 right-0 w-auto max-w-[calc(100vw-16px)]"
-              : "right-0 w-[min(380px,calc(100vw-24px))]",
-            "transition-[transform,opacity] duration-fast ease-out-expo",
-            presenceState === "open"
-              ? "translate-y-0 scale-100 opacity-100"
-              : "-translate-y-1.5 scale-[0.96] opacity-0",
-          )}
-        >
+      <div
+        id={panelId}
+        role="dialog"
+        aria-label="全局搜索与快捷入口"
+        aria-hidden={!presenceMounted}
+        hidden={!presenceMounted}
+        className={clsx(
+          "absolute top-11 z-50 origin-top-right rounded-[16px] border border-lineStrong bg-panelSolid/95 p-2.5 shadow-raised backdrop-blur-md",
+          compact
+            ? "left-0 right-0 w-auto max-w-[calc(100vw-16px)]"
+            : "right-0 w-[min(380px,calc(100vw-24px))]",
+          "transition-[transform,opacity] duration-fast ease-out-expo",
+          presenceState === "open"
+            ? "translate-y-0 scale-100 opacity-100"
+            : "-translate-y-1.5 scale-[0.96] opacity-0",
+        )}
+      >
+        {presenceMounted ? (
+          <>
           {searchError ? (
             <div
               role="alert"
@@ -592,8 +603,9 @@ export function GlobalSymbolSearch({
               </div>
             </div>
           )}
-        </div>
-      ) : null}
+          </>
+        ) : null}
+      </div>
     </div>
   );
 }

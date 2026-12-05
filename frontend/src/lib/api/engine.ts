@@ -2,6 +2,7 @@
 
 import {
   ApiError,
+  FactorAvailabilityItem,
   Portfolio,
   Strategy,
   request,
@@ -32,6 +33,9 @@ export type EngineLibraryItem = {
   summary_plain_zh: string;
   category: string;
   suitable_market?: string;
+  applicable_markets?: string[];
+  supported_intervals?: string[];
+  applicability_note_zh?: string | null;
   risk_note_zh?: string;
   params: EngineParamSpec[];
   dsl_spec?: Record<string, unknown>;
@@ -63,6 +67,7 @@ export type EngineUniversesResponse = {
 
 export type EngineSourceItem = {
   id: number;
+  visibility?: "PRIVATE" | "PUBLIC" | string;
   name_zh: string;
   kind: string;
   category: string;
@@ -668,6 +673,7 @@ export type EnginePortfolioBacktestResponse = {
     weight_pct: number;
   }[];
   cost_stress_2x?: EngineCostStress2x | null;
+  factor_availability?: FactorAvailabilityItem[];
   trial_uid?: string | null;
 };
 
@@ -730,6 +736,7 @@ export type EngineEvolutionRunResponse = {
   verdict: "PASS" | "WARN" | "REJECT" | string;
   verdict_summary_zh: string;
   cost_stress_2x?: EngineCostStress2x | null;
+  factor_availability?: FactorAvailabilityItem[];
   trial_governance?: EngineTrialGovernance | null;
   champion: {
     params: Record<string, unknown>;
@@ -755,6 +762,7 @@ export type EngineEvolutionRunResponse = {
 
 export type EngineStrategyVersionItem = {
   id: number;
+  visibility?: "PRIVATE" | "PUBLIC" | string;
   source_id?: number | null;
   template_id?: string | null;
   version_tag: string;
@@ -834,6 +842,7 @@ export function updateEngineStrategyVersion(
 
 export type EngineDeploymentItem = {
   id: number;
+  visibility?: "PRIVATE" | "PUBLIC" | string;
   name_zh: string;
   version_id: number;
   version_tag: string;
@@ -1264,6 +1273,7 @@ export type EngineFactorEvaluateResponse = {
   lifecycle_state: string;
   summary_plain_zh: string;
   disclosures_zh: string[];
+  factor_availability?: FactorAvailabilityItem[];
   factors: EngineFactorReportItem[];
   correlation_matrix: {
     factor_id: string;
@@ -1511,6 +1521,7 @@ export type EngineAutopilotRunResponse = {
     attempted?: boolean;
     ok?: boolean;
     status?: string;
+    delivery_stage?: string | null;
     provider?: string | null;
     message_id?: string | null;
     signals_count?: number;
@@ -1929,6 +1940,15 @@ export type EngineQuantSymbolAnalysisResponse = {
   reason_zh?: string | null;
   as_of_date?: string | null;
   bars_count: number;
+  signal_backtest_context?: {
+    start?: string | null;
+    end?: string | null;
+    bars?: number | null;
+    entry?: string | null;
+    round_trip_cost_pct?: number | null;
+    round_trip_cost_bps?: number | null;
+    cost_note_zh?: string | null;
+  } | null;
   last_close?: number | null;
   composite_score?: number | null;
   regime_label_zh?: string | null;
@@ -2069,6 +2089,7 @@ export type EngineShadowDailyBriefResponse = {
     attempted?: boolean;
     ok?: boolean;
     status?: string;
+    delivery_stage?: string | null;
     provider?: string | null;
     message_id?: string | null;
     recipients_masked?: string[];

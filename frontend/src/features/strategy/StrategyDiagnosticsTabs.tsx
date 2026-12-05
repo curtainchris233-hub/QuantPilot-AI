@@ -24,6 +24,12 @@ import {
   fmtPct,
 } from "@/components/ui";
 import { METRIC_GRID, verdictTone, type LabTab, type LoadState } from "./strategyHelpers";
+import {
+  factorAvailabilityLabel,
+  factorAvailabilityTone,
+  factorAvailabilityWindow,
+  summarizeFactorAvailability,
+} from "./factorAvailability";
 
 interface StrategyDiagnosticsTabsProps {
   tab: "single" | "walk_forward" | "batch";
@@ -33,6 +39,8 @@ interface StrategyDiagnosticsTabsProps {
   wfState: LoadState<WalkForwardResponse>;
   batchState: LoadState<BatchValidateResponse>;
   canAccessPrivate: boolean;
+  backtestPermitsSandbox: boolean;
+  walkForwardPermitsSandbox: boolean;
   deployingShadow: boolean;
   runSingle: () => void;
   runWalkForward: () => void;
@@ -49,6 +57,8 @@ export function StrategyDiagnosticsTabs({
   wfState,
   batchState,
   canAccessPrivate,
+  backtestPermitsSandbox,
+  walkForwardPermitsSandbox,
   deployingShadow,
   runSingle,
   runWalkForward,
@@ -100,6 +110,7 @@ export function StrategyDiagnosticsTabs({
             <BacktestView
               result={result.data}
               canAccessPrivate={canAccessPrivate}
+              canSendToSandbox={backtestPermitsSandbox}
               onDeployShadow={() => deployToShadow(result.data.request.symbol)}
               onOpenRobustness={() => onSwitchTab("robustness")}
               onOpenGovernance={() => onSwitchTab("governance")}
@@ -112,6 +123,9 @@ export function StrategyDiagnosticsTabs({
   }
 
   if (tab === "walk_forward") {
+    const walkForwardAvailability = summarizeFactorAvailability(
+      wfState.state === "ready" ? wfState.data.factor_availability : undefined,
+    );
     return (
       <>
         {wfState.state === "idle" ? (
@@ -159,10 +173,16 @@ export function StrategyDiagnosticsTabs({
                   size="sm"
                   variant="primary"
                   onClick={() => deployToShadow(wfState.data.symbol)}
+                  disabled={!walkForwardPermitsSandbox}
                   loading={deployingShadow}
                   icon={<Rocket className="h-3.5 w-3.5" aria-hidden />}
+                  title={
+                    walkForwardPermitsSandbox
+                      ? "样本外验证已通过，可创建零资金影子盘"
+                      : "样本外验证未通过，不能进入模拟交易"
+                  }
                 >
-                  部署至零资金影子盘
+                  {walkForwardPermitsSandbox ? "部署至零资金影子盘" : "样本外未通过，禁止部署"}
                 </Button>
               }
             />
@@ -196,6 +216,48 @@ export function StrategyDiagnosticsTabs({
                 />
               </div>
             ) : null}
+
+            <div className="border-t border-line px-3 py-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-1.5">
+                <span className="text-micro font-medium text-ink">因子可得性</span>
+                <span
+                  className={clsx(
+                    "text-nano",
+                    walkForwardAvailability.total > 0 ? "text-muted" : "text-caution",
+                  )}
+                >
+                  {walkForwardAvailability.total > 0
+                    ? `${walkForwardAvailability.used}/${walkForwardAvailability.total} 个输入已实际参与；不可得 ${walkForwardAvailability.unavailable} 个；样本不足 ${walkForwardAvailability.insufficient} 个`
+                    : "后端未返回本次样本外验证的因子可得性，不能据此确认任何因子已验证"}
+                </span>
+              </div>
+              {wfState.data.factor_availability?.length ? (
+                <div className="mt-1.5 grid gap-1.5 sm:grid-cols-2">
+                  {wfState.data.factor_availability.map((item) => (
+                    <div
+                      key={item.factor_id}
+                      className="rounded-md border border-line bg-surface/40 px-2 py-1.5 text-micro"
+                      title={item.reason_zh}
+                    >
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <Pill tone={factorAvailabilityTone(item)}>
+                          {factorAvailabilityLabel(item)}
+                        </Pill>
+                        <span className="font-medium text-ink">{item.name_zh}</span>
+                        <span className="font-mono text-nano text-muted">{item.factor_id}</span>
+                      </div>
+                      <div className="mt-1 text-nano text-muted">
+                        {factorAvailabilityWindow(item)}
+                        {item.coverage_pct != null ? ` · 覆盖 ${item.coverage_pct}%` : ""}
+                      </div>
+                      {!item.available || !item.used_in_result ? (
+                        <div className="mt-1 text-nano text-caution">{item.reason_zh}</div>
+                      ) : null}
+                    </div>
+                  ))}
+                </div>
+              ) : null}
+            </div>
 
             {wfState.data.folds.length > 0 ? (
               <TableWrap>
@@ -319,7 +381,7 @@ export function StrategyDiagnosticsTabs({
                           {fmtPct(row.total_return_pct)}
                         </Td>
                         <Td align="right" className="num text-down">
-                          {fmtPct(-(row.max_drawdown_pct || 0))}
+                          {row.max_drawdown_pct == null ? "—" : fmtPct(-row.max_drawdown_pct)}
                         </Td>
                         <Td align="right" className="num">
                           {row.sharpe_ratio == null ? "—" : fmtNumber(row.sharpe_ratio, 2)}
@@ -339,10 +401,26 @@ export function StrategyDiagnosticsTabs({
                           <button
                             type="button"
                             onClick={() => deployToShadow(row.symbol)}
-                            disabled={deployingShadow}
-                            className="pressable text-micro font-medium text-accent hover:underline"
+                            disabled={
+                              deployingShadow ||
+                              !backtestPermitsSandbox ||
+                              result.state !== "ready" ||
+                              result.data.request.symbol !== row.symbol
+                            }
+                            title={
+                              backtestPermitsSandbox &&
+                              result.state === "ready" &&
+                              result.data.request.symbol === row.symbol
+                                ? "当前标的已有允许进入探索沙盒的回测裁决"
+                                : "批量扫描不含本次研究裁决；请先对同一标的运行单股回测"
+                            }
+                            className="pressable text-micro font-medium text-accent hover:underline disabled:cursor-not-allowed disabled:text-muted"
                           >
-                            部署影子盘 →
+                            {backtestPermitsSandbox &&
+                            result.state === "ready" &&
+                            result.data.request.symbol === row.symbol
+                              ? "部署影子盘 →"
+                              : "需单股裁决"}
                           </button>
                         </Td>
                       </>

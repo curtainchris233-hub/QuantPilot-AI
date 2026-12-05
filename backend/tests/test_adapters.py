@@ -9,6 +9,7 @@ from adapters import (
     VibeResearchAdapter,
     VibeTradingAdapter,
 )
+from trading.brokers.registry import ADAPTER_CLASSES, BROKER_CATALOG
 
 
 def test_vibe_research_valuation_digestion_zero_sentinel():
@@ -52,9 +53,49 @@ def test_vibe_trading_adapter_honest_chains_no_vaporware():
     for vaporware in ("finnhub", "polygon", "akshare", "tushare", "tiingo", "fmp", "alphavantage"):
         assert vaporware not in all_providers
 
+    availability = adapter.get_available_fallback_chains()
+    assert set(availability) == set(chains)
+    assert all(items == [] for items in availability.values())
+    status = adapter.status()
+    assert status["fallback_chains_semantics"] == "REGISTERED_ORDER_NOT_LIVE_AVAILABILITY"
+    assert "不代表允许请求" in status["authorization_notice_zh"]
+    for market, items in status["fallback_chain_status"].items():
+        assert [item["provider"] for item in items] == chains[market]
+        assert all(item["fallback_allowed"] is False for item in items)
+        assert all(item["production_network_allowed"] is False for item in items)
+
     brokers = adapter.get_brokers()
-    assert any(b["id"] == "paper_builtin" and b["paper"] is True and b["live"] is False for b in brokers)
+    registered_ids = set(ADAPTER_CLASSES)
+    catalog_ids = {str(item["broker"]) for item in BROKER_CATALOG}
+    catalog_by_id = {str(item["broker"]): item for item in BROKER_CATALOG}
+    assert registered_ids == catalog_ids
+    assert {b["id"] for b in brokers} == registered_ids
+    assert all(b["registered"] is True for b in brokers)
+    assert all(b["status"] == ("ACTIVE" if b["id"] == "local_paper" else "ADAPTER_READY") for b in brokers)
+    for broker in brokers:
+        environments = {
+            str(env).strip().upper()
+            for env in catalog_by_id[broker["id"]]["environments"]
+        }
+        assert broker["live"] is ("LIVE" in environments)
+        assert broker["paper"] is bool(environments & {"PAPER", "TESTNET"})
+        assert broker["requires_mandate"] is broker["live"]
+    assert len(brokers) == len(ADAPTER_CLASSES) == status["broker_connectors_count"]
+    assert any(b["id"] == "local_paper" and b["paper"] is True and b["live"] is False for b in brokers)
     assert all(b["requires_mandate"] is True for b in brokers if b["live"])
+    assert not any(b["id"] in {"alpaca", "futu", "tiger"} for b in brokers)
+    assert not any(
+        b.get("status") == "ADAPTER_READY" or b.get("live") is True
+        for b in brokers
+        if b["id"] not in registered_ids
+    )
+    unimplemented = adapter.get_unimplemented_brokers()
+    assert {b["id"] for b in unimplemented} == {"alpaca", "futu", "tiger"}
+    assert all(b["status"] == "NOT_IMPLEMENTED" and b["live"] is False for b in unimplemented)
+    assert all(b["registered"] is False for b in unimplemented)
+    assert status["broker_connectors_semantics"] == "REGISTERED_ADAPTERS_ONLY"
+    assert status["unimplemented_broker_connectors_count"] == len(unimplemented)
+    assert "未实现券商固定标记 NOT_IMPLEMENTED" in status["broker_connectors_notice_zh"]
 
 
 def test_uzi_skill_consensus_bounds_and_missing_inputs():

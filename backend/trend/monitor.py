@@ -29,6 +29,13 @@ from intelligence.workbench_service import get_watchlist
 from models.setting import AppSetting
 from models.trend import TrendAlertEvent, TrendMonitorState
 from research.service import sanitize_llm_error
+from sentinel.delivery_status import (
+    DELIVERED,
+    FAILED,
+    NOT_CONFIGURED,
+    PROVIDER_ACCEPTED,
+)
+from sentinel.provider_responses import validate_saved_webhook
 from trend.chanlun import analyze_chanlun
 from trend.planner import classify_timeframe_stage, generate_structural_plan
 from trend.service import build_multi_timeframe_resonance
@@ -178,11 +185,29 @@ def dispatch_webhook_message(
     chat_id = str(cfg.get("telegram_chat_id") or "").strip()
 
     if not url:
-        return {"ok": False, "provider": provider, "message": "尚未配置 Webhook URL。"}
+        message = "尚未配置 Webhook URL。"
+        return {
+            "ok": False,
+            "provider": provider,
+            "status": NOT_CONFIGURED,
+            "delivery_stage": NOT_CONFIGURED,
+            "message_id": None,
+            "error": message,
+            "message": message,
+        }
     try:
         url = validate_outbound_url(url, label="Webhook 推送地址")
     except UnsafeOutboundUrlError as exc:
-        return {"ok": False, "provider": provider, "message": str(exc)}
+        message = str(exc)
+        return {
+            "ok": False,
+            "provider": provider,
+            "status": FAILED,
+            "delivery_stage": FAILED,
+            "message_id": None,
+            "error": message,
+            "message": message,
+        }
 
     ct_upper = str(change_type or "").strip().upper()
     if ct_upper == "KILL_SWITCH":
@@ -218,16 +243,47 @@ def dispatch_webhook_message(
 
     try:
         resp = httpx.post(url, json=body, timeout=8.0)
-        if 200 <= resp.status_code < 300:
-            return {"ok": True, "provider": provider, "message": f"推送成功（{provider} HTTP {resp.status_code}）。"}
+        acceptance = validate_saved_webhook(provider, resp)
+        accepted = acceptance.status in (PROVIDER_ACCEPTED, DELIVERED)
+        error = None
+        if not accepted:
+            error = sanitize_llm_error(
+                acceptance.error or "供应商响应未确认受理",
+                url,
+            )
         return {
-            "ok": False,
+            "ok": accepted,
             "provider": provider,
-            "message": f"Webhook 返回 HTTP {resp.status_code}",
+            "status": acceptance.status,
+            "delivery_stage": acceptance.status,
+            "message_id": acceptance.message_id if accepted else None,
+            "error": error,
+            "message": (
+                f"推送成功（{provider} HTTP {resp.status_code}）。"
+                if accepted
+                else f"Webhook 响应未确认受理（{provider} HTTP {resp.status_code}）：{error}"
+            ),
         }
     except Exception as exc:
         safe_err = sanitize_llm_error(f"{type(exc).__name__}", url)
-        return {"ok": False, "provider": provider, "message": f"推送失败：{safe_err}"}
+        message = f"推送失败：{safe_err}"
+        return {
+            "ok": False,
+            "provider": provider,
+            "status": FAILED,
+            "delivery_stage": FAILED,
+            "message_id": None,
+            "error": message,
+            "message": message,
+        }
+
+
+def _webhook_delivery_accepted(result: Dict[str, Any]) -> bool:
+    """Only explicit provider acceptance/delivery may mark an alert as webhook-sent."""
+    return str(result.get("status") or "").strip().upper() in (
+        PROVIDER_ACCEPTED,
+        DELIVERED,
+    )
 
 
 def _compute_fingerprint(snapshot: Dict[str, Any]) -> str:
@@ -716,7 +772,7 @@ def scan_watchlist_trends(
                 symbol=pd["symbol"],
                 change_type=pd["change_type"],
             )
-            if wh_res.get("ok"):
+            if _webhook_delivery_accepted(wh_res):
                 sent_ids.append(pd["alert_id"])
 
         try:

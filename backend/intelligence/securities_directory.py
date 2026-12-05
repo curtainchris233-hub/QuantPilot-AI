@@ -21,11 +21,14 @@ from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple
 from sqlalchemy import func, text
 
 from data_gateway.providers import MARKET_BAR_PROVIDERS, MARKET_QUOTE_PROVIDERS
+from data_gateway.access_policy import AccessOperation
+from data_gateway.source_guard import stored_source_allowed
 from data_gateway.symbols import (
     SUPPORT_INVALID,
     SUPPORT_NEEDS_MARKET,
     SUPPORT_NEEDS_OPTION,
     SUPPORT_SUPPORTED,
+    SUPPORT_UNSUPPORTED,
     SUPPORT_UNRESOLVED,
     classify_instrument,
     has_disallowed_control_or_whitespace,
@@ -33,13 +36,18 @@ from data_gateway.symbols import (
 )
 from database import SessionLocal, ensure_intelligence_tables, ensure_market_tables
 from intelligence.workbench_service import (
-    DEFAULT_STARTER_GROUPS,
-    DEFAULT_STARTER_WATCHLIST,
+    get_public_watchlist,
     get_watchlist,
+    list_public_watchlist_groups,
     list_watchlist_groups,
 )
 from models.market import HistoricalBar, StockQuote
 from models.market_manifest import ParquetSnapshotManifest
+from services.market_calendar import (
+    QUOTE_FRESHNESS_EXPIRED,
+    QUOTE_FRESHNESS_ALLOWED_QUALITY_STATUSES,
+    assess_quote_freshness,
+)
 from storage.local_market_store import local_market_store
 
 MIN_ANALYSIS_BARS = 250
@@ -51,7 +59,7 @@ CATALOG_SOURCE_OWNER = "personal_watchlist"
 CATALOG_SOURCE_PUBLIC = "builtin_watchlist_catalog"
 
 SIMULATION_SUPPORTED_MARKET_CODES = frozenset({"US", "HK", "CN", "CRYPTO"})
-SIMULATION_SUPPORTED_INSTRUMENT_TYPES = frozenset({"equity", "crypto"})
+SIMULATION_SUPPORTED_INSTRUMENT_TYPES = frozenset({"equity", "etf", "crypto"})
 
 MARKET_LABEL_ZH: Dict[str, str] = {
     "US": "美股",
@@ -103,9 +111,9 @@ MARKET_SORT_ORDER: Dict[str, int] = {
 
 LEVEL_DEFINITIONS: Dict[str, str] = {
     "A": "已出现在当前证券目录中。公开访问只使用内置目录，不读取个人自选。",
-    "B": "本地行情表中已有一条真实成功报价快照，价格大于 0 且状态不是 UNAVAILABLE。本次覆盖统计不代发网络行情请求。",
+    "B": "本地行情表中已有一条真实、通过市场交易状态与时龄校验的最新报价快照。本次覆盖统计不代发网络行情请求。",
     "C": "本地历史日线表或本地 Parquet 快照中至少有 250 个有效收盘日。只读本地数据，不向供应商拉取。",
-    "D": "身份门禁通过、属于本地模拟盘支持的股票或加密现货，并同时具备最新报价和至少 250 根真实日线。",
+    "D": "身份门禁通过、属于本地模拟盘支持的股票、ETF 或加密现货，并同时具备新鲜报价和至少 250 根真实日线。",
 }
 
 _ASHARE_CANON_RE = re.compile(r"^(\d{6})\.(SH|SS|SZ|BJ)$")
@@ -343,6 +351,8 @@ def _support_gate_reason(classification: Mapping[str, str]) -> str:
         return "身份门禁未通过：当前市场尚未接入。"
     if status == SUPPORT_NEEDS_OPTION:
         return "身份门禁未通过：期权行情权限尚未启用。"
+    if status == SUPPORT_UNSUPPORTED:
+        return "身份门禁未通过：当前行情接口不支持该品种。"
     if status == SUPPORT_UNRESOLVED:
         return "身份门禁未通过：无法确认真实标的身份。"
     if status == SUPPORT_INVALID:
@@ -454,6 +464,7 @@ def _new_entry(item: Mapping[str, Any], classification: Mapping[str, str], catal
         SUPPORT_SUPPORTED,
         SUPPORT_NEEDS_MARKET,
         SUPPORT_NEEDS_OPTION,
+        SUPPORT_UNSUPPORTED,
         SUPPORT_UNRESOLVED,
     }:
         canonical = _text(classification.get("canonical") or canonical, 80)
@@ -481,6 +492,7 @@ def _new_entry(item: Mapping[str, Any], classification: Mapping[str, str], catal
         "raw_code": raw_code,
         "source_code": raw_code or canonical,
         "source_identity": source_identity,
+        "source_row_count": 1 if source_identity else 0,
         "source_codes": _unique_strings(
             [raw_code, canonical, item.get("canonical_candidate")],
             limit=80,
@@ -542,6 +554,9 @@ def _merge_entry(target: Dict[str, Any], incoming: Mapping[str, Any]) -> None:
     target["_market_terms"] = set(target.get("_market_terms") or set()) | set(incoming.get("_market_terms") or set())
     target["source_identity"] = bool(
         target.get("source_identity") or incoming.get("source_identity")
+    )
+    target["source_row_count"] = int(target.get("source_row_count") or 0) + int(
+        incoming.get("source_row_count") or 0
     )
     if not target.get("name") or target.get("name") == target.get("canonical_symbol"):
         target["name"] = incoming.get("name") or target.get("name")
@@ -663,8 +678,10 @@ def load_catalog(public_only: bool) -> Dict[str, Any]:
     """Load the public built-in catalog or the owner's persisted personal catalog."""
     catalog_error: Optional[str] = None
     if public_only:
-        items = [dict(item) for item in DEFAULT_STARTER_WATCHLIST]
-        groups = [dict(group) for group in DEFAULT_STARTER_GROUPS]
+        watchlist = get_public_watchlist()
+        group_payload = list_public_watchlist_groups()
+        items = list(watchlist.get("items") or [])
+        groups = list(group_payload.get("groups") or [])
         updated_at = None
         persisted = False
         source = CATALOG_SOURCE_PUBLIC
@@ -936,7 +953,30 @@ def search_catalog_entries(
     }
 
 
-def _load_quote_evidence(symbols: Sequence[str], *, now: datetime) -> Dict[str, Any]:
+def _public_evidence_source_allowed(
+    source: Optional[str],
+    *,
+    market: Optional[str],
+    capability_kind: str = "quotes",
+) -> bool:
+    raw = str(source or "").strip()
+    if not raw or raw.upper() == "USER_IMPORTED":
+        return False
+    return stored_source_allowed(
+        raw,
+        market=market,
+        capability_kind=capability_kind,
+        operation=AccessOperation.PUBLIC_DISPLAY.value,
+    )
+
+
+def _load_quote_evidence(
+    symbols: Sequence[str],
+    *,
+    now: datetime,
+    public_only: bool = False,
+    markets: Optional[Mapping[str, str]] = None,
+) -> Dict[str, Any]:
     evidence: Dict[str, Dict[str, Any]] = {}
     source_state = {
         "source_id": "stock_quotes",
@@ -959,11 +999,16 @@ def _load_quote_evidence(symbols: Sequence[str], *, now: datetime) -> Dict[str, 
                     symbol_key = str(row.symbol or "").upper()
                     if not symbol_key:
                         continue
+                    if public_only and not _public_evidence_source_allowed(
+                        row.source,
+                        market=(markets or {}).get(symbol_key),
+                    ):
+                        continue
                     price = _finite_positive(row.price)
                     if price is None:
                         continue
                     quality = _text(row.quality_status, 32).upper() or "UNAVAILABLE"
-                    if quality == "UNAVAILABLE":
+                    if quality not in QUOTE_FRESHNESS_ALLOWED_QUALITY_STATUSES:
                         continue
                     updated_at = _db_iso(row.updated_at)
                     age_seconds: Optional[float] = None
@@ -1010,6 +1055,9 @@ def _manifest_files_present(row: ParquetSnapshotManifest, root: Path) -> bool:
 def _history_source_rows(
     db: Any,
     symbols: Sequence[str],
+    *,
+    public_only: bool = False,
+    markets: Optional[Mapping[str, str]] = None,
 ) -> Dict[str, Dict[str, Any]]:
     output: Dict[str, Dict[str, Any]] = {}
     for start in range(0, len(symbols), 500):
@@ -1054,6 +1102,34 @@ def _history_source_rows(
             if not symbol_key:
                 continue
             provider_sources = sorted(sources_by_symbol.get(symbol_key, Counter()).keys())
+            if public_only:
+                provider_sources = [
+                    source_name
+                    for source_name in provider_sources
+                    if _public_evidence_source_allowed(
+                        source_name,
+                        market=(markets or {}).get(symbol_key),
+                        capability_kind="bars",
+                    )
+                ]
+                if not provider_sources:
+                    continue
+                allowed_row = (
+                    db.query(
+                        func.count(func.distinct(HistoricalBar.date)),
+                        func.min(HistoricalBar.date),
+                        func.max(HistoricalBar.date),
+                        func.max(HistoricalBar.updated_at),
+                    )
+                    .filter(
+                        HistoricalBar.symbol == symbol,
+                        HistoricalBar.source.in_(provider_sources),
+                        HistoricalBar.close > 0,
+                        HistoricalBar.date != "",
+                    )
+                    .one()
+                )
+                bar_count, first_date, last_date, updated_at = allowed_row
             output[symbol_key] = {
                 "available": True,
                 "bar_count": int(bar_count or 0),
@@ -1069,7 +1145,13 @@ def _history_source_rows(
     return output
 
 
-def _load_history_evidence(symbols: Sequence[str], *, now: datetime) -> Dict[str, Any]:
+def _load_history_evidence(
+    symbols: Sequence[str],
+    *,
+    now: datetime,
+    public_only: bool = False,
+    markets: Optional[Mapping[str, str]] = None,
+) -> Dict[str, Any]:
     evidence: Dict[str, Dict[str, Any]] = {}
     source_states = [
         {
@@ -1095,7 +1177,14 @@ def _load_history_evidence(symbols: Sequence[str], *, now: datetime) -> Dict[str
         ensure_market_tables()
         db = SessionLocal()
         try:
-            evidence.update(_history_source_rows(db, clean_symbols))
+            evidence.update(
+                _history_source_rows(
+                    db,
+                    clean_symbols,
+                    public_only=public_only,
+                    markets=markets,
+                )
+            )
         finally:
             db.close()
     except Exception as exc:
@@ -1121,6 +1210,12 @@ def _load_history_evidence(symbols: Sequence[str], *, now: datetime) -> Dict[str
         for row in rows:
             symbol_key = str(row.symbol or "").upper()
             if not symbol_key or symbol_key not in wanted_symbols:
+                continue
+            if public_only and not _public_evidence_source_allowed(
+                row.source_id,
+                market=(markets or {}).get(symbol_key),
+                capability_kind="bars",
+            ):
                 continue
             if not _manifest_files_present(row, root):
                 continue
@@ -1199,29 +1294,30 @@ def _add_level(
     *,
     passed: bool,
     eligible: bool,
-    source_identity: bool,
+    source_row_count: int,
     exclusion_code: Optional[str] = None,
 ) -> None:
     stat = stats[code]
+    clean_source_rows = max(0, int(source_row_count or 0))
     stat["denominator"] += 1
     if eligible:
         stat["eligible_denominator"] += 1
-    if source_identity:
-        stat["source_denominator"] += 1
+    if clean_source_rows:
+        stat["source_denominator"] += clean_source_rows
         if eligible:
-            stat["source_eligible_denominator"] += 1
+            stat["source_eligible_denominator"] += clean_source_rows
     if passed:
         stat["numerator"] += 1
         if eligible:
             stat["eligible_numerator"] += 1
-        if source_identity:
-            stat["source_numerator"] += 1
+        if clean_source_rows:
+            stat["source_numerator"] += clean_source_rows
             if eligible:
-                stat["source_eligible_numerator"] += 1
+                stat["source_eligible_numerator"] += clean_source_rows
     elif exclusion_code:
         stat["exclusion_counts"][exclusion_code] += 1
-        if source_identity:
-            stat["source_exclusion_counts"][exclusion_code] += 1
+        if clean_source_rows:
+            stat["source_exclusion_counts"][exclusion_code] += clean_source_rows
 
 
 def _finalize_levels(stats: Dict[str, Dict[str, Any]]) -> Dict[str, Dict[str, Any]]:
@@ -1273,6 +1369,51 @@ def _quote_for_entry(entry: Mapping[str, Any], quotes: Mapping[str, Mapping[str,
     return None
 
 
+def _quote_with_freshness(
+    quote: Optional[Mapping[str, Any]],
+    entry: Mapping[str, Any],
+    *,
+    now: datetime,
+) -> Optional[Dict[str, Any]]:
+    if quote is None:
+        return None
+    enriched = dict(quote)
+    market_code = str(entry.get("market_code") or "UNKNOWN").upper()
+    if market_code not in {"US", "HK", "CN", "CRYPTO"}:
+        enriched.update(
+            {
+                "fresh": False,
+                "freshness_status": "STALE",
+                "freshness_reason_zh": "该市场尚未接入可核验的交易状态与报价新鲜度日历。",
+                "last_valid_at": quote.get("updated_at") or quote.get("observed_at"),
+                "freshness_age_seconds": quote.get("age_seconds"),
+                "freshness_max_age_seconds": None,
+                "session_status": "UNSUPPORTED_MARKET",
+            }
+        )
+        return enriched
+    freshness = assess_quote_freshness(
+        market_code,
+        quote.get("updated_at") or quote.get("observed_at") or quote.get("last_valid_at"),
+        now_utc=now,
+        quality_status=quote.get("quality_status"),
+    )
+    enriched.update(
+        {
+            "fresh": bool(freshness.get("fresh")),
+            "freshness_status": freshness.get("status"),
+            "freshness_reason_zh": freshness.get("reason_zh"),
+            "last_valid_at": freshness.get("last_valid_at"),
+            "freshness_age_seconds": freshness.get("age_seconds"),
+            "freshness_max_age_seconds": freshness.get("max_age_seconds"),
+            "session_status": freshness.get("session_status"),
+        }
+    )
+    if quote.get("updated_at") is None and freshness.get("updated_at"):
+        enriched["updated_at"] = freshness.get("updated_at")
+    return enriched
+
+
 def _history_for_entry(
     entry: Mapping[str, Any], histories: Mapping[str, Mapping[str, Any]]
 ) -> Optional[Mapping[str, Any]]:
@@ -1295,7 +1436,18 @@ def _level_decision(
     support_ok = entry.get("support_status") == SUPPORT_SUPPORTED
     support_reason = entry.get("quote_route_reason_zh") or _support_gate_reason(entry)
 
-    level_b = support_ok and bool(entry.get("quote_route_eligible")) and quote is not None
+    quote_is_fresh = bool(quote is not None and quote.get("fresh"))
+    level_b = (
+        support_ok
+        and bool(entry.get("quote_route_eligible"))
+        and quote is not None
+        and quote_is_fresh
+    )
+    b_last_valid_at = (
+        _text(quote.get("last_valid_at") or quote.get("updated_at"), 80)
+        if quote is not None
+        else ""
+    )
     if not support_ok:
         b_code = "SUPPORT_GATE"
         b_reason = support_reason
@@ -1305,6 +1457,18 @@ def _level_decision(
     elif quote is None:
         b_code = "QUOTE_SNAPSHOT_MISSING"
         b_reason = "本地没有可核验的成功报价快照；本次覆盖扫描未代发网络行情请求。"
+    elif not quote_is_fresh:
+        freshness = str(quote.get("freshness_status") or "STALE").upper()
+        b_code = (
+            "QUOTE_EXPIRED"
+            if freshness == QUOTE_FRESHNESS_EXPIRED
+            else "QUOTE_STALE"
+        )
+        b_reason = _text(quote.get("freshness_reason_zh"), 180) or (
+            "报价已过期，不计入当前报价覆盖。"
+            if freshness == QUOTE_FRESHNESS_EXPIRED
+            else "报价不满足当前市场交易状态的新鲜度要求。"
+        )
     else:
         b_code = ""
         b_reason = ""
@@ -1343,7 +1507,11 @@ def _level_decision(
         d_code = "SIMULATION_ROUTE_UNAVAILABLE"
         d_reason = _text(entry.get("simulation_route_reason_zh"), 180)
     elif not level_b:
-        d_code = "PREREQUISITE_QUOTE_MISSING"
+        d_code = (
+            "PREREQUISITE_QUOTE_MISSING"
+            if quote is None
+            else "PREREQUISITE_QUOTE_NOT_FRESH"
+        )
         d_reason = b_reason
     elif not level_c:
         d_code = "PREREQUISITE_HISTORY_MISSING"
@@ -1363,9 +1531,25 @@ def _level_decision(
         "levels": {"A": True, "B": level_b, "C": level_c, "D": level_d},
         "highest_level": highest,
         "exclusions": {
-            "B": {"code": b_code, "reason_zh": b_reason} if not level_b else None,
+            "B": (
+                {
+                    "code": b_code,
+                    "reason_zh": b_reason,
+                    "last_valid_at": b_last_valid_at or None,
+                }
+                if not level_b
+                else None
+            ),
             "C": {"code": c_code, "reason_zh": c_reason} if not level_c else None,
-            "D": {"code": d_code, "reason_zh": d_reason} if not level_d else None,
+            "D": (
+                {
+                    "code": d_code,
+                    "reason_zh": d_reason,
+                    "last_valid_at": b_last_valid_at or None,
+                }
+                if not level_d
+                else None
+            ),
         },
     }
 
@@ -1451,8 +1635,33 @@ def get_coverage(
         ],
         limit=80,
     )
-    quote_result = _load_quote_evidence(symbols, now=now)
-    history_result = _load_history_evidence(symbols, now=now)
+    symbol_markets: Dict[str, str] = {}
+    for entry in entries:
+        market_code = str(entry.get("market_code") or "UNKNOWN").upper()
+        for code in (
+            entry.get("canonical_symbol"),
+            entry.get("source_code"),
+            *(entry.get("source_codes") or []),
+        ):
+            key = str(code or "").upper()
+            if key:
+                symbol_markets.setdefault(key, market_code)
+    if public_only:
+        quote_result = _load_quote_evidence(
+            symbols,
+            now=now,
+            public_only=True,
+            markets=symbol_markets,
+        )
+        history_result = _load_history_evidence(
+            symbols,
+            now=now,
+            public_only=True,
+            markets=symbol_markets,
+        )
+    else:
+        quote_result = _load_quote_evidence(symbols, now=now)
+        history_result = _load_history_evidence(symbols, now=now)
     quote_map = quote_result["items"]
     history_map = history_result["items"]
 
@@ -1471,11 +1680,20 @@ def get_coverage(
         source_market = entry.get("source_market") or "UNKNOWN"
         source_market_counts[market_code][source_market] += 1
         source_identity = bool(entry.get("source_identity"))
-        if source_identity:
-            market_source_identity_counts[market_code] += 1
+        source_row_count = (
+            max(1, int(entry.get("source_row_count") or 1))
+            if source_identity
+            else 0
+        )
+        if source_row_count:
+            market_source_identity_counts[market_code] += source_row_count
         else:
             market_additional_counts[market_code] += 1
-        quote = _quote_for_entry(entry, quote_map)
+        quote = _quote_with_freshness(
+            _quote_for_entry(entry, quote_map),
+            entry,
+            now=now,
+        )
         history = _history_for_entry(entry, history_map)
         decision = _level_decision(entry, quote, history)
         levels = decision["levels"]
@@ -1486,14 +1704,14 @@ def get_coverage(
             "A",
             passed=True,
             eligible=True,
-            source_identity=source_identity,
+            source_row_count=source_row_count,
         )
         _add_level(
             overall_stats,
             "B",
             passed=levels["B"],
             eligible=bool(entry.get("quote_route_eligible")),
-            source_identity=source_identity,
+            source_row_count=source_row_count,
             exclusion_code=(exclusions["B"] or {}).get("code"),
         )
         _add_level(
@@ -1501,7 +1719,7 @@ def get_coverage(
             "C",
             passed=levels["C"],
             eligible=bool(entry.get("analysis_route_eligible")),
-            source_identity=source_identity,
+            source_row_count=source_row_count,
             exclusion_code=(exclusions["C"] or {}).get("code"),
         )
         _add_level(
@@ -1509,7 +1727,7 @@ def get_coverage(
             "D",
             passed=levels["D"],
             eligible=bool(entry.get("simulation_route_eligible")),
-            source_identity=source_identity,
+            source_row_count=source_row_count,
             exclusion_code=(exclusions["D"] or {}).get("code"),
         )
 
@@ -1518,14 +1736,14 @@ def get_coverage(
             "A",
             passed=True,
             eligible=True,
-            source_identity=source_identity,
+            source_row_count=source_row_count,
         )
         _add_level(
             stats,
             "B",
             passed=levels["B"],
             eligible=bool(entry.get("quote_route_eligible")),
-            source_identity=source_identity,
+            source_row_count=source_row_count,
             exclusion_code=(exclusions["B"] or {}).get("code"),
         )
         _add_level(
@@ -1533,7 +1751,7 @@ def get_coverage(
             "C",
             passed=levels["C"],
             eligible=bool(entry.get("analysis_route_eligible")),
-            source_identity=source_identity,
+            source_row_count=source_row_count,
             exclusion_code=(exclusions["C"] or {}).get("code"),
         )
         _add_level(
@@ -1541,7 +1759,7 @@ def get_coverage(
             "D",
             passed=levels["D"],
             eligible=bool(entry.get("simulation_route_eligible")),
-            source_identity=source_identity,
+            source_row_count=source_row_count,
             exclusion_code=(exclusions["D"] or {}).get("code"),
         )
 

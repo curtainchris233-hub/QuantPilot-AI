@@ -1,8 +1,11 @@
+import copy
 import json
 import logging
+import re
+import threading
 import time
 from datetime import datetime, timezone
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Mapping
 
 from fastapi import APIRouter, Body, HTTPException, Request, Response
 
@@ -55,6 +58,12 @@ logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/settings", tags=["System Settings"])
 
+_HEALTH_SNAPSHOT_MAX_AGE_SECONDS = 180.0
+_HEALTH_SNAPSHOT_CACHE_LOCK = threading.RLock()
+_LAST_PUBLIC_HEALTH_SNAPSHOT: Dict[str, Any] | None = None
+_LAST_PUBLIC_HEALTH_SNAPSHOT_MONOTONIC: float | None = None
+_LAST_PUBLIC_HEALTH_SNAPSHOT_IDENTITY: tuple[str, str, str, str] | None = None
+
 
 def enforce_setting_write_scope(key: str) -> str:
     """Enforce authority scope on setting mutations; reject CLOUD_AUTHORITATIVE writes in local_research."""
@@ -74,7 +83,19 @@ def _sanitize_setting_value_for_response(key: str, raw_value: Any) -> Any:
         out: Dict[str, Any] = {}
         for k, v in raw_value.items():
             kl = str(k).lower()
-            if any(tok in kl for tok in ("key", "secret", "token", "password", "url")) and isinstance(v, str) and v:
+            if any(
+                tok in kl
+                for tok in (
+                    "key",
+                    "secret",
+                    "token",
+                    "url",
+                    "password",
+                    "passwd",
+                    "passphrase",
+                    "credential",
+                )
+            ) and isinstance(v, str) and v:
                 if kl in ("base_url", "public_base_url", "bark_server_url"):
                     out[k] = v
                 else:
@@ -669,8 +690,13 @@ def _build_subsystems_v2(
     mon_last_ok = None
     rep_latest = None
     rep_last_ok = None
+    latest_report_deliv_stage = None
+    latest_report_deliv_at = None
     latest_deliv_stage = None
     latest_deliv_at = None
+    latest_deliv_channel = None
+    latest_deliv_source = None
+    latest_deliv_dt = None
     if db_ok:
         try:
             from models.monitor import BackgroundJobRun
@@ -706,18 +732,48 @@ def _build_subsystems_v2(
             pass
         try:
             from models.signal import DailyReportDelivery
-            from sentinel.email_providers import classify_delivery_stage
 
             with database.SessionLocal() as db:
                 d_row = db.query(DailyReportDelivery).order_by(DailyReportDelivery.id.desc()).first()
                 if d_row is not None:
-                    latest_deliv_stage = classify_delivery_stage(
+                    dt_ref = d_row.sent_at or d_row.updated_at or d_row.created_at
+                    from sentinel.email_providers import classify_delivery_stage
+
+                    latest_report_deliv_stage = classify_delivery_stage(
                         d_row.status,
                         d_row.error_detail,
                         provider_message_id=d_row.provider_message_id,
                     )["delivery_stage"]
-                    dt_ref = d_row.sent_at or d_row.updated_at or d_row.created_at
-                    latest_deliv_at = dt_ref.isoformat() if dt_ref else None
+                    latest_report_deliv_at = dt_ref.isoformat() if dt_ref else None
+                    if dt_ref is not None:
+                        latest_deliv_stage = latest_report_deliv_stage
+                        latest_deliv_at = latest_report_deliv_at
+                        latest_deliv_channel = str(getattr(d_row, "channel", "") or "") or None
+                        latest_deliv_source = "daily_report"
+                        latest_deliv_dt = dt_ref
+        except Exception:
+            pass
+        try:
+            from models.monitor import NotificationDelivery
+            from sentinel.email_providers import classify_delivery_stage
+
+            with database.SessionLocal() as db:
+                n_row = db.query(NotificationDelivery).order_by(NotificationDelivery.id.desc()).first()
+                if n_row is not None:
+                    dt_ref = n_row.sent_at or n_row.updated_at or n_row.created_at
+                    stage = classify_delivery_stage(
+                        n_row.status,
+                        n_row.error_detail,
+                        provider_message_id=n_row.provider_message_id,
+                    )["delivery_stage"]
+                    if dt_ref is not None and (
+                        latest_deliv_dt is None or dt_ref >= latest_deliv_dt
+                    ):
+                        latest_deliv_stage = stage
+                        latest_deliv_at = dt_ref.isoformat() if dt_ref else None
+                        latest_deliv_channel = str(getattr(n_row, "channel", "") or "") or None
+                        latest_deliv_source = "notification"
+                        latest_deliv_dt = dt_ref
         except Exception:
             pass
 
@@ -832,11 +888,31 @@ def _build_subsystems_v2(
             r_status, r_fresh, r_label, r_err = "degraded", "stale", "最近一次日报调度执行失败", rep_latest.error_detail
             r_next = "请查看投递记录并手动触发重试（保持稳定幂等键）。"
         elif rep_latest and rep_latest.status in ("OK", "DEGRADED"):
-            r_status = "healthy" if rep_latest.status == "OK" else "degraded"
+            report_delivery_failed = (
+                latest_report_deliv_stage in _DELIVERY_FAILURE_STAGES
+            )
+            r_status = (
+                "healthy"
+                if rep_latest.status == "OK" and not report_delivery_failed
+                else "degraded"
+            )
             r_fresh = "fresh" if (rep_age is not None and rep_age <= 129_600) else "stale"
-            r_label = "08:00 BJT 日报调度正常" if r_status == "healthy" else "日报调度已运行但存在数据降级"
-            r_err = rep_latest.error_detail if r_status != "healthy" else None
-            r_next = None if r_status == "healthy" else "请核对当日数据覆盖缺口。"
+            if report_delivery_failed:
+                r_label = "日报已生成，但最近一次投递失败"
+                r_err = (
+                    "NOTIFICATION_DELIVERY_TIMEOUT"
+                    if latest_report_deliv_stage == "TIMEOUT"
+                    else "NOTIFICATION_DELIVERY_FAILED"
+                )
+                r_next = "请查看日报投递记录并修复通知通道后重试。"
+            else:
+                r_label = (
+                    "08:00 BJT 日报调度正常"
+                    if r_status == "healthy"
+                    else "日报调度已运行但存在数据降级"
+                )
+                r_err = rep_latest.error_detail if r_status != "healthy" else None
+                r_next = None if r_status == "healthy" else "请核对当日数据覆盖缺口。"
         else:
             r_status, r_fresh, r_label, r_err = "idle", "no_sample", f"等待下一调度窗口（{send_time} {report_tz}）", None
             r_next = None
@@ -856,28 +932,64 @@ def _build_subsystems_v2(
                 "send_time": send_time,
                 "timezone": report_tz,
                 "latest_job_status": rep_latest.status if rep_latest else "NEVER_RUN",
-                "latest_delivery_stage": latest_deliv_stage,
-                "latest_delivery_at": latest_deliv_at,
+                "latest_delivery_stage": latest_report_deliv_stage,
+                "latest_delivery_at": latest_report_deliv_at,
             },
         }
 
     # 7. notification_channels — email & push channels (zero credentials/addresses exposed)
     email_legacy = legacy_subsystems.get("email_push") or {}
     configured_ch = int(email_legacy.get("configured_channels_count") or 0)
-    nc_status = "healthy" if configured_ch > 0 else "unconfigured"
+    if configured_ch <= 0:
+        nc_status = "unconfigured"
+        nc_label = "未配置外发通知通道（仅站内归档）"
+        nc_fresh = "not_applicable"
+        nc_error = None
+        nc_next = "请在服务端环境变量配置 Resend/SMTP 或推送通道凭据。"
+    elif latest_deliv_stage in _DELIVERY_FAILURE_STAGES:
+        nc_status = "degraded"
+        nc_label = "通知通道已配置，但最近一次投递失败"
+        nc_fresh = "stale"
+        nc_error = (
+            "NOTIFICATION_DELIVERY_TIMEOUT"
+            if latest_deliv_stage == "TIMEOUT"
+            else "NOTIFICATION_DELIVERY_FAILED"
+        )
+        nc_next = "请查看最近一次通知投递错误并验证提供方凭据后重试。"
+    elif latest_deliv_stage in _DELIVERY_CONFIRMED_STAGES:
+        nc_status = "healthy"
+        nc_label = f"已就绪 {configured_ch} 路通知通道，最近一次投递已确认送达"
+        nc_fresh = "fresh"
+        nc_error = None
+        nc_next = None
+    elif latest_deliv_stage in _DELIVERY_PROVIDER_ACCEPTED_STAGES:
+        nc_status = "ready"
+        nc_label = f"已配置 {configured_ch} 路通知通道，服务商已受理但尚未确认送达"
+        nc_fresh = "no_sample"
+        nc_error = None
+        nc_next = "等待服务商最终送达回执；未收到回执前不会标记为已送达。"
+    else:
+        nc_status = "ready"
+        nc_label = f"已配置 {configured_ch} 路通知通道，尚无成功投递回执"
+        nc_fresh = "no_sample"
+        nc_error = None
+        nc_next = "等待下一次通知投递并核对投递回执。"
     nc_entry = {
         "key": "notification_channels",
         "status": nc_status,
-        "label_zh": f"已就绪 {configured_ch} 路外发通知通道" if configured_ch > 0 else "未配置外发通知通道（仅站内归档）",
-        "last_success_at": latest_deliv_at if latest_deliv_stage in ("PROVIDER_ACCEPTED", "DELIVERED") else None,
+        "label_zh": nc_label,
+        "last_success_at": latest_deliv_at if latest_deliv_stage in _DELIVERY_CONFIRMED_STAGES else None,
         "freshness_seconds": None,
-        "data_freshness": "fresh" if configured_ch > 0 else "not_applicable",
-        "error": None,
-        "next_action_zh": None if configured_ch > 0 else "请在服务端环境变量配置 Resend/SMTP 或推送通道凭据。",
+        "data_freshness": nc_fresh,
+        "error": nc_error,
+        "next_action_zh": nc_next,
         "blocks_operations": False,
         "details": {
             "configured_channels_count": configured_ch,
             "latest_delivery_stage": latest_deliv_stage,
+            "latest_delivery_at": latest_deliv_at,
+            "latest_delivery_channel": latest_deliv_channel,
+            "latest_delivery_source": latest_deliv_source,
         },
     }
 
@@ -907,7 +1019,9 @@ def _build_subsystems_v2(
             "data_freshness": "not_applicable",
             "error": None,
             "next_action_zh": "桌面端仅用于研究分析，所有模拟/实盘委托均在云端统一风控执行。",
-            "blocks_operations": True,
+            # Local research is intentionally isolated from execution; that
+            # expected restriction is not a degradation of the research app.
+            "blocks_operations": False,
             "details": {
                 "execution_mode": "LOCAL_RESEARCH_ONLY",
                 "kill_switch_active": False,
@@ -1016,10 +1130,523 @@ def _build_subsystems_v2(
     }
 
 
+def _derive_overall_health_status(
+    *,
+    db_ok: bool,
+    subsystems_v2: Mapping[str, Mapping[str, Any]],
+) -> str:
+    """Aggregate user-visible health without hiding stale or degraded subsystems."""
+    if not db_ok:
+        return "DEGRADED"
+    degraded_states = {
+        "DEGRADED",
+        "STALE",
+        "OFFLINE",
+        "UNHEALTHY",
+        "FAILED",
+        "ERROR",
+        "UNAVAILABLE",
+    }
+    unknown_seen = False
+    for subsystem in subsystems_v2.values():
+        if bool(subsystem.get("blocks_operations")):
+            return "DEGRADED"
+        status = str(subsystem.get("status") or "").upper()
+        if status in degraded_states:
+            return "DEGRADED"
+        if status in _UNKNOWN_HEALTH_STATES:
+            unknown_seen = True
+    if unknown_seen:
+        return "UNKNOWN"
+    return "HEALTHY"
+
+
+_HEALTH_SUBSYSTEM_LABELS: Dict[str, str] = {
+    "auth": "访问身份",
+    "local_engine": "本地计算引擎",
+    "data_feeds": "行情数据源",
+    "cloud_api": "云端 API",
+    "background_scan": "后台任务",
+    "daily_report_scheduler": "日报调度",
+    "notification_channels": "通知通道",
+    "broker_execution": "交易风控",
+    "database": "数据库",
+}
+
+_DEGRADED_HEALTH_STATES = {
+    "DEGRADED",
+    "STALE",
+    "OFFLINE",
+    "UNHEALTHY",
+    "FAILED",
+    "ERROR",
+    "UNAVAILABLE",
+}
+_UNKNOWN_HEALTH_STATES = {"UNKNOWN", "UNVERIFIED", "NOT_MEASURED"}
+_DELIVERY_FAILURE_STAGES = {"FAILED", "TIMEOUT", "BOUNCED"}
+_DELIVERY_CONFIRMED_STAGES = {"DELIVERED"}
+_DELIVERY_PROVIDER_ACCEPTED_STAGES = {"PROVIDER_ACCEPTED", "ACCEPTED", "SENT"}
+
+
+def _health_snapshot_cache_identity(runtime_mode: str | None = None) -> tuple[str, str, str, str]:
+    """Isolate cached observations across runtime modes, databases, and cache backends."""
+    return (
+        str(runtime_mode or get_effective_runtime_mode()),
+        str(settings.ENVIRONMENT),
+        str(settings.DATABASE_URL),
+        str(settings.REDIS_URL),
+    )
+
+
+def _reset_health_snapshot_cache() -> None:
+    """Clear the process-local observation cache (used by deterministic tests)."""
+    global _LAST_PUBLIC_HEALTH_SNAPSHOT
+    global _LAST_PUBLIC_HEALTH_SNAPSHOT_MONOTONIC
+    global _LAST_PUBLIC_HEALTH_SNAPSHOT_IDENTITY
+    with _HEALTH_SNAPSHOT_CACHE_LOCK:
+        _LAST_PUBLIC_HEALTH_SNAPSHOT = None
+        _LAST_PUBLIC_HEALTH_SNAPSHOT_MONOTONIC = None
+        _LAST_PUBLIC_HEALTH_SNAPSHOT_IDENTITY = None
+
+
+def _build_public_auth_summary(runtime_mode: str | None = None) -> Dict[str, Any]:
+    summary: Dict[str, Any] = {
+        "runtime_mode": str(runtime_mode or get_effective_runtime_mode()),
+        "gateway_auth_enabled": gateway_auth_enabled(),
+        "local_auth_enabled": False,
+        "viewer_role": "public",
+        "access_tier": "PUBLIC_READ_ONLY",
+    }
+    summary["capabilities"] = resolve_access_capabilities(summary)
+    return summary
+
+
+_PUBLIC_HEALTH_DROP_KEY_TOKENS = {
+    "authorization",
+    "apikey",
+    "cookie",
+    "credential",
+    "credentials",
+    "dsn",
+    "file",
+    "filename",
+    "filesystem",
+    "lease",
+    "leaseowner",
+    "password",
+    "passwd",
+    "path",
+    "password",
+    "pwd",
+    "query",
+    "raw",
+    "secret",
+    "sql",
+    "stack",
+    "token",
+    "trace",
+    "traceback",
+    "url",
+}
+_PUBLIC_HEALTH_ERROR_KEY_TOKENS = {"error", "errors", "exception", "failure", "reason"}
+_PUBLIC_HEALTH_STABLE_CODE_RE = re.compile(r"^[A-Z][A-Z0-9_]{1,63}$")
+_PUBLIC_HEALTH_COMPACT_SECRET_KEYS = {
+    "accesskey",
+    "apikey",
+    "clientsecret",
+    "privatekey",
+    "secretkey",
+    "signingkey",
+    "password",
+}
+_PUBLIC_HEALTH_SECRET_KEY_QUALIFIERS = {
+    "access",
+    "api",
+    "client",
+    "private",
+    "secret",
+    "signing",
+}
+
+
+def _public_health_key_tokens(key: Any) -> set[str]:
+    spaced = re.sub(
+        r"(?<=[a-z0-9])(?=[A-Z])",
+        "_",
+        str(key),
+    )
+    return {
+        token
+        for token in re.split(r"[^a-z0-9]+", spaced.lower())
+        if token
+    }
+
+
+def _public_health_key_is_sensitive(key: Any) -> bool:
+    text = str(key)
+    tokens = _public_health_key_tokens(text)
+    compact = re.sub(r"[^a-z0-9]+", "", text.lower())
+    return bool(
+        tokens & _PUBLIC_HEALTH_DROP_KEY_TOKENS
+        or compact in _PUBLIC_HEALTH_COMPACT_SECRET_KEYS
+        or (
+            "key" in tokens
+            and bool(tokens & _PUBLIC_HEALTH_SECRET_KEY_QUALIFIERS)
+        )
+    )
+
+
+def _public_health_error_code(value: Any, path: tuple[str, ...]) -> str | None:
+    if value is None:
+        return None
+    text = str(value).strip()
+    if text.upper() in {"UNVERIFIED", "UNKNOWN"}:
+        return text.upper()
+    if _PUBLIC_HEALTH_STABLE_CODE_RE.fullmatch(text):
+        return text
+    tokens = set()
+    for component in path:
+        tokens.update(_public_health_key_tokens(component))
+    if "database" in tokens:
+        return "DATABASE_UNAVAILABLE"
+    if tokens & {"cache", "redis"}:
+        return "CACHE_UNAVAILABLE"
+    if "report" in tokens or "daily_report" in tokens:
+        return "DAILY_REPORT_UNAVAILABLE"
+    if tokens & {"notification", "email", "push", "channels"}:
+        return "NOTIFICATION_DELIVERY_UNAVAILABLE"
+    if tokens & {"background", "monitor", "scheduler", "worker"}:
+        return "BACKGROUND_JOB_UNAVAILABLE"
+    if tokens & {"market", "data", "feed", "feeds", "upstream", "provider"}:
+        return "UPSTREAM_UNAVAILABLE"
+    return "HEALTH_DETAIL_REDACTED"
+
+
+def _sanitize_public_health_text(value: str) -> str:
+    text = value
+    text = re.sub(
+        r"(?i)\b(?:postgres(?:ql)?(?:\+[a-z0-9]+)?|mysql|mariadb|"
+        r"sqlite(?:\+[a-z0-9]+)?|redis|rediss|mongodb(?:\+srv)?|"
+        r"amqp|https?)://[^\s\"'，。；;]+",
+        "[REDACTED_DSN]",
+        text,
+    )
+    text = re.sub(
+        r"(?i)\bBearer\s+[\w.~+/=-]+",
+        "Bearer [REDACTED]",
+        text,
+    )
+    text = re.sub(
+        r"(?i)[A-Z0-9_]*(?:TOKEN|SECRET|API[_-]?KEY|AUTHORIZATION|"
+        r"COOKIE|PASSWORD|PASSWD|PWD)[A-Z0-9_]*\s*[:=]\s*[^\s,;]+",
+        "[REDACTED_SECRET]",
+        text,
+    )
+    text = re.sub(
+        r"(?is)\b(?:SELECT|INSERT|UPDATE|DELETE|DROP|ALTER|CREATE|WITH)\b"
+        r"[^\n;]{0,400}",
+        "[REDACTED_SQL]",
+        text,
+    )
+    text = re.sub(
+        r"(?<![\w])/(?:Users|home|var|tmp|opt|srv|etc|private|mnt)/"
+        r"[^\s\"'，。；;)]+",
+        "[REDACTED_PATH]",
+        text,
+    )
+    text = re.sub(
+        r"\b[A-Za-z]:\\(?:[^\\\s\"']+\\)*[^\\\s\"']*",
+        "[REDACTED_PATH]",
+        text,
+    )
+    text = re.sub(
+        r"\b[\w.-]+\.(?:db|sqlite|sqlite3|parquet|duckdb|log)\b",
+        "[REDACTED_FILE]",
+        text,
+    )
+    return text
+
+
+def _sanitize_public_health_branch(
+    value: Any,
+    *,
+    path: tuple[str, ...] = (),
+) -> Any:
+    """Recursively replace raw health errors and secrets with stable public codes."""
+    if isinstance(value, dict):
+        sanitized: Dict[str, Any] = {}
+        for raw_key, raw_value in value.items():
+            key = str(raw_key)
+            tokens = _public_health_key_tokens(key)
+            if tokens & _PUBLIC_HEALTH_ERROR_KEY_TOKENS:
+                sanitized[key] = _public_health_error_code(
+                    raw_value,
+                    path + (key,),
+                )
+            elif _public_health_key_is_sensitive(key):
+                continue
+            else:
+                sanitized[key] = _sanitize_public_health_branch(
+                    raw_value,
+                    path=path + (key,),
+                )
+        return sanitized
+    if isinstance(value, list):
+        return [
+            _sanitize_public_health_branch(item, path=path)
+            for item in value
+        ]
+    if isinstance(value, str):
+        return _sanitize_public_health_text(value)
+    return value
+
+
+def _build_public_health_projection(snapshot: Dict[str, Any]) -> Dict[str, Any]:
+    """Redact an authenticated live snapshot before it is retained for public reads."""
+    public_snapshot = copy.deepcopy(snapshot)
+    runtime_mode = str(public_snapshot.get("runtime_mode") or get_effective_runtime_mode())
+    auth_summary = _build_public_auth_summary(runtime_mode)
+    capabilities = auth_summary["capabilities"]
+    observed_at = public_snapshot.get("checked_at")
+
+    public_snapshot["auth_context"] = auth_summary
+    public_snapshot["database_url_masked"] = str(
+        public_snapshot.get("persistence_backend") or "redacted"
+    )
+    for error_key in ("database_error", "redis_error"):
+        if error_key in public_snapshot:
+            public_snapshot[error_key] = _public_health_error_code(
+                public_snapshot.get(error_key),
+                ("health", error_key),
+            )
+    if isinstance(public_snapshot.get("cache_type"), str):
+        public_snapshot["cache_type"] = _sanitize_public_health_text(
+            public_snapshot["cache_type"]
+        )
+
+    resilience = public_snapshot.get("resilience")
+    providers = resilience.get("providers") if isinstance(resilience, dict) else None
+    public_snapshot["resilience"] = {
+        "provider_count": len(providers) if isinstance(providers, dict) else 0,
+        "cooldown_count": (
+            sum(
+                1
+                for item in providers.values()
+                if isinstance(item, dict) and item.get("in_cooldown")
+            )
+            if isinstance(providers, dict)
+            else 0
+        ),
+    }
+
+    legacy_subsystems = public_snapshot.get("subsystems")
+    if isinstance(legacy_subsystems, dict):
+        legacy_subsystems["auth_role"] = {
+            "status": "PUBLIC_READ_ONLY",
+            "label_zh": "公开只读访客模式",
+            "gateway_auth_enabled": bool(auth_summary["gateway_auth_enabled"]),
+            "viewer_role": "public",
+            "capabilities": capabilities,
+        }
+
+    subsystems_v2 = public_snapshot.get("subsystems_v2")
+    if isinstance(subsystems_v2, dict):
+        subsystems_v2["auth"] = {
+            "key": "auth",
+            "status": "restricted",
+            "label_zh": "公开只读访客模式（未登录管理员，非系统离线）",
+            "last_success_at": None,
+            "freshness_seconds": None,
+            "data_freshness": "not_applicable",
+            "error": None,
+            "next_action_zh": "如需查看完整实时诊断，请登录管理员账号。",
+            "blocks_operations": False,
+            "details": {
+                "viewer_role": "public",
+                "access_tier": "PUBLIC_READ_ONLY",
+                "gateway_auth_enabled": bool(auth_summary["gateway_auth_enabled"]),
+                "can_mutate": False,
+                "capabilities": capabilities,
+            },
+        }
+        broker_execution = subsystems_v2.get("broker_execution")
+        if isinstance(broker_execution, dict):
+            details = broker_execution.get("details")
+            if isinstance(details, dict):
+                details["capabilities"] = capabilities
+        background_scan = subsystems_v2.get("background_scan")
+        if isinstance(background_scan, dict):
+            details = background_scan.get("details")
+            if isinstance(details, dict):
+                details.pop("lease_owner", None)
+
+    for section in (
+        "subsystems_v2",
+        "subsystems",
+        "legacy",
+        "resilience",
+        "cache",
+        "cache_stats",
+    ):
+        if section in public_snapshot:
+            public_snapshot[section] = _sanitize_public_health_branch(
+                public_snapshot[section],
+                path=(section,),
+            )
+
+    public_snapshot["cached_observed_at"] = observed_at
+    return public_snapshot
+
+
+def _remember_public_health_snapshot(snapshot: Dict[str, Any]) -> None:
+    global _LAST_PUBLIC_HEALTH_SNAPSHOT
+    global _LAST_PUBLIC_HEALTH_SNAPSHOT_MONOTONIC
+    global _LAST_PUBLIC_HEALTH_SNAPSHOT_IDENTITY
+
+    public_projection = _build_public_health_projection(snapshot)
+    observed_monotonic = time.monotonic()
+    runtime_mode = str(public_projection.get("runtime_mode") or get_effective_runtime_mode())
+    with _HEALTH_SNAPSHOT_CACHE_LOCK:
+        _LAST_PUBLIC_HEALTH_SNAPSHOT = public_projection
+        _LAST_PUBLIC_HEALTH_SNAPSHOT_MONOTONIC = observed_monotonic
+        _LAST_PUBLIC_HEALTH_SNAPSHOT_IDENTITY = _health_snapshot_cache_identity(runtime_mode)
+
+
+def _read_cached_public_health_snapshot() -> tuple[Dict[str, Any] | None, float | None]:
+    with _HEALTH_SNAPSHOT_CACHE_LOCK:
+        snapshot = _LAST_PUBLIC_HEALTH_SNAPSHOT
+        observed_monotonic = _LAST_PUBLIC_HEALTH_SNAPSHOT_MONOTONIC
+        identity = _LAST_PUBLIC_HEALTH_SNAPSHOT_IDENTITY
+    if snapshot is None or observed_monotonic is None:
+        return None, None
+    if identity != _health_snapshot_cache_identity():
+        return None, None
+    return copy.deepcopy(snapshot), max(0.0, round(time.monotonic() - observed_monotonic, 2))
+
+
+def _apply_cached_health_freshness(
+    snapshot: Dict[str, Any],
+    snapshot_age_seconds: float,
+) -> Dict[str, Any]:
+    now_iso = datetime.now(timezone.utc).isoformat()
+    snapshot["probe_mode"] = "cached"
+    snapshot["health_source"] = "last_authenticated_probe"
+    snapshot["snapshot_age_seconds"] = snapshot_age_seconds
+    snapshot["served_at"] = now_iso
+    if snapshot_age_seconds > _HEALTH_SNAPSHOT_MAX_AGE_SECONDS:
+        snapshot["verification_state"] = "STALE"
+        if str(snapshot.get("status") or "").upper() not in _DEGRADED_HEALTH_STATES:
+            snapshot["status"] = "STALE"
+    else:
+        snapshot["verification_state"] = "CACHED"
+    return snapshot
+
+
+def _build_unverified_health_snapshot() -> Dict[str, Any]:
+    """Return an explicit UNKNOWN state without opening Redis or database connections."""
+    now_iso = datetime.now(timezone.utc).isoformat()
+    auth_summary = _build_public_auth_summary()
+    capabilities = auth_summary["capabilities"]
+    persistence_backend = (
+        "postgresql" if "postgres" in settings.DATABASE_URL.lower() else "sqlite_local"
+    )
+
+    subsystems_v2: Dict[str, Dict[str, Any]] = {}
+    for key, label in _HEALTH_SUBSYSTEM_LABELS.items():
+        if key == "auth":
+            subsystems_v2[key] = {
+                "key": key,
+                "status": "restricted",
+                "label_zh": "公开只读访客模式（未登录管理员，非系统离线）",
+                "last_success_at": None,
+                "freshness_seconds": None,
+                "data_freshness": "not_applicable",
+                "error": None,
+                "next_action_zh": "如需查看实时系统状态，请登录管理员账号。",
+                "blocks_operations": False,
+                "details": {
+                    "viewer_role": "public",
+                    "access_tier": "PUBLIC_READ_ONLY",
+                    "gateway_auth_enabled": bool(auth_summary["gateway_auth_enabled"]),
+                    "can_mutate": False,
+                    "capabilities": capabilities,
+                },
+            }
+        else:
+            subsystems_v2[key] = {
+                "key": key,
+                "status": "unknown",
+                "label_zh": f"{label}尚未完成实时检测",
+                "last_success_at": None,
+                "freshness_seconds": None,
+                "data_freshness": "unknown",
+                "error": "UNVERIFIED",
+                "next_action_zh": "需由管理员或内部实时探针完成健康检测后再读取缓存。",
+                "blocks_operations": False,
+                "details": {
+                    "observation_state": "UNVERIFIED",
+                    "probe_mode": "unavailable",
+                },
+            }
+
+    legacy_subsystems: Dict[str, Dict[str, Any]] = {}
+    for key, label in (
+        ("market_data", "行情与数据网关"),
+        ("scheduler_worker", "后台调度"),
+        ("email_push", "通知通道"),
+        ("broker_trading", "交易风控"),
+    ):
+        legacy_subsystems[key] = {
+            "status": "UNKNOWN",
+            "label_zh": f"{label}尚未完成实时检测",
+            "last_success_at": None,
+            "error": "UNVERIFIED",
+        }
+    legacy_subsystems["auth_role"] = {
+        "status": "PUBLIC_READ_ONLY",
+        "label_zh": "公开只读访客模式",
+        "gateway_auth_enabled": bool(auth_summary["gateway_auth_enabled"]),
+        "viewer_role": "public",
+        "capabilities": capabilities,
+    }
+
+    return {
+        "app_name": settings.APP_NAME,
+        "version": settings.APP_VERSION,
+        "environment": settings.ENVIRONMENT,
+        "runtime_mode": auth_summary["runtime_mode"],
+        "database_connected": None,
+        "database_error": None,
+        "database_url_masked": persistence_backend,
+        "persistence_backend": persistence_backend,
+        "cache_type": "未执行实时检测（无可用管理员健康快照）",
+        "redis_configured": False,
+        "redis_connected": None,
+        "redis_error": "UNVERIFIED",
+        "cache_stats": {"backend_mode": "unverified"},
+        "resilience": {
+            "provider_count": None,
+            "cooldown_count": None,
+            "probe_mode": "unavailable",
+        },
+        "auth_context": auth_summary,
+        "subsystems": legacy_subsystems,
+        "subsystems_v2": subsystems_v2,
+        "probe_latency_ms": 0.0,
+        "status": "UNKNOWN",
+        "checked_at": now_iso,
+        "probe_mode": "unavailable",
+        "verification_state": "UNVERIFIED",
+        "health_source": "none",
+        "snapshot_age_seconds": None,
+        "served_at": now_iso,
+    }
+
+
 def _collect_health_snapshot(request: Request) -> Dict[str, Any]:
     """Single-source-of-truth health assessment shared by /health and /diagnostics/export."""
     t0 = time.perf_counter()
-    is_private = bool(getattr(request.state, "can_access_private_data", True))
+    is_private = bool(getattr(request.state, "can_access_private_data", False))
     auth_summary = _resolve_viewer_auth_summary(request, is_private)
     runtime_mode = str(auth_summary["runtime_mode"])
 
@@ -1066,7 +1693,8 @@ def _collect_health_snapshot(request: Request) -> Dict[str, Any]:
     )
     probe_ms = round((time.perf_counter() - t0) * 1000.0, 2)
 
-    return {
+    checked_at = datetime.now(timezone.utc).isoformat()
+    snapshot = {
         "app_name": settings.APP_NAME,
         "version": settings.APP_VERSION,
         "environment": settings.ENVIRONMENT,
@@ -1085,9 +1713,16 @@ def _collect_health_snapshot(request: Request) -> Dict[str, Any]:
         "subsystems": subsystems,
         "subsystems_v2": subsystems_v2,
         "probe_latency_ms": probe_ms,
-        "status": "HEALTHY" if db_ok else "DEGRADED",
-        "checked_at": datetime.now(timezone.utc).isoformat(),
+        "status": _derive_overall_health_status(db_ok=db_ok, subsystems_v2=subsystems_v2),
+        "checked_at": checked_at,
+        "probe_mode": "live",
+        "verification_state": "VERIFIED",
+        "health_source": "live_probe",
+        "snapshot_age_seconds": 0.0,
+        "served_at": checked_at,
     }
+    _remember_public_health_snapshot(snapshot)
+    return snapshot
 
 
 def _collect_safe_worker_and_oms_summaries(db_ok: bool) -> tuple[Dict[str, Any], Dict[str, Any]]:
@@ -1166,7 +1801,13 @@ def get_system_health(request: Request, response: Response):
     req_id, trace_id = get_or_init_request_correlation(request)
     response.headers["X-Request-Id"] = req_id
     response.headers["X-Trace-Id"] = trace_id
-    return _collect_health_snapshot(request)
+    if bool(getattr(request.state, "can_access_private_data", False)):
+        return _collect_health_snapshot(request)
+
+    cached_snapshot, snapshot_age_seconds = _read_cached_public_health_snapshot()
+    if cached_snapshot is None or snapshot_age_seconds is None:
+        return _build_unverified_health_snapshot()
+    return _apply_cached_health_freshness(cached_snapshot, snapshot_age_seconds)
 
 
 @router.get(
@@ -1212,7 +1853,7 @@ def get_reachability_probe(request: Request):
     cache_stats = gateway.cache.stats()
     cache_ms = round((time.perf_counter() - t_cache) * 1000.0, 2)
     total_ms = round((time.perf_counter() - t0) * 1000.0, 2)
-    is_private = bool(getattr(request.state, "can_access_private_data", True))
+    is_private = bool(getattr(request.state, "can_access_private_data", False))
     auth_summary = _resolve_viewer_auth_summary(request, is_private)
 
     now_iso = datetime.now(timezone.utc).isoformat()

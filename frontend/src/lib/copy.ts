@@ -6,6 +6,8 @@
  * internal version tags, backend enum codes, or academic jargon.
  */
 
+import { resolveDeliveryTruth } from "@/lib/deliveryTruth";
+
 export const COPY_COMMON = {
   loading: "正在读取最新数据…",
   refreshing: "正在刷新…",
@@ -108,6 +110,9 @@ export function labelExecutionStatusZh(status?: string | null): {
   }
   if (upper === "VIRTUAL_REJECTED" || upper === "REJECTED" || upper === "RISK_BLOCKED") {
     return { label: "风控拦截，未模拟下单", tone: "caution" };
+  }
+  if (upper === "VIRTUAL_EXPIRED" || upper === "CANCELLED_EXPIRED") {
+    return { label: "信号已过期，未模拟成交", tone: "neutral" };
   }
   if (upper === "CANCELLED" || upper === "EXPIRED") {
     return { label: "已撤销", tone: "neutral" };
@@ -225,23 +230,41 @@ export function labelDeliveryStageZh(status?: string | null): {
   desc: string;
   tone: "positive" | "accent" | "caution" | "negative" | "neutral";
 } {
-  const upper = String(status || "").trim().toUpperCase();
-  if (upper === "DELIVERED") {
-    return { label: "已送达", desc: "收件方邮件服务器已确认签收。", tone: "positive" };
+  const truth = resolveDeliveryTruth({ statuses: [status] });
+  if (truth.kind === "DELIVERED") {
+    return { label: "已送达", desc: "收件方邮件服务器已返回明确签收回执。", tone: "positive" };
   }
-  if (upper === "SENT" || upper === "ACCEPTED" || upper === "PROVIDER_ACCEPTED") {
-    return { label: "服务商已接收", desc: "已交由发信服务商投递，等待最终回执。", tone: "accent" };
+  if (truth.kind === "PROVIDER_ACCEPTED") {
+    return {
+      label: "服务商已受理",
+      desc: "已交由发信服务商受理，尚未收到最终送达回执；受理不等于送达。",
+      tone: "accent",
+    };
   }
-  if (upper === "QUEUED" || upper === "PENDING" || upper === "WAIT_SEND") {
-    return { label: "等待发送", desc: "内容已生成并进入外发队列。", tone: "accent" };
+  if (truth.kind === "PENDING") {
+    return { label: "等待发送", desc: "内容已进入外发队列，尚未取得受理或送达结果。", tone: "accent" };
   }
-  if (upper === "BOUNCED" || upper === "FAILED" || upper === "REJECTED") {
-    return { label: "退信 / 发送失败", desc: "邮件投递被退回，请核对发件域名或收件地址。", tone: "negative" };
+  if (truth.kind === "FAILED") {
+    return { label: "退信 / 发送失败", desc: truth.detail, tone: "negative" };
   }
-  if (upper === "NOT_CONFIGURED" || upper === "UNCONFIGURED" || upper === "IN_APP_ONLY") {
-    return { label: "未配置外发（仅站内生成）", desc: "当前演示环境为站内生成模式，管理员配置发信密钥后可自动外发。", tone: "neutral" };
+  if (truth.kind === "DEDUPED") {
+    return { label: "已去重", desc: truth.detail, tone: "neutral" };
   }
-  return { label: "站内已生成", desc: "内容已保存在站内早晚报中心，可随时查阅。", tone: "neutral" };
+  if (truth.kind === "NOT_CONFIGURED") {
+    return {
+      label: "未配置外发（仅站内生成）",
+      desc: "后端未返回可用的外发通道配置。",
+      tone: "neutral",
+    };
+  }
+  if (truth.kind === "GENERATED_ONLY") {
+    return { label: "仅站内生成", desc: "内容已保存在站内，没有提交外部通道。", tone: "neutral" };
+  }
+  return {
+    label: "投递状态未返回/未验证",
+    desc: "后端没有返回明确投递状态，不能确认已发送或已送达。",
+    tone: "caution",
+  };
 }
 
 /** Plain-Chinese alert priority tier labels (replaces bare L1/L2/L3). */

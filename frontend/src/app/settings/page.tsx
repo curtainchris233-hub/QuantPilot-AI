@@ -50,6 +50,7 @@ import {
 } from "@/features/settings/SettingsAppearanceZone";
 import { SettingsStatusRail } from "@/features/settings/SettingsStatusRail";
 import { SystemReliabilityCard } from "@/components/SystemReliabilityCard";
+import { WatchlistImportCard } from "@/components/WatchlistImportCard";
 import { WebhookSettingsCard } from "@/components/WebhookSettingsCard";
 import {
   Button,
@@ -78,7 +79,7 @@ import {
   normalizeProbeStatus,
 } from "@/lib/healthPresentation";
 import { usePreferences } from "@/lib/preferences";
-import { useViewer } from "@/lib/viewer";
+import { HEALTH_CHANGED_EVENT, useViewer } from "@/lib/viewer";
 
 const DENSE_TABLE = "[&_th]:py-1";
 
@@ -156,14 +157,19 @@ const INPUT =
   "num w-full rounded-control border border-lineStrong bg-panelSolid px-2 py-1 text-label text-ink outline-none focus-visible:ring-2 focus-visible:ring-focus/30";
 
 /**
- * 右侧「数据服务状态」四个服务位 → 后端真实子系统键（/api/settings/health 的 subsystems_v2）。
- * 参考图的四项名称对齐到同语义的真实子系统，不新增假服务。
+ * 右侧「数据服务状态」逐项展示后端全部真实子系统（/api/settings/health 的 subsystems_v2）。
+ * 这里使用同一个健康快照，不新增假服务，也不把未知状态写成正常。
  */
 const RAIL_SERVICE_ROWS: { key: SubsystemV2Key; label: string }[] = [
-  { key: "data_feeds", label: "实时行情服务" },
-  { key: "database", label: "基础数据服务" },
+  { key: "auth", label: "访问模式与权限" },
   { key: "local_engine", label: "策略计算服务" },
+  { key: "data_feeds", label: "实时行情服务" },
+  { key: "cloud_api", label: "云端同步服务" },
+  { key: "background_scan", label: "后台巡检任务" },
+  { key: "daily_report_scheduler", label: "每日早报定时" },
   { key: "notification_channels", label: "信号推送服务" },
+  { key: "broker_execution", label: "券商实盘安全锁" },
+  { key: "database", label: "基础数据服务" },
 ];
 
 function shortSubsystemStatus(raw?: string | null): {
@@ -246,6 +252,17 @@ export default function SettingsPage() {
   const [showDevDiag, setShowDevDiag] = useState(false);
   const [savedTick, setSavedTick] = useState(false);
   const [exportingDiag, setExportingDiag] = useState(false);
+
+  useEffect(() => {
+    const onHealthChanged = (event: Event) => {
+      const next = (event as CustomEvent<Health>).detail;
+      if (next && typeof next === "object") {
+        setHealth({ state: "ready", data: next });
+      }
+    };
+    window.addEventListener(HEALTH_CHANGED_EVENT, onHealthChanged);
+    return () => window.removeEventListener(HEALTH_CHANGED_EVENT, onHealthChanged);
+  }, []);
 
   const handleExportDiagnostics = useCallback(async () => {
     setExportingDiag(true);
@@ -644,6 +661,7 @@ export default function SettingsPage() {
             <Pill tone="neutral">只读说明 · 本地数据集</Pill>
           </div>
           <DataSourceCatalogCard />
+          <WatchlistImportCard canMutate={canMutateLocalResearch} />
           <DatasetImportExportCard canMutate={canMutateLocalResearch} />
         </section>
       ) : null}
@@ -1439,18 +1457,18 @@ export default function SettingsPage() {
             </Card>
           </div>
 
-          {/* OpenBB Institutional Data Source Catalog & 4-Layer Resilience Engine */}
+          {/* Provider transport catalog; authorization is shown separately from connectivity */}
           <Card className="min-w-0 overflow-hidden">
             <CardHeader
               title={
                 <span className="flex items-center gap-1.5 text-body">
                   <Layers className="h-3.5 w-3.5 text-accent" aria-hidden />
-                  OpenBB 机构级数据源目录与 4 层韧性引擎
+                  数据源接入目录与调用连通性
                 </span>
               }
               description={
                 <span className="text-micro text-muted">
-                  零 API Key 直连 CBOE、Nasdaq、SEC EDGAR XBRL 与美联储 H.15 / NY Fed SOFR，内置并发去重、限流熔断与多 Key 轮换。
+                  这里的状态只表示最近一次接口调用记录；免密钥、能连通或曾经成功，都不代表已获得生产使用或公开展示授权。
                 </span>
               }
               aside={
@@ -1471,7 +1489,7 @@ export default function SettingsPage() {
               }
             />
             {catalog.state === "loading" ? (
-              <LoadingBlock label="正在读取机构级数据源目录…" rows={3} />
+              <LoadingBlock label="正在读取数据源接入目录…" rows={3} />
             ) : catalog.state === "error" ? (
               <ErrorBlock
                 title="机构数据源目录读取失败"
@@ -1492,18 +1510,29 @@ export default function SettingsPage() {
                           : "neutral";
                   const statusText =
                     p.runtime_status === "HEALTHY"
-                      ? "运行正常"
-                      : p.runtime_status === "READY"
-                        ? "零 Key 就绪"
+                      ? "最近调用成功"
+                      : ["READY", "NOT_OBSERVED"].includes(p.runtime_status)
+                        ? "尚无调用记录"
                         : p.runtime_status === "COOLDOWN"
                           ? `冷却中 ${p.cooldown_remaining_s}s`
                           : p.runtime_status === "DEGRADED"
-                            ? "降级重试"
+                            ? "最近调用失败"
                             : ["UNCONFIGURED", "NOT_CONFIGURED", "OPTIONAL_UNCONFIGURED"].includes(
                                   p.runtime_status,
                                 )
-                              ? "可选未配置"
+                              ? "未配置"
                               : "状态未知";
+                  const authorizationTone =
+                    p.authorization_status === "PROHIBITED"
+                      ? "negative"
+                      : p.authorization_status === "NOT_VERIFIED" || p.authorization_status === "UNREGISTERED"
+                        ? "caution"
+                        : p.public_display_allowed
+                          ? "positive"
+                          : "neutral";
+                  const authorizationText =
+                    p.authorization_label_zh ||
+                    (p.public_display_allowed ? "公开展示已授权" : "授权未核验");
                   return (
                     <div
                       key={p.id}
@@ -1516,10 +1545,17 @@ export default function SettingsPage() {
                             <div className="flex flex-wrap items-center gap-1 pt-0.5 text-nano text-muted">
                               <span>{p.origin}</span>
                               <span>·</span>
-                              <span>{p.tier === "ZERO_KEY" ? "免费零 Key" : "可选 Key 池"}</span>
+                              <span>{p.tier === "ZERO_KEY" ? "密钥：无需配置" : "密钥：可选"}</span>
                             </div>
                           </div>
-                          <Pill tone={statusTone}>{statusText}</Pill>
+                          <div className="flex shrink-0 flex-col items-end gap-1">
+                            <Pill tone={authorizationTone} title={p.authorization_note_zh}>
+                              {authorizationText}
+                            </Pill>
+                            <Pill tone={statusTone} title="仅表示最近一次接口调用记录，不代表授权">
+                              {statusText}
+                            </Pill>
+                          </div>
                         </div>
                         <p className="text-micro leading-relaxed text-inkSoft">{p.description}</p>
                       </div>
@@ -1537,7 +1573,7 @@ export default function SettingsPage() {
                         </div>
                         {p.latency_ms != null ? (
                           <span className="num text-nano text-muted">
-                            {Math.round(p.latency_ms)} ms
+                            最近调用 {Math.round(p.latency_ms)} ms
                           </span>
                         ) : null}
                       </div>
@@ -1621,6 +1657,7 @@ export default function SettingsPage() {
           services={railServices}
           servicesState={servicesState}
           servicesError={health.state === "error" ? health.error : undefined}
+          overallStatus={health.state === "ready" ? health.data.status : null}
           checkedAt={health.state === "ready" ? health.data.checked_at : null}
           refreshing={refreshing}
           onRefresh={() => void loadAll(true, canAccessPrivate)}

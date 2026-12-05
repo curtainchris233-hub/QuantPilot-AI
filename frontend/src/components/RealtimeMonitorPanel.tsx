@@ -46,6 +46,7 @@ import {
   inferCurrencyFromSymbol,
 } from "@/components/ui";
 import { useToast } from "@/components/motion";
+import { resolveDeliveryTruth } from "@/lib/deliveryTruth";
 
 const CARD_HEAD = "!px-4 !pb-2.5 !pt-3 border-b border-line";
 
@@ -113,47 +114,6 @@ const QUALITY_META: Record<string, { text: string; tone: "positive" | "caution" 
   STALE: { text: "陈旧已拦截", tone: "negative" },
   UNAVAILABLE: { text: "缺失", tone: "negative" },
 };
-
-function deliveryTone(stageOrStatus: string): "positive" | "negative" | "caution" | "neutral" | "accent" {
-  switch (stageOrStatus) {
-    case "DELIVERED":
-      return "positive";
-    case "PROVIDER_ACCEPTED":
-    case "SENT":
-      return "accent";
-    case "BOUNCED":
-    case "TIMEOUT":
-    case "FAILED":
-      return "negative";
-    case "NOT_CONFIGURED":
-    case "PENDING":
-      return "caution";
-    default:
-      return "neutral";
-  }
-}
-
-function deliveryLabel(stageOrStatus: string): string {
-  switch (stageOrStatus) {
-    case "DELIVERED":
-      return "收件箱已送达";
-    case "PROVIDER_ACCEPTED":
-    case "SENT":
-      return "服务商已受理";
-    case "BOUNCED":
-      return "退信/被拒";
-    case "TIMEOUT":
-      return "连接超时";
-    case "FAILED":
-      return "发送失败";
-    case "NOT_CONFIGURED":
-      return "未配置通道";
-    case "PENDING":
-      return "发送排队中";
-    default:
-      return stageOrStatus;
-  }
-}
 
 function fmtLatency(ms: number | null | undefined): string {
   if (ms == null || !Number.isFinite(ms)) return "—";
@@ -659,11 +619,11 @@ export function RealtimeMonitorPanel() {
                         <Clock className="h-3 w-3 text-muted" aria-hidden />
                         <span>确认→提交 {fmtLatency(ev.confirm_to_handoff_ms)}</span>
                         {ev.confirm_to_sent_ms != null ? (
-                          <span>· 确认→送达 {fmtLatency(ev.confirm_to_sent_ms)}</span>
+                          <span>· 确认→服务商受理 {fmtLatency(ev.confirm_to_sent_ms)}</span>
                         ) : null}
                         {slaOk !== null ? (
                           <Pill tone={slaOk ? "positive" : "caution"}>
-                            {slaOk ? "≤60s 及时送达" : "送达偏慢 (>60s)"}
+                            {slaOk ? "≤60s 及时交接" : "交接偏慢 (>60s)"}
                           </Pill>
                         ) : null}
                       </div>
@@ -704,7 +664,11 @@ export function RealtimeMonitorPanel() {
               </thead>
               <tbody>
                 {deliveries.map((d) => {
-                  const stageKey = d.delivery_stage || d.status;
+                  const delivery = resolveDeliveryTruth({
+                    statuses: [d.delivery_stage, d.status],
+                    providerMessageId: d.provider_message_id,
+                    errorDetail: d.error_detail,
+                  });
                   return (
                     <tr key={d.id} className="transition-colors duration-fast hover:bg-accent/[0.04]">
                       <Td className="num whitespace-nowrap text-micro text-muted">
@@ -732,23 +696,41 @@ export function RealtimeMonitorPanel() {
                         <div className="text-nano text-muted">{d.target_masked || "—"}</div>
                       </Td>
                       <Td className="whitespace-nowrap">
-                        <Pill tone={deliveryTone(stageKey)}>
-                          {d.delivery_stage_label_zh || deliveryLabel(stageKey)}
-                        </Pill>
+                        <Pill tone={delivery.tone}>{delivery.label}</Pill>
                       </Td>
                       <Td align="right" className="num whitespace-nowrap text-micro text-inkSoft">
                         {fmtLatency(d.confirm_to_handoff_ms)}
                       </Td>
                       <Td className="max-w-[14rem] text-nano text-muted">
-                        {d.status === "SENT" ? (
-                          <span className="num text-positive" title={d.provider_message_id || ""}>
-                            {d.provider_message_id
-                              ? `回执: ${d.provider_message_id.slice(0, 18)}`
-                              : `耗时 ${fmtLatency(d.latency_ms)}`}
-                          </span>
-                        ) : (
+                        {delivery.failed ? (
                           <span className="line-clamp-2" title={d.error_detail || ""}>
-                            {d.error_detail || "—"}
+                            {delivery.detail}
+                          </span>
+                        ) : delivery.delivered ? (
+                          <span
+                            className="num text-inkSoft"
+                            title={delivery.providerMessageId || "服务商已返回明确送达回执"}
+                          >
+                            {delivery.providerMessageId
+                              ? `送达回执: ${delivery.providerMessageId.slice(0, 18)}`
+                              : "服务商已确认送达"}
+                          </span>
+                        ) : delivery.accepted ? (
+                          <span
+                            className="num text-inkSoft"
+                            title={delivery.detail}
+                          >
+                            {delivery.providerMessageId
+                              ? `受理号（非送达）: ${delivery.providerMessageId.slice(0, 18)}`
+                              : "仅服务商受理，尚未确认送达"}
+                          </span>
+                        ) : delivery.kind === "DEDUPED" ? (
+                          <span>{delivery.detail}</span>
+                        ) : delivery.kind === "PENDING" ? (
+                          <span>{delivery.detail}</span>
+                        ) : (
+                          <span className="line-clamp-2" title={delivery.detail}>
+                            {delivery.detail}
                           </span>
                         )}
                       </Td>

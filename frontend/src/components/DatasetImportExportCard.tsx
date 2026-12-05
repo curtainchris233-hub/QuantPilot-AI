@@ -159,17 +159,24 @@ export function DatasetImportExportCard({ canMutate = true }: { canMutate?: bool
 
         <div className="flex flex-wrap items-center justify-between gap-2 rounded-subcard border border-line bg-panelAlt/70 p-3">
           <div className="flex flex-wrap items-center gap-2">
+            <label htmlFor="dataset-import-file" className="sr-only">
+              选择要导入的行情数据文件（CSV 或 Parquet）
+            </label>
             <input
+              id="dataset-import-file"
               ref={fileInputRef}
               type="file"
               accept=".csv,.parquet,.pq"
+              aria-describedby={selectedFile ? undefined : "dataset-import-file-hint"}
               onChange={(e) => setSelectedFile(e.target.files?.[0] || null)}
               className="text-nano text-inkSoft file:mr-2 file:rounded-pill file:border file:border-line file:bg-panelSolid file:px-2.5 file:py-1 file:text-nano file:font-medium file:text-ink"
             />
             {selectedFile ? (
               <Badge tone="neutral">{selectedFile.name}</Badge>
             ) : (
-              <span className="text-nano text-muted">支持包含 date,open,high,low,close,volume 的 CSV 或 Parquet</span>
+              <span id="dataset-import-file-hint" className="text-nano text-muted">
+                支持包含 date,open,high,low,close,volume 的 CSV 或 Parquet
+              </span>
             )}
           </div>
 

@@ -583,7 +583,7 @@ export function PortfolioPerformanceCard({
                         quantity: o.shares,
                         price: o.filled_price,
                         currency: inferCurrencyFromSymbol(o.symbol),
-                        status: o.status || "FILLED",
+                        status: o.status || "UNKNOWN",
                       }));
                 if (execRows.length === 0) {
                   return (

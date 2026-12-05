@@ -24,6 +24,12 @@ import {
   fmtNumber,
   fmtPct,
 } from "@/components/ui";
+import {
+  factorAvailabilityLabel,
+  factorAvailabilityTone,
+  factorAvailabilityWindow,
+  summarizeFactorAvailability,
+} from "./factorAvailability";
 
 const DENSE_TABLE = "[&_th]:py-1";
 const METRIC_GRID =
@@ -36,9 +42,11 @@ export function BacktestView({
   onOpenRobustness,
   onOpenGovernance,
   deployingShadow,
+  canSendToSandbox,
 }: {
   result: BacktestResult;
   canAccessPrivate: boolean;
+  canSendToSandbox: boolean;
   onDeployShadow: () => void;
   onOpenRobustness?: () => void;
   onOpenGovernance?: () => void;
@@ -50,6 +58,7 @@ export function BacktestView({
   const degraded = benchmark.source === "BUY_AND_HOLD_SELF";
   const noBenchmark = benchmark.source === "NONE" || !benchmark.available;
   const dd = metrics.drawdown_detail;
+  const availability = summarizeFactorAvailability(result.factor_availability);
 
   const tradesScrollRef = useRef<HTMLDivElement | null>(null);
   const tradesVirtualizer = useVirtualizer({
@@ -97,7 +106,7 @@ export function BacktestView({
                     前往六阶/12阶正式验真
                   </Button>
                 ) : null}
-                {rv.can_send_to_shadow_sandbox ? (
+                {canSendToSandbox ? (
                   <Button
                     size="sm"
                     variant="secondary"
@@ -134,6 +143,16 @@ export function BacktestView({
           }
           aside={
             <div className="flex flex-wrap items-center gap-1.5">
+              {result.result_id ? (
+                <span title={result.result_id}>
+                  <Badge tone="neutral">
+                    结果 <span className="num">{result.result_id.slice(0, 13)}</span>
+                  </Badge>
+                </span>
+              ) : null}
+              <Badge tone={result.data_as_of ? "neutral" : "caution"}>
+                数据截至 <span className="num">{result.data_as_of || "未提供"}</span>
+              </Badge>
               <Pill tone="neutral">历史回测 · 非预测</Pill>
               {onOpenRobustness ? (
                 <Button
@@ -145,21 +164,23 @@ export function BacktestView({
                   参数高原 & 蒙特卡洛压测
                 </Button>
               ) : null}
-              <Button
-                size="sm"
-                variant="secondary"
-                onClick={onDeployShadow}
-                loading={deployingShadow}
-                icon={
-                  !canAccessPrivate ? (
-                    <Lock className="h-3.5 w-3.5 text-muted" aria-hidden />
-                  ) : (
-                    <Rocket className="h-3.5 w-3.5 text-accent" aria-hidden />
-                  )
-                }
-              >
-                {canAccessPrivate ? "送入研究探索沙盒" : "登录送入探索沙盒"}
-              </Button>
+              {canSendToSandbox ? (
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  onClick={onDeployShadow}
+                  loading={deployingShadow}
+                  icon={
+                    !canAccessPrivate ? (
+                      <Lock className="h-3.5 w-3.5 text-muted" aria-hidden />
+                    ) : (
+                      <Rocket className="h-3.5 w-3.5 text-accent" aria-hidden />
+                    )
+                  }
+                >
+                  {canAccessPrivate ? "送入研究探索沙盒" : "登录送入探索沙盒"}
+                </Button>
+              ) : null}
             </div>
           }
         />
@@ -191,7 +212,7 @@ export function BacktestView({
           />
           <Metric
             label="最大回撤"
-            value={fmtPct(-metrics.max_drawdown_pct)}
+            value={metrics.max_drawdown_pct == null ? "不可用" : fmtPct(-metrics.max_drawdown_pct)}
             sub={
               dd
                 ? dd.recovered
@@ -326,6 +347,41 @@ export function BacktestView({
             }
           />
         </dl>
+
+        <div className="border-t border-line px-3 py-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-1.5">
+            <span className="text-micro font-medium text-ink">因子可得性</span>
+            <span className="text-nano text-muted">
+              {availability.total > 0
+                ? `${availability.used}/${availability.total} 个输入已实际参与；不可得 ${availability.unavailable} 个；样本不足 ${availability.insufficient} 个`
+                : "后端未返回因子可得性，不能据此确认任何因子已验证"}
+            </span>
+          </div>
+          {result.factor_availability?.length ? (
+            <div className="mt-1.5 grid gap-1.5 sm:grid-cols-2">
+              {result.factor_availability.map((item) => (
+                <div
+                  key={item.factor_id}
+                  className="rounded-md border border-line bg-surface/40 px-2 py-1.5 text-micro"
+                  title={item.reason_zh}
+                >
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <Pill tone={factorAvailabilityTone(item)}>{factorAvailabilityLabel(item)}</Pill>
+                    <span className="font-medium text-ink">{item.name_zh}</span>
+                    <span className="font-mono text-nano text-muted">{item.factor_id}</span>
+                  </div>
+                  <div className="mt-1 text-nano text-muted">
+                    {factorAvailabilityWindow(item)}
+                    {item.coverage_pct != null ? ` · 覆盖 ${item.coverage_pct}%` : ""}
+                  </div>
+                  {!item.available ? (
+                    <div className="mt-1 text-nano text-caution">{item.reason_zh}</div>
+                  ) : null}
+                </div>
+              ))}
+            </div>
+          ) : null}
+        </div>
       </Card>
 
       <Card>

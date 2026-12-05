@@ -23,6 +23,15 @@ from typing import Any, Dict, List, Optional
 import httpx
 
 from config import settings
+from sentinel.delivery_status import (
+    DELIVERED,
+    LEGACY_SENT,
+    LEGACY_SENT_UNVERIFIED,
+    NOT_CONFIGURED,
+    PENDING,
+    PROVIDER_ACCEPTED,
+    normalize_delivery_status,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -94,6 +103,7 @@ DELIVERY_STAGE_LABELS_ZH: Dict[str, str] = {
     "TIMEOUT": "连接超时",
     "FAILED": "发送失败",
     "NOT_CONFIGURED": "未配置通道",
+    LEGACY_SENT_UNVERIFIED: "历史状态未核验（不能视为已受理或已送达）",
 }
 
 
@@ -105,19 +115,23 @@ def classify_delivery_stage(
     provider_message_id: Optional[str] = None,
 ) -> Dict[str, str]:
     """Map coarse persisted delivery status into explicit stage + Chinese label (P0-11)."""
+    _ = provider_message_id
     st = str(status or "").strip().upper()
     err = str(error_detail or "")
     err_l = err.lower()
-    mid = str(provider_message_id or "")
 
     if st in ("", "NOT_SENT", "GENERATED", "GENERATED_ONLY"):
         stage = "GENERATED_ONLY"
-    elif st == "NOT_CONFIGURED":
-        stage = "NOT_CONFIGURED"
-    elif st == "PENDING":
-        stage = "TIMEOUT" if is_stale_pending else "PENDING"
-    elif st == "SENT":
-        stage = "DELIVERED" if mid.startswith("delivered:") else "PROVIDER_ACCEPTED"
+    elif st == NOT_CONFIGURED:
+        stage = NOT_CONFIGURED
+    elif st == PENDING:
+        stage = "TIMEOUT" if is_stale_pending else PENDING
+    elif st == LEGACY_SENT:
+        stage = LEGACY_SENT_UNVERIFIED
+    elif st == LEGACY_SENT_UNVERIFIED:
+        stage = LEGACY_SENT_UNVERIFIED
+    elif st in (PROVIDER_ACCEPTED, DELIVERED):
+        stage = DELIVERED if st == DELIVERED else PROVIDER_ACCEPTED
     elif st in ("BOUNCED", "TIMEOUT"):
         stage = st
     else:
@@ -162,7 +176,7 @@ def classify_delivery_stage(
 @dataclass
 class EmailSendResult:
     ok: bool
-    status: str  # SENT | FAILED | NOT_CONFIGURED (kept stable for DB/tests)
+    status: str  # PROVIDER_ACCEPTED | DELIVERED | FAILED | NOT_CONFIGURED
     provider: Optional[str]
     message_id: Optional[str] = None
     error: Optional[str] = None
@@ -172,6 +186,11 @@ class EmailSendResult:
     delivery_stage: Optional[str] = None
 
     def __post_init__(self) -> None:
+        normalized_status = normalize_delivery_status(self.status)
+        if normalized_status == DELIVERED:
+            self.delivery_stage = DELIVERED
+        elif str(self.delivery_stage or "").strip().upper() == DELIVERED:
+            self.delivery_stage = None
         if not self.delivery_stage:
             meta = classify_delivery_stage(
                 self.status,
@@ -182,9 +201,13 @@ class EmailSendResult:
 
     def to_dict(self) -> Dict[str, Any]:
         stage = self.delivery_stage or classify_delivery_stage(self.status, self.error)["delivery_stage"]
+        normalized_status = normalize_delivery_status(
+            self.status,
+            provider_message_id=self.message_id,
+        )
         return {
             "ok": self.ok,
-            "status": self.status,
+            "status": normalized_status,
             "delivery_stage": stage,
             "delivery_stage_label_zh": DELIVERY_STAGE_LABELS_ZH.get(stage, "未知状态"),
             "provider": self.provider,
@@ -415,7 +438,7 @@ class ResendProvider:
         if resp.status_code < 300 and isinstance(body, dict) and body.get("id"):
             return EmailSendResult(
                 ok=True,
-                status="SENT",
+                status=PROVIDER_ACCEPTED,
                 provider=self.name,
                 message_id=str(body["id"])[:128],
                 status_code=resp.status_code,
@@ -477,7 +500,6 @@ class SmtpProvider:
 
     def send(self, msg: OutgoingEmail) -> EmailSendResult:
         em = self.build_message(msg)
-        message_id = str(em["Message-ID"]).strip("<>")[:128]
         host = settings.SMTP_HOST.strip()
         port = int(settings.SMTP_PORT or 465)
         t0 = time.perf_counter()
@@ -543,9 +565,11 @@ class SmtpProvider:
             )
         return EmailSendResult(
             ok=True,
-            status="SENT",
+            status=PROVIDER_ACCEPTED,
             provider=self.name,
-            message_id=message_id,
+            # SMTP accepted the envelope, but the Message-ID was generated locally.
+            # It is not an upstream-assigned identifier and must not be persisted as one.
+            message_id=None,
             latency_ms=latency,
             delivery_stage="PROVIDER_ACCEPTED",
         )

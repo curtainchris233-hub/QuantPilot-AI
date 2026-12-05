@@ -8,6 +8,7 @@ import { fmtNumber, fmtPct, Pill, Sparkline } from "@/components/ui";
 import { MARKET_INDEX_SPECS, type IndexSpec, type MarketTab } from "@/lib/markets";
 import type { MarketBreadth } from "@/lib/marketPulse";
 import { MarketComparisonChart } from "./MarketComparisonChart";
+import { marketOverviewBadge } from "./marketOverviewStatus";
 
 function priceText(quote: Quote | null): string {
   if (!quote || typeof quote.price !== "number" || quote.price <= 0 || quote.quality_status === "UNAVAILABLE") {
@@ -207,6 +208,11 @@ export function MarketOverviewCard({
 }) {
   const specs = MARKET_INDEX_SPECS[market];
   const bySymbol = new Map(rows.map((r) => [r.spec.symbol, r.quote]));
+  const status = marketOverviewBadge(
+    rows.flatMap((row) => (row.usable && row.quote ? [row.quote] : [])),
+    quotesLoading,
+    quotesError,
+  );
 
   return (
     <section
@@ -217,13 +223,7 @@ export function MarketOverviewCard({
       <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
         <h2 className="text-lead font-semibold tracking-tight text-ink">市场概览</h2>
         <span className="flex items-center gap-2 text-nano text-muted">
-          {quotesLoading ? (
-            <Pill tone="neutral">行情加载中</Pill>
-          ) : quotesError ? (
-            <Pill tone="caution">部分行情不可用</Pill>
-          ) : (
-            <Pill tone="positive">真实行情</Pill>
-          )}
+          <Pill tone={status.tone}>{status.label}</Pill>
           {asOfLabel ? <span className="num">更新 {asOfLabel}</span> : null}
         </span>
       </div>

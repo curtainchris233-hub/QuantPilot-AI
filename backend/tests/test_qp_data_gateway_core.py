@@ -149,6 +149,7 @@ def _hourly_bar(start: datetime, index: int = 0) -> Dict[str, Any]:
     start = start + timedelta(hours=index)
     open_v = 100.0 + index
     close_v = open_v + 0.5
+    raw_volume = 10.0 + index
     return {
         "time": int(start.timestamp()),
         "label": start.strftime("%Y-%m-%d %H:%M"),
@@ -157,7 +158,12 @@ def _hourly_bar(start: datetime, index: int = 0) -> Dict[str, Any]:
         "high": close_v + 1.0,
         "low": open_v - 1.0,
         "close": close_v,
-        "volume": 1000.0 + index,
+        "volume": raw_volume * 100.0,
+        "raw_volume": raw_volume,
+        "volume_unit": "share",
+        "volume_unit_raw": "lot",
+        "volume_multiplier": 100.0,
+        "volume_semantics": "traded_shares",
         "closed": True,
         "is_closed": True,
     }
@@ -471,8 +477,16 @@ def test_a_stock_quote_and_4h_bars_use_real_60m_aggregation() -> None:
         assert bar["bars_count"] == 4
         assert isinstance(bar["open"], float)
         assert isinstance(bar["volume"], float)
+        assert bar["volume_unit"] == "share"
+        assert bar["volume_unit_raw"] == "lot"
+        assert bar["volume_multiplier"] == 100.0
+    assert bars["data"]["bars"][0]["volume"] == pytest.approx(460_000.0)
     assert bars["metadata"]["aggregation"]["aggregated_count"] == 2
     assert bars["metadata"]["aggregation"]["input_count"] == 8
+    assert bars["metadata"]["volume_unit"]["multiplier"] == 100.0
+    assert bars["metadata"]["volume_unit"]["normalized_volume"] == pytest.approx(
+        bars["metadata"]["volume_unit"]["raw_volume"] * 100.0
+    )
 
     request = calls[-1]
     assert request.params["param"].startswith("sh600519,m60")
@@ -654,8 +668,9 @@ def test_60m_to_4h_accepts_session_close_labels_without_bridging_lunch() -> None
     assert result.bars[0]["time"] == int(datetime(2026, 12, 3, 9, 30, tzinfo=sh_tz).timestamp())
     assert result.bars[0]["bars_count"] == 4
 
-    # A seven-bar US session produces one complete 4h bar and one incomplete
-    # group.  It is honest partial output, never a synthetic six/eight-bar day.
+    # End-labeled US feeds put the final 30-minute bar at 16:00. Normalization
+    # must use the preceding 15:30 label as its start rather than shifting the
+    # close label back a full hour and overlapping the prior bar.
     ny_tz = ZoneInfo("America/New_York")
     us_close_labeled = [
         _hourly_bar(datetime(2026, 12, 3, 10, 30, tzinfo=ny_tz), 0),
@@ -672,9 +687,12 @@ def test_60m_to_4h_accepts_session_close_labels_without_bridging_lunch() -> None
         market="us_equity",
         now_utc=datetime(2026, 12, 3, 17, 0, tzinfo=ny_tz),
     )
-    assert us_result.status == STATUS_PARTIAL
-    assert len(us_result.bars) == 1
-    assert us_result.skipped
+    assert us_result.status == STATUS_OK
+    assert len(us_result.bars) == 2
+    assert us_result.bars[0]["bars_count"] == 4
+    assert us_result.bars[1]["bars_count"] == 3
+    assert us_result.bars[1]["source_span_minutes"] == 150
+    assert us_result.bars[1]["partial_source_bars"] == 1
 
 
 def test_gateway_does_not_fall_back_unknown_market_to_us() -> None:

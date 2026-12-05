@@ -48,7 +48,7 @@ export function WorkbenchRiskColumn({ wb }: { wb: WorkbenchState }) {
   } = wb;
 
   return (
-    <div className="flex flex-col gap-3.5 xl:col-span-3">
+    <div className="grid min-w-0 grid-cols-1 gap-3.5 md:grid-cols-2 xl:grid-cols-3">
       {/* Risk Monitoring Card */}
       <Card>
         <CardHeader

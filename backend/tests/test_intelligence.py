@@ -77,11 +77,13 @@ def test_personal_watchlist_crud_and_validation():
     syms = [it["canonical_symbol"] for it in body["items"]]
     assert "NVDA" in syms and "0700.HK" in syms and "600519.SH" in syms
 
-    # Add HK ticker via shorthand 3690.HK and A-share bare 6-digit 000858
-    r_hk = client.post("/api/workbench/watchlist/items", json={"symbol": "3690.hk", "note": "美团跟踪"})
+    # Add HK ticker via shorthand 1810.HK and A-share bare 6-digit 000858.
+    # 1810.HK is intentionally outside the public sample catalog so this test
+    # still covers a real ADDED path rather than updating a seeded item.
+    r_hk = client.post("/api/workbench/watchlist/items", json={"symbol": "1810.hk", "note": "小米跟踪"})
     assert r_hk.status_code == 200
     assert r_hk.json()["status"] == "ADDED"
-    assert r_hk.json()["item"]["canonical_symbol"] == "3690.HK"
+    assert r_hk.json()["item"]["canonical_symbol"] == "1810.HK"
     assert r_hk.json()["item"]["currency"] == "HKD"
 
     r_cn = client.post("/api/workbench/watchlist/items", json={"symbol": "000858"})
@@ -94,12 +96,12 @@ def test_personal_watchlist_crud_and_validation():
     assert r_bad.status_code == 400
     assert r_bad.json()["detail"]["code"] == "INVALID_SYMBOL"
 
-    # Remove 3690.HK
-    r_del = client.delete("/api/workbench/watchlist/items/3690.HK")
+    # Remove 1810.HK
+    r_del = client.delete("/api/workbench/watchlist/items/1810.HK")
     assert r_del.status_code == 200
     assert r_del.json()["status"] == "REMOVED"
     after_syms = [it["canonical_symbol"] for it in client.get("/api/workbench/watchlist").json()["items"]]
-    assert "3690.HK" not in after_syms
+    assert "1810.HK" not in after_syms
     assert "000858.SZ" in after_syms
 
 

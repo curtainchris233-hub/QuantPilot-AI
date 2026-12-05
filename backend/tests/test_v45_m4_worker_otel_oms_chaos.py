@@ -656,7 +656,7 @@ def test_f20_hz07_stable_provider_idempotency_key_across_retries_and_reclaim(
         retry_backoff=(0.0, 0.0),
         brief_payload=brief,
     )
-    assert res2["results"][0]["status"] == "SENT"
+    assert res2["results"][0]["status"] == "PROVIDER_ACCEPTED"
     assert len(seen_keys) == 4
     assert len(set(seen_keys)) == 1, f"HZ-07 VIOLATION: Idempotency-Key mutated across retries: {seen_keys}"
     assert seen_keys[0] == "qp-daily-2026-11-28-email"
@@ -709,7 +709,7 @@ def test_f20_query_before_retry_reconciles_provider_accepted_behind_timeout(
         brief_payload=brief,
     )
     item = res["results"][0]
-    assert item["status"] == "SENT"
+    assert item["status"] == "PROVIDER_ACCEPTED"
     assert item["delivery"]["delivery_stage"] == "PROVIDER_ACCEPTED"
     assert item["delivery"]["provider_message_id"] == "msg_accepted_behind_timeout_777"
     assert len(post_calls) == 1, "Query-before-retry must prevent duplicate POST after provider acceptance"
@@ -719,7 +719,7 @@ def test_f20_query_before_retry_reconciles_provider_accepted_behind_timeout(
     try:
         row = db.query(DailyReportDelivery).filter_by(report_date="2026-11-29", channel="email").first()
         assert row is not None
-        assert row.status == "SENT"
+        assert row.status == "PROVIDER_ACCEPTED"
         assert row.provider_message_id == "msg_accepted_behind_timeout_777"
     finally:
         db.close()
@@ -774,8 +774,15 @@ def test_f21_health_exposes_exact_9_subsystems_v2_and_distinguishes_restricted_v
         "database",
     }
     assert set(sub_v2.keys()) == expected_keys
-    assert sub_v2["database"]["status"] == "healthy"
-    assert sub_v2["cloud_api"]["status"] == "healthy"
+    # A public request must not open Redis/database connections merely to
+    # manufacture a live health result. Without a prior authenticated probe,
+    # every dependency is explicitly unknown rather than healthy or offline.
+    assert body["probe_mode"] == "unavailable"
+    assert body["verification_state"] == "UNVERIFIED"
+    assert sub_v2["database"]["status"] == "unknown"
+    assert sub_v2["cloud_api"]["status"] == "unknown"
+    assert sub_v2["database"]["error"] == "UNVERIFIED"
+    assert sub_v2["cloud_api"]["error"] == "UNVERIFIED"
     # Public unauthenticated visitor in cloud mode MUST see auth=restricted (NOT offline)
     assert sub_v2["auth"]["status"] == "restricted"
     assert sub_v2["auth"]["status"] != "offline"
@@ -790,6 +797,7 @@ def test_f21_health_exposes_exact_9_subsystems_v2_and_distinguishes_restricted_v
             "restricted",
             "unconfigured",
             "offline",
+            "unknown",
         ), key
         assert isinstance(item.get("label_zh"), str) and item["label_zh"]
 

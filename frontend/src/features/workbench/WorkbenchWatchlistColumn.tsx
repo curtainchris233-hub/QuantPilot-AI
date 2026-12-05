@@ -75,7 +75,7 @@ export function WorkbenchWatchlistColumn({ wb }: { wb: WorkbenchState }) {
   } = wb;
 
   return (
-    <div className="flex flex-col gap-3.5 xl:col-span-4">
+    <div className="flex min-w-0 flex-col gap-3.5">
       {/* AI Investment Score */}
       <Card>
         <CardHeader
@@ -220,7 +220,7 @@ export function WorkbenchWatchlistColumn({ wb }: { wb: WorkbenchState }) {
               {canAccessPrivate && pulse.state === "ready" && allWatchItems.length < 50 ? (
                 <div className="mb-2 flex flex-wrap items-center justify-between gap-2 rounded-subcard border border-accent/25 bg-accentSoft/45 px-2.5 py-2 text-nano">
                   <span className="text-inkSoft">
-                    当前仅 <strong className="num text-ink">{allWatchItems.length}</strong> 只关注标的，可一键补齐内置跨市场自选清单（708 只标的）
+                    当前仅 <strong className="num text-ink">{allWatchItems.length}</strong> 只关注标的，可一键补齐内置公开示例自选清单
                   </span>
                   <Button
                     type="button"
@@ -231,7 +231,7 @@ export function WorkbenchWatchlistColumn({ wb }: { wb: WorkbenchState }) {
                     onClick={() => void handleImportCatalog()}
                     className="h-7 px-2 text-nano"
                   >
-                    一键补齐 708 只自选
+                    一键补齐示例自选
                   </Button>
                 </div>
               ) : null}

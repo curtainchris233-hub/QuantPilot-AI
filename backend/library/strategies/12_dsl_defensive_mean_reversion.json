@@ -1,10 +1,10 @@
 {
   "name_zh": "【DSL 组合】长期牛股回调超卖企稳低吸池",
-  "summary_plain_zh": "从「01｜科技巨头与核心关注」与核心资产中，寻找大趋势仍完好（收盘高于 200 日线）、但近期从高点回调 5%~22% 且 RSI 回落至 52 以下的错杀标的，按 60 日强弱与资金回流排序。",
+  "summary_plain_zh": "从全部自选池中寻找大趋势仍完好（收盘高于 200 日线）、但近期从高点回调 5%~22% 且 RSI 回落至 52 以下的错杀标的，按 60 日强弱与资金回流排序。",
   "category": "dsl_mean_reversion",
-  "suitable_market": "01｜科技巨头与核心关注 · 核心投资池",
+  "suitable_market": "全部自选池（公开示例或授权个人池）",
   "risk_note_zh": "左侧低吸策略务必结合公司财报与公告，排除基本面永久恶化的标的。",
-  "universe": "group:01｜科技巨头与核心关注",
+  "universe": "watchlist:all",
   "benchmark_symbol": "SPY",
   "rebalance": "weekly",
   "top_n": 6,

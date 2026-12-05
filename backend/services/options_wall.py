@@ -2,7 +2,7 @@
 
 100% original MIT implementation for QuantPilot-AI:
 - Supports US equities & ETFs only (HK/A-shares/crypto/indices return `supported=False` gracefully).
-- Zero API key via Yahoo Finance options chain with 30-minute TTL caching & bounded timeout.
+- The Yahoo/yfinance options path is policy-gated before cache lookup or network I/O.
 - Selects optimal 2-11 day Friday weekly main expiration (skips expiring 0DTE after 15:45 ET).
 - Filters penny contracts (< $0.05) and deep-ITM synthetic rolls (Call >= 0.975*spot, Put <= 1.025*spot).
 - Computes blended PCR (0.45 volume PCR + 0.55 directional dollar PCR) with semantic inversion for
@@ -21,6 +21,8 @@ from datetime import date, datetime, timezone
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 from zoneinfo import ZoneInfo
 
+from data_gateway.access_policy import SourceAccessDenied
+from data_gateway.source_guard import evaluate_provider_access, provider_authorization_summary
 from data_gateway.symbols import resolve_symbol_identity
 from services.market_regime import INVERSE_HEDGE_SYMBOLS
 
@@ -31,6 +33,7 @@ DEFAULT_OPTIONS_TTL_SECONDS = 1800.0  # 30 minutes
 
 _OPTIONS_LOCK = threading.Lock()
 _OPTIONS_CACHE: Dict[str, Tuple[float, Dict[str, Any]]] = {}
+_OPTIONS_PROVIDER = "yfinance"
 
 # Test seam: fn(symbol) -> (expiration_str, spot_price, calls_list, puts_list)
 _OPTIONS_FETCHER_OVERRIDE: Optional[
@@ -49,6 +52,41 @@ def set_options_chain_fetcher(
 def clear_options_cache() -> None:
     with _OPTIONS_LOCK:
         _OPTIONS_CACHE.clear()
+
+
+def _options_access_decision():
+    """Evaluate the registered options provider without performing any network I/O."""
+    return evaluate_provider_access(
+        _OPTIONS_PROVIDER,
+        market="US",
+        capability_kind="options",
+    )
+
+
+def _authorization_unavailable(
+    canonical: str,
+    market: str,
+    decision,
+) -> Dict[str, Any]:
+    summary = provider_authorization_summary(_OPTIONS_PROVIDER)
+    status = str(decision.data_authorization or summary["authorization_status"])
+    label = str(summary["authorization_label_zh"])
+    return {
+        "symbol": canonical,
+        "market": market,
+        "supported": True,
+        "available": False,
+        "degraded": False,
+        "reason": f"美股期权链来源未获授权（{label}），本次不读取上游，也不返回旧缓存。",
+        "reason_zh": f"美股期权链来源未获授权（{label}），本次不读取上游，也不返回旧缓存。",
+        "authorization_status": status,
+        "authorization_label_zh": label,
+        "authorization_note_zh": summary["authorization_note_zh"],
+        "public_display_allowed": False,
+        "request_allowed": False,
+        "cache_hit": False,
+        "source": "unavailable",
+    }
 
 
 def _safe_float(val: Any, default: float = 0.0) -> float:
@@ -301,6 +339,10 @@ def analyze_options_chain(
 def _fetch_live_yfinance_chain(
     yahoo_symbol: str,
 ) -> Tuple[Optional[str], Optional[float], List[Dict[str, Any]], List[Dict[str, Any]]]:
+    decision = _options_access_decision()
+    if not decision.allowed:
+        raise SourceAccessDenied(decision)
+
     import yfinance as yf
 
     tk = yf.Ticker(yahoo_symbol)
@@ -333,7 +375,7 @@ def get_options_wall(
     spot_price: Optional[float] = None,
     force_refresh: bool = False,
 ) -> Dict[str, Any]:
-    """Fetch & analyze US options wall with 30m cache and graceful unsupported/offline handling."""
+    """Fetch & analyze the policy-gated US options wall with authorization-aware caching."""
     ident = resolve_symbol_identity(symbol)
     canonical = ident["canonical"]
     market = ident["market"]
@@ -346,6 +388,17 @@ def get_options_wall(
             "available": False,
             "reason": "公开期权主力墙仅支持美股正股与美股 ETF。",
         }
+
+    # Authorization is evaluated before cache lookup so a policy change or old
+    # cache entry can never widen access.
+    decision = _options_access_decision()
+    if not decision.allowed:
+        logger.info(
+            "Options wall blocked by source authorization for %s: %s",
+            canonical,
+            decision.code,
+        )
+        return _authorization_unavailable(canonical, market, decision)
 
     if not force_refresh and _OPTIONS_FETCHER_OVERRIDE is None:
         now_m = time.monotonic()
@@ -361,6 +414,9 @@ def get_options_wall(
             exp, fetched_spot, calls, puts = _OPTIONS_FETCHER_OVERRIDE(canonical)
         else:
             exp, fetched_spot, calls, puts = _fetch_live_yfinance_chain(ident["yahoo"])
+    except SourceAccessDenied as exc:
+        logger.info("Options wall authorization changed during fetch for %s: %s", canonical, exc)
+        return _authorization_unavailable(canonical, market, exc.decision)
     except Exception as exc:
         logger.debug("Options chain fetch degraded for %s: %s", canonical, exc)
         return {
@@ -391,6 +447,14 @@ def get_options_wall(
     )
     result["market"] = market
     result["cache_hit"] = False
+    authorization = provider_authorization_summary(_OPTIONS_PROVIDER)
+    result["authorization_status"] = str(
+        decision.data_authorization or authorization["authorization_status"]
+    )
+    result["authorization_label_zh"] = authorization["authorization_label_zh"]
+    result["authorization_note_zh"] = authorization["authorization_note_zh"]
+    result["public_display_allowed"] = False
+    result["request_allowed"] = True
     if result.get("available") and _OPTIONS_FETCHER_OVERRIDE is None:
         with _OPTIONS_LOCK:
             _OPTIONS_CACHE[canonical] = (time.monotonic(), dict(result))

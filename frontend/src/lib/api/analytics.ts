@@ -81,11 +81,19 @@ export type ProviderCatalogItem = {
   name: string;
   tier: "ZERO_KEY" | "OPTIONAL_KEY" | string;
   configured: boolean;
+  authorization_status: "VERIFIED_PUBLIC" | "LICENSED" | "USER_AUTHORIZED" | "NOT_VERIFIED" | "PROHIBITED" | "UNREGISTERED" | string;
+  authorization_label_zh: string;
+  authorization_note_zh: string;
+  public_display_allowed: boolean;
+  research_network_allowed: boolean;
+  production_network_allowed: boolean;
+  fallback_allowed: boolean;
   markets: string[];
   capabilities: string[];
   origin: string;
   description: string;
-  runtime_status: "HEALTHY" | "READY" | "DEGRADED" | "COOLDOWN" | "OPTIONAL_UNCONFIGURED" | string;
+  runtime_status: "HEALTHY" | "READY" | "NOT_OBSERVED" | "DEGRADED" | "COOLDOWN" | "OPTIONAL_UNCONFIGURED" | string;
+  runtime_status_semantics?: "last_observed_connectivity" | string;
   latency_ms: number | null;
   error_count: number;
   last_sync: string | null;
@@ -98,6 +106,8 @@ export type ProviderCatalogResponse = {
   providers: ProviderCatalogItem[];
   fallback_chains: Record<string, string[]>;
   resilience: ResilienceSnapshot;
+  authorization_notice_zh?: string;
+  authorization_counts?: Record<string, number>;
   as_of: string;
 };
 
@@ -1841,11 +1851,11 @@ export type WeeklyDigestPortfolioView = {
   cash: number | null;
   holdings_value: number | null;
   starting_cash: number | null;
-  return_pct: number;
-  unrealized_total_pnl: number;
-  asset_alpha_pnl: number;
-  fx_translation_pnl: number;
-  holdings_count: number;
+  return_pct: number | null;
+  unrealized_total_pnl: number | null;
+  asset_alpha_pnl: number | null;
+  fx_translation_pnl: number | null;
+  holdings_count: number | null;
   top_positions: Array<{
     symbol: string;
     native_currency: string;
@@ -1865,10 +1875,10 @@ export type WeeklyDigestResponse = {
   fx_quality: string;
   active_portfolio: WeeklyDigestPortfolioView;
   active_realized: {
-    realized_7d_pnl?: number;
-    cumulative_realized_pnl?: number;
-    cumulative_alpha_pnl?: number;
-    cumulative_fx_pnl?: number;
+    realized_7d_pnl?: number | null;
+    cumulative_realized_pnl?: number | null;
+    cumulative_alpha_pnl?: number | null;
+    cumulative_fx_pnl?: number | null;
   };
   multi_fx_views: Record<string, WeeklyDigestPortfolioView>;
   journal_fx_views: Record<
@@ -1881,13 +1891,25 @@ export type WeeklyDigestResponse = {
     }
   >;
   journal: {
-    closed_roundtrips_total: number;
-    closed_roundtrips_7d: number;
+    closed_roundtrips_total: number | null;
+    closed_roundtrips_7d: number | null;
     win_rate_pct: number | null;
     profit_factor: number | null;
     avg_slippage_bps: number | null;
-    veto_blocked_count: number;
-    risk_rejected_count: number;
+    veto_blocked_count: number | null;
+    risk_rejected_count: number | null;
+    best_trade?: {
+      symbol: string;
+      pnl_pct: number | null;
+      realized_pnl_cny: number | null;
+      attribution: string | null;
+    } | null;
+    worst_trade?: {
+      symbol: string;
+      pnl_pct: number | null;
+      realized_pnl_cny: number | null;
+      attribution: string | null;
+    } | null;
   };
   signals: {
     total_signals_7d: number;
@@ -1944,6 +1966,8 @@ export type WeeklyDigestPushResponse = {
     symbol: string;
     alert_type: string;
     sent_count: number;
+    provider_accepted_count?: number;
+    delivered_count?: number;
     deduped_count: number;
     skipped_count: number;
     failed_count: number;
@@ -1996,7 +2020,14 @@ export type DailyReportDeliveryItem = {
   dedupe_key: string | null;
   recipients_masked: string | null;
   subject: string | null;
-  status: "PENDING" | "SENT" | "FAILED" | "NOT_CONFIGURED" | string;
+  status:
+    | "PENDING"
+    | "SENT"
+    | "PROVIDER_ACCEPTED"
+    | "DELIVERED"
+    | "FAILED"
+    | "NOT_CONFIGURED"
+    | string;
   delivery_stage?:
     | "GENERATED_ONLY"
     | "PENDING"
@@ -2011,6 +2042,7 @@ export type DailyReportDeliveryItem = {
   attempts: number;
   provider_message_id: string | null;
   error_detail: string | null;
+  deduped?: boolean;
   latency_ms: number | null;
   trigger: string | null;
   claimed_at: string | null;
@@ -2029,7 +2061,15 @@ export type DailyReportHistoryItem = {
   focus_picks_count: number;
   calendar_mode: string | null;
   generated_at: string | null;
-  delivery_status: "SENT" | "FAILED" | "PENDING" | "NOT_CONFIGURED" | "NOT_SENT" | string;
+  delivery_status:
+    | "SENT"
+    | "PROVIDER_ACCEPTED"
+    | "DELIVERED"
+    | "FAILED"
+    | "PENDING"
+    | "NOT_CONFIGURED"
+    | "NOT_SENT"
+    | string;
   delivery_stage?: string;
   delivery_stage_label_zh?: string;
   delivery_provider: string | null;
@@ -2067,6 +2107,8 @@ export type DailyReportSendResponse = {
   kind: string;
   subject: string;
   ok: boolean;
+  provider_accepted_count?: number;
+  delivered_count?: number;
   sent_count: number;
   deduped_count: number;
   failed_count: number;
@@ -2260,7 +2302,14 @@ export type UnifiedNotificationDelivery = {
   channel: string;
   provider: string | null;
   target_masked: string | null;
-  status: "PENDING" | "SENT" | "FAILED" | "NOT_CONFIGURED" | string;
+  status:
+    | "PENDING"
+    | "SENT"
+    | "PROVIDER_ACCEPTED"
+    | "DELIVERED"
+    | "FAILED"
+    | "NOT_CONFIGURED"
+    | string;
   delivery_stage?: string;
   delivery_stage_label_zh?: string;
   attempts: number;
@@ -2375,6 +2424,8 @@ export function fetchUnifiedDeliveries(limit = 30): Promise<{
 
 export function testUnifiedNotification(channels?: string[]): Promise<{
   sent_count: number;
+  provider_accepted_count: number;
+  delivered_count: number;
   failed_count: number;
   unconfigured_count: number;
   results: Array<{ channel: string; status: string; delivery: UnifiedNotificationDelivery | null }>;

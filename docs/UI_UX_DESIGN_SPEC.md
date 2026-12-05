@@ -13,7 +13,7 @@ QuantPilot AI 是一个开源的跨市场 AI 投研、5Y 校准概率预测、�
 
 平台贯通六层端到端闭环：
 
-1. **跨市场机构数据网关与 Parquet 数据湖**：零 Key 接入 Yahoo Finance v8、CBOE CDN、Nasdaq API、SEC EDGAR XBRL、Fed H.15 / NY Fed SOFR、美股期权链、ForexFactory 重磅宏观日历与腾讯/OKX/Binance 源，内置 4 层并发/熔断韧性、`±40%` 拆合股自愈守护，以及基于 `pyarrow + duckdb` 的 R2/本地 `float32` 列式 Parquet 历史湖与 Serverless-safe SSE 轻量实时报价流（`/api/market/stream`）。
+1. **跨市场机构数据网关与 Parquet 数据湖**：为 Yahoo Finance v8、CBOE CDN、Nasdaq API、SEC EDGAR XBRL、Fed H.15 / NY Fed SOFR、美股期权链、ForexFactory 宏观日历与腾讯/OKX/Binance 适配路径建立统一授权目录；逐能力区分“已配置、可连通、允许生产请求、允许公开展示”，未核验或禁止的远程源不进入公共展示与正式信号，内置 4 层并发/熔断韧性、`±40%` 拆合股自愈守护，以及基于 `pyarrow + duckdb` 的 R2/本地 `float32` 列式 Parquet 历史湖与 Serverless-safe SSE 轻量报价流（`/api/market/stream`）。
 2. **多维投研、5Y 校准预测与缠论引擎**：`measured_v2` 三维实测评分（`ta` 扩展指标）、5 年长面板 `NEXT_OPEN` 三重屏障 LightGBM 概率校准、24F vs 28F 订单流样本外消融记分卡与 KNN-5 + 零漂移 FFT 15 日时空周期推演（`/predictions`）、当日静态锁定 `S1/S2/R1/R2` 筹码支撑阻力与五态顶底互换机、10 维确定性证据链简报与周/日/60m 缠论 Pro 画线。
 3. **零未来函数策略验证实验室**：6 大内置策略、`QQQ/SPY` SMA200 动态底仓停泊 + 卫星轮动双轨模板、2D 参数稳健性高原防过拟合热力图、向量化 Monte Carlo 尾部风险压测、`QuantStats + SciPy` 机构级体检（95% VaR/CVaR、Alpha/Beta/IR、概率夏普比 PSR、月度收益热力矩阵）、Walk-Forward 样本外滚动检验与 `skfolio`（Risk Parity / HRP / Min-Variance / Min-CVaR）配仓。
 4. **零资金影子盘淘汰引擎**：动用真金白银前先跑闭合 K 线前向推演，击穿回撤死亡红线永久封存并写入 Mortality Obituary 策略墓碑。
@@ -138,7 +138,7 @@ Glacier Light · Glacier Dark Polar Midnight · Frost Translucent Panels · Cris
 
 ### PAGE 03 — 个股深挖与三维评分（`/stock/[symbol]`）
 
-- `<SymbolTabStrip>` + 核心报价与实测财报卡（`市值 / PE(TTM) / PB`，自动接入 SEC EDGAR XBRL 兜底）+ 一键创建预警（`PriceAlertModal` 自动预填参考价与建议目标价）。
+- `<SymbolTabStrip>` + 核心报价与实测财报卡（`市值 / PE(TTM) / PB`；SEC EDGAR XBRL 等远程兜底仅在授权策略允许的视图使用）+ 一键创建预警（`PriceAlertModal` 自动预填参考价与建议目标价）。
 - 条件浮现的**单标 ATR 暴跌熔断 / 3 日防接飞刀冷却**及**疑似未除权拆合股跳变提示条**。
 - 交互式 `CandlestickChart`（OHLC + 成交量 + MA5/20/60）。
 - **当日静态 S/R 筹码锚点阶梯卡（`SrAnchorLadderCard`）**：展示按 `< trading_date` 结算锁定的 `R2 / R1 / 实时现价 / S1 / S2`（盘中零漂移）、各自来源胶囊（`筹码峰 POC` / `缺口结构` / `ATR 估算`）、五态顶底互换提示与 VIX 倒挂风控压制说明。
@@ -194,7 +194,7 @@ Glacier Light · Glacier Dark Polar Midnight · Frost Translucent Panels · Cris
 ### PAGE 10 — 系统配置与数据中心（`/settings`）
 
 - 顶部三栏健康检查（数据库 / 缓存模式 / 服务版本）+ 多源实时延迟探针。
-- OpenBB 零 Key 机构数据源目录与 4 层韧性遥测（并发合并 / 熔断跳过 / 逐源冷却剩余时间）。
+- 数据源接入目录、逐能力授权状态与 4 层韧性遥测（并发合并 / 熔断跳过 / 逐源冷却剩余时间）；连通状态与授权状态分栏展示。
 - 三维评分权重持久化调节 + LLM（`LlmSettingsCard`）与 Webhook（`WebhookSettingsCard`）脱敏配置 + 本地扩展适配器状态。
 
 ---

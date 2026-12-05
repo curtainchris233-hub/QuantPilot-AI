@@ -1,6 +1,6 @@
 """Multi-Source Market News & Watchlist Intelligence Feed Service.
 
-Fetches real financial headlines without paid API keys using:
+Fetches financial headlines through policy-gated adapters using:
 1. `yfinance.Ticker.news` (handling both yfinance 1.x nested `content` schema
    and legacy flat schema).
 2. Yahoo Finance RSS (`feeds.finance.yahoo.com`) via stdlib `xml.etree.ElementTree`.
@@ -9,8 +9,8 @@ Fetches real financial headlines without paid API keys using:
 
 Enforces strict data-honesty guarantees:
 - Zero fabricated or placeholder headlines when upstream feeds fail.
-- Persists fetched headlines in `market_news_items` so temporary outages
-  gracefully serve cached recent news marked `quality_status="STALE"`.
+- Persists fetched headlines in `market_news_items`, but only serves that cache
+  when every relevant provider still passes the authorization policy.
 - Cold DB + total upstream failure returns `items=[]`, `quality_status="UNAVAILABLE"`,
   and explicit `source_errors`.
 """
@@ -30,11 +30,13 @@ from urllib.parse import quote_plus
 
 import httpx
 
+from data_gateway.access_policy import AccessOperation, SourceAccessDenied
 from data_gateway.gateway import gateway
 from data_gateway.quality import QualityStatus
+from data_gateway.source_guard import evaluate_provider_access, provider_authorization_summary
 from data_gateway.symbols import InvalidSymbolError, resolve_symbol_identity
 from database import SessionLocal, ensure_intelligence_tables
-from intelligence.workbench_service import _load_holding_map, _seed_default_items, get_watchlist
+from intelligence.workbench_service import get_public_watchlist, _load_holding_map, get_watchlist
 from models.intelligence import MarketNewsItem
 
 logger = logging.getLogger(__name__)
@@ -50,6 +52,81 @@ _NEWS_HTTP_HEADERS = {
     ),
     "Accept": "application/rss+xml, application/xml, text/xml, */*",
 }
+
+_NEWS_PROVIDER_MARKETS = {
+    "yfinance_news": "US",
+    "yahoo_rss": "US",
+    "google_news_rss": "MACRO",
+}
+
+
+def _network_decision(provider: str):
+    return evaluate_provider_access(
+        provider,
+        market=_NEWS_PROVIDER_MARKETS[provider],
+        capability_kind="news",
+    )
+
+
+def _public_display_decision(provider: str):
+    return evaluate_provider_access(
+        provider,
+        market=_NEWS_PROVIDER_MARKETS[provider],
+        capability_kind="news",
+        operation=AccessOperation.PUBLIC_DISPLAY.value,
+        environment="production",
+    )
+
+
+def _authorization_context(public_only: bool) -> Dict[str, Any]:
+    rows: Dict[str, Dict[str, Any]] = {}
+    statuses: List[str] = []
+    for provider in _NEWS_PROVIDER_MARKETS:
+        display = _public_display_decision(provider)
+        network = _network_decision(provider)
+        summary = provider_authorization_summary(provider)
+        status = str(display.data_authorization or summary["authorization_status"])
+        statuses.append(status)
+        rows[provider] = {
+            "authorization_status": status,
+            "authorization_label_zh": summary["authorization_label_zh"],
+            "authorization_note_zh": summary["authorization_note_zh"],
+            "public_display_allowed": bool(display.allowed),
+            "network_allowed": bool(network.allowed),
+            "request_allowed": bool(display.allowed) if public_only else bool(network.allowed),
+        }
+    if "PROHIBITED" in statuses:
+        overall_status = "PROHIBITED"
+    elif "UNREGISTERED" in statuses:
+        overall_status = "UNREGISTERED"
+    elif statuses and all(status == "NOT_VERIFIED" for status in statuses):
+        overall_status = "NOT_VERIFIED"
+    else:
+        overall_status = statuses[0] if statuses else "UNREGISTERED"
+    signature = "|".join(
+        f"{provider}:{int(row['request_allowed'])}:{row['authorization_status']}"
+        for provider, row in rows.items()
+    )
+    return {
+        "rows": rows,
+        "authorization_status": overall_status,
+        "public_display_allowed": all(
+            row["public_display_allowed"] for row in rows.values()
+        ),
+        "signature": signature,
+        "network_blocked": any(
+            not row["network_allowed"] for row in rows.values()
+        ),
+        "fetch_blocked": any(
+            not row["request_allowed"] for row in rows.values()
+        ),
+    }
+
+
+def _require_news_network(provider: str) -> None:
+    decision = _network_decision(provider)
+    if not decision.allowed:
+        raise SourceAccessDenied(decision)
 
 _CATEGORY_RULES = [
     (
@@ -506,6 +583,7 @@ def _parse_rss_xml(
 # Thin mockable external news provider seams
 # ------------------------------------------------------------------
 def _fetch_yfinance_news_for_symbol(ident: Dict[str, str], limit: int = 8) -> List[Dict[str, Any]]:
+    _require_news_network("yfinance_news")
     import yfinance as yf
 
     ticker = yf.Ticker(ident["yahoo"])
@@ -521,6 +599,7 @@ def _fetch_yfinance_news_for_symbol(ident: Dict[str, str], limit: int = 8) -> Li
 def _fetch_yahoo_rss_news(yahoo_symbols: Sequence[str], known_symbols: Set[str]) -> List[Dict[str, Any]]:
     if not yahoo_symbols:
         return []
+    _require_news_network("yahoo_rss")
     joined = ",".join(yahoo_symbols[:10])
     all_hk = all(str(s).upper().endswith(".HK") for s in yahoo_symbols)
     region_qs = "region=HK&lang=zh-Hant-HK" if all_hk else "region=US&lang=en-US"
@@ -539,6 +618,7 @@ def _fetch_yahoo_rss_news(yahoo_symbols: Sequence[str], known_symbols: Set[str])
 
 def _fetch_cn_hk_rss_news(known_symbols: Set[str]) -> List[Dict[str, Any]]:
     """Fetch public Chinese financial headlines covering HK & A-Share + macro."""
+    _require_news_network("google_news_rss")
     feeds = [
         (
             "https://news.google.com/rss/search?q=%E6%B8%AF%E8%82%A1+OR+%E6%81%92%E7%94%9F%E6%8C%87%E6%95%B0+OR+%E8%85%BE%E8%AE%AF+OR+%E9%98%BF%E9%87%8C%E5%B7%B4%E5%B7%B4&hl=zh-HK&gl=HK&ceid=HK:zh-Hant",
@@ -936,7 +1016,7 @@ def get_market_news(
         target_ident = resolve_symbol_identity(symbol)
 
     clamped_limit = max(1, min(60, int(limit)))
-    wl_items = _seed_default_items() if public_only else get_watchlist()["items"]
+    wl_items = get_public_watchlist()["items"] if public_only else get_watchlist()["items"]
     watchlist_ordered = [it["canonical_symbol"] for it in wl_items]
     watchlist_set = set(watchlist_ordered)
     holdings_map = {} if public_only else _load_holding_map()
@@ -948,7 +1028,12 @@ def get_market_news(
     )
 
     audience = "public" if public_only else "owner"
-    cache_key = f"market_news:{audience}:{norm_scope}:{target_ident['canonical'] if target_ident else '*'}:{clamped_limit}"
+    authorization = _authorization_context(public_only)
+    cache_key = (
+        f"market_news:{audience}:{norm_scope}:"
+        f"{target_ident['canonical'] if target_ident else '*'}:{clamped_limit}:"
+        f"{authorization['signature']}"
+    )
     if not refresh:
         cached = gateway.cache.get(cache_key)
         if isinstance(cached, dict):
@@ -1014,12 +1099,18 @@ def get_market_news(
     )
 
     tasks: List[tuple[str, str, Any]] = []
-    if norm_scope != "macro":
+    if (
+        norm_scope != "macro"
+        and authorization["rows"]["yfinance_news"]["request_allowed"]
+    ):
         for ident in idents_to_fetch:
             tasks.append(("yfinance_news", f"yfinance({ident['canonical']})", lambda idn=ident: _fetch_yfinance_news_for_symbol(idn, limit=8)))
-    if rss_syms:
+    if rss_syms and authorization["rows"]["yahoo_rss"]["request_allowed"]:
         tasks.append(("yahoo_rss", "yahoo_rss", lambda: _fetch_yahoo_rss_news(rss_syms, known_symbols)))
-    if should_fetch_cn_hk:
+    if (
+        should_fetch_cn_hk
+        and authorization["rows"]["google_news_rss"]["request_allowed"]
+    ):
         tasks.append(("cn_hk_rss", "cn_hk_rss", lambda: _fetch_cn_hk_rss_news(known_symbols)))
 
     if tasks:
@@ -1051,6 +1142,10 @@ def get_market_news(
     )
     if filtered:
         quality_status = QualityStatus.DELAYED
+    elif authorization["fetch_blocked"]:
+        # Mixed-provenance rows already persisted from a now-denied provider
+        # cannot be safely distinguished, so old cache is never served.
+        quality_status = QualityStatus.UNAVAILABLE
     else:
         # Per-scope DB fallback so e.g. `scope="hk"` falls back to cached HK items even if US live items succeeded!
         db_items = _load_recent_news_from_db(limit=100)
@@ -1104,6 +1199,13 @@ def get_market_news(
         "count": len(serialized),
         "sentiment_summary": _summarize_feed_sentiment(serialized),
         "items": serialized,
+        "authorization_status": authorization["authorization_status"],
+        "public_display_allowed": authorization["public_display_allowed"],
+        "source_authorization": authorization["rows"],
+        "authorization_notice_zh": (
+            "新闻来源只有在逐能力授权核验通过后才可联网或公开展示；"
+            "未获授权时不会读取上游，也不会复用混合来源的旧缓存。"
+        ),
     }
     if serialized:
         gateway.cache.set(cache_key, payload, ttl_seconds=600)

@@ -3,6 +3,7 @@ import math
 import threading
 import time
 from datetime import date, datetime, timedelta, timezone
+from functools import wraps
 from typing import Any, Dict, List, Optional, Set, Tuple
 from zoneinfo import ZoneInfo
 
@@ -26,6 +27,12 @@ from data_gateway.bar_validation import (
     validate_bar_series,
 )
 from data_gateway.contracts import normalize_data_time
+from data_gateway.access_policy import SourceAccessDenied
+from data_gateway.source_guard import (
+    evaluate_provider_access,
+    provider_authorization_summary,
+    stored_source_allowed,
+)
 from data_gateway.providers import (
     BarFetchResult,
     MARKET_BAR_PROVIDERS,
@@ -86,6 +93,9 @@ from data_gateway.quality import (
 )
 from data_gateway.resilience import ProviderResilienceController
 from data_gateway.symbols import (
+    SUPPORT_SUPPORTED,
+    InvalidSymbolError,
+    classify_instrument,
     default_exchange_for,
     resolve_bar_instrument_meta,
     resolve_symbol_identity,
@@ -102,6 +112,63 @@ logger = logging.getLogger(__name__)
 
 UPSERT_CHUNK_SIZE = 200
 HISTORY_START_GRACE_DAYS = 10
+
+
+def _require_routable_instrument(symbol: str) -> Dict[str, str]:
+    """Resolve a symbol only after the shared instrument gate accepts it."""
+    classification = classify_instrument(symbol)
+    if classification.get("support_status") != SUPPORT_SUPPORTED:
+        reason = str(classification.get("reason_zh") or "").strip()
+        raise InvalidSymbolError(reason or f"Instrument is not supported: {symbol!r}")
+
+    canonical = str(classification.get("canonical") or "").strip()
+    if not canonical:
+        raise InvalidSymbolError(f"Instrument has no routable canonical symbol: {symbol!r}")
+    try:
+        return resolve_symbol_identity(canonical)
+    except InvalidSymbolError as exc:
+        raise InvalidSymbolError(
+            "该指数引用仅用于目录展示，当前行情路由尚不能解析。"
+        ) from exc
+
+
+def _requires_live_provider_access(provider_name: str, capability_kind: str):
+    """Block a provider wrapper before any network I/O when policy denies access."""
+
+    def decorator(func):
+        @wraps(func)
+        def wrapped(self, *args, **kwargs):
+            ident = None
+            if args and isinstance(args[0], dict):
+                ident = args[0]
+            elif isinstance(kwargs.get("ident"), dict):
+                ident = kwargs["ident"]
+            market = (ident or {}).get("market")
+            if not market and provider_name in {
+                "federal_reserve",
+                "fred",
+                "nyfed",
+                "treasury",
+            }:
+                market = "MACRO"
+            decision = evaluate_provider_access(
+                provider_name,
+                market=market,
+                capability_kind=capability_kind,
+            )
+            if not decision.allowed:
+                logger.warning(
+                    "Live provider blocked before network call: provider=%s market=%s code=%s",
+                    provider_name,
+                    market,
+                    decision.code,
+                )
+                raise SourceAccessDenied(decision)
+            return func(self, *args, **kwargs)
+
+        return wrapped
+
+    return decorator
 
 
 def _contract_status_for_quality(quality_status: Any) -> str:
@@ -657,6 +724,7 @@ class MarketDataGateway:
     # ------------------------------------------------------------------
     # Thin mockable provider wrapper seams (all live HTTP/yfinance lives in providers.py / openbb_providers.py)
     # ------------------------------------------------------------------
+    @_requires_live_provider_access("yahoo_v8", "bars")
     def _fetch_yahoo_v8_bars(
         self,
         ident: Dict[str, str],
@@ -669,6 +737,7 @@ class MarketDataGateway:
             ident, range_str=range_str, interval=interval, prefer_raw=prefer_raw
         )
 
+    @_requires_live_provider_access("yfinance", "bars")
     def _fetch_yfinance_bars(
         self,
         ident: Dict[str, str],
@@ -678,101 +747,131 @@ class MarketDataGateway:
     ) -> BarFetchResult:
         return fetch_yfinance_bars(ident, period=period, prefer_raw=prefer_raw)
 
+    @_requires_live_provider_access("cboe_cdn", "bars")
     def _fetch_cboe_bars(self, ident: Dict[str, str]) -> BarFetchResult:
         return fetch_cboe_bars(ident)
 
+    @_requires_live_provider_access("nasdaq_api", "bars")
     def _fetch_nasdaq_bars(self, ident: Dict[str, str], limit: int = 520) -> BarFetchResult:
         return fetch_nasdaq_bars(ident, limit=limit)
 
+    @_requires_live_provider_access("tencent", "bars")
     def _fetch_tencent_bars(self, ident: Dict[str, str], count: int = 520) -> BarFetchResult:
         return fetch_tencent_bars(ident, count=count)
 
+    @_requires_live_provider_access("stooq", "bars")
     def _fetch_stooq_bars(self, ident: Dict[str, str]) -> BarFetchResult:
         return fetch_stooq_bars(ident)
 
+    @_requires_live_provider_access("yahoo_v8", "quotes")
     def _fetch_yahoo_v8_quote(self, ident: Dict[str, str]) -> Dict[str, Any]:
         return fetch_yahoo_v8_quote(ident)
 
+    @_requires_live_provider_access("yfinance", "quotes")
     def _fetch_yfinance_quote(self, ident: Dict[str, str]) -> Dict[str, Any]:
         return fetch_yfinance_quote(ident)
 
+    @_requires_live_provider_access("cboe_cdn", "quotes")
     def _fetch_cboe_quote(self, ident: Dict[str, str]) -> Dict[str, Any]:
         return fetch_cboe_quote(ident)
 
+    @_requires_live_provider_access("nasdaq_api", "quotes")
     def _fetch_nasdaq_quote(self, ident: Dict[str, str]) -> Dict[str, Any]:
         return fetch_nasdaq_quote(ident)
 
+    @_requires_live_provider_access("finnhub", "quotes")
     def _fetch_finnhub_quote(self, ident: Dict[str, str]) -> Dict[str, Any]:
         return fetch_finnhub_quote(ident)
 
+    @_requires_live_provider_access("federal_reserve", "quotes")
     def _fetch_fed_us10y_quote(self, ident: Dict[str, str]) -> Dict[str, Any]:
         return fetch_fed_us10y_quote(ident)
 
+    @_requires_live_provider_access("tencent_rt", "quotes")
     def _fetch_tencent_rt_quote(self, ident: Dict[str, str]) -> Dict[str, Any]:
         return fetch_tencent_rt_quote(ident)
 
+    @_requires_live_provider_access("okx_public", "quotes")
     def _fetch_okx_public_quote(self, ident: Dict[str, str]) -> Dict[str, Any]:
         return fetch_okx_public_quote(ident)
 
+    @_requires_live_provider_access("binance_public", "quotes")
     def _fetch_binance_public_quote(self, ident: Dict[str, str]) -> Dict[str, Any]:
         return fetch_binance_public_quote(ident)
 
+    @_requires_live_provider_access("okx_public", "bars")
     def _fetch_okx_public_bars(
         self, ident: Dict[str, str], interval: str = "1d", limit: int = 300
     ) -> BarFetchResult:
         return fetch_okx_public_bars(ident, interval=interval, limit=limit)
 
+    @_requires_live_provider_access("binance_public", "bars")
     def _fetch_binance_public_bars(
         self, ident: Dict[str, str], interval: str = "1d", limit: int = 365
     ) -> BarFetchResult:
         return fetch_binance_public_bars(ident, interval=interval, limit=limit)
 
+    @_requires_live_provider_access("yfinance", "fundamentals")
     def _fetch_yfinance_info(self, ident: Dict[str, str]) -> Dict[str, Any]:
         return fetch_yfinance_info(ident)
 
+    @_requires_live_provider_access("tencent_valuation", "fundamentals")
     def _fetch_tencent_valuation(self, ident: Dict[str, str]) -> Dict[str, Any]:
         return fetch_tencent_valuation(ident)
 
+    @_requires_live_provider_access("sec_edgar", "fundamentals")
     def _fetch_sec_edgar_fundamentals(self, ident: Dict[str, str]) -> Dict[str, Any]:
         return fetch_sec_edgar_fundamentals(ident)
 
+    @_requires_live_provider_access("nasdaq_fundamentals", "fundamentals")
     def _fetch_nasdaq_fundamentals(self, ident: Dict[str, str]) -> Dict[str, Any]:
         return fetch_nasdaq_fundamentals(ident)
 
+    @_requires_live_provider_access("federal_reserve", "quotes")
     def _fetch_fed_treasury_yields(self) -> Dict[str, Any]:
         return fetch_fed_treasury_yields()
 
+    @_requires_live_provider_access("nyfed", "quotes")
     def _fetch_nyfed_sofr(self) -> Dict[str, Any]:
         return fetch_nyfed_sofr()
 
+    @_requires_live_provider_access("fred", "quotes")
     def _fetch_fred_macro_indicators(self) -> Dict[str, Any]:
         return fetch_fred_macro_indicators()
 
+    @_requires_live_provider_access("polygon", "quotes")
     def _fetch_polygon_quote(self, ident: Dict[str, str]) -> Dict[str, Any]:
         return fetch_polygon_quote(ident)
 
+    @_requires_live_provider_access("polygon", "bars")
     def _fetch_polygon_bars(
         self, ident: Dict[str, str], *, days_back: int = 365, interval: str = "1d", adjusted: bool = True
     ) -> BarFetchResult:
         return fetch_polygon_bars(ident, days_back=days_back, interval=interval, adjusted=adjusted)
 
+    @_requires_live_provider_access("fmp", "quotes")
     def _fetch_fmp_quote(self, ident: Dict[str, str]) -> Dict[str, Any]:
         return fetch_fmp_quote(ident)
 
+    @_requires_live_provider_access("fmp", "fundamentals")
     def _fetch_fmp_fundamentals(self, ident: Dict[str, str]) -> Dict[str, Any]:
         return fetch_fmp_fundamentals(ident)
 
+    @_requires_live_provider_access("alpha_vantage", "bars")
     def _fetch_alpha_vantage_bars(self, ident: Dict[str, str], *, outputsize: str = "compact") -> BarFetchResult:
         return fetch_alpha_vantage_bars(ident, outputsize=outputsize)
 
+    @_requires_live_provider_access("alpha_vantage", "fundamentals")
     def _fetch_alpha_vantage_fundamentals(self, ident: Dict[str, str]) -> Dict[str, Any]:
         return fetch_alpha_vantage_fundamentals(ident)
 
+    @_requires_live_provider_access("yahoo_v8", "bars")
     def _fetch_yahoo_v8_intraday_bars(
         self, ident: Dict[str, str], range_str: str = "3mo", interval: str = "60m"
     ) -> BarFetchResult:
         return fetch_yahoo_v8_intraday_bars(ident, range_str=range_str, interval=interval)
 
+    @_requires_live_provider_access("yfinance", "bars")
     def _fetch_yfinance_intraday_bars(
         self, ident: Dict[str, str], period: str = "3mo", interval: str = "60m"
     ) -> BarFetchResult:
@@ -1090,13 +1189,21 @@ class MarketDataGateway:
         }, market=ident["market"], currency=ident["currency"], data_time=_data_time_from_bars(bars))
 
     def get_quote(self, symbol: str, force_refresh: bool = False) -> Dict[str, Any]:
-        ident = resolve_symbol_identity(symbol)
+        ident = _require_routable_instrument(symbol)
         canonical = ident["canonical"]
         cache_key = f"quote:{canonical}"
 
         if not force_refresh:
             cached = self.cache.get(cache_key)
-            if isinstance(cached, dict) and cached.get("quality_status") != QualityStatus.UNAVAILABLE:
+            if (
+                isinstance(cached, dict)
+                and cached.get("quality_status") != QualityStatus.UNAVAILABLE
+                and stored_source_allowed(
+                    cached.get("source"),
+                    market=ident["market"],
+                    capability_kind="quotes",
+                )
+            ):
                 out = dict(cached)
                 out["symbol"] = ident["input"]
                 out["canonical_symbol"] = canonical
@@ -1270,7 +1377,15 @@ class MarketDataGateway:
 
         # Tier 3: Local DB fallback (StockQuote first, then persisted HistoricalBar)
         db_quote = self._get_quote_from_db(canonical)
-        if db_quote is not None and (safe_float(db_quote.get("price")) or 0.0) > 0:
+        if (
+            db_quote is not None
+            and (safe_float(db_quote.get("price")) or 0.0) > 0
+            and stored_source_allowed(
+                db_quote.get("source"),
+                market=ident["market"],
+                capability_kind="quotes",
+            )
+        ):
             tried = _merge_unique(tried, ["local_db_cache"])
             total_ms = (time.perf_counter() - total_t0) * 1000.0
             db_quote["symbol"] = ident["input"]
@@ -1290,7 +1405,11 @@ class MarketDataGateway:
             )
 
         db_bars, db_meta = self._load_bars_from_db(canonical)
-        if db_bars:
+        if db_bars and stored_source_allowed(
+            (db_meta.get("source") if db_meta else None),
+            market=ident["market"],
+            capability_kind="bars",
+        ):
             tried = _merge_unique(tried, ["local_db_cache"])
             total_ms = (time.perf_counter() - total_t0) * 1000.0
             return self._quote_from_bars(
@@ -1347,8 +1466,8 @@ class MarketDataGateway:
         interval: str = "1d",
         force_refresh: bool = False,
     ) -> Tuple[List[Dict[str, Any]], Dict[str, Any]]:
-        ident = resolve_symbol_identity(symbol)
-        meta = resolve_bar_instrument_meta(symbol)
+        ident = _require_routable_instrument(symbol)
+        meta = resolve_bar_instrument_meta(ident["canonical"])
         norm_period = _normalize_period(period)
         norm_interval = _normalize_interval(interval)
         canonical = ident["canonical"]
@@ -1371,17 +1490,19 @@ class MarketDataGateway:
                 sliced_intra = list(trend_bars)
             clean_intra: List[Dict[str, Any]] = []
             for b in sliced_intra:
-                item: Dict[str, Any] = {
-                    "date": str(b.get("date") or b.get("label") or ""),
-                    "open": round(float(b["open"]), 8),
-                    "high": round(float(b["high"]), 8),
-                    "low": round(float(b["low"]), 8),
-                    "close": round(float(b["close"]), 8),
-                    "volume": round(max(0.0, float(b.get("volume", 0.0) or 0.0)), 8),
-                }
-                if "closed" in b or "is_closed" in b:
-                    c_flag = bool(b.get("closed") if "closed" in b else b.get("is_closed", True))
-                    item["closed"] = c_flag
+                item = dict(b)
+                item["date"] = str(b.get("date") or b.get("label") or "")
+                item["open"] = round(float(b["open"]), 8)
+                item["high"] = round(float(b["high"]), 8)
+                item["low"] = round(float(b["low"]), 8)
+                item["close"] = round(float(b["close"]), 8)
+                item["volume"] = round(float(b.get("volume", 0.0) or 0.0), 8)
+                if "closed" not in item and "is_closed" in b:
+                    item["closed"] = bool(b.get("is_closed"))
+                item.setdefault("source_id", trend_prov.get("source"))
+                item.setdefault("exchange_timezone", trend_prov.get("timezone"))
+                item.setdefault("adjustment", trend_prov.get("adjustment_mode") or "raw")
+                item.setdefault("quote_currency", trend_prov.get("currency"))
                 clean_intra.append(item)
             return clean_intra, trend_prov
 
@@ -1405,6 +1526,11 @@ class MarketDataGateway:
                 isinstance(cached, dict)
                 and isinstance(cached.get("bars"), list)
                 and isinstance(cached.get("provenance"), dict)
+                and stored_source_allowed(
+                    cached["provenance"].get("source"),
+                    market=ident["market"],
+                    capability_kind="bars",
+                )
             ):
                 prov = dict(cached["provenance"])
                 prov["cache_hit"] = True
@@ -1434,15 +1560,21 @@ class MarketDataGateway:
             now_utc=now_utc,
         )
 
+        db_source = (db_meta.get("source") if db_meta else None) or "local_db_cache"
+
         # Fresh DB cache skip (zero network calls)
-        if plan["action"] == "skip_fresh":
+        if plan["action"] == "skip_fresh" and stored_source_allowed(
+            db_source,
+            market=ident["market"],
+            capability_kind="bars",
+        ):
             sliced = _slice_bars_to_period(
                 existing_bars, norm_period, today_local, allow_stale_anchor=True
             )
             if sliced:
                 resampled = _resample_bars(sliced, norm_interval)
                 provenance = {
-                    "source": (db_meta.get("source") if db_meta else None) or "local_db_cache",
+                    "source": db_source,
                     "quality_status": assess_bar_series_quality(
                         sliced, ident["timezone"], from_db_cache=False
                     ),
@@ -1609,6 +1741,8 @@ class MarketDataGateway:
                     "currency": ident["currency"],
                     "adjustment_mode": used_adj_mode,
                     "split_guard": split_meta,
+                    "volume_unit": (bar_result.meta or {}).get("volume_unit"),
+                    "volume_unit_source": (bar_result.meta or {}).get("volume_unit_source"),
                 }
                 self.cache.set(
                     cache_key,
@@ -1624,7 +1758,11 @@ class MarketDataGateway:
                 )
 
         # All live providers failed -> DB cache fallback (STALE)
-        if existing_bars:
+        if existing_bars and stored_source_allowed(
+            db_source,
+            market=ident["market"],
+            capability_kind="bars",
+        ):
             from data_gateway.split_guard import detect_and_heal_bars
 
             guarded_db, split_meta = detect_and_heal_bars(
@@ -1642,7 +1780,7 @@ class MarketDataGateway:
             db_modes = set(db_meta.get("adjustment_modes") or set()) if db_meta else set()
             adj_mode = next(iter(db_modes)) if len(db_modes) == 1 else "unknown"
             provenance = {
-                "source": (db_meta.get("source") if db_meta else None) or "local_db_cache",
+                "source": db_source,
                 "quality_status": QualityStatus.STALE,
                 "fetched_at": (db_meta.get("updated_at") if db_meta else None)
                 or datetime.now(timezone.utc).isoformat(),
@@ -1673,7 +1811,15 @@ class MarketDataGateway:
                 adjustment=None,
                 include_user_imported=False,
             )
-            if snap_fallback and snap_fallback.get("bars"):
+            if (
+                snap_fallback
+                and snap_fallback.get("bars")
+                and stored_source_allowed(
+                    snap_fallback.get("source_id"),
+                    market=ident["market"],
+                    capability_kind="bars",
+                )
+            ):
                 pq_daily = [
                     {
                         "date": str(b.get("session_date") or b["date"])[:10],
@@ -1806,8 +1952,8 @@ class MarketDataGateway:
         force_refresh: bool = False,
     ) -> Tuple[List[Dict[str, Any]], Dict[str, Any]]:
         """Fetch multi-timeframe OHLCV bars (`1mo`, `1wk`, `1d`, `4h`, `60m`, `30m`, `15m`, `5m`, `1m`)."""
-        ident = resolve_symbol_identity(symbol)
-        meta = resolve_bar_instrument_meta(symbol)
+        ident = _require_routable_instrument(symbol)
+        meta = resolve_bar_instrument_meta(ident["canonical"])
         canonical = ident["canonical"]
         raw_iv = (interval or "1d").strip().lower()
 
@@ -1845,7 +1991,15 @@ class MarketDataGateway:
             )
             if not force_refresh:
                 cached = self.cache.get(cache_key)
-                if isinstance(cached, dict) and isinstance(cached.get("bars"), list):
+                if (
+                    isinstance(cached, dict)
+                    and isinstance(cached.get("bars"), list)
+                    and stored_source_allowed(
+                        (cached.get("provenance") or {}).get("source"),
+                        market=ident["market"],
+                        capability_kind="bars",
+                    )
+                ):
                     cache_bars, cache_validation, cache_status = _strict_gateway_bars(
                         list(cached["bars"]),
                         interval=target_iv,
@@ -2028,6 +2182,8 @@ class MarketDataGateway:
                             "currency": ident["currency"],
                             "interval": target_iv,
                             "bar_validation": validation_meta,
+                            "volume_unit": res.meta.get("volume_unit"),
+                            "volume_unit_source": res.meta.get("volume_unit_source"),
                         }
                         if res.meta.get("aggregation"):
                             prov["aggregation"] = res.meta["aggregation"]
@@ -2055,7 +2211,15 @@ class MarketDataGateway:
                     adjustment=None,
                     include_user_imported=False,
                 )
-                if snap_intra and snap_intra.get("bars"):
+                if (
+                    snap_intra
+                    and snap_intra.get("bars")
+                    and stored_source_allowed(
+                        snap_intra.get("source_id"),
+                        market=ident["market"],
+                        capability_kind="bars",
+                    )
+                ):
                     restored: List[Dict[str, Any]] = []
                     for b in snap_intra["bars"]:
                         ts_iso = str(b.get("bar_start_utc") or "").replace("Z", "+00:00")
@@ -2188,6 +2352,7 @@ class MarketDataGateway:
         dataset_version: Optional[str] = None,
         snapshot_id: Optional[str] = None,
         refresh: bool = False,
+        allow_user_imported: bool = False,
     ) -> Optional[Dict[str, Any]]:
         """Snapshot-first local analytical market history reader with atomic Parquet write-through (D03 / E03 / A07)."""
         from storage.local_market_store import (
@@ -2198,13 +2363,17 @@ class MarketDataGateway:
             validate_iso_date_or_timestamp,
         )
 
-        ident = resolve_symbol_identity(symbol)
-        meta = resolve_bar_instrument_meta(symbol)
+        ident = _require_routable_instrument(symbol)
+        meta = resolve_bar_instrument_meta(ident["canonical"])
         canonical = ident["canonical"]
         norm_iv = normalize_snapshot_interval(interval)
         norm_adj = normalize_adjustment_mode(adjustment)
         validate_iso_date_or_timestamp(start, param_name="start")
         validate_iso_date_or_timestamp(end, param_name="end")
+        allow_private_source = bool(allow_user_imported)
+
+        if source_id == "USER_IMPORTED" and not allow_private_source:
+            return None
 
         if quote_currency and quote_currency.strip():
             req_ccy = quote_currency.strip().upper()
@@ -2215,7 +2384,7 @@ class MarketDataGateway:
 
         # Frozen version / explicit USER_IMPORTED lookup never triggers live provider overwrite
         if source_id == "USER_IMPORTED" or dataset_version or snapshot_id:
-            return local_market_store.query_snapshot(
+            frozen = local_market_store.query_snapshot(
                 canonical,
                 interval=norm_iv,
                 adjustment=norm_adj,
@@ -2225,8 +2394,20 @@ class MarketDataGateway:
                 quote_currency=quote_currency,
                 start=start,
                 end=end,
-                include_user_imported=True,
+                include_user_imported=allow_private_source,
             )
+            if frozen is not None:
+                frozen_source = str(frozen.get("source_id") or "").strip().upper()
+                if frozen_source == "USER_IMPORTED":
+                    if not allow_private_source:
+                        return None
+                elif not stored_source_allowed(
+                    frozen.get("source_id"),
+                    market=ident["market"],
+                    capability_kind="bars",
+                ):
+                    return None
+            return frozen
 
         if not refresh:
             warm = local_market_store.query_snapshot(
@@ -2239,7 +2420,14 @@ class MarketDataGateway:
                 end=end,
                 include_user_imported=False,
             )
-            if warm is not None:
+            if (
+                warm is not None
+                and stored_source_allowed(
+                    warm.get("source_id"),
+                    market=ident["market"],
+                    capability_kind="bars",
+                )
+            ):
                 warm["cache_hit"] = True
                 return warm
 
@@ -2390,6 +2578,12 @@ class MarketDataGateway:
             include_user_imported=False,
         )
         if fallback is not None:
+            if not stored_source_allowed(
+                fallback.get("source_id"),
+                market=ident["market"],
+                capability_kind="bars",
+            ):
+                return None
             fallback["cache_hit"] = True
             fallback["quality"] = QualityStatus.STALE
             return fallback
@@ -2410,13 +2604,17 @@ class MarketDataGateway:
             attach_pit_metadata,
         )
 
-        ident = resolve_symbol_identity(symbol)
+        ident = _require_routable_instrument(symbol)
         canonical = ident["canonical"]
         cache_key = f"fundamentals:{canonical}"
 
         if not force_refresh:
             cached = self.cache.get(cache_key)
-            if isinstance(cached, dict):
+            if isinstance(cached, dict) and stored_source_allowed(
+                (cached.get("provenance") or {}).get("source"),
+                market=ident["market"],
+                capability_kind="fundamentals",
+            ):
                 out = dict(cached)
                 out["symbol"] = ident["input"]
                 prov = dict(out.get("provenance") or {})
@@ -2946,7 +3144,19 @@ class MarketDataGateway:
         cache_key = "macro:fed_yields_sofr"
         if not force_refresh:
             cached = self.cache.get(cache_key)
-            if isinstance(cached, dict):
+            cached_sources = list(cached.get("sources_used") or []) if isinstance(cached, dict) else []
+            if (
+                isinstance(cached, dict)
+                and cached_sources
+                and all(
+                    stored_source_allowed(
+                        source,
+                        market="MACRO",
+                        capability_kind="quotes",
+                    )
+                    for source in cached_sources
+                )
+            ):
                 out = dict(cached)
                 out["cache_hit"] = True
                 return out
@@ -3046,7 +3256,7 @@ class MarketDataGateway:
         return payload
 
     def get_provider_catalog_with_health(self) -> Dict[str, Any]:
-        """Combine static OpenBB/OpenStock provider catalog with live health & resilience metrics."""
+        """Combine provider transports with policy-backed authorization and last-observation telemetry."""
         catalog = get_provider_catalog()
         resilience_snap = self.resilience.snapshot()
         health_mem = self.health_registry.snapshot()
@@ -3076,7 +3286,7 @@ class MarketDataGateway:
             db_h = db_health_map.get(pid)
             res_p = resilience_snap["providers"].get(pid)
             mem_h = health_mem.get(pid)
-            runtime_status = "READY"
+            runtime_status = "NOT_OBSERVED"
             if not item["configured"]:
                 runtime_status = "OPTIONAL_UNCONFIGURED"
             elif res_p and res_p.get("in_cooldown"):
@@ -3085,10 +3295,17 @@ class MarketDataGateway:
                 runtime_status = "DEGRADED"
             elif db_h and db_h.get("status") == "HEALTHY":
                 runtime_status = "HEALTHY"
+            elif mem_h and int(mem_h.get("success_count") or 0) > int(mem_h.get("failure_count") or 0):
+                runtime_status = "HEALTHY"
+            elif mem_h and int(mem_h.get("failure_count") or 0) > 0:
+                runtime_status = "DEGRADED"
+            authorization = provider_authorization_summary(pid)
             enriched.append(
                 {
                     **item,
+                    **authorization,
                     "runtime_status": runtime_status,
+                    "runtime_status_semantics": "last_observed_connectivity",
                     "latency_ms": (db_h or {}).get("latency_ms") or (mem_h or {}).get("avg_latency_ms"),
                     "error_count": (db_h or {}).get("error_count", 0),
                     "last_sync": (db_h or {}).get("last_sync"),
@@ -3098,10 +3315,19 @@ class MarketDataGateway:
                 }
             )
 
+        authorization_counts: Dict[str, int] = {}
+        for item in enriched:
+            status = str(item.get("authorization_status") or "UNREGISTERED")
+            authorization_counts[status] = authorization_counts.get(status, 0) + 1
         return {
             "providers": enriched,
             "fallback_chains": self.fallback_chains,
             "resilience": resilience_snap,
+            "authorization_notice_zh": (
+                "接口连通状态只表示最近一次调用记录，不代表生产使用、再分发或公开展示授权。"
+                "授权状态以每项的 authorization_status 为准。"
+            ),
+            "authorization_counts": dict(sorted(authorization_counts.items())),
             "as_of": datetime.now(timezone.utc).isoformat(),
         }
 
@@ -3220,23 +3446,35 @@ class MarketDataGateway:
             l = safe_float(b.get("low"))
             c = safe_float(b.get("close"))
             v = safe_float(b.get("volume"))
-            if o is None or h is None or l is None or c is None:
+            if o is None or h is None or l is None or c is None or v is None:
+                logger.warning("Rejected malformed OHLCV before DB upsert for %s @ %s", canonical_symbol, d_str)
                 continue
-            if o <= 0 or h <= 0 or l <= 0 or c <= 0 or h < l:
+            if o <= 0 or h <= 0 or l <= 0 or c <= 0:
+                logger.warning("Rejected non-positive OHLC before DB upsert for %s @ %s", canonical_symbol, d_str)
+                continue
+            if h < l or h < max(o, c) or l > min(o, c):
+                logger.warning("Rejected impossible OHLC before DB upsert for %s @ %s", canonical_symbol, d_str)
+                continue
+            if v < 0:
+                logger.warning("Rejected negative volume before DB upsert for %s @ %s", canonical_symbol, d_str)
                 continue
             o_r = round(o, 8)
-            h_r = round(max(h, o, c), 8)
-            l_r = round(min(l, o, c), 8)
+            h_r = round(h, 8)
+            l_r = round(l, 8)
             c_r = round(c, 8)
             if o_r <= 0 or h_r <= 0 or l_r <= 0 or c_r <= 0:
+                continue
+            if h_r < max(o_r, c_r) or l_r > min(o_r, c_r):
+                logger.warning("Rejected OHLC after rounding for %s @ %s", canonical_symbol, d_str)
                 continue
             if not canonical_symbol.endswith("-USDT") and (
                 round(o, 4) <= 0 or round(h, 4) <= 0 or round(l, 4) <= 0 or round(c, 4) <= 0
             ):
                 continue
-            v_r = round(max(0.0, v if v is not None else 0.0), 8)
+            v_r = round(v, 8)
             if not math.isfinite(v_r) or v_r < 0.0:
-                v_r = 0.0
+                logger.warning("Rejected non-finite volume before DB upsert for %s @ %s", canonical_symbol, d_str)
+                continue
             deduped[d_str] = {
                 "symbol": canonical_symbol,
                 "date": d_str,
@@ -3481,6 +3719,12 @@ class MarketDataGateway:
             )
             if rec is None:
                 return None
+            if not stored_source_allowed(
+                rec.source,
+                market=ident["market"],
+                capability_kind="fundamentals",
+            ):
+                return None
 
             fetched_iso = (
                 rec.fetched_at.replace(tzinfo=timezone.utc).isoformat()
@@ -3549,7 +3793,7 @@ class MarketDataGateway:
         from data_gateway.anomaly import audit_ohlcv_bars
 
         try:
-            ident = resolve_symbol_identity(symbol)
+            ident = _require_routable_instrument(symbol)
             canonical = ident["canonical"]
             quote = self.get_quote(canonical, force_refresh=force_refresh)
             bars, bar_prov = self.get_bars_with_provenance(

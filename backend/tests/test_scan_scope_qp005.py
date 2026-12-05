@@ -69,7 +69,7 @@ def test_watchlist_pool_defaults_to_full_pool_not_60(monkeypatch):
 
     captured: dict[str, int] = {}
 
-    def _fake_resolve(universe_ref: str, max_symbols: int = 200):
+    def _fake_resolve(universe_ref: str, max_symbols: int = 200, public_only: bool = False):
         captured["max_symbols"] = max_symbols
         symbols = [f"S{i:03d}" for i in range(180)]
         return symbols[: max_symbols], "watchlist:all", "全部自选池", {}
@@ -85,7 +85,7 @@ def test_watchlist_pool_defaults_to_full_pool_not_60(monkeypatch):
 def test_watchlist_pool_explicit_max_is_disclosed(monkeypatch):
     import api.screener as screener
 
-    def _fake_resolve(universe_ref: str, max_symbols: int = 200):
+    def _fake_resolve(universe_ref: str, max_symbols: int = 200, public_only: bool = False):
         symbols = [f"S{i:03d}" for i in range(180)]
         return symbols[:max_symbols], "watchlist:all", "全部自选池", {}
 

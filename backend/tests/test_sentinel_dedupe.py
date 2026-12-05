@@ -41,11 +41,20 @@ def test_sentinel_idempotent_dedupe_and_channels(monkeypatch, clean_alert_ledger
     monkeypatch.setattr(settings, "DISCORD_WEBHOOK_URL", "https://discord.com/api/webhooks/0000/example-placeholder-hook")
 
     dispatcher = AlertDispatcher()
-    mock_post = MagicMock()
-    mock_post.status_code = 200
-    mock_post.json.return_value = {"code": 200}
+    resend_ok = MagicMock(status_code=200)
+    resend_ok.json.return_value = {"id": "re_sentinel_dedupe_001"}
+    pushplus_ok = MagicMock(status_code=200)
+    pushplus_ok.json.return_value = {"code": 200}
+    discord_ok = MagicMock(status_code=204)
 
-    with patch("sentinel.dispatcher.httpx.post", return_value=mock_post) as post_fn:
+    def fake_post(url, **_kwargs):
+        if "api.resend.com" in str(url):
+            return resend_ok
+        if "pushplus.plus" in str(url):
+            return pushplus_ok
+        return discord_ok
+
+    with patch("sentinel.dispatcher.httpx.post", side_effect=fake_post) as post_fn:
         first = dispatcher.dispatch_alert(
             symbol="NVDA",
             alert_type="L1_RISK_EXIT",
@@ -70,7 +79,7 @@ def test_sentinel_idempotent_dedupe_and_channels(monkeypatch, clean_alert_ledger
     assert post_fn.call_count == 3  # no duplicate HTTP requests
 
     # Different market date dispatches again
-    with patch("sentinel.dispatcher.httpx.post", return_value=mock_post) as post_fn2:
+    with patch("sentinel.dispatcher.httpx.post", side_effect=fake_post) as post_fn2:
         next_day = dispatcher.dispatch_alert(
             symbol="NVDA",
             alert_type="L1_RISK_EXIT",

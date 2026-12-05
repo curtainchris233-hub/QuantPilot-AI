@@ -164,7 +164,17 @@ def test_episode_lifecycle_dedupe_invalidation_retrigger_and_escalation(monkeypa
     # Verify unified NotificationDelivery ledger recorded all 8 deliveries with accurate latency
     deliv = list_notification_deliveries(limit=20)
     assert deliv["total"] == 8
-    assert all(d["status"] == "SENT" for d in deliv["items"])
+    assert all(d["status"] == "PROVIDER_ACCEPTED" for d in deliv["items"])
+    assert all(
+        d["provider_message_id"] == "42"
+        for d in deliv["items"]
+        if d["channel"] == "telegram"
+    )
+    assert all(
+        d["provider_message_id"] is None
+        for d in deliv["items"]
+        if d["channel"] == "bark"
+    )
     assert all(d["confirm_to_handoff_ms"] <= 60_000 for d in deliv["items"])
 
 
@@ -300,7 +310,8 @@ def test_monitor_degraded_cycle_emits_system_health_alert(monkeypatch):
     assert mon_job["latest_status"] == "DEGRADED"
     deliv = list_notification_deliveries(category="SYSTEM_HEALTH")
     assert deliv["total"] == 1
-    assert deliv["items"][0]["status"] == "SENT"
+    assert deliv["items"][0]["status"] == "PROVIDER_ACCEPTED"
+    assert deliv["items"][0]["provider_message_id"] is None
     assert "secret" not in (deliv["items"][0]["error_detail"] or "")
 
 

@@ -3,7 +3,7 @@
 Every bar enriched by this module carries explicit buy/sell volume decomposition
 plus mandatory top-level provenance (`delta_source` + `fidelity_label_zh` + `fidelity_pct_range`):
 
-1. `TRUE`: Free crypto spot aggressive taker buy/sell attribution via Binance public
+1. `TRUE`: Policy-gated crypto spot aggressive taker buy/sell attribution via Binance public
    `/api/v3/klines` (exact `taker_buy_base_asset_volume` field `[9]`, mathematically
    identical to summing `aggTrades` where `is_buyer_maker == False`), with automatic
    fallback to OKX `/api/v5/market/trades` / Binance `/api/v3/aggTrades` when needed.
@@ -26,7 +26,9 @@ from typing import Any, Dict, List, Literal, Optional, Sequence, Tuple
 
 import requests
 
+from data_gateway.access_policy import SourceAccessDenied
 from data_gateway.providers import HTTP_HEADERS
+from data_gateway.source_guard import evaluate_provider_access, provider_authorization_summary
 from data_gateway.symbols import crypto_binance_symbol, resolve_symbol_identity
 
 logger = logging.getLogger(__name__)
@@ -38,7 +40,7 @@ DELTA_SOURCE_META: Dict[str, Dict[str, str]] = {
         "tier": "TRUE",
         "badge_zh": "真实逐笔口径",
         "fidelity_pct_range": "~100%",
-        "fidelity_label_zh": "真实主动买/卖成交量（Binance 公开逐笔聚合口径，免 Key，精确区分 Taker 买/卖）",
+        "fidelity_label_zh": "真实主动买/卖成交量（Binance 公开逐笔聚合口径；仅在授权策略允许时读取，精确区分 Taker 买/卖）",
     },
     "LTF_PROXY": {
         "tier": "LTF_PROXY",
@@ -57,6 +59,15 @@ DELTA_SOURCE_META: Dict[str, Dict[str, str]] = {
 _CACHE_LOCK = threading.Lock()
 _BINANCE_TRUE_CACHE: Dict[str, Tuple[float, List[Dict[str, Any]]]] = {}
 _CACHE_TTL_SECONDS = 180.0
+_BINANCE_PROVIDER = "binance_public"
+
+
+def _binance_access_decision():
+    return evaluate_provider_access(
+        _BINANCE_PROVIDER,
+        market="CRYPTO",
+        capability_kind="bars",
+    )
 
 
 def _safe_float(val: Any, default: float = 0.0) -> float:
@@ -225,7 +236,7 @@ def fetch_binance_true_orderflow_bars(
     timeout: float = 8.0,
     force_refresh: bool = False,
 ) -> List[Dict[str, Any]]:
-    """Fetch crypto spot OHLCV + exact `taker_buy_base_vol` from Binance public REST API (no key).
+    """Fetch crypto spot OHLCV + exact `taker_buy_base_vol` from Binance only when policy allows.
 
     Binance kline field `[9]` is exact aggressive taker buy base volume summed over every
     matching trade in that candle (`is_buyer_maker == False`), giving exact `TRUE` orderflow delta:
@@ -234,7 +245,14 @@ def fetch_binance_true_orderflow_bars(
     pair = crypto_binance_symbol(canonical_symbol)
     iv_norm = "1h" if interval in ("60m", "1h") else "1d"
     req_limit = max(30, min(int(limit), 500))
-    cache_key = f"{pair}:{iv_norm}:{req_limit}"
+    decision = _binance_access_decision()
+    if not decision.allowed:
+        raise SourceAccessDenied(decision)
+    authorization_signature = (
+        f"{int(decision.allowed)}:{decision.code}:"
+        f"{decision.data_authorization or 'NA'}"
+    )
+    cache_key = f"{pair}:{iv_norm}:{req_limit}:{authorization_signature}"
 
     now = time.monotonic()
     if not force_refresh:
@@ -346,8 +364,26 @@ def load_orderflow_bars_with_provenance(
                 "ltf_coverage_pct": 100.0,
                 "degraded_from": None,
             }
+        except SourceAccessDenied as exc:
+            summary = provider_authorization_summary(_BINANCE_PROVIDER)
+            logger.info(
+                "Crypto TRUE orderflow blocked by authorization for %s: %s",
+                canonical,
+                exc.decision.code,
+            )
+            authorization_blocked = {
+                "true_orderflow_authorization_status": str(
+                    exc.decision.data_authorization
+                    or summary["authorization_status"]
+                ),
+                "public_display_allowed": False,
+                "authorization_note_zh": summary["authorization_note_zh"],
+            }
         except Exception as exc:
+            authorization_blocked = {}
             logger.info("Crypto TRUE orderflow unavailable for %s (%s); degrading to gateway bars", canonical, exc)
+    else:
+        authorization_blocked = {}
 
     # Fetch base bars from DataGateway
     period = "60d" if norm_iv == "60m" else ("2y" if lim > 250 else "1y")
@@ -373,6 +409,7 @@ def load_orderflow_bars_with_provenance(
             "ltf_coverage_pct": 0.0,
             "degraded_from": "TRUE" if market == "crypto" else "LTF_PROXY",
             "effective_interval": norm_iv,
+            **authorization_blocked,
         }
 
     sliced_raw = raw_bars[-lim:]
@@ -396,6 +433,7 @@ def load_orderflow_bars_with_provenance(
                         "ltf_coverage_pct": round(cov * 100.0, 1),
                         "degraded_from": "TRUE" if market == "crypto" else None,
                         "effective_interval": norm_iv,
+                        **authorization_blocked,
                     }
         except Exception as exc:
             logger.debug("LTF_PROXY 60m lookup skipped for %s: %s", canonical, exc)
@@ -409,4 +447,5 @@ def load_orderflow_bars_with_provenance(
         "ltf_coverage_pct": 0.0,
         "degraded_from": "TRUE" if market == "crypto" else "LTF_PROXY",
         "effective_interval": norm_iv,
+        **authorization_blocked,
     }

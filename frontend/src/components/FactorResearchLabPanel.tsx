@@ -60,6 +60,11 @@ import {
 import { useToast } from "@/components/motion";
 import { usePreferences } from "@/lib/preferences";
 import { useViewer } from "@/lib/viewer";
+import {
+  factorAvailabilityLabel,
+  factorAvailabilityTone,
+  factorAvailabilityWindow,
+} from "@/features/strategy/factorAvailability";
 
 type SubView = "lab" | "trials";
 
@@ -108,6 +113,8 @@ export function FactorResearchLabPanel({
 
   // Catalog & Universe
   const [catalog, setCatalog] = useState<EngineFactorCatalogItem[]>([]);
+  const [catalogStatus, setCatalogStatus] = useState<"loading" | "ready" | "error">("loading");
+  const [catalogError, setCatalogError] = useState<string | null>(null);
   const [pledgeZh, setPledgeZh] = useState<string>("");
   const [groups, setGroups] = useState<EngineUniverseGroup[]>([]);
 
@@ -134,47 +141,88 @@ export function FactorResearchLabPanel({
   const [savedStudies, setSavedStudies] = useState<EngineSavedFactorStudyItem[]>([]);
   const [trialsRes, setTrialsRes] = useState<EngineResearchTrialsListResponse | null>(null);
   const [loadingTrials, setLoadingTrials] = useState(false);
+  const [archiveError, setArchiveError] = useState<string | null>(null);
+
+  const loadCatalog = useCallback(async () => {
+    setCatalogStatus("loading");
+    setCatalogError(null);
+    setCatalog([]);
+    setPledgeZh("");
+    setGroups([]);
+    setSelectedFactors([]);
+    setUniverseRef("pool:US");
+    const [catalogResult, universeResult] = await Promise.allSettled([
+      fetchEngineFactorsCatalog(),
+      fetchEngineUniverses(),
+    ]);
+    const errors: string[] = [];
+    if (catalogResult.status === "fulfilled") {
+      const nextCatalog = catalogResult.value.factors || [];
+      setCatalog(nextCatalog);
+      setPledgeZh(catalogResult.value.honesty_pledge_zh || "");
+      const availableIds = new Set(nextCatalog.map((item) => item.factor_id));
+      setSelectedFactors((prev) => {
+        const retained = prev.filter((id) => availableIds.has(id));
+        if (retained.length > 0) return retained.slice(0, 6);
+        return nextCatalog.slice(0, Math.min(3, nextCatalog.length)).map((item) => item.factor_id);
+      });
+    } else {
+      errors.push(
+        catalogResult.reason instanceof ApiError
+          ? `因子目录：${catalogResult.reason.message}`
+          : "因子目录读取失败",
+      );
+    }
+    if (universeResult.status === "fulfilled") {
+      const nextGroups = universeResult.value.watchlist_groups || [];
+      setGroups(nextGroups);
+      if (nextGroups.length > 0) setUniverseRef(nextGroups[0].id);
+    } else {
+      errors.push(
+        universeResult.reason instanceof ApiError
+          ? `研究股票池：${universeResult.reason.message}`
+          : "研究股票池读取失败",
+      );
+    }
+    setCatalogStatus(errors.length === 0 ? "ready" : "error");
+    setCatalogError(errors.length > 0 ? errors.join("；") : null);
+  }, []);
 
   useEffect(() => {
-    let active = true;
-    Promise.all([fetchEngineFactorsCatalog(), fetchEngineUniverses()])
-      .then(([catRes, uniRes]) => {
-        if (!active) return;
-        setCatalog(catRes.factors || []);
-        setPledgeZh(catRes.honesty_pledge_zh || "");
-        const gs = uniRes.watchlist_groups || [];
-        setGroups(gs);
-        if (gs.length > 0) {
-          setUniverseRef(gs[0].id);
-        }
-      })
-      .catch(() => {
-        /* fallback gracefully */
-      });
-    return () => {
-      active = false;
-    };
-  }, []);
+    void loadCatalog();
+  }, [loadCatalog]);
 
   const refreshSavedAndTrials = useCallback(async () => {
     setLoadingTrials(true);
-    try {
-      const [stRes, trRes] = await Promise.all([
-        fetchSavedEngineFactorStudies(25),
-        fetchEngineResearchTrials({ limit: 60 }),
-      ]);
-      setSavedStudies(stRes.items || []);
-      setTrialsRes(trRes);
-    } catch {
-      /* graceful fallback when backend unreachable */
-    } finally {
-      setLoadingTrials(false);
+    setArchiveError(null);
+    setSavedStudies([]);
+    setTrialsRes(null);
+    const [studiesResult, trialsResult] = await Promise.allSettled([
+      fetchSavedEngineFactorStudies(25),
+      fetchEngineResearchTrials({ limit: 60 }),
+    ]);
+    const errors: string[] = [];
+    if (studiesResult.status === "fulfilled") {
+      setSavedStudies(studiesResult.value.items || []);
+    } else {
+      errors.push("已保存研究档案读取失败");
     }
+    if (trialsResult.status === "fulfilled") {
+      setTrialsRes(trialsResult.value);
+    } else {
+      errors.push("试验审计流水读取失败");
+    }
+    setArchiveError(errors.length > 0 ? errors.join("；") : null);
+    setLoadingTrials(false);
   }, []);
 
   useEffect(() => {
     void refreshSavedAndTrials();
   }, [refreshSavedAndTrials]);
+
+  useEffect(() => {
+    setEvalRes(null);
+  }, [selectedFactors, universeRef, period, primaryHorizon, quantiles, rebalanceDays]);
 
   const factorsByFamily = useMemo(() => {
     const map = new Map<string, { label: string; items: EngineFactorCatalogItem[] }>();
@@ -201,9 +249,15 @@ export function FactorResearchLabPanel({
   };
 
   const handleEvaluate = async () => {
+    if (catalogStatus !== "ready" || catalog.length === 0 || groups.length === 0) {
+      setEvalRes(null);
+      setErrorMsg("因子目录或研究股票池尚未完整返回，不能运行因子检验。");
+      return;
+    }
     if (selectedFactors.length === 0) return;
     setRunning(true);
     setErrorMsg(null);
+    setEvalRes(null);
     try {
       const res = await evaluateEngineFactors({
         factor_ids: selectedFactors,
@@ -291,12 +345,19 @@ export function FactorResearchLabPanel({
           items={[
             {
               id: "lab",
-              label: `透明跨市场因子实验室 (${catalog.length || 20} 因子)`,
+              label:
+                catalogStatus === "ready"
+                  ? `透明跨市场因子实验室 (${catalog.length} 因子)`
+                  : catalogStatus === "loading"
+                    ? "透明跨市场因子实验室（数量加载中）"
+                    : "透明跨市场因子实验室（数量未返回）",
               icon: <FlaskConical className="h-3.5 w-3.5" aria-hidden />,
             },
             {
               id: "trials",
-              label: `全量试验台账 & 保留集防污染 (${trialsRes?.count ?? 0})`,
+              label: `全量试验台账 & 保留集防污染 (${
+                trialsRes ? `${trialsRes.count}` : "数量未返回"
+              })`,
               icon: <History className="h-3.5 w-3.5" aria-hidden />,
             },
           ]}
@@ -314,6 +375,28 @@ export function FactorResearchLabPanel({
           </Button>
         ) : null}
       </div>
+
+      {catalogError ? (
+        <Notice tone="warn" title="部分因子参考数据未返回">
+          <div className="flex flex-wrap items-center justify-between gap-2 text-micro">
+            <span>{catalogError}。未返回的部分保持为空，不补静态数量或示例因子。</span>
+            <Button size="sm" variant="secondary" onClick={() => void loadCatalog()}>
+              重新读取
+            </Button>
+          </div>
+        </Notice>
+      ) : null}
+
+      {archiveError ? (
+        <Notice tone="warn" title="部分研究档案未返回">
+          <div className="flex flex-wrap items-center justify-between gap-2 text-micro">
+            <span>{archiveError}。旧台账已清空，避免把过期内容当作本次结果。</span>
+            <Button size="sm" variant="secondary" onClick={() => void refreshSavedAndTrials()}>
+              重新读取
+            </Button>
+          </div>
+        </Notice>
+      ) : null}
 
       {subView === "lab" ? (
         <>
@@ -411,7 +494,7 @@ export function FactorResearchLabPanel({
               </label>
             </div>
 
-            {/* 20-Factor Family Multi-Selector */}
+            {/* Dynamically returned factor-family multi-selector */}
             <div className="space-y-3 border-t border-line px-4 py-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="text-micro font-medium text-inkSoft">
@@ -422,6 +505,16 @@ export function FactorResearchLabPanel({
                     variant="primary"
                     size="sm"
                     loading={running}
+                    disabled={
+                      catalogStatus !== "ready" ||
+                      catalog.length === 0 ||
+                      groups.length === 0
+                    }
+                    title={
+                      catalogStatus === "ready" && catalog.length > 0 && groups.length > 0
+                        ? "使用后端返回的真实因子目录运行"
+                        : "因子目录或研究股票池尚未完整返回，不能运行"
+                    }
                     icon={<Play className="h-3.5 w-3.5" aria-hidden />}
                     onClick={() => void handleEvaluate()}
                   >
@@ -496,6 +589,20 @@ export function FactorResearchLabPanel({
                     {evalRes.summary_plain_zh}
                   </Notice>
 
+                  {evalRes.factor_availability?.some((item) => !item.available) ? (
+                    <Notice tone="warn" title="不可用因子已如实标注，不计作成功">
+                      <ul className="list-disc space-y-1 pl-4 text-micro">
+                        {evalRes.factor_availability
+                          .filter((item) => !item.available)
+                          .map((item) => (
+                            <li key={item.factor_id}>
+                              <span className="font-medium">{item.name_zh}</span>：{item.reason_zh}
+                            </li>
+                          ))}
+                      </ul>
+                    </Notice>
+                  ) : null}
+
                   {evalRes.redundant_pairs.length > 0 ? (
                     <Notice tone="warn" title="检测到高度同源冗余因子（避免重复加权）">
                       <ul className="list-disc space-y-1 pl-4 text-micro">
@@ -513,6 +620,7 @@ export function FactorResearchLabPanel({
                         <Th>因子名称 / ID</Th>
                         <Th>方向与公式说明</Th>
                         <Th className="text-right">截面覆盖率</Th>
+                        <Th>因子可得性</Th>
                         <Th className="text-right">{evalRes.primary_horizon}日均值 IC</Th>
                         <Th className="text-right">ICIR / t统计</Th>
                         <Th className="text-right">IC 胜率</Th>
@@ -526,6 +634,9 @@ export function FactorResearchLabPanel({
                         const lm = lifecycleMeta(f.lifecycle_state);
                         const isFocused = focusedReport?.factor_id === f.factor_id;
                         const qbt = f.quantile_backtest;
+                        const availability = evalRes.factor_availability?.find(
+                          (item) => item.factor_id === f.factor_id,
+                        );
                         return (
                           <tr
                             key={f.factor_id}
@@ -545,7 +656,25 @@ export function FactorResearchLabPanel({
                                 {f.formula_plain_zh}
                               </div>
                             </Td>
-                            <Td className="num text-right">{f.coverage_pct}%</Td>
+                            <Td className="num text-right">
+                              {availability && !availability.available ? "—" : `${f.coverage_pct}%`}
+                            </Td>
+                            <Td className="max-w-[220px] text-micro">
+                              {availability ? (
+                                <div className="space-y-1" title={availability.reason_zh}>
+                                  <Pill tone={factorAvailabilityTone(availability)}>
+                                    {factorAvailabilityLabel(availability)}
+                                  </Pill>
+                                  <div className="text-nano text-muted">
+                                    {factorAvailabilityWindow(availability)}
+                                  </div>
+                                </div>
+                              ) : (
+                                <span className="text-caution" title="后端未返回该因子的可得性，不能视为可用">
+                                  未返回
+                                </span>
+                              )}
+                            </Td>
                             <Td
                               className={clsx(
                                 "num text-right font-semibold",

@@ -174,11 +174,15 @@ def build_short_otc_report(
     }
 
 
-def get_short_otc_intelligence(symbol: str) -> Dict[str, Any]:
-    """Fetch any verifiable free short-interest snapshot via `gateway` and wrap with strict FINRA honesty."""
+def get_short_otc_intelligence(
+    symbol: str,
+    *,
+    public_only: bool = True,
+) -> Dict[str, Any]:
+    """Return reference definitions anonymously; provider reads require owner/research access."""
     ident = resolve_symbol_identity(symbol)
     canon = ident["canonical"]
-    if ident["market"] != "us_equity":
+    if ident["market"] != "us_equity" or public_only:
         return build_short_otc_report(canon)
 
     si_pct: Optional[float] = None

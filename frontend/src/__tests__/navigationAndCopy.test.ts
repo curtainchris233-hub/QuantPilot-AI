@@ -137,8 +137,13 @@ describe("Plain-Chinese Copy Translators & Resource Freshness Presets", () => {
     expect(labelMetricKeyZh("fcf_to_revenue")).toBe("自由现金流占比");
     expect(labelMetricKeyZh("max_adv_pct")).toBe("单日成交额占比上限");
     expect(labelDeliveryStageZh("NOT_CONFIGURED").label).toContain("未配置");
+    expect(labelDeliveryStageZh("SENT").label).toBe("投递状态未返回/未验证");
+    expect(labelDeliveryStageZh("PROVIDER_ACCEPTED").label).toBe("服务商已受理");
+    expect(labelDeliveryStageZh("DELIVERED").label).toBe("已送达");
     expect(labelDeliveryStageZh("DELIVERED").tone).toBe("positive");
     expect(labelDeliveryStageZh("BOUNCED").tone).toBe("negative");
+    expect(labelDeliveryStageZh(undefined).label).toBe("投递状态未返回/未验证");
+    expect(labelDeliveryStageZh("LEGACY_SENT_UNVERIFIED").label).toBe("投递状态未返回/未验证");
   });
 
   it("orders resource cache freshness tiers strictly realtime < standard < slow", () => {

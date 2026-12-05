@@ -1,5 +1,8 @@
 from typing import Dict, Any, List, Optional
-from datetime import datetime
+from datetime import datetime, timezone
+
+from data_gateway.bar_validation import validate_bar_series
+from data_gateway.symbols import InvalidSymbolError, resolve_symbol_identity
 
 class GateCheckResult:
     def __init__(self, passed: bool, reason: str = "", remedy: str = "", plan_summary: Dict[str, Any] = None):
@@ -80,12 +83,38 @@ class BacktestGate:
         if start_date and end_date and start_date >= end_date:
             return GateCheckResult(False, f"回测起始日 ({start_date}) 必须早于结束日 ({end_date})", "调整日期区间参数")
 
-        # Check for non-finite or corrupted bars
-        for idx, b in enumerate(bars):
-            if any(k not in b for k in ("open", "high", "low", "close", "volume")):
-                return GateCheckResult(False, f"第 {idx} 根 K 线缺失 OHLCV 核心字段", "数据清洗修复异常数据")
-            if b["close"] <= 0 or b["high"] < b["low"]:
-                return GateCheckResult(False, f"第 {idx} 根 K 线价格异常 (Close={b['close']}, H={b['high']}, L={b['low']})", "剔除异常行情数据")
+        try:
+            ident = resolve_symbol_identity(symbol)
+            market = ident["market"]
+            timezone_name = ident["timezone"]
+        except InvalidSymbolError:
+            market = None
+            timezone_name = "UTC"
+
+        validation = validate_bar_series(
+            bars,
+            interval=interval,
+            market=market,
+            timezone_name=timezone_name,
+            now_utc=datetime.now(timezone.utc),
+            require_closed=False,
+        )
+        if validation.rejections:
+            first = validation.rejections[0]
+            return GateCheckResult(
+                False,
+                (
+                    f"第 {first.index} 根 K 线非法 [{first.code}]：{first.message}；"
+                    "已拒绝进入回测"
+                ),
+                "请从原始行情源重新获取并通过 OHLCV 校验后再回测",
+                {
+                    "symbol": symbol,
+                    "strategy": strategy_name,
+                    "bar_validation": validation.metadata(),
+                    "rejection_codes": validation.rejection_codes,
+                },
+            )
 
         return GateCheckResult(
             True,
@@ -96,6 +125,7 @@ class BacktestGate:
                 "strategy": strategy_name,
                 "bars_count": len(bars),
                 "data_range": f"{bars[0]['date']} 至 {bars[-1]['date']}",
-                "initial_capital": initial_capital
+                "initial_capital": initial_capital,
+                "bar_validation": validation.metadata(),
             }
         )

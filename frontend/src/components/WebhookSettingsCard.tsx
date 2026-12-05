@@ -19,6 +19,7 @@ import {
   formatDateTime,
 } from "@/components/ui";
 import { labelProvider } from "@/lib/format";
+import { describeWebhookTest } from "@/features/settings/notificationTestCopy";
 import { Collapsible, ConfirmDialog, useToast } from "@/components/motion";
 
 const WEBHOOK_LABELS: Record<string, string> = {
@@ -137,10 +138,11 @@ export function WebhookSettingsCard() {
         telegram_chat_id: chatId.trim(),
         ...(url.trim() ? { url: url.trim() } : {}),
       });
+      const notice = describeWebhookTest(res);
       toast({
-        tone: res.ok ? "success" : "danger",
-        title: res.ok ? "测试推送已送达" : "测试推送失败",
-        description: res.message,
+        tone: notice.tone,
+        title: notice.title,
+        description: notice.description,
       });
     } catch (e) {
       toast({

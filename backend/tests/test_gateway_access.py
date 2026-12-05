@@ -1,3 +1,5 @@
+import json
+
 from fastapi.testclient import TestClient
 
 from api import backtest, intelligence
@@ -119,7 +121,21 @@ def test_market_intelligence_is_public_without_exposing_the_owner_watchlist(monk
     assert watched == [[], ["NVDA"]]
     catalog = client.get("/api/intelligence/data-catalog", headers=guest)
     assert catalog.status_code == 200
-    assert catalog.json()["live_provider_health"]["providers"] == [
-        {"id": "yahoo_v8", "status": "HEALTHY", "last_sync": None},
-    ]
+    guest_health = catalog.json()["live_provider_health"]
+    assert guest_health["scope"] == "anonymous_summary"
+    assert guest_health["provider_count"] == 1
+    assert guest_health["connectivity_status_counts"] == {"HEALTHY": 1}
+    assert "providers" not in guest_health
+    assert "yahoo_v8" not in json.dumps(guest_health)
+    assert "private diagnostic" not in json.dumps(catalog.json())
+    assert "USER_IMPORTED" not in {item["source_id"] for item in catalog.json()["sources"]}
+
+    owner_catalog = client.get("/api/intelligence/data-catalog", headers=owner)
+    assert owner_catalog.status_code == 200
+    owner_health = owner_catalog.json()["live_provider_health"]
+    assert owner_health["scope"] == "owner"
+    assert owner_health["providers"][0]["id"] == "yahoo_v8"
+    assert owner_health["providers"][0]["last_attempt_at"] is None
+    assert "private diagnostic" not in json.dumps(owner_catalog.json())
+    assert "USER_IMPORTED" in {item["source_id"] for item in owner_catalog.json()["sources"]}
     assert client.get("/api/workbench/watchlist", headers=guest).status_code == 403

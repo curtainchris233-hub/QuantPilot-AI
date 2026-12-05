@@ -287,7 +287,7 @@ def test_resend_provider_success_4xx_and_secret_redaction(monkeypatch):
         res = ResendProvider().send(msg)
 
     assert res.ok is True
-    assert res.status == "SENT"
+    assert res.status == "PROVIDER_ACCEPTED"
     assert res.message_id == "msg_abc123"
     assert captured["headers"]["Idempotency-Key"] == "qp-daily-2026-11-27-email-a1"
     assert captured["json"]["html"] == "<h1>HTML Body</h1>"
@@ -322,9 +322,9 @@ def test_smtp_provider_ssl_and_auth_failure(monkeypatch):
         res = SmtpProvider().send(msg)
 
     assert res.ok is True
-    assert res.status == "SENT"
+    assert res.status == "PROVIDER_ACCEPTED"
     assert res.provider == "smtp"
-    assert res.message_id
+    assert res.message_id is None
     mock_ssl.assert_called_once()
     fake_srv.login.assert_called_once_with("sender@qq.com", "super_secret_auth_code")
     fake_srv.send_message.assert_called_once()
@@ -367,7 +367,7 @@ def test_delivery_idempotency_retry_failed_resend_and_stale_reclaim(monkeypatch)
     assert r1["sent_count"] == 0
     assert m_post.call_count == 3
 
-    # 2) Manual resend recovers the FAILED slot -> SENT
+    # 2) Manual resend recovers the FAILED slot -> provider accepted
     resp_200 = MagicMock(status_code=200)
     resp_200.json.return_value = {"id": "msg_recovered_1"}
     with patch("sentinel.email_providers.httpx.post", return_value=resp_200) as m_post2:
@@ -382,7 +382,7 @@ def test_delivery_idempotency_retry_failed_resend_and_stale_reclaim(monkeypatch)
     assert r3["deduped_count"] == 1
     assert m_post3.call_count == 0
 
-    # 4) Test send adds 【测试】 prefix and works even after scheduled send is SENT
+    # 4) Test send adds 【测试】 prefix and works even after the scheduled slot is accepted
     with patch("sentinel.email_providers.httpx.post", return_value=resp_200) as m_test:
         rt = send_test_report(report_date="2026-11-26", to=["test@example.com"])
     assert rt["sent_count"] == 1

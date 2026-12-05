@@ -543,7 +543,14 @@ export function testWebhookPush(payload?: {
   provider?: string;
   url?: string;
   telegram_chat_id?: string;
-}): Promise<{ ok: boolean; provider: string; message: string }> {
+}): Promise<{
+  ok: boolean;
+  provider: string;
+  message: string;
+  delivery_stage?: string | null;
+  delivered?: boolean | null;
+  provider_message_id?: string | null;
+}> {
   return request("/api/settings/webhook/test", {
     method: "POST",
     body: JSON.stringify(payload || {}),

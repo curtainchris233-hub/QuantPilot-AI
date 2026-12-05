@@ -1,9 +1,9 @@
 /**
  * Tri-Market + Crypto Trading Session & Live Open/Close Clock Utility.
  *
- * Prefers authoritative backend `exchange_calendars` sessions (`XNYS`, `XHKG`, `XSHG`
- * holidays, Black Friday early closes, HK/CN lunch breaks, and `CRYPTO` 7×24h) when
- * loaded, with an `Intl.DateTimeFormat` IANA timezone fallback before pulse hydration.
+ * Renders authoritative backend `exchange_calendars` sessions (`XNYS`, `XHKG`, `XSHG`
+ * holidays, Black Friday early closes, HK/CN lunch breaks, and `CRYPTO` 7×24h).
+ * The naive client clocks remain available only for non-session utilities.
  */
 
 import type { MarketSession } from "@/lib/api";
@@ -46,6 +46,13 @@ const WEEKDAY_MAP: Record<string, number> = {
   Thu: 4,
   Fri: 5,
   Sat: 6,
+};
+
+const MARKET_CLOCK_LABEL: Record<MarketCode, string> = {
+  US: "美股",
+  HK: "港股",
+  CN: "A 股",
+  CRYPTO: "加密",
 };
 
 function getTzParts(now: Date, timeZone: string): TzParts {
@@ -304,18 +311,14 @@ function mapBackendMarketToCode(market: string): MarketCode | null {
 }
 
 /**
- * Merge authoritative backend `exchange_calendars` sessions (`all_sessions` / `sessions`)
- * with client countdowns so holiday closures, early closes (e.g. Black Friday 13:00 ET),
- * lunch breaks, and Crypto 7×24h are always consistent with the backend (P0-06).
+ * Convert authoritative backend `exchange_calendars` sessions (`all_sessions` / `sessions`)
+ * into display clocks. Holidays, early closes, lunch breaks, countdowns and local times
+ * all come from the backend snapshot; missing markets are never synthesized.
  */
 export function mergeBackendAndClientSessionClocks(
   backendSessions?: MarketSession[] | null,
-  now: Date = new Date(),
 ): MarketSessionClock[] {
-  const fallbackList = getAllMarketSessionClocks(now);
-  if (!backendSessions || backendSessions.length === 0) {
-    return fallbackList;
-  }
+  if (!backendSessions || backendSessions.length === 0) return [];
 
   const byCode = new Map<MarketCode, MarketSession>();
   for (const s of backendSessions) {
@@ -323,11 +326,10 @@ export function mergeBackendAndClientSessionClocks(
     if (code) byCode.set(code, s);
   }
 
-  return fallbackList.map((fb) => {
-    const b = byCode.get(fb.code);
-    if (!b) return fb;
+  const clocks: MarketSessionClock[] = [];
+  for (const [code, b] of byCode) {
     const st = String(b.status || "").toUpperCase();
-    const isOpen = st === "OPEN" || st === "OPEN_24X7";
+    const isOpen = b.is_open ?? (st === "OPEN" || st === "OPEN_24X7");
     const tone: MarketSessionClock["tone"] = isOpen
       ? "positive"
       : st === "PRE_MARKET"
@@ -346,33 +348,27 @@ export function mergeBackendAndClientSessionClocks(
               ? "AFTER_HOURS"
               : st === "LUNCH_BREAK"
                 ? "LUNCH_BREAK"
-                : st === "HOLIDAY_CLOSED"
+                : st === "HOLIDAY_CLOSED" || b.is_holiday
                   ? "HOLIDAY_CLOSED"
                   : "CLOSED";
 
-    let countdownText = fb.countdownText;
-    if (fb.code === "CRYPTO" || st === "OPEN_24X7") {
-      countdownText = "全年无休";
-    } else if (st === "HOLIDAY_CLOSED") {
-      countdownText = b.session_note_zh || "节假日休市";
-    } else if (b.is_early_close && b.regular_close_hhmm) {
-      countdownText = `提前收盘 ${b.regular_close_hhmm}`;
-    } else if (st === "CLOSED" && fb.isOpen) {
-      // Client naive clock thought market was open, but exchange_calendars knows it's a holiday/early close!
-      countdownText = b.session_note_zh || b.local_time || "休市中";
-    }
+    const countdownText =
+      b.countdown_label ||
+      b.session_note_zh ||
+      (isOpen ? "交易中" : "交易所日历状态已同步");
 
-    return {
-      code: fb.code,
-      label: b.label || fb.label,
+    clocks.push({
+      code,
+      label: b.label || MARKET_CLOCK_LABEL[code],
       phase,
-      phaseLabel: b.status_label || fb.phaseLabel,
+      phaseLabel: b.status_label || "交易状态已同步",
       countdownText,
-      localTime: b.local_time || fb.localTime,
+      localTime: b.local_time || "--:--",
       isOpen,
       isEarlyClose: Boolean(b.is_early_close),
       tone,
-    };
-  });
+    });
+  }
+  return clocks;
 }
 

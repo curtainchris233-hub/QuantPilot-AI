@@ -135,7 +135,7 @@ export function WorkbenchBottomRow({ wb }: { wb: WorkbenchState }) {
               </div>
               {pulse.state === "ready" && pulse.data.movers.length > 0 ? (
                 <ul className="space-y-1">
-                  {pulse.data.movers.slice(0, 4).map((m) => (
+                  {pulse.data.movers.slice(0, 6).map((m) => (
                     <li
                       key={m.symbol}
                       className="flex items-center justify-between gap-2 rounded-[10px] bg-panelAlt/75 px-2.5 py-1.5 text-micro"

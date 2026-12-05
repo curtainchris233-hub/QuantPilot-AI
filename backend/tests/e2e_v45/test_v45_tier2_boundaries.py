@@ -2286,12 +2286,21 @@ def test_t2_f21_02_health_subsystems_v2_distinguishes_restricted_stale_degraded_
     resp = cloud_public_client.get("/api/settings/health")
     assert resp.status_code == 200, resp.text
     sub_v2 = resp.json().get("subsystems_v2")
+    body = resp.json()
     assert isinstance(sub_v2, dict), "Missing subsystems_v2 in /api/settings/health"
     auth_st = str((sub_v2.get("auth") or {}).get("status") or "").lower()
     db_st = str((sub_v2.get("database") or {}).get("status") or "").lower()
     assert auth_st in ("restricted", "public", "visitor", "read_only")
     assert auth_st != "offline"
-    assert db_st in ("ok", "healthy")
+    assert db_st in ("ok", "healthy", "unknown")
+    if db_st == "unknown":
+        assert body["probe_mode"] == "unavailable"
+        assert body["verification_state"] == "UNVERIFIED"
+        assert body["database_connected"] is None
+        assert body["database_error"] is None
+    else:
+        assert body["probe_mode"] == "cached"
+        assert body["verification_state"] in ("CACHED", "STALE")
 
 
 @pytest.mark.tier2

@@ -13,15 +13,21 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import pytest
 
 from data_gateway.symbols import (
+    ETF_INSTRUMENT_CATALOG,
+    KNOWN_ETF_SYMBOLS,
     SUPPORT_INVALID,
     SUPPORT_NEEDS_MARKET,
     SUPPORT_NEEDS_OPTION,
     SUPPORT_SUPPORTED,
+    SUPPORT_UNSUPPORTED,
     SUPPORT_UNRESOLVED,
     classify_instrument,
+    resolve_bar_instrument_meta,
 )
 
 
@@ -35,8 +41,8 @@ BOUNDARY_CASES = [
     ("600519.SH", "CN", "equity", SUPPORT_SUPPORTED),
     # 深市
     ("000001.SZ", "CN", "equity", SUPPORT_SUPPORTED),
-    # ETF（美股 ETF 仍按股票类目处理，但类型可辨认）
-    ("SPY", "US", "equity", SUPPORT_SUPPORTED),
+    # ETF：来自可审计产品清单，按 ETF 单独分类
+    ("SPY", "US", "etf", SUPPORT_SUPPORTED),
     # 指数：可作行情参考，但不是可买股票
     ("^IXIC", "US", "index", SUPPORT_SUPPORTED),
     # 期权合约：需要期权行情权限
@@ -93,6 +99,52 @@ def test_index_reference_is_not_a_buyable_equity():
     result = classify_instrument(".VIX.US", "US")
     assert result["instrument_type"] == "index"
     assert "不可作为股票买入" in result["reason_zh"]
+
+
+def test_verified_etf_catalog_is_explicit_sourced_and_used_for_simulation_meta():
+    assert len(KNOWN_ETF_SYMBOLS) == len(ETF_INSTRUMENT_CATALOG)
+    assert {
+        "SPY",
+        "QQQ",
+        "QQQM",
+        "IVV",
+        "BIL",
+        "TLT",
+        "2800.HK",
+        "3033.HK",
+        "7226.HK",
+    }.issubset(KNOWN_ETF_SYMBOLS)
+    assert "AAPL" not in KNOWN_ETF_SYMBOLS
+    assert all(sources for sources in ETF_INSTRUMENT_CATALOG.values())
+    for symbol, sources in ETF_INSTRUMENT_CATALOG.items():
+        assert symbol == symbol.upper()
+        assert all(str(source).strip() for source in sources)
+
+    etf = classify_instrument("SPY")
+    assert etf["instrument_type"] == "etf"
+    assert etf["support_status"] == SUPPORT_SUPPORTED
+    assert resolve_bar_instrument_meta("SPY")["asset_type"] == "etf"
+    assert classify_instrument("AAPL")["instrument_type"] == "equity"
+
+
+def test_verified_etf_catalog_sources_resolve_to_repository_evidence():
+    backend_root = Path(__file__).resolve().parents[1]
+    for symbol, sources in ETF_INSTRUMENT_CATALOG.items():
+        for source in sources:
+            relative_path, separator, token = source.partition(":")
+            assert separator and token, source
+            source_path = backend_root / relative_path
+            assert source_path.is_file(), source
+            source_text = source_path.read_text(encoding="utf-8")
+            assert token.split(".", 1)[0] in source_text, source
+            assert symbol in source_text, (symbol, source)
+
+
+def test_futures_are_rejected_before_quote_or_bar_routing():
+    result = classify_instrument("NQ=F")
+    assert result["instrument_type"] == "futures"
+    assert result["support_status"] == SUPPORT_UNSUPPORTED
+    assert "不开放" in result["reason_zh"]
 
 
 def test_option_detection_tolerates_broker_strike_widths():

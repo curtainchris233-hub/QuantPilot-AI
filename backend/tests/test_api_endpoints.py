@@ -1,7 +1,26 @@
+from contextlib import contextmanager
+from datetime import datetime, timezone
+import json
+
+from fastapi import Request
 from fastapi.testclient import TestClient
 from main import app
+import pytest
 
 client = TestClient(app)
+
+EXPECTED_SUBSYSTEM_KEYS = {
+    "auth",
+    "local_engine",
+    "data_feeds",
+    "cloud_api",
+    "background_scan",
+    "daily_report_scheduler",
+    "notification_channels",
+    "broker_execution",
+    "database",
+}
+
 
 def test_root_endpoint():
     response = client.get("/")
@@ -116,6 +135,606 @@ class _StubRedis:
         return 0
 
 
+def _expected_overall_health(data):
+    """QP-010: the top-level status must not hide stale/degraded subsystems."""
+    subsystems = data.get("subsystems_v2") or {}
+    assert set(subsystems) == EXPECTED_SUBSYSTEM_KEYS
+    degraded_states = {
+        "degraded",
+        "stale",
+        "offline",
+        "unhealthy",
+        "failed",
+        "error",
+        "unavailable",
+    }
+    return (
+        "DEGRADED"
+        if any(
+            not isinstance(row, dict)
+            or row.get("blocks_operations") is True
+            or str(row.get("status") or "").lower() in degraded_states
+            for row in subsystems.values()
+        )
+        else "HEALTHY"
+    )
+
+
+@contextmanager
+def _health_access_override(*, is_private: bool):
+    from main import app as fastapi_app
+    from security.service_auth import require_gateway_access
+
+    def _override_health_access(request: Request):
+        request.state.viewer_role = "admin" if is_private else "public"
+        request.state.access_tier = "ADMIN" if is_private else "PUBLIC_READ_ONLY"
+        request.state.runtime_mode = "cloud" if not is_private else "development"
+        request.state.can_access_private_data = is_private
+        request.state.is_cron = False
+
+    missing = object()
+    previous = fastapi_app.dependency_overrides.get(require_gateway_access, missing)
+    fastapi_app.dependency_overrides[require_gateway_access] = _override_health_access
+    try:
+        yield
+    finally:
+        if previous is missing:
+            fastapi_app.dependency_overrides.pop(require_gateway_access, None)
+        else:
+            fastapi_app.dependency_overrides[require_gateway_access] = previous
+
+
+def test_anonymous_health_without_snapshot_never_runs_live_probes(monkeypatch):
+    import api.settings as settings_api
+    import database
+    from data_gateway.gateway import gateway
+
+    settings_api._reset_health_snapshot_cache()
+
+    def _forbidden_probe(*_args, **_kwargs):
+        raise AssertionError("anonymous health must not perform a live probe")
+
+    monkeypatch.setattr(settings_api, "_probe_redis", _forbidden_probe)
+    monkeypatch.setattr(database.engine, "connect", _forbidden_probe)
+    monkeypatch.setattr(database, "SessionLocal", _forbidden_probe)
+    monkeypatch.setattr(gateway.resilience, "snapshot", _forbidden_probe)
+
+    with _health_access_override(is_private=False):
+        resp = client.get("/api/settings/health")
+
+    assert resp.status_code == 200, resp.text
+    data = resp.json()
+    assert "HEALTHY" not in resp.text
+    assert data["status"] == "UNKNOWN"
+    assert data["probe_mode"] == "unavailable"
+    assert data["verification_state"] == "UNVERIFIED"
+    assert data["health_source"] == "none"
+    assert data["database_connected"] is None
+    assert data["database_error"] is None
+    assert data["redis_error"] == "UNVERIFIED"
+    assert data["probe_latency_ms"] == 0.0
+    assert data["auth_context"]["viewer_role"] == "public"
+    subsystems = data["subsystems_v2"]
+    assert set(subsystems) == EXPECTED_SUBSYSTEM_KEYS
+    assert subsystems["auth"]["status"] == "restricted"
+    assert all(
+        item["status"] == "unknown" and item["error"] == "UNVERIFIED"
+        for key, item in subsystems.items()
+        if key != "auth"
+    )
+
+
+def test_admin_health_runs_live_probes_and_public_reads_only_redacted_cache(monkeypatch):
+    import api.settings as settings_api
+    import database
+
+    settings_api._reset_health_snapshot_cache()
+    calls = {"redis": 0, "database": 0}
+    original_redis_probe = settings_api._probe_redis
+    original_connect = database.engine.connect
+
+    def _counted_redis_probe():
+        calls["redis"] += 1
+        return original_redis_probe()
+
+    def _counted_engine_connect(*args, **kwargs):
+        calls["database"] += 1
+        return original_connect(*args, **kwargs)
+
+    monkeypatch.setattr(settings_api, "_probe_redis", _counted_redis_probe)
+    monkeypatch.setattr(database.engine, "connect", _counted_engine_connect)
+
+    try:
+        with _health_access_override(is_private=True):
+            admin_resp = client.get("/api/settings/health")
+
+        assert admin_resp.status_code == 200, admin_resp.text
+        admin_health = admin_resp.json()
+        assert calls["redis"] >= 1
+        assert calls["database"] >= 1
+        assert admin_health["probe_mode"] == "live"
+        assert admin_health["verification_state"] == "VERIFIED"
+        assert admin_health["health_source"] == "live_probe"
+
+        def _forbidden_probe(*_args, **_kwargs):
+            raise AssertionError("public health must read the cached observation only")
+
+        monkeypatch.setattr(settings_api, "_probe_redis", _forbidden_probe)
+        monkeypatch.setattr(database.engine, "connect", _forbidden_probe)
+        monkeypatch.setattr(database, "SessionLocal", _forbidden_probe)
+
+        with _health_access_override(is_private=False):
+            public_resp = client.get("/api/settings/health")
+
+        assert public_resp.status_code == 200, public_resp.text
+        public_health = public_resp.json()
+        assert public_health["probe_mode"] == "cached"
+        assert public_health["verification_state"] == "CACHED"
+        assert public_health["health_source"] == "last_authenticated_probe"
+        assert public_health["snapshot_age_seconds"] >= 0.0
+        assert public_health["auth_context"]["viewer_role"] == "public"
+        assert public_health["subsystems_v2"]["auth"]["status"] == "restricted"
+        assert public_health["database_url_masked"] == admin_health["persistence_backend"]
+        assert "providers" not in public_health["resilience"]
+    finally:
+        settings_api._reset_health_snapshot_cache()
+
+
+def test_cached_public_health_redacts_private_fields_and_marks_expired_snapshots_stale():
+    import api.settings as settings_api
+
+    public_projection = settings_api._build_public_health_projection(
+        {
+            "runtime_mode": "cloud",
+            "checked_at": "2026-12-05T00:00:00+00:00",
+            "persistence_backend": "postgresql",
+            "database_url_masked": (
+                "postgresql://admin:unit-test@private-db.internal:5432/quantpilot"
+            ),
+            "resilience": {
+                "providers": {
+                    "private-provider": {"in_cooldown": True},
+                }
+            },
+            "subsystems": {
+                "auth_role": {
+                    "status": "ADMIN",
+                    "viewer_role": "admin",
+                }
+            },
+            "subsystems_v2": {
+                "auth": {
+                    "status": "healthy",
+                    "details": {"viewer_role": "admin"},
+                },
+                "broker_execution": {
+                    "details": {"capabilities": {"can_execute_live": True}},
+                },
+                "background_scan": {
+                    "details": {"lease_owner": "private-worker-id"},
+                },
+            },
+        }
+    )
+
+    assert public_projection["database_url_masked"] == "postgresql"
+    assert public_projection["resilience"] == {
+        "provider_count": 1,
+        "cooldown_count": 1,
+    }
+    assert public_projection["auth_context"]["viewer_role"] == "public"
+    assert public_projection["subsystems"]["auth_role"]["viewer_role"] == "public"
+    assert public_projection["subsystems_v2"]["auth"]["status"] == "restricted"
+    assert public_projection["subsystems_v2"]["broker_execution"]["details"]["capabilities"][
+        "can_execute_live"
+    ] is False
+    assert "lease_owner" not in public_projection["subsystems_v2"]["background_scan"]["details"]
+
+    stale = settings_api._apply_cached_health_freshness({"status": "HEALTHY"}, 180.01)
+    assert stale["status"] == "STALE"
+    assert stale["verification_state"] == "STALE"
+    degraded = settings_api._apply_cached_health_freshness({"status": "DEGRADED"}, 180.01)
+    assert degraded["status"] == "DEGRADED"
+
+
+def test_public_health_projection_recursively_redacts_raw_diagnostics():
+    import api.settings as settings_api
+
+    dsn = "postgresql://qpuser:pass@db.internal:5432/quantpilot"
+    redis_dsn = "redis://default:better-auth.session_token=test-session@cache.internal:6379/0"
+    sql = "SELECT * FROM private_ledger WHERE owner='private-owner'"
+    file_path = "/opt/private/quantpilot.db"
+    raw_error = (
+        "psycopg.OperationalError: password authentication failed at "
+        f"{dsn}"
+    )
+    snapshot = {
+        "runtime_mode": "cloud",
+        "checked_at": "2026-12-05T00:00:00+00:00",
+        "persistence_backend": "postgresql",
+        "database_error": raw_error,
+        "redis_error": f"TimeoutError: {redis_dsn}",
+        "cache_type": f"Redis unavailable at {redis_dsn}",
+        "resilience": {
+            "providers": {
+                "private-provider": {
+                    "last_error": raw_error,
+                    "dsn": dsn,
+                }
+            }
+        },
+        "subsystems_v2": {
+            "database": {
+                "status": "offline",
+                "error": raw_error,
+                "details": {
+                    "dsn": dsn,
+                    "sql": sql,
+                    "db_path": file_path,
+                    "token": "sk_live_contract_test",
+                    "accessToken": "sk_live_contract_test",
+                    "api_key": "sk_live_private_token",
+                    "apiKey": "sk_live_private_token",
+                    "access-key": "sk_live_private_token",
+                    "password": "sk_live_private_token",
+                    "databaseUrl": dsn,
+                    "lastError": raw_error,
+                    "note": "access_token=sk_live_contract_test",
+                },
+            },
+            "background_scan": {
+                "status": "degraded",
+                "error": f"worker failed at {file_path}",
+            },
+            "daily_report_scheduler": {
+                "status": "degraded",
+                "error": f"report SQL failed: {sql}",
+            },
+            "notification_channels": {
+                "status": "degraded",
+                "error": "SMTP Authorization: Bearer private-token",
+            },
+            "data_feeds": {
+                "status": "degraded",
+                "error": f"upstream failed at {dsn}",
+            },
+        },
+        "subsystems": {
+            "market_data": {"status": "DEGRADED", "error": raw_error},
+            "scheduler_worker": {"status": "DEGRADED", "error": raw_error},
+            "email_push": {"status": "DEGRADED", "error": raw_error},
+            "cache": {"status": "DEGRADED", "error": raw_error},
+        },
+        "legacy": {
+            "database": {"error": raw_error, "sql": sql},
+            "cache": {"error": redis_dsn, "path": file_path},
+        },
+        "cache": {
+            "redis_error": f"failed at {redis_dsn}",
+            "sql": sql,
+            "path": file_path,
+        },
+        "cache_stats": {
+            "error": f"cache file {file_path}",
+            "token": "sk_live_private_token",
+        },
+    }
+
+    public_projection = settings_api._build_public_health_projection(snapshot)
+    serialized = json.dumps(public_projection, ensure_ascii=False)
+
+    for canary in (
+        dsn,
+        redis_dsn,
+        sql,
+        file_path,
+        raw_error,
+        "private-token",
+        "sk_live_private_token",
+    ):
+        assert canary not in serialized
+    assert "access_token=" not in serialized
+    assert public_projection["database_error"] == "DATABASE_UNAVAILABLE"
+    assert public_projection["redis_error"] == "CACHE_UNAVAILABLE"
+    assert public_projection["resilience"] == {
+        "provider_count": 1,
+        "cooldown_count": 0,
+    }
+    assert (
+        public_projection["subsystems_v2"]["database"]["error"]
+        == "DATABASE_UNAVAILABLE"
+    )
+    assert (
+        public_projection["subsystems_v2"]["background_scan"]["error"]
+        == "BACKGROUND_JOB_UNAVAILABLE"
+    )
+    assert (
+        public_projection["subsystems_v2"]["daily_report_scheduler"]["error"]
+        == "DAILY_REPORT_UNAVAILABLE"
+    )
+    assert (
+        public_projection["subsystems_v2"]["notification_channels"]["error"]
+        == "NOTIFICATION_DELIVERY_UNAVAILABLE"
+    )
+    assert (
+        public_projection["subsystems_v2"]["data_feeds"]["error"]
+        == "UPSTREAM_UNAVAILABLE"
+    )
+    assert public_projection["subsystems"]["market_data"]["error"] == "UPSTREAM_UNAVAILABLE"
+    assert (
+        public_projection["subsystems"]["scheduler_worker"]["error"]
+        == "BACKGROUND_JOB_UNAVAILABLE"
+    )
+    assert (
+        public_projection["subsystems"]["email_push"]["error"]
+        == "NOTIFICATION_DELIVERY_UNAVAILABLE"
+    )
+    assert public_projection["subsystems"]["cache"]["error"] == "CACHE_UNAVAILABLE"
+    assert public_projection["legacy"]["database"]["error"] == "DATABASE_UNAVAILABLE"
+    assert public_projection["legacy"]["cache"]["error"] == "CACHE_UNAVAILABLE"
+    assert public_projection["cache"]["redis_error"] == "CACHE_UNAVAILABLE"
+    assert public_projection["cache_stats"]["error"] == "CACHE_UNAVAILABLE"
+    database_details = public_projection["subsystems_v2"]["database"]["details"]
+    for key in (
+        "api_key",
+        "apiKey",
+        "access-key",
+        "password",
+    ):
+        assert key not in database_details
+
+    sensitive_key_tokens = {
+        "authorization",
+        "cookie",
+        "credential",
+        "dsn",
+        "file",
+        "filename",
+        "path",
+        "pwd",
+        "secret",
+        "sql",
+        "token",
+        "url",
+    }
+
+    def _all_keys(value):
+        if isinstance(value, dict):
+            for key, child in value.items():
+                yield str(key)
+                yield from _all_keys(child)
+        elif isinstance(value, list):
+            for child in value:
+                yield from _all_keys(child)
+
+    def _key_tokens(key):
+        return {
+            token
+            for token in key.lower().replace("-", "_").split("_")
+            if token
+        }
+
+    for section in (
+        "subsystems_v2",
+        "subsystems",
+        "legacy",
+        "resilience",
+        "cache",
+        "cache_stats",
+    ):
+        assert not any(
+            set(_key_tokens(key)) & sensitive_key_tokens
+            for key in _all_keys(public_projection[section])
+        )
+
+
+def _build_health_subsystems_with_delivery_rows(
+    monkeypatch,
+    *,
+    job_status="OK",
+    delivery_status=None,
+    delivery_error=None,
+    notification_status=None,
+    notification_error=None,
+):
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import sessionmaker
+
+    import api.settings as settings_api
+    import database
+    import services.realtime_monitor as realtime_monitor
+    import services.report_delivery as report_delivery
+    from models.monitor import BackgroundJobRun, NotificationDelivery
+    from models.signal import DailyReportDelivery
+
+    engine = create_engine("sqlite://")
+    for table in (
+        BackgroundJobRun.__table__,
+        DailyReportDelivery.__table__,
+        NotificationDelivery.__table__,
+    ):
+        table.create(engine)
+    session_factory = sessionmaker(bind=engine, autoflush=False, autocommit=False)
+    monkeypatch.setattr(database, "SessionLocal", session_factory)
+    monkeypatch.setattr(
+        realtime_monitor,
+        "ensure_durable_job_run_schema",
+        lambda: None,
+    )
+    monkeypatch.setattr(
+        report_delivery,
+        "get_report_settings",
+        lambda: {
+            "enabled": True,
+            "send_time": "08:00",
+            "timezone": "Asia/Shanghai",
+        },
+    )
+
+    now = datetime.now(timezone.utc).replace(tzinfo=None)
+    db = session_factory()
+    try:
+        db.add(
+            BackgroundJobRun(
+                job_name="daily_report",
+                business_key="health-contract-test",
+                status=job_status,
+                stage="COMPLETED",
+                heartbeat_at=now,
+                started_at=now,
+                finished_at=now,
+                duration_ms=10.0,
+                error_detail=(
+                    "DAILY_REPORT_DELIVERY_FAILED"
+                    if job_status == "DEGRADED"
+                    else None
+                ),
+            )
+        )
+        if delivery_status is not None:
+            db.add(
+                DailyReportDelivery(
+                    report_date="2026-12-05",
+                    channel="email",
+                    provider="resend",
+                    status=delivery_status,
+                    error_detail=delivery_error,
+                    sent_at=now,
+                    created_at=now,
+                    updated_at=now,
+                )
+            )
+        if notification_status is not None:
+            db.add(
+                NotificationDelivery(
+                    event_category="SYSTEM",
+                    level="SYSTEM",
+                    symbol="HEALTH",
+                    title="health contract test",
+                    dedupe_key="health-contract-notification",
+                    channel="discord",
+                    provider="discord",
+                    status=notification_status,
+                    error_detail=notification_error,
+                    sent_at=now,
+                    created_at=now,
+                    updated_at=now,
+                )
+            )
+        db.commit()
+    finally:
+        db.close()
+
+    return settings_api._build_subsystems_v2(
+        db_ok=True,
+        db_error=None,
+        persistence_backend="sqlite_local",
+        redis_info={
+            "cache_type": "进程内缓存（LRU）",
+            "redis_configured": False,
+            "redis_connected": None,
+            "redis_error": None,
+            "cache_stats": {"backend_mode": "memory_lru"},
+        },
+        is_private=True,
+        auth_summary={
+            "runtime_mode": "cloud",
+            "gateway_auth_enabled": True,
+            "local_auth_enabled": False,
+            "viewer_role": "admin",
+            "access_tier": "ADMIN",
+            "capabilities": {},
+        },
+        legacy_subsystems={
+            "email_push": {"configured_channels_count": 1},
+        },
+    )
+
+
+@pytest.mark.parametrize(
+    ("delivery_status", "delivery_error", "expected_code"),
+    [
+        ("FAILED", "provider rejected the message", "NOTIFICATION_DELIVERY_FAILED"),
+        ("FAILED", "ReadTimeout while contacting provider", "NOTIFICATION_DELIVERY_TIMEOUT"),
+    ],
+)
+def test_configured_notification_channel_degrades_after_failed_delivery(
+    monkeypatch,
+    delivery_status,
+    delivery_error,
+    expected_code,
+):
+    subsystems = _build_health_subsystems_with_delivery_rows(
+        monkeypatch,
+        job_status="OK",
+        delivery_status=delivery_status,
+        delivery_error=delivery_error,
+    )
+
+    notification = subsystems["notification_channels"]
+    scheduler = subsystems["daily_report_scheduler"]
+    assert notification["status"] == "degraded"
+    assert notification["error"] == expected_code
+    assert scheduler["status"] == "degraded"
+    assert scheduler["error"] == expected_code
+    assert scheduler["details"]["latest_job_status"] == "OK"
+
+
+def test_configured_notification_channel_without_receipt_is_not_healthy(
+    monkeypatch,
+):
+    subsystems = _build_health_subsystems_with_delivery_rows(
+        monkeypatch,
+        job_status="OK",
+    )
+
+    notification = subsystems["notification_channels"]
+    assert notification["status"] == "ready"
+    assert notification["status"] != "healthy"
+    assert notification["data_freshness"] == "no_sample"
+
+
+def test_provider_accepted_is_not_delivered_or_last_success(monkeypatch):
+    subsystems = _build_health_subsystems_with_delivery_rows(
+        monkeypatch,
+        job_status="OK",
+        delivery_status="PROVIDER_ACCEPTED",
+    )
+
+    notification = subsystems["notification_channels"]
+    assert notification["status"] == "ready"
+    assert notification["status"] != "healthy"
+    assert notification["last_success_at"] is None
+    assert notification["data_freshness"] == "no_sample"
+    assert "尚未确认送达" in notification["label_zh"]
+
+
+@pytest.mark.parametrize(
+    ("notification_status", "notification_error", "expected_code"),
+    [
+        ("FAILED", "provider rejected the webhook", "NOTIFICATION_DELIVERY_FAILED"),
+        ("FAILED", "ConnectTimeout contacting webhook", "NOTIFICATION_DELIVERY_TIMEOUT"),
+    ],
+)
+def test_latest_notification_failure_degrades_notification_channel(
+    monkeypatch,
+    notification_status,
+    notification_error,
+    expected_code,
+):
+    subsystems = _build_health_subsystems_with_delivery_rows(
+        monkeypatch,
+        job_status="OK",
+        notification_status=notification_status,
+        notification_error=notification_error,
+    )
+
+    notification = subsystems["notification_channels"]
+    assert notification["status"] == "degraded"
+    assert notification["error"] == expected_code
+    assert notification["details"]["latest_delivery_source"] == "notification"
+
+
 def test_settings_health_redis_disabled_default(monkeypatch):
     from config import settings
     from data_gateway.cache import DualModeCache
@@ -132,7 +751,7 @@ def test_settings_health_redis_disabled_default(monkeypatch):
     assert data["redis_error"] is None
     assert "进程内缓存" in data["cache_type"]
     assert data["cache_stats"]["backend_mode"] == "memory_lru"
-    assert data["status"] == "HEALTHY"
+    assert data["status"] == _expected_overall_health(data)
 
 
 def test_settings_health_redis_enabled_unreachable_degrades(monkeypatch):
@@ -156,7 +775,7 @@ def test_settings_health_redis_enabled_unreachable_degrades(monkeypatch):
     assert "进程内缓存" in data["cache_type"]
     assert "降级" in data["cache_type"]
     assert data["cache_stats"]["backend_mode"] == "memory_lru"
-    assert data["status"] == "HEALTHY"
+    assert data["status"] == _expected_overall_health(data)
 
 
 def test_settings_health_redis_enabled_connected_live(monkeypatch):

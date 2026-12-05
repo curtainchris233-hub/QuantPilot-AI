@@ -11,8 +11,8 @@ export type LeftTab = "radar" | "alerts";
  */
 export const INTERVAL_OPTIONS = [
   { id: "1d", label: "日线", period: "1y" },
-  { id: "4h", label: "4小时", period: "180d" },
-  { id: "60m", label: "1小时", period: "60d" },
+  { id: "4h", label: "4小时", period: "6mo" },
+  { id: "60m", label: "1小时", period: "1mo" },
   { id: "1wk", label: "周线", period: "5y" },
   { id: "1mo", label: "月线", period: "10y" },
 ] as const;

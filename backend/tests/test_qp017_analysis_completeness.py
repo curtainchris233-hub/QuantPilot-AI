@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import date, timedelta
+from types import SimpleNamespace
 from typing import Any, Dict, Iterable
 
 from api import screener
@@ -131,7 +132,7 @@ def _patch_market(monkeypatch, symbols: list[str], *, pool_id: str = "CUSTOM"):
     monkeypatch.setattr(
         screener,
         "_resolve_target_universe",
-        lambda _filters: (symbols, pool_id, "测试池"),
+        lambda _filters, **_kwargs: (symbols, pool_id, "测试池"),
     )
     monkeypatch.setattr(screener.gateway, "get_market_overview", lambda: {})
     monkeypatch.setattr(
@@ -161,6 +162,10 @@ def _base_filters(*, complete_only: bool = False) -> Dict[str, Any]:
     }
 
 
+def _public_request() -> SimpleNamespace:
+    return SimpleNamespace(state=SimpleNamespace(can_access_private_data=False))
+
+
 def test_complete_and_partial_rows_are_ranked_and_filtered_from_real_gaps(monkeypatch):
     _patch_market(monkeypatch, ["AAPL", "MSFT"])
 
@@ -178,7 +183,7 @@ def test_complete_and_partial_rows_are_ranked_and_filtered_from_real_gaps(monkey
         )
 
     monkeypatch.setattr(screener.ScoreFusionEngine, "evaluate_symbol", fake_evaluate)
-    result = screener.scan_stocks(_base_filters())
+    result = screener.scan_stocks(_public_request(), _base_filters())
 
     assert result["complete_analysis_count"] == 1
     assert result["partial_analysis_count"] == 1
@@ -194,7 +199,7 @@ def test_complete_and_partial_rows_are_ranked_and_filtered_from_real_gaps(monkey
     assert len(by_symbol["MSFT"]["missing_financial_inputs"]) == 6
     assert by_symbol["MSFT"]["formal_rank_eligible"] is False
 
-    complete_only = screener.scan_stocks(_base_filters(complete_only=True))
+    complete_only = screener.scan_stocks(_public_request(), _base_filters(complete_only=True))
     assert [row["symbol"] for row in complete_only["items"]] == ["AAPL"]
     assert complete_only["excluded"]["incomplete_data"] == 1
 
@@ -210,7 +215,7 @@ def test_critical_financial_gap_uses_applicable_denominator_and_dynamic_summary(
         lambda symbol, *a, **k: _score_payload(symbol, measured=measured),
     )
 
-    result = screener.scan_stocks(_base_filters())
+    result = screener.scan_stocks(_public_request(), _base_filters())
     row = result["all_items"][0]
     coverage = result["analysis_coverage"]
 
@@ -234,7 +239,7 @@ def test_risk_only_gap_makes_analysis_partial_while_financials_remain_complete(m
         lambda symbol, *a, **k: _score_payload(symbol, risk_unavailable={"systemic_risk"}),
     )
 
-    result = screener.scan_stocks(_base_filters())
+    result = screener.scan_stocks(_public_request(), _base_filters())
     row = result["all_items"][0]
 
     assert row["analysis_status"] == "PARTIAL"
@@ -265,7 +270,7 @@ def test_loss_pe_is_not_applicable_and_not_counted_as_missing(monkeypatch):
         ),
     )
 
-    result = screener.scan_stocks(_base_filters())
+    result = screener.scan_stocks(_public_request(), _base_filters())
     row = result["all_items"][0]
 
     assert row["pe_ttm_status"] == PE_NOT_APPLICABLE_LOSS
@@ -299,7 +304,7 @@ def test_etf_asset_override_produces_true_na_denominator_not_fake_100(monkeypatc
         )
 
     monkeypatch.setattr(screener.ScoreFusionEngine, "evaluate_symbol", fake_evaluate)
-    result = screener.scan_stocks({**_base_filters(), "market": "US_ETF"})
+    result = screener.scan_stocks(_public_request(), {**_base_filters(), "market": "US_ETF"})
     row = result["all_items"][0]
 
     assert observed_asset_class == ["etf"]

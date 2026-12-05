@@ -1,14 +1,17 @@
 import hashlib
 import json
+import logging
 import uuid
 
 from fastapi import APIRouter, HTTPException, Body, Request
+from fastapi.encoders import jsonable_encoder
 from typing import Dict, Any, List, Optional
 from datetime import datetime, timezone
 from backtest.engine import BacktestEngine
+from backtest.factor_availability import build_strategy_factor_availability
 from backtest.strategies import get_available_strategies
 from backtest.validator import run_batch_strategy_scan, run_walk_forward_validation
-from data_gateway.gateway import gateway
+from data_gateway.gateway import PERIOD_SPECS, gateway
 from data_gateway.symbols import InvalidSymbolError, resolve_symbol_identity
 from config import settings
 from schemas.backtest import (
@@ -28,8 +31,32 @@ from backtest.runtime_health import (
 )
 
 router = APIRouter(prefix="/api/backtest", tags=["Strategy & Backtest"])
+logger = logging.getLogger(__name__)
 
 MAX_PERIOD = "5y"
+SUPPORTED_BACKTEST_PERIODS = frozenset(PERIOD_SPECS)
+
+
+def _normalize_backtest_period(raw: Any, *, default: str = "1y") -> str:
+    if raw is None or (isinstance(raw, str) and not raw.strip()):
+        period = default
+    elif isinstance(raw, str):
+        period = raw.strip().lower()
+    else:
+        raise HTTPException(
+            status_code=400,
+            detail={"code": "INVALID_PERIOD", "message": "回测区间必须是文本格式。"},
+        )
+    if period not in SUPPORTED_BACKTEST_PERIODS:
+        supported = ", ".join(sorted(SUPPORTED_BACKTEST_PERIODS))
+        raise HTTPException(
+            status_code=400,
+            detail={
+                "code": "INVALID_PERIOD",
+                "message": f"不支持的回测区间 {raw!r}；可用区间：{supported}。",
+            },
+        )
+    return period
 
 
 def _backtest_workflow(result_id: str, data_as_of: Optional[str], *, next_stage: str = "OUT_OF_SAMPLE_VALIDATION") -> Dict[str, Any]:
@@ -98,7 +125,7 @@ def _resolve_benchmark_symbol(symbol: str, explicit_benchmark: Optional[str] = N
 
 
 def _safe_log_experiment(request: Optional[Request] = None, **kwargs: Any) -> Optional[Dict[str, Any]]:
-    if request is not None and not bool(getattr(request.state, "can_access_private_data", True)):
+    if request is not None and not bool(getattr(request.state, "can_access_private_data", False)):
         return None
     try:
         from strategy_lab.registry import record_experiment_trial
@@ -106,6 +133,108 @@ def _safe_log_experiment(request: Optional[Request] = None, **kwargs: Any) -> Op
         return record_experiment_trial(**kwargs)
     except Exception:
         return None
+
+
+def _private_owner_scope(request: Request) -> str:
+    if not bool(getattr(request.state, "can_access_private_data", False)):
+        raise HTTPException(
+            status_code=403,
+            detail={"code": "ADMIN_ROLE_REQUIRED", "message": "该操作需要管理员登录。"},
+        )
+    role = str(getattr(request.state, "viewer_role", "") or "private").strip()
+    tier = str(getattr(request.state, "access_tier", "") or "").strip()
+    return f"{role}:{tier}" if tier else role
+
+
+def _persist_result_artifact(
+    request: Request,
+    *,
+    result_kind: str,
+    result_uid: str,
+    request_snapshot: Dict[str, Any],
+    result: Dict[str, Any],
+    data_as_of: Optional[str],
+) -> None:
+    if not bool(getattr(request.state, "can_access_private_data", False)):
+        return
+    from database import SessionLocal, ensure_backtest_result_tables
+    from models.backtest_results import BacktestResultArtifact
+
+    owner_id = _private_owner_scope(request)
+    canonical_request = json.dumps(
+        request_snapshot,
+        sort_keys=True,
+        separators=(",", ":"),
+        ensure_ascii=False,
+        default=str,
+    )
+    payload = json.dumps(
+        jsonable_encoder(result),
+        separators=(",", ":"),
+        ensure_ascii=False,
+    )
+    try:
+        ensure_backtest_result_tables()
+        with SessionLocal() as db:
+            row = BacktestResultArtifact(
+                artifact_uid=result_uid,
+                result_kind=result_kind,
+                owner_id=owner_id,
+                request_sha256=hashlib.sha256(canonical_request.encode("utf-8")).hexdigest(),
+                request_json=canonical_request,
+                result_json=payload,
+                data_as_of=data_as_of,
+            )
+            db.add(row)
+            db.commit()
+    except Exception as exc:
+        logger.exception("Unable to persist %s artifact %s", result_kind, result_uid)
+        raise HTTPException(
+            status_code=503,
+            detail={
+                "code": "RESULT_PERSISTENCE_FAILED",
+                "message": "回测已完成，但服务端无法保存可恢复结果；本次结果不标记为可续看。",
+            },
+        ) from exc
+
+
+def _load_result_artifact(request: Request, *, result_kind: str, result_uid: str) -> Dict[str, Any]:
+    from database import SessionLocal, ensure_backtest_result_tables
+    from models.backtest_results import BacktestResultArtifact
+
+    owner_id = _private_owner_scope(request)
+    try:
+        ensure_backtest_result_tables()
+        with SessionLocal() as db:
+            row = (
+                db.query(BacktestResultArtifact)
+                .filter(
+                    BacktestResultArtifact.artifact_uid == result_uid,
+                    BacktestResultArtifact.result_kind == result_kind,
+                    BacktestResultArtifact.owner_id == owner_id,
+                )
+                .first()
+            )
+            if row is None:
+                raise HTTPException(
+                    status_code=404,
+                    detail={
+                        "code": "RESULT_NOT_FOUND",
+                        "message": "该任务结果不存在、已过期，或不属于当前账户。",
+                    },
+                )
+            return json.loads(row.result_json)
+    except HTTPException:
+        raise
+    except Exception as exc:
+        logger.exception("Unable to load %s artifact %s", result_kind, result_uid)
+        raise HTTPException(
+            status_code=503,
+            detail={
+                "code": "RESULT_READ_FAILED",
+                "message": "服务端暂时无法读取该任务结果。",
+            },
+        ) from exc
 
 
 def build_backtest_research_verdict(
@@ -193,7 +322,7 @@ def run_backtest(request: Request, payload: Dict[str, Any] = Body(...)):
     strategy_id = payload.get("strategy_id", "3d_multi_factor")
     params = payload.get("params", {}) or {}
     initial_capital = float(payload.get("initial_capital", 100000.0))
-    period = payload.get("period", "1y")
+    period = _normalize_backtest_period(payload.get("period"), default="1y")
     interval = str(payload.get("interval") or "1d").strip().lower()
     commission = float(payload.get("commission", 1.0))
     slippage = float(payload.get("slippage_pct", 0.0005))
@@ -204,12 +333,39 @@ def run_backtest(request: Request, payload: Dict[str, Any] = Body(...)):
     partial_tp = float(payload.get("partial_tp_pct")) if payload.get("partial_tp_pct") else None
     partial_tp_ratio = float(payload.get("partial_tp_ratio") or 0.5)
     closed_bars_only = bool(payload.get("closed_bars_only", False))
+    source_id = str(payload.get("source_id") or "").strip() or None
+    can_access_private_data = bool(getattr(request.state, "can_access_private_data", False))
 
     if initial_capital <= 0:
         raise HTTPException(
             status_code=400,
             detail={"code": "INVALID_CAPITAL", "message": "初始资金必须大于 0。"},
         )
+
+    if source_id == "USER_IMPORTED" and not can_access_private_data:
+        raise HTTPException(
+            status_code=403,
+            detail={
+                "code": "ADMIN_ROLE_REQUIRED",
+                "message": "该操作需要管理员登录。",
+            },
+        )
+    if source_id and not can_access_private_data:
+        from storage.local_market_store import public_snapshot_source_allowed
+
+        market = resolve_symbol_identity(symbol)["market"]
+        if not public_snapshot_source_allowed(
+            source_id,
+            market=market,
+            capability_kind="bars",
+        ):
+            raise HTTPException(
+                status_code=403,
+                detail={
+                    "code": "DATA_SOURCE_NOT_AUTHORIZED",
+                    "message": "该行情数据源尚未取得公开展示与生产使用授权。",
+                },
+            )
 
     try:
         runtime_health = ensure_backtest_runtime()
@@ -242,7 +398,6 @@ def run_backtest(request: Request, payload: Dict[str, Any] = Body(...)):
         "requested_at": datetime.now(timezone.utc).isoformat(),
     }
 
-    source_id = str(payload.get("source_id") or "").strip() or None
     adjustment = str(payload.get("adjustment") or "raw").strip()
     if source_id:
         request_snapshot["source_id"] = source_id
@@ -253,7 +408,8 @@ def run_backtest(request: Request, payload: Dict[str, Any] = Body(...)):
             interval=interval,
             adjustment=adjustment,
             source_id=source_id,
-            include_user_imported=True,
+            include_user_imported=can_access_private_data,
+            public_only=not can_access_private_data,
         )
         bars = list(snap["bars"]) if snap and snap.get("bars") else []
     else:
@@ -307,7 +463,7 @@ def run_backtest(request: Request, payload: Dict[str, Any] = Body(...)):
         benchmark_error = benchmark_error or "指数基准行情不可用"
 
     cum_trials = 1
-    if bool(getattr(request.state, "can_access_private_data", True)):
+    if bool(getattr(request.state, "can_access_private_data", False)):
         try:
             from strategy_lab.registry import get_cumulative_trials
 
@@ -389,6 +545,11 @@ def run_backtest(request: Request, payload: Dict[str, Any] = Body(...)):
     result["result_id"] = result_id
     result["execution_stage"] = "HISTORICAL_BACKTEST"
     result["data_as_of"] = data_as_of
+    result["factor_availability"] = build_strategy_factor_availability(
+        strategy_id,
+        bars,
+        data_as_of=data_as_of,
+    )
     result["runtime"] = {
         key: runtime_health.get(key)
         for key in ("status", "checked_at_utc", "python_version", "dependencies")
@@ -403,7 +564,25 @@ def run_backtest(request: Request, payload: Dict[str, Any] = Body(...)):
         "costs_applied": True,
     }
     result["workflow"] = _backtest_workflow(result_id, data_as_of)
+    _persist_result_artifact(
+        request,
+        result_kind="BACKTEST",
+        result_uid=result_id,
+        request_snapshot=request_snapshot,
+        result=result,
+        data_as_of=data_as_of,
+    )
     return result
+
+
+@router.get(
+    "/results/{result_id}",
+    response_model=BacktestRunResponse,
+    response_model_exclude_unset=True,
+)
+def get_backtest_result(request: Request, result_id: str):
+    """Read the exact persisted backtest result; never rerun a task on refresh."""
+    return _load_result_artifact(request, result_kind="BACKTEST", result_uid=result_id)
 
 
 @router.post(
@@ -422,35 +601,51 @@ def api_walk_forward(request: Request, payload: Dict[str, Any] = Body(...)):
         raise HTTPException(status_code=400, detail={"code": "INVALID_SYMBOL", "message": str(exc)}) from exc
 
     strategy_id = str(payload.get("strategy_id") or "chanlun_structure")
-    period = str(payload.get("period") or "2y")
-    n_splits = int(payload.get("n_splits") or 3)
+    period = _normalize_backtest_period(payload.get("period"), default="2y")
+    n_splits = max(2, min(int(payload.get("n_splits") or 3), 4))
     stop_loss = float(payload.get("stop_loss_pct")) if payload.get("stop_loss_pct") else 0.06
     take_profit = float(payload.get("take_profit_pct")) if payload.get("take_profit_pct") else 0.15
     cooldown_bars = int(payload.get("cooldown_bars") or 0)
     trailing_stop = float(payload.get("trailing_stop_pct")) if payload.get("trailing_stop_pct") else None
     partial_tp = float(payload.get("partial_tp_pct")) if payload.get("partial_tp_pct") else None
+    partial_tp_ratio = float(payload.get("partial_tp_ratio") or 0.5)
+    closed_bars_only = bool(payload.get("closed_bars_only", True))
+    initial_capital = float(payload.get("initial_capital") or 100000.0)
+    commission = float(payload.get("commission") or 1.0)
+    slippage_pct = float(payload.get("slippage_pct") or 0.0005)
+    params = payload.get("params") or {}
 
     bars = gateway.get_historical_bars(symbol, period=period)
+    if closed_bars_only and bars:
+        bars = [
+            b
+            for b in bars
+            if bool(
+                b.get("closed")
+                if ("closed" in b and b["closed"] is not None)
+                else b.get("is_closed", True)
+            )
+        ]
     if not bars:
         raise HTTPException(
             status_code=400,
             detail={"code": "NO_BARS", "message": f"未取得 {symbol} 的历史行情，无法执行样本外检验。"},
         )
 
-    params = payload.get("params") or {}
     res = run_walk_forward_validation(
         symbol=symbol,
         bars=bars,
         strategy_id=strategy_id,
         strategy_params=params,
-        initial_capital=float(payload.get("initial_capital") or 100000.0),
-        commission_per_trade=float(payload.get("commission") or 1.0),
-        slippage_pct=float(payload.get("slippage_pct") or 0.0005),
+        initial_capital=initial_capital,
+        commission_per_trade=commission,
+        slippage_pct=slippage_pct,
         stop_loss_pct=stop_loss,
         take_profit_pct=take_profit,
         cooldown_bars=cooldown_bars,
         trailing_stop_pct=trailing_stop,
         partial_tp_pct=partial_tp,
+        partial_tp_ratio=partial_tp_ratio,
         n_splits=n_splits,
     )
     wsum = res.get("summary") or {}
@@ -468,9 +663,56 @@ def api_walk_forward(request: Request, payload: Dict[str, Any] = Body(...)):
         status="PASS" if res.get("verdict") == "EXPECTANCY_PASS" else "FAIL",
         failure_reasons=[] if res.get("verdict") == "EXPECTANCY_PASS" else [str(res.get("verdict") or "WFO_FAIL")],
     )
+    result_id = f"wf_{uuid.uuid4().hex[:16]}"
     res["period"] = period
+    res["result_id"] = result_id
+    data_as_of = str(bars[-1].get("date") or bars[-1].get("label") or "")[:19] or None
+    res["request"] = {
+        "symbol": symbol,
+        "strategy_id": strategy_id,
+        "period": period,
+        "interval": "1d",
+        "params": params,
+        "n_splits": n_splits,
+        "initial_capital": initial_capital,
+        "commission": commission,
+        "slippage_pct": slippage_pct,
+        "stop_loss_pct": stop_loss,
+        "take_profit_pct": take_profit,
+        "cooldown_bars": cooldown_bars,
+        "trailing_stop_pct": trailing_stop,
+        "partial_tp_pct": partial_tp,
+        "partial_tp_ratio": partial_tp_ratio,
+        "closed_bars_only": closed_bars_only,
+        "data_as_of": data_as_of,
+        "bar_count": len(bars),
+        "engine_version": settings.APP_VERSION,
+    }
+    res["factor_availability"] = build_strategy_factor_availability(
+        strategy_id,
+        bars,
+        data_as_of=data_as_of,
+    )
     res["completed_at"] = datetime.now(timezone.utc).isoformat()
+    _persist_result_artifact(
+        request,
+        result_kind="WALK_FORWARD",
+        result_uid=result_id,
+        request_snapshot=res["request"],
+        result=res,
+        data_as_of=data_as_of,
+    )
     return res
+
+
+@router.get(
+    "/walk-forward/results/{result_id}",
+    response_model=WalkForwardResponse,
+    response_model_exclude_unset=True,
+)
+def get_walk_forward_result(request: Request, result_id: str):
+    """Read the exact persisted walk-forward result without recomputing folds."""
+    return _load_result_artifact(request, result_kind="WALK_FORWARD", result_uid=result_id)
 
 
 @router.post(
@@ -507,7 +749,7 @@ def api_batch_validate(request: Request, payload: Dict[str, Any] = Body(...)):
         raise HTTPException(status_code=400, detail={"code": "NO_SYMBOLS", "message": "未提供有效标的代码列表。"})
 
     strategy_id = str(payload.get("strategy_id") or "chanlun_structure")
-    period = str(payload.get("period") or "1y")
+    period = _normalize_backtest_period(payload.get("period"), default="1y")
     stop_loss = float(payload.get("stop_loss_pct")) if payload.get("stop_loss_pct") else 0.06
     take_profit = float(payload.get("take_profit_pct")) if payload.get("take_profit_pct") else 0.15
     cooldown_bars = int(payload.get("cooldown_bars") or 0)
@@ -566,7 +808,7 @@ def api_cash_parking_backtest(request: Request, payload: Dict[str, Any] = Body(.
             detail={"code": "INVALID_MODE", "message": "停泊模式必须为 single 或 rotation。"},
         )
 
-    period = str(payload.get("period") or "2y").strip()
+    period = _normalize_backtest_period(payload.get("period"), default="2y")
     initial_capital = float(payload.get("initial_capital") or 100000.0)
     if initial_capital <= 0:
         raise HTTPException(status_code=400, detail={"code": "INVALID_CAPITAL", "message": "初始资金必须大于 0。"})
@@ -732,7 +974,7 @@ def api_param_heatmap(request: Request, payload: Dict[str, Any] = Body(...)):
     except InvalidSymbolError as exc:
         raise HTTPException(status_code=400, detail={"code": "INVALID_SYMBOL", "message": str(exc)})
 
-    period = str(payload.get("period") or "2y").strip()
+    period = _normalize_backtest_period(payload.get("period"), default="2y")
     bars = gateway.get_historical_bars(symbol, period=period) or []
     if not bars:
         raise HTTPException(
@@ -809,7 +1051,7 @@ def api_monte_carlo(payload: Dict[str, Any] = Body(...)):
             symbol = resolve_symbol_identity(symbol)["canonical"]
         except InvalidSymbolError as exc:
             raise HTTPException(status_code=400, detail={"code": "INVALID_SYMBOL", "message": str(exc)})
-        period = str(payload.get("period") or "2y").strip()
+        period = _normalize_backtest_period(payload.get("period"), default="2y")
         bars = gateway.get_historical_bars(symbol, period=period) or []
         if not bars:
             raise HTTPException(status_code=400, detail={"code": "NO_BARS", "message": f"未取得 {symbol} 历史行情。"})

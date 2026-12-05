@@ -12,9 +12,11 @@ import type { WatchlistGroupsResponse } from "./analytics";
 
 export type MarketSession = {
   market: "us_equity" | "hk_equity" | "a_share" | "crypto" | string;
+  market_code?: "US" | "HK" | "CN" | "CRYPTO" | string;
   label: string;
   timezone: string;
   local_time: string;
+  local_date?: string;
   status:
     | "OPEN"
     | "OPEN_24X7"
@@ -25,9 +27,21 @@ export type MarketSession = {
     | "HOLIDAY_CLOSED"
     | string;
   status_label: string;
+  countdown_label?: string | null;
+  is_open?: boolean;
+  is_holiday?: boolean;
   is_early_close?: boolean;
   regular_close_hhmm?: string | null;
+  regular_close_local?: string | null;
   session_note_zh?: string | null;
+  session_open_utc?: string | null;
+  break_start_utc?: string | null;
+  break_end_utc?: string | null;
+  session_close_utc?: string | null;
+  next_transition_utc?: string | null;
+  next_transition_kind?: string | null;
+  last_completed_session?: string | null;
+  calendar_mode?: string | null;
 };
 
 export type PulseCard = {
@@ -173,6 +187,10 @@ export type MarketNewsResponse = {
   count: number;
   sentiment_summary?: NewsSentimentSummary;
   items: NewsItem[];
+  authorization_status?: string | null;
+  public_display_allowed?: boolean | null;
+  source_authorization?: Record<string, unknown>;
+  authorization_notice_zh?: string | null;
 };
 
 export type EventAssetImpact = {
@@ -246,9 +264,15 @@ export type LlmTestResult = {
   message: string;
 };
 
-export function fetchWorkbenchPulse(refresh = false): Promise<WorkbenchPulse> {
+export function fetchWorkbenchPulse(
+  refresh = false,
+  opts?: { signal?: AbortSignal },
+): Promise<WorkbenchPulse> {
   const qs = refresh ? "?refresh=true" : "";
-  return request<WorkbenchPulse>(`/api/workbench/pulse${qs}`, { timeoutMs: 45_000 });
+  return request<WorkbenchPulse>(`/api/workbench/pulse${qs}`, {
+    timeoutMs: 45_000,
+    signal: opts?.signal,
+  });
 }
 
 export function fetchWatchlist(): Promise<WatchlistResponse> {
@@ -275,6 +299,8 @@ export function removeWatchlistItem(
 
 export type WatchlistCatalogImportResponse = {
   status: string;
+  catalog_size?: number;
+  catalog_groups?: number;
   added_symbols: number;
   added_groups: number;
   watchlist: WatchlistResponse;
@@ -286,6 +312,122 @@ export function importWatchlistCatalog(): Promise<WatchlistCatalogImportResponse
     method: "POST",
     timeoutMs: 30_000,
   });
+}
+
+export type WatchlistImportItem = {
+  ordinal?: number;
+  source_rank?: number;
+  source_code?: string;
+  source_market?: string;
+  canonical?: string | null;
+  name?: string;
+  status?: string;
+  reason_zh?: string;
+  [key: string]: unknown;
+};
+
+export type WatchlistImportPreview = {
+  status: string;
+  dry_run: boolean;
+  persisted: boolean;
+  generated_at: string;
+  source_filename?: string | null;
+  source_sha256: string;
+  batch_size: number;
+  batch_count: number;
+  counts?: Record<string, number>;
+  will_add: number;
+  items?: WatchlistImportItem[];
+  issues?: Array<Record<string, unknown>>;
+  warnings?: string[];
+  [key: string]: unknown;
+};
+
+export type WatchlistImportRun = {
+  run_id: string;
+  status: string;
+  applied: boolean;
+  persisted: boolean;
+  data_changed?: boolean | null;
+  started_at: string;
+  finished_at: string;
+  duration_ms: number;
+  source_filename?: string | null;
+  source_sha256: string;
+  batch_size: number;
+  batch_count: number;
+  counts?: Record<string, number>;
+  will_add: number;
+  issues?: Array<Record<string, unknown>>;
+  warnings?: string[];
+  [key: string]: unknown;
+};
+
+export type WatchlistImportRunSummary = Record<string, unknown> & {
+  run_id?: string;
+  status?: string;
+  source_filename?: string | null;
+  started_at?: string;
+  finished_at?: string;
+  counts?: Record<string, number>;
+  will_add?: number;
+};
+
+export type WatchlistImportRuns = {
+  runs: WatchlistImportRunSummary[];
+  count: number;
+  limit: number;
+  total_recorded: number;
+  max_recorded: number;
+  updated_at?: string | null;
+};
+
+export type WatchlistImportRunDetail = {
+  run_id: string;
+  record: Record<string, unknown>;
+  persisted: boolean;
+};
+
+export function previewWatchlistImport(
+  payload: Record<string, unknown>,
+  batchSize = 100,
+): Promise<WatchlistImportPreview> {
+  return request<WatchlistImportPreview>(
+    `/api/workbench/watchlist/import/preview?batch_size=${encodeURIComponent(String(batchSize))}`,
+    {
+      method: "POST",
+      body: JSON.stringify(payload),
+      timeoutMs: 120_000,
+    },
+  );
+}
+
+export function importWatchlistSource(
+  payload: Record<string, unknown>,
+  batchSize = 100,
+): Promise<WatchlistImportRun> {
+  return request<WatchlistImportRun>(
+    `/api/workbench/watchlist/import?batch_size=${encodeURIComponent(String(batchSize))}`,
+    {
+      method: "POST",
+      body: JSON.stringify(payload),
+      timeoutMs: 120_000,
+    },
+  );
+}
+
+export function fetchWatchlistImportRuns(limit = 10): Promise<WatchlistImportRuns> {
+  return request<WatchlistImportRuns>(
+    `/api/workbench/watchlist/import/runs?limit=${encodeURIComponent(String(limit))}`,
+    { timeoutMs: 30_000 },
+  );
+}
+
+export function fetchWatchlistImportRun(runId: string): Promise<WatchlistImportRunDetail> {
+  return request<WatchlistImportRunDetail>(
+    `/api/workbench/watchlist/import/runs/${encodeURIComponent(runId)}`,
+    { timeoutMs: 30_000 },
+  );
 }
 
 export function fetchMarketNews(params?: {

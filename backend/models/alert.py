@@ -18,7 +18,7 @@ class AlertLedger(Base):
     symbol = Column(String(32), index=True, nullable=False)
     alert_type = Column(String(64), nullable=False)
     channel = Column(String(32), nullable=False)
-    status = Column(String(32), default="PENDING", nullable=False)  # PENDING, SENT, FAILED
+    status = Column(String(32), default="PENDING", nullable=False)  # PENDING | PROVIDER_ACCEPTED | DELIVERED | FAILED | legacy SENT
     title = Column(String(256), nullable=True)
     payload_summary = Column(Text, nullable=True)
     error_message = Column(String(256), nullable=True)

@@ -639,7 +639,7 @@ function ResearchWorkbenchInner({ onSelectHubTab, symbol, onSymbolChange }: AiRe
             {!showingMatchedBrief.llm_configured ? (
               <div className="flex flex-wrap items-center justify-between gap-2 rounded-card border border-line bg-panelAlt/70 px-3 py-2 text-micro text-muted">
                 <span>
-                  当前运行免费的「确定性证据链简报」，所有财务、趋势与证伪条件均基于实盘数据计算。
+                  当前展示确定性证据链简报；财务、趋势与证伪条件仅使用通过统一授权校验的数据，未获授权的来源会明确标记为不可用。
                 </span>
                 {canAccessPrivate ? (
                   <Link href="/settings" className="font-medium text-accent hover:underline">

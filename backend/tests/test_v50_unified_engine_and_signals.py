@@ -202,6 +202,10 @@ def test_all_curated_library_strategies_and_indicators_compile_and_execute():
     catalog = list_library_items("all")
     assert catalog["strategies_count"] == 12
     assert catalog["indicators_count"] == 8
+    for indicator in catalog["indicators"]:
+        assert indicator["applicable_markets"] == ["US", "HK", "CN", "CRYPTO"]
+        assert indicator["supported_intervals"] == ["1d", "4h", "60m"]
+        assert "原生 K 线周期" in indicator["applicability_note_zh"]
 
     bars = _synthetic_ohlcv(160, seed=11)
 
@@ -329,6 +333,10 @@ def test_engine_and_screener_http_endpoints():
     assert r_lib.status_code == 200
     assert r_lib.json()["strategies_count"] == 12
     assert r_lib.json()["indicators_count"] == 8
+    assert all(
+        item["applicable_markets"] and item["supported_intervals"]
+        for item in r_lib.json()["indicators"]
+    )
 
     r_pat = client.get("/api/engine/patterns")
     assert r_pat.status_code == 200
@@ -341,8 +349,8 @@ def test_engine_and_screener_http_endpoints():
     r_uni = client.get("/api/screener/universe")
     assert r_uni.status_code == 200
     uni_body = r_uni.json()
-    assert uni_body["watchlist_total"] >= 700
-    assert len(uni_body["watchlist_groups"]) >= 19
+    assert 20 <= uni_body["watchlist_total"] <= 64
+    assert len(uni_body["watchlist_groups"]) >= 6
 
     r_comp = client.post(
         "/api/engine/compile",

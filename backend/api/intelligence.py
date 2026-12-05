@@ -185,7 +185,7 @@ def workbench_remove_watchlist_item(symbol: str):
     response_model_exclude_unset=True,
 )
 def workbench_import_watchlist_catalog():
-    """Merge the full built-in 708-stock / 19-group multi-market catalog into the personal watchlist."""
+    """Merge the built-in public sample catalog into the persisted watchlist."""
     return merge_default_watchlist_catalog()
 
 
@@ -379,7 +379,7 @@ def intelligence_analyze_event(request: Request, payload: Dict[str, Any] = Body(
     """Generate an evidence-grounded impact analysis for a news item or market dynamic."""
     raw_syms = payload.get("symbols") or payload.get("affected_symbols")
     symbols: Optional[List[str]] = raw_syms if isinstance(raw_syms, list) else None
-    public_only = not getattr(request.state, "can_access_private_data", True)
+    public_only = not getattr(request.state, "can_access_private_data", False)
     try:
         return analyze_market_event(
             news_id=payload.get("news_id"),
@@ -406,23 +406,29 @@ def intelligence_analyze_event(request: Request, payload: Dict[str, Any] = Body(
     response_model=DataSourceCatalogResponse,
     response_model_exclude_unset=True,
 )
-def intelligence_data_catalog():
-    """Plain-language transparency catalog of free public, optional user-key, and unlicensed paid data sources."""
+def intelligence_data_catalog(request: Request):
+    """Return an authorization-first catalog; private imports are owner-only."""
+    include_private = bool(getattr(request.state, "can_access_private_data", False))
     try:
         catalog = gateway.get_provider_catalog_with_health()
         health = {
             "providers": [
                 {
                     "id": provider["id"],
-                    "status": provider["runtime_status"],
+                    "runtime_status": provider["runtime_status"],
                     "last_sync": provider.get("last_sync"),
+                    "authorization_status": provider.get("authorization_status"),
+                    "public_display_allowed": provider.get("public_display_allowed"),
                 }
                 for provider in catalog["providers"]
             ]
         }
     except Exception:
         health = {}
-    return build_data_source_catalog_report(gateway_health=health)
+    return build_data_source_catalog_report(
+        gateway_health=health,
+        include_private=include_private,
+    )
 
 
 @router.get(
@@ -492,12 +498,17 @@ def intelligence_anomaly_radar(
     response_model_exclude_unset=True,
 )
 def intelligence_company_events(
+    request: Request,
     symbol: str,
     limit: int = Query(12, ge=1, le=30),
 ):
-    """Official SEC EDGAR filings, Form 4 reading rules, A/H disclosure links, and honest consensus status."""
+    """Official-link-first company events; remote filing content is owner/research gated."""
     try:
-        return get_company_events_intelligence(symbol, limit=limit)
+        return get_company_events_intelligence(
+            symbol,
+            limit=limit,
+            public_only=not getattr(request.state, "can_access_private_data", False),
+        )
     except InvalidSymbolError as exc:
         raise _invalid_symbol_http(exc)
 
@@ -520,10 +531,13 @@ def intelligence_industry_kpis(
     response_model=ShortOtcResponse,
     response_model_exclude_unset=True,
 )
-def intelligence_short_otc(symbol: str):
-    """Lag-aware FINRA Short Interest vs Daily Short Sale Volume vs Weekly ATS honesty report."""
+def intelligence_short_otc(request: Request, symbol: str):
+    """Lag-aware FINRA reference; anonymous calls never trigger provider reads."""
     try:
-        return get_short_otc_intelligence(symbol)
+        return get_short_otc_intelligence(
+            symbol,
+            public_only=not getattr(request.state, "can_access_private_data", False),
+        )
     except InvalidSymbolError as exc:
         raise _invalid_symbol_http(exc)
 

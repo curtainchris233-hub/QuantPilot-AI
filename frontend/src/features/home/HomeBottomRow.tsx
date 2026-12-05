@@ -7,6 +7,7 @@ import type { SectorHeatmapResponse, WatchlistQuote } from "@/lib/api";
 import { fmtMoney, fmtNumber, fmtPct, Pill, Sparkline } from "@/components/ui";
 import { usePreferences } from "@/lib/preferences";
 import { withAlphaHex } from "@/lib/marketColors";
+import { marketLabel, type MarketTab } from "@/lib/markets";
 import type { StrategyRow } from "./useHomeData";
 
 /** Trims corporate suffixes so real symbols keep a readable short name in a 4-column card. */
@@ -120,12 +121,18 @@ export function SectorPerformanceCard({
   sectors,
   loading,
   error,
+  market,
+  emptyText,
 }: {
   sectors: SectorHeatmapResponse | undefined;
   loading: boolean;
   error: string | null;
+  market: MarketTab;
+  emptyText: string;
 }) {
   const { marketColors } = usePreferences();
+  const marketName = marketLabel(market);
+  const hasSectorFeed = market === "us";
   const ranked = useMemo(() => {
     const items = sectors?.items || [];
     const usable = items.filter((s) => s.available && typeof s.change_percent === "number");
@@ -140,14 +147,18 @@ export function SectorPerformanceCard({
     <section data-design-region="行业表现" aria-label="行业表现" className="glass-card flex h-full min-w-0 flex-col p-4">
       <div className="mb-3 flex items-center justify-between gap-2">
         <h2 className="text-lead font-semibold tracking-tight text-ink">
-          行业表现<span className="ml-1 text-nano font-normal text-muted">（美股）</span>
+          行业表现<span className="ml-1 text-nano font-normal text-muted">（{marketName}）</span>
         </h2>
         <Link href="/screener" className="text-nano font-semibold text-accentStrong hover:underline">
           更多 ›
         </Link>
       </div>
 
-      {loading ? (
+      {!hasSectorFeed ? (
+        <div className="rounded-subcard border border-line bg-panelAlt px-3 py-6 text-center text-nano leading-relaxed text-muted">
+          {emptyText}
+        </div>
+      ) : loading ? (
         <div className="grid grid-cols-3 gap-1.5">
           {Array.from({ length: 9 }).map((_, i) => (
             <div key={i} className="glacier-skeleton h-[46px] rounded-[6px]" />
@@ -157,7 +168,7 @@ export function SectorPerformanceCard({
         <div className="rounded-subcard border border-line bg-panelAlt px-3 py-6 text-center text-nano leading-relaxed text-muted">
           行业涨跌数据暂不可用：{error || "本次未取到有效的行业 ETF 报价"}。
           <br />
-          行业分类仅覆盖美股 11 个 SPDR 行业 ETF，其他市场不套用该口径。
+          行业分类仅覆盖美股 SPDR 行业 ETF，其他市场不套用该口径。
         </div>
       ) : (
         <>

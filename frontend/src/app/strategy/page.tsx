@@ -16,7 +16,7 @@ import {
 import { normalizeSymbolInput } from "@/lib/format";
 import { AiStrategyCopilotPanel } from "@/components/AiStrategyCopilotPanel";
 import { MotionPanel } from "@/components/motion";
-import { Badge, Button, LoadingBlock, PageHead, Pill, SegmentedTabs } from "@/components/ui";
+import { Badge, Button, LoadingBlock, Notice, PageHead, Pill, SegmentedTabs } from "@/components/ui";
 import {
   StrategyValidationFlow,
   type ValidationStep,
@@ -24,6 +24,11 @@ import {
 } from "@/features/strategy/StrategyValidationFlow";
 import { TaskStatePill, type BacktestTaskState } from "@/features/strategy/StrategyBacktestPanels";
 import { DENSE_TABLE, type LabTab } from "@/features/strategy/strategyHelpers";
+import {
+  isCurrentBacktestTask,
+  isCurrentWalkForwardTask,
+  walkForwardUnlocksPaper,
+} from "@/features/strategy/strategyHelpers";
 import { useStrategyLabState } from "@/features/strategy/useStrategyLabState";
 
 const AsyncJobsDrawer = dynamic(
@@ -132,6 +137,8 @@ function StrategyLabInner() {
     batchState,
     fillingWatchlist,
     watchGroups,
+    shadowSessions,
+    referenceError,
     deployingShadow,
     jobsDrawerOpen,
     setJobsDrawerOpen,
@@ -167,7 +174,31 @@ function StrategyLabInner() {
   const wfTaskState = taskStateOf(wfState.state);
   const batchTaskState = taskStateOf(batchState.state);
   const backtestStep = stepStatusOf(result.state);
-  const wfStep = stepStatusOf(wfState.state);
+  const currentBacktestReady = isCurrentBacktestTask(form, result);
+  const currentWfReady = isCurrentWalkForwardTask(form, result, wfState, wfSplits);
+  const currentWfData =
+    currentWfReady && wfState.state === "ready" ? wfState.data : null;
+  const wfPassed = walkForwardUnlocksPaper(form, result, wfState, wfSplits);
+  const wfStep: ValidationStepStatus =
+    wfState.state === "loading"
+      ? "running"
+      : wfState.state === "error" || (currentWfReady && !wfPassed)
+        ? "failed"
+        : wfPassed
+          ? "done"
+          : "pending";
+  const matchingShadowCount = currentBacktestReady
+    ? shadowSessions.filter(
+        (session) =>
+          normalizeSymbolInput(session.symbol) === normalizeSymbolInput(form.symbol) &&
+          session.strategy_id === form.strategy_id,
+      ).length
+    : 0;
+  const paperStep: ValidationStepStatus = deployingShadow
+    ? "running"
+    : wfPassed && matchingShadowCount > 0
+      ? "done"
+      : "pending";
 
   const singleSteps: ValidationStep[] = [
     {
@@ -194,20 +225,35 @@ function StrategyLabInner() {
       label: "样本外验证",
       status: wfStep,
       detail:
-        wfState.state === "ready"
-          ? "未来行情滚动检验已完成"
+        wfPassed
+          ? "未来行情滚动检验已通过"
+          : currentWfData
+            ? `未通过：${currentWfData.verdict_label}，不能解锁模拟交易`
           : wfState.state === "error"
             ? wfState.error
             : wfState.state === "loading"
               ? "执行中"
-              : "尚未运行，切到「未来行情滚动检验」页签执行",
+              : currentBacktestReady
+                ? "尚未运行，切到「未来行情滚动检验」页签执行"
+                : "先完成同一标的、策略与区间的历史回测",
+      onSelect: currentBacktestReady
+        ? () => handleTabChange("walk_forward")
+        : undefined,
     },
     {
       key: "paper",
       label: "模拟交易",
-      status: deployingShadow ? "running" : "pending",
-      detail: "回测通过后可投入自动影子盘（模拟，不碰真钱）",
-      onSelect: () => router.push("/trading"),
+      status: paperStep,
+      detail: deployingShadow
+        ? "正在创建零资金影子盘"
+        : wfPassed
+          ? matchingShadowCount > 0
+            ? `当前策略已有 ${matchingShadowCount} 个影子盘记录（仅虚拟资金）`
+            : "样本外已通过，可前往模拟交易创建影子盘（仅虚拟资金）"
+          : currentWfReady
+            ? "样本外未通过，失败结果不能解锁模拟交易"
+            : "先完成并通过样本外验证，失败任务不能解锁模拟交易",
+      onSelect: wfPassed ? () => router.push("/trading?tab=shadow") : undefined,
     },
   ];
 
@@ -280,6 +326,14 @@ function StrategyLabInner() {
           </div>
         ) : null}
       </section>
+
+      {referenceError ? (
+        <Notice tone="warn" title="部分策略参考数据未返回">
+          <span className="text-micro">
+            {referenceError}。页面已清空对应旧列表，不把过期数据当作当前结果。
+          </span>
+        </Notice>
+      ) : null}
 
       {tab === "portfolio" ? null : isBacktestView ? (
         <>
@@ -360,6 +414,12 @@ function StrategyLabInner() {
                     batchState={batchState}
                     canAccessPrivate={canAccessPrivate}
                     deployingShadow={deployingShadow}
+                    backtestPermitsSandbox={
+                      currentBacktestReady &&
+                      result.state === "ready" &&
+                      result.data.research_verdict?.can_send_to_shadow_sandbox === true
+                    }
+                    walkForwardPermitsSandbox={wfPassed}
                     runSingle={() => runSingle()}
                     runWalkForward={runWalkForward}
                     runBatch={runBatch}

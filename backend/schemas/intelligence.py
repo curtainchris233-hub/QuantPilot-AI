@@ -8,8 +8,14 @@ from schemas.common import FlexibleSchema
 
 class WorkbenchPulseResponse(FlexibleSchema):
     as_of: Optional[str] = None
+    cache_hit: Optional[bool] = None
     sessions: Optional[Union[List[Dict[str, Any]], Dict[str, Any]]] = None
+    all_sessions: Optional[List[Dict[str, Any]]] = None
+    vix_available: Optional[bool] = None
+    vix_level: Optional[float] = None
+    market_regime: Optional[str] = None
     markets: Any = None
+    crypto_pulse: Optional[List[Dict[str, Any]]] = None
     macro: Optional[Dict[str, Any]] = None
     watchlist: Optional[Union[Dict[str, Any], List[Dict[str, Any]]]] = None
     movers: Optional[Union[Dict[str, Any], List[Dict[str, Any]]]] = None
@@ -52,6 +58,8 @@ class WatchlistGroupMutationResponse(FlexibleSchema):
 
 class WatchlistCatalogImportResponse(FlexibleSchema):
     status: str
+    catalog_size: Optional[int] = None
+    catalog_groups: Optional[int] = None
     added_symbols: int
     added_groups: int
     watchlist: WatchlistResponse
@@ -137,6 +145,10 @@ class MarketNewsResponse(FlexibleSchema):
     count: int
     sentiment_summary: Dict[str, Any] = {}
     items: List[Dict[str, Any]] = []
+    authorization_status: Optional[str] = None
+    public_display_allowed: Optional[bool] = None
+    source_authorization: Dict[str, Any] = {}
+    authorization_notice_zh: Optional[str] = None
 
 
 class EventAnalysisResponse(FlexibleSchema):
@@ -160,9 +172,12 @@ class EventAnalysisResponse(FlexibleSchema):
 
 class DataSourceCatalogResponse(FlexibleSchema):
     as_of: str
+    view_scope: Optional[str] = None
+    private_sources_included: Optional[bool] = None
     summary_zh: str
     honesty_pledge_zh: str
     tiers: List[Dict[str, Any]] = []
+    access_scopes: List[Dict[str, Any]] = []
     counts: Dict[str, Any] = {}
     sources: List[Dict[str, Any]] = []
     live_provider_health: Dict[str, Any] = {}
@@ -208,6 +223,8 @@ class CompanyEventsResponse(FlexibleSchema):
     cik: Optional[str] = None
     quality_status: str
     source_tier: str
+    source_authorization_status: Optional[str] = None
+    public_display_allowed: Optional[bool] = None
     plain_summary_zh: str
     themes: List[Dict[str, Any]] = []
     official_links: List[Dict[str, Any]] = []

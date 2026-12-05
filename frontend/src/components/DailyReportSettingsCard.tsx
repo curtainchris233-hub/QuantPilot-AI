@@ -20,6 +20,7 @@ import {
   formatDateTime,
 } from "@/components/ui";
 import { useToast } from "@/components/motion";
+import { resolveDeliveryTruth } from "@/lib/deliveryTruth";
 
 const MARKET_OPTIONS: { id: string; label: string }[] = [
   { id: "CN", label: "A股 (CN)" },
@@ -132,13 +133,33 @@ export function DailyReportSettingsCard() {
         channels: ["email"],
       });
       const first = res.results[0];
-      if (res.sent_count > 0) {
+      const delivery = resolveDeliveryTruth({
+        statuses: [first?.delivery?.delivery_stage, first?.delivery?.status, first?.status],
+        providerMessageId: first?.delivery?.provider_message_id,
+        errorDetail: first?.delivery?.error_detail,
+        deduped: first?.deduped,
+      });
+      if (delivery.failed) {
         toast({
-          tone: "success",
-          title: "测试日报邮件已发送",
+          tone: "danger",
+          title: `测试邮件未成功（${delivery.label}）`,
+          description: delivery.detail,
+        });
+      } else if (res.sent_count > 0) {
+        toast({
+          tone: delivery.delivered ? "success" : "warn",
+          title: delivery.delivered
+            ? "测试日报邮件已确认送达"
+            : "测试日报邮件已提交（服务商已受理，尚未确认送达）",
           description: first?.delivery?.provider_message_id
-            ? `服务商已受理（Message ID: ${first.delivery.provider_message_id}），请检查收件箱。`
-            : "服务商已受理，请检查收件箱。",
+            ? `服务商受理号（非送达凭证）: ${first.delivery.provider_message_id}。请等待明确送达回执。`
+            : "服务商已受理，尚未返回明确送达回执。",
+        });
+      } else if (delivery.kind === "DEDUPED" || res.deduped_count > 0) {
+        toast({
+          tone: "info",
+          title: "测试日报外发已去重",
+          description: "本次请求命中幂等去重记录，没有重复外发。",
         });
       } else if (res.unconfigured_count > 0) {
         toast({

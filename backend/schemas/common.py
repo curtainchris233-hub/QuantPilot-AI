@@ -48,6 +48,21 @@ class ApiErrorEnvelope(FlexibleSchema):
     code: Optional[str] = None
 
 
+class FactorAvailabilityItem(FlexibleSchema):
+    """Truthful per-factor availability contract shared by factor and backtest reports."""
+
+    factor_id: str
+    name_zh: str
+    available: bool
+    used_in_result: bool = False
+    reason_zh: str
+    data_as_of: Optional[str] = None
+    sample_start: Optional[str] = None
+    sample_end: Optional[str] = None
+    observations: int = 0
+    coverage_pct: Optional[float] = None
+
+
 class RootStatusResponse(FlexibleSchema):
     name: str
     version: str

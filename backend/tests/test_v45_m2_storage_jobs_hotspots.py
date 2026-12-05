@@ -53,7 +53,13 @@ def _make_weekday_bars(
     ]
 
 
-def _make_hourly_bars(timestamps: List[int], *, base_price: float = 140.0) -> List[Dict[str, Any]]:
+def _make_hourly_bars(
+    timestamps: List[int],
+    *,
+    base_price: float = 140.0,
+    volume_unit: str = "share",
+    volume_semantics: str = "traded_shares",
+) -> List[Dict[str, Any]]:
     out: List[Dict[str, Any]] = []
     for i, ts in enumerate(timestamps):
         c = round(base_price + i * 0.35 + ((-1) ** i) * 0.4, 6)
@@ -71,6 +77,11 @@ def _make_hourly_bars(timestamps: List[int], *, base_price: float = 140.0) -> Li
                 "low": l,
                 "close": c,
                 "volume": 250_000.0 + i * 1000.0,
+                "raw_volume": 250_000.0 + i * 1000.0,
+                "volume_unit": volume_unit,
+                "volume_unit_raw": volume_unit,
+                "volume_multiplier": 1.0,
+                "volume_semantics": volume_semantics,
                 "closed": True,
                 "is_closed": True,
             }
@@ -97,7 +108,12 @@ def _make_us_session_60m_bars(*, days: int = 24, base_price: float = 140.0) -> L
 def _make_crypto_60m_bars(*, days: int = 8, base_price: float = 98000.0) -> List[Dict[str, Any]]:
     start = datetime(2026, 10, 20, 0, 0, tzinfo=timezone.utc)
     timestamps = [int((start + timedelta(hours=i)).timestamp()) for i in range(days * 24)]
-    return _make_hourly_bars(timestamps, base_price=base_price)
+    return _make_hourly_bars(
+        timestamps,
+        base_price=base_price,
+        volume_unit="base_unit",
+        volume_semantics="base_asset_quantity",
+    )
 
 
 def _bars_to_csv_bytes(bars: List[Dict[str, Any]], extra_cols: List[str] | None = None) -> bytes:
@@ -140,8 +156,14 @@ def isolated_local_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
         "600519.SH": _make_weekday_bars(160, start_price=1520.5, seed=13),
         "BTC-USDT": _make_weekday_bars(160, start_price=98123.456789, seed=14),
     }
-    bars_store["BTC-USDT"][-1]["close"] = 98765.432109
-    bars_store["BTC-USDT"][-1]["high"] = max(bars_store["BTC-USDT"][-1]["high"], 98900.123456)
+    bars_store["BTC-USDT"][-1].update(
+        {
+            "open": 98700.0,
+            "high": 98900.123456,
+            "low": 98600.0,
+            "close": 98765.432109,
+        }
+    )
 
     intra_60m = {
         "us_equity": _make_us_session_60m_bars(base_price=140.0),

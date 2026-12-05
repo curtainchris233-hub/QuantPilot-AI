@@ -274,6 +274,11 @@ def generate_intraday_bars(
     src_days = daily_bars[-days_needed:]
     out: List[Dict[str, Any]] = []
     now_utc_ts = int(datetime.now(timezone.utc).timestamp()) - 7200
+    is_crypto = tz_name == "UTC"
+    volume_unit = "base_unit" if is_crypto else "share"
+    volume_semantics = (
+        "base_asset_quantity" if is_crypto else "traded_shares"
+    )
 
     for d_idx, b in enumerate(src_days):
         y, m, d = (int(x) for x in str(b["date"])[:10].split("-"))
@@ -309,6 +314,11 @@ def generate_intraday_bars(
                     "low": min(l, o, c),
                     "close": c,
                     "volume": v,
+                    "raw_volume": v,
+                    "volume_unit": volume_unit,
+                    "volume_unit_raw": volume_unit,
+                    "volume_multiplier": 1.0,
+                    "volume_semantics": volume_semantics,
                     "closed": True,
                 }
             )
@@ -3314,6 +3324,10 @@ def env_and_scheduler_isolation(monkeypatch: pytest.MonkeyPatch) -> None:
 
 @pytest.fixture(autouse=True)
 def provider_harness(monkeypatch: pytest.MonkeyPatch) -> V45ProviderHarness:
+    from data_gateway import source_guard as _source_guard
+    from data_gateway.access_policy import AccessDecision
+    from data_gateway.source_guard import normalize_provider_name
+
     try:
         from data_gateway.gateway import gateway as _gw
 
@@ -3324,6 +3338,80 @@ def provider_harness(monkeypatch: pytest.MonkeyPatch) -> V45ProviderHarness:
 
     harness = V45ProviderHarness()
     harness.register_default_market()
+
+    injected_providers = {
+        "alpha_vantage",
+        "binance_public",
+        "cboe_cdn",
+        "federal_reserve",
+        "finnhub",
+        "fmp",
+        "forexfactory_calendar",
+        "fred",
+        "google_news_rss",
+        "nasdaq_api",
+        "nasdaq_fundamentals",
+        "nyfed",
+        "okx_public",
+        "polygon",
+        "sec_edgar",
+        "stooq",
+        "tencent",
+        "tencent_kline",
+        "tencent_rt",
+        "tencent_valuation",
+        "treasury",
+        "yahoo_rss",
+        "yahoo_v8",
+        "yfinance",
+        "yfinance_info",
+        "yfinance_news",
+    }
+    original_evaluate = _source_guard.evaluate_provider_access
+    original_provider_allowed = _source_guard.provider_source_allowed
+    original_stored_allowed = _source_guard.stored_source_allowed
+
+    def _injected_evaluate(provider_name: str, **kwargs: Any) -> AccessDecision:
+        decision = original_evaluate(provider_name, **kwargs)
+        provider = normalize_provider_name(provider_name)
+        if decision.code == "UNKNOWN_PROVIDER" or provider not in injected_providers:
+            return decision
+        return AccessDecision(
+            True,
+            "ALLOWED_TEST_INJECTED_EXTERNAL_FAKE",
+            "测试夹具已拦截该提供方的全部外部网络请求，仅返回本地注入数据。",
+            decision.source_id,
+            decision.capability,
+            decision.operation,
+            "test",
+            decision.source_version,
+            decision.data_authorization,
+        )
+
+    def _injected_provider_allowed(provider_name: str, **kwargs: Any) -> bool:
+        return _injected_evaluate(provider_name, **kwargs).allowed
+
+    def _injected_stored_allowed(source: Optional[str], **kwargs: Any) -> bool:
+        parts = [
+            part.strip()
+            for part in str(source or "").replace("/", "+").replace(",", "+").split("+")
+            if part.strip()
+        ]
+        return bool(parts) and all(
+            normalize_provider_name(part) in injected_providers
+            for part in parts
+        )
+
+    for _module in list(sys.modules.values()):
+        try:
+            if getattr(_module, "evaluate_provider_access", None) is original_evaluate:
+                monkeypatch.setattr(_module, "evaluate_provider_access", _injected_evaluate)
+            if getattr(_module, "provider_source_allowed", None) is original_provider_allowed:
+                monkeypatch.setattr(_module, "provider_source_allowed", _injected_provider_allowed)
+            if getattr(_module, "stored_source_allowed", None) is original_stored_allowed:
+                monkeypatch.setattr(_module, "stored_source_allowed", _injected_stored_allowed)
+        except (AttributeError, TypeError):
+            continue
 
     orig_httpx_send = httpx.Client.send
     orig_httpx_async_send = httpx.AsyncClient.send

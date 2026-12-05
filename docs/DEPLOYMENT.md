@@ -20,7 +20,126 @@ Vercel 网页项目的根目录设为 `frontend`。PR 的预览由 Vercel 的 Gi
 
 本仓库只在 `main` 的三项检查全部通过后发布正式版。发布任务先构建并检查网页和后端，再切换线上入口。切换后会核对网站能读取策略列表。若检查失败，任务会尝试恢复上一版，并在 GitHub Actions 显示结果。
 
-仓库所有者需将能管理现有两个 Vercel 项目的团队访问令牌保存为 GitHub Actions 仓库机密 `VERCEL_TOKEN`。请在网页设置直接保存。缺少机密时，测试照常运行，发布步骤会显示提示。保存后可以在 GitHub Actions 的「CI」里选择 `main` 并手动运行一次，后续合并会自动触发。后端项目需开启对较大 Python 应用包的支持，设置 `VERCEL_SUPPORT_LARGE_FUNCTIONS=1`。
+仓库所有者需将能管理现有两个 Vercel 项目的团队访问令牌保存为 GitHub Actions 仓库机密 `VERCEL_TOKEN`。请在网页设置直接保存。缺少机密时，`security-scan`、`backend`、`frontend` 前置检查仍会照常运行，但依赖它们的 `deploy` 任务会在「Check publishing credentials」步骤直接报错并以非零状态退出，不会跳过发布后仍显示成功；`scripts/deploy_vercel.sh` 也将 `VERCEL_TOKEN` 视为必需环境变量，缺失时立即非零退出。保存后可以在 GitHub Actions 的「CI」里选择 `main` 并手动运行一次，后续合并会自动触发。后端项目需开启对较大 Python 应用包的支持，设置 `VERCEL_SUPPORT_LARGE_FUNCTIONS=1`。
+
+若要执行生产发布，还必须提供已验证的管理员 Better Auth 会话 Cookie，保存为 Actions 机密 `QP030_ADMIN_SESSION_COOKIE`（完整 `Cookie` 请求头值）。这个 Cookie 会作为真实网页会话发送给 Next.js 网关；不得用后端服务密钥或伪造的角色请求头代替。缺失、过期或权限不足时，发布合同保持不可发布并退回非零状态。
+
+## 发布数据合同（QP-030）
+
+正式发布脚本 `scripts/deploy_vercel.sh` 在切换前抓取一份只读快照，切换后按同一合同复读并比较；比较逻辑在 `scripts/qp030_release_contract.py`。合同失败会回退上一版，而不是用本地构建结果代替线上验收。
+
+发布还必须先通过 QP-034 行情质量门禁。脚本直接读取 `docs/qp38/证据/QP-034-行情成交量复权4H-20261205/audit-summary.json`，只有同时满足以下条件才进入 Vercel 暂存：
+
+- 证据必须带有机器可读的源码绑定；绑定 commit 必须是当前发布 commit 或其祖先，源码摘要必须等于当前 commit 的 QP-034 源码摘要，审计源文件必须干净；
+- 至少 600 个已授权标的日，且授权行覆盖全部证据行；
+- 没有 `PROHIBITED` 或 `NOT_VERIFIED` 来源行；
+- OHLCV 形状矩阵与成交量单位矩阵全部通过；
+- 未独立核验成交量为 0、隔离成交量为 0；
+- 日线正式验收与四市场 4H 正式验收均为 `PASS`。
+
+QP-034 证据应在 `scripts/qp034_evidence.py` 所列源码已经干净提交后生成。之后加入证据文件本身不会改变这组源码的摘要，因此发布 commit 可以是审计 commit 的后继；门禁会用源码摘要证明两者包含完全相同的 QP-034 源码，而不是只相信证据中手写的 commit。
+
+当前 QP-034 证据仍为 `FAIL`，所以生产发布会被明确阻断，不会先切换再补证据。
+
+### 合同字段
+
+| 类别 | 匿名读取来源 | 必须不下降的字段 |
+| --- | --- | --- |
+| 自选 | `GET /api/engine/universes` | 总自选数、分组数、每个分组数量 |
+| 行情覆盖 | `GET /api/securities/coverage?include_items=false` | 目录总数、来源身份数、A–D 各层分子与分母、各市场目录及层级计数 |
+| 发布日报 | `GET /api/engine/autopilot/daily-brief` | 是否可用、生成标记、共振标的数、影子盘运行数与虚拟成交数 |
+| 历史记录 | `GET /api/engine/formal-signals?...`、`GET /api/engine/deployments` | 正式信号总数、策略部署数、运行数与虚拟成交汇总 |
+| 模拟账本 | `GET /api/engine/autopilot/status`、`GET /api/engine/deployments/{id}/virtual-account` | 策略数、运行数、虚拟成交/成交单/账本订单/净值曲线/信号记录数 |
+| 子系统 | `GET /api/settings/health` | 每个 `subsystems_v2` 的坏状态不得从 0 变 1，坏状态总数与阻断数不得增加 |
+
+模拟账本固定使用发布前快照中“虚拟成交数最多”的策略，发布后复读同一个策略 ID；ID 变化按失败处理。合同同时要求覆盖接口返回 `coverage.items_included=false` 与 `quote_requests_issued=0`；接口若返回逐条标的本身或非零行情请求数，快照直接判失败。核心目录、自选总数和覆盖层级字段发布后消失也按失败处理，不能把字段缺失当成合法的 0；只有获批隐私重置中明确被移除的自选分组可按移除处理。
+
+### 管理员数据
+
+以下接口需要管理员登录，必须由 `QP030_ADMIN_SESSION_COOKIE` 对应的真实会话来核验；脚本会逐个读取并把结果绑定到前后快照，不会以 0、样例数据或本地值补齐：
+
+- `GET /api/workbench/watchlist`
+- `GET /api/workbench/watchlist/groups`
+- `GET /api/workbench/watchlist/import/runs`
+- `GET /api/trading/portfolio/overview`
+- `GET /api/reports/daily`
+- `GET /api/signals/daily-brief`
+
+任何管理员接口被匿名读取到 HTTP 200 都属于严重失败，发布会立即阻断，不会降级为“未验证”。未提供管理员会话时，HTTP 401/403 只能证明匿名边界存在，管理员字段仍记为 `unverified`；只要 `unverified` 非空，预发布门禁便拒绝。管理员 Cookie 已配置但被接口拒绝时属于硬失败，不会伪装成“未验证”。`PARTIAL` 只是诊断状态，不能放行生产。
+
+每份快照还必须带有本次发布的 commit、新旧网页部署 ID、新旧引擎部署 ID、随机 nonce、源码摘要和抓取时间。比较时会拒绝不同 URL、不同 commit、不同部署 ID、不同源码摘要、重复或倒序时间，以及旧快照复用。
+
+### 一次性隐私目录重置例外
+
+默认要求目录、来源身份数、自选与分组不下降。经批准的隐私目录重置可以在一次发布中把公开目录从 721 条降为 32 条；只有同时满足以下条件才启用：
+
+```text
+QP_PRIVACY_CATALOG_RESET_APPROVED=1
+pre_catalog_count >= 721
+post_catalog_count == 32
+```
+
+例外只放宽覆盖接口中与内置目录直接相关的计数（目录总数、来源身份数、A–D 各层、各市场目录/层级及逐条排除原因）。排除原因会随目录成分改变而出现或消失，不能拿旧目录的原始排除数直接约束新公开样例。公开自选样例总数与分组数、个人自选总数与分组数、日报、历史、模拟账本、子系统故障和其他字段都不在例外范围，仍按非回归处理。实际使用时日志和 JSON 报告会明确写入：
+
+重置后仍要求公开目录不少于 32 条，A–D 四层均不得归零；A 层至少 32 条，B/C/D 至少 1 条，各层分母必须等于公开目录总数且分子不得超过分母。分组比较按稳定分组 ID 逐个比较数量，某一个分组下降不能用另一个分组增加来抵消。
+
+```text
+privacy reset exception used: 721→32
+```
+
+下一次发布若目录仍为 32，`pre_catalog_count < 721`，例外不会再启用。
+
+GitHub Actions 从仓库变量 `QP_PRIVACY_CATALOG_RESET_APPROVED` 读取这个开关。只在获批的那一次发布设为 `1`，发布完成后立即删除该变量，避免后续发布误用。
+
+### 本地复跑
+
+`--source-digest`、`--expected-source-digest` 和 `--qp034-source-digest` 必须是 64 位 SHA-256 十六进制摘要，不能使用 `example` 之类的占位值。先根据当前提交生成实际摘要；下面注释中的值仅展示合法格式。
+
+`capture` 必须同时传入本次发布与上一版的网页、引擎部署 ID；示例中的四个 `dpl_...` 值需要替换为真实部署 ID。`--ledger-deployment-id` 仅在复读已选定的模拟账本时使用。
+
+```bash
+RELEASE_COMMIT="$(git rev-parse HEAD)"
+SOURCE_DIGEST="$(
+  git ls-tree -r --full-tree "$RELEASE_COMMIT" |
+    python3 -c 'import hashlib, sys; print(hashlib.sha256(sys.stdin.buffer.read()).hexdigest())'
+)"
+QP034_SOURCE_DIGEST="$(
+  python3 scripts/qp030_release_contract.py qp034-source-digest \
+    --commit "$RELEASE_COMMIT"
+)"
+# 64 位摘要格式示例：0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+
+# 只读抓取当前线上快照
+python3 scripts/qp030_release_contract.py capture \
+  --base-url https://quantpilot-ai-rust.vercel.app \
+  --label local-preflight \
+  --release-commit "$RELEASE_COMMIT" \
+  --deployment-id dpl_exampleweb \
+  --engine-deployment-id dpl_exampleengine \
+  --previous-deployment-id dpl_examplepreviousweb \
+  --previous-engine-deployment-id dpl_examplepreviousengine \
+  --nonce 0123456789abcdef0123456789abcdef \
+  --source-digest "$SOURCE_DIGEST" \
+  --output /tmp/qp030-before.json
+
+# 比较两份快照
+python3 scripts/qp030_release_contract.py compare \
+  --before /tmp/qp030-before.json \
+  --after /tmp/qp030-after.json \
+  --require-identity \
+  --expected-commit "$RELEASE_COMMIT" \
+  --expected-source-digest "$SOURCE_DIGEST" \
+  --expected-base-url https://quantpilot-ai-rust.vercel.app \
+  --qp034-source-digest "$QP034_SOURCE_DIGEST" \
+  --report /tmp/qp030-report.json
+
+# 单独检查 QP-034 发布门禁
+python3 scripts/qp030_release_contract.py qp034-gate \
+  --release-commit "$RELEASE_COMMIT" \
+  --source-digest "$QP034_SOURCE_DIGEST"
+```
+
+退出码：`0` 为全部合同项已验证且无回归；`1` 为下降、新违规、管理员项未验证、QP-034 未通过或快照身份不完整。发布脚本只接受 `0`，不接受 `2` 或其他条件放行。合成样本与反例测试位于 `backend/tests/test_qp030_release_contract.py`。
 
 ## 生产安全与定时任务运维清单
 

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from typing import Any, Dict, List, Optional
-from schemas.common import FlexibleSchema
+from schemas.common import FactorAvailabilityItem, FlexibleSchema
 
 
 class StrategySpecItem(FlexibleSchema):
@@ -41,6 +41,7 @@ class BacktestRunResponse(FlexibleSchema):
     trades: List[Dict[str, Any]] = []
     research_verdict: Optional[Dict[str, Any]] = None
     experiment_trial: Optional[Dict[str, Any]] = None
+    factor_availability: List[FactorAvailabilityItem] = []
     request: Optional[Dict[str, Any]] = None
     completed_at: Optional[str] = None
 
@@ -61,6 +62,7 @@ class BacktestRuntimeHealthResponse(FlexibleSchema):
 
 class WalkForwardResponse(FlexibleSchema):
     success: bool
+    result_id: str
     symbol: str
     strategy_id: str
     verdict: str
@@ -68,6 +70,8 @@ class WalkForwardResponse(FlexibleSchema):
     folds: List[Dict[str, Any]] = []
     summary: Dict[str, Any] = {}
     period: str
+    request: Dict[str, Any] = {}
+    factor_availability: List[FactorAvailabilityItem] = []
     completed_at: str
 
 

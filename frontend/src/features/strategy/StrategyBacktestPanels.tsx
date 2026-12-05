@@ -31,6 +31,12 @@ import type {
 } from "@/lib/api";
 import { Button, EmptyBlock, Pill, Sparkline, fmtNumber, type PillTone } from "@/components/ui";
 import { usePreferences } from "@/lib/preferences";
+import {
+  factorAvailabilityLabel,
+  factorAvailabilityTone,
+  factorAvailabilityWindow,
+  summarizeFactorAvailability,
+} from "./factorAvailability";
 
 /* =========================== 任务四态（未运行/执行中/已完成/失败） =========================== */
 
@@ -354,7 +360,9 @@ export function DrawdownCard({ result, running }: { result: EnginePortfolioBackt
           <Pill tone="neutral">历史回测</Pill>
         </h2>
         {result ? (
-          <span className="num text-nano text-muted">最深回撤 -{result.metrics.max_drawdown_pct}%</span>
+          <span className="num text-nano text-muted">
+            最深回撤 {result.metrics.max_drawdown_pct == null ? "不可用" : `-${result.metrics.max_drawdown_pct}%`}
+          </span>
         ) : null}
       </div>
 
@@ -525,7 +533,9 @@ function OosSection({
                   {row.metrics.total_return_pct >= 0 ? "+" : ""}
                   {row.metrics.total_return_pct}%
                 </td>
-                <td className="num py-1.5 text-right text-negative">-{row.metrics.max_drawdown_pct}%</td>
+                <td className="num py-1.5 text-right text-negative">
+                  {row.metrics.max_drawdown_pct == null ? "—" : `-${row.metrics.max_drawdown_pct}%`}
+                </td>
                 <td className="num py-1.5 text-right text-ink">{fmtNumber(row.metrics.sharpe_ratio, 2)}</td>
               </tr>
             ))}
@@ -898,6 +908,47 @@ export function SecondaryMetricsStrip({ result }: { result: EnginePortfolioBackt
       <span>
         滑点<span className="num ml-1 text-inkSoft">{fmtNumber(m.total_slippage, 2)}</span>
       </span>
+    </div>
+  );
+}
+
+export function FactorAvailabilityStrip({
+  result,
+}: {
+  result: EnginePortfolioBacktestResponse | EngineEvolutionRunResponse | null;
+}) {
+  if (!result) return null;
+  const summary = summarizeFactorAvailability(result.factor_availability);
+  if (summary.total === 0) {
+    return (
+      <div className="rounded-subcard border border-caution/30 bg-caution/5 px-3 py-1.5 text-nano text-caution">
+        后端未返回本次组合回测的因子可得性，不能据此确认任何因子已验证。
+      </div>
+    );
+  }
+  return (
+    <div className="rounded-subcard border border-line bg-panelAlt/45 px-3 py-1.5 text-nano">
+      <div className="flex flex-wrap items-center gap-1.5 text-muted">
+        <span className="font-medium text-ink">因子可得性</span>
+        <span>
+          已实际参与 {summary.used}/{summary.total} · 不可得 {summary.unavailable} · 样本不足{" "}
+          {summary.insufficient}
+        </span>
+        {summary.dataAsOf ? <span>数据截至 {summary.dataAsOf}</span> : null}
+      </div>
+      <div className="mt-1 flex flex-wrap gap-1.5">
+        {result.factor_availability?.map((item) => (
+          <span
+            key={item.factor_id}
+            className="inline-flex flex-wrap items-center gap-1 rounded border border-line bg-panel px-1.5 py-0.5"
+            title={`${item.reason_zh}\n${factorAvailabilityWindow(item)}`}
+          >
+            <Pill tone={factorAvailabilityTone(item)}>{factorAvailabilityLabel(item)}</Pill>
+            <span className="text-inkSoft">{item.name_zh}</span>
+            <span className="font-mono text-muted">{item.factor_id}</span>
+          </span>
+        ))}
+      </div>
     </div>
   );
 }

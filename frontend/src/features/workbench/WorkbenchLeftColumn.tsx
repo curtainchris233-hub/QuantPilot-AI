@@ -19,7 +19,7 @@ export function WorkbenchLeftColumn({ wb }: { wb: WorkbenchState }) {
   } = wb;
 
   return (
-    <div className="xl:col-span-5">
+    <div className="min-w-0">
       {!viewerReady ? (
         <Card>
           <LoadingBlock label="正在核对工作台访问模式…" rows={3} />

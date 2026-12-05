@@ -8,6 +8,7 @@ import {
   testUnifiedNotification,
   type SystemReliabilityStatus,
 } from "@/lib/api";
+import { describeNotificationTest } from "@/features/settings/notificationTestCopy";
 import {
   Button,
   Card,
@@ -111,28 +112,8 @@ export function SystemReliabilityCard() {
     try {
       const res = await testUnifiedNotification(channel ? [channel] : undefined);
       await load();
-      if (res.sent_count > 0) {
-        toast({
-          tone: "success",
-          title: `统一通道测试成功（已送达 ${res.sent_count} 路）`,
-          description:
-            res.failed_count > 0
-              ? `另有 ${res.failed_count} 路推送失败，请查看推送台账。`
-              : "已写入统一推送台账并记录端到端延迟。",
-        });
-      } else if (res.unconfigured_count > 0 && res.failed_count === 0) {
-        toast({
-          tone: "warn",
-          title: "目标通知通道尚未配置",
-          description: "系统已如实记录 NOT_CONFIGURED，请在服务端 .env 配置对应凭据。",
-        });
-      } else {
-        toast({
-          tone: "danger",
-          title: "统一通道测试未送达",
-          description: `失败 ${res.failed_count} 路 · 未配置 ${res.unconfigured_count} 路，请排查服务端凭据或网络。`,
-        });
-      }
+      const notice = describeNotificationTest(res);
+      toast({ tone: notice.tone, title: notice.title, description: notice.description });
     } catch (e) {
       toast({
         tone: "danger",
@@ -250,7 +231,7 @@ export function SystemReliabilityCard() {
                 {fmtMs(status.latency_sla.handoff_p95_ms)}
               </div>
               <div className="num mt-1 text-nano text-muted">
-                样本数 {status.latency_sla.sample_count} · 确认→送达 P50{" "}
+                样本数 {status.latency_sla.sample_count} · 确认→服务商受理 P50{" "}
                 {fmtMs(status.latency_sla.sent_p50_ms)}
               </div>
             </div>

@@ -1,6 +1,10 @@
-import type { Strategy } from "@/lib/api";
+import type { BacktestResult, Strategy, WalkForwardResponse } from "@/lib/api";
 import { normalizeSymbolInput } from "@/lib/format";
 import type { PillTone } from "@/components/ui";
+import {
+  backtestMatchesStrategyForm,
+  walkForwardMatchesStrategyForm,
+} from "./strategyTaskIdentity";
 
 export const DENSE_TABLE = "[&_th]:py-1";
 export const METRIC_GRID =
@@ -101,6 +105,43 @@ export function verdictTone(verdict: string): PillTone {
   if (verdict === "OVERFIT_WARN") return "caution";
   if (verdict === "NEGATIVE_EXPECTANCY") return "negative";
   return "neutral";
+}
+
+export function isCurrentBacktestTask(
+  form: StrategyForm,
+  result: LoadState<BacktestResult>,
+): boolean {
+  if (result.state !== "ready") return false;
+  return backtestMatchesStrategyForm(form, result.data);
+}
+
+export function isCurrentWalkForwardTask(
+  form: StrategyForm,
+  result: LoadState<BacktestResult>,
+  walkForward: LoadState<WalkForwardResponse>,
+  wfSplits: string,
+): boolean {
+  if (
+    result.state !== "ready" ||
+    walkForward.state !== "ready" ||
+    !backtestMatchesStrategyForm(form, result.data)
+  ) {
+    return false;
+  }
+  return walkForwardMatchesStrategyForm(form, result.data, walkForward.data, wfSplits);
+}
+
+export function walkForwardUnlocksPaper(
+  form: StrategyForm,
+  result: LoadState<BacktestResult>,
+  walkForward: LoadState<WalkForwardResponse>,
+  wfSplits: string,
+): boolean {
+  return (
+    isCurrentWalkForwardTask(form, result, walkForward, wfSplits) &&
+    walkForward.state === "ready" &&
+    walkForward.data.verdict === "EXPECTANCY_PASS"
+  );
 }
 
 export function parseLabTab(raw: string): LabTab | null {

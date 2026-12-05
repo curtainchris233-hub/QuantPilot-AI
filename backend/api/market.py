@@ -8,7 +8,13 @@ from data_gateway.gateway import gateway
 from data_gateway.faults import describe_provider_health
 from data_gateway.quality import QualityStatus
 from data_gateway.symbols import (
+    SUPPORT_INVALID,
+    SUPPORT_NEEDS_OPTION,
+    SUPPORT_SUPPORTED,
+    SUPPORT_UNRESOLVED,
+    SUPPORT_UNSUPPORTED,
     InvalidSymbolError,
+    classify_instrument,
     has_disallowed_control_or_whitespace,
     resolve_symbol_identity,
 )
@@ -47,6 +53,57 @@ def _invalid_symbol_http(exc: InvalidSymbolError) -> HTTPException:
     )
 
 
+def _instrument_gate_http(classification: Dict[str, str]) -> HTTPException:
+    status = classification.get("support_status") or SUPPORT_UNRESOLVED
+    reason = classification.get("reason_zh") or "当前标的未通过行情身份门禁。"
+    status_code = 400 if status == SUPPORT_INVALID else 422
+    if status == SUPPORT_NEEDS_OPTION:
+        code = "PERMISSION_MISSING"
+    elif status == SUPPORT_UNRESOLVED:
+        code = "UNRESOLVED"
+    elif status == SUPPORT_INVALID:
+        code = "INVALID_SYMBOL"
+    else:
+        code = "UNSUPPORTED"
+    return HTTPException(
+        status_code=status_code,
+        detail={
+            "code": code,
+            "message": reason,
+            "reason_zh": reason,
+            "support_status": status,
+            "instrument_type": classification.get("instrument_type") or "unknown",
+            "symbol": classification.get("input") or "",
+            "canonical_symbol": classification.get("canonical") or "",
+        },
+    )
+
+
+def _require_supported_instrument(symbol: str) -> Dict[str, str]:
+    """Return a provider-routable identity or reject before any network request."""
+    classification = classify_instrument(symbol)
+    if classification.get("support_status") != SUPPORT_SUPPORTED:
+        raise _instrument_gate_http(classification)
+    canonical = str(classification.get("canonical") or "").strip()
+    if not canonical:
+        classification = {
+            **classification,
+            "support_status": SUPPORT_UNRESOLVED,
+            "reason_zh": "标的分类成功但缺少规范代码，无法建立行情路由。",
+        }
+        raise _instrument_gate_http(classification)
+    try:
+        resolve_symbol_identity(canonical)
+    except InvalidSymbolError:
+        classification = {
+            **classification,
+            "support_status": SUPPORT_UNSUPPORTED,
+            "reason_zh": "该指数引用仅用于目录展示，当前行情路由尚不能解析。",
+        }
+        raise _instrument_gate_http(classification)
+    return classification
+
+
 @router.get(
     "/overview",
     response_model=MarketOverviewResponse,
@@ -68,8 +125,10 @@ def get_quote(symbol: str, refresh: bool = False):
     """
     Get real-time / delayed quote with quality status and source provenance.
     """
+    classification = _require_supported_instrument(symbol)
+    canonical = classification["canonical"]
     try:
-        quote = gateway.get_quote(symbol, force_refresh=refresh)
+        quote = gateway.get_quote(canonical, force_refresh=refresh)
     except InvalidSymbolError as exc:
         raise _invalid_symbol_http(exc)
 
@@ -78,7 +137,7 @@ def get_quote(symbol: str, refresh: bool = False):
             status_code=404,
             detail={
                 "code": "QUOTE_UNAVAILABLE",
-                "message": f"Market quote unavailable for {symbol}",
+                "message": f"Market quote unavailable for {canonical}",
             },
         )
     return quote
@@ -110,12 +169,16 @@ def get_batch_quotes(symbols: Optional[str] = Query(None, description="Comma-sep
             raise _invalid_symbol_http(
                 InvalidSymbolError("At least one valid symbol is required.")
             )
-        for tok in raw_tokens:
-            try:
-                resolve_symbol_identity(tok)
-            except InvalidSymbolError as exc:
-                raise _invalid_symbol_http(exc)
-        symbol_list = raw_tokens
+        symbol_list = [
+            _require_supported_instrument(tok)["canonical"]
+            for tok in raw_tokens
+        ]
+
+    if symbols is None:
+        symbol_list = [
+            _require_supported_instrument(tok)["canonical"]
+            for tok in symbol_list
+        ]
 
     if len(symbol_list) > 60:
         symbol_list = symbol_list[:60]
@@ -146,8 +209,10 @@ def get_bars(
     Get historical OHLCV bars for candlestick charts and quantitative calculation.
     Preserves bare Bar[] response shape (H3).
     """
+    classification = _require_supported_instrument(symbol)
+    canonical = classification["canonical"]
     try:
-        bars = gateway.get_historical_bars(symbol, period=period, interval=interval)
+        bars = gateway.get_historical_bars(canonical, period=period, interval=interval)
     except InvalidSymbolError as exc:
         raise _invalid_symbol_http(exc)
     except ValueError as exc:
@@ -161,7 +226,7 @@ def get_bars(
             status_code=404,
             detail={
                 "code": "BARS_UNAVAILABLE",
-                "message": f"Historical bars unavailable for {symbol}",
+                "message": f"Historical bars unavailable for {canonical}",
             },
         )
     return bars
@@ -185,17 +250,18 @@ def get_fundamentals(
     """
     from data_gateway.pit_fundamentals import apply_fundamentals_pit_guard
 
+    canonical = _require_supported_instrument(symbol)["canonical"]
     try:
         if as_of_utc is not None:
             try:
                 snapshot = gateway.get_fundamentals(
-                    symbol, force_refresh=refresh, as_of_utc=as_of_utc
+                    canonical, force_refresh=refresh, as_of_utc=as_of_utc
                 )
             except TypeError:
-                snapshot = gateway.get_fundamentals(symbol, force_refresh=refresh)
+                snapshot = gateway.get_fundamentals(canonical, force_refresh=refresh)
             snapshot = apply_fundamentals_pit_guard(snapshot, as_of_utc=as_of_utc)
         else:
-            snapshot = gateway.get_fundamentals(symbol, force_refresh=refresh)
+            snapshot = gateway.get_fundamentals(canonical, force_refresh=refresh)
     except InvalidSymbolError as exc:
         raise _invalid_symbol_http(exc)
     except ValueError as exc:
@@ -210,7 +276,7 @@ def get_fundamentals(
             status_code=404,
             detail={
                 "code": "FUNDAMENTALS_UNAVAILABLE",
-                "message": f"Fundamental data unavailable for {symbol}",
+                "message": f"Fundamental data unavailable for {canonical}",
                 "fallback_chain_tried": prov.get("fallback_chain_tried", []),
             },
         )
@@ -279,7 +345,7 @@ def get_data_health():
 def get_macro_rates(refresh: bool = Query(False, description="Force refresh Fed H.15 yield curve & SOFR")):
     """
     Authoritative Federal Reserve H.15 US Treasury Yield Curve (3M-30Y, 10Y-2Y spread)
-    and NY Fed SOFR overnight rate (zero API key, OpenBB institutional sources).
+    and NY Fed SOFR field definitions, subject to the registered data-access policy.
     """
     return gateway.get_macro_rates(force_refresh=refresh)
 
@@ -291,8 +357,8 @@ def get_macro_rates(refresh: bool = Query(False, description="Force refresh Fed 
 )
 def get_market_providers_catalog():
     """
-    Full catalog of integrated zero-key & optional-key market data providers
-    (OpenBB institutional + OpenStock resilience telemetry + live cooldown status).
+    Provider transport catalog with policy-backed authorization plus last-observed
+    connectivity telemetry. Connectivity does not imply data-use or display rights.
     """
     return gateway.get_provider_catalog_with_health()
 
@@ -465,16 +531,22 @@ def get_symbol_options_wall(
     """
     from services.options_wall import get_options_wall
 
+    classification = _require_supported_instrument(symbol)
+    canonical = classification["canonical"]
     try:
         spot: Optional[float] = None
-        try:
-            q = gateway.get_quote(symbol, force_refresh=False)
-            px = q.get("price")
-            if isinstance(px, (int, float)) and px > 0 and q.get("quality_status") != QualityStatus.UNAVAILABLE:
-                spot = float(px)
-        except Exception:
-            spot = None
-        return get_options_wall(symbol, spot_price=spot, force_refresh=refresh)
+        if (
+            classification.get("market_code") == "US"
+            and classification.get("instrument_type") in {"equity", "etf"}
+        ):
+            try:
+                q = gateway.get_quote(canonical, force_refresh=False)
+                px = q.get("price")
+                if isinstance(px, (int, float)) and px > 0 and q.get("quality_status") != QualityStatus.UNAVAILABLE:
+                    spot = float(px)
+            except Exception:
+                spot = None
+        return get_options_wall(canonical, spot_price=spot, force_refresh=refresh)
     except InvalidSymbolError as exc:
         raise _invalid_symbol_http(exc)
 
@@ -509,9 +581,10 @@ def get_symbol_guards(symbol: str):
     """
     from services.market_regime import evaluate_crash_halt
 
+    classification = _require_supported_instrument(symbol)
     try:
-        ident = resolve_symbol_identity(symbol)
-        canonical = ident["canonical"]
+        canonical = classification["canonical"]
+        ident = resolve_symbol_identity(canonical)
         bars, bar_prov = gateway.get_bars_with_provenance(
             canonical, period="1mo", interval="1d", force_refresh=False
         )
@@ -640,11 +713,7 @@ async def stream_market_quotes(
     canonical_list: List[str] = []
     seen = set()
     for tok in raw_list:
-        try:
-            ident = resolve_symbol_identity(tok)
-        except InvalidSymbolError as exc:
-            raise _invalid_symbol_http(exc)
-        canon = ident["canonical"]
+        canon = _require_supported_instrument(tok)["canonical"]
         if canon not in seen:
             seen.add(canon)
             canonical_list.append(canon)
@@ -712,16 +781,18 @@ def get_market_snapshot(
     from storage.local_market_store import BarIdentityMismatchError, InvalidSnapshotQueryError
 
     clean_src = source_id.strip() if isinstance(source_id, str) and source_id.strip() else None
-    if clean_src == "USER_IMPORTED" and not bool(getattr(request.state, "can_access_private_data", True)):
+    can_access_private_data = bool(getattr(request.state, "can_access_private_data", False))
+    if clean_src == "USER_IMPORTED" and not can_access_private_data:
         raise QuantPilotHttpError(
             status_code=403,
             code="ADMIN_ROLE_REQUIRED",
             detail="ADMIN_ROLE_REQUIRED",
         )
 
+    canonical = _require_supported_instrument(symbol)["canonical"]
     try:
         snap = gateway.get_or_fetch_market_snapshot(
-            symbol,
+            canonical,
             interval=interval,
             adjustment=adjustment,
             period=period,
@@ -732,6 +803,7 @@ def get_market_snapshot(
             dataset_version=dataset_version,
             snapshot_id=snapshot_id,
             refresh=refresh,
+            allow_user_imported=can_access_private_data,
         )
     except InvalidSymbolError as exc:
         raise _invalid_symbol_http(exc)
@@ -752,7 +824,7 @@ def get_market_snapshot(
         raise QuantPilotHttpError(
             status_code=404,
             code="SNAPSHOT_UNAVAILABLE",
-            detail=f"Market snapshot unavailable for {symbol}",
+            detail=f"Market snapshot unavailable for {canonical}",
         )
     return snap
 
@@ -946,9 +1018,10 @@ def export_market_dataset(
         local_market_store,
     )
 
+    canonical = _require_supported_instrument(symbol)["canonical"]
     try:
         exported = local_market_store.export_dataset_bytes(
-            symbol=symbol,
+            symbol=canonical,
             interval=interval,
             source_id=source_id,
             adjustment=adjustment,
@@ -1000,9 +1073,10 @@ def get_symbol_data_quality(
     """Run unified OHLCV structural, outlier, gap, freshness, and fundamental coverage audit (V2.0 Phase 1)."""
     from data_gateway.anomaly import audit_symbol_data_quality
 
+    canonical = _require_supported_instrument(symbol)["canonical"]
     try:
         return audit_symbol_data_quality(
-            symbol,
+            canonical,
             period=period,
             interval=interval,
             gateway_instance=gateway,
@@ -1034,11 +1108,7 @@ def trigger_market_incremental_sync(payload: Dict[str, Any] = Body(default={})):
         for tok in raw_symbols:
             if not isinstance(tok, str) or not tok.strip():
                 continue
-            try:
-                resolve_symbol_identity(tok.strip())
-            except InvalidSymbolError as exc:
-                raise _invalid_symbol_http(exc)
-            symbol_list.append(tok.strip())
+            symbol_list.append(_require_supported_instrument(tok.strip())["canonical"])
     elif pool_id:
         from api.screener import MARKET_POOLS
 
@@ -1048,11 +1118,20 @@ def trigger_market_incremental_sync(payload: Dict[str, Any] = Body(default={})):
                 status_code=400,
                 detail={"code": "UNKNOWN_POOL", "message": f"未知标的池：{pool_id}"},
             )
-        symbol_list = list(pool_cfg["symbols"])
+        symbol_list = [
+            _require_supported_instrument(tok)["canonical"]
+            for tok in pool_cfg["symbols"]
+        ]
     else:
         from runtime_config import get_runtime_config
 
-        symbol_list = list(get_runtime_config().get("default_universe") or settings.DEFAULT_UNIVERSE)
+        symbol_list = [
+            _require_supported_instrument(tok)["canonical"]
+            for tok in (
+                get_runtime_config().get("default_universe")
+                or settings.DEFAULT_UNIVERSE
+            )
+        ]
 
     try:
         return gateway.sync_universe_incremental(

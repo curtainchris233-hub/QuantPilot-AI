@@ -25,8 +25,10 @@ from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 
 import database
+from data_gateway.pit_release_gate import assert_pit_release_allowed
 from engine.builtin_portfolio_adapters import compile_builtin_portfolio_spec
 from engine.deployments.deployment_runner import (
+    build_public_deployment_query,
     list_formal_signals_ledger,
     serialize_deployment,
     serialize_formal_signal,
@@ -41,6 +43,7 @@ from models.engine_models import (
     EngineStrategyVersion,
     EngineVirtualOrder,
     EngineVirtualValuation,
+    STRATEGY_VISIBILITY_PUBLIC,
 )
 from sentinel.email_providers import email_config_public, resolve_alert_recipients
 
@@ -648,6 +651,8 @@ def _iso_utc(dt: Optional[datetime]) -> Optional[str]:
 
 _FLEET_SEED_LOCK = threading.Lock()
 _PG_FLEET_ADVISORY_LOCK_KEY = 705501
+_SYSTEM_SEED_OWNER_ID = "system"
+_SYSTEM_SEED_TEMPLATE_PREFIX = "system_seed_"
 
 
 def _acquire_pg_fleet_advisory_lock(db: Any) -> None:
@@ -657,6 +662,268 @@ def _acquire_pg_fleet_advisory_lock(db: Any) -> None:
             db.execute(text("SELECT pg_advisory_xact_lock(:k)"), {"k": _PG_FLEET_ADVISORY_LOCK_KEY})
     except Exception:
         pass
+
+
+def _seed_template_id(spec: Mapping[str, Any], code_hash: str) -> str:
+    """Return a stable, non-autopilot namespace for a content-addressed system seed."""
+    canonical = str(spec.get("template_id") or "strategy").strip()
+    digest = str(code_hash or "").strip()[:16]
+    return f"{_SYSTEM_SEED_TEMPLATE_PREFIX}{canonical}_{digest}"[:120]
+
+
+def _query_system_seed_version(
+    db: Any,
+    *,
+    template_id: str,
+    kind: str,
+    source_code_snapshot: str,
+    code_hash: str,
+    params_dict: Mapping[str, Any],
+    universe_ref: str,
+    benchmark_symbol: str,
+) -> Optional[EngineStrategyVersion]:
+    expected_params_json = json.dumps(dict(params_dict), ensure_ascii=False, sort_keys=True)
+    candidates = (
+        db.query(EngineStrategyVersion)
+        .filter(
+            EngineStrategyVersion.template_id == template_id,
+            EngineStrategyVersion.owner_id == _SYSTEM_SEED_OWNER_ID,
+            EngineStrategyVersion.visibility == STRATEGY_VISIBILITY_PUBLIC,
+            EngineStrategyVersion.is_archived.is_(False),
+        )
+        .order_by(EngineStrategyVersion.id.asc())
+        .all()
+    )
+    for row in candidates:
+        if (
+            str(row.code_hash or "") == code_hash
+            and str(row.source_code_snapshot or "") == source_code_snapshot
+            and str(row.params_json or "") == expected_params_json
+            and str(row.kind or "") == kind
+            and str(row.universe_ref or "") == universe_ref
+            and str(row.benchmark_symbol or "") == benchmark_symbol
+        ):
+            return row
+    return None
+
+
+def _resolve_system_seed_version(
+    db: Any,
+    *,
+    spec: Mapping[str, Any],
+    kind: str,
+    src_json: str,
+    code_hash: str,
+    params_dict: Mapping[str, Any],
+    oos_json: Optional[str],
+    hold_json: Optional[str],
+    verdict: str,
+    verdict_summary: str,
+) -> tuple[EngineStrategyVersion, bool]:
+    """Reuse only an exact system-owned seed; never adopt or mutate caller-owned rows."""
+    canonical_tpl = str(spec["template_id"])
+    query_kwargs = {
+        "kind": kind,
+        "source_code_snapshot": src_json,
+        "code_hash": code_hash,
+        "params_dict": params_dict,
+        "universe_ref": str(spec["universe_ref"]),
+        "benchmark_symbol": str(spec["benchmark_symbol"]),
+    }
+    exact = _query_system_seed_version(
+        db,
+        template_id=canonical_tpl,
+        **query_kwargs,
+    )
+    if exact is not None:
+        return exact, False
+
+    canonical_occupied = (
+        db.query(EngineStrategyVersion.id)
+        .filter(
+            EngineStrategyVersion.template_id == canonical_tpl,
+        )
+        .first()
+        is not None
+    )
+    seed_tpl = _seed_template_id(spec, code_hash) if canonical_occupied else canonical_tpl
+    exact = _query_system_seed_version(
+        db,
+        template_id=seed_tpl,
+        **query_kwargs,
+    )
+    if exact is not None:
+        return exact, False
+    namespace_occupied = (
+        db.query(EngineStrategyVersion.id)
+        .filter(EngineStrategyVersion.template_id == seed_tpl)
+        .first()
+        is not None
+    )
+    if namespace_occupied:
+        raise ValueError(f"系统种子模板命名空间被占用且内容不匹配：{seed_tpl}")
+
+    ver = EngineStrategyVersion(
+        owner_id=_SYSTEM_SEED_OWNER_ID,
+        visibility=STRATEGY_VISIBILITY_PUBLIC,
+        template_id=seed_tpl,
+        version_tag=str(spec["version_tag"]),
+        name_zh=str(spec["name_zh"]),
+        kind=kind,
+        universe_ref=str(spec["universe_ref"]),
+        benchmark_symbol=str(spec["benchmark_symbol"]),
+        code_hash=code_hash,
+        source_code_snapshot=src_json,
+        params_json=json.dumps(dict(params_dict), ensure_ascii=False, sort_keys=True),
+        metrics_oos_json=oos_json,
+        metrics_holdout_json=hold_json,
+        verdict=verdict,
+        verdict_summary_zh=verdict_summary,
+        lifecycle_status="PAPER",
+        note_zh=str(spec["summary_plain_zh"]),
+        is_archived=False,
+    )
+    try:
+        with db.begin_nested():
+            db.add(ver)
+            db.flush()
+    except IntegrityError:
+        ver = _query_system_seed_version(
+            db,
+            template_id=seed_tpl,
+            **query_kwargs,
+        )
+        if ver is None:
+            raise
+        return ver, False
+    return ver, True
+
+
+def _system_seed_deployment_matches(
+    dep: EngineDeployment,
+    *,
+    spec: Mapping[str, Any],
+    version_id: int,
+    name_zh: str,
+) -> bool:
+    return bool(
+        str(dep.owner_id or "") == _SYSTEM_SEED_OWNER_ID
+        and str(dep.visibility or "") == STRATEGY_VISIBILITY_PUBLIC
+        and int(dep.version_id) == int(version_id)
+        and str(dep.mode or "") == "VIRTUAL_PAPER"
+        and str(dep.name_zh or "") == name_zh
+        and str(dep.universe_ref or "") == str(spec["universe_ref"])
+        and str(dep.benchmark_symbol or "") == str(spec["benchmark_symbol"])
+        and str(dep.timeframe or "") == "1d"
+        and abs(float(dep.initial_capital) - float(spec["initial_capital"])) <= 1e-6
+        and abs(float(dep.max_allowed_dd_pct) - float(spec["max_allowed_dd_pct"])) <= 1e-6
+        and bool(dep.realistic_costs)
+        and not bool(dep.is_archived)
+    )
+
+
+def _resolve_system_seed_deployment(
+    db: Any,
+    *,
+    spec: Mapping[str, Any],
+    version_id: int,
+) -> tuple[EngineDeployment, bool]:
+    """Create or reuse only a public system-owned deployment for the exact seed version."""
+    canonical_name = str(spec["name_zh"])
+    fallback_name = f"{canonical_name}（系统种子）"[:140]
+    versioned_name = f"{canonical_name[:110]}（系统种子 {int(version_id)}）"[:140]
+    for name_zh in (canonical_name, fallback_name, versioned_name):
+        candidates = (
+            db.query(EngineDeployment)
+            .filter(
+                EngineDeployment.version_id == int(version_id),
+                EngineDeployment.mode == "VIRTUAL_PAPER",
+                EngineDeployment.name_zh == name_zh,
+                EngineDeployment.owner_id == _SYSTEM_SEED_OWNER_ID,
+                EngineDeployment.visibility == STRATEGY_VISIBILITY_PUBLIC,
+                EngineDeployment.is_archived.is_(False),
+            )
+            .order_by(EngineDeployment.id.asc())
+            .all()
+        )
+        for candidate in candidates:
+            if _system_seed_deployment_matches(
+                candidate,
+                spec=spec,
+                version_id=version_id,
+                name_zh=name_zh,
+            ):
+                return candidate, False
+
+    name_zh = canonical_name
+    collision = (
+        db.query(EngineDeployment.id)
+        .filter(
+            EngineDeployment.version_id == int(version_id),
+            EngineDeployment.mode == "VIRTUAL_PAPER",
+            EngineDeployment.name_zh == canonical_name,
+            EngineDeployment.is_archived.is_(False),
+        )
+        .first()
+        is not None
+    )
+    if collision:
+        name_zh = versioned_name
+
+    assert_pit_release_allowed()
+    init_cap = float(spec["initial_capital"])
+    dep = EngineDeployment(
+        owner_id=_SYSTEM_SEED_OWNER_ID,
+        visibility=STRATEGY_VISIBILITY_PUBLIC,
+        name_zh=name_zh,
+        version_id=int(version_id),
+        mode="VIRTUAL_PAPER",
+        universe_ref=str(spec["universe_ref"]),
+        benchmark_symbol=str(spec["benchmark_symbol"]),
+        timeframe="1d",
+        initial_capital=init_cap,
+        cash=init_cap,
+        current_equity=init_cap,
+        peak_equity=init_cap,
+        max_drawdown_pct=0.0,
+        max_allowed_dd_pct=float(spec["max_allowed_dd_pct"]),
+        realistic_costs=True,
+        status="RUNNING",
+        guardian_state="HEALTHY",
+        guardian_reason_zh="自动影子盘默认已启动，等待最新闭合日线推演并自动记账模拟单。",
+        last_watermark_date=None,
+        last_summary_zh="默认自动影子虚拟盘已就绪，等待定时巡检或管理员触发更新。",
+        is_archived=False,
+    )
+    try:
+        with db.begin_nested():
+            db.add(dep)
+            db.flush()
+    except IntegrityError:
+        candidates = (
+            db.query(EngineDeployment)
+            .filter(
+                EngineDeployment.version_id == int(version_id),
+                EngineDeployment.mode == "VIRTUAL_PAPER",
+                EngineDeployment.name_zh.in_((canonical_name, fallback_name, versioned_name)),
+                EngineDeployment.owner_id == _SYSTEM_SEED_OWNER_ID,
+                EngineDeployment.visibility == STRATEGY_VISIBILITY_PUBLIC,
+                EngineDeployment.is_archived.is_(False),
+            )
+            .order_by(EngineDeployment.id.asc())
+            .all()
+        )
+        for candidate in candidates:
+            candidate_name = str(candidate.name_zh or "")
+            if _system_seed_deployment_matches(
+                candidate,
+                spec=spec,
+                version_id=version_id,
+                name_zh=candidate_name,
+            ):
+                return candidate, False
+        raise
+    return dep, True
 
 
 def dedupe_default_shadow_fleet(*, dry_run: bool = False) -> Dict[str, Any]:
@@ -673,7 +940,7 @@ def dedupe_default_shadow_fleet(*, dry_run: bool = False) -> Dict[str, Any]:
             db.query(EngineStrategyVersion)
             .filter(
                 EngineStrategyVersion.is_archived.is_(False),
-                EngineStrategyVersion.template_id.like("autopilot_%"),
+                EngineStrategyVersion.owner_id == _SYSTEM_SEED_OWNER_ID,
             )
             .order_by(EngineStrategyVersion.id.asc())
             .all()
@@ -696,7 +963,11 @@ def dedupe_default_shadow_fleet(*, dry_run: bool = False) -> Dict[str, Any]:
         seen_named_dep: Dict[tuple[int, str, str], int] = {}
         active_deps = (
             db.query(EngineDeployment)
-            .filter(EngineDeployment.is_archived == False)  # noqa: E712
+            .filter(
+                EngineDeployment.is_archived == False,  # noqa: E712
+                EngineDeployment.owner_id == _SYSTEM_SEED_OWNER_ID,
+                EngineDeployment.visibility == STRATEGY_VISIBILITY_PUBLIC,
+            )
             .order_by(EngineDeployment.id.asc())
             .all()
         )
@@ -745,44 +1016,19 @@ def dedupe_default_shadow_fleet(*, dry_run: bool = False) -> Dict[str, Any]:
 def ensure_default_shadow_fleet() -> Dict[str, Any]:
     """Atomically & idempotently ensure the default Virtual-Paper shadow strategies & deployments exist.
 
-    Uses a 1-query fast-path when all default templates already have active deployments, and falls back to
-    process lock + PostgreSQL `pg_advisory_xact_lock` + DB partial unique indexes so concurrent serverless
-    cold starts NEVER create duplicate strategy rows (DATA-01).
+    System seeds are content-addressed and independently owned. Caller versions, deployments, visibility and
+    ownership are never adopted or mutated; a reserved system namespace is used when the canonical template id
+    is already occupied.
     """
     database.ensure_engine_tables()
-    expected_templates = {spec["template_id"] for spec in DEFAULT_SHADOW_FLEET}
     with _FLEET_SEED_LOCK:
         db = database.SessionLocal()
         created_versions = 0
         created_deployments = 0
         deployment_ids: List[int] = []
         try:
-            existing_rows = (
-                db.query(EngineStrategyVersion.template_id, EngineDeployment.id)
-                .join(EngineDeployment, EngineDeployment.version_id == EngineStrategyVersion.id)
-                .filter(
-                    EngineStrategyVersion.is_archived.is_(False),
-                    EngineStrategyVersion.template_id.in_(expected_templates),
-                    EngineDeployment.mode == "VIRTUAL_PAPER",
-                    EngineDeployment.is_archived.is_(False),
-                )
-                .order_by(EngineDeployment.id.asc())
-                .all()
-            )
-            seen_templates: dict[str, int] = {}
-            for tpl_id, dep_id in existing_rows:
-                key = str(tpl_id or "")
-                if key and key not in seen_templates:
-                    seen_templates[key] = int(dep_id)
-            if expected_templates.issubset(seen_templates.keys()):
-                return {
-                    "ensured": True,
-                    "created_versions": 0,
-                    "created_deployments": 0,
-                    "default_deployment_ids": [seen_templates[spec["template_id"]] for spec in DEFAULT_SHADOW_FLEET],
-                }
-
             _acquire_pg_fleet_advisory_lock(db)
+            assert_pit_release_allowed()
             bench_manifest = load_shadow_fleet_benchmarks()
             bench_by_tpl = bench_manifest.get("strategies") or {}
             for spec in DEFAULT_SHADOW_FLEET:
@@ -804,103 +1050,28 @@ def ensure_default_shadow_fleet() -> Dict[str, Any]:
                     else None
                 )
 
-                ver = (
-                    db.query(EngineStrategyVersion)
-                    .filter(
-                        EngineStrategyVersion.template_id == tpl_id,
-                        EngineStrategyVersion.is_archived.is_(False),
-                    )
-                    .order_by(EngineStrategyVersion.id.asc())
-                    .first()
+                ver, version_created = _resolve_system_seed_version(
+                    db,
+                    spec=spec,
+                    kind=kind,
+                    src_json=src_json,
+                    code_hash=code_hash,
+                    params_dict=params_dict,
+                    oos_json=oos_json,
+                    hold_json=hold_json,
+                    verdict=honest_verdict,
+                    verdict_summary=verdict_summary,
                 )
-                if ver is None:
-                    try:
-                        with db.begin_nested():
-                            ver = EngineStrategyVersion(
-                                template_id=tpl_id,
-                                version_tag=spec["version_tag"],
-                                name_zh=spec["name_zh"],
-                                kind=kind,
-                                universe_ref=spec["universe_ref"],
-                                benchmark_symbol=spec["benchmark_symbol"],
-                                code_hash=code_hash,
-                                source_code_snapshot=src_json,
-                                params_json=json.dumps(params_dict, ensure_ascii=False, sort_keys=True),
-                                metrics_oos_json=oos_json,
-                                metrics_holdout_json=hold_json,
-                                verdict=honest_verdict,
-                                verdict_summary_zh=verdict_summary,
-                                lifecycle_status="PAPER",
-                                note_zh=spec["summary_plain_zh"],
-                                is_archived=False,
-                            )
-                            db.add(ver)
-                            db.flush()
-                            created_versions += 1
-                    except IntegrityError:
-                        ver = (
-                            db.query(EngineStrategyVersion)
-                            .filter(
-                                EngineStrategyVersion.template_id == tpl_id,
-                                EngineStrategyVersion.is_archived.is_(False),
-                            )
-                            .order_by(EngineStrategyVersion.id.asc())
-                            .first()
-                        )
-                if ver is None:
-                    continue
-
-                dep = (
-                    db.query(EngineDeployment)
-                    .filter(
-                        EngineDeployment.version_id == ver.id,
-                        EngineDeployment.mode == "VIRTUAL_PAPER",
-                        EngineDeployment.is_archived.is_(False),
-                    )
-                    .order_by(EngineDeployment.id.asc())
-                    .first()
+                if version_created:
+                    created_versions += 1
+                dep, deployment_created = _resolve_system_seed_deployment(
+                    db,
+                    spec=spec,
+                    version_id=int(ver.id),
                 )
-                if dep is None:
-                    init_cap = float(spec["initial_capital"])
-                    try:
-                        with db.begin_nested():
-                            dep = EngineDeployment(
-                                name_zh=spec["name_zh"],
-                                version_id=ver.id,
-                                mode="VIRTUAL_PAPER",
-                                universe_ref=spec["universe_ref"],
-                                benchmark_symbol=spec["benchmark_symbol"],
-                                timeframe="1d",
-                                initial_capital=init_cap,
-                                cash=init_cap,
-                                current_equity=init_cap,
-                                peak_equity=init_cap,
-                                max_drawdown_pct=0.0,
-                                max_allowed_dd_pct=float(spec["max_allowed_dd_pct"]),
-                                realistic_costs=True,
-                                status="RUNNING",
-                                guardian_state="HEALTHY",
-                                guardian_reason_zh="自动影子盘默认已启动，等待最新闭合日线推演并自动记账模拟单。",
-                                last_watermark_date=None,
-                                last_summary_zh="默认自动影子虚拟盘已就绪，等待定时巡检或管理员触发更新。",
-                                is_archived=False,
-                            )
-                            db.add(dep)
-                            db.flush()
-                            created_deployments += 1
-                    except IntegrityError:
-                        dep = (
-                            db.query(EngineDeployment)
-                            .filter(
-                                EngineDeployment.version_id == ver.id,
-                                EngineDeployment.mode == "VIRTUAL_PAPER",
-                                EngineDeployment.is_archived.is_(False),
-                            )
-                            .order_by(EngineDeployment.id.asc())
-                            .first()
-                        )
-                if dep is not None:
-                    deployment_ids.append(int(dep.id))
+                if deployment_created:
+                    created_deployments += 1
+                deployment_ids.append(int(dep.id))
 
             if created_versions or created_deployments:
                 db.commit()
@@ -1054,7 +1225,33 @@ def _build_email_status_summary() -> Dict[str, Any]:
     }
 
 
-def get_shadow_autopilot_status(*, ensure_fleet: bool = True) -> Dict[str, Any]:
+def _build_public_email_status_summary() -> Dict[str, Any]:
+    """Expose delivery readiness without sender, recipient, or provider provenance."""
+    meta = email_config_public()
+    configured = bool(meta.get("configured"))
+    ready = bool(configured and resolve_alert_recipients())
+    if ready:
+        delivery_stage = "READY"
+        status_zh = "邮件外发已就绪（交易机会与风控提醒自动推送）"
+    elif configured:
+        delivery_stage = "NOT_CONFIGURED"
+        status_zh = "已配置发信服务，但尚未配置收件邮箱（当前仅站内生成）"
+    else:
+        delivery_stage = "NOT_CONFIGURED"
+        status_zh = "当前为站内生成模式，未配置邮件外发（管理员登录后可配置）"
+    return {
+        "configured": configured,
+        "ready_to_send": ready,
+        "delivery_stage": delivery_stage,
+        "status_plain_zh": status_zh,
+    }
+
+
+def get_shadow_autopilot_status(
+    *,
+    ensure_fleet: bool = True,
+    public_only: bool = False,
+) -> Dict[str, Any]:
     """Return complete plain-Chinese cockpit state for the Autonomous Shadow Autopilot."""
     if ensure_fleet:
         try:
@@ -1068,12 +1265,16 @@ def get_shadow_autopilot_status(*, ensure_fleet: bool = True) -> Dict[str, Any]:
     database.ensure_engine_tables()
     db = database.SessionLocal()
     try:
-        deps = (
-            db.query(EngineDeployment)
-            .filter(EngineDeployment.is_archived == False)  # noqa: E712
-            .order_by(EngineDeployment.id.asc())
-            .all()
-        )
+        if public_only:
+            dep_q = build_public_deployment_query(db).filter(
+                EngineDeployment.is_archived == False  # noqa: E712
+            )
+        else:
+            dep_q = db.query(EngineDeployment).filter(
+                EngineDeployment.is_archived == False  # noqa: E712
+            )
+        deps = dep_q.order_by(EngineDeployment.id.asc()).all()
+        dep_ids = [int(dep.id) for dep in deps]
         ver_ids = list({d.version_id for d in deps})
         vers = (
             {v.id: v for v in db.query(EngineStrategyVersion).filter(EngineStrategyVersion.id.in_(ver_ids)).all()}
@@ -1114,17 +1315,24 @@ def get_shadow_autopilot_status(*, ensure_fleet: bool = True) -> Dict[str, Any]:
 
         rejected_orders_count = (
             db.query(EngineFormalSignal)
-            .filter(EngineFormalSignal.execution_status == "VIRTUAL_REJECTED")
+            .filter(
+                EngineFormalSignal.execution_status == "VIRTUAL_REJECTED",
+                EngineFormalSignal.deployment_id.in_(dep_ids or [-1]),
+            )
             .count()
         )
         filled_orders_count = (
             db.query(EngineVirtualOrder)
-            .filter(EngineVirtualOrder.status == "FILLED")
+            .filter(
+                EngineVirtualOrder.status == "FILLED",
+                EngineVirtualOrder.deployment_id.in_(dep_ids or [-1]),
+            )
             .count()
         )
 
         recent_orders_rows = (
             db.query(EngineVirtualOrder)
+            .filter(EngineVirtualOrder.deployment_id.in_(dep_ids or [-1]))
             .order_by(EngineVirtualOrder.id.desc())
             .limit(15)
             .all()
@@ -1155,11 +1363,20 @@ def get_shadow_autopilot_status(*, ensure_fleet: bool = True) -> Dict[str, Any]:
     finally:
         db.close()
 
-    ledger = list_formal_signals_ledger(classification="ALL", opportunity_status="ALL", limit=20)
+    ledger = list_formal_signals_ledger(
+        classification="ALL",
+        opportunity_status="ALL",
+        limit=20,
+        public_only=public_only,
+    )
     formal_cnt = int(ledger.get("formal_active_count", 0))
     research_cnt = int(ledger.get("research_active_count", 0))
     active_cnt = formal_cnt + research_cnt
-    email_status = _build_email_status_summary()
+    email_status = (
+        _build_public_email_status_summary()
+        if public_only
+        else _build_email_status_summary()
+    )
 
     dd_phrase = (
         f"组合最大回撤 -{portfolio_dd:.1f}%（单策略最深回撤 -{worst_dd:.1f}%）"

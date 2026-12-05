@@ -37,6 +37,7 @@ from engine.ai_strategy_copilot import (
 from engine.indicators_builtin import extract_causal_feature_panel
 from engine.signals.pattern_matrix import PATTERN_META_BY_KEY, compute_pattern_matrix
 from engine.signals.signal_backtester import (
+    DEFAULT_ROUND_TRIP_COST_PCT,
     _bars_to_df,
     _evaluate_events_on_df,
     summarize_signal_events,
@@ -439,6 +440,18 @@ def _analyze_bars_dataframe(
         "market": market_code,
         "as_of_date": last_date,
         "bars_count": len(df),
+        "signal_backtest_context": {
+            "start": str(df["date"].iloc[0])[:10],
+            "end": last_date,
+            "bars": len(df),
+            "entry": "NEXT_OPEN",
+            "round_trip_cost_pct": round(DEFAULT_ROUND_TRIP_COST_PCT * 100.0, 4),
+            "round_trip_cost_bps": round(DEFAULT_ROUND_TRIP_COST_PCT * 10_000.0, 2),
+            "cost_note_zh": (
+                "成本按双边 10 bps 摩擦扣费（5 bps 手续费 + 5 bps 滑点）；"
+                "触发日收盘确认，次日开盘价进场。"
+            ),
+        },
         "last_close": close,
         "composite_score": composite_score,
         "regime_label_zh": regime_label_zh,
@@ -526,6 +539,7 @@ def scan_quant_analysis_radar(
     max_symbols: int = 12,
     period: str = "1y",
     bars_by_symbol_override: Optional[Mapping[str, Sequence[Mapping[str, Any]]]] = None,
+    public_only: bool = False,
 ) -> Dict[str, Any]:
     """Scan a market or theme pool with the 6-dimension quant engine (fast, zero-admin, cold-deploy ready)."""
     cap = max(3, min(int(max_symbols or 12), 24))
@@ -534,7 +548,11 @@ def scan_quant_analysis_radar(
         norm_ref = universe_ref
         label_zh = f"自定义池 ({len(bars_map)} 只)"
     else:
-        symbols, norm_ref, label_zh, _ = resolve_universe(universe_ref=universe_ref, max_symbols=cap)
+        symbols, norm_ref, label_zh, _ = resolve_universe(
+            universe_ref=universe_ref,
+            max_symbols=cap,
+            public_only=public_only,
+        )
         bars_map = {}
 
         def _fetch_one(sym: str) -> Tuple[str, List[Dict[str, Any]]]:

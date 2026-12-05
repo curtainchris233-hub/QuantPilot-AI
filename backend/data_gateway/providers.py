@@ -3,7 +3,7 @@ import io
 import logging
 import math
 from dataclasses import dataclass, field
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional
 from zoneinfo import ZoneInfo
 
@@ -20,6 +20,11 @@ from data_gateway.symbols import (
     crypto_binance_symbol,
     crypto_okx_inst_id,
     default_exchange_for,
+)
+from data_gateway.volume_units import (
+    VolumeUnit,
+    provider_volume_unit,
+    tencent_volume_unit,
 )
 
 HTTP_HEADERS: Dict[str, str] = {
@@ -172,6 +177,41 @@ def sanitize_ohlcv_bar(
         "close": c_r,
         "volume": v_r,
     }
+
+
+def _attach_volume_unit_fields(
+    bar: Dict[str, Any],
+    volume_unit: VolumeUnit,
+    raw_volume: float,
+) -> Dict[str, Any]:
+    """Attach auditable raw/normalized volume semantics without changing the value again."""
+    bar["raw_volume"] = raw_volume
+    bar["volume_unit"] = volume_unit.normalized_unit
+    bar["volume_unit_raw"] = volume_unit.raw_unit
+    bar["volume_multiplier"] = volume_unit.multiplier
+    bar["volume_semantics"] = volume_unit.semantics
+    return bar
+
+
+def _attach_provider_volume_metadata(
+    bars: List[Dict[str, Any]],
+    volume_unit: VolumeUnit,
+) -> Dict[str, Any]:
+    """Attach Yahoo/yfinance volume semantics and return aggregate metadata."""
+    raw_total = 0.0
+    normalized_total = 0.0
+    for bar in bars:
+        volume = safe_float(bar.get("volume"))
+        if volume is None:
+            continue
+        if "raw_volume" not in bar or bar.get("raw_volume") is None:
+            _attach_volume_unit_fields(bar, volume_unit, volume)
+        raw_total += float(bar.get("raw_volume", volume))
+        normalized_total += volume
+    return volume_unit.metadata(
+        raw_volume=raw_total,
+        normalized_volume=normalized_total,
+    )
 
 
 def _ts_to_market_date(ts: Any, tz_name: str) -> str:
@@ -429,7 +469,7 @@ def fetch_tencent_bars(
     if not candidates:
         raise RuntimeError(f"Tencent symbol unsupported for {ident['canonical']}")
 
-    vol_mult = 100.0 if ident["market"] == "a_share" else 1.0
+    volume_unit = tencent_volume_unit(ident)
     adj = "qfq" if ident["market"] in ("a_share", "hk_equity") else ""
     last_err = "no data"
 
@@ -471,16 +511,20 @@ def fetch_tencent_bars(
             if not isinstance(r, (list, tuple)) or len(r) < 6:
                 continue
             # Tencent layout: [date, open, close, high, low, volume]
+            raw_volume = safe_float(r[5])
+            normalized_volume = volume_unit.normalize(raw_volume)
+            if raw_volume is None or normalized_volume is None:
+                continue
             bar = sanitize_ohlcv_bar(
                 str(r[0])[:10],
                 r[1],
                 r[3],
                 r[4],
                 r[2],
-                r[5],
-                volume_multiplier=vol_mult,
+                normalized_volume,
             )
             if bar is not None:
+                _attach_volume_unit_fields(bar, volume_unit, raw_volume)
                 bars_raw.append(bar)
 
         if bars_raw:
@@ -498,7 +542,14 @@ def fetch_tencent_bars(
                 bars=bars,
                 source="tencent",
                 adjustment_mode=adj_mode,
-                meta=validation_meta,
+                meta={
+                    **validation_meta,
+                    "volume_unit": volume_unit.metadata(
+                        raw_volume=sum(float(bar.get("raw_volume", 0.0)) for bar in bars),
+                        normalized_volume=sum(float(bar["volume"]) for bar in bars),
+                    ),
+                    "volume_unit_source": f"tencent_kline:{code}",
+                },
             )
         last_err = f"zero valid bars ({code})"
 
@@ -849,7 +900,7 @@ def fetch_tencent_rt_quote(ident: Dict[str, str], timeout: float = 5.0) -> Dict[
     if not candidates:
         raise RuntimeError(f"Tencent RT symbol unsupported for {ident['canonical']}")
 
-    vol_mult = 100.0 if ident["market"] == "a_share" else 1.0
+    volume_unit = tencent_volume_unit(ident)
     last_err = "empty payload"
 
     for code in candidates:
@@ -892,11 +943,8 @@ def fetch_tencent_rt_quote(ident: Dict[str, str], timeout: float = 5.0) -> Dict[
         low_p = min(low_raw, open_p, price) if (low_raw is not None and low_raw > 0) else min(open_p, price)
 
         raw_vol = safe_float(parts[6])
-        if raw_vol is not None and raw_vol >= 0:
-            v_scaled = raw_vol * vol_mult
-            volume = v_scaled if math.isfinite(v_scaled) else 0.0
-        else:
-            volume = 0.0
+        normalized_volume = volume_unit.normalize(raw_vol)
+        volume = normalized_volume if normalized_volume is not None else 0.0
 
         raw_pe = safe_float(parts[39]) if len(parts) > 39 else None
         pe_ratio = raw_pe if (raw_pe is not None and raw_pe != 0.0) else None
@@ -930,6 +978,11 @@ def fetch_tencent_rt_quote(ident: Dict[str, str], timeout: float = 5.0) -> Dict[
             "low": round(low_p, 4),
             "previous_close": round(prev_close, 4),
             "volume": round(volume, 2),
+            "raw_volume": raw_vol,
+            "volume_unit": volume_unit.normalized_unit,
+            "volume_unit_raw": volume_unit.raw_unit,
+            "volume_multiplier": volume_unit.multiplier,
+            "volume_semantics": volume_unit.semantics,
             "market_cap": market_cap,
             "pe_ratio": pe_ratio,
             "pb_ratio": pb_ratio,
@@ -1067,6 +1120,41 @@ def sanitize_intraday_bar(
     }
 
 
+def _attach_intraday_time_contract(
+    bar: Dict[str, Any],
+    *,
+    start_epoch_seconds: int,
+    span_seconds: int,
+    market: Optional[str] = None,
+    timezone_name: str = "UTC",
+) -> Dict[str, Any]:
+    """Attach explicit UTC start, close and availability bounds to a source bar."""
+    start_utc = datetime.fromtimestamp(start_epoch_seconds, tz=timezone.utc)
+    end_utc = start_utc + timedelta(seconds=max(1, int(span_seconds)))
+    if market in ("us_equity", "hk_equity", "a_share"):
+        try:
+            from services.market_calendar import (
+                market_for_symbol_market,
+                session_close_utc,
+            )
+
+            local_date = start_utc.astimezone(ZoneInfo(timezone_name or "UTC")).date()
+            session_close = session_close_utc(
+                market_for_symbol_market(str(market)),
+                local_date,
+            )
+            if session_close is not None and start_utc < session_close < end_utc:
+                end_utc = session_close
+        except Exception:
+            pass
+    start_s = start_utc.isoformat().replace("+00:00", "Z")
+    end_s = end_utc.isoformat().replace("+00:00", "Z")
+    bar["bar_start_utc"] = start_s
+    bar["bar_end_utc"] = end_s
+    bar["available_at_utc"] = end_s
+    return bar
+
+
 def aggregate_60m_bars_to_4h(
     bars_60m: List[Dict[str, Any]],
     tz_name: str,
@@ -1098,6 +1186,7 @@ def _parse_yahoo_v8_intraday_payload(
     payload: Any,
     tz_name: str,
     span_sec: int,
+    market: Optional[str] = None,
 ) -> tuple[List[Dict[str, Any]], Dict[str, Any]]:
     chart = payload.get("chart") if isinstance(payload, dict) else None
     results = chart.get("result") if isinstance(chart, dict) else None
@@ -1134,6 +1223,13 @@ def _parse_yahoo_v8_intraday_payload(
             volumes[i] if i < len(volumes) else 0.0,
         )
         if bar is not None:
+            _attach_intraday_time_contract(
+                bar,
+                start_epoch_seconds=int(bar["time"]),
+                span_seconds=span_sec,
+                market=market,
+                timezone_name=tz_name,
+            )
             if closed_arr is not None and i < len(closed_arr) and closed_arr[i] is not None:
                 c_flag = bool(closed_arr[i])
             elif is_closed_arr is not None and i < len(is_closed_arr) and is_closed_arr[i] is not None:
@@ -1188,6 +1284,7 @@ def fetch_yahoo_v8_intraday_bars(
         resp.json(),
         ident["timezone"],
         span_sec,
+        ident.get("market"),
     )
     bars, validation_meta = _strict_provider_bars(
         bars,
@@ -1195,7 +1292,13 @@ def fetch_yahoo_v8_intraday_bars(
         interval="60m" if want_4h else iv_low,
         require_closed=True,
     )
-    meta = {**meta, **validation_meta}
+    volume_unit = provider_volume_unit("yahoo_v8", ident)
+    meta = {
+        **meta,
+        **validation_meta,
+        "volume_unit": _attach_provider_volume_metadata(bars, volume_unit),
+        "volume_unit_source": "yahoo_v8_chart",
+    }
     if not want_4h:
         return BarFetchResult(
             bars=bars,
@@ -1268,6 +1371,13 @@ def fetch_yfinance_intraday_bars(
             row.get("Volume"),
         )
         if bar is not None:
+            _attach_intraday_time_contract(
+                bar,
+                start_epoch_seconds=int(bar["time"]),
+                span_seconds=span_sec,
+                market=ident.get("market"),
+                timezone_name=ident["timezone"],
+            )
             raw_cl = row.get("closed") if "closed" in row else row.get("is_closed")
             if raw_cl is not None and not (isinstance(raw_cl, float) and math.isnan(raw_cl)):
                 c_flag = bool(raw_cl)
@@ -1283,6 +1393,12 @@ def fetch_yfinance_intraday_bars(
         interval="60m" if want_4h else iv_low,
         require_closed=True,
     )
+    volume_unit = provider_volume_unit("yfinance", ident)
+    validation_meta = {
+        **validation_meta,
+        "volume_unit": _attach_provider_volume_metadata(bars, volume_unit),
+        "volume_unit_source": "yfinance_history",
+    }
     if not want_4h:
         return BarFetchResult(
             bars=bars,
@@ -1437,6 +1553,7 @@ def fetch_okx_public_bars(
     timeout: float = 8.0,
 ) -> BarFetchResult:
     """Fetch OKX candles, aggregating 4h strictly from genuine 60m bars."""
+    volume_unit = provider_volume_unit("okx_public", ident)
     inst_id = crypto_okx_inst_id(ident["canonical"])
     iv_low = str(interval or "1d").strip().lower()
     want_4h = iv_low in ("4h", "240m")
@@ -1487,6 +1604,11 @@ def fetch_okx_public_bars(
         if is_intraday:
             bar = sanitize_intraday_bar(ts_sec, "UTC", item[1], item[2], item[3], item[4], item[5])
             if bar is not None:
+                _attach_intraday_time_contract(
+                    bar,
+                    start_epoch_seconds=ts_sec,
+                    span_seconds=bar_span_sec,
+                )
                 bar["is_closed"] = bool(is_closed)
                 bar["closed"] = bool(is_closed)
                 raw_bars.append(bar)
@@ -1498,6 +1620,7 @@ def fetch_okx_public_bars(
                 bar["closed"] = bool(is_closed)
                 raw_bars.append(bar)
 
+    _attach_provider_volume_metadata(raw_bars, volume_unit)
     bars, validation_meta = _strict_provider_bars(
         raw_bars,
         ident=ident,
@@ -1509,7 +1632,14 @@ def fetch_okx_public_bars(
             bars=bars,
             source="okx_public",
             adjustment_mode="unadjusted",
-            meta=validation_meta,
+            meta={
+                **validation_meta,
+                "volume_unit": volume_unit.metadata(
+                    raw_volume=sum(float(bar["volume"]) for bar in bars),
+                    normalized_volume=sum(float(bar["volume"]) for bar in bars),
+                ),
+                "volume_unit_source": "okx_public_candles",
+            },
         )
     aggregation = aggregate_60m_bars_to_4h_result(
         bars,
@@ -1533,6 +1663,11 @@ def fetch_okx_public_bars(
             **validation_meta,
             "aggregation": aggregation.metadata(),
             "aggregated_from": "60m",
+            "volume_unit": volume_unit.metadata(
+                raw_volume=sum(float(bar["volume"]) for bar in aggregation.bars),
+                normalized_volume=sum(float(bar["volume"]) for bar in aggregation.bars),
+            ),
+            "volume_unit_source": "okx_public_candles",
         },
     )
 
@@ -1544,6 +1679,7 @@ def fetch_binance_public_bars(
     timeout: float = 8.0,
 ) -> BarFetchResult:
     """Fetch Binance klines, aggregating 4h strictly from genuine 60m bars."""
+    volume_unit = provider_volume_unit("binance_public", ident)
     pair = crypto_binance_symbol(ident["canonical"])
     iv_low = str(interval or "1d").strip().lower()
     want_4h = iv_low in ("4h", "240m")
@@ -1594,6 +1730,11 @@ def fetch_binance_public_bars(
         if is_intraday:
             bar = sanitize_intraday_bar(ts_sec, "UTC", item[1], item[2], item[3], item[4], item[5])
             if bar is not None:
+                _attach_intraday_time_contract(
+                    bar,
+                    start_epoch_seconds=ts_sec,
+                    span_seconds=int(bar_span_ms // 1000),
+                )
                 bar["is_closed"] = bool(is_closed)
                 bar["closed"] = bool(is_closed)
                 raw_bars.append(bar)
@@ -1605,6 +1746,7 @@ def fetch_binance_public_bars(
                 bar["closed"] = bool(is_closed)
                 raw_bars.append(bar)
 
+    _attach_provider_volume_metadata(raw_bars, volume_unit)
     bars, validation_meta = _strict_provider_bars(
         raw_bars,
         ident=ident,
@@ -1616,7 +1758,14 @@ def fetch_binance_public_bars(
             bars=bars,
             source="binance_public",
             adjustment_mode="unadjusted",
-            meta=validation_meta,
+            meta={
+                **validation_meta,
+                "volume_unit": volume_unit.metadata(
+                    raw_volume=sum(float(bar["volume"]) for bar in bars),
+                    normalized_volume=sum(float(bar["volume"]) for bar in bars),
+                ),
+                "volume_unit_source": "binance_public_klines",
+            },
         )
     aggregation = aggregate_60m_bars_to_4h_result(
         bars,
@@ -1640,6 +1789,11 @@ def fetch_binance_public_bars(
             **validation_meta,
             "aggregation": aggregation.metadata(),
             "aggregated_from": "60m",
+            "volume_unit": volume_unit.metadata(
+                raw_volume=sum(float(bar["volume"]) for bar in aggregation.bars),
+                normalized_volume=sum(float(bar["volume"]) for bar in aggregation.bars),
+            ),
+            "volume_unit_source": "binance_public_klines",
         },
     )
 

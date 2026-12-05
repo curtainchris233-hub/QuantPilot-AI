@@ -9,6 +9,13 @@ from sqlalchemy import Boolean, Column, DateTime, Float, Integer, String, Text, 
 from database import Base
 
 
+STRATEGY_VISIBILITY_PRIVATE = "PRIVATE"
+STRATEGY_VISIBILITY_PUBLIC = "PUBLIC"
+STRATEGY_VISIBILITY_VALUES = frozenset(
+    {STRATEGY_VISIBILITY_PRIVATE, STRATEGY_VISIBILITY_PUBLIC}
+)
+
+
 def _utcnow_naive() -> datetime:
     return datetime.now(timezone.utc).replace(tzinfo=None)
 
@@ -19,6 +26,8 @@ class EngineStrategySource(Base):
     __tablename__ = "engine_strategy_sources"
 
     id = Column(Integer, primary_key=True, index=True)
+    owner_id = Column(String(128), nullable=True, default="owner", index=True)
+    visibility = Column(String(16), nullable=False, default="PRIVATE", index=True)
     name_zh = Column(String(120), nullable=False)
     kind = Column(String(32), nullable=False, index=True)  # dsl_cross_section | strategy_v2 | indicator_v2
     category = Column(String(48), nullable=False, default="custom")
@@ -60,7 +69,7 @@ class EngineSignalSubscription(Base):
     name_zh = Column(String(120), nullable=False)
     source_kind = Column(String(32), nullable=False)  # builtin_signal | pattern_combo | indicator_v2 | strategy_source
     source_ref = Column(String(160), nullable=False)  # signal_id, comma-separated pattern keys, indicator id, or source id
-    universe_ref = Column(String(160), nullable=False, default="group:00｜核心投资池")
+    universe_ref = Column(String(160), nullable=False, default="watchlist:all")
     custom_symbols_json = Column(Text, nullable=True)
     timeframe = Column(String(16), nullable=False, default="1d")
     params_json = Column(Text, nullable=False, default="{}")
@@ -106,12 +115,14 @@ class EngineStrategyVersion(Base):
     __tablename__ = "engine_strategy_versions"
 
     id = Column(Integer, primary_key=True, index=True)
+    owner_id = Column(String(128), nullable=True, default="owner", index=True)
+    visibility = Column(String(16), nullable=False, default="PRIVATE", index=True)
     source_id = Column(Integer, nullable=True, index=True)
     template_id = Column(String(120), nullable=True, index=True)
     version_tag = Column(String(64), nullable=False)
     name_zh = Column(String(140), nullable=False)
     kind = Column(String(32), nullable=False, index=True)  # dsl_cross_section | strategy_v2
-    universe_ref = Column(String(160), nullable=False, default="group:00｜核心投资池")
+    universe_ref = Column(String(160), nullable=False, default="watchlist:all")
     benchmark_symbol = Column(String(32), nullable=False, default="QQQ")
     code_hash = Column(String(64), nullable=False, index=True)
     source_code_snapshot = Column(Text, nullable=False)
@@ -141,12 +152,14 @@ class EngineDeployment(Base):
     __tablename__ = "engine_deployments"
 
     id = Column(Integer, primary_key=True, index=True)
+    owner_id = Column(String(128), nullable=True, default="owner", index=True)
+    visibility = Column(String(16), nullable=False, default="PRIVATE", index=True)
     name_zh = Column(String(140), nullable=False)
     version_id = Column(Integer, nullable=False, index=True)
     mode = Column(
         String(32), nullable=False, default="VIRTUAL_PAPER", index=True
     )  # RESEARCH_OBSERVE | FORMAL_NOTIFY | VIRTUAL_PAPER
-    universe_ref = Column(String(160), nullable=False, default="group:00｜核心投资池")
+    universe_ref = Column(String(160), nullable=False, default="watchlist:all")
     benchmark_symbol = Column(String(32), nullable=False, default="QQQ")
     timeframe = Column(String(16), nullable=False, default="1d")
     initial_capital = Column(Float, nullable=False, default=100000.0)
@@ -215,10 +228,10 @@ class EngineFormalSignal(Base):
     )  # NEW | ACTIVE | EXPIRED | SUPERSEDED | REVOKED
     execution_status = Column(
         String(32), nullable=False, default="NOT_REQUESTED", index=True
-    )  # NOT_REQUESTED | VIRTUAL_PENDING | VIRTUAL_FILLED | VIRTUAL_REJECTED | BLOCKED_BY_GUARDIAN
+    )  # NOT_REQUESTED | VIRTUAL_PENDING | VIRTUAL_FILLED | VIRTUAL_REJECTED | VIRTUAL_EXPIRED | BLOCKED_BY_GUARDIAN
     delivery_status = Column(
         String(24), nullable=False, default="NOT_CONFIGURED"
-    )  # NOT_CONFIGURED | SENT | SKIPPED | FAILED
+    )  # NOT_CONFIGURED | PROVIDER_ACCEPTED | DELIVERED | FAILED | legacy SENT
     outcome_status = Column(
         String(24), nullable=False, default="PENDING_WINDOW", index=True
     )  # PENDING_WINDOW | PARTIAL | EVALUATED | MISSING_DATA
@@ -324,6 +337,8 @@ class EngineResearchTrial(Base):
     __tablename__ = "engine_research_trials"
 
     id = Column(Integer, primary_key=True, index=True)
+    owner_id = Column(String(128), nullable=True, default="owner", index=True)
+    visibility = Column(String(16), nullable=False, default="PRIVATE", index=True)
     experiment_uid = Column(String(64), nullable=False, unique=True, index=True)
     run_kind = Column(
         String(32), nullable=False, index=True
@@ -356,6 +371,8 @@ class EngineFactorExperiment(Base):
     __tablename__ = "engine_factor_experiments"
 
     id = Column(Integer, primary_key=True, index=True)
+    owner_id = Column(String(128), nullable=True, default="owner", index=True)
+    visibility = Column(String(16), nullable=False, default="PRIVATE", index=True)
     experiment_uid = Column(String(64), nullable=False, unique=True, index=True)
     name_zh = Column(String(160), nullable=False)
     universe_ref = Column(String(160), nullable=False, index=True)

@@ -37,6 +37,7 @@ from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 from zoneinfo import ZoneInfo
 
 import pandas as pd
+from sqlalchemy import func, or_
 from sqlalchemy.exc import IntegrityError
 
 import database
@@ -48,6 +49,8 @@ from backtest.execution_model import (
     round_buy_quantity,
     round_sell_quantity,
 )
+from sentinel.delivery_status import normalize_delivery_status
+from data_gateway.pit_release_gate import assert_pit_release_allowed
 from data_gateway.gateway import gateway
 from engine.builtin_portfolio_adapters import (
     BuiltinPortfolioEvaluator,
@@ -70,7 +73,7 @@ from engine.risk_overlay import (
     overlay_extra_symbols,
     parse_risk_overlay_config,
 )
-from engine.universe_resolver import resolve_universe
+from engine.universe_resolver import is_public_universe_ref, resolve_universe
 from models.engine_models import (
     EngineDeployment,
     EngineFormalSignal,
@@ -78,6 +81,9 @@ from models.engine_models import (
     EngineVirtualOrder,
     EngineVirtualPosition,
     EngineVirtualValuation,
+    STRATEGY_VISIBILITY_PRIVATE,
+    STRATEGY_VISIBILITY_PUBLIC,
+    STRATEGY_VISIBILITY_VALUES,
 )
 
 logger = logging.getLogger(__name__)
@@ -95,6 +101,31 @@ _SIGNAL_MARKET_TIMEZONE: Dict[str, ZoneInfo] = {
 }
 
 
+def build_public_deployment_query(db):
+    """Return the only deployments anonymous callers may read or execute publicly."""
+    normalized_ref = func.lower(func.trim(EngineDeployment.universe_ref))
+    return (
+        db.query(EngineDeployment)
+        .join(
+            EngineStrategyVersion,
+            EngineStrategyVersion.id == EngineDeployment.version_id,
+        )
+        .filter(
+            EngineDeployment.visibility == STRATEGY_VISIBILITY_PUBLIC,
+            EngineStrategyVersion.visibility == STRATEGY_VISIBILITY_PUBLIC,
+            or_(
+                normalized_ref.like("pool:%"),
+                normalized_ref.like("theme:%"),
+            ),
+        )
+    )
+
+
+def public_deployment_ids_query(db):
+    """Return public deployment IDs after applying every public visibility gate."""
+    return build_public_deployment_query(db).with_entities(EngineDeployment.id)
+
+
 def _signal_market_date(market: str, as_of: Optional[datetime]) -> date:
     """Convert the audit instant to the market-local civil date used by daily bars."""
     instant = as_of or datetime.now(timezone.utc)
@@ -104,15 +135,53 @@ def _signal_market_date(market: str, as_of: Optional[datetime]) -> date:
     return instant.astimezone(tz).date()
 
 
-def _signal_is_usable(row: EngineFormalSignal, local_today: date) -> bool:
-    """A signal is usable only while its stated market-local validity date is still open."""
-    if str(row.opportunity_status or "").upper() not in ("NEW", "ACTIVE"):
-        return False
+def _signal_effective_status(row: EngineFormalSignal, local_today: date) -> str:
+    """Return the lifecycle status after applying the market-local validity boundary."""
+    stored_status = str(row.opportunity_status or "").upper()
+    if stored_status not in ("NEW", "ACTIVE"):
+        return stored_status
     try:
         valid_until = date.fromisoformat(str(row.valid_until_date or "")[:10])
     except (TypeError, ValueError):
-        return False
-    return valid_until >= local_today
+        return "EXPIRED"
+    return stored_status if valid_until >= local_today else "EXPIRED"
+
+
+def _signal_is_usable(row: EngineFormalSignal, local_today: date) -> bool:
+    """A signal is usable only while its stated market-local validity date is still open."""
+    return _signal_effective_status(row, local_today) in ("NEW", "ACTIVE")
+
+
+def _pending_order_signal_gate(
+    row: Optional[EngineFormalSignal],
+    execution_date: date | str,
+) -> Optional[Tuple[str, str, str]]:
+    """Return the terminal state for an order whose originating signal cannot execute."""
+    try:
+        execution_day = (
+            execution_date
+            if isinstance(execution_date, date)
+            else date.fromisoformat(str(execution_date)[:10])
+        )
+    except (TypeError, ValueError):
+        return (
+            "REJECTED_SIGNAL_MISSING",
+            "执行日期无效，无法核验信号有效期，拒绝模拟成交",
+            "VIRTUAL_REJECTED",
+        )
+    if row is None:
+        return (
+            "REJECTED_SIGNAL_MISSING",
+            "关联信号缺失，无法核验有效期，拒绝模拟成交",
+            "VIRTUAL_REJECTED",
+        )
+    if not _signal_is_usable(row, execution_day):
+        return (
+            "CANCELLED_EXPIRED",
+            f"信号有效期至 {row.valid_until_date}，{execution_day.isoformat()} 恢复执行时已过期，取消挂单",
+            "VIRTUAL_EXPIRED",
+        )
+    return None
 
 
 def _utcnow_naive() -> datetime:
@@ -178,6 +247,7 @@ def build_signal_5part_detail(
     sig: EngineFormalSignal,
     ver: Optional[EngineStrategyVersion],
     dep: Optional[EngineDeployment],
+    effective_status: Optional[str] = None,
 ) -> Dict[str, str]:
     """Build the 5-part plain-Chinese opportunity card (Manual Chapter 11.5)."""
     extra = _parse_json(sig.detail_json, {})
@@ -257,7 +327,8 @@ def build_signal_5part_detail(
     elif sig.outcome_status == "MISSING_DATA":
         outcome_zh = "缺少后续交易日行情（如停牌或数据源未更新），暂无法评估后验表现，不计入胜率。"
     else:
-        outcome_zh = f"机会状态：{sig.opportunity_status} · 后验评估等待后续 1/5/20 个交易日收盘数据完成后自动回填。"
+        displayed_status = effective_status or sig.opportunity_status
+        outcome_zh = f"机会状态：{displayed_status} · 后验评估等待后续 1/5/20 个交易日收盘数据完成后自动回填。"
 
     return {
         "why_triggered_zh": why_zh,
@@ -272,7 +343,12 @@ def serialize_formal_signal(
     sig: EngineFormalSignal,
     ver: Optional[EngineStrategyVersion] = None,
     dep: Optional[EngineDeployment] = None,
+    effective_status: Optional[str] = None,
 ) -> Dict[str, Any]:
+    displayed_status = effective_status or _signal_effective_status(
+        sig,
+        _signal_market_date(sig.market, None),
+    )
     return {
         "id": sig.id,
         "signal_uid": sig.signal_uid,
@@ -294,9 +370,9 @@ def serialize_formal_signal(
         "price_kind": sig.price_kind,
         "invalidation_price": round(float(sig.invalidation_price), 4) if sig.invalidation_price is not None else None,
         "data_quality": sig.data_quality,
-        "opportunity_status": sig.opportunity_status,
+        "opportunity_status": displayed_status,
         "execution_status": sig.execution_status,
-        "delivery_status": sig.delivery_status,
+        "delivery_status": normalize_delivery_status(sig.delivery_status),
         "outcome_status": sig.outcome_status,
         "entry_eval_price": round(float(sig.entry_eval_price), 4) if sig.entry_eval_price is not None else None,
         "ret_1d_pct": round(float(sig.ret_1d_pct), 2) if sig.ret_1d_pct is not None else None,
@@ -305,7 +381,12 @@ def serialize_formal_signal(
         "mfe_20d_pct": round(float(sig.mfe_20d_pct), 2) if sig.mfe_20d_pct is not None else None,
         "mae_20d_pct": round(float(sig.mae_20d_pct), 2) if sig.mae_20d_pct is not None else None,
         "reason_zh": sig.reason_zh,
-        "detail_5part": build_signal_5part_detail(sig, ver, dep),
+        "detail_5part": build_signal_5part_detail(
+            sig,
+            ver,
+            dep,
+            effective_status=displayed_status,
+        ),
         "created_at": _iso_utc(sig.created_at),
         "updated_at": _iso_utc(sig.updated_at),
     }
@@ -320,6 +401,7 @@ def serialize_deployment(
     ret_pct = ((cur_eq / init_cap) - 1.0) * 100.0
     return {
         "id": dep.id,
+        "visibility": str(getattr(dep, "visibility", None) or "PRIVATE"),
         "name_zh": dep.name_zh,
         "version_id": dep.version_id,
         "version_tag": ver.version_tag if ver else f"v{dep.version_id}",
@@ -367,6 +449,10 @@ def create_deployment(payload: Mapping[str, Any]) -> Dict[str, Any]:
     mode = str(payload.get("mode") or "VIRTUAL_PAPER").strip().upper()
     if mode not in VALID_DEPLOYMENT_MODES:
         raise ValueError(f"不支持的部署模式：{mode}（可选：RESEARCH_OBSERVE / FORMAL_NOTIFY / VIRTUAL_PAPER）")
+    visibility = str(payload.get("visibility") or STRATEGY_VISIBILITY_PRIVATE).strip().upper()
+    if visibility not in STRATEGY_VISIBILITY_VALUES:
+        raise ValueError("visibility 仅支持 PRIVATE 或 PUBLIC。")
+    assert_pit_release_allowed()
 
     database.ensure_engine_tables()
     db = database.SessionLocal()
@@ -374,6 +460,8 @@ def create_deployment(payload: Mapping[str, Any]) -> Dict[str, Any]:
         ver = db.query(EngineStrategyVersion).filter(EngineStrategyVersion.id == int(version_id_raw)).first()
         if ver is None or ver.is_archived:
             raise ValueError(f"未找到可用的已固化策略版本（ID={version_id_raw}）。")
+        if visibility == STRATEGY_VISIBILITY_PUBLIC and ver.visibility != STRATEGY_VISIBILITY_PUBLIC:
+            raise ValueError("只有已公开发布的策略版本才能创建公开部署。")
 
         # Hard Eligibility Gate (C12 / Ch. 11.1): Formal notification strictly requires PASS verdict!
         if mode == "FORMAL_NOTIFY" and ver.verdict != "PASS":
@@ -403,10 +491,14 @@ def create_deployment(payload: Mapping[str, Any]) -> Dict[str, Any]:
                 while f"{base_name_zh[:130]} #{suffix}" in existing_names:
                     suffix += 1
                 name_zh = f"{base_name_zh[:130]} #{suffix}"
-        universe_ref = str(payload.get("universe_ref") or ver.universe_ref or "group:00｜核心投资池").strip()
+        universe_ref = str(payload.get("universe_ref") or ver.universe_ref or "watchlist:all").strip()
+        if visibility == STRATEGY_VISIBILITY_PUBLIC and not is_public_universe_ref(universe_ref):
+            raise ValueError("公开部署只能使用公共标的池（pool: 或 theme:），不能绑定自选、分组或自定义标的。")
         bench = str(payload.get("benchmark_symbol") or ver.benchmark_symbol or "QQQ").strip().upper()
 
         dep = EngineDeployment(
+            owner_id="owner",
+            visibility=visibility,
             name_zh=name_zh[:140],
             version_id=ver.id,
             mode=mode,
@@ -440,11 +532,12 @@ def list_deployments(
     *,
     include_archived: bool = False,
     status: Optional[str] = None,
+    public_only: bool = False,
 ) -> Dict[str, Any]:
     database.ensure_engine_tables()
     db = database.SessionLocal()
     try:
-        q = db.query(EngineDeployment)
+        q = build_public_deployment_query(db) if public_only else db.query(EngineDeployment)
         if not include_archived:
             q = q.filter(EngineDeployment.is_archived == False)  # noqa: E712
         if status:
@@ -485,6 +578,33 @@ def update_deployment(deployment_id: int, payload: Mapping[str, Any]) -> Dict[st
             dep.name_zh = str(payload["name_zh"]).strip()[:140]
         if "max_allowed_dd_pct" in payload and payload["max_allowed_dd_pct"] is not None:
             dep.max_allowed_dd_pct = min(80.0, max(3.0, float(payload["max_allowed_dd_pct"])))
+        candidate_visibility = (
+            str(payload.get("visibility") or "").strip().upper()
+            if "visibility" in payload
+            else str(dep.visibility or STRATEGY_VISIBILITY_PRIVATE)
+        )
+        if candidate_visibility not in STRATEGY_VISIBILITY_VALUES:
+            raise ValueError("visibility 仅支持 PRIVATE 或 PUBLIC。")
+        candidate_universe_ref = (
+            str(payload.get("universe_ref") or "").strip()
+            if "universe_ref" in payload
+            else str(dep.universe_ref or "")
+        )
+        if (
+            candidate_visibility == STRATEGY_VISIBILITY_PUBLIC
+            and (
+                ver is None
+                or ver.visibility != STRATEGY_VISIBILITY_PUBLIC
+                or not is_public_universe_ref(candidate_universe_ref)
+            )
+        ):
+            if ver is None or ver.visibility != STRATEGY_VISIBILITY_PUBLIC:
+                raise ValueError("只有已公开发布的策略版本才能创建公开部署。")
+            raise ValueError("公开部署只能使用公共标的池（pool: 或 theme:），不能绑定自选、分组或自定义标的。")
+        if "visibility" in payload:
+            dep.visibility = candidate_visibility
+        if "universe_ref" in payload and candidate_universe_ref:
+            dep.universe_ref = candidate_universe_ref[:160]
         if "is_archived" in payload:
             dep.is_archived = bool(payload["is_archived"])
             if dep.is_archived:
@@ -493,6 +613,8 @@ def update_deployment(deployment_id: int, payload: Mapping[str, Any]) -> Dict[st
             st = str(payload["status"]).strip().upper()
             if st not in VALID_DEPLOYMENT_STATUSES:
                 raise ValueError(f"不支持的部署状态：{st}")
+            if st == "RUNNING":
+                assert_pit_release_allowed()
             dep.status = st
             # Manual resume from guardian pause resets guardian to WATCH so it remains closely monitored
             if st == "RUNNING" and dep.guardian_state == "PAUSED_BY_GUARDIAN":
@@ -514,12 +636,18 @@ def update_deployment(deployment_id: int, payload: Mapping[str, Any]) -> Dict[st
         db.close()
 
 
-def get_virtual_account_detail(deployment_id: int) -> Dict[str, Any]:
+def get_virtual_account_detail(deployment_id: int, *, public_only: bool = False) -> Dict[str, Any]:
     """Return complete virtual account holdings, orders, valuation curve, and signals for a deployment."""
     database.ensure_engine_tables()
     db = database.SessionLocal()
     try:
-        dep = db.query(EngineDeployment).filter(EngineDeployment.id == int(deployment_id)).first()
+        dep_q = db.query(EngineDeployment).filter(EngineDeployment.id == int(deployment_id))
+        if public_only:
+            dep_q = build_public_deployment_query(db).filter(
+                EngineDeployment.id == int(deployment_id),
+                EngineDeployment.is_archived.is_(False),
+            )
+        dep = dep_q.first()
         if dep is None:
             raise LookupError("未找到该策略部署与虚拟账户。")
         ver = db.query(EngineStrategyVersion).filter(EngineStrategyVersion.id == dep.version_id).first()
@@ -743,6 +871,7 @@ def step_deployment(
                 "summary_plain_zh": f"部署当前处于 {dep.status}（守护状态 {dep.guardian_state}），未执行新信号生成。",
             }
 
+        assert_pit_release_allowed()
         ver = db.query(EngineStrategyVersion).filter(EngineStrategyVersion.id == dep.version_id).first()
         if ver is None:
             raise ValueError("关联的策略版本不存在。")
@@ -1015,16 +1144,28 @@ def step_deployment(
 
                 for vo in pending_orders:
                     sym = vo.symbol
-                    b = bar_lookup.get(sym, {}).get(dk)
-                    if b is None:
-                        # Market holiday for this symbol — keep pending for its next trading session
-                        continue
-                    spec = specs.get(sym) or resolve_market_execution_spec(sym)
                     sig_row = (
                         db.query(EngineFormalSignal).filter(EngineFormalSignal.id == vo.signal_id).first()
                         if vo.signal_id
                         else None
                     )
+                    signal_gate = _pending_order_signal_gate(sig_row, dk)
+                    if signal_gate is not None:
+                        terminal_status, reason_zh, execution_status = signal_gate
+                        vo.status = terminal_status
+                        vo.filled_bar_date = dk
+                        vo.reason_zh = reason_zh
+                        if sig_row is not None:
+                            sig_row.execution_status = execution_status
+                            if terminal_status == "CANCELLED_EXPIRED":
+                                sig_row.opportunity_status = "EXPIRED"
+                        continue
+
+                    b = bar_lookup.get(sym, {}).get(dk)
+                    if b is None:
+                        # Market holiday for this symbol — keep pending for its next trading session
+                        continue
+                    spec = specs.get(sym) or resolve_market_execution_spec(sym)
 
                     if is_bar_suspended(b):
                         vo.status = "REJECTED_SUSPENDED"
@@ -1626,12 +1767,21 @@ def list_formal_signals_ledger(
     deployment_id: Optional[int] = None,
     limit: int = 80,
     as_of: Optional[datetime] = None,
+    public_only: bool = False,
 ) -> Dict[str, Any]:
     """Query the single authoritative V5.3 Strategy Signal Ledger with posterior outcome stats."""
+    audit_instant = as_of or datetime.now(timezone.utc)
+    if audit_instant.tzinfo is None:
+        audit_instant = audit_instant.replace(tzinfo=timezone.utc)
     database.ensure_engine_tables()
     db = database.SessionLocal()
     try:
         base_q = db.query(EngineFormalSignal)
+        if public_only:
+            public_dep_ids = public_deployment_ids_query(db).filter(
+                EngineDeployment.is_archived.is_(False),
+            )
+            base_q = base_q.filter(EngineFormalSignal.deployment_id.in_(public_dep_ids))
         if classification and classification.upper() != "ALL":
             base_q = base_q.filter(EngineFormalSignal.classification == classification.strip().upper())
         if market and market.upper() != "ALL":
@@ -1643,15 +1793,29 @@ def list_formal_signals_ledger(
         if deployment_id is not None:
             base_q = base_q.filter(EngineFormalSignal.deployment_id == int(deployment_id))
 
-        q = base_q
-        if opportunity_status and opportunity_status.upper() != "ALL":
-            if opportunity_status.upper() == "ACTIVE_OR_NEW":
-                q = q.filter(EngineFormalSignal.opportunity_status.in_(("NEW", "ACTIVE")))
-            else:
-                q = q.filter(EngineFormalSignal.opportunity_status == opportunity_status.strip().upper())
-
-        rows = q.order_by(EngineFormalSignal.bar_date.desc(), EngineFormalSignal.id.desc()).limit(limit).all()
         scope_rows = base_q.order_by(EngineFormalSignal.id.asc()).all()
+        effective_status_by_id = {
+            int(row.id): _signal_effective_status(
+                row,
+                _signal_market_date(row.market, audit_instant),
+            )
+            for row in scope_rows
+        }
+        requested_status = str(opportunity_status or "ALL").strip().upper()
+
+        def _matches_requested_status(row: EngineFormalSignal) -> bool:
+            status = effective_status_by_id[int(row.id)]
+            if requested_status == "ALL":
+                return True
+            if requested_status == "ACTIVE_OR_NEW":
+                return status in ("NEW", "ACTIVE")
+            return status == requested_status
+
+        rows = [
+            row for row in scope_rows if _matches_requested_status(row)
+        ]
+        rows.sort(key=lambda row: (str(row.bar_date or ""), int(row.id)), reverse=True)
+        rows = rows[:limit]
 
         ver_ids = list({r.version_id for r in rows})
         dep_ids = list({r.deployment_id for r in rows})
@@ -1676,15 +1840,12 @@ def list_formal_signals_ledger(
         usable_now = 0
         stale_active = 0
         for row in scope_rows:
-            local_today = _signal_market_date(row.market, as_of)
-            status = str(row.opportunity_status or "").upper()
-            if status in lifecycle_counts:
-                lifecycle_counts[status] += 1
+            local_today = _signal_market_date(row.market, audit_instant)
+            stored_status = str(row.opportunity_status or "").upper()
+            effective_status = effective_status_by_id[int(row.id)]
+            if effective_status in lifecycle_counts:
+                lifecycle_counts[effective_status] += 1
             bar_date = str(row.bar_date or "")[:10]
-            try:
-                valid_until = date.fromisoformat(str(row.valid_until_date or "")[:10])
-            except (TypeError, ValueError):
-                valid_until = None
             usable = _signal_is_usable(row, local_today)
             if usable:
                 usable_now += 1
@@ -1694,12 +1855,11 @@ def list_formal_signals_ledger(
                     formal_active += 1
                 elif row.classification == "RESEARCH_OBSERVE":
                     research_active += 1
-            elif status in ("NEW", "ACTIVE") and (valid_until is None or valid_until < local_today):
+            if stored_status in ("NEW", "ACTIVE") and effective_status == "EXPIRED":
                 stale_active += 1
 
-        lifecycle_counts["EXPIRED"] += stale_active
         expiry_counts = {
-            "ACTIVE_OR_NEW": formal_active + research_active,
+            "ACTIVE_OR_NEW": lifecycle_counts["NEW"] + lifecycle_counts["ACTIVE"],
             "NEW": lifecycle_counts["NEW"],
             "ACTIVE": lifecycle_counts["ACTIVE"],
             "EXPIRED": lifecycle_counts["EXPIRED"],
@@ -1713,7 +1873,15 @@ def list_formal_signals_ledger(
         win_5d = round((sum(1 for x in eval_5d if x > 0) / len(eval_5d)) * 100.0, 1) if eval_5d else None
         win_20d = round((sum(1 for x in eval_20d if x > 0) / len(eval_20d)) * 100.0, 1) if eval_20d else None
 
-        items = [serialize_formal_signal(r, vers.get(r.version_id), deps.get(r.deployment_id)) for r in rows]
+        items = [
+            serialize_formal_signal(
+                row,
+                vers.get(row.version_id),
+                deps.get(row.deployment_id),
+                effective_status=effective_status_by_id[int(row.id)],
+            )
+            for row in rows
+        ]
         return {
             "count": len(items),
             "scope_total_count": len(scope_rows),
@@ -1725,7 +1893,7 @@ def list_formal_signals_ledger(
             "lifecycle_counts": expiry_counts,
             "status_counts": lifecycle_counts,
             "stale_active_reclassified_expired": int(stale_active),
-            "as_of": (as_of or datetime.now(timezone.utc)).astimezone(timezone.utc).isoformat(),
+            "as_of": audit_instant.astimezone(timezone.utc).isoformat(),
             "timezone_policy_zh": "按每条信号所属市场的交易日历日期判断今日新增与有效期；加密按 UTC 24×7。",
             "posterior_stats": {
                 "evaluated_5d_count": len(eval_5d),

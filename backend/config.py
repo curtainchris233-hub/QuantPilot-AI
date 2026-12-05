@@ -181,7 +181,7 @@ class Settings(BaseSettings):
     OPENAI_API_KEY: str = ""
     ANTHROPIC_API_KEY: str = ""
 
-    # Institutional & Optional Market Data Providers (OpenBB / OpenStock inspired; zero-key works out of the box)
+    # Provider credentials. Configuration or a reachable endpoint never grants data-use authorization.
     SEC_EDGAR_USER_AGENT: str = "QuantPilot-AI/3.5 (quantpilot-research@users.noreply.github.com)"
     FINNHUB_API_KEY: str = ""
     FINNHUB_API_KEYS: str = ""

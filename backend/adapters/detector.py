@@ -50,7 +50,16 @@ class AdaptersDetector:
             "features": info["features"],
             "capabilities": info["capabilities"],
             "fallback_chains": info["fallback_chains"],
+            "fallback_chains_semantics": info["fallback_chains_semantics"],
+            "fallback_chain_status": info["fallback_chain_status"],
+            "available_fallback_chains": info["available_fallback_chains"],
+            "authorization_notice_zh": info["authorization_notice_zh"],
             "broker_connectors_count": info["broker_connectors_count"],
+            "broker_connectors_semantics": info["broker_connectors_semantics"],
+            "broker_connector_matrix": info["broker_connector_matrix"],
+            "unimplemented_broker_connectors": info["unimplemented_broker_connectors"],
+            "unimplemented_broker_connectors_count": info["unimplemented_broker_connectors_count"],
+            "broker_connectors_notice_zh": info["broker_connectors_notice_zh"],
         }
 
     @staticmethod

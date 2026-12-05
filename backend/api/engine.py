@@ -3,7 +3,7 @@
 Exposes:
 - Curated Strategy V2, Strategy DSL, and Indicator V2 Library
 - User Strategy/Indicator Source CRUD & Credential-Free Sandbox Compilation
-- Cross-Sectional Strategy DSL Evaluation over the 708-Stock / 19-Group Watchlist
+- Cross-Sectional Strategy DSL Evaluation over the Active Watchlist / Groups
 - Indicator V2 Live Chart Preview
 - 36-Pattern K-Line & Structure Scanner
 - "Define Once, Consume Three Ways" Signal Hub (Catalog, Active Config Save/Reset,
@@ -21,6 +21,7 @@ from typing import Any, Dict, List, Optional, Sequence
 
 import pandas as pd
 from fastapi import APIRouter, Body, HTTPException, Query, Request
+from sqlalchemy import func, or_
 
 import database
 from data_gateway.gateway import gateway
@@ -70,6 +71,7 @@ from engine.factors import (
 )
 from engine.portfolio_backtester import PreparedPortfolioData, prepare_portfolio_data
 from engine.portfolio_runner import (
+    StrategyAccessError,
     execute_evolution_request,
     execute_portfolio_backtest_request,
     resolve_strategy_input,
@@ -113,9 +115,19 @@ from engine.quant_analysis import (
     launch_quant_strategy_to_shadow,
     scan_quant_analysis_radar,
 )
-from engine.universe_resolver import list_all_universe_options, resolve_universe
+from engine.universe_resolver import (
+    is_public_universe_ref,
+    list_all_universe_options,
+    resolve_universe,
+)
 from library.catalog import get_library_item, list_library_items
-from models.engine_models import EngineStrategySource, EngineStrategyVersion
+from models.engine_models import (
+    EngineStrategySource,
+    EngineStrategyVersion,
+    STRATEGY_VISIBILITY_PRIVATE,
+    STRATEGY_VISIBILITY_PUBLIC,
+    STRATEGY_VISIBILITY_VALUES,
+)
 from schemas.engine import (
     EngineArenaAuditLogResponse,
     EngineArenaGovernanceResponse,
@@ -194,9 +206,44 @@ def _parse_json(raw: Optional[str], fallback: Any) -> Any:
         return fallback
 
 
-def _serialize_source(row: EngineStrategySource) -> Dict[str, Any]:
-    return {
+def _normalize_engine_visibility(value: Any, *, default: str = STRATEGY_VISIBILITY_PRIVATE) -> str:
+    normalized = str(value or default).strip().upper()
+    if normalized not in STRATEGY_VISIBILITY_VALUES:
+        raise HTTPException(
+            status_code=400,
+            detail={
+                "code": "INVALID_VISIBILITY",
+                "message": "visibility 仅支持 PRIVATE 或 PUBLIC。",
+            },
+        )
+    return normalized
+
+
+def _public_universe_sql_filter(column):
+    normalized = func.lower(func.trim(column))
+    return or_(
+        normalized.like("pool:%"),
+        normalized.like("theme:%"),
+    )
+
+
+def _require_public_universe_ref(visibility: str, universe_ref: Any) -> None:
+    if visibility == STRATEGY_VISIBILITY_PUBLIC and not is_public_universe_ref(
+        str(universe_ref or "")
+    ):
+        raise HTTPException(
+            status_code=400,
+            detail={
+                "code": "PUBLIC_UNIVERSE_REQUIRED",
+                "message": "公开策略、版本和部署只能使用公共标的池（pool: 或 theme:），不能绑定自选、分组或自定义标的。",
+            },
+        )
+
+
+def _serialize_source(row: EngineStrategySource, *, public_view: bool = False) -> Dict[str, Any]:
+    payload = {
         "id": row.id,
+        "visibility": str(getattr(row, "visibility", None) or STRATEGY_VISIBILITY_PRIVATE),
         "name_zh": row.name_zh,
         "kind": row.kind,
         "category": row.category,
@@ -204,14 +251,15 @@ def _serialize_source(row: EngineStrategySource) -> Dict[str, Any]:
         "template_id": row.template_id,
         "universe_ref": row.universe_ref,
         "benchmark_symbol": row.benchmark_symbol,
-        "source_code": row.source_code,
+        "source_code": "" if public_view else row.source_code,
         "code_hash": row.code_hash,
-        "params": _parse_json(row.params_json, {}),
-        "manifest": _parse_json(row.manifest_json, None),
+        "params": {} if public_view else _parse_json(row.params_json, {}),
+        "manifest": None if public_view else _parse_json(row.manifest_json, None),
         "lifecycle_status": row.lifecycle_status,
         "created_at": _iso_utc(row.created_at),
         "updated_at": _iso_utc(row.updated_at),
     }
+    return payload
 
 
 def _fetch_bars_parallel(
@@ -261,9 +309,11 @@ def get_engine_library_item(kind: str, template_id: str):
 
 
 @router.get("/universes", response_model=EngineUniversesResponse, response_model_exclude_unset=True)
-def get_engine_universes():
-    """Return Watchlist summary and all 19+ Longbridge thematic groups for unified target selection."""
-    return list_all_universe_options()
+def get_engine_universes(request: Request):
+    """Return only the caller's authorized watchlist and group universe."""
+    return list_all_universe_options(
+        public_only=not getattr(request.state, "can_access_private_data", False)
+    )
 
 
 # =============================================================================
@@ -272,22 +322,36 @@ def get_engine_universes():
 
 
 @router.get("/sources", response_model=EngineSourceListResponse, response_model_exclude_unset=True)
-def list_engine_sources(kind: Optional[str] = Query(default=None)):
+def list_engine_sources(
+    request: Request,
+    kind: Optional[str] = Query(default=None),
+):
     database.ensure_engine_tables()
     db = database.SessionLocal()
     try:
         q = db.query(EngineStrategySource).filter_by(is_archived=False)
+        public_view = not getattr(request.state, "can_access_private_data", False)
+        if public_view:
+            q = q.filter(EngineStrategySource.visibility == STRATEGY_VISIBILITY_PUBLIC)
+            q = q.filter(_public_universe_sql_filter(EngineStrategySource.universe_ref))
         if kind:
             q = q.filter_by(kind=str(kind).strip())
         rows = q.order_by(EngineStrategySource.updated_at.desc(), EngineStrategySource.id.desc()).all()
-        return {"count": len(rows), "items": [_serialize_source(r) for r in rows]}
+        return {
+            "count": len(rows),
+            "items": [_serialize_source(r, public_view=public_view) for r in rows],
+        }
     finally:
         db.close()
 
 
 @router.post("/compile", response_model=EngineCompileResponse, response_model_exclude_unset=True)
-def compile_engine_source(payload: Dict[str, Any] = Body(default={})):
+def compile_engine_source(
+    request: Request,
+    payload: Dict[str, Any] = Body(default={}),
+):
     """Validate & compile Strategy DSL, Strategy V2, or Indicator V2 in the isolated sandbox."""
+    _enforce_privileged_override_guard(request, dict(payload or {}))
     kind = str(payload.get("kind") or "strategy_v2").strip().lower()
     source_code = str(payload.get("source_code") or "")
     dsl_spec = payload.get("dsl_spec")
@@ -343,14 +407,23 @@ def create_engine_source(payload: Dict[str, Any] = Body(default={})):
     """Save a new user Strategy DSL, Strategy V2, or Indicator V2 source (or clone a library template)."""
     database.ensure_engine_tables()
     template_id = str(payload.get("template_id") or "").strip() or None
+    if template_id and template_id.startswith("system_seed_"):
+        raise HTTPException(
+            status_code=403,
+            detail={
+                "code": "RESERVED_TEMPLATE_NAMESPACE",
+                "message": "该模板标识由系统影子种子保留，不能用于用户策略源码。",
+            },
+        )
     kind = str(payload.get("kind") or "strategy_v2").strip().lower()
     source_code = str(payload.get("source_code") or "")
     name_zh = str(payload.get("name_zh") or "").strip()
     summary_plain_zh = str(payload.get("summary_plain_zh") or "").strip()
     category = str(payload.get("category") or "custom").strip()
-    universe_ref = str(payload.get("universe_ref") or "group:00｜核心投资池").strip()
+    universe_ref = str(payload.get("universe_ref") or "watchlist:all").strip()
     benchmark_symbol = str(payload.get("benchmark_symbol") or "QQQ").strip().upper()
     params = dict(payload.get("params") or {})
+    visibility = _normalize_engine_visibility(payload.get("visibility"))
 
     if template_id and not source_code:
         tpl = get_library_item("indicator" if kind == "indicator_v2" else "strategy", template_id)
@@ -398,9 +471,12 @@ def create_engine_source(payload: Dict[str, Any] = Body(default={})):
         summary_plain_zh = summary_plain_zh or manifest.summary_plain_zh
         kind = "strategy_v2"
 
+    _require_public_universe_ref(visibility, universe_ref)
     db = database.SessionLocal()
     try:
         row = EngineStrategySource(
+            owner_id="owner",
+            visibility=visibility,
             name_zh=name_zh[:120],
             kind=kind,
             category=category[:48],
@@ -434,6 +510,8 @@ def update_engine_source(source_id: int, payload: Dict[str, Any] = Body(default=
             row.name_zh = str(payload["name_zh"]).strip()[:120]
         if "summary_plain_zh" in payload:
             row.summary_plain_zh = str(payload["summary_plain_zh"] or "").strip()
+        if "visibility" in payload:
+            row.visibility = _normalize_engine_visibility(payload.get("visibility"))
         if "universe_ref" in payload and str(payload["universe_ref"]).strip():
             row.universe_ref = str(payload["universe_ref"]).strip()[:160]
         if "params" in payload and isinstance(payload["params"], dict):
@@ -463,6 +541,7 @@ def update_engine_source(source_id: int, payload: Dict[str, Any] = Body(default=
                 except SandboxValidationError as exc:
                     raise HTTPException(status_code=400, detail={"code": "SANDBOX_INVALID", "message": str(exc)}) from exc
             row.source_code = new_code
+        _require_public_universe_ref(row.visibility, row.universe_ref)
         row.updated_at = datetime.now(timezone.utc).replace(tzinfo=None)
         db.commit()
         db.refresh(row)
@@ -498,20 +577,26 @@ def get_dsl_spec():
 
 
 @router.post("/dsl/evaluate", response_model=EngineDslEvaluateResponse, response_model_exclude_unset=True)
-def evaluate_dsl_live(payload: Dict[str, Any] = Body(default={})):
+def evaluate_dsl_live(
+    request: Request,
+    payload: Dict[str, Any] = Body(default={}),
+):
     """Evaluate a declarative Strategy DSL (`filter` + `order_by` + `top_n`) over any Watchlist group."""
+    body = dict(payload or {})
+    _enforce_privileged_override_guard(request, body)
     try:
-        prog = compile_strategy_dsl(payload)
+        prog = compile_strategy_dsl(body)
     except DslSyntaxError as exc:
         raise HTTPException(status_code=400, detail={"code": "DSL_INVALID", "message": str(exc)}) from exc
 
-    custom_symbols = payload.get("custom_symbols") or payload.get("symbols")
-    max_symbols = max(5, min(int(payload.get("max_symbols") or 40), 80))
+    custom_symbols = body.get("custom_symbols") or body.get("symbols")
+    max_symbols = max(5, min(int(body.get("max_symbols") or 40), 80))
     try:
         symbols, norm_ref, label_zh, name_map = resolve_universe(
-            universe_ref=payload.get("universe") or prog.universe_ref,
+            universe_ref=body.get("universe") or prog.universe_ref,
             custom_symbols=custom_symbols if isinstance(custom_symbols, list) and custom_symbols else None,
             max_symbols=max_symbols,
+            public_only=not getattr(request.state, "can_access_private_data", False),
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail={"code": "UNIVERSE_NOT_FOUND", "message": str(exc)}) from exc
@@ -555,14 +640,19 @@ def evaluate_dsl_live(payload: Dict[str, Any] = Body(default={})):
 
 
 @router.post("/indicators/preview", response_model=EngineIndicatorPreviewResponse, response_model_exclude_unset=True)
-def preview_indicator_v2(payload: Dict[str, Any] = Body(default={})):
+def preview_indicator_v2(
+    request: Request,
+    payload: Dict[str, Any] = Body(default={}),
+):
     """Execute a curated or custom Indicator V2 script on a symbol's real OHLCV history (or active chart window)."""
-    symbol = str(payload.get("symbol") or "NVDA").strip().upper()
-    period = str(payload.get("period") or "1y").strip()
-    interval = str(payload.get("interval") or "1d").strip().lower()
-    template_id = str(payload.get("template_id") or "").strip()
-    source_code = str(payload.get("source_code") or "")
-    params = payload.get("params") if isinstance(payload.get("params"), dict) else None
+    body = dict(payload or {})
+    override_fields = _enforce_privileged_override_guard(request, body)
+    symbol = str(body.get("symbol") or "NVDA").strip().upper()
+    period = str(body.get("period") or "1y").strip()
+    interval = str(body.get("interval") or "1d").strip().lower()
+    template_id = str(body.get("template_id") or "").strip()
+    source_code = str(body.get("source_code") or "")
+    params = body.get("params") if isinstance(body.get("params"), dict) else None
 
     if template_id and not source_code:
         tpl = get_library_item("indicator", template_id)
@@ -570,8 +660,14 @@ def preview_indicator_v2(payload: Dict[str, Any] = Body(default={})):
             raise HTTPException(status_code=404, detail={"code": "INDICATOR_NOT_FOUND", "message": "未找到该指标模板。"})
         source_code = tpl["source_code"]
 
-    provided_bars = payload.get("bars")
-    if isinstance(provided_bars, list) and len(provided_bars) >= 25:
+    caller_supplied_bars = "bars" in override_fields
+    provided_bars = body.get("bars")
+    if caller_supplied_bars:
+        if not isinstance(provided_bars, list):
+            raise HTTPException(
+                status_code=400,
+                detail={"code": "INVALID_BARS", "message": "bars 必须是 K 线对象数组。"},
+            )
         bars: List[Dict[str, Any]] = []
         for idx, b in enumerate(provided_bars[-5000:]):
             if not isinstance(b, dict) or b.get("close") is None:
@@ -598,11 +694,28 @@ def preview_indicator_v2(payload: Dict[str, Any] = Body(default={})):
     except SandboxValidationError as exc:
         raise HTTPException(status_code=400, detail={"code": "SANDBOX_INVALID", "message": str(exc)}) from exc
 
-    return {
+    response_payload = {
         "symbol": symbol,
         "interval": interval,
         **out,
     }
+    if caller_supplied_bars:
+        response_payload.update(
+            {
+                "execution_stage": "SIMULATED_INDICATOR_PREVIEW",
+                "data_contract": {
+                    "data_origin": "CALLER_SUPPLIED",
+                    "historical_only": False,
+                    "synthetic_results": True,
+                    "simulation_only": True,
+                    "bar_count": len(bars),
+                },
+                "disclosures_zh": [
+                    "调用方自供 K 线仅用于模拟指标预览，不得作为真实历史行情或实盘依据。",
+                ],
+            }
+        )
+    return response_payload
 
 
 # =============================================================================
@@ -617,25 +730,31 @@ def get_patterns():
 
 
 @router.post("/patterns/scan", response_model=EnginePatternScanResponse, response_model_exclude_unset=True)
-def scan_patterns(payload: Dict[str, Any] = Body(default={})):
+def scan_patterns(
+    request: Request,
+    payload: Dict[str, Any] = Body(default={}),
+):
     """Scan any of the 19 Longbridge groups or custom symbols for selected K-line/structure patterns."""
-    raw_keys = payload.get("pattern_keys") or []
+    body = dict(payload or {})
+    _enforce_privileged_override_guard(request, body)
+    raw_keys = body.get("pattern_keys") or []
     if isinstance(raw_keys, str):
         raw_keys = [k.strip() for k in raw_keys.split(",") if k.strip()]
     pattern_keys = [k for k in raw_keys if k in PATTERN_META_BY_KEY]
     if not pattern_keys:
         raise HTTPException(status_code=400, detail={"code": "NO_PATTERNS_SELECTED", "message": "请至少选择 1 个 K 线或结构形态。"})
 
-    match_mode = str(payload.get("match_mode") or "OR").strip().upper()
+    match_mode = str(body.get("match_mode") or "OR").strip().upper()
     if match_mode not in ("AND", "OR"):
         match_mode = "OR"
-    max_symbols = max(5, min(int(payload.get("max_symbols") or 40), 80))
-    custom_symbols = payload.get("custom_symbols") or payload.get("symbols")
+    max_symbols = max(5, min(int(body.get("max_symbols") or 40), 80))
+    custom_symbols = body.get("custom_symbols") or body.get("symbols")
     try:
         symbols, norm_ref, label_zh, name_map = resolve_universe(
-            universe_ref=payload.get("universe_ref") or payload.get("universe"),
+            universe_ref=body.get("universe_ref") or body.get("universe"),
             custom_symbols=custom_symbols if isinstance(custom_symbols, list) and custom_symbols else None,
             max_symbols=max_symbols,
+            public_only=not getattr(request.state, "can_access_private_data", False),
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail={"code": "UNIVERSE_NOT_FOUND", "message": str(exc)}) from exc
@@ -735,27 +854,33 @@ def reset_engine_signal_config(signal_id: str):
 
 
 @router.post("/signals/scan", response_model=EngineSignalScanResponse, response_model_exclude_unset=True)
-def scan_engine_signals(payload: Dict[str, Any] = Body(default={})):
+def scan_engine_signals(
+    request: Request,
+    payload: Dict[str, Any] = Body(default={}),
+):
     """Scan any Watchlist group or custom symbols using the active effective parameters of selected signals."""
-    raw_ids = payload.get("signal_ids")
+    body = dict(payload or {})
+    _enforce_privileged_override_guard(request, body)
+    raw_ids = body.get("signal_ids")
     if isinstance(raw_ids, list) and raw_ids:
         signal_ids = [str(s).strip() for s in raw_ids if str(s).strip() in SIGNAL_CATALOG]
-    elif payload.get("signal_id") and str(payload["signal_id"]).strip() in SIGNAL_CATALOG:
-        signal_ids = [str(payload["signal_id"]).strip()]
+    elif body.get("signal_id") and str(body["signal_id"]).strip() in SIGNAL_CATALOG:
+        signal_ids = [str(body["signal_id"]).strip()]
     else:
         signal_ids = list(SIGNAL_CATALOG.keys())
 
     if not signal_ids:
         raise HTTPException(status_code=400, detail={"code": "NO_VALID_SIGNALS", "message": "未提供合法的信号 ID。"})
 
-    param_overrides = payload.get("param_overrides") if isinstance(payload.get("param_overrides"), dict) else None
-    max_symbols = max(5, min(int(payload.get("max_symbols") or 40), 80))
-    custom_symbols = payload.get("custom_symbols") or payload.get("symbols")
+    param_overrides = body.get("param_overrides") if isinstance(body.get("param_overrides"), dict) else None
+    max_symbols = max(5, min(int(body.get("max_symbols") or 40), 80))
+    custom_symbols = body.get("custom_symbols") or body.get("symbols")
     try:
         symbols, norm_ref, label_zh, name_map = resolve_universe(
-            universe_ref=payload.get("universe_ref") or payload.get("universe"),
+            universe_ref=body.get("universe_ref") or body.get("universe"),
             custom_symbols=custom_symbols if isinstance(custom_symbols, list) and custom_symbols else None,
             max_symbols=max_symbols,
+            public_only=not getattr(request.state, "can_access_private_data", False),
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail={"code": "UNIVERSE_NOT_FOUND", "message": str(exc)}) from exc
@@ -784,7 +909,7 @@ def scan_engine_signals(payload: Dict[str, Any] = Body(default={})):
             ov = param_overrides if len(signal_ids) == 1 else None
             mask, cfg = evaluate_signal_series(sid, df, param_overrides=ov)
             # Check latest closed bar OR lookback_bars window (default 1 = latest bar)
-            lookback = max(1, min(int(payload.get("recent_bars") or 1), 5))
+            lookback = max(1, min(int(body.get("recent_bars") or 1), 5))
             if bool(mask.tail(lookback).any()):
                 last_true_pos = int(mask.tail(lookback)[mask.tail(lookback)].index[-1])
                 trigger_date = str(df["date"].iloc[last_true_pos])[:10]
@@ -821,22 +946,28 @@ def scan_engine_signals(payload: Dict[str, Any] = Body(default={})):
 
 
 @router.post("/signals/backtest", response_model=EngineSignalBacktestResponse, response_model_exclude_unset=True)
-def backtest_engine_signal(payload: Dict[str, Any] = Body(default={})):
+def backtest_engine_signal(
+    request: Request,
+    payload: Dict[str, Any] = Body(default={}),
+):
     """Verify historical 1D/5D/10D/20D win rate & MFE/MAE of any signal or pattern combo over a Watchlist group."""
-    signal_id = str(payload.get("signal_id") or "").strip() or None
-    pattern_keys = payload.get("pattern_keys") or None
-    match_mode = str(payload.get("match_mode") or "AND").strip().upper()
-    param_overrides = payload.get("param_overrides") if isinstance(payload.get("param_overrides"), dict) else None
-    primary_horizon = max(1, min(int(payload.get("primary_horizon") or 10), 20))
-    period = str(payload.get("period") or "2y").strip()
-    max_symbols = max(1, min(int(payload.get("max_symbols") or 20), 40))
-    custom_symbols = payload.get("custom_symbols") or payload.get("symbols")
+    body = dict(payload or {})
+    _enforce_privileged_override_guard(request, body)
+    signal_id = str(body.get("signal_id") or "").strip() or None
+    pattern_keys = body.get("pattern_keys") or None
+    match_mode = str(body.get("match_mode") or "AND").strip().upper()
+    param_overrides = body.get("param_overrides") if isinstance(body.get("param_overrides"), dict) else None
+    primary_horizon = max(1, min(int(body.get("primary_horizon") or 10), 20))
+    period = str(body.get("period") or "2y").strip()
+    max_symbols = max(1, min(int(body.get("max_symbols") or 20), 40))
+    custom_symbols = body.get("custom_symbols") or body.get("symbols")
 
     try:
         symbols, norm_ref, label_zh, _ = resolve_universe(
-            universe_ref=payload.get("universe_ref") or payload.get("universe"),
+            universe_ref=body.get("universe_ref") or body.get("universe"),
             custom_symbols=custom_symbols if isinstance(custom_symbols, list) and custom_symbols else None,
             max_symbols=max_symbols,
+            public_only=not getattr(request.state, "can_access_private_data", False),
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail={"code": "UNIVERSE_NOT_FOUND", "message": str(exc)}) from exc
@@ -862,8 +993,18 @@ def backtest_engine_signal(payload: Dict[str, Any] = Body(default={})):
 
 
 @router.post("/signals/optimize", response_model=EngineSignalOptimizeResponse, response_model_exclude_unset=True)
-def optimize_engine_signal(payload: Dict[str, Any] = Body(default={})):
+def optimize_engine_signal(
+    request: Request,
+    payload: Dict[str, Any] = Body(default={}),
+):
     """Run Walk-Forward IS/OOS grid optimization on a signal, with optional atomic apply."""
+    can_access_private_data = bool(getattr(request.state, "can_access_private_data", False))
+    if not can_access_private_data:
+        raise HTTPException(
+            status_code=403,
+            detail={"code": "ADMIN_ROLE_REQUIRED", "message": "该操作需要管理员登录。"},
+        )
+
     signal_id = str(payload.get("signal_id") or "").strip()
     if signal_id not in SIGNAL_CATALOG:
         raise HTTPException(status_code=400, detail={"code": "SIGNAL_NOT_FOUND", "message": f"未知信号：{signal_id}"})
@@ -880,6 +1021,7 @@ def optimize_engine_signal(payload: Dict[str, Any] = Body(default={})):
             universe_ref=payload.get("universe_ref") or payload.get("universe"),
             custom_symbols=custom_symbols if isinstance(custom_symbols, list) and custom_symbols else None,
             max_symbols=max_symbols,
+            public_only=not getattr(request.state, "can_access_private_data", False),
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail={"code": "UNIVERSE_NOT_FOUND", "message": str(exc)}) from exc
@@ -892,7 +1034,13 @@ def optimize_engine_signal(payload: Dict[str, Any] = Body(default={})):
             tune_params=tune_params,
             primary_horizon=primary_horizon,
             auto_apply=auto_apply,
+            write_authorized=can_access_private_data,
         )
+    except PermissionError as exc:
+        raise HTTPException(
+            status_code=403,
+            detail={"code": "ADMIN_ROLE_REQUIRED", "message": str(exc)},
+        ) from exc
     except ValueError as exc:
         raise HTTPException(status_code=400, detail={"code": "SIGNAL_OPTIMIZE_FAILED", "message": str(exc)}) from exc
 
@@ -958,10 +1106,24 @@ def test_engine_subscription(sub_id: int):
     response_model=EnginePortfolioBacktestResponse,
     response_model_exclude_unset=True,
 )
-def run_engine_portfolio_backtest(payload: Dict[str, Any] = Body(default={})):
+def run_engine_portfolio_backtest(
+    request: Request,
+    payload: Dict[str, Any] = Body(default={}),
+):
     """Run a fast synchronous multi-symbol portfolio backtest (capped at 35 symbols; larger pools use /api/jobs)."""
+    body = dict(payload or {})
+    _enforce_privileged_override_guard(request, body)
     try:
-        return execute_portfolio_backtest_request(payload, max_symbols_cap=35)
+        return execute_portfolio_backtest_request(
+            body,
+            max_symbols_cap=35,
+            public_only=not getattr(request.state, "can_access_private_data", False),
+        )
+    except StrategyAccessError as exc:
+        raise HTTPException(
+            status_code=404,
+            detail={"code": "STRATEGY_NOT_FOUND", "message": str(exc)},
+        ) from exc
     except BacktestRuntimeError as exc:
         raise HTTPException(
             status_code=503,
@@ -979,10 +1141,25 @@ def run_engine_portfolio_backtest(payload: Dict[str, Any] = Body(default={})):
     response_model=EngineEvolutionRunResponse,
     response_model_exclude_unset=True,
 )
-def run_engine_strategy_evolution(payload: Dict[str, Any] = Body(default={})):
+def run_engine_strategy_evolution(
+    request: Request,
+    payload: Dict[str, Any] = Body(default={}),
+):
     """Run a bounded synchronous IS/OOS/Holdout evolution (up to 16 trials); larger runs should use POST /api/jobs."""
+    body = dict(payload or {})
+    _enforce_privileged_override_guard(request, body)
     try:
-        return execute_evolution_request(payload, max_symbols_cap=35, max_trials_cap=16)
+        return execute_evolution_request(
+            body,
+            max_symbols_cap=35,
+            max_trials_cap=16,
+            public_only=not getattr(request.state, "can_access_private_data", False),
+        )
+    except StrategyAccessError as exc:
+        raise HTTPException(
+            status_code=404,
+            detail={"code": "STRATEGY_NOT_FOUND", "message": str(exc)},
+        ) from exc
     except BacktestRuntimeError as exc:
         raise HTTPException(
             status_code=503,
@@ -1003,9 +1180,10 @@ _ALLOWED_VERSION_LIFECYCLE = frozenset({"VALIDATED", "SIGNAL_TRACKING", "PAPER",
 _ALLOWED_VERSION_VERDICTS = frozenset({"PASS", "WARN", "REJECT"})
 
 
-def _serialize_version(row: EngineStrategyVersion) -> Dict[str, Any]:
+def _serialize_version(row: EngineStrategyVersion, *, public_view: bool = False) -> Dict[str, Any]:
     return {
         "id": row.id,
+        "visibility": str(getattr(row, "visibility", None) or STRATEGY_VISIBILITY_PRIVATE),
         "source_id": row.source_id,
         "template_id": row.template_id,
         "version_tag": row.version_tag,
@@ -1014,8 +1192,8 @@ def _serialize_version(row: EngineStrategyVersion) -> Dict[str, Any]:
         "universe_ref": row.universe_ref,
         "benchmark_symbol": row.benchmark_symbol,
         "code_hash": row.code_hash,
-        "source_code_snapshot": row.source_code_snapshot,
-        "params": _parse_json(row.params_json, {}),
+        "source_code_snapshot": "" if public_view else row.source_code_snapshot,
+        "params": {} if public_view else _parse_json(row.params_json, {}),
         "metrics_is": _parse_json(row.metrics_is_json, None),
         "metrics_oos": _parse_json(row.metrics_oos_json, None),
         "metrics_holdout": _parse_json(row.metrics_holdout_json, None),
@@ -1023,7 +1201,7 @@ def _serialize_version(row: EngineStrategyVersion) -> Dict[str, Any]:
         "verdict": row.verdict,
         "verdict_summary_zh": row.verdict_summary_zh,
         "lifecycle_status": row.lifecycle_status,
-        "note_zh": row.note_zh,
+        "note_zh": None if public_view else row.note_zh,
         "is_archived": bool(row.is_archived),
         "created_at": _iso_utc(row.created_at),
         "updated_at": _iso_utc(row.updated_at),
@@ -1036,6 +1214,7 @@ def _serialize_version(row: EngineStrategyVersion) -> Dict[str, Any]:
     response_model_exclude_unset=True,
 )
 def list_engine_strategy_versions(
+    request: Request,
     include_archived: bool = Query(False),
     kind: Optional[str] = Query(None),
     limit: int = Query(50, ge=1, le=200),
@@ -1045,12 +1224,16 @@ def list_engine_strategy_versions(
     db = database.SessionLocal()
     try:
         q = db.query(EngineStrategyVersion)
+        public_view = not getattr(request.state, "can_access_private_data", False)
         if not include_archived:
             q = q.filter(EngineStrategyVersion.is_archived == False)  # noqa: E712
         if kind:
             q = q.filter(EngineStrategyVersion.kind == kind.strip().lower())
+        if public_view:
+            q = q.filter(EngineStrategyVersion.visibility == STRATEGY_VISIBILITY_PUBLIC)
+            q = q.filter(_public_universe_sql_filter(EngineStrategyVersion.universe_ref))
         rows = q.order_by(EngineStrategyVersion.created_at.desc(), EngineStrategyVersion.id.desc()).limit(limit).all()
-        items = [_serialize_version(r) for r in rows]
+        items = [_serialize_version(r, public_view=public_view) for r in rows]
         return {"count": len(items), "items": items}
     finally:
         db.close()
@@ -1070,6 +1253,15 @@ def freeze_engine_strategy_version(payload: Dict[str, Any] = Body(default={})):
             status_code=400,
             detail={"code": "VERSION_FREEZE_INVALID", "message": str(exc)},
         ) from exc
+    resolved_template_id = str(resolved.get("template_id") or "").strip()
+    if resolved_template_id.startswith("system_seed_"):
+        raise HTTPException(
+            status_code=403,
+            detail={
+                "code": "RESERVED_TEMPLATE_NAMESPACE",
+                "message": "该模板标识由系统影子种子保留，不能用于用户策略版本。",
+            },
+        )
 
     kind = resolved["kind"]
     source_code = resolved["source_code"]
@@ -1089,6 +1281,8 @@ def freeze_engine_strategy_version(payload: Dict[str, Any] = Body(default={})):
     verdict = str(payload.get("verdict") or "WARN").strip().upper()
     if verdict not in _ALLOWED_VERSION_VERDICTS:
         verdict = "WARN"
+    visibility = _normalize_engine_visibility(payload.get("visibility"))
+    _require_public_universe_ref(visibility, resolved["universe_ref"])
 
     database.ensure_engine_tables()
     db = database.SessionLocal()
@@ -1104,6 +1298,8 @@ def freeze_engine_strategy_version(payload: Dict[str, Any] = Body(default={})):
             custom_tag = f"v{existing_count + 1}"
 
         row = EngineStrategyVersion(
+            owner_id="owner",
+            visibility=visibility,
             source_id=resolved.get("source_id"),
             template_id=resolved.get("template_id"),
             version_tag=custom_tag[:64],
@@ -1145,14 +1341,19 @@ def freeze_engine_strategy_version(payload: Dict[str, Any] = Body(default={})):
     response_model=EngineStrategyVersionItem,
     response_model_exclude_unset=True,
 )
-def get_engine_strategy_version(version_id: int):
+def get_engine_strategy_version(request: Request, version_id: int):
     database.ensure_engine_tables()
     db = database.SessionLocal()
     try:
-        row = db.query(EngineStrategyVersion).filter(EngineStrategyVersion.id == int(version_id)).first()
+        public_view = not getattr(request.state, "can_access_private_data", False)
+        q = db.query(EngineStrategyVersion).filter(EngineStrategyVersion.id == int(version_id))
+        if public_view:
+            q = q.filter(EngineStrategyVersion.visibility == STRATEGY_VISIBILITY_PUBLIC)
+            q = q.filter(_public_universe_sql_filter(EngineStrategyVersion.universe_ref))
+        row = q.first()
         if row is None:
             raise HTTPException(status_code=404, detail={"code": "VERSION_NOT_FOUND", "message": "未找到该策略版本。"})
-        return _serialize_version(row)
+        return _serialize_version(row, public_view=public_view)
     finally:
         db.close()
 
@@ -1172,6 +1373,8 @@ def patch_engine_strategy_version(version_id: int, payload: Dict[str, Any] = Bod
             raise HTTPException(status_code=404, detail={"code": "VERSION_NOT_FOUND", "message": "未找到该策略版本。"})
         if "note_zh" in payload:
             row.note_zh = str(payload.get("note_zh") or "").strip() or None
+        if "visibility" in payload:
+            row.visibility = _normalize_engine_visibility(payload.get("visibility"))
         if "is_archived" in payload:
             row.is_archived = bool(payload.get("is_archived"))
         if "lifecycle_status" in payload and payload.get("lifecycle_status"):
@@ -1182,6 +1385,7 @@ def patch_engine_strategy_version(version_id: int, payload: Dict[str, Any] = Bod
                     detail={"code": "INVALID_LIFECYCLE_STATUS", "message": f"不支持的生命周期状态：{status_val}"},
                 )
             row.lifecycle_status = status_val
+        _require_public_universe_ref(row.visibility, row.universe_ref)
         db.commit()
         db.refresh(row)
         return _serialize_version(row)
@@ -1200,10 +1404,15 @@ def patch_engine_strategy_version(version_id: int, payload: Dict[str, Any] = Bod
     response_model_exclude_unset=True,
 )
 def get_engine_deployments(
+    request: Request,
     include_archived: bool = Query(False),
     status: Optional[str] = Query(None),
 ):
-    return list_deployments(include_archived=include_archived, status=status)
+    return list_deployments(
+        include_archived=include_archived,
+        status=status,
+        public_only=not getattr(request.state, "can_access_private_data", False),
+    )
 
 
 @router.post(
@@ -1212,6 +1421,13 @@ def get_engine_deployments(
     response_model_exclude_unset=True,
 )
 def post_engine_deployment(payload: Dict[str, Any] = Body(default={})):
+    try:
+        payload = {
+            **dict(payload or {}),
+            "visibility": _normalize_engine_visibility(payload.get("visibility")),
+        }
+    except HTTPException:
+        raise
     try:
         return create_deployment(payload)
     except ValueError as exc:
@@ -1227,11 +1443,16 @@ def post_engine_deployment(payload: Dict[str, Any] = Body(default={})):
     response_model_exclude_unset=True,
 )
 def get_engine_deviation_and_ownership_audit(
+    request: Request,
     account_id: Optional[int] = Query(None),
     deployment_id: Optional[int] = Query(None),
 ):
     """Return execution slippage deviation (bps), manual-vs-strategy position ownership, and Guardian alerts."""
-    return build_deviation_and_ownership_audit(account_id=account_id, deployment_id=deployment_id)
+    return build_deviation_and_ownership_audit(
+        account_id=account_id,
+        deployment_id=deployment_id,
+        public_only=not getattr(request.state, "can_access_private_data", False),
+    )
 
 
 @router.patch(
@@ -1240,6 +1461,11 @@ def get_engine_deviation_and_ownership_audit(
     response_model_exclude_unset=True,
 )
 def patch_engine_deployment(deployment_id: int, payload: Dict[str, Any] = Body(default={})):
+    if "visibility" in payload:
+        payload = {
+            **dict(payload or {}),
+            "visibility": _normalize_engine_visibility(payload.get("visibility")),
+        }
     try:
         return update_deployment(deployment_id, payload)
     except LookupError as exc:
@@ -1253,17 +1479,23 @@ def patch_engine_deployment(deployment_id: int, payload: Dict[str, Any] = Body(d
     response_model=EngineDeploymentStepResponse,
     response_model_exclude_unset=True,
 )
-def post_step_engine_deployment(deployment_id: int, payload: Dict[str, Any] = Body(default={})):
+def post_step_engine_deployment(
+    request: Request,
+    deployment_id: int,
+    payload: Dict[str, Any] = Body(default={}),
+):
     """Advance deployment closed-bar watermark idempotently, updating formal signals, virtual account & Guardian."""
+    body = dict(payload or {})
+    _enforce_privileged_override_guard(request, body)
     try:
         return step_deployment(
             deployment_id,
-            bars_by_symbol=payload.get("bars_by_symbol") if isinstance(payload.get("bars_by_symbol"), dict) else None,
-            benchmark_bars=payload.get("benchmark_bars") if isinstance(payload.get("benchmark_bars"), list) else None,
-            lookback_bars=int(payload.get("lookback_bars") or 1),
-            enforce_freshness=bool(payload.get("enforce_freshness", False)),
-            max_stale_days=int(payload.get("max_stale_days") or 7),
-            as_of_today=payload.get("as_of_today"),
+            bars_by_symbol=body.get("bars_by_symbol") if isinstance(body.get("bars_by_symbol"), dict) else None,
+            benchmark_bars=body.get("benchmark_bars") if isinstance(body.get("benchmark_bars"), list) else None,
+            lookback_bars=int(body.get("lookback_bars") or 1),
+            enforce_freshness=bool(body.get("enforce_freshness", False)),
+            max_stale_days=int(body.get("max_stale_days") or 7),
+            as_of_today=body.get("as_of_today"),
         )
     except LookupError as exc:
         raise HTTPException(status_code=404, detail={"code": "DEPLOYMENT_NOT_FOUND", "message": str(exc)}) from exc
@@ -1276,9 +1508,12 @@ def post_step_engine_deployment(deployment_id: int, payload: Dict[str, Any] = Bo
     response_model=EngineVirtualAccountResponse,
     response_model_exclude_unset=True,
 )
-def get_engine_virtual_account(deployment_id: int):
+def get_engine_virtual_account(request: Request, deployment_id: int):
     try:
-        return get_virtual_account_detail(deployment_id)
+        return get_virtual_account_detail(
+            deployment_id,
+            public_only=not getattr(request.state, "can_access_private_data", False),
+        )
     except LookupError as exc:
         raise HTTPException(status_code=404, detail={"code": "DEPLOYMENT_NOT_FOUND", "message": str(exc)}) from exc
 
@@ -1289,6 +1524,7 @@ def get_engine_virtual_account(deployment_id: int):
     response_model_exclude_unset=True,
 )
 def get_engine_formal_signals(
+    request: Request,
     classification: Optional[str] = Query(None, description="FORMAL | RESEARCH_OBSERVE | ALL"),
     opportunity_status: Optional[str] = Query(None, description="ACTIVE_OR_NEW | NEW | ACTIVE | EXPIRED | SUPERSEDED | ALL"),
     market: Optional[str] = Query(None),
@@ -1320,6 +1556,7 @@ def get_engine_formal_signals(
         deployment_id=deployment_id,
         limit=limit,
         as_of=parsed_as_of,
+        public_only=not getattr(request.state, "can_access_private_data", False),
     )
 
 
@@ -1343,13 +1580,21 @@ def get_engine_factors_catalog():
     response_model=EngineFactorEvaluateResponse,
     response_model_exclude_unset=True,
 )
-def post_evaluate_engine_factors(payload: Dict[str, Any] = Body(default={})):
+def post_evaluate_engine_factors(
+    request: Request,
+    payload: Dict[str, Any] = Body(default={}),
+):
     """Evaluate 1..8 factors cross-sectionally (IC/ICIR, decay, 5-quantile 1x/2x cost curves, correlation & DSL draft)."""
     clean_payload = dict(payload or {})
+    _enforce_privileged_override_guard(request, clean_payload)
     # Read-only public compute route never mutates saved factor study rows
     clean_payload["save_study"] = False
     try:
-        return execute_factor_study_request(clean_payload, max_symbols_cap=45)
+        return execute_factor_study_request(
+            clean_payload,
+            max_symbols_cap=45,
+            public_only=not getattr(request.state, "can_access_private_data", False),
+        )
     except ValueError as exc:
         raise HTTPException(
             status_code=400,
@@ -1362,9 +1607,15 @@ def post_evaluate_engine_factors(payload: Dict[str, Any] = Body(default={})):
     response_model=EngineFactorStudyListResponse,
     response_model_exclude_unset=True,
 )
-def get_saved_engine_factor_studies(limit: int = Query(30, ge=1, le=100)):
+def get_saved_engine_factor_studies(
+    request: Request,
+    limit: int = Query(30, ge=1, le=100),
+):
     """List saved cross-sectional factor research studies."""
-    return list_saved_factor_studies(limit=limit)
+    return list_saved_factor_studies(
+        limit=limit,
+        public_only=not getattr(request.state, "can_access_private_data", False),
+    )
 
 
 @router.post(
@@ -1406,12 +1657,18 @@ def delete_engine_factor_study(study_id: int):
     response_model_exclude_unset=True,
 )
 def get_engine_research_trials(
+    request: Request,
     universe_ref: Optional[str] = Query(None),
     run_kind: Optional[str] = Query(None, description="PORTFOLIO_BACKTEST | EVOLUTION_SEARCH | FACTOR_STUDY"),
     limit: int = Query(80, ge=1, le=200),
 ):
     """Read the append-only V5.2 Research Trial Ledger (including cancelled, failed, and holdout-polluted runs)."""
-    return list_research_trials(universe_ref=universe_ref, run_kind=run_kind, limit=limit)
+    return list_research_trials(
+        universe_ref=universe_ref,
+        run_kind=run_kind,
+        limit=limit,
+        public_only=not getattr(request.state, "can_access_private_data", False),
+    )
 
 
 # =============================================================================
@@ -1424,9 +1681,12 @@ def get_engine_research_trials(
     response_model=EngineAutopilotStatusResponse,
     response_model_exclude_unset=True,
 )
-def get_engine_autopilot_status():
+def get_engine_autopilot_status(request: Request):
     """Return live Autonomous Shadow Virtual-Paper fleet status, active trade opportunities, and mail readiness (read-only)."""
-    return get_shadow_autopilot_status(ensure_fleet=False)
+    return get_shadow_autopilot_status(
+        ensure_fleet=False,
+        public_only=not getattr(request.state, "can_access_private_data", False),
+    )
 
 
 def _enforce_privileged_override_guard(
@@ -1434,17 +1694,31 @@ def _enforce_privileged_override_guard(
     body: Dict[str, Any],
     *,
     allow_dispatch_flag: bool = False,
-) -> None:
+) -> List[str]:
     """SEC-02 / SEC-03 defense-in-depth: forbid non-admin synthetic bar injection & email relay overrides."""
     is_admin = bool(getattr(request.state, "can_access_private_data", False))
+    override_fields = [
+        key
+        for key in (
+            "bars",
+            "bars_by_symbol",
+            "benchmark_bars",
+            "bars_override",
+            "benchmark_bars_override",
+            "market_bars",
+            "pit_fundamentals_by_symbol",
+        )
+        if key in body and body.get(key) is not None
+    ]
     if is_admin:
-        return
-    if body.get("bars_by_symbol") is not None:
+        return override_fields
+    if override_fields:
         raise HTTPException(
             status_code=403,
             detail={
                 "code": "PRIVILEGED_OVERRIDE_FORBIDDEN",
                 "message": "仅管理员允许传入自定义历史 K 线覆盖参数。",
+                "fields": override_fields,
             },
         )
     if body.get("to") or body.get("recipients") or body.get("override_to"):
@@ -1467,6 +1741,7 @@ def _enforce_privileged_override_guard(
                 "message": "仅管理员可触发强制发信操作。",
             },
         )
+    return override_fields
 
 
 @router.post(
@@ -1556,7 +1831,8 @@ def post_synthesize_engine_copilot_strategy(
     _enforce_privileged_override_guard(request, body)
     prompt = str(body.get("prompt") or "").strip()
     universe_ref = str(body.get("universe_ref") or "").strip() or None
-    use_llm = bool(body.get("use_llm", True))
+    requested_use_llm = bool(body.get("use_llm", True))
+    allow_llm = bool(getattr(request.state, "can_access_private_data", False))
     verify_now = bool(body.get("verify_now", True))
     period = str(body.get("period") or "1y").strip().lower()
     if period not in ("6mo", "1y", "2y", "3y"):
@@ -1567,11 +1843,13 @@ def post_synthesize_engine_copilot_strategy(
         return synthesize_strategy_from_prompt(
             prompt=prompt,
             universe_ref=universe_ref,
-            use_llm=use_llm,
+            use_llm=requested_use_llm,
+            allow_llm=allow_llm,
             verify_now=verify_now,
             period=period,
             initial_capital=init_cap,
             bars_by_symbol_override=bars_override,
+            public_only=not getattr(request.state, "can_access_private_data", False),
         )
     except (DslSyntaxError, ValueError) as exc:
         raise HTTPException(
@@ -1607,9 +1885,12 @@ def post_deploy_copilot_strategy_to_shadow(
     response_model=EngineShadowArenaResponse,
     response_model_exclude_unset=True,
 )
-def get_engine_shadow_arena():
+def get_engine_shadow_arena(request: Request):
     """Return the live Shadow Alpha Arena fitness leaderboard, cross-strategy consensus picks, and virtual allocation plan (read-only)."""
-    return build_shadow_arena_report(ensure_fleet=False)
+    return build_shadow_arena_report(
+        ensure_fleet=False,
+        public_only=not getattr(request.state, "can_access_private_data", False),
+    )
 
 
 @router.post(
@@ -1649,6 +1930,7 @@ def post_send_shadow_arena_digest_email(
     response_model_exclude_unset=True,
 )
 def get_engine_quant_analysis_radar(
+    request: Request,
     universe_ref: str = Query("pool:US", description="pool:US | pool:CN | pool:HK | pool:CRYPTO | theme:semiconductor | theme:ai_infra"),
     max_symbols: int = Query(12, ge=3, le=24),
     period: str = Query("1y"),
@@ -1662,6 +1944,7 @@ def get_engine_quant_analysis_radar(
             universe_ref=universe_ref.strip() or "pool:US",
             max_symbols=max_symbols,
             period=clean_period,
+            public_only=not getattr(request.state, "can_access_private_data", False),
         )
     except ValueError as exc:
         raise HTTPException(
@@ -1743,11 +2026,22 @@ def post_launch_quant_analysis_to_shadow(
     response_model=EngineResendVaultStatusResponse,
     response_model_exclude_unset=True,
 )
-def get_autopilot_email_vault_status():
-    """Return strictly non-secret Resend API-Key & recipient configuration status (Env-first, Fernet DB fallback)."""
+def get_autopilot_email_vault_status(request: Request):
+    """Return delivery readiness without exposing administrator identity to guests."""
+    status = get_resend_vault_public_status()
+    if not bool(getattr(request.state, "can_access_private_data", False)):
+        status = {
+            **status,
+            "key_source": "REDACTED",
+            "recipients_masked": [],
+            "recipient_count": 0,
+            "custom_sender_configured": False,
+            "requires_email_verification_to_modify": False,
+            "updated_at": None,
+        }
     return {
         "ok": True,
-        **get_resend_vault_public_status(),
+        **status,
     }
 
 
@@ -1827,10 +2121,14 @@ def post_autopilot_cron_tick(
     response_model_exclude_unset=True,
 )
 def get_autopilot_public_daily_brief(
+    request: Request,
     refresh: bool = Query(False, description="Force rebuild of today's Shadow Morning/Evening Action Brief"),
 ):
     """Return today's plain-Chinese Shadow Action Brief without requiring admin login."""
-    return build_public_shadow_daily_brief(force_refresh=bool(refresh))
+    return build_public_shadow_daily_brief(
+        force_refresh=bool(refresh),
+        public_only=not getattr(request.state, "can_access_private_data", False),
+    )
 
 
 @router.post(
@@ -1852,6 +2150,7 @@ def post_autopilot_public_daily_brief(
         force_email=bool(body.get("force_email", False)),
         override_to=body.get("to") or body.get("recipients"),
         bars_by_symbol_override=bars_override,
+        public_only=not getattr(request.state, "can_access_private_data", False),
     )
 
 
@@ -1861,6 +2160,7 @@ def post_autopilot_public_daily_brief(
     response_model_exclude_unset=True,
 )
 def get_autopilot_public_monitor_feed(
+    request: Request,
     level: Optional[str] = Query(None, description="ALL | L1 | L2 | L3"),
     include_anomalies: bool = Query(True, description="Include L3 cross-market volume/gap anomalies"),
 ):
@@ -1868,6 +2168,7 @@ def get_autopilot_public_monitor_feed(
     return build_public_shadow_monitor_feed(
         level=level,
         include_market_anomalies=bool(include_anomalies),
+        public_only=not getattr(request.state, "can_access_private_data", False),
     )
 
 
@@ -1897,7 +2198,8 @@ def post_engine_validate_orthogonal_matrix(
 ):
     """Validate selected orthogonal strategies for IS/OOS/Holdout, 2x cost survival, parameter plateau, and pairwise correlation matrix."""
     body = dict(payload or {})
-    _enforce_privileged_override_guard(request, body)
+    override_fields = _enforce_privileged_override_guard(request, body)
+    caller_supplied_market_data = "bars_by_symbol" in override_fields
     high_corr_threshold = max(0.30, min(float(body.get("high_corr_threshold", 0.75) or 0.75), 0.99))
     raw_tpl_ids = [str(t).strip() for t in (body.get("template_ids") or []) if str(t).strip()]
     custom_strategies = body.get("strategies") if isinstance(body.get("strategies"), list) else []
@@ -2013,7 +2315,11 @@ def post_engine_validate_orthogonal_matrix(
                 raw_map = {str(k).upper(): list(v) for k, v in bars_override.items() if v}
                 bench_raw = raw_map.get(bench)
             else:
-                syms, _nref, _lzh, _nmap = resolve_universe(universe_ref=uref, max_symbols=30)
+                syms, _nref, _lzh, _nmap = resolve_universe(
+                    universe_ref=uref,
+                    max_symbols=30,
+                    public_only=not getattr(request.state, "can_access_private_data", False),
+                )
                 fetch_syms = list(dict.fromkeys(list(syms) + extra + ([bench] if bench else [])))
                 fetched = _fetch_bars_parallel(fetch_syms, period=period)
                 bench_raw = fetched.get(bench)
@@ -2032,7 +2338,20 @@ def post_engine_validate_orthogonal_matrix(
             high_corr_threshold=high_corr_threshold,
             warmup_bars=25,
         )
-        res["source"] = "live_validation"
+        if caller_supplied_market_data:
+            res["source"] = "caller_supplied_simulation"
+            res["execution_stage"] = "SIMULATED_PORTFOLIO_VALIDATION"
+            res["data_contract"] = {
+                "historical_only": False,
+                "synthetic_results": True,
+                "data_origin": "CALLER_SUPPLIED",
+                "simulation_only": True,
+            }
+            res["disclosures_zh"] = [
+                "调用方自供行情仅用于模拟矩阵校验，不得作为真实历史验证或实盘依据。",
+            ]
+        else:
+            res["source"] = "live_validation"
         return res
     except (DslSyntaxError, ValueError) as exc:
         raise HTTPException(
@@ -2079,11 +2398,16 @@ def post_engine_deployment_replay_parity(
     response_model_exclude_unset=True,
 )
 def get_engine_shadow_arena_audit_log(
+    request: Request,
     limit: int = Query(50, ge=1, le=200),
     event_type: Optional[str] = Query(None, description="AUTO_ELIMINATE | AUTO_PROMOTE | COOLDOWN_TICK | GUARDRAIL_BLOCKED | MANUAL_PRUNE"),
 ):
     """Return persistent unattended Shadow Arena governance audit log & institutional guardrails (public read)."""
-    return list_arena_audit_events(limit=limit, event_type=event_type)
+    return list_arena_audit_events(
+        limit=limit,
+        event_type=event_type,
+        public_only=not getattr(request.state, "can_access_private_data", False),
+    )
 
 
 @router.post(
@@ -2097,13 +2421,19 @@ def post_engine_shadow_arena_governance_cycle(
 ):
     """Execute one institutional-guardrail Shadow Arena elimination & promotion cycle strictly on VIRTUAL_PAPER (admin-only)."""
     body = dict(payload or {})
-    return run_arena_governance_cycle(
-        trigger_source="manual_admin",
-        dry_run=bool(body.get("dry_run", False)),
-        max_active_cap=max(1, min(int(body.get("max_active_cap", 10) or 10), 20)),
-        cooldown_days=max(1, min(int(body.get("cooldown_days", 3) or 3), 14)),
-        max_corr_threshold=max(0.30, min(float(body.get("max_corr_threshold", 0.75) or 0.75), 0.99)),
-        check_date=body.get("check_date"),
-        ensure_fleet=bool(body.get("ensure_fleet", False)),
-    )
+    try:
+        return run_arena_governance_cycle(
+            trigger_source="manual_admin",
+            dry_run=bool(body.get("dry_run", False)),
+            max_active_cap=max(1, min(int(body.get("max_active_cap", 10) or 10), 20)),
+            cooldown_days=max(1, min(int(body.get("cooldown_days", 3) or 3), 14)),
+            max_corr_threshold=max(0.30, min(float(body.get("max_corr_threshold", 0.75) or 0.75), 0.99)),
+            check_date=body.get("check_date"),
+            ensure_fleet=bool(body.get("ensure_fleet", False)),
+        )
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=400,
+            detail={"code": "ARENA_GOVERNANCE_DENIED", "message": str(exc)},
+        ) from exc
 

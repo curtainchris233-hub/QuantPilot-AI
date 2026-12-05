@@ -131,7 +131,7 @@ def create_subscription(payload: Mapping[str, Any]) -> Dict[str, Any]:
     timeframe = str(payload.get("timeframe") or "1d").strip().lower()
     if timeframe not in VALID_TIMEFRAMES:
         timeframe = "1d"
-    universe_ref = str(payload.get("universe_ref") or "group:00｜核心投资池").strip()
+    universe_ref = str(payload.get("universe_ref") or "watchlist:all").strip()
     custom_symbols = [str(s).strip().upper() for s in (payload.get("custom_symbols") or []) if str(s).strip()][:40]
     params = dict(payload.get("params") or {})
     channels = [str(c).strip().lower() for c in (payload.get("channels") or ["browser"]) if str(c).strip()]

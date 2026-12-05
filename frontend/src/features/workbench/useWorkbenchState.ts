@@ -415,18 +415,18 @@ export function useWorkbenchState() {
           .catch(() => {});
       }
       await loadPulse(true);
-      const totalItems = res.watchlist?.count ?? res.watchlist?.items?.length ?? 708;
-      const totalGroups = res.groups?.groups?.length ?? 19;
+      const totalItems = res.catalog_size ?? res.watchlist?.count ?? res.watchlist?.items?.length ?? 0;
+      const totalGroups = res.catalog_groups ?? res.groups?.groups?.length ?? 0;
       toast({
         tone: "success",
-        title: `已补齐全部长桥自选（共 ${totalItems} 只标的 · ${totalGroups} 个分组）`,
+        title: `已补齐内置示例自选（共 ${totalItems} 只标的 · ${totalGroups} 个分组）`,
         description: `本次新增 ${res.added_symbols} 只股票与 ${res.added_groups} 个分组，原有个人自选已保留。`,
         durationMs: 4200,
       });
     } catch (err) {
-      const msg = (err as ApiError)?.message || "导入长桥自选清单失败";
+      const msg = (err as ApiError)?.message || "导入内置示例自选清单失败";
       setWatchErr(msg);
-      toast({ tone: "danger", title: "导入清单失败", description: msg });
+      toast({ tone: "danger", title: "导入示例清单失败", description: msg });
     } finally {
       setImportingCatalog(false);
     }
@@ -597,7 +597,7 @@ export function useWorkbenchState() {
   );
   const liveClocks: MarketSessionClock[] = useMemo(() => {
     if (clockTick === 0) return [];
-    return mergeBackendAndClientSessionClocks(sessions, new Date());
+    return mergeBackendAndClientSessionClocks(sessions);
   }, [sessions, clockTick]);
 
   const rawWatchItems: WatchlistQuote[] = useMemo(
@@ -938,7 +938,7 @@ export function useWorkbenchState() {
           : `当前观察池共追踪 ${l3Items.length} 个 L3 标的，尚无满足严苛 L2 阈值的开仓候选，保持耐心等待结构共振。`;
 
     const riskLine = !canAccessPrivate
-      ? `跨市场波动率状态：${marketRegime?.vix_regime?.badge_zh || "实时监测中"}；私有持仓 L1 止损与急停风控需管理员登录后查看。`
+      ? `跨市场波动率状态：${marketRegime?.vix_regime?.badge_zh || "暂不可用（来源未授权或尚无数据）"}；私有持仓 L1 止损与急停风控需管理员登录后查看。`
       : l1Items.length > 0
         ? `触发 ${l1Items.length} 项 L1 高风险预警（${l1Items
             .map((x) => x.symbol)

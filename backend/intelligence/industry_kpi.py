@@ -32,7 +32,9 @@ INDUSTRY_KPI_DEFINITIONS: List[Dict[str, Any]] = [
         "source_name": "SEC EDGAR 10-Q / 10-K（MSFT · GOOGL · AMZN · META）",
         "source_tier": "S0",
         "source_url": "https://www.sec.gov/edgar/searchedgar/companysearch",
-        "data_status": "VERIFIED_PUBLIC_FILING",
+        "data_status": "LINK_REFERENCE_AUTHORIZATION_NOT_VERIFIED",
+        "source_authorization_status": "NOT_VERIFIED",
+        "public_display_allowed": False,
         "latest_period": "2025 Q4 / 2026 财年指引口径",
         "published_at_utc": "2026-02-15T21:00:00Z",
         "available_at_utc": "2026-02-15T21:00:00Z",
@@ -71,6 +73,8 @@ INDUSTRY_KPI_DEFINITIONS: List[Dict[str, Any]] = [
         "source_tier": "S0",
         "source_url": "https://www.sec.gov/edgar/browse/?CIK=0000723125",
         "data_status": "PUBLIC_SUMMARY_REFERENCE",
+        "source_authorization_status": "NOT_VERIFIED",
+        "public_display_allowed": False,
         "latest_period": "2026 Q1 行业跟踪窗口",
         "published_at_utc": "2026-03-25T21:00:00Z",
         "available_at_utc": "2026-03-25T21:00:00Z",
@@ -110,6 +114,8 @@ INDUSTRY_KPI_DEFINITIONS: List[Dict[str, Any]] = [
         "source_tier": "S0",
         "source_url": "https://www.eia.gov/electricity/monthly/",
         "data_status": "PUBLIC_SUMMARY_REFERENCE",
+        "source_authorization_status": "NOT_VERIFIED",
+        "public_display_allowed": False,
         "latest_period": "2026 年度跟踪",
         "published_at_utc": "2026-03-20T21:00:00Z",
         "available_at_utc": "2026-03-20T21:00:00Z",
@@ -157,7 +163,8 @@ def get_industry_kpis(
         "count": len(items),
         "plain_summary_zh": (
             "这里整理了能帮普通人看懂行业大趋势的核心景气指标（如云大厂花钱买算力的速度、存储芯片周期、数据中心用电），"
-            "全部标明公开出处，绝不编造未授权的付费行业数据。"
+            "全部标明公开出处；这些是可核验的指标框架与官方参考入口，不代表系统已获准抓取或展示第三方内容，"
+            "也绝不编造未授权的付费行业数据。"
         ),
         "items": items,
     }

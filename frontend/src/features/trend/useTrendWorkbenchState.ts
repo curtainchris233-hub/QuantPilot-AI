@@ -180,8 +180,8 @@ export function useTrendWorkbenchState() {
   );
 
   const companionSpec = useMemo(() => {
-    if (interval === "1d") return { id: "4h", label: "4小时", period: "180d" };
-    if (interval === "4h" || interval === "240m") return { id: "60m", label: "1小时", period: "60d" };
+    if (interval === "1d") return { id: "4h", label: "4小时", period: "6mo" };
+    if (interval === "4h" || interval === "240m") return { id: "60m", label: "1小时", period: "1mo" };
     return { id: "1d", label: "日线", period: "1y" };
   }, [interval]);
 
@@ -547,7 +547,7 @@ export function useTrendWorkbenchState() {
           interval: matchedAnalysis.effective_interval,
           source_code: found.source_code,
           params: found.params,
-          bars: chartBars,
+          ...(canAccessPrivate ? { bars: chartBars } : {}),
         });
       }
       const tplId = selectedIndicatorRef.replace(/^tpl:/, "");
@@ -555,7 +555,7 @@ export function useTrendWorkbenchState() {
         symbol: matchedAnalysis.canonical_symbol,
         interval: matchedAnalysis.effective_interval,
         template_id: tplId,
-        bars: chartBars,
+        ...(canAccessPrivate ? { bars: chartBars } : {}),
       });
     },
   });

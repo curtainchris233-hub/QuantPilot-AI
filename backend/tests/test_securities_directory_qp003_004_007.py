@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 import os
 from collections import Counter
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List
 
@@ -303,6 +304,7 @@ def test_search_query_validation_rejects_empty_and_control_characters(owner_cata
 def test_coverage_four_levels_use_real_local_evidence_and_explain_each_exclusion(
     owner_catalog: None, monkeypatch: pytest.MonkeyPatch
 ):
+    fresh_now = datetime(2026, 12, 4, 20, 0, 30, tzinfo=timezone.utc)
     quotes = {
         "AAPL": {
             "available": True,
@@ -369,6 +371,9 @@ def test_coverage_four_levels_use_real_local_evidence_and_explain_each_exclusion
             "updated_at": "2026-12-05T00:00:00+00:00",
         },
     }
+    for item in quotes.values():
+        item["updated_at"] = fresh_now.isoformat()
+    monkeypatch.setattr(securities_directory, "_utc_now", lambda: fresh_now)
     histories = {
         "AAPL": {
             "available": True,
@@ -581,6 +586,75 @@ def test_coverage_separates_source_identity_cohort_from_local_additions(
     assert by_symbol["AAPL"]["source_identity"] is True
 
 
+def test_coverage_keeps_raw_source_row_denominator_after_identity_merge(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    entries = build_catalog_entries(
+        [
+            {"source_code": "AAPL", "source_market": "US", "name": "Apple"},
+            {"source_code": "AAPL.US", "source_market": "US", "name": "Apple Inc."},
+        ],
+        [],
+        catalog_source="offline_fixture",
+        catalog_updated_at="2026-12-05T00:00:00+00:00",
+    )
+    assert len(entries) == 1
+    assert entries[0]["canonical_symbol"] == "AAPL"
+    assert entries[0]["source_row_count"] == 2
+    monkeypatch.setattr(
+        securities_directory,
+        "load_catalog",
+        lambda public_only: {
+            "entries": entries,
+            "scope": "owner",
+            "catalog_source": "offline_fixture",
+            "catalog_persisted": True,
+            "catalog_updated_at": "2026-12-05T00:00:00+00:00",
+            "catalog_count": len(entries),
+            "catalog_available": True,
+            "catalog_error": None,
+        },
+    )
+    monkeypatch.setattr(
+        securities_directory,
+        "_load_quote_evidence",
+        lambda symbols, *, now: {
+            "items": {},
+            "source": {
+                "source_id": "stock_quotes",
+                "available": True,
+                "checked_at": now.isoformat(),
+                "error": None,
+            },
+        },
+    )
+    monkeypatch.setattr(
+        securities_directory,
+        "_load_history_evidence",
+        lambda symbols, *, now: {
+            "items": {},
+            "sources": [
+                {
+                    "source_id": "historical_bars",
+                    "available": True,
+                    "checked_at": now.isoformat(),
+                    "error": None,
+                }
+            ],
+        },
+    )
+
+    coverage = get_coverage(public_only=False, include_items=True, limit=100)
+
+    assert coverage["catalog_count"] == 1
+    assert coverage["source_identity_count"] == 2
+    assert coverage["levels"]["A"]["denominator"] == 1
+    assert coverage["levels"]["A"]["source_denominator"] == 2
+    assert coverage["levels"]["A"]["source_numerator"] == 2
+    assert coverage["by_market"]["US"]["source_identity_count"] == 2
+    assert coverage["items"][0]["source_row_count"] == 2
+
+
 def test_coverage_source_failures_are_reported_instead_of_all_clear(
     owner_catalog: None, monkeypatch: pytest.MonkeyPatch
 ):
@@ -772,7 +846,7 @@ def test_public_coverage_api_uses_builtin_catalog_and_returns_four_levels(
     monkeypatch.setattr(
         securities_directory,
         "_load_quote_evidence",
-        lambda symbols, *, now: {
+        lambda symbols, *, now, **kwargs: {
             "items": {},
             "source": {
                 "source_id": "stock_quotes",
@@ -785,7 +859,7 @@ def test_public_coverage_api_uses_builtin_catalog_and_returns_four_levels(
     monkeypatch.setattr(
         securities_directory,
         "_load_history_evidence",
-        lambda symbols, *, now: {
+        lambda symbols, *, now, **kwargs: {
             "items": {},
             "sources": [
                 {

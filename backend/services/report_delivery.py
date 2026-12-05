@@ -1,7 +1,7 @@
 """Daily research report settings, history, real delivery, failed-resend & due-scheduler (v3.9).
 
 Guarantees:
-- Never marks an unconfigured or failed send as ``SENT``.
+- Never marks an unconfigured or failed send as accepted or delivered.
 - Uses unique ``DAILY_REPORT:<BJT_DATE>:<channel>`` dedupe keys for scheduled sends so the
   VPS daemon and GitHub Actions fallback never double-send.
 - Stale ``PENDING`` slots (>= 10 min) are automatically reclaimed.
@@ -31,6 +31,14 @@ from models.setting import AppSetting
 from models.signal import DailyBrief, DailyReportDelivery
 from observability.telemetry import emit_structured_event, metrics_registry
 from sentinel.dispatcher import AlertDispatcher
+from sentinel.delivery_status import (
+    DELIVERED,
+    FAILED,
+    NOT_CONFIGURED,
+    PROVIDER_ACCEPTED,
+    is_accepted_delivery,
+    normalize_delivery_status,
+)
 from sentinel.email_providers import (
     RESEND_ENDPOINT,
     EmailSendResult,
@@ -486,7 +494,7 @@ def _reconcile_resend_before_retry(
         )
         return EmailSendResult(
             ok=True,
-            status="SENT",
+            status=stage,
             provider="resend",
             message_id=rec_id[:128],
             status_code=200,
@@ -539,36 +547,84 @@ def _send_with_retries(
     return last_res, attempts
 
 
+def _resolve_email_delivery_values(
+    send_res: EmailSendResult,
+) -> tuple[str, Optional[str], Optional[str]]:
+    """Resolve persisted status without promoting a contradictory ``ok`` flag.
+
+    A provider result is accepted only when its explicit status is accepted.
+    The boolean convenience flag cannot turn FAILED/NOT_CONFIGURED into success.
+    """
+    send_status = normalize_delivery_status(send_res.status)
+    if send_res.ok and is_accepted_delivery(send_status):
+        return send_status, send_res.message_id or None, None
+
+    persisted_status = (
+        send_status if send_status in (FAILED, NOT_CONFIGURED) else FAILED
+    )
+    persisted_error = sanitize_provider_error(
+        send_res.error or "供应商响应未确认受理"
+    )
+    return persisted_status, None, persisted_error
+
+
 def _send_secondary_channel(channel: str, title: str, text_body: str) -> Dict[str, Any]:
     disp = AlertDispatcher(timeout=12.0)
     configured = disp.configured_channels()
     if not configured.get(channel):
         return {
             "ok": False,
-            "status": "NOT_CONFIGURED",
+            "status": NOT_CONFIGURED,
             "provider": channel,
+            "message_id": None,
             "error": f"未配置 {channel} 推送凭据",
             "latency_ms": None,
+            "delivery_stage": NOT_CONFIGURED,
         }
-    t0 = time.perf_counter()
     try:
-        disp._send_channel(channel, title, text_body)
+        result = disp._send_channel(channel, title, text_body)
+        status = normalize_delivery_status(
+            result.get("status"),
+            provider_message_id=result.get("message_id"),
+        )
+        ok = bool(
+            result.get("ok")
+            and is_accepted_delivery(
+                status,
+                provider_message_id=result.get("message_id"),
+            )
+        )
         return {
-            "ok": True,
-            "status": "SENT",
-            "provider": channel,
-            "message_id": f"{channel}:{int(time.time())}",
-            "error": None,
-            "latency_ms": round((time.perf_counter() - t0) * 1000.0, 1),
+            "ok": ok,
+            "status": status if ok else (status if status in (FAILED, NOT_CONFIGURED) else FAILED),
+            "provider": result.get("provider") or channel,
+            "message_id": result.get("message_id") if ok else None,
+            "error": None
+            if ok
+            else sanitize_provider_error(result.get("error") or "供应商响应未确认受理"),
+            "latency_ms": result.get("latency_ms"),
+            "delivery_stage": (
+                result.get("delivery_stage")
+                if ok
+                else (
+                    NOT_CONFIGURED
+                    if status == NOT_CONFIGURED
+                    else classify_delivery_stage(
+                        FAILED,
+                        result.get("error"),
+                    )["delivery_stage"]
+                )
+            ),
         }
     except Exception as exc:
         return {
             "ok": False,
-            "status": "FAILED",
+            "status": FAILED,
             "provider": channel,
             "message_id": None,
             "error": sanitize_provider_error(f"{type(exc).__name__}: {exc}"),
-            "latency_ms": round((time.perf_counter() - t0) * 1000.0, 1),
+            "latency_ms": None,
+            "delivery_stage": "FAILED",
         }
 
 
@@ -653,7 +709,10 @@ def deliver_daily_report(
             if dedupe_key is not None:
                 existing = db.query(DailyReportDelivery).filter_by(dedupe_key=dedupe_key).first()
                 if existing is not None:
-                    if existing.status == "SENT" and not force_resend:
+                    if is_accepted_delivery(
+                        existing.status,
+                        provider_message_id=existing.provider_message_id,
+                    ) and not force_resend:
                         metrics_registry.increment(
                             "daily_report",
                             "daily_report_deduped_total",
@@ -779,26 +838,38 @@ def deliver_daily_report(
                 row.provider = send_res.provider
                 row.attempts = int(row.attempts or 0) + tries
                 row.latency_ms = send_res.latency_ms
-                if send_res.ok:
-                    row.status = "SENT"
-                    row.provider_message_id = send_res.message_id
-                    row.error_detail = None
+                send_status, provider_message_id, delivery_error = (
+                    _resolve_email_delivery_values(send_res)
+                )
+                row.status = send_status
+                row.provider_message_id = provider_message_id
+                row.error_detail = delivery_error
+                if is_accepted_delivery(send_status):
                     row.sent_at = _utc_naive()
-                else:
-                    row.status = send_res.status  # FAILED or NOT_CONFIGURED
-                    row.error_detail = send_res.error
             else:
                 sec_res = _send_secondary_channel(ch, subject, brief["text"])
                 row.provider = sec_res["provider"]
                 row.attempts = int(row.attempts or 0) + 1
                 row.latency_ms = sec_res["latency_ms"]
-                if sec_res["ok"]:
-                    row.status = "SENT"
-                    row.provider_message_id = sec_res["message_id"]
+                sec_status = normalize_delivery_status(
+                    sec_res.get("status"),
+                    provider_message_id=sec_res.get("message_id"),
+                )
+                if sec_res["ok"] and is_accepted_delivery(
+                    sec_status,
+                    provider_message_id=sec_res.get("message_id"),
+                ):
+                    row.status = sec_status
+                    row.provider_message_id = sec_res.get("message_id") or None
                     row.error_detail = None
                     row.sent_at = _utc_naive()
                 else:
-                    row.status = sec_res["status"]
+                    row.status = (
+                        sec_status
+                        if sec_status in (FAILED, NOT_CONFIGURED)
+                        else FAILED
+                    )
+                    row.provider_message_id = None
                     row.error_detail = sec_res["error"]
 
             db.commit()
@@ -812,7 +883,14 @@ def deliver_daily_report(
             emit_structured_event(
                 "daily_report",
                 "report_delivery_completed",
-                level="INFO" if row.status == "SENT" else "WARNING",
+                level=(
+                    "INFO"
+                    if is_accepted_delivery(
+                        row.status,
+                        provider_message_id=row.provider_message_id,
+                    )
+                    else "WARNING"
+                ),
                 fields={
                     "channel": ch,
                     "status": row.status,
@@ -831,10 +909,14 @@ def deliver_daily_report(
         finally:
             db.close()
 
-    sent_count = sum(1 for r in results if r["status"] == "SENT")
+    provider_accepted_count = sum(
+        1 for r in results if r["status"] == PROVIDER_ACCEPTED
+    )
+    delivered_count = sum(1 for r in results if r["status"] == DELIVERED)
+    sent_count = provider_accepted_count + delivered_count
     deduped_count = sum(1 for r in results if r["status"] in ("DEDUPED", "IN_FLIGHT"))
-    failed_count = sum(1 for r in results if r["status"] == "FAILED")
-    unconfigured_count = sum(1 for r in results if r["status"] == "NOT_CONFIGURED")
+    failed_count = sum(1 for r in results if r["status"] == FAILED)
+    unconfigured_count = sum(1 for r in results if r["status"] == NOT_CONFIGURED)
 
     return {
         "report_date": date_str,
@@ -842,6 +924,9 @@ def deliver_daily_report(
         "kind": norm_kind,
         "subject": subject,
         "ok": sent_count > 0 or (deduped_count > 0 and failed_count == 0 and unconfigured_count == 0),
+        "provider_accepted_count": provider_accepted_count,
+        "delivered_count": delivered_count,
+        # Historical compatibility: sent_count means provider-accepted/delivered.
         "sent_count": sent_count,
         "deduped_count": deduped_count,
         "failed_count": failed_count,
@@ -948,7 +1033,15 @@ def list_daily_reports(limit: int = 30, offset: int = 0) -> Dict[str, Any]:
                     "delivery_stage_label_zh": stage_meta["delivery_stage_label_zh"],
                     "delivery_provider": primary.provider if primary else None,
                     "provider_message_id": primary.provider_message_id if primary else None,
-                    "last_error": primary.error_detail if primary and primary.status != "SENT" else None,
+                    "last_error": (
+                        primary.error_detail
+                        if primary
+                        and not is_accepted_delivery(
+                            primary.status,
+                            provider_message_id=primary.provider_message_id,
+                        )
+                        else None
+                    ),
                     "sent_at": primary.sent_at.isoformat() if (primary and primary.sent_at) else None,
                     "delivery_count": len(dlist),
                 }
@@ -1022,7 +1115,7 @@ def daily_report_due_job(now_utc: Optional[datetime] = None) -> Dict[str, Any]:
 
     Triggers generation + scheduled email delivery once the configured local
     time (default 08:00 Asia/Shanghai) has passed and today's scheduled email
-    is not yet ``SENT``. Failed sends auto-retry after cooldown up to max_attempts.
+    has no accepted/delivered record. Failed sends auto-retry after cooldown up to max_attempts.
     """
     cfg = get_report_settings()
     if not cfg.get("enabled"):
@@ -1049,7 +1142,10 @@ def daily_report_due_job(now_utc: Optional[datetime] = None) -> Dict[str, Any]:
     try:
         existing = db.query(DailyReportDelivery).filter_by(dedupe_key=dedupe_key).first()
         if existing is not None:
-            if existing.status == "SENT":
+            if is_accepted_delivery(
+                existing.status,
+                provider_message_id=existing.provider_message_id,
+            ):
                 return {"ran": False, "reason": "ALREADY_SENT", "date": date_str}
             if existing.status == "PENDING" and not _is_stale_pending(existing, now):
                 return {"ran": False, "reason": "IN_FLIGHT", "date": date_str}

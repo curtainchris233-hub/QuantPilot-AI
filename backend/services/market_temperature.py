@@ -29,6 +29,7 @@ from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
 import numpy as np
 
+from data_gateway.source_guard import evaluate_provider_access, provider_authorization_summary
 from services.market_regime import (
     DEFAULT_CACHE_TTL_SECONDS,
     NEGATIVE_CACHE_TTL_SECONDS,
@@ -115,8 +116,34 @@ NON_PURE_US_EQUITY_EXACT = frozenset(
 )
 
 _TEMP_CACHE_LOCK = threading.Lock()
-_TEMP_CACHE: Optional[Tuple[float, float, Dict[str, Any]]] = None
+_TEMP_CACHE: Optional[Tuple[float, float, Dict[str, Any], str]] = None
 _TEMP_SERIES_OVERRIDE: Optional[Callable[[Sequence[str]], Dict[str, List[Tuple[str, float]]]]] = None
+_YAHOO_PROVIDER = "yahoo_v8"
+
+
+def _temperature_access_decision():
+    return evaluate_provider_access(
+        _YAHOO_PROVIDER,
+        market="US",
+        capability_kind="bars",
+    )
+
+
+def _authorization_unavailable(decision) -> Dict[str, Any]:
+    summary = provider_authorization_summary(_YAHOO_PROVIDER)
+    return {
+        "available": False,
+        "degraded": True,
+        "cache_hit": False,
+        "reason_zh": "市场温度与期货哨兵来源未获授权，本次不读取上游，也不返回旧缓存。",
+        "authorization_status": str(
+            decision.data_authorization or summary["authorization_status"]
+        ),
+        "authorization_label_zh": summary["authorization_label_zh"],
+        "authorization_note_zh": summary["authorization_note_zh"],
+        "public_display_allowed": False,
+        "updated_at": datetime.now(timezone.utc).isoformat(),
+    }
 
 
 def set_temperature_series_fetcher(
@@ -480,10 +507,24 @@ def compute_market_temperature_from_inputs(
 def get_market_temperature_snapshot(force_refresh: bool = False) -> Dict[str, Any]:
     """Fetch & cache (`180s` TTL) `NQ=F / ES=F` futures sentinel + 4D pure-equity thermometer."""
     global _TEMP_CACHE
+    decision = _temperature_access_decision()
+    if not decision.allowed:
+        return _authorization_unavailable(decision)
+    summary = provider_authorization_summary(_YAHOO_PROVIDER)
+    authorization_status = str(
+        decision.data_authorization or summary["authorization_status"]
+    )
+    authorization_signature = (
+        f"{int(decision.allowed)}:{decision.code}:{authorization_status}"
+    )
     now = time.monotonic()
     if not force_refresh:
         with _TEMP_CACHE_LOCK:
-            if _TEMP_CACHE is not None and (now - _TEMP_CACHE[0]) < _TEMP_CACHE[1]:
+            if (
+                _TEMP_CACHE is not None
+                and _TEMP_CACHE[3] == authorization_signature
+                and (now - _TEMP_CACHE[0]) < _TEMP_CACHE[1]
+            ):
                 cached = dict(_TEMP_CACHE[2])
                 cached["cache_hit"] = True
                 return cached
@@ -497,8 +538,17 @@ def get_market_temperature_snapshot(force_refresh: bool = False) -> Dict[str, An
     vix_snap = get_vix_regime_snapshot(force_refresh=force_refresh)
     snap = compute_market_temperature_from_inputs(raw_series, vix_regime=vix_snap)
     snap["cache_hit"] = False
+    snap["authorization_status"] = authorization_status
+    snap["authorization_label_zh"] = summary["authorization_label_zh"]
+    snap["authorization_note_zh"] = summary["authorization_note_zh"]
+    snap["public_display_allowed"] = False
 
     ttl = DEFAULT_CACHE_TTL_SECONDS if snap.get("available") else NEGATIVE_CACHE_TTL_SECONDS
     with _TEMP_CACHE_LOCK:
-        _TEMP_CACHE = (time.monotonic(), float(ttl), dict(snap))
+        _TEMP_CACHE = (
+            time.monotonic(),
+            float(ttl),
+            dict(snap),
+            authorization_signature,
+        )
     return snap

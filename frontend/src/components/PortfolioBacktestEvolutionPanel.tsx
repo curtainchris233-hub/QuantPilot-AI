@@ -57,6 +57,7 @@ import {
   BacktestResultHeader,
   DrawdownCard,
   EquityCurveCard,
+  FactorAvailabilityStrip,
   KeyMetricsStrip,
   SecondaryMetricsStrip,
   TradesAndValidationCard,
@@ -219,11 +220,12 @@ export function PortfolioBacktestEvolutionPanel({
   const [groups, setGroups] = useState<EngineUniverseGroup[]>([]);
   const [versions, setVersions] = useState<EngineStrategyVersionItem[]>([]);
   const [versionsLoading, setVersionsLoading] = useState(false);
+  const [referenceError, setReferenceError] = useState<string | null>(null);
 
   // Selected strategy config
   const [strategyChoice, setStrategyChoice] = useState<string>("tpl:09_dsl_semiconductor_momentum_quality");
   const [customInline, setCustomInline] = useState<PortfolioDraftPrefill | null>(null);
-  const [universeRef, setUniverseRef] = useState<string>("group:02｜半导体与存储");
+  const [universeRef, setUniverseRef] = useState<string>("watchlist:all");
   const [customSymbolsText, setCustomSymbolsText] = useState<string>("");
   const [benchmarkSymbol, setBenchmarkSymbol] = useState<string>("QQQ");
   const [period, setPeriod] = useState<string>("2y");
@@ -276,13 +278,27 @@ export function PortfolioBacktestEvolutionPanel({
 
   const loadVersions = useCallback(() => {
     setVersionsLoading(true);
+    setVersions([]);
     fetchEngineVersions({ include_archived: false })
       .then((res) => setVersions(res.items || []))
-      .catch(() => {})
+      .catch((error) => {
+        setVersions([]);
+        setReferenceError((prev) =>
+          [
+            prev,
+            error instanceof ApiError ? `策略版本：${error.message}` : "策略版本读取失败",
+          ]
+            .filter(Boolean)
+            .join("；"),
+        );
+      })
       .finally(() => setVersionsLoading(false));
   }, []);
 
   useEffect(() => {
+    setTemplates([]);
+    setGroups([]);
+    setReferenceError(null);
     fetchEngineLibrary("strategy")
       .then((res) => {
         const list = res.strategies || [];
@@ -294,21 +310,52 @@ export function PortfolioBacktestEvolutionPanel({
           if (dslFirst.benchmark_symbol) setBenchmarkSymbol(dslFirst.benchmark_symbol);
         }
       })
-      .catch(() => {});
+      .catch((error) => {
+        setTemplates([]);
+        setReferenceError((prev) =>
+          [
+            prev,
+            error instanceof ApiError ? `策略模板：${error.message}` : "策略模板读取失败",
+          ]
+            .filter(Boolean)
+            .join("；"),
+        );
+      });
 
     fetchEngineUniverses()
       .then((u) => {
         setGroups(u.watchlist_groups || []);
       })
-      .catch(() => {});
+      .catch((error) => {
+        setGroups([]);
+        setReferenceError((prev) =>
+          [
+            prev,
+            error instanceof ApiError ? `股票池：${error.message}` : "股票池读取失败",
+          ]
+            .filter(Boolean)
+            .join("；"),
+        );
+      });
   }, [prefill]);
 
   useEffect(() => {
+    setSources([]);
     fetchEngineSources()
       .then((res) => {
         setSources((res.items || []).filter((s) => s.kind !== "indicator_v2"));
       })
-      .catch(() => {});
+      .catch((error) => {
+        setSources([]);
+        setReferenceError((prev) =>
+          [
+            prev,
+            error instanceof ApiError ? `个人策略：${error.message}` : "个人策略读取失败",
+          ]
+            .filter(Boolean)
+            .join("；"),
+        );
+      });
     loadVersions();
   }, [loadVersions]);
 
@@ -597,6 +644,8 @@ export function PortfolioBacktestEvolutionPanel({
     setErrorMsg(null);
     setLastAction("backtest");
     setRunningBacktest(true);
+    setBtResult(null);
+    setEvoResult(null);
 
     const shouldUseAsync = canMutate && (forceAsync || maxSymbols > 35 || universeRef === "watchlist:all");
     try {
@@ -633,6 +682,8 @@ export function PortfolioBacktestEvolutionPanel({
     setErrorMsg(null);
     setLastAction("evolution");
     setRunningEvolution(true);
+    setBtResult(null);
+    setEvoResult(null);
 
     const evoPayload = buildPayload({
       search_method: searchMethod,
@@ -827,9 +878,15 @@ export function PortfolioBacktestEvolutionPanel({
   const paperVersions = versions.filter(
     (v) =>
       ["PAPER", "LIVE"].includes(String(v.lifecycle_status).toUpperCase()) &&
-      ((currentCodeHash !== null && v.code_hash === currentCodeHash) ||
-        (currentStrategyName !== null && v.name_zh === currentStrategyName)),
+      currentCodeHash !== null &&
+      v.code_hash === currentCodeHash,
   );
+  const backtestReadyForNext =
+    Boolean(btResult) && !runningBacktest && !(lastAction === "backtest" && Boolean(errorMsg));
+  const evolutionPassed = evoResult?.verdict === "PASS";
+  const evolutionFailed =
+    (lastAction === "evolution" && Boolean(errorMsg)) ||
+    Boolean(evoResult && evoResult.verdict !== "PASS");
 
   const scrollToWorkbench = () => {
     const node = document.getElementById("qp-strategy-backtest-workbench");
@@ -870,38 +927,69 @@ export function PortfolioBacktestEvolutionPanel({
       label: "样本外验证",
       status: runningEvolution
         ? "running"
-        : lastAction === "evolution" && errorMsg
+        : evolutionFailed
           ? "failed"
-          : evoResult
+          : evolutionPassed
             ? "done"
             : "pending",
       detail: runningEvolution
         ? "样本内寻优 → 滚动样本外 → 盲测终审"
-        : evoResult
-          ? `防过拟合终审：${verdictMeta(evoResult.verdict).label}`
-          : "尚未运行，可点击左侧「防过拟合参数进化」",
-      onSelect: () => {
-        if (!evoResult && !runningEvolution) void handleRunEvolution();
-        else scrollToWorkbench();
-      },
+        : lastAction === "evolution" && errorMsg
+          ? `验证失败：${errorMsg}`
+          : evoResult
+            ? `防过拟合终审：${verdictMeta(evoResult.verdict).label}，未通过不能解锁模拟交易`
+            : backtestReadyForNext
+              ? "尚未运行，可点击左侧「防过拟合参数进化」"
+              : "先完成同一策略、标的池与区间的成功回测",
+      onSelect:
+        runningEvolution
+          ? undefined
+          : backtestReadyForNext
+            ? () => {
+                if (!evoResult) void handleRunEvolution();
+                else scrollToWorkbench();
+              }
+            : undefined,
     },
     {
       key: "paper",
       label: "模拟交易",
-      status: paperVersions.length > 0 ? "done" : "pending",
+      status: evolutionPassed && paperVersions.length > 0 ? "done" : "pending",
       detail:
-        paperVersions.length > 0
+        evolutionPassed && paperVersions.length > 0
           ? `当前策略已有 ${paperVersions.length} 个版本投入模拟盘（虚拟盘，不碰真钱）`
-          : currentStrategyName
+          : evolutionPassed && currentCodeHash
             ? "当前策略尚未部署模拟盘，可先固化版本再去自动影子盘"
-            : "验证通过后可固化为版本并投入自动影子盘（不碰真钱）",
-      onSelect: () => router.push("/trading"),
+            : evolutionFailed
+              ? "样本外验证未通过，失败结果不能进入模拟交易"
+              : currentStrategyName
+                ? "先通过样本外验证并固化为版本，再进入模拟交易"
+                : "完成回测与样本外验证后才能进入模拟交易（不碰真钱）",
+      onSelect: evolutionPassed ? () => router.push("/trading") : undefined,
     },
   ];
 
   return (
     <div className="min-w-0 space-y-3">
       <StrategyValidationFlow steps={steps} />
+
+      {referenceError ? (
+        <Notice tone="warn" title="部分策略参考数据未返回">
+          <div className="flex flex-wrap items-center justify-between gap-2 text-micro">
+            <span>{referenceError}。未返回的列表或版本已清空，不继续显示旧内容。</span>
+            <Button
+              size="sm"
+              variant="secondary"
+              onClick={() => {
+                setReferenceError(null);
+                loadVersions();
+              }}
+            >
+              重新读取版本
+            </Button>
+          </div>
+        </Notice>
+      ) : null}
 
       <div
         id="qp-strategy-backtest-workbench"
@@ -953,6 +1041,20 @@ export function PortfolioBacktestEvolutionPanel({
         />
 
         <div className="min-w-0 space-y-2.5">
+          <div className="rounded-subcard border border-line bg-panelAlt/55 px-3 py-2 text-nano leading-relaxed text-inkSoft">
+            <div className="mb-1 font-semibold text-ink">执行前核对</div>
+            <div>
+              策略：{activeStrategyInfo?.nameZh || "尚未选择"} · 区间：{period} · 标的池：
+              {universeRef || "尚未选择"}
+            </div>
+            <div>
+              基准：{benchmarkSymbol || "尚未选择"} · 成本模型：
+              {realisticCosts ? "真实佣金、印花税与滑点" : "未启用真实成本"}
+            </div>
+            <div className="text-muted">
+              仅使用当时可获得的历史数据；结果缺失时保持「不可用」，不预填收益或曲线。
+            </div>
+          </div>
           <section data-design-region="回测结果" aria-label="回测结果" className="min-w-0 py-0.5">
             <BacktestResultHeader
               state={taskState}
@@ -966,6 +1068,9 @@ export function PortfolioBacktestEvolutionPanel({
             </div>
             <div className="mt-2">
               <SecondaryMetricsStrip result={btResult} />
+            </div>
+            <div className="mt-2">
+              <FactorAvailabilityStrip result={btResult} />
             </div>
             {!btResult ? (
               <p className="mt-1 text-[10px] leading-[15px] text-muted">
@@ -1056,6 +1161,10 @@ export function PortfolioBacktestEvolutionPanel({
               {evoResult.cost_stress_2x.summary_plain_zh}
             </div>
           ) : null}
+
+          <div className="mt-2">
+            <FactorAvailabilityStrip result={evoResult} />
+          </div>
 
           <div className="mt-3 grid grid-cols-1 gap-3 md:grid-cols-2">
             <div className="rounded-xl border border-accent/30 bg-accent/5 p-3">
