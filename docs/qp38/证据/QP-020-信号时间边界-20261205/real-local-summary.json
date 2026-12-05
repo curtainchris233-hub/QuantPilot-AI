@@ -1,0 +1,12 @@
+{
+  "captured_at": "2026-12-05",
+  "source": "real local database; aggregate-only acceptance rerun",
+  "query": {
+    "opportunity_status": "ACTIVE_OR_NEW"
+  },
+  "aggregate": {
+    "list_count": 0,
+    "lifecycle_count": 0
+  },
+  "privacy": "No symbols, prices, amounts, account identifiers, credentials, or private grouping data retained."
+}

@@ -1,0 +1,23 @@
+{
+  "gate_version": "QP035_PIT_RELEASE_V1",
+  "allowed": true,
+  "cases_total": 12,
+  "cases_passed": 12,
+  "failed_cases": [],
+  "cases": [
+    {"case": "OVERNIGHT_EARNINGS", "passed": true},
+    {"case": "TIMEZONE_BOUNDARY", "passed": true},
+    {"case": "LATE_FILING", "passed": true},
+    {"case": "LATER_REVISION", "passed": true},
+    {"case": "HOLIDAY_GAP", "passed": true},
+    {"case": "INDEX_MEMBERSHIP", "passed": true},
+    {"case": "INDUSTRY_CHANGE", "passed": true},
+    {"case": "DELISTING", "passed": true},
+    {"case": "MISSING_VALUATION", "passed": true},
+    {"case": "FORM4_13F_DISCLOSURE", "passed": true},
+    {"case": "MACRO_REVISION", "passed": true},
+    {"case": "FUTURE_AUDIT_DETERMINISM", "passed": true}
+  ],
+  "evidence_sha256": "6142eec59ccb3b4582acd0bb12488506dcc78ce434182e780bd05aea332ece31",
+  "source_commit": "1d2f7770e0a5494e6cca983317d037de5f207eaa"
+}

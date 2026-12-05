@@ -1,0 +1,364 @@
+{
+  "capturedAt": "2026-12-05T00:39:44.495Z",
+  "baseUrl": "http://127.0.0.1:3111",
+  "viewport": {
+    "width": 1440,
+    "height": 900
+  },
+  "colorScheme": "light",
+  "standard": "WCAG 2 AA normal text: >= 4.5:1",
+  "routes": {
+    "home": {
+      "sectorMatrixNote": {
+        "phrase": "美股 SPDR 行业 ETF 等权矩阵",
+        "found": true,
+        "text": "美股 SPDR 行业 ETF 等权矩阵（近 1 日）· 悬停或点击查看板块现价与评分",
+        "className": "",
+        "color": "rgb(85, 99, 119)",
+        "backgroundColor": [
+          249.75,
+          251.25,
+          253.5,
+          1
+        ],
+        "fontSize": "12px",
+        "fontWeight": "400",
+        "ratio": 5.91,
+        "passesAA": true
+      },
+      "dataUpdatedAt": {
+        "phrase": "数据更新 12-",
+        "found": true,
+        "text": "数据更新 12-05 08:39",
+        "className": "num text-nano text-muted",
+        "color": "rgb(85, 99, 119)",
+        "backgroundColor": [
+          243,
+          246,
+          252,
+          1
+        ],
+        "fontSize": "12px",
+        "fontWeight": "400",
+        "ratio": 5.64,
+        "passesAA": true
+      }
+    },
+    "trend": {
+      "searchSamples": [
+        {
+          "phrase": "最近查看",
+          "found": true,
+          "text": "最近查看",
+          "className": "",
+          "color": "rgb(85, 99, 119)",
+          "backgroundColor": [
+            255,
+            255,
+            255,
+            1
+          ],
+          "fontSize": "12px",
+          "fontWeight": "500",
+          "ratio": 6.11,
+          "passesAA": true
+        },
+        {
+          "phrase": "常用跨市场快捷项",
+          "found": true,
+          "text": "常用跨市场快捷项",
+          "className": "",
+          "color": "rgb(85, 99, 119)",
+          "backgroundColor": [
+            255,
+            255,
+            255,
+            1
+          ],
+          "fontSize": "12px",
+          "fontWeight": "500",
+          "ratio": 6.11,
+          "passesAA": true
+        },
+        {
+          "phrase": "不是后端搜索结果",
+          "found": true,
+          "text": "不是后端搜索结果",
+          "className": "",
+          "color": "rgb(85, 99, 119)",
+          "backgroundColor": [
+            255,
+            255,
+            255,
+            1
+          ],
+          "fontSize": "12px",
+          "fontWeight": "500",
+          "ratio": 6.11,
+          "passesAA": true
+        },
+        {
+          "phrase": "英伟达",
+          "found": true,
+          "text": "英伟达",
+          "className": "text-nano text-muted",
+          "color": "rgb(85, 99, 119)",
+          "backgroundColor": [
+            249.05,
+            250.75,
+            253.3,
+            1
+          ],
+          "fontSize": "12px",
+          "fontWeight": "400",
+          "ratio": 5.88,
+          "passesAA": true
+        },
+        {
+          "phrase": "苹果",
+          "found": true,
+          "text": "苹果",
+          "className": "text-nano text-muted",
+          "color": "rgb(85, 99, 119)",
+          "backgroundColor": [
+            249.05,
+            250.75,
+            253.3,
+            1
+          ],
+          "fontSize": "12px",
+          "fontWeight": "400",
+          "ratio": 5.88,
+          "passesAA": true
+        },
+        {
+          "phrase": "微软",
+          "found": true,
+          "text": "微软",
+          "className": "text-nano text-muted",
+          "color": "rgb(85, 99, 119)",
+          "backgroundColor": [
+            249.05,
+            250.75,
+            253.3,
+            1
+          ],
+          "fontSize": "12px",
+          "fontWeight": "400",
+          "ratio": 5.88,
+          "passesAA": true
+        },
+        {
+          "phrase": "超威半导体",
+          "found": true,
+          "text": "超威半导体",
+          "className": "text-nano text-muted",
+          "color": "rgb(85, 99, 119)",
+          "backgroundColor": [
+            249.05,
+            250.75,
+            253.3,
+            1
+          ],
+          "fontSize": "12px",
+          "fontWeight": "400",
+          "ratio": 5.88,
+          "passesAA": true
+        }
+      ]
+    },
+    "predictions?view=report": {
+      "searchSamples": [
+        {
+          "phrase": "最近查看",
+          "found": true,
+          "text": "最近查看",
+          "className": "",
+          "color": "rgb(85, 99, 119)",
+          "backgroundColor": [
+            255,
+            255,
+            255,
+            1
+          ],
+          "fontSize": "12px",
+          "fontWeight": "500",
+          "ratio": 6.11,
+          "passesAA": true
+        },
+        {
+          "phrase": "常用跨市场快捷项",
+          "found": true,
+          "text": "常用跨市场快捷项",
+          "className": "",
+          "color": "rgb(85, 99, 119)",
+          "backgroundColor": [
+            255,
+            255,
+            255,
+            1
+          ],
+          "fontSize": "12px",
+          "fontWeight": "500",
+          "ratio": 6.11,
+          "passesAA": true
+        },
+        {
+          "phrase": "不是后端搜索结果",
+          "found": true,
+          "text": "不是后端搜索结果",
+          "className": "",
+          "color": "rgb(85, 99, 119)",
+          "backgroundColor": [
+            255,
+            255,
+            255,
+            1
+          ],
+          "fontSize": "12px",
+          "fontWeight": "500",
+          "ratio": 6.11,
+          "passesAA": true
+        },
+        {
+          "phrase": "英伟达",
+          "found": true,
+          "text": "英伟达",
+          "className": "text-nano text-muted",
+          "color": "rgb(85, 99, 119)",
+          "backgroundColor": [
+            249.05,
+            250.75,
+            253.3,
+            1
+          ],
+          "fontSize": "12px",
+          "fontWeight": "400",
+          "ratio": 5.88,
+          "passesAA": true
+        },
+        {
+          "phrase": "苹果",
+          "found": true,
+          "text": "苹果",
+          "className": "text-nano text-muted",
+          "color": "rgb(85, 99, 119)",
+          "backgroundColor": [
+            249.05,
+            250.75,
+            253.3,
+            1
+          ],
+          "fontSize": "12px",
+          "fontWeight": "400",
+          "ratio": 5.88,
+          "passesAA": true
+        },
+        {
+          "phrase": "微软",
+          "found": true,
+          "text": "微软",
+          "className": "text-nano text-muted",
+          "color": "rgb(85, 99, 119)",
+          "backgroundColor": [
+            249.05,
+            250.75,
+            253.3,
+            1
+          ],
+          "fontSize": "12px",
+          "fontWeight": "400",
+          "ratio": 5.88,
+          "passesAA": true
+        },
+        {
+          "phrase": "超威半导体",
+          "found": true,
+          "text": "超威半导体",
+          "className": "text-nano text-muted",
+          "color": "rgb(85, 99, 119)",
+          "backgroundColor": [
+            249.05,
+            250.75,
+            253.3,
+            1
+          ],
+          "fontSize": "12px",
+          "fontWeight": "400",
+          "ratio": 5.88,
+          "passesAA": true
+        }
+      ]
+    },
+    "signals": {
+      "dailyTab": {
+        "name": "每日 08:00 实战早晚报",
+        "found": true,
+        "text": "每日 08:00 实战早晚报",
+        "color": "rgb(255, 255, 255)",
+        "indicatorBackground": {
+          "backgroundColor": "rgba(0, 0, 0, 0)",
+          "backgroundImage": "linear-gradient(to right, rgb(27, 111, 216), rgb(20, 84, 176))"
+        },
+        "ratio": 4.87,
+        "passesAA": true
+      },
+      "weeklyTab": {
+        "name": "每周复盘归因周报",
+        "found": true,
+        "text": "每周复盘归因周报",
+        "className": "",
+        "color": "rgb(51, 65, 85)",
+        "backgroundColor": [
+          234.6,
+          243.95,
+          252.45,
+          1
+        ],
+        "fontSize": "12.5px",
+        "fontWeight": "500",
+        "ratio": 9.3,
+        "passesAA": true
+      },
+      "statusNote": {
+        "phrase": "弱势市况明确提示",
+        "found": true,
+        "text": "弱势市况明确提示「管住手」· 站内每日自动生成（管理员可配置邮件外发）",
+        "className": "text-nano text-muted",
+        "color": "rgb(85, 99, 119)",
+        "backgroundColor": [
+          255,
+          255,
+          255,
+          1
+        ],
+        "fontSize": "12px",
+        "fontWeight": "400",
+        "ratio": 6.11,
+        "passesAA": true
+      },
+      "emptyDetail": {
+        "phrase": "点击左侧列表中的任意一条信号",
+        "found": false
+      }
+    },
+    "settings": {
+      "fileInput": {
+        "ariaLabel": null,
+        "labelledBy": null,
+        "labelledByText": null,
+        "labels": [
+          "选择要导入的行情数据文件（CSV 或 Parquet）"
+        ],
+        "describedBy": "dataset-import-file-hint",
+        "describedByText": "支持包含 date,open,high,low,close,volume 的 CSV 或 Parquet"
+      }
+    }
+  },
+  "summary": {
+    "textSamples": 19,
+    "failing": [],
+    "minimumRatio": 4.87,
+    "fileInputAccessible": true
+  }
+}

@@ -1,0 +1,61 @@
+{
+  "schema_version": 1,
+  "task": "QP-034",
+  "status": "AGGREGATE_ONLY",
+  "mode": "READ_ONLY_REAL_STORED_DATA_AUDIT",
+  "selected_symbols": 40,
+  "target_days": 800,
+  "minimum_required_target_days": 600,
+  "minimum_requirement_pass": true,
+  "ohlcv_shape_pass_rows": 800,
+  "ohlcv_shape_fail_rows": 0,
+  "ohlcv_matrix_pass": true,
+  "volume_unit_verified_rows": 3,
+  "volume_unit_unverified_rows": 777,
+  "volume_unit_quarantined_rows": 20,
+  "volume_unit_verification_counts": {
+    "VERIFIED_BY_RAW_PROVIDER_VOLUME": 3,
+    "NOT_INDEPENDENTLY_VERIFIED": 777,
+    "QUARANTINED": 20
+  },
+  "rows_by_source_authorization": {
+    "AUTHORIZED": 0,
+    "PROHIBITED": 460,
+    "NOT_VERIFIED": 340
+  },
+  "rows_by_market": {
+    "a_share": 200,
+    "crypto": 140,
+    "hk_equity": 160,
+    "us_equity": 300
+  },
+  "rows_by_source": {
+    "okx_public": 140,
+    "tencent": 200,
+    "yahoo_v8": 460
+  },
+  "rows_by_stored_volume_unit": {
+    "base_unit": 140,
+    "share": 660
+  },
+  "rows_by_provider_raw_volume_unit": {
+    "base_unit": 140,
+    "lot": 180,
+    "share": 480
+  },
+  "symbol_count_by_market": {
+    "a_share": 10,
+    "crypto": 7,
+    "hk_equity": 8,
+    "us_equity": 15
+  },
+  "volume_unit_matrix_pass": false,
+  "formal_acceptance": "BLOCKED_SOURCE_AUTHORIZATION",
+  "redaction_note": "Per-row OHLCV and volume values are not distributable. Only aggregate counts and classifications remain.",
+  "raw_database_sha256": "450388c66cb8dedc768b1b876be0e235c6723ceababaf1e2536ae525b21a87f2",
+  "raw_csv_validation": {
+    "column_count": 18,
+    "row_count": 800,
+    "unique_symbol_date_count": 800
+  }
+}

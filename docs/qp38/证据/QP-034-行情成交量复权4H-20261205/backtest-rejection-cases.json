@@ -1,0 +1,50 @@
+{
+  "schema_version": 1,
+  "task": "QP-034",
+  "status": "PASS",
+  "case_count": 6,
+  "control_passed": true,
+  "rejected_case_count": 5,
+  "cases": [
+    {
+      "case": "valid_control",
+      "passed": true,
+      "rejection_codes": []
+    },
+    {
+      "case": "high_below_open_close",
+      "passed": false,
+      "rejection_codes": [
+        "OHLC_HIGH_INVALID"
+      ]
+    },
+    {
+      "case": "low_above_open_close",
+      "passed": false,
+      "rejection_codes": [
+        "OHLC_LOW_INVALID"
+      ]
+    },
+    {
+      "case": "negative_volume",
+      "passed": false,
+      "rejection_codes": [
+        "NEGATIVE_VOLUME"
+      ]
+    },
+    {
+      "case": "nan_close",
+      "passed": false,
+      "rejection_codes": [
+        "INVALID_OHLCV_NUMBER"
+      ]
+    },
+    {
+      "case": "duplicate_timestamp",
+      "passed": false,
+      "rejection_codes": [
+        "DUPLICATE_TIMESTAMP"
+      ]
+    }
+  ]
+}

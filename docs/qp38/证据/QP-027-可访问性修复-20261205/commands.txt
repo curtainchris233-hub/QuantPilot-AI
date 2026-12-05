@@ -1,0 +1,103 @@
+QP-027 可访问性修复复测命令（2026-12-05）
+工作树：仓库根目录（REPO_ROOT="$(git rev-parse --show-toplevel)"）
+分支：codex/qp38-acceptance-final
+
+以下命令在同一 shell 中执行；运行时与构建产物只写入 mktemp 创建的临时目录。
+REPO_ROOT="$(git rev-parse --show-toplevel)"
+RUNTIME_ROOT="$(mktemp -d)"
+BUILD_ROOT="$(mktemp -d)/frontend"
+
+一、隔离后端（8018）
+
+mkdir -p "$RUNTIME_ROOT/data"
+cd "$REPO_ROOT/backend"
+ENVIRONMENT=development \
+RUNTIME_MODE=development \
+ENABLE_SCHEDULER=false \
+MONITOR_ENABLED=false \
+QUANTPILOT_USER_DATA_DIR="$RUNTIME_ROOT/data" \
+USE_REDIS=false \
+DATABASE_URL="sqlite:///$RUNTIME_ROOT/data/quantpilot_local.db" \
+.venv/bin/python -m uvicorn main:app --host 127.0.0.1 --port 8018
+
+二、最终生产构建（当前源码）
+
+cd "$REPO_ROOT/frontend"
+NEXT_TELEMETRY_DISABLED=1 npm run build
+
+BASE="$BUILD_ROOT"
+mkdir -p "$BASE/.next"
+cp -R .next/standalone "$BASE/.next/standalone"
+cp -R .next/static "$BASE/.next/standalone/.next/static"
+cp -R public "$BASE/.next/standalone/public"
+
+cd "$BASE"
+HOSTNAME=127.0.0.1 \
+PORT=3111 \
+INTERNAL_API_BASE_URL=http://127.0.0.1:8018 \
+node .next/standalone/server.js
+
+说明：修复前/修复中途的冻结构建分别运行在 3109 / 3110；最终复验使用当前源码重新构建并运行在 3111。
+
+三、axe 扫描（8 页 × WCAG 2.0 A/AA 标签）
+
+cd "$REPO_ROOT"
+A11Y_BASE_URL=http://127.0.0.1:3111 \
+A11Y_RUN_LABEL=final-after \
+node 'docs/qp38/证据/QP-027-可访问性修复-20261205/audit-a11y.mjs'
+
+扫描状态：
+- 8 页初始态
+- 8 页搜索框聚焦、空查询态
+- 8 页搜索框输入 NVDA 后
+- 信号中心“实战早晚报”页签
+- 系统设置“数据与导入”分类（含 file input）
+共 26 个 axe 状态。
+
+四、指定文本对比度与 file input 名称复核
+
+cd "$REPO_ROOT"
+A11Y_BASE_URL=http://127.0.0.1:3111 \
+node 'docs/qp38/证据/QP-027-可访问性修复-20261205/contrast-and-label-check.mjs'
+
+五、搜索键盘与 ARIA 关系复核
+
+cd "$REPO_ROOT"
+A11Y_BASE_URL=http://127.0.0.1:3111 \
+node 'docs/qp38/证据/QP-027-可访问性修复-20261205/keyboard-check.mjs'
+
+六、静态检查、单测、设计合同、视觉回归
+
+cd "$REPO_ROOT/frontend"
+npx tsc --noEmit
+npm test -- --reporter=verbose
+
+PLAYWRIGHT_SKIP_WEBSERVER=1 \
+PLAYWRIGHT_BASE_URL=http://127.0.0.1:3111 \
+npm run test:design
+
+PLAYWRIGHT_SKIP_WEBSERVER=1 \
+PLAYWRIGHT_BASE_URL=http://127.0.0.1:3111 \
+npm run test:visual
+
+说明：
+- 最终集成构建 3111：design 38/38；visual 17/19，仅策略中心浅/深两张基线失败（其它并发改动导致，按规则未更新基线）。
+- QP-027 专项冻结构建 3110：visual 19/19，单独保存为 frontend-visual-regression-qp027-scope.log。
+
+七、证据文件
+
+- production-before-report.json：线上修复前基线（root 实测）
+- local-before-axe-report.json：验收分支修复前 axe
+- local-after-axe-report.json：首次修复后 axe
+- final-after-axe-report.json：当前源码最终生产构建 axe
+- after-contrast-and-label-check.json：指定文本对比度与文件输入名称
+- keyboard-check.json：ARIA 关系与键盘行为
+- final-after-*.png：最终构建 8 页初始/搜索展开/搜索命中及关键状态截图
+- tsc-noemit.log：为空即通过
+- frontend-vitest.log
+- frontend-design-contract.log
+- frontend-visual-regression-qp027-scope.log：专项构建 19/19
+- frontend-visual-regression-final-integrated.log：最终集成构建 17/19
+- visual-regression-boundary/：策略中心浅/深 expected、actual、diff
+- frontend-build-final.log
+- source-diff.patch：QP-027 两个源码文件的净改动

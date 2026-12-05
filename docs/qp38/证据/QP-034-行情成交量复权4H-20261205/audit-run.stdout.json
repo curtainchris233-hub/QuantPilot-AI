@@ -1,0 +1,8 @@
+{
+  "schema_version": 1,
+  "task": "QP-034",
+  "status": "STALE_RAW_STDOUT_REMOVED",
+  "authoritative_evidence": "audit-summary.json",
+  "raw_payload_sha256": "9c1efcc4e09e396ac1c8ae909c7c53a7e51a95bd13dfa5526b07918a3aaabf47",
+  "reason": "The captured stdout was stale and contained local filesystem paths plus a superseded direct-verification aggregate."
+}

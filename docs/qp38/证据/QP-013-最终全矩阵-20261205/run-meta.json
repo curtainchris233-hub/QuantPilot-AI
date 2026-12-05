@@ -1,0 +1,142 @@
+{
+  "baseUrl": "http://127.0.0.1:3100",
+  "browserVersion": "159.0.8154.6",
+  "generatedAt": "2026-12-05T00:46:19.911Z",
+  "pages": [
+    {
+      "id": "00-home",
+      "name": "投资工作台",
+      "route": "/",
+      "required": [
+        "市场概览",
+        "今日要闻与智能预警",
+        "自选股",
+        "行业表现",
+        "策略表现",
+        "风险概览"
+      ]
+    },
+    {
+      "id": "01-screener",
+      "name": "选股雷达",
+      "route": "/screener",
+      "required": [
+        "筛选条件",
+        "筛选结果",
+        "标的预览"
+      ]
+    },
+    {
+      "id": "02-trend",
+      "name": "K线趋势",
+      "route": "/trend",
+      "required": [
+        "自选股",
+        "K线图与成交量",
+        "趋势与动量",
+        "交易信号"
+      ]
+    },
+    {
+      "id": "03-research",
+      "name": "投研分析",
+      "route": "/predictions?view=report&symbol=NVDA",
+      "required": [
+        "核心结论",
+        "投资论证",
+        "五维量化体检",
+        "证据与来源",
+        "情景分析"
+      ]
+    },
+    {
+      "id": "04-strategy",
+      "name": "策略中心",
+      "route": "/strategy",
+      "required": [
+        "策略入口",
+        "回测配置",
+        "回测结果",
+        "净值曲线",
+        "回撤走势",
+        "成交记录"
+      ]
+    },
+    {
+      "id": "05-signals",
+      "name": "信号中心",
+      "route": "/signals",
+      "required": [
+        "正式交易信号",
+        "研究观察",
+        "风险提醒",
+        "模拟成交",
+        "信号列表",
+        "信号详情"
+      ]
+    },
+    {
+      "id": "06-trading",
+      "name": "模拟交易",
+      "route": "/trading",
+      "required": [
+        "模拟账户",
+        "组合净值",
+        "市场配置",
+        "风险指标",
+        "运行中策略",
+        "模拟持仓",
+        "模拟成交"
+      ]
+    },
+    {
+      "id": "07-settings",
+      "name": "系统设置",
+      "route": "/settings",
+      "required": [
+        "设置分类",
+        "外观与显示",
+        "数据服务状态",
+        "账户与权限"
+      ]
+    }
+  ],
+  "viewports": [
+    {
+      "id": "1280x800",
+      "width": 1280,
+      "height": 800,
+      "mobile": false
+    },
+    {
+      "id": "1440x900",
+      "width": 1440,
+      "height": 900,
+      "mobile": false
+    },
+    {
+      "id": "1920x1080",
+      "width": 1920,
+      "height": 1080,
+      "mobile": false
+    },
+    {
+      "id": "768x1024",
+      "width": 768,
+      "height": 1024,
+      "mobile": false
+    },
+    {
+      "id": "390x844",
+      "width": 390,
+      "height": 844,
+      "mobile": true
+    }
+  ],
+  "themes": [
+    "light",
+    "dark"
+  ],
+  "concurrency": 2,
+  "total": 80
+}

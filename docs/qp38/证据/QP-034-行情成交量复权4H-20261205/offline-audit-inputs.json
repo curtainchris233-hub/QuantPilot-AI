@@ -1,0 +1,38 @@
+{
+  "schema_version": 1,
+  "task": "QP-034",
+  "status": "METADATA_AND_HASHES_ONLY",
+  "captured_at_utc": "2026-12-05T01:57:17+00:00",
+  "capture_note": "Normalized provider observations captured before the audit was made offline. Yahoo/yfinance are intentionally absent.",
+  "offline_raw_samples_removed": true,
+  "markets": {
+    "a_share": {
+      "sample_present": true,
+      "symbol": "600519.SH",
+      "timezone": "Asia/Shanghai",
+      "source": "a_stock_data/tencent_m60",
+      "source_authorization": "NOT_VERIFIED",
+      "status": "OK",
+      "bar_count": 320,
+      "source_file_sha256": "8cf649a714a78f8abeef30e5d3f062a38bf4c4e4f39d5e8fbee4b6b8688184f9"
+    },
+    "crypto": {
+      "sample_present": true,
+      "symbol": "BTC-USDT",
+      "timezone": "UTC",
+      "source": "okx_public",
+      "source_authorization": "NOT_VERIFIED",
+      "status": "PARTIAL",
+      "bar_count": 96,
+      "source_file_sha256": "fee2fa4bbba58a7549fc2ecbeef11f7b112f0d693b262eeb5a739191aede84c3"
+    },
+    "hk_equity": {
+      "sample_present": false,
+      "status": "UNSUPPORTED",
+      "source_authorization": "PROHIBITED_OR_UNAVAILABLE"
+    }
+  },
+  "adjustment_case_count": 3,
+  "volume_quote_count": 6,
+  "redaction_note": "Offline provider payloads were deleted after hashing. Only capture metadata, source authorization, counts and hashes remain."
+}

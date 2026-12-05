@@ -1,0 +1,540 @@
+{
+  "capturedAt": "2026-12-05T00:03:50.812Z",
+  "base": "https://quantpilot-ai-rust.vercel.app",
+  "viewport": {
+    "width": 1440,
+    "height": 900
+  },
+  "methodology": {
+    "contrast": "axe-core wcag2a/wcag2aa",
+    "keyboard": "Tab traversal plus ArrowRight tablist roving checks"
+  },
+  "results": [
+    {
+      "name": "home",
+      "label": "首页",
+      "path": "/",
+      "url": "https://quantpilot-ai-rust.vercel.app/",
+      "title": "QuantPilot AI · 跨市场可追溯投研与量化策略验证工作台",
+      "h1": "我的投资工作台",
+      "navCount": 8,
+      "backOk": null,
+      "focusableCount": 183,
+      "tabPresses": 203,
+      "rovingTabCount": 10,
+      "missingFocusableCount": 0,
+      "missingFocusables": [],
+      "arrowChecks": [
+        {
+          "tablistIndex": 1,
+          "before": "53",
+          "after": "54",
+          "changed": true
+        },
+        {
+          "tablistIndex": 2,
+          "before": "110",
+          "after": "111",
+          "changed": true
+        },
+        {
+          "tablistIndex": 3,
+          "before": "132",
+          "after": "133",
+          "changed": true
+        },
+        {
+          "tablistIndex": 4,
+          "before": "159",
+          "after": "160",
+          "changed": true
+        }
+      ],
+      "tablists": 5,
+      "seriousViolations": [
+        {
+          "id": "color-contrast",
+          "impact": "serious",
+          "help": "Elements must meet minimum color contrast ratio thresholds",
+          "nodes": [
+            {
+              "target": [
+                ".border-line\\/80 > .flex-wrap.gap-1.justify-between > span:nth-child(1)"
+              ],
+              "html": "<span>美股 SPDR 行业 ETF 等权矩阵（近 1 日）· 悬停或点击查看板块现价与评分</span>",
+              "summary": "Fix any of the following:\n  Element has insufficient color contrast of 3.5 (foreground color: #7d8897, background color: #fbfcfe, font size: 9.0pt (12px), font weight: normal). Expected contrast ratio of 4.5:1"
+            },
+            {
+              "target": [
+                ".flex-wrap.gap-1.justify-between > .num.text-nano"
+              ],
+              "html": "<span class=\"num text-nano\">更新 12-05 08:01</span>",
+              "summary": "Fix any of the following:\n  Element has insufficient color contrast of 3.5 (foreground color: #7d8897, background color: #fbfcfe, font size: 9.0pt (12px), font weight: normal). Expected contrast ratio of 4.5:1"
+            }
+          ]
+        }
+      ],
+      "contrastViolations": [
+        {
+          "impact": "serious",
+          "help": "Elements must meet minimum color contrast ratio thresholds",
+          "nodes": [
+            {
+              "target": [
+                ".border-line\\/80 > .flex-wrap.gap-1.justify-between > span:nth-child(1)"
+              ],
+              "html": "<span>美股 SPDR 行业 ETF 等权矩阵（近 1 日）· 悬停或点击查看板块现价与评分</span>",
+              "summary": "Fix any of the following:\n  Element has insufficient color contrast of 3.5 (foreground color: #7d8897, background color: #fbfcfe, font size: 9.0pt (12px), font weight: normal). Expected contrast ratio of 4.5:1"
+            },
+            {
+              "target": [
+                ".flex-wrap.gap-1.justify-between > .num.text-nano"
+              ],
+              "html": "<span class=\"num text-nano\">更新 12-05 08:01</span>",
+              "summary": "Fix any of the following:\n  Element has insufficient color contrast of 3.5 (foreground color: #7d8897, background color: #fbfcfe, font size: 9.0pt (12px), font weight: normal). Expected contrast ratio of 4.5:1"
+            }
+          ]
+        }
+      ],
+      "pageErrors": [],
+      "consoleErrors": [
+        "Failed to load resource: the server responded with a status of 403 ()"
+      ]
+    },
+    {
+      "name": "screener",
+      "label": "选股雷达",
+      "path": "/screener",
+      "url": "https://quantpilot-ai-rust.vercel.app/screener",
+      "title": "选股雷达 · 跨市场多因子与主题池扫描 · QuantPilot AI",
+      "h1": "选股雷达",
+      "navCount": 8,
+      "backOk": true,
+      "focusableCount": 172,
+      "tabPresses": 192,
+      "rovingTabCount": 6,
+      "missingFocusableCount": 0,
+      "missingFocusables": [],
+      "arrowChecks": [
+        {
+          "tablistIndex": 0,
+          "before": "48",
+          "after": "49",
+          "changed": true
+        },
+        {
+          "tablistIndex": 1,
+          "before": "79",
+          "after": "80",
+          "changed": true
+        },
+        {
+          "tablistIndex": 2,
+          "before": "132",
+          "after": "133",
+          "changed": true
+        }
+      ],
+      "tablists": 3,
+      "seriousViolations": [],
+      "contrastViolations": [],
+      "pageErrors": [],
+      "consoleErrors": [
+        "Failed to load resource: the server responded with a status of 403 ()",
+        "Failed to load resource: the server responded with a status of 403 ()"
+      ]
+    },
+    {
+      "name": "trend",
+      "label": "K线趋势",
+      "path": "/trend",
+      "url": "https://quantpilot-ai-rust.vercel.app/trend",
+      "title": "K 线趋势 · 缠论结构与历史回放工作台 · QuantPilot AI",
+      "h1": "K线趋势",
+      "navCount": 8,
+      "backOk": true,
+      "focusableCount": 67,
+      "tabPresses": 87,
+      "rovingTabCount": 0,
+      "missingFocusableCount": 0,
+      "missingFocusables": [],
+      "arrowChecks": [],
+      "tablists": 2,
+      "seriousViolations": [
+        {
+          "id": "aria-valid-attr-value",
+          "impact": "critical",
+          "help": "ARIA attributes must conform to valid values",
+          "nodes": [
+            {
+              "target": [
+                "#glacier-global-search"
+              ],
+              "html": "<input id=\"glacier-global-searc...\" role=\"combobox\" aria-expanded=\"true\" aria-controls=\"glacier-global-searc...\" aria-autocomplete=\"list\" aria-busy=\"false\" placeholder=\"搜代码、名称或输入「管理员登录」\" autocomplete=\"off\" spellcheck=\"false\" class=\"w-full min-w-0 bg-tr...\" value=\"\" data-qp-a11y-id=\"17\">",
+              "summary": "Fix all of the following:\n  Invalid ARIA attribute value: aria-controls=\"glacier-global-search-listbox\""
+            }
+          ]
+        },
+        {
+          "id": "color-contrast",
+          "impact": "serious",
+          "help": "Elements must meet minimum color contrast ratio thresholds",
+          "nodes": [
+            {
+              "target": [
+                "#glacier-global-search-listbox-panel > .space-y-2\\.5 > div:nth-child(2) > .justify-between.py-0\\.5.px-2 > span:nth-child(1)"
+              ],
+              "html": "<span>最近查看</span>",
+              "summary": "Fix any of the following:\n  Element has insufficient color contrast of 4.41 (foreground color: #6d798b, background color: #ffffff, font size: 9.0pt (12px), font weight: normal). Expected contrast ratio of 4.5:1"
+            },
+            {
+              "target": [
+                "#glacier-global-search-listbox-panel > .space-y-2\\.5 > div:nth-child(3) > .justify-between.py-0\\.5.px-2 > span:nth-child(1)"
+              ],
+              "html": "<span>常用跨市场快捷项</span>",
+              "summary": "Fix any of the following:\n  Element has insufficient color contrast of 4.41 (foreground color: #6d798b, background color: #ffffff, font size: 9.0pt (12px), font weight: normal). Expected contrast ratio of 4.5:1"
+            },
+            {
+              "target": [
+                "#glacier-global-search-listbox-panel > .space-y-2\\.5 > div:nth-child(3) > .justify-between.py-0\\.5.px-2 > span:nth-child(2)"
+              ],
+              "html": "<span>不是后端搜索结果</span>",
+              "summary": "Fix any of the following:\n  Element has insufficient color contrast of 4.41 (foreground color: #6d798b, background color: #ffffff, font size: 9.0pt (12px), font weight: normal). Expected contrast ratio of 4.5:1"
+            },
+            {
+              "target": [
+                "#glacier-global-search-listbox-panel > .space-y-2\\.5 > div:nth-child(3) > .px-1.mt-1.flex-wrap > .bg-panelAlt\\/85.hover\\:bg-panelSolid.hover\\:border-accent:nth-child(1) > .hover\\:text-accentStrong > .text-nano.text-muted"
+              ],
+              "html": "<span class=\"text-nano text-muted\">英伟达</span>",
+              "summary": "Fix any of the following:\n  Element has insufficient color contrast of 4.29 (foreground color: #6d798a, background color: #fafcfd, font size: 9.0pt (12px), font weight: normal). Expected contrast ratio of 4.5:1"
+            },
+            {
+              "target": [
+                "#glacier-global-search-listbox-panel > .space-y-2\\.5 > div:nth-child(3) > .px-1.mt-1.flex-wrap > .bg-panelAlt\\/85.hover\\:bg-panelSolid.hover\\:border-accent:nth-child(2) > .hover\\:text-accentStrong > .text-nano.text-muted"
+              ],
+              "html": "<span class=\"text-nano text-muted\">苹果</span>",
+              "summary": "Fix any of the following:\n  Element has insufficient color contrast of 4.29 (foreground color: #6d798a, background color: #fafcfd, font size: 9.0pt (12px), font weight: normal). Expected contrast ratio of 4.5:1"
+            },
+            {
+              "target": [
+                "#glacier-global-search-listbox-panel > .space-y-2\\.5 > div:nth-child(3) > .px-1.mt-1.flex-wrap > .bg-panelAlt\\/85.hover\\:bg-panelSolid.hover\\:border-accent:nth-child(3) > .hover\\:text-accentStrong > .text-nano.text-muted"
+              ],
+              "html": "<span class=\"text-nano text-muted\">微软</span>",
+              "summary": "Fix any of the following:\n  Element has insufficient color contrast of 4.29 (foreground color: #6d798a, background color: #fafcfd, font size: 9.0pt (12px), font weight: normal). Expected contrast ratio of 4.5:1"
+            },
+            {
+              "target": [
+                "#glacier-global-search-listbox-panel > .space-y-2\\.5 > div:nth-child(3) > .px-1.mt-1.flex-wrap > .bg-panelAlt\\/85.hover\\:bg-panelSolid.hover\\:border-accent:nth-child(6) > .hover\\:text-accentStrong > .text-nano.text-muted"
+              ],
+              "html": "<span class=\"text-nano text-muted\">超威半导体</span>",
+              "summary": "Fix any of the following:\n  Element has insufficient color contrast of 4.29 (foreground color: #6d798a, background color: #fafcfd, font size: 9.0pt (12px), font weight: normal). Expected contrast ratio of 4.5:1"
+            }
+          ]
+        }
+      ],
+      "contrastViolations": [
+        {
+          "impact": "serious",
+          "help": "Elements must meet minimum color contrast ratio thresholds",
+          "nodes": [
+            {
+              "target": [
+                "#glacier-global-search-listbox-panel > .space-y-2\\.5 > div:nth-child(2) > .justify-between.py-0\\.5.px-2 > span:nth-child(1)"
+              ],
+              "html": "<span>最近查看</span>",
+              "summary": "Fix any of the following:\n  Element has insufficient color contrast of 4.41 (foreground color: #6d798b, background color: #ffffff, font size: 9.0pt (12px), font weight: normal). Expected contrast ratio of 4.5:1"
+            },
+            {
+              "target": [
+                "#glacier-global-search-listbox-panel > .space-y-2\\.5 > div:nth-child(3) > .justify-between.py-0\\.5.px-2 > span:nth-child(1)"
+              ],
+              "html": "<span>常用跨市场快捷项</span>",
+              "summary": "Fix any of the following:\n  Element has insufficient color contrast of 4.41 (foreground color: #6d798b, background color: #ffffff, font size: 9.0pt (12px), font weight: normal). Expected contrast ratio of 4.5:1"
+            },
+            {
+              "target": [
+                "#glacier-global-search-listbox-panel > .space-y-2\\.5 > div:nth-child(3) > .justify-between.py-0\\.5.px-2 > span:nth-child(2)"
+              ],
+              "html": "<span>不是后端搜索结果</span>",
+              "summary": "Fix any of the following:\n  Element has insufficient color contrast of 4.41 (foreground color: #6d798b, background color: #ffffff, font size: 9.0pt (12px), font weight: normal). Expected contrast ratio of 4.5:1"
+            },
+            {
+              "target": [
+                "#glacier-global-search-listbox-panel > .space-y-2\\.5 > div:nth-child(3) > .px-1.mt-1.flex-wrap > .bg-panelAlt\\/85.hover\\:bg-panelSolid.hover\\:border-accent:nth-child(1) > .hover\\:text-accentStrong > .text-nano.text-muted"
+              ],
+              "html": "<span class=\"text-nano text-muted\">英伟达</span>",
+              "summary": "Fix any of the following:\n  Element has insufficient color contrast of 4.29 (foreground color: #6d798a, background color: #fafcfd, font size: 9.0pt (12px), font weight: normal). Expected contrast ratio of 4.5:1"
+            },
+            {
+              "target": [
+                "#glacier-global-search-listbox-panel > .space-y-2\\.5 > div:nth-child(3) > .px-1.mt-1.flex-wrap > .bg-panelAlt\\/85.hover\\:bg-panelSolid.hover\\:border-accent:nth-child(2) > .hover\\:text-accentStrong > .text-nano.text-muted"
+              ],
+              "html": "<span class=\"text-nano text-muted\">苹果</span>",
+              "summary": "Fix any of the following:\n  Element has insufficient color contrast of 4.29 (foreground color: #6d798a, background color: #fafcfd, font size: 9.0pt (12px), font weight: normal). Expected contrast ratio of 4.5:1"
+            },
+            {
+              "target": [
+                "#glacier-global-search-listbox-panel > .space-y-2\\.5 > div:nth-child(3) > .px-1.mt-1.flex-wrap > .bg-panelAlt\\/85.hover\\:bg-panelSolid.hover\\:border-accent:nth-child(3) > .hover\\:text-accentStrong > .text-nano.text-muted"
+              ],
+              "html": "<span class=\"text-nano text-muted\">微软</span>",
+              "summary": "Fix any of the following:\n  Element has insufficient color contrast of 4.29 (foreground color: #6d798a, background color: #fafcfd, font size: 9.0pt (12px), font weight: normal). Expected contrast ratio of 4.5:1"
+            },
+            {
+              "target": [
+                "#glacier-global-search-listbox-panel > .space-y-2\\.5 > div:nth-child(3) > .px-1.mt-1.flex-wrap > .bg-panelAlt\\/85.hover\\:bg-panelSolid.hover\\:border-accent:nth-child(6) > .hover\\:text-accentStrong > .text-nano.text-muted"
+              ],
+              "html": "<span class=\"text-nano text-muted\">超威半导体</span>",
+              "summary": "Fix any of the following:\n  Element has insufficient color contrast of 4.29 (foreground color: #6d798a, background color: #fafcfd, font size: 9.0pt (12px), font weight: normal). Expected contrast ratio of 4.5:1"
+            }
+          ]
+        }
+      ],
+      "pageErrors": [],
+      "consoleErrors": [
+        "Failed to load resource: the server responded with a status of 403 ()",
+        "Failed to load resource: the server responded with a status of 403 ()"
+      ]
+    },
+    {
+      "name": "research",
+      "label": "投研分析",
+      "path": "/predictions?view=report",
+      "url": "https://quantpilot-ai-rust.vercel.app/predictions",
+      "title": "投研分析 · 五维量化体检、AI 研报与走势情景 · QuantPilot AI",
+      "h1": "五维量化体检",
+      "navCount": 8,
+      "backOk": true,
+      "focusableCount": 54,
+      "tabPresses": 74,
+      "rovingTabCount": 0,
+      "missingFocusableCount": 0,
+      "missingFocusables": [],
+      "arrowChecks": [],
+      "tablists": 0,
+      "seriousViolations": [
+        {
+          "id": "aria-valid-attr-value",
+          "impact": "critical",
+          "help": "ARIA attributes must conform to valid values",
+          "nodes": [
+            {
+              "target": [
+                "#glacier-global-search"
+              ],
+              "html": "<input id=\"glacier-global-searc...\" role=\"combobox\" aria-expanded=\"true\" aria-controls=\"glacier-global-searc...\" aria-autocomplete=\"list\" aria-busy=\"false\" placeholder=\"搜代码、名称或输入「管理员登录」\" autocomplete=\"off\" spellcheck=\"false\" class=\"w-full min-w-0 bg-tr...\" value=\"\" data-qp-a11y-id=\"17\">",
+              "summary": "Fix all of the following:\n  Invalid ARIA attribute value: aria-controls=\"glacier-global-search-listbox\""
+            }
+          ]
+        }
+      ],
+      "contrastViolations": [],
+      "pageErrors": [],
+      "consoleErrors": [
+        "Failed to load resource: the server responded with a status of 403 ()",
+        "Failed to load resource: the server responded with a status of 403 ()"
+      ]
+    },
+    {
+      "name": "strategy",
+      "label": "策略中心",
+      "path": "/strategy",
+      "url": "https://quantpilot-ai-rust.vercel.app/strategy",
+      "title": "策略中心 · 四步检验、因子与组合回测 · QuantPilot AI",
+      "h1": "策略中心",
+      "navCount": 8,
+      "backOk": true,
+      "focusableCount": 101,
+      "tabPresses": 121,
+      "rovingTabCount": 4,
+      "missingFocusableCount": 0,
+      "missingFocusables": [],
+      "arrowChecks": [
+        {
+          "tablistIndex": 0,
+          "before": "24",
+          "after": "25",
+          "changed": true
+        }
+      ],
+      "tablists": 2,
+      "seriousViolations": [],
+      "contrastViolations": [],
+      "pageErrors": [],
+      "consoleErrors": [
+        "Failed to load resource: the server responded with a status of 403 ()",
+        "Failed to load resource: the server responded with a status of 403 ()"
+      ]
+    },
+    {
+      "name": "signals",
+      "label": "信号中心",
+      "path": "/signals",
+      "url": "https://quantpilot-ai-rust.vercel.app/signals",
+      "title": "信号中心 · 今日买卖机会、实战早晚报与胜率账本 · QuantPilot AI",
+      "h1": "信号中心",
+      "navCount": 8,
+      "backOk": true,
+      "focusableCount": 77,
+      "tabPresses": 97,
+      "rovingTabCount": 5,
+      "missingFocusableCount": 0,
+      "missingFocusables": [],
+      "arrowChecks": [
+        {
+          "tablistIndex": 0,
+          "before": "26",
+          "after": "27",
+          "changed": true
+        },
+        {
+          "tablistIndex": 1,
+          "before": null,
+          "after": null,
+          "changed": false
+        }
+      ],
+      "tablists": 2,
+      "seriousViolations": [
+        {
+          "id": "color-contrast",
+          "impact": "serious",
+          "help": "Elements must meet minimum color contrast ratio thresholds",
+          "nodes": [
+            {
+              "target": [
+                "#_r_11_-tab-daily > span"
+              ],
+              "html": "<span>每日 08:00 实战早晚报</span>",
+              "summary": "Fix any of the following:\n  Element has insufficient color contrast of 2.04 (foreground color: #aab0b8, background color: #f2f8fd, font size: 9.4pt (12.5px), font weight: normal). Expected contrast ratio of 4.5:1"
+            },
+            {
+              "target": [
+                ".space-y-3 > .flex-wrap.justify-between.gap-2 > .text-nano.text-muted"
+              ],
+              "html": "<span class=\"text-nano text-muted\">弱势市况明确提示「管住手」· 站内每日自动生成（管理员可配置邮件外发）</span>",
+              "summary": "Fix any of the following:\n  Element has insufficient color contrast of 2.85 (foreground color: #909aa7, background color: #ffffff, font size: 9.0pt (12px), font weight: normal). Expected contrast ratio of 4.5:1"
+            },
+            {
+              "target": [
+                ".text-label.gap-2.text-muted"
+              ],
+              "html": "<div class=\"flex items-center gap-2 text-label text-muted\">",
+              "summary": "Fix any of the following:\n  Element has insufficient color contrast of 2.85 (foreground color: #909aa7, background color: #ffffff, font size: 10.1pt (13.5px), font weight: normal). Expected contrast ratio of 4.5:1"
+            }
+          ]
+        }
+      ],
+      "contrastViolations": [
+        {
+          "impact": "serious",
+          "help": "Elements must meet minimum color contrast ratio thresholds",
+          "nodes": [
+            {
+              "target": [
+                "#_r_11_-tab-daily > span"
+              ],
+              "html": "<span>每日 08:00 实战早晚报</span>",
+              "summary": "Fix any of the following:\n  Element has insufficient color contrast of 2.04 (foreground color: #aab0b8, background color: #f2f8fd, font size: 9.4pt (12.5px), font weight: normal). Expected contrast ratio of 4.5:1"
+            },
+            {
+              "target": [
+                ".space-y-3 > .flex-wrap.justify-between.gap-2 > .text-nano.text-muted"
+              ],
+              "html": "<span class=\"text-nano text-muted\">弱势市况明确提示「管住手」· 站内每日自动生成（管理员可配置邮件外发）</span>",
+              "summary": "Fix any of the following:\n  Element has insufficient color contrast of 2.85 (foreground color: #909aa7, background color: #ffffff, font size: 9.0pt (12px), font weight: normal). Expected contrast ratio of 4.5:1"
+            },
+            {
+              "target": [
+                ".text-label.gap-2.text-muted"
+              ],
+              "html": "<div class=\"flex items-center gap-2 text-label text-muted\">",
+              "summary": "Fix any of the following:\n  Element has insufficient color contrast of 2.85 (foreground color: #909aa7, background color: #ffffff, font size: 10.1pt (13.5px), font weight: normal). Expected contrast ratio of 4.5:1"
+            }
+          ]
+        }
+      ],
+      "pageErrors": [],
+      "consoleErrors": [
+        "Failed to load resource: the server responded with a status of 403 ()",
+        "Failed to load resource: the server responded with a status of 403 ()"
+      ]
+    },
+    {
+      "name": "trading",
+      "label": "模拟交易",
+      "path": "/trading",
+      "url": "https://quantpilot-ai-rust.vercel.app/trading",
+      "title": "自动影子盘 · 多策略虚拟跟单与风控中心 · QuantPilot AI",
+      "h1": "模拟交易（影子盘）与风控",
+      "navCount": 8,
+      "backOk": true,
+      "focusableCount": 127,
+      "tabPresses": 147,
+      "rovingTabCount": 8,
+      "missingFocusableCount": 0,
+      "missingFocusables": [],
+      "arrowChecks": [
+        {
+          "tablistIndex": 0,
+          "before": "23",
+          "after": "24",
+          "changed": true
+        }
+      ],
+      "tablists": 3,
+      "seriousViolations": [],
+      "contrastViolations": [],
+      "pageErrors": [],
+      "consoleErrors": [
+        "Failed to load resource: the server responded with a status of 403 ()",
+        "Failed to load resource: the server responded with a status of 403 ()"
+      ]
+    },
+    {
+      "name": "settings",
+      "label": "系统设置",
+      "path": "/settings",
+      "url": "https://quantpilot-ai-rust.vercel.app/settings",
+      "title": "系统设置 · 外观偏好、邮件提醒与系统体检 · QuantPilot AI",
+      "h1": "系统设置",
+      "navCount": 8,
+      "backOk": true,
+      "focusableCount": 33,
+      "tabPresses": 53,
+      "rovingTabCount": 5,
+      "missingFocusableCount": 0,
+      "missingFocusables": [],
+      "arrowChecks": [
+        {
+          "tablistIndex": 0,
+          "before": "20",
+          "after": "21",
+          "changed": true
+        }
+      ],
+      "tablists": 1,
+      "seriousViolations": [
+        {
+          "id": "label",
+          "impact": "critical",
+          "help": "Form elements must have labels",
+          "nodes": [
+            {
+              "target": [
+                ".file\\:mr-2"
+              ],
+              "html": "<input accept=\".csv,.parquet,.pq\" class=\"text-nano text-inkSoft file:mr-2 file:rounded-pill file:border file:border-line file:bg-panelSolid file:px-2.5 file:py-1 file:text-nano file:font-medium file:text-ink\" type=\"file\">",
+              "summary": "Fix any of the following:\n  Element does not have an implicit (wrapped) <label>\n  Element does not have an explicit <label>\n  aria-label attribute does not exist or is empty\n  aria-labelledby attribute does not exist, references elements that do not exist or references elements that are empty\n  Element has no title attribute\n  Element has no placeholder attribute\n  Element's default semantics were not overridden with role=\"none\" or role=\"presentation\""
+            }
+          ]
+        }
+      ],
+      "contrastViolations": [],
+      "pageErrors": [],
+      "consoleErrors": [
+        "Failed to load resource: the server responded with a status of 403 ()",
+        "Failed to load resource: the server responded with a status of 403 ()"
+      ]
+    }
+  ]
+}

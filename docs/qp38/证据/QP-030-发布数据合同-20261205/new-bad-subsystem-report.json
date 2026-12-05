@@ -1,0 +1,1809 @@
+{
+  "schema_version": 1,
+  "task": "QP-030",
+  "checked_at_utc": "2026-12-05T01:58:44.095437+00:00",
+  "before_captured_at_utc": "2026-12-05T00:00:00+00:00",
+  "after_captured_at_utc": "2026-12-05T00:10:00+00:00",
+  "base_url": "https://synthetic.invalid",
+  "status": "FAIL",
+  "qp030_complete": false,
+  "notice": "QP-030 release data contract FAILED; release must not proceed.",
+  "privacy_reset_exception": {
+    "approved_env_set": true,
+    "pre_catalog": 721,
+    "post_catalog": 32,
+    "min_pre_catalog": 721,
+    "min_post_catalog": 32,
+    "expected_post_catalog": 32,
+    "used": true,
+    "message": "privacy reset exception used: 721→32",
+    "allowed_metric_declines": [
+      "coverage.additional_catalog_count",
+      "coverage.by_market.CN.additional_catalog_count",
+      "coverage.by_market.CN.catalog_count",
+      "coverage.by_market.CN.levels.A.denominator",
+      "coverage.by_market.CN.levels.A.eligible_denominator",
+      "coverage.by_market.CN.levels.A.eligible_numerator",
+      "coverage.by_market.CN.levels.A.numerator",
+      "coverage.by_market.CN.levels.B.denominator",
+      "coverage.by_market.CN.levels.B.eligible_denominator",
+      "coverage.by_market.CN.levels.B.eligible_numerator",
+      "coverage.by_market.CN.levels.B.numerator",
+      "coverage.by_market.CN.levels.C.denominator",
+      "coverage.by_market.CN.levels.C.eligible_denominator",
+      "coverage.by_market.CN.levels.C.eligible_numerator",
+      "coverage.by_market.CN.levels.C.numerator",
+      "coverage.by_market.CN.levels.D.denominator",
+      "coverage.by_market.CN.levels.D.eligible_denominator",
+      "coverage.by_market.CN.levels.D.eligible_numerator",
+      "coverage.by_market.CN.levels.D.numerator",
+      "coverage.by_market.CRYPTO.additional_catalog_count",
+      "coverage.by_market.CRYPTO.catalog_count",
+      "coverage.by_market.CRYPTO.levels.A.denominator",
+      "coverage.by_market.CRYPTO.levels.A.eligible_denominator",
+      "coverage.by_market.CRYPTO.levels.A.eligible_numerator",
+      "coverage.by_market.CRYPTO.levels.A.numerator",
+      "coverage.by_market.CRYPTO.levels.B.denominator",
+      "coverage.by_market.CRYPTO.levels.B.eligible_denominator",
+      "coverage.by_market.CRYPTO.levels.B.eligible_numerator",
+      "coverage.by_market.CRYPTO.levels.B.numerator",
+      "coverage.by_market.CRYPTO.levels.C.denominator",
+      "coverage.by_market.CRYPTO.levels.C.eligible_denominator",
+      "coverage.by_market.CRYPTO.levels.C.eligible_numerator",
+      "coverage.by_market.CRYPTO.levels.C.numerator",
+      "coverage.by_market.CRYPTO.levels.D.denominator",
+      "coverage.by_market.CRYPTO.levels.D.eligible_denominator",
+      "coverage.by_market.CRYPTO.levels.D.eligible_numerator",
+      "coverage.by_market.CRYPTO.levels.D.numerator",
+      "coverage.by_market.HK.additional_catalog_count",
+      "coverage.by_market.HK.catalog_count",
+      "coverage.by_market.HK.levels.A.denominator",
+      "coverage.by_market.HK.levels.A.eligible_denominator",
+      "coverage.by_market.HK.levels.A.eligible_numerator",
+      "coverage.by_market.HK.levels.A.numerator",
+      "coverage.by_market.HK.levels.B.denominator",
+      "coverage.by_market.HK.levels.B.eligible_denominator",
+      "coverage.by_market.HK.levels.B.eligible_numerator",
+      "coverage.by_market.HK.levels.B.numerator",
+      "coverage.by_market.HK.levels.C.denominator",
+      "coverage.by_market.HK.levels.C.eligible_denominator",
+      "coverage.by_market.HK.levels.C.eligible_numerator",
+      "coverage.by_market.HK.levels.C.numerator",
+      "coverage.by_market.HK.levels.D.denominator",
+      "coverage.by_market.HK.levels.D.eligible_denominator",
+      "coverage.by_market.HK.levels.D.eligible_numerator",
+      "coverage.by_market.HK.levels.D.numerator",
+      "coverage.by_market.US.additional_catalog_count",
+      "coverage.by_market.US.catalog_count",
+      "coverage.by_market.US.levels.A.denominator",
+      "coverage.by_market.US.levels.A.eligible_denominator",
+      "coverage.by_market.US.levels.A.eligible_numerator",
+      "coverage.by_market.US.levels.A.numerator",
+      "coverage.by_market.US.levels.B.denominator",
+      "coverage.by_market.US.levels.B.eligible_denominator",
+      "coverage.by_market.US.levels.B.eligible_numerator",
+      "coverage.by_market.US.levels.B.numerator",
+      "coverage.by_market.US.levels.C.denominator",
+      "coverage.by_market.US.levels.C.eligible_denominator",
+      "coverage.by_market.US.levels.C.eligible_numerator",
+      "coverage.by_market.US.levels.C.numerator",
+      "coverage.by_market.US.levels.D.denominator",
+      "coverage.by_market.US.levels.D.eligible_denominator",
+      "coverage.by_market.US.levels.D.eligible_numerator",
+      "coverage.by_market.US.levels.D.numerator",
+      "coverage.catalog_count",
+      "coverage.levels.A.denominator",
+      "coverage.levels.A.eligible_denominator",
+      "coverage.levels.A.eligible_numerator",
+      "coverage.levels.A.numerator",
+      "coverage.levels.B.denominator",
+      "coverage.levels.B.eligible_denominator",
+      "coverage.levels.B.eligible_numerator",
+      "coverage.levels.B.numerator",
+      "coverage.levels.C.denominator",
+      "coverage.levels.C.eligible_denominator",
+      "coverage.levels.C.eligible_numerator",
+      "coverage.levels.C.numerator",
+      "coverage.levels.D.denominator",
+      "coverage.levels.D.eligible_denominator",
+      "coverage.levels.D.eligible_numerator",
+      "coverage.levels.D.numerator"
+    ]
+  },
+  "summary": {
+    "metrics_total": 181,
+    "metrics_passed": 179,
+    "metrics_failed": 2,
+    "unverified_count": 6,
+    "privacy_exception_metric_count": 90
+  },
+  "metrics": [
+    {
+      "key": "coverage.additional_catalog_count",
+      "before": 721,
+      "after": 32,
+      "rule": "non_decreasing",
+      "status": "PASS",
+      "privacy_reset_exception": true,
+      "failures": []
+    },
+    {
+      "key": "coverage.by_market.CN.additional_catalog_count",
+      "before": 15,
+      "after": 1,
+      "rule": "non_decreasing",
+      "status": "PASS",
+      "privacy_reset_exception": true,
+      "failures": []
+    },
+    {
+      "key": "coverage.by_market.CN.catalog_count",
+      "before": 15,
+      "after": 1,
+      "rule": "non_decreasing",
+      "status": "PASS",
+      "privacy_reset_exception": true,
+      "failures": []
+    },
+    {
+      "key": "coverage.by_market.CN.levels.A.denominator",
+      "before": 15,
+      "after": 1,
+      "rule": "non_decreasing",
+      "status": "PASS",
+      "privacy_reset_exception": true,
+      "failures": []
+    },
+    {
+      "key": "coverage.by_market.CN.levels.A.eligible_denominator",
+      "before": 15,
+      "after": 1,
+      "rule": "non_decreasing",
+      "status": "PASS",
+      "privacy_reset_exception": true,
+      "failures": []
+    },
+    {
+      "key": "coverage.by_market.CN.levels.A.eligible_numerator",
+      "before": 15,
+      "after": 1,
+      "rule": "non_decreasing",
+      "status": "PASS",
+      "privacy_reset_exception": true,
+      "failures": []
+    },
+    {
+      "key": "coverage.by_market.CN.levels.A.numerator",
+      "before": 15,
+      "after": 1,
+      "rule": "non_decreasing",
+      "status": "PASS",
+      "privacy_reset_exception": true,
+      "failures": []
+    },
+    {
+      "key": "coverage.by_market.CN.levels.A.source_denominator",
+      "before": 0,
+      "after": 0,
+      "rule": "non_decreasing",
+      "status": "PASS",
+      "privacy_reset_exception": false,
+      "failures": []
+    },
+    {
+      "key": "coverage.by_market.CN.levels.A.source_numerator",
+      "before": 0,
+      "after": 0,
+      "rule": "non_decreasing",
+      "status": "PASS",
+      "privacy_reset_exception": false,
+      "failures": []
+    },
+    {
+      "key": "coverage.by_market.CN.levels.B.denominator",
+      "before": 15,
+      "after": 1,
+      "rule": "non_decreasing",
+      "status": "PASS",
+      "privacy_reset_exception": true,
+      "failures": []
+    },
+    {
+      "key": "coverage.by_market.CN.levels.B.eligible_denominator",
+      "before": 15,
+      "after": 1,
+      "rule": "non_decreasing",
+      "status": "PASS",
+      "privacy_reset_exception": true,
+      "failures": []
+    },
+    {
+      "key": "coverage.by_market.CN.levels.B.eligible_numerator",
+      "before": 3,
+      "after": 1,
+      "rule": "non_decreasing",
+      "status": "PASS",
+      "privacy_reset_exception": true,
+      "failures": []
+    },
+    {
+      "key": "coverage.by_market.CN.levels.B.numerator",
+      "before": 3,
+      "after": 1,
+      "rule": "non_decreasing",
+      "status": "PASS",
+      "privacy_reset_exception": true,
+      "failures": []
+    },
+    {
+      "key": "coverage.by_market.CN.levels.B.source_denominator",
+      "before": 0,
+      "after": 0,
+      "rule": "non_decreasing",
+      "status": "PASS",
+      "privacy_reset_exception": false,
+      "failures": []
+    },
+    {
+      "key": "coverage.by_market.CN.levels.B.source_numerator",
+      "before": 0,
+      "after": 0,
+      "rule": "non_decreasing",
+      "status": "PASS",
+      "privacy_reset_exception": false,
+      "failures": []
+    },
+    {
+      "key": "coverage.by_market.CN.levels.C.denominator",
+      "before": 15,
+      "after": 1,
+      "rule": "non_decreasing",
+      "status": "PASS",
+      "privacy_reset_exception": true,
+      "failures": []
+    },
+    {
+      "key": "coverage.by_market.CN.levels.C.eligible_denominator",
+      "before": 15,
+      "after": 1,
+      "rule": "non_decreasing",
+      "status": "PASS",
+      "privacy_reset_exception": true,
+      "failures": []
+    },
+    {
+      "key": "coverage.by_market.CN.levels.C.eligible_numerator",
+      "before": 3,
+      "after": 1,
+      "rule": "non_decreasing",
+      "status": "PASS",
+      "privacy_reset_exception": true,
+      "failures": []
+    },
+    {
+      "key": "coverage.by_market.CN.levels.C.numerator",
+      "before": 3,
+      "after": 1,
+      "rule": "non_decreasing",
+      "status": "PASS",
+      "privacy_reset_exception": true,
+      "failures": []
+    },
+    {
+      "key": "coverage.by_market.CN.levels.C.source_denominator",
+      "before": 0,
+      "after": 0,
+      "rule": "non_decreasing",
+      "status": "PASS",
+      "privacy_reset_exception": false,
+      "failures": []
+    },
+    {
+      "key": "coverage.by_market.CN.levels.C.source_numerator",
+      "before": 0,
+      "after": 0,
+      "rule": "non_decreasing",
+      "status": "PASS",
+      "privacy_reset_exception": false,
+      "failures": []
+    },
+    {
+      "key": "coverage.by_market.CN.levels.D.denominator",
+      "before": 15,
+      "after": 1,
+      "rule": "non_decreasing",
+      "status": "PASS",
+      "privacy_reset_exception": true,
+      "failures": []
+    },
+    {
+      "key": "coverage.by_market.CN.levels.D.eligible_denominator",
+      "before": 15,
+      "after": 1,
+      "rule": "non_decreasing",
+      "status": "PASS",
+      "privacy_reset_exception": true,
+      "failures": []
+    },
+    {
+      "key": "coverage.by_market.CN.levels.D.eligible_numerator",
+      "before": 3,
+      "after": 1,
+      "rule": "non_decreasing",
+      "status": "PASS",
+      "privacy_reset_exception": true,
+      "failures": []
+    },
+    {
+      "key": "coverage.by_market.CN.levels.D.numerator",
+      "before": 3,
+      "after": 1,
+      "rule": "non_decreasing",
+      "status": "PASS",
+      "privacy_reset_exception": true,
+      "failures": []
+    },
+    {
+      "key": "coverage.by_market.CN.levels.D.source_denominator",
+      "before": 0,
+      "after": 0,
+      "rule": "non_decreasing",
+      "status": "PASS",
+      "privacy_reset_exception": false,
+      "failures": []
+    },
+    {
+      "key": "coverage.by_market.CN.levels.D.source_numerator",
+      "before": 0,
+      "after": 0,
+      "rule": "non_decreasing",
+      "status": "PASS",
+      "privacy_reset_exception": false,
+      "failures": []
+    },
+    {
+      "key": "coverage.by_market.CN.source_identity_count",
+      "before": 0,
+      "after": 0,
+      "rule": "non_decreasing",
+      "status": "PASS",
+      "privacy_reset_exception": false,
+      "failures": []
+    },
+    {
+      "key": "coverage.by_market.CRYPTO.additional_catalog_count",
+      "before": 10,
+      "after": 1,
+      "rule": "non_decreasing",
+      "status": "PASS",
+      "privacy_reset_exception": true,
+      "failures": []
+    },
+    {
+      "key": "coverage.by_market.CRYPTO.catalog_count",
+      "before": 10,
+      "after": 1,
+      "rule": "non_decreasing",
+      "status": "PASS",
+      "privacy_reset_exception": true,
+      "failures": []
+    },
+    {
+      "key": "coverage.by_market.CRYPTO.levels.A.denominator",
+      "before": 10,
+      "after": 1,
+      "rule": "non_decreasing",
+      "status": "PASS",
+      "privacy_reset_exception": true,
+      "failures": []
+    },
+    {
+      "key": "coverage.by_market.CRYPTO.levels.A.eligible_denominator",
+      "before": 10,
+      "after": 1,
+      "rule": "non_decreasing",
+      "status": "PASS",
+      "privacy_reset_exception": true,
+      "failures": []
+    },
+    {
+      "key": "coverage.by_market.CRYPTO.levels.A.eligible_numerator",
+      "before": 10,
+      "after": 1,
+      "rule": "non_decreasing",
+      "status": "PASS",
+      "privacy_reset_exception": true,
+      "failures": []
+    },
+    {
+      "key": "coverage.by_market.CRYPTO.levels.A.numerator",
+      "before": 10,
+      "after": 1,
+      "rule": "non_decreasing",
+      "status": "PASS",
+      "privacy_reset_exception": true,
+      "failures": []
+    },
+    {
+      "key": "coverage.by_market.CRYPTO.levels.A.source_denominator",
+      "before": 0,
+      "after": 0,
+      "rule": "non_decreasing",
+      "status": "PASS",
+      "privacy_reset_exception": false,
+      "failures": []
+    },
+    {
+      "key": "coverage.by_market.CRYPTO.levels.A.source_numerator",
+      "before": 0,
+      "after": 0,
+      "rule": "non_decreasing",
+      "status": "PASS",
+      "privacy_reset_exception": false,
+      "failures": []
+    },
+    {
+      "key": "coverage.by_market.CRYPTO.levels.B.denominator",
+      "before": 10,
+      "after": 1,
+      "rule": "non_decreasing",
+      "status": "PASS",
+      "privacy_reset_exception": true,
+      "failures": []
+    },
+    {
+      "key": "coverage.by_market.CRYPTO.levels.B.eligible_denominator",
+      "before": 10,
+      "after": 1,
+      "rule": "non_decreasing",
+      "status": "PASS",
+      "privacy_reset_exception": true,
+      "failures": []
+    },
+    {
+      "key": "coverage.by_market.CRYPTO.levels.B.eligible_numerator",
+      "before": 10,
+      "after": 1,
+      "rule": "non_decreasing",
+      "status": "PASS",
+      "privacy_reset_exception": true,
+      "failures": []
+    },
+    {
+      "key": "coverage.by_market.CRYPTO.levels.B.numerator",
+      "before": 10,
+      "after": 1,
+      "rule": "non_decreasing",
+      "status": "PASS",
+      "privacy_reset_exception": true,
+      "failures": []
+    },
+    {
+      "key": "coverage.by_market.CRYPTO.levels.B.source_denominator",
+      "before": 0,
+      "after": 0,
+      "rule": "non_decreasing",
+      "status": "PASS",
+      "privacy_reset_exception": false,
+      "failures": []
+    },
+    {
+      "key": "coverage.by_market.CRYPTO.levels.B.source_numerator",
+      "before": 0,
+      "after": 0,
+      "rule": "non_decreasing",
+      "status": "PASS",
+      "privacy_reset_exception": false,
+      "failures": []
+    },
+    {
+      "key": "coverage.by_market.CRYPTO.levels.C.denominator",
+      "before": 10,
+      "after": 1,
+      "rule": "non_decreasing",
+      "status": "PASS",
+      "privacy_reset_exception": true,
+      "failures": []
+    },
+    {
+      "key": "coverage.by_market.CRYPTO.levels.C.eligible_denominator",
+      "before": 10,
+      "after": 1,
+      "rule": "non_decreasing",
+      "status": "PASS",
+      "privacy_reset_exception": true,
+      "failures": []
+    },
+    {
+      "key": "coverage.by_market.CRYPTO.levels.C.eligible_numerator",
+      "before": 10,
+      "after": 1,
+      "rule": "non_decreasing",
+      "status": "PASS",
+      "privacy_reset_exception": true,
+      "failures": []
+    },
+    {
+      "key": "coverage.by_market.CRYPTO.levels.C.numerator",
+      "before": 10,
+      "after": 1,
+      "rule": "non_decreasing",
+      "status": "PASS",
+      "privacy_reset_exception": true,
+      "failures": []
+    },
+    {
+      "key": "coverage.by_market.CRYPTO.levels.C.source_denominator",
+      "before": 0,
+      "after": 0,
+      "rule": "non_decreasing",
+      "status": "PASS",
+      "privacy_reset_exception": false,
+      "failures": []
+    },
+    {
+      "key": "coverage.by_market.CRYPTO.levels.C.source_numerator",
+      "before": 0,
+      "after": 0,
+      "rule": "non_decreasing",
+      "status": "PASS",
+      "privacy_reset_exception": false,
+      "failures": []
+    },
+    {
+      "key": "coverage.by_market.CRYPTO.levels.D.denominator",
+      "before": 10,
+      "after": 1,
+      "rule": "non_decreasing",
+      "status": "PASS",
+      "privacy_reset_exception": true,
+      "failures": []
+    },
+    {
+      "key": "coverage.by_market.CRYPTO.levels.D.eligible_denominator",
+      "before": 10,
+      "after": 1,
+      "rule": "non_decreasing",
+      "status": "PASS",
+      "privacy_reset_exception": true,
+      "failures": []
+    },
+    {
+      "key": "coverage.by_market.CRYPTO.levels.D.eligible_numerator",
+      "before": 10,
+      "after": 1,
+      "rule": "non_decreasing",
+      "status": "PASS",
+      "privacy_reset_exception": true,
+      "failures": []
+    },
+    {
+      "key": "coverage.by_market.CRYPTO.levels.D.numerator",
+      "before": 10,
+      "after": 1,
+      "rule": "non_decreasing",
+      "status": "PASS",
+      "privacy_reset_exception": true,
+      "failures": []
+    },
+    {
+      "key": "coverage.by_market.CRYPTO.levels.D.source_denominator",
+      "before": 0,
+      "after": 0,
+      "rule": "non_decreasing",
+      "status": "PASS",
+      "privacy_reset_exception": false,
+      "failures": []
+    },
+    {
+      "key": "coverage.by_market.CRYPTO.levels.D.source_numerator",
+      "before": 0,
+      "after": 0,
+      "rule": "non_decreasing",
+      "status": "PASS",
+      "privacy_reset_exception": false,
+      "failures": []
+    },
+    {
+      "key": "coverage.by_market.CRYPTO.source_identity_count",
+      "before": 0,
+      "after": 0,
+      "rule": "non_decreasing",
+      "status": "PASS",
+      "privacy_reset_exception": false,
+      "failures": []
+    },
+    {
+      "key": "coverage.by_market.HK.additional_catalog_count",
+      "before": 11,
+      "after": 1,
+      "rule": "non_decreasing",
+      "status": "PASS",
+      "privacy_reset_exception": true,
+      "failures": []
+    },
+    {
+      "key": "coverage.by_market.HK.catalog_count",
+      "before": 11,
+      "after": 1,
+      "rule": "non_decreasing",
+      "status": "PASS",
+      "privacy_reset_exception": true,
+      "failures": []
+    },
+    {
+      "key": "coverage.by_market.HK.levels.A.denominator",
+      "before": 11,
+      "after": 1,
+      "rule": "non_decreasing",
+      "status": "PASS",
+      "privacy_reset_exception": true,
+      "failures": []
+    },
+    {
+      "key": "coverage.by_market.HK.levels.A.eligible_denominator",
+      "before": 11,
+      "after": 1,
+      "rule": "non_decreasing",
+      "status": "PASS",
+      "privacy_reset_exception": true,
+      "failures": []
+    },
+    {
+      "key": "coverage.by_market.HK.levels.A.eligible_numerator",
+      "before": 11,
+      "after": 1,
+      "rule": "non_decreasing",
+      "status": "PASS",
+      "privacy_reset_exception": true,
+      "failures": []
+    },
+    {
+      "key": "coverage.by_market.HK.levels.A.numerator",
+      "before": 11,
+      "after": 1,
+      "rule": "non_decreasing",
+      "status": "PASS",
+      "privacy_reset_exception": true,
+      "failures": []
+    },
+    {
+      "key": "coverage.by_market.HK.levels.A.source_denominator",
+      "before": 0,
+      "after": 0,
+      "rule": "non_decreasing",
+      "status": "PASS",
+      "privacy_reset_exception": false,
+      "failures": []
+    },
+    {
+      "key": "coverage.by_market.HK.levels.A.source_numerator",
+      "before": 0,
+      "after": 0,
+      "rule": "non_decreasing",
+      "status": "PASS",
+      "privacy_reset_exception": false,
+      "failures": []
+    },
+    {
+      "key": "coverage.by_market.HK.levels.B.denominator",
+      "before": 11,
+      "after": 1,
+      "rule": "non_decreasing",
+      "status": "PASS",
+      "privacy_reset_exception": true,
+      "failures": []
+    },
+    {
+      "key": "coverage.by_market.HK.levels.B.eligible_denominator",
+      "before": 11,
+      "after": 1,
+      "rule": "non_decreasing",
+      "status": "PASS",
+      "privacy_reset_exception": true,
+      "failures": []
+    },
+    {
+      "key": "coverage.by_market.HK.levels.B.eligible_numerator",
+      "before": 5,
+      "after": 1,
+      "rule": "non_decreasing",
+      "status": "PASS",
+      "privacy_reset_exception": true,
+      "failures": []
+    },
+    {
+      "key": "coverage.by_market.HK.levels.B.numerator",
+      "before": 5,
+      "after": 1,
+      "rule": "non_decreasing",
+      "status": "PASS",
+      "privacy_reset_exception": true,
+      "failures": []
+    },
+    {
+      "key": "coverage.by_market.HK.levels.B.source_denominator",
+      "before": 0,
+      "after": 0,
+      "rule": "non_decreasing",
+      "status": "PASS",
+      "privacy_reset_exception": false,
+      "failures": []
+    },
+    {
+      "key": "coverage.by_market.HK.levels.B.source_numerator",
+      "before": 0,
+      "after": 0,
+      "rule": "non_decreasing",
+      "status": "PASS",
+      "privacy_reset_exception": false,
+      "failures": []
+    },
+    {
+      "key": "coverage.by_market.HK.levels.C.denominator",
+      "before": 11,
+      "after": 1,
+      "rule": "non_decreasing",
+      "status": "PASS",
+      "privacy_reset_exception": true,
+      "failures": []
+    },
+    {
+      "key": "coverage.by_market.HK.levels.C.eligible_denominator",
+      "before": 11,
+      "after": 1,
+      "rule": "non_decreasing",
+      "status": "PASS",
+      "privacy_reset_exception": true,
+      "failures": []
+    },
+    {
+      "key": "coverage.by_market.HK.levels.C.eligible_numerator",
+      "before": 5,
+      "after": 1,
+      "rule": "non_decreasing",
+      "status": "PASS",
+      "privacy_reset_exception": true,
+      "failures": []
+    },
+    {
+      "key": "coverage.by_market.HK.levels.C.numerator",
+      "before": 5,
+      "after": 1,
+      "rule": "non_decreasing",
+      "status": "PASS",
+      "privacy_reset_exception": true,
+      "failures": []
+    },
+    {
+      "key": "coverage.by_market.HK.levels.C.source_denominator",
+      "before": 0,
+      "after": 0,
+      "rule": "non_decreasing",
+      "status": "PASS",
+      "privacy_reset_exception": false,
+      "failures": []
+    },
+    {
+      "key": "coverage.by_market.HK.levels.C.source_numerator",
+      "before": 0,
+      "after": 0,
+      "rule": "non_decreasing",
+      "status": "PASS",
+      "privacy_reset_exception": false,
+      "failures": []
+    },
+    {
+      "key": "coverage.by_market.HK.levels.D.denominator",
+      "before": 11,
+      "after": 1,
+      "rule": "non_decreasing",
+      "status": "PASS",
+      "privacy_reset_exception": true,
+      "failures": []
+    },
+    {
+      "key": "coverage.by_market.HK.levels.D.eligible_denominator",
+      "before": 11,
+      "after": 1,
+      "rule": "non_decreasing",
+      "status": "PASS",
+      "privacy_reset_exception": true,
+      "failures": []
+    },
+    {
+      "key": "coverage.by_market.HK.levels.D.eligible_numerator",
+      "before": 5,
+      "after": 1,
+      "rule": "non_decreasing",
+      "status": "PASS",
+      "privacy_reset_exception": true,
+      "failures": []
+    },
+    {
+      "key": "coverage.by_market.HK.levels.D.numerator",
+      "before": 5,
+      "after": 1,
+      "rule": "non_decreasing",
+      "status": "PASS",
+      "privacy_reset_exception": true,
+      "failures": []
+    },
+    {
+      "key": "coverage.by_market.HK.levels.D.source_denominator",
+      "before": 0,
+      "after": 0,
+      "rule": "non_decreasing",
+      "status": "PASS",
+      "privacy_reset_exception": false,
+      "failures": []
+    },
+    {
+      "key": "coverage.by_market.HK.levels.D.source_numerator",
+      "before": 0,
+      "after": 0,
+      "rule": "non_decreasing",
+      "status": "PASS",
+      "privacy_reset_exception": false,
+      "failures": []
+    },
+    {
+      "key": "coverage.by_market.HK.source_identity_count",
+      "before": 0,
+      "after": 0,
+      "rule": "non_decreasing",
+      "status": "PASS",
+      "privacy_reset_exception": false,
+      "failures": []
+    },
+    {
+      "key": "coverage.by_market.US.additional_catalog_count",
+      "before": 685,
+      "after": 29,
+      "rule": "non_decreasing",
+      "status": "PASS",
+      "privacy_reset_exception": true,
+      "failures": []
+    },
+    {
+      "key": "coverage.by_market.US.catalog_count",
+      "before": 685,
+      "after": 29,
+      "rule": "non_decreasing",
+      "status": "PASS",
+      "privacy_reset_exception": true,
+      "failures": []
+    },
+    {
+      "key": "coverage.by_market.US.levels.A.denominator",
+      "before": 685,
+      "after": 29,
+      "rule": "non_decreasing",
+      "status": "PASS",
+      "privacy_reset_exception": true,
+      "failures": []
+    },
+    {
+      "key": "coverage.by_market.US.levels.A.eligible_denominator",
+      "before": 685,
+      "after": 29,
+      "rule": "non_decreasing",
+      "status": "PASS",
+      "privacy_reset_exception": true,
+      "failures": []
+    },
+    {
+      "key": "coverage.by_market.US.levels.A.eligible_numerator",
+      "before": 685,
+      "after": 29,
+      "rule": "non_decreasing",
+      "status": "PASS",
+      "privacy_reset_exception": true,
+      "failures": []
+    },
+    {
+      "key": "coverage.by_market.US.levels.A.numerator",
+      "before": 685,
+      "after": 29,
+      "rule": "non_decreasing",
+      "status": "PASS",
+      "privacy_reset_exception": true,
+      "failures": []
+    },
+    {
+      "key": "coverage.by_market.US.levels.A.source_denominator",
+      "before": 0,
+      "after": 0,
+      "rule": "non_decreasing",
+      "status": "PASS",
+      "privacy_reset_exception": false,
+      "failures": []
+    },
+    {
+      "key": "coverage.by_market.US.levels.A.source_numerator",
+      "before": 0,
+      "after": 0,
+      "rule": "non_decreasing",
+      "status": "PASS",
+      "privacy_reset_exception": false,
+      "failures": []
+    },
+    {
+      "key": "coverage.by_market.US.levels.B.denominator",
+      "before": 685,
+      "after": 29,
+      "rule": "non_decreasing",
+      "status": "PASS",
+      "privacy_reset_exception": true,
+      "failures": []
+    },
+    {
+      "key": "coverage.by_market.US.levels.B.eligible_denominator",
+      "before": 685,
+      "after": 29,
+      "rule": "non_decreasing",
+      "status": "PASS",
+      "privacy_reset_exception": true,
+      "failures": []
+    },
+    {
+      "key": "coverage.by_market.US.levels.B.eligible_numerator",
+      "before": 117,
+      "after": 29,
+      "rule": "non_decreasing",
+      "status": "PASS",
+      "privacy_reset_exception": true,
+      "failures": []
+    },
+    {
+      "key": "coverage.by_market.US.levels.B.numerator",
+      "before": 117,
+      "after": 29,
+      "rule": "non_decreasing",
+      "status": "PASS",
+      "privacy_reset_exception": true,
+      "failures": []
+    },
+    {
+      "key": "coverage.by_market.US.levels.B.source_denominator",
+      "before": 0,
+      "after": 0,
+      "rule": "non_decreasing",
+      "status": "PASS",
+      "privacy_reset_exception": false,
+      "failures": []
+    },
+    {
+      "key": "coverage.by_market.US.levels.B.source_numerator",
+      "before": 0,
+      "after": 0,
+      "rule": "non_decreasing",
+      "status": "PASS",
+      "privacy_reset_exception": false,
+      "failures": []
+    },
+    {
+      "key": "coverage.by_market.US.levels.C.denominator",
+      "before": 685,
+      "after": 29,
+      "rule": "non_decreasing",
+      "status": "PASS",
+      "privacy_reset_exception": true,
+      "failures": []
+    },
+    {
+      "key": "coverage.by_market.US.levels.C.eligible_denominator",
+      "before": 685,
+      "after": 29,
+      "rule": "non_decreasing",
+      "status": "PASS",
+      "privacy_reset_exception": true,
+      "failures": []
+    },
+    {
+      "key": "coverage.by_market.US.levels.C.eligible_numerator",
+      "before": 109,
+      "after": 29,
+      "rule": "non_decreasing",
+      "status": "PASS",
+      "privacy_reset_exception": true,
+      "failures": []
+    },
+    {
+      "key": "coverage.by_market.US.levels.C.numerator",
+      "before": 109,
+      "after": 29,
+      "rule": "non_decreasing",
+      "status": "PASS",
+      "privacy_reset_exception": true,
+      "failures": []
+    },
+    {
+      "key": "coverage.by_market.US.levels.C.source_denominator",
+      "before": 0,
+      "after": 0,
+      "rule": "non_decreasing",
+      "status": "PASS",
+      "privacy_reset_exception": false,
+      "failures": []
+    },
+    {
+      "key": "coverage.by_market.US.levels.C.source_numerator",
+      "before": 0,
+      "after": 0,
+      "rule": "non_decreasing",
+      "status": "PASS",
+      "privacy_reset_exception": false,
+      "failures": []
+    },
+    {
+      "key": "coverage.by_market.US.levels.D.denominator",
+      "before": 685,
+      "after": 29,
+      "rule": "non_decreasing",
+      "status": "PASS",
+      "privacy_reset_exception": true,
+      "failures": []
+    },
+    {
+      "key": "coverage.by_market.US.levels.D.eligible_denominator",
+      "before": 684,
+      "after": 29,
+      "rule": "non_decreasing",
+      "status": "PASS",
+      "privacy_reset_exception": true,
+      "failures": []
+    },
+    {
+      "key": "coverage.by_market.US.levels.D.eligible_numerator",
+      "before": 106,
+      "after": 29,
+      "rule": "non_decreasing",
+      "status": "PASS",
+      "privacy_reset_exception": true,
+      "failures": []
+    },
+    {
+      "key": "coverage.by_market.US.levels.D.numerator",
+      "before": 106,
+      "after": 29,
+      "rule": "non_decreasing",
+      "status": "PASS",
+      "privacy_reset_exception": true,
+      "failures": []
+    },
+    {
+      "key": "coverage.by_market.US.levels.D.source_denominator",
+      "before": 0,
+      "after": 0,
+      "rule": "non_decreasing",
+      "status": "PASS",
+      "privacy_reset_exception": false,
+      "failures": []
+    },
+    {
+      "key": "coverage.by_market.US.levels.D.source_numerator",
+      "before": 0,
+      "after": 0,
+      "rule": "non_decreasing",
+      "status": "PASS",
+      "privacy_reset_exception": false,
+      "failures": []
+    },
+    {
+      "key": "coverage.by_market.US.source_identity_count",
+      "before": 0,
+      "after": 0,
+      "rule": "non_decreasing",
+      "status": "PASS",
+      "privacy_reset_exception": false,
+      "failures": []
+    },
+    {
+      "key": "coverage.catalog_count",
+      "before": 721,
+      "after": 32,
+      "rule": "non_decreasing",
+      "status": "PASS",
+      "privacy_reset_exception": true,
+      "failures": []
+    },
+    {
+      "key": "coverage.exclusions.B.QUOTE_SNAPSHOT_MISSING",
+      "before": 12,
+      "after": 0,
+      "rule": "non_increasing",
+      "status": "PASS",
+      "privacy_reset_exception": false,
+      "failures": []
+    },
+    {
+      "key": "coverage.exclusions.C.HISTORY_BELOW_MIN_BARS",
+      "before": 1,
+      "after": 0,
+      "rule": "non_increasing",
+      "status": "PASS",
+      "privacy_reset_exception": false,
+      "failures": []
+    },
+    {
+      "key": "coverage.exclusions.C.HISTORY_UNAVAILABLE",
+      "before": 11,
+      "after": 0,
+      "rule": "non_increasing",
+      "status": "PASS",
+      "privacy_reset_exception": false,
+      "failures": []
+    },
+    {
+      "key": "coverage.exclusions.D.PREREQUISITE_HISTORY_MISSING",
+      "before": 10,
+      "after": 0,
+      "rule": "non_increasing",
+      "status": "PASS",
+      "privacy_reset_exception": false,
+      "failures": []
+    },
+    {
+      "key": "coverage.exclusions.D.PREREQUISITE_QUOTE_MISSING",
+      "before": 12,
+      "after": 0,
+      "rule": "non_increasing",
+      "status": "PASS",
+      "privacy_reset_exception": false,
+      "failures": []
+    },
+    {
+      "key": "coverage.exclusions.D.SIMULATION_ROUTE_UNAVAILABLE",
+      "before": 1,
+      "after": 0,
+      "rule": "non_increasing",
+      "status": "PASS",
+      "privacy_reset_exception": false,
+      "failures": []
+    },
+    {
+      "key": "coverage.items_included",
+      "before": 0,
+      "after": 0,
+      "rule": "equal",
+      "status": "PASS",
+      "privacy_reset_exception": false,
+      "failures": []
+    },
+    {
+      "key": "coverage.levels.A.denominator",
+      "before": 721,
+      "after": 32,
+      "rule": "non_decreasing",
+      "status": "PASS",
+      "privacy_reset_exception": true,
+      "failures": []
+    },
+    {
+      "key": "coverage.levels.A.eligible_denominator",
+      "before": 721,
+      "after": 32,
+      "rule": "non_decreasing",
+      "status": "PASS",
+      "privacy_reset_exception": true,
+      "failures": []
+    },
+    {
+      "key": "coverage.levels.A.eligible_numerator",
+      "before": 721,
+      "after": 32,
+      "rule": "non_decreasing",
+      "status": "PASS",
+      "privacy_reset_exception": true,
+      "failures": []
+    },
+    {
+      "key": "coverage.levels.A.numerator",
+      "before": 721,
+      "after": 32,
+      "rule": "non_decreasing",
+      "status": "PASS",
+      "privacy_reset_exception": true,
+      "failures": []
+    },
+    {
+      "key": "coverage.levels.A.source_denominator",
+      "before": 0,
+      "after": 0,
+      "rule": "non_decreasing",
+      "status": "PASS",
+      "privacy_reset_exception": false,
+      "failures": []
+    },
+    {
+      "key": "coverage.levels.A.source_numerator",
+      "before": 0,
+      "after": 0,
+      "rule": "non_decreasing",
+      "status": "PASS",
+      "privacy_reset_exception": false,
+      "failures": []
+    },
+    {
+      "key": "coverage.levels.B.denominator",
+      "before": 721,
+      "after": 32,
+      "rule": "non_decreasing",
+      "status": "PASS",
+      "privacy_reset_exception": true,
+      "failures": []
+    },
+    {
+      "key": "coverage.levels.B.eligible_denominator",
+      "before": 721,
+      "after": 32,
+      "rule": "non_decreasing",
+      "status": "PASS",
+      "privacy_reset_exception": true,
+      "failures": []
+    },
+    {
+      "key": "coverage.levels.B.eligible_numerator",
+      "before": 135,
+      "after": 32,
+      "rule": "non_decreasing",
+      "status": "PASS",
+      "privacy_reset_exception": true,
+      "failures": []
+    },
+    {
+      "key": "coverage.levels.B.numerator",
+      "before": 135,
+      "after": 32,
+      "rule": "non_decreasing",
+      "status": "PASS",
+      "privacy_reset_exception": true,
+      "failures": []
+    },
+    {
+      "key": "coverage.levels.B.source_denominator",
+      "before": 0,
+      "after": 0,
+      "rule": "non_decreasing",
+      "status": "PASS",
+      "privacy_reset_exception": false,
+      "failures": []
+    },
+    {
+      "key": "coverage.levels.B.source_numerator",
+      "before": 0,
+      "after": 0,
+      "rule": "non_decreasing",
+      "status": "PASS",
+      "privacy_reset_exception": false,
+      "failures": []
+    },
+    {
+      "key": "coverage.levels.C.denominator",
+      "before": 721,
+      "after": 32,
+      "rule": "non_decreasing",
+      "status": "PASS",
+      "privacy_reset_exception": true,
+      "failures": []
+    },
+    {
+      "key": "coverage.levels.C.eligible_denominator",
+      "before": 721,
+      "after": 32,
+      "rule": "non_decreasing",
+      "status": "PASS",
+      "privacy_reset_exception": true,
+      "failures": []
+    },
+    {
+      "key": "coverage.levels.C.eligible_numerator",
+      "before": 127,
+      "after": 32,
+      "rule": "non_decreasing",
+      "status": "PASS",
+      "privacy_reset_exception": true,
+      "failures": []
+    },
+    {
+      "key": "coverage.levels.C.numerator",
+      "before": 127,
+      "after": 32,
+      "rule": "non_decreasing",
+      "status": "PASS",
+      "privacy_reset_exception": true,
+      "failures": []
+    },
+    {
+      "key": "coverage.levels.C.source_denominator",
+      "before": 0,
+      "after": 0,
+      "rule": "non_decreasing",
+      "status": "PASS",
+      "privacy_reset_exception": false,
+      "failures": []
+    },
+    {
+      "key": "coverage.levels.C.source_numerator",
+      "before": 0,
+      "after": 0,
+      "rule": "non_decreasing",
+      "status": "PASS",
+      "privacy_reset_exception": false,
+      "failures": []
+    },
+    {
+      "key": "coverage.levels.D.denominator",
+      "before": 721,
+      "after": 32,
+      "rule": "non_decreasing",
+      "status": "PASS",
+      "privacy_reset_exception": true,
+      "failures": []
+    },
+    {
+      "key": "coverage.levels.D.eligible_denominator",
+      "before": 720,
+      "after": 32,
+      "rule": "non_decreasing",
+      "status": "PASS",
+      "privacy_reset_exception": true,
+      "failures": []
+    },
+    {
+      "key": "coverage.levels.D.eligible_numerator",
+      "before": 124,
+      "after": 32,
+      "rule": "non_decreasing",
+      "status": "PASS",
+      "privacy_reset_exception": true,
+      "failures": []
+    },
+    {
+      "key": "coverage.levels.D.numerator",
+      "before": 124,
+      "after": 32,
+      "rule": "non_decreasing",
+      "status": "PASS",
+      "privacy_reset_exception": true,
+      "failures": []
+    },
+    {
+      "key": "coverage.levels.D.source_denominator",
+      "before": 0,
+      "after": 0,
+      "rule": "non_decreasing",
+      "status": "PASS",
+      "privacy_reset_exception": false,
+      "failures": []
+    },
+    {
+      "key": "coverage.levels.D.source_numerator",
+      "before": 0,
+      "after": 0,
+      "rule": "non_decreasing",
+      "status": "PASS",
+      "privacy_reset_exception": false,
+      "failures": []
+    },
+    {
+      "key": "coverage.quote_requests_issued",
+      "before": 0,
+      "after": 0,
+      "rule": "equal",
+      "status": "PASS",
+      "privacy_reset_exception": false,
+      "failures": []
+    },
+    {
+      "key": "coverage.source_identity_count",
+      "before": 0,
+      "after": 0,
+      "rule": "non_decreasing",
+      "status": "PASS",
+      "privacy_reset_exception": false,
+      "failures": []
+    },
+    {
+      "key": "daily_brief.available",
+      "before": 1,
+      "after": 1,
+      "rule": "non_decreasing",
+      "status": "PASS",
+      "privacy_reset_exception": false,
+      "failures": []
+    },
+    {
+      "key": "daily_brief.consensus_pick_count",
+      "before": 5,
+      "after": 5,
+      "rule": "non_decreasing",
+      "status": "PASS",
+      "privacy_reset_exception": false,
+      "failures": []
+    },
+    {
+      "key": "daily_brief.fleet_summary.fleet_count",
+      "before": 16,
+      "after": 16,
+      "rule": "non_decreasing",
+      "status": "PASS",
+      "privacy_reset_exception": false,
+      "failures": []
+    },
+    {
+      "key": "daily_brief.fleet_summary.running_count",
+      "before": 16,
+      "after": 16,
+      "rule": "non_decreasing",
+      "status": "PASS",
+      "privacy_reset_exception": false,
+      "failures": []
+    },
+    {
+      "key": "daily_brief.fleet_summary.total_virtual_trades",
+      "before": 154,
+      "after": 154,
+      "rule": "non_decreasing",
+      "status": "PASS",
+      "privacy_reset_exception": false,
+      "failures": []
+    },
+    {
+      "key": "daily_brief.generated",
+      "before": 1,
+      "after": 1,
+      "rule": "non_decreasing",
+      "status": "PASS",
+      "privacy_reset_exception": false,
+      "failures": []
+    },
+    {
+      "key": "deployments.count",
+      "before": 16,
+      "after": 16,
+      "rule": "non_decreasing",
+      "status": "PASS",
+      "privacy_reset_exception": false,
+      "failures": []
+    },
+    {
+      "key": "deployments.guardian_alert_count",
+      "before": 0,
+      "after": 0,
+      "rule": "non_increasing",
+      "status": "PASS",
+      "privacy_reset_exception": false,
+      "failures": []
+    },
+    {
+      "key": "deployments.running_count",
+      "before": 16,
+      "after": 16,
+      "rule": "non_decreasing",
+      "status": "PASS",
+      "privacy_reset_exception": false,
+      "failures": []
+    },
+    {
+      "key": "deployments.total_virtual_trades",
+      "before": 154,
+      "after": 154,
+      "rule": "non_decreasing",
+      "status": "PASS",
+      "privacy_reset_exception": false,
+      "failures": []
+    },
+    {
+      "key": "health.database_connected",
+      "before": 1,
+      "after": 1,
+      "rule": "non_decreasing",
+      "status": "PASS",
+      "privacy_reset_exception": false,
+      "failures": []
+    },
+    {
+      "key": "health.subsystem_count",
+      "before": 9,
+      "after": 9,
+      "rule": "non_decreasing",
+      "status": "PASS",
+      "privacy_reset_exception": false,
+      "failures": []
+    },
+    {
+      "key": "history.revoked_count",
+      "before": 0,
+      "after": 0,
+      "rule": "non_increasing",
+      "status": "PASS",
+      "privacy_reset_exception": false,
+      "failures": []
+    },
+    {
+      "key": "history.scope_total_count",
+      "before": 167,
+      "after": 167,
+      "rule": "non_decreasing",
+      "status": "PASS",
+      "privacy_reset_exception": false,
+      "failures": []
+    },
+    {
+      "key": "ledger.deployment_id",
+      "before": 14,
+      "after": 14,
+      "rule": "equal",
+      "status": "PASS",
+      "privacy_reset_exception": false,
+      "failures": []
+    },
+    {
+      "key": "ledger.equity_curve_count",
+      "before": 16,
+      "after": 16,
+      "rule": "non_decreasing",
+      "status": "PASS",
+      "privacy_reset_exception": false,
+      "failures": []
+    },
+    {
+      "key": "ledger.filled_orders_count",
+      "before": 31,
+      "after": 31,
+      "rule": "non_decreasing",
+      "status": "PASS",
+      "privacy_reset_exception": false,
+      "failures": []
+    },
+    {
+      "key": "ledger.orders_count",
+      "before": 34,
+      "after": 34,
+      "rule": "non_decreasing",
+      "status": "PASS",
+      "privacy_reset_exception": false,
+      "failures": []
+    },
+    {
+      "key": "ledger.signals_count",
+      "before": 34,
+      "after": 34,
+      "rule": "non_decreasing",
+      "status": "PASS",
+      "privacy_reset_exception": false,
+      "failures": []
+    },
+    {
+      "key": "ledger.total_virtual_trades",
+      "before": 31,
+      "after": 31,
+      "rule": "non_decreasing",
+      "status": "PASS",
+      "privacy_reset_exception": false,
+      "failures": []
+    },
+    {
+      "key": "public_sample.group_count",
+      "before": 6,
+      "after": 6,
+      "rule": "non_decreasing",
+      "status": "PASS",
+      "privacy_reset_exception": false,
+      "failures": []
+    },
+    {
+      "key": "public_sample.total",
+      "before": 32,
+      "after": 32,
+      "rule": "non_decreasing",
+      "status": "PASS",
+      "privacy_reset_exception": false,
+      "failures": []
+    },
+    {
+      "key": "simulation.filled_orders_count",
+      "before": 154,
+      "after": 154,
+      "rule": "non_decreasing",
+      "status": "PASS",
+      "privacy_reset_exception": false,
+      "failures": []
+    },
+    {
+      "key": "simulation.fleet_count",
+      "before": 16,
+      "after": 16,
+      "rule": "non_decreasing",
+      "status": "PASS",
+      "privacy_reset_exception": false,
+      "failures": []
+    },
+    {
+      "key": "simulation.guardian_alert_count",
+      "before": 0,
+      "after": 0,
+      "rule": "non_increasing",
+      "status": "PASS",
+      "privacy_reset_exception": false,
+      "failures": []
+    },
+    {
+      "key": "simulation.running_count",
+      "before": 16,
+      "after": 16,
+      "rule": "non_decreasing",
+      "status": "PASS",
+      "privacy_reset_exception": false,
+      "failures": []
+    },
+    {
+      "key": "simulation.total_virtual_trades",
+      "before": 154,
+      "after": 154,
+      "rule": "non_decreasing",
+      "status": "PASS",
+      "privacy_reset_exception": false,
+      "failures": []
+    },
+    {
+      "key": "subsystems.auth.bad",
+      "before": 0,
+      "after": 0,
+      "rule": "non_increasing",
+      "status": "PASS",
+      "privacy_reset_exception": false,
+      "failures": []
+    },
+    {
+      "key": "subsystems.background_scan.bad",
+      "before": 1,
+      "after": 1,
+      "rule": "non_increasing",
+      "status": "PASS",
+      "privacy_reset_exception": false,
+      "failures": []
+    },
+    {
+      "key": "subsystems.bad_count",
+      "before": 2,
+      "after": 3,
+      "rule": "non_increasing",
+      "status": "FAIL",
+      "privacy_reset_exception": false,
+      "failures": [
+        "subsystems.bad_count: 2 -> 3 violates non_increasing (> comparison)"
+      ]
+    },
+    {
+      "key": "subsystems.blocking_count",
+      "before": 0,
+      "after": 0,
+      "rule": "non_increasing",
+      "status": "PASS",
+      "privacy_reset_exception": false,
+      "failures": []
+    },
+    {
+      "key": "subsystems.broker_execution.bad",
+      "before": 0,
+      "after": 0,
+      "rule": "non_increasing",
+      "status": "PASS",
+      "privacy_reset_exception": false,
+      "failures": []
+    },
+    {
+      "key": "subsystems.cloud_api.bad",
+      "before": 0,
+      "after": 0,
+      "rule": "non_increasing",
+      "status": "PASS",
+      "privacy_reset_exception": false,
+      "failures": []
+    },
+    {
+      "key": "subsystems.daily_report_scheduler.bad",
+      "before": 0,
+      "after": 0,
+      "rule": "non_increasing",
+      "status": "PASS",
+      "privacy_reset_exception": false,
+      "failures": []
+    },
+    {
+      "key": "subsystems.data_feeds.bad",
+      "before": 1,
+      "after": 1,
+      "rule": "non_increasing",
+      "status": "PASS",
+      "privacy_reset_exception": false,
+      "failures": []
+    },
+    {
+      "key": "subsystems.database.bad",
+      "before": 0,
+      "after": 1,
+      "rule": "non_increasing",
+      "status": "FAIL",
+      "privacy_reset_exception": false,
+      "failures": [
+        "subsystems.database.bad: 0 -> 1 violates non_increasing (> comparison)"
+      ]
+    },
+    {
+      "key": "subsystems.local_engine.bad",
+      "before": 0,
+      "after": 0,
+      "rule": "non_increasing",
+      "status": "PASS",
+      "privacy_reset_exception": false,
+      "failures": []
+    },
+    {
+      "key": "subsystems.notification_channels.bad",
+      "before": 0,
+      "after": 0,
+      "rule": "non_increasing",
+      "status": "PASS",
+      "privacy_reset_exception": false,
+      "failures": []
+    }
+  ],
+  "failures": [
+    "subsystems.bad_count: 2 -> 3 violates non_increasing (> comparison)",
+    "subsystems.database.bad: 0 -> 1 violates non_increasing (> comparison)"
+  ],
+  "unverified": [
+    {
+      "resource": "private_daily_report_history",
+      "endpoint": "/api/reports/daily?limit=1&offset=0",
+      "fields": "管理员日报历史",
+      "http_status": 403,
+      "code": "ADMIN_ROLE_REQUIRED",
+      "reason": "需要管理员权限，匿名读取返回 HTTP 403（ADMIN_ROLE_REQUIRED）；未读取、未以 0 或样例数据补齐。"
+    },
+    {
+      "resource": "private_research_daily_brief",
+      "endpoint": "/api/signals/daily-brief",
+      "fields": "管理员研究日报",
+      "http_status": 403,
+      "code": "ADMIN_ROLE_REQUIRED",
+      "reason": "需要管理员权限，匿名读取返回 HTTP 403（ADMIN_ROLE_REQUIRED）；未读取、未以 0 或样例数据补齐。"
+    },
+    {
+      "resource": "private_trading_portfolio",
+      "endpoint": "/api/trading/portfolio/overview",
+      "fields": "管理员模拟账本总览",
+      "http_status": 403,
+      "code": "ADMIN_ROLE_REQUIRED",
+      "reason": "需要管理员权限，匿名读取返回 HTTP 403（ADMIN_ROLE_REQUIRED）；未读取、未以 0 或样例数据补齐。"
+    },
+    {
+      "resource": "private_watchlist",
+      "endpoint": "/api/workbench/watchlist",
+      "fields": "总自选与自选明细",
+      "http_status": 403,
+      "code": "ADMIN_ROLE_REQUIRED",
+      "reason": "需要管理员权限，匿名读取返回 HTTP 403（ADMIN_ROLE_REQUIRED）；未读取、未以 0 或样例数据补齐。"
+    },
+    {
+      "resource": "private_watchlist_groups",
+      "endpoint": "/api/workbench/watchlist/groups",
+      "fields": "自选分组明细",
+      "http_status": 403,
+      "code": "ADMIN_ROLE_REQUIRED",
+      "reason": "需要管理员权限，匿名读取返回 HTTP 403（ADMIN_ROLE_REQUIRED）；未读取、未以 0 或样例数据补齐。"
+    },
+    {
+      "resource": "private_watchlist_import_history",
+      "endpoint": "/api/workbench/watchlist/import/runs?limit=1",
+      "fields": "自选导入历史",
+      "http_status": 403,
+      "code": "ADMIN_ROLE_REQUIRED",
+      "reason": "需要管理员权限，匿名读取返回 HTTP 403（ADMIN_ROLE_REQUIRED）；未读取、未以 0 或样例数据补齐。"
+    }
+  ]
+}

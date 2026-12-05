@@ -1,0 +1,103 @@
+{
+  "schema_version": 1,
+  "task": "QP-034",
+  "status": "PARTIAL_AUTHORIZATION_BLOCKED",
+  "four_market_rows_present": true,
+  "technical_results": {
+    "us_equity": {
+      "status": "PARTIAL",
+      "aggregated_bars": 2,
+      "input_bars": 15,
+      "source_authorization": "PROHIBITED"
+    },
+    "a_share": {
+      "status": "OK",
+      "aggregated_bars": 80,
+      "input_bars": 320,
+      "source_authorization": "NOT_VERIFIED"
+    },
+    "hk_equity": {
+      "status": "UNSUPPORTED",
+      "aggregated_bars": 0,
+      "input_bars": 0,
+      "source_authorization": "PROHIBITED_OR_UNAVAILABLE"
+    },
+    "crypto": {
+      "status": "PARTIAL",
+      "aggregated_bars": 23,
+      "input_bars": 96,
+      "source_authorization": "NOT_VERIFIED"
+    }
+  },
+  "formal_acceptance": "BLOCKED_SOURCE_AUTHORIZATION",
+  "policy": "Daily/weekly bars are never resampled into 4h.",
+  "market_results": {
+    "us_equity": "AUDIT_ONLY_PROHIBITED_SOURCE",
+    "a_share": "OFFLINE_REVIEWED_60M_WITH_SESSION_AWARE_AGGREGATION",
+    "hk_equity": "NO_DAILY_SUBSTITUTION_BLOCKED_BY_SOURCE_POLICY",
+    "crypto": "OFFLINE_OKX_60M_TO_4H"
+  },
+  "samples": [
+    {
+      "label": "US NASDAQ AAPL stored 60m (audit-only)",
+      "symbol": "AAPL",
+      "market": "us_equity",
+      "exchange_timezone": "America/New_York",
+      "input_bars": 15,
+      "status": "PARTIAL",
+      "error_code": null,
+      "aggregated_bars": 2,
+      "skipped_codes": [
+        "INCOMPLETE_4H_GROUP",
+        "INCOMPLETE_SOURCE_60M_BAR",
+        "OUTSIDE_REGULAR_SESSION"
+      ],
+      "source_authorization": "PROHIBITED",
+      "acceptance_status": "BLOCKED_SOURCE_AUTHORIZATION"
+    },
+    {
+      "label": "China SSE 600519 offline reviewed 60m",
+      "symbol": "600519.SH",
+      "market": "a_share",
+      "exchange_timezone": "Asia/Shanghai",
+      "input_bars": 320,
+      "status": "OK",
+      "error_code": null,
+      "aggregated_bars": 80,
+      "skipped_codes": [],
+      "source_authorization": "NOT_VERIFIED",
+      "acceptance_status": "BLOCKED_SOURCE_AUTHORIZATION"
+    },
+    {
+      "label": "Hong Kong HKEX 0700 real 60m",
+      "symbol": "0700.HK",
+      "market": "hk_equity",
+      "exchange_timezone": "Asia/Hong_Kong",
+      "input_bars": 0,
+      "status": "UNSUPPORTED",
+      "error_code": "SOURCE_NOT_AVAILABLE_UNDER_POLICY",
+      "aggregated_bars": 0,
+      "skipped_codes": [],
+      "source_authorization": "PROHIBITED_OR_UNAVAILABLE",
+      "acceptance_status": "BLOCKED_SOURCE_AUTHORIZATION"
+    },
+    {
+      "label": "OKX crypto BTC-USDT offline 60m",
+      "symbol": "BTC-USDT",
+      "market": "crypto",
+      "exchange_timezone": "UTC",
+      "input_bars": 96,
+      "status": "PARTIAL",
+      "error_code": null,
+      "aggregated_bars": 23,
+      "skipped_codes": [
+        "INCOMPLETE_4H_GROUP"
+      ],
+      "source_authorization": "NOT_VERIFIED",
+      "acceptance_status": "BLOCKED_SOURCE_AUTHORIZATION"
+    }
+  ],
+  "errors": [],
+  "note": "Yahoo/yfinance samples are not used for acceptance. A prohibited stored US sample is audit-only; Hong Kong is blocked rather than filled with daily or synthetic bars.",
+  "redaction_note": "First/last aggregate OHLCV bars, source filenames, timestamps and skip metadata were removed."
+}

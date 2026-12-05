@@ -1,0 +1,1625 @@
+{
+  "schema_version": 1,
+  "generated_at_utc": "2026-12-05T14:54:36+00:00",
+  "archive_label": "<QP_PRIVATE_EVIDENCE>/20261205/证据-完整原始",
+  "public_repository": "https://github.com/curtainchris233-hub/QuantPilot-AI",
+  "policy": "Raw captures with live market values or unproven redistribution rights are retained outside the current public worktree. This does not remediate copies already present in public Git history. Privacy remediation remains blocked until the repository is made private, history is cleaned with explicit authorization, or redistribution permission is obtained.",
+  "privacy_status": "BLOCKED_PUBLIC_GIT_HISTORY_CONTAINS_QP037_CAPTURES",
+  "entry_count": 269,
+  "entries": [
+    {
+      "repository_path": "docs/qp38/证据/QP-010-权限矩阵与健康一致性-20261205/screenshots/02-admin-settings-healthy-1536x864.png",
+      "sha256": "ff47bd227d4c318dd7af86db8afe809be350f1d96e09409eed24d627457fc26b",
+      "size_bytes": 429586,
+      "reason": "live_ui_capture_may_contain_market_or_third_party_content"
+    },
+    {
+      "repository_path": "docs/qp38/证据/QP-010-权限矩阵与健康一致性-20261205/screenshots/04-admin-settings-stale-1536x864.png",
+      "sha256": "698c80f585854e07338e9df159ae274d87eeb446f9b2e490cde8b69b35136df8",
+      "size_bytes": 431188,
+      "reason": "live_ui_capture_may_contain_market_or_third_party_content"
+    },
+    {
+      "repository_path": "docs/qp38/证据/QP-010-权限矩阵与健康一致性-20261205/screenshots/07-admin-settings-recovered-1536x864.png",
+      "sha256": "95ae473ff58940ad92611a98757a4255850233f2fad8f30e27be025f0ee6045f",
+      "size_bytes": 430014,
+      "reason": "live_ui_capture_may_contain_market_or_third_party_content"
+    },
+    {
+      "repository_path": "docs/qp38/证据/QP-010-权限矩阵与健康一致性-20261205/screenshots/superseded/01-settings-healthy-1536x864.png",
+      "sha256": "6f10f0654800a70ba6ecb26236153972d0967570408afd7829737b100cfd6fe1",
+      "size_bytes": 387828,
+      "reason": "live_ui_capture_may_contain_market_or_third_party_content"
+    },
+    {
+      "repository_path": "docs/qp38/证据/QP-010-权限矩阵与健康一致性-20261205/screenshots/superseded/03-admin-health-popover-healthy-1536x864.png",
+      "sha256": "975861a189a79a481ef1699eb7c4f51e370d68c44717861da20c8b799d68d8be",
+      "size_bytes": 350921,
+      "reason": "live_ui_capture_may_contain_market_or_third_party_content"
+    },
+    {
+      "repository_path": "docs/qp38/证据/QP-010-权限矩阵与健康一致性-20261205/screenshots/superseded/05-admin-health-popover-stale-1536x864.png",
+      "sha256": "9c4b2674c227c27934904b1354712a81228540baa79c9b217021b7292822fe49",
+      "size_bytes": 431575,
+      "reason": "live_ui_capture_may_contain_market_or_third_party_content"
+    },
+    {
+      "repository_path": "docs/qp38/证据/QP-010-权限矩阵与健康一致性-20261205/screenshots/superseded/06-admin-health-popover-recovered-1536x864.png",
+      "sha256": "80b745a6acd2e37fe2d8274ef74e88f4da483dc115ca068235498eb9a44b2c70",
+      "size_bytes": 350956,
+      "reason": "live_ui_capture_may_contain_market_or_third_party_content"
+    },
+    {
+      "repository_path": "docs/qp38/证据/QP-011-线上真实回测-20261205/batch-NVDA-MSFT-SPY.json",
+      "sha256": "60a13929483fad3a26b873b9c660e7000b26d3f588dcfc4c909a0b3e27a3067f",
+      "size_bytes": 2235,
+      "reason": "raw_market_and_backtest_payload"
+    },
+    {
+      "repository_path": "docs/qp38/证据/QP-011-线上真实回测-20261205/single-NVDA.json",
+      "sha256": "21018cc0e9ba18e1b39a5bd763db75a111f281e20c888d0aab773b37712e138b",
+      "size_bytes": 53373,
+      "reason": "raw_market_and_backtest_payload"
+    },
+    {
+      "repository_path": "docs/qp38/证据/QP-011-线上真实回测-20261205/strategy-single-NVDA-1536x864.png",
+      "sha256": "9869f45c4678cf38b2960ab513d81116b4924b6b356ac7ef9d41b7967c5c6455",
+      "size_bytes": 779245,
+      "reason": "live_ui_capture_may_contain_market_or_third_party_content"
+    },
+    {
+      "repository_path": "docs/qp38/证据/QP-011-线上真实回测-20261205/ui-backtest-response.json",
+      "sha256": "239bb231ed92f43010289a74a74380f6882d5d5ebe609afd04eae5eb5693f8cc",
+      "size_bytes": 53232,
+      "reason": "raw_market_and_backtest_payload"
+    },
+    {
+      "repository_path": "docs/qp38/证据/QP-011-线上真实回测-20261205/ui-capture-report.json",
+      "sha256": "30fc4602d84d586c2a55b29938e23caef697445579fb016e2d378722c4b75083",
+      "size_bytes": 9272,
+      "reason": "raw_market_and_backtest_payload"
+    },
+    {
+      "repository_path": "docs/qp38/证据/QP-013-最终全矩阵-20261205/screenshots/all-80/00-home__dark__1280x800.jpg",
+      "sha256": "f479e1602ba3b68f59fa7e847016353ae3cebf99a6d112cc31d0ccf12a1efb62",
+      "size_bytes": 994981,
+      "reason": "live_ui_capture_may_contain_market_or_third_party_content"
+    },
+    {
+      "repository_path": "docs/qp38/证据/QP-013-最终全矩阵-20261205/screenshots/all-80/00-home__dark__1440x900.jpg",
+      "sha256": "2b1a82534f0ecbf2ea63be9b79fcebfe30f845574d21a228fcaf02689143462d",
+      "size_bytes": 1041512,
+      "reason": "live_ui_capture_may_contain_market_or_third_party_content"
+    },
+    {
+      "repository_path": "docs/qp38/证据/QP-013-最终全矩阵-20261205/screenshots/all-80/00-home__dark__1920x1080.jpg",
+      "sha256": "a173733667d31103e906f7847783f67a7e121a994b331bc2d2e475ed16ea121b",
+      "size_bytes": 1133771,
+      "reason": "live_ui_capture_may_contain_market_or_third_party_content"
+    },
+    {
+      "repository_path": "docs/qp38/证据/QP-013-最终全矩阵-20261205/screenshots/all-80/00-home__dark__390x844.jpg",
+      "sha256": "58a64453fd945718113130f28af633652da8d1cf4217b6201e4ac2e7e74fe5b5",
+      "size_bytes": 944538,
+      "reason": "live_ui_capture_may_contain_market_or_third_party_content"
+    },
+    {
+      "repository_path": "docs/qp38/证据/QP-013-最终全矩阵-20261205/screenshots/all-80/00-home__dark__768x1024.jpg",
+      "sha256": "5c62c0bcbf504cc8b0c04c5cc9d5541d7d94784c5e52a6d1c045822c59a56bd7",
+      "size_bytes": 1004216,
+      "reason": "live_ui_capture_may_contain_market_or_third_party_content"
+    },
+    {
+      "repository_path": "docs/qp38/证据/QP-013-最终全矩阵-20261205/screenshots/all-80/00-home__light__1280x800.jpg",
+      "sha256": "a518f61224128957cfaee86af75b84cccd0e8187fa3938563a10d408a4852946",
+      "size_bytes": 981077,
+      "reason": "live_ui_capture_may_contain_market_or_third_party_content"
+    },
+    {
+      "repository_path": "docs/qp38/证据/QP-013-最终全矩阵-20261205/screenshots/all-80/00-home__light__1440x900.jpg",
+      "sha256": "f166fb294dd2cab316eeef7fe785902f230a9997fa87e63c8652f51bfcaaee8d",
+      "size_bytes": 1029149,
+      "reason": "live_ui_capture_may_contain_market_or_third_party_content"
+    },
+    {
+      "repository_path": "docs/qp38/证据/QP-013-最终全矩阵-20261205/screenshots/all-80/00-home__light__1920x1080.jpg",
+      "sha256": "ca0aa143535e25a1be332028481ab83afe141f7f1e10facd05d09b05f086d39c",
+      "size_bytes": 1107379,
+      "reason": "live_ui_capture_may_contain_market_or_third_party_content"
+    },
+    {
+      "repository_path": "docs/qp38/证据/QP-013-最终全矩阵-20261205/screenshots/all-80/00-home__light__390x844.jpg",
+      "sha256": "68216fa8a704e339b963ca82674165dec182e1188b27ecf28a0e6e70f979f2ff",
+      "size_bytes": 935830,
+      "reason": "live_ui_capture_may_contain_market_or_third_party_content"
+    },
+    {
+      "repository_path": "docs/qp38/证据/QP-013-最终全矩阵-20261205/screenshots/all-80/00-home__light__768x1024.jpg",
+      "sha256": "f2c8cf2867c41c101d3656347d8005b8d761f61e9adc769f848569368e7c9dc3",
+      "size_bytes": 992033,
+      "reason": "live_ui_capture_may_contain_market_or_third_party_content"
+    },
+    {
+      "repository_path": "docs/qp38/证据/QP-013-最终全矩阵-20261205/screenshots/all-80/01-screener__dark__1280x800.jpg",
+      "sha256": "4e19e8248756b956337cb0748017c6126583f12793c50f0e90b9d1313dd2050b",
+      "size_bytes": 736465,
+      "reason": "live_ui_capture_may_contain_market_or_third_party_content"
+    },
+    {
+      "repository_path": "docs/qp38/证据/QP-013-最终全矩阵-20261205/screenshots/all-80/01-screener__dark__1440x900.jpg",
+      "sha256": "6169b8285671704276d62026c92bdec0cc4e8e1e8c938a0d19bfb7e8787e253d",
+      "size_bytes": 755072,
+      "reason": "live_ui_capture_may_contain_market_or_third_party_content"
+    },
+    {
+      "repository_path": "docs/qp38/证据/QP-013-最终全矩阵-20261205/screenshots/all-80/01-screener__dark__1920x1080.jpg",
+      "sha256": "1635b44fae16f36177008785355352a9d096626db690bf8e64b98dcf42eb0ae9",
+      "size_bytes": 833803,
+      "reason": "live_ui_capture_may_contain_market_or_third_party_content"
+    },
+    {
+      "repository_path": "docs/qp38/证据/QP-013-最终全矩阵-20261205/screenshots/all-80/01-screener__dark__390x844.jpg",
+      "sha256": "a63ec8257f0348250ef966b42339ca107e6ce7f1d3f182916570a757395f946c",
+      "size_bytes": 550949,
+      "reason": "live_ui_capture_may_contain_market_or_third_party_content"
+    },
+    {
+      "repository_path": "docs/qp38/证据/QP-013-最终全矩阵-20261205/screenshots/all-80/01-screener__dark__768x1024.jpg",
+      "sha256": "60b2ddb2f2bd778d7768b787b983ce1b13c8816558b2a1481005c319c2f4a8f5",
+      "size_bytes": 702786,
+      "reason": "live_ui_capture_may_contain_market_or_third_party_content"
+    },
+    {
+      "repository_path": "docs/qp38/证据/QP-013-最终全矩阵-20261205/screenshots/all-80/01-screener__light__1280x800.jpg",
+      "sha256": "7420bdd7476ef53cd4ec31632d113442fd8c93328c4ff05ab6c3bc6f06a46b99",
+      "size_bytes": 710678,
+      "reason": "live_ui_capture_may_contain_market_or_third_party_content"
+    },
+    {
+      "repository_path": "docs/qp38/证据/QP-013-最终全矩阵-20261205/screenshots/all-80/01-screener__light__1440x900.jpg",
+      "sha256": "1d1f8d765150cd0d5f65e6158cfd8de7c887d687c832fec05675564c067fd227",
+      "size_bytes": 726507,
+      "reason": "live_ui_capture_may_contain_market_or_third_party_content"
+    },
+    {
+      "repository_path": "docs/qp38/证据/QP-013-最终全矩阵-20261205/screenshots/all-80/01-screener__light__1920x1080.jpg",
+      "sha256": "7e490f24e23874a7869ec42bb603be0e596d8653aaeb1a6822c4bc8cfe686ab0",
+      "size_bytes": 795960,
+      "reason": "live_ui_capture_may_contain_market_or_third_party_content"
+    },
+    {
+      "repository_path": "docs/qp38/证据/QP-013-最终全矩阵-20261205/screenshots/all-80/01-screener__light__390x844.jpg",
+      "sha256": "0d9a49163fe9f3f29cdde4cf664b0a10a934ba28155b112d281094fdff2ef676",
+      "size_bytes": 534071,
+      "reason": "live_ui_capture_may_contain_market_or_third_party_content"
+    },
+    {
+      "repository_path": "docs/qp38/证据/QP-013-最终全矩阵-20261205/screenshots/all-80/01-screener__light__768x1024.jpg",
+      "sha256": "9e76dfaaea81b1441a229937f0da227db11da46e542ee4803ba950cc63c613b4",
+      "size_bytes": 680215,
+      "reason": "live_ui_capture_may_contain_market_or_third_party_content"
+    },
+    {
+      "repository_path": "docs/qp38/证据/QP-013-最终全矩阵-20261205/screenshots/all-80/02-trend__dark__1280x800.jpg",
+      "sha256": "7038edfad2d02eb27ccd71a82a24ae494532d2abf3205f06f0ca27a13324200e",
+      "size_bytes": 275121,
+      "reason": "live_ui_capture_may_contain_market_or_third_party_content"
+    },
+    {
+      "repository_path": "docs/qp38/证据/QP-013-最终全矩阵-20261205/screenshots/all-80/02-trend__dark__1440x900.jpg",
+      "sha256": "68af3656272edbdefff124d90c10901537598bde1fb6167b04ddfb50edf2b100",
+      "size_bytes": 297250,
+      "reason": "live_ui_capture_may_contain_market_or_third_party_content"
+    },
+    {
+      "repository_path": "docs/qp38/证据/QP-013-最终全矩阵-20261205/screenshots/all-80/02-trend__dark__1920x1080.jpg",
+      "sha256": "cada2f60522f1d165c51b5dd9e3452a99113297e4a463ca9692518fb430440b7",
+      "size_bytes": 343661,
+      "reason": "live_ui_capture_may_contain_market_or_third_party_content"
+    },
+    {
+      "repository_path": "docs/qp38/证据/QP-013-最终全矩阵-20261205/screenshots/all-80/02-trend__dark__390x844.jpg",
+      "sha256": "a644d78226fc640c74bf9f4c4c4e7a80e1c70b3220b8655e70b5157fffccc650",
+      "size_bytes": 175963,
+      "reason": "live_ui_capture_may_contain_market_or_third_party_content"
+    },
+    {
+      "repository_path": "docs/qp38/证据/QP-013-最终全矩阵-20261205/screenshots/all-80/02-trend__dark__768x1024.jpg",
+      "sha256": "7c8e573f64d72078918bf22f63740b314f0c308d158ba946c0308cc4dbe0822b",
+      "size_bytes": 187513,
+      "reason": "live_ui_capture_may_contain_market_or_third_party_content"
+    },
+    {
+      "repository_path": "docs/qp38/证据/QP-013-最终全矩阵-20261205/screenshots/all-80/02-trend__light__1280x800.jpg",
+      "sha256": "fd15b5b163f056396e6b9eca7a15aa19bbf0672a84b924deb8b6d6e4d3dcebda",
+      "size_bytes": 274753,
+      "reason": "live_ui_capture_may_contain_market_or_third_party_content"
+    },
+    {
+      "repository_path": "docs/qp38/证据/QP-013-最终全矩阵-20261205/screenshots/all-80/02-trend__light__1440x900.jpg",
+      "sha256": "843322c2554ad0e5633188a4a4065a71957df5691f439d22a3f5030ee7526a9f",
+      "size_bytes": 296800,
+      "reason": "live_ui_capture_may_contain_market_or_third_party_content"
+    },
+    {
+      "repository_path": "docs/qp38/证据/QP-013-最终全矩阵-20261205/screenshots/all-80/02-trend__light__1920x1080.jpg",
+      "sha256": "0e2bdacf95525ddcc6d20f9b76597add09e9b0244e0f99a4521674013ab46eda",
+      "size_bytes": 341846,
+      "reason": "live_ui_capture_may_contain_market_or_third_party_content"
+    },
+    {
+      "repository_path": "docs/qp38/证据/QP-013-最终全矩阵-20261205/screenshots/all-80/02-trend__light__390x844.jpg",
+      "sha256": "07fb15d1acd96253e5c417d3e2b18179d1934fdf3723f2001cd4f7e2f7253cdb",
+      "size_bytes": 173553,
+      "reason": "live_ui_capture_may_contain_market_or_third_party_content"
+    },
+    {
+      "repository_path": "docs/qp38/证据/QP-013-最终全矩阵-20261205/screenshots/all-80/02-trend__light__768x1024.jpg",
+      "sha256": "72504abdca735b3bdff15d5cb07897404d8709bc01644485755628b1960379ae",
+      "size_bytes": 187108,
+      "reason": "live_ui_capture_may_contain_market_or_third_party_content"
+    },
+    {
+      "repository_path": "docs/qp38/证据/QP-013-最终全矩阵-20261205/screenshots/all-80/03-research__dark__1280x800.jpg",
+      "sha256": "a7d4c9e7044513952d3ac5ca3f42c486f807b421daaf4945a599cc19beff4be0",
+      "size_bytes": 915259,
+      "reason": "live_ui_capture_may_contain_market_or_third_party_content"
+    },
+    {
+      "repository_path": "docs/qp38/证据/QP-013-最终全矩阵-20261205/screenshots/all-80/03-research__dark__1440x900.jpg",
+      "sha256": "a2f9e3db654054e122db6527b25c40738cd5476f8b31a5da4a0095a66baef4cc",
+      "size_bytes": 954200,
+      "reason": "live_ui_capture_may_contain_market_or_third_party_content"
+    },
+    {
+      "repository_path": "docs/qp38/证据/QP-013-最终全矩阵-20261205/screenshots/all-80/03-research__dark__1920x1080.jpg",
+      "sha256": "3a0fb40d55345b274dd395c8db38402091a697d3b60ded960ed81723ea3e1c51",
+      "size_bytes": 1056682,
+      "reason": "live_ui_capture_may_contain_market_or_third_party_content"
+    },
+    {
+      "repository_path": "docs/qp38/证据/QP-013-最终全矩阵-20261205/screenshots/all-80/03-research__dark__390x844.jpg",
+      "sha256": "5e0d42700a5e12af7cce90d19896152051134f9244f8e6a60b1ff7da849fde87",
+      "size_bytes": 817258,
+      "reason": "live_ui_capture_may_contain_market_or_third_party_content"
+    },
+    {
+      "repository_path": "docs/qp38/证据/QP-013-最终全矩阵-20261205/screenshots/all-80/03-research__dark__768x1024.jpg",
+      "sha256": "615039f053b25d6635a76953512d95988098452b830050dd45e413ed476464fc",
+      "size_bytes": 907584,
+      "reason": "live_ui_capture_may_contain_market_or_third_party_content"
+    },
+    {
+      "repository_path": "docs/qp38/证据/QP-013-最终全矩阵-20261205/screenshots/all-80/03-research__light__1280x800.jpg",
+      "sha256": "ebd6f0bac40fbdabfae1109c05bfc69a34947419f098b676015594d2a53c6783",
+      "size_bytes": 896479,
+      "reason": "live_ui_capture_may_contain_market_or_third_party_content"
+    },
+    {
+      "repository_path": "docs/qp38/证据/QP-013-最终全矩阵-20261205/screenshots/all-80/03-research__light__1440x900.jpg",
+      "sha256": "02bb8700656c2a46d1210d6190bc8d5b8d5124ca49692c90d59245e3910ff991",
+      "size_bytes": 933108,
+      "reason": "live_ui_capture_may_contain_market_or_third_party_content"
+    },
+    {
+      "repository_path": "docs/qp38/证据/QP-013-最终全矩阵-20261205/screenshots/all-80/03-research__light__1920x1080.jpg",
+      "sha256": "524cf525468cfae1bab2aca4621b93c3b8d38dc7e37fe8e9268de92fe8f8beba",
+      "size_bytes": 1021351,
+      "reason": "live_ui_capture_may_contain_market_or_third_party_content"
+    },
+    {
+      "repository_path": "docs/qp38/证据/QP-013-最终全矩阵-20261205/screenshots/all-80/03-research__light__390x844.jpg",
+      "sha256": "d8a5bc87575ae5ca7ddd0fdab6fcc7709312fc2994b8ce4f1311b1d1fdea1af6",
+      "size_bytes": 818953,
+      "reason": "live_ui_capture_may_contain_market_or_third_party_content"
+    },
+    {
+      "repository_path": "docs/qp38/证据/QP-013-最终全矩阵-20261205/screenshots/all-80/03-research__light__768x1024.jpg",
+      "sha256": "4c010501f34cce254d73ebe48f554868c3084a470c7345aa91bfd70ab978d846",
+      "size_bytes": 899821,
+      "reason": "live_ui_capture_may_contain_market_or_third_party_content"
+    },
+    {
+      "repository_path": "docs/qp38/证据/QP-013-最终全矩阵-20261205/screenshots/all-80/04-strategy__dark__1280x800.jpg",
+      "sha256": "771813c3b579589452501201bbb634d83abe851ae3e240b5e036567b26f9d62b",
+      "size_bytes": 988243,
+      "reason": "live_ui_capture_may_contain_market_or_third_party_content"
+    },
+    {
+      "repository_path": "docs/qp38/证据/QP-013-最终全矩阵-20261205/screenshots/all-80/04-strategy__dark__1440x900.jpg",
+      "sha256": "f927783098cc4c94e376fd43b751f62bd9dc661740be2460289181762a4bc540",
+      "size_bytes": 1000812,
+      "reason": "live_ui_capture_may_contain_market_or_third_party_content"
+    },
+    {
+      "repository_path": "docs/qp38/证据/QP-013-最终全矩阵-20261205/screenshots/all-80/04-strategy__dark__1920x1080.jpg",
+      "sha256": "5661f5a6e9b031e76bae25e2952cb75fdb6767b1ad0662df5d0aaba97aaf5a4c",
+      "size_bytes": 1086053,
+      "reason": "live_ui_capture_may_contain_market_or_third_party_content"
+    },
+    {
+      "repository_path": "docs/qp38/证据/QP-013-最终全矩阵-20261205/screenshots/all-80/04-strategy__dark__390x844.jpg",
+      "sha256": "3396f6fa52bf56d784187ec5d075c9f0ce9b1cd7db37ca0995f6266012de61f3",
+      "size_bytes": 882331,
+      "reason": "live_ui_capture_may_contain_market_or_third_party_content"
+    },
+    {
+      "repository_path": "docs/qp38/证据/QP-013-最终全矩阵-20261205/screenshots/all-80/04-strategy__dark__768x1024.jpg",
+      "sha256": "b7bffe395007c33907f52cc60b45a9a381ef4e861c2b926487fdda61ed4ca38b",
+      "size_bytes": 986660,
+      "reason": "live_ui_capture_may_contain_market_or_third_party_content"
+    },
+    {
+      "repository_path": "docs/qp38/证据/QP-013-最终全矩阵-20261205/screenshots/all-80/04-strategy__light__1280x800.jpg",
+      "sha256": "b0d5e81a4f124bfdfe3e814ccd294e6291dd03fc5ea85590474f436c05575e76",
+      "size_bytes": 967241,
+      "reason": "live_ui_capture_may_contain_market_or_third_party_content"
+    },
+    {
+      "repository_path": "docs/qp38/证据/QP-013-最终全矩阵-20261205/screenshots/all-80/04-strategy__light__1440x900.jpg",
+      "sha256": "418d06246246023751adc97b230b2c0d4c6e221f5d8e4fba4af535dd3b2f6fa7",
+      "size_bytes": 976341,
+      "reason": "live_ui_capture_may_contain_market_or_third_party_content"
+    },
+    {
+      "repository_path": "docs/qp38/证据/QP-013-最终全矩阵-20261205/screenshots/all-80/04-strategy__light__1920x1080.jpg",
+      "sha256": "db25525a38db911c49ff3900905469edfe39651d3d78e2bdcfdbb9002ef11480",
+      "size_bytes": 1048227,
+      "reason": "live_ui_capture_may_contain_market_or_third_party_content"
+    },
+    {
+      "repository_path": "docs/qp38/证据/QP-013-最终全矩阵-20261205/screenshots/all-80/04-strategy__light__390x844.jpg",
+      "sha256": "3961077d77f70352a43f4a33caff5aea08bf61f4b65f17910de27491a3344116",
+      "size_bytes": 866808,
+      "reason": "live_ui_capture_may_contain_market_or_third_party_content"
+    },
+    {
+      "repository_path": "docs/qp38/证据/QP-013-最终全矩阵-20261205/screenshots/all-80/04-strategy__light__768x1024.jpg",
+      "sha256": "82747f463c81fa13c5b6b83d15561f156e389f8cf2b5233c47c45eec79ae27ba",
+      "size_bytes": 957904,
+      "reason": "live_ui_capture_may_contain_market_or_third_party_content"
+    },
+    {
+      "repository_path": "docs/qp38/证据/QP-013-最终全矩阵-20261205/screenshots/all-80/05-signals__dark__1280x800.jpg",
+      "sha256": "ae86ca791aebbfd01db47303a2d288e1890eb9ca746bcc589b599def43d3588d",
+      "size_bytes": 510861,
+      "reason": "live_ui_capture_may_contain_market_or_third_party_content"
+    },
+    {
+      "repository_path": "docs/qp38/证据/QP-013-最终全矩阵-20261205/screenshots/all-80/05-signals__dark__1440x900.jpg",
+      "sha256": "6ab42b4bb6a4fc405765cde60d58718114ae43241de0f5506ebc07e906782a09",
+      "size_bytes": 531018,
+      "reason": "live_ui_capture_may_contain_market_or_third_party_content"
+    },
+    {
+      "repository_path": "docs/qp38/证据/QP-013-最终全矩阵-20261205/screenshots/all-80/05-signals__dark__1920x1080.jpg",
+      "sha256": "c326c409f69bb57ee6062792b33563ffe9d37b903e472385ecc1c4ba938c38ee",
+      "size_bytes": 610549,
+      "reason": "live_ui_capture_may_contain_market_or_third_party_content"
+    },
+    {
+      "repository_path": "docs/qp38/证据/QP-013-最终全矩阵-20261205/screenshots/all-80/05-signals__dark__390x844.jpg",
+      "sha256": "11fbfd1c8ae9541c888ea689a4f006581239daeab7bcefcc1ff4c5457db2009e",
+      "size_bytes": 420244,
+      "reason": "live_ui_capture_may_contain_market_or_third_party_content"
+    },
+    {
+      "repository_path": "docs/qp38/证据/QP-013-最终全矩阵-20261205/screenshots/all-80/05-signals__dark__768x1024.jpg",
+      "sha256": "ea619e08e90a4981c619b2e3425c4c79828150d462203a85f8b3efbb4c2fb637",
+      "size_bytes": 508731,
+      "reason": "live_ui_capture_may_contain_market_or_third_party_content"
+    },
+    {
+      "repository_path": "docs/qp38/证据/QP-013-最终全矩阵-20261205/screenshots/all-80/05-signals__light__1280x800.jpg",
+      "sha256": "46ae57f8d3331e24adaac46706a943ad41435f98f617660219b37f7a16530082",
+      "size_bytes": 501397,
+      "reason": "live_ui_capture_may_contain_market_or_third_party_content"
+    },
+    {
+      "repository_path": "docs/qp38/证据/QP-013-最终全矩阵-20261205/screenshots/all-80/05-signals__light__1440x900.jpg",
+      "sha256": "8c9427b1e3c32c89a9fcd3f4bf9fb872a4a0d953e984684bc001188545b6c01c",
+      "size_bytes": 515218,
+      "reason": "live_ui_capture_may_contain_market_or_third_party_content"
+    },
+    {
+      "repository_path": "docs/qp38/证据/QP-013-最终全矩阵-20261205/screenshots/all-80/05-signals__light__1920x1080.jpg",
+      "sha256": "0422623b11cad298f0bbc409b4b5a72db932c98f434d54bd07ebc5af9a75a48b",
+      "size_bytes": 588592,
+      "reason": "live_ui_capture_may_contain_market_or_third_party_content"
+    },
+    {
+      "repository_path": "docs/qp38/证据/QP-013-最终全矩阵-20261205/screenshots/all-80/05-signals__light__390x844.jpg",
+      "sha256": "ab6aa4117070dd222449e5a5c4f29fb7d3022144a667a83b4396ecc273021b55",
+      "size_bytes": 414106,
+      "reason": "live_ui_capture_may_contain_market_or_third_party_content"
+    },
+    {
+      "repository_path": "docs/qp38/证据/QP-013-最终全矩阵-20261205/screenshots/all-80/05-signals__light__768x1024.jpg",
+      "sha256": "86f9f15f7b61ac5f98017c42e2849d06bf06a1fadb71eaa274cb847284bb5ea1",
+      "size_bytes": 500925,
+      "reason": "live_ui_capture_may_contain_market_or_third_party_content"
+    },
+    {
+      "repository_path": "docs/qp38/证据/QP-013-最终全矩阵-20261205/screenshots/all-80/06-trading__dark__1280x800.jpg",
+      "sha256": "8f9c9656544f00aaf8c48473befa8ab05cde027de0191799b77420f40c1988f2",
+      "size_bytes": 510350,
+      "reason": "live_ui_capture_may_contain_market_or_third_party_content"
+    },
+    {
+      "repository_path": "docs/qp38/证据/QP-013-最终全矩阵-20261205/screenshots/all-80/06-trading__dark__1440x900.jpg",
+      "sha256": "8289f8f6d804f692ce75eedb33277f3881dc14a4c77495d4639ac0f2dd95ec81",
+      "size_bytes": 543366,
+      "reason": "live_ui_capture_may_contain_market_or_third_party_content"
+    },
+    {
+      "repository_path": "docs/qp38/证据/QP-013-最终全矩阵-20261205/screenshots/all-80/06-trading__dark__1920x1080.jpg",
+      "sha256": "c8eb13c1dcd0a7851b041b32de7d4aa9d5b755f5631d76d66b130504d218a372",
+      "size_bytes": 590262,
+      "reason": "live_ui_capture_may_contain_market_or_third_party_content"
+    },
+    {
+      "repository_path": "docs/qp38/证据/QP-013-最终全矩阵-20261205/screenshots/all-80/06-trading__dark__390x844.jpg",
+      "sha256": "3703f24fc940ee943a0a343b01ffac561153aa467dca1a25974d58164c311412",
+      "size_bytes": 416442,
+      "reason": "live_ui_capture_may_contain_market_or_third_party_content"
+    },
+    {
+      "repository_path": "docs/qp38/证据/QP-013-最终全矩阵-20261205/screenshots/all-80/06-trading__dark__768x1024.jpg",
+      "sha256": "95ccdc6ebd9588c903c04433fb670a624bde77ca6b866fad6de2182206d9897f",
+      "size_bytes": 488447,
+      "reason": "live_ui_capture_may_contain_market_or_third_party_content"
+    },
+    {
+      "repository_path": "docs/qp38/证据/QP-013-最终全矩阵-20261205/screenshots/all-80/06-trading__light__1280x800.jpg",
+      "sha256": "b61f7445fb9c4201a2b0f16f2eb8c4440512665801fc7141a8c739d5214ff2f3",
+      "size_bytes": 503287,
+      "reason": "live_ui_capture_may_contain_market_or_third_party_content"
+    },
+    {
+      "repository_path": "docs/qp38/证据/QP-013-最终全矩阵-20261205/screenshots/all-80/06-trading__light__1440x900.jpg",
+      "sha256": "52302209fcdda2571b0e6ea35511087b959aea1fb93e06746606c078429c5b97",
+      "size_bytes": 532010,
+      "reason": "live_ui_capture_may_contain_market_or_third_party_content"
+    },
+    {
+      "repository_path": "docs/qp38/证据/QP-013-最终全矩阵-20261205/screenshots/all-80/06-trading__light__1920x1080.jpg",
+      "sha256": "eefe1aaa429f3841fa75718d80914b9e10bf39e2b99a8031f591de12b19e95a7",
+      "size_bytes": 576622,
+      "reason": "live_ui_capture_may_contain_market_or_third_party_content"
+    },
+    {
+      "repository_path": "docs/qp38/证据/QP-013-最终全矩阵-20261205/screenshots/all-80/06-trading__light__390x844.jpg",
+      "sha256": "db7e948ad8b4c416d8b8a7029b0979a707a22a7dc9f545366322c6edda578789",
+      "size_bytes": 412587,
+      "reason": "live_ui_capture_may_contain_market_or_third_party_content"
+    },
+    {
+      "repository_path": "docs/qp38/证据/QP-013-最终全矩阵-20261205/screenshots/all-80/06-trading__light__768x1024.jpg",
+      "sha256": "bfe13c7151d103f7b5632ee3f1b5a13a8838183a3d3f7c62793bb2d5a6ebff4a",
+      "size_bytes": 482171,
+      "reason": "live_ui_capture_may_contain_market_or_third_party_content"
+    },
+    {
+      "repository_path": "docs/qp38/证据/QP-013-最终全矩阵-20261205/screenshots/all-80/07-settings__dark__1280x800.jpg",
+      "sha256": "4d8c04a94a1cf8932cf78922ea5a6eba8e497b49f3b604df31b1f0703b660bb5",
+      "size_bytes": 225748,
+      "reason": "live_ui_capture_may_contain_market_or_third_party_content"
+    },
+    {
+      "repository_path": "docs/qp38/证据/QP-013-最终全矩阵-20261205/screenshots/all-80/07-settings__dark__1440x900.jpg",
+      "sha256": "77648d6c0287ce07adecf05c2cd93e6d77acf30dfa5f811f10dd3ca8511b99eb",
+      "size_bytes": 228189,
+      "reason": "live_ui_capture_may_contain_market_or_third_party_content"
+    },
+    {
+      "repository_path": "docs/qp38/证据/QP-013-最终全矩阵-20261205/screenshots/all-80/07-settings__dark__1920x1080.jpg",
+      "sha256": "3eb9ab127208fee1489af68ae95b69b4fc899e148787524209ef332381fae27a",
+      "size_bytes": 247293,
+      "reason": "live_ui_capture_may_contain_market_or_third_party_content"
+    },
+    {
+      "repository_path": "docs/qp38/证据/QP-013-最终全矩阵-20261205/screenshots/all-80/07-settings__dark__390x844.jpg",
+      "sha256": "d81049c40f7afd0ccd764cc6f5ad3a466d41a8c7631faa9a9d9b06d3ac814c7f",
+      "size_bytes": 186880,
+      "reason": "live_ui_capture_may_contain_market_or_third_party_content"
+    },
+    {
+      "repository_path": "docs/qp38/证据/QP-013-最终全矩阵-20261205/screenshots/all-80/07-settings__dark__768x1024.jpg",
+      "sha256": "1e591181e7aeb1518bb47e756e926df0f27acc34611077e80af68d78c48a7e19",
+      "size_bytes": 212415,
+      "reason": "live_ui_capture_may_contain_market_or_third_party_content"
+    },
+    {
+      "repository_path": "docs/qp38/证据/QP-013-最终全矩阵-20261205/screenshots/all-80/07-settings__light__1280x800.jpg",
+      "sha256": "2159f24049870b33c9fd6297cb78d0ab0f132ec39151c2e0d2ac00c08898651c",
+      "size_bytes": 222981,
+      "reason": "live_ui_capture_may_contain_market_or_third_party_content"
+    },
+    {
+      "repository_path": "docs/qp38/证据/QP-013-最终全矩阵-20261205/screenshots/all-80/07-settings__light__1440x900.jpg",
+      "sha256": "4cfcc4cd397fbeb6d347801d89507524cf7f2f712df1307f28fb42d904c4b1e8",
+      "size_bytes": 225512,
+      "reason": "live_ui_capture_may_contain_market_or_third_party_content"
+    },
+    {
+      "repository_path": "docs/qp38/证据/QP-013-最终全矩阵-20261205/screenshots/all-80/07-settings__light__1920x1080.jpg",
+      "sha256": "ad49583e7dc0a5b2d6e003db6a2b30cbeb3e8e6cc50b40ee32853dfc66c076f8",
+      "size_bytes": 240906,
+      "reason": "live_ui_capture_may_contain_market_or_third_party_content"
+    },
+    {
+      "repository_path": "docs/qp38/证据/QP-013-最终全矩阵-20261205/screenshots/all-80/07-settings__light__390x844.jpg",
+      "sha256": "beb9a0291d7e6815e8570f39a3a5f37045107613ef483b72051c81d39cdf5e41",
+      "size_bytes": 185658,
+      "reason": "live_ui_capture_may_contain_market_or_third_party_content"
+    },
+    {
+      "repository_path": "docs/qp38/证据/QP-013-最终全矩阵-20261205/screenshots/all-80/07-settings__light__768x1024.jpg",
+      "sha256": "7c64ec459e9b8a40a5ee37653a46aa75579dbe4ebdc42d76d87cf4a7882bcfc2",
+      "size_bytes": 208914,
+      "reason": "live_ui_capture_may_contain_market_or_third_party_content"
+    },
+    {
+      "repository_path": "docs/qp38/证据/QP-013-真实视口矩阵-20261205/responsive/01-screener__standalone-detail__dark__390x844.png",
+      "sha256": "1d67d2d8a3f80917138e3c67f1e35ad1ed23cdd29fd3ffc49f2bd162ed7cb0e8",
+      "size_bytes": 137622,
+      "reason": "live_ui_capture_may_contain_market_or_third_party_content"
+    },
+    {
+      "repository_path": "docs/qp38/证据/QP-013-真实视口矩阵-20261205/responsive/01-screener__standalone-detail__light__390x844.png",
+      "sha256": "200780a33f0760a8ad77b80e2d22548d7cf9aacfa173fbcd3c42f43b6da33834",
+      "size_bytes": 105709,
+      "reason": "live_ui_capture_may_contain_market_or_third_party_content"
+    },
+    {
+      "repository_path": "docs/qp38/证据/QP-013-真实视口矩阵-20261205/responsive/02-trend__drawer__dark__390x844.png",
+      "sha256": "a75cb1c08575d3c5a4f3a16f9ae5a1a5fd6369ad49a6c4720b7d9130868a88da",
+      "size_bytes": 123471,
+      "reason": "live_ui_capture_may_contain_market_or_third_party_content"
+    },
+    {
+      "repository_path": "docs/qp38/证据/QP-013-真实视口矩阵-20261205/responsive/02-trend__drawer__dark__768x1024.png",
+      "sha256": "99ac1b9d8e8014f0b935a2a93b2568d4c3eda0424264ec139b035e56eec06cfd",
+      "size_bytes": 276397,
+      "reason": "live_ui_capture_may_contain_market_or_third_party_content"
+    },
+    {
+      "repository_path": "docs/qp38/证据/QP-013-真实视口矩阵-20261205/responsive/02-trend__drawer__light__390x844.png",
+      "sha256": "92e793abfde3b4026c18ca688b1e91f6303c7e73404b6ada426ebde39becb918",
+      "size_bytes": 110182,
+      "reason": "live_ui_capture_may_contain_market_or_third_party_content"
+    },
+    {
+      "repository_path": "docs/qp38/证据/QP-013-真实视口矩阵-20261205/responsive/02-trend__drawer__light__768x1024.png",
+      "sha256": "033b7c04874467b5ac0c8958eefaecf7f52e7f8b2df31341e0ddc4b161bcbd40",
+      "size_bytes": 262591,
+      "reason": "live_ui_capture_may_contain_market_or_third_party_content"
+    },
+    {
+      "repository_path": "docs/qp38/证据/QP-013-真实视口矩阵-20261205/review/bottom__1280x800__dark.jpg",
+      "sha256": "adbd31837efb4bed7fcd713bd276a58da63a77402be6e36ae996202fc0cdd510",
+      "size_bytes": 123474,
+      "reason": "live_ui_capture_may_contain_market_or_third_party_content"
+    },
+    {
+      "repository_path": "docs/qp38/证据/QP-013-真实视口矩阵-20261205/review/bottom__1280x800__light.jpg",
+      "sha256": "fa67fbea372a88b3e27b7362eaeaaa1904877d4b53496b39cbb846b5ac97360d",
+      "size_bytes": 133091,
+      "reason": "live_ui_capture_may_contain_market_or_third_party_content"
+    },
+    {
+      "repository_path": "docs/qp38/证据/QP-013-真实视口矩阵-20261205/review/bottom__1440x900__dark.jpg",
+      "sha256": "b9a8f37ef2140ba4f6c0259bf1c4c7dd2731ad79f59fe7df415eb3841041b058",
+      "size_bytes": 125894,
+      "reason": "live_ui_capture_may_contain_market_or_third_party_content"
+    },
+    {
+      "repository_path": "docs/qp38/证据/QP-013-真实视口矩阵-20261205/review/bottom__1440x900__light.jpg",
+      "sha256": "93f0a602e944b8fb7f03556b17fb6691f36fd05647a8f9e1e6bcefc33304028e",
+      "size_bytes": 134242,
+      "reason": "live_ui_capture_may_contain_market_or_third_party_content"
+    },
+    {
+      "repository_path": "docs/qp38/证据/QP-013-真实视口矩阵-20261205/review/bottom__1920x1080__dark.jpg",
+      "sha256": "b54e44d19e83d329a7e7a73b2c2784eddd1d37cc04faa79c6350f8165bf8d9f3",
+      "size_bytes": 103775,
+      "reason": "live_ui_capture_may_contain_market_or_third_party_content"
+    },
+    {
+      "repository_path": "docs/qp38/证据/QP-013-真实视口矩阵-20261205/review/bottom__1920x1080__light.jpg",
+      "sha256": "86a66346551e8708ee456bbc0b56eb6209b6aecb7d3d78145258c1acde67a438",
+      "size_bytes": 112261,
+      "reason": "live_ui_capture_may_contain_market_or_third_party_content"
+    },
+    {
+      "repository_path": "docs/qp38/证据/QP-013-真实视口矩阵-20261205/review/bottom__390x844__dark.jpg",
+      "sha256": "cde1a734e000483182a795201b891bf8de7bdc6a4e9cd39a2dd0bb086973b938",
+      "size_bytes": 385787,
+      "reason": "live_ui_capture_may_contain_market_or_third_party_content"
+    },
+    {
+      "repository_path": "docs/qp38/证据/QP-013-真实视口矩阵-20261205/review/bottom__390x844__light.jpg",
+      "sha256": "6d9cea09ad13af26ff7834041aef2ca566dc8a6a6caf94760a7002fa5dcca0c0",
+      "size_bytes": 390457,
+      "reason": "live_ui_capture_may_contain_market_or_third_party_content"
+    },
+    {
+      "repository_path": "docs/qp38/证据/QP-013-真实视口矩阵-20261205/review/bottom__768x1024__dark.jpg",
+      "sha256": "a367252d6ebaaaae1e20bc515b3725c9c984832d9f9fa2ff4a607a62234c0333",
+      "size_bytes": 237860,
+      "reason": "live_ui_capture_may_contain_market_or_third_party_content"
+    },
+    {
+      "repository_path": "docs/qp38/证据/QP-013-真实视口矩阵-20261205/review/bottom__768x1024__light.jpg",
+      "sha256": "5c8ff25b5d1d482170b54c6532acb731c07c759d7ae64a8405737e3e5af0ec8d",
+      "size_bytes": 247638,
+      "reason": "live_ui_capture_may_contain_market_or_third_party_content"
+    },
+    {
+      "repository_path": "docs/qp38/证据/QP-013-真实视口矩阵-20261205/review/fullpage-overview__1280x800__dark.jpg",
+      "sha256": "23347ffb1b8c89fc01b0000427cdb2c5c00ab10c49a5f2a8e9397932eac04096",
+      "size_bytes": 262909,
+      "reason": "live_ui_capture_may_contain_market_or_third_party_content"
+    },
+    {
+      "repository_path": "docs/qp38/证据/QP-013-真实视口矩阵-20261205/review/fullpage-overview__1280x800__light.jpg",
+      "sha256": "2e61d21c7441ebae5a56d31be05ca514a915638433b17275c5fd17f5c770feb6",
+      "size_bytes": 277254,
+      "reason": "live_ui_capture_may_contain_market_or_third_party_content"
+    },
+    {
+      "repository_path": "docs/qp38/证据/QP-013-真实视口矩阵-20261205/review/fullpage-overview__1920x1080__dark.jpg",
+      "sha256": "830b9621172342c7e39180948ebd837a3646904d555f3300dfee0b24dcc74a2d",
+      "size_bytes": 158101,
+      "reason": "live_ui_capture_may_contain_market_or_third_party_content"
+    },
+    {
+      "repository_path": "docs/qp38/证据/QP-013-真实视口矩阵-20261205/review/fullpage-overview__1920x1080__light.jpg",
+      "sha256": "e351abbade271a663b78150a6563e67afa6c3662815336772f525ffe2f798ca5",
+      "size_bytes": 169177,
+      "reason": "live_ui_capture_may_contain_market_or_third_party_content"
+    },
+    {
+      "repository_path": "docs/qp38/证据/QP-013-真实视口矩阵-20261205/review/fullpage-overview__768x1024__dark.jpg",
+      "sha256": "8a4048ed634350cf15faa182fbd2da88ef6da2afa4034f7e242b058eebf496bc",
+      "size_bytes": 593099,
+      "reason": "live_ui_capture_may_contain_market_or_third_party_content"
+    },
+    {
+      "repository_path": "docs/qp38/证据/QP-013-真实视口矩阵-20261205/review/fullpage-overview__768x1024__light.jpg",
+      "sha256": "bc4fad751cc18f3a71401bbf18c9857f754954b7110a0c10039d17f9abd01ea2",
+      "size_bytes": 605886,
+      "reason": "live_ui_capture_may_contain_market_or_third_party_content"
+    },
+    {
+      "repository_path": "docs/qp38/证据/QP-013-真实视口矩阵-20261205/review/top__1280x800__dark.jpg",
+      "sha256": "b5dde8e5cc3e09bbcc67045d32a2b0572c0053bb2ed12ef5d3b78c8b42f25299",
+      "size_bytes": 137554,
+      "reason": "live_ui_capture_may_contain_market_or_third_party_content"
+    },
+    {
+      "repository_path": "docs/qp38/证据/QP-013-真实视口矩阵-20261205/review/top__1280x800__light.jpg",
+      "sha256": "7cd383590ef96be0c1e3663e38a3a37471c588cedbcc0409a10449f78821c501",
+      "size_bytes": 145488,
+      "reason": "live_ui_capture_may_contain_market_or_third_party_content"
+    },
+    {
+      "repository_path": "docs/qp38/证据/QP-013-真实视口矩阵-20261205/review/top__1440x900__dark.jpg",
+      "sha256": "989e85f0af8d99018a3ce48c6268b556ffaf6e9246f70c5457221b3662fea3d2",
+      "size_bytes": 136582,
+      "reason": "live_ui_capture_may_contain_market_or_third_party_content"
+    },
+    {
+      "repository_path": "docs/qp38/证据/QP-013-真实视口矩阵-20261205/review/top__1440x900__light.jpg",
+      "sha256": "35b114a8cae3c6584275b0fd09193de7a90424398d5a1cfe4a9bea5ea7447cb8",
+      "size_bytes": 144711,
+      "reason": "live_ui_capture_may_contain_market_or_third_party_content"
+    },
+    {
+      "repository_path": "docs/qp38/证据/QP-013-真实视口矩阵-20261205/review/top__1920x1080__dark.jpg",
+      "sha256": "2edb3e4f7893d4f673099bbb5eddd57663a73303f4f06fcd527b9f802f012271",
+      "size_bytes": 114118,
+      "reason": "live_ui_capture_may_contain_market_or_third_party_content"
+    },
+    {
+      "repository_path": "docs/qp38/证据/QP-013-真实视口矩阵-20261205/review/top__1920x1080__light.jpg",
+      "sha256": "9010be043a2051529085e5c4ba33dd1309de291189c4474ba8d6f864498af714",
+      "size_bytes": 121420,
+      "reason": "live_ui_capture_may_contain_market_or_third_party_content"
+    },
+    {
+      "repository_path": "docs/qp38/证据/QP-013-真实视口矩阵-20261205/review/top__390x844__dark.jpg",
+      "sha256": "1fb82aac88ea15918407fea4d821fa2ef47b3c40f87a06120642a979d84e2912",
+      "size_bytes": 515914,
+      "reason": "live_ui_capture_may_contain_market_or_third_party_content"
+    },
+    {
+      "repository_path": "docs/qp38/证据/QP-013-真实视口矩阵-20261205/review/top__390x844__light.jpg",
+      "sha256": "86d08b40a8b39a7df1f4665395867efd3950c2bf0ae34f8c77993aeabaf93976",
+      "size_bytes": 535824,
+      "reason": "live_ui_capture_may_contain_market_or_third_party_content"
+    },
+    {
+      "repository_path": "docs/qp38/证据/QP-013-真实视口矩阵-20261205/review/top__768x1024__dark.jpg",
+      "sha256": "31e080bb161a3b5fc913c59dcf3c362a4050122b94f7869029954b0c0bf70ca0",
+      "size_bytes": 285864,
+      "reason": "live_ui_capture_may_contain_market_or_third_party_content"
+    },
+    {
+      "repository_path": "docs/qp38/证据/QP-013-真实视口矩阵-20261205/review/top__768x1024__light.jpg",
+      "sha256": "a3cfbbb6cea1cf93a89f7094559a750d37f41d4479445eed3dfa5464e2e2119b",
+      "size_bytes": 297472,
+      "reason": "live_ui_capture_may_contain_market_or_third_party_content"
+    },
+    {
+      "repository_path": "docs/qp38/证据/QP-016-浏览器指标适用性-20261205/screenshots/0700HK-no-results-1366x768.png",
+      "sha256": "3f6bc640ef87bd6a78a3d6174f250236660804712e7a54cce94b9ec1be6566f6",
+      "size_bytes": 294154,
+      "reason": "live_ui_capture_may_contain_market_or_third_party_content"
+    },
+    {
+      "repository_path": "docs/qp38/证据/QP-016-浏览器指标适用性-20261205/screenshots/AAPL-daily-1366x768.png",
+      "sha256": "4ebc322c74157489cc43e3063baa592b4d9051711d1ec3dff857cde28ec841a5",
+      "size_bytes": 480571,
+      "reason": "live_ui_capture_may_contain_market_or_third_party_content"
+    },
+    {
+      "repository_path": "docs/qp38/证据/QP-016-浏览器指标适用性-20261205/screenshots/AAPL-hourly-fallback-1366x768.png",
+      "sha256": "1950b4ce18cf249feb1e4614de9bd7b74004b59d47f1931e9c782557c739dec3",
+      "size_bytes": 407286,
+      "reason": "live_ui_capture_may_contain_market_or_third_party_content"
+    },
+    {
+      "repository_path": "docs/qp38/证据/QP-016-浏览器指标适用性-20261205/screenshots/BTC-1h-1366x768.png",
+      "sha256": "d1062759b78e68434ae2708b648ddac0bed26d4690cbaee56921bc960e212c86",
+      "size_bytes": 498243,
+      "reason": "live_ui_capture_may_contain_market_or_third_party_content"
+    },
+    {
+      "repository_path": "docs/qp38/证据/QP-016-浏览器指标适用性-20261205/screenshots/BTC-4h-1366x768.png",
+      "sha256": "586829cbbff5de06eea0386eb8b9207425c4f6c27d049a17f56aa0c5d4cbd836",
+      "size_bytes": 444224,
+      "reason": "live_ui_capture_may_contain_market_or_third_party_content"
+    },
+    {
+      "repository_path": "docs/qp38/证据/QP-017-线上真实覆盖-20261205/scan-all.json",
+      "sha256": "94c4c715e4004758c96bd6585c2d9969cab33b6230dd57b083e68d61d183c361",
+      "size_bytes": 57516,
+      "reason": "raw_scan_response_with_live_market_values"
+    },
+    {
+      "repository_path": "docs/qp38/证据/QP-017-线上真实覆盖-20261205/scan-complete-only.json",
+      "sha256": "1418c1f4dcf5f19ebeaef32e3c064b373629189c233698848d27c92073689b11",
+      "size_bytes": 33630,
+      "reason": "raw_scan_response_with_live_market_values"
+    },
+    {
+      "repository_path": "docs/qp38/证据/QP-017-线上真实覆盖-20261205/screener-all-1536x864.png",
+      "sha256": "660f967d91d99e2a4cec6417fc4db01faa28b9ded44f4fc83bca2320facf0e46",
+      "size_bytes": 1118084,
+      "reason": "live_ui_capture_may_contain_market_or_third_party_content"
+    },
+    {
+      "repository_path": "docs/qp38/证据/QP-017-线上真实覆盖-20261205/screener-complete-only-1536x864.png",
+      "sha256": "4972243733ad9506691e12fba211897ec3a46c18342b5b08a4c1dd2bde3c67a6",
+      "size_bytes": 1011180,
+      "reason": "live_ui_capture_may_contain_market_or_third_party_content"
+    },
+    {
+      "repository_path": "docs/qp38/证据/QP-021-浏览器十次切换-20261205/results.json",
+      "sha256": "cd04410318f3e8fda77cc8c064aaa5a8b14c4e91bae1af26caf61cb50229dd12",
+      "size_bytes": 5758,
+      "reason": "full_page_text_with_live_quote_values"
+    },
+    {
+      "repository_path": "docs/qp38/证据/QP-021-浏览器十次切换-20261205/screenshots/predictions-AAPL-after-10-switches-1366x768.png",
+      "sha256": "e02dcaed9b6a2552f4d1b9700de6ce5d51edf54f47513e03cd1adec1a5476993",
+      "size_bytes": 1202037,
+      "reason": "live_ui_capture_may_contain_market_or_third_party_content"
+    },
+    {
+      "repository_path": "docs/qp38/证据/QP-022-浏览器四步与刷新续看-20261205/results.json",
+      "sha256": "e7bc63c6b3be6f13e7e7c2ed7d0fed158200129237dda962d99b6e854d429e52",
+      "size_bytes": 85029,
+      "reason": "full_page_text_and_trade_values"
+    },
+    {
+      "repository_path": "docs/qp38/证据/QP-022-浏览器四步与刷新续看-20261205/screenshots/01-single-backtest-1366x768.png",
+      "sha256": "729157002bd402fabea42a6ef6ae081070c1331f8a208bd76690f7b7d18ec77f",
+      "size_bytes": 748831,
+      "reason": "live_ui_capture_may_contain_market_or_third_party_content"
+    },
+    {
+      "repository_path": "docs/qp38/证据/QP-022-浏览器四步与刷新续看-20261205/screenshots/02-after-refresh-1366x768.png",
+      "sha256": "89fc598c7aa92ffe98db4082b7996294c25e2b4044846b37a63c20e3ffffd29c",
+      "size_bytes": 748817,
+      "reason": "live_ui_capture_may_contain_market_or_third_party_content"
+    },
+    {
+      "repository_path": "docs/qp38/证据/QP-022-浏览器四步与刷新续看-20261205/screenshots/03-failed-task-gate-1366x768.png",
+      "sha256": "467b9591ae689fbf3893ae7d8ae335628fbf62474d68a83139bfea787c7d339b",
+      "size_bytes": 457060,
+      "reason": "live_ui_capture_may_contain_market_or_third_party_content"
+    },
+    {
+      "repository_path": "docs/qp38/证据/QP-022-浏览器四步与刷新续看-20261205/screenshots/04-cost-change-1366x768.png",
+      "sha256": "3a22661d99053e65080ae42533314d7cf5fb6fee47ae4a7fc0c9c6a0a5230487",
+      "size_bytes": 778184,
+      "reason": "live_ui_capture_may_contain_market_or_third_party_content"
+    },
+    {
+      "repository_path": "docs/qp38/证据/QP-022-浏览器四步与刷新续看-20261205/screenshots/05-out-of-sample-1366x768.png",
+      "sha256": "596f4032f7eaec0b0421fb61035b684796ff949346ee807f8b56c56167875b6c",
+      "size_bytes": 505033,
+      "reason": "live_ui_capture_may_contain_market_or_third_party_content"
+    },
+    {
+      "repository_path": "docs/qp38/证据/QP-022-浏览器四步与刷新续看-20261205/screenshots/06-oos-after-refresh-1366x768.png",
+      "sha256": "78588f4ef128607b5e133d777fa6f2eba89b453c42213b47a3dc337aa3039b29",
+      "size_bytes": 410372,
+      "reason": "live_ui_capture_may_contain_market_or_third_party_content"
+    },
+    {
+      "repository_path": "docs/qp38/证据/QP-022-浏览器四步与刷新续看-20261205/screenshots/07-shadow-created-1366x768.png",
+      "sha256": "29dc6a4098c4125dddcbbe1e14aa8068c3d062a6dc3d78d45a549a0b5ba39fdc",
+      "size_bytes": 467128,
+      "reason": "live_ui_capture_may_contain_market_or_third_party_content"
+    },
+    {
+      "repository_path": "docs/qp38/证据/QP-022-浏览器四步与刷新续看-20261205/screenshots/08-shadow-page-1366x768.png",
+      "sha256": "6870396f8411ce19577a29e44eb7c334c8955135ad996489144e9d896ea26932",
+      "size_bytes": 2175386,
+      "reason": "live_ui_capture_may_contain_market_or_third_party_content"
+    },
+    {
+      "repository_path": "docs/qp38/证据/QP-026-线上恢复与重试-20261205/baseline/00-baseline-full.png",
+      "sha256": "967b78a013341f7e165d3e584e9aa4f9e7cf17009f08524a902215337f03ee64",
+      "size_bytes": 955651,
+      "reason": "live_ui_capture_may_contain_market_or_third_party_content"
+    },
+    {
+      "repository_path": "docs/qp38/证据/QP-026-线上恢复与重试-20261205/baseline/01-baseline-status-rail.png",
+      "sha256": "77dbe829c88e7fb09793fa95bd46040936baa9cbcab4ecd43da4910ba5be741b",
+      "size_bytes": 21075,
+      "reason": "live_ui_capture_may_contain_market_or_third_party_content"
+    },
+    {
+      "repository_path": "docs/qp38/证据/QP-026-线上恢复与重试-20261205/cases/empty-body/01-error-full.png",
+      "sha256": "0a92340f8c31c4853f980254a467e4a7365141ec8b7202d7280c4bb5f50afac7",
+      "size_bytes": 946923,
+      "reason": "live_ui_capture_may_contain_market_or_third_party_content"
+    },
+    {
+      "repository_path": "docs/qp38/证据/QP-026-线上恢复与重试-20261205/cases/empty-body/02-error-card.png",
+      "sha256": "e2a978ccdb2c4e4235f0e7b3d711633dc8bf3b0d34aeb81139662fe68b667fd6",
+      "size_bytes": 18111,
+      "reason": "live_ui_capture_may_contain_market_or_third_party_content"
+    },
+    {
+      "repository_path": "docs/qp38/证据/QP-026-线上恢复与重试-20261205/cases/empty-body/03-error-status-rail.png",
+      "sha256": "b66abb4cf586a3e629225db1ff1e1d5a89fe48db7c20afe4075a9b4c13321219",
+      "size_bytes": 24517,
+      "reason": "live_ui_capture_may_contain_market_or_third_party_content"
+    },
+    {
+      "repository_path": "docs/qp38/证据/QP-026-线上恢复与重试-20261205/cases/empty-body/04-recovered-after-retry.png",
+      "sha256": "5af0e4438453c9182264393fd98f234f464f65e343f812ab9db8100b025c5a23",
+      "size_bytes": 951914,
+      "reason": "live_ui_capture_may_contain_market_or_third_party_content"
+    },
+    {
+      "repository_path": "docs/qp38/证据/QP-026-线上恢复与重试-20261205/cases/empty-body/05-recovered-status-rail.png",
+      "sha256": "77dbe829c88e7fb09793fa95bd46040936baa9cbcab4ecd43da4910ba5be741b",
+      "size_bytes": 21075,
+      "reason": "live_ui_capture_may_contain_market_or_third_party_content"
+    },
+    {
+      "repository_path": "docs/qp38/证据/QP-026-线上恢复与重试-20261205/cases/empty-body/06-final-after-refresh.png",
+      "sha256": "aa72212d57f70b4fc4d7f0f5609ebf79d3d0032f80f8a708b3a20bee55ffaae6",
+      "size_bytes": 952505,
+      "reason": "live_ui_capture_may_contain_market_or_third_party_content"
+    },
+    {
+      "repository_path": "docs/qp38/证据/QP-026-线上恢复与重试-20261205/cases/empty-object/01-error-full.png",
+      "sha256": "83dad234b68c117b935b3335a4809e440d3b0addbdb8e9d205e01a9bd020a68a",
+      "size_bytes": 946790,
+      "reason": "live_ui_capture_may_contain_market_or_third_party_content"
+    },
+    {
+      "repository_path": "docs/qp38/证据/QP-026-线上恢复与重试-20261205/cases/empty-object/02-error-card.png",
+      "sha256": "e2a978ccdb2c4e4235f0e7b3d711633dc8bf3b0d34aeb81139662fe68b667fd6",
+      "size_bytes": 18111,
+      "reason": "live_ui_capture_may_contain_market_or_third_party_content"
+    },
+    {
+      "repository_path": "docs/qp38/证据/QP-026-线上恢复与重试-20261205/cases/empty-object/03-error-status-rail.png",
+      "sha256": "b66abb4cf586a3e629225db1ff1e1d5a89fe48db7c20afe4075a9b4c13321219",
+      "size_bytes": 24517,
+      "reason": "live_ui_capture_may_contain_market_or_third_party_content"
+    },
+    {
+      "repository_path": "docs/qp38/证据/QP-026-线上恢复与重试-20261205/cases/empty-object/04-recovered-after-retry.png",
+      "sha256": "34b5ffee0a760e606b2bf3185bb913aaab6036b1aa0ec89a0b169b5349b21a1c",
+      "size_bytes": 952013,
+      "reason": "live_ui_capture_may_contain_market_or_third_party_content"
+    },
+    {
+      "repository_path": "docs/qp38/证据/QP-026-线上恢复与重试-20261205/cases/empty-object/05-recovered-status-rail.png",
+      "sha256": "77dbe829c88e7fb09793fa95bd46040936baa9cbcab4ecd43da4910ba5be741b",
+      "size_bytes": 21075,
+      "reason": "live_ui_capture_may_contain_market_or_third_party_content"
+    },
+    {
+      "repository_path": "docs/qp38/证据/QP-026-线上恢复与重试-20261205/cases/empty-object/06-final-after-refresh.png",
+      "sha256": "0ca19b714b16cc74bc035ca99c587fb461a265bd7e92de751f3b68f501536a66",
+      "size_bytes": 952235,
+      "reason": "live_ui_capture_may_contain_market_or_third_party_content"
+    },
+    {
+      "repository_path": "docs/qp38/证据/QP-026-线上恢复与重试-20261205/cases/http-500/01-error-full.png",
+      "sha256": "7e73f9bac6cbecdb91d0b30d043a6d8587eb4829cb1e65ce0628aa6341cbc877",
+      "size_bytes": 898608,
+      "reason": "live_ui_capture_may_contain_market_or_third_party_content"
+    },
+    {
+      "repository_path": "docs/qp38/证据/QP-026-线上恢复与重试-20261205/cases/http-500/02-error-card.png",
+      "sha256": "c081b1c929d64196659d64b4dd5d50f082b59dc8f274149b4d424e37f9c78c35",
+      "size_bytes": 11724,
+      "reason": "live_ui_capture_may_contain_market_or_third_party_content"
+    },
+    {
+      "repository_path": "docs/qp38/证据/QP-026-线上恢复与重试-20261205/cases/http-500/03-error-status-rail.png",
+      "sha256": "10bafe7473a32c50f90e9283b742b8f0bfa26a4399a617bfae4e8d1aad7889d0",
+      "size_bytes": 18560,
+      "reason": "live_ui_capture_may_contain_market_or_third_party_content"
+    },
+    {
+      "repository_path": "docs/qp38/证据/QP-026-线上恢复与重试-20261205/cases/http-500/04-recovered-after-retry.png",
+      "sha256": "5b26d88092b4bf16af703e1f0d2d5df10f5d6affb64473250c87afab55699223",
+      "size_bytes": 951939,
+      "reason": "live_ui_capture_may_contain_market_or_third_party_content"
+    },
+    {
+      "repository_path": "docs/qp38/证据/QP-026-线上恢复与重试-20261205/cases/http-500/05-recovered-status-rail.png",
+      "sha256": "77dbe829c88e7fb09793fa95bd46040936baa9cbcab4ecd43da4910ba5be741b",
+      "size_bytes": 21075,
+      "reason": "live_ui_capture_may_contain_market_or_third_party_content"
+    },
+    {
+      "repository_path": "docs/qp38/证据/QP-026-线上恢复与重试-20261205/cases/http-500/06-final-after-refresh.png",
+      "sha256": "5518fe5b97e225b70d1363722e90052d8f5e6f895fa7d7f063e941ee2f00d2a2",
+      "size_bytes": 952644,
+      "reason": "live_ui_capture_may_contain_market_or_third_party_content"
+    },
+    {
+      "repository_path": "docs/qp38/证据/QP-026-线上恢复与重试-20261205/cases/timeout/01-error-full.png",
+      "sha256": "13c7f5960c722601381bfd1760a42e5006d8a3f9710b4c74b91159e8d7f0a88c",
+      "size_bytes": 899662,
+      "reason": "live_ui_capture_may_contain_market_or_third_party_content"
+    },
+    {
+      "repository_path": "docs/qp38/证据/QP-026-线上恢复与重试-20261205/cases/timeout/02-error-card.png",
+      "sha256": "25d002f8dbcbaa3bb1b24e646c23bd4312c7194ebf8cf29a63f890614d67e716",
+      "size_bytes": 11805,
+      "reason": "live_ui_capture_may_contain_market_or_third_party_content"
+    },
+    {
+      "repository_path": "docs/qp38/证据/QP-026-线上恢复与重试-20261205/cases/timeout/03-error-status-rail.png",
+      "sha256": "2e746e7074f261e17db69b50a1ea97b3f6d099fdba2cd7ad86ccd9ab18973d9c",
+      "size_bytes": 18821,
+      "reason": "live_ui_capture_may_contain_market_or_third_party_content"
+    },
+    {
+      "repository_path": "docs/qp38/证据/QP-026-线上恢复与重试-20261205/cases/timeout/04-recovered-after-retry.png",
+      "sha256": "9458f311901893133e04647ba8bb023f8f95e76a468c4cc4891a3708b46cc18a",
+      "size_bytes": 952324,
+      "reason": "live_ui_capture_may_contain_market_or_third_party_content"
+    },
+    {
+      "repository_path": "docs/qp38/证据/QP-026-线上恢复与重试-20261205/cases/timeout/05-recovered-status-rail.png",
+      "sha256": "4fd054f29f3dcb9572cee184a669b370e08524d3bb0d1734973e45bfbeb4b4a5",
+      "size_bytes": 21102,
+      "reason": "live_ui_capture_may_contain_market_or_third_party_content"
+    },
+    {
+      "repository_path": "docs/qp38/证据/QP-026-线上恢复与重试-20261205/cases/timeout/06-final-after-refresh.png",
+      "sha256": "79e0b77e2c14eda5e004bf3006846fd3e0e05788696892a01b4bdeeba838fae3",
+      "size_bytes": 952603,
+      "reason": "live_ui_capture_may_contain_market_or_third_party_content"
+    },
+    {
+      "repository_path": "docs/qp38/证据/QP-027-可访问性修复-20261205/final-after-home-full.png",
+      "sha256": "a4b6790595af538c0604f0e979ce1b0ddb36c13c781efdf1f6208335a70a74bd",
+      "size_bytes": 1417057,
+      "reason": "live_ui_capture_may_contain_market_or_third_party_content"
+    },
+    {
+      "repository_path": "docs/qp38/证据/QP-027-可访问性修复-20261205/final-after-home-search-open.png",
+      "sha256": "742594c42aa3e9f0a489b6efcfbe26c9feb12d2eebd971a4cff8eac8b496761a",
+      "size_bytes": 374504,
+      "reason": "live_ui_capture_may_contain_market_or_third_party_content"
+    },
+    {
+      "repository_path": "docs/qp38/证据/QP-027-可访问性修复-20261205/final-after-home-search-query.png",
+      "sha256": "e7dfeba9ce04a410b4a841871c392e931fc51b6154c88d26e111c39c7c542c25",
+      "size_bytes": 331319,
+      "reason": "live_ui_capture_may_contain_market_or_third_party_content"
+    },
+    {
+      "repository_path": "docs/qp38/证据/QP-027-可访问性修复-20261205/final-after-predictions-full.png",
+      "sha256": "abd5927685b33e43e2897fb5e3f7da3065f13d1b56b627b2c6dfd703bad37e1e",
+      "size_bytes": 1335626,
+      "reason": "live_ui_capture_may_contain_market_or_third_party_content"
+    },
+    {
+      "repository_path": "docs/qp38/证据/QP-027-可访问性修复-20261205/final-after-predictions-search-open.png",
+      "sha256": "39f323510dcb8dc9b1705219f40e18173ea6e46255b0ef62ceaf5c882890006e",
+      "size_bytes": 481046,
+      "reason": "live_ui_capture_may_contain_market_or_third_party_content"
+    },
+    {
+      "repository_path": "docs/qp38/证据/QP-027-可访问性修复-20261205/final-after-predictions-search-query.png",
+      "sha256": "2ec0ed28bacaec18f64ee45efb1ad0bca6a84aba025b8a429061f371773acd28",
+      "size_bytes": 470060,
+      "reason": "live_ui_capture_may_contain_market_or_third_party_content"
+    },
+    {
+      "repository_path": "docs/qp38/证据/QP-027-可访问性修复-20261205/final-after-screener-full.png",
+      "sha256": "18fb089bbe9cccdb9e99e62bcbaa57d415983a2d6a2d24a940ccaae37c765e20",
+      "size_bytes": 1093265,
+      "reason": "live_ui_capture_may_contain_market_or_third_party_content"
+    },
+    {
+      "repository_path": "docs/qp38/证据/QP-027-可访问性修复-20261205/final-after-screener-search-open.png",
+      "sha256": "81de55e799c4f8613e401c9e924fc76361d423072ba87ea059be69ff850b6217",
+      "size_bytes": 443391,
+      "reason": "live_ui_capture_may_contain_market_or_third_party_content"
+    },
+    {
+      "repository_path": "docs/qp38/证据/QP-027-可访问性修复-20261205/final-after-screener-search-query.png",
+      "sha256": "724ca6fceb170f27c7e1eeaa9fd4ed46503b2f3baa574e9acce61bc3d5feda4c",
+      "size_bytes": 431360,
+      "reason": "live_ui_capture_may_contain_market_or_third_party_content"
+    },
+    {
+      "repository_path": "docs/qp38/证据/QP-027-可访问性修复-20261205/final-after-settings-data-full.png",
+      "sha256": "b6b3f57085479c0d32140613b0ea6d652656211943e572cafe4070097c88b98c",
+      "size_bytes": 678291,
+      "reason": "live_ui_capture_may_contain_market_or_third_party_content"
+    },
+    {
+      "repository_path": "docs/qp38/证据/QP-027-可访问性修复-20261205/final-after-settings-full.png",
+      "sha256": "9e71ec45023de08feb09b079a18d64bf9b66c4f5f29702fae918255d39f8abb9",
+      "size_bytes": 427381,
+      "reason": "live_ui_capture_may_contain_market_or_third_party_content"
+    },
+    {
+      "repository_path": "docs/qp38/证据/QP-027-可访问性修复-20261205/final-after-settings-search-open.png",
+      "sha256": "bf2cd41d2d3b4f23db152a26d401e2539263b1a089d25f7a5245075bf5e369e0",
+      "size_bytes": 433262,
+      "reason": "live_ui_capture_may_contain_market_or_third_party_content"
+    },
+    {
+      "repository_path": "docs/qp38/证据/QP-027-可访问性修复-20261205/final-after-settings-search-query.png",
+      "sha256": "69b45597f613ab9ef135a6cc8539e0377f27289295b8aefea3e7cb82445c81fc",
+      "size_bytes": 424756,
+      "reason": "live_ui_capture_may_contain_market_or_third_party_content"
+    },
+    {
+      "repository_path": "docs/qp38/证据/QP-027-可访问性修复-20261205/final-after-signals-brief.png",
+      "sha256": "cef70f61849d1c7470d16e53101021c1ac846df7e8d428ad543eee7632778b5c",
+      "size_bytes": 325314,
+      "reason": "live_ui_capture_may_contain_market_or_third_party_content"
+    },
+    {
+      "repository_path": "docs/qp38/证据/QP-027-可访问性修复-20261205/final-after-signals-full.png",
+      "sha256": "6b7bdbef04f1dd7a2ae3d6dbd4125ce6127c8384c37303571dbc1af39d6c7a75",
+      "size_bytes": 882956,
+      "reason": "live_ui_capture_may_contain_market_or_third_party_content"
+    },
+    {
+      "repository_path": "docs/qp38/证据/QP-027-可访问性修复-20261205/final-after-signals-search-open.png",
+      "sha256": "12deba1b87cc4d4cea24af8768c898349b457363a034ab48310168d28c3abc89",
+      "size_bytes": 339979,
+      "reason": "live_ui_capture_may_contain_market_or_third_party_content"
+    },
+    {
+      "repository_path": "docs/qp38/证据/QP-027-可访问性修复-20261205/final-after-signals-search-query.png",
+      "sha256": "4fcbb86f3c42b54493cd4d86bff5a72553eba6426152b5dfa6f984fb5a7f6a77",
+      "size_bytes": 332849,
+      "reason": "live_ui_capture_may_contain_market_or_third_party_content"
+    },
+    {
+      "repository_path": "docs/qp38/证据/QP-027-可访问性修复-20261205/final-after-strategy-full.png",
+      "sha256": "0d7c99c405e2c957a26fbe164472f80974be245ce8fabc50b4b175fb672fd2d1",
+      "size_bytes": 1461778,
+      "reason": "live_ui_capture_may_contain_market_or_third_party_content"
+    },
+    {
+      "repository_path": "docs/qp38/证据/QP-027-可访问性修复-20261205/final-after-strategy-search-open.png",
+      "sha256": "b858fd8e58bd32391c1db11407e83cbd5ed2d02c99fee91383691488e99c6e49",
+      "size_bytes": 335014,
+      "reason": "live_ui_capture_may_contain_market_or_third_party_content"
+    },
+    {
+      "repository_path": "docs/qp38/证据/QP-027-可访问性修复-20261205/final-after-strategy-search-query.png",
+      "sha256": "f838ebcaff2e1418b3c823700890f29ba6924b812cee1dc2d15da69f9eb4989e",
+      "size_bytes": 329304,
+      "reason": "live_ui_capture_may_contain_market_or_third_party_content"
+    },
+    {
+      "repository_path": "docs/qp38/证据/QP-027-可访问性修复-20261205/final-after-trading-full.png",
+      "sha256": "65899e163a2db153f18b78d6a4f5301a7d44e48d423bf305264a658bede7930f",
+      "size_bytes": 850252,
+      "reason": "live_ui_capture_may_contain_market_or_third_party_content"
+    },
+    {
+      "repository_path": "docs/qp38/证据/QP-027-可访问性修复-20261205/final-after-trading-search-open.png",
+      "sha256": "72dda4d056d89e24c59d78b0188366ad46335c7532dc1a044244fe27f352e612",
+      "size_bytes": 485508,
+      "reason": "live_ui_capture_may_contain_market_or_third_party_content"
+    },
+    {
+      "repository_path": "docs/qp38/证据/QP-027-可访问性修复-20261205/final-after-trading-search-query.png",
+      "sha256": "6bf53c8217b6b4118f6155168df5edd492a6c77f5045a2413d20b636b6c4e44a",
+      "size_bytes": 479241,
+      "reason": "live_ui_capture_may_contain_market_or_third_party_content"
+    },
+    {
+      "repository_path": "docs/qp38/证据/QP-027-可访问性修复-20261205/final-after-trend-full.png",
+      "sha256": "b5f66decb05c99446d8056741bf9a45e7ab39ccaef4a7549a134b18cf47ddac0",
+      "size_bytes": 471608,
+      "reason": "live_ui_capture_may_contain_market_or_third_party_content"
+    },
+    {
+      "repository_path": "docs/qp38/证据/QP-027-可访问性修复-20261205/final-after-trend-search-open.png",
+      "sha256": "837c05802695930af03a8cb7e3243713dc66bc1b52d3d8eb7a79f92dcf60d022",
+      "size_bytes": 431902,
+      "reason": "live_ui_capture_may_contain_market_or_third_party_content"
+    },
+    {
+      "repository_path": "docs/qp38/证据/QP-027-可访问性修复-20261205/final-after-trend-search-query.png",
+      "sha256": "6b02f339d4178aa4a1cf5682ab6fea273c413f1f31a0e190508e7e3b0a3a4c48",
+      "size_bytes": 425831,
+      "reason": "live_ui_capture_may_contain_market_or_third_party_content"
+    },
+    {
+      "repository_path": "docs/qp38/证据/QP-027-可访问性修复-20261205/local-after-home-full.png",
+      "sha256": "6375105fc9a8d6911802c43dfa79041a952bcac80b611d296d23878fdc381320",
+      "size_bytes": 1474177,
+      "reason": "live_ui_capture_may_contain_market_or_third_party_content"
+    },
+    {
+      "repository_path": "docs/qp38/证据/QP-027-可访问性修复-20261205/local-after-home-search-open.png",
+      "sha256": "a1023376c862221e8bbfdb317d06995e9d260e92a5c13bfbf406ec3bc1ca4c61",
+      "size_bytes": 372595,
+      "reason": "live_ui_capture_may_contain_market_or_third_party_content"
+    },
+    {
+      "repository_path": "docs/qp38/证据/QP-027-可访问性修复-20261205/local-after-home-search-query.png",
+      "sha256": "dc93e28c755e5fa8385648f294acf35ed50d276964d2a12276163608218d5727",
+      "size_bytes": 343984,
+      "reason": "live_ui_capture_may_contain_market_or_third_party_content"
+    },
+    {
+      "repository_path": "docs/qp38/证据/QP-027-可访问性修复-20261205/local-after-predictions-full.png",
+      "sha256": "22b7127380235691a6f96e20d73ac048122f7a9dcfa2a99f9714c4882a55cc47",
+      "size_bytes": 1348747,
+      "reason": "live_ui_capture_may_contain_market_or_third_party_content"
+    },
+    {
+      "repository_path": "docs/qp38/证据/QP-027-可访问性修复-20261205/local-after-predictions-search-open.png",
+      "sha256": "4ca4ccaadd86e081a398838e3302a9e4ba442b41e3fc646cfdcec1c626320599",
+      "size_bytes": 481091,
+      "reason": "live_ui_capture_may_contain_market_or_third_party_content"
+    },
+    {
+      "repository_path": "docs/qp38/证据/QP-027-可访问性修复-20261205/local-after-predictions-search-query.png",
+      "sha256": "9924a1a5bd20a00f83959c824d287e8e2682711ef83315b8ab7876f3496a9723",
+      "size_bytes": 470154,
+      "reason": "live_ui_capture_may_contain_market_or_third_party_content"
+    },
+    {
+      "repository_path": "docs/qp38/证据/QP-027-可访问性修复-20261205/local-after-screener-full.png",
+      "sha256": "ba39c4abcbd8dd833383d1ffeffd31c9c6dc204b6786b2ac08896f3912b776f2",
+      "size_bytes": 1124710,
+      "reason": "live_ui_capture_may_contain_market_or_third_party_content"
+    },
+    {
+      "repository_path": "docs/qp38/证据/QP-027-可访问性修复-20261205/local-after-screener-search-open.png",
+      "sha256": "3f1a2005282bfc3257c241220c35c9aee6aef2a5c5dd7b8e9ec5899bd06146d3",
+      "size_bytes": 436895,
+      "reason": "live_ui_capture_may_contain_market_or_third_party_content"
+    },
+    {
+      "repository_path": "docs/qp38/证据/QP-027-可访问性修复-20261205/local-after-screener-search-query.png",
+      "sha256": "91c76f0379597f6857e1a8cf0ff48901a31da80b5209b86078181c15a01a8df8",
+      "size_bytes": 424848,
+      "reason": "live_ui_capture_may_contain_market_or_third_party_content"
+    },
+    {
+      "repository_path": "docs/qp38/证据/QP-027-可访问性修复-20261205/local-after-settings-data-full.png",
+      "sha256": "ead5ddd6094283d312100139974260a4b5d369f092bc6575999ecbdcdc33767d",
+      "size_bytes": 661960,
+      "reason": "live_ui_capture_may_contain_market_or_third_party_content"
+    },
+    {
+      "repository_path": "docs/qp38/证据/QP-027-可访问性修复-20261205/local-after-settings-full.png",
+      "sha256": "b993a78a96a133ee15451889b6f69e0d7c6680bcc28f2e74f5f46e8b7af2aada",
+      "size_bytes": 469741,
+      "reason": "live_ui_capture_may_contain_market_or_third_party_content"
+    },
+    {
+      "repository_path": "docs/qp38/证据/QP-027-可访问性修复-20261205/local-after-settings-search-open.png",
+      "sha256": "b7d663f34db82bc381a28e9bca7bd82c3f7bdf141caa91b38c3923ff657a56df",
+      "size_bytes": 430542,
+      "reason": "live_ui_capture_may_contain_market_or_third_party_content"
+    },
+    {
+      "repository_path": "docs/qp38/证据/QP-027-可访问性修复-20261205/local-after-settings-search-query.png",
+      "sha256": "021dbbbf36cc69499c8fc08e88b37a8b4ccbedb432ab0ea98328431f47f4d86b",
+      "size_bytes": 423450,
+      "reason": "live_ui_capture_may_contain_market_or_third_party_content"
+    },
+    {
+      "repository_path": "docs/qp38/证据/QP-027-可访问性修复-20261205/local-after-signals-brief.png",
+      "sha256": "cef70f61849d1c7470d16e53101021c1ac846df7e8d428ad543eee7632778b5c",
+      "size_bytes": 325314,
+      "reason": "live_ui_capture_may_contain_market_or_third_party_content"
+    },
+    {
+      "repository_path": "docs/qp38/证据/QP-027-可访问性修复-20261205/local-after-signals-full.png",
+      "sha256": "4d90f8d63eaa54af3b2f60fd173a0fa0926ea700550c172a310e76ef515ce71c",
+      "size_bytes": 771268,
+      "reason": "live_ui_capture_may_contain_market_or_third_party_content"
+    },
+    {
+      "repository_path": "docs/qp38/证据/QP-027-可访问性修复-20261205/local-after-signals-search-open.png",
+      "sha256": "12deba1b87cc4d4cea24af8768c898349b457363a034ab48310168d28c3abc89",
+      "size_bytes": 339979,
+      "reason": "live_ui_capture_may_contain_market_or_third_party_content"
+    },
+    {
+      "repository_path": "docs/qp38/证据/QP-027-可访问性修复-20261205/local-after-signals-search-query.png",
+      "sha256": "4fcbb86f3c42b54493cd4d86bff5a72553eba6426152b5dfa6f984fb5a7f6a77",
+      "size_bytes": 332849,
+      "reason": "live_ui_capture_may_contain_market_or_third_party_content"
+    },
+    {
+      "repository_path": "docs/qp38/证据/QP-027-可访问性修复-20261205/local-after-strategy-full.png",
+      "sha256": "eab28f58cef9026c689796ced3c132ebfd79d6af3340bdb4c75aa7324e1e5487",
+      "size_bytes": 1435780,
+      "reason": "live_ui_capture_may_contain_market_or_third_party_content"
+    },
+    {
+      "repository_path": "docs/qp38/证据/QP-027-可访问性修复-20261205/local-after-strategy-search-open.png",
+      "sha256": "158f4818cdede46b9e4bf5e48595a1c9a48bbbc0b6500224967f1fb111db9811",
+      "size_bytes": 309806,
+      "reason": "live_ui_capture_may_contain_market_or_third_party_content"
+    },
+    {
+      "repository_path": "docs/qp38/证据/QP-027-可访问性修复-20261205/local-after-strategy-search-query.png",
+      "sha256": "55b1edf822be3f6ac724e9eb0246cb0729ea01b9ccf3ff5dc5bd1aca2b4f72df",
+      "size_bytes": 303543,
+      "reason": "live_ui_capture_may_contain_market_or_third_party_content"
+    },
+    {
+      "repository_path": "docs/qp38/证据/QP-027-可访问性修复-20261205/local-after-trading-full.png",
+      "sha256": "5caec68a4ebf790c0d5cd91db33b9640ee848107c388a9e3a6249d8e1d31995f",
+      "size_bytes": 850186,
+      "reason": "live_ui_capture_may_contain_market_or_third_party_content"
+    },
+    {
+      "repository_path": "docs/qp38/证据/QP-027-可访问性修复-20261205/local-after-trading-search-open.png",
+      "sha256": "8eeae3f82b4c61ad1c1a683e74838af18db7c289c872ab14ea9c6ffc0c164b01",
+      "size_bytes": 485501,
+      "reason": "live_ui_capture_may_contain_market_or_third_party_content"
+    },
+    {
+      "repository_path": "docs/qp38/证据/QP-027-可访问性修复-20261205/local-after-trading-search-query.png",
+      "sha256": "7367e8dc0b1c7cb4e11745f3825b9a17e12d3bd9a9142d46c78ba5847b5bbe8a",
+      "size_bytes": 479236,
+      "reason": "live_ui_capture_may_contain_market_or_third_party_content"
+    },
+    {
+      "repository_path": "docs/qp38/证据/QP-027-可访问性修复-20261205/local-after-trend-full.png",
+      "sha256": "6dc1cd828b72d7fb3ca0da05ee14e2264cb21b0ccfa4acd05f57e7cfa6d0d806",
+      "size_bytes": 471393,
+      "reason": "live_ui_capture_may_contain_market_or_third_party_content"
+    },
+    {
+      "repository_path": "docs/qp38/证据/QP-027-可访问性修复-20261205/local-after-trend-search-open.png",
+      "sha256": "3ed30adfb07b2a7b6b9e1b4aa12bdc6fde375e36ee78cf94567ed859492f1156",
+      "size_bytes": 431684,
+      "reason": "live_ui_capture_may_contain_market_or_third_party_content"
+    },
+    {
+      "repository_path": "docs/qp38/证据/QP-027-可访问性修复-20261205/local-after-trend-search-query.png",
+      "sha256": "1196b9672634d76186297d9ea18cbaaee18bf486c09268e3f7673f54a5a92ab8",
+      "size_bytes": 425609,
+      "reason": "live_ui_capture_may_contain_market_or_third_party_content"
+    },
+    {
+      "repository_path": "docs/qp38/证据/QP-027-可访问性修复-20261205/local-before-home-full.png",
+      "sha256": "67520f1892d7ab3752002ead66040b7df012ba13d4d7d26289dac1a200e819a6",
+      "size_bytes": 1551627,
+      "reason": "live_ui_capture_may_contain_market_or_third_party_content"
+    },
+    {
+      "repository_path": "docs/qp38/证据/QP-027-可访问性修复-20261205/local-before-home-search-open.png",
+      "sha256": "9a9214779c96f240b51516422bc7031a96381d9efacf0b623941372e95eb00bf",
+      "size_bytes": 372803,
+      "reason": "live_ui_capture_may_contain_market_or_third_party_content"
+    },
+    {
+      "repository_path": "docs/qp38/证据/QP-027-可访问性修复-20261205/local-before-home-search-query.png",
+      "sha256": "e4d19c9a03ac920cd1d5b0dbd22fe1d67a74c3e4062963f929e14bae70bd303e",
+      "size_bytes": 328743,
+      "reason": "live_ui_capture_may_contain_market_or_third_party_content"
+    },
+    {
+      "repository_path": "docs/qp38/证据/QP-027-可访问性修复-20261205/local-before-predictions-full.png",
+      "sha256": "554e25eed8b8ff0508bd4ade6ce3852ec405f959402b63b5bb1eb4495ddd5a94",
+      "size_bytes": 1348473,
+      "reason": "live_ui_capture_may_contain_market_or_third_party_content"
+    },
+    {
+      "repository_path": "docs/qp38/证据/QP-027-可访问性修复-20261205/local-before-predictions-search-open.png",
+      "sha256": "d99f88a09cae87d06bc065eb0b19a62b37e28c220b85072736f43b0da2d4ad69",
+      "size_bytes": 480959,
+      "reason": "live_ui_capture_may_contain_market_or_third_party_content"
+    },
+    {
+      "repository_path": "docs/qp38/证据/QP-027-可访问性修复-20261205/local-before-predictions-search-query.png",
+      "sha256": "070ff09d6a7eb666a7aefdf7b0c5d7ed021b4c2c3bf7e321bfbc7104069b0da9",
+      "size_bytes": 470004,
+      "reason": "live_ui_capture_may_contain_market_or_third_party_content"
+    },
+    {
+      "repository_path": "docs/qp38/证据/QP-027-可访问性修复-20261205/local-before-screener-full.png",
+      "sha256": "7c57e3e4e8b5653fc9f3a1c466e0ab4b92df59069da1fc204732bc554e89d684",
+      "size_bytes": 1124575,
+      "reason": "live_ui_capture_may_contain_market_or_third_party_content"
+    },
+    {
+      "repository_path": "docs/qp38/证据/QP-027-可访问性修复-20261205/local-before-screener-search-open.png",
+      "sha256": "919e2da0cd92972a8357fe255c2df7692789f35d5d94de5353de68f694c4b4bb",
+      "size_bytes": 436756,
+      "reason": "live_ui_capture_may_contain_market_or_third_party_content"
+    },
+    {
+      "repository_path": "docs/qp38/证据/QP-027-可访问性修复-20261205/local-before-screener-search-query.png",
+      "sha256": "375b5d713abc83de7eb75d72f0c446a5582cc5b9469918febdb99b2808347fc5",
+      "size_bytes": 424718,
+      "reason": "live_ui_capture_may_contain_market_or_third_party_content"
+    },
+    {
+      "repository_path": "docs/qp38/证据/QP-027-可访问性修复-20261205/local-before-settings-data-full.png",
+      "sha256": "28bf695fb86fafb8f9e4a078114a059f2eb9a77d7c9c136d0dd9ff9c17d12180",
+      "size_bytes": 661993,
+      "reason": "live_ui_capture_may_contain_market_or_third_party_content"
+    },
+    {
+      "repository_path": "docs/qp38/证据/QP-027-可访问性修复-20261205/local-before-settings-full.png",
+      "sha256": "13a783d0473eb2fef948f08f4e34da987ffec7cff6f829cbfb689a8285ed1703",
+      "size_bytes": 469772,
+      "reason": "live_ui_capture_may_contain_market_or_third_party_content"
+    },
+    {
+      "repository_path": "docs/qp38/证据/QP-027-可访问性修复-20261205/local-before-settings-search-open.png",
+      "sha256": "98f09f16829c8d15d9ad4d2023e53d69a0fd5c6abd096719c0d84a2d88f4754a",
+      "size_bytes": 430565,
+      "reason": "live_ui_capture_may_contain_market_or_third_party_content"
+    },
+    {
+      "repository_path": "docs/qp38/证据/QP-027-可访问性修复-20261205/local-before-settings-search-query.png",
+      "sha256": "26204bea74c20d16ac378a907e7b09c73bc4310fe419fa7e7f6e2c1a0635e370",
+      "size_bytes": 423467,
+      "reason": "live_ui_capture_may_contain_market_or_third_party_content"
+    },
+    {
+      "repository_path": "docs/qp38/证据/QP-027-可访问性修复-20261205/local-before-signals-brief.png",
+      "sha256": "cef70f61849d1c7470d16e53101021c1ac846df7e8d428ad543eee7632778b5c",
+      "size_bytes": 325314,
+      "reason": "live_ui_capture_may_contain_market_or_third_party_content"
+    },
+    {
+      "repository_path": "docs/qp38/证据/QP-027-可访问性修复-20261205/local-before-signals-full.png",
+      "sha256": "8ccae0bdab70afdc787ec961ca1b303e41215ad8337ce1995ce7eddb8e90b9e4",
+      "size_bytes": 771543,
+      "reason": "live_ui_capture_may_contain_market_or_third_party_content"
+    },
+    {
+      "repository_path": "docs/qp38/证据/QP-027-可访问性修复-20261205/local-before-signals-search-open.png",
+      "sha256": "12deba1b87cc4d4cea24af8768c898349b457363a034ab48310168d28c3abc89",
+      "size_bytes": 339979,
+      "reason": "live_ui_capture_may_contain_market_or_third_party_content"
+    },
+    {
+      "repository_path": "docs/qp38/证据/QP-027-可访问性修复-20261205/local-before-signals-search-query.png",
+      "sha256": "4fcbb86f3c42b54493cd4d86bff5a72553eba6426152b5dfa6f984fb5a7f6a77",
+      "size_bytes": 332849,
+      "reason": "live_ui_capture_may_contain_market_or_third_party_content"
+    },
+    {
+      "repository_path": "docs/qp38/证据/QP-027-可访问性修复-20261205/local-before-strategy-full.png",
+      "sha256": "eab28f58cef9026c689796ced3c132ebfd79d6af3340bdb4c75aa7324e1e5487",
+      "size_bytes": 1435780,
+      "reason": "live_ui_capture_may_contain_market_or_third_party_content"
+    },
+    {
+      "repository_path": "docs/qp38/证据/QP-027-可访问性修复-20261205/local-before-strategy-search-open.png",
+      "sha256": "158f4818cdede46b9e4bf5e48595a1c9a48bbbc0b6500224967f1fb111db9811",
+      "size_bytes": 309806,
+      "reason": "live_ui_capture_may_contain_market_or_third_party_content"
+    },
+    {
+      "repository_path": "docs/qp38/证据/QP-027-可访问性修复-20261205/local-before-strategy-search-query.png",
+      "sha256": "55b1edf822be3f6ac724e9eb0246cb0729ea01b9ccf3ff5dc5bd1aca2b4f72df",
+      "size_bytes": 303543,
+      "reason": "live_ui_capture_may_contain_market_or_third_party_content"
+    },
+    {
+      "repository_path": "docs/qp38/证据/QP-027-可访问性修复-20261205/local-before-trading-full.png",
+      "sha256": "d9edcf8169ea48a15d298514a50e574e50441ea9235c9a3ebb74ef85896cae60",
+      "size_bytes": 850253,
+      "reason": "live_ui_capture_may_contain_market_or_third_party_content"
+    },
+    {
+      "repository_path": "docs/qp38/证据/QP-027-可访问性修复-20261205/local-before-trading-search-open.png",
+      "sha256": "e41ba1dac1befac5735c11eeb057d5d966d7c012cddda6ac10d06ce80375298c",
+      "size_bytes": 485520,
+      "reason": "live_ui_capture_may_contain_market_or_third_party_content"
+    },
+    {
+      "repository_path": "docs/qp38/证据/QP-027-可访问性修复-20261205/local-before-trading-search-query.png",
+      "sha256": "86f817474d93135152103d0886f6f2f0145a2e5b1815e4aafd1aaa7b198c1b7b",
+      "size_bytes": 479253,
+      "reason": "live_ui_capture_may_contain_market_or_third_party_content"
+    },
+    {
+      "repository_path": "docs/qp38/证据/QP-027-可访问性修复-20261205/local-before-trend-full.png",
+      "sha256": "6dc1cd828b72d7fb3ca0da05ee14e2264cb21b0ccfa4acd05f57e7cfa6d0d806",
+      "size_bytes": 471393,
+      "reason": "live_ui_capture_may_contain_market_or_third_party_content"
+    },
+    {
+      "repository_path": "docs/qp38/证据/QP-027-可访问性修复-20261205/local-before-trend-search-open.png",
+      "sha256": "3ed30adfb07b2a7b6b9e1b4aa12bdc6fde375e36ee78cf94567ed859492f1156",
+      "size_bytes": 431684,
+      "reason": "live_ui_capture_may_contain_market_or_third_party_content"
+    },
+    {
+      "repository_path": "docs/qp38/证据/QP-027-可访问性修复-20261205/local-before-trend-search-query.png",
+      "sha256": "1196b9672634d76186297d9ea18cbaaee18bf486c09268e3f7673f54a5a92ab8",
+      "size_bytes": 425609,
+      "reason": "live_ui_capture_may_contain_market_or_third_party_content"
+    },
+    {
+      "repository_path": "docs/qp38/证据/QP-027-可访问性修复-20261205/production-before-home.png",
+      "sha256": "a6fad65e99a94b0a5cdb0ec389260eca081b38d36e0b658011ae9fe63e1ec213",
+      "size_bytes": 1557024,
+      "reason": "live_ui_capture_may_contain_market_or_third_party_content"
+    },
+    {
+      "repository_path": "docs/qp38/证据/QP-027-可访问性修复-20261205/production-before-settings.png",
+      "sha256": "5c843edb7d9fe3f29ff62f98520fe58aaf01ae59e65814e1ac0b0b24b474e1a5",
+      "size_bytes": 386846,
+      "reason": "live_ui_capture_may_contain_market_or_third_party_content"
+    },
+    {
+      "repository_path": "docs/qp38/证据/QP-027-可访问性修复-20261205/production-before-signals.png",
+      "sha256": "a5cc5ba73ab13d56f2426e284d141c8c51f87711d935065994d3c5a89a82ea73",
+      "size_bytes": 288408,
+      "reason": "live_ui_capture_may_contain_market_or_third_party_content"
+    },
+    {
+      "repository_path": "docs/qp38/证据/QP-027-可访问性修复-20261205/production-before-trend.png",
+      "sha256": "d83e6b880a65ffb7728bb0f00e69bb1a1b6557f1333c9152da08cbc4c32724ba",
+      "size_bytes": 482607,
+      "reason": "live_ui_capture_may_contain_market_or_third_party_content"
+    },
+    {
+      "repository_path": "docs/qp38/证据/QP-027-可访问性修复-20261205/visual-regression-boundary/04-strategy-dark-actual.png",
+      "sha256": "9cc57e2e367c1def35f4f95bf9ada96bea05f53c2445c59dd19cd0bade81e0f5",
+      "size_bytes": 401588,
+      "reason": "live_ui_capture_may_contain_market_or_third_party_content"
+    },
+    {
+      "repository_path": "docs/qp38/证据/QP-027-可访问性修复-20261205/visual-regression-boundary/04-strategy-dark-diff.png",
+      "sha256": "e914750f1d33e5aedd66ece20765ff72bf385323604fb2d15a4dbf4632865505",
+      "size_bytes": 246688,
+      "reason": "live_ui_capture_may_contain_market_or_third_party_content"
+    },
+    {
+      "repository_path": "docs/qp38/证据/QP-027-可访问性修复-20261205/visual-regression-boundary/04-strategy-dark-expected.png",
+      "sha256": "b391a43ed2b698b0720b8d026fb3d74cce0975c65aca92e0fe0dd4e9bf190974",
+      "size_bytes": 386012,
+      "reason": "live_ui_capture_may_contain_market_or_third_party_content"
+    },
+    {
+      "repository_path": "docs/qp38/证据/QP-027-可访问性修复-20261205/visual-regression-boundary/04-strategy-light-actual.png",
+      "sha256": "77995cb0465f46fdbfcde8cb9158f22de6b640e2a694f4ddeab2355c9fb2ee44",
+      "size_bytes": 311636,
+      "reason": "live_ui_capture_may_contain_market_or_third_party_content"
+    },
+    {
+      "repository_path": "docs/qp38/证据/QP-027-可访问性修复-20261205/visual-regression-boundary/04-strategy-light-diff.png",
+      "sha256": "c136e7f6fb079e344323231c5f3bd5d6bac98b449530472984e8cb48c8d883dc",
+      "size_bytes": 231247,
+      "reason": "live_ui_capture_may_contain_market_or_third_party_content"
+    },
+    {
+      "repository_path": "docs/qp38/证据/QP-027-可访问性修复-20261205/visual-regression-boundary/04-strategy-light-expected.png",
+      "sha256": "0cea4edd8690ab332140453a33f2489e6279551544f552f3c2178d148de8efee",
+      "size_bytes": 290029,
+      "reason": "live_ui_capture_may_contain_market_or_third_party_content"
+    },
+    {
+      "repository_path": "docs/qp38/证据/QP-037-搜索与K线指标-20261205/indicator-overlay-off-1366x768.png",
+      "sha256": "610afc91d0019283f97de7e3ddd11ff22fda9c6b3e6283861748fc4eca9ec7f7",
+      "size_bytes": 25976,
+      "reason": "live_ui_capture_may_contain_market_or_third_party_content"
+    },
+    {
+      "repository_path": "docs/qp38/证据/QP-037-搜索与K线指标-20261205/indicator-overlay-on-1366x768.png",
+      "sha256": "4319419ec8a6ffba154b0667e08a8bc559e55033e8afd1f06085f95cb3bc8e8e",
+      "size_bytes": 67657,
+      "reason": "live_ui_capture_may_contain_market_or_third_party_content"
+    },
+    {
+      "repository_path": "docs/qp38/证据/QP-037-搜索与K线指标-20261205/search-real-backend-1366x768.png",
+      "sha256": "a8df42c72118d229bda48c455c67b4e7729e99367e84e4e5ea653149f3988cc8",
+      "size_bytes": 316901,
+      "reason": "live_ui_capture_may_contain_market_or_third_party_content"
+    },
+    {
+      "repository_path": "docs/qp38/证据/QP-022-浏览器四步与刷新续看-20261205/screenshots/01-backtest-result-id-1366x768.png",
+      "sha256": "512e468514d6402a62aa313da260ea9f8d7454da21cac96a56235d4c10efcfe0",
+      "size_bytes": 756815,
+      "reason": "live_ui_capture_may_contain_market_or_third_party_content"
+    },
+    {
+      "repository_path": "docs/qp38/证据/QP-022-浏览器四步与刷新续看-20261205/screenshots/02-refresh-same-task-1366x768.png",
+      "sha256": "97ba55e62836bd83f32f08fbd9215ae5c1d674ae32e58a0c66c509b188fd5909",
+      "size_bytes": 779220,
+      "reason": "live_ui_capture_may_contain_market_or_third_party_content"
+    },
+    {
+      "repository_path": "docs/qp38/证据/QP-022-浏览器四步与刷新续看-20261205/screenshots/03-warning-gate-1366x768.png",
+      "sha256": "096314092b36dc825f5e6536068028a7e555d474b1ac3f617f8ca2d4f288df08",
+      "size_bytes": 451926,
+      "reason": "live_ui_capture_may_contain_market_or_third_party_content"
+    },
+    {
+      "repository_path": "docs/qp38/证据/QP-022-浏览器四步与刷新续看-20261205/screenshots/04-refresh-oos-same-task-1366x768.png",
+      "sha256": "f612a3496d7208cfbdebb7eabf3512454b6553dd7852c43e36cb896a87c2dfd4",
+      "size_bytes": 449826,
+      "reason": "live_ui_capture_may_contain_market_or_third_party_content"
+    },
+    {
+      "repository_path": "docs/qp38/证据/QP-022-浏览器四步与刷新续看-20261205/screenshots/05-failed-task-locked-1366x768.png",
+      "sha256": "04badd9d982be6401d85817c791b03dc2c2c019eaedf5bffff5e115502b7d258",
+      "size_bytes": 411042,
+      "reason": "live_ui_capture_may_contain_market_or_third_party_content"
+    },
+    {
+      "repository_path": "docs/qp38/证据/QP-022-官方模板烟测-20261205/raw/results.json",
+      "sha256": "21ef7930e7bb09ec4e91d1d196b5f5e7003a2069605e299d1976d29d625c7371",
+      "size_bytes": 45157,
+      "reason": "raw_responses_contain_market_values_and_unproven_redistribution_rights"
+    },
+    {
+      "repository_path": "docs/qp38/证据/QP-022-官方模板烟测-20261205/raw/run.log",
+      "sha256": "39b321be78068ce2be512d3fdaa84bcea495746cb57ba33057758824e8006707",
+      "size_bytes": 2653,
+      "reason": "raw_responses_contain_market_values_and_unproven_redistribution_rights"
+    },
+    {
+      "repository_path": "docs/qp38/证据/QP-022-官方模板烟测-20261205/raw/cache_and_persistence_audit.json",
+      "sha256": "8020b31661faec20e9da6f0ce1b0e8427318517fe6727c25d0d0ef661a3ac54f",
+      "size_bytes": 823,
+      "reason": "raw_responses_contain_market_values_and_unproven_redistribution_rights"
+    }
+  ]
+}

@@ -1,0 +1,498 @@
+{
+  "captured_at": "2026-12-05T07:25:30.957Z",
+  "base": "http://127.0.0.1:3010",
+  "service": {
+    "backend": "http://127.0.0.1:8010",
+    "frontend": "http://127.0.0.1:3010",
+    "db_copy": "<QP_ISOLATED_WORKDIR>/data/quantpilot.db",
+    "runtime_mode": "local_research",
+    "scheduler": false
+  },
+  "steps": [
+    {
+      "id": "AAPL-daily-all-options",
+      "tag": "AAPL-daily",
+      "options": [
+        {
+          "value": "tpl:01_signal_forge_multi_confluence",
+          "label": "多指标共振信号锻造台",
+          "disabled": false,
+          "title": null
+        },
+        {
+          "value": "tpl:02_ttm_squeeze_momentum",
+          "label": "TTM 波动率挤压爆发",
+          "disabled": false,
+          "title": null
+        },
+        {
+          "value": "tpl:03_supertrend_trailing_band",
+          "label": "超级趋势移动止损轨",
+          "disabled": false,
+          "title": null
+        },
+        {
+          "value": "tpl:04_rsi_divergence_radar",
+          "label": "RSI 顶底背离侦测雷达",
+          "disabled": false,
+          "title": null
+        },
+        {
+          "value": "tpl:05_macd_momentum_divergence",
+          "label": "MACD 零轴共振与动能柱",
+          "disabled": false,
+          "title": null
+        },
+        {
+          "value": "tpl:06_donchian_sr_breakout",
+          "label": "唐奇安箱体突破与支撑阻力",
+          "disabled": false,
+          "title": null
+        },
+        {
+          "value": "tpl:07_vwap_deviation_bands",
+          "label": "VWAP 机构成本与偏离带",
+          "disabled": false,
+          "title": null
+        },
+        {
+          "value": "tpl:08_atr_risk_planner_levels",
+          "label": "ATR 动态止损止盈标尺",
+          "disabled": false,
+          "title": null
+        }
+      ],
+      "rows": [
+        {
+          "value": "tpl:01_signal_forge_multi_confluence",
+          "label": "多指标共振信号锻造台",
+          "disabled": false,
+          "title": null,
+          "series": 3,
+          "signals": 60,
+          "legendText": "指标图例 · 多指标共振信号锻造台 主图 · EMA快线 主图 · EMA慢线 主图 · 超级趋势线 预览信号 60 个",
+          "pixelsSha256": "4320cf9ce85e5bc2bc37df4f65fd7c88e21728cff49fe4668ea1aad6182a21c5",
+          "afterClear": 0
+        },
+        {
+          "value": "tpl:02_ttm_squeeze_momentum",
+          "label": "TTM 波动率挤压爆发",
+          "disabled": false,
+          "title": null,
+          "series": 2,
+          "signals": 4,
+          "legendText": "指标图例 · TTM 波动率挤压爆发 副图 · 挤压动能柱 副图 · 布林带宽 预览信号 4 个",
+          "pixelsSha256": "744a58cb01fafb9e077524be4c0a1d12b154877d78174e0c8192f4b23217b729",
+          "afterClear": 0
+        },
+        {
+          "value": "tpl:03_supertrend_trailing_band",
+          "label": "超级趋势移动止损轨",
+          "disabled": false,
+          "title": null,
+          "series": 1,
+          "signals": 8,
+          "legendText": "指标图例 · 超级趋势移动止损轨 主图 · 超级趋势止损轨 预览信号 8 个",
+          "pixelsSha256": "73878093f187e5d3fbdff48bf6a3eb0557e649d2313f6f5bdace95eefb62dc34",
+          "afterClear": 0
+        },
+        {
+          "value": "tpl:04_rsi_divergence_radar",
+          "label": "RSI 顶底背离侦测雷达",
+          "disabled": false,
+          "title": null,
+          "series": 1,
+          "signals": 3,
+          "legendText": "指标图例 · RSI 顶底背离侦测雷达 副图 · RSI(14) 预览信号 3 个",
+          "pixelsSha256": "81d7fbb24e27af796dda0a48a58514d48f91da2952da09f6f3fc6af830fcea7e",
+          "afterClear": 0
+        },
+        {
+          "value": "tpl:05_macd_momentum_divergence",
+          "label": "MACD 零轴共振与动能柱",
+          "disabled": false,
+          "title": null,
+          "series": 3,
+          "signals": 18,
+          "legendText": "指标图例 · MACD 零轴共振与动能柱 副图 · DIF 副图 · DEA 副图 · MACD柱 预览信号 18 个",
+          "pixelsSha256": "d289d65fb3434b47ddde831bcef6b269f84c136402a8e34b0d7e014b7a7d7c39",
+          "afterClear": 0
+        },
+        {
+          "value": "tpl:06_donchian_sr_breakout",
+          "label": "唐奇安箱体突破与支撑阻力",
+          "disabled": false,
+          "title": null,
+          "series": 3,
+          "signals": 9,
+          "legendText": "指标图例 · 唐奇安箱体突破与支撑阻力 主图 · 20日压力顶 主图 · 20日中轴 主图 · 20日支撑底 预览信号 9 个",
+          "pixelsSha256": "cb182e21ef20c8b0cf8dc72ad85cabfe615fdc229b6b56a29bf3fbb41808173d",
+          "afterClear": 0
+        },
+        {
+          "value": "tpl:07_vwap_deviation_bands",
+          "label": "VWAP 机构成本与偏离带",
+          "disabled": false,
+          "title": null,
+          "series": 3,
+          "signals": 21,
+          "legendText": "指标图例 · VWAP 机构成本与偏离带 主图 · VWAP上轨 主图 · VWAP(20) 主图 · VWAP下轨 预览信号 21 个",
+          "pixelsSha256": "7598320dbccff910ce6aebae446efa371f26726818d203d3bcb6d7ad43ee2583",
+          "afterClear": 0
+        },
+        {
+          "value": "tpl:08_atr_risk_planner_levels",
+          "label": "ATR 动态止损止盈标尺",
+          "disabled": false,
+          "title": null,
+          "series": 2,
+          "signals": 0,
+          "legendText": "指标图例 · ATR 动态止损止盈标尺 主图 · 止损参考轨 (-2.0ATR) 主图 · 目标止盈轨 (2.5R) 预览信号 0 个",
+          "pixelsSha256": "49c09828d358f48bc2efd8792140f422136210e5bf1b7ec7a58265d7e5a56031",
+          "afterClear": 0
+        }
+      ],
+      "allValid": true,
+      "conclusion": "PASS: 8/8 catalog options render actual plot layers, legend and 0->N->0; duplicate-switch regression below."
+    },
+    {
+      "id": "duplicate-switch",
+      "repeatA": 3,
+      "repeatB": 3,
+      "switched": 2,
+      "back": 3,
+      "conclusion": "PASS: no duplicate series; switching resets with target option."
+    },
+    {
+      "id": "BTC-USDT-4h",
+      "tag": "BTC-4h",
+      "options": [
+        {
+          "value": "tpl:01_signal_forge_multi_confluence",
+          "label": "多指标共振信号锻造台",
+          "disabled": false,
+          "title": null
+        },
+        {
+          "value": "tpl:02_ttm_squeeze_momentum",
+          "label": "TTM 波动率挤压爆发",
+          "disabled": false,
+          "title": null
+        },
+        {
+          "value": "tpl:03_supertrend_trailing_band",
+          "label": "超级趋势移动止损轨",
+          "disabled": false,
+          "title": null
+        },
+        {
+          "value": "tpl:04_rsi_divergence_radar",
+          "label": "RSI 顶底背离侦测雷达",
+          "disabled": false,
+          "title": null
+        },
+        {
+          "value": "tpl:05_macd_momentum_divergence",
+          "label": "MACD 零轴共振与动能柱",
+          "disabled": false,
+          "title": null
+        },
+        {
+          "value": "tpl:06_donchian_sr_breakout",
+          "label": "唐奇安箱体突破与支撑阻力",
+          "disabled": false,
+          "title": null
+        },
+        {
+          "value": "tpl:07_vwap_deviation_bands",
+          "label": "VWAP 机构成本与偏离带",
+          "disabled": false,
+          "title": null
+        },
+        {
+          "value": "tpl:08_atr_risk_planner_levels",
+          "label": "ATR 动态止损止盈标尺",
+          "disabled": false,
+          "title": null
+        }
+      ],
+      "rows": [
+        {
+          "value": "tpl:01_signal_forge_multi_confluence",
+          "label": "多指标共振信号锻造台",
+          "disabled": false,
+          "title": null,
+          "series": 3,
+          "signals": 21,
+          "legendText": "指标图例 · 多指标共振信号锻造台 主图 · EMA快线 主图 · EMA慢线 主图 · 超级趋势线 预览信号 21 个",
+          "pixelsSha256": "3c36c6c5511c1853353c5b2ef9ef1abf8e2acbd80f1a81d5e744a1ca5fd2b799",
+          "afterClear": 0
+        },
+        {
+          "value": "tpl:02_ttm_squeeze_momentum",
+          "label": "TTM 波动率挤压爆发",
+          "disabled": false,
+          "title": null,
+          "series": 2,
+          "signals": 2,
+          "legendText": "指标图例 · TTM 波动率挤压爆发 副图 · 挤压动能柱 副图 · 布林带宽 预览信号 2 个",
+          "pixelsSha256": "9b6372f71645d0a36df6b9d464ca9aa49279c93cc08db89ee1e963156b3354e3",
+          "afterClear": 0
+        },
+        {
+          "value": "tpl:03_supertrend_trailing_band",
+          "label": "超级趋势移动止损轨",
+          "disabled": false,
+          "title": null,
+          "series": 1,
+          "signals": 3,
+          "legendText": "指标图例 · 超级趋势移动止损轨 主图 · 超级趋势止损轨 预览信号 3 个",
+          "pixelsSha256": "511102f3f11a518f136d0616e674cb1cd2d2e88bf29cbcf200576dfce7769f48",
+          "afterClear": 0
+        },
+        {
+          "value": "tpl:04_rsi_divergence_radar",
+          "label": "RSI 顶底背离侦测雷达",
+          "disabled": false,
+          "title": null,
+          "series": 1,
+          "signals": 2,
+          "legendText": "指标图例 · RSI 顶底背离侦测雷达 副图 · RSI(14) 预览信号 2 个",
+          "pixelsSha256": "0d08d832eb1bebb6d175be4a03073315f49bac12422ac7a829f1a01a84b0ea4c",
+          "afterClear": 0
+        },
+        {
+          "value": "tpl:05_macd_momentum_divergence",
+          "label": "MACD 零轴共振与动能柱",
+          "disabled": false,
+          "title": null,
+          "series": 3,
+          "signals": 4,
+          "legendText": "指标图例 · MACD 零轴共振与动能柱 副图 · DIF 副图 · DEA 副图 · MACD柱 预览信号 4 个",
+          "pixelsSha256": "33811e15d6f3e9cf2b5cca4d9a99f66977f1ba1933ea613096de972ebb450b54",
+          "afterClear": 0
+        },
+        {
+          "value": "tpl:06_donchian_sr_breakout",
+          "label": "唐奇安箱体突破与支撑阻力",
+          "disabled": false,
+          "title": null,
+          "series": 3,
+          "signals": 5,
+          "legendText": "指标图例 · 唐奇安箱体突破与支撑阻力 主图 · 20日压力顶 主图 · 20日中轴 主图 · 20日支撑底 预览信号 5 个",
+          "pixelsSha256": "95d3b5efa9358fdedb142dc9945b8727d9b2cc191f1c0f4c0c85a48c13fe942c",
+          "afterClear": 0
+        },
+        {
+          "value": "tpl:07_vwap_deviation_bands",
+          "label": "VWAP 机构成本与偏离带",
+          "disabled": false,
+          "title": null,
+          "series": 3,
+          "signals": 13,
+          "legendText": "指标图例 · VWAP 机构成本与偏离带 主图 · VWAP上轨 主图 · VWAP(20) 主图 · VWAP下轨 预览信号 13 个",
+          "pixelsSha256": "9350a415359daca6701177938cdf2f6617e26e2efe5e965d4cc90ee97694a13c",
+          "afterClear": 0
+        },
+        {
+          "value": "tpl:08_atr_risk_planner_levels",
+          "label": "ATR 动态止损止盈标尺",
+          "disabled": false,
+          "title": null,
+          "series": 2,
+          "signals": 0,
+          "legendText": "指标图例 · ATR 动态止损止盈标尺 主图 · 止损参考轨 (-2.0ATR) 主图 · 目标止盈轨 (2.5R) 预览信号 0 个",
+          "pixelsSha256": "7c4ac88b0acf997a19d77cd68ae13640989196e2c6f54d03b553a6ff6b74c25f",
+          "afterClear": 0
+        }
+      ],
+      "allValid": true,
+      "detectedBarText": "4小时 · 74 根 K 线",
+      "explicitFallback": false,
+      "conclusion": "PASS: all 8 options worked on actual 4小时 bars."
+    },
+    {
+      "id": "BTC-USDT-60m",
+      "tag": "BTC-1h",
+      "options": [
+        {
+          "value": "tpl:01_signal_forge_multi_confluence",
+          "label": "多指标共振信号锻造台",
+          "disabled": false,
+          "title": null
+        },
+        {
+          "value": "tpl:02_ttm_squeeze_momentum",
+          "label": "TTM 波动率挤压爆发",
+          "disabled": false,
+          "title": null
+        },
+        {
+          "value": "tpl:03_supertrend_trailing_band",
+          "label": "超级趋势移动止损轨",
+          "disabled": false,
+          "title": null
+        },
+        {
+          "value": "tpl:04_rsi_divergence_radar",
+          "label": "RSI 顶底背离侦测雷达",
+          "disabled": false,
+          "title": null
+        },
+        {
+          "value": "tpl:05_macd_momentum_divergence",
+          "label": "MACD 零轴共振与动能柱",
+          "disabled": false,
+          "title": null
+        },
+        {
+          "value": "tpl:06_donchian_sr_breakout",
+          "label": "唐奇安箱体突破与支撑阻力",
+          "disabled": false,
+          "title": null
+        },
+        {
+          "value": "tpl:07_vwap_deviation_bands",
+          "label": "VWAP 机构成本与偏离带",
+          "disabled": false,
+          "title": null
+        },
+        {
+          "value": "tpl:08_atr_risk_planner_levels",
+          "label": "ATR 动态止损止盈标尺",
+          "disabled": false,
+          "title": null
+        }
+      ],
+      "rows": [
+        {
+          "value": "tpl:01_signal_forge_multi_confluence",
+          "label": "多指标共振信号锻造台",
+          "disabled": false,
+          "title": null,
+          "series": 3,
+          "signals": 60,
+          "legendText": "指标图例 · 多指标共振信号锻造台 主图 · EMA快线 主图 · EMA慢线 主图 · 超级趋势线 预览信号 60 个",
+          "pixelsSha256": "e13b3721464226d598488a0b1a6bfc19ee440a5806b1aa450eaca83eb5880917",
+          "afterClear": 0
+        },
+        {
+          "value": "tpl:02_ttm_squeeze_momentum",
+          "label": "TTM 波动率挤压爆发",
+          "disabled": false,
+          "title": null,
+          "series": 2,
+          "signals": 8,
+          "legendText": "指标图例 · TTM 波动率挤压爆发 副图 · 挤压动能柱 副图 · 布林带宽 预览信号 8 个",
+          "pixelsSha256": "de259963006d1f7361e42724c4164eb07fac11f04aafc53f1f65167025415c2d",
+          "afterClear": 0
+        },
+        {
+          "value": "tpl:03_supertrend_trailing_band",
+          "label": "超级趋势移动止损轨",
+          "disabled": false,
+          "title": null,
+          "series": 1,
+          "signals": 7,
+          "legendText": "指标图例 · 超级趋势移动止损轨 主图 · 超级趋势止损轨 预览信号 7 个",
+          "pixelsSha256": "243ea8fcfc1459aeb03362155316406db9f13d3681822409f9a2c2928ef44896",
+          "afterClear": 0
+        },
+        {
+          "value": "tpl:04_rsi_divergence_radar",
+          "label": "RSI 顶底背离侦测雷达",
+          "disabled": false,
+          "title": null,
+          "series": 1,
+          "signals": 5,
+          "legendText": "指标图例 · RSI 顶底背离侦测雷达 副图 · RSI(14) 预览信号 5 个",
+          "pixelsSha256": "847c897cf682820f53065c320cbb43fe5ce1e5c18bd052f174eeedfb2593a9fa",
+          "afterClear": 0
+        },
+        {
+          "value": "tpl:05_macd_momentum_divergence",
+          "label": "MACD 零轴共振与动能柱",
+          "disabled": false,
+          "title": null,
+          "series": 3,
+          "signals": 14,
+          "legendText": "指标图例 · MACD 零轴共振与动能柱 副图 · DIF 副图 · DEA 副图 · MACD柱 预览信号 14 个",
+          "pixelsSha256": "239199316d1078b29b4f5c41a7b2bd052d8a1eeb3fad65023665ef1797ec77ed",
+          "afterClear": 0
+        },
+        {
+          "value": "tpl:06_donchian_sr_breakout",
+          "label": "唐奇安箱体突破与支撑阻力",
+          "disabled": false,
+          "title": null,
+          "series": 3,
+          "signals": 17,
+          "legendText": "指标图例 · 唐奇安箱体突破与支撑阻力 主图 · 20日压力顶 主图 · 20日中轴 主图 · 20日支撑底 预览信号 17 个",
+          "pixelsSha256": "2ae7d7a8ff520bfb7099478fa8bee7cfd37470caa7a35501d401f41f932eeab1",
+          "afterClear": 0
+        },
+        {
+          "value": "tpl:07_vwap_deviation_bands",
+          "label": "VWAP 机构成本与偏离带",
+          "disabled": false,
+          "title": null,
+          "series": 3,
+          "signals": 21,
+          "legendText": "指标图例 · VWAP 机构成本与偏离带 主图 · VWAP上轨 主图 · VWAP(20) 主图 · VWAP下轨 预览信号 21 个",
+          "pixelsSha256": "e01c8dc51966b5a9715f785899b20126cd9db72cbcbb1c48d13b6c6e5190fe18",
+          "afterClear": 0
+        },
+        {
+          "value": "tpl:08_atr_risk_planner_levels",
+          "label": "ATR 动态止损止盈标尺",
+          "disabled": false,
+          "title": null,
+          "series": 2,
+          "signals": 0,
+          "legendText": "指标图例 · ATR 动态止损止盈标尺 主图 · 止损参考轨 (-2.0ATR) 主图 · 目标止盈轨 (2.5R) 预览信号 0 个",
+          "pixelsSha256": "961bb8887ee55a5c09cd8909a41c4e51bdec8cd7d71e0a9761120db55b4b57ab",
+          "afterClear": 0
+        }
+      ],
+      "allValid": true,
+      "detectedBarText": null,
+      "explicitFallback": false,
+      "conclusion": "PASS: all 8 options worked on actual 60m bars."
+    },
+    {
+      "id": "AAPL-hourly-fallback",
+      "captures": [
+        {
+          "url": "http://127.0.0.1:3010/api/trend/analyze/AAPL?interval=4h&period=6mo",
+          "status": 200,
+          "requested": "4h",
+          "effective": "1d",
+          "bars": 124
+        },
+        {
+          "url": "http://127.0.0.1:3010/api/trend/analyze/AAPL?interval=60m&period=1mo",
+          "status": 200,
+          "requested": "60m",
+          "effective": "1d",
+          "bars": 19
+        }
+      ],
+      "notice4": "当前上游 4 小时 K 线暂不可用，主图已自动回退展示日线结构。",
+      "notice1": "当前上游 60 分钟 K 线暂不可用，主图已自动回退展示日线结构。",
+      "conclusion": "PASS: unsupported hourly data is explicitly explained and daily fallback is disclosed."
+    },
+    {
+      "id": "0700HK-no-trend-data",
+      "path": "http://127.0.0.1:3010/trend?symbol=0700.HK",
+      "hkReason": [
+        "策略中心 信号中心 模拟交易 系统设置 本地研究模式 系统明确报告降级 收起侧边栏 QuantPilot AI 美股 港股 A股 加密 美股周末休市 纳斯达克 不可用 — 搜索股票代码、名称、市场与管理命令 ⌘K K线趋势 刷新 工作标签 AAPL BTC-USDT 0700.HK 新标签 自选股 (12) 行情 代码/名称 最新价 涨跌幅 NVDA 英伟达 NVIDIA 不可用 不可用 AAPL 苹果 Apple 不可用 不可用 MSFT 微软 Microso",
+        "ft 不可用 不可用 TSLA 特斯拉 Tesla 不可用 不可用 AVGO 博通 Broadcom 不可用 不可用 AMD 超威半导体 AMD 不可用 不可用 META Meta Platforms 不可用 不可用 GOOGL 谷歌 Alphabet 不可用 不可用 AMZN 亚马逊 Amazon 不可用 不可用 SPY 标普 500 ETF 不可用 不可用 QQQ 纳指 100 ETF 不可用 不可用 0700.HK 腾讯控股 不可用 不可用 自选雷达",
+        "40 -2.17% 今开 HK$339.00 最高 HK$346.00 成交量 2,483.39万 昨收 HK$341.80 最低 HK$334.20 成交额 不可用 加入自选 日线 4小时 1小时 周线 月线 指标 画线 历史回放 正在计算 0700.HK 的 K 线与成交量… 交易信号 指标详情 历史复盘 未标注 正在同步买卖点 K 线加载完成后自动填充信号清单"
+      ],
+      "hasChart": false,
+      "conclusion": "BLOCKED: real local database has HK rows but the authorized API returns NO_TREND_DATA; four-market indicator matrix cannot be completed."
+    }
+  ],
+  "errors": [],
+  "badResponses": []
+}

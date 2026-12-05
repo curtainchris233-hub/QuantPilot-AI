@@ -1,0 +1,2001 @@
+{
+  "capturedAt": "2026-12-05T00:18:54.581Z",
+  "runLabel": "local-before",
+  "baseUrl": "http://127.0.0.1:3109",
+  "viewport": {
+    "width": 1440,
+    "height": 900
+  },
+  "colorScheme": "light",
+  "axeTags": [
+    "wcag2a",
+    "wcag2aa"
+  ],
+  "routes": [
+    {
+      "name": "home",
+      "label": "首页",
+      "path": "/",
+      "url": "http://127.0.0.1:3109/",
+      "status": 200,
+      "title": "QuantPilot AI · 跨市场可追溯投研与量化策略验证工作台",
+      "h1": "我的投资工作台",
+      "overflowPx": 0,
+      "pageErrors": [],
+      "consoleErrors": [],
+      "initial": {
+        "violations": [],
+        "blockingIds": []
+      },
+      "searchEmpty": {
+        "violations": [
+          {
+            "id": "aria-valid-attr-value",
+            "impact": "critical",
+            "help": "ARIA attributes must conform to valid values",
+            "nodes": [
+              {
+                "target": [
+                  "#glacier-global-search"
+                ],
+                "html": "<input id=\"glacier-global-searc...\" role=\"combobox\" aria-expanded=\"true\" aria-controls=\"glacier-global-searc...\" aria-autocomplete=\"list\" aria-busy=\"false\" placeholder=\"搜代码、名称或输入「管理员登录」\" autocomplete=\"off\" spellcheck=\"false\" class=\"w-full min-w-0 bg-tr...\" value=\"\" style=\"\">",
+                "summary": "Fix all of the following:\n  Invalid ARIA attribute value: aria-controls=\"glacier-global-search-listbox\""
+              }
+            ]
+          }
+        ],
+        "blockingIds": [
+          "aria-valid-attr-value"
+        ]
+      },
+      "searchQuery": {
+        "violations": [],
+        "blockingIds": []
+      },
+      "signalsBrief": null,
+      "settingsData": null,
+      "searchState": {
+        "empty": {
+          "expanded": "true",
+          "controls": "glacier-global-search-listbox",
+          "controlsTargetExists": false,
+          "activeDescendant": null,
+          "activeDescendantExists": false,
+          "listboxCount": 0,
+          "optionCount": 0
+        },
+        "query": {
+          "expanded": "true",
+          "controls": "glacier-global-search-listbox",
+          "controlsTargetExists": true,
+          "activeDescendant": "glacier-global-search-listbox-option-0",
+          "activeDescendantExists": true,
+          "listboxCount": 2,
+          "optionCount": 2
+        }
+      },
+      "contrast": {
+        "initial": [
+          {
+            "phrase": "美股 SPDR 行业 ETF 等权矩阵",
+            "found": true,
+            "text": "美股 SPDR 行业 ETF 等权矩阵（近 1 日）· 悬停或点击查看板块现价与评分",
+            "color": "rgb(85, 99, 119)",
+            "backgroundColor": [
+              249.75,
+              251.25,
+              253.5,
+              1
+            ],
+            "fontSize": "12px",
+            "fontWeight": "400",
+            "ratio": 5.91
+          },
+          {
+            "phrase": "美股 SPDR 行业 ETF 等权重",
+            "found": true,
+            "text": "美股 SPDR 行业 ETF 等权重 · 更新 08:18:58",
+            "color": "rgb(85, 99, 119)",
+            "backgroundColor": [
+              255,
+              255,
+              255,
+              1
+            ],
+            "fontSize": "12px",
+            "fontWeight": "400",
+            "ratio": 6.11
+          },
+          {
+            "phrase": "更新 12-",
+            "found": true,
+            "text": "数据更新 12-05 06:15",
+            "color": "rgb(85, 99, 119)",
+            "backgroundColor": [
+              243,
+              246,
+              252,
+              1
+            ],
+            "fontSize": "12px",
+            "fontWeight": "400",
+            "ratio": 5.64
+          }
+        ],
+        "searchEmpty": [
+          {
+            "phrase": "美股 SPDR 行业 ETF 等权矩阵",
+            "found": true,
+            "text": "美股 SPDR 行业 ETF 等权矩阵（近 1 日）· 悬停或点击查看板块现价与评分",
+            "color": "rgb(85, 99, 119)",
+            "backgroundColor": [
+              249.75,
+              251.25,
+              253.5,
+              1
+            ],
+            "fontSize": "12px",
+            "fontWeight": "400",
+            "ratio": 5.91
+          },
+          {
+            "phrase": "美股 SPDR 行业 ETF 等权重",
+            "found": true,
+            "text": "美股 SPDR 行业 ETF 等权重 · 更新 08:18:58",
+            "color": "rgb(85, 99, 119)",
+            "backgroundColor": [
+              255,
+              255,
+              255,
+              1
+            ],
+            "fontSize": "12px",
+            "fontWeight": "400",
+            "ratio": 6.11
+          },
+          {
+            "phrase": "更新 12-",
+            "found": true,
+            "text": "数据更新 12-05 06:15",
+            "color": "rgb(85, 99, 119)",
+            "backgroundColor": [
+              243,
+              246,
+              252,
+              1
+            ],
+            "fontSize": "12px",
+            "fontWeight": "400",
+            "ratio": 5.64
+          },
+          {
+            "phrase": "最近查看",
+            "found": false
+          },
+          {
+            "phrase": "常用跨市场快捷项",
+            "found": true,
+            "text": "常用跨市场快捷项",
+            "color": "rgb(85, 99, 119)",
+            "backgroundColor": [
+              255,
+              255,
+              255,
+              1
+            ],
+            "fontSize": "12px",
+            "fontWeight": "500",
+            "ratio": 6.11
+          },
+          {
+            "phrase": "不是后端搜索结果",
+            "found": true,
+            "text": "不是后端搜索结果",
+            "color": "rgb(85, 99, 119)",
+            "backgroundColor": [
+              255,
+              255,
+              255,
+              1
+            ],
+            "fontSize": "12px",
+            "fontWeight": "500",
+            "ratio": 6.11
+          },
+          {
+            "phrase": "英伟达",
+            "found": true,
+            "text": "英伟达",
+            "color": "rgb(85, 99, 119)",
+            "backgroundColor": [
+              249.05,
+              250.75,
+              253.3,
+              1
+            ],
+            "fontSize": "12px",
+            "fontWeight": "400",
+            "ratio": 5.88
+          },
+          {
+            "phrase": "苹果",
+            "found": true,
+            "text": "苹果",
+            "color": "rgb(85, 99, 119)",
+            "backgroundColor": [
+              249.05,
+              250.75,
+              253.3,
+              1
+            ],
+            "fontSize": "12px",
+            "fontWeight": "400",
+            "ratio": 5.88
+          },
+          {
+            "phrase": "微软",
+            "found": true,
+            "text": "微软",
+            "color": "rgb(85, 99, 119)",
+            "backgroundColor": [
+              249.05,
+              250.75,
+              253.3,
+              1
+            ],
+            "fontSize": "12px",
+            "fontWeight": "400",
+            "ratio": 5.88
+          },
+          {
+            "phrase": "超威半导体",
+            "found": true,
+            "text": "超威半导体",
+            "color": "rgb(85, 99, 119)",
+            "backgroundColor": [
+              249.05,
+              250.75,
+              253.3,
+              1
+            ],
+            "fontSize": "12px",
+            "fontWeight": "400",
+            "ratio": 5.88
+          }
+        ],
+        "searchQuery": [
+          {
+            "phrase": "美股 SPDR 行业 ETF 等权矩阵",
+            "found": true,
+            "text": "美股 SPDR 行业 ETF 等权矩阵（近 1 日）· 悬停或点击查看板块现价与评分",
+            "color": "rgb(85, 99, 119)",
+            "backgroundColor": [
+              249.75,
+              251.25,
+              253.5,
+              1
+            ],
+            "fontSize": "12px",
+            "fontWeight": "400",
+            "ratio": 5.91
+          },
+          {
+            "phrase": "美股 SPDR 行业 ETF 等权重",
+            "found": true,
+            "text": "美股 SPDR 行业 ETF 等权重 · 更新 08:18:58",
+            "color": "rgb(85, 99, 119)",
+            "backgroundColor": [
+              255,
+              255,
+              255,
+              1
+            ],
+            "fontSize": "12px",
+            "fontWeight": "400",
+            "ratio": 6.11
+          },
+          {
+            "phrase": "更新 12-",
+            "found": true,
+            "text": "数据更新 12-05 06:15",
+            "color": "rgb(85, 99, 119)",
+            "backgroundColor": [
+              243,
+              246,
+              252,
+              1
+            ],
+            "fontSize": "12px",
+            "fontWeight": "400",
+            "ratio": 5.64
+          },
+          {
+            "phrase": "最近查看",
+            "found": false
+          },
+          {
+            "phrase": "常用跨市场快捷项",
+            "found": false
+          },
+          {
+            "phrase": "不是后端搜索结果",
+            "found": false
+          },
+          {
+            "phrase": "英伟达",
+            "found": false
+          },
+          {
+            "phrase": "苹果",
+            "found": false
+          },
+          {
+            "phrase": "微软",
+            "found": false
+          },
+          {
+            "phrase": "超威半导体",
+            "found": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "screener",
+      "label": "选股雷达",
+      "path": "/screener",
+      "url": "http://127.0.0.1:3109/screener",
+      "status": 200,
+      "title": "选股雷达 · 跨市场多因子与主题池扫描 · QuantPilot AI",
+      "h1": "选股雷达",
+      "overflowPx": 0,
+      "pageErrors": [],
+      "consoleErrors": [],
+      "initial": {
+        "violations": [],
+        "blockingIds": []
+      },
+      "searchEmpty": {
+        "violations": [
+          {
+            "id": "aria-valid-attr-value",
+            "impact": "critical",
+            "help": "ARIA attributes must conform to valid values",
+            "nodes": [
+              {
+                "target": [
+                  "#glacier-global-search"
+                ],
+                "html": "<input id=\"glacier-global-searc...\" role=\"combobox\" aria-expanded=\"true\" aria-controls=\"glacier-global-searc...\" aria-autocomplete=\"list\" aria-busy=\"false\" placeholder=\"搜代码、名称或输入「管理员登录」\" autocomplete=\"off\" spellcheck=\"false\" class=\"w-full min-w-0 bg-tr...\" value=\"\" style=\"\">",
+                "summary": "Fix all of the following:\n  Invalid ARIA attribute value: aria-controls=\"glacier-global-search-listbox\""
+              }
+            ]
+          }
+        ],
+        "blockingIds": [
+          "aria-valid-attr-value"
+        ]
+      },
+      "searchQuery": {
+        "violations": [],
+        "blockingIds": []
+      },
+      "signalsBrief": null,
+      "settingsData": null,
+      "searchState": {
+        "empty": {
+          "expanded": "true",
+          "controls": "glacier-global-search-listbox",
+          "controlsTargetExists": false,
+          "activeDescendant": null,
+          "activeDescendantExists": false,
+          "listboxCount": 0,
+          "optionCount": 0
+        },
+        "query": {
+          "expanded": "true",
+          "controls": "glacier-global-search-listbox",
+          "controlsTargetExists": true,
+          "activeDescendant": "glacier-global-search-listbox-option-0",
+          "activeDescendantExists": true,
+          "listboxCount": 2,
+          "optionCount": 2
+        }
+      },
+      "contrast": {
+        "initial": [],
+        "searchEmpty": [
+          {
+            "phrase": "最近查看",
+            "found": false
+          },
+          {
+            "phrase": "常用跨市场快捷项",
+            "found": true,
+            "text": "常用跨市场快捷项",
+            "color": "rgb(85, 99, 119)",
+            "backgroundColor": [
+              255,
+              255,
+              255,
+              1
+            ],
+            "fontSize": "12px",
+            "fontWeight": "500",
+            "ratio": 6.11
+          },
+          {
+            "phrase": "不是后端搜索结果",
+            "found": true,
+            "text": "不是后端搜索结果",
+            "color": "rgb(85, 99, 119)",
+            "backgroundColor": [
+              255,
+              255,
+              255,
+              1
+            ],
+            "fontSize": "12px",
+            "fontWeight": "500",
+            "ratio": 6.11
+          },
+          {
+            "phrase": "英伟达",
+            "found": true,
+            "text": "英伟达",
+            "color": "rgb(85, 99, 119)",
+            "backgroundColor": [
+              249.05,
+              250.75,
+              253.3,
+              1
+            ],
+            "fontSize": "12px",
+            "fontWeight": "400",
+            "ratio": 5.88
+          },
+          {
+            "phrase": "苹果",
+            "found": true,
+            "text": "苹果",
+            "color": "rgb(85, 99, 119)",
+            "backgroundColor": [
+              249.05,
+              250.75,
+              253.3,
+              1
+            ],
+            "fontSize": "12px",
+            "fontWeight": "400",
+            "ratio": 5.88
+          },
+          {
+            "phrase": "微软",
+            "found": true,
+            "text": "微软",
+            "color": "rgb(85, 99, 119)",
+            "backgroundColor": [
+              249.05,
+              250.75,
+              253.3,
+              1
+            ],
+            "fontSize": "12px",
+            "fontWeight": "400",
+            "ratio": 5.88
+          },
+          {
+            "phrase": "超威半导体",
+            "found": true,
+            "text": "超威半导体",
+            "color": "rgb(85, 99, 119)",
+            "backgroundColor": [
+              249.05,
+              250.75,
+              253.3,
+              1
+            ],
+            "fontSize": "12px",
+            "fontWeight": "400",
+            "ratio": 5.88
+          }
+        ],
+        "searchQuery": [
+          {
+            "phrase": "最近查看",
+            "found": false
+          },
+          {
+            "phrase": "常用跨市场快捷项",
+            "found": false
+          },
+          {
+            "phrase": "不是后端搜索结果",
+            "found": false
+          },
+          {
+            "phrase": "英伟达",
+            "found": false
+          },
+          {
+            "phrase": "苹果",
+            "found": false
+          },
+          {
+            "phrase": "微软",
+            "found": false
+          },
+          {
+            "phrase": "超威半导体",
+            "found": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "trend",
+      "label": "K线趋势",
+      "path": "/trend",
+      "url": "http://127.0.0.1:3109/trend",
+      "status": 200,
+      "title": "K 线趋势 · 缠论结构与历史回放工作台 · QuantPilot AI",
+      "h1": "K线趋势",
+      "overflowPx": 0,
+      "pageErrors": [],
+      "consoleErrors": [],
+      "initial": {
+        "violations": [],
+        "blockingIds": []
+      },
+      "searchEmpty": {
+        "violations": [
+          {
+            "id": "aria-valid-attr-value",
+            "impact": "critical",
+            "help": "ARIA attributes must conform to valid values",
+            "nodes": [
+              {
+                "target": [
+                  "#glacier-global-search"
+                ],
+                "html": "<input id=\"glacier-global-searc...\" role=\"combobox\" aria-expanded=\"true\" aria-controls=\"glacier-global-searc...\" aria-autocomplete=\"list\" aria-busy=\"false\" placeholder=\"搜代码、名称或输入「管理员登录」\" autocomplete=\"off\" spellcheck=\"false\" class=\"w-full min-w-0 bg-tr...\" value=\"\" style=\"\">",
+                "summary": "Fix all of the following:\n  Invalid ARIA attribute value: aria-controls=\"glacier-global-search-listbox\""
+              }
+            ]
+          }
+        ],
+        "blockingIds": [
+          "aria-valid-attr-value"
+        ]
+      },
+      "searchQuery": {
+        "violations": [],
+        "blockingIds": []
+      },
+      "signalsBrief": null,
+      "settingsData": null,
+      "searchState": {
+        "empty": {
+          "expanded": "true",
+          "controls": "glacier-global-search-listbox",
+          "controlsTargetExists": false,
+          "activeDescendant": null,
+          "activeDescendantExists": false,
+          "listboxCount": 0,
+          "optionCount": 0
+        },
+        "query": {
+          "expanded": "true",
+          "controls": "glacier-global-search-listbox",
+          "controlsTargetExists": true,
+          "activeDescendant": "glacier-global-search-listbox-option-0",
+          "activeDescendantExists": true,
+          "listboxCount": 2,
+          "optionCount": 2
+        }
+      },
+      "contrast": {
+        "initial": [],
+        "searchEmpty": [
+          {
+            "phrase": "最近查看",
+            "found": false
+          },
+          {
+            "phrase": "常用跨市场快捷项",
+            "found": true,
+            "text": "常用跨市场快捷项",
+            "color": "rgb(85, 99, 119)",
+            "backgroundColor": [
+              255,
+              255,
+              255,
+              1
+            ],
+            "fontSize": "12px",
+            "fontWeight": "500",
+            "ratio": 6.11
+          },
+          {
+            "phrase": "不是后端搜索结果",
+            "found": true,
+            "text": "不是后端搜索结果",
+            "color": "rgb(85, 99, 119)",
+            "backgroundColor": [
+              255,
+              255,
+              255,
+              1
+            ],
+            "fontSize": "12px",
+            "fontWeight": "500",
+            "ratio": 6.11
+          },
+          {
+            "phrase": "英伟达",
+            "found": true,
+            "text": "英伟达",
+            "color": "rgb(85, 99, 119)",
+            "backgroundColor": [
+              249.05,
+              250.75,
+              253.3,
+              1
+            ],
+            "fontSize": "12px",
+            "fontWeight": "400",
+            "ratio": 5.88
+          },
+          {
+            "phrase": "苹果",
+            "found": true,
+            "text": "苹果",
+            "color": "rgb(85, 99, 119)",
+            "backgroundColor": [
+              249.05,
+              250.75,
+              253.3,
+              1
+            ],
+            "fontSize": "12px",
+            "fontWeight": "400",
+            "ratio": 5.88
+          },
+          {
+            "phrase": "微软",
+            "found": true,
+            "text": "微软",
+            "color": "rgb(85, 99, 119)",
+            "backgroundColor": [
+              249.05,
+              250.75,
+              253.3,
+              1
+            ],
+            "fontSize": "12px",
+            "fontWeight": "400",
+            "ratio": 5.88
+          },
+          {
+            "phrase": "超威半导体",
+            "found": true,
+            "text": "超威半导体",
+            "color": "rgb(85, 99, 119)",
+            "backgroundColor": [
+              249.05,
+              250.75,
+              253.3,
+              1
+            ],
+            "fontSize": "12px",
+            "fontWeight": "400",
+            "ratio": 5.88
+          }
+        ],
+        "searchQuery": [
+          {
+            "phrase": "最近查看",
+            "found": false
+          },
+          {
+            "phrase": "常用跨市场快捷项",
+            "found": false
+          },
+          {
+            "phrase": "不是后端搜索结果",
+            "found": false
+          },
+          {
+            "phrase": "英伟达",
+            "found": true,
+            "text": "英伟达 NVIDIA",
+            "color": "rgb(85, 99, 119)",
+            "backgroundColor": [
+              245.55,
+              248.25,
+              255,
+              1
+            ],
+            "fontSize": "12px",
+            "fontWeight": "400",
+            "ratio": 5.76
+          },
+          {
+            "phrase": "苹果",
+            "found": true,
+            "text": "苹果 Apple",
+            "color": "rgb(85, 99, 119)",
+            "backgroundColor": [
+              255,
+              255,
+              255,
+              1
+            ],
+            "fontSize": "12px",
+            "fontWeight": "400",
+            "ratio": 6.11
+          },
+          {
+            "phrase": "微软",
+            "found": true,
+            "text": "微软 Microsoft",
+            "color": "rgb(85, 99, 119)",
+            "backgroundColor": [
+              255,
+              255,
+              255,
+              1
+            ],
+            "fontSize": "12px",
+            "fontWeight": "400",
+            "ratio": 6.11
+          },
+          {
+            "phrase": "超威半导体",
+            "found": true,
+            "text": "超威半导体 AMD",
+            "color": "rgb(85, 99, 119)",
+            "backgroundColor": [
+              255,
+              255,
+              255,
+              1
+            ],
+            "fontSize": "12px",
+            "fontWeight": "400",
+            "ratio": 6.11
+          }
+        ]
+      }
+    },
+    {
+      "name": "predictions",
+      "label": "投研分析",
+      "path": "/predictions?view=report",
+      "url": "http://127.0.0.1:3109/predictions?view=report",
+      "status": 200,
+      "title": "投研分析 · 五维量化体检、AI 研报与走势情景 · QuantPilot AI",
+      "h1": "投研分析",
+      "overflowPx": 0,
+      "pageErrors": [],
+      "consoleErrors": [],
+      "initial": {
+        "violations": [],
+        "blockingIds": []
+      },
+      "searchEmpty": {
+        "violations": [
+          {
+            "id": "aria-valid-attr-value",
+            "impact": "critical",
+            "help": "ARIA attributes must conform to valid values",
+            "nodes": [
+              {
+                "target": [
+                  "#glacier-global-search"
+                ],
+                "html": "<input id=\"glacier-global-searc...\" role=\"combobox\" aria-expanded=\"true\" aria-controls=\"glacier-global-searc...\" aria-autocomplete=\"list\" aria-busy=\"false\" placeholder=\"搜代码、名称或输入「管理员登录」\" autocomplete=\"off\" spellcheck=\"false\" class=\"w-full min-w-0 bg-tr...\" value=\"\" style=\"\">",
+                "summary": "Fix all of the following:\n  Invalid ARIA attribute value: aria-controls=\"glacier-global-search-listbox\""
+              }
+            ]
+          }
+        ],
+        "blockingIds": [
+          "aria-valid-attr-value"
+        ]
+      },
+      "searchQuery": {
+        "violations": [],
+        "blockingIds": []
+      },
+      "signalsBrief": null,
+      "settingsData": null,
+      "searchState": {
+        "empty": {
+          "expanded": "true",
+          "controls": "glacier-global-search-listbox",
+          "controlsTargetExists": false,
+          "activeDescendant": null,
+          "activeDescendantExists": false,
+          "listboxCount": 0,
+          "optionCount": 0
+        },
+        "query": {
+          "expanded": "true",
+          "controls": "glacier-global-search-listbox",
+          "controlsTargetExists": true,
+          "activeDescendant": "glacier-global-search-listbox-option-0",
+          "activeDescendantExists": true,
+          "listboxCount": 2,
+          "optionCount": 2
+        }
+      },
+      "contrast": {
+        "initial": [],
+        "searchEmpty": [
+          {
+            "phrase": "最近查看",
+            "found": true,
+            "text": "最近查看",
+            "color": "rgb(85, 99, 119)",
+            "backgroundColor": [
+              255,
+              255,
+              255,
+              1
+            ],
+            "fontSize": "12px",
+            "fontWeight": "500",
+            "ratio": 6.11
+          },
+          {
+            "phrase": "常用跨市场快捷项",
+            "found": true,
+            "text": "常用跨市场快捷项",
+            "color": "rgb(85, 99, 119)",
+            "backgroundColor": [
+              255,
+              255,
+              255,
+              1
+            ],
+            "fontSize": "12px",
+            "fontWeight": "500",
+            "ratio": 6.11
+          },
+          {
+            "phrase": "不是后端搜索结果",
+            "found": true,
+            "text": "不是后端搜索结果",
+            "color": "rgb(85, 99, 119)",
+            "backgroundColor": [
+              255,
+              255,
+              255,
+              1
+            ],
+            "fontSize": "12px",
+            "fontWeight": "500",
+            "ratio": 6.11
+          },
+          {
+            "phrase": "英伟达",
+            "found": true,
+            "text": "英伟达",
+            "color": "rgb(85, 99, 119)",
+            "backgroundColor": [
+              249.05,
+              250.75,
+              253.3,
+              1
+            ],
+            "fontSize": "12px",
+            "fontWeight": "400",
+            "ratio": 5.88
+          },
+          {
+            "phrase": "苹果",
+            "found": true,
+            "text": "苹果",
+            "color": "rgb(85, 99, 119)",
+            "backgroundColor": [
+              249.05,
+              250.75,
+              253.3,
+              1
+            ],
+            "fontSize": "12px",
+            "fontWeight": "400",
+            "ratio": 5.88
+          },
+          {
+            "phrase": "微软",
+            "found": true,
+            "text": "微软",
+            "color": "rgb(85, 99, 119)",
+            "backgroundColor": [
+              249.05,
+              250.75,
+              253.3,
+              1
+            ],
+            "fontSize": "12px",
+            "fontWeight": "400",
+            "ratio": 5.88
+          },
+          {
+            "phrase": "超威半导体",
+            "found": true,
+            "text": "超威半导体",
+            "color": "rgb(85, 99, 119)",
+            "backgroundColor": [
+              249.05,
+              250.75,
+              253.3,
+              1
+            ],
+            "fontSize": "12px",
+            "fontWeight": "400",
+            "ratio": 5.88
+          }
+        ],
+        "searchQuery": [
+          {
+            "phrase": "最近查看",
+            "found": false
+          },
+          {
+            "phrase": "常用跨市场快捷项",
+            "found": false
+          },
+          {
+            "phrase": "不是后端搜索结果",
+            "found": false
+          },
+          {
+            "phrase": "英伟达",
+            "found": true,
+            "text": "英伟达（美股）",
+            "color": "rgb(51, 65, 85)",
+            "backgroundColor": [
+              255,
+              255,
+              255,
+              1
+            ],
+            "fontSize": "12.5px",
+            "fontWeight": "400",
+            "ratio": 10.35
+          },
+          {
+            "phrase": "苹果",
+            "found": false
+          },
+          {
+            "phrase": "微软",
+            "found": false
+          },
+          {
+            "phrase": "超威半导体",
+            "found": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "strategy",
+      "label": "策略中心",
+      "path": "/strategy",
+      "url": "http://127.0.0.1:3109/strategy",
+      "status": 200,
+      "title": "策略中心 · 四步检验、因子与组合回测 · QuantPilot AI",
+      "h1": "策略中心",
+      "overflowPx": 0,
+      "pageErrors": [],
+      "consoleErrors": [],
+      "initial": {
+        "violations": [],
+        "blockingIds": []
+      },
+      "searchEmpty": {
+        "violations": [
+          {
+            "id": "aria-valid-attr-value",
+            "impact": "critical",
+            "help": "ARIA attributes must conform to valid values",
+            "nodes": [
+              {
+                "target": [
+                  "#glacier-global-search"
+                ],
+                "html": "<input id=\"glacier-global-searc...\" role=\"combobox\" aria-expanded=\"true\" aria-controls=\"glacier-global-searc...\" aria-autocomplete=\"list\" aria-busy=\"false\" placeholder=\"搜代码、名称或输入「管理员登录」\" autocomplete=\"off\" spellcheck=\"false\" class=\"w-full min-w-0 bg-tr...\" value=\"\" style=\"\">",
+                "summary": "Fix all of the following:\n  Invalid ARIA attribute value: aria-controls=\"glacier-global-search-listbox\""
+              }
+            ]
+          }
+        ],
+        "blockingIds": [
+          "aria-valid-attr-value"
+        ]
+      },
+      "searchQuery": {
+        "violations": [],
+        "blockingIds": []
+      },
+      "signalsBrief": null,
+      "settingsData": null,
+      "searchState": {
+        "empty": {
+          "expanded": "true",
+          "controls": "glacier-global-search-listbox",
+          "controlsTargetExists": false,
+          "activeDescendant": null,
+          "activeDescendantExists": false,
+          "listboxCount": 0,
+          "optionCount": 0
+        },
+        "query": {
+          "expanded": "true",
+          "controls": "glacier-global-search-listbox",
+          "controlsTargetExists": true,
+          "activeDescendant": "glacier-global-search-listbox-option-0",
+          "activeDescendantExists": true,
+          "listboxCount": 2,
+          "optionCount": 2
+        }
+      },
+      "contrast": {
+        "initial": [],
+        "searchEmpty": [
+          {
+            "phrase": "最近查看",
+            "found": true,
+            "text": "最近查看",
+            "color": "rgb(85, 99, 119)",
+            "backgroundColor": [
+              255,
+              255,
+              255,
+              1
+            ],
+            "fontSize": "12px",
+            "fontWeight": "500",
+            "ratio": 6.11
+          },
+          {
+            "phrase": "常用跨市场快捷项",
+            "found": true,
+            "text": "常用跨市场快捷项",
+            "color": "rgb(85, 99, 119)",
+            "backgroundColor": [
+              255,
+              255,
+              255,
+              1
+            ],
+            "fontSize": "12px",
+            "fontWeight": "500",
+            "ratio": 6.11
+          },
+          {
+            "phrase": "不是后端搜索结果",
+            "found": true,
+            "text": "不是后端搜索结果",
+            "color": "rgb(85, 99, 119)",
+            "backgroundColor": [
+              255,
+              255,
+              255,
+              1
+            ],
+            "fontSize": "12px",
+            "fontWeight": "500",
+            "ratio": 6.11
+          },
+          {
+            "phrase": "英伟达",
+            "found": true,
+            "text": "英伟达",
+            "color": "rgb(85, 99, 119)",
+            "backgroundColor": [
+              249.05,
+              250.75,
+              253.3,
+              1
+            ],
+            "fontSize": "12px",
+            "fontWeight": "400",
+            "ratio": 5.88
+          },
+          {
+            "phrase": "苹果",
+            "found": true,
+            "text": "苹果",
+            "color": "rgb(85, 99, 119)",
+            "backgroundColor": [
+              249.05,
+              250.75,
+              253.3,
+              1
+            ],
+            "fontSize": "12px",
+            "fontWeight": "400",
+            "ratio": 5.88
+          },
+          {
+            "phrase": "微软",
+            "found": true,
+            "text": "微软",
+            "color": "rgb(85, 99, 119)",
+            "backgroundColor": [
+              249.05,
+              250.75,
+              253.3,
+              1
+            ],
+            "fontSize": "12px",
+            "fontWeight": "400",
+            "ratio": 5.88
+          },
+          {
+            "phrase": "超威半导体",
+            "found": true,
+            "text": "超威半导体",
+            "color": "rgb(85, 99, 119)",
+            "backgroundColor": [
+              249.05,
+              250.75,
+              253.3,
+              1
+            ],
+            "fontSize": "12px",
+            "fontWeight": "400",
+            "ratio": 5.88
+          }
+        ],
+        "searchQuery": [
+          {
+            "phrase": "最近查看",
+            "found": false
+          },
+          {
+            "phrase": "常用跨市场快捷项",
+            "found": false
+          },
+          {
+            "phrase": "不是后端搜索结果",
+            "found": false
+          },
+          {
+            "phrase": "英伟达",
+            "found": false
+          },
+          {
+            "phrase": "苹果",
+            "found": false
+          },
+          {
+            "phrase": "微软",
+            "found": false
+          },
+          {
+            "phrase": "超威半导体",
+            "found": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "signals",
+      "label": "信号中心",
+      "path": "/signals",
+      "url": "http://127.0.0.1:3109/signals",
+      "status": 200,
+      "title": "信号中心 · 今日买卖机会、实战早晚报与胜率账本 · QuantPilot AI",
+      "h1": "信号中心",
+      "overflowPx": 0,
+      "pageErrors": [],
+      "consoleErrors": [],
+      "initial": {
+        "violations": [],
+        "blockingIds": []
+      },
+      "searchEmpty": {
+        "violations": [
+          {
+            "id": "aria-valid-attr-value",
+            "impact": "critical",
+            "help": "ARIA attributes must conform to valid values",
+            "nodes": [
+              {
+                "target": [
+                  "#glacier-global-search"
+                ],
+                "html": "<input id=\"glacier-global-searc...\" role=\"combobox\" aria-expanded=\"true\" aria-controls=\"glacier-global-searc...\" aria-autocomplete=\"list\" aria-busy=\"false\" placeholder=\"搜代码、名称或输入「管理员登录」\" autocomplete=\"off\" spellcheck=\"false\" class=\"w-full min-w-0 bg-tr...\" value=\"\" style=\"\">",
+                "summary": "Fix all of the following:\n  Invalid ARIA attribute value: aria-controls=\"glacier-global-search-listbox\""
+              }
+            ]
+          }
+        ],
+        "blockingIds": [
+          "aria-valid-attr-value"
+        ]
+      },
+      "searchQuery": {
+        "violations": [],
+        "blockingIds": []
+      },
+      "signalsBrief": {
+        "violations": [],
+        "blockingIds": [],
+        "contrast": [
+          {
+            "phrase": "每日 08:00 实战早晚报",
+            "found": true,
+            "text": "每日 08:00 实战早晚报",
+            "color": "rgb(255, 255, 255)",
+            "backgroundColor": [
+              234.6,
+              243.95,
+              252.45,
+              1
+            ],
+            "fontSize": "12.5px",
+            "fontWeight": "500",
+            "ratio": 1.11
+          },
+          {
+            "phrase": "弱势市况明确提示",
+            "found": true,
+            "text": "弱势市况明确提示「管住手」· 站内每日自动生成（管理员可配置邮件外发）",
+            "color": "rgb(85, 99, 119)",
+            "backgroundColor": [
+              255,
+              255,
+              255,
+              1
+            ],
+            "fontSize": "12px",
+            "fontWeight": "400",
+            "ratio": 6.11
+          },
+          {
+            "phrase": "点击左侧列表中的任意一条信号",
+            "found": false
+          }
+        ]
+      },
+      "settingsData": null,
+      "searchState": {
+        "empty": {
+          "expanded": "true",
+          "controls": "glacier-global-search-listbox",
+          "controlsTargetExists": false,
+          "activeDescendant": null,
+          "activeDescendantExists": false,
+          "listboxCount": 0,
+          "optionCount": 0
+        },
+        "query": {
+          "expanded": "true",
+          "controls": "glacier-global-search-listbox",
+          "controlsTargetExists": true,
+          "activeDescendant": "glacier-global-search-listbox-option-0",
+          "activeDescendantExists": true,
+          "listboxCount": 2,
+          "optionCount": 2
+        }
+      },
+      "contrast": {
+        "initial": [
+          {
+            "phrase": "每日 08:00 实战早晚报",
+            "found": false
+          },
+          {
+            "phrase": "弱势市况明确提示",
+            "found": false
+          },
+          {
+            "phrase": "点击左侧列表中的任意一条信号",
+            "found": false
+          }
+        ],
+        "searchEmpty": [
+          {
+            "phrase": "每日 08:00 实战早晚报",
+            "found": true,
+            "text": "每日 08:00 实战早晚报",
+            "color": "rgb(255, 255, 255)",
+            "backgroundColor": [
+              234.6,
+              243.95,
+              252.45,
+              1
+            ],
+            "fontSize": "12.5px",
+            "fontWeight": "500",
+            "ratio": 1.11
+          },
+          {
+            "phrase": "弱势市况明确提示",
+            "found": true,
+            "text": "弱势市况明确提示「管住手」· 站内每日自动生成（管理员可配置邮件外发）",
+            "color": "rgb(85, 99, 119)",
+            "backgroundColor": [
+              255,
+              255,
+              255,
+              1
+            ],
+            "fontSize": "12px",
+            "fontWeight": "400",
+            "ratio": 6.11
+          },
+          {
+            "phrase": "点击左侧列表中的任意一条信号",
+            "found": false
+          },
+          {
+            "phrase": "最近查看",
+            "found": true,
+            "text": "最近查看",
+            "color": "rgb(85, 99, 119)",
+            "backgroundColor": [
+              255,
+              255,
+              255,
+              1
+            ],
+            "fontSize": "12px",
+            "fontWeight": "500",
+            "ratio": 6.11
+          },
+          {
+            "phrase": "常用跨市场快捷项",
+            "found": true,
+            "text": "常用跨市场快捷项",
+            "color": "rgb(85, 99, 119)",
+            "backgroundColor": [
+              255,
+              255,
+              255,
+              1
+            ],
+            "fontSize": "12px",
+            "fontWeight": "500",
+            "ratio": 6.11
+          },
+          {
+            "phrase": "不是后端搜索结果",
+            "found": true,
+            "text": "不是后端搜索结果",
+            "color": "rgb(85, 99, 119)",
+            "backgroundColor": [
+              255,
+              255,
+              255,
+              1
+            ],
+            "fontSize": "12px",
+            "fontWeight": "500",
+            "ratio": 6.11
+          },
+          {
+            "phrase": "英伟达",
+            "found": true,
+            "text": "英伟达",
+            "color": "rgb(85, 99, 119)",
+            "backgroundColor": [
+              249.05,
+              250.75,
+              253.3,
+              1
+            ],
+            "fontSize": "12px",
+            "fontWeight": "400",
+            "ratio": 5.88
+          },
+          {
+            "phrase": "苹果",
+            "found": true,
+            "text": "苹果",
+            "color": "rgb(85, 99, 119)",
+            "backgroundColor": [
+              249.05,
+              250.75,
+              253.3,
+              1
+            ],
+            "fontSize": "12px",
+            "fontWeight": "400",
+            "ratio": 5.88
+          },
+          {
+            "phrase": "微软",
+            "found": true,
+            "text": "微软",
+            "color": "rgb(85, 99, 119)",
+            "backgroundColor": [
+              249.05,
+              250.75,
+              253.3,
+              1
+            ],
+            "fontSize": "12px",
+            "fontWeight": "400",
+            "ratio": 5.88
+          },
+          {
+            "phrase": "超威半导体",
+            "found": true,
+            "text": "超威半导体",
+            "color": "rgb(85, 99, 119)",
+            "backgroundColor": [
+              249.05,
+              250.75,
+              253.3,
+              1
+            ],
+            "fontSize": "12px",
+            "fontWeight": "400",
+            "ratio": 5.88
+          }
+        ],
+        "searchQuery": [
+          {
+            "phrase": "每日 08:00 实战早晚报",
+            "found": true,
+            "text": "每日 08:00 实战早晚报",
+            "color": "rgb(255, 255, 255)",
+            "backgroundColor": [
+              234.6,
+              243.95,
+              252.45,
+              1
+            ],
+            "fontSize": "12.5px",
+            "fontWeight": "500",
+            "ratio": 1.11
+          },
+          {
+            "phrase": "弱势市况明确提示",
+            "found": true,
+            "text": "弱势市况明确提示「管住手」· 站内每日自动生成（管理员可配置邮件外发）",
+            "color": "rgb(85, 99, 119)",
+            "backgroundColor": [
+              255,
+              255,
+              255,
+              1
+            ],
+            "fontSize": "12px",
+            "fontWeight": "400",
+            "ratio": 6.11
+          },
+          {
+            "phrase": "点击左侧列表中的任意一条信号",
+            "found": false
+          },
+          {
+            "phrase": "最近查看",
+            "found": false
+          },
+          {
+            "phrase": "常用跨市场快捷项",
+            "found": false
+          },
+          {
+            "phrase": "不是后端搜索结果",
+            "found": false
+          },
+          {
+            "phrase": "英伟达",
+            "found": false
+          },
+          {
+            "phrase": "苹果",
+            "found": false
+          },
+          {
+            "phrase": "微软",
+            "found": false
+          },
+          {
+            "phrase": "超威半导体",
+            "found": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "trading",
+      "label": "模拟交易",
+      "path": "/trading",
+      "url": "http://127.0.0.1:3109/trading",
+      "status": 200,
+      "title": "自动影子盘 · 多策略虚拟跟单与风控中心 · QuantPilot AI",
+      "h1": "模拟交易",
+      "overflowPx": 0,
+      "pageErrors": [],
+      "consoleErrors": [],
+      "initial": {
+        "violations": [],
+        "blockingIds": []
+      },
+      "searchEmpty": {
+        "violations": [
+          {
+            "id": "aria-valid-attr-value",
+            "impact": "critical",
+            "help": "ARIA attributes must conform to valid values",
+            "nodes": [
+              {
+                "target": [
+                  "#glacier-global-search"
+                ],
+                "html": "<input id=\"glacier-global-searc...\" role=\"combobox\" aria-expanded=\"true\" aria-controls=\"glacier-global-searc...\" aria-autocomplete=\"list\" aria-busy=\"false\" placeholder=\"搜代码、名称或输入「管理员登录」\" autocomplete=\"off\" spellcheck=\"false\" class=\"w-full min-w-0 bg-tr...\" value=\"\" style=\"\">",
+                "summary": "Fix all of the following:\n  Invalid ARIA attribute value: aria-controls=\"glacier-global-search-listbox\""
+              }
+            ]
+          }
+        ],
+        "blockingIds": [
+          "aria-valid-attr-value"
+        ]
+      },
+      "searchQuery": {
+        "violations": [],
+        "blockingIds": []
+      },
+      "signalsBrief": null,
+      "settingsData": null,
+      "searchState": {
+        "empty": {
+          "expanded": "true",
+          "controls": "glacier-global-search-listbox",
+          "controlsTargetExists": false,
+          "activeDescendant": null,
+          "activeDescendantExists": false,
+          "listboxCount": 0,
+          "optionCount": 0
+        },
+        "query": {
+          "expanded": "true",
+          "controls": "glacier-global-search-listbox",
+          "controlsTargetExists": true,
+          "activeDescendant": "glacier-global-search-listbox-option-0",
+          "activeDescendantExists": true,
+          "listboxCount": 2,
+          "optionCount": 2
+        }
+      },
+      "contrast": {
+        "initial": [],
+        "searchEmpty": [
+          {
+            "phrase": "最近查看",
+            "found": true,
+            "text": "最近查看",
+            "color": "rgb(85, 99, 119)",
+            "backgroundColor": [
+              255,
+              255,
+              255,
+              1
+            ],
+            "fontSize": "12px",
+            "fontWeight": "500",
+            "ratio": 6.11
+          },
+          {
+            "phrase": "常用跨市场快捷项",
+            "found": true,
+            "text": "常用跨市场快捷项",
+            "color": "rgb(85, 99, 119)",
+            "backgroundColor": [
+              255,
+              255,
+              255,
+              1
+            ],
+            "fontSize": "12px",
+            "fontWeight": "500",
+            "ratio": 6.11
+          },
+          {
+            "phrase": "不是后端搜索结果",
+            "found": true,
+            "text": "不是后端搜索结果",
+            "color": "rgb(85, 99, 119)",
+            "backgroundColor": [
+              255,
+              255,
+              255,
+              1
+            ],
+            "fontSize": "12px",
+            "fontWeight": "500",
+            "ratio": 6.11
+          },
+          {
+            "phrase": "英伟达",
+            "found": true,
+            "text": "英伟达",
+            "color": "rgb(85, 99, 119)",
+            "backgroundColor": [
+              249.05,
+              250.75,
+              253.3,
+              1
+            ],
+            "fontSize": "12px",
+            "fontWeight": "400",
+            "ratio": 5.88
+          },
+          {
+            "phrase": "苹果",
+            "found": true,
+            "text": "苹果",
+            "color": "rgb(85, 99, 119)",
+            "backgroundColor": [
+              249.05,
+              250.75,
+              253.3,
+              1
+            ],
+            "fontSize": "12px",
+            "fontWeight": "400",
+            "ratio": 5.88
+          },
+          {
+            "phrase": "微软",
+            "found": true,
+            "text": "微软",
+            "color": "rgb(85, 99, 119)",
+            "backgroundColor": [
+              249.05,
+              250.75,
+              253.3,
+              1
+            ],
+            "fontSize": "12px",
+            "fontWeight": "400",
+            "ratio": 5.88
+          },
+          {
+            "phrase": "超威半导体",
+            "found": true,
+            "text": "超威半导体",
+            "color": "rgb(85, 99, 119)",
+            "backgroundColor": [
+              249.05,
+              250.75,
+              253.3,
+              1
+            ],
+            "fontSize": "12px",
+            "fontWeight": "400",
+            "ratio": 5.88
+          }
+        ],
+        "searchQuery": [
+          {
+            "phrase": "最近查看",
+            "found": false
+          },
+          {
+            "phrase": "常用跨市场快捷项",
+            "found": false
+          },
+          {
+            "phrase": "不是后端搜索结果",
+            "found": false
+          },
+          {
+            "phrase": "英伟达",
+            "found": false
+          },
+          {
+            "phrase": "苹果",
+            "found": false
+          },
+          {
+            "phrase": "微软",
+            "found": false
+          },
+          {
+            "phrase": "超威半导体",
+            "found": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "settings",
+      "label": "系统设置",
+      "path": "/settings",
+      "url": "http://127.0.0.1:3109/settings",
+      "status": 200,
+      "title": "系统设置 · 外观偏好、邮件提醒与系统体检 · QuantPilot AI",
+      "h1": "系统设置",
+      "overflowPx": 0,
+      "pageErrors": [],
+      "consoleErrors": [],
+      "initial": {
+        "violations": [],
+        "blockingIds": []
+      },
+      "searchEmpty": {
+        "violations": [
+          {
+            "id": "aria-valid-attr-value",
+            "impact": "critical",
+            "help": "ARIA attributes must conform to valid values",
+            "nodes": [
+              {
+                "target": [
+                  "#glacier-global-search"
+                ],
+                "html": "<input id=\"glacier-global-searc...\" role=\"combobox\" aria-expanded=\"true\" aria-controls=\"glacier-global-searc...\" aria-autocomplete=\"list\" aria-busy=\"false\" placeholder=\"搜代码、名称或输入「管理员登录」\" autocomplete=\"off\" spellcheck=\"false\" class=\"w-full min-w-0 bg-tr...\" value=\"\" style=\"\">",
+                "summary": "Fix all of the following:\n  Invalid ARIA attribute value: aria-controls=\"glacier-global-search-listbox\""
+              }
+            ]
+          },
+          {
+            "id": "label",
+            "impact": "critical",
+            "help": "Form elements must have labels",
+            "nodes": [
+              {
+                "target": [
+                  ".file\\:mr-2"
+                ],
+                "html": "<input accept=\".csv,.parquet,.pq\" class=\"text-nano text-inkSoft file:mr-2 file:rounded-pill file:border file:border-line file:bg-panelSolid file:px-2.5 file:py-1 file:text-nano file:font-medium file:text-ink\" type=\"file\" style=\"\">",
+                "summary": "Fix any of the following:\n  Element does not have an implicit (wrapped) <label>\n  Element does not have an explicit <label>\n  aria-label attribute does not exist or is empty\n  aria-labelledby attribute does not exist, references elements that do not exist or references elements that are empty\n  Element has no title attribute\n  Element has no placeholder attribute\n  Element's default semantics were not overridden with role=\"none\" or role=\"presentation\""
+              }
+            ]
+          }
+        ],
+        "blockingIds": [
+          "aria-valid-attr-value",
+          "label"
+        ]
+      },
+      "searchQuery": {
+        "violations": [
+          {
+            "id": "label",
+            "impact": "critical",
+            "help": "Form elements must have labels",
+            "nodes": [
+              {
+                "target": [
+                  ".file\\:mr-2"
+                ],
+                "html": "<input accept=\".csv,.parquet,.pq\" class=\"text-nano text-inkSoft file:mr-2 file:rounded-pill file:border file:border-line file:bg-panelSolid file:px-2.5 file:py-1 file:text-nano file:font-medium file:text-ink\" type=\"file\" style=\"\">",
+                "summary": "Fix any of the following:\n  Element does not have an implicit (wrapped) <label>\n  Element does not have an explicit <label>\n  aria-label attribute does not exist or is empty\n  aria-labelledby attribute does not exist, references elements that do not exist or references elements that are empty\n  Element has no title attribute\n  Element has no placeholder attribute\n  Element's default semantics were not overridden with role=\"none\" or role=\"presentation\""
+              }
+            ]
+          }
+        ],
+        "blockingIds": [
+          "label"
+        ]
+      },
+      "signalsBrief": null,
+      "settingsData": {
+        "violations": [
+          {
+            "id": "label",
+            "impact": "critical",
+            "help": "Form elements must have labels",
+            "nodes": [
+              {
+                "target": [
+                  ".file\\:mr-2"
+                ],
+                "html": "<input accept=\".csv,.parquet,.pq\" class=\"text-nano text-inkSoft file:mr-2 file:rounded-pill file:border file:border-line file:bg-panelSolid file:px-2.5 file:py-1 file:text-nano file:font-medium file:text-ink\" type=\"file\">",
+                "summary": "Fix any of the following:\n  Element does not have an implicit (wrapped) <label>\n  Element does not have an explicit <label>\n  aria-label attribute does not exist or is empty\n  aria-labelledby attribute does not exist, references elements that do not exist or references elements that are empty\n  Element has no title attribute\n  Element has no placeholder attribute\n  Element's default semantics were not overridden with role=\"none\" or role=\"presentation\""
+              }
+            ]
+          }
+        ],
+        "blockingIds": [
+          "label"
+        ]
+      },
+      "searchState": {
+        "empty": {
+          "expanded": "true",
+          "controls": "glacier-global-search-listbox",
+          "controlsTargetExists": false,
+          "activeDescendant": null,
+          "activeDescendantExists": false,
+          "listboxCount": 0,
+          "optionCount": 0
+        },
+        "query": {
+          "expanded": "true",
+          "controls": "glacier-global-search-listbox",
+          "controlsTargetExists": true,
+          "activeDescendant": "glacier-global-search-listbox-option-0",
+          "activeDescendantExists": true,
+          "listboxCount": 2,
+          "optionCount": 2
+        }
+      },
+      "contrast": {
+        "initial": [],
+        "searchEmpty": [
+          {
+            "phrase": "最近查看",
+            "found": true,
+            "text": "最近查看",
+            "color": "rgb(85, 99, 119)",
+            "backgroundColor": [
+              255,
+              255,
+              255,
+              1
+            ],
+            "fontSize": "12px",
+            "fontWeight": "500",
+            "ratio": 6.11
+          },
+          {
+            "phrase": "常用跨市场快捷项",
+            "found": true,
+            "text": "常用跨市场快捷项",
+            "color": "rgb(85, 99, 119)",
+            "backgroundColor": [
+              255,
+              255,
+              255,
+              1
+            ],
+            "fontSize": "12px",
+            "fontWeight": "500",
+            "ratio": 6.11
+          },
+          {
+            "phrase": "不是后端搜索结果",
+            "found": true,
+            "text": "不是后端搜索结果",
+            "color": "rgb(85, 99, 119)",
+            "backgroundColor": [
+              255,
+              255,
+              255,
+              1
+            ],
+            "fontSize": "12px",
+            "fontWeight": "500",
+            "ratio": 6.11
+          },
+          {
+            "phrase": "英伟达",
+            "found": true,
+            "text": "英伟达",
+            "color": "rgb(85, 99, 119)",
+            "backgroundColor": [
+              249.05,
+              250.75,
+              253.3,
+              1
+            ],
+            "fontSize": "12px",
+            "fontWeight": "400",
+            "ratio": 5.88
+          },
+          {
+            "phrase": "苹果",
+            "found": true,
+            "text": "苹果",
+            "color": "rgb(85, 99, 119)",
+            "backgroundColor": [
+              249.05,
+              250.75,
+              253.3,
+              1
+            ],
+            "fontSize": "12px",
+            "fontWeight": "400",
+            "ratio": 5.88
+          },
+          {
+            "phrase": "微软",
+            "found": true,
+            "text": "微软",
+            "color": "rgb(85, 99, 119)",
+            "backgroundColor": [
+              249.05,
+              250.75,
+              253.3,
+              1
+            ],
+            "fontSize": "12px",
+            "fontWeight": "400",
+            "ratio": 5.88
+          },
+          {
+            "phrase": "超威半导体",
+            "found": true,
+            "text": "超威半导体",
+            "color": "rgb(85, 99, 119)",
+            "backgroundColor": [
+              249.05,
+              250.75,
+              253.3,
+              1
+            ],
+            "fontSize": "12px",
+            "fontWeight": "400",
+            "ratio": 5.88
+          }
+        ],
+        "searchQuery": [
+          {
+            "phrase": "最近查看",
+            "found": false
+          },
+          {
+            "phrase": "常用跨市场快捷项",
+            "found": false
+          },
+          {
+            "phrase": "不是后端搜索结果",
+            "found": false
+          },
+          {
+            "phrase": "英伟达",
+            "found": false
+          },
+          {
+            "phrase": "苹果",
+            "found": false
+          },
+          {
+            "phrase": "微软",
+            "found": false
+          },
+          {
+            "phrase": "超威半导体",
+            "found": false
+          }
+        ]
+      },
+      "fileInput": {
+        "ariaLabel": null,
+        "labelledBy": null,
+        "labelledByText": null,
+        "labels": [],
+        "describedBy": null,
+        "describedByText": null
+      }
+    }
+  ],
+  "summary": {
+    "routes": 8,
+    "routesWithBlockingInitial": [],
+    "routesWithBlockingSearchEmpty": [
+      "home",
+      "screener",
+      "trend",
+      "predictions",
+      "strategy",
+      "signals",
+      "trading",
+      "settings"
+    ],
+    "routesWithBlockingSearchQuery": [
+      "settings"
+    ],
+    "routesWithBlockingSettingsData": [
+      "settings"
+    ],
+    "routesWithBlockingSignalsBrief": [],
+    "pageErrors": 0,
+    "overflowRoutes": []
+  }
+}

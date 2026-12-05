@@ -1,0 +1,8 @@
+{
+  "schema_version": 1,
+  "task": "QP-034",
+  "status": "PASS",
+  "scenario_count": 10,
+  "passed_count": 10,
+  "failed_count": 0
+}

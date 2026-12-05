@@ -1,0 +1,305 @@
+{
+  "schema_version": 2,
+  "task": "QP-034",
+  "generated_at_utc": "2026-12-05T02:01:57.556385+00:00",
+  "binding": {
+    "schema_version": 1,
+    "task": "QP-034",
+    "release_commit": "a119ab9ac32041525def93976489d2bffd12ec5e",
+    "source_digest": "dadc8bee34eaf24f1acd4582d6471aedfdb2cc2cfc8ab89653eadf8321d78f53",
+    "source_paths": [
+      "scripts/qp034_evidence.py",
+      "scripts/qp034_quality_audit.py",
+      "backend/backtest/gate.py",
+      "backend/data_gateway/bar_validation.py",
+      "backend/data_gateway/providers.py",
+      "backend/data_gateway/symbols.py",
+      "backend/data_gateway/volume_units.py",
+      "backend/services/market_calendar.py"
+    ],
+    "source_files_clean": false,
+    "generated_at_utc": "2026-12-05T04:45:23.257535+00:00",
+    "preliminary": true,
+    "regeneration_required_after_commit": true
+  },
+  "preliminary_binding": true,
+  "sanitization": {
+    "schema_version": 1,
+    "status": "RAW_MARKET_DATA_REDACTED",
+    "raw_market_values_present": false,
+    "raw_source_manifest": "raw-source-manifest.json",
+    "policy": "Aggregate counts, symbols, dates, source authorization, unit classes, boolean checks, hashes and failure statuses only."
+  },
+  "source_environment": {
+    "mode": "READ_ONLY",
+    "network_used": false,
+    "local_paths_removed": true
+  },
+  "results": {
+    "daily_matrix": {
+      "schema_version": 1,
+      "task": "QP-034",
+      "status": "AGGREGATE_ONLY",
+      "mode": "READ_ONLY_REAL_STORED_DATA_AUDIT",
+      "selected_symbols": 40,
+      "target_days": 800,
+      "minimum_required_target_days": 600,
+      "minimum_requirement_pass": true,
+      "ohlcv_shape_pass_rows": 800,
+      "ohlcv_shape_fail_rows": 0,
+      "ohlcv_matrix_pass": true,
+      "volume_unit_verified_rows": 3,
+      "volume_unit_unverified_rows": 777,
+      "volume_unit_quarantined_rows": 20,
+      "volume_unit_verification_counts": {
+        "VERIFIED_BY_RAW_PROVIDER_VOLUME": 3,
+        "NOT_INDEPENDENTLY_VERIFIED": 777,
+        "QUARANTINED": 20
+      },
+      "rows_by_source_authorization": {
+        "AUTHORIZED": 0,
+        "PROHIBITED": 460,
+        "NOT_VERIFIED": 340
+      },
+      "rows_by_market": {
+        "a_share": 200,
+        "crypto": 140,
+        "hk_equity": 160,
+        "us_equity": 300
+      },
+      "rows_by_source": {
+        "okx_public": 140,
+        "tencent": 200,
+        "yahoo_v8": 460
+      },
+      "rows_by_stored_volume_unit": {
+        "base_unit": 140,
+        "share": 660
+      },
+      "rows_by_provider_raw_volume_unit": {
+        "base_unit": 140,
+        "lot": 180,
+        "share": 480
+      },
+      "symbol_count_by_market": {
+        "a_share": 10,
+        "crypto": 7,
+        "hk_equity": 8,
+        "us_equity": 15
+      },
+      "volume_unit_matrix_pass": false,
+      "formal_acceptance": "BLOCKED_SOURCE_AUTHORIZATION",
+      "redaction_note": "Per-row OHLCV and volume values are not distributable. Only aggregate counts and classifications remain.",
+      "raw_database_sha256": "450388c66cb8dedc768b1b876be0e235c6723ceababaf1e2536ae525b21a87f2",
+      "raw_csv_validation": {
+        "column_count": 18,
+        "row_count": 800,
+        "unique_symbol_date_count": 800
+      }
+    },
+    "volume_units": {
+      "status": "PARTIAL",
+      "acceptance_status": "TECHNICAL_FAIL",
+      "unit_classes_observed": [
+        "base_unit",
+        "lot",
+        "share"
+      ],
+      "case_count": 6,
+      "direct_verification_count": 3,
+      "status_counts": {
+        "PASS": 5,
+        "FAIL": 1
+      },
+      "source_authorization_counts": {
+        "NOT_VERIFIED": 6
+      },
+      "errors": []
+    },
+    "adjustments": {
+      "status": "PASS",
+      "acceptance_status": "TECHNICAL_PASS_SOURCE_AUTHORIZATION_NOT_VERIFIED",
+      "case_count": 3,
+      "status_counts": {
+        "PASS": 3,
+        "FAIL": 0
+      },
+      "source_authorization_counts": {
+        "NOT_VERIFIED": 3
+      },
+      "category_results": {
+        "split": true,
+        "dividend": true,
+        "etf_share_conversion": true
+      },
+      "errors": []
+    },
+    "four_hour": {
+      "schema_version": 1,
+      "task": "QP-034",
+      "status": "PARTIAL_AUTHORIZATION_BLOCKED",
+      "four_market_rows_present": true,
+      "technical_results": {
+        "us_equity": {
+          "status": "PARTIAL",
+          "aggregated_bars": 2,
+          "input_bars": 15,
+          "source_authorization": "PROHIBITED"
+        },
+        "a_share": {
+          "status": "OK",
+          "aggregated_bars": 80,
+          "input_bars": 320,
+          "source_authorization": "NOT_VERIFIED"
+        },
+        "hk_equity": {
+          "status": "UNSUPPORTED",
+          "aggregated_bars": 0,
+          "input_bars": 0,
+          "source_authorization": "PROHIBITED_OR_UNAVAILABLE"
+        },
+        "crypto": {
+          "status": "PARTIAL",
+          "aggregated_bars": 23,
+          "input_bars": 96,
+          "source_authorization": "NOT_VERIFIED"
+        }
+      },
+      "formal_acceptance": "BLOCKED_SOURCE_AUTHORIZATION",
+      "policy": "Daily/weekly bars are never resampled into 4h.",
+      "market_results": {
+        "us_equity": "AUDIT_ONLY_PROHIBITED_SOURCE",
+        "a_share": "OFFLINE_REVIEWED_60M_WITH_SESSION_AWARE_AGGREGATION",
+        "hk_equity": "NO_DAILY_SUBSTITUTION_BLOCKED_BY_SOURCE_POLICY",
+        "crypto": "OFFLINE_OKX_60M_TO_4H"
+      },
+      "samples": [
+        {
+          "label": "US NASDAQ AAPL stored 60m (audit-only)",
+          "symbol": "AAPL",
+          "market": "us_equity",
+          "exchange_timezone": "America/New_York",
+          "input_bars": 15,
+          "status": "PARTIAL",
+          "error_code": null,
+          "aggregated_bars": 2,
+          "skipped_codes": [
+            "INCOMPLETE_4H_GROUP",
+            "INCOMPLETE_SOURCE_60M_BAR",
+            "OUTSIDE_REGULAR_SESSION"
+          ],
+          "source_authorization": "PROHIBITED",
+          "acceptance_status": "BLOCKED_SOURCE_AUTHORIZATION"
+        },
+        {
+          "label": "China SSE 600519 offline reviewed 60m",
+          "symbol": "600519.SH",
+          "market": "a_share",
+          "exchange_timezone": "Asia/Shanghai",
+          "input_bars": 320,
+          "status": "OK",
+          "error_code": null,
+          "aggregated_bars": 80,
+          "skipped_codes": [],
+          "source_authorization": "NOT_VERIFIED",
+          "acceptance_status": "BLOCKED_SOURCE_AUTHORIZATION"
+        },
+        {
+          "label": "Hong Kong HKEX 0700 real 60m",
+          "symbol": "0700.HK",
+          "market": "hk_equity",
+          "exchange_timezone": "Asia/Hong_Kong",
+          "input_bars": 0,
+          "status": "UNSUPPORTED",
+          "error_code": "SOURCE_NOT_AVAILABLE_UNDER_POLICY",
+          "aggregated_bars": 0,
+          "skipped_codes": [],
+          "source_authorization": "PROHIBITED_OR_UNAVAILABLE",
+          "acceptance_status": "BLOCKED_SOURCE_AUTHORIZATION"
+        },
+        {
+          "label": "OKX crypto BTC-USDT offline 60m",
+          "symbol": "BTC-USDT",
+          "market": "crypto",
+          "exchange_timezone": "UTC",
+          "input_bars": 96,
+          "status": "PARTIAL",
+          "error_code": null,
+          "aggregated_bars": 23,
+          "skipped_codes": [
+            "INCOMPLETE_4H_GROUP"
+          ],
+          "source_authorization": "NOT_VERIFIED",
+          "acceptance_status": "BLOCKED_SOURCE_AUTHORIZATION"
+        }
+      ],
+      "errors": [],
+      "note": "Yahoo/yfinance samples are not used for acceptance. A prohibited stored US sample is audit-only; Hong Kong is blocked rather than filled with daily or synthetic bars.",
+      "redaction_note": "First/last aggregate OHLCV bars, source filenames, timestamps and skip metadata were removed."
+    },
+    "backtest_rejections": {
+      "schema_version": 1,
+      "task": "QP-034",
+      "status": "PASS",
+      "case_count": 6,
+      "control_passed": true,
+      "rejected_case_count": 5,
+      "cases": [
+        {
+          "case": "valid_control",
+          "passed": true,
+          "rejection_codes": []
+        },
+        {
+          "case": "high_below_open_close",
+          "passed": false,
+          "rejection_codes": [
+            "OHLC_HIGH_INVALID"
+          ]
+        },
+        {
+          "case": "low_above_open_close",
+          "passed": false,
+          "rejection_codes": [
+            "OHLC_LOW_INVALID"
+          ]
+        },
+        {
+          "case": "negative_volume",
+          "passed": false,
+          "rejection_codes": [
+            "NEGATIVE_VOLUME"
+          ]
+        },
+        {
+          "case": "nan_close",
+          "passed": false,
+          "rejection_codes": [
+            "INVALID_OHLCV_NUMBER"
+          ]
+        },
+        {
+          "case": "duplicate_timestamp",
+          "passed": false,
+          "rejection_codes": [
+            "DUPLICATE_TIMESTAMP"
+          ]
+        }
+      ]
+    },
+    "market_clocks": {
+      "schema_version": 1,
+      "task": "QP-034",
+      "status": "PASS",
+      "scenario_count": 10,
+      "passed_count": 10,
+      "failed_count": 0
+    }
+  },
+  "acceptance_boundary": {
+    "stored_data_quality": "does not prove source licensing or authorization",
+    "source_authorization": "YAHOO_YFINANCE_PROHIBITED; TENCENT_OKX_NOT_VERIFIED",
+    "network_used": false,
+    "formal_qp034_acceptance": "BLOCKED_BY_AUTHORIZATION"
+  }
+}

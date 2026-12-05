@@ -1,0 +1,127 @@
+{
+  "schema_version": 1,
+  "task": "QP-034",
+  "status": "PARTIAL",
+  "acceptance_status": "TECHNICAL_FAIL",
+  "unit_classes_observed": [
+    "base_unit",
+    "lot",
+    "share"
+  ],
+  "case_count": 6,
+  "status_counts": {
+    "PASS": 5,
+    "FAIL": 1
+  },
+  "source_authorization_counts": {
+    "NOT_VERIFIED": 6
+  },
+  "storage_consistency_counts": {
+    "PASS": 3,
+    "FAIL": 1,
+    "UNVERIFIED": 2
+  },
+  "direct_verification_count": 3,
+  "cases": [
+    {
+      "symbol": "600519.SH",
+      "provider": "tencent_rt_quote",
+      "trade_date": "2026-12-04",
+      "asset_kind": "security",
+      "raw_unit": "lot",
+      "normalized_unit": "share",
+      "source_authorization": "NOT_VERIFIED",
+      "status": "PASS",
+      "storage_consistency": "PASS",
+      "checks": {
+        "vwap_inside_daily_range": true,
+        "unit_semantics_pass": true,
+        "storage_consistency_pass": true,
+        "alternate_multiplier_rejected": true
+      }
+    },
+    {
+      "symbol": "510300.SH",
+      "provider": "tencent_rt_quote",
+      "trade_date": "2026-12-04",
+      "asset_kind": "etf",
+      "raw_unit": "lot",
+      "normalized_unit": "share",
+      "source_authorization": "NOT_VERIFIED",
+      "status": "PASS",
+      "storage_consistency": "PASS",
+      "checks": {
+        "vwap_inside_daily_range": true,
+        "unit_semantics_pass": true,
+        "storage_consistency_pass": true,
+        "alternate_multiplier_rejected": true
+      }
+    },
+    {
+      "symbol": "688981.SH",
+      "provider": "tencent_rt_quote",
+      "trade_date": "2026-12-04",
+      "asset_kind": "security",
+      "raw_unit": "share",
+      "normalized_unit": "share",
+      "source_authorization": "NOT_VERIFIED",
+      "status": "FAIL",
+      "storage_consistency": "FAIL",
+      "checks": {
+        "vwap_inside_daily_range": true,
+        "unit_semantics_pass": true,
+        "storage_consistency_pass": false,
+        "alternate_multiplier_rejected": true
+      }
+    },
+    {
+      "symbol": "0700.HK",
+      "provider": "tencent_rt_quote",
+      "trade_date": "2026-12-04",
+      "asset_kind": "security",
+      "raw_unit": "share",
+      "normalized_unit": "share",
+      "source_authorization": "NOT_VERIFIED",
+      "status": "PASS",
+      "storage_consistency": "UNVERIFIED",
+      "checks": {
+        "vwap_inside_daily_range": true,
+        "unit_semantics_pass": true,
+        "alternate_multiplier_rejected": true
+      }
+    },
+    {
+      "symbol": "000001.SH",
+      "provider": "tencent_rt_quote",
+      "trade_date": "2026-12-04",
+      "asset_kind": "a_share_index",
+      "raw_unit": "lot",
+      "normalized_unit": "share",
+      "source_authorization": "NOT_VERIFIED",
+      "status": "PASS",
+      "storage_consistency": "PASS",
+      "checks": {
+        "vwap_inside_daily_range": false,
+        "unit_semantics_pass": true,
+        "storage_consistency_pass": true,
+        "alternate_multiplier_rejected": true
+      }
+    },
+    {
+      "symbol": "BTC-USDT",
+      "provider": "okx_public_candles",
+      "trade_date": null,
+      "asset_kind": null,
+      "raw_unit": "base_unit",
+      "normalized_unit": "base_unit",
+      "source_authorization": "NOT_VERIFIED",
+      "status": "PASS",
+      "storage_consistency": "UNVERIFIED",
+      "checks": {
+        "vwap_inside_daily_range": true
+      }
+    }
+  ],
+  "errors": [],
+  "redaction_note": "Quotes, volumes, turnover, implied prices, multipliers and candidate arrays were removed."
+}

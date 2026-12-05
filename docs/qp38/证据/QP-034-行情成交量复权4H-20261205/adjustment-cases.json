@@ -1,0 +1,88 @@
+{
+  "schema_version": 1,
+  "task": "QP-034",
+  "status": "PASS",
+  "acceptance_status": "TECHNICAL_PASS_SOURCE_AUTHORIZATION_NOT_VERIFIED",
+  "required_categories": [
+    "split",
+    "dividend",
+    "etf_share_conversion"
+  ],
+  "category_results": {
+    "split": true,
+    "dividend": true,
+    "etf_share_conversion": true
+  },
+  "case_count": 3,
+  "status_counts": {
+    "PASS": 3,
+    "FAIL": 0
+  },
+  "source_authorization_counts": {
+    "NOT_VERIFIED": 3
+  },
+  "cases": [
+    {
+      "label": "BYD 3-for-1 stock split",
+      "kind": "split",
+      "symbol": "002594.SZ",
+      "provider": "tencent_raw_qfq_hfq",
+      "event_date": "2025-07-29",
+      "previous_trading_date": "2025-07-28",
+      "source_authorization": "NOT_VERIFIED",
+      "status": "PASS",
+      "checks": {
+        "raw_price_gap_observed": true,
+        "qfq_series_positive": true,
+        "hfq_series_positive": true,
+        "raw_series_differs_from_qfq": true,
+        "raw_series_differs_from_hfq": true,
+        "reported_split_factor_matches_price_gap": true,
+        "qfq_continuity_within_10pct": true,
+        "hfq_continuity_within_10pct": true
+      }
+    },
+    {
+      "label": "Kweichow Moutai cash dividend",
+      "kind": "dividend",
+      "symbol": "600519.SH",
+      "provider": "tencent_raw_qfq_hfq",
+      "event_date": "2026-06-26",
+      "previous_trading_date": "2026-06-25",
+      "source_authorization": "NOT_VERIFIED",
+      "status": "PASS",
+      "checks": {
+        "raw_price_gap_observed": true,
+        "qfq_series_positive": true,
+        "hfq_series_positive": true,
+        "raw_series_differs_from_qfq": true,
+        "raw_series_differs_from_hfq": true,
+        "raw_minus_qfq_pre_event_matches_dividend": true,
+        "raw_equals_qfq_on_event_day": true,
+        "raw_gap_materially_explained_by_dividend": true
+      }
+    },
+    {
+      "label": "510210 ETF 5-for-1 share conversion",
+      "kind": "split",
+      "symbol": "510210.SH",
+      "provider": "tencent_raw_qfq_hfq",
+      "event_date": "2021-01-25",
+      "previous_trading_date": "2021-01-21",
+      "source_authorization": "NOT_VERIFIED",
+      "status": "PASS",
+      "checks": {
+        "raw_price_gap_observed": true,
+        "qfq_series_positive": true,
+        "hfq_series_positive": true,
+        "raw_series_differs_from_qfq": true,
+        "raw_series_differs_from_hfq": true,
+        "reported_split_factor_matches_price_gap": true,
+        "qfq_continuity_within_10pct": true,
+        "hfq_continuity_within_10pct": true
+      }
+    }
+  ],
+  "errors": [],
+  "redaction_note": "Raw, adjusted and event-market prices plus derived price gaps and corporate-action values were removed."
+}

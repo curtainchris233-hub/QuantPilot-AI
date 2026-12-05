@@ -1,0 +1,26 @@
+{
+  "task": "QP-030",
+  "status": "PARTIAL",
+  "qp030_complete": false,
+  "reason": "旧版线上基线含不安全的匿名自选正文，已脱敏废弃；六项管理员接口匿名仍为 403；尚无发布后快照。",
+  "base_url": "https://quantpilot-ai-rust.vercel.app",
+  "snapshot_captured_at_utc": "2026-12-05T00:36:55.514090+00:00",
+  "normalized_metric_count": 179,
+  "values_sha256": "9c150a7dd602204226e687ac3ce28de8eb33bedfde12e5bedb020f2f24e671eb",
+  "bad_subsystems": {
+    "background_scan": 1,
+    "data_feeds": 1
+  },
+  "unverified_count": 7,
+  "unverified_resources": [
+    "private_watchlist",
+    "private_watchlist_groups",
+    "private_watchlist_import_history",
+    "private_trading_portfolio",
+    "private_daily_report_history",
+    "private_research_daily_brief",
+    "public_universe_sample"
+  ],
+  "contract_source": "scripts/qp030_release_contract.py（当前分支，正文强制清空）",
+  "notice": "本文件不含个人自选明细或计数；旧原始快照已移出仓库。"
+}

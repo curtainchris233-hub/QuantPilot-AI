@@ -1,0 +1,68 @@
+{
+  "baseUrl": "http://127.0.0.1:3111",
+  "route": "/trend",
+  "checks": {
+    "empty": {
+      "beforeQuery": {
+        "expanded": "true",
+        "controls": "glacier-global-search-listbox-panel",
+        "controlsTargetExists": true,
+        "activeDescendant": null,
+        "activeDescendantExists": false,
+        "activeOptionText": null,
+        "optionCount": 0,
+        "focused": true
+      }
+    },
+    "keyboard": {
+      "beforeArrow": {
+        "expanded": "true",
+        "controls": "glacier-global-search-listbox",
+        "controlsTargetExists": true,
+        "activeDescendant": "glacier-global-search-listbox-option-0",
+        "activeDescendantExists": true,
+        "activeOptionText": "NVDANVIDIA美股·股票·USD支持",
+        "optionCount": 2,
+        "focused": true
+      },
+      "afterArrowDown": {
+        "expanded": "true",
+        "controls": "glacier-global-search-listbox",
+        "controlsTargetExists": true,
+        "activeDescendant": "glacier-global-search-listbox-option-1",
+        "activeDescendantExists": true,
+        "activeOptionText": "QQQInvesco QQQ Trust美股·股票·USD支持",
+        "optionCount": 2,
+        "focused": true
+      },
+      "afterArrowUp": {
+        "expanded": "true",
+        "controls": "glacier-global-search-listbox",
+        "controlsTargetExists": true,
+        "activeDescendant": "glacier-global-search-listbox-option-0",
+        "activeDescendantExists": true,
+        "activeOptionText": "NVDANVIDIA美股·股票·USD支持",
+        "optionCount": 2,
+        "focused": true
+      },
+      "arrowDownChanged": true,
+      "arrowUpRestored": true
+    },
+    "enter": {
+      "url": "http://127.0.0.1:3111/trend?symbol=NVDA",
+      "pathname": "/trend",
+      "search": "?symbol=NVDA",
+      "searchValue": ""
+    },
+    "escape": {
+      "expanded": "false",
+      "controls": "glacier-global-search-listbox-panel",
+      "controlsTargetExists": true,
+      "activeDescendant": null,
+      "activeDescendantExists": false,
+      "activeOptionText": null,
+      "optionCount": 0,
+      "focused": false
+    }
+  }
+}

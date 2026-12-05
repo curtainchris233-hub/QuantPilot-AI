@@ -1,0 +1,155 @@
+{
+  "captured_at": "2026-12-05T14:21:35.795Z",
+  "frontend": "http://127.0.0.1:3113",
+  "backend": "http://127.0.0.1:8013",
+  "environment": {
+    "runtime_mode": "local_research",
+    "role": "local_owner"
+  },
+  "isolated_db": "<ISOLATED_DB>",
+  "initial": {
+    "result_id": "bt_1c59a21b2e184a9d",
+    "data_as_of": "2026-12-04",
+    "result_id_visible": true,
+    "data_as_of_visible": true,
+    "backtest_requests": 1,
+    "steps": [
+      {
+        "text": "创建规则已完成Chanlun Structure (缠论 1B/2B/3B 与中枢突破)",
+        "title": "创建规则 · 已完成 · Chanlun Structure (缠论 1B/2B/3B 与中枢突破)",
+        "disabled": true
+      },
+      {
+        "text": "历史回测已完成AAPL · 15 笔成交（历史模拟，非实盘）",
+        "title": "历史回测 · 已完成 · AAPL · 15 笔成交（历史模拟，非实盘）",
+        "disabled": true
+      },
+      {
+        "text": "样本外验证未运行尚未运行，切到「未来行情滚动检验」页签执行",
+        "title": "样本外验证 · 未运行 · 尚未运行，切到「未来行情滚动检验」页签执行",
+        "disabled": false
+      },
+      {
+        "text": "模拟交易未运行先完成并通过样本外验证，失败任务不能解锁模拟交易",
+        "title": "模拟交易 · 未运行 · 先完成并通过样本外验证，失败任务不能解锁模拟交易",
+        "disabled": true
+      }
+    ]
+  },
+  "refresh": {
+    "same_result_id": true,
+    "backtest_requests": 1,
+    "no_rerun": true,
+    "steps": [
+      {
+        "text": "创建规则已完成Chanlun Structure (缠论 1B/2B/3B 与中枢突破)",
+        "title": "创建规则 · 已完成 · Chanlun Structure (缠论 1B/2B/3B 与中枢突破)",
+        "disabled": true
+      },
+      {
+        "text": "历史回测已完成AAPL · 15 笔成交（历史模拟，非实盘）",
+        "title": "历史回测 · 已完成 · AAPL · 15 笔成交（历史模拟，非实盘）",
+        "disabled": true
+      },
+      {
+        "text": "样本外验证未运行尚未运行，切到「未来行情滚动检验」页签执行",
+        "title": "样本外验证 · 未运行 · 尚未运行，切到「未来行情滚动检验」页签执行",
+        "disabled": false
+      },
+      {
+        "text": "模拟交易未运行先完成并通过样本外验证，失败任务不能解锁模拟交易",
+        "title": "模拟交易 · 未运行 · 先完成并通过样本外验证，失败任务不能解锁模拟交易",
+        "disabled": true
+      }
+    ]
+  },
+  "warningGate": {
+    "verdict": "OVERFIT_WARN",
+    "walk_forward_requests": 1,
+    "deploy_control_disabled": true,
+    "steps": [
+      {
+        "text": "创建规则已完成Chanlun Structure (缠论 1B/2B/3B 与中枢突破)",
+        "title": "创建规则 · 已完成 · Chanlun Structure (缠论 1B/2B/3B 与中枢突破)",
+        "disabled": true
+      },
+      {
+        "text": "历史回测已完成AAPL · 15 笔成交（历史模拟，非实盘）",
+        "title": "历史回测 · 已完成 · AAPL · 15 笔成交（历史模拟，非实盘）",
+        "disabled": true
+      },
+      {
+        "text": "样本外验证失败未通过：疑似过拟合警示（样本内盈利但样本外明显衰减），不能解锁模拟交易",
+        "title": "样本外验证 · 失败 · 未通过：疑似过拟合警示（样本内盈利但样本外明显衰减），不能解锁模拟交易",
+        "disabled": false
+      },
+      {
+        "text": "模拟交易未运行样本外未通过，失败结果不能解锁模拟交易",
+        "title": "模拟交易 · 未运行 · 样本外未通过，失败结果不能解锁模拟交易",
+        "disabled": true
+      }
+    ]
+  },
+  "warningRefresh": {
+    "result_visible": true,
+    "walk_forward_requests": 1,
+    "no_rerun": true,
+    "steps": [
+      {
+        "text": "创建规则已完成Chanlun Structure (缠论 1B/2B/3B 与中枢突破)",
+        "title": "创建规则 · 已完成 · Chanlun Structure (缠论 1B/2B/3B 与中枢突破)",
+        "disabled": true
+      },
+      {
+        "text": "历史回测已完成AAPL · 15 笔成交（历史模拟，非实盘）",
+        "title": "历史回测 · 已完成 · AAPL · 15 笔成交（历史模拟，非实盘）",
+        "disabled": true
+      },
+      {
+        "text": "样本外验证失败未通过：疑似过拟合警示（样本内盈利但样本外明显衰减），不能解锁模拟交易",
+        "title": "样本外验证 · 失败 · 未通过：疑似过拟合警示（样本内盈利但样本外明显衰减），不能解锁模拟交易",
+        "disabled": false
+      },
+      {
+        "text": "模拟交易未运行样本外未通过，失败结果不能解锁模拟交易",
+        "title": "模拟交易 · 未运行 · 样本外未通过，失败结果不能解锁模拟交易",
+        "disabled": true
+      }
+    ]
+  },
+  "failedGate": {
+    "status": 400,
+    "steps": [
+      {
+        "text": "创建规则已完成Chanlun Structure (缠论 1B/2B/3B 与中枢突破)",
+        "title": "创建规则 · 已完成 · Chanlun Structure (缠论 1B/2B/3B 与中枢突破)",
+        "disabled": true
+      },
+      {
+        "text": "历史回测失败Ticker symbol too long (max 16 chars): 'NO_SUCH_SYMBOL_QP38'",
+        "title": "历史回测 · 失败 · Ticker symbol too long (max 16 chars): 'NO_SUCH_SYMBOL_QP38'",
+        "disabled": true
+      },
+      {
+        "text": "样本外验证未运行先完成同一标的、策略与区间的历史回测",
+        "title": "样本外验证 · 未运行 · 先完成同一标的、策略与区间的历史回测",
+        "disabled": true
+      },
+      {
+        "text": "模拟交易未运行先完成并通过样本外验证，失败任务不能解锁模拟交易",
+        "title": "模拟交易 · 未运行 · 先完成并通过样本外验证，失败任务不能解锁模拟交易",
+        "disabled": true
+      }
+    ],
+    "backtest_requests": 2
+  },
+  "errors": [
+    "Failed to load resource: the server responded with a status of 400 (Bad Request)"
+  ],
+  "conclusions": {
+    "refresh_same_task": true,
+    "warning_cannot_unlock_paper": true,
+    "warning_deployment_blocked": true,
+    "failed_backtest_cannot_unlock_next": true
+  }
+}

@@ -1,0 +1,90 @@
+{
+  "schema_version": 1,
+  "task": "QP-034",
+  "status": "RAW_FILES_REMOVED_OR_REDACTED",
+  "hash_algorithm": "sha256",
+  "entry_count": 16,
+  "entries": [
+    {
+      "path": "README.md",
+      "sha256": "067006d31c6fdcb8be9a5434e0af750d24cb023220e34cdb8959ae5953ff4c1f",
+      "size_bytes": 4022
+    },
+    {
+      "path": "commands.md",
+      "sha256": "a2e9864580538a6579e8d647285a489b6324f7aad499ea7642aa54f0b4dead01",
+      "size_bytes": 2199
+    },
+    {
+      "path": "adjustment-cases.json",
+      "sha256": "41dd2e2c13b124ad05244377365b97cf96d28bdeacb058c009c7b0fe2638386f",
+      "size_bytes": 4842
+    },
+    {
+      "path": "audit-run.stdout.json",
+      "sha256": "9c1efcc4e09e396ac1c8ae909c7c53a7e51a95bd13dfa5526b07918a3aaabf47",
+      "size_bytes": 35057
+    },
+    {
+      "path": "audit-summary.json",
+      "sha256": "422794290c3561a29960c4075ecdb4cc4ef5e2499db8b9435febe5ad690aa5f0",
+      "size_bytes": 40506
+    },
+    {
+      "path": "backtest-rejection-cases.json",
+      "sha256": "7dfd023d58928e1399717b5be4826e135542f57e98a6ddc9f71dbc8fcd2c4824",
+      "size_bytes": 1718
+    },
+    {
+      "path": "daily-matrix.csv",
+      "sha256": "a696bdf779bb7941f1bc5566dd8cbe813a4192ef789ede369ce97e5bf95acbe3",
+      "size_bytes": 135490
+    },
+    {
+      "path": "daily-matrix.json",
+      "sha256": "f4416340fd0d06fba58df8b2e78290cad14c2519b3b8b39958ddb9fd9b268191",
+      "size_bytes": 761021
+    },
+    {
+      "path": "four-hour-results.json",
+      "sha256": "984870ae363d12032cc8dcb3b96265dcf7d600b89d083f402d99b44d964cda80",
+      "size_bytes": 8357
+    },
+    {
+      "path": "market-clock-scenarios.json",
+      "sha256": "9c941b6c966af665d3e79ce7c301757cdce8f741252a98137a6eb019fc3cd4e7",
+      "size_bytes": 2752
+    },
+    {
+      "path": "offline-audit-inputs.json",
+      "sha256": "957a45fb742cabde4eb589b4b19533f576019d30cf4eb1b35de65401f052f92a",
+      "size_bytes": 6983
+    },
+    {
+      "path": "offline-samples/a-stock-600519-m60.json",
+      "sha256": "8cf649a714a78f8abeef30e5d3f062a38bf4c4e4f39d5e8fbee4b6b8688184f9",
+      "size_bytes": 68629
+    },
+    {
+      "path": "offline-samples/okx-btcusdt-60m.json",
+      "sha256": "fee2fa4bbba58a7549fc2ecbeef11f7b112f0d693b262eeb5a739191aede84c3",
+      "size_bytes": 27151
+    },
+    {
+      "path": "pytest.log",
+      "sha256": "da082dea2a30d00c91d7a4bf3e2abcd6fec8c7fdb5afdc5d925c990b100e9468",
+      "size_bytes": 99
+    },
+    {
+      "path": "security-scan.log",
+      "sha256": "e1991b1b30d0e4e29dc3f223929ca97aaeaeef99743351d7cc62aadd49380112",
+      "size_bytes": 166
+    },
+    {
+      "path": "volume-unit-reconciliation.json",
+      "sha256": "e9ffbe9fec3b835d47340bd3888f97fa2774fcebb3596c452abcf7e8a8e9632a",
+      "size_bytes": 6973
+    }
+  ],
+  "note": "Relative paths and hashes only. Raw market values were removed from the distributable evidence directory."
+}
