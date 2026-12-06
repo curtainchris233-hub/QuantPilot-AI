@@ -494,7 +494,157 @@ function notPreloadedSymbolResp(symbol) {
   );
 }
 
-async function handlePublicShowcaseRoute(request, env, url, pathStr, method) {
+async function ensureEdgeLiveCryptoInPack(request, env, pathStr, method, fetchImpl = fetch) {
+  let rawSym = "";
+  for (const prefix of [
+    "market/quote/",
+    "market/bars/",
+    "trend/analyze/",
+    "scoring/evaluate/",
+    "market/fundamentals/",
+    "research/",
+  ]) {
+    if (pathStr.startsWith(prefix)) {
+      rawSym = decodeURIComponent(pathStr.slice(prefix.length)).split("/")[0];
+      break;
+    }
+  }
+  if (!rawSym && method === "POST" && (pathStr === "backtest/run" || pathStr === "backtest/walk-forward")) {
+    try {
+      const b = await request.clone().json();
+      rawSym = String(b?.symbol || "");
+    } catch {}
+  }
+  const norm = normalizeShowcaseSymbol(rawSym);
+  if (!/^[A-Z0-9]{2,15}-USDT$/.test(norm)) return;
+
+  const [barsPack, quotesPack] = await Promise.all([
+    loadJsonPack(request, env, SHOWCASE_KEYS.bars),
+    loadJsonPack(request, env, SHOWCASE_KEYS.quotes),
+  ]);
+  if (!barsPack?.data?.symbols || barsPack.data.symbols[norm]?.bars?.length) return;
+
+  const pair = norm.replace(/-/g, "");
+  const base = norm.replace(/-USDT$/, "");
+  const byDate = new Map();
+  let source = "";
+  const sig = () =>
+    typeof AbortSignal !== "undefined" && typeof AbortSignal.timeout === "function"
+      ? AbortSignal.timeout(6000)
+      : undefined;
+
+  const tryParse = (rows, mapper, srcName) => {
+    byDate.clear();
+    for (const r of rows) {
+      const item = mapper(r);
+      if (item && item[0] && Number.isFinite(item[4]) && item[4] > 0) {
+        byDate.set(item[0], item);
+      }
+    }
+    if (byDate.size >= 10) {
+      source = srcName;
+      return true;
+    }
+    return false;
+  };
+
+  try {
+    const r1 = await fetchImpl(
+      `https://data-api.binance.vision/api/v3/klines?symbol=${encodeURIComponent(pair)}&interval=1d&limit=365`,
+      { signal: sig() },
+    );
+    if (r1.ok) {
+      const rows = await r1.json();
+      if (Array.isArray(rows)) {
+        tryParse(
+          rows,
+          (r) => [new Date(Number(r[0])).toISOString().slice(0, 10), Number(r[1]), Number(r[2]), Number(r[3]), Number(r[4]), Number(r[5] ?? 0)],
+          "binance_public_cors",
+        );
+      }
+    }
+  } catch {}
+
+  if (!source) {
+    try {
+      const r2 = await fetchImpl(
+        `https://api.bitget.com/api/v2/spot/market/candles?symbol=${encodeURIComponent(pair)}&granularity=1day&limit=300`,
+        { signal: sig() },
+      );
+      if (r2.ok) {
+        const d = await r2.json();
+        if (Array.isArray(d?.data)) {
+          tryParse(
+            d.data,
+            (r) => [new Date(Number(r[0])).toISOString().slice(0, 10), Number(r[1]), Number(r[2]), Number(r[3]), Number(r[4]), Number(r[5] ?? 0)],
+            "bitget_public_cors",
+          );
+        }
+      }
+    } catch {}
+  }
+
+  if (!source) {
+    try {
+      const r3 = await fetchImpl(
+        `https://api.exchange.coinbase.com/products/${encodeURIComponent(base)}-USD/candles?granularity=86400`,
+        { signal: sig() },
+      );
+      if (r3.ok) {
+        const rows = await r3.json();
+        if (Array.isArray(rows)) {
+          tryParse(
+            rows,
+            (r) => [new Date(Number(r[0]) * 1000).toISOString().slice(0, 10), Number(r[3]), Number(r[2]), Number(r[1]), Number(r[4]), Number(r[5] ?? 0)],
+            "coinbase_public_cors",
+          );
+        }
+      }
+    } catch {}
+  }
+
+  if (!source || byDate.size < 10) return;
+  const packed = Array.from(byDate.values()).sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0));
+  const nowIso = new Date().toISOString();
+  barsPack.data.symbols[norm] = {
+    symbol: norm,
+    canonical_symbol: norm,
+    name: norm,
+    market: "crypto",
+    currency: "USDT",
+    market_timezone: "UTC",
+    source,
+    updated_at: nowIso,
+    live_edge_crypto: true,
+    bars: packed,
+  };
+  if (quotesPack?.data?.quotes) {
+    const last = packed[packed.length - 1];
+    const prev = packed[packed.length - 2] || last;
+    const rawChg = last[4] - prev[4];
+    const chg = Math.abs(rawChg) < 0.01 && rawChg !== 0 ? Number(rawChg.toPrecision(4)) : Math.round(rawChg * 10000) / 10000;
+    const chgPct = prev[4] > 0 ? Math.round((rawChg / prev[4]) * 10000) / 100 : null;
+    quotesPack.data.quotes[norm] = {
+      symbol: norm,
+      name: norm,
+      exchange: "crypto",
+      currency: "USDT",
+      price: last[4],
+      change: chg,
+      change_percent: chgPct,
+      open: last[1],
+      high: last[2],
+      low: last[3],
+      previous_close: prev[4],
+      volume: last[5],
+      source,
+      quality_status: "REALTIME",
+      updated_at: nowIso,
+    };
+  }
+}
+
+async function handlePublicShowcaseRoute(request, env, url, pathStr, method, fetchImpl = fetch) {
   const sp = url.searchParams;
   const edgeHeaders = (src = "edge-showcase-compute") => ({
     "cache-control": method === "GET" ? "public, max-age=30, s-maxage=60" : "no-store",
@@ -531,6 +681,8 @@ async function handlePublicShowcaseRoute(request, env, url, pathStr, method) {
       edgeHeaders("edge-showcase-health"),
     );
   }
+
+  await ensureEdgeLiveCryptoInPack(request, env, pathStr, method, fetchImpl);
 
   // 2. Screener universe & scan
   if (pathStr === "screener/universe") {
@@ -619,6 +771,8 @@ async function handlePublicShowcaseRoute(request, env, url, pathStr, method) {
         allow_short: sp.get("allow_short") === "true",
         cutoff_index: sp.get("cutoff_index"),
         reveal_outcome: sp.get("reveal_outcome") === "true",
+        live_byok: Boolean(entry.live_edge_crypto),
+        source_override: entry.live_edge_crypto ? entry.source : undefined,
       });
       return jsonResp(res, 200, edgeHeaders("edge-showcase-compute"));
     }
@@ -885,7 +1039,7 @@ async function handlePrivateOwnerApi(request, env, url, pathStr, fetchImpl = fet
   return serveOfflineSnapshot(request, env, pathStr, url.searchParams);
 }
 
-async function handlePublicApi(request, env, url, pathStr) {
+async function handlePublicApi(request, env, url, pathStr, fetchImpl = fetch) {
   const method = request.method.toUpperCase();
   if (pathStr === "session" && (method === "GET" || method === "HEAD")) {
     return jsonResp(cloudPublicSessionPayload(), 200, { "cache-control": "no-store" });
@@ -915,7 +1069,7 @@ async function handlePublicApi(request, env, url, pathStr) {
     }
   }
 
-  const showcaseResp = await handlePublicShowcaseRoute(request, env, url, pathStr, method);
+  const showcaseResp = await handlePublicShowcaseRoute(request, env, url, pathStr, method, fetchImpl);
   if (showcaseResp) return showcaseResp;
 
   return serveOfflineSnapshot(request, env, pathStr, url.searchParams);
@@ -977,7 +1131,7 @@ export async function handleFetch(request, env, fetchImpl = fetch) {
     if (isPrivateHost) {
       return handlePrivateOwnerApi(request, env, url, pathStr, fetchImpl);
     }
-    return handlePublicApi(request, env, url, pathStr);
+    return handlePublicApi(request, env, url, pathStr, fetchImpl);
   }
 
   let resp = await env.ASSETS.fetch(request);

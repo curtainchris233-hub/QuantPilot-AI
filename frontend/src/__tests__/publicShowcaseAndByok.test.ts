@@ -196,6 +196,31 @@ describe("Public showcase deterministic quant engine & Edge Worker routes", () =
     expect(missingResp.status).toBe(404);
     expect((await missingResp.json()).detail.code).toBe("SHOWCASE_SYMBOL_NOT_PRELOADED");
 
+    // Zero-key public *-USDT crypto resolved same-origin at Cloudflare Edge
+    const mockCryptoFetch = async () =>
+      new Response(
+        JSON.stringify(
+          Array.from({ length: 40 }, (_, i) => [
+            Date.UTC(2026, 0, 1 + i),
+            String(0.0000034 + i * 0.00000002),
+            String(0.0000036 + i * 0.00000002),
+            String(0.0000033 + i * 0.00000002),
+            String(0.00000346 + i * 0.00000002),
+            "1000000000",
+          ]),
+        ),
+        { status: 200, headers: { "content-type": "application/json" } },
+      );
+    const liveCryptoResp = await handleFetch(
+      new Request("https://quantpilot-web.example.workers.dev/api/trend/analyze/PEPE-USDT?interval=1d&period=1y"),
+      env,
+      mockCryptoFetch as unknown as typeof fetch,
+    );
+    expect(liveCryptoResp.status).toBe(200);
+    const liveCryptoJson = await liveCryptoResp.json();
+    expect(liveCryptoJson.data_quality.quality_status).toBe("REALTIME");
+    expect(liveCryptoJson.primary_stage.last_close).toBeGreaterThan(0);
+
     const privBlocked = await handleFetch(new Request("https://quantpilot-web.example.workers.dev/api/trading/accounts"), env);
     expect(privBlocked.status).toBe(401);
 
