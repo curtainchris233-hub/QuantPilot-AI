@@ -10,10 +10,6 @@ on:
         description: "生成供审核的 Linux 截图候选文件（仅在有批准理由时勾选，不发布）"
         type: boolean
         default: false
-      deploy_legacy_vercel:
-        description: "仅紧急手动发布旧 Vercel 环境时勾选（默认关闭防配额超限）"
-        type: boolean
-        default: false
 
 jobs:
   security-scan:
@@ -151,8 +147,7 @@ jobs:
       github.ref == 'refs/heads/main' &&
       (github.event_name == 'push' ||
       (github.event_name == 'workflow_dispatch' &&
-      inputs.update_visual_baselines != true &&
-      inputs.deploy_legacy_vercel != true))
+      inputs.update_visual_baselines != true))
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
@@ -180,56 +175,10 @@ jobs:
         if: steps.cf_credentials.outputs.configured == 'true'
         with:
           node-version: "22"
-      - name: Build OpenNext bundle and deploy to Cloudflare Workers
+      - name: Build static assets and deploy Edge Gateway Worker to Cloudflare
         if: steps.cf_credentials.outputs.configured == 'true'
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           PUBLIC_BASE_URL: ${{ secrets.PUBLIC_BASE_URL }}
         run: bash scripts/deploy_cloudflare.sh
-
-  deploy:
-    name: Deploy production to Vercel (legacy manual only)
-    needs: [security-scan, backend, frontend]
-    if: >-
-      github.repository == 'curtainchris233-hub/QuantPilot-AI' &&
-      github.ref == 'refs/heads/main' &&
-      github.event_name == 'workflow_dispatch' &&
-      inputs.deploy_legacy_vercel == true &&
-      inputs.update_visual_baselines != true
-    runs-on: ubuntu-latest
-    timeout-minutes: 25
-    permissions:
-      contents: read
-    concurrency:
-      group: quantpilot-production
-      cancel-in-progress: false
-    steps:
-      - name: Check publishing credentials
-        id: credentials
-        env:
-          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
-        run: |
-          if [[ -n "$VERCEL_TOKEN" ]]; then
-            echo 'configured=true' >> "$GITHUB_OUTPUT"
-          else
-            echo '::notice::Production deployment needs the VERCEL_TOKEN Actions secret.'
-          fi
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
-        if: steps.credentials.outputs.configured == 'true'
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@v4
-        if: steps.credentials.outputs.configured == 'true'
-        with:
-          node-version: "22"
-      - name: Install Vercel CLI
-        if: steps.credentials.outputs.configured == 'true'
-        run: npm install --global vercel@68.0.0
-      - name: Stage, verify and release
-        if: steps.credentials.outputs.configured == 'true'
-        env:
-          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
-          GH_TOKEN: ${{ github.token }}
-          VERCEL_TELEMETRY_DISABLED: "1"
-        run: bash scripts/deploy_vercel.sh

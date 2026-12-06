@@ -797,16 +797,20 @@ export function useWorkbenchState() {
   const overviewCards = useMemo(() => {
     if (pulse.state !== "ready") return [];
     const m = pulse.data.markets;
+    const usList = Array.isArray(m?.us) ? m.us : [];
+    const hkList = Array.isArray(m?.hk) ? m.hk : [];
+    const cnList = Array.isArray(m?.cn) ? m.cn : [];
+    const macroList = Array.isArray(m?.macro) ? m.macro : [];
     const raw =
       marketTab === "us"
-        ? m.us.filter((c) => c.symbol !== "^VIX").slice(0, 3)
+        ? usList.filter((c) => c.symbol !== "^VIX").slice(0, 3)
         : marketTab === "hk"
-          ? m.hk.slice(0, 3)
+          ? hkList.slice(0, 3)
           : marketTab === "cn"
-            ? m.cn.slice(0, 3)
+            ? cnList.slice(0, 3)
             : marketTab === "crypto"
               ? (pulse.data.crypto_pulse || []).slice(0, 3)
-              : [...m.macro, ...m.us.filter((c) => c.symbol === "^VIX")].slice(0, 3);
+              : [...macroList, ...usList.filter((c) => c.symbol === "^VIX")].slice(0, 3);
     return raw.map((c) => {
       if (c.unit === "YIELD" || c.unit === "INDEX") return c;
       const live = sseQuotes[c.symbol.toUpperCase()];

@@ -133,9 +133,9 @@ export function WorkbenchBottomRow({ wb }: { wb: WorkbenchState }) {
                 <Flame className="h-3.5 w-3.5 text-caution" aria-hidden />
                 <span>{isVisitor ? "核心池显著异动（日涨跌 ≥ 3%）" : "自选显著异动（日涨跌 ≥ 3%）"}</span>
               </div>
-              {pulse.state === "ready" && pulse.data.movers.length > 0 ? (
+              {pulse.state === "ready" && (pulse.data.movers?.length ?? 0) > 0 ? (
                 <ul className="space-y-1">
-                  {pulse.data.movers.slice(0, 4).map((m) => (
+                  {(pulse.data.movers || []).slice(0, 4).map((m) => (
                     <li
                       key={m.symbol}
                       className="flex items-center justify-between gap-2 rounded-[10px] bg-panelAlt/75 px-2.5 py-1.5 text-micro"
@@ -155,14 +155,14 @@ export function WorkbenchBottomRow({ wb }: { wb: WorkbenchState }) {
                 <p className="text-nano text-muted">当前观察池暂无 ≥ 3% 显著异动。</p>
               )}
 
-              {pulse.state === "ready" && pulse.data.earnings_radar.upcoming.length > 0 ? (
+              {pulse.state === "ready" && (pulse.data.earnings_radar?.upcoming?.length ?? 0) > 0 ? (
                 <div className="pt-1">
                   <div className="mb-1 flex items-center gap-1 text-nano font-semibold text-muted">
                     <CalendarClock className="h-3 w-3 text-accent" aria-hidden />
                     近期财报窗口
                   </div>
                   <div className="flex flex-wrap gap-1.5">
-                    {pulse.data.earnings_radar.upcoming.slice(0, 4).map((e) => (
+                    {(pulse.data.earnings_radar?.upcoming || []).slice(0, 4).map((e) => (
                       <Link
                         key={e.symbol}
                         href={`/predictions?view=report&symbol=${encodeURIComponent(e.symbol)}`}

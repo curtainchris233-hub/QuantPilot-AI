@@ -1,4 +1,5 @@
 import logging
+import threading
 from contextlib import asynccontextmanager
 from fastapi import Depends, FastAPI, Request, Response, status
 from fastapi.middleware.cors import CORSMiddleware
@@ -53,14 +54,32 @@ logging.basicConfig(
 logger = logging.getLogger("QuantPilot")
 
 
-@asynccontextmanager
-async def lifespan(app: FastAPI):
-    # Startup:
-    configure_local_file_logging()
-    logger.info(
-        f"Starting {settings.APP_NAME} v{settings.APP_VERSION} (runtime_mode={get_effective_runtime_mode()})..."
-    )
-    init_db()
+def _cloud_pg_schema_ready() -> bool:
+    """Fast O(1) check whether an already-initialized cloud PostgreSQL schema exists."""
+    if getattr(database.engine.dialect, "name", "") != "postgresql":
+        return False
+    if get_effective_runtime_mode() != "cloud":
+        return False
+    try:
+        from sqlalchemy import text
+
+        with database.engine.connect() as conn:
+            row = conn.execute(
+                text(
+                    "SELECT to_regclass('public.app_settings'), "
+                    "to_regclass('public.engine_deployments')"
+                )
+            ).fetchone()
+            return bool(row and row[0] is not None and row[1] is not None)
+    except Exception:
+        return False
+
+
+def _run_bootstrap_tasks() -> None:
+    try:
+        init_db()
+    except Exception as exc:
+        logger.warning(f"Deferred init_db skipped: {exc}")
     try:
         from engine.autopilot import ensure_default_shadow_fleet
 
@@ -70,8 +89,33 @@ async def lifespan(app: FastAPI):
                 "Autonomous shadow virtual-paper fleet initialized (%s new deployments).",
                 fleet_boot["created_deployments"],
             )
-    except Exception as e:
-        logger.warning(f"Default shadow fleet bootstrap skipped: {e}")
+    except Exception as exc:
+        logger.warning(f"Default shadow fleet bootstrap skipped: {exc}")
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    # Startup:
+    configure_local_file_logging()
+    logger.info(
+        f"Starting {settings.APP_NAME} v{settings.APP_VERSION} (runtime_mode={get_effective_runtime_mode()})..."
+    )
+    if _cloud_pg_schema_ready():
+        logger.info("Fast cloud cold-wake enabled (PostgreSQL schema present); deferring DDL/fleet sync to background thread.")
+        threading.Thread(target=_run_bootstrap_tasks, name="qp-cloud-bootstrap", daemon=True).start()
+    else:
+        init_db()
+        try:
+            from engine.autopilot import ensure_default_shadow_fleet
+
+            fleet_boot = ensure_default_shadow_fleet()
+            if fleet_boot.get("created_deployments"):
+                logger.info(
+                    "Autonomous shadow virtual-paper fleet initialized (%s new deployments).",
+                    fleet_boot["created_deployments"],
+                )
+        except Exception as e:
+            logger.warning(f"Default shadow fleet bootstrap skipped: {e}")
     if is_scheduler_enabled():
         try:
             start_scheduler()

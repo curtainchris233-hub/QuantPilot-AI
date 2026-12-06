@@ -33,7 +33,8 @@ RUN mkdir -p /app/data && chown -R quantpilot:quantpilot /app/data
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     ENVIRONMENT=production \
-    DEBUG=false
+    DEBUG=false \
+    MPLCONFIGDIR=/tmp/matplotlib
 
 USER quantpilot
 

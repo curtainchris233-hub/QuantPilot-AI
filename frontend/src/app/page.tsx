@@ -240,9 +240,9 @@ export default function GlacierWorkbenchPage() {
     if (pulse.state === "loading") return { label: "行情加载中", tone: "neutral" as const };
     if (pulse.state === "error") return { label: "行情暂不可用", tone: "caution" as const };
     const cards = [
-      ...pulse.data.markets.us,
-      ...pulse.data.markets.hk,
-      ...pulse.data.markets.cn,
+      ...(pulse.data.markets?.us || []),
+      ...(pulse.data.markets?.hk || []),
+      ...(pulse.data.markets?.cn || []),
       ...(pulse.data.crypto_pulse || []),
       ...(indexRows.map((r) => r.quote).filter((q): q is NonNullable<typeof q> => Boolean(q)) || []),
     ];

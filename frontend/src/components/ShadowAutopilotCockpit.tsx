@@ -278,20 +278,39 @@ function ShadowAutopilotCockpitImpl({
 
   if (!status) return null;
 
-  const email = status.email_status;
+  const rawEmail = status.email_status;
+  const email = {
+    configured: Boolean(rawEmail?.configured),
+    ready_to_send: Boolean(rawEmail?.ready_to_send),
+    resend_priority: Boolean(rawEmail?.resend_priority),
+    provider: rawEmail?.provider ?? null,
+    key_source: rawEmail?.key_source ?? null,
+    status_plain_zh: rawEmail?.status_plain_zh ?? "当前处于只读快照模式，仅展示脱敏状态。",
+    delivery_stage: rawEmail?.delivery_stage ?? "NOT_CONFIGURED",
+    sender_masked: rawEmail?.sender_masked ?? null,
+    recipients_masked: Array.isArray(rawEmail?.recipients_masked) ? rawEmail.recipients_masked : [],
+    env_key_locked: Boolean(rawEmail?.env_key_locked),
+    sandbox_note_zh: rawEmail?.sandbox_note_zh ?? null,
+  };
+  const deployments = Array.isArray(status.deployments) ? status.deployments : [];
+  const totalReturnPct = typeof status.total_return_pct === "number" ? status.total_return_pct : 0;
+  const worstDrawdownPct = typeof status.worst_drawdown_pct === "number" ? status.worst_drawdown_pct : 0;
+  const totalEquity = typeof status.total_equity === "number" ? status.total_equity : 0;
+  const totalInitialCapital = typeof status.total_initial_capital === "number" ? status.total_initial_capital : 0;
+  const totalPnl = typeof status.total_pnl === "number" ? status.total_pnl : 0;
   const fxRate = status.usd_cny_rate || 7.2;
   const totalEqShown =
     displayCcy === "CNY"
-      ? status.total_equity_cny ?? status.total_equity * fxRate
-      : status.total_equity;
+      ? status.total_equity_cny ?? totalEquity * fxRate
+      : totalEquity;
   const totalInitShown =
     displayCcy === "CNY"
-      ? status.total_initial_capital_cny ?? status.total_initial_capital * fxRate
-      : status.total_initial_capital;
+      ? status.total_initial_capital_cny ?? totalInitialCapital * fxRate
+      : totalInitialCapital;
   const totalPnlShown =
     displayCcy === "CNY"
-      ? status.total_pnl_cny ?? status.total_pnl * fxRate
-      : status.total_pnl;
+      ? status.total_pnl_cny ?? totalPnl * fxRate
+      : totalPnl;
 
   const resendCard = (
     <Card>
@@ -478,8 +497,8 @@ function ShadowAutopilotCockpitImpl({
     return resendCard;
   }
 
-  const retPositive = status.total_return_pct >= 0;
-  const recentSignals: EngineFormalSignalItem[] = status.recent_signals || [];
+  const retPositive = totalReturnPct >= 0;
+  const recentSignals: EngineFormalSignalItem[] = Array.isArray(status.recent_signals) ? status.recent_signals : [];
   const showSignals = mode === "compact" ? recentSignals.slice(0, 4) : recentSignals.slice(0, 10);
 
   return (
@@ -596,11 +615,11 @@ function ShadowAutopilotCockpitImpl({
                 />
               }
               tone={retPositive ? "up" : "down"}
-              value={`${status.total_return_pct >= 0 ? "+" : ""}${status.total_return_pct.toFixed(2)}%`}
+              value={`${totalReturnPct >= 0 ? "+" : ""}${totalReturnPct.toFixed(2)}%`}
               sub={
                 status.portfolio_max_drawdown_pct != null
-                  ? `盈亏 ${fmtPrivateMoney(totalPnlShown, 0, displayCcy, privacyMasked, true)} · 组合最大回撤 -${status.portfolio_max_drawdown_pct.toFixed(1)}%（单策略最深 -${status.worst_drawdown_pct.toFixed(1)}%）`
-                  : `盈亏 ${fmtPrivateMoney(totalPnlShown, 0, displayCcy, privacyMasked, true)} · 单策略最深回撤 -${status.worst_drawdown_pct.toFixed(1)}%`
+                  ? `盈亏 ${fmtPrivateMoney(totalPnlShown, 0, displayCcy, privacyMasked, true)} · 组合最大回撤 -${status.portfolio_max_drawdown_pct.toFixed(1)}%（单策略最深 -${worstDrawdownPct.toFixed(1)}%）`
+                  : `盈亏 ${fmtPrivateMoney(totalPnlShown, 0, displayCcy, privacyMasked, true)} · 单策略最深回撤 -${worstDrawdownPct.toFixed(1)}%`
               }
             />
             <KpiCard
@@ -634,7 +653,7 @@ function ShadowAutopilotCockpitImpl({
 
           {/* 5-Strategy Cross-Market Fleet Grid */}
           <div className="grid grid-cols-1 gap-2.5 md:grid-cols-2 xl:grid-cols-3">
-            {status.deployments.slice(0, 6).map((dep) => {
+            {deployments.slice(0, 6).map((dep) => {
               const depPos = dep.total_return_pct >= 0;
               const depCcy = dep.account_currency || "USD";
               const depEqShown =

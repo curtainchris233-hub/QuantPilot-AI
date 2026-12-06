@@ -422,6 +422,17 @@ async function handleInternalSnapshotSync(request, env) {
   });
 }
 
+function sseCleanEndResponse() {
+  return new Response("event: end\ndata: {}\n\n", {
+    status: 200,
+    headers: {
+      "content-type": "text/event-stream; charset=utf-8",
+      "cache-control": "no-store",
+      "x-quantpilot-edge-fallback": "sse-ended",
+    },
+  });
+}
+
 async function handlePrivateOwnerApi(request, env, url, pathStr, fetchImpl = fetch) {
   const auth = await verifyCfAccessJwt(request, env, fetchImpl);
   if (!auth.valid) {
@@ -443,43 +454,52 @@ async function handlePrivateOwnerApi(request, env, url, pathStr, fetchImpl = fet
     return jsonResp(cloudOwnerAdminSessionPayload(auth), 200, { "cache-control": "no-store" });
   }
 
+  const isSse = pathStr === "market/stream";
   const backendUrl = typeof env.BACKEND_URL === "string" ? env.BACKEND_URL.trim().replace(/\/+$/, "") : "";
   if (!isLoopbackUrl(backendUrl)) {
-    try {
-      const target = `${backendUrl}/api/${pathStr}${url.search}`;
-      const fwdHeaders = new Headers({
-        accept: request.headers.get("accept") || "application/json",
-        "X-QuantPilot-User-Role": "admin",
-      });
-      const ct = request.headers.get("content-type");
-      if (ct) fwdHeaders.set("content-type", ct);
-      if (env.INTERNAL_SERVICE_SECRET) {
-        fwdHeaders.set("X-QuantPilot-Service-Secret", String(env.INTERNAL_SERVICE_SECRET));
+    const target = `${backendUrl}/api/${pathStr}${url.search}`;
+    const fwdHeaders = new Headers({
+      accept: isSse ? "text/event-stream" : (request.headers.get("accept") || "application/json"),
+      "X-QuantPilot-User-Role": "admin",
+    });
+    const ct = request.headers.get("content-type");
+    if (ct) fwdHeaders.set("content-type", ct);
+    if (env.INTERNAL_SERVICE_SECRET) {
+      fwdHeaders.set("X-QuantPilot-Service-Secret", String(env.INTERNAL_SERVICE_SECRET));
+    }
+    if (env.CF_ACCESS_CLIENT_ID && env.CF_ACCESS_CLIENT_SECRET) {
+      fwdHeaders.set("CF-Access-Client-Id", String(env.CF_ACCESS_CLIENT_ID));
+      fwdHeaders.set("CF-Access-Client-Secret", String(env.CF_ACCESS_CLIENT_SECRET));
+    }
+    const bodyBuf = method !== "GET" && method !== "HEAD" ? await request.arrayBuffer() : undefined;
+    const maxAttempts = (method === "GET" || method === "HEAD") && !isSse ? 2 : 1;
+    const timeoutMs = isSse ? 28_000 : 25_000;
+
+    for (let attempt = 0; attempt < maxAttempts; attempt++) {
+      try {
+        const init = {
+          method,
+          headers: fwdHeaders,
+          signal: AbortSignal.timeout(timeoutMs),
+        };
+        if (bodyBuf !== undefined) init.body = bodyBuf;
+        const upstream = await fetchImpl(target, init);
+        if (!EDGE_FALLBACK_STATUSES.has(upstream.status)) {
+          const respHeaders = new Headers(upstream.headers);
+          respHeaders.set("cache-control", "no-store");
+          respHeaders.set("x-quantpilot-edge-mode", "private-owner-live");
+          return new Response(upstream.body, { status: upstream.status, headers: respHeaders });
+        }
+      } catch {
+        // Retry once on idempotent GET after short pause to absorb serverless cold wake
       }
-      if (env.CF_ACCESS_CLIENT_ID && env.CF_ACCESS_CLIENT_SECRET) {
-        fwdHeaders.set("CF-Access-Client-Id", String(env.CF_ACCESS_CLIENT_ID));
-        fwdHeaders.set("CF-Access-Client-Secret", String(env.CF_ACCESS_CLIENT_SECRET));
+      if (attempt + 1 < maxAttempts) {
+        await new Promise((r) => setTimeout(r, 800));
       }
-      const init = {
-        method,
-        headers: fwdHeaders,
-        signal: AbortSignal.timeout(15_000),
-      };
-      if (method !== "GET" && method !== "HEAD") {
-        init.body = await request.arrayBuffer();
-      }
-      const upstream = await fetchImpl(target, init);
-      if (!EDGE_FALLBACK_STATUSES.has(upstream.status)) {
-        const respHeaders = new Headers(upstream.headers);
-        respHeaders.set("cache-control", "no-store");
-        respHeaders.set("x-quantpilot-edge-mode", "private-owner-live");
-        return new Response(upstream.body, { status: upstream.status, headers: respHeaders });
-      }
-    } catch {
-      // Upstream cold-start timeout or down -> graceful fallback below
     }
   }
 
+  if (isSse) return sseCleanEndResponse();
   if (method !== "GET" && method !== "HEAD") {
     return jsonResp(
       { detail: { code: "BACKEND_UNAVAILABLE", message: "云端计算引擎正在唤醒或暂不可达，请稍后重试。", offline: true } },
@@ -497,6 +517,9 @@ async function handlePublicApi(request, env, url, pathStr) {
   const method = request.method.toUpperCase();
   if (pathStr === "session" && (method === "GET" || method === "HEAD")) {
     return jsonResp(cloudPublicSessionPayload(), 200, { "cache-control": "no-store" });
+  }
+  if (pathStr === "market/stream" && (method === "GET" || method === "HEAD")) {
+    return sseCleanEndResponse();
   }
   if (method !== "GET" && method !== "HEAD") {
     return jsonResp(

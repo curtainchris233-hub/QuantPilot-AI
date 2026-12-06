@@ -1,0 +1,165 @@
+name: Cloud Daily Pipeline (Quotes, Report & Edge Snapshots)
+
+on:
+  schedule:
+    # 07:30 BJT (23:30 UTC previous day, Mon-Fri UTC -> Tue-Sat BJT morning)
+    - cron: "30 23 * * 1-5"
+    # 16:30 BJT (08:30 UTC, Mon-Fri post A-share/HK close)
+    - cron: "30 8 * * 1-5"
+  workflow_dispatch:
+    inputs:
+      skip_daily_report:
+        description: "Skip daily report generation (only refresh quotes & KV snapshots)"
+        required: false
+        default: false
+        type: boolean
+
+concurrency:
+  group: cloud-daily-pipeline
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  daily-pipeline:
+    name: Refresh Neon Quotes, Daily Report & Cloudflare KV Snapshots
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+          cache-dependency-path: backend/requirements.txt
+
+      - name: Install backend dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r backend/requirements.txt
+
+      - name: Run Neon quote refresh, daily report & Cloudflare KV snapshot sync
+        working-directory: backend
+        env:
+          DATABASE_URL: ${{ secrets.NEON_DATABASE_URL }}
+          INTERNAL_SERVICE_SECRET: ${{ secrets.INTERNAL_SERVICE_SECRET }}
+          SNAPSHOT_ENDPOINT: https://quantpilot-web.871238480.workers.dev/api/internal/snapshots
+          SKIP_DAILY_REPORT: ${{ inputs.skip_daily_report == true && 'true' || 'false' }}
+          RUNTIME_MODE: cloud
+          QUANTPILOT_DATA_ENV: local_research
+          QUANTPILOT_DATA_PROFILE: toolkits_v2
+          ALLOW_TIER_D_PROVIDERS: "true"
+          TRADING_LIVE_ENABLED: "false"
+          MPLCONFIGDIR: /tmp/matplotlib
+        run: |
+          python - <<'PY'
+          import json
+          import os
+          import sys
+          from datetime import datetime, timezone
+
+          import httpx
+
+          if not os.environ.get("DATABASE_URL"):
+              raise SystemExit("ERROR: NEON_DATABASE_URL secret is not configured.")
+          if not os.environ.get("INTERNAL_SERVICE_SECRET"):
+              raise SystemExit("ERROR: INTERNAL_SERVICE_SECRET secret is not configured.")
+
+          from database import init_db
+          from decision.daily_report import generate_daily_report
+          from storage.edge_snapshot import (
+              EDGE_SNAPSHOT_KEYS,
+              _strip_private_fields,
+              assert_no_private_data_in_snapshot,
+              build_public_workbench_bootstrap,
+          )
+          from api.market import get_sector_heatmap
+
+          init_db()
+
+          if os.environ.get("SKIP_DAILY_REPORT", "false").lower() != "true":
+              try:
+                  report_res = generate_daily_report(persist=True)
+                  print(
+                      json.dumps(
+                          {
+                              "step": "daily_report",
+                              "status": "OK",
+                              "date": report_res.get("date"),
+                              "brief_id": report_res.get("id"),
+                              "l1": report_res.get("l1_count"),
+                              "l2": report_res.get("l2_count"),
+                              "l3": report_res.get("l3_count"),
+                              "persist_error": report_res.get("persist_error"),
+                          },
+                          ensure_ascii=False,
+                      )
+                  )
+              except Exception as exc:
+                  print(f"WARN: daily report generation raised {type(exc).__name__}: {exc}", file=sys.stderr)
+
+          generated_at = datetime.now(timezone.utc).isoformat()
+          bootstrap = build_public_workbench_bootstrap(refresh=True)
+
+          def mark_snapshot(payload):
+              out = dict(_strip_private_fields(payload or {}))
+              out["edge_snapshot"] = True
+              out["offline_snapshot"] = True
+              out["snapshot_status"] = "STALE_SNAPSHOT"
+              out["quality_status"] = "STALE"
+              out["stale_notice_zh"] = "当前展示最近一次云端定时生成的公开脱敏市场快照，不代表实时委托报价。"
+              out["snapshot_generated_at"] = generated_at
+              assert_no_private_data_in_snapshot(out)
+              return out
+
+          artifacts = {
+              EDGE_SNAPSHOT_KEYS["workbench/bootstrap"]: mark_snapshot(
+                  {**bootstrap, "source_mode": "EDGE_KV_SNAPSHOT"}
+              ),
+              EDGE_SNAPSHOT_KEYS["workbench/pulse"]: mark_snapshot(
+                  bootstrap.get("workbench_pulse") or {}
+              ),
+              EDGE_SNAPSHOT_KEYS["market/overview"]: mark_snapshot(
+                  bootstrap.get("market_overview") or {}
+              ),
+              EDGE_SNAPSHOT_KEYS["engine/autopilot/status"]: mark_snapshot(
+                  bootstrap.get("autopilot_status") or {}
+              ),
+              EDGE_SNAPSHOT_KEYS["reports/daily/latest"]: mark_snapshot(
+                  bootstrap.get("daily_brief_latest") or {}
+              ),
+              EDGE_SNAPSHOT_KEYS["engine/formal-signals"]: mark_snapshot(
+                  bootstrap.get("formal_signals") or {}
+              ),
+          }
+
+          for mkt in ("us", "hk", "cn", "crypto"):
+              try:
+                  heatmap = get_sector_heatmap(period="1d", refresh=True, market=mkt)
+              except Exception as exc:
+                  print(f"WARN: sector heatmap ({mkt}) failed: {type(exc).__name__}: {exc}", file=sys.stderr)
+                  heatmap = {"market": mkt, "period": "1d", "sectors": [], "available": False}
+              artifacts[EDGE_SNAPSHOT_KEYS[f"market/sectors:{mkt}"]] = mark_snapshot(heatmap)
+
+          endpoint = os.environ["SNAPSHOT_ENDPOINT"]
+          resp = httpx.post(
+              endpoint,
+              json={"snapshots": artifacts},
+              headers={
+                  "X-QuantPilot-Service-Secret": os.environ["INTERNAL_SERVICE_SECRET"],
+                  "User-Agent": "QuantPilot-Cloud-Cron/4.6",
+                  "Accept": "application/json",
+              },
+              timeout=30.0,
+          )
+          print(f"Cloudflare KV sync HTTP {resp.status_code}: {resp.text[:500]}")
+          if resp.status_code != 200:
+              raise SystemExit(f"ERROR: Cloudflare KV sync failed with HTTP {resp.status_code}")
+          data = resp.json()
+          if not data.get("ok") or int(data.get("updated_count") or 0) < 10:
+              raise SystemExit(f"ERROR: Unexpected KV sync response: {data}")
+          print(f"OK: synced {data['updated_count']} sanitized snapshots at {generated_at}")
+          PY
