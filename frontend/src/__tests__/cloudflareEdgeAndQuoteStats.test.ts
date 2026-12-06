@@ -280,5 +280,40 @@ describe("Cloudflare edge snapshot helpers and quote turnover formatting", () =>
     );
     expect(goodSync.status).toBe(200);
     expect(await goodSync.json()).toMatchObject({ ok: true, updated_count: 1 });
+
+    // 5. Bare /api/* paths mirror next.config.mjs rewrites on Cloudflare Workers
+    const bareKvHit = await handleFetch(
+      new Request("https://quantpilot-web.example.workers.dev/api/market/overview"),
+      mockEnv,
+    );
+    expect(bareKvHit.status).toBe(200);
+    expect(bareKvHit.headers.get("x-quantpilot-edge-fallback")).toBe("edge-kv-snapshot");
+
+    const barePubPrivate = await handleFetch(
+      new Request("https://quantpilot-web.example.workers.dev/api/trading/accounts"),
+      mockEnv,
+    );
+    expect(barePubPrivate.status).toBe(401);
+
+    const bareUnauthPrivate = await handleFetch(
+      new Request("https://qp.16150587.xyz/api/trading/accounts"),
+      mockEnv,
+    );
+    expect(bareUnauthPrivate.status).toBe(401);
+
+    const mastraRoute = await handleFetch(
+      new Request("https://quantpilot-web.example.workers.dev/api/mastra/analyze"),
+      mockEnv,
+    );
+    expect(mastraRoute.status).toBe(503);
+
+    const researchRedirect = await handleFetch(
+      new Request("https://quantpilot-web.example.workers.dev/research"),
+      mockEnv,
+    );
+    expect(researchRedirect.status).toBe(308);
+    expect(researchRedirect.headers.get("location")).toBe(
+      "https://quantpilot-web.example.workers.dev/predictions?view=report",
+    );
   });
 });

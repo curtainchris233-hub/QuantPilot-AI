@@ -553,19 +553,16 @@ export async function handleFetch(request, env, fetchImpl = fetch) {
     Boolean(env.PRIVATE_HOSTNAME) &&
     url.hostname.toLowerCase() === String(env.PRIVATE_HOSTNAME).trim().toLowerCase();
 
-  if (url.pathname === "/api/internal/snapshots") {
-    return handleInternalSnapshotSync(request, env);
+  if (url.pathname === "/research" || url.pathname === "/research/") {
+    const dest = new URL("/predictions?view=report", url.origin);
+    for (const [k, v] of url.searchParams.entries()) {
+      if (k !== "view") dest.searchParams.set(k, v);
+    }
+    return Response.redirect(dest.toString(), 308);
   }
 
-  if (url.pathname.startsWith("/api/qp/")) {
-    if (method === "OPTIONS") {
-      return new Response(null, { status: 204, headers: { "cache-control": "no-store" } });
-    }
-    const pathStr = url.pathname.replace(/^\/api\/qp\/?/, "").replace(/\/+$/, "");
-    if (isPrivateHost) {
-      return handlePrivateOwnerApi(request, env, url, pathStr, fetchImpl);
-    }
-    return handlePublicApi(request, env, url, pathStr);
+  if (url.pathname === "/api/internal/snapshots") {
+    return handleInternalSnapshotSync(request, env);
   }
 
   if (url.pathname === "/api/auth/get-session") {
@@ -585,12 +582,27 @@ export async function handleFetch(request, env, fetchImpl = fetch) {
     return jsonResp({ session: null, user: null }, 200, { "cache-control": "no-store" });
   }
 
-  if (url.pathname.startsWith("/api/")) {
+  if (
+    url.pathname.startsWith("/api/auth/") ||
+    url.pathname.startsWith("/api/mastra/") ||
+    url.pathname.startsWith("/api/cron/")
+  ) {
     return jsonResp(
       { detail: { code: "LOCAL_ENGINE_OFFLINE", message: "云端边缘模式暂不支持该服务端接口。", offline: true } },
       503,
       { "cache-control": "no-store", "x-quantpilot-edge-fallback": "unavailable" },
     );
+  }
+
+  if (url.pathname.startsWith("/api/")) {
+    if (method === "OPTIONS") {
+      return new Response(null, { status: 204, headers: { "cache-control": "no-store" } });
+    }
+    const pathStr = url.pathname.replace(/^\/api\/(?:qp\/)?/, "").replace(/\/+$/, "");
+    if (isPrivateHost) {
+      return handlePrivateOwnerApi(request, env, url, pathStr, fetchImpl);
+    }
+    return handlePublicApi(request, env, url, pathStr);
   }
 
   let resp = await env.ASSETS.fetch(request);
