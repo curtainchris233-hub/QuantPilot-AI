@@ -655,6 +655,8 @@ export function ChanlunChart({
     });
 
     // Candlesticks (visible window + optional ghost future candles when reveal_outcome=true)
+    const sampleClose = visibleBars[visibleBars.length - 1]?.close ?? 0;
+    const microPrice = sampleClose > 0 && sampleClose < 0.01;
     const candleSeries: ISeriesApi<"Candlestick"> = mainChart.addCandlestickSeries({
       upColor: marketColors.up,
       downColor: marketColors.down,
@@ -662,6 +664,7 @@ export function ChanlunChart({
       borderDownColor: marketColors.down,
       wickUpColor: marketColors.up,
       wickDownColor: marketColors.down,
+      ...(microPrice ? { priceFormat: { type: "price" as const, precision: 8, minMove: 0.00000001 } } : {}),
     });
 
     const candleData: CandlestickData<Time>[] = [

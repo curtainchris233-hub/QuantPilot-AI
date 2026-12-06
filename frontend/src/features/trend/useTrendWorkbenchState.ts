@@ -97,9 +97,10 @@ export function useTrendWorkbenchState() {
   } = useViewer();
   const searchParams = useSearchParams();
   const rawQuerySym = searchParams.get("symbol")?.trim() || "";
+  const isCloudStatic = process.env.NEXT_PUBLIC_RUNTIME_MODE === "cloud";
 
   const [symbol, setSymbol] = useState<string>(() =>
-    rawQuerySym ? normalizeSymbolInput(rawQuerySym) : "NVDA",
+    !isCloudStatic && rawQuerySym ? normalizeSymbolInput(rawQuerySym) : "NVDA",
   );
 
   const [interval, setIntervalState] = useState<string>("1d");
@@ -467,10 +468,12 @@ export function useTrendWorkbenchState() {
   );
 
   useEffect(() => {
+    const pendingQuerySym = rawQuerySym ? normalizeSymbolInput(rawQuerySym) : "";
+    if (pendingQuerySym && pendingQuerySym !== symbol) return;
     loadAnalysis({ silent: matchedAnalysis !== null });
     return () => abortRef.current?.abort();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [loadAnalysis]);
+  }, [loadAnalysis, rawQuerySym]);
 
   const loadRadarAndAlerts = useCallback(
     async (refreshRadar = false) => {

@@ -50,13 +50,17 @@ export function useStrategyLabState() {
   const queryTab = searchParams.get("tab")?.trim() || "";
   const initialPrompt = searchParams.get("prompt")?.trim() || undefined;
 
-  const [tab, setTab] = useState<LabTab>(() => parseLabTab(queryTab) ?? (querySym ? "single" : "portfolio"));
+  const isCloudStatic = process.env.NEXT_PUBLIC_RUNTIME_MODE === "cloud";
+
+  const [tab, setTab] = useState<LabTab>(() =>
+    isCloudStatic ? "portfolio" : (parseLabTab(queryTab) ?? (querySym ? "single" : "portfolio")),
+  );
   const [portfolioPrefill, setPortfolioPrefill] = useState<PortfolioDraftPrefill | null>(null);
   const defaultTabAppliedRef = useRef(false);
   const [strategies, setStrategies] = useState<LoadState<Strategy[]>>({ state: "loading" });
   const [form, setForm] = useState<StrategyForm>(() => ({
     ...DEFAULT_FORM,
-    symbol: querySym ? normalizeSymbolInput(querySym) : DEFAULT_FORM.symbol,
+    symbol: !isCloudStatic && querySym ? normalizeSymbolInput(querySym) : DEFAULT_FORM.symbol,
   }));
   const [showAdvanced, setShowAdvanced] = useState(false);
 

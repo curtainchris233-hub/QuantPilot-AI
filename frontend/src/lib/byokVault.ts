@@ -473,7 +473,13 @@ export function quoteFromBars(sym: string, bars: Bar[], source: string): Quote {
   const meta = inferSymbolMeta(sym);
   const last = bars[bars.length - 1];
   const prev = bars[bars.length - 2] || last;
-  const chg = last && prev ? Math.round((last.close - prev.close) * 10000) / 10000 : null;
+  const rawChg = last && prev ? last.close - prev.close : null;
+  const chg =
+    rawChg === null
+      ? null
+      : Math.abs(rawChg) < 0.01 && rawChg !== 0
+        ? Number(rawChg.toPrecision(4))
+        : Math.round(rawChg * 10000) / 10000;
   const chgPct = last && prev && prev.close > 0 ? Math.round(((last.close - prev.close) / prev.close) * 10000) / 100 : null;
   return {
     symbol: meta.canonical_symbol,

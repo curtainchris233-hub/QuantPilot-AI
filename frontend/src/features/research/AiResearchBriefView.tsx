@@ -202,9 +202,10 @@ function ResearchWorkbenchInner({ onSelectHubTab, symbol, onSymbolChange }: AiRe
   const searchParams = useSearchParams();
   const rawQuerySym = searchParams.get("symbol")?.trim() || "";
 
+  const isCloudStatic = process.env.NEXT_PUBLIC_RUNTIME_MODE === "cloud";
   const controlled = Boolean(symbol && symbol.trim());
   const [innerSymbol, setInnerSymbol] = useState<string>(() =>
-    rawQuerySym ? normalizeSymbolInput(rawQuerySym) : getLastSymbol("NVDA"),
+    isCloudStatic ? "NVDA" : rawQuerySym ? normalizeSymbolInput(rawQuerySym) : getLastSymbol("NVDA"),
   );
   const activeSym = controlled ? normalizeSymbolInput(symbol as string) : innerSymbol;
 

@@ -26,7 +26,9 @@ function r2(n) {
 }
 
 function r4(n) {
-  return Number.isFinite(n) ? Math.round(n * 10000) / 10000 : 0;
+  if (!Number.isFinite(n) || n === 0) return 0;
+  if (Math.abs(n) < 0.01) return Number(n.toPrecision(6));
+  return Math.round(n * 10000) / 10000;
 }
 
 export function normalizeShowcaseSymbol(raw) {

@@ -40,11 +40,14 @@ function PredictionsWorkbenchInner() {
   const queryTab = searchParams.get("tab")?.trim() || "";
   const queryView = searchParams.get("view")?.trim() || "";
 
+  const isCloudStatic = process.env.NEXT_PUBLIC_RUNTIME_MODE === "cloud";
+
   const [activeTab, setActiveTab] = useState<WorkbenchTab>(() =>
-    resolveInitialTab(queryTab, queryView),
+    isCloudStatic ? resolveInitialTab("", "") : resolveInitialTab(queryTab, queryView),
   );
 
   const [selectedSymbol, setSelectedSymbol] = useState<string>(() => {
+    if (isCloudStatic) return "NVDA";
     if (querySym) {
       const check = isValidNavigableSymbol(querySym);
       if (check.valid) return check.normalized;

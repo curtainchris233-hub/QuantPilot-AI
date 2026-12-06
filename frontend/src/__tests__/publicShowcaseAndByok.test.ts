@@ -109,6 +109,23 @@ describe("Public showcase deterministic quant engine & Edge Worker routes", () =
     const copilot = synthesizeShowcaseCopilot(barsPack, { prompt: "美股动量前2只，每周调仓，回撤控制15%" });
     expect(copilot.dsl.top_n).toBe(2);
     expect(copilot.backtest?.metrics).toBeTruthy();
+
+    // Micro-priced crypto tokens (e.g. PEPE-USDT at 0.00000346) must preserve significant digits instead of rounding to 0
+    const microBars = Array.from({ length: 40 }, (_, i) => ({
+      date: `2026-01-${String((i % 28) + 1).padStart(2, "0")}`,
+      open: 0.0000034 + i * 0.00000002,
+      high: 0.0000036 + i * 0.00000002,
+      low: 0.0000033 + i * 0.00000002,
+      close: 0.00000346 + i * 0.00000002,
+      volume: 1_000_000_000,
+    }));
+    const microTrend = computeShowcaseTrendAnalysis(
+      { symbol: "PEPE-USDT", canonical_symbol: "PEPE-USDT", name: "PEPE-USDT", market: "crypto", currency: "USDT" },
+      microBars,
+      { interval: "1d", period: "1y", live_byok: true },
+    );
+    expect(microTrend.primary_stage.last_close).toBeGreaterThan(0);
+    expect(microTrend.chanlun.bars.at(-1)?.close).toBeGreaterThan(0);
   });
 
   it("serves public showcase endpoints on Edge Worker while keeping private routes strictly 401", async () => {
