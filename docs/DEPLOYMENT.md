@@ -1,4 +1,17 @@
-# QuantPilot AI 云端部署
+# QuantPilot AI 可选服务端部署
+
+个人使用和开发以本机为默认入口，见[本地启动与数据维护](LOCAL_OPERATION.md)。本机网页、回测、数据库和本机研究调度独立运行。下文适用于需要多人访问或维护原托管环境的情况，自行管理的 PostgreSQL 也适用。
+
+## 可选远程访问
+
+远程访问不是本地系统的运行前提。完整系统（Python 计算、持久数据库、回测和常驻任务）应继续运行在 Mac mini 或自行管理的服务器上；CDN 或静态网页托管不能替代这些服务。
+
+- 只用 Cloudflare Workers 托管网页时，需要另行提供受保护的后端入口，并核验 Node 兼容性、依赖审计、登录边界和线上数据合同。静态页面能打开不等于业务闭环可用。
+- 需要从手机或外部网络访问完整系统时，优先使用带身份策略的私有 Tunnel（例如 Cloudflare Tunnel + Access）连接到本机或单一 VPS。不得把 Python、数据库、任务调度或真实交易管理端口直接暴露到公网。
+- Cloudflare Containers 等付费资源不属于默认部署条件，也不得因本地运行就自动启用。当前免费账号不具备该能力；未获明确授权时不升级套餐、不产生费用。
+- 2026-12-06 的本地审计只验证了临时目录中的 Workers 静态构建与页面路由；没有完成可用的远程后端、身份策略、真实远程复验或正式切换，因此不把远程访问标为已通过。相关状态继续保留在 [54 项台账](qp54/54项开发与验收跟踪表.csv)。
+
+同日的临时账户预览已实际部署成功，九个页面可打开；健康接口与真实报价因没有远程 Python 后端返回 `502 BACKEND_UNREACHABLE`，账户接口返回 `503 AUTH_UNCONFIGURED`。临时地址不作为正式入口，也不接入本机数据库。详见 [S0 审计证据](qp54/evidence/S0-基线审计-20261206.md)。
 
 先用独立的空数据库验证上线。网页服务与 Python 服务可以使用同一个 PostgreSQL 实例。网页使用 `quantpilot_web`，后端使用另外的数据库或模式，避免两套同名表互相覆盖。使用 Supabase 时，将两套表所在的模式保留在 Data API 的暴露范围之外。
 
@@ -10,7 +23,9 @@
 
 早期试用环境若已在 `public` 建过网页表，请先备份并确认表归属，再按需迁移到 `quantpilot_web`。部署脚本不会自动搬移或覆盖原有表。
 
-## GitHub 自动发布到 Vercel
+## 按需发布到原 Vercel 项目
+
+现有 Vercel 项目因套餐用量暂停，不能把其地址当作当前可访问入口。恢复前必须先处理套餐、凭据、数据合同和回退条件；本地启动与代码检查不依赖该步骤。
 
 Vercel 网页项目的根目录设为 `frontend`。PR 的预览由 Vercel 的 GitHub 集成构建，正式版由 GitHub Actions 发布。两者都使用 [网页部署配置](../frontend/vercel.json)，并由 `frontend/package.json` 中的 `engines.node = "22.x"` 锁定与 CI 一致的 Node 22 运行时。
 
@@ -18,9 +33,9 @@ Vercel 网页项目的根目录设为 `frontend`。PR 的预览由 Vercel 的 Gi
 1. 分支尚未合入 `main`（旧分支仓库根目录仍残留历史 `vercel.json`，在已设置 Root Directory 为 `frontend` 的项目里重复执行 `cd frontend` 会直接找不到目录）——合入最新 `main` 即可恢复，仓库已通过自动测试禁止根目录重新引入 `vercel.json`。
 2. Vercel 控制台 `Settings → Build & Development Settings` 中手工开启了 `Install Command` 的 Override（覆盖值仍为 `cd frontend && npm ci`）——确认 `Root Directory` 为 `frontend` 并关闭 `Install Command` / `Build Command` 的手工覆盖，让 Vercel 自动读取 `frontend/vercel.json` 即可。
 
-本仓库只在 `main` 的三项检查全部通过后发布正式版。发布任务先构建并检查网页和后端，再切换线上入口。切换后会核对网站能读取策略列表。若检查失败，任务会尝试恢复上一版，并在 GitHub Actions 显示结果。
+如需恢复原托管站点，从 GitHub Actions 手动运行 `main` 上的 CI 并勾选 `publish_legacy_cloud`。普通提交、PR、普通手动检查和视觉候选截图都只运行检查。显式发布仍要求三项检查通过、数据授权与完整快照满足发布合同。可选的 GitHub 计划任务还需仓库变量 `QP_ENABLE_HOSTED_WORKER=true`，仅在明确选择托管调度时设置。
 
-仓库所有者需将能管理现有两个 Vercel 项目的团队访问令牌保存为 GitHub Actions 仓库机密 `VERCEL_TOKEN`。请在网页设置直接保存。缺少机密时，`security-scan`、`backend`、`frontend` 前置检查仍会照常运行，但依赖它们的 `deploy` 任务会在「Check publishing credentials」步骤直接报错并以非零状态退出，不会跳过发布后仍显示成功；`scripts/deploy_vercel.sh` 也将 `VERCEL_TOKEN` 视为必需环境变量，缺失时立即非零退出。保存后可以在 GitHub Actions 的「CI」里选择 `main` 并手动运行一次，后续合并会自动触发。后端项目需开启对较大 Python 应用包的支持，设置 `VERCEL_SUPPORT_LARGE_FUNCTIONS=1`。
+仅在显式发布时，仓库所有者需为原 Vercel 团队配置 GitHub Actions 机密 `VERCEL_TOKEN`。缺少机密时，该发布任务以非零状态退出。原后端项目还需设置 `VERCEL_SUPPORT_LARGE_FUNCTIONS=1`。
 
 若要执行生产发布，还必须提供已验证的管理员 Better Auth 会话 Cookie，保存为 Actions 机密 `QP030_ADMIN_SESSION_COOKIE`（完整 `Cookie` 请求头值）。这个 Cookie 会作为真实网页会话发送给 Next.js 网关；不得用后端服务密钥或伪造的角色请求头代替。缺失、过期或权限不足时，发布合同保持不可发布并退回非零状态。
 

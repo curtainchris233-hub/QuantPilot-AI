@@ -7,6 +7,12 @@
 
 ---
 
+## Current Direction: Local First
+
+Run the existing Next.js and FastAPI services on the same machine. The standard personal profile stores research, jobs, reports and paper-trading records in SQLite outside the checkout. Keep hosted integrations as optional profiles. Use self-managed infrastructure if measured workloads or multi-user access require it. The hosted service diagrams and quota tables below describe the previous topology, not the normal startup path. See [local operation](LOCAL_OPERATION.md) and [optional server deployment](DEPLOYMENT.md).
+
+The active delivery order and acceptance gates are frozen in the [54-item plan](qp54/README.md). M4 Docker, persistent PostgreSQL, continuous scheduling, data authorization, natural-cycle evidence and long-running performance remain open until their own evidence exists.
+
 ## 1. Where QuantPilot AI Stands Today (`v4.5.0` Merged · `v4.6.0` Market Intelligence & Human-First UX)
 
 ### Core Workbench & Risk Defense (`v3.3.0`)
