@@ -23,6 +23,8 @@ class StockQuote(Base):
     low = Column(Float, nullable=True)
     previous_close = Column(Float, nullable=True)
     volume = Column(Float, default=0.0)
+    amount = Column(Float, nullable=True)
+    turnover_rate = Column(Float, nullable=True)
     market_cap = Column(Float, nullable=True)
     pe_ratio = Column(Float, nullable=True)
     pb_ratio = Column(Float, nullable=True)
@@ -47,6 +49,8 @@ class HistoricalBar(Base):
     close = Column(Float, nullable=False)
     adj_close = Column(Float, nullable=True)
     volume = Column(Float, nullable=False)
+    amount = Column(Float, nullable=True)
+    turnover_rate = Column(Float, nullable=True)
     source = Column(String(64), default="yfinance")
     adjustment_mode = Column(String(32), nullable=True, default="adjusted")  # adjusted | qfq | unadjusted
     market_tz = Column(String(64), nullable=True)

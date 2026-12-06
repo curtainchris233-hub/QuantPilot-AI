@@ -324,8 +324,27 @@ def get_company_events_intelligence(symbol: str, *, limit: int = 12, timeout: fl
             quality_status = "DEGRADED"
             source_note_zh = "当前网络暂未拉回 SEC EDGAR 公告列表，可直接点开下方官方入口查证原文。"
     elif market == "a_share":
-        quality_status = "LINK_ONLY"
-        source_note_zh = "A 股法定披露以巨潮资讯网为准，下方提供直达该公司官方公告页的快捷入口。"
+        from data_gateway.gateway import gateway as _gw
+
+        if _gw._is_toolkits_v2_profile():
+            try:
+                from data_gateway.cn_sources import fetch_cninfo_announcements
+
+                cn_filings = fetch_cninfo_announcements(canon, limit=limit, timeout=timeout)
+                if cn_filings:
+                    filings = cn_filings
+                    quality_status = "OK"
+                    source_note_zh = "已直连巨潮资讯网（CNINFO）拉取该公司最新法定公告原文链接。"
+                else:
+                    quality_status = "LINK_ONLY"
+                    source_note_zh = "A 股法定披露以巨潮资讯网为准，下方提供直达该公司官方公告页的快捷入口。"
+            except Exception as exc:
+                logger.debug("CNINFO announcements fetch skipped for %s: %s", canon, type(exc).__name__)
+                quality_status = "LINK_ONLY"
+                source_note_zh = "A 股法定披露以巨潮资讯网为准，下方提供直达该公司官方公告页的快捷入口。"
+        else:
+            quality_status = "LINK_ONLY"
+            source_note_zh = "A 股法定披露以巨潮资讯网为准，下方提供直达该公司官方公告页的快捷入口。"
     elif market == "hk_equity":
         quality_status = "LINK_ONLY"
         source_note_zh = "港股法定披露以港交所披露易（HKEXnews）为准，下方提供直达官方公告页的快捷入口。"

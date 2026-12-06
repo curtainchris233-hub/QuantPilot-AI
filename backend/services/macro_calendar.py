@@ -238,21 +238,50 @@ def get_macro_calendar_snapshot(
                 degraded = bool(_CAL_CACHE[3])
                 cache_hit = True
         if not cache_hit:
-            try:
-                events = _fetch_forexfactory_raw(timeout=DEFAULT_TIMEOUT_SECONDS)
+            merged_events: List[Dict[str, Any]] = []
+            used_source = "forexfactory"
+            from data_gateway.gateway import gateway as _gw
+
+            if _gw._is_toolkits_v2_profile():
+                try:
+                    from data_gateway.global_sources import fetch_bls_release_calendar
+
+                    merged_events.extend(fetch_bls_release_calendar(timeout=DEFAULT_TIMEOUT_SECONDS))
+                    used_source = "bls_ics+wallstreetcn"
+                except Exception as exc:
+                    logger.debug("BLS calendar ICS skipped: %s", exc)
+                try:
+                    from data_gateway.cn_sources import fetch_wallstreetcn_macro_calendar
+
+                    merged_events.extend(fetch_wallstreetcn_macro_calendar(limit=30, timeout=DEFAULT_TIMEOUT_SECONDS))
+                    used_source = "bls_ics+wallstreetcn"
+                except Exception as exc:
+                    logger.debug("WallstreetCN macro calendar skipped: %s", exc)
+
+            if merged_events:
+                events = sorted(merged_events, key=lambda e: str(e.get("scheduled_utc") or ""))
                 with _CAL_LOCK:
                     _CAL_CACHE = (time.monotonic(), DEFAULT_CACHE_TTL_SECONDS, list(events), False)
-            except Exception as exc:
-                logger.debug("Macro calendar fetch degraded: %s", exc)
-                degraded = True
-                with _CAL_LOCK:
-                    prev_events = list(_CAL_CACHE[2]) if _CAL_CACHE is not None else []
-                    events = prev_events
-                    _CAL_CACHE = (time.monotonic(), NEGATIVE_CAL_TTL_SECONDS, prev_events, True)
+            else:
+                try:
+                    events = _fetch_forexfactory_raw(timeout=DEFAULT_TIMEOUT_SECONDS)
+                    with _CAL_LOCK:
+                        _CAL_CACHE = (time.monotonic(), DEFAULT_CACHE_TTL_SECONDS, list(events), False)
+                except Exception as exc:
+                    logger.debug("Macro calendar fetch degraded: %s", exc)
+                    degraded = True
+                    with _CAL_LOCK:
+                        prev_events = list(_CAL_CACHE[2]) if _CAL_CACHE is not None else []
+                        events = prev_events
+                        _CAL_CACHE = (time.monotonic(), NEGATIVE_CAL_TTL_SECONDS, prev_events, True)
 
     state = evaluate_macro_blackout(events, now_utc=now_utc)
     state["available"] = not degraded
     state["degraded"] = degraded
     state["cache_hit"] = cache_hit
-    state["source"] = "forexfactory"
+    state["source"] = (
+        "bls_ics+wallstreetcn"
+        if (events and any(e.get("source") in ("bls_ics", "wallstreetcn_macro") for e in events))
+        else "forexfactory"
+    )
     return state

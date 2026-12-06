@@ -58,6 +58,7 @@ from schemas.intelligence import (
     WatchlistItemMutationResponse,
     WatchlistRemoveItemResponse,
     WatchlistResponse,
+    WorkbenchBootstrapResponse,
     WorkbenchPulseResponse,
 )
 from strategy_lab.factors import list_intelligence_candidate_factors
@@ -96,6 +97,18 @@ async def _raw_request_body(request: Request) -> Optional[bytes]:
 def workbench_pulse(request: Request, refresh: bool = Query(False, description="Force refresh live quotes")):
     """Cross-market global pulse (US/HK/CN/Macro), session clocks, watchlist quotes, movers, and earnings radar."""
     return get_workbench_pulse(refresh=refresh, public_only=not request.state.can_access_private_data)
+
+
+@router.get(
+    "/api/workbench/bootstrap",
+    response_model=WorkbenchBootstrapResponse,
+    response_model_exclude_unset=True,
+)
+def workbench_bootstrap(refresh: bool = Query(False, description="Force refresh public bootstrap snapshot")):
+    """Aggregated public-safe workbench payload designed for low-invocation Cloudflare edge delivery."""
+    from storage.edge_snapshot import build_public_workbench_bootstrap
+
+    return build_public_workbench_bootstrap(refresh=refresh)
 
 
 @router.get(

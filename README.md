@@ -93,14 +93,22 @@ QuantPilot AI 是一个面向个人投资研究者和策略开发者的多市场
 
 打开在线演示站即可免登录浏览今日市场要点、核心观察池、五维量化体检、AI 证据链研报、站内实战早晚报与浏览器本地策略沙箱；如需修改共享模拟盘、配置邮件提醒或访问系统管理功能，可从侧边栏底部、顶栏「管理员登录」入口或 `/login` 登录管理员账号。[打开工作台](https://quantpilot-ai-rust.vercel.app/) · [打开策略中心](https://quantpilot-ai-rust.vercel.app/strategy)
 
-### 从源码启动
+### 从源码启动（推荐：方案 A 本地主力工作站）
 
-以下步骤在 macOS 与 Linux 上使用 Python 3.12 和 Node.js 22 验证（Windows 真机启动待验证）。默认研究与模拟盘数据保存在本机 SQLite。基础回测与模拟盘使用内置策略与公开行情。
-
-在第一个终端克隆仓库并启动后端。
+以下步骤在 macOS 与 Linux 上使用 Python 3.12 和 Node.js 22 验证（Windows 真机启动待验证）。默认研究数据、SQLite WAL、本地 Parquet 缓存与通达信盘后包保存在仓库之外的 `~/.quantpilot`，确保个人数据与 Git 仓库隔离。
 
 ```bash
 git clone https://github.com/curtainchris233-hub/QuantPilot-AI.git
+cd QuantPilot-AI
+./scripts/qp_local.sh start      # 一键启动本地 FastAPI (:8000) + 前端 (:3000)，默认启用 toolkits_v2 数据配置
+./scripts/qp_local.sh status     # 查看本地引擎与可选 Cloudflare Tunnel 运行状态
+./scripts/qp_local.sh publish-r2 # 可选：发布脱敏公开快照到 Cloudflare R2 供本机休眠时边缘兜底
+./scripts/qp_local.sh stop
+```
+
+也可以分终端手动启动：
+
+```bash
 cd QuantPilot-AI/backend
 python3.12 -m venv .venv
 .venv/bin/python -m pip install -r requirements.txt
@@ -115,18 +123,18 @@ npm ci
 npm run dev -- --hostname 127.0.0.1
 ```
 
-打开 [本地工作台](http://127.0.0.1:3000/) 即可体验全功能本地研究与 SPY 回测。云端部署、定时任务鉴权（`CRON_SECRET`）与邮件外发配置详见 [云端部署指南](docs/DEPLOYMENT.md)。
+打开 [本地工作台](http://127.0.0.1:3000/) 即可体验全功能本地研究与 SPY 回测。Cloudflare Workers + Named Tunnel + R2 快照降级部署、定时任务鉴权（`CRON_SECRET`）与邮件外发配置详见 [云端部署指南](docs/DEPLOYMENT.md) 与 [重构实施方案](docs/REFACTOR_CLOUDFLARE_LOCAL_DATA_PLAN.md)。
 
 ## 数据与配置
 
-- 行情、公告和财务数据来自不同提供方。研究和回测前请核对页面里的时间、来源和延迟标记。部分数据需要授权或额外配置。
-- 邮件提醒支持服务端环境变量配置（`RESEND_API_KEY`、`ALERT_EMAIL_TO` 或 SMTP），也可由管理员在设置页加密保存至数据库（前端只写不回显明文密钥）。[配置示例](backend/.env.example)
+- 行情、公告和财务数据来自不同提供方。本地研究模式可通过 `QUANTPILOT_DATA_PROFILE=toolkits_v2` 启用基于 `global-stock-data`（`v2.3.0`）与 `a-stock-data`（`v3.10.5`）的第一批免费多源能力：覆盖美/港/A 股多源行情与真实成交额/换手率、科创板 `688/689` 股数口径修正、通达信盘后包单日缓存、新浪正股/ETF 精确复权因子、腾讯 A 股当日逐笔成交对账、CBOE VIX 期限结构与延迟期权链、FINRA Reg SHO 每日空头成交量、美国劳工部 BLS 官方宏观数据与发布日历，以及巨潮公告、财联社电报与华尔街见闻快讯。研究和回测前请核对页面里的时间、来源和延迟标记；部分第三方站点接口仅限个人本地研究环境启用，公网多用户生产直连保持默认隔离。
+- 邮件提醒支持服务端环境变量配置（`RESEND_API_KEY`、`ALERT_EMAIL_TO` 或 SMTP），也可由管理员在设置页加密保存至数据库（前端只写不回显明文密钥）。[配置示例](.env.example)
 - 浅色/深色外观、红涨绿跌与绿涨红跌配色习惯、毛玻璃/高对比清晰度、默认折算币种（默认 `CNY ¥`）以及金额隐私遮罩（`⌘/Ctrl+Shift+H`）均可在「系统设置」中免登录实时切换并保存在当前浏览器。
-- 本地适合浏览行情、回放、回测与本机影子盘验证；云端可持久化数据并结合受控定时任务自动推进模拟盘与邮件提醒。[云端部署指南](docs/DEPLOYMENT.md)
+- 本地适合全量行情研究、回放、回测与本机影子盘验证；云端支持将前端托管至 Cloudflare Workers（保留 Supabase PostgreSQL 管理员认证与配置），本机在线时经 Cloudflare Named Tunnel 实时穿透、本机休眠时自动回退至 Cloudflare R2 脱敏快照。[云端部署指南](docs/DEPLOYMENT.md)
 
 ## 技术架构
 
-网页由 Next.js 和 React 提供，研究、统一策略与信号引擎、自动影子盘调度及回测由 Python 和 FastAPI 处理。本地使用 SQLite 保存应用数据，在线演示站由 Vercel 托管前端与 BFF，云端数据保存在 Supabase PostgreSQL，GitHub Actions 负责持续集成与发布；支持通过 Docker Compose 将后端引擎迁移至常驻容器运行。Electron 封装桌面外壳。[前端](frontend/) · [后端](backend/) · [桌面端](desktop/) · [架构图](docs/ROADMAP.md)
+网页由 Next.js 和 React 提供，研究、统一策略与信号引擎、自动影子盘调度及回测由 Python 和 FastAPI 处理。本地主力工作站使用 `~/.quantpilot` 下的 SQLite WAL 与 `float64` Parquet/DuckDB 保存行情与回测数据；云端边缘层支持通过 Cloudflare Workers (`@opennextjs/cloudflare` + Static Assets) + Named Tunnel + R2 脱敏快照运行，并保留既有 Supabase PostgreSQL（`quantpilot_web`）承载管理员会话与配置（原 Vercel 部署工作流已降级为仅手动触发），GitHub Actions 负责持续集成与发布；支持通过 Docker Compose 常驻运行后端引擎。Electron 封装桌面外壳。[前端](frontend/) · [后端](backend/) · [桌面端](desktop/) · [架构图](docs/ROADMAP.md) · [Cloudflare + 本地重构方案](docs/REFACTOR_CLOUDFLARE_LOCAL_DATA_PLAN.md)
 
 ## 开发与贡献
 

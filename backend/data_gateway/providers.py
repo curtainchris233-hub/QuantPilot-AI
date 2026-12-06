@@ -420,6 +420,25 @@ def fetch_yfinance_bars(
     )
 
 
+def cn_tencent_volume_multiplier(ident: Dict[str, str], code: str = "") -> float:
+    """Return Tencent volume multiplier to convert reported volume to shares.
+
+    Per a-stock-data v3.10.1 (#57): Tencent returns STAR Market equities
+    (688xxx / 689xxx) in shares (multiplier 1.0), whereas all other A-shares
+    (including 588xxx STAR ETFs) are returned in lots of 100 shares.
+    """
+    if ident.get("market") != "a_share":
+        return 1.0
+    raw = (code or ident.get("tencent") or ident.get("canonical") or "").strip().lower()
+    if raw.startswith(("sh", "sz", "bj")):
+        digits = raw[2:]
+    else:
+        digits = raw.split(".", 1)[0]
+    if digits.startswith(("688", "689")):
+        return 1.0
+    return 100.0
+
+
 def fetch_tencent_bars(
     ident: Dict[str, str],
     count: int = 520,
@@ -429,11 +448,11 @@ def fetch_tencent_bars(
     if not candidates:
         raise RuntimeError(f"Tencent symbol unsupported for {ident['canonical']}")
 
-    vol_mult = 100.0 if ident["market"] == "a_share" else 1.0
     adj = "qfq" if ident["market"] in ("a_share", "hk_equity") else ""
     last_err = "no data"
 
     for code in candidates:
+        vol_mult = cn_tencent_volume_multiplier(ident, code)
         try:
             resp = requests.get(
                 "https://web.ifzq.gtimg.cn/appstock/app/fqkline/get",
@@ -849,10 +868,10 @@ def fetch_tencent_rt_quote(ident: Dict[str, str], timeout: float = 5.0) -> Dict[
     if not candidates:
         raise RuntimeError(f"Tencent RT symbol unsupported for {ident['canonical']}")
 
-    vol_mult = 100.0 if ident["market"] == "a_share" else 1.0
     last_err = "empty payload"
 
     for code in candidates:
+        vol_mult = cn_tencent_volume_multiplier(ident, code)
         try:
             resp = requests.get(
                 f"https://qt.gtimg.cn/q={code}",
@@ -902,8 +921,49 @@ def fetch_tencent_rt_quote(ident: Dict[str, str], timeout: float = 5.0) -> Dict[
         pe_ratio = raw_pe if (raw_pe is not None and raw_pe != 0.0) else None
         raw_mcap = safe_float(parts[45]) if len(parts) > 45 else None
         market_cap = round(raw_mcap * 1e8, 2) if (raw_mcap is not None and raw_mcap > 0) else None
-        raw_pb = safe_float(parts[46]) if len(parts) > 46 else None
+
+        # Market-specific PB index (global-stock-data v2.3.0 / a-stock-data v3.10.5):
+        # A-share PB is parts[46]; US PB is parts[51]; HK PB is parts[58] (46 is English name).
+        if ident["market"] == "us_equity":
+            pb_idx = 51
+        elif ident["market"] == "hk_equity":
+            pb_idx = 58
+        else:
+            pb_idx = 46
+        raw_pb = safe_float(parts[pb_idx]) if len(parts) > pb_idx else None
         pb_ratio = raw_pb if (raw_pb is not None and raw_pb > 0.0) else None
+
+        # A-share amount (parts[37] in 10k CNY) & turnover_rate (parts[38] in %);
+        # HK amount is parts[37] in HKD.
+        amount: Optional[float] = None
+        turnover_rate: Optional[float] = None
+        if ident["market"] == "a_share":
+            raw_amt_wan = safe_float(parts[37]) if len(parts) > 37 else None
+            if raw_amt_wan is not None and raw_amt_wan >= 0.0:
+                amount = round(raw_amt_wan * 10000.0, 2)
+            elif len(parts) > 35 and "/" in parts[35]:
+                slash_parts = parts[35].split("/")
+                if len(slash_parts) >= 3:
+                    raw_amt_cny = safe_float(slash_parts[2])
+                    if raw_amt_cny is not None and raw_amt_cny >= 0.0:
+                        amount = round(raw_amt_cny, 2)
+            raw_tr = safe_float(parts[38]) if len(parts) > 38 else None
+            if raw_tr is not None and raw_tr >= 0.0:
+                turnover_rate = round(raw_tr, 4)
+        elif ident["market"] == "hk_equity":
+            raw_hk_amt = safe_float(parts[37]) if len(parts) > 37 else None
+            if raw_hk_amt is not None and raw_hk_amt >= 0.0:
+                amount = round(raw_hk_amt, 2)
+
+        fifty_two_week_high: Optional[float] = None
+        fifty_two_week_low: Optional[float] = None
+        if ident["market"] in ("us_equity", "hk_equity"):
+            raw_52h = safe_float(parts[48]) if len(parts) > 48 else None
+            raw_52l = safe_float(parts[49]) if len(parts) > 49 else None
+            if raw_52h is not None and raw_52h > 0.0:
+                fifty_two_week_high = round(raw_52h, 4)
+            if raw_52l is not None and raw_52l > 0.0:
+                fifty_two_week_low = round(raw_52l, 4)
 
         name = safe_str(parts[1]) or ident["canonical"]
         parsed_ts = _parse_tencent_timestamp(parts[30] if len(parts) > 30 else "", ident["timezone"])
@@ -916,6 +976,15 @@ def fetch_tencent_rt_quote(ident: Dict[str, str], timeout: float = 5.0) -> Dict[
             {"price": price, "updated_at": parsed_ts if has_upstream_ts else None},
             market_type=ident["market"],
         )
+        # Suspended A-shares or migrated BSE old-code (43/83/87) zombie quotes report
+        # zero volume, zero amount, and price == prev_close; mark STALE instead of REALTIME.
+        if (
+            ident["market"] == "a_share"
+            and volume == 0.0
+            and (amount is None or amount == 0.0)
+            and abs(price - prev_close) < 1e-9
+        ):
+            quality_status = QualityStatus.STALE
 
         return {
             "symbol": ident["input"],
@@ -930,12 +999,14 @@ def fetch_tencent_rt_quote(ident: Dict[str, str], timeout: float = 5.0) -> Dict[
             "low": round(low_p, 4),
             "previous_close": round(prev_close, 4),
             "volume": round(volume, 2),
+            "amount": amount,
+            "turnover_rate": turnover_rate,
             "market_cap": market_cap,
             "pe_ratio": pe_ratio,
             "pb_ratio": pb_ratio,
             "dividend_yield": None,
-            "fifty_two_week_high": None,
-            "fifty_two_week_low": None,
+            "fifty_two_week_high": fifty_two_week_high,
+            "fifty_two_week_low": fifty_two_week_low,
             "source": "tencent_rt",
             "quality_status": quality_status,
             "updated_at": updated_at,

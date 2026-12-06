@@ -403,10 +403,52 @@ def load_orderflow_bars_with_provenance(
     # Tier 3: BAR_PROXY deterministic OHLCV CLV fallback
     proxy_bars = attach_bar_proxy_delta(sliced_raw)
     meta = dict(DELTA_SOURCE_META["BAR_PROXY"])
-    return proxy_bars, {
+    result_prov: Dict[str, Any] = {
         **meta,
         "provider": f"{prov.get('source', 'gateway')}_clv",
         "ltf_coverage_pct": 0.0,
         "degraded_from": "TRUE" if market == "crypto" else "LTF_PROXY",
         "effective_interval": norm_iv,
     }
+
+    # Toolkits V2 enrichment: A-share real intraday ticks (Tencent getMingxiV2)
+    # and US FINRA Reg SHO daily short-volume background.
+    if gateway._is_toolkits_v2_profile():
+        if market == "a_share" and proxy_bars:
+            try:
+                from data_gateway.cn_sources import fetch_tencent_mingxi_ticks
+
+                tick_snap = fetch_tencent_mingxi_ticks(canonical)
+                if tick_snap.get("tick_count", 0) > 0 and tick_snap.get("reconciled"):
+                    last_bar = dict(proxy_bars[-1])
+                    buy_v = float(tick_snap.get("buy_vol") or 0.0)
+                    sell_v = float(tick_snap.get("sell_vol") or 0.0)
+                    tot_v = max(1e-9, buy_v + sell_v)
+                    last_bar["buy_vol"] = round(buy_v, 4)
+                    last_bar["sell_vol"] = round(sell_v, 4)
+                    last_bar["delta"] = round(buy_v - sell_v, 4)
+                    last_bar["delta_ratio"] = round((buy_v - sell_v) / tot_v, 4)
+                    last_bar["bar_delta_tier"] = "TRUE"
+                    proxy_bars[-1] = last_bar
+                    result_prov = {
+                        **DELTA_SOURCE_META["TRUE"],
+                        "fidelity_label_zh": "A 股当日真实逐笔成交对账口径（腾讯 getMingxiV2 + 快照成交额校验）",
+                        "provider": "tencent_mingxi_v2",
+                        "ltf_coverage_pct": 100.0,
+                        "degraded_from": None,
+                        "effective_interval": norm_iv,
+                        "reconciled": True,
+                    }
+            except Exception as exc:
+                logger.debug("A-share mingxi tick enrichment skipped for %s: %s", canonical, exc)
+        elif market == "us_equity":
+            try:
+                from data_gateway.global_sources import fetch_finra_regsho_short_volume
+
+                short_ctx = fetch_finra_regsho_short_volume(canonical)
+                if short_ctx.get("available"):
+                    result_prov["short_volume_context"] = short_ctx
+            except Exception as exc:
+                logger.debug("FINRA Reg SHO context skipped for %s: %s", canonical, exc)
+
+    return proxy_bars, result_prov

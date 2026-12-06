@@ -1,0 +1,122 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { NextRequest } from "next/server";
+import {
+  applyCloudflareAccessHeaders,
+  EDGE_FALLBACK_STATUSES,
+  resolveEdgeSnapshotKey,
+  tryReadEdgeSnapshotFallback,
+} from "../lib/edgeSnapshots";
+import { fmtTurnoverAmount, fmtTurnoverRate } from "../features/stock/stockHelpers";
+
+vi.mock("@/components/ui", () => ({
+  fmtPct: (v: number, digits = 2) => `${v.toFixed(digits)}%`,
+}));
+
+vi.mock("@/lib/auth", () => ({
+  getServerSession: vi.fn(async () => null),
+  isAdminSession: vi.fn(() => false),
+}));
+
+vi.mock("@/lib/redis", () => ({
+  checkRateLimit: vi.fn(async () => ({ success: true, limit: 60, remaining: 59 })),
+  checkDailyBudget: vi.fn(async () => ({ allowed: true, count: 1, limit: 50 })),
+}));
+
+describe("Cloudflare edge snapshot helpers and quote turnover formatting", () => {
+  const envBackup = { ...process.env };
+
+  beforeEach(() => {
+    process.env = { ...envBackup };
+  });
+
+  afterEach(() => {
+    process.env = { ...envBackup };
+    vi.restoreAllMocks();
+  });
+
+  it("injects CF-Access headers only when both client id and secret are present", () => {
+    const h1 = applyCloudflareAccessHeaders(new Headers());
+    expect(h1.has("CF-Access-Client-Id")).toBe(false);
+
+    process.env.CF_ACCESS_CLIENT_ID = "cf-id-123";
+    process.env.CF_ACCESS_CLIENT_SECRET = "cf-secret-xyz";
+    const h2 = applyCloudflareAccessHeaders(new Headers());
+    expect(h2.get("CF-Access-Client-Id")).toBe("cf-id-123");
+    expect(h2.get("CF-Access-Client-Secret")).toBe("cf-secret-xyz");
+  });
+
+  it("resolves only whitelisted public snapshot paths and validates JSON payloads", async () => {
+    expect(resolveEdgeSnapshotKey("workbench/bootstrap")).toBe("snapshots/edge/workbench_bootstrap.json");
+    expect(resolveEdgeSnapshotKey("trading/orders")).toBeNull();
+    expect(EDGE_FALLBACK_STATUSES.has(530)).toBe(true);
+
+    process.env.R2_SNAPSHOT_BASE_URL = "https://snapshots.example.com";
+    const okSnap = await tryReadEdgeSnapshotFallback("market/overview", {
+      fetchImpl: (async () =>
+        new Response(JSON.stringify({ market_regime: "NEUTRAL", snapshot_mode: "r2_edge_fallback" }), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        })) as unknown as typeof fetch,
+    });
+    expect(okSnap).toMatchObject({ market_regime: "NEUTRAL" });
+
+    const arrayRejected = await tryReadEdgeSnapshotFallback("market/overview", {
+      fetchImpl: (async () =>
+        new Response(JSON.stringify([1, 2, 3]), { status: 200 })) as unknown as typeof fetch,
+    });
+    expect(arrayRejected).toBeNull();
+  });
+
+  it("falls back to R2 snapshot on 530 in cloud public GET and forwards cf-connecting-ip / CF-Access headers", async () => {
+    process.env.RUNTIME_MODE = "cloud";
+    process.env.BACKEND_URL = "https://origin.example.com";
+    process.env.INTERNAL_SERVICE_SECRET = "secret-value-at-least-24-chars";
+    process.env.CF_ACCESS_CLIENT_ID = "id-abc";
+    process.env.CF_ACCESS_CLIENT_SECRET = "sec-xyz";
+    process.env.R2_SNAPSHOT_BASE_URL = "https://r2.example.com";
+
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const url = String(input);
+      if (url.startsWith("https://origin.example.com")) {
+        const hdrs = new Headers(init?.headers);
+        expect(hdrs.get("CF-Access-Client-Id")).toBe("id-abc");
+        expect(hdrs.get("CF-Access-Client-Secret")).toBe("sec-xyz");
+        return new Response("Tunnel offline", { status: 530 });
+      }
+      if (url === "https://r2.example.com/snapshots/edge/workbench_bootstrap.json") {
+        return new Response(JSON.stringify({ mode: "r2_snapshot", ok: true }), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        });
+      }
+      return new Response("not found", { status: 404 });
+    });
+
+    const { GET } = await import("../app/api/qp/[...path]/route");
+    const req = new NextRequest("https://app.example.com/api/qp/workbench/bootstrap", {
+      method: "GET",
+      headers: {
+        "cf-connecting-ip": "203.0.113.42",
+        "x-forwarded-for": "198.51.100.7",
+      },
+    });
+    const res = await GET(req, { params: Promise.resolve({ path: ["workbench", "bootstrap"] }) });
+    expect(res.status).toBe(200);
+    expect(res.headers.get("x-quantpilot-edge-fallback")).toBe("r2-snapshot");
+    expect(await res.json()).toMatchObject({ mode: "r2_snapshot", ok: true });
+    expect(fetchSpy).toHaveBeenCalledTimes(2);
+  });
+
+  it("formats real turnover amount and turnover rate while keeping missing values strictly 不可用", () => {
+    expect(fmtTurnoverAmount(null, "CNY")).toBe("不可用");
+    expect(fmtTurnoverAmount(undefined, "USD")).toBe("不可用");
+    expect(fmtTurnoverAmount(-10, "CNY")).toBe("不可用");
+    expect(fmtTurnoverAmount(2375000000, "CNY")).toBe("23.75 亿元");
+    expect(fmtTurnoverAmount(560000, "HKD")).toBe("56.00 万港元");
+
+    expect(fmtTurnoverRate(null)).toBe("不可用");
+    expect(fmtTurnoverRate(undefined)).toBe("不可用");
+    expect(fmtTurnoverRate(-0.5)).toBe("不可用");
+    expect(fmtTurnoverRate(3.456)).toBe("3.46%");
+  });
+});

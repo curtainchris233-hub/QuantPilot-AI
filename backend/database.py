@@ -266,10 +266,16 @@ _ADDED_COLUMNS = {
         "entry_fx_json": ("VARCHAR(255)", "VARCHAR(255)"),
         "price_updated_at": ("DATETIME", "TIMESTAMP"),
     },
+    "stock_quotes": {
+        "amount": ("FLOAT", "DOUBLE PRECISION"),
+        "turnover_rate": ("FLOAT", "DOUBLE PRECISION"),
+    },
     "historical_bars": {
         "adjustment_mode": ("VARCHAR(32) DEFAULT 'adjusted'", "VARCHAR(32) DEFAULT 'adjusted'"),
         "market_tz": ("VARCHAR(64)", "VARCHAR(64)"),
         "currency": ("VARCHAR(16)", "VARCHAR(16)"),
+        "amount": ("FLOAT", "DOUBLE PRECISION"),
+        "turnover_rate": ("FLOAT", "DOUBLE PRECISION"),
         "updated_at": ("DATETIME", "TIMESTAMP"),
     },
     "execution_orders": {

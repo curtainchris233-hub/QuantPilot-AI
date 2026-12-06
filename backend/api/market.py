@@ -16,6 +16,7 @@ from database import SessionLocal, ensure_market_tables
 from models.market import DataSourceHealth
 from schemas.market import (
     BarItem,
+    BlsMacroSnapshotResponse,
     DataQualityAuditResponse,
     DataSourceHealthItem,
     DatasetImportResponse,
@@ -32,8 +33,10 @@ from schemas.market import (
     ProviderCatalogResponse,
     QuoteResponse,
     SectorHeatmapResponse,
+    ShortVolumeResponse,
     SrAnchorsResponse,
     SymbolGuardsResponse,
+    VixTermStructureResponse,
 )
 from security.local_auth import QuantPilotHttpError
 
@@ -1066,6 +1069,88 @@ def trigger_market_incremental_sync(payload: Dict[str, Any] = Body(default={})):
             status_code=400,
             detail={"code": "INVALID_PARAMETER", "message": str(exc)},
         )
+
+
+@router.get(
+    "/vix-term-structure",
+    response_model=VixTermStructureResponse,
+    response_model_exclude_unset=True,
+)
+def get_vix_term_structure():
+    """Return CBOE VIX term structure (VIX9D / VIX / VIX3M / VIX6M / VIX1Y) with honest fallback."""
+    from datetime import datetime, timezone
+    from data_gateway.global_sources import fetch_cboe_vix_term_structure
+
+    try:
+        return fetch_cboe_vix_term_structure()
+    except Exception as exc:
+        return {
+            "available": False,
+            "structure": "unavailable",
+            "structure_zh": "波动率期限结构暂不可用",
+            "source": "cboe_cdn",
+            "errors": [type(exc).__name__],
+            "updated_at": datetime.now(timezone.utc).isoformat(),
+        }
+
+
+@router.get(
+    "/macro/bls",
+    response_model=BlsMacroSnapshotResponse,
+    response_model_exclude_unset=True,
+)
+def get_bls_macro_snapshot():
+    """Return official US BLS 23-indicator macro snapshot (1h cached, 25/day capped)."""
+    from datetime import datetime, timezone
+    from data_gateway.global_sources import BLS_CITATION_DISCLAIMER, fetch_bls_us_macro_latest
+
+    try:
+        return fetch_bls_us_macro_latest()
+    except Exception as exc:
+        return {
+            "available": False,
+            "series_count": 0,
+            "indicators": {},
+            "retrieved_at": datetime.now(timezone.utc).isoformat(),
+            "citation": BLS_CITATION_DISCLAIMER,
+            "source": "bls_public_api_v1",
+            "error": type(exc).__name__,
+        }
+
+
+@router.get(
+    "/short-volume/{symbol}",
+    response_model=ShortVolumeResponse,
+    response_model_exclude_unset=True,
+)
+def get_finra_short_volume(symbol: str):
+    """Return FINRA Reg SHO daily short volume ratio for US equities."""
+    from datetime import datetime, timezone
+    from data_gateway.global_sources import fetch_finra_regsho_short_volume
+
+    try:
+        ident = resolve_symbol_identity(symbol)
+    except InvalidSymbolError as exc:
+        raise _invalid_symbol_http(exc)
+
+    if ident["market"] != "us_equity":
+        return {
+            "symbol": ident["canonical"],
+            "available": False,
+            "source": "finra_regsho",
+            "note_zh": "FINRA Reg SHO 每日空头成交量仅覆盖美股市场。",
+            "updated_at": datetime.now(timezone.utc).isoformat(),
+        }
+    try:
+        return fetch_finra_regsho_short_volume(ident["canonical"])
+    except Exception as exc:
+        return {
+            "symbol": ident["canonical"],
+            "available": False,
+            "source": "finra_regsho",
+            "note_zh": f"FINRA Reg SHO 数据暂不可用（{type(exc).__name__}）。",
+            "updated_at": datetime.now(timezone.utc).isoformat(),
+        }
 
 
 

@@ -994,6 +994,37 @@ def run_autopilot(
         }
 
 
+def run_publish_r2_snapshot(force_lease: bool = False) -> Dict[str, Any]:
+    """Build and publish desensitized public read-only snapshots to Cloudflare R2."""
+    _prepare_worker_db()
+    with worker_lease_guard("worker:publish_r2_snapshot", ttl_seconds=300, force=force_lease) as lease:
+        if not lease["acquired"]:
+            holder = lease.get("holder") or {}
+            logger.info(
+                "Skipping publish-r2-snapshot: lease already held by %s until %s",
+                holder.get("owner_id", "another-worker"),
+                holder.get("expires_at", "unknown"),
+            )
+            return {
+                "mode": "publish-r2-snapshot",
+                "skipped": True,
+                "reason": "LEASE_HELD",
+                "published": [],
+                "errors": [],
+                "holder": holder,
+            }
+
+        from storage.edge_snapshot import publish_edge_snapshots_to_r2
+
+        result = publish_edge_snapshots_to_r2()
+        return {
+            "mode": "publish-r2-snapshot",
+            "skipped": False,
+            "lease_owner": lease["owner_id"],
+            **result,
+        }
+
+
 def main(argv: Optional[List[str]] = None) -> int:
     parser = argparse.ArgumentParser(description="QuantPilot AI Standalone Worker CLI")
     parser.add_argument(
@@ -1007,11 +1038,12 @@ def main(argv: Optional[List[str]] = None) -> int:
             "train-ml",
             "rd-discover",
             "universe-scan",
+            "publish-r2-snapshot",
             "daemon",
             "monitor",
         ],
         required=True,
-        help="Worker execution mode: sync, autopilot, brief, daily-report, weekly-digest, train-ml, rd-discover, universe-scan, daemon, or monitor",
+        help="Worker execution mode: sync, autopilot, brief, daily-report, weekly-digest, train-ml, rd-discover, universe-scan, publish-r2-snapshot, daemon, or monitor",
     )
     parser.add_argument(
         "--once",
@@ -1167,6 +1199,16 @@ def main(argv: Optional[List[str]] = None) -> int:
             res.get("processed_count", 0),
             res.get("success_count", 0),
             res.get("failed_count", 0),
+        )
+        return 0
+
+    if args.mode == "publish-r2-snapshot":
+        res = run_publish_r2_snapshot(force_lease=args.force_lease)
+        logger.info(
+            "R2 edge snapshot publish completed: skipped=%s published=%s errors=%s",
+            res.get("skipped", False),
+            len(res.get("published") or []),
+            len(res.get("errors") or []),
         )
         return 0
 

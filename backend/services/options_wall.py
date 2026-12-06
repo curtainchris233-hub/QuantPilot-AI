@@ -356,11 +356,26 @@ def get_options_wall(
                 out["cache_hit"] = True
                 return out
 
+    chain_source = "yahoo_options"
     try:
         if _OPTIONS_FETCHER_OVERRIDE is not None:
             exp, fetched_spot, calls, puts = _OPTIONS_FETCHER_OVERRIDE(canonical)
         else:
-            exp, fetched_spot, calls, puts = _fetch_live_yfinance_chain(ident["yahoo"])
+            from data_gateway.gateway import gateway as _gw
+
+            if _gw._is_toolkits_v2_profile():
+                from data_gateway.global_sources import fetch_cboe_delayed_options_chain
+
+                try:
+                    exp, fetched_spot, calls, puts = fetch_cboe_delayed_options_chain(canonical)
+                    chain_source = "cboe_delayed_options"
+                except Exception:
+                    if _gw._allow_tier_d_providers():
+                        exp, fetched_spot, calls, puts = _fetch_live_yfinance_chain(ident["yahoo"])
+                    else:
+                        raise
+            else:
+                exp, fetched_spot, calls, puts = _fetch_live_yfinance_chain(ident["yahoo"])
     except Exception as exc:
         logger.debug("Options chain fetch degraded for %s: %s", canonical, exc)
         return {
@@ -389,6 +404,7 @@ def get_options_wall(
         puts,
         spot_price=eff_spot,
     )
+    result["source"] = chain_source
     result["market"] = market
     result["cache_hit"] = False
     if result.get("available") and _OPTIONS_FETCHER_OVERRIDE is None:

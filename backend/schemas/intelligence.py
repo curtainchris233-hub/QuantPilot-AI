@@ -16,6 +16,18 @@ class WorkbenchPulseResponse(FlexibleSchema):
     earnings_radar: Optional[Union[Dict[str, Any], List[Dict[str, Any]]]] = None
 
 
+class WorkbenchBootstrapResponse(FlexibleSchema):
+    as_of: Optional[str] = None
+    generated_at: Optional[str] = None
+    edge_snapshot: Optional[bool] = None
+    source_mode: Optional[str] = None
+    workbench_pulse: Optional[Dict[str, Any]] = None
+    market_overview: Optional[Dict[str, Any]] = None
+    autopilot_status: Optional[Dict[str, Any]] = None
+    daily_brief_latest: Optional[Dict[str, Any]] = None
+    formal_signals: Optional[Dict[str, Any]] = None
+
+
 class WatchlistResponse(FlexibleSchema):
     items: List[Dict[str, Any]] = []
     count: int

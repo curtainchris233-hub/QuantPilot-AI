@@ -31,6 +31,7 @@ import type { TrendWorkbenchState } from "./useTrendWorkbenchState";
 import { TrendIndicatorDetail } from "./TrendIndicatorDetail";
 import { TrendReplayPanel } from "./TrendReplayPanel";
 import { TrendSignalTable } from "./TrendSignalTable";
+import { fmtTurnoverAmount } from "@/features/stock/stockHelpers";
 import {
   INTERVAL_OPTIONS,
   LAYER_META,
@@ -240,9 +241,13 @@ export function TrendCenterStage({ tw }: { tw: TrendWorkbenchState }) {
                 />
                 <StatCell
                   label="成交额"
-                  value={UNAVAILABLE}
-                  tone="muted"
-                  title="后端行情接口未提供成交额口径，按「缺失不填估算值」规则留空"
+                  value={headerQuote.amount != null ? fmtTurnoverAmount(headerQuote.amount, ccy) : UNAVAILABLE}
+                  tone={headerQuote.amount != null ? undefined : "muted"}
+                  title={
+                    headerQuote.amount != null
+                      ? "当前报价真实成交额"
+                      : "上游暂未提供成交额口径，按「缺失不填估算值」规则留空"
+                  }
                 />
               </dl>
               <Button

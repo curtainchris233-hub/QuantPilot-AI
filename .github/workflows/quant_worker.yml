@@ -134,13 +134,17 @@ jobs:
 
           trigger_remote_cron() {
             local cron_mode="$1"
-            local remote_base="${PUBLIC_BASE_URL:-https://quantpilot-ai-rust.vercel.app}"
+            local remote_base="${PUBLIC_BASE_URL:-}"
             remote_base="${remote_base%/}"
+            if [ -z "${remote_base}" ]; then
+              echo "INFO: PUBLIC_BASE_URL secret is unset; skipping remote /api/cron/autopilot wakeup (mode=${cron_mode})."
+              return 0
+            fi
             if [ -z "${CRON_SECRET:-}" ] || [ "${#CRON_SECRET}" -lt 24 ]; then
               echo "INFO: CRON_SECRET secret (<24 chars or unset); skipping authenticated remote /api/cron/autopilot wakeup (mode=${cron_mode}). Configure CRON_SECRET or DATABASE_URL secret to enable remote cloud sync."
               return 0
             fi
-            echo "INFO: Triggering authenticated Vercel /api/cron/autopilot (mode=${cron_mode})..."
+            echo "INFO: Triggering authenticated remote /api/cron/autopilot (mode=${cron_mode})..."
             curl -fsS --max-time 75 -G "${remote_base}/api/cron/autopilot" \
               --data-urlencode "mode=${cron_mode}" \
               -H "Authorization: Bearer ${CRON_SECRET}" || echo "WARNING: remote /api/cron/autopilot (mode=${cron_mode}) skipped or timed out."

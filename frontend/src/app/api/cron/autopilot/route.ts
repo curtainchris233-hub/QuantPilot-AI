@@ -1,5 +1,6 @@
 import crypto from "crypto";
 import { NextRequest, NextResponse } from "next/server";
+import { applyCloudflareAccessHeaders } from "@/lib/edgeSnapshots";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
@@ -64,6 +65,7 @@ export async function GET(req: NextRequest) {
   if (serviceSecret) {
     headers.set("X-QuantPilot-Service-Secret", serviceSecret);
   }
+  applyCloudflareAccessHeaders(headers);
 
   try {
     const resp = await fetch(`${backendBase}/api/engine/autopilot/cron-tick`, {

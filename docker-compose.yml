@@ -31,6 +31,8 @@ services:
       - DATABASE_URL=postgresql+psycopg2://quantpilot:quantpilot_password@db:5432/quantpilot
       - REDIS_URL=redis://redis:6379/0
       - USE_REDIS=true
+      - QUANTPILOT_DATA_ENV=research
+      - QUANTPILOT_DATA_PROFILE=toolkits_v2
     ports:
       - "8000:8000"
     depends_on:

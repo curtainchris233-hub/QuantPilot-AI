@@ -677,6 +677,7 @@ export function useTrendWorkbenchState() {
     low: number | null;
     prevClose: number | null;
     volume: number | null;
+    amount: number | null;
     source: string | null;
     asOf: string | null;
     fromQuote: boolean;
@@ -697,6 +698,10 @@ export function useTrendWorkbenchState() {
         low: lastBar?.low ?? null,
         prevClose: prevBar?.close ?? null,
         volume: lastBar?.volume ?? null,
+        amount:
+          typeof (lastBar as { amount?: number | null } | null)?.amount === "number"
+            ? (lastBar as { amount?: number | null }).amount ?? null
+            : null,
         source: "历史回放截点",
         asOf: matchedAnalysis?.replay.cutoff_label ?? null,
         fromQuote: false,
@@ -718,6 +723,10 @@ export function useTrendWorkbenchState() {
         low: quote.low ?? null,
         prevClose: quote.previous_close ?? null,
         volume: quote.volume ?? null,
+        amount:
+          typeof quote.amount === "number" && Number.isFinite(quote.amount) && quote.amount >= 0
+            ? quote.amount
+            : null,
         source: quote.source ?? null,
         asOf: quote.updated_at ?? null,
         fromQuote: true,
@@ -735,6 +744,10 @@ export function useTrendWorkbenchState() {
       low: lastBar?.low ?? null,
       prevClose: prevBar?.close ?? null,
       volume: lastBar?.volume ?? null,
+      amount:
+        typeof (lastBar as { amount?: number | null } | null)?.amount === "number"
+          ? (lastBar as { amount?: number | null }).amount ?? null
+          : null,
       source: matchedAnalysis?.data_quality.source ?? null,
       asOf: matchedAnalysis?.data_quality.fetched_at ?? null,
       fromQuote: false,
