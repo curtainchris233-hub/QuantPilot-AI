@@ -295,6 +295,7 @@ def get_company_events_intelligence(symbol: str, *, limit: int = 12, timeout: fl
 
     filings: List[Dict[str, Any]] = []
     insider_transactions: List[Dict[str, Any]] = []
+    investor_qa: List[Dict[str, Any]] = []
     cik: Optional[str] = None
     quality_status = "OK"
     source_note_zh = ""
@@ -323,6 +324,18 @@ def get_company_events_intelligence(symbol: str, *, limit: int = 12, timeout: fl
             logger.debug("SEC submissions fetch failed for %s: %s", canon, type(exc).__name__)
             quality_status = "DEGRADED"
             source_note_zh = "当前网络暂未拉回 SEC EDGAR 公告列表，可直接点开下方官方入口查证原文。"
+
+        from data_gateway.gateway import gateway as _gw
+
+        if _gw._is_toolkits_v2_profile():
+            try:
+                from data_gateway.global_phase2_sources import fetch_sec_form4_insider_trades
+
+                f4 = fetch_sec_form4_insider_trades(cik or canon, days=90, max_filings=8, timeout=timeout)
+                if f4.get("trades"):
+                    insider_transactions = list(f4["trades"])[:limit]
+            except Exception as exc:
+                logger.debug("SEC Form 4 insider fetch skipped for %s: %s", canon, type(exc).__name__)
     elif market == "a_share":
         from data_gateway.gateway import gateway as _gw
 
@@ -342,6 +355,14 @@ def get_company_events_intelligence(symbol: str, *, limit: int = 12, timeout: fl
                 logger.debug("CNINFO announcements fetch skipped for %s: %s", canon, type(exc).__name__)
                 quality_status = "LINK_ONLY"
                 source_note_zh = "A 股法定披露以巨潮资讯网为准，下方提供直达该公司官方公告页的快捷入口。"
+            try:
+                from data_gateway.cn_phase2_sources import fetch_cn_investor_qa
+
+                qa_res = fetch_cn_investor_qa(canon, limit=min(10, limit), timeout=timeout)
+                if qa_res.get("items"):
+                    investor_qa = list(qa_res["items"])
+            except Exception as exc:
+                logger.debug("CN investor Q&A fetch skipped for %s: %s", canon, type(exc).__name__)
         else:
             quality_status = "LINK_ONLY"
             source_note_zh = "A 股法定披露以巨潮资讯网为准，下方提供直达该公司官方公告页的快捷入口。"
@@ -366,6 +387,7 @@ def get_company_events_intelligence(symbol: str, *, limit: int = 12, timeout: fl
         "official_links": official_links,
         "filings": filings,
         "insider_transactions": insider_transactions,
+        "investor_qa": investor_qa,
         "insider_reading_guide_zh": (
             "看高管买卖请牢记一条：只有「高管自掏腰包在公开市场买入（代码 P）」才算真金白银看多；"
             "公司发的股权激励（A）、期权行权（M）、归属代扣税（F）和提前排期的 10b5-1 减持，都不代表临时看多或看空。"

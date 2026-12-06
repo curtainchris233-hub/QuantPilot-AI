@@ -247,6 +247,65 @@ export interface components {
       unparked_metrics?: Record<string, unknown>;
       [key: string]: unknown;
     };
+    CnConvertibleBondsResponse: {
+      available?: boolean;
+      count?: number;
+      items?: Array<Record<string, unknown>>;
+      note_zh?: string | null;
+      source?: string;
+      updated_at?: string | null;
+      [key: string]: unknown;
+    };
+    CnDragonTigerResponse: {
+      available?: boolean;
+      date?: string | null;
+      institution?: Record<string, unknown> | null;
+      note_zh?: string | null;
+      records?: Array<Record<string, unknown>>;
+      seats?: Record<string, Array<Record<string, unknown>>> | null;
+      source?: string;
+      stocks?: Array<Record<string, unknown>>;
+      symbol?: string | null;
+      total_records?: number;
+      updated_at?: string | null;
+      [key: string]: unknown;
+    };
+    CnFuturesSnapshotResponse: {
+      a50?: Record<string, unknown> | null;
+      available?: boolean;
+      kline?: Array<Record<string, unknown>>;
+      note_zh?: string | null;
+      quotes?: Array<Record<string, unknown>>;
+      sge_spot?: Record<string, unknown> | null;
+      source?: string;
+      updated_at?: string | null;
+      [key: string]: unknown;
+    };
+    CnInvestorQaResponse: {
+      available?: boolean;
+      items?: Array<Record<string, unknown>>;
+      note_zh?: string | null;
+      platform?: string;
+      symbol: string;
+      [key: string]: unknown;
+    };
+    CnLimitBoardResponse: {
+      available?: boolean;
+      break_rate_pct?: number | null;
+      date?: string | null;
+      dt_count?: number;
+      ladder?: Record<string, number>;
+      max_height?: number;
+      note_zh?: string | null;
+      pools?: Record<string, Array<Record<string, unknown>>> | null;
+      promotion_rate_pct?: number | null;
+      source?: string;
+      updated_at?: string | null;
+      yzt_count?: number;
+      zb_count?: number;
+      zt_count?: number;
+      [key: string]: unknown;
+    };
     CompanyEventsResponse: {
       analyst_consensus?: Record<string, unknown>;
       as_of: string;
@@ -254,6 +313,7 @@ export interface components {
       filings?: Array<Record<string, unknown>>;
       insider_reading_guide_zh: string;
       insider_transactions?: Array<Record<string, unknown>>;
+      investor_qa?: Array<Record<string, unknown>>;
       market: string;
       official_links?: Array<Record<string, unknown>>;
       plain_summary_zh: string;
@@ -473,6 +533,16 @@ export interface components {
       telemetry?: Record<string, unknown>;
       version: string;
       worker_summary?: Record<string, unknown>;
+      [key: string]: unknown;
+    };
+    EiaEnergySnapshotResponse: {
+      available?: boolean;
+      citation?: string | null;
+      inventories?: Record<string, unknown>;
+      note_zh?: string | null;
+      source?: string;
+      spot?: Record<string, unknown> | null;
+      updated_at?: string | null;
       [key: string]: unknown;
     };
     EngineArenaAuditLogResponse: {
@@ -1447,6 +1517,16 @@ export interface components {
       rates_to_base?: Record<string, number>;
       sources?: Record<string, unknown> | null;
       supported_base_currencies?: Array<string>;
+      [key: string]: unknown;
+    };
+    GlobalCentralBankRatesResponse: {
+      available?: boolean;
+      bis?: Record<string, unknown>;
+      citations?: Array<string>;
+      ecb?: Record<string, unknown>;
+      note_zh?: string | null;
+      source?: string;
+      updated_at?: string | null;
       [key: string]: unknown;
     };
     HTTPValidationError: {
@@ -2444,6 +2524,38 @@ export interface components {
       watchlist_total?: number | null;
       [key: string]: unknown;
     };
+    SecHoldings13FResponse: {
+      accession?: string | null;
+      available?: boolean;
+      cik: string;
+      filed?: string | null;
+      holdings?: Array<Record<string, unknown>>;
+      manager?: string | null;
+      note_zh?: string | null;
+      period?: string | null;
+      positions?: number;
+      reported_total?: number | null;
+      rows?: number;
+      source?: string;
+      total_value?: number | null;
+      updated_at?: string | null;
+      [key: string]: unknown;
+    };
+    SecInsiderTradesResponse: {
+      available?: boolean;
+      cik?: string | null;
+      company?: string | null;
+      days?: number;
+      filings_scanned?: number;
+      form4_in_window?: number;
+      note_zh?: string | null;
+      source?: string;
+      summary?: Record<string, unknown>;
+      symbol: string;
+      trades?: Array<Record<string, unknown>>;
+      updated_at?: string | null;
+      [key: string]: unknown;
+    };
     SectorHeatmapItem: {
       as_of?: string | null;
       available: boolean;
@@ -3110,6 +3222,27 @@ export interface components {
       symbol: string;
       [key: string]: unknown;
     };
+    TwStockOverviewResponse: {
+      attribution?: string | null;
+      available?: boolean;
+      change?: number | null;
+      close?: number | null;
+      code: string;
+      date?: string | null;
+      dividend_yield?: number | null;
+      high?: number | null;
+      low?: number | null;
+      market?: string | null;
+      name?: string | null;
+      note_zh?: string | null;
+      open?: number | null;
+      pb?: number | null;
+      pe?: number | null;
+      source?: string;
+      turnover?: number | null;
+      volume?: number | null;
+      [key: string]: unknown;
+    };
     UnifiedDeliveriesListResponse: {
       items?: Array<Record<string, unknown>>;
       total: number;
@@ -3496,6 +3629,11 @@ export type BrokerAccountSyncResponse = components["schemas"]["BrokerAccountSync
 export type BrokerAccountTestResponse = components["schemas"]["BrokerAccountTestResponse"];
 export type BrokerAccountsListResponse = components["schemas"]["BrokerAccountsListResponse"];
 export type CashParkingResponse = components["schemas"]["CashParkingResponse"];
+export type CnConvertibleBondsResponse = components["schemas"]["CnConvertibleBondsResponse"];
+export type CnDragonTigerResponse = components["schemas"]["CnDragonTigerResponse"];
+export type CnFuturesSnapshotResponse = components["schemas"]["CnFuturesSnapshotResponse"];
+export type CnInvestorQaResponse = components["schemas"]["CnInvestorQaResponse"];
+export type CnLimitBoardResponse = components["schemas"]["CnLimitBoardResponse"];
 export type CompanyEventsResponse = components["schemas"]["CompanyEventsResponse"];
 export type CoverageLevelSummary = components["schemas"]["CoverageLevelSummary"];
 export type CoverageMarketSection = components["schemas"]["CoverageMarketSection"];
@@ -3511,6 +3649,7 @@ export type DataSourceHealthItem = components["schemas"]["DataSourceHealthItem"]
 export type DatasetImportResponse = components["schemas"]["DatasetImportResponse"];
 export type DexPretradeCheckResponse = components["schemas"]["DexPretradeCheckResponse"];
 export type DiagnosticsExportResponse = components["schemas"]["DiagnosticsExportResponse"];
+export type EiaEnergySnapshotResponse = components["schemas"]["EiaEnergySnapshotResponse"];
 export type EngineArenaAuditLogResponse = components["schemas"]["EngineArenaAuditLogResponse"];
 export type EngineArenaGovernanceResponse = components["schemas"]["EngineArenaGovernanceResponse"];
 export type EngineAutopilotCronTickResponse = components["schemas"]["EngineAutopilotCronTickResponse"];
@@ -3579,6 +3718,7 @@ export type FamilyArenaRunResponse = components["schemas"]["FamilyArenaRunRespon
 export type FundamentalsProvenance = components["schemas"]["FundamentalsProvenance"];
 export type FundamentalsResponse = components["schemas"]["FundamentalsResponse"];
 export type FxRatesResponse = components["schemas"]["FxRatesResponse"];
+export type GlobalCentralBankRatesResponse = components["schemas"]["GlobalCentralBankRatesResponse"];
 export type HTTPValidationError = components["schemas"]["HTTPValidationError"];
 export type IndustryKpiResponse = components["schemas"]["IndustryKpiResponse"];
 export type IntelligenceCandidateFactorsResponse = components["schemas"]["IntelligenceCandidateFactorsResponse"];
@@ -3660,6 +3800,8 @@ export type ScreenerItemSchema = components["schemas"]["ScreenerItemSchema"];
 export type ScreenerNearMissSchema = components["schemas"]["ScreenerNearMissSchema"];
 export type ScreenerScanResponse = components["schemas"]["ScreenerScanResponse"];
 export type ScreenerUniverseResponse = components["schemas"]["ScreenerUniverseResponse"];
+export type SecHoldings13FResponse = components["schemas"]["SecHoldings13FResponse"];
+export type SecInsiderTradesResponse = components["schemas"]["SecInsiderTradesResponse"];
 export type SectorHeatmapItem = components["schemas"]["SectorHeatmapItem"];
 export type SectorHeatmapResponse = components["schemas"]["SectorHeatmapResponse"];
 export type SecurityCoverageResponse = components["schemas"]["SecurityCoverageResponse"];
@@ -3717,6 +3859,7 @@ export type TrainRadarRequest = components["schemas"]["TrainRadarRequest"];
 export type TrendAlertsListResponse = components["schemas"]["TrendAlertsListResponse"];
 export type TrendAlertsMarkReadResponse = components["schemas"]["TrendAlertsMarkReadResponse"];
 export type TrendAnalysisResponse = components["schemas"]["TrendAnalysisResponse"];
+export type TwStockOverviewResponse = components["schemas"]["TwStockOverviewResponse"];
 export type UnifiedDeliveriesListResponse = components["schemas"]["UnifiedDeliveriesListResponse"];
 export type UnifiedNotifyDispatchResponse = components["schemas"]["UnifiedNotifyDispatchResponse"];
 export type UniverseScanCreateRequest = components["schemas"]["UniverseScanCreateRequest"];
@@ -6568,6 +6711,128 @@ export interface operations {
       };
     };
   };
+  get_cn_convertible_bonds_api_market_cn_convertible_bonds_get: {
+    parameters: {
+      path?: never;
+      query?: {
+        code?: string | null;
+        include_delisted?: boolean;
+        limit?: number;
+        stock_code?: string | null;
+      };
+      header?: never;
+    };
+    requestBody?: never;
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["CnConvertibleBondsResponse"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  get_cn_dragon_tiger_api_market_cn_dragon_tiger_get: {
+    parameters: {
+      path?: never;
+      query?: {
+        date?: string | null;
+        lookback_days?: number;
+        min_net_buy_wan?: number | null;
+        symbol?: string | null;
+      };
+      header?: never;
+    };
+    requestBody?: never;
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["CnDragonTigerResponse"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  get_cn_futures_snapshot_api_market_cn_futures_get: {
+    parameters: {
+      path?: never;
+      query?: {
+        include_a50?: boolean;
+        kline_symbol?: string | null;
+        sge_instrument?: string | null;
+        symbols?: string;
+      };
+      header?: never;
+    };
+    requestBody?: never;
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["CnFuturesSnapshotResponse"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  get_cn_investor_qa_api_market_cn_investor_qa__symbol__get: {
+    parameters: {
+      path: {
+        symbol: string;
+      };
+      query?: {
+        limit?: number;
+      };
+      header?: never;
+    };
+    requestBody?: never;
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["CnInvestorQaResponse"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  get_cn_limit_board_api_market_cn_limit_board_get: {
+    parameters: {
+      path?: never;
+      query?: {
+        date?: string | null;
+        include_pools?: boolean;
+      };
+      header?: never;
+    };
+    requestBody?: never;
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["CnLimitBoardResponse"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
   get_daily_brief_api_signals_daily_brief_get: {
     parameters: {
       path?: never;
@@ -6631,6 +6896,28 @@ export interface operations {
       "200": {
         content: {
           "application/json": components["schemas"]["EngineDslSpecResponse"];
+        };
+      };
+    };
+  };
+  get_eia_energy_snapshot_api_market_macro_eia_energy_get: {
+    parameters: {
+      path?: never;
+      query?: {
+        spot_series?: string | null;
+      };
+      header?: never;
+    };
+    requestBody?: never;
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["EiaEnergySnapshotResponse"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
         };
       };
     };
@@ -7061,6 +7348,28 @@ export interface operations {
       };
     };
   };
+  get_global_central_bank_rates_api_market_macro_global_rates_get: {
+    parameters: {
+      path?: never;
+      query?: {
+        areas?: string;
+      };
+      header?: never;
+    };
+    requestBody?: never;
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["GlobalCentralBankRatesResponse"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
   get_llm_settings_api_settings_llm_get: {
     parameters: {
       path?: never;
@@ -7463,6 +7772,56 @@ export interface operations {
       };
     };
   };
+  get_sec_holdings_13f_api_market_sec_holdings_13f__cik__get: {
+    parameters: {
+      path: {
+        cik: string;
+      };
+      query?: {
+        period?: string | null;
+        top?: number;
+      };
+      header?: never;
+    };
+    requestBody?: never;
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["SecHoldings13FResponse"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  get_sec_insider_trades_api_market_sec_insider_trades__symbol__get: {
+    parameters: {
+      path: {
+        symbol: string;
+      };
+      query?: {
+        days?: number;
+        max_filings?: number;
+      };
+      header?: never;
+    };
+    requestBody?: never;
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["SecInsiderTradesResponse"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
   get_sector_heatmap_api_market_sectors_get: {
     parameters: {
       path?: never;
@@ -7727,6 +8086,28 @@ export interface operations {
       "200": {
         content: {
           "application/json": components["schemas"]["TrendAlertsListResponse"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  get_tw_stock_quote_api_market_tw_quote__code__get: {
+    parameters: {
+      path: {
+        code: string;
+      };
+      query?: never;
+      header?: never;
+    };
+    requestBody?: never;
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["TwStockOverviewResponse"];
         };
       };
       "422": {
@@ -10296,6 +10677,21 @@ export interface paths {
   "/api/market/bars/{symbol}": {
     get: operations["get_bars_api_market_bars__symbol__get"];
   };
+  "/api/market/cn/convertible-bonds": {
+    get: operations["get_cn_convertible_bonds_api_market_cn_convertible_bonds_get"];
+  };
+  "/api/market/cn/dragon-tiger": {
+    get: operations["get_cn_dragon_tiger_api_market_cn_dragon_tiger_get"];
+  };
+  "/api/market/cn/futures": {
+    get: operations["get_cn_futures_snapshot_api_market_cn_futures_get"];
+  };
+  "/api/market/cn/investor-qa/{symbol}": {
+    get: operations["get_cn_investor_qa_api_market_cn_investor_qa__symbol__get"];
+  };
+  "/api/market/cn/limit-board": {
+    get: operations["get_cn_limit_board_api_market_cn_limit_board_get"];
+  };
   "/api/market/data-quality/{symbol}": {
     get: operations["get_symbol_data_quality_api_market_data_quality__symbol__get"];
   };
@@ -10323,6 +10719,12 @@ export interface paths {
   "/api/market/macro/bls": {
     get: operations["get_bls_macro_snapshot_api_market_macro_bls_get"];
   };
+  "/api/market/macro/eia-energy": {
+    get: operations["get_eia_energy_snapshot_api_market_macro_eia_energy_get"];
+  };
+  "/api/market/macro/global-rates": {
+    get: operations["get_global_central_bank_rates_api_market_macro_global_rates_get"];
+  };
   "/api/market/options/{symbol}": {
     get: operations["get_symbol_options_wall_api_market_options__symbol__get"];
   };
@@ -10340,6 +10742,12 @@ export interface paths {
   };
   "/api/market/regime": {
     get: operations["get_market_regime_api_market_regime_get"];
+  };
+  "/api/market/sec/holdings-13f/{cik}": {
+    get: operations["get_sec_holdings_13f_api_market_sec_holdings_13f__cik__get"];
+  };
+  "/api/market/sec/insider-trades/{symbol}": {
+    get: operations["get_sec_insider_trades_api_market_sec_insider_trades__symbol__get"];
   };
   "/api/market/sectors": {
     get: operations["get_sector_heatmap_api_market_sectors_get"];
@@ -10364,6 +10772,9 @@ export interface paths {
   };
   "/api/market/temperature": {
     get: operations["get_market_temperature_api_market_temperature_get"];
+  };
+  "/api/market/tw/quote/{code}": {
+    get: operations["get_tw_stock_quote_api_market_tw_quote__code__get"];
   };
   "/api/market/vix-term-structure": {
     get: operations["get_vix_term_structure_api_market_vix_term_structure_get"];

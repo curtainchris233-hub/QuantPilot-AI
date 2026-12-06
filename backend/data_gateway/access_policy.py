@@ -434,6 +434,90 @@ GLOBAL_STOCK_DATA_POLICY = UpstreamSourcePolicy(
             ),
             notes_zh="FINRA Reg SHO 每日空头成交量文件为 B 级非商用公开数据，仅限研究环境使用。",
         ),
+        CapabilityPolicy(
+            name="tw_openapi",
+            functions=("tw_stock", "tw_market"),
+            markets=("TW",),
+            data_sources=("TWSE OpenAPI", "TPEx OpenAPI"),
+            data_authorization=AuthorizationStatus.NOT_VERIFIED,
+            production_network_allowed=False,
+            research_network_allowed=True,
+            public_display_allowed=False,
+            fallback_allowed=False,
+            rate_limits=(
+                RateLimitPolicy(
+                    scope="tw_openapi",
+                    requests=2,
+                    window_seconds=1.0,
+                    burst=2,
+                    evidence_url=(
+                        "https://github.com/simonlin1212/global-stock-data/blob/"
+                        f"{_GLOBAL_COMMIT}/SKILL.md#数据源合规分级"
+                    ),
+                ),
+            ),
+            evidence_urls=(
+                "https://github.com/simonlin1212/global-stock-data/blob/"
+                f"{_GLOBAL_COMMIT}/README_zh.md#数据源合规分级",
+            ),
+            notes_zh="台湾证交所与柜买中心 OpenAPI 须显名注明来源并保持数据完整，研究环境按 10 分钟快照缓存复用。",
+        ),
+        CapabilityPolicy(
+            name="eia_energy",
+            functions=("energy_inventories", "energy_prices"),
+            markets=("MACRO", "US"),
+            data_sources=("EIA",),
+            data_authorization=AuthorizationStatus.NOT_VERIFIED,
+            production_network_allowed=False,
+            research_network_allowed=True,
+            public_display_allowed=False,
+            fallback_allowed=False,
+            rate_limits=(
+                RateLimitPolicy(
+                    scope="eia",
+                    requests=2,
+                    window_seconds=1.0,
+                    burst=2,
+                    evidence_url=(
+                        "https://github.com/simonlin1212/global-stock-data/blob/"
+                        f"{_GLOBAL_COMMIT}/SKILL.md#数据源合规分级"
+                    ),
+                ),
+            ),
+            evidence_urls=(
+                "https://github.com/simonlin1212/global-stock-data/blob/"
+                f"{_GLOBAL_COMMIT}/README_zh.md#数据源合规分级",
+            ),
+            notes_zh="EIA 周度库存属美国联邦公共域，现货价含第三方 Refinitiv 数据仅限个人研究。",
+        ),
+        CapabilityPolicy(
+            name="global_central_bank_rates",
+            functions=("policy_rates", "ecb_key_rates", "ecb_fx"),
+            markets=("MACRO",),
+            data_sources=("BIS", "ECB"),
+            data_authorization=AuthorizationStatus.NOT_VERIFIED,
+            production_network_allowed=False,
+            research_network_allowed=True,
+            public_display_allowed=False,
+            fallback_allowed=False,
+            rate_limits=(
+                RateLimitPolicy(
+                    scope="central_banks",
+                    requests=2,
+                    window_seconds=1.0,
+                    burst=2,
+                    evidence_url=(
+                        "https://github.com/simonlin1212/global-stock-data/blob/"
+                        f"{_GLOBAL_COMMIT}/SKILL.md#数据源合规分级"
+                    ),
+                ),
+            ),
+            evidence_urls=(
+                "https://github.com/simonlin1212/global-stock-data/blob/"
+                f"{_GLOBAL_COMMIT}/README_zh.md#数据源合规分级",
+            ),
+            notes_zh="BIS 与 ECB 公开统计须注明来源且不得篡改原始数值。",
+        ),
     ),
     notes_zh=(
         "上游 README 声称 Apache-2.0 代码许可且只分发代码、不分发数据；"
@@ -681,6 +765,146 @@ A_STOCK_DATA_POLICY = UpstreamSourcePolicy(
             ),
             notes_zh="深交所日历、巨潮公告、财联社电报与华尔街见闻快讯/宏观日历仅限本地研究环境。",
         ),
+        CapabilityPolicy(
+            name="a_limit_pools",
+            functions=("em_zt_pool", "em_zb_pool", "em_dt_pool", "em_yzt_pool", "limit_up_sentiment"),
+            markets=("CN",),
+            data_sources=("Eastmoney",),
+            data_authorization=AuthorizationStatus.NOT_VERIFIED,
+            production_network_allowed=False,
+            research_network_allowed=True,
+            public_display_allowed=False,
+            fallback_allowed=False,
+            rate_limits=(
+                RateLimitPolicy(
+                    scope="eastmoney",
+                    requests=1,
+                    window_seconds=1.0,
+                    burst=1,
+                    evidence_url=(
+                        "https://github.com/simonlin1212/a-stock-data/blob/"
+                        f"{_A_STOCK_COMMIT}/SKILL.md"
+                    ),
+                ),
+            ),
+            evidence_urls=(
+                "https://github.com/simonlin1212/a-stock-data/blob/"
+                f"{_A_STOCK_COMMIT}/SKILL.md",
+            ),
+            notes_zh="东财涨跌停四池走串行抖动限速，403 立即熔断，仅限个人研究。",
+        ),
+        CapabilityPolicy(
+            name="a_dragon_tiger",
+            functions=("dragon_tiger_board", "daily_dragon_tiger"),
+            markets=("CN",),
+            data_sources=("Eastmoney",),
+            data_authorization=AuthorizationStatus.NOT_VERIFIED,
+            production_network_allowed=False,
+            research_network_allowed=True,
+            public_display_allowed=False,
+            fallback_allowed=False,
+            rate_limits=(
+                RateLimitPolicy(
+                    scope="eastmoney",
+                    requests=1,
+                    window_seconds=1.0,
+                    burst=1,
+                    evidence_url=(
+                        "https://github.com/simonlin1212/a-stock-data/blob/"
+                        f"{_A_STOCK_COMMIT}/SKILL.md"
+                    ),
+                ),
+            ),
+            evidence_urls=(
+                "https://github.com/simonlin1212/a-stock-data/blob/"
+                f"{_A_STOCK_COMMIT}/SKILL.md",
+            ),
+            notes_zh="东财数据中心龙虎榜全市场及个股买卖席位，仅限个人研究。",
+        ),
+        CapabilityPolicy(
+            name="a_convertible_bonds",
+            functions=("convertible_bonds",),
+            markets=("CN",),
+            data_sources=("Eastmoney",),
+            data_authorization=AuthorizationStatus.NOT_VERIFIED,
+            production_network_allowed=False,
+            research_network_allowed=True,
+            public_display_allowed=False,
+            fallback_allowed=False,
+            rate_limits=(
+                RateLimitPolicy(
+                    scope="eastmoney",
+                    requests=1,
+                    window_seconds=1.0,
+                    burst=1,
+                    evidence_url=(
+                        "https://github.com/simonlin1212/a-stock-data/blob/"
+                        f"{_A_STOCK_COMMIT}/SKILL.md"
+                    ),
+                ),
+            ),
+            evidence_urls=(
+                "https://github.com/simonlin1212/a-stock-data/blob/"
+                f"{_A_STOCK_COMMIT}/SKILL.md",
+            ),
+            notes_zh="东财可转债条款与实时转股溢价率全表，仅限个人研究。",
+        ),
+        CapabilityPolicy(
+            name="a_futures_gold",
+            functions=("futures_realtime", "futures_kline", "a50_futures", "sge_spot"),
+            markets=("CN", "FUTURES"),
+            data_sources=("Sina", "SGE"),
+            data_authorization=AuthorizationStatus.NOT_VERIFIED,
+            production_network_allowed=False,
+            research_network_allowed=True,
+            public_display_allowed=False,
+            fallback_allowed=False,
+            rate_limits=(
+                RateLimitPolicy(
+                    scope="futures",
+                    requests=2,
+                    window_seconds=1.0,
+                    burst=2,
+                    evidence_url=(
+                        "https://github.com/simonlin1212/a-stock-data/blob/"
+                        f"{_A_STOCK_COMMIT}/SKILL.md"
+                    ),
+                ),
+            ),
+            evidence_urls=(
+                "https://github.com/simonlin1212/a-stock-data/blob/"
+                f"{_A_STOCK_COMMIT}/SKILL.md",
+            ),
+            notes_zh="国内六大期货交易所主力/合约新浪行情与日 K、A50 期指及上金所黄金现货，仅限个人研究。",
+        ),
+        CapabilityPolicy(
+            name="a_investor_qa",
+            functions=("cninfo_irm", "sse_e_interaction"),
+            markets=("CN",),
+            data_sources=("CNINFO IRM", "SSE e-Interaction"),
+            data_authorization=AuthorizationStatus.NOT_VERIFIED,
+            production_network_allowed=False,
+            research_network_allowed=True,
+            public_display_allowed=False,
+            fallback_allowed=False,
+            rate_limits=(
+                RateLimitPolicy(
+                    scope="investor_qa",
+                    requests=1,
+                    window_seconds=1.0,
+                    burst=1,
+                    evidence_url=(
+                        "https://github.com/simonlin1212/a-stock-data/blob/"
+                        f"{_A_STOCK_COMMIT}/SKILL.md"
+                    ),
+                ),
+            ),
+            evidence_urls=(
+                "https://github.com/simonlin1212/a-stock-data/blob/"
+                f"{_A_STOCK_COMMIT}/SKILL.md",
+            ),
+            notes_zh="深市巨潮互动易与沪市上证 e 互动问答检索，仅限个人研究。",
+        ),
     ),
     notes_zh=(
         "Apache-2.0 仅覆盖工具包源码。README/SKILL 同时记录了多个第三方网页接口、"
@@ -705,6 +929,8 @@ APPROVED_PROVIDER_MODULES: Tuple[str, ...] = (
     "backend/data_gateway/transport.py",
     "backend/data_gateway/global_sources.py",
     "backend/data_gateway/cn_sources.py",
+    "backend/data_gateway/cn_phase2_sources.py",
+    "backend/data_gateway/global_phase2_sources.py",
 )
 
 # Literal hosts that the approved market-data provider modules may target.  The
@@ -720,6 +946,7 @@ APPROVED_PROVIDER_HOSTS: Tuple[str, ...] = (
     "api.stlouisfed.org",
     "cdn.cboe.com",
     "cdn.finra.org",
+    "data-api.ecb.europa.eu",
     "data.sec.gov",
     "datacenter-web.eastmoney.com",
     "finance.sina.com.cn",
@@ -729,14 +956,22 @@ APPROVED_PROVIDER_HOSTS: Tuple[str, ...] = (
     "gu.qq.com",
     "hq.sinajs.cn",
     "ifzq.gtimg.cn",
+    "ir.eia.gov",
+    "irm.cninfo.com.cn",
     "markets.newyorkfed.org",
     "money.finance.sina.com.cn",
+    "openapi.twse.com.tw",
     "proxy.finance.qq.com",
     "push2.eastmoney.com",
+    "push2ex.eastmoney.com",
     "qt.gtimg.cn",
     "query1.finance.yahoo.com",
+    "quote.eastmoney.com",
+    "sns.sseinfo.com",
     "static.cninfo.com.cn",
+    "stats.bis.org",
     "stock.finance.sina.com.cn",
+    "stock2.finance.sina.com.cn",
     "stooq.com",
     "wallstreetcn.com",
     "web.ifzq.gtimg.cn",
@@ -745,12 +980,15 @@ APPROVED_PROVIDER_HOSTS: Tuple[str, ...] = (
     "www.cboe.com",
     "www.cls.cn",
     "www.cninfo.com.cn",
+    "www.eia.gov",
     "www.federalreserve.gov",
     "www.nasdaq.com",
     "www.okx.com",
     "www.sec.gov",
+    "www.sge.com.cn",
     "www.szse.cn",
     "www.tdx.com.cn",
+    "www.tpex.org.tw",
 )
 
 

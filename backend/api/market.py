@@ -17,11 +17,18 @@ from models.market import DataSourceHealth
 from schemas.market import (
     BarItem,
     BlsMacroSnapshotResponse,
+    CnConvertibleBondsResponse,
+    CnDragonTigerResponse,
+    CnFuturesSnapshotResponse,
+    CnInvestorQaResponse,
+    CnLimitBoardResponse,
     DataQualityAuditResponse,
     DataSourceHealthItem,
     DatasetImportResponse,
+    EiaEnergySnapshotResponse,
     FundamentalsResponse,
     FxRatesResponse,
+    GlobalCentralBankRatesResponse,
     MacroCalendarResponse,
     MacroRatesResponse,
     MarketOverviewResponse,
@@ -32,10 +39,13 @@ from schemas.market import (
     OptionsWallResponse,
     ProviderCatalogResponse,
     QuoteResponse,
+    SecHoldings13FResponse,
+    SecInsiderTradesResponse,
     SectorHeatmapResponse,
     ShortVolumeResponse,
     SrAnchorsResponse,
     SymbolGuardsResponse,
+    TwStockOverviewResponse,
     VixTermStructureResponse,
 )
 from security.local_auth import QuantPilotHttpError
@@ -1151,6 +1161,341 @@ def get_finra_short_volume(symbol: str):
             "note_zh": f"FINRA Reg SHO 数据暂不可用（{type(exc).__name__}）。",
             "updated_at": datetime.now(timezone.utc).isoformat(),
         }
+
+
+@router.get(
+    "/cn/limit-board",
+    response_model=CnLimitBoardResponse,
+    response_model_exclude_unset=True,
+)
+def get_cn_limit_board(
+    date: Optional[str] = Query(None, description="Optional trade date YYYY-MM-DD or YYYYMMDD"),
+    include_pools: bool = Query(False, description="Include full 4-pool stock arrays"),
+):
+    """Return A-share limit-up / broken / limit-down / yesterday-limit-up 4-pool sentiment."""
+    from datetime import datetime, timezone
+    from data_gateway.cn_phase2_sources import fetch_cn_limit_up_sentiment
+
+    try:
+        return fetch_cn_limit_up_sentiment(date, include_pools=include_pools)
+    except Exception as exc:
+        return {
+            "available": False,
+            "date": date,
+            "source": "eastmoney_limit_pools",
+            "note_zh": f"涨跌停四池暂不可用（{type(exc).__name__}）。",
+            "updated_at": datetime.now(timezone.utc).isoformat(),
+        }
+
+
+@router.get(
+    "/cn/dragon-tiger",
+    response_model=CnDragonTigerResponse,
+    response_model_exclude_unset=True,
+)
+def get_cn_dragon_tiger(
+    date: Optional[str] = Query(None, description="Trade date YYYY-MM-DD"),
+    symbol: Optional[str] = Query(None, description="Optional A-share symbol for per-stock seats"),
+    min_net_buy_wan: Optional[float] = Query(None, description="Minimum net buy in 10k CNY (market mode)"),
+    lookback_days: int = Query(30, ge=1, le=365, description="Lookback days when symbol is provided"),
+):
+    """Return market-wide A-share dragon-tiger board or per-stock TOP5 seats & institutional net."""
+    from datetime import datetime, timezone
+    from data_gateway.cn_phase2_sources import fetch_cn_daily_dragon_tiger, fetch_cn_symbol_dragon_tiger
+
+    try:
+        if symbol and symbol.strip():
+            return fetch_cn_symbol_dragon_tiger(symbol.strip(), trade_date=date, lookback_days=lookback_days)
+        return fetch_cn_daily_dragon_tiger(trade_date=date, min_net_buy_wan=min_net_buy_wan)
+    except Exception as exc:
+        return {
+            "available": False,
+            "date": date,
+            "symbol": symbol,
+            "source": "eastmoney_dragon_tiger",
+            "note_zh": f"龙虎榜数据暂不可用（{type(exc).__name__}）。",
+            "updated_at": datetime.now(timezone.utc).isoformat(),
+        }
+
+
+@router.get(
+    "/cn/convertible-bonds",
+    response_model=CnConvertibleBondsResponse,
+    response_model_exclude_unset=True,
+)
+def get_cn_convertible_bonds(
+    include_delisted: bool = Query(False, description="Include delisted convertible bonds"),
+    code: Optional[str] = Query(None, description="Filter by convertible bond code"),
+    stock_code: Optional[str] = Query(None, description="Filter by underlying stock 6-digit code"),
+    limit: int = Query(200, ge=1, le=2000),
+):
+    """Return China convertible bond terms, live prices, convert value, and premium ratio."""
+    from datetime import datetime, timezone
+    from data_gateway.cn_phase2_sources import fetch_cn_convertible_bonds
+
+    try:
+        items = fetch_cn_convertible_bonds(
+            include_delisted=include_delisted,
+            code=code,
+            stock_code=stock_code,
+        )
+        sliced = items[:limit]
+        return {
+            "available": bool(sliced),
+            "count": len(sliced),
+            "items": sliced,
+            "source": "eastmoney_convertible_bonds",
+            "updated_at": datetime.now(timezone.utc).isoformat(),
+        }
+    except Exception as exc:
+        return {
+            "available": False,
+            "count": 0,
+            "items": [],
+            "source": "eastmoney_convertible_bonds",
+            "note_zh": f"可转债全表暂不可用（{type(exc).__name__}）。",
+            "updated_at": datetime.now(timezone.utc).isoformat(),
+        }
+
+
+@router.get(
+    "/cn/futures",
+    response_model=CnFuturesSnapshotResponse,
+    response_model_exclude_unset=True,
+)
+def get_cn_futures_snapshot(
+    symbols: str = Query("IF0,RB0,M0", description="Comma-separated futures contracts (e.g. IF0,RB0,M0)"),
+    kline_symbol: Optional[str] = Query(None, description="Optional futures contract for daily K-line"),
+    include_a50: bool = Query(True, description="Include FTSE China A50 continuous quote"),
+    sge_instrument: Optional[str] = Query(None, description="Optional SGE gold/silver spot code (e.g. Au99.99)"),
+):
+    """Return domestic commodity/index futures quotes, optional daily K-line, FTSE A50 & SGE spot."""
+    from datetime import datetime, timezone
+    from data_gateway.cn_phase2_sources import (
+        fetch_cn_futures_kline,
+        fetch_cn_futures_realtime,
+        fetch_ftse_a50_futures,
+        fetch_sge_gold_spot,
+    )
+
+    sym_list = [s.strip() for s in symbols.split(",") if s.strip()][:20]
+    quotes: List[Dict[str, Any]] = []
+    kline: List[Dict[str, Any]] = []
+    a50: Optional[Dict[str, Any]] = None
+    sge: Optional[Dict[str, Any]] = None
+    errs: List[str] = []
+
+    if sym_list:
+        try:
+            quotes = fetch_cn_futures_realtime(sym_list)
+        except Exception as exc:
+            errs.append(f"quotes:{type(exc).__name__}")
+    if kline_symbol and kline_symbol.strip():
+        try:
+            kline = fetch_cn_futures_kline(kline_symbol.strip())[-250:]
+        except Exception as exc:
+            errs.append(f"kline:{type(exc).__name__}")
+    if include_a50:
+        try:
+            a50 = fetch_ftse_a50_futures()
+        except Exception as exc:
+            errs.append(f"a50:{type(exc).__name__}")
+    if sge_instrument and sge_instrument.strip():
+        try:
+            sge = fetch_sge_gold_spot(sge_instrument.strip())
+        except Exception as exc:
+            errs.append(f"sge:{type(exc).__name__}")
+
+    return {
+        "available": bool(quotes or kline or a50 or sge),
+        "quotes": quotes,
+        "kline": kline,
+        "a50": a50,
+        "sge_spot": sge,
+        "source": "sina_sge_futures",
+        "note_zh": f"部分子项降级（{', '.join(errs)}）。" if errs else None,
+        "updated_at": datetime.now(timezone.utc).isoformat(),
+    }
+
+
+@router.get(
+    "/cn/investor-qa/{symbol}",
+    response_model=CnInvestorQaResponse,
+    response_model_exclude_unset=True,
+)
+def get_cn_investor_qa(
+    symbol: str,
+    limit: int = Query(15, ge=1, le=50),
+):
+    """Return SZSE CNINFO IRM (互动易) or SSE e-Interaction (上证e互动) Q&A items."""
+    from data_gateway.cn_phase2_sources import fetch_cn_investor_qa
+
+    try:
+        return fetch_cn_investor_qa(symbol, limit=limit)
+    except Exception as exc:
+        return {
+            "available": False,
+            "symbol": symbol.strip().upper(),
+            "platform": "none",
+            "items": [],
+            "note_zh": f"互动问答暂不可用（{type(exc).__name__}）。",
+        }
+
+
+@router.get(
+    "/sec/insider-trades/{symbol}",
+    response_model=SecInsiderTradesResponse,
+    response_model_exclude_unset=True,
+)
+def get_sec_insider_trades(
+    symbol: str,
+    days: int = Query(90, ge=1, le=365),
+    max_filings: int = Query(15, ge=1, le=50),
+):
+    """Return SEC EDGAR Form 4 non-derivative insider transactions (with 10b5-1 plan indicator)."""
+    from datetime import datetime, timezone
+    from data_gateway.global_phase2_sources import fetch_sec_form4_insider_trades
+
+    try:
+        return fetch_sec_form4_insider_trades(symbol.strip(), days=days, max_filings=max_filings)
+    except Exception as exc:
+        return {
+            "available": False,
+            "symbol": symbol.strip().upper(),
+            "days": days,
+            "source": "sec_edgar_form4",
+            "note_zh": f"SEC Form 4 内部人交易暂不可用（{type(exc).__name__}）。",
+            "updated_at": datetime.now(timezone.utc).isoformat(),
+        }
+
+
+@router.get(
+    "/sec/holdings-13f/{cik}",
+    response_model=SecHoldings13FResponse,
+    response_model_exclude_unset=True,
+)
+def get_sec_holdings_13f(
+    cik: str,
+    period: Optional[str] = Query(None, description="Optional quarter-end YYYY-MM-DD (03-31/06-30/09-30/12-31)"),
+    top: int = Query(50, ge=1, le=500),
+):
+    """Return SEC EDGAR 13F-HR quarterly institutional holdings."""
+    from datetime import datetime, timezone
+    from data_gateway.global_phase2_sources import fetch_sec_13f_holdings
+
+    try:
+        return fetch_sec_13f_holdings(cik.strip(), period=period, top=top)
+    except Exception as exc:
+        return {
+            "available": False,
+            "cik": cik.strip(),
+            "source": "sec_edgar_13f",
+            "note_zh": f"SEC 13F 机构持仓暂不可用（{type(exc).__name__}）。",
+            "updated_at": datetime.now(timezone.utc).isoformat(),
+        }
+
+
+@router.get(
+    "/tw/quote/{code}",
+    response_model=TwStockOverviewResponse,
+    response_model_exclude_unset=True,
+)
+def get_tw_stock_quote(code: str):
+    """Return Taiwan TWSE / TPEx official OpenAPI latest quote & valuation snapshot."""
+    from data_gateway.global_phase2_sources import fetch_tw_stock_overview
+
+    try:
+        return fetch_tw_stock_overview(code.strip())
+    except Exception as exc:
+        return {
+            "available": False,
+            "code": code.strip().upper(),
+            "source": "twse_tpex_openapi",
+            "note_zh": f"台股官方开放接口暂不可用（{type(exc).__name__}）。",
+        }
+
+
+@router.get(
+    "/macro/global-rates",
+    response_model=GlobalCentralBankRatesResponse,
+    response_model_exclude_unset=True,
+)
+def get_global_central_bank_rates(
+    areas: str = Query("US,XM,JP,GB,CN", description="Comma-separated ISO-2 area codes for BIS policy rates"),
+):
+    """Return BIS global central bank policy rates + ECB key rates & reference FX."""
+    from datetime import datetime, timezone
+    from data_gateway.global_phase2_sources import (
+        BIS_CITATION,
+        ECB_CITATION,
+        fetch_bis_policy_rates,
+        fetch_ecb_rates_and_fx,
+    )
+
+    area_list = [a.strip().upper() for a in areas.split(",") if a.strip()]
+    bis_data: Dict[str, Any] = {}
+    ecb_data: Dict[str, Any] = {}
+    errs: List[str] = []
+
+    try:
+        bis_data = fetch_bis_policy_rates(area_list or None)
+    except Exception as exc:
+        errs.append(f"bis:{type(exc).__name__}")
+    try:
+        ecb_data = fetch_ecb_rates_and_fx()
+    except Exception as exc:
+        errs.append(f"ecb:{type(exc).__name__}")
+
+    return {
+        "available": bool(bis_data.get("available") or ecb_data.get("available")),
+        "bis": bis_data,
+        "ecb": ecb_data,
+        "citations": [BIS_CITATION, ECB_CITATION],
+        "source": "bis_ecb_official",
+        "note_zh": f"部分官方源降级（{', '.join(errs)}）。" if errs else None,
+        "updated_at": datetime.now(timezone.utc).isoformat(),
+    }
+
+
+@router.get(
+    "/macro/eia-energy",
+    response_model=EiaEnergySnapshotResponse,
+    response_model_exclude_unset=True,
+)
+def get_eia_energy_snapshot(
+    spot_series: Optional[str] = Query(None, description="Optional spot series: WTI, BRENT, or HENRY_HUB"),
+):
+    """Return EIA official weekly petroleum/natural-gas inventories & optional spot reference series."""
+    from datetime import datetime, timezone
+    from data_gateway.global_phase2_sources import (
+        EIA_INVENTORY_CITATION,
+        fetch_eia_energy_spot_prices,
+        fetch_eia_weekly_inventories,
+    )
+
+    inventories: Dict[str, Any] = {}
+    spot: Optional[Dict[str, Any]] = None
+    errs: List[str] = []
+
+    try:
+        inventories = fetch_eia_weekly_inventories()
+    except Exception as exc:
+        errs.append(f"inventories:{type(exc).__name__}")
+    if spot_series and spot_series.strip():
+        try:
+            spot = fetch_eia_energy_spot_prices(spot_series.strip())
+        except Exception as exc:
+            errs.append(f"spot:{type(exc).__name__}")
+
+    return {
+        "available": bool(inventories.get("available") or (spot and spot.get("available"))),
+        "inventories": inventories,
+        "spot": spot,
+        "citation": EIA_INVENTORY_CITATION,
+        "source": "eia_official",
+        "note_zh": f"部分 EIA 数据降级（{', '.join(errs)}）。" if errs else None,
+        "updated_at": datetime.now(timezone.utc).isoformat(),
+    }
 
 
 

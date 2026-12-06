@@ -225,6 +225,7 @@ class CompanyEventsResponse(FlexibleSchema):
     official_links: List[Dict[str, Any]] = []
     filings: List[Dict[str, Any]] = []
     insider_transactions: List[Dict[str, Any]] = []
+    investor_qa: List[Dict[str, Any]] = []
     insider_reading_guide_zh: str
     analyst_consensus: Dict[str, Any] = {}
 

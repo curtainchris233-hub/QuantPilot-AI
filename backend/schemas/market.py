@@ -454,3 +454,155 @@ class ShortVolumeResponse(FlexibleSchema):
     note_zh: Optional[str] = None
     updated_at: Optional[str] = None
 
+
+class CnLimitBoardResponse(FlexibleSchema):
+    """A-share limit-up / broken / limit-down / yesterday-limit-up 4-pool sentiment snapshot."""
+
+    available: bool = False
+    date: Optional[str] = None
+    zt_count: int = 0
+    zb_count: int = 0
+    dt_count: int = 0
+    yzt_count: int = 0
+    break_rate_pct: Optional[float] = None
+    promotion_rate_pct: Optional[float] = None
+    max_height: int = 0
+    ladder: Dict[str, int] = {}
+    pools: Optional[Dict[str, List[Dict[str, Any]]]] = None
+    source: str = "eastmoney_limit_pools"
+    note_zh: Optional[str] = None
+    updated_at: Optional[str] = None
+
+
+class CnDragonTigerResponse(FlexibleSchema):
+    """Market-wide or per-stock A-share dragon-tiger board & institutional seat summary."""
+
+    available: bool = False
+    date: Optional[str] = None
+    symbol: Optional[str] = None
+    total_records: int = 0
+    stocks: List[Dict[str, Any]] = []
+    records: List[Dict[str, Any]] = []
+    seats: Optional[Dict[str, List[Dict[str, Any]]]] = None
+    institution: Optional[Dict[str, Any]] = None
+    source: str = "eastmoney_dragon_tiger"
+    note_zh: Optional[str] = None
+    updated_at: Optional[str] = None
+
+
+class CnConvertibleBondsResponse(FlexibleSchema):
+    """China convertible bonds terms, live quotes, convert value & premium ratio."""
+
+    available: bool = False
+    count: int = 0
+    items: List[Dict[str, Any]] = []
+    source: str = "eastmoney_convertible_bonds"
+    note_zh: Optional[str] = None
+    updated_at: Optional[str] = None
+
+
+class CnFuturesSnapshotResponse(FlexibleSchema):
+    """Domestic commodity/index futures quotes, optional daily K-line, FTSE A50 & SGE gold spot."""
+
+    available: bool = False
+    quotes: List[Dict[str, Any]] = []
+    kline: List[Dict[str, Any]] = []
+    a50: Optional[Dict[str, Any]] = None
+    sge_spot: Optional[Dict[str, Any]] = None
+    source: str = "sina_sge_futures"
+    note_zh: Optional[str] = None
+    updated_at: Optional[str] = None
+
+
+class CnInvestorQaResponse(FlexibleSchema):
+    """SZSE CNINFO IRM (互动易) or SSE e-Interaction (上证e互动) Q&A items."""
+
+    available: bool = False
+    symbol: str
+    platform: str = "none"
+    items: List[Dict[str, Any]] = []
+    note_zh: Optional[str] = None
+
+
+class SecInsiderTradesResponse(FlexibleSchema):
+    """SEC EDGAR Form 4 non-derivative insider transactions (10b5-1 aware)."""
+
+    available: bool = False
+    symbol: str
+    cik: Optional[str] = None
+    company: Optional[str] = None
+    days: int = 90
+    form4_in_window: int = 0
+    filings_scanned: int = 0
+    trades: List[Dict[str, Any]] = []
+    summary: Dict[str, Any] = {}
+    source: str = "sec_edgar_form4"
+    note_zh: Optional[str] = None
+    updated_at: Optional[str] = None
+
+
+class SecHoldings13FResponse(FlexibleSchema):
+    """SEC EDGAR 13F-HR quarterly institutional holdings."""
+
+    available: bool = False
+    cik: str
+    manager: Optional[str] = None
+    period: Optional[str] = None
+    filed: Optional[str] = None
+    accession: Optional[str] = None
+    rows: int = 0
+    positions: int = 0
+    total_value: Optional[float] = None
+    reported_total: Optional[float] = None
+    holdings: List[Dict[str, Any]] = []
+    source: str = "sec_edgar_13f"
+    note_zh: Optional[str] = None
+    updated_at: Optional[str] = None
+
+
+class TwStockOverviewResponse(FlexibleSchema):
+    """Taiwan TWSE / TPEx official OpenAPI latest quote & valuation snapshot."""
+
+    available: bool = False
+    code: str
+    name: Optional[str] = None
+    market: Optional[str] = None
+    date: Optional[str] = None
+    open: Optional[float] = None
+    high: Optional[float] = None
+    low: Optional[float] = None
+    close: Optional[float] = None
+    change: Optional[float] = None
+    volume: Optional[float] = None
+    turnover: Optional[float] = None
+    pe: Optional[float] = None
+    pb: Optional[float] = None
+    dividend_yield: Optional[float] = None
+    attribution: Optional[str] = None
+    source: str = "twse_tpex_openapi"
+    note_zh: Optional[str] = None
+
+
+class GlobalCentralBankRatesResponse(FlexibleSchema):
+    """BIS global central bank policy rates + ECB key rates & reference FX."""
+
+    available: bool = False
+    bis: Dict[str, Any] = {}
+    ecb: Dict[str, Any] = {}
+    citations: List[str] = []
+    source: str = "bis_ecb_official"
+    note_zh: Optional[str] = None
+    updated_at: Optional[str] = None
+
+
+class EiaEnergySnapshotResponse(FlexibleSchema):
+    """EIA official weekly petroleum/natural-gas inventories & optional spot reference series."""
+
+    available: bool = False
+    inventories: Dict[str, Any] = {}
+    spot: Optional[Dict[str, Any]] = None
+    citation: Optional[str] = None
+    source: str = "eia_official"
+    note_zh: Optional[str] = None
+    updated_at: Optional[str] = None
+

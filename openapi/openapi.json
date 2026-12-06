@@ -1577,6 +1577,426 @@
         "title": "CashParkingResponse",
         "type": "object"
       },
+      "CnConvertibleBondsResponse": {
+        "additionalProperties": true,
+        "description": "China convertible bonds terms, live quotes, convert value & premium ratio.",
+        "properties": {
+          "available": {
+            "default": false,
+            "title": "Available",
+            "type": "boolean"
+          },
+          "count": {
+            "default": 0,
+            "title": "Count",
+            "type": "integer"
+          },
+          "items": {
+            "default": [],
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "note_zh": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note Zh"
+          },
+          "source": {
+            "default": "eastmoney_convertible_bonds",
+            "title": "Source",
+            "type": "string"
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated At"
+          }
+        },
+        "title": "CnConvertibleBondsResponse",
+        "type": "object"
+      },
+      "CnDragonTigerResponse": {
+        "additionalProperties": true,
+        "description": "Market-wide or per-stock A-share dragon-tiger board & institutional seat summary.",
+        "properties": {
+          "available": {
+            "default": false,
+            "title": "Available",
+            "type": "boolean"
+          },
+          "date": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Date"
+          },
+          "institution": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Institution"
+          },
+          "note_zh": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note Zh"
+          },
+          "records": {
+            "default": [],
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Records",
+            "type": "array"
+          },
+          "seats": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "items": {
+                    "additionalProperties": true,
+                    "type": "object"
+                  },
+                  "type": "array"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Seats"
+          },
+          "source": {
+            "default": "eastmoney_dragon_tiger",
+            "title": "Source",
+            "type": "string"
+          },
+          "stocks": {
+            "default": [],
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Stocks",
+            "type": "array"
+          },
+          "symbol": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Symbol"
+          },
+          "total_records": {
+            "default": 0,
+            "title": "Total Records",
+            "type": "integer"
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated At"
+          }
+        },
+        "title": "CnDragonTigerResponse",
+        "type": "object"
+      },
+      "CnFuturesSnapshotResponse": {
+        "additionalProperties": true,
+        "description": "Domestic commodity/index futures quotes, optional daily K-line, FTSE A50 & SGE gold spot.",
+        "properties": {
+          "a50": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "A50"
+          },
+          "available": {
+            "default": false,
+            "title": "Available",
+            "type": "boolean"
+          },
+          "kline": {
+            "default": [],
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Kline",
+            "type": "array"
+          },
+          "note_zh": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note Zh"
+          },
+          "quotes": {
+            "default": [],
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Quotes",
+            "type": "array"
+          },
+          "sge_spot": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sge Spot"
+          },
+          "source": {
+            "default": "sina_sge_futures",
+            "title": "Source",
+            "type": "string"
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated At"
+          }
+        },
+        "title": "CnFuturesSnapshotResponse",
+        "type": "object"
+      },
+      "CnInvestorQaResponse": {
+        "additionalProperties": true,
+        "description": "SZSE CNINFO IRM (互动易) or SSE e-Interaction (上证e互动) Q&A items.",
+        "properties": {
+          "available": {
+            "default": false,
+            "title": "Available",
+            "type": "boolean"
+          },
+          "items": {
+            "default": [],
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "note_zh": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note Zh"
+          },
+          "platform": {
+            "default": "none",
+            "title": "Platform",
+            "type": "string"
+          },
+          "symbol": {
+            "title": "Symbol",
+            "type": "string"
+          }
+        },
+        "required": [
+          "symbol"
+        ],
+        "title": "CnInvestorQaResponse",
+        "type": "object"
+      },
+      "CnLimitBoardResponse": {
+        "additionalProperties": true,
+        "description": "A-share limit-up / broken / limit-down / yesterday-limit-up 4-pool sentiment snapshot.",
+        "properties": {
+          "available": {
+            "default": false,
+            "title": "Available",
+            "type": "boolean"
+          },
+          "break_rate_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Break Rate Pct"
+          },
+          "date": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Date"
+          },
+          "dt_count": {
+            "default": 0,
+            "title": "Dt Count",
+            "type": "integer"
+          },
+          "ladder": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "default": {},
+            "title": "Ladder",
+            "type": "object"
+          },
+          "max_height": {
+            "default": 0,
+            "title": "Max Height",
+            "type": "integer"
+          },
+          "note_zh": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note Zh"
+          },
+          "pools": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "items": {
+                    "additionalProperties": true,
+                    "type": "object"
+                  },
+                  "type": "array"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pools"
+          },
+          "promotion_rate_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Promotion Rate Pct"
+          },
+          "source": {
+            "default": "eastmoney_limit_pools",
+            "title": "Source",
+            "type": "string"
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated At"
+          },
+          "yzt_count": {
+            "default": 0,
+            "title": "Yzt Count",
+            "type": "integer"
+          },
+          "zb_count": {
+            "default": 0,
+            "title": "Zb Count",
+            "type": "integer"
+          },
+          "zt_count": {
+            "default": 0,
+            "title": "Zt Count",
+            "type": "integer"
+          }
+        },
+        "title": "CnLimitBoardResponse",
+        "type": "object"
+      },
       "CompanyEventsResponse": {
         "additionalProperties": true,
         "properties": {
@@ -1621,6 +2041,15 @@
               "type": "object"
             },
             "title": "Insider Transactions",
+            "type": "array"
+          },
+          "investor_qa": {
+            "default": [],
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Investor Qa",
             "type": "array"
           },
           "market": {
@@ -3073,6 +3502,75 @@
           "status"
         ],
         "title": "DiagnosticsExportResponse",
+        "type": "object"
+      },
+      "EiaEnergySnapshotResponse": {
+        "additionalProperties": true,
+        "description": "EIA official weekly petroleum/natural-gas inventories & optional spot reference series.",
+        "properties": {
+          "available": {
+            "default": false,
+            "title": "Available",
+            "type": "boolean"
+          },
+          "citation": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Citation"
+          },
+          "inventories": {
+            "additionalProperties": true,
+            "default": {},
+            "title": "Inventories",
+            "type": "object"
+          },
+          "note_zh": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note Zh"
+          },
+          "source": {
+            "default": "eia_official",
+            "title": "Source",
+            "type": "string"
+          },
+          "spot": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Spot"
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated At"
+          }
+        },
+        "title": "EiaEnergySnapshotResponse",
         "type": "object"
       },
       "EngineArenaAuditLogResponse": {
@@ -9223,6 +9721,66 @@
           "as_of"
         ],
         "title": "FxRatesResponse",
+        "type": "object"
+      },
+      "GlobalCentralBankRatesResponse": {
+        "additionalProperties": true,
+        "description": "BIS global central bank policy rates + ECB key rates & reference FX.",
+        "properties": {
+          "available": {
+            "default": false,
+            "title": "Available",
+            "type": "boolean"
+          },
+          "bis": {
+            "additionalProperties": true,
+            "default": {},
+            "title": "Bis",
+            "type": "object"
+          },
+          "citations": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Citations",
+            "type": "array"
+          },
+          "ecb": {
+            "additionalProperties": true,
+            "default": {},
+            "title": "Ecb",
+            "type": "object"
+          },
+          "note_zh": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note Zh"
+          },
+          "source": {
+            "default": "bis_ecb_official",
+            "title": "Source",
+            "type": "string"
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated At"
+          }
+        },
+        "title": "GlobalCentralBankRatesResponse",
         "type": "object"
       },
       "HTTPValidationError": {
@@ -16329,6 +16887,237 @@
         "title": "ScreenerUniverseResponse",
         "type": "object"
       },
+      "SecHoldings13FResponse": {
+        "additionalProperties": true,
+        "description": "SEC EDGAR 13F-HR quarterly institutional holdings.",
+        "properties": {
+          "accession": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Accession"
+          },
+          "available": {
+            "default": false,
+            "title": "Available",
+            "type": "boolean"
+          },
+          "cik": {
+            "title": "Cik",
+            "type": "string"
+          },
+          "filed": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Filed"
+          },
+          "holdings": {
+            "default": [],
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Holdings",
+            "type": "array"
+          },
+          "manager": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Manager"
+          },
+          "note_zh": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note Zh"
+          },
+          "period": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Period"
+          },
+          "positions": {
+            "default": 0,
+            "title": "Positions",
+            "type": "integer"
+          },
+          "reported_total": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reported Total"
+          },
+          "rows": {
+            "default": 0,
+            "title": "Rows",
+            "type": "integer"
+          },
+          "source": {
+            "default": "sec_edgar_13f",
+            "title": "Source",
+            "type": "string"
+          },
+          "total_value": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Total Value"
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated At"
+          }
+        },
+        "required": [
+          "cik"
+        ],
+        "title": "SecHoldings13FResponse",
+        "type": "object"
+      },
+      "SecInsiderTradesResponse": {
+        "additionalProperties": true,
+        "description": "SEC EDGAR Form 4 non-derivative insider transactions (10b5-1 aware).",
+        "properties": {
+          "available": {
+            "default": false,
+            "title": "Available",
+            "type": "boolean"
+          },
+          "cik": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cik"
+          },
+          "company": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Company"
+          },
+          "days": {
+            "default": 90,
+            "title": "Days",
+            "type": "integer"
+          },
+          "filings_scanned": {
+            "default": 0,
+            "title": "Filings Scanned",
+            "type": "integer"
+          },
+          "form4_in_window": {
+            "default": 0,
+            "title": "Form4 In Window",
+            "type": "integer"
+          },
+          "note_zh": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note Zh"
+          },
+          "source": {
+            "default": "sec_edgar_form4",
+            "title": "Source",
+            "type": "string"
+          },
+          "summary": {
+            "additionalProperties": true,
+            "default": {},
+            "title": "Summary",
+            "type": "object"
+          },
+          "symbol": {
+            "title": "Symbol",
+            "type": "string"
+          },
+          "trades": {
+            "default": [],
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Trades",
+            "type": "array"
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated At"
+          }
+        },
+        "required": [
+          "symbol"
+        ],
+        "title": "SecInsiderTradesResponse",
+        "type": "object"
+      },
       "SectorHeatmapItem": {
         "additionalProperties": true,
         "properties": {
@@ -20726,6 +21515,196 @@
           "generated_at"
         ],
         "title": "TrendAnalysisResponse",
+        "type": "object"
+      },
+      "TwStockOverviewResponse": {
+        "additionalProperties": true,
+        "description": "Taiwan TWSE / TPEx official OpenAPI latest quote & valuation snapshot.",
+        "properties": {
+          "attribution": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Attribution"
+          },
+          "available": {
+            "default": false,
+            "title": "Available",
+            "type": "boolean"
+          },
+          "change": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Change"
+          },
+          "close": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Close"
+          },
+          "code": {
+            "title": "Code",
+            "type": "string"
+          },
+          "date": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Date"
+          },
+          "dividend_yield": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dividend Yield"
+          },
+          "high": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "High"
+          },
+          "low": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Low"
+          },
+          "market": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Market"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "note_zh": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note Zh"
+          },
+          "open": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Open"
+          },
+          "pb": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pb"
+          },
+          "pe": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pe"
+          },
+          "source": {
+            "default": "twse_tpex_openapi",
+            "title": "Source",
+            "type": "string"
+          },
+          "turnover": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Turnover"
+          },
+          "volume": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Volume"
+          }
+        },
+        "required": [
+          "code"
+        ],
+        "title": "TwStockOverviewResponse",
         "type": "object"
       },
       "UnifiedDeliveriesListResponse": {
@@ -27857,6 +28836,415 @@
         ]
       }
     },
+    "/api/market/cn/convertible-bonds": {
+      "get": {
+        "description": "Return China convertible bond terms, live prices, convert value, and premium ratio.",
+        "operationId": "get_cn_convertible_bonds_api_market_cn_convertible_bonds_get",
+        "parameters": [
+          {
+            "description": "Include delisted convertible bonds",
+            "in": "query",
+            "name": "include_delisted",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "Include delisted convertible bonds",
+              "title": "Include Delisted",
+              "type": "boolean"
+            }
+          },
+          {
+            "description": "Filter by convertible bond code",
+            "in": "query",
+            "name": "code",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Filter by convertible bond code",
+              "title": "Code"
+            }
+          },
+          {
+            "description": "Filter by underlying stock 6-digit code",
+            "in": "query",
+            "name": "stock_code",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Filter by underlying stock 6-digit code",
+              "title": "Stock Code"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 200,
+              "maximum": 2000,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CnConvertibleBondsResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Cn Convertible Bonds",
+        "tags": [
+          "Market Data"
+        ]
+      }
+    },
+    "/api/market/cn/dragon-tiger": {
+      "get": {
+        "description": "Return market-wide A-share dragon-tiger board or per-stock TOP5 seats & institutional net.",
+        "operationId": "get_cn_dragon_tiger_api_market_cn_dragon_tiger_get",
+        "parameters": [
+          {
+            "description": "Trade date YYYY-MM-DD",
+            "in": "query",
+            "name": "date",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Trade date YYYY-MM-DD",
+              "title": "Date"
+            }
+          },
+          {
+            "description": "Optional A-share symbol for per-stock seats",
+            "in": "query",
+            "name": "symbol",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Optional A-share symbol for per-stock seats",
+              "title": "Symbol"
+            }
+          },
+          {
+            "description": "Minimum net buy in 10k CNY (market mode)",
+            "in": "query",
+            "name": "min_net_buy_wan",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Minimum net buy in 10k CNY (market mode)",
+              "title": "Min Net Buy Wan"
+            }
+          },
+          {
+            "description": "Lookback days when symbol is provided",
+            "in": "query",
+            "name": "lookback_days",
+            "required": false,
+            "schema": {
+              "default": 30,
+              "description": "Lookback days when symbol is provided",
+              "maximum": 365,
+              "minimum": 1,
+              "title": "Lookback Days",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CnDragonTigerResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Cn Dragon Tiger",
+        "tags": [
+          "Market Data"
+        ]
+      }
+    },
+    "/api/market/cn/futures": {
+      "get": {
+        "description": "Return domestic commodity/index futures quotes, optional daily K-line, FTSE A50 & SGE spot.",
+        "operationId": "get_cn_futures_snapshot_api_market_cn_futures_get",
+        "parameters": [
+          {
+            "description": "Comma-separated futures contracts (e.g. IF0,RB0,M0)",
+            "in": "query",
+            "name": "symbols",
+            "required": false,
+            "schema": {
+              "default": "IF0,RB0,M0",
+              "description": "Comma-separated futures contracts (e.g. IF0,RB0,M0)",
+              "title": "Symbols",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Optional futures contract for daily K-line",
+            "in": "query",
+            "name": "kline_symbol",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Optional futures contract for daily K-line",
+              "title": "Kline Symbol"
+            }
+          },
+          {
+            "description": "Include FTSE China A50 continuous quote",
+            "in": "query",
+            "name": "include_a50",
+            "required": false,
+            "schema": {
+              "default": true,
+              "description": "Include FTSE China A50 continuous quote",
+              "title": "Include A50",
+              "type": "boolean"
+            }
+          },
+          {
+            "description": "Optional SGE gold/silver spot code (e.g. Au99.99)",
+            "in": "query",
+            "name": "sge_instrument",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Optional SGE gold/silver spot code (e.g. Au99.99)",
+              "title": "Sge Instrument"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CnFuturesSnapshotResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Cn Futures Snapshot",
+        "tags": [
+          "Market Data"
+        ]
+      }
+    },
+    "/api/market/cn/investor-qa/{symbol}": {
+      "get": {
+        "description": "Return SZSE CNINFO IRM (互动易) or SSE e-Interaction (上证e互动) Q&A items.",
+        "operationId": "get_cn_investor_qa_api_market_cn_investor_qa__symbol__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "symbol",
+            "required": true,
+            "schema": {
+              "title": "Symbol",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 15,
+              "maximum": 50,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CnInvestorQaResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Cn Investor Qa",
+        "tags": [
+          "Market Data"
+        ]
+      }
+    },
+    "/api/market/cn/limit-board": {
+      "get": {
+        "description": "Return A-share limit-up / broken / limit-down / yesterday-limit-up 4-pool sentiment.",
+        "operationId": "get_cn_limit_board_api_market_cn_limit_board_get",
+        "parameters": [
+          {
+            "description": "Optional trade date YYYY-MM-DD or YYYYMMDD",
+            "in": "query",
+            "name": "date",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Optional trade date YYYY-MM-DD or YYYYMMDD",
+              "title": "Date"
+            }
+          },
+          {
+            "description": "Include full 4-pool stock arrays",
+            "in": "query",
+            "name": "include_pools",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "Include full 4-pool stock arrays",
+              "title": "Include Pools",
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CnLimitBoardResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Cn Limit Board",
+        "tags": [
+          "Market Data"
+        ]
+      }
+    },
     "/api/market/data-quality/{symbol}": {
       "get": {
         "description": "Run unified OHLCV structural, outlier, gap, freshness, and fundamental coverage audit (V2.0 Phase 1).",
@@ -28477,6 +29865,104 @@
         ]
       }
     },
+    "/api/market/macro/eia-energy": {
+      "get": {
+        "description": "Return EIA official weekly petroleum/natural-gas inventories & optional spot reference series.",
+        "operationId": "get_eia_energy_snapshot_api_market_macro_eia_energy_get",
+        "parameters": [
+          {
+            "description": "Optional spot series: WTI, BRENT, or HENRY_HUB",
+            "in": "query",
+            "name": "spot_series",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Optional spot series: WTI, BRENT, or HENRY_HUB",
+              "title": "Spot Series"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EiaEnergySnapshotResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Eia Energy Snapshot",
+        "tags": [
+          "Market Data"
+        ]
+      }
+    },
+    "/api/market/macro/global-rates": {
+      "get": {
+        "description": "Return BIS global central bank policy rates + ECB key rates & reference FX.",
+        "operationId": "get_global_central_bank_rates_api_market_macro_global_rates_get",
+        "parameters": [
+          {
+            "description": "Comma-separated ISO-2 area codes for BIS policy rates",
+            "in": "query",
+            "name": "areas",
+            "required": false,
+            "schema": {
+              "default": "US,XM,JP,GB,CN",
+              "description": "Comma-separated ISO-2 area codes for BIS policy rates",
+              "title": "Areas",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GlobalCentralBankRatesResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Global Central Bank Rates",
+        "tags": [
+          "Market Data"
+        ]
+      }
+    },
     "/api/market/options/{symbol}": {
       "get": {
         "description": "US equity/ETF options anomaly wall, directional dollar PCR, ATM IV & weekly Expected Move.\nNon-US markets gracefully return `supported: false` without error noise.",
@@ -28726,6 +30212,146 @@
           }
         },
         "summary": "Get Market Regime",
+        "tags": [
+          "Market Data"
+        ]
+      }
+    },
+    "/api/market/sec/holdings-13f/{cik}": {
+      "get": {
+        "description": "Return SEC EDGAR 13F-HR quarterly institutional holdings.",
+        "operationId": "get_sec_holdings_13f_api_market_sec_holdings_13f__cik__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "cik",
+            "required": true,
+            "schema": {
+              "title": "Cik",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Optional quarter-end YYYY-MM-DD (03-31/06-30/09-30/12-31)",
+            "in": "query",
+            "name": "period",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Optional quarter-end YYYY-MM-DD (03-31/06-30/09-30/12-31)",
+              "title": "Period"
+            }
+          },
+          {
+            "in": "query",
+            "name": "top",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 500,
+              "minimum": 1,
+              "title": "Top",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SecHoldings13FResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Sec Holdings 13F",
+        "tags": [
+          "Market Data"
+        ]
+      }
+    },
+    "/api/market/sec/insider-trades/{symbol}": {
+      "get": {
+        "description": "Return SEC EDGAR Form 4 non-derivative insider transactions (with 10b5-1 plan indicator).",
+        "operationId": "get_sec_insider_trades_api_market_sec_insider_trades__symbol__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "symbol",
+            "required": true,
+            "schema": {
+              "title": "Symbol",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "days",
+            "required": false,
+            "schema": {
+              "default": 90,
+              "maximum": 365,
+              "minimum": 1,
+              "title": "Days",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "max_filings",
+            "required": false,
+            "schema": {
+              "default": 15,
+              "maximum": 50,
+              "minimum": 1,
+              "title": "Max Filings",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SecInsiderTradesResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Sec Insider Trades",
         "tags": [
           "Market Data"
         ]
@@ -29283,6 +30909,49 @@
           }
         },
         "summary": "Get Market Temperature",
+        "tags": [
+          "Market Data"
+        ]
+      }
+    },
+    "/api/market/tw/quote/{code}": {
+      "get": {
+        "description": "Return Taiwan TWSE / TPEx official OpenAPI latest quote & valuation snapshot.",
+        "operationId": "get_tw_stock_quote_api_market_tw_quote__code__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "code",
+            "required": true,
+            "schema": {
+              "title": "Code",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TwStockOverviewResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Tw Stock Quote",
         "tags": [
           "Market Data"
         ]
