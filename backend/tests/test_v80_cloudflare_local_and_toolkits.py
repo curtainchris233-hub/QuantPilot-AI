@@ -646,7 +646,7 @@ def test_edge_snapshot_sanitization_and_new_read_only_endpoints(monkeypatch: pyt
     dirty = {
         "market_regime": "RISK_ON",
         "holdings": [{"symbol": "NVDA", "qty": 100}],
-        "nested": {"watchlist": ["AAPL"], "api_key": "secret", "local_path": "/Users/x", "safe_metric": 12.3},
+        "nested": {"watchlist": ["AAPL"], "api_key": "secret", "local_path": "/var/lib/quantpilot/private", "safe_metric": 12.3},
     }
     cleaned = _strip_private_fields(dirty)
     assert "holdings" not in cleaned
