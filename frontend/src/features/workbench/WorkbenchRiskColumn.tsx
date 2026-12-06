@@ -215,7 +215,9 @@ export function WorkbenchRiskColumn({ wb }: { wb: WorkbenchState }) {
       </Card>
 
       <MarketThermometerCard refreshSignal={refreshTick} />
-      <SectorHeatmapCard refreshSignal={refreshTick} />
+      <div className="flex flex-1 flex-col [&>*]:flex-1">
+        <SectorHeatmapCard refreshSignal={refreshTick} />
+      </div>
     </div>
   );
 }

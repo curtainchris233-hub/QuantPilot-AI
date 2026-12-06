@@ -1169,6 +1169,7 @@ export type SectorHeatmapItem = {
 };
 
 export type SectorHeatmapResponse = {
+  market?: string;
   period: "1d" | "5d" | "1m" | string;
   basis: string;
   as_of: string;
@@ -1178,10 +1179,11 @@ export type SectorHeatmapResponse = {
 export function fetchSectorHeatmap(
   period: "1d" | "5d" | "1m" = "1d",
   refresh = false,
-  opts?: { signal?: AbortSignal },
+  opts?: { signal?: AbortSignal; market?: string },
 ): Promise<SectorHeatmapResponse> {
   const qs = new URLSearchParams({ period });
   if (refresh) qs.set("refresh", "true");
+  if (opts?.market && opts.market !== "us") qs.set("market", opts.market);
   return request(`/api/market/sectors?${qs.toString()}`, {
     timeoutMs: 25_000,
     signal: opts?.signal,

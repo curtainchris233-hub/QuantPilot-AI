@@ -176,21 +176,19 @@ export default function GlacierWorkbenchPage() {
   const news = useHomeNews(market);
   const trendAlerts = useHomeAlerts();
   const { marketRows, aiRows } = useHomeInsightRows();
-  const sectors = useHomeSectors();
+  const sectors = useHomeSectors(market);
   const autopilot = useHomeAutopilot();
   const diagnostics = useHomeRiskDiagnostics();
 
   const [newsTab, setNewsTab] = useState<NewsTabId>("news");
 
-  // ---- 自选股: active market first, then the rest so nothing disappears
+  // ---- 自选股: strictly isolated per selected market (no cross-market US pollution)
   const watchRows = useMemo(() => {
     const usable = allWatchItems.filter((it) => it && it.canonical_symbol);
     const primary = usable.filter((it) => marketOfSymbol(it) === market);
-    const others = usable.filter((it) => marketOfSymbol(it) !== market);
-    const ordered = [...primary, ...others];
     const seen = new Set<string>();
     const out: WatchlistQuote[] = [];
-    for (const it of ordered) {
+    for (const it of primary) {
       const key = it.canonical_symbol.toUpperCase();
       if (seen.has(key)) continue;
       seen.add(key);
@@ -376,11 +374,13 @@ export default function GlacierWorkbenchPage() {
           loading={pulse.state === "loading"}
           isVisitor={wb.isVisitor}
           marketLabel={marketLabel(market)}
+          market={market}
         />
         <SectorPerformanceCard
           sectors={sectorsForCard}
           loading={sectors.loading}
           error={sectors.errorMessage}
+          marketLabel={marketLabel(market)}
         />
         <StrategyPerformanceCard
           strategies={strategies}
@@ -406,15 +406,20 @@ export default function GlacierWorkbenchPage() {
       {/* ---------------------------------------------- Below the first screen */}
       <OnboardingGuide />
 
-      <div className="grid grid-cols-1 gap-3.5 xl:grid-cols-12 xl:items-start">
-        <WorkbenchLeftColumn wb={wb} />
+      <div
+        data-testid="workbench-balanced-columns"
+        className="grid grid-cols-1 gap-3.5 xl:grid-cols-12 xl:items-stretch"
+      >
+        <div className="flex min-w-0 flex-col gap-3.5 xl:col-span-5">
+          <WorkbenchLeftColumn wb={wb} embedded />
+          <ShadowAutopilotCockpit mode="compact" />
+          <div className="flex flex-1 flex-col [&>*]:flex-1">
+            <ThemeRotationCard compact />
+          </div>
+        </div>
         <WorkbenchWatchlistColumn wb={wb} />
         <WorkbenchRiskColumn wb={wb} />
       </div>
-
-      <ShadowAutopilotCockpit mode="compact" />
-
-      <ThemeRotationCard compact />
 
       <WorkbenchBottomRow wb={wb} />
 

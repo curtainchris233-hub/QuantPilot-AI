@@ -1,0 +1,40 @@
+{
+  "count": 0,
+  "scope_total_count": 0,
+  "formal_active_count": 0,
+  "research_active_count": 0,
+  "today_new_count": 0,
+  "valid_now_count": 0,
+  "expired_count": 0,
+  "lifecycle_counts": {
+    "ACTIVE_OR_NEW": 0,
+    "NEW": 0,
+    "ACTIVE": 0,
+    "EXPIRED": 0,
+    "SUPERSEDED": 0,
+    "REVOKED": 0
+  },
+  "status_counts": {
+    "NEW": 0,
+    "ACTIVE": 0,
+    "EXPIRED": 0,
+    "SUPERSEDED": 0,
+    "REVOKED": 0
+  },
+  "stale_active_reclassified_expired": 0,
+  "as_of": "2026-12-06T04:28:02.066597+00:00",
+  "timezone_policy_zh": "按每条信号所属市场的交易日历日期判断今日新增与有效期；加密按 UTC 24×7。",
+  "posterior_stats": {
+    "evaluated_5d_count": 0,
+    "win_rate_5d_pct": null,
+    "avg_ret_5d_pct": null,
+    "evaluated_20d_count": 0,
+    "win_rate_20d_pct": null,
+    "avg_ret_20d_pct": null
+  },
+  "items": [],
+  "offline_snapshot": true,
+  "quality_status": "STALE",
+  "snapshot_generated_at": "2026-12-06T04:27:50.193013+00:00",
+  "stale_notice_zh": "本地计算服务已断开，当前展示最近一次公开脱敏离线快照。"
+}

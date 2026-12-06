@@ -7826,6 +7826,7 @@ export interface operations {
     parameters: {
       path?: never;
       query?: {
+        market?: string;
         period?: string;
         refresh?: boolean;
       };

@@ -7,7 +7,13 @@ import { Button, Card, CardHeader, LoadingBlock, Pill } from "@/components/ui";
 import { rememberSymbolGlobal as rememberSymbol } from "@/lib/format";
 import type { WorkbenchState } from "./useWorkbenchState";
 
-export function WorkbenchLeftColumn({ wb }: { wb: WorkbenchState }) {
+export function WorkbenchLeftColumn({
+  wb,
+  embedded = false,
+}: {
+  wb: WorkbenchState;
+  embedded?: boolean;
+}) {
   const {
     viewerReady,
     isVisitor,
@@ -19,7 +25,7 @@ export function WorkbenchLeftColumn({ wb }: { wb: WorkbenchState }) {
   } = wb;
 
   return (
-    <div className="xl:col-span-5">
+    <div className={embedded ? "min-w-0" : "xl:col-span-5"}>
       {!viewerReady ? (
         <Card>
           <LoadingBlock label="正在核对工作台访问模式…" rows={3} />

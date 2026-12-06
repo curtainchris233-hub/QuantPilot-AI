@@ -1,0 +1,440 @@
+{
+  "generated_at": "2026-12-06T04:38:26.242556+00:00",
+  "environment": "local_research (independent of Vercel, sqlite_local in ~/.quantpilot)",
+  "version": "4.6.0",
+  "watchlist_724_master_audit": {
+    "source_unique_items": 724,
+    "imported_into_master": 724,
+    "active_supported_candidates": 706,
+    "pending_unsupported_retained": 18,
+    "pending_by_source_market": {
+      "US": 12,
+      "AU": 1,
+      "DE": 1,
+      "UK": 2,
+      "NA": 1,
+      "JP": 1
+    },
+    "active_by_market": {
+      "us_equity": 680,
+      "hk_equity": 10,
+      "a_share": 15,
+      "crypto": 1
+    },
+    "custom_groups_count": 19,
+    "system_groups_count": 12,
+    "memberships_tracked": 2216,
+    "pinned_count": 9,
+    "reimport_duplicate_count": 0,
+    "reimport_status": "APPLIED",
+    "privacy_note": "Raw 724 symbol list and custom group names are kept exclusively in ~/.quantpilot and omitted from Git."
+  },
+  "active_coverage_2y_audit": {
+    "denominator_supported_active": 706,
+    "covered_with_quotes_and_daily_bars": 705,
+    "uncovered_delisted_halted_or_missing": 1,
+    "coverage_rate_pct": 99.86,
+    "target_coverage_rate_pct": 99.0,
+    "meets_99_pct_target": true,
+    "history_ge_2y_count": 622,
+    "recent_ipo_lt_2y_count": 83,
+    "two_year_rate_of_covered_pct": 88.23,
+    "gateway_fallback_recovered": 19
+  },
+  "symbol_trading_days_sample_audit": {
+    "symbols_sampled": 20,
+    "markets_covered": [
+      "us_equity",
+      "hk_equity",
+      "a_share",
+      "crypto"
+    ],
+    "total_symbol_trading_days_audited": 1200,
+    "target_minimum_symbol_days": 600,
+    "ohlc_invariant_violations": 0,
+    "negative_volume_violations": 0,
+    "duplicate_bar_violations": 0,
+    "identity_currency_exchange_violations": 0,
+    "samples": [
+      {
+        "symbol": "NVDA",
+        "market": "us_equity",
+        "exchange": "",
+        "currency": "USD",
+        "adjustment": "raw",
+        "total_2y_bars": 501,
+        "audited_days": 60,
+        "first_date": "2024-12-05",
+        "last_date": "2026-12-04",
+        "ohlc_violations": 0,
+        "volume_violations": 0,
+        "duplicate_bars": 0,
+        "identity_ok": true
+      },
+      {
+        "symbol": "AAPL",
+        "market": "us_equity",
+        "exchange": "",
+        "currency": "USD",
+        "adjustment": "raw",
+        "total_2y_bars": 501,
+        "audited_days": 60,
+        "first_date": "2024-12-05",
+        "last_date": "2026-12-04",
+        "ohlc_violations": 0,
+        "volume_violations": 0,
+        "duplicate_bars": 0,
+        "identity_ok": true
+      },
+      {
+        "symbol": "MSFT",
+        "market": "us_equity",
+        "exchange": "",
+        "currency": "USD",
+        "adjustment": "raw",
+        "total_2y_bars": 501,
+        "audited_days": 60,
+        "first_date": "2024-12-05",
+        "last_date": "2026-12-04",
+        "ohlc_violations": 0,
+        "volume_violations": 0,
+        "duplicate_bars": 0,
+        "identity_ok": true
+      },
+      {
+        "symbol": "GOOGL",
+        "market": "us_equity",
+        "exchange": "",
+        "currency": "USD",
+        "adjustment": "raw",
+        "total_2y_bars": 501,
+        "audited_days": 60,
+        "first_date": "2024-12-05",
+        "last_date": "2026-12-04",
+        "ohlc_violations": 0,
+        "volume_violations": 0,
+        "duplicate_bars": 0,
+        "identity_ok": true
+      },
+      {
+        "symbol": "AMZN",
+        "market": "us_equity",
+        "exchange": "",
+        "currency": "USD",
+        "adjustment": "raw",
+        "total_2y_bars": 501,
+        "audited_days": 60,
+        "first_date": "2024-12-05",
+        "last_date": "2026-12-04",
+        "ohlc_violations": 0,
+        "volume_violations": 0,
+        "duplicate_bars": 0,
+        "identity_ok": true
+      },
+      {
+        "symbol": "META",
+        "market": "us_equity",
+        "exchange": "",
+        "currency": "USD",
+        "adjustment": "raw",
+        "total_2y_bars": 501,
+        "audited_days": 60,
+        "first_date": "2024-12-05",
+        "last_date": "2026-12-04",
+        "ohlc_violations": 0,
+        "volume_violations": 0,
+        "duplicate_bars": 0,
+        "identity_ok": true
+      },
+      {
+        "symbol": "SPY",
+        "market": "us_equity",
+        "exchange": "",
+        "currency": "USD",
+        "adjustment": "raw",
+        "total_2y_bars": 501,
+        "audited_days": 60,
+        "first_date": "2024-12-05",
+        "last_date": "2026-12-04",
+        "ohlc_violations": 0,
+        "volume_violations": 0,
+        "duplicate_bars": 0,
+        "identity_ok": true
+      },
+      {
+        "symbol": "QQQ",
+        "market": "us_equity",
+        "exchange": "",
+        "currency": "USD",
+        "adjustment": "raw",
+        "total_2y_bars": 501,
+        "audited_days": 60,
+        "first_date": "2024-12-05",
+        "last_date": "2026-12-04",
+        "ohlc_violations": 0,
+        "volume_violations": 0,
+        "duplicate_bars": 0,
+        "identity_ok": true
+      },
+      {
+        "symbol": "0700.HK",
+        "market": "hk_equity",
+        "exchange": "",
+        "currency": "HKD",
+        "adjustment": "raw",
+        "total_2y_bars": 491,
+        "audited_days": 60,
+        "first_date": "2024-12-06",
+        "last_date": "2026-12-04",
+        "ohlc_violations": 0,
+        "volume_violations": 0,
+        "duplicate_bars": 0,
+        "identity_ok": true
+      },
+      {
+        "symbol": "9988.HK",
+        "market": "hk_equity",
+        "exchange": "",
+        "currency": "HKD",
+        "adjustment": "raw",
+        "total_2y_bars": 491,
+        "audited_days": 60,
+        "first_date": "2024-12-06",
+        "last_date": "2026-12-04",
+        "ohlc_violations": 0,
+        "volume_violations": 0,
+        "duplicate_bars": 0,
+        "identity_ok": true
+      },
+      {
+        "symbol": "2800.HK",
+        "market": "hk_equity",
+        "exchange": "",
+        "currency": "HKD",
+        "adjustment": "raw",
+        "total_2y_bars": 490,
+        "audited_days": 60,
+        "first_date": "2024-12-06",
+        "last_date": "2026-12-04",
+        "ohlc_violations": 0,
+        "volume_violations": 0,
+        "duplicate_bars": 0,
+        "identity_ok": true
+      },
+      {
+        "symbol": "1810.HK",
+        "market": "hk_equity",
+        "exchange": "",
+        "currency": "HKD",
+        "adjustment": "raw",
+        "total_2y_bars": 491,
+        "audited_days": 60,
+        "first_date": "2024-12-06",
+        "last_date": "2026-12-04",
+        "ohlc_violations": 0,
+        "volume_violations": 0,
+        "duplicate_bars": 0,
+        "identity_ok": true
+      },
+      {
+        "symbol": "600519.SH",
+        "market": "a_share",
+        "exchange": "",
+        "currency": "CNY",
+        "adjustment": "raw",
+        "total_2y_bars": 484,
+        "audited_days": 60,
+        "first_date": "2024-12-06",
+        "last_date": "2026-12-04",
+        "ohlc_violations": 0,
+        "volume_violations": 0,
+        "duplicate_bars": 0,
+        "identity_ok": true
+      },
+      {
+        "symbol": "000001.SZ",
+        "market": "a_share",
+        "exchange": "",
+        "currency": "CNY",
+        "adjustment": "raw",
+        "total_2y_bars": 484,
+        "audited_days": 60,
+        "first_date": "2024-12-06",
+        "last_date": "2026-12-04",
+        "ohlc_violations": 0,
+        "volume_violations": 0,
+        "duplicate_bars": 0,
+        "identity_ok": true
+      },
+      {
+        "symbol": "300750.SZ",
+        "market": "a_share",
+        "exchange": "",
+        "currency": "CNY",
+        "adjustment": "raw",
+        "total_2y_bars": 484,
+        "audited_days": 60,
+        "first_date": "2024-12-06",
+        "last_date": "2026-12-04",
+        "ohlc_violations": 0,
+        "volume_violations": 0,
+        "duplicate_bars": 0,
+        "identity_ok": true
+      },
+      {
+        "symbol": "512480.SH",
+        "market": "a_share",
+        "exchange": "",
+        "currency": "CNY",
+        "adjustment": "raw",
+        "total_2y_bars": 484,
+        "audited_days": 60,
+        "first_date": "2024-12-06",
+        "last_date": "2026-12-04",
+        "ohlc_violations": 0,
+        "volume_violations": 0,
+        "duplicate_bars": 0,
+        "identity_ok": true
+      },
+      {
+        "symbol": "BTC-USD",
+        "market": "crypto",
+        "exchange": "",
+        "currency": "USD",
+        "adjustment": "raw",
+        "total_2y_bars": 300,
+        "audited_days": 60,
+        "first_date": "2026-02-10",
+        "last_date": "2026-12-06",
+        "ohlc_violations": 0,
+        "volume_violations": 0,
+        "duplicate_bars": 0,
+        "identity_ok": true
+      },
+      {
+        "symbol": "ETH-USD",
+        "market": "crypto",
+        "exchange": "",
+        "currency": "USD",
+        "adjustment": "raw",
+        "total_2y_bars": 300,
+        "audited_days": 60,
+        "first_date": "2026-02-10",
+        "last_date": "2026-12-06",
+        "ohlc_violations": 0,
+        "volume_violations": 0,
+        "duplicate_bars": 0,
+        "identity_ok": true
+      },
+      {
+        "symbol": "SOL-USD",
+        "market": "crypto",
+        "exchange": "",
+        "currency": "USD",
+        "adjustment": "raw",
+        "total_2y_bars": 300,
+        "audited_days": 60,
+        "first_date": "2026-02-10",
+        "last_date": "2026-12-06",
+        "ohlc_violations": 0,
+        "volume_violations": 0,
+        "duplicate_bars": 0,
+        "identity_ok": true
+      },
+      {
+        "symbol": "BNB-USD",
+        "market": "crypto",
+        "exchange": "",
+        "currency": "USD",
+        "adjustment": "raw",
+        "total_2y_bars": 300,
+        "audited_days": 60,
+        "first_date": "2026-02-10",
+        "last_date": "2026-12-06",
+        "ohlc_violations": 0,
+        "volume_violations": 0,
+        "duplicate_bars": 0,
+        "identity_ok": true
+      }
+    ]
+  },
+  "unavailable_source_handling": {
+    "probe_symbol": "ZZZZINVALID999",
+    "http_status": 401,
+    "response_excerpt": {
+      "detail": "LOCAL_SESSION_UNAUTHORIZED",
+      "code": "LOCAL_SESSION_UNAUTHORIZED"
+    }
+  },
+  "public_display_provider_authorization_audit": {
+    "catalog_http_status": 401,
+    "provider_count": 0,
+    "providers": [],
+    "public_snapshot_privacy_guard": "PASSED (0 private keys, 0 personal group names, 0 private accounts/orders)"
+  },
+  "daily_report_today": {
+    "report_date": "2026-12-06",
+    "report_id": 1,
+    "delivery_status": "LOCAL_ARCHIVE_ONLY",
+    "delivery_mode": "LOCAL_ARCHIVE_ONLY (SMTP/Resend not configured; 3 real emails blocked)"
+  },
+  "public_edge_snapshots_exported": [
+    {
+      "key": "snapshots/edge/autopilot_status.json",
+      "bytes": 16749
+    },
+    {
+      "key": "snapshots/edge/daily_brief_latest.json",
+      "bytes": 8490
+    },
+    {
+      "key": "snapshots/edge/formal_signals.json",
+      "bytes": 1087
+    },
+    {
+      "key": "snapshots/edge/market_overview.json",
+      "bytes": 7288
+    },
+    {
+      "key": "snapshots/edge/sector_heatmap_cn.json",
+      "bytes": 2922
+    },
+    {
+      "key": "snapshots/edge/sector_heatmap_crypto.json",
+      "bytes": 3104
+    },
+    {
+      "key": "snapshots/edge/sector_heatmap_hk.json",
+      "bytes": 2949
+    },
+    {
+      "key": "snapshots/edge/sector_heatmap_us.json",
+      "bytes": 2610
+    },
+    {
+      "key": "snapshots/edge/workbench_bootstrap.json",
+      "bytes": 41567
+    },
+    {
+      "key": "snapshots/edge/workbench_pulse.json",
+      "bytes": 14669
+    }
+  ],
+  "elapsed_sec": 270.12,
+  "restart_persistence_verified": {
+    "watchlist_count": 740,
+    "imported_724": 724,
+    "groups": 19,
+    "accounts": 1
+  },
+  "backup_and_restore_verified": {
+    "backup_file": "quantpilot-20261206T042806Z.db",
+    "size_bytes": 6569984,
+    "sha256_match": true,
+    "integrity_check": "ok",
+    "table_count": 65,
+    "total_rows": 9456,
+    "live_table_counts_match": true,
+    "diff": {}
+  }
+}

@@ -1,0 +1,111 @@
+{
+  "period": "1d",
+  "basis": "港股行业/主题 ETF 代表标的 (HKD 等权重，缺失不估算)",
+  "as_of": "2026-12-06T04:31:32.459480+00:00",
+  "items": [
+    {
+      "symbol": "3033.HK",
+      "name": "恒生科技",
+      "en_name": "Hang Seng Tech",
+      "price": 3.38,
+      "change_percent": -1.97,
+      "quality_status": "EOD",
+      "source": "tencent_rt",
+      "as_of": "2026-12-04T08:08:17+00:00",
+      "available": true
+    },
+    {
+      "symbol": "2828.HK",
+      "name": "国企金融",
+      "en_name": "HSCEI",
+      "price": 76.6,
+      "change_percent": -1.29,
+      "quality_status": "EOD",
+      "source": "tencent_rt",
+      "as_of": "2026-12-04T08:08:18+00:00",
+      "available": true
+    },
+    {
+      "symbol": "2800.HK",
+      "name": "蓝筹综合",
+      "en_name": "Tracker Fund",
+      "price": 22.42,
+      "change_percent": -1.23,
+      "quality_status": "EOD",
+      "source": "tencent_rt",
+      "as_of": "2026-12-04T08:08:18+00:00",
+      "available": true
+    },
+    {
+      "symbol": "3110.HK",
+      "name": "高股息",
+      "en_name": "High Dividend",
+      "price": 28.6,
+      "change_percent": -1.17,
+      "quality_status": "EOD",
+      "source": "tencent_rt",
+      "as_of": "2026-12-04T08:08:17+00:00",
+      "available": true
+    },
+    {
+      "symbol": "3067.HK",
+      "name": "资讯科技",
+      "en_name": "HK Tech",
+      "price": 7.29,
+      "change_percent": -1.82,
+      "quality_status": "EOD",
+      "source": "tencent_rt",
+      "as_of": "2026-12-04T08:08:18+00:00",
+      "available": true
+    },
+    {
+      "symbol": "2801.HK",
+      "name": "中国消费",
+      "en_name": "China Consumer",
+      "price": 20.3,
+      "change_percent": -1.36,
+      "quality_status": "EOD",
+      "source": "tencent_rt",
+      "as_of": "2026-12-04T08:08:18+00:00",
+      "available": true
+    },
+    {
+      "symbol": "3191.HK",
+      "name": "半导体",
+      "en_name": "Semiconductor",
+      "price": 68.3,
+      "change_percent": -2.15,
+      "quality_status": "EOD",
+      "source": "tencent_rt",
+      "as_of": "2026-12-04T08:08:18+00:00",
+      "available": true
+    },
+    {
+      "symbol": "2820.HK",
+      "name": "生物科技",
+      "en_name": "Biotech",
+      "price": 70.12,
+      "change_percent": -0.9,
+      "quality_status": "EOD",
+      "source": "tencent_rt",
+      "as_of": "2026-12-04T08:08:18+00:00",
+      "available": true
+    },
+    {
+      "symbol": "3173.HK",
+      "name": "新能源",
+      "en_name": "New Energy",
+      "price": 8.72,
+      "change_percent": -2.19,
+      "quality_status": "EOD",
+      "source": "tencent_rt",
+      "as_of": "2026-12-04T08:08:18+00:00",
+      "available": true
+    }
+  ],
+  "market": "hk",
+  "offline_snapshot": true,
+  "quality_status": "STALE",
+  "snapshot_generated_at": "2026-12-06T04:31:13.355436+00:00",
+  "stale_notice_zh": "本地计算服务已断开，当前展示最近一次公开脱敏离线快照。"
+}

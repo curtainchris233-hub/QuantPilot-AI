@@ -166,7 +166,7 @@ export function WorkbenchWatchlistColumn({ wb }: { wb: WorkbenchState }) {
       </Card>
 
       {/* Compact Opportunities & Personal/Core Watchlist Table */}
-      <Card variant="dense" className="flex flex-col overflow-hidden">
+      <Card variant="dense" className="flex flex-1 flex-col overflow-hidden">
         <CardHeader
           title={
             <span className="flex items-center gap-1.5">

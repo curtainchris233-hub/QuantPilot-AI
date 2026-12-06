@@ -30359,7 +30359,7 @@
     },
     "/api/market/sectors": {
       "get": {
-        "description": "Real equal-weight US sector ETF heatmap backed by SPDR sector ETFs (XLK..XLY).\nNever fabricates returns: unavailable feeds return `available=False` and `change_percent=None`.",
+        "description": "Real equal-weight sector heatmap per market (US SPDR ETFs, HKEX sector ETFs,\nA-share sector ETFs, and Crypto category leaders). Never fabricates returns:\nunavailable feeds return `available=False` and `change_percent=None`.",
         "operationId": "get_sector_heatmap_api_market_sectors_get",
         "parameters": [
           {
@@ -30384,6 +30384,18 @@
               "description": "Force refresh underlying sector ETF quotes",
               "title": "Refresh",
               "type": "boolean"
+            }
+          },
+          {
+            "description": "us | hk | cn | crypto",
+            "in": "query",
+            "name": "market",
+            "required": false,
+            "schema": {
+              "default": "us",
+              "description": "us | hk | cn | crypto",
+              "title": "Market",
+              "type": "string"
             }
           }
         ],

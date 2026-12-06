@@ -26,17 +26,28 @@ export function WatchlistMiniCard({
   loading,
   isVisitor,
   marketLabel,
+  market = "us",
 }: {
   items: WatchlistQuote[];
   barsBySymbol: Record<string, number[]>;
   loading: boolean;
   isVisitor: boolean;
   marketLabel: string;
+  market?: "us" | "hk" | "cn" | "crypto";
 }) {
+  const marketCurrency =
+    market === "hk" ? "HKD" : market === "cn" ? "CNY" : market === "crypto" ? "USDT" : "USD";
   return (
     <section data-design-region="自选股" aria-label="自选股" className="glass-card flex h-full min-w-0 flex-col p-4">
       <div className="mb-3 flex items-center justify-between gap-2">
-        <h2 className="text-lead font-semibold tracking-tight text-ink">自选股</h2>
+        <h2 className="text-lead font-semibold tracking-tight text-ink">
+          自选股
+          {market !== "us" ? (
+            <span className="ml-1 text-nano font-normal text-muted">
+              （{marketLabel} · {marketCurrency}）
+            </span>
+          ) : null}
+        </h2>
         <Link href="/screener" className="text-nano font-semibold text-accentStrong hover:underline">
           全部自选 ›
         </Link>
@@ -94,7 +105,11 @@ export function WatchlistMiniCard({
                     ) : null}
                   </div>
                   <span className="num truncate text-right text-micro font-semibold text-ink">
-                    {price === null ? "不可用" : fmtNumber(price, 2)}
+                    {price === null
+                      ? "不可用"
+                      : market === "us"
+                        ? fmtNumber(price, 2)
+                        : fmtMoney(price, 2, it.currency || marketCurrency)}
                   </span>
                   <span
                     className={clsx(
@@ -120,10 +135,12 @@ export function SectorPerformanceCard({
   sectors,
   loading,
   error,
+  marketLabel = "美股",
 }: {
   sectors: SectorHeatmapResponse | undefined;
   loading: boolean;
   error: string | null;
+  marketLabel?: string;
 }) {
   const { marketColors } = usePreferences();
   const ranked = useMemo(() => {
@@ -140,7 +157,7 @@ export function SectorPerformanceCard({
     <section data-design-region="行业表现" aria-label="行业表现" className="glass-card flex h-full min-w-0 flex-col p-4">
       <div className="mb-3 flex items-center justify-between gap-2">
         <h2 className="text-lead font-semibold tracking-tight text-ink">
-          行业表现<span className="ml-1 text-nano font-normal text-muted">（美股）</span>
+          行业表现<span className="ml-1 text-nano font-normal text-muted">（{marketLabel}）</span>
         </h2>
         <Link href="/screener" className="text-nano font-semibold text-accentStrong hover:underline">
           更多 ›
@@ -155,9 +172,9 @@ export function SectorPerformanceCard({
         </div>
       ) : ranked.length === 0 ? (
         <div className="rounded-subcard border border-line bg-panelAlt px-3 py-6 text-center text-nano leading-relaxed text-muted">
-          行业涨跌数据暂不可用：{error || "本次未取到有效的行业 ETF 报价"}。
+          {marketLabel}行业涨跌数据暂不可用：{error || "本次未取到有效的行业代表报价"}。
           <br />
-          行业分类仅覆盖美股 11 个 SPDR 行业 ETF，其他市场不套用该口径。
+          各市场仅使用本市场真实行业代表标的，绝不套用其他市场数据。
         </div>
       ) : (
         <>
@@ -210,7 +227,7 @@ export function SectorPerformanceCard({
               className="mt-2 truncate text-nano text-muted"
               title={`${sectors.basis} · 更新 ${new Date(sectors.as_of).toLocaleString("zh-CN", { hour12: false })}`}
             >
-              美股 SPDR 行业 ETF 等权重 · 更新{" "}
+              {marketLabel === "美股" ? "美股 SPDR 行业 ETF 等权重" : `${marketLabel}行业代表等权重`} · 更新{" "}
               {new Date(sectors.as_of).toLocaleTimeString("zh-CN", { hour12: false })}
             </p>
           ) : null}

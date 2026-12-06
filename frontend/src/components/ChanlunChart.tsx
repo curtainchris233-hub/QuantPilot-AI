@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ColorType,
   CrosshairMode,
@@ -37,6 +37,13 @@ import {
   sliceActiveChartWindow,
 } from "@/lib/chartWindow";
 import { Badge, EmptyBlock, Pill, fmtMoney, fmtNumber, fmtPct } from "@/components/ui";
+import {
+  computeAtrSeries,
+  computeBollingerSeries,
+  computeEmaSeries,
+  computeKdjSeries,
+  computeRsiSeries,
+} from "@/features/trend/trendHelpers";
 import { usePreferences } from "@/lib/preferences";
 
 const ACTIVE_VIEWPORT_WINDOW = 2000;
@@ -57,6 +64,18 @@ export type ChartIndicatorOverlay = Pick<
   "symbol" | "name_zh" | "code_hash" | "bar_dates" | "plots" | "signals"
 >;
 
+export type ChanlunMainOverlayToggles = {
+  ma: boolean;
+  ema: boolean;
+  boll: boolean;
+};
+
+export const DEFAULT_MAIN_OVERLAYS: ChanlunMainOverlayToggles = {
+  ma: true,
+  ema: false,
+  boll: false,
+};
+
 /** 主图均线（全部由当前 K 线收盘价本地计算，不足周期时该线不绘制）。 */
 export const MA_LINE_SPECS = [
   // color = 画布上的线条色；legendClass = 同色相、但满足文字 AA 对比度的图例文字色阶
@@ -66,8 +85,14 @@ export const MA_LINE_SPECS = [
   { period: 60, color: "#0EA472", legendClass: "text-chartGreen" },
 ] as const;
 
-/** 副图模式：成交量（设计稿默认）/ MACD / 指标 V2 副图。 */
-export type ChanlunSubPaneMode = "volume" | "macd" | "indicator";
+export const EMA_LINE_SPECS = [
+  { period: 12, color: "#0EA5E9", legendClass: "text-accentStrong" },
+  { period: 26, color: "#F97316", legendClass: "text-chartAmber" },
+  { period: 50, color: "#EC4899", legendClass: "text-chartViolet" },
+] as const;
+
+/** 副图模式：成交量（设计稿默认）/ MACD / RSI / KDJ / ATR / 指标 V2 副图。 */
+export type ChanlunSubPaneMode = "volume" | "macd" | "rsi" | "kdj" | "atr" | "indicator";
 
 /** 关键价位参考线（压力位 / 支撑位等，值为真实计算，不填 0）。 */
 export type ChartPriceLine = {
@@ -189,6 +214,9 @@ export function ChanlunChart({
   ledgerSignals = [],
   priceLines = [],
   showMaRow = true,
+  mainOverlays,
+  subPaneMode: controlledSubPaneMode,
+  onSubPaneModeChange,
 }: {
   bars: ChanlunBar[];
   symbol?: string;
@@ -214,6 +242,9 @@ export function ChanlunChart({
   ledgerSignals?: EngineFormalSignalItem[];
   priceLines?: ChartPriceLine[];
   showMaRow?: boolean;
+  mainOverlays?: ChanlunMainOverlayToggles;
+  subPaneMode?: ChanlunSubPaneMode;
+  onSubPaneModeChange?: (mode: ChanlunSubPaneMode) => void;
 }) {
   const { isDark, marketColors } = usePreferences();
   const mainWrapRef = useRef<HTMLDivElement | null>(null);
@@ -237,7 +268,21 @@ export function ChanlunChart({
   const [hoverMa, setHoverMa] = useState<Record<number, number | null> | null>(null);
   const [fullscreen, setFullscreen] = useState(false);
   const [windowLimit, setWindowLimit] = useState<number>(ACTIVE_VIEWPORT_WINDOW);
-  const [subPaneMode, setSubPaneMode] = useState<ChanlunSubPaneMode>("volume");
+  const [internalSubPaneMode, setInternalSubPaneMode] = useState<ChanlunSubPaneMode>("volume");
+  const subPaneMode = controlledSubPaneMode ?? internalSubPaneMode;
+  const subPaneModeRef = useRef<ChanlunSubPaneMode>(subPaneMode);
+  subPaneModeRef.current = subPaneMode;
+  const onSubPaneModeChangeRef = useRef(onSubPaneModeChange);
+  onSubPaneModeChangeRef.current = onSubPaneModeChange;
+  const setSubPaneMode = useCallback(
+    (next: ChanlunSubPaneMode | ((prev: ChanlunSubPaneMode) => ChanlunSubPaneMode)) => {
+      const resolved = typeof next === "function" ? next(subPaneModeRef.current) : next;
+      setInternalSubPaneMode(resolved);
+      onSubPaneModeChangeRef.current?.(resolved);
+    },
+    [],
+  );
+  const effectiveMainOverlays = mainOverlays ?? DEFAULT_MAIN_OVERLAYS;
   const effectiveHeight = fullscreen ? 460 : height;
   const effectiveSubHeight = fullscreen ? 150 : subHeight;
 
@@ -271,13 +316,13 @@ export function ChanlunChart({
 
   useEffect(() => {
     // 默认副图是成交量（设计稿口径）；只有叠加了带副图曲线的指标时才自动切到副图指标，
-    // 指标清除后再退回成交量，MACD 依旧可由用户手动切换。
+    // 指标清除后再退回成交量，MACD/RSI/KDJ/ATR 依旧可由用户手动切换。
     if (subPanePlots.length > 0) {
       setSubPaneMode("indicator");
     } else {
       setSubPaneMode((prev) => (prev === "indicator" ? "volume" : prev));
     }
-  }, [matchedIndicator?.code_hash, subPanePlots.length]);
+  }, [matchedIndicator?.code_hash, setSubPaneMode, subPanePlots.length]);
 
   useEffect(() => {
     if (!fullscreen) return;
@@ -311,6 +356,33 @@ export function ChanlunChart({
     for (const spec of MA_LINE_SPECS) out[spec.period] = movingAverageSeries(closes, spec.period);
     return out;
   }, [bars]);
+
+  const emaSeriesByPeriod = useMemo(() => {
+    const closes = bars.map((b) =>
+      typeof b.close === "number" && Number.isFinite(b.close) ? b.close : null,
+    );
+    const out: Record<number, (number | null)[]> = {};
+    for (const spec of EMA_LINE_SPECS) out[spec.period] = computeEmaSeries(closes, spec.period);
+    return out;
+  }, [bars]);
+
+  const bollSeries = useMemo(() => {
+    const closes = bars.map((b) =>
+      typeof b.close === "number" && Number.isFinite(b.close) ? b.close : null,
+    );
+    return computeBollingerSeries(closes, 20, 2);
+  }, [bars]);
+
+  const rsiSeries = useMemo(() => {
+    const closes = bars.map((b) =>
+      typeof b.close === "number" && Number.isFinite(b.close) ? b.close : null,
+    );
+    return computeRsiSeries(closes, 14);
+  }, [bars]);
+
+  const kdjSeries = useMemo(() => computeKdjSeries(bars, 9, 3, 3), [bars]);
+
+  const atrSeries = useMemo(() => computeAtrSeries(bars, 14), [bars]);
 
   const volumeMaSeries = useMemo(() => {
     const vols = bars.map((b) =>
@@ -617,27 +689,92 @@ export function ChanlunChart({
     ];
     candleSeries.setData(candleData);
 
-    // 主图均线（MA5 / MA10 / MA20 / MA60）：按时间与 K 线一一对齐，缺失周期不画
-    for (const spec of MA_LINE_SPECS) {
-      const series = maSeriesByPeriod[spec.period];
-      if (!series) continue;
-      const pts: LineData<Time>[] = [];
-      for (const b of visibleBars) {
-        const idx = barIndexByTime.get(String(b.time));
-        if (idx === undefined) continue;
-        const value = series[idx];
-        if (typeof value !== "number" || !Number.isFinite(value)) continue;
-        pts.push({ time: toChartTime(b.time), value });
+    let mainSeriesCount = 1; // candlestick
+
+    // 主图均线（MA5 / MA10 / MA20 / MA60）：支持独立开关移除
+    if (effectiveMainOverlays.ma) {
+      for (const spec of MA_LINE_SPECS) {
+        const series = maSeriesByPeriod[spec.period];
+        if (!series) continue;
+        const pts: LineData<Time>[] = [];
+        for (const b of visibleBars) {
+          const idx = barIndexByTime.get(String(b.time));
+          if (idx === undefined) continue;
+          const value = series[idx];
+          if (typeof value !== "number" || !Number.isFinite(value)) continue;
+          pts.push({ time: toChartTime(b.time), value });
+        }
+        if (pts.length < 2) continue;
+        const maSeries = mainChart.addLineSeries({
+          color: spec.color,
+          lineWidth: 1,
+          priceLineVisible: false,
+          lastValueVisible: false,
+          crosshairMarkerVisible: false,
+        });
+        maSeries.setData(pts);
+        mainSeriesCount += 1;
       }
-      if (pts.length < 2) continue;
-      const maSeries = mainChart.addLineSeries({
-        color: spec.color,
-        lineWidth: 1,
-        priceLineVisible: false,
-        lastValueVisible: false,
-        crosshairMarkerVisible: false,
-      });
-      maSeries.setData(pts);
+    }
+
+    // 主图指数均线（EMA12 / EMA26 / EMA50）
+    if (effectiveMainOverlays.ema) {
+      for (const spec of EMA_LINE_SPECS) {
+        const series = emaSeriesByPeriod[spec.period];
+        if (!series) continue;
+        const pts: LineData<Time>[] = [];
+        for (const b of visibleBars) {
+          const idx = barIndexByTime.get(String(b.time));
+          if (idx === undefined) continue;
+          const value = series[idx];
+          if (typeof value !== "number" || !Number.isFinite(value)) continue;
+          pts.push({ time: toChartTime(b.time), value });
+        }
+        if (pts.length < 2) continue;
+        const emaSeries = mainChart.addLineSeries({
+          color: spec.color,
+          lineWidth: 2,
+          priceLineVisible: false,
+          lastValueVisible: false,
+          crosshairMarkerVisible: false,
+        });
+        emaSeries.setData(pts);
+        mainSeriesCount += 1;
+      }
+    }
+
+    // 主图布林带（BOLL 20, 2）
+    if (effectiveMainOverlays.boll) {
+      const bollSpecs: { values: (number | null)[]; color: string; lineStyle: LineStyle }[] = [
+        { values: bollSeries.upper, color: "#0284C7", lineStyle: LineStyle.Dashed },
+        { values: bollSeries.mid, color: "#2563EB", lineStyle: LineStyle.Solid },
+        { values: bollSeries.lower, color: "#0284C7", lineStyle: LineStyle.Dashed },
+      ];
+      for (const spec of bollSpecs) {
+        const pts: LineData<Time>[] = [];
+        for (const b of visibleBars) {
+          const idx = barIndexByTime.get(String(b.time));
+          if (idx === undefined) continue;
+          const value = spec.values[idx];
+          if (typeof value !== "number" || !Number.isFinite(value)) continue;
+          pts.push({ time: toChartTime(b.time), value });
+        }
+        if (pts.length < 2) continue;
+        const bSeries = mainChart.addLineSeries({
+          color: spec.color,
+          lineWidth: 1,
+          lineStyle: spec.lineStyle,
+          priceLineVisible: false,
+          lastValueVisible: false,
+          crosshairMarkerVisible: false,
+        });
+        bSeries.setData(pts);
+        mainSeriesCount += 1;
+      }
+    }
+
+    if (mainContainerRef.current) {
+      mainContainerRef.current.dataset.mainSeriesCount = String(mainSeriesCount);
     }
 
     // 关键价位参考线（压力位＝近 N 根最高；支撑位＝MA20 等，全部为真实计算值）
@@ -933,13 +1070,58 @@ export function ChanlunChart({
     markers.sort((a, b) => compareChartTime(a.time, b.time));
     candleSeries.setMarkers(markers);
 
-    // Lower Sub-Chart Series: 成交量（设计稿默认）/ MACD (12, 26, 9) / 指标 V2 副图
+    // Lower Sub-Chart Series: 成交量（设计稿默认）/ MACD / RSI / KDJ / ATR / 指标 V2 副图
     let macdHistSeries: ISeriesApi<"Histogram"> | null = null;
     let difSeries: ISeriesApi<"Line"> | null = null;
     let deaSeries: ISeriesApi<"Line"> | null = null;
     let volumeSeries: ISeriesApi<"Histogram"> | null = null;
+    let subSeriesCount = 0;
+
+    const pushSubLineSeries = (
+      values: (number | null)[],
+      color: string,
+      opts?: { lineWidth?: 1 | 2; addBounds?: [number, number] },
+    ) => {
+      const pts: LineData<Time>[] = [];
+      for (const b of visibleBars) {
+        const idx = barIndexByTime.get(String(b.time));
+        if (idx === undefined) continue;
+        const value = values[idx];
+        if (typeof value !== "number" || !Number.isFinite(value)) continue;
+        pts.push({ time: toChartTime(b.time), value });
+      }
+      if (pts.length < 2) return;
+      const s = macdChart.addLineSeries({
+        color,
+        lineWidth: opts?.lineWidth ?? 2,
+        priceLineVisible: false,
+        lastValueVisible: false,
+        crosshairMarkerVisible: false,
+      });
+      s.setData(pts);
+      subSeriesCount += 1;
+      if (opts?.addBounds) {
+        s.createPriceLine({
+          price: opts.addBounds[0],
+          color: "rgba(207, 48, 74, 0.45)",
+          lineWidth: 1,
+          lineStyle: LineStyle.Dashed,
+          axisLabelVisible: false,
+          title: "",
+        });
+        s.createPriceLine({
+          price: opts.addBounds[1],
+          color: "rgba(19, 131, 79, 0.45)",
+          lineWidth: 1,
+          lineStyle: LineStyle.Dashed,
+          axisLabelVisible: false,
+          title: "",
+        });
+      }
+    };
 
     if (subPaneMode === "volume") {
+      subSeriesCount += 1;
       volumeSeries = macdChart.addHistogramSeries({
         priceFormat: {
           type: "custom",
@@ -991,7 +1173,16 @@ export function ChanlunChart({
           crosshairMarkerVisible: false,
         });
         line.setData(pts);
+        subSeriesCount += 1;
       }
+    } else if (subPaneMode === "rsi") {
+      pushSubLineSeries(rsiSeries, "#8B5CF6", { lineWidth: 2, addBounds: [70, 30] });
+    } else if (subPaneMode === "kdj") {
+      pushSubLineSeries(kdjSeries.k, "#F59E0B", { lineWidth: 1, addBounds: [80, 20] });
+      pushSubLineSeries(kdjSeries.d, "#315CF5", { lineWidth: 1 });
+      pushSubLineSeries(kdjSeries.j, "#EC4899", { lineWidth: 1 });
+    } else if (subPaneMode === "atr") {
+      pushSubLineSeries(atrSeries, "#0EA5E9", { lineWidth: 2 });
     } else if (subPaneMode === "indicator" && subPanePlots.length > 0 && matchedIndicator) {
       // Invisible full-window anchor keeps logical bar indices 1:1 synced with mainChart during warmup
       const anchorSeries = macdChart.addLineSeries({
@@ -1030,6 +1221,7 @@ export function ChanlunChart({
               title: plot.name.slice(0, 12),
             });
             hSeries.setData(histPts);
+            subSeriesCount += 1;
           }
         } else {
           const ptsMap = new Map<string, LineData<Time>>();
@@ -1051,10 +1243,12 @@ export function ChanlunChart({
               title: plot.name.slice(0, 12),
             });
             lSeries.setData(pts);
+            subSeriesCount += 1;
           }
         }
       }
     } else {
+      subSeriesCount += 3;
       macdHistSeries = macdChart.addHistogramSeries({
         priceLineVisible: false,
         lastValueVisible: false,
@@ -1090,6 +1284,10 @@ export function ChanlunChart({
     mainChartRef.current = mainChart;
     macdChartRef.current = macdChart;
     candleSeriesRef.current = candleSeries;
+    if (macdContainerRef.current) {
+      macdContainerRef.current.dataset.subSeriesCount = String(subSeriesCount);
+    }
+
     volSeriesRef.current = volumeSeries;
     macdHistSeriesRef.current = macdHistSeries;
     difSeriesRef.current = difSeries;
@@ -1434,8 +1632,16 @@ export function ChanlunChart({
     subPanePlots,
     matchedLedgerSignals,
     subPaneMode,
+    effectiveMainOverlays.ma,
+    effectiveMainOverlays.ema,
+    effectiveMainOverlays.boll,
     overlayStructureSig,
     maSeriesByPeriod,
+    emaSeriesByPeriod,
+    bollSeries,
+    rsiSeries,
+    kdjSeries,
+    atrSeries,
     volumeMaSeries,
     barIndexByTime,
     priceLines,
@@ -1559,20 +1765,59 @@ export function ChanlunChart({
         </div>
       ) : null}
 
-      {/* MA 读出行（悬停时显示该根 K 线，静止时显示最新一根）+ MACD 读数 */}
+      {/* MA / EMA / BOLL 读出行（悬停时显示该根 K 线，静止时显示最新一根）+ MACD 读数 */}
       {showMaRow ? (
         <div className="mb-1.5 flex flex-wrap items-center justify-between gap-x-3 gap-y-0.5 border-b border-line/70 pb-1 text-nano">
           <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5">
-            <span className="font-medium text-muted">MA</span>
-            {MA_LINE_SPECS.map((spec) => (
-              <span
-                key={spec.period}
-                className={clsx("num inline-flex items-baseline gap-1", spec.legendClass)}
-              >
-                <span className="font-medium">MA{spec.period}:</span>
-                <span className="font-semibold">{fmtMaValue(activeMa?.[spec.period] ?? null)}</span>
-              </span>
-            ))}
+            {effectiveMainOverlays.ma ? (
+              <>
+                <span className="font-medium text-muted">MA</span>
+                {MA_LINE_SPECS.map((spec) => (
+                  <span
+                    key={spec.period}
+                    className={clsx("num inline-flex items-baseline gap-1", spec.legendClass)}
+                  >
+                    <span className="font-medium">MA{spec.period}:</span>
+                    <span className="font-semibold">{fmtMaValue(activeMa?.[spec.period] ?? null)}</span>
+                  </span>
+                ))}
+              </>
+            ) : null}
+            {effectiveMainOverlays.ema ? (
+              <>
+                <span className="font-medium text-muted">EMA</span>
+                {EMA_LINE_SPECS.map((spec) => {
+                  const idx = hoverIdx ?? bars.length - 1;
+                  const val = idx >= 0 ? emaSeriesByPeriod[spec.period]?.[idx] ?? null : null;
+                  return (
+                    <span
+                      key={spec.period}
+                      className={clsx("num inline-flex items-baseline gap-1", spec.legendClass)}
+                    >
+                      <span className="font-medium">EMA{spec.period}:</span>
+                      <span className="font-semibold">{fmtMaValue(val)}</span>
+                    </span>
+                  );
+                })}
+              </>
+            ) : null}
+            {effectiveMainOverlays.boll ? (() => {
+              const idx = hoverIdx ?? bars.length - 1;
+              const up = idx >= 0 ? bollSeries.upper[idx] ?? null : null;
+              const mid = idx >= 0 ? bollSeries.mid[idx] ?? null : null;
+              const low = idx >= 0 ? bollSeries.lower[idx] ?? null : null;
+              return (
+                <span className="num inline-flex items-baseline gap-1.5 text-accentStrong">
+                  <span className="font-medium text-muted">BOLL(20,2)</span>
+                  <span>上:{fmtMaValue(up)}</span>
+                  <span>中:{fmtMaValue(mid)}</span>
+                  <span>下:{fmtMaValue(low)}</span>
+                </span>
+              );
+            })() : null}
+            {!effectiveMainOverlays.ma && !effectiveMainOverlays.ema && !effectiveMainOverlays.boll ? (
+              <span className="text-muted">纯裸 K 线（未叠加主图均线/布林带）</span>
+            ) : null}
           </div>
           <div className="flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-0.5 text-nano">
             {hover && active ? (
@@ -1618,6 +1863,15 @@ export function ChanlunChart({
       {/* Main Candlestick + Coordinate-Synced ChanlunZhongshu/Plan Overlay */}
       <div
         data-testid="chanlun-main-plot"
+        data-main-overlays={[
+          effectiveMainOverlays.ma ? "ma" : null,
+          effectiveMainOverlays.ema ? "ema" : null,
+          effectiveMainOverlays.boll ? "boll" : null,
+        ]
+          .filter(Boolean)
+          .join(",")}
+        data-bar-interval={intervalLabel}
+        data-bar-count={String(visibleBars.length)}
         className="relative w-full overflow-hidden rounded-t-control border border-line"
       >
         <div ref={mainContainerRef} className="w-full" style={{ height: effectiveHeight }} />
@@ -1628,8 +1882,12 @@ export function ChanlunChart({
         />
       </div>
 
-      {/* Synced Lower Sub-Chart（成交量 / MACD / 指标副图） */}
-      <div className="w-full overflow-hidden rounded-b-control border-x border-b border-line bg-panelSolid">
+      {/* Synced Lower Sub-Chart（成交量 / MACD / RSI / KDJ / ATR / 指标副图） */}
+      <div
+        data-testid="chanlun-sub-plot"
+        data-subpane-mode={subPaneMode}
+        className="w-full overflow-hidden rounded-b-control border-x border-b border-line bg-panelSolid"
+      >
         <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 border-b border-line/60 px-2 py-0.5 text-nano text-muted">
           <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5">
             {subPaneMode === "volume" ? (
@@ -1648,7 +1906,38 @@ export function ChanlunChart({
                   MACD {fmtNumber(active?.macd_hist ?? null, 3)}
                 </span>
               </span>
-            ) : (
+            ) : subPaneMode === "rsi" ? (() => {
+              const idx = hoverIdx ?? bars.length - 1;
+              const rsiVal = idx >= 0 ? rsiSeries[idx] ?? null : null;
+              return (
+                <span className="num flex flex-wrap items-center gap-x-2">
+                  <span className="font-medium text-inkSoft">RSI (14)</span>
+                  <span className="text-chartViolet">RSI14 {fmtNumber(rsiVal, 2)}</span>
+                </span>
+              );
+            })() : subPaneMode === "kdj" ? (() => {
+              const idx = hoverIdx ?? bars.length - 1;
+              const kv = idx >= 0 ? kdjSeries.k[idx] ?? null : null;
+              const dv = idx >= 0 ? kdjSeries.d[idx] ?? null : null;
+              const jv = idx >= 0 ? kdjSeries.j[idx] ?? null : null;
+              return (
+                <span className="num flex flex-wrap items-center gap-x-2">
+                  <span className="font-medium text-inkSoft">KDJ (9, 3, 3)</span>
+                  <span className="text-chartAmber">K {fmtNumber(kv, 2)}</span>
+                  <span className="text-chartBlue">D {fmtNumber(dv, 2)}</span>
+                  <span className="text-chartViolet">J {fmtNumber(jv, 2)}</span>
+                </span>
+              );
+            })() : subPaneMode === "atr" ? (() => {
+              const idx = hoverIdx ?? bars.length - 1;
+              const atrVal = idx >= 0 ? atrSeries[idx] ?? null : null;
+              return (
+                <span className="num flex flex-wrap items-center gap-x-2">
+                  <span className="font-medium text-inkSoft">ATR (14)</span>
+                  <span className="text-accentStrong">ATR14 {fmtNumber(atrVal, 3)}</span>
+                </span>
+              );
+            })() : (
               <span className="num flex flex-wrap items-center gap-x-2">
                 <span className="font-medium text-inkSoft">副图 · {matchedIndicator?.name_zh ?? "指标"}</span>
                 {matchedIndicator?.plots.slice(0, 3).map((p) => (
@@ -1679,6 +1968,9 @@ export function ChanlunChart({
                 [
                   { id: "volume", label: "成交量" },
                   { id: "macd", label: "MACD" },
+                  ...(subPaneMode === "rsi" ? [{ id: "rsi", label: "RSI" }] : []),
+                  ...(subPaneMode === "kdj" ? [{ id: "kdj", label: "KDJ" }] : []),
+                  ...(subPaneMode === "atr" ? [{ id: "atr", label: "ATR" }] : []),
                   ...(subPanePlots.length > 0 && matchedIndicator
                     ? [{ id: "indicator", label: "副图指标" }]
                     : []),

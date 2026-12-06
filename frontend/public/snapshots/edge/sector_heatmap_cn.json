@@ -1,0 +1,111 @@
+{
+  "period": "1d",
+  "basis": "A 股行业 ETF 代表标的 (CNY 等权重，缺失不估算)",
+  "as_of": "2026-12-06T04:31:32.601380+00:00",
+  "items": [
+    {
+      "symbol": "512480.SH",
+      "name": "半导体",
+      "en_name": "Semiconductor",
+      "price": 0.82,
+      "change_percent": -2.38,
+      "quality_status": "EOD",
+      "source": "tencent_rt",
+      "as_of": "2026-12-04T08:14:47+00:00",
+      "available": true
+    },
+    {
+      "symbol": "512800.SH",
+      "name": "银行",
+      "en_name": "Banking",
+      "price": 0.91,
+      "change_percent": 1.11,
+      "quality_status": "EOD",
+      "source": "tencent_rt",
+      "as_of": "2026-12-04T08:14:57+00:00",
+      "available": true
+    },
+    {
+      "symbol": "512000.SH",
+      "name": "券商",
+      "en_name": "Securities",
+      "price": 0.46,
+      "change_percent": -1.28,
+      "quality_status": "EOD",
+      "source": "tencent_rt",
+      "as_of": "2026-12-04T08:15:00+00:00",
+      "available": true
+    },
+    {
+      "symbol": "512010.SH",
+      "name": "医药",
+      "en_name": "Pharma",
+      "price": 0.38,
+      "change_percent": 0.52,
+      "quality_status": "EOD",
+      "source": "tencent_rt",
+      "as_of": "2026-12-04T08:14:54+00:00",
+      "available": true
+    },
+    {
+      "symbol": "159928.SZ",
+      "name": "主要消费",
+      "en_name": "Consumer Staples",
+      "price": 0.71,
+      "change_percent": 1.71,
+      "quality_status": "EOD",
+      "source": "tencent_rt",
+      "as_of": "2026-12-04T08:14:45+00:00",
+      "available": true
+    },
+    {
+      "symbol": "515030.SH",
+      "name": "新能源车",
+      "en_name": "NEV",
+      "price": 1.2,
+      "change_percent": -4.0,
+      "quality_status": "EOD",
+      "source": "tencent_rt",
+      "as_of": "2026-12-04T08:14:52+00:00",
+      "available": true
+    },
+    {
+      "symbol": "512660.SH",
+      "name": "军工",
+      "en_name": "Defense",
+      "price": 0.97,
+      "change_percent": -1.82,
+      "quality_status": "EOD",
+      "source": "tencent_rt",
+      "as_of": "2026-12-04T08:15:00+00:00",
+      "available": true
+    },
+    {
+      "symbol": "515880.SH",
+      "name": "通信设备",
+      "en_name": "Telecom",
+      "price": 0.42,
+      "change_percent": -6.22,
+      "quality_status": "EOD",
+      "source": "tencent_rt",
+      "as_of": "2026-12-04T08:14:52+00:00",
+      "available": true
+    },
+    {
+      "symbol": "515220.SH",
+      "name": "能源煤炭",
+      "en_name": "Energy & Coal",
+      "price": 1.12,
+      "change_percent": -1.92,
+      "quality_status": "EOD",
+      "source": "tencent_rt",
+      "as_of": "2026-12-04T08:14:33+00:00",
+      "available": true
+    }
+  ],
+  "market": "cn",
+  "offline_snapshot": true,
+  "quality_status": "STALE",
+  "snapshot_generated_at": "2026-12-06T04:31:13.355436+00:00",
+  "stale_notice_zh": "本地计算服务已断开，当前展示最近一次公开脱敏离线快照。"
+}

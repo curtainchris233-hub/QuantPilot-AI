@@ -19,6 +19,10 @@ EDGE_SNAPSHOT_KEYS: Dict[str, str] = {
     "workbench/bootstrap": "snapshots/edge/workbench_bootstrap.json",
     "workbench/pulse": "snapshots/edge/workbench_pulse.json",
     "market/overview": "snapshots/edge/market_overview.json",
+    "market/sectors:us": "snapshots/edge/sector_heatmap_us.json",
+    "market/sectors:hk": "snapshots/edge/sector_heatmap_hk.json",
+    "market/sectors:cn": "snapshots/edge/sector_heatmap_cn.json",
+    "market/sectors:crypto": "snapshots/edge/sector_heatmap_crypto.json",
     "engine/autopilot/status": "snapshots/edge/autopilot_status.json",
     "reports/daily/latest": "snapshots/edge/daily_brief_latest.json",
     "engine/formal-signals": "snapshots/edge/formal_signals.json",
@@ -38,9 +42,24 @@ _FORBIDDEN_PRIVATE_KEYS = frozenset(
         "holdings",
         "orders",
         "watchlist",
+        "watchlist_groups",
+        "private_accounts",
+        "broker_accounts",
         "local_path",
     }
 )
+
+
+def assert_no_private_data_in_snapshot(payload: Any) -> None:
+    """Hard privacy guard ensuring public snapshots never contain private keys."""
+    if isinstance(payload, dict):
+        for k, v in payload.items():
+            if str(k).strip().lower() in _FORBIDDEN_PRIVATE_KEYS:
+                raise ValueError(f"Forbidden private field detected in public snapshot: {k}")
+            assert_no_private_data_in_snapshot(v)
+    elif isinstance(payload, list):
+        for item in payload:
+            assert_no_private_data_in_snapshot(item)
 
 
 def _strip_private_fields(obj: Any) -> Any:
@@ -152,9 +171,24 @@ def publish_edge_snapshots_to_r2(
     def _mark_snapshot(payload: Dict[str, Any]) -> Dict[str, Any]:
         out = dict(_strip_private_fields(payload))
         out["edge_snapshot"] = True
+        out["offline_snapshot"] = True
         out["snapshot_status"] = "STALE_SNAPSHOT"
+        out["quality_status"] = "STALE"
+        out["stale_notice_zh"] = "本地计算服务已断开，当前展示最近一次公开市场快照，数据可能已过期。"
         out["snapshot_generated_at"] = generated_at
+        assert_no_private_data_in_snapshot(out)
         return out
+
+    sector_snapshots: Dict[str, Dict[str, Any]] = {}
+    try:
+        from api.market import get_sector_heatmap
+
+        for mkt in ("us", "hk", "cn", "crypto"):
+            sector_snapshots[EDGE_SNAPSHOT_KEYS[f"market/sectors:{mkt}"]] = _mark_snapshot(
+                get_sector_heatmap(period="1d", refresh=refresh, market=mkt)
+            )
+    except Exception as exc:
+        logger.debug("Public per-market sector snapshot skipped: %s", exc)
 
     artifacts: Dict[str, Dict[str, Any]] = {
         EDGE_SNAPSHOT_KEYS["workbench/bootstrap"]: _mark_snapshot(
@@ -175,6 +209,7 @@ def publish_edge_snapshots_to_r2(
         EDGE_SNAPSHOT_KEYS["engine/formal-signals"]: _mark_snapshot(
             bootstrap.get("formal_signals") or {}
         ),
+        **sector_snapshots,
     }
 
     written: List[Dict[str, Any]] = []

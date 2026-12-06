@@ -73,11 +73,11 @@ export function useHomeRotation() {
   });
 }
 
-/** US sector ETF heatmap (the only market with a real sector breakdown feed). */
-export function useHomeSectors() {
+/** Per-market sector/category ETF heatmap (US SPDR, HKEX, A-share ETFs, Crypto categories). */
+export function useHomeSectors(market: MarketTab = "us") {
   return useResource<SectorHeatmapResponse>({
-    queryKey: ["home", "sectors", "1d"],
-    queryFn: ({ signal }) => fetchSectorHeatmap("1d", false, { signal }),
+    queryKey: ["home", "sectors", "1d", market],
+    queryFn: ({ signal }) => fetchSectorHeatmap("1d", false, { signal, market }),
     freshness: "standard",
     isEmpty: (d) => !Array.isArray(d?.items) || d.items.length === 0,
   });

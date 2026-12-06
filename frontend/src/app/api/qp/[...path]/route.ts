@@ -9,6 +9,7 @@ import {
 import {
   applyCloudflareAccessHeaders,
   EDGE_FALLBACK_STATUSES,
+  isLoopbackBackendUrl,
   tryReadEdgeSnapshotFallback,
 } from "@/lib/edgeSnapshots";
 
@@ -118,12 +119,16 @@ function backendBaseUrl(): string {
 }
 
 async function probeBackendCapabilities(headers: Headers): Promise<CapabilityProbeResult> {
+  const base = backendBaseUrl();
+  if (resolveServerRuntimeMode() === "cloud" && isLoopbackBackendUrl(base)) {
+    return { ok: false, capabilities: null, missing: false };
+  }
   try {
     const probeHeaders = applyCloudflareAccessHeaders(new Headers(headers));
-    const probe = await fetch(`${backendBaseUrl()}/api/settings/reachability`, {
+    const probe = await fetch(`${base}/api/settings/reachability`, {
       headers: probeHeaders,
       cache: "no-store",
-      signal: AbortSignal.timeout(3_000),
+      signal: AbortSignal.timeout(2_500),
     });
     if (!probe.ok) {
       return { ok: false, capabilities: null, missing: false };
@@ -572,6 +577,48 @@ async function proxyRequest(
 
   const canUseEdgeSnapshotFallback =
     runtimeMode === "cloud" && method === "GET" && !admin;
+  const cloudBackendDisconnected =
+    runtimeMode === "cloud" && isLoopbackBackendUrl(backendBase);
+
+  const respondEdgeOffline = async () => {
+    if (canUseEdgeSnapshotFallback) {
+      const snap = await tryReadEdgeSnapshotFallback(pathStr, {
+        searchParams: req.nextUrl.searchParams,
+        requestOrigin: req.nextUrl.origin,
+      });
+      if (snap) {
+        return NextResponse.json(snap.data, {
+          status: 200,
+          headers: {
+            "cache-control": "public, max-age=15, s-maxage=30, stale-while-revalidate=120",
+            "x-quantpilot-edge-fallback": snap.source,
+            "x-quantpilot-data-stale": "true",
+          },
+        });
+      }
+    }
+    return NextResponse.json(
+      {
+        detail: {
+          code: "LOCAL_ENGINE_OFFLINE",
+          message: "本地量化引擎当前未连接，且该接口无可用公开离线快照。",
+          offline: true,
+          market: req.nextUrl.searchParams.get("market") || undefined,
+        },
+      },
+      {
+        status: 503,
+        headers: {
+          "cache-control": "no-store",
+          "x-quantpilot-edge-fallback": "unavailable",
+        },
+      },
+    );
+  };
+
+  if (cloudBackendDisconnected) {
+    return respondEdgeOffline();
+  }
 
   const body =
     method === "GET" || method === "HEAD" ? undefined : await req.arrayBuffer().catch(() => undefined);
@@ -593,26 +640,25 @@ async function proxyRequest(
           path[1] === "evolution" ||
           path[1] === "factors")) ||
       (path[0] === "strategy-lab" && (path[1] === "verify" || path[1] === "arena" || path[1] === "rd"));
+    const upstreamTimeoutMs =
+      runtimeMode === "cloud" && canUseEdgeSnapshotFallback && !isSseRoute && !isLongRoute
+        ? 3_200
+        : isSseRoute
+          ? 36_000
+          : isLongRoute
+            ? 90_000
+            : 45_000;
     const upstream = await fetch(targetUrl, {
       method,
       headers: forwardHeaders,
       body: body && body.byteLength > 0 ? body : undefined,
       cache: "no-store",
       redirect: "error",
-      signal: AbortSignal.timeout(isSseRoute ? 36_000 : isLongRoute ? 90_000 : 45_000),
+      signal: AbortSignal.timeout(upstreamTimeoutMs),
     });
 
     if (canUseEdgeSnapshotFallback && EDGE_FALLBACK_STATUSES.has(upstream.status)) {
-      const snap = await tryReadEdgeSnapshotFallback(pathStr);
-      if (snap) {
-        return NextResponse.json(snap, {
-          status: 200,
-          headers: {
-            "cache-control": "public, max-age=15, s-maxage=30, stale-while-revalidate=120",
-            "x-quantpilot-edge-fallback": "r2-snapshot",
-          },
-        });
-      }
+      return respondEdgeOffline();
     }
 
     const respContentType = upstream.headers.get("content-type") || "";
@@ -644,17 +690,8 @@ async function proxyRequest(
       headers: respHeaders,
     });
   } catch {
-    if (canUseEdgeSnapshotFallback) {
-      const snap = await tryReadEdgeSnapshotFallback(pathStr);
-      if (snap) {
-        return NextResponse.json(snap, {
-          status: 200,
-          headers: {
-            "cache-control": "public, max-age=15, s-maxage=30, stale-while-revalidate=120",
-            "x-quantpilot-edge-fallback": "r2-snapshot",
-          },
-        });
-      }
+    if (runtimeMode === "cloud") {
+      return respondEdgeOffline();
     }
     return NextResponse.json(
       {

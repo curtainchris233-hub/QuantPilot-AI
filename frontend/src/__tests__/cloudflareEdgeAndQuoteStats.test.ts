@@ -47,6 +47,15 @@ describe("Cloudflare edge snapshot helpers and quote turnover formatting", () =>
 
   it("resolves only whitelisted public snapshot paths and validates JSON payloads", async () => {
     expect(resolveEdgeSnapshotKey("workbench/bootstrap")).toBe("snapshots/edge/workbench_bootstrap.json");
+    expect(resolveEdgeSnapshotKey("market/sectors", new URLSearchParams("market=hk"))).toBe(
+      "snapshots/edge/sector_heatmap_hk.json",
+    );
+    expect(resolveEdgeSnapshotKey("market/sectors", new URLSearchParams("market=cn"))).toBe(
+      "snapshots/edge/sector_heatmap_cn.json",
+    );
+    expect(resolveEdgeSnapshotKey("market/sectors", new URLSearchParams("market=crypto"))).toBe(
+      "snapshots/edge/sector_heatmap_crypto.json",
+    );
     expect(resolveEdgeSnapshotKey("trading/orders")).toBeNull();
     expect(EDGE_FALLBACK_STATUSES.has(530)).toBe(true);
 
@@ -58,13 +67,67 @@ describe("Cloudflare edge snapshot helpers and quote turnover formatting", () =>
           headers: { "content-type": "application/json" },
         })) as unknown as typeof fetch,
     });
-    expect(okSnap).toMatchObject({ market_regime: "NEUTRAL" });
+    expect(okSnap).toMatchObject({
+      source: "r2-snapshot",
+      data: { market_regime: "NEUTRAL", offline_snapshot: true, quality_status: "STALE" },
+    });
 
+    delete process.env.R2_SNAPSHOT_BASE_URL;
+    const staticSnap = await tryReadEdgeSnapshotFallback("market/sectors", {
+      searchParams: new URLSearchParams("market=hk"),
+      requestOrigin: "https://quantpilot-web.example.workers.dev",
+      fetchImpl: (async (url: string | URL | Request) => {
+        expect(String(url)).toBe("https://quantpilot-web.example.workers.dev/snapshots/edge/sector_heatmap_hk.json");
+        return new Response(JSON.stringify({ market: "hk", sectors: [] }), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        });
+      }) as unknown as typeof fetch,
+    });
+    expect(staticSnap).toMatchObject({
+      source: "edge-static-snapshot",
+      data: { market: "hk", offline_snapshot: true, quality_status: "STALE" },
+    });
+
+    process.env.R2_SNAPSHOT_BASE_URL = "https://snapshots.example.com";
     const arrayRejected = await tryReadEdgeSnapshotFallback("market/overview", {
       fetchImpl: (async () =>
         new Response(JSON.stringify([1, 2, 3]), { status: 200 })) as unknown as typeof fetch,
     });
     expect(arrayRejected).toBeNull();
+  });
+
+  it("falls back to static snapshot immediately in cloud mode when BACKEND_URL is loopback, and returns 503 LOCAL_ENGINE_OFFLINE for uncached paths", async () => {
+    process.env.RUNTIME_MODE = "cloud";
+    process.env.BACKEND_URL = "http://127.0.0.1:8000";
+    delete process.env.R2_SNAPSHOT_BASE_URL;
+
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const url = String(input);
+      if (url === "https://app.example.com/snapshots/edge/sector_heatmap_cn.json") {
+        return new Response(JSON.stringify({ market: "cn", sectors: [{ symbol: "512480.SS", name: "半导体" }] }), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        });
+      }
+      return new Response("not found", { status: 404 });
+    });
+
+    const { GET } = await import("../app/api/qp/[...path]/route");
+    const reqHit = new NextRequest("https://app.example.com/api/qp/market/sectors?market=cn", { method: "GET" });
+    const resHit = await GET(reqHit, { params: Promise.resolve({ path: ["market", "sectors"] }) });
+    expect(resHit.status).toBe(200);
+    expect(resHit.headers.get("x-quantpilot-edge-fallback")).toBe("edge-static-snapshot");
+    expect(resHit.headers.get("x-quantpilot-data-stale")).toBe("true");
+    expect(await resHit.json()).toMatchObject({ market: "cn", offline_snapshot: true, quality_status: "STALE" });
+
+    const reqMiss = new NextRequest("https://app.example.com/api/qp/market/quote/NVDA", { method: "GET" });
+    const resMiss = await GET(reqMiss, { params: Promise.resolve({ path: ["market", "quote", "NVDA"] }) });
+    expect(resMiss.status).toBe(503);
+    expect(resMiss.headers.get("x-quantpilot-edge-fallback")).toBe("unavailable");
+    expect(await resMiss.json()).toMatchObject({
+      detail: { code: "LOCAL_ENGINE_OFFLINE", offline: true },
+    });
   });
 
   it("falls back to R2 snapshot on 530 in cloud public GET and forwards cf-connecting-ip / CF-Access headers", async () => {

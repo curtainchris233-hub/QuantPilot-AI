@@ -204,13 +204,28 @@ app.include_router(securities_router)
 
 @app.get("/healthz", include_in_schema=False)
 def healthz(response: Response):
+    db_dialect = getattr(database.engine.dialect, "name", "unknown")
+    table_count = 0
+    data_version = None
     try:
         with database.engine.connect() as connection:
             connection.exec_driver_sql("SELECT 1")
+            if db_dialect == "sqlite":
+                row = connection.exec_driver_sql("SELECT COUNT(*) FROM sqlite_master WHERE type='table'").fetchone()
+                table_count = int(row[0]) if row else 0
+                dv_row = connection.exec_driver_sql("PRAGMA data_version").fetchone()
+                data_version = int(dv_row[0]) if dv_row else None
     except SQLAlchemyError:
         response.status_code = status.HTTP_503_SERVICE_UNAVAILABLE
-        return {"status": "DEGRADED"}
-    return {"status": "HEALTHY"}
+        return {"status": "DEGRADED", "version": settings.APP_VERSION}
+    return {
+        "status": "HEALTHY",
+        "version": settings.APP_VERSION,
+        "app_version": settings.APP_VERSION,
+        "db_dialect": db_dialect,
+        "db_schema_version": f"{settings.APP_VERSION}#{table_count}",
+        "data_version": data_version,
+    }
 
 
 @app.get("/", response_model=RootStatusResponse, response_model_exclude_unset=True)

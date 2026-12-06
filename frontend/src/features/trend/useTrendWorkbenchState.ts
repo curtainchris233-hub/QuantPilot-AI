@@ -48,7 +48,11 @@ import {
 import { guardSymbolIdentity, queryKeys } from "@/lib/queryClient";
 import { evaluateReplayOrderLock } from "@/lib/syncConflict";
 import { useViewer } from "@/lib/viewer";
-import type { ChanlunLayerToggles } from "@/components/ChanlunChart";
+import type {
+  ChanlunLayerToggles,
+  ChanlunMainOverlayToggles,
+  ChanlunSubPaneMode,
+} from "@/components/ChanlunChart";
 import { useToast } from "@/components/motion";
 import {
   INTERVAL_OPTIONS,
@@ -121,6 +125,15 @@ export function useTrendWorkbenchState() {
     pending: false,
     planZones: false,
   });
+  const [mainOverlays, setMainOverlays] = useState<ChanlunMainOverlayToggles>({
+    ma: true,
+    ema: false,
+    boll: false,
+  });
+  const [chartSubPane, setChartSubPane] = useState<ChanlunSubPaneMode>("volume");
+  const toggleMainOverlay = useCallback((key: keyof ChanlunMainOverlayToggles) => {
+    setMainOverlays((prev) => ({ ...prev, [key]: !prev[key] }));
+  }, []);
 
   const [analysis, setAnalysis] = useState<TrendAnalysisResponse | null>(null);
   const [loading, setLoading] = useState<boolean>(true);
@@ -1231,6 +1244,10 @@ export function useTrendWorkbenchState() {
     selectSymbol,
     handleIntervalChange,
     toggleLayer,
+    mainOverlays,
+    toggleMainOverlay,
+    chartSubPane,
+    setChartSubPane,
     enterReplay,
     exitReplay,
     stepReplay,
